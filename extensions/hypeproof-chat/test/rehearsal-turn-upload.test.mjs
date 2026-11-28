@@ -73,7 +73,8 @@ t("body has no text, tool-input, or rehearsal-identity keys (the server takes th
 });
 
 // Server allow-list (service PR #617 may tighten it): the body keys must equal this list exactly, no more and no fewer.
-const ALLOWED_BODY_KEYS = ["answered", "at", "help_receipt", "mode", "model", "step_id", "text_omitted", "tools", "turn_id"];
+// #4547 — tools_offered (names of the tools offered to the model) is the one key added to the contract.
+const ALLOWED_BODY_KEYS = ["answered", "at", "help_receipt", "mode", "model", "step_id", "text_omitted", "tools", "tools_offered", "turn_id"];
 t("body keys equal the allow-list exactly (no extra, no missing)", () => {
   assert.deepEqual(Object.keys(body).sort(), ALLOWED_BODY_KEYS);
   const noHelp = rehearsalTurnBody({ ...facts, stepId: null, helpReceipt: null });
@@ -97,6 +98,34 @@ t("help receipt follows the Service format (lesson_default and student)", () => 
 t("a step without help gets no receipt", () => {
   assert.equal(helpReceiptFor({ id: "step-2" }, undefined), null);
   assert.equal(helpReceiptFor(undefined, undefined), null);
+});
+
+// #4547 criterion 1 — the upload carries the offered names and the used names together (names only).
+t("criterion 1: the body carries the offered names and the used names together", () => {
+  const b = rehearsalTurnBody({ ...facts, toolNames: ["read_file"], offeredNames: ["Write", "read_file", "Bash"] });
+  assert.deepEqual(b.tools_offered, [{ name: "Write" }, { name: "read_file" }, { name: "Bash" }]);
+  assert.deepEqual(b.tools, [{ name: "read_file" }]);
+});
+
+// #4547 criterion 2 — a plan-first turn offers no tool, so the offered list is empty (the field is still present).
+t("criterion 2: a plan-first turn (no offered names) uploads an empty tools_offered", () => {
+  assert.deepEqual(rehearsalTurnBody({ ...facts, offeredNames: [] }).tools_offered, []);
+  assert.deepEqual(rehearsalTurnBody({ ...facts, offeredNames: undefined }).tools_offered, []);
+});
+
+// #4547 criterion 3 — no tool input, path or text reaches the upload through the offered names.
+t("criterion 3: an offered entry with input or a path attached is dropped, and each entry has only a name", () => {
+  const b = rehearsalTurnBody({ ...facts, offeredNames: ["Write", `Write ${PLANT_TOOL_INPUT}`, "/etc/passwd", "ok.name"] });
+  assert.deepEqual(b.tools_offered, [{ name: "Write" }, { name: "ok.name" }]);
+  for (const tool of b.tools_offered) assert.deepEqual(Object.keys(tool), ["name"]);
+  assert.ok(!JSON.stringify(b).includes(PLANT_TOOL_INPUT), "planted tool input must not reach the body");
+});
+
+t("the offered list is capped like the used list (the first 50 kept)", () => {
+  const many = Array.from({ length: 60 }, (_, i) => `offer_${i}`);
+  const capped = rehearsalTurnBody({ ...facts, offeredNames: many }).tools_offered;
+  assert.equal(capped.length, 50);
+  assert.deepEqual(capped[49], { name: "offer_49" });
 });
 
 t("upload without a rehearsal code: no request, outcome no_code", async () => {
@@ -188,6 +217,21 @@ t("the turn upload is called only on the subscription path", () => {
 t("the local run passes text-free facts (delta flag and tool names), not the raw text", () => {
   assert.match(provider, /onDelta:rehearsalDelta,onRefusal,onActivity:rehearsalActivity/);
   assert.match(provider, /rehearsalFacts\.toolNames\.push\(a\.name\)/);
+});
+
+// #4547 — the offered names come only from the runtime's onToolsOffered callback, and reach the upload as names.
+t("the offered names are set only by onToolsOffered and passed to the upload", () => {
+  assert.match(provider, /onToolsOffered:names=>\{rehearsalFacts\.offeredNames=names;\}/);
+  assert.match(provider, /offeredNames: rehearsalFacts\.offeredNames/);
+  assert.equal((provider.match(/rehearsalFacts\.offeredNames=/g) || []).length, 1, "one writer for the offered names");
+});
+
+// #4547 criterion 4 — the upload stays on the subscription path: a learner turn outside it sends nothing new.
+t("criterion 4: the upload call is guarded by the subscription check and reads the offered names from the rehearsal facts only", () => {
+  const callAt = provider.indexOf("this.uploadRehearsalTurnFor({");
+  assert.ok(callAt > 0, "the upload call exists");
+  const guardLine = provider.slice(provider.lastIndexOf("\n", callAt - 1) + 1, callAt);
+  assert.match(guardLine, /if \(mustStayLocal\(profile\.rehearsal\)\) void $/, "the call is inside the subscription guard");
 });
 
 t("the report sends nothing before its checks and holds once for unsent turns", () => {

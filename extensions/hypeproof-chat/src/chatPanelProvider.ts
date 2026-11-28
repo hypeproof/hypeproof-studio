@@ -11214,7 +11214,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           if(!cwd) throw new Error('개발 작업 폴더를 먼저 여세요.');
           const emailAutomationHost = profile.automations?.enabled ? await this.emailAutomationHost?.() : undefined;
           // #4501 — what the subscription turn upload needs: whether text came back, and the tool names (never inputs).
-          const rehearsalFacts = { answered: false, toolNames: [] as string[] };
+          // #4547 — the offered names come from the turn's tool list (runLocalCoach reports them; plan-first: none).
+          const rehearsalFacts = { answered: false, toolNames: [] as string[], offeredNames: [] as string[] };
           const rehearsalDelta = (t: string) => { if (t.trim()) rehearsalFacts.answered = true; onDelta(t); };
           const rehearsalActivity = (a: Parameters<typeof onActivity>[0]) => { if (a.kind === "tool_use" && typeof a.name === "string") rehearsalFacts.toolNames.push(a.name); onActivity(a); };
           // #19 — a subscription rehearsal turn runs with the Service's coach text for this step and help mode (memory only).
@@ -11222,7 +11223,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           const coachPrompt = mustStayLocal(profile.rehearsal) ? await this.rehearsalCoachPrompt(profile, turnFocus.step, turnFocus.helpMode) : undefined;
           const result=await runLocalCoach({config:local,profile,systemPrompt:coachPrompt,planGate:plan.gate,coachName:this.coachDisplayName(profile),cwd,emailAutomationHost,memoryRememberHost:mode==="auto"&&!generalBrowserRequest?this.memoryRememberHostFor(streamId):undefined,
             history:history.map(m=>({role:m.role,content:m.content})),userText:memoryTurn?`${memoryTurn.text}\n\n${userTextForModel}`:userTextForModel,
-            signal:ctrl.signal,onDelta:rehearsalDelta,onRefusal,onActivity:rehearsalActivity,
+            signal:ctrl.signal,onDelta:rehearsalDelta,onRefusal,onActivity:rehearsalActivity,onToolsOffered:names=>{rehearsalFacts.offeredNames=names;},
             requestApproval:async action=>{
               if (generalBrowserRequest) return {approved:false,actor:'policy' as const};
               let prompted=false;
@@ -11232,7 +11233,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
               return {approved,actor:denialSource==='timeout'?'policy':prompted?'user':'policy',denialSource};
             }});
           sdkTurnTotal.current={usage:{local_provider:local.provider,model:result.model,reported_usage:result.usage},totalCostUsd:null};
-          if (mustStayLocal(profile.rehearsal)) void this.uploadRehearsalTurnFor({ turnId: streamId, model: result.model || local.model, toolNames: rehearsalFacts.toolNames, answered: rehearsalFacts.answered, step: turnFocus.step, helpMode: turnFocus.helpMode, profile });
+          if (mustStayLocal(profile.rehearsal)) void this.uploadRehearsalTurnFor({ turnId: streamId, model: result.model || local.model, toolNames: rehearsalFacts.toolNames, offeredNames: rehearsalFacts.offeredNames, answered: rehearsalFacts.answered, step: turnFocus.step, helpMode: turnFocus.helpMode, profile });
         }
       } else if (this._instructorMode.isInstructor === true) {
         throw new Error(this.releaseRuntimeNotice || '강사 채팅은 지금 내 Claude 구독 연결에서만 됩니다.');
@@ -12506,11 +12507,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     return got.system;
   }
 
-  private uploadRehearsalTurnFor(f: { turnId: string; model: string; toolNames: string[]; answered: boolean; step?: string; helpMode?: string; profile: { rehearsal?: unknown; lesson?: { content: { steps: Array<{ id: string; help?: { default: string } }> } } | null } }): Promise<void> {
+  private uploadRehearsalTurnFor(f: { turnId: string; model: string; toolNames: string[]; offeredNames?: string[]; answered: boolean; step?: string; helpMode?: string; profile: { rehearsal?: unknown; lesson?: { content: { steps: Array<{ id: string; help?: { default: string } }> } } | null } }): Promise<void> {
     if (!f.profile.rehearsal) return Promise.resolve();
     const step = f.profile.lesson?.content.steps.find(s => s.id === f.step);
     const body = rehearsalTurnBody({
-      turnId: f.turnId, model: f.model, toolNames: f.toolNames, answered: f.answered, at: new Date().toISOString(),
+      turnId: f.turnId, model: f.model, toolNames: f.toolNames, offeredNames: f.offeredNames, answered: f.answered, at: new Date().toISOString(),
       stepId: f.step ?? null, helpReceipt: helpReceiptFor(step, f.helpMode),
     });
     const cfgUp = vscode.workspace.getConfiguration("hypeproofChat");

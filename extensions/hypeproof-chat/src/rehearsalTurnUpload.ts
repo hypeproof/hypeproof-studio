@@ -13,7 +13,10 @@ export const REHEARSAL_TURNS_PATH = "/classroom/rehearsal/turns";
 export interface RehearsalTurnFacts {
   turnId: string;
   model: string;
+  /** Names of the tools the model called this turn (used). Names only. */
   toolNames: string[];
+  /** Names of the tools offered to the model this turn (offered). Empty on a plan-first turn. Names only. */
+  offeredNames?: string[];
   answered: boolean;
   at: string;
   stepId: string | null;
@@ -25,11 +28,14 @@ export const REHEARSAL_TURN_MODE = "rehearsal";
 export const MAX_TOOLS_PER_TURN = 50;
 export const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,120}$/;
 export const MODEL_PATTERN = /^[A-Za-z0-9._:/-]{1,120}$/;
+// The body field that carries the offered tool names. Defined only here: the Service field name may still change (hypeproof/hypeproof-service#628).
+export const TOOLS_OFFERED_FIELD = "tools_offered";
 
 /** The upload body. No user_text, assistant_text, tool input, rehearsal id, course id or lesson hash, by construction. */
 export function rehearsalTurnBody(f: RehearsalTurnFacts): Record<string, unknown> {
   const model = MODEL_PATTERN.test(f.model) ? f.model : "unknown";
   const tools = f.toolNames.filter((name) => TOOL_NAME_PATTERN.test(name)).slice(0, MAX_TOOLS_PER_TURN);
+  const offered = (f.offeredNames ?? []).filter((name) => TOOL_NAME_PATTERN.test(name)).slice(0, MAX_TOOLS_PER_TURN);
   return {
     text_omitted: true,
     answered: f.answered,
@@ -37,6 +43,7 @@ export function rehearsalTurnBody(f: RehearsalTurnFacts): Record<string, unknown
     mode: REHEARSAL_TURN_MODE,
     model,
     tools: tools.map((name) => ({ name })),
+    [TOOLS_OFFERED_FIELD]: offered.map((name) => ({ name })),
     at: f.at,
     step_id: f.stepId,
     help_receipt: f.helpReceipt,
