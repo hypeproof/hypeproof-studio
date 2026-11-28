@@ -289,7 +289,7 @@ test('#4547 criterion 2 (wire): a turn with no offered names sends tools_offered
   fetches.length = 0;
   const { provider } = makeProvider({ [CODE_KEY]: PLANT_CODE });
   await provider.uploadRehearsalTurnFor({
-    turnId: 't-plan', model: 'm', toolNames: [], answered: true, step: 's1', helpMode: undefined, profile: provider.cachedProfile,
+    turnId: 't-plan', model: 'm', toolNames: [], offeredNames: [], answered: true, step: 's1', helpMode: undefined, profile: provider.cachedProfile,
   });
   const sent = JSON.parse(fetches.find(f => f.url.includes('/classroom/rehearsal/turns')).init.body);
   assert.deepEqual(sent.tools_offered, []);

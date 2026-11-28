@@ -28,7 +28,8 @@ const facts = {
   at: "2026-11-25T00:00:00.000Z", stepId: "step-1",
   helpReceipt: "mode=hint; source=lesson_default; step=step-1; performance=unobserved",
 };
-const body = rehearsalTurnBody(facts);
+// A plan-first turn: the runtime reported no offered tools ([]). An unknown list would omit the field (criterion 2b).
+const body = rehearsalTurnBody({ ...facts, offeredNames: [] });
 const bodyText = JSON.stringify(body);
 
 // Positive control: the detector must catch a planted string that is put into the body on purpose.
@@ -77,7 +78,7 @@ t("body has no text, tool-input, or rehearsal-identity keys (the server takes th
 const ALLOWED_BODY_KEYS = ["answered", "at", "help_receipt", "mode", "model", "step_id", "text_omitted", "tools", "tools_offered", "turn_id"];
 t("body keys equal the allow-list exactly (no extra, no missing)", () => {
   assert.deepEqual(Object.keys(body).sort(), ALLOWED_BODY_KEYS);
-  const noHelp = rehearsalTurnBody({ ...facts, stepId: null, helpReceipt: null });
+  const noHelp = rehearsalTurnBody({ ...facts, offeredNames: [], stepId: null, helpReceipt: null });
   assert.deepEqual(Object.keys(noHelp).sort(), ALLOWED_BODY_KEYS);
 });
 
@@ -110,7 +111,13 @@ t("criterion 1: the body carries the offered names and the used names together",
 // #4547 criterion 2 — a plan-first turn offers no tool, so the offered list is empty (the field is still present).
 t("criterion 2: a plan-first turn (no offered names) uploads an empty tools_offered", () => {
   assert.deepEqual(rehearsalTurnBody({ ...facts, offeredNames: [] }).tools_offered, []);
-  assert.deepEqual(rehearsalTurnBody({ ...facts, offeredNames: undefined }).tools_offered, []);
+});
+
+// #4547 review F2 — an unknown offered list is not sent as []: the field is absent, and the Service keeps its old rule.
+// (Changed from "unknown -> []": [] means "no tool offered" to the Service, which is a different fact.)
+t("criterion 2b: an unknown offered list (undefined) sends no tools_offered field at all, never []", () => {
+  const b = rehearsalTurnBody({ ...facts, offeredNames: undefined });
+  assert.equal("tools_offered" in b, false, "the field must be absent when the list is unknown");
 });
 
 // #4547 criterion 3 — no tool input, path or text reaches the upload through the offered names.
@@ -121,11 +128,18 @@ t("criterion 3: an offered entry with input or a path attached is dropped, and e
   assert.ok(!JSON.stringify(b).includes(PLANT_TOOL_INPUT), "planted tool input must not reach the body");
 });
 
-t("the offered list is capped like the used list (the first 50 kept)", () => {
-  const many = Array.from({ length: 60 }, (_, i) => `offer_${i}`);
-  const capped = rehearsalTurnBody({ ...facts, offeredNames: many }).tools_offered;
-  assert.equal(capped.length, 50);
-  assert.deepEqual(capped[49], { name: "offer_49" });
+// #4547 review F3 — an offered list over the limit is not sent (no truncation). Changed from "the first 50 kept": a cut
+// list would tell the Service a tool was not offered when it was.
+t("criterion 2c: an offered list over 50 sends no tools_offered field (no truncation)", () => {
+  const many = Array.from({ length: 51 }, (_, i) => `offer_${i}`);
+  assert.equal("tools_offered" in rehearsalTurnBody({ ...facts, offeredNames: many }), false);
+});
+
+t("criterion 2d: exactly 50 offered names are sent in full", () => {
+  const fifty = Array.from({ length: 50 }, (_, i) => `offer_${i}`);
+  const sent = rehearsalTurnBody({ ...facts, offeredNames: fifty }).tools_offered;
+  assert.equal(sent.length, 50);
+  assert.deepEqual(sent[49], { name: "offer_49" });
 });
 
 t("upload without a rehearsal code: no request, outcome no_code", async () => {
@@ -220,6 +234,11 @@ t("the local run passes text-free facts (delta flag and tool names), not the raw
 });
 
 // #4547 — the offered names come only from the runtime's onToolsOffered callback, and reach the upload as names.
+// #4547 review F2 — the offered list starts unknown (undefined), not []: a turn whose runtime never reports it sends no field.
+t("the offered list starts unknown (undefined) in the rehearsal facts", () => {
+  assert.match(provider, /offeredNames: undefined as string\[\] \| undefined/);
+});
+
 t("the offered names are set only by onToolsOffered and passed to the upload", () => {
   assert.match(provider, /onToolsOffered:names=>\{rehearsalFacts\.offeredNames=names;\}/);
   assert.match(provider, /offeredNames: rehearsalFacts\.offeredNames/);

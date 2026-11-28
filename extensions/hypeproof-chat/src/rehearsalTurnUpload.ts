@@ -29,13 +29,23 @@ export const MAX_TOOLS_PER_TURN = 50;
 export const TOOL_NAME_PATTERN = /^[A-Za-z0-9_.:-]{1,120}$/;
 export const MODEL_PATTERN = /^[A-Za-z0-9._:/-]{1,120}$/;
 // The body field that carries the offered tool names. Defined only here: the Service field name may still change (hypeproof/hypeproof-service#628).
+// Do not release before hypeproof/hypeproof-service#628 is deployed: an unknown field returns 400 and the upload is dropped.
 export const TOOLS_OFFERED_FIELD = "tools_offered";
+
+/**
+ * The offered field, only when the offered list is known and within the limit. An unknown list (undefined) or a list
+ * over MAX_TOOLS_PER_TURN is not sent at all: the Service then judges by its old rule. Nothing is truncated or sent as [].
+ * An empty list is a plan-first turn (no tool offered) and is sent as [].
+ */
+export function offeredField(names: string[] | undefined): Record<string, unknown> {
+  if (!Array.isArray(names) || names.length > MAX_TOOLS_PER_TURN) return {};
+  return { [TOOLS_OFFERED_FIELD]: names.filter((name) => TOOL_NAME_PATTERN.test(name)).map((name) => ({ name })) };
+}
 
 /** The upload body. No user_text, assistant_text, tool input, rehearsal id, course id or lesson hash, by construction. */
 export function rehearsalTurnBody(f: RehearsalTurnFacts): Record<string, unknown> {
   const model = MODEL_PATTERN.test(f.model) ? f.model : "unknown";
   const tools = f.toolNames.filter((name) => TOOL_NAME_PATTERN.test(name)).slice(0, MAX_TOOLS_PER_TURN);
-  const offered = (f.offeredNames ?? []).filter((name) => TOOL_NAME_PATTERN.test(name)).slice(0, MAX_TOOLS_PER_TURN);
   return {
     text_omitted: true,
     answered: f.answered,
@@ -43,7 +53,7 @@ export function rehearsalTurnBody(f: RehearsalTurnFacts): Record<string, unknown
     mode: REHEARSAL_TURN_MODE,
     model,
     tools: tools.map((name) => ({ name })),
-    [TOOLS_OFFERED_FIELD]: offered.map((name) => ({ name })),
+    ...offeredField(f.offeredNames),
     at: f.at,
     step_id: f.stepId,
     help_receipt: f.helpReceipt,

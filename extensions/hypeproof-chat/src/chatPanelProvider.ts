@@ -11215,7 +11215,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           const emailAutomationHost = profile.automations?.enabled ? await this.emailAutomationHost?.() : undefined;
           // #4501 — what the subscription turn upload needs: whether text came back, and the tool names (never inputs).
           // #4547 — the offered names come from the turn's tool list (runLocalCoach reports them; plan-first: none).
-          const rehearsalFacts = { answered: false, toolNames: [] as string[], offeredNames: [] as string[] };
+          // The offered list stays undefined until the runtime reports it: an unknown list is not sent (offeredField).
+          const rehearsalFacts = { answered: false, toolNames: [] as string[], offeredNames: undefined as string[] | undefined };
           const rehearsalDelta = (t: string) => { if (t.trim()) rehearsalFacts.answered = true; onDelta(t); };
           const rehearsalActivity = (a: Parameters<typeof onActivity>[0]) => { if (a.kind === "tool_use" && typeof a.name === "string") rehearsalFacts.toolNames.push(a.name); onActivity(a); };
           // #19 — a subscription rehearsal turn runs with the Service's coach text for this step and help mode (memory only).
