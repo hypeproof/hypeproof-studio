@@ -218,8 +218,8 @@ final class StudioJourneyTests: XCTestCase {
         let input = waitForSnapshot(app, timeout: 7) { root in latest = root; return has(root, "sharedInput", [.textField, .textView]) }
         XCTAssertTrue(input, "The personal conversation must be usable without a desktop.")
         let opening = waitForSnapshot(app, timeout: 5) { root in latest = root; return has(root, "reflectionOpening", [.staticText]) }
-        if !input || !opening { waitFailureEvidence(app, "sign-in-wait-failure") }
-        XCTAssertTrue(opening, "reflectionOpening must appear after sign-in.")
+        let trace = !input || !opening ? waitFailureEvidence(app, "sign-in-wait-failure") : nil
+        XCTAssertTrue(opening, Self.openingFailure(trace: trace))
         XCTAssertFalse(latest.map { has($0, "accountCancel", [.button]) } ?? true, "Successful account adoption must finish the login state.")
     }
     /// Diagnostics only, after a wait has already failed: the screen and the
@@ -227,12 +227,30 @@ final class StudioJourneyTests: XCTestCase {
     /// values stop at about 512 characters and hid `paths` (whether POST
     /// /v1/auth/native/start was sent) in run 44866066162 (#4432). No wait,
     /// retry or assertion is added.
-    @MainActor private func waitFailureEvidence(_ app: XCUIApplication, _ name: String) {
+    /// Returns the trace text it attached.
+    @discardableResult @MainActor private func waitFailureEvidence(_ app: XCUIApplication, _ name: String) -> String {
         let screen = XCTAttachment(screenshot: app.screenshot())
         screen.name = name + "-screen"; screen.lifetime = .keepAlways; add(screen)
         let node = app.descendants(matching: .any).matching(identifier: "nativeJourneyTrace").firstMatch
-        let trace = XCTAttachment(string: node.exists ? (node.value as? String ?? "trace value is not a string") : "trace element absent")
+        let text = node.exists ? (node.value as? String ?? "trace value is not a string") : "trace element absent"
+        let trace = XCTAttachment(string: text)
         trace.name = name + "-full-trace"; trace.lifetime = .keepAlways; add(trace)
+        return text
+    }
+    /// The failure message when reflectionOpening did not appear (#4432). Runs 45780219172 and
+    /// 45853481934: the app's own "signedIn" mark came 0.4 s and 4.6 s after the tap, but the
+    /// screen and accessibility tree exposed the opening only after the 5 s wait. The message
+    /// names which side failed. The wait, its 5 s and the failure itself do not change.
+    nonisolated static func openingFailure(trace: String?) -> String {
+        guard let data = trace?.data(using: .utf8),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return "reflectionOpening did not appear after sign-in; sign-in state unknown: the trace was not readable (\(trace ?? "no trace"))."
+        }
+        let marks = (object["sign_in_timing"] as? [String: Any])?["marks"] as? String ?? ""
+        if let signedIn = marks.split(separator: " ").first(where: { $0.hasPrefix("signedIn+") }) {
+            return "app signed in at +\(signedIn.dropFirst("signedIn+".count)) ms; UI did not expose reflectionOpening within 5 s (marks: \(marks))."
+        }
+        return "app did not sign in; reflectionOpening did not appear (marks: \(marks.isEmpty ? "none" : marks))."
     }
     /// All nodes of one accessibility snapshot that satisfy `match`.
     @MainActor private func snapshotNodes(_ root: XCUIElementSnapshot, _ match: (XCUIElementSnapshot) -> Bool) -> [XCUIElementSnapshot] {
@@ -1055,12 +1073,15 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-background-draft", app: app)
     }
     @MainActor func testFailedSendRetainsOutboxAndRetriesSameRequestAfterRelaunch() throws {
-        let app = launch("retry-once"); signIn(app)
-        let input = field(app); input.tap(); input.typeText("Keep my unfinished question")
-        // Run 45828625133: under host load the app received only "K" of the typed words and
-        // sent it, so the later outbox check reported a product failure. Check the input first.
-        XCTAssertEqual(input.value as? String, "Keep my unfinished question", "typed words did not reach the field before Send")
-        app.buttons["sharedSend"].tap()
+        let app = launch("retry-once", arguments: ["--seed-retry-draft"]); signIn(app)
+        // Runs 45828625133 and 45842954516: the typed characters arrived late; Send cleared the
+        // field before they landed. This case tests the outbox, so the fixture seeds the unsent
+        // account draft instead of typing it. Other gate cases cover typing into the composer.
+        let input = field(app)
+        XCTAssertEqual(input.value as? String, "Keep my unfinished question", "the unsent draft did not reach the field before Send")
+        // Send is enabled only after the personal conversation arrives after sign-in
+        // (canSend needs it). Typing used to cover that time; state it now.
+        enabled(app.buttons["sharedSend"]); app.buttons["sharedSend"].tap()
         enabled(app.buttons["sharedRetry"])
         XCTAssertTrue(app.scrollViews["conversationTimeline"].staticTexts["Keep my unfinished question"].exists, "An unacknowledged local request must still show its words.")
         XCTAssertFalse(app.staticTexts["sharedReply"].exists)
@@ -1525,13 +1546,25 @@ final class StudioJourneyTests: XCTestCase {
     /// `input.isEnabled && input.isHittable`, read once in the same order (isHittable only when enabled). When it is
     /// false, the two values it was decided from are attached (#4432 F21: run 45338232297 failed here and the log
     /// could not tell which half was false). The returned value is the one recorded; nothing is read twice.
-    @MainActor private func composerReachable(_ input: XCUIElement) -> Bool {
+    /// Only after the value is decided, and only when it is false, the field's snapshot frame, the window, the centre
+    /// point XCTest would use, whether a keyboard exists and the app hierarchy are attached (#4432: main runs 45828625133
+    /// and 45860675447 recorded `isHittable=false` with the field drawn and uncovered). No wait, tap or retry is added.
+    @MainActor private func composerReachable(_ input: XCUIElement, app: XCUIApplication) -> Bool {
         let enabled = input.isEnabled
         let hittable: Bool? = enabled ? input.isHittable : nil
         let reachable = enabled && hittable == true
         if !reachable {
-            let record = XCTAttachment(string: "isEnabled=\(enabled) isHittable=\(hittable.map { String($0) } ?? "not read (disabled)")")
+            let field: String
+            do {
+                let snapshot = try input.snapshot()
+                field = "frame=\(snapshot.frame) identifier=\(snapshot.identifier) type=\(snapshot.elementType.rawValue)"
+            } catch { field = "snapshot unavailable: \(error)" }
+            let centre = input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).screenPoint
+            let record = XCTAttachment(string: "isEnabled=\(enabled) isHittable=\(hittable.map { String($0) } ?? "not read (disabled)")"
+                + "\n\(field) centre=\(centre) window=\(app.frame) keyboard=\(app.keyboards.firstMatch.exists)")
             record.name = "composer-reachability"; record.lifetime = .keepAlways; add(record)
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "composer-reachability-hierarchy"; hierarchy.lifetime = .keepAlways; add(hierarchy)
         }
         return reachable
     }
@@ -1541,7 +1574,7 @@ final class StudioJourneyTests: XCTestCase {
         let dark = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'dark'"), object: diagnostic("nativeJourneyAppearance", in: app))
         XCTAssertEqual(XCTWaiter.wait(for: [dark], timeout: 5), .completed, "Observe the actual view environment, not just a launch preference.")
         let input = field(app)
-        XCTAssertTrue(composerReachable(input))
+        XCTAssertTrue(composerReachable(input, app: app))
         try evidence("journey-first-use-dark-large-text", app: app)
         let thought = "This is my first thought\nI have more to say\nI want to understand it\nAnd keep these words\nBefore I sign in"
         input.tap(); input.typeText(thought)
