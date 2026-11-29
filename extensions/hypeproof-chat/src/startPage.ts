@@ -1011,7 +1011,7 @@ export class StartPage {
     // The block's buttons are enabled only for a complete track; the host checks the same before running a command.
     if (msg.type === 'trackStart' || msg.type === 'trackBuild') { if (this.track?.view()?.complete) await vscode.commands.executeCommand(msg.type === 'trackStart' ? TRACK_START_COMMAND : TRACK_BUILD_COMMAND); return; }
     if (msg.type === 'trackReset') { if (this.track?.view()) await vscode.commands.executeCommand(TRACK_RESET_COMMAND); return; }
-    if (msg.type === 'trackPackage') { if (this.track?.view()?.latestBuild?.status === 'passed') await vscode.commands.executeCommand(TRACK_PACKAGE_COMMAND); return; }
+    if (msg.type === 'trackPackage') { const t = this.track?.view(); if (t?.labels.package && t.latestBuild?.status === 'passed') await vscode.commands.executeCommand(TRACK_PACKAGE_COMMAND); return; }
     // REQ-STUDIO-TRACK-LEDGER — the controller checks identity, week, model and every value again before a request.
     if (msg.type === 'ledgerRefresh') { if (this.track?.view()) await this.ledger?.refresh(); return; }
     if (msg.type === 'ledgerSave') { await this.ledger?.save(msg.week, msg.model, msg.values); return; }

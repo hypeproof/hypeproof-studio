@@ -7,9 +7,9 @@ import * as vscode from 'vscode';
 import { AccountError, type AccountSession } from './accountSession';
 import {
   TrackGameError, collectGameFiles, demoLove, newRequestId, parseBuild, parseTemplate, planDemoPackage, planTemplateWrite,
-  sourceDigest, trackErrorMessage, waitForBuild, writeDemoPackage, writeTemplatePlan, type BuildOutcome,
+  sourceDigest, trackErrorMessage, waitForBuild, writeDemoPackage, writeTemplatePlan, type BuildOutcome, type TrackMessageContext,
 } from './trackGame';
-import { parseTrack } from './trackState';
+import { parseTrack, type TrackView } from './trackState';
 import * as path from 'node:path';
 
 export const TRACK_START_COMMAND = 'hypeproof-chat.track.start';
@@ -22,7 +22,14 @@ const SEND: vscode.MessageItem = { title: '보내기' };
 const OPEN_START: vscode.MessageItem = { title: '시작 화면 열기' };
 const RECHOOSE: vscode.MessageItem = { title: '다시 고르기' };
 const VERIFY_AGAIN: vscode.MessageItem = { title: 'Foundry로 검증하기' };
-const NO_FOLDER = '게임 파일을 둘 폴더를 먼저 열어 주세요. (파일 > 폴더 열기)';
+const NO_FOLDER = '파일을 둘 폴더를 먼저 열어 주세요. (파일 > 폴더 열기)';
+/** What a maker can do right after the template is written, per kind. */
+const AFTER_START: Record<string, string> = {
+  'game-love2d': ' LÖVE가 설치돼 있으면 이 폴더의 터미널에서 `love .`로 게임을 실행해 볼 수 있어요.',
+  'static-site': ' index.html을 열어 미리 볼 수 있어요.',
+  'knowledge-dashboard': ' index.html을 열어 미리 볼 수 있어요.',
+  'agent-spec': ' SKILL.md부터 읽어 보세요.',
+};
 const SIGN_IN = '시작 화면에서 계정으로 로그인한 뒤 다시 눌러 주세요.';
 const MODAL_LIST = 20;
 
@@ -39,31 +46,38 @@ export interface TrackCommandDeps {
 }
 
 const workingFolder = (deps: TrackCommandDeps) => deps.folder() ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-function refusal(error: unknown): string {
+const context = (t?: TrackView | null): TrackMessageContext => t ? { thing: t.labels.thing, start: t.labels.start, build: t.labels.build, required: t.files.required, maxFiles: t.files.maxFiles, maxBytes: t.files.maxBytes } : {};
+function refusal(error: unknown, ctx: TrackMessageContext = {}): string {
   const code = error instanceof TrackGameError || error instanceof AccountError ? error.code : undefined;
-  return trackErrorMessage(code) ?? (error instanceof AccountError ? error.message : '처리하지 못했어요. 잠시 뒤에 다시 시도해 주세요.');
+  return trackErrorMessage(code, ctx) ?? (error instanceof AccountError ? error.message : '처리하지 못했어요. 잠시 뒤에 다시 시도해 주세요.');
 }
+/** The track the command works on (its kind, words and file rule), read fresh; null when the account has none. */
+const readTrack = async (accounts: Pick<AccountSession, 'trackRequest'>) => parseTrack(await accounts.trackRequest('/me/track'));
 const listed = (paths: string[]) => [...paths.slice(0, MODAL_LIST).map(p => '· ' + p), ...(paths.length > MODAL_LIST ? [`· 외 ${paths.length - MODAL_LIST}개`] : [])];
 
 export async function startTrackGame(deps: TrackCommandDeps): Promise<void> {
   if (!deps.accounts) { void vscode.window.showWarningMessage(SIGN_IN); return; }
   const root = workingFolder(deps);
   if (!root) { void vscode.window.showWarningMessage(NO_FOLDER); return; }
-  let plan: Awaited<ReturnType<typeof planTemplateWrite>>;
-  try { plan = await planTemplateWrite(root, parseTemplate(await deps.accounts.trackRequest('/me/track/template')).files); }
-  catch (error) { void vscode.window.showWarningMessage(refusal(error)); return; }
-  if (!plan.write.length) { void vscode.window.showInformationMessage(`게임 파일 ${plan.skip.length}개가 이미 이 폴더에 있어요. 덮어쓰지 않고 그대로 뒀어요.`); return; }
+  let plan: Awaited<ReturnType<typeof planTemplateWrite>>, track: TrackView | null = null;
+  try {
+    track = await readTrack(deps.accounts);
+    if (!track) { void vscode.window.showWarningMessage(trackErrorMessage('no_track')!); return; }
+    plan = await planTemplateWrite(root, parseTemplate(await deps.accounts.trackRequest('/me/track/template')).files);
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error, context(track))); return; }
+  const thing = track.labels.thing;
+  if (!plan.write.length) { void vscode.window.showInformationMessage(`${thing} 파일 ${plan.skip.length}개가 이미 이 폴더에 있어요. 덮어쓰지 않고 그대로 뒀어요.`); return; }
   const refused = plan.write.map(f => deps.writeRefusal?.(f.target) ?? null).find(Boolean);
   if (refused) { void vscode.window.showWarningMessage(refused); return; }
-  const choice = await vscode.window.showWarningMessage(`게임 파일 ${plan.write.length}개를 이 폴더에 만들까요?`, {
+  const choice = await vscode.window.showWarningMessage(`${thing} 파일 ${plan.write.length}개를 이 폴더에 만들까요?`, {
     modal: true,
     detail: [root, '', plan.skip.length ? `이미 있는 파일 ${plan.skip.length}개는 덮어쓰지 않고 그대로 둬요.` : '이미 있는 파일은 덮어쓰지 않아요.', '', '만들 파일:', ...listed(plan.write.map(f => f.path))].join('\n'),
   }, MAKE, CANCEL);
   if (choice !== MAKE) return;
   try {
     const { written, skipped } = await writeTemplatePlan(plan);
-    void vscode.window.showInformationMessage(`게임 파일 ${written.length}개를 만들었어요${skipped.length ? `. 이미 있던 ${skipped.length}개는 그대로 뒀어요` : ''}. LÖVE가 설치돼 있으면 이 폴더의 터미널에서 \`love .\`로 게임을 실행해 볼 수 있어요.`);
-  } catch (error) { void vscode.window.showWarningMessage(refusal(error)); }
+    void vscode.window.showInformationMessage(`${thing} 파일 ${written.length}개를 만들었어요${skipped.length ? `. 이미 있던 ${skipped.length}개는 그대로 뒀어요` : ''}.${AFTER_START[track.kind] ?? ''}`);
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error, context(track))); }
 }
 
 function finished(outcome: BuildOutcome): string {
@@ -78,19 +92,22 @@ export async function buildTrackGame(deps: TrackCommandDeps): Promise<void> {
   if (!accounts) { void vscode.window.showWarningMessage(SIGN_IN); return; }
   const root = workingFolder(deps);
   if (!root) { void vscode.window.showWarningMessage(NO_FOLDER); return; }
-  let collected: Awaited<ReturnType<typeof collectGameFiles>>;
-  try { collected = await collectGameFiles(root); }
-  catch (error) { void vscode.window.showWarningMessage(refusal(error)); return; }
-  const count = Object.keys(collected.files).length, kb = Math.max(1, Math.ceil(collected.bytes / 1024));
-  const choice = await vscode.window.showWarningMessage(`게임 파일 ${count}개(${kb}KB)를 HypeProof Foundry로 보내 검증할까요?`, {
+  let collected: Awaited<ReturnType<typeof collectGameFiles>>, track: TrackView | null = null;
+  try {
+    track = await readTrack(accounts);
+    if (!track) { void vscode.window.showWarningMessage(trackErrorMessage('no_track')!); return; }
+    collected = await collectGameFiles(root, track.files);
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error, context(track))); return; }
+  const paths = Object.keys(collected.files), kb = Math.max(1, Math.ceil(collected.bytes / 1024));
+  const choice = await vscode.window.showWarningMessage(`${track.labels.thing} 파일 ${paths.length}개(${kb}KB)를 HypeProof Foundry로 보내 검증할까요?`, {
     modal: true,
-    detail: [root, '', '보내는 파일: conf.lua, main.lua, game/ 아래 .lua 파일만 (다른 파일은 보내지 않아요)',
-      '코드는 이번 검증에만 쓰이고, 결과가 돌아오면 지워져요.', '결과는 시작 화면의 질문 카드로 와요.'].join('\n'),
+    detail: [root, '', '보낼 파일 (이 트랙이 받는 파일만, 다른 파일은 보내지 않아요):', ...listed(paths), '',
+      '보낸 파일은 이번 검증에만 쓰이고, 결과가 돌아오면 지워져요.', '결과는 시작 화면의 질문 카드로 와요.'].join('\n'),
   }, SEND, CANCEL);
   if (choice !== SEND) return;
   let id: string;
   try { id = parseBuild(await accounts.trackRequest('/me/track/builds', { request_id: newRequestId(), files: collected.files })).id; }
-  catch (error) { void vscode.window.showWarningMessage(refusal(error)); return; }
+  catch (error) { void vscode.window.showWarningMessage(refusal(error, context(track))); return; }
   let outcome: BuildOutcome;
   try {
     outcome = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'HypeProof Foundry에서 검증하는 중', cancellable: true }, (progress, token) => waitForBuild({
@@ -101,10 +118,10 @@ export async function buildTrackGame(deps: TrackCommandDeps): Promise<void> {
         listener = token.onCancellationRequested(done); timer = setTimeout(done, ms);
       }),
       cancelled: () => token.isCancellationRequested, now: Date.now,
-      progress: status => progress.report({ message: status === 'leased' ? '게임을 돌려 보고 있어요' : '차례를 기다리고 있어요' }),
+      progress: status => progress.report({ message: status === 'leased' ? 'Foundry가 확인하고 있어요' : '차례를 기다리고 있어요' }),
       ...(deps.wait ?? {}),
     }));
-  } catch (error) { void vscode.window.showWarningMessage(refusal(error)); return; }
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error, context(track))); return; }
   if (outcome.outcome === 'passed' || outcome.outcome === 'failed') await deps.refreshCards?.().catch(() => undefined);
   const pick = await vscode.window.showInformationMessage(finished(outcome), OPEN_START);
   if (pick === OPEN_START) await vscode.commands.executeCommand('hypeproof-chat.start');
@@ -113,7 +130,8 @@ export async function buildTrackGame(deps: TrackCommandDeps): Promise<void> {
 /** REQ-STUDIO-TRACK-RESET — clears the answered choices (the hook and builds stay) so the question cards ask again. */
 export async function resetTrackChoices(deps: TrackCommandDeps): Promise<void> {
   if (!deps.accounts) { void vscode.window.showWarningMessage(SIGN_IN); return; }
-  const choice = await vscode.window.showWarningMessage('고른 카드를 지우고 다시 고를까요?', { modal: true, detail: '만든 게임 파일과 검증 기록은 그대로예요.' }, RECHOOSE, CANCEL);
+  const thing = (await readTrack(deps.accounts).catch(() => null))?.labels.thing;
+  const choice = await vscode.window.showWarningMessage('고른 카드를 지우고 다시 고를까요?', { modal: true, detail: `만든 ${thing ? thing + ' ' : ''}파일과 검증 기록은 그대로예요.` }, RECHOOSE, CANCEL);
   if (choice !== RECHOOSE) return;
   try {
     const result = await deps.accounts.trackRequest('/me/track/reset', {});
@@ -131,19 +149,22 @@ export async function packageTrackGame(deps: TrackCommandDeps): Promise<void> {
   if (!deps.accounts) { void vscode.window.showWarningMessage(SIGN_IN); return; }
   const root = workingFolder(deps);
   if (!root) { void vscode.window.showWarningMessage(NO_FOLDER); return; }
-  let files: Record<string, string>, verified: string | null | undefined, target: string;
+  let files: Record<string, string>, verified: string | null | undefined, target: string, track: TrackView | null = null;
   try {
-    const latest = parseTrack(await deps.accounts.trackRequest('/me/track'))?.latestBuild;
+    track = await readTrack(deps.accounts);
+    // The verified digest and the demo build are the game track's (Foundry's .love packager).
+    if (!track || track.kind !== 'game-love2d' || !track.labels.package) { void vscode.window.showWarningMessage(trackErrorMessage('no_package')!); return; }
+    const latest = track.latestBuild;
     verified = latest?.status === 'passed' ? latest.sourceDigest : undefined;
-    if (!verified) { void vscode.window.showWarningMessage(trackErrorMessage('no_passed_build')!); return; }
-    files = (await collectGameFiles(root)).files;
+    if (!verified) { void vscode.window.showWarningMessage(trackErrorMessage('no_passed_build', context(track))!); return; }
+    files = (await collectGameFiles(root, track.files)).files;
     if (sourceDigest(files) !== verified) {
       const pick = await vscode.window.showWarningMessage('Foundry가 검증한 뒤에 코드가 바뀌었어요. 데모 파일은 검증한 코드로만 만들어요. 바뀐 코드로 다시 검증할까요?', VERIFY_AGAIN);
       if (pick === VERIFY_AGAIN) await vscode.commands.executeCommand(TRACK_BUILD_COMMAND);
       return;
     }
     target = await planDemoPackage(root);
-  } catch (error) { void vscode.window.showWarningMessage(refusal(error)); return; }
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error, context(track))); return; }
   const refused = deps.writeRefusal?.(path.join(root, ...target.split('/'))) ?? null;
   if (refused) { void vscode.window.showWarningMessage(refused); return; }
   const choice = await vscode.window.showWarningMessage(`검증된 데모 파일 ${target}을 만들까요?`, {
@@ -154,7 +175,7 @@ export async function packageTrackGame(deps: TrackCommandDeps): Promise<void> {
   try {
     const written = await writeDemoPackage(root, target, demoLove(files));
     void vscode.window.showInformationMessage(`Foundry가 검증한 코드와 같아요. 데모 파일: ${written}. LÖVE가 설치돼 있으면 \`love ${written}\`로 실행해 볼 수 있어요.`);
-  } catch (error) { void vscode.window.showWarningMessage(refusal(error)); }
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error, context(track))); }
 }
 
 export function registerTrackCommands(context: vscode.ExtensionContext, deps: TrackCommandDeps): void {

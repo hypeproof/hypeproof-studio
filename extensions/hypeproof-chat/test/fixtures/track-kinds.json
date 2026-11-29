@@ -1,0 +1,662 @@
+{
+ "note": "Shapes only, from hypeproof-service worker/src/tracks/*.json (track-bundle/1): kind, labels, files, template paths (no contents) and the ledger models, fields, derived (id, label, unit only: no formula or digits) and references. Re-export when a pack changes.",
+ "tracks": [
+  {
+   "id": "dental-homepage",
+   "title": "치과 홈페이지 트랙 — 우리 병원 첫 화면",
+   "version": "0.1.0",
+   "kind": "static-site",
+   "labels": {
+    "build": "Foundry로 검증하기",
+    "package": null,
+    "start": "홈페이지 만들기 시작",
+    "thing": "홈페이지"
+   },
+   "files": {
+    "allowed": "^([a-z0-9-]+\\.html|[a-z0-9-]+\\.css|[a-z0-9-]+\\.js)$",
+    "max_bytes": 262144,
+    "max_files": 64,
+    "required": [
+     "index.html",
+     "style.css",
+     "script.js",
+     "clinic.js",
+     "choices.js"
+    ]
+   },
+   "template_paths": [
+    "choices.js",
+    "clinic.js",
+    "index.html",
+    "script.js",
+    "style.css"
+   ],
+   "ledger": {
+    "models": [
+     {
+      "id": "clinic_site",
+      "name": "병원 홈페이지"
+     }
+    ],
+    "fields": [
+     {
+      "id": "visitors",
+      "label": "방문자",
+      "models": [
+       "clinic_site"
+      ],
+      "required": true,
+      "unit": "명"
+     },
+     {
+      "id": "contact_clicks",
+      "label": "전화·예약 클릭",
+      "models": [
+       "clinic_site"
+      ],
+      "unit": "회"
+     },
+     {
+      "id": "inquiries",
+      "label": "예약 문의",
+      "models": [
+       "clinic_site"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "new_patients",
+      "label": "신환",
+      "models": [
+       "clinic_site"
+      ],
+      "unit": "명"
+     },
+     {
+      "id": "ad_spend",
+      "label": "광고비",
+      "models": [
+       "clinic_site"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "hosting_cost",
+      "label": "호스팅·도메인",
+      "models": [
+       "clinic_site"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "ai_cost",
+      "label": "AI 비용",
+      "models": [
+       "clinic_site"
+      ],
+      "unit": "원"
+     }
+    ],
+    "derived": [
+     {
+      "id": "inquiry_rate_pct",
+      "label": "문의 전환율",
+      "unit": "%"
+     },
+     {
+      "id": "click_to_inquiry_pct",
+      "label": "클릭→문의",
+      "unit": "%"
+     },
+     {
+      "id": "ad_per_new_patient",
+      "label": "신환당 광고비",
+      "unit": "원"
+     }
+    ],
+    "references": []
+   }
+  },
+  {
+   "id": "dental-promo-agent",
+   "title": "치과 홍보 에이전트 트랙 — 원장이 승인하는 글 초안",
+   "version": "0.1.0",
+   "kind": "agent-spec",
+   "labels": {
+    "build": "Foundry로 검증하기",
+    "package": null,
+    "start": "홍보 에이전트 만들기 시작",
+    "thing": "홍보 에이전트"
+   },
+   "files": {
+    "allowed": "^(SKILL\\.md|rules\\.md|choices\\.json|examples/[0-9]{2}-[a-z0-9-]+\\.md)$",
+    "max_bytes": 262144,
+    "max_files": 64,
+    "required": [
+     "SKILL.md",
+     "rules.md",
+     "choices.json"
+    ]
+   },
+   "template_paths": [
+    "SKILL.md",
+    "choices.json",
+    "examples/01-memo-blog.md",
+    "examples/02-faq-instagram.md",
+    "examples/03-season-kakao.md",
+    "examples/04-memo-personal.md",
+    "examples/05-faq-rewrite.md",
+    "rules.md"
+   ],
+   "ledger": {
+    "models": [
+     {
+      "id": "promo_agent",
+      "name": "홍보 글 에이전트"
+     }
+    ],
+    "fields": [
+     {
+      "id": "drafts",
+      "label": "초안",
+      "models": [
+       "promo_agent"
+      ],
+      "required": true,
+      "unit": "건"
+     },
+     {
+      "id": "approved_as_is",
+      "label": "그대로 승인",
+      "models": [
+       "promo_agent"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "approved_edited",
+      "label": "고쳐서 승인",
+      "models": [
+       "promo_agent"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "rejected",
+      "label": "반려",
+      "models": [
+       "promo_agent"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "inquiries_after",
+      "label": "게시 후 문의",
+      "models": [
+       "promo_agent"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "ai_cost",
+      "label": "AI 비용",
+      "models": [
+       "promo_agent"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "minutes_saved",
+      "label": "아낀 시간",
+      "models": [
+       "promo_agent"
+      ],
+      "unit": "분"
+     }
+    ],
+    "derived": [
+     {
+      "id": "approval_rate_pct",
+      "label": "승인율",
+      "unit": "%"
+     },
+     {
+      "id": "ai_cost_per_draft",
+      "label": "건당 AI 비용",
+      "unit": "원"
+     },
+     {
+      "id": "ai_cost_per_inquiry",
+      "label": "문의당 AI 비용",
+      "unit": "원"
+     }
+    ],
+    "references": []
+   }
+  },
+  {
+   "id": "game-love2d",
+   "title": "게임 창업가 트랙 — LÖVE 로그라이트",
+   "version": "0.1.0",
+   "kind": "game-love2d",
+   "labels": {
+    "build": "Foundry로 검증하기",
+    "package": "데모 패키지 만들기",
+    "start": "게임 만들기 시작",
+    "thing": "게임"
+   },
+   "files": {
+    "allowed": "^(conf\\.lua|main\\.lua|game/[a-z0-9_]+(/[a-z0-9_]+)*\\.lua)$",
+    "max_bytes": 262144,
+    "max_files": 64,
+    "required": [
+     "main.lua",
+     "game/core.lua"
+    ]
+   },
+   "template_paths": [
+    "conf.lua",
+    "game/balance.lua",
+    "game/build.lua",
+    "game/choices.lua",
+    "game/core.lua",
+    "game/flow/autobattle.lua",
+    "game/growth/levelup.lua",
+    "game/growth/merge.lua",
+    "game/rewards/draft.lua",
+    "game/rewards/pachinko.lua",
+    "game/rewards/slot.lua",
+    "game/rng.lua",
+    "game/units.lua",
+    "main.lua"
+   ],
+   "ledger": {
+    "models": [
+     {
+      "fee_note": "Steam 기본 수수료율 30%로 계산해요. 정산서 금액이 있으면 그 값을 적어 주세요.",
+      "fee_rate": 0.3,
+      "id": "premium",
+      "name": "단품 판매 (Steam)"
+     },
+     {
+      "fee_note": "Google Play 기본 수수료율 15%로 계산해요. 정산서 금액이 있으면 그 값을 적어 주세요.",
+      "fee_rate": 0.15,
+      "id": "free_ads",
+      "name": "무료 + 광고 (모바일)"
+     }
+    ],
+    "fields": [
+     {
+      "id": "gross_revenue",
+      "label": "총매출",
+      "models": [
+       "premium",
+       "free_ads"
+      ],
+      "required": true,
+      "unit": "원"
+     },
+     {
+      "id": "platform_fee",
+      "label": "플랫폼 수수료 (비우면 기본율)",
+      "models": [
+       "premium",
+       "free_ads"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "tax",
+      "label": "부가세·세금",
+      "models": [
+       "premium",
+       "free_ads"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "ad_spend",
+      "label": "광고비",
+      "models": [
+       "premium",
+       "free_ads"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "ai_cost",
+      "label": "AI 비용",
+      "models": [
+       "premium",
+       "free_ads"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "server_cost",
+      "label": "서버비",
+      "models": [
+       "premium",
+       "free_ads"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "other_cost",
+      "label": "기타 비용 (등록비 등)",
+      "models": [
+       "premium",
+       "free_ads"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "units_sold",
+      "label": "판매량",
+      "models": [
+       "premium"
+      ],
+      "unit": "개"
+     },
+     {
+      "id": "wishlists_added",
+      "label": "위시리스트 추가",
+      "models": [
+       "premium"
+      ],
+      "unit": "개"
+     },
+     {
+      "id": "demo_players",
+      "label": "데모 플레이어",
+      "models": [
+       "premium"
+      ],
+      "unit": "명"
+     },
+     {
+      "id": "review_positive_pct",
+      "label": "리뷰 긍정 비율",
+      "models": [
+       "premium"
+      ],
+      "unit": "%"
+     },
+     {
+      "id": "refund_pct",
+      "label": "환불률",
+      "models": [
+       "premium"
+      ],
+      "unit": "%"
+     },
+     {
+      "id": "installs",
+      "label": "설치 수",
+      "models": [
+       "free_ads"
+      ],
+      "unit": "회"
+     },
+     {
+      "id": "dau_avg",
+      "label": "하루 평균 이용자 (DAU)",
+      "models": [
+       "free_ads"
+      ],
+      "unit": "명"
+     },
+     {
+      "id": "d1_retention_pct",
+      "label": "D1 리텐션",
+      "models": [
+       "free_ads"
+      ],
+      "unit": "%"
+     },
+     {
+      "id": "ad_revenue",
+      "label": "광고 매출",
+      "models": [
+       "free_ads"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "iap_revenue",
+      "label": "인앱 매출",
+      "models": [
+       "free_ads"
+      ],
+      "unit": "원"
+     },
+     {
+      "id": "rewarded_ecpm_usd",
+      "label": "보상형 광고 eCPM",
+      "models": [
+       "free_ads"
+      ],
+      "unit": "$"
+     },
+     {
+      "id": "server_free_tier_pct",
+      "label": "서버 무료 한도 사용률",
+      "models": [
+       "free_ads"
+      ],
+      "unit": "%"
+     }
+    ],
+    "derived": [
+     {
+      "id": "fee",
+      "label": "플랫폼 수수료 (계산)",
+      "unit": "원"
+     },
+     {
+      "id": "net",
+      "label": "남는 돈",
+      "unit": "원"
+     },
+     {
+      "id": "net_ratio_pct",
+      "label": "남는 비율",
+      "unit": "%"
+     },
+     {
+      "id": "roas",
+      "label": "광고비 대비 매출",
+      "unit": "배"
+     },
+     {
+      "id": "cpa",
+      "label": "설치당 광고비",
+      "unit": "원"
+     },
+     {
+      "id": "arpdau",
+      "label": "이용자 1명 하루 매출 (ARPDAU)",
+      "unit": "원"
+     },
+     {
+      "id": "ad_share_pct",
+      "label": "광고 매출 비중",
+      "unit": "%"
+     }
+    ],
+    "references": [
+     {
+      "metric": "net_ratio_pct",
+      "source": "전설의 대장간 후예 (1인 개발, 개발자 영상 설명)",
+      "url": "https://www.youtube.com/watch?v=m5EE54v3QGI",
+      "value": "약 15.5% (두 달 반 1,328만 원 중 206만 원)"
+     },
+     {
+      "metric": "server_free_tier_pct",
+      "source": "전설의 대장간 후예 (1인 개발, 개발자 영상 설명)",
+      "url": "https://www.youtube.com/watch?v=XHMY9Gfd-Lk",
+      "value": "하루 약 1,000명에 무료 한도 7%, 서버비 $0"
+     },
+     {
+      "metric": "d1_retention_pct",
+      "source": "1인 개발 사례 (인디 게임 개발 갤러리, 2023)",
+      "url": "https://gall.dcinside.com/mgallery/board/view/?id=game_dev&no=143299",
+      "value": "20% → 35%로 개선"
+     },
+     {
+      "metric": "cpa",
+      "source": "1인 개발 사례 (인디 게임 개발 갤러리, 2023)",
+      "url": "https://gall.dcinside.com/mgallery/board/view/?id=game_dev&no=143299",
+      "value": "처음 2,000원대 → 800원 → 예산 증액 후 1,200~1,300원"
+     },
+     {
+      "metric": "rewarded_ecpm_usd",
+      "source": "1인 개발 사례 (인디 게임 개발 갤러리, 2023)",
+      "url": "https://gall.dcinside.com/mgallery/board/view/?id=game_dev&no=143299",
+      "value": "$10 → $18 → $20~30"
+     }
+    ]
+   }
+  },
+  {
+   "id": "lawyer-knowledge-dashboard",
+   "title": "변호사 지식 대시보드 트랙 — 선배의 노하우를 근거와 함께",
+   "version": "0.1.0",
+   "kind": "knowledge-dashboard",
+   "labels": {
+    "build": "Foundry로 검증하기",
+    "package": null,
+    "start": "대시보드 만들기 시작",
+    "thing": "대시보드"
+   },
+   "files": {
+    "allowed": "^([a-z0-9-]+\\.html|[a-z0-9-]+\\.css|[a-z0-9-]+\\.js)$",
+    "max_bytes": 262144,
+    "max_files": 64,
+    "required": [
+     "index.html",
+     "style.css",
+     "dashboard.js",
+     "knowledge.js",
+     "choices.js"
+    ]
+   },
+   "template_paths": [
+    "choices.js",
+    "dashboard.js",
+    "index.html",
+    "knowledge.js",
+    "style.css"
+   ],
+   "ledger": {
+    "models": [
+     {
+      "id": "internal",
+      "name": "사무소 내부용"
+     },
+     {
+      "id": "client",
+      "name": "의뢰인 안내용"
+     }
+    ],
+    "fields": [
+     {
+      "id": "users",
+      "label": "사용한 변호사",
+      "models": [
+       "internal"
+      ],
+      "required": true,
+      "unit": "명"
+     },
+     {
+      "id": "uses",
+      "label": "사용 횟수",
+      "models": [
+       "internal"
+      ],
+      "unit": "회"
+     },
+     {
+      "id": "minutes_saved",
+      "label": "아낀 시간",
+      "models": [
+       "internal"
+      ],
+      "unit": "분"
+     },
+     {
+      "id": "visitors",
+      "label": "방문자",
+      "models": [
+       "client"
+      ],
+      "required": true,
+      "unit": "명"
+     },
+     {
+      "id": "consultations",
+      "label": "상담 신청",
+      "models": [
+       "client"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "retained",
+      "label": "수임",
+      "models": [
+       "client"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "error_reports",
+      "label": "오류 신고",
+      "models": [
+       "internal",
+       "client"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "items_fixed",
+      "label": "고친 항목",
+      "models": [
+       "internal",
+       "client"
+      ],
+      "unit": "건"
+     },
+     {
+      "id": "ai_cost",
+      "label": "AI 비용",
+      "models": [
+       "internal",
+       "client"
+      ],
+      "unit": "원"
+     }
+    ],
+    "derived": [
+     {
+      "id": "minutes_per_use",
+      "label": "사용당 아낀 시간",
+      "unit": "분"
+     },
+     {
+      "id": "consultation_rate_pct",
+      "label": "상담 전환율",
+      "unit": "%"
+     },
+     {
+      "id": "retain_rate_pct",
+      "label": "수임률",
+      "unit": "%"
+     }
+    ],
+    "references": []
+   }
+  }
+ ]
+}

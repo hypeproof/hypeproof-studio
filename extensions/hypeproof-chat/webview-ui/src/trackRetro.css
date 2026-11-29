@@ -1,0 +1,9 @@
+/* REQ-STUDIO-TRACK-RETRO — the track's closing 재미 회고 in the track block: lessons and one question each.
+   Theme tokens only; the question is marked by an accent edge and a label, not by colour alone. */
+.studio-track-retro { margin-top: var(--hp-space-4); padding-top: var(--hp-space-3); border-top: thin solid var(--hp-border-divider-default); }
+.studio-track-retro > summary { min-height: var(--hp-control-min); display: flex; align-items: center; cursor: pointer; font-weight: var(--hp-weight-strong); color: var(--hp-text-primary-default); }
+.studio-track-retro ol { display: grid; gap: var(--hp-space-4); margin: var(--hp-space-3) 0 0; padding: 0; list-style: none; }
+.studio-track-retro li strong { color: var(--hp-text-primary-default); }
+.studio-track-retro li p { margin: var(--hp-space-1) 0 0; color: var(--hp-text-muted-default); }
+.studio-track-retro .studio-retro-ask { padding-inline-start: var(--hp-space-3); border-inline-start: thin solid var(--hp-border-accent-default); color: var(--hp-text-primary-default); font-weight: var(--hp-weight-strong); }
+.studio-retro-ask-label { margin-inline-end: var(--hp-space-2); color: var(--hp-text-accent-default); font-size: var(--hp-font-caption); }

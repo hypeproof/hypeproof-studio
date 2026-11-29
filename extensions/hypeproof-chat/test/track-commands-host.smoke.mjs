@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, realpath } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const require = createRequire(import.meta.url);
@@ -16,8 +17,12 @@ const src = fileURLToPath(new URL('../src/', import.meta.url));
 const bundle = await build({ stdin: { contents: "export * from './trackCommands.ts'; export { AccountError } from './accountSession.ts'; export { sourceDigest, demoLove } from './trackGame.ts';", resolveDir: src, loader: 'ts' },
   bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const MARK = 'TRACK-SOURCE-MARK-7f3a';
+// The four tracks' kinds, words and file rules, as the Service serves them (test/fixtures/track-kinds.json).
+const KINDS = Object.fromEntries(JSON.parse(readFileSync(new URL('./fixtures/track-kinds.json', import.meta.url), 'utf8')).tracks.map(t => [t.kind, t]));
+const stateFor = (kind, extra = {}) => { const t = KINDS[kind]; return { track: { schema: 'track-state/1', pack: { id: t.id, version: t.version, title: t.title, digest: 'd' }, kind: t.kind, labels: t.labels, files: t.files,
+  stage: 'S2', stage_name: null, level: 1, hook: '한 문장', slots: [], complete: true, builds: [], ...extra } }; };
 
-async function fixture({ files = {}, workspace = true, folder = true, accounts = true, refusal = null } = {}) {
+async function fixture({ files = {}, workspace = true, folder = true, accounts = true, refusal = null, track = stateFor('game-love2d') } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-track-host-')));
   for (const [rel, content] of Object.entries(files)) { await mkdir(join(root, rel, '..'), { recursive: true }); await writeFile(join(root, rel), content); }
   const w = { root, dialogs: [], calls: [], commands: new Map(), executed: [], refreshed: 0, logs: [], answer: () => undefined, reply: undefined, cancelAfter: Infinity, polls: 0 };
@@ -51,6 +56,8 @@ async function fixture({ files = {}, workspace = true, folder = true, accounts =
   const account = {
     trackRequest: async (path, body) => {
       w.calls.push({ path, body });
+      // The commands read the track (kind, words, files rule) first; `track: false` leaves /me/track to w.reply.
+      if (path === '/me/track' && track) return structuredClone(track);
       if (path.startsWith('/me/track/builds/')) { w.polls++; if (w.polls >= w.cancelAfter) w.cancel(); }
       const r = w.reply(path, body);
       if (r instanceof Error) throw r;
@@ -80,7 +87,7 @@ test('both commands are registered under their ids', async () => {
   assert.equal(context.subscriptions.length, 4);
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const declared = manifest.contributes.commands.filter(c => c.command.startsWith('hypeproof-chat.track.'));
-  assert.deepEqual(declared.map(c => [c.command, c.title, c.enablement]), [['hypeproof-chat.track.start', 'HypeProof: 게임 만들기 시작', undefined], ['hypeproof-chat.track.build', 'HypeProof: Foundry로 검증하기', undefined],
+  assert.deepEqual(declared.map(c => [c.command, c.title, c.enablement]), [['hypeproof-chat.track.start', 'HypeProof: 만들기 시작', undefined], ['hypeproof-chat.track.build', 'HypeProof: Foundry로 검증하기', undefined],
     ['hypeproof-chat.track.reset', 'HypeProof: 고른 카드 다시 고르기', undefined], ['hypeproof-chat.track.package', 'HypeProof: 검증된 데모 패키지 만들기', undefined]]);
   // Gated by Service state (the start page's track block), not a setting: hidden from every menu.
   const entries = Object.values(manifest.contributes.menus).flat().filter(m => m.command?.startsWith('hypeproof-chat.track.'));
@@ -101,7 +108,7 @@ test('start: writes the template only after 만들기, keeps an existing file, a
   assert.equal(await readFile(join(w.root, 'game/choices.lua'), 'utf8'), 'return {}\n');
   const done = w.dialogs.at(-1);
   assert.match(done.text, /4개를 만들었어요/); assert.match(done.text, /1개는 그대로/); assert.match(done.text, /love \./);
-  assert.deepEqual(w.calls.map(c => c.path), ['/me/track/template']);
+  assert.deepEqual(w.calls.map(c => c.path), ['/me/track', '/me/track/template']);
 });
 
 test('start: 취소, a folder refusal, 409 picks_incomplete, no folder and no account write nothing', async () => {
@@ -124,7 +131,7 @@ test('start: 취소, a folder refusal, 409 picks_incomplete, no folder and no ac
   none.w.reply = () => TEMPLATE;
   await none.w.run('hypeproof-chat.track.start');
   assert.match(none.w.dialogs.at(-1).text, /폴더를 먼저 열어/);
-  assert.equal(none.w.calls.length, 0);
+  assert.equal(none.w.calls.length, 0, 'no folder: not even the track is read');
   const fallback = await fixture({ folder: false });
   fallback.w.reply = () => TEMPLATE; fallback.w.answer = () => '만들기';
   await fallback.w.run('hypeproof-chat.track.start');
@@ -154,7 +161,7 @@ test('build: sends only the game files after 보내기, waits, refreshes the sta
   const post = w.calls.find(c => c.path === '/me/track/builds');
   assert.deepEqual(Object.keys(post.body.files), ['conf.lua', 'game/core.lua', 'game/rewards/slot.lua', 'main.lua']);
   assert.match(post.body.request_id, /^[A-Za-z0-9_-]{8,64}$/);
-  assert.deepEqual(w.calls.slice(1).map(c => c.path), ['/me/track/builds/tb_abc123', '/me/track/builds/tb_abc123', '/me/track/builds/tb_abc123']);
+  assert.deepEqual(w.calls.slice(2).map(c => c.path), ['/me/track/builds/tb_abc123', '/me/track/builds/tb_abc123', '/me/track/builds/tb_abc123']);
   assert.equal(w.progress.cancellable, true);
   assert.equal(w.refreshed, 1);
   assert.match(w.dialogs.at(-1).text, /통과했어요.*질문 카드/);
@@ -166,13 +173,13 @@ test('build: 취소 sends nothing; missing core sends nothing; a Service refusal
   const cancel = await fixture({ files: GAME });
   cancel.w.reply = () => { throw new Error('must not send'); }; cancel.w.answer = () => '취소';
   await cancel.w.run('hypeproof-chat.track.build');
-  assert.equal(cancel.w.calls.length, 0);
+  assert.deepEqual(cancel.w.calls.map(c => c.path), ['/me/track'], '취소 sends nothing (the track is only read)');
   const missing = await fixture({ files: { 'main.lua': 'x', 'sim/core.lua': 'x' } });
   missing.w.answer = () => '보내기';
   await missing.w.run('hypeproof-chat.track.build');
   assert.equal(missing.w.dialogs.some(d => d.modal), false);
-  assert.match(missing.w.dialogs.at(-1).text, /main\.lua와 game\/core\.lua/);
-  assert.equal(missing.w.calls.length, 0);
+  assert.match(missing.w.dialogs.at(-1).text, /main\.lua, game\/core\.lua 파일이 있어야 보낼 수 있어요\. 먼저 "게임 만들기 시작"으로/);
+  assert.deepEqual(missing.w.calls.map(c => c.path), ['/me/track']);
   const limit = await fixture({ files: GAME });
   limit.w.reply = () => new limit.api.AccountError('build_limit', 'x'); limit.w.answer = d => (d.modal ? '보내기' : undefined);
   await limit.w.run('hypeproof-chat.track.build');
@@ -207,13 +214,13 @@ test('reset: 다시 고르기 clears the choices after the modal and reads the c
   assert.equal(modal.text, '고른 카드를 지우고 다시 고를까요?');
   assert.equal(modal.detail, '만든 게임 파일과 검증 기록은 그대로예요.');
   assert.deepEqual(modal.buttons, ['다시 고르기', '취소']);
-  assert.deepEqual(w.calls, [{ path: '/me/track/reset', body: {} }]);
+  assert.deepEqual(w.calls, [{ path: '/me/track', body: undefined }, { path: '/me/track/reset', body: {} }]);
   assert.equal(w.refreshed, 1);
   assert.match(w.dialogs.at(-1).text, /다시 골라 주세요/);
   const cancel = await fixture();
   cancel.w.reply = () => { throw new Error('must not send'); }; cancel.w.answer = () => '취소';
   await cancel.w.run('hypeproof-chat.track.reset');
-  assert.equal(cancel.w.calls.length, 0);
+  assert.deepEqual(cancel.w.calls.map(c => c.path), ['/me/track'], '취소 sends nothing');
   assert.equal(cancel.w.refreshed, 0);
 });
 
@@ -222,7 +229,7 @@ const trackWith = (digest, status = 'passed') => ({ track: { schema: 'track-stat
   slots: [], builds: [{ id: 'tb_abc123', status, receipt: status === 'passed' ? { ok: true, verify: { source_digest: digest, gates: [] } } : null }] } });
 
 test('package: the verified code writes dist/<folder>-demo.love after 만들기, never over an existing file', async () => {
-  const { w, api } = await fixture({ files: { ...SENT, 'game/notes.txt': 'not part of the game' } });
+  const { w, api } = await fixture({ files: { ...SENT, 'game/notes.txt': 'not part of the game' }, track: false });
   const digest = api.sourceDigest(SENT);
   w.reply = path => (path === '/me/track' ? trackWith(digest) : new Error('unexpected'));
   w.answer = d => (d.modal ? '만들기' : undefined);
@@ -239,7 +246,7 @@ test('package: the verified code writes dist/<folder>-demo.love after 만들기,
 });
 
 test('package: code changed since verification writes nothing and offers Foundry로 검증하기; no passed build writes nothing', async () => {
-  const { w, api } = await fixture({ files: { ...SENT, 'game/core.lua': 'k2\n' } });
+  const { w, api } = await fixture({ files: { ...SENT, 'game/core.lua': 'k2\n' }, track: false });
   w.reply = () => trackWith(api.sourceDigest(SENT));
   w.answer = d => (d.modal ? '만들기' : 'Foundry로 검증하기');
   await w.run('hypeproof-chat.track.package');
@@ -248,13 +255,60 @@ test('package: code changed since verification writes nothing and offers Foundry
   assert.deepEqual(w.dialogs.at(-1).buttons, ['Foundry로 검증하기']);
   assert.deepEqual(w.executed, ['hypeproof-chat.track.build']);
   assert.equal((await readdir(w.root)).includes('dist'), false, 'nothing written');
-  const failed = await fixture({ files: SENT });
+  const failed = await fixture({ files: SENT, track: false });
   failed.w.reply = () => trackWith(null, 'failed'); failed.w.answer = () => '만들기';
   await failed.w.run('hypeproof-chat.track.package');
   assert.match(failed.w.dialogs.at(-1).text, /통과한 빌드가 없어요/);
   assert.equal((await readdir(failed.w.root)).includes('dist'), false);
-  const cancel = await fixture({ files: SENT });
+  const cancel = await fixture({ files: SENT, track: false });
   cancel.w.reply = () => trackWith(cancel.api.sourceDigest(SENT)); cancel.w.answer = () => '취소';
   await cancel.w.run('hypeproof-chat.track.package');
   assert.equal((await readdir(cancel.w.root)).includes('dist'), false, '취소 writes nothing');
 });
+
+// The same commands for the other three kinds: every sentence names the track's thing and its own files.
+const KIND_TEMPLATE = {
+  'static-site': { 'index.html': '<!doctype html>', 'style.css': 'body{}', 'script.js': '', 'clinic.js': 'export default {}', 'choices.js': 'export default {}', 'track.json': '{}\n' },
+  'agent-spec': { 'SKILL.md': '# 홍보', 'rules.md': '- 과장 금지', 'choices.json': '{}', 'examples/01-memo-blog.md': '예시', 'track.json': '{}\n' },
+  'knowledge-dashboard': { 'index.html': '<!doctype html>', 'style.css': 'body{}', 'dashboard.js': '', 'knowledge.js': '', 'choices.js': '', 'track.json': '{}\n' },
+};
+for (const [kind, files] of Object.entries(KIND_TEMPLATE)) {
+  const t = KINDS[kind], thing = t.labels.thing;
+  test(`${kind}: start and build speak of the ${thing}, send only its files, and offer no demo package`, async () => {
+    const { w } = await fixture({ track: stateFor(kind) });
+    w.reply = path => (path === '/me/track/template' ? { schema: 'track-template/1', pack: { id: t.id, version: t.version, digest: 'd' }, files } : new Error('unexpected ' + path));
+    w.answer = d => (d.modal ? '만들기' : undefined);
+    await w.run('hypeproof-chat.track.start');
+    const n = Object.keys(files).length;
+    assert.equal(w.dialogs.find(d => d.modal).text, `${thing} 파일 ${n}개를 이 폴더에 만들까요?`);
+    assert.match(w.dialogs.at(-1).text, new RegExp(`^${thing} 파일 ${n}개를 만들었어요\\.`));
+    assert.doesNotMatch(w.dialogs.at(-1).text, /love|게임/, 'no game words for this kind');
+    // Build: the folder now holds the template plus files this kind never sends.
+    await writeFile(join(w.root, 'notes.txt'), 'not sent'); await mkdir(join(w.root, '.git')); await writeFile(join(w.root, '.git', 'config'), 'x');
+    const sent = Object.keys(files).filter(p => p !== 'track.json').sort();
+    w.dialogs.length = 0; w.calls.length = 0;
+    const states = ['queued', 'passed'];
+    w.reply = path => (path === '/me/track/builds' ? { id: 'tb_k1', status: 'queued' } : { id: 'tb_k1', status: states.shift(), receipt: { ok: true } });
+    w.answer = d => (d.modal ? '보내기' : undefined);
+    await w.run('hypeproof-chat.track.build');
+    const modal = w.dialogs.find(d => d.modal);
+    assert.match(modal.text, new RegExp(`^${thing} 파일 ${sent.length}개\\(1KB\\)를 HypeProof Foundry로 보내 검증할까요\\?$`));
+    for (const p of sent) assert.ok(modal.detail.includes('· ' + p), `the modal lists ${p}`);
+    assert.deepEqual(Object.keys(w.calls.find(c => c.path === '/me/track/builds').body.files), sent, 'only the files the rule allows; never track.json, notes or .git');
+    // A missing required file names this kind's files and start label.
+    const missing = await fixture({ track: stateFor(kind), files: { [t.files.required[1]]: 'x' } });
+    await missing.w.run('hypeproof-chat.track.build');
+    assert.equal(missing.w.dialogs.at(-1).text, `이 폴더에 ${t.files.required.join(', ')} 파일이 있어야 보낼 수 있어요. 먼저 "${t.labels.start}"으로 파일을 만들어 주세요.`);
+    // Package: not this kind's, whatever the build says.
+    const pkg = await fixture({ track: stateFor(kind, { builds: [{ id: 'tb_k1', status: 'passed', receipt: { ok: true, verify: { source_digest: 'sha256:' + 'a'.repeat(64) } } }] }), files });
+    pkg.w.answer = () => '만들기';
+    await pkg.w.run('hypeproof-chat.track.package');
+    assert.match(pkg.w.dialogs.at(-1).text, /데모 패키지가 없어요/);
+    assert.equal((await readdir(pkg.w.root)).includes('dist'), false);
+    // Reset speaks of the same thing.
+    const reset = await fixture({ track: stateFor(kind) });
+    reset.w.answer = () => '취소';
+    await reset.w.run('hypeproof-chat.track.reset');
+    assert.equal(reset.w.dialogs[0].detail, `만든 ${thing} 파일과 검증 기록은 그대로예요.`);
+  });
+}

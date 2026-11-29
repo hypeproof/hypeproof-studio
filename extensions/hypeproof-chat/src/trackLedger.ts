@@ -4,14 +4,18 @@
 // rule holds. Pure: no vscode and no node import, so the webview imports the same parsing and number rules.
 import type { ApprovalIdentity } from './memberApproval';
 
-// '배' is the Service's unit for ROAS (광고비 대비 매출); the list follows hypeproof-foundry's game pack ledger section.
-export const LEDGER_UNITS = ['원', '$', '%', '명', '개', '회', '배'] as const;
+// '배' is the Service's unit for ROAS (광고비 대비 매출); '건' and '분' are the homepage, agent and dashboard
+// tracks' (문의 건, 아낀 분). The list follows the four hypeproof-foundry packs' ledger sections.
+export const LEDGER_UNITS = ['원', '$', '%', '명', '개', '회', '배', '건', '분'] as const;
 /** The field whose help text is the model's fee note (the pack's `platform_fee`). */
 export const FEE_FIELD = 'platform_fee';
+/** The game track's two models; other tracks bring their own ids (clinic_site, promo_agent, internal, client). */
 export const LEDGER_MODELS = ['premium', 'free_ads'] as const;
 export type LedgerUnit = (typeof LEDGER_UNITS)[number];
-export type LedgerModelId = (typeof LEDGER_MODELS)[number];
-export interface LedgerModel { id: LedgerModelId; name: string; feeRate: number; feeNote: string | null }
+/** A model id the ledger itself declares (`models[].id`); fields and entries may name only those. */
+export type LedgerModelId = string;
+/** `feeRate`/`feeNote` exist for sales models (the game track) only. */
+export interface LedgerModel { id: LedgerModelId; name: string; feeRate: number | null; feeNote: string | null }
 export interface LedgerField { id: string; label: string; unit: LedgerUnit; models: LedgerModelId[]; required: boolean }
 export interface LedgerDerivedSpec { id: string; label: string; unit: LedgerUnit }
 export interface LedgerReference { metric: string; value: number | string; source: string; url: string | null }
@@ -38,7 +42,7 @@ const text = (v: unknown, max: number): v is string => typeof v === 'string' && 
 const ID = /^[a-z][a-z0-9_]{0,63}$/;
 const WEEK = /^(\d{4})-W(\d{2})$/;
 const unit = (v: unknown): v is LedgerUnit => (LEDGER_UNITS as readonly unknown[]).includes(v);
-const model = (v: unknown): v is LedgerModelId => (LEDGER_MODELS as readonly unknown[]).includes(v);
+const model = (v: unknown): v is LedgerModelId => typeof v === 'string' && ID.test(v);
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const fail = (what: string): never => { throw new Error('Invalid ledger: ' + what); };
 
@@ -88,28 +92,33 @@ export function parseLedger(v: unknown): LedgerView | null {
       || !Array.isArray(l.models) || !Array.isArray(l.fields) || !Array.isArray(l.derived) || !Array.isArray(l.references) || !Array.isArray(l.entries)
       || l.models.length > 4 || l.fields.length > 40 || l.derived.length > 20 || l.references.length > 40 || l.entries.length > 260) fail('shape');
   const models: LedgerModel[] = l.models.map((m: unknown) => {
-    if (!record(m) || !model(m.id) || !text(m.name, 100) || !finite(m.fee_rate) || m.fee_rate < 0 || m.fee_rate >= 1 || !(m.fee_note === undefined || m.fee_note === null || text(m.fee_note, 300))) fail('model');
+    if (!record(m) || !model(m.id) || !text(m.name, 100) || !(m.fee_rate === undefined || m.fee_rate === null || (finite(m.fee_rate) && m.fee_rate >= 0 && m.fee_rate < 1))
+        || !(m.fee_note === undefined || m.fee_note === null || text(m.fee_note, 300))) fail('model');
     const x = m as Record<string, any>;
-    return { id: x.id, name: x.name, feeRate: x.fee_rate, feeNote: typeof x.fee_note === 'string' ? x.fee_note : null };
+    return { id: x.id, name: x.name, feeRate: finite(x.fee_rate) ? x.fee_rate : null, feeNote: typeof x.fee_note === 'string' ? x.fee_note : null };
   });
+  const declared = new Set(models.map(m => m.id)), known = (v: unknown): v is LedgerModelId => typeof v === 'string' && declared.has(v);
+  if (!(l.model === null || known(l.model))) fail('model');
   const fields: LedgerField[] = l.fields.map((f: unknown) => {
-    if (!record(f) || !text(f.id, 64) || !ID.test(f.id) || !text(f.label, 100) || !unit(f.unit) || !Array.isArray(f.models) || !f.models.length || !f.models.every(model)
+    if (!record(f) || !text(f.id, 64) || !ID.test(f.id) || !text(f.label, 100) || !unit(f.unit) || !Array.isArray(f.models) || !f.models.length || !f.models.every(known)
         || !(f.required === undefined || typeof f.required === 'boolean')) fail('field');
     const x = f as Record<string, any>;
     return { id: x.id, label: x.label, unit: x.unit, models: [...x.models], required: x.required === true };
   });
+  // `formula` and `digits` on a derived item are the Service's (it computes); they are read past, not used.
   const derived: LedgerDerivedSpec[] = l.derived.map((d: unknown) => {
     if (!record(d) || !text(d.id, 64) || !ID.test(d.id) || !text(d.label, 100) || !unit(d.unit)) fail('derived');
     return { id: (d as any).id, label: (d as any).label, unit: (d as any).unit };
   });
   const references: LedgerReference[] = l.references.map((r: unknown) => {
-    if (!record(r) || !text(r.metric, 64) || !(finite(r.value) || text(r.value, 100)) || !text(r.source, 200) || !(r.url === undefined || r.url === null || (text(r.url, 500) && /^https:\/\//.test(r.url)))) fail('reference');
+    if (!record(r) || !text(r.metric, 64) || !(finite(r.value) || text(r.value, 300)) || !text(r.source, 300) || !(r.url === undefined || r.url === null || (text(r.url, 500) && /^https:\/\//.test(r.url)))) fail('reference');
     const x = r as Record<string, any>;
     return { metric: x.metric, value: x.value, source: x.source, url: typeof x.url === 'string' ? x.url : null };
   });
   if (new Set(models.map(m => m.id)).size !== models.length || new Set(fields.map(f => f.id)).size !== fields.length) fail('duplicate ids');
   const fieldIds = new Set(fields.map(f => f.id)), derivedIds = new Set(derived.map(d => d.id));
   const entries = (l.entries as unknown[]).map(e => parseEntry(e, fieldIds, derivedIds));
+  if (!entries.every(e => declared.has(e.model))) fail('entry model');
   return { title: l.pack.title, model: l.model, currentWeek: l.current_week, models, fields, derived, references, entries };
 }
 
@@ -138,12 +147,17 @@ export function formValues(fields: LedgerField[], raw: Record<string, string | u
   return { values, errors };
 }
 
-/** The last `n` entries' 남는 돈 (`derived.net`), oldest first, on one scale (`pct` of the largest absolute value). */
-export function trend(entries: LedgerEntry[], n = 8): { week: string; label: string; net: number | null; sign: 'positive' | 'negative' | 'zero' | 'none'; pct: number }[] {
+/** The trend's number: 남는 돈 (`net`) where the track has it (the game), else the track's first derived number. */
+export const trendMetric = (ledger: LedgerView): string | null => ledger.derived.some(d => d.id === 'net') ? 'net' : ledger.derived[0]?.id ?? null;
+/**
+ * The last `n` entries' `metric` (남는 돈 by default), oldest first, on one scale (`pct` of the largest absolute
+ * value). `net` is the metric's value.
+ */
+export function trend(entries: LedgerEntry[], n = 8, metric = 'net'): { week: string; label: string; net: number | null; sign: 'positive' | 'negative' | 'zero' | 'none'; pct: number }[] {
   const last = [...entries].sort((a, b) => (a.week < b.week ? -1 : a.week > b.week ? 1 : 0)).slice(-n);
-  const max = Math.max(0, ...last.map(e => Math.abs(e.derived.net ?? 0)));
+  const max = Math.max(0, ...last.map(e => Math.abs(e.derived[metric] ?? 0)));
   return last.map(e => {
-    const net = e.derived.net ?? null;
+    const net = e.derived[metric] ?? null;
     return { week: e.week, label: e.week.slice(5), net, sign: net === null ? 'none' : net > 0 ? 'positive' : net < 0 ? 'negative' : 'zero', pct: net === null || max === 0 ? 0 : Math.round(Math.abs(net) / max * 100) };
   });
 }

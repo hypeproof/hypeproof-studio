@@ -19,7 +19,7 @@ async function main(){
  const block=()=>document.querySelector('[data-testid="track-block"]');
  const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('[data-testid="track-block"] button')].find(b=>b.textContent===label)!;
  const base:any={checking:false,version:'test',account:{status:'signedIn',account:{id:'account-a',display_name:'테스트 사용자',email:'fixture@example.test'},passes:[]},questionCard:{status:'ready',card:null,binding:'b',busy:false}};
- const incomplete={title:'슬롯 디펜스',stage:'S1',stageName:null,complete:false,chosen:[{slot:'reward',question:'보상은 어떻게 터질까요?',name:'파친코'}],latestBuild:null};
+ const incomplete={title:'슬롯 디펜스',kind:'game-love2d',labels:{thing:'게임',start:'게임 만들기 시작',build:'Foundry로 검증하기',package:'데모 패키지 만들기'},files:{allowed:'^(conf\\.lua|main\\.lua|game/[a-z0-9_]+(/[a-z0-9_]+)*\\.lua)$',required:['main.lua','game/core.lua'],maxFiles:64,maxBytes:262144},stage:'S1',stageName:null,complete:false,chosen:[{slot:'reward',question:'보상은 어떻게 터질까요?',name:'파친코'}],latestBuild:null};
  try {
   await act(async()=>root.render(<StartPage/>));
   await update({...base,track:null});

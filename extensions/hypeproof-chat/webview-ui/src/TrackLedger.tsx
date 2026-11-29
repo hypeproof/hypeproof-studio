@@ -1,9 +1,10 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import {
-  FEE_FIELD, entryFor, fieldsFor, formatAmount, formValues, recentWeeks, referencesFor, trend,
+  FEE_FIELD, entryFor, fieldsFor, formatAmount, formValues, recentWeeks, referencesFor, trend, trendMetric,
   type LedgerEntry, type LedgerModelId, type LedgerState, type LedgerUnit, type LedgerView,
 } from '../../src/trackLedger';
 import type { StartRequest } from '../../src/startPageProtocol';
+import { objectParticle } from '../../src/trackState';
 import './trackLedger.css';
 
 const toRaw = (values: Record<string, number> | undefined): Record<string, string> =>
@@ -17,14 +18,16 @@ function derivedLines(l: LedgerView, entry: LedgerEntry) {
 }
 
 /**
- * REQ-STUDIO-TRACK-LEDGER — 숫자 장부: one week's numbers for the chosen sales model, the Service's derived
- * numbers and the questions its rules raised, the last eight weeks of 남는 돈, and public reference numbers.
+ * REQ-STUDIO-TRACK-LEDGER — 숫자 장부: one week's numbers for the chosen model, the Service's derived numbers
+ * and the questions its rules raised, the last eight weeks of the track's main number (남는 돈 for the game, else
+ * its first derived number), and public reference numbers. Generic over the four tracks' ledgers.
  * Nothing is sent before 저장; the host checks the week, model and values again.
  */
 export function TrackLedger({state, post}: {state: LedgerState; post: (message: StartRequest) => void}) {
   const l = state.ledger;
   const [week, setWeek] = useState(l.currentWeek);
-  const [model, setModel] = useState<LedgerModelId | null>(entryFor(l, l.currentWeek)?.model ?? l.model);
+  // One model (the homepage and agent tracks) is chosen for the maker; two wait for a choice.
+  const [model, setModel] = useState<LedgerModelId | null>(entryFor(l, l.currentWeek)?.model ?? l.model ?? (l.models.length === 1 ? l.models[0]!.id : null));
   const [raw, setRaw] = useState<Record<string, string>>(() => toRaw(entryFor(l, l.currentWeek)?.values));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const chooseWeek = (w: string) => { const e = entryFor(l, w); setWeek(w); setRaw(toRaw(e?.values)); if (e) setModel(e.model); setErrors({}); };
@@ -42,18 +45,20 @@ export function TrackLedger({state, post}: {state: LedgerState; post: (message: 
     setErrors(r.errors);
     if (!Object.keys(r.errors).length) post({type: 'ledgerSave', week, model, values: r.values});
   };
-  const bars = trend(l.entries, 8), netUnit = unitOf(l, 'net');
+  const metric = trendMetric(l), bars = metric ? trend(l.entries, 8, metric) : [], metricUnit = metric ? unitOf(l, metric) : '원', metricLabel = metric ? labelOf(l, metric) : '';
+  // Sales models carry a fee rate (the game); the other tracks' models are ways of running the thing.
+  const choiceWord = l.models.some(m => m.feeRate !== null) ? '판매 방식' : '운영 방식';
   const refs = model ? referencesFor(l, model) : [];
   const saved = state.saved;
   return <details className="studio-ledger" data-testid="track-ledger">
     <summary>숫자 장부</summary>
-    <p className="studio-card-description">출시 뒤 한 주의 숫자를 적으면 남는 돈을 계산해 드려요. 저장을 누르기 전에는 아무것도 보내지 않아요.</p>
-    <p className="studio-ledger-heading">판매 방식</p>
-    <div className="studio-question-choices" role="group" aria-label="판매 방식">
+    <p className="studio-card-description">출시 뒤 한 주의 숫자를 적으면 {metricLabel ? `${metricLabel}${objectParticle(metricLabel)}` : '결과를'} 계산해 드려요. 저장을 누르기 전에는 아무것도 보내지 않아요.</p>
+    <p className="studio-ledger-heading">{choiceWord}</p>
+    <div className="studio-question-choices" role="group" aria-label={choiceWord}>
       {l.models.map(m => <button key={m.id} aria-pressed={model === m.id} disabled={state.busy} onClick={() => { setModel(m.id); setErrors({}); }}>{m.name}</button>)}
     </div>
-    {chosen?.feeNote && !fields.some(f => f.id === FEE_FIELD) && <p className="studio-help" data-testid="ledger-fee-note">수수료 {Math.round(chosen.feeRate * 100)}% · {chosen.feeNote}</p>}
-    {!model && <p className="studio-card-description" data-testid="ledger-choose-model">판매 방식을 먼저 골라 주세요. 고르면 적을 숫자가 나와요.</p>}
+    {chosen?.feeNote && !fields.some(f => f.id === FEE_FIELD) && <p className="studio-help" data-testid="ledger-fee-note">{chosen.feeRate !== null ? `수수료 ${Math.round(chosen.feeRate * 100)}% · ` : ''}{chosen.feeNote}</p>}
+    {!model && <p className="studio-card-description" data-testid="ledger-choose-model">{choiceWord}{objectParticle(choiceWord)} 먼저 골라 주세요. 고르면 적을 숫자가 나와요.</p>}
     {model && <div className="studio-ledger-form" data-testid="ledger-form">
       <label className="studio-ledger-field">주
         <select value={week} disabled={state.busy} onChange={e => chooseWeek(e.target.value)}>
@@ -89,13 +94,13 @@ export function TrackLedger({state, post}: {state: LedgerState; post: (message: 
       {saved.signals.length > 0 && <p className="studio-help">걸린 것은 시작 화면의 질문 카드로도 와요.</p>}
     </div>}
     {bars.length > 0 && <div className="studio-ledger-trend-wrap">
-      <p className="studio-ledger-heading">최근 남는 돈</p>
-      <ol className="studio-ledger-trend" data-testid="ledger-trend" aria-label="최근 남는 돈">
+      <p className="studio-ledger-heading">최근 {metricLabel}</p>
+      <ol className="studio-ledger-trend" data-testid="ledger-trend" aria-label={`최근 ${metricLabel}`}>
         {bars.map(b => <li key={b.week} data-sign={b.sign}>
           <span className="studio-ledger-half studio-ledger-up">{b.sign === 'positive' && <span className="studio-ledger-bar" style={{'--ledger-bar': b.pct} as CSSProperties} />}</span>
           <span className="studio-ledger-half studio-ledger-down">{b.sign === 'negative' && <span className="studio-ledger-bar" style={{'--ledger-bar': b.pct} as CSSProperties} />}</span>
           <span className="studio-ledger-week">{b.label}</span>
-          <span className="studio-ledger-amount">{b.net === null ? '계산 안 됨' : formatAmount(b.net, netUnit)}</span>
+          <span className="studio-ledger-amount">{b.net === null ? '계산 안 됨' : formatAmount(b.net, metricUnit)}</span>
         </li>)}
       </ol>
     </div>}

@@ -29,7 +29,7 @@ async function main(){
   derived:[{id:'fee',label:'수수료',unit:'원'},{id:'net',label:'남는 돈',unit:'원'},{id:'net_ratio_pct',label:'남는 비율',unit:'%'},{id:'roas',label:'광고 수익률',unit:'%'}],
   references:[{metric:'roas',value:150,source:'개발자 A 공개 회고',url:'https://example.com/a'}],entries:[]};
  const ledgerState=(l:any,extra:any={})=>({ledger:parseLedger({ledger:l}),busy:false,...extra});
- const track=(status:string|null)=>({title:'슬롯 디펜스',stage:'S3',stageName:null,complete:true,chosen:[],latestBuild:status?{id:'tb_1',status,sourceDigest:null}:null});
+ const track=(status:string|null)=>({title:'슬롯 디펜스',kind:'game-love2d',labels:{thing:'게임',start:'게임 만들기 시작',build:'Foundry로 검증하기',package:'데모 패키지 만들기'},files:{allowed:'^(conf\\.lua|main\\.lua|game/[a-z0-9_]+(/[a-z0-9_]+)*\\.lua)$',required:['main.lua','game/core.lua'],maxFiles:64,maxBytes:262144},stage:'S3',stageName:null,complete:true,chosen:[],latestBuild:status?{id:'tb_1',status,sourceDigest:null}:null});
  const base:any={checking:false,version:'test',account:{status:'signedIn',account:{id:'account-a',display_name:'테스트 사용자',email:'fixture@example.test'},passes:[]},questionCard:{status:'ready',card:null,binding:'b',busy:false}};
  try {
   await act(async()=>root.render(<StartPage/>));

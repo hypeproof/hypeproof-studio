@@ -1,11 +1,31 @@
 // REQ-STUDIO-TRACK-START / -BUILD / -RESET / -PACKAGE — the start page's track block (hypeproof-service
 // routes/tracks.ts `GET /v1/me/track`, `track-state/1`). The block is drawn only while the Service returns
-// a track for the signed-in account; a null track, an error or another account draws nothing. Pure: no
-// vscode and no node import, so the webview can import its types.
+// a track for the signed-in account; a null track, an error or another account draws nothing. The block is
+// generic over the track's kind (a game, a clinic homepage, a promotion agent, a knowledge dashboard): its
+// words come from `labels`, and the files a build may carry from `files`. Pure: no vscode and no node import,
+// so the webview can import its types.
 import type { ApprovalIdentity } from './memberApproval';
+
+/** The four builder tracks' kinds; another kind still draws the generic block. */
+export const TRACK_KINDS = ['game-love2d', 'static-site', 'agent-spec', 'knowledge-dashboard'] as const;
+export interface TrackLabels { thing: string; start: string; build: string; package: string | null }
+/** `files.allowed` is the Service's regex source (compiled, anchored, in trackGame.ts `compileFileRule`). */
+export interface TrackFileRule { allowed: string; required: string[]; maxFiles: number; maxBytes: number }
+/** A Service from before kinds (no `kind`, `labels` or `files`) served only the game track. */
+export const GAME_LABELS: TrackLabels = { thing: '게임', start: '게임 만들기 시작', build: 'Foundry로 검증하기', package: '데모 패키지 만들기' };
+export const GAME_FILE_RULE: TrackFileRule = { allowed: '^(conf\\.lua|main\\.lua|game/[a-z0-9_]+(/[a-z0-9_]+)*\\.lua)$', required: ['main.lua', 'game/core.lua'], maxFiles: 64, maxBytes: 256 * 1024 };
+
+/** The Korean object particle for a word: 게임을, 홈페이지를. */
+export function objectParticle(word: string): string {
+  const last = word.charCodeAt(word.length - 1);
+  return last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 !== 0 ? '을' : '를';
+}
 
 export interface TrackView {
   title: string;
+  kind: string;
+  labels: TrackLabels;
+  files: TrackFileRule;
   stage: string;
   /** The stage's name from the pack (`stage_name`), when the Service sends one. */
   stageName: string | null;
@@ -14,6 +34,24 @@ export interface TrackView {
   chosen: { slot: string; question: string; name: string }[];
   /** REQ-STUDIO-TRACK-PACKAGE — the newest build only (builds[0]); `sourceDigest` is its receipt's `verify.source_digest`. */
   latestBuild: { id: string; status: 'queued' | 'leased' | 'passed' | 'failed'; sourceDigest: string | null } | null;
+  /** REQ-STUDIO-TRACK-RETRO — the pack's closing retrospective, sent once the maker has a passed build; else null. */
+  retro: TrackRetro | null;
+}
+export interface TrackRetro { name: string; intro: string; lessons: { id: string; title: string; saw: string; ask: string }[] }
+const RETRO_TEXT = 600, RETRO_LESSONS = 20;
+
+/**
+ * `retro` read tolerantly: absent, null or malformed (a bad id, an empty or over-long string, more than 20
+ * lessons) is no retro. A bad retro never hides the rest of the track.
+ */
+export function parseRetro(v: unknown): TrackRetro | null {
+  if (!record(v) || !text(v.name, RETRO_TEXT) || !text(v.intro, RETRO_TEXT) || !Array.isArray(v.lessons) || !v.lessons.length || v.lessons.length > RETRO_LESSONS) return null;
+  const lessons: TrackRetro['lessons'] = [];
+  for (const l of v.lessons) {
+    if (!record(l) || typeof l.id !== 'string' || !/^[a-z][a-z0-9_]*$/.test(l.id) || l.id.length > 64 || !text(l.title, RETRO_TEXT) || !text(l.saw, RETRO_TEXT) || !text(l.ask, RETRO_TEXT)) return null;
+    lessons.push({ id: l.id, title: l.title, saw: l.saw, ask: l.ask });
+  }
+  return new Set(lessons.map(l => l.id)).size === lessons.length ? { name: v.name, intro: v.intro, lessons } : null;
 }
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -39,7 +77,17 @@ export function parseTrack(v: unknown): TrackView | null {
     const digest = record(b.receipt) && record(b.receipt.verify) ? b.receipt.verify.source_digest : undefined;
     latestBuild = { id: b.id, status: b.status as 'queued' | 'leased' | 'passed' | 'failed', sourceDigest: typeof digest === 'string' && /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : null };
   }
-  return { title: t.pack.title, stage: t.stage, stageName: typeof t.stage_name === 'string' ? t.stage_name : null, complete: t.complete, chosen, latestBuild };
+  let kind = 'game-love2d', labels = GAME_LABELS, files = GAME_FILE_RULE;
+  if (t.kind !== undefined) {
+    const l = t.labels as Record<string, unknown> | undefined, f = t.files as Record<string, unknown> | undefined;
+    if (typeof t.kind !== 'string' || !/^[a-z0-9-]{1,40}$/.test(t.kind) || !record(l) || !text(l.thing, 40) || !text(l.start, 60) || !text(l.build, 60) || !(l.package === null || text(l.package, 60))
+        || !record(f) || !text(f.allowed, 500) || !Array.isArray(f.required) || f.required.length > 64 || !f.required.every(r => text(r, 200))
+        || !Number.isInteger(f.max_files) || (f.max_files as number) < 1 || (f.max_files as number) > 256 || !Number.isInteger(f.max_bytes) || (f.max_bytes as number) < 1 || (f.max_bytes as number) > 4 * 1024 * 1024) throw new Error('Invalid track kind');
+    kind = t.kind;
+    labels = { thing: l.thing as string, start: l.start as string, build: l.build as string, package: (l.package as string | null) };
+    files = { allowed: f.allowed as string, required: [...(f.required as string[])], maxFiles: f.max_files as number, maxBytes: f.max_bytes as number };
+  }
+  return { title: t.pack.title, kind, labels, files, stage: t.stage, stageName: typeof t.stage_name === 'string' ? t.stage_name : null, complete: t.complete, chosen, latestBuild, retro: parseRetro(t.retro) };
 }
 
 export interface TrackControllerOptions { identity(): Promise<ApprovalIdentity | undefined>; request(): Promise<unknown>; changed(): void }
