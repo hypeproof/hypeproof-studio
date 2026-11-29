@@ -1,0 +1,316 @@
+{
+ "ledger": {
+  "schema": "track-ledger/1",
+  "pack": {
+   "id": "game-love2d",
+   "title": "게임 창업가 트랙 — LÖVE 로그라이트"
+  },
+  "model": "free_ads",
+  "current_week": "2026-W48",
+  "models": [
+   {
+    "fee_note": "Steam 기본 수수료율 30%로 계산해요. 정산서 금액이 있으면 그 값을 적어 주세요.",
+    "fee_rate": 0.3,
+    "id": "premium",
+    "name": "단품 판매 (Steam)"
+   },
+   {
+    "fee_note": "Google Play 기본 수수료율 15%로 계산해요. 정산서 금액이 있으면 그 값을 적어 주세요.",
+    "fee_rate": 0.15,
+    "id": "free_ads",
+    "name": "무료 + 광고 (모바일)"
+   }
+  ],
+  "fields": [
+   {
+    "id": "gross_revenue",
+    "label": "총매출",
+    "models": [
+     "premium",
+     "free_ads"
+    ],
+    "required": true,
+    "unit": "원"
+   },
+   {
+    "id": "platform_fee",
+    "label": "플랫폼 수수료 (비우면 기본율)",
+    "models": [
+     "premium",
+     "free_ads"
+    ],
+    "unit": "원"
+   },
+   {
+    "id": "tax",
+    "label": "부가세·세금",
+    "models": [
+     "premium",
+     "free_ads"
+    ],
+    "unit": "원"
+   },
+   {
+    "id": "ad_spend",
+    "label": "광고비",
+    "models": [
+     "premium",
+     "free_ads"
+    ],
+    "unit": "원"
+   },
+   {
+    "id": "ai_cost",
+    "label": "AI 비용",
+    "models": [
+     "premium",
+     "free_ads"
+    ],
+    "unit": "원"
+   },
+   {
+    "id": "server_cost",
+    "label": "서버비",
+    "models": [
+     "premium",
+     "free_ads"
+    ],
+    "unit": "원"
+   },
+   {
+    "id": "other_cost",
+    "label": "기타 비용 (등록비 등)",
+    "models": [
+     "premium",
+     "free_ads"
+    ],
+    "unit": "원"
+   },
+   {
+    "id": "units_sold",
+    "label": "판매량",
+    "models": [
+     "premium"
+    ],
+    "unit": "개"
+   },
+   {
+    "id": "wishlists_added",
+    "label": "위시리스트 추가",
+    "models": [
+     "premium"
+    ],
+    "unit": "개"
+   },
+   {
+    "id": "demo_players",
+    "label": "데모 플레이어",
+    "models": [
+     "premium"
+    ],
+    "unit": "명"
+   },
+   {
+    "id": "review_positive_pct",
+    "label": "리뷰 긍정 비율",
+    "models": [
+     "premium"
+    ],
+    "unit": "%"
+   },
+   {
+    "id": "refund_pct",
+    "label": "환불률",
+    "models": [
+     "premium"
+    ],
+    "unit": "%"
+   },
+   {
+    "id": "installs",
+    "label": "설치 수",
+    "models": [
+     "free_ads"
+    ],
+    "unit": "회"
+   },
+   {
+    "id": "dau_avg",
+    "label": "하루 평균 이용자 (DAU)",
+    "models": [
+     "free_ads"
+    ],
+    "unit": "명"
+   },
+   {
+    "id": "d1_retention_pct",
+    "label": "D1 리텐션",
+    "models": [
+     "free_ads"
+    ],
+    "unit": "%"
+   },
+   {
+    "id": "ad_revenue",
+    "label": "광고 매출",
+    "models": [
+     "free_ads"
+    ],
+    "unit": "원"
+   },
+   {
+    "id": "iap_revenue",
+    "label": "인앱 매출",
+    "models": [
+     "free_ads"
+    ],
+    "unit": "원"
+   },
+   {
+    "id": "rewarded_ecpm_usd",
+    "label": "보상형 광고 eCPM",
+    "models": [
+     "free_ads"
+    ],
+    "unit": "$"
+   },
+   {
+    "id": "server_free_tier_pct",
+    "label": "서버 무료 한도 사용률",
+    "models": [
+     "free_ads"
+    ],
+    "unit": "%"
+   }
+  ],
+  "derived": [
+   {
+    "id": "fee",
+    "label": "플랫폼 수수료 (계산)",
+    "unit": "원"
+   },
+   {
+    "id": "net",
+    "label": "남는 돈",
+    "unit": "원"
+   },
+   {
+    "id": "net_ratio_pct",
+    "label": "남는 비율",
+    "unit": "%"
+   },
+   {
+    "id": "roas",
+    "label": "광고비 대비 매출",
+    "unit": "배"
+   },
+   {
+    "id": "cpa",
+    "label": "설치당 광고비",
+    "unit": "원"
+   },
+   {
+    "id": "arpdau",
+    "label": "이용자 1명 하루 매출 (ARPDAU)",
+    "unit": "원"
+   },
+   {
+    "id": "ad_share_pct",
+    "label": "광고 매출 비중",
+    "unit": "%"
+   }
+  ],
+  "references": [
+   {
+    "metric": "net_ratio_pct",
+    "source": "전설의 대장간 후예 (1인 개발, 개발자 영상 설명)",
+    "url": "https://www.youtube.com/watch?v=m5EE54v3QGI",
+    "value": "약 15.5% (두 달 반 1,328만 원 중 206만 원)"
+   },
+   {
+    "metric": "server_free_tier_pct",
+    "source": "전설의 대장간 후예 (1인 개발, 개발자 영상 설명)",
+    "url": "https://www.youtube.com/watch?v=XHMY9Gfd-Lk",
+    "value": "하루 약 1,000명에 무료 한도 7%, 서버비 $0"
+   },
+   {
+    "metric": "d1_retention_pct",
+    "source": "1인 개발 사례 (인디 게임 개발 갤러리, 2023)",
+    "url": "https://gall.dcinside.com/mgallery/board/view/?id=game_dev&no=143299",
+    "value": "20% → 35%로 개선"
+   },
+   {
+    "metric": "cpa",
+    "source": "1인 개발 사례 (인디 게임 개발 갤러리, 2023)",
+    "url": "https://gall.dcinside.com/mgallery/board/view/?id=game_dev&no=143299",
+    "value": "처음 2,000원대 → 800원 → 예산 증액 후 1,200~1,300원"
+   },
+   {
+    "metric": "rewarded_ecpm_usd",
+    "source": "1인 개발 사례 (인디 게임 개발 갤러리, 2023)",
+    "url": "https://gall.dcinside.com/mgallery/board/view/?id=game_dev&no=143299",
+    "value": "$10 → $18 → $20~30"
+   }
+  ],
+  "entries": [
+   {
+    "week": "2026-W45",
+    "model": "free_ads",
+    "values": {
+     "gross_revenue": 1328000,
+     "ad_spend": 650000,
+     "ai_cost": 90000,
+     "tax": 120727,
+     "installs": 700,
+     "dau_avg": 1000,
+     "d1_retention_pct": 31.5,
+     "ad_revenue": 885333,
+     "iap_revenue": 442667,
+     "rewarded_ecpm_usd": 18.4,
+     "server_free_tier_pct": 7
+    },
+    "derived": {
+     "fee": 199200,
+     "net": 268073,
+     "net_ratio_pct": 20.2,
+     "roas": 2.04,
+     "cpa": 929,
+     "arpdau": 190,
+     "ad_share_pct": 66.7
+    },
+    "signals": [
+     {
+      "rule": "d1-below-reference",
+      "question": "D1 리텐션이 참고값 35%보다 낮아요. 첫날 어디서 가장 많이 나갔나요?"
+     }
+    ]
+   },
+   {
+    "week": "2026-W46",
+    "model": "free_ads",
+    "values": {
+     "gross_revenue": 980000,
+     "ad_spend": 0,
+     "dau_avg": 1450,
+     "d1_retention_pct": 36,
+     "server_free_tier_pct": 72.5
+    },
+    "derived": {
+     "fee": 147000,
+     "net": 833000,
+     "net_ratio_pct": 85,
+     "roas": null,
+     "cpa": null,
+     "arpdau": 97,
+     "ad_share_pct": null
+    },
+    "signals": [
+     {
+      "rule": "free-tier-70",
+      "question": "서버 무료 한도를 70% 넘게 쓰고 있어요. 하루 몇 명이 더 오면 돈이 나가기 시작하나요?"
+     }
+    ]
+   }
+  ]
+ }
+}

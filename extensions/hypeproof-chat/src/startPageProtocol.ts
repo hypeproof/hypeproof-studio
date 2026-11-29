@@ -16,6 +16,8 @@ export interface StartState {
   questionCard?: import('./accountCards').QuestionView;
   /** REQ-STUDIO-TRACK-START/-BUILD — present only while the Service returns a track for this account. */
   track?: import('./trackState').TrackView | null;
+  /** REQ-STUDIO-TRACK-LEDGER — present only while the Service returns a track and a ledger. */
+  ledger?: import('./trackLedger').LedgerState | null;
   teamProduct?: import('./teamProductLoop').TeamProductView;
   memberApprovals?: import('./memberApproval').ApprovalView;
   automationsEnabled?: boolean;
@@ -118,6 +120,11 @@ export type StartRequest =
   /** REQ-STUDIO-TRACK-RESET / -PACKAGE — run `hypeproof-chat.track.reset` / `.package` (each asks the maker first). */
   | { type: 'trackReset' }
   | { type: 'trackPackage' }
+  /** REQ-STUDIO-TRACK-LEDGER — read, save or delete one week; open one of the ledger's reference links. */
+  | { type: 'ledgerRefresh' }
+  | { type: 'ledgerSave'; week: string; model: import('./trackLedger').LedgerModelId; values: Record<string, number> }
+  | { type: 'ledgerDelete'; week: string }
+  | { type: 'ledgerLink'; url: string }
   | { type: 'questionCardAct'; binding: string; key: string; action: import('./accountCards').CardAction; answer?: import('./accountCards').CardAnswer }
   | { type: 'memberApprovalRefresh' }
   | { type: 'memberApprovalDecision'; id: string; requestDigest: string; choice: import('./memberApproval').ApprovalChoice }

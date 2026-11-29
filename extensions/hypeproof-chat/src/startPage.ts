@@ -28,6 +28,7 @@ import type { ActivityResume } from './studioNavigation';
 import { MemberApprovalController, parseApprovalPending } from './memberApproval';
 import { AccountCardsController } from './accountCards';
 import { TrackController } from './trackState';
+import { LedgerController } from './trackLedger';
 import { TRACK_BUILD_COMMAND, TRACK_PACKAGE_COMMAND, TRACK_RESET_COMMAND, TRACK_START_COMMAND } from './trackCommands';
 import { TeamProductLoop } from './teamProductLoop';
 import { isChildSeat, childRefusalNow } from "./childProfile";
@@ -129,6 +130,8 @@ export class StartPage {
   private questionCards?: AccountCardsController;
   /** REQ-STUDIO-TRACK-START/-BUILD — the builder track, read next to the question card. */
   private track?: TrackController;
+  /** REQ-STUDIO-TRACK-LEDGER — the number ledger, read with the track (only while there is one). */
+  private ledger?: LedgerController;
   private teamProduct?: TeamProductLoop;
   private memberAccount?: string;
   private memberSession?: string;
@@ -148,6 +151,15 @@ export class StartPage {
     });
     if (accounts?.trackRequest) this.track = new TrackController({
       identity: () => accounts.approvalIdentity(), request: () => accounts.trackRequest('/me/track'),
+      changed: () => { if (this.panel) void this.refresh(); },
+    });
+    if (accounts?.trackRequest) this.ledger = new LedgerController({
+      identity: () => accounts.approvalIdentity(), read: () => accounts.trackRequest('/me/track/ledger'),
+      put: (week, body) => accounts.trackRequest(`/me/track/ledger/${week}`, body, 'PUT'),
+      remove: week => accounts.trackRequest(`/me/track/ledger/${week}`, undefined, 'DELETE'),
+      confirmRemove: async week => (await vscode.window.showWarningMessage(`${week}의 숫자를 지울까요?`, { modal: true, detail: '지운 숫자는 되돌릴 수 없어요. 다른 주의 숫자는 그대로예요.' }, '지우기')) === '지우기',
+      // The Service opens a question card itself when a rule holds for the saved week.
+      saved: () => { void this.questionCards?.refresh(); },
       changed: () => { if (this.panel) void this.refresh(); },
     });
     if (accounts?.productLoopRequest) this.teamProduct = new TeamProductLoop({
@@ -188,7 +200,12 @@ export class StartPage {
   }
 
   /** REQ-STUDIO-TRACK-BUILD — the question card (a finished build's result card) and the track block read again. */
-  async refreshQuestionCards(): Promise<void> { await Promise.all([this.questionCards?.refresh(), this.track?.refresh()]); }
+  async refreshQuestionCards(): Promise<void> { await Promise.all([this.questionCards?.refresh(), this.refreshTrack()]); }
+  /** The track, then its ledger only while the Service returns a track; no track drops the ledger. */
+  private async refreshTrack(): Promise<void> {
+    await this.track?.refresh();
+    if (this.track?.view()) await this.ledger?.refresh(); else this.ledger?.invalidate();
+  }
 
   accountChanged(): void {
     const account = this.accounts?.view();
@@ -196,18 +213,18 @@ export class StartPage {
         || (this.reflectionEntry.waiting && account?.status === 'signedOut' && !account.busy))) this.reflectionEntry = undefined;
     const memberAccount = account?.status === 'signedIn' ? account.account?.id : undefined;
     const changedMember = memberAccount!==this.memberAccount;
-    if(changedMember || !memberAccount) { this.memberAccount=memberAccount; this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.teamProduct?.invalidate(); }
+    if(changedMember || !memberAccount) { this.memberAccount=memberAccount; this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.ledger?.invalidate(); this.teamProduct?.invalidate(); }
     const probe=++this.memberProbe;
     if(memberAccount && this.accounts?.approvalSessionKey) void this.accounts.approvalSessionKey().then(session=>{
       if(probe!==this.memberProbe || this.memberAccount!==memberAccount) return;
       if(session!==this.memberSession || changedMember) {
-        this.memberSession=session; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.teamProduct?.invalidate();
+        this.memberSession=session; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.ledger?.invalidate(); this.teamProduct?.invalidate();
         if(session) void this.memberApprovals?.discover();
         if(session) void this.questionCards?.refresh();
-        if(session) void this.track?.refresh();
+        if(session) void this.refreshTrack();
         if(session) void this.teamProduct?.refresh();
       }
-    }).catch(()=>{ if(probe===this.memberProbe) { this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.teamProduct?.invalidate(); } });
+    }).catch(()=>{ if(probe===this.memberProbe) { this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.ledger?.invalidate(); this.teamProduct?.invalidate(); } });
     if (this.candidate?.accountPass && this.accounts?.view().status === "signedOut") this.candidate = undefined;
     if (this.panel) void this.refresh();
     void this.loadStore().then((changed) => { if (changed && this.panel) return this.refresh(); });
@@ -948,6 +965,7 @@ export class StartPage {
     if (this.memberApprovals) state.memberApprovals = this.memberApprovals.view();
     if (this.questionCards) state.questionCard = this.questionCards.view();
     if (this.track) state.track = this.track.view();
+    if (this.ledger) state.ledger = this.track?.view() ? this.ledger.view() : null;
     if (this.teamProduct) state.teamProduct = this.teamProduct.view();
     if (this.accounts) state.account = this.accounts.view();
     await this.panel?.webview.postMessage({ type: "startState", state });
@@ -994,6 +1012,12 @@ export class StartPage {
     if (msg.type === 'trackStart' || msg.type === 'trackBuild') { if (this.track?.view()?.complete) await vscode.commands.executeCommand(msg.type === 'trackStart' ? TRACK_START_COMMAND : TRACK_BUILD_COMMAND); return; }
     if (msg.type === 'trackReset') { if (this.track?.view()) await vscode.commands.executeCommand(TRACK_RESET_COMMAND); return; }
     if (msg.type === 'trackPackage') { if (this.track?.view()?.latestBuild?.status === 'passed') await vscode.commands.executeCommand(TRACK_PACKAGE_COMMAND); return; }
+    // REQ-STUDIO-TRACK-LEDGER — the controller checks identity, week, model and every value again before a request.
+    if (msg.type === 'ledgerRefresh') { if (this.track?.view()) await this.ledger?.refresh(); return; }
+    if (msg.type === 'ledgerSave') { await this.ledger?.save(msg.week, msg.model, msg.values); return; }
+    if (msg.type === 'ledgerDelete') { await this.ledger?.remove(msg.week); return; }
+    // A reference link opens through the chat's one exit for learner links, and only a link the ledger itself lists.
+    if (msg.type === 'ledgerLink') { if (this.ledger?.view()?.ledger.references.some(r => r.url !== null && r.url === msg.url)) await this.chat.openLearnerLink?.(msg.url); return; }
     if (msg.type === 'openPersonalReflection') { await this.openPersonalReflectionEntry(); return; }
     if (msg.type === 'accountActivate' && this.reflectionEntry) { await this.continuePersonalReflection(msg.passId); return; }
     if (!continuation && !['startReady', 'accountRefresh', 'accountReopen', 'accountCopyLink'].includes(msg.type)) this.reflectionEntry = undefined;

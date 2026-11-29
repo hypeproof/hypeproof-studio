@@ -46,7 +46,10 @@ const timeoutFor = (path: string, body: unknown) => path === '/me/reflection/tur
 /** REQ-STUDIO-SHOW-LINK: the only show-link routes this client calls (hypeproof-service routes/show-links.ts). */
 export const SHOW_LINK_ROUTE = /^\/me\/(?:show-links(?:\/[0-9a-f]{16}\/revoke)?|consents\/show-share)$/;
 /** REQ-STUDIO-TRACK-START/-BUILD: the only builder-track routes this client calls (hypeproof-service routes/tracks.ts). */
-export const TRACK_ROUTE = /^\/me\/track(?:\/template|\/reset|\/builds(?:\/tb_[A-Za-z0-9]{1,64})?)?$/;
+export const TRACK_ROUTE = /^\/me\/track(?:\/template|\/reset|\/builds(?:\/tb_[A-Za-z0-9]{1,64})?|\/ledger(?:\/\d{4}-W\d{2})?)?$/;
+/** REQ-STUDIO-TRACK-LEDGER: one week's numbers; the PUT body is at most 16 KiB. */
+const LEDGER_WEEK_ROUTE = /^\/me\/track\/ledger\/\d{4}-W\d{2}$/;
+export const MAX_LEDGER_BODY_BYTES = 16 * 1024;
 const TRACK_BUILDS_ROUTE = '/me/track/builds';
 /** The two POST routes: a new build, and REQ-STUDIO-TRACK-RESET (clears the answered choices). Every other track route is GET. */
 const TRACK_POSTS = new Set([TRACK_BUILDS_ROUTE, '/me/track/reset']);
@@ -76,6 +79,8 @@ export function safeDeviceUrl(value: unknown, site: string): value is string {
 }
 export class AccountError extends Error {
   code: string;
+  /** REQ-STUDIO-TRACK-LEDGER: a refusal's `problems` list as the Service sent it (parsed by its caller), else undefined. */
+  problems?: unknown[];
   constructor(code: string, message: string) { super(message); this.code = code; }
 }
 /** Web-to-app handoff refusal (Service answers every ticket failure with this one code). */
@@ -125,14 +130,19 @@ export class AccountSession {
     if (!record(body) || typeof body.access_token !== 'string' || typeof body.refresh_token !== 'string' || typeof body.session_id !== 'string' || !Number.isFinite(body.expires_in) || body.expires_in <= 0) throw new AccountError('invalid_response', friendly('invalid_response'));
     return { service: this.options.service, accessToken: body.access_token, refreshToken: body.refresh_token, sessionId: body.session_id, expiresAt: this.now() + body.expires_in * 1000 };
   }
-  private async call(path: string, body?: unknown, token?: string, freeCredential?: string, method?: 'GET'|'POST'|'DELETE', signal?: AbortSignal): Promise<{ status: number; body: any }> {
+  private async call(path: string, body?: unknown, token?: string, freeCredential?: string, method?: 'GET'|'POST'|'PUT'|'DELETE', signal?: AbortSignal): Promise<{ status: number; body: any }> {
     try {
       const r = await this.request(this.options.service.replace(/\/+$/, '') + path, {
         method: method ?? (body === undefined ? 'GET' : 'POST'), headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(freeCredential ? { 'x-hps-free-credential': freeCredential } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutFor(path, body))]) : AbortSignal.timeout(timeoutFor(path, body)),
       });
       const value: any = await r.json();
-      if (!r.ok) { const code = typeof value?.error === 'string' ? value.error : typeof value?.error?.code === 'string' ? value.error.code : `http_${r.status}`; throw new AccountError(code, friendly(code)); }
+      if (!r.ok) {
+        const code = typeof value?.error === 'string' ? value.error : typeof value?.error?.code === 'string' ? value.error.code : `http_${r.status}`;
+        const error = new AccountError(code, friendly(code));
+        if (Array.isArray(value?.problems)) error.problems = value.problems.slice(0, 50);
+        throw error;
+      }
       return { status: r.status, body: value };
     } catch (error) { if (error instanceof AccountError) throw error; throw new AccountError('unavailable', friendly('unavailable')); }
   }
@@ -232,9 +242,9 @@ export class AccountSession {
       throw error;
     }
   }
-  private async authenticated(path: string, body?: unknown): Promise<any> {
+  private async authenticated(path: string, body?: unknown, method?: 'PUT' | 'DELETE'): Promise<any> {
     const token = await this.accessToken(); if (!token) throw new AccountError('unauthorized', friendly('unauthorized'));
-    try { return (await this.call(path, body, token)).body; }
+    try { return (await this.call(path, body, token, undefined, method)).body; }
     catch (e) {
       if (e instanceof AccountError && /^(account_(suspended|deleted|session_revoked)|session_revoked|unauthorized|invalid_token|authentication_required|http_401)$/.test(e.code)) {
         await this.exclusive(async () => { const b = await this.read(); if (b?.accessToken === token) await this.forget(b, e.message); });
@@ -255,8 +265,15 @@ export class AccountSession {
    * track, its template or one build; POST only a new build or a reset, each after the maker approved it.
    * The request body is never logged.
    */
-  async trackRequest(path: string, body?: unknown): Promise<any> {
-    if (!TRACK_ROUTE.test(path) || TRACK_POSTS.has(path) !== (body !== undefined)) throw new Error('Invalid track route');
+  async trackRequest(path: string, body?: unknown, method?: 'PUT' | 'DELETE'): Promise<any> {
+    if (!TRACK_ROUTE.test(path)) throw new Error('Invalid track route');
+    // REQ-STUDIO-TRACK-LEDGER: GET the ledger; PUT (with a body) or DELETE (without) one week. Nothing else takes a method.
+    if (method !== undefined || LEDGER_WEEK_ROUTE.test(path)) {
+      if (!LEDGER_WEEK_ROUTE.test(path) || (method === 'PUT') !== (body !== undefined) || (method !== 'PUT' && method !== 'DELETE')) throw new Error('Invalid track route');
+      if (body !== undefined && new TextEncoder().encode(JSON.stringify(body)).length > MAX_LEDGER_BODY_BYTES) throw new Error('Ledger body too large');
+      return this.authenticated(path, body, method);
+    }
+    if (TRACK_POSTS.has(path) !== (body !== undefined)) throw new Error('Invalid track route');
     return this.authenticated(path, body);
   }
   async refreshView(): Promise<void> {

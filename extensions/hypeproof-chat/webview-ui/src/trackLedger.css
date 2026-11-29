@@ -1,0 +1,33 @@
+/* REQ-STUDIO-TRACK-LEDGER — 숫자 장부 inside the start page's track block. Theme tokens only, so light, dark and
+   high-contrast themes follow the host. A bar's sign is also its side of the midline and its signed number. */
+.studio-ledger { margin-top: var(--hp-space-4); padding-top: var(--hp-space-3); border-top: thin solid var(--hp-border-divider-default); }
+.studio-ledger > summary { min-height: var(--hp-control-min); display: flex; align-items: center; cursor: pointer; font-weight: var(--hp-weight-strong); color: var(--hp-text-primary-default); }
+.studio-ledger-heading { margin: var(--hp-space-4) 0 var(--hp-space-2); font-weight: var(--hp-weight-strong); color: var(--hp-text-primary-default); }
+.studio-ledger-form { display: grid; gap: var(--hp-space-3); }
+.studio-ledger-field { display: grid; gap: var(--hp-space-1); color: var(--hp-text-primary-default); }
+.studio-ledger-required { color: var(--hp-text-warn-default); font-size: var(--hp-font-caption); }
+.studio-ledger-input { display: flex; align-items: center; gap: var(--hp-space-2); }
+.studio-ledger-field input, .studio-ledger-field select {
+  min-height: var(--hp-control-min); width: 100%; box-sizing: border-box; padding: var(--hp-space-2) var(--hp-space-3);
+  font: inherit; color: var(--hp-text-primary-default); background: var(--hp-bg-app-default);
+  border: thin solid var(--hp-border-control-default); border-radius: var(--hp-radius-8);
+}
+.studio-ledger-unit { flex: none; color: var(--hp-text-muted-default); }
+.studio-ledger-result dl { display: grid; gap: var(--hp-space-1); margin: 0; }
+.studio-ledger-result dl div { display: flex; justify-content: space-between; gap: var(--hp-space-3); }
+.studio-ledger-result dt { color: var(--hp-text-muted-default); }
+.studio-ledger-result dd { margin: 0; font-weight: var(--hp-weight-strong); font-variant-numeric: tabular-nums; }
+.studio-ledger-trend { display: flex; gap: var(--hp-space-2); margin: 0; padding: 0; list-style: none; overflow-x: auto; }
+.studio-ledger-trend li { flex: 1 0 calc(var(--hp-control-min) * 1.5); display: grid; grid-template-rows: var(--hp-control-min) var(--hp-control-min) auto auto; text-align: center; font-size: var(--hp-font-caption); }
+.studio-ledger-half { display: flex; justify-content: center; }
+.studio-ledger-up { align-items: flex-end; border-bottom: thin solid var(--hp-border-divider-default); }
+.studio-ledger-down { align-items: flex-start; }
+.studio-ledger-bar { display: block; width: 60%; min-height: var(--hp-space-1); height: calc(var(--ledger-bar) * 1%); border: thin solid transparent; border-radius: var(--hp-radius-4); }
+.studio-ledger-up .studio-ledger-bar { background: var(--hp-bg-accent-default); }
+.studio-ledger-down .studio-ledger-bar { background: var(--hp-border-warn-default); }
+.studio-ledger-week { color: var(--hp-text-muted-default); }
+.studio-ledger-amount { color: var(--hp-text-primary-default); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.studio-ledger-refs ul { margin: 0; padding-inline-start: var(--hp-space-4); color: var(--hp-text-muted-default); }
+@media (forced-colors: active) {
+  .studio-ledger-up .studio-ledger-bar, .studio-ledger-down .studio-ledger-bar { background: CanvasText; }
+}
