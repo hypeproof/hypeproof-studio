@@ -13,6 +13,10 @@ import {
 } from '../src/trackGame.ts';
 import { AccountError, AccountSession, ACCOUNT_SECRET_KEY, TRACK_ROUTE } from '../src/accountSession.ts';
 import { TrackController, parseTrack } from '../src/trackState.ts';
+import { DEMO_BUILD, crc32, demoBaseName, demoLove, planDemoPackage, sourceDigest, sourceOrder, writeDemoPackage } from '../src/trackGame.ts';
+import { createHash } from 'node:crypto';
+import zlib from 'node:zlib';
+import { spawnSync } from 'node:child_process';
 
 async function folder(files = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-track-')));
@@ -215,7 +219,7 @@ const STATE = { schema: 'track-state/1', pack: { id: 'game-love2d', version: '1'
 test('parseTrack keeps only the presentation fields; null is no track; malformed throws', () => {
   assert.equal(parseTrack({ track: null }), null);
   assert.deepEqual(parseTrack({ track: STATE }), { title: '슬롯 디펜스', stage: 'S1', stageName: null, complete: false,
-    chosen: [{ slot: 'reward', question: '보상은?', name: '파친코' }, { slot: 'flow', question: '흐름은?', name: '자동 전투' }] });
+    chosen: [{ slot: 'reward', question: '보상은?', name: '파친코' }, { slot: 'flow', question: '흐름은?', name: '자동 전투' }], latestBuild: null });
   assert.equal(JSON.stringify(parseTrack({ track: STATE })).includes('공이 떨어지는'), false, 'reasons stay off the block');
   assert.equal(parseTrack({ track: { ...STATE, stage_name: '패턴 선택' } }).stageName, '패턴 선택', 'the pack\'s stage name when the Service sends it');
   for (const bad of [{}, null, { track: { ...STATE, schema: 'track-state/2' } }, { track: { ...STATE, complete: 'yes' } }, { track: { ...STATE, slots: [{ slot: 'x', question: 'q', name: 5 }] } }, { track: { ...STATE, pack: {} } }, { track: { ...STATE, stage_name: 7 } }])
@@ -239,4 +243,106 @@ test('TrackController shows the track for the same identity only; errors and sig
   let release; w.identity = { accountID: 'a', sessionID: 's' }; w.reply = () => new Promise(r => { release = r; });
   const late = c.refresh(); await new Promise(r => setImmediate(r)); c.invalidate(); release({ track: STATE }); await late;
   assert.equal(c.view(), null, 'a read that finishes after invalidate is dropped');
+});
+
+test('parseTrack reads the newest build and its verified source digest only', () => {
+  const D = 'sha256:' + 'ab'.repeat(32);
+  const builds = [{ id: 'tb_new', status: 'passed', pack: {}, created_at: 2, updated_at: 3, receipt: { ok: true, verify: { source_digest: D, gates: [] } } },
+    { id: 'tb_old', status: 'failed', receipt: { ok: false } }];
+  assert.deepEqual(parseTrack({ track: { ...STATE, builds } }).latestBuild, { id: 'tb_new', status: 'passed', sourceDigest: D });
+  assert.deepEqual(parseTrack({ track: { ...STATE, builds: [{ id: 'tb_q', status: 'queued', receipt: null }] } }).latestBuild, { id: 'tb_q', status: 'queued', sourceDigest: null });
+  assert.equal(parseTrack({ track: { ...STATE, builds: [{ ...builds[0], receipt: { verify: { source_digest: 'md5:00' } } }] } }).latestBuild.sourceDigest, null);
+  assert.equal(parseTrack({ track: { ...STATE, builds: undefined } }).latestBuild, null);
+  for (const bad of [{ builds: {} }, { builds: [{ id: 'x', status: 'passed' }] }, { builds: [{ id: 'tb_1', status: 'done' }] }]) assert.throws(() => parseTrack({ track: { ...STATE, ...bad } }));
+});
+
+test('sourceDigest: Foundry order (conf, main, then plain string sort) over path NUL content NUL', () => {
+  const files = { 'conf.lua': 'c\n', 'main.lua': 'm\n', 'game/b.lua': 'b\n', 'game/a/x.lua': 'x\n', 'game/a.lua': 'a\n' };
+  assert.deepEqual(sourceOrder(Object.keys(files)), ['conf.lua', 'main.lua', 'game/a.lua', 'game/a/x.lua', 'game/b.lua'], '"." sorts before "/"');
+  const expected = 'sha256:' + createHash('sha256').update(Buffer.from('conf.lua\0c\n\0main.lua\0m\n\0game/a.lua\0a\n\0game/a/x.lua\0x\n\0game/b.lua\0b\n\0', 'utf8')).digest('hex');
+  assert.equal(sourceDigest(files), expected);
+  const reordered = Object.fromEntries(Object.entries(files).reverse());
+  assert.equal(sourceDigest(reordered), expected, 'object key order does not matter');
+  assert.notEqual(sourceDigest({ ...files, 'game/b.lua': 'b \n' }), expected, 'one changed byte changes the digest');
+  assert.notEqual(sourceDigest({ ...files, 'game/c.lua': '' }), expected, 'an added file changes the digest');
+  assert.deepEqual(sourceOrder(['game/z.lua', 'main.lua']), ['main.lua', 'game/z.lua'], 'conf.lua only if present');
+  assert.equal(sourceDigest({ 'main.lua': '가\n' }), 'sha256:' + createHash('sha256').update(Buffer.concat([Buffer.from('main.lua\0'), Buffer.from('가\n', 'utf8'), Buffer.from('\0')])).digest('hex'), 'UTF-8 content');
+});
+
+test('sourceDigest of collectGameFiles equals the digest over the files as sent', async () => {
+  const root = await folder({ 'conf.lua': 'c\n', 'main.lua': 'm\n', 'game/core.lua': 'k\n', 'game/b/x.lua': 'x\n', 'game/notes.txt': 'not sent' });
+  const { files } = await collectGameFiles(root);
+  assert.equal(sourceDigest(files), 'sha256:' + createHash('sha256').update(Buffer.from('conf.lua\0c\n\0main.lua\0m\n\0game/b/x.lua\0x\n\0game/core.lua\0k\n\0', 'utf8')).digest('hex'));
+});
+
+/** A small unzipper: end record → central directory → local headers → data, every field checked. */
+function unzip(zip) {
+  const end = zip.length - 22;
+  assert.equal(zip.readUInt32LE(end), 0x06054b50, 'end of central directory');
+  const count = zip.readUInt16LE(end + 10), size = zip.readUInt32LE(end + 12), start = zip.readUInt32LE(end + 16);
+  assert.equal(start + size, end, 'central directory sits right before the end record');
+  const entries = [];
+  for (let at = start, i = 0; i < count; i++) {
+    assert.equal(zip.readUInt32LE(at), 0x02014b50);
+    const method = zip.readUInt16LE(at + 10), time = zip.readUInt16LE(at + 12), date = zip.readUInt16LE(at + 14), crc = zip.readUInt32LE(at + 16);
+    const csize = zip.readUInt32LE(at + 20), usize = zip.readUInt32LE(at + 24), nlen = zip.readUInt16LE(at + 28), xlen = zip.readUInt16LE(at + 30), clen = zip.readUInt16LE(at + 32), local = zip.readUInt32LE(at + 42);
+    const name = zip.subarray(at + 46, at + 46 + nlen).toString('utf8');
+    assert.equal(zip.readUInt32LE(local), 0x04034b50);
+    assert.equal(zip.readUInt16LE(local + 8), 0, 'local STORED'); assert.equal(zip.readUInt32LE(local + 14), crc); assert.equal(zip.readUInt16LE(local + 26), nlen);
+    assert.equal(zip.subarray(local + 30, local + 30 + nlen).toString('utf8'), name);
+    const dataAt = local + 30 + nlen + zip.readUInt16LE(local + 28), data = zip.subarray(dataAt, dataAt + csize);
+    assert.equal(zlib.crc32(data), crc, `crc of ${name}`);
+    entries.push({ name, method, time, date, csize, usize, data: data.toString('utf8') });
+    at += 46 + nlen + xlen + clen;
+  }
+  return entries;
+}
+
+test('demoLove: deterministic STORED zip in source order, 1980-01-01, game/build.lua is the demo build', () => {
+  assert.equal(crc32(Buffer.from('123456789')), 0xcbf43926);
+  assert.equal(crc32(Buffer.alloc(0)), 0);
+  const files = { 'main.lua': 'require("game.core")\n', 'game/build.lua': 'return {demo = false}\n', 'conf.lua': 'function love.conf(t) t.window.title = "슬롯 디펜스" end\n', 'game/core.lua': 'return {}\n', 'game/rewards/slot.lua': 'return 1\n' };
+  const a = demoLove(files), b = demoLove(Object.fromEntries(Object.entries(files).reverse()));
+  assert.ok(a.equals(b), 'same files, same bytes');
+  const entries = unzip(a);
+  assert.deepEqual(entries.map(e => e.name), ['conf.lua', 'main.lua', 'game/build.lua', 'game/core.lua', 'game/rewards/slot.lua']);
+  for (const e of entries) { assert.equal(e.method, 0); assert.equal(e.csize, e.usize); assert.equal(e.time, 0); assert.equal(e.date, 0x21); }
+  assert.equal(entries.find(e => e.name === 'game/build.lua').data, DEMO_BUILD);
+  assert.equal(DEMO_BUILD, '-- Written by the packager: this is the demo build.\nreturn {demo = true}\n');
+  assert.equal(entries.find(e => e.name === 'conf.lua').data, files['conf.lua'], 'other files are unchanged');
+  assert.ok(!demoLove({ ...files, 'game/core.lua': 'return {1}\n' }).equals(a));
+  // An independent unzipper, when the machine has one (CI and macOS do).
+  const py = spawnSync('python3', ['-c', 'import sys,zipfile,io; z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; print("\\n".join(i.filename+" "+str(i.compress_type)+" "+str(i.date_time) for i in z.infolist()))'], { input: a });
+  if (py.error?.code !== 'ENOENT') { assert.equal(py.status, 0, String(py.stderr)); assert.match(String(py.stdout), /^conf\.lua 0 \(1980, 1, 1, 0, 0, 0\)/); }
+});
+
+test('demo package path: dist/<folder>-demo.love, then -2, -3; never replaces; dist must be a real folder inside', async () => {
+  assert.equal(demoBaseName('My Game!'), 'my-game-demo');
+  assert.equal(demoBaseName('내 게임'), 'game-demo');
+  const parent = await folder(), root = join(parent, 'Slot Defense');
+  await mkdir(root);
+  assert.equal(await planDemoPackage(root), 'dist/slot-defense-demo.love');
+  assert.equal(await writeDemoPackage(root, 'dist/slot-defense-demo.love', Buffer.from('one')), 'dist/slot-defense-demo.love');
+  assert.equal(await planDemoPackage(root), 'dist/slot-defense-demo-2.love');
+  // The planned name was taken meanwhile: the next free one is written, the first is kept.
+  assert.equal(await writeDemoPackage(root, 'dist/slot-defense-demo.love', Buffer.from('two')), 'dist/slot-defense-demo-2.love');
+  assert.equal(await readFile(join(root, 'dist/slot-defense-demo.love'), 'utf8'), 'one');
+  assert.equal(await planDemoPackage(root), 'dist/slot-defense-demo-3.love');
+  const file = await folder({ dist: 'not a folder' });
+  await assert.rejects(planDemoPackage(file), refusedWith('unsafe_path'));
+  const outside = await folder(), linked = await folder();
+  await symlink(outside, join(linked, 'dist'));
+  await assert.rejects(planDemoPackage(linked), refusedWith('unsafe_path'));
+  await assert.rejects(writeDemoPackage(linked, 'dist/x-demo.love', Buffer.from('x')), refusedWith('unsafe_path'));
+  assert.deepEqual(await readdir(outside), []);
+});
+
+test('trackRequest: reset is POST only; the track itself is GET only', async () => {
+  const s = session(() => [200, { ok: true, track: null }]);
+  assert.equal((await s.client.trackRequest('/me/track/reset', {})).ok, true);
+  assert.deepEqual(s.calls.map(c => [c.method, c.path, c.body]), [['POST', '/v1/me/track/reset', {}]]);
+  await assert.rejects(s.client.trackRequest('/me/track/reset'), /Invalid track route/);
+  await assert.rejects(s.client.trackRequest('/me/track', {}), /Invalid track route/);
+  await assert.rejects(s.client.trackRequest('/me/track/reset/x', {}), /Invalid track route/);
+  assert.equal(s.calls.length, 1);
 });

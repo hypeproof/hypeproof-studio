@@ -28,7 +28,7 @@ import type { ActivityResume } from './studioNavigation';
 import { MemberApprovalController, parseApprovalPending } from './memberApproval';
 import { AccountCardsController } from './accountCards';
 import { TrackController } from './trackState';
-import { TRACK_BUILD_COMMAND, TRACK_START_COMMAND } from './trackCommands';
+import { TRACK_BUILD_COMMAND, TRACK_PACKAGE_COMMAND, TRACK_RESET_COMMAND, TRACK_START_COMMAND } from './trackCommands';
 import { TeamProductLoop } from './teamProductLoop';
 import { isChildSeat, childRefusalNow } from "./childProfile";
 
@@ -992,6 +992,8 @@ export class StartPage {
     if (msg.type === 'questionCardAct') { await this.questionCards?.act(msg.binding,msg.key,msg.action,msg.answer); if (msg.action === 'answer') void this.track?.refresh(); return; }
     // The block's buttons are enabled only for a complete track; the host checks the same before running a command.
     if (msg.type === 'trackStart' || msg.type === 'trackBuild') { if (this.track?.view()?.complete) await vscode.commands.executeCommand(msg.type === 'trackStart' ? TRACK_START_COMMAND : TRACK_BUILD_COMMAND); return; }
+    if (msg.type === 'trackReset') { if (this.track?.view()) await vscode.commands.executeCommand(TRACK_RESET_COMMAND); return; }
+    if (msg.type === 'trackPackage') { if (this.track?.view()?.latestBuild?.status === 'passed') await vscode.commands.executeCommand(TRACK_PACKAGE_COMMAND); return; }
     if (msg.type === 'openPersonalReflection') { await this.openPersonalReflectionEntry(); return; }
     if (msg.type === 'accountActivate' && this.reflectionEntry) { await this.continuePersonalReflection(msg.passId); return; }
     if (!continuation && !['startReady', 'accountRefresh', 'accountReopen', 'accountCopyLink'].includes(msg.type)) this.reflectionEntry = undefined;

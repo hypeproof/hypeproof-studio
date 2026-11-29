@@ -3,7 +3,7 @@
 // track commands: which template files to write, which game files may be sent, and how to wait for a
 // Foundry build. No vscode import: trackCommands.ts asks the maker first and calls these only after
 // approval. Nothing here logs file contents.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import * as path from 'node:path';
 
@@ -21,7 +21,7 @@ const REQUIRED_SOURCE = ['main.lua', 'game/core.lua'];
 const TEMPLATE_PATH = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(\/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$/;
 const GAME_DIR = /^[a-z0-9_]+$/;
 
-export type TrackGameErrorCode = 'too_many_files' | 'source_too_large' | 'missing_game_files' | 'invalid_file' | 'unsafe_path' | 'invalid_template' | 'invalid_build';
+export type TrackGameErrorCode = 'too_many_files' | 'source_too_large' | 'missing_game_files' | 'invalid_file' | 'unsafe_path' | 'invalid_template' | 'invalid_build' | 'package_exists';
 export class TrackGameError extends Error {
   readonly code: TrackGameErrorCode;
   readonly path?: string;
@@ -133,6 +133,86 @@ export function parseTemplate(v: unknown): { packId: string; files: Record<strin
   return { packId: v.pack.id, files };
 }
 
+// ── Verified source and the demo package (REQ-STUDIO-TRACK-PACKAGE) ─────────────────────────────────
+
+/**
+ * Foundry's file order (foundry_tracks/verify.py package_files): conf.lua and main.lua when present, then
+ * every other file by its relative POSIX path as a plain string compare.
+ */
+export function sourceOrder(paths: string[]): string[] {
+  const head = ['conf.lua', 'main.lua'].filter(p => paths.includes(p));
+  return [...head, ...paths.filter(p => !head.includes(p)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))];
+}
+/** Foundry's `verify.source_digest`: sha256 over (path UTF-8, NUL, content UTF-8, NUL) in `sourceOrder`. */
+export function sourceDigest(files: Record<string, string>): string {
+  const hash = createHash('sha256'), nul = Buffer.from([0]);
+  for (const p of sourceOrder(Object.keys(files))) hash.update(Buffer.concat([Buffer.from(p, 'utf8'), nul, Buffer.from(files[p]!, 'utf8'), nul]));
+  return 'sha256:' + hash.digest('hex');
+}
+
+export const DEMO_BUILD = '-- Written by the packager: this is the demo build.\nreturn {demo = true}\n';
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+export function crc32(data: Uint8Array): number {
+  let c = 0xffffffff;
+  for (const byte of data) c = CRC_TABLE[(c ^ byte) & 0xff]! ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+const DOS_TIME = 0, DOS_DATE = (0 << 9) | (1 << 5) | 1; // 1980-01-01 00:00:00
+
+/**
+ * The demo `.love`: a ZIP of the same files in `sourceOrder`, STORED (no compression), fixed DOS time
+ * 1980-01-01 00:00, with game/build.lua (when present) replaced by Foundry's demo build. Same files, same bytes.
+ */
+export function demoLove(files: Record<string, string>): Buffer {
+  const parts: Buffer[] = [], central: Buffer[] = [];
+  let offset = 0;
+  const paths = sourceOrder(Object.keys(files));
+  for (const p of paths) {
+    const name = Buffer.from(p, 'utf8'), data = Buffer.from(p === 'game/build.lua' ? DEMO_BUILD : files[p]!, 'utf8'), crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0, 6); local.writeUInt16LE(0, 8);
+    local.writeUInt16LE(DOS_TIME, 10); local.writeUInt16LE(DOS_DATE, 12); local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18); local.writeUInt32LE(data.length, 22); local.writeUInt16LE(name.length, 26); local.writeUInt16LE(0, 28);
+    const entry = Buffer.alloc(46);
+    entry.writeUInt32LE(0x02014b50, 0); entry.writeUInt16LE(0x0314, 4); entry.writeUInt16LE(20, 6); entry.writeUInt16LE(0, 8); entry.writeUInt16LE(0, 10);
+    entry.writeUInt16LE(DOS_TIME, 12); entry.writeUInt16LE(DOS_DATE, 14); entry.writeUInt32LE(crc, 16); entry.writeUInt32LE(data.length, 20);
+    entry.writeUInt32LE(data.length, 24); entry.writeUInt16LE(name.length, 28); entry.writeUInt32LE(0o100644 * 0x10000, 38); entry.writeUInt32LE(offset, 42);
+    parts.push(local, name, data);
+    central.push(entry, name);
+    offset += local.length + name.length + data.length;
+  }
+  const directory = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(paths.length, 8); end.writeUInt16LE(paths.length, 10);
+  end.writeUInt32LE(directory.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, directory, end]);
+}
+
+/** Foundry's package name rule (foundry_tracks/package.py): lowercase [a-z0-9-], else `game`. */
+export const demoBaseName = (folder: string) => (folder.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'game') + '-demo';
+const demoPath = (base: string, n: number) => `dist/${base}${n > 1 ? `-${n}` : ''}.love`;
+
+/** The first free `dist/<name>-demo.love`, `-2`, `-3`…; dist/ must be a real folder inside the game folder. */
+export async function planDemoPackage(rootDir: string): Promise<string> {
+  const root = path.resolve(rootDir), base = demoBaseName(path.basename(root));
+  const dist = await lstat(path.join(root, 'dist')).catch(() => undefined);
+  if (dist && !dist.isDirectory()) throw new TrackGameError('unsafe_path', 'dist');
+  for (let n = 1; n <= 99; n++) if (!(await present(path.join(root, ...demoPath(base, n).split('/'))))) return demoPath(base, n);
+  throw new TrackGameError('package_exists');
+}
+
+/** Writes the package at `rel` or, if that appeared meanwhile, the next free name. Never replaces a file. */
+export async function writeDemoPackage(rootDir: string, rel: string, bytes: Uint8Array): Promise<string> {
+  const root = path.resolve(rootDir), realRoot = await realpath(root), base = demoBaseName(path.basename(root));
+  await mkdir(path.join(root, 'dist'), { recursive: true });
+  if (!inside(realRoot, await realpath(path.join(root, 'dist')))) throw new TrackGameError('unsafe_path', 'dist');
+  const first = Number(/-(\d+)\.love$/.exec(rel.slice(`dist/${base}`.length))?.[1] ?? 1);
+  for (let n = first; n <= 99; n++) {
+    try { await writeFile(path.join(root, ...demoPath(base, n).split('/')), bytes, { flag: 'wx' }); return demoPath(base, n); }
+    catch (error) { if ((error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error; }
+  }
+  throw new TrackGameError('package_exists');
+}
+
 export type BuildStatus = 'queued' | 'leased' | 'passed' | 'failed';
 export interface TrackBuild { id: string; status: BuildStatus; receipt: Record<string, unknown> | null }
 const STATUSES: readonly BuildStatus[] = ['queued', 'leased', 'passed', 'failed'];
@@ -183,6 +263,8 @@ export function trackErrorMessage(code: string | undefined): string | undefined 
     case 'invalid_build': return 'Foundry 검증 상태를 읽지 못했어요. 결과는 시작 화면의 질문 카드로 와요.';
     case 'build_limit': return '24시간 동안 보낼 수 있는 검증 횟수를 다 썼어요. 나중에 다시 보내 주세요.';
     case 'rate_limited': return '요청이 너무 잦아요. 잠시 뒤에 다시 시도해 주세요.';
+    case 'package_exists': return 'dist/ 폴더에 같은 이름의 데모 파일이 너무 많아요. 오래된 파일을 정리한 뒤 다시 만들어 주세요.';
+    case 'no_passed_build': return '아직 Foundry 검증을 통과한 빌드가 없어요. 먼저 "Foundry로 검증하기"를 해 주세요.';
     case 'builds_not_ready': case 'tracks_unavailable': return 'Foundry 검증을 지금은 쓸 수 없어요. 잠시 뒤에 다시 시도해 주세요.';
     default: return undefined;
   }

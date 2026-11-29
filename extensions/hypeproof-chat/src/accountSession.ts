@@ -46,8 +46,10 @@ const timeoutFor = (path: string, body: unknown) => path === '/me/reflection/tur
 /** REQ-STUDIO-SHOW-LINK: the only show-link routes this client calls (hypeproof-service routes/show-links.ts). */
 export const SHOW_LINK_ROUTE = /^\/me\/(?:show-links(?:\/[0-9a-f]{16}\/revoke)?|consents\/show-share)$/;
 /** REQ-STUDIO-TRACK-START/-BUILD: the only builder-track routes this client calls (hypeproof-service routes/tracks.ts). */
-export const TRACK_ROUTE = /^\/me\/track(?:\/template|\/builds(?:\/tb_[A-Za-z0-9]{1,64})?)?$/;
+export const TRACK_ROUTE = /^\/me\/track(?:\/template|\/reset|\/builds(?:\/tb_[A-Za-z0-9]{1,64})?)?$/;
 const TRACK_BUILDS_ROUTE = '/me/track/builds';
+/** The two POST routes: a new build, and REQ-STUDIO-TRACK-RESET (clears the answered choices). Every other track route is GET. */
+const TRACK_POSTS = new Set([TRACK_BUILDS_ROUTE, '/me/track/reset']);
 const record = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const identity = (v: unknown): AccountIdentity | undefined => record(v) && typeof v.id === 'string' && typeof v.email === 'string'
   ? { id: v.id, email: v.email, display_name: typeof v.display_name === 'string' ? v.display_name : v.email } : undefined;
@@ -250,11 +252,11 @@ export class AccountSession {
   }
   /**
    * REQ-STUDIO-TRACK-START / REQ-STUDIO-TRACK-BUILD — the builder track with the account session: GET the
-   * track, its template or one build; POST only a new build, after the maker approved sending the files.
+   * track, its template or one build; POST only a new build or a reset, each after the maker approved it.
    * The request body is never logged.
    */
   async trackRequest(path: string, body?: unknown): Promise<any> {
-    if (!TRACK_ROUTE.test(path) || (path === TRACK_BUILDS_ROUTE) !== (body !== undefined)) throw new Error('Invalid track route');
+    if (!TRACK_ROUTE.test(path) || TRACK_POSTS.has(path) !== (body !== undefined)) throw new Error('Invalid track route');
     return this.authenticated(path, body);
   }
   async refreshView(): Promise<void> {

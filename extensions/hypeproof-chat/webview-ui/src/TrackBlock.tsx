@@ -2,8 +2,9 @@ import type { TrackView } from '../../src/trackState';
 import type { StartRequest } from '../../src/startPageProtocol';
 
 /**
- * REQ-STUDIO-TRACK-START / REQ-STUDIO-TRACK-BUILD — the builder track next to the question card. Drawn only
+ * REQ-STUDIO-TRACK-START / -BUILD / -RESET / -PACKAGE — the builder track next to the question card. Drawn only
  * while the Service returns a track. Each button only runs its command; the command asks the maker first.
+ * 데모 패키지 만들기 appears only when the newest build passed.
  */
 export function TrackBlock({track, post}: {track: TrackView; post: (message: StartRequest) => void}) {
   return <section className="studio-question" aria-label="게임 만들기" data-testid="track-block">
@@ -13,6 +14,8 @@ export function TrackBlock({track, post}: {track: TrackView; post: (message: Sta
     <div className="studio-question-choices">
       <button className="studio-primary" disabled={!track.complete} onClick={() => post({type: 'trackStart'})}>게임 만들기 시작</button>
       <button disabled={!track.complete} onClick={() => post({type: 'trackBuild'})}>Foundry로 검증하기</button>
+      {track.latestBuild?.status === 'passed' && <button onClick={() => post({type: 'trackPackage'})}>데모 패키지 만들기</button>}
+      <button className="studio-text-button" onClick={() => post({type: 'trackReset'})}>다시 고르기</button>
     </div>
   </section>;
 }

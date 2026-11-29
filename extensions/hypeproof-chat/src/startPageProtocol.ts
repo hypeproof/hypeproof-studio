@@ -115,6 +115,9 @@ export type StartRequest =
   /** REQ-STUDIO-TRACK-START/-BUILD — run `hypeproof-chat.track.start` / `.build` (each asks the maker first). */
   | { type: 'trackStart' }
   | { type: 'trackBuild' }
+  /** REQ-STUDIO-TRACK-RESET / -PACKAGE — run `hypeproof-chat.track.reset` / `.package` (each asks the maker first). */
+  | { type: 'trackReset' }
+  | { type: 'trackPackage' }
   | { type: 'questionCardAct'; binding: string; key: string; action: import('./accountCards').CardAction; answer?: import('./accountCards').CardAnswer }
   | { type: 'memberApprovalRefresh' }
   | { type: 'memberApprovalDecision'; id: string; requestDigest: string; choice: import('./memberApproval').ApprovalChoice }

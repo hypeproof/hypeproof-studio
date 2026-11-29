@@ -1,4 +1,4 @@
-// REQ-STUDIO-TRACK-START / REQ-STUDIO-TRACK-BUILD — the real StartPage draws the track block next to the
+// REQ-STUDIO-TRACK-START / -BUILD / -RESET / -PACKAGE — the real StartPage draws the track block next to the
 // question card only while the Service returns a track: null → nothing, incomplete → start disabled with
 // the note, complete → both buttons post their requests. The buttons never post anything else.
 import React, {act} from 'react';
@@ -19,7 +19,7 @@ async function main(){
  const block=()=>document.querySelector('[data-testid="track-block"]');
  const button=(label:string)=>[...document.querySelectorAll<HTMLButtonElement>('[data-testid="track-block"] button')].find(b=>b.textContent===label)!;
  const base:any={checking:false,version:'test',account:{status:'signedIn',account:{id:'account-a',display_name:'테스트 사용자',email:'fixture@example.test'},passes:[]},questionCard:{status:'ready',card:null,binding:'b',busy:false}};
- const incomplete={title:'슬롯 디펜스',stage:'S1',stageName:null,complete:false,chosen:[{slot:'reward',question:'보상은 어떻게 터질까요?',name:'파친코'}]};
+ const incomplete={title:'슬롯 디펜스',stage:'S1',stageName:null,complete:false,chosen:[{slot:'reward',question:'보상은 어떻게 터질까요?',name:'파친코'}],latestBuild:null};
  try {
   await act(async()=>root.render(<StartPage/>));
   await update({...base,track:null});
@@ -47,9 +47,24 @@ async function main(){
   await act(async()=>button('Foundry로 검증하기').click());
   assert.deepEqual(posts.at(-1),{type:'trackBuild'});
   assert.equal(posts.length,before+2);
+  // 다시 고르기: enabled whenever a track exists, also before the choices are complete.
+  await update({...base,track:incomplete});
+  assert.equal(button('다시 고르기').disabled,false);
+  await act(async()=>button('다시 고르기').click());
+  assert.deepEqual(posts.at(-1),{type:'trackReset'});
+  // 데모 패키지 만들기: only when the newest build passed.
+  const complete={...incomplete,complete:true};
+  for(const latestBuild of [null,{id:'tb_1',status:'queued',sourceDigest:null},{id:'tb_1',status:'leased',sourceDigest:null},{id:'tb_1',status:'failed',sourceDigest:null}]){
+   await update({...base,track:{...complete,latestBuild}});
+   assert.equal(button('데모 패키지 만들기'),undefined,`no package button for ${latestBuild?.status ?? 'no build'}`);
+  }
+  await update({...base,track:{...complete,latestBuild:{id:'tb_1',status:'passed',sourceDigest:'sha256:'+'a'.repeat(64)}}});
+  assert.ok(button('데모 패키지 만들기'));
+  await act(async()=>button('데모 패키지 만들기').click());
+  assert.deepEqual(posts.at(-1),{type:'trackPackage'});
   await update({...base,account:{status:'signedOut'},track:incomplete});
   assert.equal(block(),null,'signed out draws nothing');
-  console.log('PASS track block: null/absent track draws nothing, incomplete disables start with the note, complete posts trackStart/trackBuild, signed out hides it');
+  console.log('PASS track block: null/absent track draws nothing, incomplete disables start with the note, complete posts trackStart/trackBuild, 다시 고르기 posts trackReset, the package button only for a passed newest build, signed out hides it');
  } finally {await act(async()=>root.unmount());dom.window.close()}
 }
 main().then(()=>process.exit(0),error=>{console.error(error);process.exit(1)});

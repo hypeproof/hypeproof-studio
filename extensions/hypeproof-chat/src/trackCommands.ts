@@ -1,21 +1,27 @@
-// REQ-STUDIO-TRACK-START / REQ-STUDIO-TRACK-BUILD — the builder track's two commands (hypeproof-service
+// REQ-STUDIO-TRACK-START / -BUILD / -RESET / -PACKAGE — the builder track's commands (hypeproof-service
 // docs/requirements/tracks.md). The pattern choices are Service cards on the start page; these commands
-// only write the game's starting files after the maker approves, and send the game's own files to
-// HypeProof Foundry after the maker approves. Product Intent: human judgment stays visible — the maker
+// write the game's starting files, send the game's own files to HypeProof Foundry, clear the choices to
+// choose again, and package the verified code as a demo, each only after the maker approves. Product Intent: human judgment stays visible — the maker
 // decides what is written and what leaves the machine. Nothing here logs file contents.
 import * as vscode from 'vscode';
 import { AccountError, type AccountSession } from './accountSession';
 import {
-  TrackGameError, collectGameFiles, newRequestId, parseBuild, parseTemplate, planTemplateWrite,
-  trackErrorMessage, waitForBuild, writeTemplatePlan, type BuildOutcome,
+  TrackGameError, collectGameFiles, demoLove, newRequestId, parseBuild, parseTemplate, planDemoPackage, planTemplateWrite,
+  sourceDigest, trackErrorMessage, waitForBuild, writeDemoPackage, writeTemplatePlan, type BuildOutcome,
 } from './trackGame';
+import { parseTrack } from './trackState';
+import * as path from 'node:path';
 
 export const TRACK_START_COMMAND = 'hypeproof-chat.track.start';
 export const TRACK_BUILD_COMMAND = 'hypeproof-chat.track.build';
+export const TRACK_RESET_COMMAND = 'hypeproof-chat.track.reset';
+export const TRACK_PACKAGE_COMMAND = 'hypeproof-chat.track.package';
 const CANCEL: vscode.MessageItem = { title: '취소', isCloseAffordance: true };
 const MAKE: vscode.MessageItem = { title: '만들기' };
 const SEND: vscode.MessageItem = { title: '보내기' };
 const OPEN_START: vscode.MessageItem = { title: '시작 화면 열기' };
+const RECHOOSE: vscode.MessageItem = { title: '다시 고르기' };
+const VERIFY_AGAIN: vscode.MessageItem = { title: 'Foundry로 검증하기' };
 const NO_FOLDER = '게임 파일을 둘 폴더를 먼저 열어 주세요. (파일 > 폴더 열기)';
 const SIGN_IN = '시작 화면에서 계정으로 로그인한 뒤 다시 눌러 주세요.';
 const MODAL_LIST = 20;
@@ -104,9 +110,58 @@ export async function buildTrackGame(deps: TrackCommandDeps): Promise<void> {
   if (pick === OPEN_START) await vscode.commands.executeCommand('hypeproof-chat.start');
 }
 
+/** REQ-STUDIO-TRACK-RESET — clears the answered choices (the hook and builds stay) so the question cards ask again. */
+export async function resetTrackChoices(deps: TrackCommandDeps): Promise<void> {
+  if (!deps.accounts) { void vscode.window.showWarningMessage(SIGN_IN); return; }
+  const choice = await vscode.window.showWarningMessage('고른 카드를 지우고 다시 고를까요?', { modal: true, detail: '만든 게임 파일과 검증 기록은 그대로예요.' }, RECHOOSE, CANCEL);
+  if (choice !== RECHOOSE) return;
+  try {
+    const result = await deps.accounts.trackRequest('/me/track/reset', {});
+    if (!result || result.ok !== true) throw new Error('Invalid reset response');
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error)); return; }
+  await deps.refreshCards?.().catch(() => undefined);
+  void vscode.window.showInformationMessage('고른 카드를 지웠어요. 시작 화면의 질문 카드에서 다시 골라 주세요.');
+}
+
+/**
+ * REQ-STUDIO-TRACK-PACKAGE — a demo `.love` of exactly the code Foundry verified: the folder's game files must
+ * give the newest passed build's `verify.source_digest`. A changed file writes nothing and offers to verify again.
+ */
+export async function packageTrackGame(deps: TrackCommandDeps): Promise<void> {
+  if (!deps.accounts) { void vscode.window.showWarningMessage(SIGN_IN); return; }
+  const root = workingFolder(deps);
+  if (!root) { void vscode.window.showWarningMessage(NO_FOLDER); return; }
+  let files: Record<string, string>, verified: string | null | undefined, target: string;
+  try {
+    const latest = parseTrack(await deps.accounts.trackRequest('/me/track'))?.latestBuild;
+    verified = latest?.status === 'passed' ? latest.sourceDigest : undefined;
+    if (!verified) { void vscode.window.showWarningMessage(trackErrorMessage('no_passed_build')!); return; }
+    files = (await collectGameFiles(root)).files;
+    if (sourceDigest(files) !== verified) {
+      const pick = await vscode.window.showWarningMessage('Foundry가 검증한 뒤에 코드가 바뀌었어요. 데모 파일은 검증한 코드로만 만들어요. 바뀐 코드로 다시 검증할까요?', VERIFY_AGAIN);
+      if (pick === VERIFY_AGAIN) await vscode.commands.executeCommand(TRACK_BUILD_COMMAND);
+      return;
+    }
+    target = await planDemoPackage(root);
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error)); return; }
+  const refused = deps.writeRefusal?.(path.join(root, ...target.split('/'))) ?? null;
+  if (refused) { void vscode.window.showWarningMessage(refused); return; }
+  const choice = await vscode.window.showWarningMessage(`검증된 데모 파일 ${target}을 만들까요?`, {
+    modal: true,
+    detail: [root, '', `Foundry가 검증한 코드와 같아요 (${verified.slice(0, 19)}…).`, 'game/build.lua는 데모 빌드로 바꿔 넣어요. 이미 있는 파일은 덮어쓰지 않아요.'].join('\n'),
+  }, MAKE, CANCEL);
+  if (choice !== MAKE) return;
+  try {
+    const written = await writeDemoPackage(root, target, demoLove(files));
+    void vscode.window.showInformationMessage(`Foundry가 검증한 코드와 같아요. 데모 파일: ${written}. LÖVE가 설치돼 있으면 \`love ${written}\`로 실행해 볼 수 있어요.`);
+  } catch (error) { void vscode.window.showWarningMessage(refusal(error)); }
+}
+
 export function registerTrackCommands(context: vscode.ExtensionContext, deps: TrackCommandDeps): void {
   context.subscriptions.push(
     vscode.commands.registerCommand(TRACK_START_COMMAND, () => startTrackGame(deps)),
     vscode.commands.registerCommand(TRACK_BUILD_COMMAND, () => buildTrackGame(deps)),
+    vscode.commands.registerCommand(TRACK_RESET_COMMAND, () => resetTrackChoices(deps)),
+    vscode.commands.registerCommand(TRACK_PACKAGE_COMMAND, () => packageTrackGame(deps)),
   );
 }

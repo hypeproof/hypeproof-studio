@@ -326,7 +326,9 @@
         "title": "HypeProof: 업무 자동화"
       },
       { "command": "hypeproof-chat.track.start", "title": "HypeProof: 게임 만들기 시작" },
-      { "command": "hypeproof-chat.track.build", "title": "HypeProof: Foundry로 검증하기" }
+      { "command": "hypeproof-chat.track.build", "title": "HypeProof: Foundry로 검증하기" },
+      { "command": "hypeproof-chat.track.reset", "title": "HypeProof: 고른 카드 다시 고르기" },
+      { "command": "hypeproof-chat.track.package", "title": "HypeProof: 검증된 데모 패키지 만들기" }
     ],
     "menus": {
       "view/title": [
@@ -555,7 +557,9 @@
           "when": "hypeproof-chat.crBrowserBytesStored"
         },
         { "command": "hypeproof-chat.track.start", "when": "false" },
-        { "command": "hypeproof-chat.track.build", "when": "false" }
+        { "command": "hypeproof-chat.track.build", "when": "false" },
+        { "command": "hypeproof-chat.track.reset", "when": "false" },
+        { "command": "hypeproof-chat.track.package", "when": "false" }
       ]
     },
     "configuration": {

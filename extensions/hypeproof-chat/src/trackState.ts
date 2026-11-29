@@ -1,4 +1,4 @@
-// REQ-STUDIO-TRACK-START / REQ-STUDIO-TRACK-BUILD — the start page's track block (hypeproof-service
+// REQ-STUDIO-TRACK-START / -BUILD / -RESET / -PACKAGE — the start page's track block (hypeproof-service
 // routes/tracks.ts `GET /v1/me/track`, `track-state/1`). The block is drawn only while the Service returns
 // a track for the signed-in account; a null track, an error or another account draws nothing. Pure: no
 // vscode and no node import, so the webview can import its types.
@@ -12,6 +12,8 @@ export interface TrackView {
   complete: boolean;
   /** The chosen card names, in the pack's slot order (slots[].name). */
   chosen: { slot: string; question: string; name: string }[];
+  /** REQ-STUDIO-TRACK-PACKAGE — the newest build only (builds[0]); `sourceDigest` is its receipt's `verify.source_digest`. */
+  latestBuild: { id: string; status: 'queued' | 'leased' | 'passed' | 'failed'; sourceDigest: string | null } | null;
 }
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
@@ -29,7 +31,15 @@ export function parseTrack(v: unknown): TrackView | null {
     if (!record(s) || !text(s.slot, 64) || !text(s.question, 500) || !(s.name === null || text(s.name, 200))) throw new Error('Invalid track slot');
     if (s.name) chosen.push({ slot: s.slot, question: s.question, name: s.name });
   }
-  return { title: t.pack.title, stage: t.stage, stageName: typeof t.stage_name === 'string' ? t.stage_name : null, complete: t.complete, chosen };
+  if (t.builds !== undefined && !Array.isArray(t.builds)) throw new Error('Invalid track builds');
+  const b: unknown = Array.isArray(t.builds) ? t.builds[0] : undefined;
+  let latestBuild: TrackView['latestBuild'] = null;
+  if (b !== undefined) {
+    if (!record(b) || typeof b.id !== 'string' || !/^tb_[A-Za-z0-9]{1,64}$/.test(b.id) || !['queued', 'leased', 'passed', 'failed'].includes(b.status as string)) throw new Error('Invalid track build');
+    const digest = record(b.receipt) && record(b.receipt.verify) ? b.receipt.verify.source_digest : undefined;
+    latestBuild = { id: b.id, status: b.status as 'queued' | 'leased' | 'passed' | 'failed', sourceDigest: typeof digest === 'string' && /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : null };
+  }
+  return { title: t.pack.title, stage: t.stage, stageName: typeof t.stage_name === 'string' ? t.stage_name : null, complete: t.complete, chosen, latestBuild };
 }
 
 export interface TrackControllerOptions { identity(): Promise<ApprovalIdentity | undefined>; request(): Promise<unknown>; changed(): void }
