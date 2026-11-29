@@ -10561,3 +10561,40 @@ original approval/key; existing verified issue and board/association states rema
 separate. Only current operators may associate the published issue with an
 internal request. Implementation evidence and installed-device acceptance are
 tracked separately; see MTR-37–39 in the mobile growth roadmap.
+
+
+## Builder track: game files and Foundry verification (REQ-STUDIO-TRACK-START, REQ-STUDIO-TRACK-BUILD)
+
+Service contract: `hypeproof-service docs/requirements/tracks.md` (`worker/src/routes/tracks.ts`,
+`worker/src/lib/tracks/`). A maker on a builder track (the game founder track, pack `game-love2d`) answers the
+track's pattern choices as Service server cards (`hps-card/1`) that the start page already renders
+(`src/accountCards.ts`); Studio adds no card UI.
+
+Gate: Service state, not a setting. `GET /v1/me/track` is read with the account session next to the question
+card (`src/trackState.ts` `TrackController`, the same identity and epoch fence as `AccountCardsController`: read
+again on sign-in, on 질문 다시 조회, after a card answer and after a finished build; dropped on sign-out or account
+change). Only while it returns a track does the start page draw the track block (`webview-ui/src/TrackBlock.tsx`)
+next to the question card: the pack title, the stage name (`stage_name`, else the stage id), each chosen card's question and name (`slots[].name`),
+and the buttons `게임 만들기 시작` and `Foundry로 검증하기`. Both buttons are enabled only when `complete` is true;
+otherwise the block says `시작 화면의 질문에 먼저 답해 주세요. 다 고르면 게임을 만들 수 있어요.` A null track, an
+error or a signed-out page draws nothing, so accounts without a track see no change. The buttons post
+`trackStart` / `trackBuild`; the host runs `hypeproof-chat.track.start` / `hypeproof-chat.track.build` only while the
+track it holds is complete.
+The commands have no `enablement` and are hidden from every menu (`when: "false"`), so the block is their entry.
+Both use `AccountSession.trackRequest`, allowlist `TRACK_ROUTE`: `/me/track`, `/me/track/template`,
+`/me/track/builds`, `/me/track/builds/tb_…`.
+
+Product Intent: **Human judgment stays visible** ([PRODUCT-INTENT](./PRODUCT-INTENT.md), principle 2). The maker
+decides: the choices and their reasons are the maker's own card answers, files are written only after 만들기, and
+source leaves the machine only after 보내기. The behavior may expose OWNERSHIP (what is sent and kept) and VERIFY
+(sending the game to an independent verifier and reading its receipt); neither name appears on the work screen.
+
+Cost: no model call. The block adds one Service read (plus the identity read the card controller already makes)
+per question-card refresh. A start is one Service read. A build is one Service write plus at most 180 reads (every
+5 s for 15 minutes, under the Service's 60 requests per minute per account). Foundry's run per build is bounded by
+the Service: 20 builds per account per 24 hours and 3 runner attempts per build.
+
+| ID | Requirement | Acceptance | Layer |
+|---|---|---|---|
+| REQ-STUDIO-TRACK-START | `게임 만들기 시작` (the track block button, command `hypeproof-chat.track.start`) writes the track's starting game files into the working folder, only after the maker approves | The button is drawn only while the Service returns a track and is enabled only when `complete` is true. The folder is the coach's working folder (`ChatPanelProvider.coachWorkingFolder`: the first workspace folder, else the profile's `workspace_root`), else the first workspace folder; with none it says `게임 파일을 둘 폴더를 먼저 열어 주세요.` and sends nothing. It reads `GET /v1/me/track/template`; `409 picks_incomplete` says the start page's question cards come first and writes nothing; `no_track` and sign-in failures have their own Korean sentences. Every template path is checked before anything is written: an absolute path, `..`, a dot segment (`.vscode/…`), a backslash, or a path that resolves outside the folder (also through a linked folder) refuses the whole template. A path that already exists (file, folder or link) is kept and never overwritten; `track.json` and `game/choices.lua` are written like the other files. A folder-consent refusal (REQ-STUDIO-FOLDER-CONSENT) stops before the modal. The modal names the folder, the number of files, the file list and that existing files are not overwritten; buttons `만들기` / `취소`. Writes use exclusive create, so a file that appeared after the plan is kept. The result gives the written and kept counts and suggests running the game with LÖVE (`love .`). No file content is logged. **Not claimed:** an installed app and a deployed Service; both are NOT RUN in this slice. | U (`extensions/hypeproof-chat/test/track-game.smoke.mjs`: template paths allowed and refused, existing file kept, race kept, linked folder refused, track state parse and identity fence; `test/track-commands-host.smoke.mjs`: the command with VS Code and the account as fixtures, 만들기 / 취소 / folder refusal / 409 / no folder / no account / workspace fallback, commands hidden from every menu; `test/track-block.test.tsx`: the real StartPage, null or absent track draws nothing, incomplete disables both buttons with the note, complete posts `trackStart`, signed out draws nothing) |
+| REQ-STUDIO-TRACK-BUILD | `Foundry로 검증하기` (the track block button, command `hypeproof-chat.track.build`) sends only the game's own files to HypeProof Foundry after the maker approves, waits for the result and points to the result card | The button is drawn only while the Service returns a track and is enabled only when `complete` is true. Same folder rule. It reads only `conf.lua`, `main.lua` and `game/**.lua` by the Service's exact path shape (`^(conf\.lua\|main\.lua\|game\/[a-z0-9_]+(\/[a-z0-9_]+)*\.lua)$`, no `..`), sorted, never following a link and never reading other files (`sim/run.lua`, `game/notes.txt`, `.env`). It refuses before any request: no `main.lua` or `game/core.lua`, more than 64 files (`too_many_files`, the Service's code too), more than 256 KiB of UTF-8, a NUL byte, or a JSON body over the Service's read limit of 2 × 256 KiB + 16 KiB (540,672 bytes). The modal names the folder, the file count and size in KB, that the code is used only for this verification and is deleted when the result comes back; buttons `보내기` / `취소`. One request id per press (`^[A-Za-z0-9_-]{8,64}$`), never resent automatically. It then reads `GET /v1/me/track/builds/:id` every 5 s for at most 15 minutes in a cancellable progress notification; three failed reads in a row end the wait. Cancelling stops only the wait: the message says the build continues and its result comes as a question card. On `passed` or `failed` (including a build that ran out of runner attempts, which the Service also gives a result card) it refreshes the start page's card controller and track block and says the result is on the start page as a question card, offering `시작 화면 열기`. Service refusals (`build_limit`, `picks_incomplete`, `too_many_files`, `invalid_file_path`, `source_too_large`, `builds_not_ready`, `rate_limited`) have Korean sentences. The Service clears the stored source when the receipt arrives or the attempts run out, and Foundry deletes its working copy after each build (hypeproof-foundry `engine_tests/test_tracks_runner.py`). **Not claimed:** an installed app, a deployed Service and a real Foundry run are NOT RUN in this slice. | U (`test/track-game.smoke.mjs`: allowed vs refused source paths, 64/65 files, 256 KiB/+1 byte, UTF-8 size, the 540,672-byte body cap (escaped newlines fit, control characters do not), missing main/core, links not followed, request id grammar, poll/timeout/cancel/failure, routes and the 409 code over a recording fetch; `test/track-commands-host.smoke.mjs`: 보내기 / 취소, the exact files posted, poll to passed and to failed out of attempts, cancel, card refresh, no file content in the console; `test/track-block.test.tsx`: complete posts `trackBuild`, disabled when incomplete) |

@@ -94,6 +94,7 @@ import { FOLDER_CONSENT_COMMAND } from "./folderConsent.ts";
 import { ASK_ABOUT_FILE_COMMAND } from "./fileAttachment";
 import { QUIT_GUARD_COMMAND, UPDATE_DURING_TURN_COPY, quitGuardPrompt } from "./quitGuardHelpers";
 import { resolvePublishEndpoints, type PublishOverrideSource } from "./publish/publishConfig";
+import { registerTrackCommands } from "./trackCommands";
 
 const TOKEN_KEY = "hypeproofChat.workshopToken";
 
@@ -446,6 +447,11 @@ export async function activate(context: vscode.ExtensionContext) {
   const startPage = new StartPage(context, provider, async (profile, commit, selectedDirectory, reflection, validateEntry) => {
     return ensureWorkspace(profile, context, isTestRun && process.env.HPS_TEST_REAL_WORKSPACE !== "1", commit, selectedDirectory, reflection, validateEntry);
   }, provider.githubContinueSource(), accounts);
+  // REQ-STUDIO-TRACK-START / REQ-STUDIO-TRACK-BUILD — the builder track's game files and Foundry verification.
+  registerTrackCommands(context, {
+    accounts, folder: () => provider.coachWorkingFolder,
+    writeRefusal: target => provider.folderWriteRefusalFor(target), refreshCards: () => startPage.refreshQuestionCards(),
+  });
   // D19/REQ-I15: the Service's free-start offer turns on the public-release update path for a
   // Studio without member access. Read at each check; the setting `publicUpdates` still works alone.
   registerPublicUpdateSignal(() => startPage.freeStartSignal());

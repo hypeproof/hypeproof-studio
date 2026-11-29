@@ -14,6 +14,8 @@ export interface ActivitySummary {
 }
 export interface StartState {
   questionCard?: import('./accountCards').QuestionView;
+  /** REQ-STUDIO-TRACK-START/-BUILD — present only while the Service returns a track for this account. */
+  track?: import('./trackState').TrackView | null;
   teamProduct?: import('./teamProductLoop').TeamProductView;
   memberApprovals?: import('./memberApproval').ApprovalView;
   automationsEnabled?: boolean;
@@ -110,6 +112,9 @@ export type StartRequest =
   | { type: 'teamProductConsent'; binding: string; granted: boolean }
   | { type: 'teamQuestionFocus'; binding: string; choice: import('./teamProductLoop').QuestionFocus }
   | { type: 'questionCardRefresh' }
+  /** REQ-STUDIO-TRACK-START/-BUILD — run `hypeproof-chat.track.start` / `.build` (each asks the maker first). */
+  | { type: 'trackStart' }
+  | { type: 'trackBuild' }
   | { type: 'questionCardAct'; binding: string; key: string; action: import('./accountCards').CardAction; answer?: import('./accountCards').CardAnswer }
   | { type: 'memberApprovalRefresh' }
   | { type: 'memberApprovalDecision'; id: string; requestDigest: string; choice: import('./memberApproval').ApprovalChoice }

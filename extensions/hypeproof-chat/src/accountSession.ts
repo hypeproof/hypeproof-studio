@@ -41,10 +41,13 @@ interface Options {
   freeCredential?(): PromiseLike<string | undefined>;
   fetch?: typeof fetch; now?: () => number;
 }
-/** A reflection turn waits on a model; a show-link upload carries about 2 MB plus the picture. */
-const timeoutFor = (path: string, body: unknown) => path === '/me/reflection/turns' ? 120_000 : path === '/me/show-links' && body !== undefined ? 60_000 : 12_000;
+/** A reflection turn waits on a model; a show-link upload carries about 2 MB plus the picture; a track build up to 300 KiB. */
+const timeoutFor = (path: string, body: unknown) => path === '/me/reflection/turns' ? 120_000 : (path === '/me/show-links' || path === TRACK_BUILDS_ROUTE) && body !== undefined ? 60_000 : 12_000;
 /** REQ-STUDIO-SHOW-LINK: the only show-link routes this client calls (hypeproof-service routes/show-links.ts). */
 export const SHOW_LINK_ROUTE = /^\/me\/(?:show-links(?:\/[0-9a-f]{16}\/revoke)?|consents\/show-share)$/;
+/** REQ-STUDIO-TRACK-START/-BUILD: the only builder-track routes this client calls (hypeproof-service routes/tracks.ts). */
+export const TRACK_ROUTE = /^\/me\/track(?:\/template|\/builds(?:\/tb_[A-Za-z0-9]{1,64})?)?$/;
+const TRACK_BUILDS_ROUTE = '/me/track/builds';
 const record = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const identity = (v: unknown): AccountIdentity | undefined => record(v) && typeof v.id === 'string' && typeof v.email === 'string'
   ? { id: v.id, email: v.email, display_name: typeof v.display_name === 'string' ? v.display_name : v.email } : undefined;
@@ -243,6 +246,15 @@ export class AccountSession {
    */
   async showLinkRequest(path: string, body?: unknown): Promise<any> {
     if (!SHOW_LINK_ROUTE.test(path)) throw new Error('Invalid show-link route');
+    return this.authenticated(path, body);
+  }
+  /**
+   * REQ-STUDIO-TRACK-START / REQ-STUDIO-TRACK-BUILD — the builder track with the account session: GET the
+   * track, its template or one build; POST only a new build, after the maker approved sending the files.
+   * The request body is never logged.
+   */
+  async trackRequest(path: string, body?: unknown): Promise<any> {
+    if (!TRACK_ROUTE.test(path) || (path === TRACK_BUILDS_ROUTE) !== (body !== undefined)) throw new Error('Invalid track route');
     return this.authenticated(path, body);
   }
   async refreshView(): Promise<void> {

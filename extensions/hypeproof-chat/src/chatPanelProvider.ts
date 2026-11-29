@@ -1834,6 +1834,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private servedWorkspaceRoot: string | null = null;
   /** The served class folder (REQ-STUDIO-FOLDER-CONSENT: the activity's own folder). */
   get servedClassRoot(): string | null { return this.servedWorkspaceRoot; }
+  /** The folder the coach works in (REQ-STUDIO-TRACK-START/-BUILD write and read the game there). */
+  get coachWorkingFolder(): string | undefined { return this.resolveCoachCwd(); }
   /** Local trash is explicit machine opt-in; a resolved learner profile is still required. */
   get activityTrashBinding(): { root: string; scope: string } | undefined {
     if (!this.cachedProfile || this.isInstructor !== false || this.taskChanging || this.connectionChanging) return undefined;

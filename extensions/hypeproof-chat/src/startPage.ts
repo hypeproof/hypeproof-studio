@@ -27,6 +27,8 @@ import { TEXT_SIZE_KEY } from "./textSize";
 import type { ActivityResume } from './studioNavigation';
 import { MemberApprovalController, parseApprovalPending } from './memberApproval';
 import { AccountCardsController } from './accountCards';
+import { TrackController } from './trackState';
+import { TRACK_BUILD_COMMAND, TRACK_START_COMMAND } from './trackCommands';
 import { TeamProductLoop } from './teamProductLoop';
 import { isChildSeat, childRefusalNow } from "./childProfile";
 
@@ -125,6 +127,8 @@ export class StartPage {
   private openingChat?: vscode.WebviewPanel;
   private memberApprovals?: MemberApprovalController;
   private questionCards?: AccountCardsController;
+  /** REQ-STUDIO-TRACK-START/-BUILD — the builder track, read next to the question card. */
+  private track?: TrackController;
   private teamProduct?: TeamProductLoop;
   private memberAccount?: string;
   private memberSession?: string;
@@ -141,6 +145,10 @@ export class StartPage {
       request: (identity,key,action,answer) => accounts.questionCardRequest(identity,key,action,answer),
       uuid: randomUUID, changed: () => { if (this.panel) void this.refresh(); },
       observed: (type,journey) => { void this.teamProduct?.observe(type,journey); },
+    });
+    if (accounts?.trackRequest) this.track = new TrackController({
+      identity: () => accounts.approvalIdentity(), request: () => accounts.trackRequest('/me/track'),
+      changed: () => { if (this.panel) void this.refresh(); },
     });
     if (accounts?.productLoopRequest) this.teamProduct = new TeamProductLoop({
       identity: () => accounts.approvalIdentity(), request: (identity,route,body) => accounts.productLoopRequest(identity,route,body),
@@ -179,23 +187,27 @@ export class StartPage {
     return { version: offer.version, ...(this.chat.isClassUpdateHeld?.() ? { heldForClass: true } : {}) };
   }
 
+  /** REQ-STUDIO-TRACK-BUILD — the question card (a finished build's result card) and the track block read again. */
+  async refreshQuestionCards(): Promise<void> { await Promise.all([this.questionCards?.refresh(), this.track?.refresh()]); }
+
   accountChanged(): void {
     const account = this.accounts?.view();
     if (this.reflectionEntry && ((this.reflectionEntry.accountId && account?.account?.id !== this.reflectionEntry.accountId)
         || (this.reflectionEntry.waiting && account?.status === 'signedOut' && !account.busy))) this.reflectionEntry = undefined;
     const memberAccount = account?.status === 'signedIn' ? account.account?.id : undefined;
     const changedMember = memberAccount!==this.memberAccount;
-    if(changedMember || !memberAccount) { this.memberAccount=memberAccount; this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.teamProduct?.invalidate(); }
+    if(changedMember || !memberAccount) { this.memberAccount=memberAccount; this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.teamProduct?.invalidate(); }
     const probe=++this.memberProbe;
     if(memberAccount && this.accounts?.approvalSessionKey) void this.accounts.approvalSessionKey().then(session=>{
       if(probe!==this.memberProbe || this.memberAccount!==memberAccount) return;
       if(session!==this.memberSession || changedMember) {
-        this.memberSession=session; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.teamProduct?.invalidate();
+        this.memberSession=session; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.teamProduct?.invalidate();
         if(session) void this.memberApprovals?.discover();
         if(session) void this.questionCards?.refresh();
+        if(session) void this.track?.refresh();
         if(session) void this.teamProduct?.refresh();
       }
-    }).catch(()=>{ if(probe===this.memberProbe) { this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.teamProduct?.invalidate(); } });
+    }).catch(()=>{ if(probe===this.memberProbe) { this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.track?.invalidate(); this.teamProduct?.invalidate(); } });
     if (this.candidate?.accountPass && this.accounts?.view().status === "signedOut") this.candidate = undefined;
     if (this.panel) void this.refresh();
     void this.loadStore().then((changed) => { if (changed && this.panel) return this.refresh(); });
@@ -935,6 +947,7 @@ export class StartPage {
     // cannot put a previous account's card back after logout or a new session.
     if (this.memberApprovals) state.memberApprovals = this.memberApprovals.view();
     if (this.questionCards) state.questionCard = this.questionCards.view();
+    if (this.track) state.track = this.track.view();
     if (this.teamProduct) state.teamProduct = this.teamProduct.view();
     if (this.accounts) state.account = this.accounts.view();
     await this.panel?.webview.postMessage({ type: "startState", state });
@@ -974,8 +987,11 @@ export class StartPage {
     if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
     if (msg.type === 'teamProductConsent') { await this.teamProduct?.consent(msg.binding,msg.granted); return; }
     if (msg.type === 'teamQuestionFocus') { await this.teamProduct?.focus(msg.binding,msg.choice); return; }
-    if (msg.type === 'questionCardRefresh') { await this.questionCards?.refresh(); return; }
-    if (msg.type === 'questionCardAct') { await this.questionCards?.act(msg.binding,msg.key,msg.action,msg.answer); return; }
+    if (msg.type === 'questionCardRefresh') { await this.refreshQuestionCards(); return; }
+    // An answered track card can complete the picks: the track block reads again after it.
+    if (msg.type === 'questionCardAct') { await this.questionCards?.act(msg.binding,msg.key,msg.action,msg.answer); if (msg.action === 'answer') void this.track?.refresh(); return; }
+    // The block's buttons are enabled only for a complete track; the host checks the same before running a command.
+    if (msg.type === 'trackStart' || msg.type === 'trackBuild') { if (this.track?.view()?.complete) await vscode.commands.executeCommand(msg.type === 'trackStart' ? TRACK_START_COMMAND : TRACK_BUILD_COMMAND); return; }
     if (msg.type === 'openPersonalReflection') { await this.openPersonalReflectionEntry(); return; }
     if (msg.type === 'accountActivate' && this.reflectionEntry) { await this.continuePersonalReflection(msg.passId); return; }
     if (!continuation && !['startReady', 'accountRefresh', 'accountReopen', 'accountCopyLink'].includes(msg.type)) this.reflectionEntry = undefined;
