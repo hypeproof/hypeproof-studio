@@ -352,7 +352,7 @@ test('trackRequest: reset is POST only; the track itself is GET only', async () 
 const LESSON = { id: 'numbers_first', title: '재미를 숫자로 먼저 적었다',
   saw: '고치기 전에 기준부터 적었어요. 승률 30~60%, 진 판 중 아깝게 진 판 30% 이상, 첫 잭팟은 4웨이브 안, 웨이브마다 고를 것 하나. 기준이 있으니 "더 재밌어졌나"를 숫자로 비교할 수 있었어요.',
   ask: '내 게임의 "재미있다"를 숫자 세 개로 적는다면 무엇인가요?' };
-const RETRO = { name: '재미 회고', intro: '이 트랙의 기본 게임을 "재미있을 때까지" 다섯 번 고치며 본 것들이에요. 정답이 아니라, 내 게임에 던져 볼 질문이에요.', lessons: [LESSON] };
+const RETRO = { name: '재미 회고', intro: '이 트랙의 기본 게임을 "재미있을 때까지" 숫자로 다섯 번 고치고, 직접 열 판을 플레이하며 본 것들이에요. 정답이 아니라, 내 게임에 던져 볼 질문이에요.', lessons: [LESSON] };
 
 test('retro: read when valid; absent, null or malformed is no retro and never hides the track', () => {
   assert.deepEqual(parseTrack({ track: { ...STATE, retro: RETRO } }).retro, RETRO);
