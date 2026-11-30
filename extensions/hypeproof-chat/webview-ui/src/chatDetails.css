@@ -32,6 +32,9 @@
   .tw-heading .hps-memory-now-state:has(.hps-memory-now-temp) { max-width: 100%; }
   .tw-heading .hps-memory-now-temp { display: block; white-space: nowrap; }
   .tw-heading .hps-memory-now-temp-sep { display: none; }
+  /* With the full-width state the coach run state (band start) would sit under its last line: the state rises one line. */
+  .tw-heading:has(.hps-memory-now-temp):has(.hps-run-state) { padding-bottom: calc(4 * var(--hp-leading-label) * var(--hp-font-caption) + var(--ds-c-studio-coachrunstate-space-2)); }
+  .tw-heading:has(.hps-memory-now-temp):has(.hps-run-state) .hps-memory-now-state { bottom: calc(var(--hp-leading-label) * var(--hp-font-caption) + var(--ds-c-studio-coachrunstate-space-2)); }
 }
 .hps-memory-now code, .hps-memory-state-setting code { font-family: var(--vscode-editor-font-family, monospace); font-size: var(--hp-font-caption); background: transparent; padding: 0; }
 .hps-memory-state-setting { margin: 0; font-size: var(--hp-font-caption); color: var(--vscode-foreground, var(--hp-text-primary-default)); overflow-wrap: anywhere; }
