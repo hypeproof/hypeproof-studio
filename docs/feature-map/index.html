@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HypeProof Studio · 기능 지도</title><style>:root{color-scheme:light;--ink:#19252c;--muted:#475860;--line:#d9dfdf;--paper:#fafbf8;--teal:#155952;--blue:#183f9c;--rule:#273b42;font:16px/1.48 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic","Noto Sans CJK KR",sans-serif}
+*{box-sizing:border-box}html{scroll-padding-top:16px}body{margin:0;background:var(--paper);color:var(--ink);word-break:keep-all;overflow-wrap:anywhere}main{max-width:1800px;margin:auto;padding:0 clamp(22px,3vw,54px)}a{color:var(--blue);text-underline-offset:3px}a:focus-visible,summary:focus-visible{outline:3px solid #2469b8;outline-offset:2px;border-radius:2px}.skip{position:fixed;transform:translateY(-200%);z-index:2;background:white;padding:8px}.skip:focus{transform:none}
+.mast{height:61px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:baseline;gap:.28em;font:750 18px/1 Arial,system-ui,sans-serif;letter-spacing:-.055em}.brand em{font-weight:450;font-style:normal}.symbol{display:inline-flex;align-self:center;align-items:center;gap:2px;margin-right:4px;transform:skewY(-17deg)}.symbol b{background:#195d56;width:4px;height:13px}.symbol b:nth-child(2){height:20px}.symbol b:last-child{height:16px}.mast time,.ver,footer b,.keynumber,summary{font-family:ui-monospace,"SFMono-Regular",Consolas,"Liberation Mono",monospace}.mast time{font-size:12px;color:var(--muted);letter-spacing:.035em}
+.intro{padding:23px 0 22px;display:flex;align-items:flex-end;justify-content:space-between;gap:12px}.intro h1{margin:0;font-size:clamp(30px,3.4vw,54px);line-height:1.15;letter-spacing:-.075em;font-weight:780}.intro p{margin:8px 0 0;font-size:13px;color:var(--muted);letter-spacing:-.025em}.ver{font-size:.97em;color:#213b41}.sep{padding:0 3px}.key{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.keynumber{font-size:11px;color:var(--teal);border:1px solid #aebab6;padding:0 3px;border-radius:2px}.jumps{display:none}
+.map{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-bottom:1px solid var(--rule);border-top:2px solid var(--rule);background:#fff}.lane{min-width:0;border-right:1px solid var(--line)}.lane:last-child{border-right:0}.lane>header{display:flex;gap:9px;align-items:center;background:#e7f0ec;border-bottom:1px solid #ceddd5;padding:15px 11px;color:#124e48;min-height:55px}.icon{width:24px;height:24px;flex:none}.lane h2,.later h2{margin:0;font-size:clamp(18px,1.42vw,24px);line-height:1.23;letter-spacing:-.06em;font-weight:760}.entry{position:relative;margin:0 12px;padding:13px 0 13px 31px;border-bottom:1px solid var(--line);scroll-margin-top:10px}.entry:last-child{border-bottom:0}.entry h3{font-size:clamp(15px,1.13vw,19px);font-weight:720;letter-spacing:-.048em;line-height:1.42;margin:0}.entry p{font-size:clamp(13px,.95vw,15px);line-height:1.55;letter-spacing:-.025em;margin:5px 0 0;color:var(--muted)}.entry:target{background:#fff3cb;outline:3px solid #fff3cb}.entry details{font-size:12px}.entry summary{position:absolute;left:-5px;top:8px;width:34px;height:34px;display:flex;justify-content:center;align-items:center;gap:2px;border-radius:3px;cursor:pointer;font-size:12px;line-height:1;font-weight:650;letter-spacing:-.045em;color:#36665e;list-style:none}.entry summary::-webkit-details-marker{display:none}.entry summary i{width:4px;height:4px;border-right:1px solid currentColor;border-bottom:1px solid currentColor;transform:translateY(-1px) rotate(45deg)}.entry details[open] summary{background:#e0ede7;color:#1d5248}.entry details[open] summary i{transform:translateY(1px) rotate(225deg)}.entry summary:hover{background:#ecf3ef}.entry details ul{margin:10px 0 0;padding:6px 0 0;list-style:none;border-top:1px dotted #9bb2ac}.entry details a{display:block;padding:5px 0;overflow-wrap:anywhere}.entry details li+li{border-top:1px dotted #d2dad5}.flag{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:720;line-height:1.5;padding:1px 6px;border-radius:2px;vertical-align:top;margin-top:5px}.flag.ship{color:#064d36;background:#cceada}.flag.rc{color:#6d4603;background:#ffedbc}.flag.unknown{color:#775221;background:#f5ead9}.entry:has(.flag) p{margin-top:4px}
+.appendix{display:grid;grid-template-columns:1fr 1fr;gap:30px;margin:26px 0}.later{min-width:0}.later h2{font-size:16px;padding:8px 0;border-top:1px solid #828e8e;color:#495659}.pair{display:grid;grid-template-columns:1fr 1fr}.pair .entry{border-bottom:0;margin:0 12px 0 0;padding-top:6px;padding-bottom:8px}.pair .entry summary{top:2px}.pair .entry h3{font-size:15px}.pair .entry p{font-size:13px}.pair .entry summary{color:#5f696c}
+footer{display:flex;align-items:center;gap:18px;border-top:1px solid var(--line);padding:12px 0 26px;color:var(--muted);font-size:11px}footer b{font-weight:500}footer a{margin-left:auto;white-space:nowrap;color:inherit}
+@media(max-width:1179px){.map{grid-template-columns:repeat(3,minmax(0,1fr))}.lane:nth-child(3){border-right:0}.lane:nth-child(n+4){border-top:1px solid var(--rule)}.lane:nth-child(5){border-right:1px solid var(--line)}.jumps{display:flex;flex-wrap:wrap;align-items:center;gap:3px 15px;margin:0 0 12px}.jumps a{font-size:13px;color:var(--teal);text-decoration:none;padding-block:5px}.jumps a:hover{text-decoration:underline}.entry p{font-size:14px}.entry h3{font-size:16px}}
+@media(max-width:820px){.map{grid-template-columns:repeat(2,minmax(0,1fr))}.lane:nth-child(n){border-right:1px solid var(--line)}.lane:nth-child(even){border-right:0}.lane:nth-child(n+3){border-top:1px solid var(--rule)}.appendix{gap:20px}.pair{display:block}.pair .entry{padding-bottom:12px}.intro{align-items:flex-start;flex-direction:column;gap:10px}.mast{height:51px}}
+@media(max-width:590px){html{scroll-padding-top:8px}main{padding:0 16px}.mast{height:46px}.brand{font-size:16px}.mast time{font-size:11px}.intro{padding:14px 0 8px;gap:7px}.intro h1{font-size:32px}.intro p{margin-top:6px;font-size:12px}.key{font-size:11px}.jumps{gap:0;justify-content:space-between;margin:0 0 5px}.jumps a{display:flex;align-items:center;min-height:36px;font-size:12px;font-weight:650}.map{display:block;background:transparent}.map .lane:nth-child(n){border:0}.lane>header{margin:0;padding:9px 10px;min-height:42px}.lane+.lane{padding-top:16px}.lane h2{font-size:19px}.icon{width:21px;height:21px}.entry{margin-inline:0;padding:12px 1px 12px 40px}.entry h3{font-size:16px}.entry p{font-size:14px;line-height:1.55;margin-top:3px}.entry summary{width:39px;left:-4px;height:44px;top:2px;font-size:12px;gap:3px}.entry details a{padding:8px 0}.appendix{display:block;margin:20px 0 12px}.later+.later{margin-top:14px}.later h2{font-size:17px}.pair .entry{padding:10px 1px 10px 40px;margin:0}.pair .entry+.entry{border-top:1px solid var(--line)}.pair .entry summary{top:0}.pair .entry h3{font-size:16px}.pair .entry p{font-size:14px}footer{flex-wrap:wrap;gap:3px 12px;padding:12px 0 18px}.later,.lane{scroll-margin-top:8px}}
+@media screen and (min-width:1180px){.mast{height:43px}.intro{padding:15px 0 17px;align-items:center}.intro>div:first-child{display:flex;align-items:baseline;gap:16px}.intro h1{font-size:37px}.intro p{margin:0}.lane>header{min-height:48px;padding-block:11px}.entry{padding-top:10px;padding-bottom:10px}.entry summary{top:5px}.appendix{margin:18px 0}}
+.lane{--heading:#154e49;--wash:#e3f0e9}.lane:nth-child(2){--heading:#334b7a;--wash:#e9edf6}.lane:nth-child(3){--heading:#584575;--wash:#efebf4}.lane:nth-child(4){--heading:#6b4e2f;--wash:#f2ece2}.lane:nth-child(5){--heading:#3c5260;--wash:#e9eff1}.lane>header{color:var(--heading);background:var(--wash);border-bottom-color:var(--line)}.lane summary{color:var(--heading)}
+@media print{@page{size:A3 landscape;margin:9mm}html{font-size:12px}body,main,.map{background:white}main{padding:0;max-width:none}.mast{height:24px}.intro{padding:8px 0;display:block}.intro h1{font-size:24px}.key,.jumps,footer a,.skip{display:none}.map{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}.map .lane:nth-child(n){padding:0;border:0;border-right:1px solid var(--line)}.lane>header{min-height:30px;padding:5px}.lane h2{font-size:15px}.entry{break-inside:avoid;padding:5px 0 5px 22px;margin:0 4px}.entry h3,.pair .entry h3{font-size:12px}.entry p,.pair .entry p{font-size:10px;line-height:1.35}.entry summary{top:2px;left:-2px;width:21px;height:18px;font-size:9px}.entry summary i{display:none}.flag{font-size:9px}.appendix{display:grid;grid-template-columns:1fr 1fr;margin:10px 0}.pair{display:grid}.later h2{font-size:12px}.icon{width:16px;height:16px}footer{padding-bottom:0}}
+</style></head>
+<body id="top"><a class="skip" href="#features">기능 목록으로 이동</a>
+<main><header class="mast"><div class="brand"><span class="symbol" aria-hidden="true"><b></b><b></b><b></b></span>HypeProof <em>Studio</em></div><time datetime="2026-11-30">2026.11.30</time></header>
+<div class="intro"><div><h1>기능 지도</h1><p>정식 <span class="ver">v2026.1119.0</span> 코드·문서 기준 <span class="sep">·</span> 설치본 실행 미검증</p></div>
+<div class="key"><span class="keynumber" aria-hidden="true">01⌄</span>기능 번호를 눌러 근거 보기</div></div>
+<nav class="jumps" aria-label="기능 묶음 바로가기"><a href="#coach">코치</a><a href="#make">만들기</a><a href="#tools">도구</a><a href="#class">강사</a><a href="#ops">운영</a><a href="#next">개발·제약</a></nav>
+<div class="map" id="features"><section class="lane" id="coach" aria-labelledby="coach-title"><header><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4.5h16v11H10l-5 4v-4H4z"></path><path d="M8 9.8h2m3 0h3"></path></svg><h2 id="coach-title">학습 코치</h2></header><article id="f01" class="entry" data-status="doc">
+<h3>AI 코치와 첫 대화</h3><p>무료·수업 계정의 첫 답변 수신은 미확인.</p>
+<details><summary aria-label="01 AI 코치와 첫 대화 근거" title="01번 근거 보기"><span>01</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+</ul></details>
+</article>
+<article id="f02" class="entry" data-status="doc">
+<h3>프롬프트 예시 비교</h3><p>좋은 예와 약한 예를 어느 활동에서 보여 주는지 미확인.</p>
+<details><summary aria-label="02 프롬프트 예시 비교 근거" title="02번 근거 보기"><span>02</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+</ul></details>
+</article>
+<article id="f03" class="entry" data-status="doc">
+<h3>질문을 더 구체적으로 쓰기</h3><p>짧은 질문을 고치는 단계를 건너뛸 수 있는지 미확인.</p>
+<details><summary aria-label="03 질문을 더 구체적으로 쓰기 근거" title="03번 근거 보기"><span>03</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+</ul></details>
+</article>
+<article id="f04" class="entry" data-status="cond">
+<h3>AI 작업 허용·승인·차단</h3><p>도구와 반 설정에 따라 승인 요청이나 차단이 적용된다. 화면에 보이는 도구의 실행 가능 여부는 별도 확인이 필요하다.</p>
+<details><summary aria-label="04 AI 작업 허용·승인·차단 근거" title="04번 근거 보기"><span>04</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/approvalPreset.ts" target="_blank" rel="noopener noreferrer">작업 승인 방식</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/docs/COHORT-AUTHORING.md" target="_blank" rel="noopener noreferrer">수업별 설정 문서</a></li>
+</ul></details>
+</article>
+<article id="f05" class="entry" data-status="cond">
+<h3>레슨·퀘스트 열기</h3><p>수업별로 열 수 있는 활동과 학생 계정에서 이어 할 수 있는 범위는 미확인.</p>
+<details><summary aria-label="05 레슨·퀘스트 열기 근거" title="05번 근거 보기"><span>05</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/questIntake.ts" target="_blank" rel="noopener noreferrer">퀘스트 시작 흐름</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+</ul></details>
+</article>
+<article id="f06" class="entry" data-status="unknown">
+<h3>답변 근거 검토</h3><span class="flag unknown">답변별 검토 미확인</span><p>실험 근거를 기록하는 패널은 있다. AI 답변별 출처·인용 추적과 불확실성 표시는 미확인.</p>
+<details><summary aria-label="06 답변 근거 검토 근거" title="06번 근거 보기"><span>06</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/evidenceSession.ts" target="_blank" rel="noopener noreferrer">실험 근거 기록 패널</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+</ul></details>
+</article>
+<article id="f07" class="entry" data-status="doc">
+<h3>회고·다음 질문 기록</h3><p>저장 시점과 다시 열 수 있는 기록 범위는 미확인.</p>
+<details><summary aria-label="07 회고·다음 질문 기록 근거" title="07번 근거 보기"><span>07</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/personalReflection.ts" target="_blank" rel="noopener noreferrer">회고 대화</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+</ul></details>
+</article>
+</section>
+<section class="lane" id="make" aria-labelledby="make-title"><header><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16v12H4zM7 4h10M10 1.5h4"></path><path d="m8 16 3-3 2 2 3-4"></path></svg><h2 id="make-title">만들기·발행</h2></header><article id="f08" class="entry" data-status="doc">
+<h3>코드 편집·미리보기</h3><p>학교망의 localhost 접근과 VSCodium 전체 호환 여부는 확인 필요.</p>
+<details><summary aria-label="08 코드 편집·미리보기 근거" title="08번 근거 보기"><span>08</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/previewHtml.ts" target="_blank" rel="noopener noreferrer">HTML 미리보기</a></li>
+</ul></details>
+</article>
+<article id="f09" class="entry" data-status="cond">
+<h3>덱 초안·PDF·이미지 편집</h3><p>관련 명령은 등록돼 있다. 이미지 생성은 모델·권한별 작동 확인 필요.</p>
+<details><summary aria-label="09 덱 초안·PDF·이미지 편집 근거" title="09번 근거 보기"><span>09</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/deckPdf.ts" target="_blank" rel="noopener noreferrer">덱 PDF 저장</a></li>
+</ul></details>
+</article>
+<article id="f10" class="entry" data-status="doc">
+<h3>작업 복구·내보내기</h3><p>버전·휴지통·내보내기 명령이 있다. 복구 뒤 원본 보존과 외부 전송 범위는 미확인.</p>
+<details><summary aria-label="10 작업 복구·내보내기 근거" title="10번 근거 보기"><span>10</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/artifactVersion.ts" target="_blank" rel="noopener noreferrer">결과물 버전 처리</a></li>
+</ul></details>
+</article>
+<article id="f11" class="entry" data-status="cond">
+<h3>결과물 갤러리 승인·댓글</h3><p>누가 보고 삭제할 수 있는지는 반별로 확인 필요.</p>
+<details><summary aria-label="11 결과물 갤러리 승인·댓글 근거" title="11번 근거 보기"><span>11</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/galleryPublish.ts" target="_blank" rel="noopener noreferrer">수업별 갤러리 게시</a></li>
+</ul></details>
+</article>
+<article id="f12" class="entry" data-status="cond">
+<h3>웹 게시·게시 해제</h3><p>반별 공개 권한, 실제 주소 발급, 해제 뒤 외부 접근 차단은 확인 필요.</p>
+<details><summary aria-label="12 웹 게시·게시 해제 근거" title="12번 근거 보기"><span>12</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/publishSharing.ts" target="_blank" rel="noopener noreferrer">게시·공유 처리</a></li>
+</ul></details>
+</article>
+</section>
+<section class="lane" id="tools" aria-labelledby="tools-title"><header><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 14-1.3 1.3a3.5 3.5 0 0 1-5-5L7 6a3.5 3.5 0 0 1 5 0m0 12a3.5 3.5 0 0 0 5 0l4.3-4.3a3.5 3.5 0 0 0-5-5L15 10m-7 5 8-7"></path></svg><h2 id="tools-title">도구·연결</h2></header><article id="f13" class="entry" data-status="cond">
+<h3>내장 브라우저로 페이지 참조</h3><p>자동 제어·외부 입력·제출은 도구와 권한별로 확인 필요.</p>
+<details><summary aria-label="13 내장 브라우저로 페이지 참조 근거" title="13번 근거 보기"><span>13</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/browserControl.ts" target="_blank" rel="noopener noreferrer">브라우저 제어</a></li>
+</ul></details>
+</article>
+<article id="f14" class="entry" data-status="cond">
+<h3>Google·Apps Script 연결</h3><p>계정 연결, OAuth 범위와 실제 쓰기 승인 확인 필요.</p>
+<details><summary aria-label="14 Google·Apps Script 연결 근거" title="14번 근거 보기"><span>14</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/googleAutomation.ts" target="_blank" rel="noopener noreferrer">Google 연결·자동화</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+</ul></details>
+</article>
+<article id="f15" class="entry" data-status="doc">
+<h3>스토어에서 스킬 찾기·선택</h3><p>목록에 보이는 스킬도 실행 권한이 없을 수 있다.</p>
+<details><summary aria-label="15 스토어에서 스킬 찾기·선택 근거" title="15번 근거 보기"><span>15</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/skillStore.ts" target="_blank" rel="noopener noreferrer">스킬 스토어</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+</ul></details>
+</article>
+<article id="f16" class="entry" data-status="cond">
+<h3>받아쓰기·음성 대화·읽어주기</h3><p>각 기능은 OS·마이크 권한별로 확인 필요.</p>
+<details><summary aria-label="16 받아쓰기·음성 대화·읽어주기 근거" title="16번 근거 보기"><span>16</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/voiceDictation.ts" target="_blank" rel="noopener noreferrer">받아쓰기</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/voiceReadAloud.ts" target="_blank" rel="noopener noreferrer">읽어주기</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/voiceConversation.ts" target="_blank" rel="noopener noreferrer">음성 대화</a></li>
+</ul></details>
+</article>
+<article id="f17" class="entry" data-status="cond">
+<h3>iPhone 대화 연결</h3><p>데스크톱 릴리스에 연결 코드가 있다. iPhone 배포·로그인·동기화·재전송은 미확인.</p>
+<details><summary aria-label="17 iPhone 대화 연결 근거" title="17번 근거 보기"><span>17</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/releases/tag/v2026.1115.0" target="_blank" rel="noopener noreferrer">PC 대화 이어가기 릴리스 노트</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/mobileConversation.ts" target="_blank" rel="noopener noreferrer">모바일 대화 연결</a></li>
+</ul></details>
+</article>
+</section>
+<section class="lane" id="class" aria-labelledby="class-title"><header><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h18v12H3zm9 12v5m-5 0 5-5 5 5"></path><path d="M7 8h7m-7 3h4"></path></svg><h2 id="class-title">강사 운영</h2></header><article id="f18" class="entry" data-status="cond">
+<h3>강의 초안 작성·검사</h3><p>강사용 초안 열기 명령이 있다. 설치본의 Chalk 탑재와 초안 검사·저장은 미확인.</p>
+<details><summary aria-label="18 강의 초안 작성·검사 근거" title="18번 근거 보기"><span>18</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+</ul></details>
+</article>
+<article id="f19" class="entry" data-status="cond">
+<h3>참여 코드 발급·수업 연결</h3><p>강사용 발급 경로가 있다. 실제 수업에서 코드 발급·만료·폐기까지는 미확인.</p>
+<details><summary aria-label="19 참여 코드 발급·수업 연결 근거" title="19번 근거 보기"><span>19</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/mintStudentToken.ts" target="_blank" rel="noopener noreferrer">참여 코드 발급</a></li>
+</ul></details>
+</article>
+<article id="f20" class="entry" data-status="rc">
+<h3>학생 조건으로 수업 리허설</h3><span class="flag rc">후보 코드</span><p>테스트 후보에 학생 역할로 리허설하는 변경이 있다. 실제 수업에서 결과 확인과 강사 화면 복귀는 미확인.</p>
+<details><summary aria-label="20 학생 조건으로 수업 리허설 근거" title="20번 근거 보기"><span>20</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/releases/tag/v2026.1130.0-rc.1" target="_blank" rel="noopener noreferrer">테스트 후보 v2026.1130.0-rc.1</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/pull/4546" target="_blank" rel="noopener noreferrer">후보 리허설 변경 사항</a></li>
+</ul></details>
+</article>
+<article id="f21" class="entry" data-status="cond">
+<h3>학생 도움 요청·강사 응답</h3><p>담당 강사·승인 범위는 확인 필요. 수업 전체 원격 제어는 범위 밖.</p>
+<details><summary aria-label="21 학생 도움 요청·강사 응답 근거" title="21번 근거 보기"><span>21</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/classroomHelp.ts" target="_blank" rel="noopener noreferrer">학생 도움 요청·강사 응답</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+</ul></details>
+</article>
+<article id="f22" class="entry" data-status="doc">
+<h3>반별 모델·도구·아동 정책 설정</h3><p>게시·기록도 설정 가능. 학생에게 소속 반 정책만 적용되는지 미확인.</p>
+<details><summary aria-label="22 반별 모델·도구·아동 정책 설정 근거" title="22번 근거 보기"><span>22</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/docs/COHORT-AUTHORING.md" target="_blank" rel="noopener noreferrer">수업별 설정 문서</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/childProfile.ts" target="_blank" rel="noopener noreferrer">아동 프로필 처리</a></li>
+</ul></details>
+</article>
+</section>
+<section class="lane" id="ops" aria-labelledby="ops-title"><header><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v12H3zM3 11h18M7 15h4"></path></svg><h2 id="ops-title">결제·운영</h2></header><article id="f23" class="entry" data-status="cond">
+<h3>무료 사용량·한도 안내</h3><p>한도에 도달하면 안내하는 코드가 있다. 실제 초기화 시점과 작업 보존은 미확인.</p>
+<details><summary aria-label="23 무료 사용량·한도 안내 근거" title="23번 근거 보기"><span>23</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/trialEndCard.ts" target="_blank" rel="noopener noreferrer">무료 사용 종료 안내</a></li>
+</ul></details>
+</article>
+<article id="f24" class="entry" data-status="cond">
+<h3>이용권 구매</h3><p>판매 대상·가격과 결제 뒤 원래 작업으로 복귀하는지는 미확인.</p>
+<details><summary aria-label="24 이용권 구매 근거" title="24번 근거 보기"><span>24</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/passPurchase.ts" target="_blank" rel="noopener noreferrer">이용권 구매 화면</a></li>
+</ul></details>
+</article>
+<article id="f25" class="entry" data-status="ship">
+<h3>앱 설치·업데이트</h3><span class="flag ship">패키지 배포 확인</span><p>macOS arm64·Windows x64 패키지 공개. 업데이트 뒤 파일·대화 유지와 수업 중 유예는 미확인.</p>
+<details><summary aria-label="25 앱 설치·업데이트 근거" title="25번 근거 보기"><span>25</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/releases/tag/v2026.1119.0" target="_blank" rel="noopener noreferrer">정식 릴리스 v2026.1119.0</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+</ul></details>
+</article>
+<article id="f26" class="entry" data-status="doc">
+<h3>문제 신고·진단</h3><p>신고·진단 명령이 있다. 실제 신고 도착과 첨부되는 정보의 범위는 미확인.</p>
+<details><summary aria-label="26 문제 신고·진단 근거" title="26번 근거 보기"><span>26</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/reportProblem.ts" target="_blank" rel="noopener noreferrer">문제 신고 처리</a></li>
+</ul></details>
+</article>
+<article id="f27" class="entry" data-status="cond">
+<h3>수업 동의·기록 범위 설정</h3><p>참여·기록 동의와 철회 명령이 있다. 보호자 동의와 실제 수업에서 수집되는 기록 범위는 확인 필요.</p>
+<details><summary aria-label="27 수업 동의·기록 범위 설정 근거" title="27번 근거 보기"><span>27</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/docs/COHORT-AUTHORING.md" target="_blank" rel="noopener noreferrer">수업별 설정 문서</a></li>
+</ul></details>
+</article>
+</section></div>
+<div class="appendix" id="next"><section class="later"><h2>개발 중</h2><div class="pair"><article id="fA" class="entry" data-status="wip">
+<h3>커리큘럼 연동 클래스룸</h3><p>레슨·퀘스트와 일부 강사 도구는 있다. 커리큘럼 연동과 강사 원격 개입을 잇는 흐름은 개발 중.</p>
+<details><summary aria-label="A 커리큘럼 연동 클래스룸 근거" title="A번 근거 보기"><span>A</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+</ul></details>
+</article>
+<article id="fB" class="entry" data-status="wip">
+<h3>6개 역량 측정</h3><p>공개 문서는 연구용 평가 방식을 설명한다. 학생용 자동 측정·채점의 배포는 미확인.</p>
+<details><summary aria-label="B 6개 역량 측정 근거" title="B번 근거 보기"><span>B</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/a4cfe729babc7dedc6648ab3924e481d5436cb08/skills/README.md" target="_blank" rel="noopener noreferrer">6개 역량 연구 측정 문서</a></li>
+</ul></details>
+</article></div></section>
+<section class="later"><h2>지원 제약</h2><div class="pair"><article id="fC" class="entry" data-status="limit">
+<h3>Linux 설치</h3><p>정식 배포는 macOS arm64·Windows x64용이다. Linux 패키지는 미지원.</p>
+<details><summary aria-label="C Linux 설치 근거" title="C번 근거 보기"><span>C</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/releases/tag/v2026.1119.0" target="_blank" rel="noopener noreferrer">정식 릴리스 v2026.1119.0</a></li>
+</ul></details>
+</article>
+<article id="fD" class="entry" data-status="limit">
+<h3>VSCodium 업스트림 자동 동기화</h3><p>업스트림 반영은 수동이다. 앱 자체의 자동 업데이트(25번)와는 별개.</p>
+<details><summary aria-label="D VSCodium 업스트림 자동 동기화 근거" title="D번 근거 보기"><span>D</span><i aria-hidden="true"></i></summary><ul>
+<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
+</ul></details>
+</article></div></section></div>
+<footer><span>정식 <b>v2026.1119.0</b></span><span>리허설 후보 <b>v2026.1130.0-rc.1</b></span><a href="#top">맨 위로 ↑</a></footer>
+</main></body></html>
