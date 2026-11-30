@@ -110,4 +110,46 @@ final class AccountPushTests: XCTestCase {
         XCTAssertEqual(AccountPushAlerts.stale(delivered, settled: []), [])
         XCTAssertNil(AccountPushAlerts.approvalCardID(["hps": hps("approval", "REQ-1", true)]), "a withdrawal is not itself an alert to open")
     }
+
+    private func reference(kind: String = "question", id: String, revision: Any = 1) throws -> AccountPushReference {
+        try AccountPushReference(["schema": "hps-push/1", "delivery_id": UUID().uuidString.lowercased(), "kind": kind, "id": id, "revision": revision])
+    }
+    private func assertInvalid(_ body: @autoclosure () throws -> Any, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try body(), file: file, line: line) {
+            guard case .invalidResponse? = $0 as? SyncFailure else { return XCTFail("expected SyncFailure.invalidResponse, got \($0)", file: file, line: line) }
+        }
+    }
+
+    func test_tc_0060_id_length_boundary_128_accepted_129_rejected() throws {
+        XCTAssertEqual(try reference(id: String(repeating: "a", count: 128)).id.count, 128)
+        assertInvalid(try reference(id: String(repeating: "a", count: 129)))
+    }
+
+    func test_tc_0061_revision_boundaries() throws {
+        XCTAssertEqual(try reference(id: "Q-1", revision: 1).revision, 1)
+        XCTAssertEqual(try reference(id: "Q-1", revision: NSNumber(value: Int64(9_007_199_254_740_991))).revision, 9_007_199_254_740_991)
+        assertInvalid(try reference(id: "Q-1", revision: 0))
+        assertInvalid(try reference(id: "Q-1", revision: NSNumber(value: Int64(9_007_199_254_740_992))))
+    }
+
+    func test_tc_0062_team_request_id_format_applies_only_to_team_request() throws {
+        let id = "REQ-1"
+        assertInvalid(try reference(kind: "team_request", id: id))
+        XCTAssertEqual(try reference(kind: "question", id: id).id, id)
+        let valid = "trq_" + String(repeating: "a", count: 32)
+        XCTAssertEqual(try reference(kind: "team_request", id: valid).id, valid)
+    }
+
+    func test_tc_0063_capability_count_boundary_32_accepted_33_rejected() throws {
+        XCTAssertEqual(try TeamPushCapabilities.supported((0..<32).map { "a\($0)/1" }), [])
+        assertInvalid(try TeamPushCapabilities.supported((0..<33).map { "a\($0)/1" }))
+    }
+
+    func test_tc_0064_capability_length_and_version_boundaries() throws {
+        let sixtyFour = String(repeating: "a", count: 62) + "/1"
+        XCTAssertEqual(sixtyFour.count, 64)
+        XCTAssertEqual(try TeamPushCapabilities.supported([sixtyFour]), [])
+        assertInvalid(try TeamPushCapabilities.supported(["a" + sixtyFour]))
+        assertInvalid(try TeamPushCapabilities.supported(["team_request/0"]))
+    }
 }
