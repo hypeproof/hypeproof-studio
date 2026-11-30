@@ -39,7 +39,7 @@ async function main(){
    assert.ok(game ? note.includes('게임을') : note.includes(`${thing}를`),`${t.kind}: the particle fits ${thing}`);
    const passed=[{id:'tb_1',status:'passed',receipt:{ok:true,verify:{source_digest:'sha256:'+'a'.repeat(64)}}}];
    await update({...base,track:view(t,{complete:true,builds:passed})});
-   assert.deepEqual(labels(),game?[t.labels.start,t.labels.build,'데모 패키지 만들기','다시 고르기']:[t.labels.start,t.labels.build,'다시 고르기'],`${t.kind}: a demo package only for the game`);
+   assert.deepEqual(labels(),game?[t.labels.start,t.labels.build,'데모 패키지 만들기','게임 실행','다시 고르기']:[t.labels.start,t.labels.build,'다시 고르기'],`${t.kind}: a demo package and 게임 실행 only for the game`);
    const before=posts.length;
    const click=async(label:string)=>act(async()=>[...document.querySelectorAll<HTMLButtonElement>('[data-testid="track-block"] button')].find(b=>b.textContent===label)!.click());
    await click(t.labels.start);await click(t.labels.build);

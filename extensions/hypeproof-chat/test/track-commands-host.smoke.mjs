@@ -25,7 +25,7 @@ const stateFor = (kind, extra = {}) => { const t = KINDS[kind]; return { track: 
 async function fixture({ files = {}, workspace = true, folder = true, accounts = true, refusal = null, track = stateFor('game-love2d') } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-track-host-')));
   for (const [rel, content] of Object.entries(files)) { await mkdir(join(root, rel, '..'), { recursive: true }); await writeFile(join(root, rel), content); }
-  const w = { root, dialogs: [], calls: [], commands: new Map(), executed: [], refreshed: 0, logs: [], answer: () => undefined, reply: undefined, cancelAfter: Infinity, polls: 0 };
+  const w = { root, dialogs: [], calls: [], commands: new Map(), executed: [], refreshed: 0, logs: [], answer: () => undefined, reply: undefined, cancelAfter: Infinity, polls: 0, terminals: [] };
   const item = (args) => args.filter(a => a && typeof a === 'object' && 'title' in a);
   const message = type => async (text, ...rest) => {
     const options = rest[0] && typeof rest[0] === 'object' && !('title' in rest[0]) ? rest[0] : undefined;
@@ -39,6 +39,8 @@ async function fixture({ files = {}, workspace = true, folder = true, accounts =
     workspace: { workspaceFolders: workspace ? [{ uri: { fsPath: root } }] : undefined },
     commands: { registerCommand: (id, fn) => { w.commands.set(id, fn); return { dispose() {} }; }, executeCommand: async id => { w.executed.push(id); } },
     window: {
+      terminals: w.terminals,
+      createTerminal: options => { const t = { name: options.name, creationOptions: options, exitStatus: undefined, shown: 0, sent: [], show() { this.shown++; }, sendText(text) { this.sent.push(text); } }; w.terminals.push(t); return t; },
       showWarningMessage: message('warning'), showInformationMessage: message('information'),
       withProgress: async (options, task) => {
         w.progress = options;
@@ -81,14 +83,15 @@ const TEMPLATE = { schema: 'track-template/1', pack: { id: 'game-love2d', versio
 
 test('both commands are registered under their ids', async () => {
   const { w, api, context } = await fixture();
-  const ids = ['hypeproof-chat.track.start', 'hypeproof-chat.track.build', 'hypeproof-chat.track.reset', 'hypeproof-chat.track.package'];
+  const ids = ['hypeproof-chat.track.start', 'hypeproof-chat.track.build', 'hypeproof-chat.track.reset', 'hypeproof-chat.track.package', 'hypeproof-chat.track.play'];
   assert.deepEqual([...w.commands.keys()], ids);
-  assert.deepEqual([api.TRACK_START_COMMAND, api.TRACK_BUILD_COMMAND, api.TRACK_RESET_COMMAND, api.TRACK_PACKAGE_COMMAND], ids);
-  assert.equal(context.subscriptions.length, 4);
+  assert.deepEqual([api.TRACK_START_COMMAND, api.TRACK_BUILD_COMMAND, api.TRACK_RESET_COMMAND, api.TRACK_PACKAGE_COMMAND, api.TRACK_PLAY_COMMAND], ids);
+  assert.equal(context.subscriptions.length, 5);
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const declared = manifest.contributes.commands.filter(c => c.command.startsWith('hypeproof-chat.track.'));
   assert.deepEqual(declared.map(c => [c.command, c.title, c.enablement]), [['hypeproof-chat.track.start', 'HypeProof: 만들기 시작', undefined], ['hypeproof-chat.track.build', 'HypeProof: Foundry로 검증하기', undefined],
-    ['hypeproof-chat.track.reset', 'HypeProof: 고른 카드 다시 고르기', undefined], ['hypeproof-chat.track.package', 'HypeProof: 검증된 데모 패키지 만들기', undefined]]);
+    ['hypeproof-chat.track.reset', 'HypeProof: 고른 카드 다시 고르기', undefined], ['hypeproof-chat.track.package', 'HypeProof: 검증된 데모 패키지 만들기', undefined],
+    ['hypeproof-chat.track.play', 'HypeProof: 게임 실행', undefined]]);
   // Gated by Service state (the start page's track block), not a setting: hidden from every menu.
   const entries = Object.values(manifest.contributes.menus).flat().filter(m => m.command?.startsWith('hypeproof-chat.track.'));
   assert.deepEqual(entries, ids.map(command => ({ command, when: 'false' })));
@@ -312,3 +315,45 @@ for (const [kind, files] of Object.entries(KIND_TEMPLATE)) {
     assert.equal(reset.w.dialogs[0].detail, `만든 ${thing} 파일과 검증 기록은 그대로예요.`);
   });
 }
+
+test('play: 실행 runs `love .` in a "HypeProof 게임" terminal in the folder, reused next time; 취소 runs nothing', async () => {
+  const { w } = await fixture({ track: stateFor('game-love2d', { builds: [{ id: 'tb_1', status: 'passed', receipt: { ok: true } }] }) });
+  w.answer = d => (d.modal ? '실행' : undefined);
+  await w.run('hypeproof-chat.track.play');
+  const modal = w.dialogs.find(d => d.modal);
+  assert.equal(modal.text, '이 폴더에서 LÖVE로 게임을 실행할까요? (터미널에서 love . 를 실행합니다)');
+  assert.equal(modal.detail, w.root);
+  assert.deepEqual(modal.buttons, ['실행', '취소']);
+  assert.equal(w.terminals.length, 1);
+  assert.deepEqual([w.terminals[0].name, w.terminals[0].creationOptions.cwd, w.terminals[0].sent, w.terminals[0].shown], ['HypeProof 게임', w.root, ['love .'], 1]);
+  await w.run('hypeproof-chat.track.play');
+  assert.equal(w.terminals.length, 1, 'the same folder reuses its terminal');
+  assert.deepEqual(w.terminals[0].sent, ['love .', 'love .']);
+  w.terminals[0].exitStatus = { code: 0 };
+  await w.run('hypeproof-chat.track.play');
+  assert.equal(w.terminals.length, 2, 'a closed terminal is not reused');
+  const deny = await fixture();
+  deny.w.answer = () => '취소';
+  await deny.w.run('hypeproof-chat.track.play');
+  assert.equal(deny.w.dialogs.filter(d => d.modal).length, 1);
+  assert.equal(deny.w.terminals.length, 0, '취소 runs nothing');
+});
+
+test('play: another kind, no folder and no account are refused before any modal', async () => {
+  for (const kind of ['static-site', 'agent-spec', 'knowledge-dashboard']) {
+    const { w } = await fixture({ track: stateFor(kind, { builds: [{ id: 'tb_1', status: 'passed', receipt: { ok: true } }] }) });
+    w.answer = () => '실행';
+    await w.run('hypeproof-chat.track.play');
+    assert.equal(w.dialogs.some(d => d.modal), false, kind);
+    assert.equal(w.dialogs.at(-1).text, '이 트랙에서는 게임 실행을 쓸 수 없어요.');
+    assert.equal(w.terminals.length, 0);
+  }
+  const none = await fixture({ folder: false, workspace: false });
+  none.w.answer = () => '실행';
+  await none.w.run('hypeproof-chat.track.play');
+  assert.equal(none.w.terminals.length, 0); assert.equal(none.w.calls.length, 0);
+  const signedOut = await fixture({ accounts: false });
+  signedOut.w.answer = () => '실행';
+  await signedOut.w.run('hypeproof-chat.track.play');
+  assert.equal(signedOut.w.terminals.length, 0);
+});

@@ -12,7 +12,7 @@ import {
   newRequestId, parseBuild, parseTemplate, planTemplateWrite, trackErrorMessage, waitForBuild, writeTemplatePlan,
 } from '../src/trackGame.ts';
 import { AccountError, AccountSession, ACCOUNT_SECRET_KEY, TRACK_ROUTE } from '../src/accountSession.ts';
-import { GAME_FILE_RULE, GAME_LABELS, TrackController, parseRetro, parseTrack } from '../src/trackState.ts';
+import { GAME_FILE_RULE, GAME_LABELS, TrackController, loopValue, parseLoop, parseRetro, parseTrack, playable } from '../src/trackState.ts';
 import { DEMO_BUILD, crc32, demoBaseName, demoLove, planDemoPackage, sourceDigest, sourceOrder, writeDemoPackage } from '../src/trackGame.ts';
 import { createHash } from 'node:crypto';
 import zlib from 'node:zlib';
@@ -220,7 +220,7 @@ test('parseTrack keeps only the presentation fields; null is no track; malformed
   assert.equal(parseTrack({ track: null }), null);
   // STATE has no `kind`: a Service from before kinds served only the game track, with its words and files rule.
   assert.deepEqual(parseTrack({ track: STATE }), { title: '슬롯 디펜스', kind: 'game-love2d', labels: GAME_LABELS, files: GAME_FILE_RULE, stage: 'S1', stageName: null, complete: false,
-    chosen: [{ slot: 'reward', question: '보상은?', name: '파친코' }, { slot: 'flow', question: '흐름은?', name: '자동 전투' }], latestBuild: null, retro: null });
+    chosen: [{ slot: 'reward', question: '보상은?', name: '파친코' }, { slot: 'flow', question: '흐름은?', name: '자동 전투' }], latestBuild: null, retro: null, loop: null });
   assert.equal(JSON.stringify(parseTrack({ track: STATE })).includes('공이 떨어지는'), false, 'reasons stay off the block');
   assert.equal(parseTrack({ track: { ...STATE, stage_name: '패턴 선택' } }).stageName, '패턴 선택', 'the pack\'s stage name when the Service sends it');
   for (const bad of [{}, null, { track: { ...STATE, schema: 'track-state/2' } }, { track: { ...STATE, complete: 'yes' } }, { track: { ...STATE, slots: [{ slot: 'x', question: 'q', name: 5 }] } }, { track: { ...STATE, pack: {} } }, { track: { ...STATE, stage_name: 7 } }])
@@ -371,4 +371,38 @@ test('retro: read when valid; absent, null or malformed is no retro and never hi
     assert.equal(view.retro, null, `malformed retro ${i} is no retro`);
     assert.equal(view.title, '슬롯 디펜스', 'the track itself still parses');
   }
+});
+
+// REQ-STUDIO-TRACK-LOOP — the improvement loop in track-state/1.
+const LOOP = { round: 2, step: 'change', build_id: 'tb_abc', played: '보스가 너무 약했어요', change: null, previous_change: '첫 웨이브 체력을 낮춘다',
+  compare: [{ gate: 'win_rate_min', label: '승률', before: 0.31, after: 0.38 }, { gate: 'waves_p50_min', label: '보통 웨이브', before: 6, after: 8 }, { gate: 'crashes_max', label: '멈춤', before: null, after: '0회' }] };
+
+test('loop: read when valid; absent, null or malformed is no loop and never hides the track', () => {
+  assert.deepEqual(parseTrack({ track: { ...STATE, loop: LOOP } }).loop, { round: 2, step: 'change', buildId: 'tb_abc', played: '보스가 너무 약했어요', change: null, previousChange: '첫 웨이브 체력을 낮춘다',
+    compare: [{ gate: 'win_rate_min', label: '승률', before: 0.31, after: 0.38 }, { gate: 'waves_p50_min', label: '보통 웨이브', before: 6, after: 8 }, { gate: 'crashes_max', label: '멈춤', before: null, after: '0회' }] });
+  assert.equal(parseTrack({ track: STATE }).loop, null, 'absent');
+  assert.equal(parseTrack({ track: { ...STATE, loop: null } }).loop, null);
+  assert.deepEqual(parseLoop({ ...LOOP, compare: undefined, played: '', previous_change: undefined }).compare, [], 'no compare yet');
+  assert.equal(parseLoop({ ...LOOP, played: '' }).played, null, 'an empty answer is no answer');
+  const eight = Array.from({ length: 8 }, (_, i) => ({ gate: `g_${i}`, label: '값', before: i, after: i + 1 }));
+  assert.equal(parseLoop({ ...LOOP, compare: eight }).compare.length, 8);
+  const bad = [{ ...LOOP, compare: [...eight, eight[0]] }, { ...LOOP, step: 'build' }, { ...LOOP, round: 0 }, { ...LOOP, round: 1.5 }, { ...LOOP, build_id: '' },
+    { ...LOOP, played: 'x'.repeat(601) }, { ...LOOP, change: 7 }, { ...LOOP, compare: [{ gate: 'win_rate_min', label: '승률', before: { v: 1 }, after: 1 }] },
+    { ...LOOP, compare: [{ gate: '', label: '승률', before: 1, after: 2 }] }, { ...LOOP, compare: 'none' }, 'loop', [LOOP]];
+  for (const [i, loop] of bad.entries()) {
+    const view = parseTrack({ track: { ...STATE, loop } });
+    assert.equal(view.loop, null, `malformed loop ${i} is no loop`);
+    assert.equal(view.title, '슬롯 디펜스', 'the track itself still parses');
+  }
+});
+
+test('loop numbers as text, and who may run the game', () => {
+  assert.equal(loopValue('win_rate_min', 0.31), '31%'); assert.equal(loopValue('win_rate_max', 0.6), '60%');
+  assert.equal(loopValue('waves_p50_min', 8), '8'); assert.equal(loopValue('gold_total', 12500), '12,500');
+  assert.equal(loopValue('crashes_max', '0회'), '0회', 'the Service\'s own text as sent'); assert.equal(loopValue('crashes_max', null), '–');
+  const game = parseTrack({ track: STATE });
+  assert.equal(playable(game), false, 'no passed build, no loop');
+  assert.equal(playable({ ...game, latestBuild: { id: 'tb_1', status: 'passed', sourceDigest: null } }), true);
+  assert.equal(playable({ ...game, latestBuild: { id: 'tb_2', status: 'queued', sourceDigest: null }, loop: parseLoop(LOOP) }), true, 'a rebuild in the loop keeps the game playable');
+  assert.equal(playable({ ...game, kind: 'static-site', latestBuild: { id: 'tb_1', status: 'passed', sourceDigest: null } }), false, 'never for another kind');
 });

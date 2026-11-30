@@ -36,6 +36,45 @@ export interface TrackView {
   latestBuild: { id: string; status: 'queued' | 'leased' | 'passed' | 'failed'; sourceDigest: string | null } | null;
   /** REQ-STUDIO-TRACK-RETRO — the pack's closing retrospective, sent once the maker has a passed build; else null. */
   retro: TrackRetro | null;
+  /** REQ-STUDIO-TRACK-LOOP — the improvement loop after a passed build (play → 소감 → 고칠 것 → 다시 검증); else null. */
+  loop: TrackLoop | null;
+}
+export type LoopStep = 'play' | 'change' | 'rebuild';
+export interface TrackLoop {
+  round: number; step: LoopStep; buildId: string;
+  played: string | null; change: string | null; previousChange: string | null;
+  /** The gates' numbers before and after the last change, as the Service sent them (a number or its own text). */
+  compare: { gate: string; label: string; before: number | string | null; after: number | string | null }[];
+}
+const LOOP_TEXT = 600, LOOP_COMPARE = 8;
+const optionalText = (v: unknown): string | null | undefined => v === undefined || v === null || v === '' ? null : typeof v === 'string' && v.length <= LOOP_TEXT ? v : undefined;
+const compareValue = (v: unknown): number | string | null | undefined => v === null || v === undefined ? null : typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.length <= 100 ? v : undefined;
+
+/** `loop` read tolerantly like `retro`: absent, null or malformed is no loop, and the rest of the track still draws. */
+export function parseLoop(v: unknown): TrackLoop | null {
+  if (!record(v) || !Number.isInteger(v.round) || (v.round as number) < 1 || (v.round as number) > 1000 || !['play', 'change', 'rebuild'].includes(v.step as string)
+      || !text(v.build_id, 80) || !(v.compare === undefined || (Array.isArray(v.compare) && v.compare.length <= LOOP_COMPARE))) return null;
+  const played = optionalText(v.played), change = optionalText(v.change), previousChange = optionalText(v.previous_change);
+  if (played === undefined || change === undefined || previousChange === undefined) return null;
+  const compare: TrackLoop['compare'] = [];
+  for (const c of (v.compare as unknown[] | undefined) ?? []) {
+    if (!record(c) || !text(c.gate, 64) || !text(c.label, 100)) return null;
+    const before = compareValue(c.before), after = compareValue(c.after);
+    if (before === undefined || after === undefined) return null;
+    compare.push({ gate: c.gate, label: c.label, before, after });
+  }
+  return { round: v.round as number, step: v.step as LoopStep, buildId: v.build_id, played, change, previousChange, compare };
+}
+
+/** REQ-STUDIO-TRACK-LOOP — 게임 실행 is offered for the game track once a build passed (or its loop has begun). */
+export const playable = (t: TrackView): boolean => t.kind === 'game-love2d' && (t.latestBuild?.status === 'passed' || t.loop !== null);
+
+/** A compare number as text: a rate gate's 0–1 fraction as a percent (0.31 → 31%), else Korean grouping; text as sent. */
+export function loopValue(gate: string, v: number | string | null): string {
+  if (v === null) return '–';
+  if (typeof v === 'string') return v;
+  if (/(^|_)(rate|pct|ratio)(_|$)/.test(gate) && Math.abs(v) <= 1) return `${Math.round(v * 100)}%`;
+  return v.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
 }
 export interface TrackRetro { name: string; intro: string; lessons: { id: string; title: string; saw: string; ask: string }[] }
 const RETRO_TEXT = 600, RETRO_LESSONS = 20;
@@ -87,7 +126,7 @@ export function parseTrack(v: unknown): TrackView | null {
     labels = { thing: l.thing as string, start: l.start as string, build: l.build as string, package: (l.package as string | null) };
     files = { allowed: f.allowed as string, required: [...(f.required as string[])], maxFiles: f.max_files as number, maxBytes: f.max_bytes as number };
   }
-  return { title: t.pack.title, kind, labels, files, stage: t.stage, stageName: typeof t.stage_name === 'string' ? t.stage_name : null, complete: t.complete, chosen, latestBuild, retro: parseRetro(t.retro) };
+  return { title: t.pack.title, kind, labels, files, stage: t.stage, stageName: typeof t.stage_name === 'string' ? t.stage_name : null, complete: t.complete, chosen, latestBuild, retro: parseRetro(t.retro), loop: parseLoop(t.loop) };
 }
 
 export interface TrackControllerOptions { identity(): Promise<ApprovalIdentity | undefined>; request(): Promise<unknown>; changed(): void }

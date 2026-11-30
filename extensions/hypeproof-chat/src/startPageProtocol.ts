@@ -120,6 +120,8 @@ export type StartRequest =
   /** REQ-STUDIO-TRACK-RESET / -PACKAGE — run `hypeproof-chat.track.reset` / `.package` (each asks the maker first). */
   | { type: 'trackReset' }
   | { type: 'trackPackage' }
+  /** REQ-STUDIO-TRACK-LOOP — run `hypeproof-chat.track.play` (asks before running `love .`). */
+  | { type: 'trackPlay' }
   /** REQ-STUDIO-TRACK-LEDGER — read, save or delete one week; open one of the ledger's reference links. */
   | { type: 'ledgerRefresh' }
   | { type: 'ledgerSave'; week: string; model: import('./trackLedger').LedgerModelId; values: Record<string, number> }

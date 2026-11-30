@@ -1,0 +1,9 @@
+/* REQ-STUDIO-TRACK-LOOP — the improvement-loop strip under the track block's buttons. Theme tokens only; the
+   current step is bold with an accent underline and says "지금" in text, so colour is never the only cue. */
+.studio-track-loop { margin-top: var(--hp-space-3); padding-top: var(--hp-space-3); border-top: thin solid var(--hp-border-divider-default); }
+.studio-loop-heading { margin: 0 0 var(--hp-space-2); font-weight: var(--hp-weight-strong); color: var(--hp-text-primary-default); }
+.studio-loop-steps { display: flex; flex-wrap: wrap; gap: var(--hp-space-2); margin: 0; padding: 0; list-style: none; color: var(--hp-text-muted-default); }
+.studio-loop-steps li { display: inline-flex; align-items: center; gap: var(--hp-space-2); }
+.studio-loop-current { color: var(--hp-text-primary-default); font-weight: var(--hp-weight-strong); text-decoration: underline; text-decoration-color: var(--hp-border-accent-default); text-underline-offset: var(--hp-space-1); }
+.studio-loop-now { font-size: var(--hp-font-caption); }
+.studio-loop-compare { margin: var(--hp-space-2) 0 0; padding-inline-start: var(--hp-space-4); color: var(--hp-text-primary-default); font-variant-numeric: tabular-nums; }
