@@ -21,19 +21,23 @@ final class ConversationReadPositionTests: XCTestCase {
         XCTAssertNil(ConversationReadPosition(url: url).load())
     }
 
+    /// Sets POSIX permissions and restores owner rwx at teardown so the temp dir can be removed.
+    private func setPermissions(_ mode: Int, of url: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path) }
+    }
+
     func test_tc_0051_failed_write_keeps_previous_position() throws {
-        let dir = try tempDir().appendingPathComponent("sub")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = try tempDir()
         let url = dir.appendingPathComponent("pos.json")
         let store = ConversationReadPosition(url: url)
         try store.save("m5")
-        let saved = try Data(contentsOf: url)
-        // Make the next write impossible: the target is moved away and replaced by a directory path.
-        try FileManager.default.removeItem(at: dir)
+        let before = try Data(contentsOf: url)
+        // The m5 file stays in place; only its directory becomes read-only, so the real
+        // atomic write of m12 (temp file + rename in that directory) fails on the file system.
+        try setPermissions(0o500, of: dir)
         XCTAssertThrowsError(try store.save("m12"))
-        // Restore the earlier file as it was; a failed save must not have touched it.
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try saved.write(to: url)
+        XCTAssertEqual(try Data(contentsOf: url), before)
         XCTAssertEqual(ConversationReadPosition(url: url).load(), "m5")
     }
 
@@ -41,8 +45,12 @@ final class ConversationReadPositionTests: XCTestCase {
         let dir = try tempDir()
         let url = dir.appendingPathComponent("pos.json")
         try ConversationReadPosition(url: url).save("m5")
-        let store = ConversationReadPosition(url: url, write: { _, _ in throw CocoaError(.fileWriteUnknown) })
-        XCTAssertThrowsError(try store.save("m12"))
+        let before = try Data(contentsOf: url)
+        // The m5 file itself and its directory are read-only; the default store's real write fails.
+        try setPermissions(0o400, of: url)
+        try setPermissions(0o500, of: dir)
+        XCTAssertThrowsError(try ConversationReadPosition(url: url).save("m12"))
+        XCTAssertEqual(try Data(contentsOf: url), before)
         XCTAssertEqual(ConversationReadPosition(url: url).load(), "m5")
     }
 
