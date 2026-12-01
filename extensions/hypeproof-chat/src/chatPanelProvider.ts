@@ -269,6 +269,7 @@ const OPEN_EDITOR_AT_INDEX = "workbench.action.openEditorAtIndex";
 // Instructor-mode browser tool definitions — use the canonical defs from browserMcp.ts
 // so the description and inputSchema stay in sync with the student SDK path.
 import { PreviewProvider, sanitizeQuestResult } from "./previewProvider";
+const questSpoolCounts = new WeakMap<object, number>();
 import {
   matchWorldRef,
   isGuestListRequest,
@@ -4300,6 +4301,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const ok = result.ok === true;
     const attempts = ++this.questAttempts;
     if (ok) this.questAttempts = 0;
+    // Spool record: n counts per session (never reset on success, unlike the coach counter);
+    // a spool failure must not stop the coach context below.
+    try {
+      const spool = this.spool;
+      if (spool) {
+        const n = (questSpoolCounts.get(spool) ?? 0) + 1;
+        questSpoolCounts.set(spool, n);
+        spool.recordWorkflow({ event: "quest_result", payload: { ...result, ok, n } });
+      }
+    } catch { /* recording is best-effort */ }
     const kv = Object.entries(result)
       .filter(([k]) => k !== "ok")
       .map(([k, v]) => `${k}=${String(v)}`)
