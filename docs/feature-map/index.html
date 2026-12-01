@@ -15,7 +15,7 @@ footer{display:flex;align-items:center;gap:18px;border-top:1px solid var(--line)
 @media print{@page{size:A3 landscape;margin:9mm}html{font-size:12px}body,main,.map{background:white}main{padding:0;max-width:none}.mast{height:24px}.intro{padding:8px 0;display:block}.intro h1{font-size:24px}.key,.jumps,footer a,.skip{display:none}.map{display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}.map .lane:nth-child(n){padding:0;border:0;border-right:1px solid var(--line)}.lane>header{min-height:30px;padding:5px}.lane h2{font-size:15px}.entry{break-inside:avoid;padding:5px 0 5px 22px;margin:0 4px}.entry h3,.pair .entry h3{font-size:12px}.entry p,.pair .entry p{font-size:10px;line-height:1.35}.entry summary{top:2px;left:-2px;width:21px;height:18px;font-size:9px}.entry summary i{display:none}.flag{font-size:9px}.appendix{display:grid;grid-template-columns:1fr 1fr;margin:10px 0}.pair{display:grid}.later h2{font-size:12px}.icon{width:16px;height:16px}footer{padding-bottom:0}}
 </style></head>
 <body id="top"><a class="skip" href="#features">기능 목록으로 이동</a>
-<main><header class="mast"><div class="brand"><span class="symbol" aria-hidden="true"><b></b><b></b><b></b></span>HypeProof <em>Studio</em></div><time datetime="2026-11-30">2026.11.30</time></header>
+<main><header class="mast"><div class="brand"><span class="symbol" aria-hidden="true"><b></b><b></b><b></b></span>HypeProof <em>Studio</em></div><time datetime="2026-12-01">2026.12.01</time></header>
 <div class="intro"><div><h1>기능 지도</h1><p>정식 <span class="ver">v2026.1119.0</span> 코드·문서 기준 <span class="sep">·</span> 설치본 실행 미검증</p></div>
 <div class="key"><span class="keynumber" aria-hidden="true">01⌄</span>기능 번호를 눌러 근거 보기</div></div>
 <nav class="jumps" aria-label="기능 묶음 바로가기"><a href="#coach">코치</a><a href="#make">만들기</a><a href="#tools">도구</a><a href="#class">강사</a><a href="#ops">운영</a><a href="#next">개발·제약</a></nav>
@@ -176,35 +176,29 @@ footer{display:flex;align-items:center;gap:18px;border-top:1px solid var(--line)
 </ul></details>
 </article>
 </section>
-<section class="lane" id="ops" aria-labelledby="ops-title"><header><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v12H3zM3 11h18M7 15h4"></path></svg><h2 id="ops-title">결제·운영</h2></header><article id="f23" class="entry" data-status="cond">
+<section class="lane" id="ops" aria-labelledby="ops-title"><header><svg class="icon" viewbox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h18v12H3zM3 11h18M7 15h4"></path></svg><h2 id="ops-title">사용량·운영</h2></header><article id="f23" class="entry" data-status="cond">
 <h3>무료 사용량·한도 안내</h3><p>한도에 도달하면 안내하는 코드가 있다. 실제 초기화 시점과 작업 보존은 미확인.</p>
 <details><summary aria-label="23 무료 사용량·한도 안내 근거" title="23번 근거 보기"><span>23</span><i aria-hidden="true"></i></summary><ul>
 <li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/trialEndCard.ts" target="_blank" rel="noopener noreferrer">무료 사용 종료 안내</a></li>
 </ul></details>
 </article>
-<article id="f24" class="entry" data-status="cond">
-<h3>이용권 구매</h3><p>판매 대상·가격과 결제 뒤 원래 작업으로 복귀하는지는 미확인.</p>
-<details><summary aria-label="24 이용권 구매 근거" title="24번 근거 보기"><span>24</span><i aria-hidden="true"></i></summary><ul>
-<li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/passPurchase.ts" target="_blank" rel="noopener noreferrer">이용권 구매 화면</a></li>
-</ul></details>
-</article>
 <article id="f25" class="entry" data-status="ship">
 <h3>앱 설치·업데이트</h3><span class="flag ship">패키지 배포 확인</span><p>macOS arm64·Windows x64 패키지 공개. 업데이트 뒤 파일·대화 유지와 수업 중 유예는 미확인.</p>
-<details><summary aria-label="25 앱 설치·업데이트 근거" title="25번 근거 보기"><span>25</span><i aria-hidden="true"></i></summary><ul>
+<details><summary aria-label="24 앱 설치·업데이트 근거" title="24번 근거 보기"><span>24</span><i aria-hidden="true"></i></summary><ul>
 <li><a href="https://github.com/hypeproof/hypeproof-studio/releases/tag/v2026.1119.0" target="_blank" rel="noopener noreferrer">정식 릴리스 v2026.1119.0</a></li>
 <li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
 </ul></details>
 </article>
 <article id="f26" class="entry" data-status="doc">
 <h3>문제 신고·진단</h3><p>신고·진단 명령이 있다. 실제 신고 도착과 첨부되는 정보의 범위는 미확인.</p>
-<details><summary aria-label="26 문제 신고·진단 근거" title="26번 근거 보기"><span>26</span><i aria-hidden="true"></i></summary><ul>
+<details><summary aria-label="25 문제 신고·진단 근거" title="25번 근거 보기"><span>25</span><i aria-hidden="true"></i></summary><ul>
 <li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
 <li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/src/reportProblem.ts" target="_blank" rel="noopener noreferrer">문제 신고 처리</a></li>
 </ul></details>
 </article>
 <article id="f27" class="entry" data-status="cond">
 <h3>수업 동의·기록 범위 설정</h3><p>참여·기록 동의와 철회 명령이 있다. 보호자 동의와 실제 수업에서 수집되는 기록 범위는 확인 필요.</p>
-<details><summary aria-label="27 수업 동의·기록 범위 설정 근거" title="27번 근거 보기"><span>27</span><i aria-hidden="true"></i></summary><ul>
+<details><summary aria-label="26 수업 동의·기록 범위 설정 근거" title="26번 근거 보기"><span>26</span><i aria-hidden="true"></i></summary><ul>
 <li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/extensions/hypeproof-chat/package.json" target="_blank" rel="noopener noreferrer">정식 버전의 명령·설정</a></li>
 <li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/docs/COHORT-AUTHORING.md" target="_blank" rel="noopener noreferrer">수업별 설정 문서</a></li>
 </ul></details>
@@ -230,7 +224,7 @@ footer{display:flex;align-items:center;gap:18px;border-top:1px solid var(--line)
 </ul></details>
 </article>
 <article id="fD" class="entry" data-status="limit">
-<h3>VSCodium 업스트림 자동 동기화</h3><p>업스트림 반영은 수동이다. 앱 자체의 자동 업데이트(25번)와는 별개.</p>
+<h3>VSCodium 업스트림 자동 동기화</h3><p>VSCodium 변경 사항은 수동으로 반영한다. Studio 앱 업데이트는 <a href="#f25">앱 설치·업데이트</a>에서 확인할 수 있다.</p>
 <details><summary aria-label="D VSCodium 업스트림 자동 동기화 근거" title="D번 근거 보기"><span>D</span><i aria-hidden="true"></i></summary><ul>
 <li><a href="https://github.com/hypeproof/hypeproof-studio/blob/v2026.1119.0/README.md" target="_blank" rel="noopener noreferrer">정식 버전 기능 안내</a></li>
 </ul></details>
