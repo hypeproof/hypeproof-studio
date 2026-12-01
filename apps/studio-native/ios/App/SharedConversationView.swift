@@ -559,7 +559,7 @@ struct SharedConversationView: View {
                     if !timelineFollowing, timelineLayout?.atLatest == false {
                         Button { latestTimeline(scroll, animated: true) } label: {
                             Label("최신 메시지", systemImage: "arrow.down").frame(minHeight: 44)
-                        }.buttonStyle(.borderedProminent).font(.callout)
+                        }.buttonStyle(.borderedProminent).font(.callout).accessibilityLabel("최신 메시지로")
                             .padding(.trailing, 20).padding(.bottom, 12).accessibilityIdentifier("conversationLatest")
                     }
                 }
@@ -586,7 +586,11 @@ struct SharedConversationView: View {
             }
             guard timelineFollowing, !timelineDragging, timelineLayout?.atLatest != true else { return }
             timelineProgrammatic = true
-            withAnimation(animated && !reduceMotion ? .easeOut(duration: 0.2) : nil) {
+            var reduced = reduceMotion
+#if DEBUG
+            reduced = reduced || (NativeJourneyFixture.enabled && ProcessInfo.processInfo.arguments.contains("--journey-reduce-motion"))
+#endif
+            withAnimation(animated && !reduced ? .easeOut(duration: 0.2) : nil) {
                 scroll.scrollTo("sharedBottom", anchor: .bottom)
             }
         }
@@ -597,14 +601,19 @@ struct SharedConversationView: View {
         let old = timelineLayout
         let changedConversation = old == nil || old?.generation != next.generation || old?.conversation != next.conversation
         let sent = next.localRequestID != nil && old?.localRequestID != next.localRequestID
+        func anchor(_ layout: ConversationTimelineLayout) -> ConversationAnchor {
+            ConversationAnchor(conversation: layout.conversation, messages: layout.tail.map { [$0] } ?? [])
+        }
+        let newTail = ConversationPosition.hasNewTail(previous: old.map(anchor), next: anchor(next))
         let changedContent = old.map {
-            $0.tail != next.tail || abs($0.content.height - next.content.height) > 0.5 || abs($0.viewportHeight - next.viewportHeight) > 0.5
+            newTail || $0.tail != next.tail || abs($0.content.height - next.content.height) > 0.5 || abs($0.viewportHeight - next.viewportHeight) > 0.5
         } ?? true
         let moved = old.map { abs($0.content.minY - next.content.minY) > 0.5 } ?? false
         guard changedConversation || sent || changedContent || moved || old?.atLatest != next.atLatest else { return }
         timelineLayout = next
         guard !timelineDragging else { return }
-        if changedConversation || sent { latestTimeline(scroll); return }
+        let decision = ConversationPosition.decide(previous: old.map(anchor), next: anchor(next), reading: !timelineFollowing, ownSend: sent)
+        if changedConversation || (sent && decision == .showLatest) { latestTimeline(scroll); return }
         if timelineProgrammatic {
             if next.atLatest { timelineProgrammatic = false }
             else if changedContent { latestTimeline(scroll) }
@@ -765,7 +774,7 @@ struct SharedConversationView: View {
     // Explicit AX values retain the same machine-readable seam without drawing
     // JSON or appearance words in native screenshots. Release has no overlay.
     @ViewBuilder private var journeyDiagnostics: some View {
-        if NativeJourneyFixture.enabled {
+        if NativeJourneyFixture.enabled && !ProcessInfo.processInfo.arguments.contains("--journey-no-diagnostics") {
             VStack(spacing: 0) {
                 if model.signedIn && TeamEntryFixture.pushEnabled { Button("검증 알림") { TeamEntryFixture.deliverPush() }.font(.caption2).accessibilityIdentifier("teamPushFixtureOpen") }
                 if NativeJourneyFixture.responseStop || NativeJourneyFixture.logoutSync || NativeJourneyFixture.syncRecovery || NativeJourneyFixture.periodicVoice || NativeJourneyFixture.queuedVoice || NativeJourneyFixture.pendingPush || NativeJourneyFixture.approvalPushEnabled || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory {
