@@ -4300,6 +4300,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const ok = result.ok === true;
     const attempts = ++this.questAttempts;
     if (ok) this.questAttempts = 0;
+    // Spool record: the spool counts n per session (never reset on success, unlike the coach counter);
+    // a spool failure must not stop the coach context below.
+    try {
+      this.spool?.recordQuestResult(result);
+    } catch { /* recording is best-effort */ }
     const kv = Object.entries(result)
       .filter(([k]) => k !== "ok")
       .map(([k, v]) => `${k}=${String(v)}`)
