@@ -601,16 +601,17 @@ struct SharedConversationView: View {
         let old = timelineLayout
         let changedConversation = old == nil || old?.generation != next.generation || old?.conversation != next.conversation
         let sent = next.localRequestID != nil && old?.localRequestID != next.localRequestID
+        func anchor(_ layout: ConversationTimelineLayout) -> ConversationAnchor {
+            ConversationAnchor(conversation: layout.conversation, messages: layout.tail.map { [$0] } ?? [])
+        }
+        let newTail = ConversationPosition.hasNewTail(previous: old.map(anchor), next: anchor(next))
         let changedContent = old.map {
-            $0.tail != next.tail || abs($0.content.height - next.content.height) > 0.5 || abs($0.viewportHeight - next.viewportHeight) > 0.5
+            newTail || $0.tail != next.tail || abs($0.content.height - next.content.height) > 0.5 || abs($0.viewportHeight - next.viewportHeight) > 0.5
         } ?? true
         let moved = old.map { abs($0.content.minY - next.content.minY) > 0.5 } ?? false
         guard changedConversation || sent || changedContent || moved || old?.atLatest != next.atLatest else { return }
         timelineLayout = next
         guard !timelineDragging else { return }
-        func anchor(_ layout: ConversationTimelineLayout) -> ConversationAnchor {
-            ConversationAnchor(conversation: layout.conversation, messages: layout.tail.map { [$0] } ?? [])
-        }
         let decision = ConversationPosition.decide(previous: old.map(anchor), next: anchor(next), reading: !timelineFollowing, ownSend: sent)
         if changedConversation || (sent && decision == .showLatest) { latestTimeline(scroll); return }
         if timelineProgrammatic {
