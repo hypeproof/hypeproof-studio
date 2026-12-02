@@ -1303,6 +1303,21 @@ export function ChatPanel(props: Props) {
     return sendPrepared();
   };
 
+  // REQ-0395 — a question card option is its own message: only its text goes out. The composer's draft,
+  // pictures, imports and the kept (queued/recovered) messages stay exactly as they were.
+  const sendReplyChoice = (answer: string) => {
+    if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return false; }
+    if (planAwaiting || folderMissing) return false;
+    const value = answer.trim();
+    if (!value || streaming || unavailable || props.sendLocked || props.sendPending) return false;
+    if (!reserveRecovery(value, [], toolMode)) return false;
+    if (personalWorkspace) viewport.toLatest();
+    setSubmissionNotice(null);
+    if (!sendWhenOnline(() => props.onSend(value, undefined, undefined, undefined, toolMode), 'kept')) return false;
+    setImgNote(null);
+    return true;
+  };
+
   const submitVoice = (text: string): string | null => {
     if (!voiceReady || dictationBusyRef.current) return null;
     voiceSentId.current = null;
@@ -2226,8 +2241,8 @@ export function ChatPanel(props: Props) {
               onSubmitReply={(answer) => {
                 const latest = messages.filter(message => message.role !== 'tool').at(-1);
                 if (!personalWorkspace || frozen || latest?.id !== m.id) return false;
-                // The option itself goes out through the ordinary send path; the composer draft is left alone.
-                return submit(answer);
+                // The option itself goes out alone; the composer and the kept messages are left alone.
+                return sendReplyChoice(answer);
               }}
               pager={shown.pagers[m.id]}
               onPage={(key, index) => setVersionChoice((all) => ({ ...all, [key]: index }))}

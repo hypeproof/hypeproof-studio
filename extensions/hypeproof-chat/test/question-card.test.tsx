@@ -174,6 +174,25 @@ async function run(){
   await act(()=>root.unmount());document.body.removeChild(host);
  }
  {
+  // REQ-0395: an option click with a kept message and a picture in the composer sends only the option text;
+  // the kept message, the picture and the draft all stay.
+  const img='data:image/png;base64,iVBORw0KGgo=';
+  const kept={...personal, activityDraft:{text:'내 생각',images:[img],queued:'보관한 질문',queuedPaused:true,recovered:[{text:'못 보낸 메시지',images:[],toolMode:'auto'}]}} as unknown as ChatConfig;
+  const host=mountPoint(),root=createRoot(host as unknown as HTMLElement),sent:unknown[][]=[];
+  await act(()=>root.render(<ChatPanel {...PROPS} config={kept} messages={messages} onSend={(...a:unknown[])=>{sent.push(a);}}/>));
+  const queuedTexts=()=>withClass(host,'hps-queued-text').map((e:any)=>e.textContent);
+  assert.deepEqual(queuedTexts().sort(),['못 보낸 메시지','보관한 질문'],'kept messages shown before the click');
+  await act(()=>{click(options(host)[1]);click(options(host)[1]);});
+  assert.equal(sent.length,1,'option sent once');
+  assert.equal(sent[0][0],'2. 바로 만들기','only the option text is sent');
+  assert.equal(sent[0][1],undefined,'the composer picture is not sent with the option');
+  assert.equal(sent[0][3],undefined,'no staged photo rides along');
+  assert.deepEqual(queuedTexts().sort(),['못 보낸 메시지','보관한 질문'],'kept and recovered messages survive the option send');
+  assert.equal(host.findAll((e:any)=>e.tagName==='IMG'&&e.getAttribute('alt')==='첨부 이미지 1').length,1,'the picture stays in the composer');
+  assert.equal(host.findAll((e:any)=>e.tagName==='TEXTAREA')[0].value,'내 생각','the draft stays');
+  await act(()=>root.unmount());document.body.removeChild(host);
+ }
+ {
   const host=mountPoint(),root=createRoot(host as unknown as HTMLElement);
   await act(()=>root.render(<ChatPanel {...chatPanelProps()} config={classroom} messages={messages}/>));assert.equal(options(host).length,0,'classroom gate unchanged');await act(()=>root.unmount());document.body.removeChild(host);
  }
