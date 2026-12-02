@@ -1458,6 +1458,8 @@ export function buildSdkQueryOptions(
     ...(agents ? { agents } : {}),
     allowedTools: [],
     settingSources: [],
+    // UX W1 — text deltas arrive as `stream_event`s while the reply is written (see consumeSdkStream).
+    includePartialMessages: true,
     // #282 P2 slice 2 — only the mcpServers WE pass exist: project .mcp.json,
     // user settings, and plugin MCP configs are ignored, so no ambient config
     // can add tools behind the cohort profile's back.
@@ -2348,6 +2350,8 @@ export async function consumeSdkStream(
   let end: SdkTurnEnd = { failed: false };
   /** REQ-M44 — the CLI's API-error line still standing (no model answer after it). Never shown in the bubble. */
   let cliError: string | undefined;
+  /** Text already posted from partial messages that the finished assistant message has not yet repeated. */
+  let streamedText = "";
   /** The refusal as the real SDK throws it, so passSpentNotice / bindingRefusalCode / the spool read the same. */
   const cliRefusal = (text: string, status: number | undefined): Error => {
     const err = new Error(`Claude Code returned an error result: ${text}`);
@@ -2531,8 +2535,22 @@ export async function consumeSdkStream(
       const cliLine = sdkCliErrorLine(msg);
       // REQ-M44 — the CLI's API-error line is plumbing, not the coach: keep it for the banner, out of the bubble.
       if (cliLine !== null) cliError = cliLine;
+      else if (type === "stream_event") {
+        // UX W1 — one chunk per text_delta; input_json_delta and every other delta stay out of the reply.
+        const event = msg["event"] as { type?: unknown; delta?: { type?: unknown; text?: unknown } } | undefined;
+        if (event?.type === "content_block_delta" && event.delta?.type === "text_delta" && typeof event.delta.text === "string" && event.delta.text) {
+          h.onDelta(event.delta.text);
+          streamedText += event.delta.text;
+        }
+      }
       else if (type === "assistant" || type === "text" || type === "content_block_delta") {
-        const delta = extractSdkText(msg);
+        let delta = extractSdkText(msg);
+        // The finished message repeats what was already streamed: show only what was not.
+        if (type === "assistant" && delta && streamedText) {
+          if (delta.startsWith(streamedText)) { delta = delta.slice(streamedText.length); streamedText = ""; }
+          else if (streamedText.startsWith(delta)) { streamedText = streamedText.slice(delta.length); delta = ""; }
+          else { streamedText = ""; delta = ""; }
+        }
         if (delta) h.onDelta(delta);
       }
       // 종료 오류는 조용히 끝나면 안 된다. 예전에는 `error_max_turns` 분기가
