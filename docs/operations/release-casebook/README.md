@@ -209,8 +209,8 @@ Release manager override: 이유 한 줄 (왜 이 케이스들을 못 돌렸고,
 | BB-036 | `testRecordedFailureCannotReplaceExistingDraft` |
 | BB-036 | `testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch` |
 | BB-036 | `testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords` |
-| BB-036 | `testEightyMessageWindowFollowsNewTailWithoutInterruptingReading` |
-| BB-037 | `testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch` |
+| BB-036 | `test_tc_0106_latest_action_appears_while_reading_older_history_and_returns_to_last_message` |
+| BB-037 | `test_tc_0109_ai_admission_denial_persists_failed_turn_and_restores_draft_only_explicitly` |
 | BB-037 | `testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch` |
 | BB-039 | TeamEntryUITests · `testSignedInHomeOpensVerifiedInboxWithoutSettingsOrSendingDraft` |
 | BB-039 | TeamEntryUITests · `testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent` |

@@ -711,7 +711,7 @@ cases:
       ref: "#3771, #3784, #3959, #3962"
     status: active
     automated_by: apps/studio-native/ios/UITests/StudioShellTests.swift
-    notes: StudioJourneyTests.testBackgroundStopsCaptureAndPreservesUnsentDraftAcrossRelaunch 와 testFailedSendRetainsOutboxAndRetriesSameRequestAfterRelaunch. testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID 와 testRecordedFailureCannotReplaceExistingDraft 는 기록된 실패를 빈 초안으로 가져온 뒤 명시적으로 새 ID 를 보내는 흐름과 초안 충돌을 검사한다. 합성 전송 실패·앱 재실행의 같은 ID 재시도와 서버에 기록된 실패의 새 ID 재전송을 구분한다. testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch 와 testEightyMessageWindowFollowsNewTailWithoutInterruptingReading 은 실제 App 의 긴 기록·화면 위치·명시적 후속 질문을 합성 HTTP 로 검사한다. testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords 는 실제 App 의 이력 조회 중 명시적 로그아웃과 원래 요청 보존·계정 분리를 합성 HTTP 로 검사한다. 실제 네트워크 단절·마이크 중단과 서버 중복 방지는 그 실행 환경의 별도 관측으로 기록한다.
+    notes: StudioJourneyTests.testBackgroundStopsCaptureAndPreservesUnsentDraftAcrossRelaunch 와 testFailedSendRetainsOutboxAndRetriesSameRequestAfterRelaunch. testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID 와 testRecordedFailureCannotReplaceExistingDraft 는 기록된 실패를 빈 초안으로 가져온 뒤 명시적으로 새 ID 를 보내는 흐름과 초안 충돌을 검사한다. 합성 전송 실패·앱 재실행의 같은 ID 재시도와 서버에 기록된 실패의 새 ID 재전송을 구분한다. testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch 와 test_tc_0106_latest_action_appears_while_reading_older_history_and_returns_to_last_message 은 실제 App 의 긴 기록·화면 위치·명시적 후속 질문을 합성 HTTP 로 검사한다. testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords 는 실제 App 의 이력 조회 중 명시적 로그아웃과 원래 요청 보존·계정 분리를 합성 HTTP 로 검사한다. 실제 네트워크 단절·마이크 중단과 서버 중복 방지는 그 실행 환경의 별도 관측으로 기록한다.
 
   - id: BB-037
     journey: CUJ-8
@@ -735,7 +735,7 @@ cases:
       ref: "#3771, #3784"
     status: active
     automated_by: apps/studio-native/ios/UITests/StudioShellTests.swift
-    notes: StudioJourneyTests.testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch 는 중지와 실패 응답의 경합 이후 구체적 오류의 보존을 검사한다. StudioJourneyTests.testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch 는 POST 403 뒤 GET 성공을 재현한다. 실제 계정의 이용 자격과 운영 정책은 합성 응답 검사와 별개다. 적합한 테스트 계정이 없으면 BLOCKED 로 남긴다.
+    notes: StudioJourneyTests.testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch 는 중지와 실패 응답의 경합 이후 구체적 오류의 보존을 검사한다. StudioJourneyTests.test_tc_0109_ai_admission_denial_persists_failed_turn_and_restores_draft_only_explicitly 는 POST 403 뒤 GET 성공을 재현한다. 실제 계정의 이용 자격과 운영 정책은 합성 응답 검사와 별개다. 적합한 테스트 계정이 없으면 BLOCKED 로 남긴다.
 
   - id: BB-039
     journey: CUJ-8

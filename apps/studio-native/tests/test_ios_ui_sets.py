@@ -41,7 +41,7 @@ KNOWN_GATE = {
     'HPStudioUITests/StudioJourneyTests/testBackgroundStopsCaptureAndPreservesUnsentDraftAcrossRelaunch',
     PUSH,
     'HPStudioUITests/StudioJourneyTests/testFailedSendRetainsOutboxAndRetriesSameRequestAfterRelaunch',
-    'HPStudioUITests/StudioJourneyTests/testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
+    'HPStudioUITests/StudioJourneyTests/test_tc_0106_latest_action_appears_while_reading_older_history_and_returns_to_last_message',
     'HPStudioUITests/TeamEntryUITests/testTeamPushWarmAndColdOpenUseAuthorizedRequestAndPreserveDraft',
     'HPStudioUITests/TeamEntryUITests/testSignedInHomeOpensVerifiedInboxWithoutSettingsOrSendingDraft',
     'HPStudioUITests/TeamEntryUITests/testGitHubObservationsPreserveDraftAndSeparateStaleFailure',
