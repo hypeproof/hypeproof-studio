@@ -88,6 +88,20 @@ const makeState = () => {
   const state = {};
   return { state, memento: { get: (k, d) => (k in state ? state[k] : d), update: async (k, v) => { if (v === undefined) delete state[k]; else state[k] = v; } } };
 };
+/** A globalState whose saves fail while `io.failing`; `reopen()` is the same storage after an app restart. */
+const makeFlakyState = () => {
+  const state = {};
+  const io = { failing: false, writes: 0 };
+  const open = () => ({
+    get: (k, d) => (k in state ? state[k] : d),
+    update: async (k, v) => {
+      io.writes++;
+      if (io.failing) throw new Error('synthetic storage failure');
+      if (v === undefined) delete state[k]; else state[k] = v;
+    },
+  });
+  return { state, io, memento: open(), reopen: open };
+};
 /** One automatic check from a freshly started scheduler (an app start) over `memento`. */
 async function automaticCheck(memento) {
   const callbacks = [];
@@ -223,6 +237,69 @@ try {
     await automaticCheck(memento);
     assert.deepEqual(requests, [{ url: PRIVATE_API, auth: `Bearer ${TOKEN}` }]);
     console.log('PASS member behaviour unchanged; 503 not remembered');
+  }
+
+  // test_tc_0364_failed_refusal_save_still_skips_mirror_and_is_saved_later
+  {
+    await writeFile(countFile, '');
+    mirror = 'refuse404';
+    const { state, io, memento, reopen } = makeFlakyState();
+    io.failing = true;
+    serve();
+    await automaticCheck(memento);
+    assert.equal(await ghReads(), 1);
+    assert.ok(io.writes >= 1, 'the refusal save was attempted');
+    assert.deepEqual(state, {}, 'storage refused the save');
+    for (let i = 0; i < 2; i++) {
+      clock += HOUR;
+      serve();
+      const banners = await automaticCheck(memento);
+      assert.equal(await ghReads(), 1, 'a failed save does not bring back a token read on every check');
+      assert.deepEqual(requests, [{ url: PUBLIC_API, auth: undefined }]);
+      assert.equal(banners.at(-1)?.version, '0.1.60');
+    }
+    io.failing = false;
+    clock += HOUR;
+    serve();
+    await automaticCheck(memento);
+    assert.equal(typeof state['hypeproofChat.updateMirrorRefusedAt'], 'number', 'the refusal is saved once storage works');
+    assert.ok(!JSON.stringify(state).includes(TOKEN));
+    serve();
+    await automaticCheck(reopen());
+    assert.equal(await ghReads(), 1, 'after a restart the saved refusal still holds');
+    assert.deepEqual(requests, [{ url: PUBLIC_API, auth: undefined }]);
+    console.log('PASS failed refusal save: kept for the session and saved on a later check');
+  }
+
+  // test_tc_0364_failed_refusal_clear_still_lets_member_back_on_mirror
+  {
+    await writeFile(countFile, '');
+    mirror = 'refuse404';
+    const { state, io, memento, reopen } = makeFlakyState();
+    serve();
+    await automaticCheck(memento);
+    assert.equal(typeof state['hypeproofChat.updateMirrorRefusedAt'], 'number');
+    // Became a member, but storage refuses to clear the refusal.
+    mirror = 'accept';
+    io.failing = true;
+    serve();
+    const info = await manualCheck(memento);
+    assert.equal(info.source, 'member');
+    assert.equal(await ghReads(), 2);
+    assert.equal(typeof state['hypeproofChat.updateMirrorRefusedAt'], 'number', 'storage refused the clear');
+    serve();
+    await automaticCheck(memento);
+    assert.equal(await ghReads(), 3, 'a failed clear does not keep the member off the mirror');
+    assert.deepEqual(requests, [{ url: PRIVATE_API, auth: `Bearer ${TOKEN}` }]);
+    io.failing = false;
+    serve();
+    await automaticCheck(memento);
+    assert.deepEqual(state, {}, 'the clear is saved once storage works');
+    serve();
+    await automaticCheck(reopen());
+    assert.equal(await ghReads(), 5);
+    assert.deepEqual(requests, [{ url: PRIVATE_API, auth: `Bearer ${TOKEN}` }], 'after a restart the member stays on the mirror');
+    console.log('PASS failed refusal clear: member stays on the mirror and the clear is saved later');
   }
 } finally {
   for (const [k, v] of Object.entries(saved.env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }

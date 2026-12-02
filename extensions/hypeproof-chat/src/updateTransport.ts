@@ -45,16 +45,38 @@ export interface MirrorRefusalStore {
 const MIRROR_REFUSAL_KEY = "hypeproofChat.updateMirrorRefusedAt";
 const MIRROR_REFUSAL_TTL_MS = 24 * 60 * 60 * 1000;
 
-export function mirrorRefusalStore(
-  memento: { get<T>(key: string): T | undefined; update(key: string, value: unknown): PromiseLike<void> | void },
-): MirrorRefusalStore {
+type RefusalMemento = { get<T>(key: string): T | undefined; update(key: string, value: unknown): PromiseLike<void> | void };
+
+/**
+ * What this session last decided, per memento. It wins over the stored value, so a failed
+ * save still keeps automatic checks off the mirror, and a failed clear still lets a member
+ * back on it. `synced` false means the stored value is behind: the next set() writes again.
+ */
+const refusalOverlay = new WeakMap<object, { at: number | null; synced: boolean }>();
+
+function storedRefusal(memento: RefusalMemento): number | undefined {
+  const value = memento.get<unknown>(MIRROR_REFUSAL_KEY);
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+export function mirrorRefusalStore(memento: RefusalMemento): MirrorRefusalStore {
   return {
     get() {
-      const value = memento.get<unknown>(MIRROR_REFUSAL_KEY);
-      return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+      const overlay = refusalOverlay.get(memento);
+      return overlay ? overlay.at ?? undefined : storedRefusal(memento);
     },
     async set(at) {
-      try { await memento.update(MIRROR_REFUSAL_KEY, at ?? undefined); } catch { /* best effort */ }
+      const overlay = refusalOverlay.get(memento);
+      if (overlay ? overlay.synced && overlay.at === at : (storedRefusal(memento) ?? null) === at) return;
+      const next = { at, synced: false };
+      refusalOverlay.set(memento, next);
+      try {
+        await memento.update(MIRROR_REFUSAL_KEY, at ?? undefined);
+        next.synced = true;
+      } catch (error) {
+        // Kept in memory for this session and written again on the next check.
+        console.warn(`[hypeproof-chat/update] could not save the mirror refusal: ${(error as Error)?.message ?? error}`);
+      }
     },
   };
 }
@@ -243,10 +265,14 @@ export async function fetchLatestUpdateRelease(
   // A remembered refusal sends automatic checks straight to the anonymous public release:
   // no token read, nothing sent. A hand-started check always tries the mirror again.
   const skipMirror = options.publicUpdates === true && !options.manual && mirrorRecentlyRefused(options.refusal);
-  if (!skipMirror) {
+  if (skipMirror) {
+    // A refusal kept only in memory (its save failed) is written again; a saved one is left as is.
+    await options.refusal!.set(options.refusal!.get()!);
+  } else {
     try {
       const release = await fetchLatestRelease();
-      if (options.refusal?.get() !== undefined) await options.refusal.set(null);
+      // Also retries a clear whose save failed earlier, so a restart does not skip the mirror.
+      await options.refusal?.set(null);
       return { release, source: "member" };
     } catch (error) {
       if (error instanceof UpdateAccessError && error.mirrorRefused) await options.refusal?.set(Date.now());
