@@ -97,7 +97,11 @@ async function automaticCheck(memento) {
   globalThis.setTimeout = saved.setTimeout;
   globalThis.setInterval = () => 0;
   try { callbacks[0].fn(); } finally { globalThis.setInterval = saved.setInterval; }
-  for (let i = 0; i < 6; i++) await flush();
+  // `gh auth token` is a real child process: wait for the banner (or give up) in real time.
+  const deadline = saved.now() + 1500;
+  while (banners.length === 0 && saved.now() < deadline) await new Promise((r) => saved.setTimeout(r, 20));
+  if (banners.length > 0) await flush();
+  else await new Promise((r) => saved.setTimeout(r, 300));
   scheduler.dispose();
   return banners;
 }
