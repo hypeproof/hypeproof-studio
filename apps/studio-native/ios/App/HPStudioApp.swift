@@ -82,20 +82,20 @@ struct StudioHome: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { leaveComposer(); onReturnToConversation() } label: {
                         Label("대화", systemImage: "chevron.backward")
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                            .frame(minWidth: NotebookNavigationLayout.minimumTarget, maxWidth: NotebookNavigationLayout.backWidth, minHeight: NotebookNavigationLayout.minimumTarget).contentShape(Rectangle())
                     }
                     .accessibilityLabel("대화로 돌아가기").accessibilityIdentifier("returnToAccountConversation")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { leaveComposer(); showHistory = true } label: {
-                        Image(systemName: "square.stack").frame(width: 44, height: 44).contentShape(Rectangle())
+                        Image(systemName: "square.stack").frame(width: NotebookNavigationLayout.minimumTarget, height: NotebookNavigationLayout.minimumTarget).contentShape(Rectangle())
                     }.accessibilityLabel("나의 기록").accessibilityIdentifier("localNotebookHistory")
                     Menu {
                         Button("새 생각") { leaveComposer(); model.newProject() }
                         Button(model.readOnly ? "읽지 못한 원본 내보내기" : "전체 기록 내보내기") { leaveComposer(); exportURL = model.export() }
                         if model.readOnly { Button("원본 보존 후 새로 시작") { leaveComposer(); showRecovery = true } }
                         if model.project != nil { Button("현재 기록 삭제", role: .destructive) { leaveComposer(); showDelete = true } }
-                    } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    } label: { Image(systemName: "ellipsis.circle").frame(width: NotebookNavigationLayout.minimumTarget, height: NotebookNavigationLayout.minimumTarget).contentShape(Rectangle()) }
                         .accessibilityLabel("기록 메뉴").accessibilityIdentifier("localNotebookMenu")
                 }
             }
@@ -117,6 +117,10 @@ struct StudioHome: View {
                 }
             }
         }.tint(ink)
+#if DEBUG
+        // Simulator UI tests prove the 320pt layout on any device size.
+        .frame(maxWidth: ProcessInfo.processInfo.arguments.contains("--notebook-width-320") ? 320 : .infinity)
+#endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { voice.resumeIfActive() }
             else if phase == .background || voice.turn.phase != .authorizing { stopVoice() }

@@ -74,6 +74,7 @@ struct SharedConversationView: View {
     @State private var notebookAfterHistory = false
     @State private var showPrivacy = false
     @State private var showSettings = false
+    @State private var menuState = NotebookVoiceMenuState()
     @State private var showFeedback = false
     @State private var showTeamRequests = false
     @State private var showTeamInbox = false
@@ -218,6 +219,9 @@ struct SharedConversationView: View {
         .sheet(isPresented: $showTeamRequests, onDismiss: drainTeamNotifications) { TeamRequestsView(model: model.teamRequests).id(model.feedbackScope) }
         .sheet(isPresented: $showFeedback, onDismiss: drainTeamNotifications) { ProductFeedbackView(scope: model.feedbackScope).id(model.feedbackScope) }
         .onChange(of: model.feedbackScope) { _, _ in showFeedback = false; showTeamRequests = false; showTeamInbox = false; pendingTeamRequest = nil }
+        .onChange(of: showSettings) { _, shown in
+            if shown { menuState.menuOpened() } else { menuState.menuBeganDismissing() }
+        }
         .sheet(isPresented: $showSettings, onDismiss: finishSettingsDismissal) { settingsSheet }
         .sheet(isPresented: $showContext, onDismiss: drainTeamNotifications) { contextSheet }
         .sheet(isPresented: $showHistory, onDismiss: {
@@ -366,6 +370,7 @@ struct SharedConversationView: View {
         } }
     }
     private func finishSettingsDismissal() {
+        menuState.menuFinishedDismissing()
         // Dismiss the first presentation before opening another one. Consume
         // the destination first; swipe/Close without a choice has no effect.
         guard let destination = settingsDestination else { drainTeamNotifications(); return }
@@ -671,7 +676,10 @@ struct SharedConversationView: View {
                                 .contentShape(Rectangle())
                         }.accessibilityLabel(model.signedIn ? "음성 대화" : "로그인하고 음성 대화")
                             .accessibilityIdentifier("sharedVoice")
-                            .disabled(model.signedIn ? !model.canSend || !model.draftText.isEmpty : model.busy || !model.accountStorageReady)
+#if DEBUG
+                            .accessibilityValue(menuState.isDismissed ? "menu-dismissed" : "menu-open")
+#endif
+                            .disabled(!menuState.voiceTappable || (model.signedIn ? !model.canSend || !model.draftText.isEmpty : model.busy || !model.accountStorageReady))
                         Spacer(minLength: 0)
                         if model.signedIn {
                             Button { journeySendAction(); focused = false; voice.stop(); model.send() } label: {
