@@ -231,7 +231,7 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   assert.equal(trialEventsUrl(PROXY + "/"), URL_ON);
   assert.equal(trialEventsUrl("http://127.0.0.1:8787/v1"), "http://127.0.0.1:8787/v1/trial/events");
   assert.notEqual(TRIAL_EVENTS_ROUTE, TRACE_EVENT_ROUTE);
-  assert.deepEqual(parseTrialEventsProbe(CONTRACT.probe.status, CONTRACT.probe.body), { events: ALL_EVENTS }, "Service on → every type");
+  assert.deepEqual(parseTrialEventsProbe(CONTRACT.probe.status, CONTRACT.probe.body), { events: ["trial_entry", "trial_tool_result"] }, "Service on → only the types the App sends");
   // Negative controls: the Service flag off (404), wrong schema, malformed, server error.
   assert.equal(parseTrialEventsProbe(CONTRACT.probe_off.status, CONTRACT.probe_off.body), null, "flag off → off");
   assert.equal(parseTrialEventsProbe(200, { schema: "hps-trial-funnel/2", events: ALL_EVENTS }), null, "unknown schema → off");

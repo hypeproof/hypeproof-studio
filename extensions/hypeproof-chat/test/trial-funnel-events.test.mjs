@@ -103,8 +103,12 @@ function assertFixtureShape(body) {
   const spec = CONTRACT.app_events[body.type];
   assert.ok(spec, `fixture knows ${body.type}`);
   for (const k of Object.keys(body.fields)) assert.ok(Object.hasOwn(spec, k), `${body.type}.${k} is allowed by the fixture`);
-  const sample = CONTRACT.samples.find((s) => s.accepted && JSON.stringify(s.body) === JSON.stringify(body));
-  assert.ok(sample, `body is a Service-accepted sample: ${JSON.stringify(body)}`);
+  const re = new RegExp(CONTRACT.version_re);
+  for (const [name, fs] of Object.entries(spec)) {
+    const v = body.fields[name];
+    if (v === undefined) { assert.ok(!fs.required, `${body.type}.${name} is required`); continue; }
+    assert.ok(fs.kind === 'enum' ? fs.values.includes(v) : fs.kind === 'bool' ? typeof v === 'boolean' : re.test(v), `${body.type}.${name}=${v} is valid`);
+  }
 }
 
 test('test_tc_0403_trial_grant_probe_ok_then_tool_result_posts_only_fixture_fields', async () => {

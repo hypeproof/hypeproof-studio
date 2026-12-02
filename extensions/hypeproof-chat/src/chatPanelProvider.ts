@@ -6267,9 +6267,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.nativeHistoryScope=(p?.access_identity?.kind==='account')?p.access_identity.scope:(p?.observation||this.activeCohortId==='studio-native-trial')?'native-'+(p?.observation?.scope??createHash('sha256').update(token).digest('hex')):null;
         // Task E — a resolved profile means we have a usable token; start the
         // chat-independent ping. Failures back off inside the pinger.
-        // studio-funnel-events — a trial grant whose funnel route is on never posts to the
-        // session-only /v1/trace/event; everything else keeps its liveness exactly as before.
-        if(p?.access_identity?.kind!=='account' && usesTraceRoute(this.funnel.active && this.funnelProbedToken===token, decodeTokenPayloadUnverified(token)))this.startLiveness();else this.stopLiveness();
+        // studio-funnel-events — a trial grant never posts to the session-only /v1/trace/event,
+        // whatever the funnel probe says; everything else keeps its liveness exactly as before.
+        if(p?.access_identity?.kind!=='account' && usesTraceRoute(decodeTokenPayloadUnverified(token)))this.startLiveness();else this.stopLiveness();
         void this.refreshFunnelTarget(p, token, proxyUrl);
         await this.migrateLegacyStateForActiveCohort();
         // Apply tone-appropriate labels to the preview panel (#159).
@@ -6379,7 +6379,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // stopping for good.
     if (!token) return { ok: false, status: 0 };
     // studio-funnel-events — the trace route refuses a trial grant (403 session_inactive); do not send.
-    if (!usesTraceRoute(this.funnel.active && this.funnelProbedToken === token, decodeTokenPayloadUnverified(token))) return { ok: false, status: 0 };
+    if (!usesTraceRoute(decodeTokenPayloadUnverified(token))) return { ok: false, status: 0 };
     const version = this.context.extension?.packageJSON?.version;
     try {
       const res = await fetch(`${proxyUrl.replace(/\/$/, "")}/trace/event`, {
@@ -6412,16 +6412,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       },
     });
     this.context.subscriptions.push({ dispose: () => this.stopLiveness() });
-  }
-
-  /**
-   * CONV-FUNNEL-R-003 — one press on the free end card's buttons, as `{type, surface: end_card}`.
-   * Only for a card this host drew on the seat the funnel probed (see endCardOfferToken). Every
-   * press is sent; the Service keeps the first per grant and surface. Never throws.
-   */
-  private emitEndCardOffer(type: "offer_clicked" | "offer_dismissed"): void {
-    if (!this.endCardOfferToken || this.endCardOfferToken !== this.funnelProbedToken) return;
-    this.funnel?.emit({ type, surface: "end_card" });
   }
 
   /** studio-funnel-events — one App funnel event; validated, whitelisted and fire-and-forget. */
@@ -9782,8 +9772,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (msg.accept === true && (msg.reason === "repeat" || msg.reason === "frustration")) await this.openProblemReport(msg.reason);
         return;
       case "trialEndCardDismiss":
-        // CONV-FUNNEL-R-003 — the card's escape (오늘은 여기까지). The webview closes the card itself.
-        this.emitEndCardOffer("offer_dismissed");
+        // The card's escape (오늘은 여기까지). The webview closes the card itself; offers are not measured.
         return;
       case "trialEndCardClaude":
         await this.openPersonalClaude(msg.draft);
