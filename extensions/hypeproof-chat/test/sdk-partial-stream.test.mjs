@@ -178,8 +178,14 @@ test('test_tc_0450_tool_calls_and_approvals_keep_their_order_with_partial_messag
   const base = await turn(script(false), { profile, cwd: dir });
   const withPartials = await turn(script(true), { profile, cwd: dir });
   const nonText = (log) => log.filter((l) => l[0] !== 'chunk');
-  assert.deepEqual(nonText(withPartials.log), nonText(base.log));
-  assert.ok(nonText(withPartials.log).some((l) => l[0] === 'approval'), 'the approval was asked');
+  // The tool call, then the approval modal, then its recorded decision, then the verdict the SDK gets — in this order.
+  const expected = [['activity', 'tool_use', 'Write'], ['approval'], ['activity', 'approval', 'Write'], ['verdict', 'allow']];
+  assert.deepEqual(nonText(base.log), expected, 'without partial messages');
+  assert.deepEqual(nonText(withPartials.log), expected, 'with partial messages');
+  // The streamed text is shown before the tool call starts, as the finished text message was before.
+  const firstTool = withPartials.log.findIndex((l) => l[0] === 'activity' && l[1] === 'tool_use');
+  assert.ok(withPartials.log.findLastIndex((l) => l[0] === 'chunk') < firstTool, JSON.stringify(withPartials.log));
+  assert.ok(base.log.findLastIndex((l) => l[0] === 'chunk') < base.log.findIndex((l) => l[0] === 'activity' && l[1] === 'tool_use'), JSON.stringify(base.log));
   assert.equal(chunks(withPartials.log).join(''), '먼저 저장할게요.');
   assert.ok(!chunks(withPartials.log).join('').includes('file_path'), 'tool input never reaches the reply text');
 });
