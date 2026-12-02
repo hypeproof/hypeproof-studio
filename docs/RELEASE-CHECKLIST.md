@@ -33,6 +33,13 @@ with no approval, but only when every gate in `scripts/release/auto-release.mjs`
 
 A failed gate comments on the release PR, opens a `release-blocker` issue and posts to #alerts. Missing evidence
 waits for the next hourly run. Hide a handled comment as Resolved, or it holds the release.
+
+Nobody posts the kit and release-deps records by hand. The Harness evidence runner
+(`scripts/release/evidence_runner.py`, a systemd user timer on the worker every 30 minutes) posts both as
+`hypeproof-agent[bot]` when exactly one release PR is open and its head has no current record. It restarts the black-box
+replica from Service and Lab `main` for every run, runs s16 on the second Mac, and posts nothing for a run that did not
+finish. After three failed attempts on one head it opens a `release-blocker` issue in `hypeproof-service` and posts to
+#alerts; it closes that issue itself once both records are posted.
 Off switch: `gh variable set RELEASE_AUTO --body off --repo hypeproof/hypeproof-studio`. The publish gate reads it
 too. With the variable off, the steps below (approval) apply unchanged.
 
@@ -66,6 +73,11 @@ A failed check opens a `release-blocker` issue and posts to #alerts.
 4. Check scoped credentials before the cut. S3 requires `HPS_ACCEPTANCE_ISSUER` (missing as of 2026-10-16); S4 requires `HPS_CANARY_ISSUER`. Provision missing credentials and rerun. Only an explicitly approved exception may set `accept_not_run`. The release PR then shows
    the `NOT_RUN` checks.
 5. Wait for the run to finish. Read the job summary.
+
+The cut's candidate is the newest `main` commit whose own CI has finished (`scripts/release/settle-candidate.mjs`), not
+`main`'s head while its post-merge legs still run, which smoke reports as NOT_RUN. A failed commit is not skipped.
+`--candidate <sha>` takes a commit as given. A new release PR closes the older open release PRs it supersedes, so one
+release PR stays open; a PR whose `v` tag already exists is being published and is left alone.
 
 - [ ] If smoke failed: open the smoke failure issue. Find the cause with the authors in the
       range. Merge a fix. Then run the release cut again.
