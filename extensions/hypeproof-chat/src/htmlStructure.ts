@@ -72,18 +72,49 @@ export function validateAndRepairHtml(input: string): HtmlStructureResult {
   return { html, repaired, blocked, issues };
 }
 
-/** Marker the quest skeleton carries; only documents with it get the contract check. */
-export const QUEST_SKELETON_MARKER = /<meta\b[^>]*\bname=["']hp-quest-skeleton["']/i;
+/** `<meta name>` the quest skeleton carries; only documents with it get the contract check. */
+export const QUEST_SKELETON_MARKER_NAME = "hp-quest-skeleton";
 
 /** Ids the quest skeleton requires. */
 export const QUEST_REQUIRED_IDS = ["hp-quest-title", "hp-quest-stage", "hp-quest-finish"] as const;
 
+interface Tag {
+  name: string;
+  attrs: Map<string, string>;
+}
+
+// Real start tags only: comments and <script>/<style> bodies are cut out first,
+// so a marker or id that merely appears in a comment, a script string or another
+// attribute's value (e.g. data-id="hp-quest-stage") is never counted.
+function startTags(html: string): Tag[] {
+  const markup = html
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/(<(script|style)\b[^>]*>)[\s\S]*?(<\/\2\s*>)/gi, "$1$3");
+  const tags: Tag[] = [];
+  const tagRe = /<([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>/g;
+  const attrRe = /([^\s"'>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(markup)) !== null) {
+    const attrs = new Map<string, string>();
+    let a: RegExpExecArray | null;
+    while ((a = attrRe.exec(m[2])) !== null) {
+      const key = a[1].toLowerCase();
+      if (!attrs.has(key)) attrs.set(key, a[2] ?? a[3] ?? a[4] ?? "");
+    }
+    tags.push({ name: m[1].toLowerCase(), attrs });
+  }
+  return tags;
+}
+
 export function hasQuestSkeletonMarker(html: string): boolean {
-  return QUEST_SKELETON_MARKER.test(html);
+  return startTags(html).some(
+    (t) => t.name === "meta" && t.attrs.get("name")?.trim().toLowerCase() === QUEST_SKELETON_MARKER_NAME,
+  );
 }
 
 function missingQuestElements(html: string): string[] {
-  return QUEST_REQUIRED_IDS.filter((id) => !new RegExp(`\\bid=["']${id}["']`).test(html));
+  const ids = new Set(startTags(html).map((t) => t.attrs.get("id")?.trim()).filter(Boolean));
+  return QUEST_REQUIRED_IDS.filter((id) => !ids.has(id));
 }
 
 /** True if some `<!--` has no `-->` after it. HTML comments do not nest. */

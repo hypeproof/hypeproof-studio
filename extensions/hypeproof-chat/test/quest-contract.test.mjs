@@ -39,6 +39,23 @@ test("test_tc_0431_quest_document_missing_required_element_is_blocked", () => {
   assert.ok(!r.issues.some((i) => i.includes("hp-quest-title")), "present elements are not reported");
 });
 
+// TC-0431: the removed element's id string still lingers in a comment, a data-id, another attribute's value and a script
+test("test_tc_0431_removed_element_is_blocked_even_when_its_id_text_remains", () => {
+  const leftovers = [
+    '<!-- <div id="hp-quest-stage">x</div> -->',
+    '<div data-id="hp-quest-stage">x</div>',
+    `<div title='id="hp-quest-stage"'>x</div>`,
+    '<script>el.innerHTML = \'<div id="hp-quest-stage"></div>\';</script>',
+  ];
+  for (const leftover of leftovers) {
+    const html = questDoc('id="hp-quest-stage"').replace("</body>", `${leftover}</body>`);
+    const r = validateAndRepairHtml(html);
+    assert.equal(r.blocked, true, leftover);
+    assert.ok(r.issues.some((i) => i.includes("hp-quest-stage") && /[가-힣]/.test(i)), leftover);
+    assert.ok(!r.issues.some((i) => i.includes("hp-quest-title")), leftover);
+  }
+});
+
 // TC-0432
 test("test_tc_0432_complete_quest_document_passes", () => {
   const r = validateAndRepairHtml(questDoc(null));
@@ -52,6 +69,24 @@ test("test_tc_0433_ordinary_document_without_marker_has_no_contract_check", () =
   const r = validateAndRepairHtml(html);
   assert.equal(r.blocked, false);
   assert.deepEqual(r.issues, []);
+});
+
+// TC-0433: the marker appears only as an example in a comment or a script string, not as a real <meta>
+test("test_tc_0433_ordinary_document_with_marker_example_only_in_comment_passes", () => {
+  const docs = [
+    `<!doctype html><html><head><!-- 예시: ${MARKER} --></head><body><h1>홈페이지</h1></body></html>`,
+    `<!doctype html><html><head><script>const s = '${MARKER}';</script></head><body><h1>홈페이지</h1></body></html>`,
+    `<!doctype html><html><head><meta name="description" content='${MARKER}'></head><body><h1>홈페이지</h1></body></html>`,
+  ];
+  for (const html of docs) {
+    const r = validateAndRepairHtml(html);
+    assert.equal(r.blocked, false, html);
+    assert.deepEqual(r.issues, [], html);
+  }
+  // Served through live_server unchanged, too.
+  const served = servedIndex(docs[0]);
+  assert.equal(served.status, 200);
+  assert.ok(served.text.includes("<h1>홈페이지</h1>"));
 });
 
 // TC-0434
