@@ -62,9 +62,28 @@ export function validateAndRepairHtml(input: string): HtmlStructureResult {
   if (scriptUnbalanced) {
     issues.push("<script>와 </script> 짝이 맞지 않습니다.");
   }
-  const blocked = commentUnterminated || scriptUnbalanced;
+  // 3. Contract (quest-world documents only): every skeleton element must remain.
+  const missing = hasQuestSkeletonMarker(html) ? missingQuestElements(html) : [];
+  for (const m of missing) {
+    issues.push(`퀘스트 월드 필수 요소(${m})가 빠져 있습니다.`);
+  }
+  const blocked = commentUnterminated || scriptUnbalanced || missing.length > 0;
 
   return { html, repaired, blocked, issues };
+}
+
+/** Marker the quest skeleton carries; only documents with it get the contract check. */
+export const QUEST_SKELETON_MARKER = /<meta\b[^>]*\bname=["']hp-quest-skeleton["']/i;
+
+/** Ids the quest skeleton requires. */
+export const QUEST_REQUIRED_IDS = ["hp-quest-title", "hp-quest-stage", "hp-quest-finish"] as const;
+
+export function hasQuestSkeletonMarker(html: string): boolean {
+  return QUEST_SKELETON_MARKER.test(html);
+}
+
+function missingQuestElements(html: string): string[] {
+  return QUEST_REQUIRED_IDS.filter((id) => !new RegExp(`\\bid=["']${id}["']`).test(html));
 }
 
 /** True if some `<!--` has no `-->` after it. HTML comments do not nest. */
