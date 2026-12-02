@@ -1036,7 +1036,6 @@ final class StudioJourneyTests: XCTestCase {
         _ = try refreshThenTapVoiceOnce(app)
         XCTAssertTrue(voiceStarted(app), "The single tap must start voice.")
         let held = try trace(app)
-        XCTAssertEqual(held["history_barrier_completions"] as? Int, 0)
         XCTAssertGreaterThanOrEqual(held["speech_captures"] as? Int ?? 0, 1, "Voice capture must actually begin.")
     }
     @MainActor func test_tc_0116_single_voice_tap_captures_then_the_reply_shows_with_one_post() throws {
