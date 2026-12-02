@@ -22,9 +22,6 @@ import {
   FUNNEL_EVENT_FIELDS,
   FUNNEL_OS,
   FunnelReporter,
-  OFFER_SURFACES,
-  PASS_SURFACES,
-  PURCHASE_PATH_EVENTS,
   TOOL_RESULT_KINDS,
   TRACE_EVENT_ROUTE,
   TRIAL_EVENTS_ROUTE,
@@ -36,7 +33,6 @@ import {
   funnelToolKind,
   isTrialGrantToken,
   parseTrialEventsProbe,
-  passSurface,
   trialEventsUrl,
   usesTraceRoute,
 } from "../src/funnelEvents.ts";
@@ -76,8 +72,6 @@ function studioInputs() {
     out.push({ type: "trial_entry", outcome, app_version: "2026.1019.0" }); // shipped calendar version (D1)
   }
   for (const kind of TOOL_RESULT_KINDS) for (const ok of [true, false]) out.push({ type: "trial_tool_result", kind, ok });
-  for (const t of ["offer_viewed", "offer_clicked", "offer_dismissed"]) for (const surface of OFFER_SURFACES) out.push({ type: t, surface });
-  for (const t of PURCHASE_PATH_EVENTS) for (const surface of PASS_SURFACES) out.push({ type: t, surface });
   return out;
 }
 
@@ -110,18 +104,13 @@ function recorder(status = 200) {
 
 // ─── Studio vocabulary = Service vocabulary ──────────────────────────────────────────────
 {
-  assert.deepEqual(Object.keys(FUNNEL_EVENT_FIELDS).sort(), Object.keys(CONTRACT.app_events).sort(), "same event types");
-  for (const [t, spec] of Object.entries(CONTRACT.app_events)) assert.deepEqual([...FUNNEL_EVENT_FIELDS[t]].sort(), Object.keys(spec).sort(), `${t} fields`);
+  // The App measures entry and tool results only (owner decision 2026-12-02): the Service may list more.
+  assert.deepEqual(Object.keys(FUNNEL_EVENT_FIELDS).sort(), ["trial_entry", "trial_tool_result"], "the App's event types");
+  for (const t of Object.keys(FUNNEL_EVENT_FIELDS)) assert.ok(Object.hasOwn(CONTRACT.app_events, t), `the Service knows ${t}`);
+  for (const [t, fields] of Object.entries(FUNNEL_EVENT_FIELDS)) assert.deepEqual([...fields].sort(), Object.keys(CONTRACT.app_events[t]).sort(), `${t} fields`);
   assert.deepEqual([...ENTRY_OUTCOMES], CONTRACT.app_events.trial_entry.outcome.values);
   assert.deepEqual([...FUNNEL_OS], CONTRACT.app_events.trial_entry.os.values);
   assert.deepEqual([...TOOL_RESULT_KINDS], CONTRACT.app_events.trial_tool_result.kind.values);
-  assert.deepEqual([...OFFER_SURFACES], CONTRACT.app_events.offer_viewed.surface.values);
-  // CONV-FUNNEL-R-006 — the purchase-path events (Service #168): one required `surface` each.
-  for (const t of PURCHASE_PATH_EVENTS) {
-    assert.ok(ALL_EVENTS.includes(t), `the Service probe lists ${t}`);
-    assert.deepEqual([...PASS_SURFACES], CONTRACT.app_events[t].surface.values, `${t} surfaces`);
-    assert.equal(CONTRACT.app_events[t].surface.required, true);
-  }
   assert.equal(APP_VERSION_RE.source, CONTRACT.version_re);
 }
 
@@ -134,7 +123,7 @@ const studioBodies = studioInputs().map((i) => buildFunnelEvent(i));
     assert.ok(serviceAccepts(b), `Service parser shape refuses ${JSON.stringify(b)}`);
     assert.ok(captured.includes(JSON.stringify(b)), `body not in the captured Service-accepted samples: ${JSON.stringify(b)}`);
   }
-  assert.equal(studioBodies.length, captured.length, "fixture covers exactly the Studio body matrix");
+  assert.equal(new Set(studioBodies.map((b) => JSON.stringify(b))).size, studioBodies.length, "no duplicate in the Studio body matrix");
 }
 
 // ─── Optional: the real Service parser (local cross-check) ───────────────────────────────
@@ -144,6 +133,7 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   const svc = await import(pathToFileURL(`${dir}/src/lib/trial-funnel.ts`).href);
   assert.equal(svc.TRIAL_FUNNEL_SCHEMA, TRIAL_FUNNEL_SCHEMA);
   assert.deepEqual(Object.keys(svc.APP_EVENTS), ALL_EVENTS);
+  for (const t of Object.keys(FUNNEL_EVENT_FIELDS)) assert.ok(ALL_EVENTS.includes(t), `the Service lists ${t}`);
   for (const b of studioBodies) {
     const r = svc.parseAppEvent(JSON.parse(JSON.stringify(b)));
     assert.ok(r.ok, `real Service parser refuses ${JSON.stringify(b)}: ${r.message}`);
@@ -204,15 +194,11 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   ]) assert.equal(buildFunnelEvent(bad), null, JSON.stringify(bad));
 }
 
-// ─── CONV-FUNNEL-R-006: purchase-path bodies carry the surface and nothing else ─────────────
+// ─── Offer and purchase-path events are not measured (owner decision 2026-12-02) ────────────
 {
-  const leaky = buildFunnelEvent({ type: "checkout_opened", surface: "end_card", product_id: "pass-30d", order_id: "ord_1", account_id: "acc_1", email: "a@b.c", url: "https://pay.test/?order=1" });
-  assert.deepEqual(leaky, { type: "checkout_opened", fields: { surface: "end_card" } }, "product, order, account and url never leave");
-  assert.ok(serviceAccepts(leaky));
-  assert.equal(passSurface("header_menu"), "header_menu");
-  assert.equal(passSurface("end_card"), "end_card");
-  for (const bad of [undefined, null, "menu", "chat", 1, { surface: "end_card" }]) assert.equal(passSurface(bad), "start_page", String(bad));
-  assert.equal(passSurface("chat", "end_card"), "end_card", "the caller's fallback");
+  for (const type of ["offer_viewed", "offer_clicked", "offer_dismissed", "pass_list_viewed", "checkout_opened", "sign_in_started", "sign_in_completed"]) {
+    assert.equal(buildFunnelEvent({ type, surface: "end_card" }), null, `${type} is refused`);
+  }
 }
 
 // ─── Small mappers ───────────────────────────────────────────────────────────────────────
@@ -245,7 +231,7 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   assert.equal(trialEventsUrl(PROXY + "/"), URL_ON);
   assert.equal(trialEventsUrl("http://127.0.0.1:8787/v1"), "http://127.0.0.1:8787/v1/trial/events");
   assert.notEqual(TRIAL_EVENTS_ROUTE, TRACE_EVENT_ROUTE);
-  assert.deepEqual(parseTrialEventsProbe(CONTRACT.probe.status, CONTRACT.probe.body), { events: ALL_EVENTS }, "Service on → every type");
+  assert.deepEqual(parseTrialEventsProbe(CONTRACT.probe.status, CONTRACT.probe.body), { events: ["trial_entry", "trial_tool_result"] }, "Service on → only the types the App sends");
   // Negative controls: the Service flag off (404), wrong schema, malformed, server error.
   assert.equal(parseTrialEventsProbe(CONTRACT.probe_off.status, CONTRACT.probe_off.body), null, "flag off → off");
   assert.equal(parseTrialEventsProbe(200, { schema: "hps-trial-funnel/2", events: ALL_EVENTS }), null, "unknown schema → off");
@@ -256,19 +242,18 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   assert.deepEqual(parseTrialEventsProbe(200, { schema: TRIAL_FUNNEL_SCHEMA, events: ["trial_entry", "trial_age_answered"] }), { events: ["trial_entry"] });
 }
 
-// ─── Trace route: only a trial grant with the funnel route on stops using /v1/trace/event ─
+// ─── Trace route: a trial grant never uses /v1/trace/event, whatever the probe says ──────
 {
-  assert.equal(usesTraceRoute(true, { native_trial: true }), false);
-  assert.equal(usesTraceRoute(false, { native_trial: true }), true, "Service flag off → behaviour unchanged");
-  assert.equal(usesTraceRoute(true, { c: "class-a" }), true, "classroom seats keep liveness");
-  assert.equal(usesTraceRoute(false, undefined), true);
+  assert.equal(usesTraceRoute({ native_trial: true }), false);
+  assert.equal(usesTraceRoute({ c: "class-a" }), true, "classroom seats keep liveness");
+  assert.equal(usesTraceRoute(undefined), true);
 }
 
 // ─── Reporter: Service body + URL captured; queue before a grant; drop when off ──────────
 {
   const { reporter, calls } = recorder();
-  // Before a grant exists (start-page offer) events wait in memory.
-  reporter.emit({ type: "offer_viewed", surface: "start_page" });
+  // Before the probe answers, events wait in memory.
+  reporter.emit({ type: "trial_tool_result", kind: "preview", ok: true });
   reporter.emit({ type: "offer_clicked", surface: "start_page" });
   await flush();
   assert.equal(calls.length, 0, "nothing is sent before the probe answers");
@@ -276,7 +261,7 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   reporter.setTarget({ url: URL_ON, token: "grant-token-A", events: ALL_EVENTS });
   reporter.emit({ type: "trial_entry", outcome: "granted", app_version: "0.1.60", os: "darwin" });
   await flush();
-  assert.deepEqual(calls.map((c) => c.body.type), ["offer_viewed", "offer_clicked", "trial_entry"], "queued events flush in order");
+  assert.deepEqual(calls.map((c) => c.body.type), ["trial_tool_result", "trial_entry"], "queued events flush in order; the offer is never queued");
   for (const c of calls) {
     assert.equal(c.url, URL_ON);
     assert.ok(!c.url.includes("/trace/event"), "never the session-only trace route");
@@ -288,16 +273,12 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   reporter.emit({ type: "trial_tool_result", kind: "write", ok: true, file_path: "/x/index.html" });
   reporter.emit({ type: "trial_tool_result", kind: "write", ok: true });
   reporter.emit({ type: "trial_entry", outcome: "reused" });
-  reporter.emit({ type: "offer_viewed", surface: "start_page" });
-  reporter.emit({ type: "offer_dismissed", surface: "end_card" });
   reporter.emit({ type: "offer_dismissed", surface: "end_card" });
   reporter.emit({ type: "bogus" });
   await flush();
-  assert.deepEqual(calls.slice(3).map((c) => c.body), [
+  assert.deepEqual(calls.slice(2).map((c) => c.body), [
     { type: "trial_tool_result", fields: { kind: "write", ok: true } },
-    { type: "offer_dismissed", fields: { surface: "end_card" } },
-    { type: "offer_dismissed", fields: { surface: "end_card" } },
-  ], "first tool result per kind/outcome, entry and offer views once per grant; dismissals every time; bogus dropped");
+  ], "first tool result per kind/outcome and entry once per grant; offers and bogus dropped");
   for (const c of calls) assert.ok(serviceAccepts(c.body));
 
   // A new grant is a new trial: its entry and first tool result are reported again.
@@ -330,28 +311,23 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   assert.equal(calls.length, 0, "turning it on later does not resurrect dropped events");
 }
 {
-  // Repeated start-page views before a grant must not crowd out the click (the step this
-  // fix card exists to measure). Positive control: N views + click → view once, click delivered.
+  // Repeated results before the probe answers are deduplicated in the queue and an offer never enters it.
   const { reporter, calls } = recorder();
-  for (let i = 0; i < 40; i += 1) reporter.emit({ type: "offer_viewed", surface: "start_page" });
-  reporter.emit({ type: "offer_viewed", surface: "end_card" });
+  for (let i = 0; i < 40; i += 1) reporter.emit({ type: "trial_tool_result", kind: "write", ok: true });
   reporter.emit({ type: "offer_clicked", surface: "start_page" });
-  reporter.emit({ type: "trial_tool_result", kind: "write", ok: true });
-  reporter.emit({ type: "trial_tool_result", kind: "write", ok: true });
-  assert.equal(reporter.queued, 4, "once-per-grant events are deduplicated in the queue");
+  reporter.emit({ type: "trial_tool_result", kind: "edit", ok: true });
+  assert.equal(reporter.queued, 2, "once-per-grant events are deduplicated in the queue");
   reporter.setTarget({ url: URL_ON, token: "t", events: ALL_EVENTS });
   await flush();
   assert.deepEqual(calls.map((c) => c.body), [
-    { type: "offer_viewed", fields: { surface: "start_page" } },
-    { type: "offer_viewed", fields: { surface: "end_card" } },
-    { type: "offer_clicked", fields: { surface: "start_page" } },
     { type: "trial_tool_result", fields: { kind: "write", ok: true } },
-  ], "views do not push the click out of the pre-grant queue");
+    { type: "trial_tool_result", fields: { kind: "edit", ok: true } },
+  ]);
 }
 {
   // The queue is bounded, and a failing send never throws into the caller.
   const reporter = new FunnelReporter({ send: async () => { throw new Error("offline"); }, maxQueue: 3 });
-  for (let i = 0; i < 10; i += 1) reporter.emit({ type: "offer_clicked", surface: "start_page" });
+  for (const kind of TOOL_RESULT_KINDS) for (const ok of [true, false]) reporter.emit({ type: "trial_tool_result", kind, ok });
   assert.equal(reporter.queued, 3);
   reporter.setTarget({ url: URL_ON, token: "t", events: ALL_EVENTS });
   await flush();
@@ -359,47 +335,19 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
 }
 
 {
-  // CONV-FUNNEL-R-006 — purchase-path events go to the grant-scoped route with the grant token the
-  // reporter was given (never another credential), are sent on every emit once the route is on (the
-  // Service keeps the first per grant and surface), and only when the probe lists the type.
+  // Events go with the grant token the target names (never another credential, none in the body);
+  // a failing or rejecting send never throws into the caller.
   const { reporter, calls } = recorder();
-  for (let i = 0; i < 5; i += 1) reporter.emit({ type: "pass_list_viewed", surface: "end_card" });
-  reporter.emit({ type: "pass_list_viewed", surface: "header_menu" });
-  assert.equal(reporter.queued, 2, "before the probe answers, one view per surface waits");
   reporter.setTarget({ url: URL_ON, token: "grant-token-F", events: ALL_EVENTS });
-  reporter.emit({ type: "sign_in_started", surface: "end_card" });
-  reporter.emit({ type: "sign_in_completed", surface: "end_card" });
-  reporter.emit({ type: "checkout_opened", surface: "end_card" });
-  reporter.emit({ type: "pass_list_viewed", surface: "end_card" });
-  reporter.emit({ type: "pass_list_viewed", surface: "start_page", account_token: "account-bearer-x" });
+  reporter.emit({ type: "trial_tool_result", kind: "publish", ok: true, account_token: "account-bearer-x" });
   await flush();
-  assert.deepEqual(calls.map((c) => c.body), [
-    { type: "pass_list_viewed", fields: { surface: "end_card" } },
-    { type: "pass_list_viewed", fields: { surface: "header_menu" } },
-    { type: "sign_in_started", fields: { surface: "end_card" } },
-    { type: "sign_in_completed", fields: { surface: "end_card" } },
-    { type: "checkout_opened", fields: { surface: "end_card" } },
-    { type: "pass_list_viewed", fields: { surface: "end_card" } },
-    { type: "pass_list_viewed", fields: { surface: "start_page" } },
-  ]);
-  for (const c of calls) {
-    assert.equal(c.token, "grant-token-F", "always the grant token the target names");
-    assert.equal(c.url, URL_ON);
-    assert.ok(serviceAccepts(c.body), JSON.stringify(c.body));
-    assert.ok(!JSON.stringify(c.body).includes("account-bearer"), "no credential in the body");
-  }
-  // An older Service (before #168) lists only the first five types: the new ones are not sent.
-  const old = recorder();
-  old.reporter.setTarget({ url: URL_ON, token: "g", events: ["trial_entry", "trial_tool_result", "offer_viewed", "offer_clicked", "offer_dismissed"] });
-  for (const t of PURCHASE_PATH_EVENTS) old.reporter.emit({ type: t, surface: "start_page" });
-  old.reporter.emit({ type: "offer_clicked", surface: "start_page" });
-  await flush();
-  assert.deepEqual(old.calls.map((c) => c.body.type), ["offer_clicked"], "unlisted types are dropped");
-  // A failing or rejecting send never throws into the caller.
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].token, "grant-token-F");
+  assert.ok(!JSON.stringify(calls[0].body).includes("account-bearer"), "no credential in the body");
   for (const send of [async () => { throw new Error("offline"); }, async () => 400, () => { throw new Error("sync"); }]) {
     const r = new FunnelReporter({ send });
     r.setTarget({ url: URL_ON, token: "g", events: ALL_EVENTS });
-    for (const t of PURCHASE_PATH_EVENTS) assert.doesNotThrow(() => r.emit({ type: t, surface: "end_card" }));
+    assert.doesNotThrow(() => r.emit({ type: "trial_entry", outcome: "granted" }));
     await flush(); await flush();
   }
 }
@@ -421,10 +369,10 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
     return step;
   };
   assert.equal(read(true, "g1"), "probe");
-  assert.ok(reporter.active && usesTraceRoute(reporter.active && probedToken === "g1", { native_trial: true }) === false);
+  assert.ok(reporter.active && usesTraceRoute({ native_trial: true }) === false);
   assert.equal(read(false, "g1"), "keep", "a failed read keeps an already-probed token's target");
   assert.ok(reporter.active, "route stays on through the failed read");
-  assert.equal(usesTraceRoute(reporter.active && probedToken === "g1", { native_trial: true }), false, "no /v1/trace/event fallback");
+  assert.equal(usesTraceRoute({ native_trial: true }), false, "no /v1/trace/event fallback");
   reporter.emit({ type: "trial_tool_result", kind: "write", ok: true });
   await flush();
   assert.equal(calls.length, 1, "events after the failed read are sent, not queued");
@@ -461,7 +409,7 @@ if (process.env.HPS_SERVICE_WORKER_DIR) {
   // 2026-11-13 (REQ-L12 ①–④ removed): no pass offer, pass list or checkout exists in the app any more,
   // so neither host emits an offer or purchase-path event and the pass-list command is gone.
   for (const e of ["offer_viewed", "offer_clicked", "offer_dismissed"]) assert.ok(!start.includes(`type: "${e}"`), `start page no longer emits ${e}`);
-  for (const e of PURCHASE_PATH_EVENTS) assert.ok(!start.includes(`"${e}"`), `start page no longer emits ${e}`);
+  for (const e of ["pass_list_viewed", "checkout_opened", "sign_in_started", "sign_in_completed"]) assert.ok(!start.includes(`"${e}"`), `start page no longer emits ${e}`);
   assert.ok(!/offer_viewed|offer_clicked/.test(host.match(/this\.funnel\?\.emit\([^)]*\)|emitEndCardOffer\("[a-z_]+"\)/g)?.join("\n") ?? ""), "the chat no longer counts a pass offer as viewed or clicked");
   const ext = readFileSync(new URL("../src/extension.ts", import.meta.url), "utf8");
   assert.ok(!/hypeproof-chat\.showPasses/.test(ext + host), "the pass-list command is gone");
