@@ -21,6 +21,10 @@ struct StudioHome: View {
     @State private var showReflection = false
     @State private var search = ""
     @State private var exportURL: URL?
+    @State private var navigationWidth: CGFloat = 320
+    /// The bar's slots for the measured width; each toolbar control takes its
+    /// slot's size so the title, return, history and menu cannot overlap.
+    private var navigationSlots: [NotebookNavigationLayout.Control: CGRect] { NotebookNavigationLayout.frames(width: navigationWidth) }
     private let ink = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.45, green: 0.82, blue: 0.67, alpha: 1)
@@ -77,25 +81,34 @@ struct StudioHome: View {
                     .onChange(of: model.project?.messages.count) { _, _ in withAnimation { scroll.scrollTo("bottom", anchor: .bottom) } }
             }
             .background(Color(uiColor: .systemGroupedBackground))
+            .background(GeometryReader { geometry in
+                Color.clear.onAppear { navigationWidth = geometry.size.width }
+                    .onChange(of: geometry.size.width) { _, width in navigationWidth = width }
+            })
             .navigationTitle("기기 기록").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text("기기 기록").font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: navigationSlots[.title]?.width ?? 0, minHeight: navigationSlots[.title]?.height ?? 0)
+                        .accessibilityAddTraits(.isHeader).accessibilityIdentifier("localNotebookTitle")
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     Button { leaveComposer(); onReturnToConversation() } label: {
-                        Label("대화", systemImage: "chevron.backward")
-                            .frame(minWidth: NotebookNavigationLayout.minimumTarget, maxWidth: NotebookNavigationLayout.backWidth, minHeight: NotebookNavigationLayout.minimumTarget).contentShape(Rectangle())
+                        Label("대화", systemImage: "chevron.backward").lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(width: navigationSlots[.back]?.width, height: navigationSlots[.back]?.height, alignment: .leading).contentShape(Rectangle())
                     }
                     .accessibilityLabel("대화로 돌아가기").accessibilityIdentifier("returnToAccountConversation")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { leaveComposer(); showHistory = true } label: {
-                        Image(systemName: "square.stack").frame(width: NotebookNavigationLayout.minimumTarget, height: NotebookNavigationLayout.minimumTarget).contentShape(Rectangle())
+                        Image(systemName: "square.stack").frame(width: navigationSlots[.history]?.width, height: navigationSlots[.history]?.height).contentShape(Rectangle())
                     }.accessibilityLabel("나의 기록").accessibilityIdentifier("localNotebookHistory")
                     Menu {
                         Button("새 생각") { leaveComposer(); model.newProject() }
                         Button(model.readOnly ? "읽지 못한 원본 내보내기" : "전체 기록 내보내기") { leaveComposer(); exportURL = model.export() }
                         if model.readOnly { Button("원본 보존 후 새로 시작") { leaveComposer(); showRecovery = true } }
                         if model.project != nil { Button("현재 기록 삭제", role: .destructive) { leaveComposer(); showDelete = true } }
-                    } label: { Image(systemName: "ellipsis.circle").frame(width: NotebookNavigationLayout.minimumTarget, height: NotebookNavigationLayout.minimumTarget).contentShape(Rectangle()) }
+                    } label: { Image(systemName: "ellipsis.circle").frame(width: navigationSlots[.menu]?.width, height: navigationSlots[.menu]?.height).contentShape(Rectangle()) }
                         .accessibilityLabel("기록 메뉴").accessibilityIdentifier("localNotebookMenu")
                 }
             }

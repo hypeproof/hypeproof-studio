@@ -1042,10 +1042,19 @@ final class StudioJourneyTests: XCTestCase {
         let app = launch("queued-voice"); signIn(app)
         _ = try refreshThenTapVoiceOnce(app)
         XCTAssertTrue(voiceStarted(app), "One real tap must reach voice capture before waiting for its reply.")
+        // Speech delivery releases the held GET; it must complete, not time
+        // out or be cancelled, before the reply is accepted as evidence.
+        let released = try waitForTraceCount("history_barrier_completions", atLeast: 1, in: app)
+        XCTAssertEqual(released["history_barrier_completions"] as? Int, 1, "The held history GET must be released and complete once.")
+        XCTAssertEqual(released["history_barrier_timeouts"] as? Int, 0, "The GET must be released by speech, not a fixture timeout.")
+        XCTAssertEqual(released["history_barrier_cancellations"] as? Int, 0)
+        XCTAssertGreaterThanOrEqual(released["speech_ended_during_history"] as? Int ?? 0, 1, "Speech must end while the GET is held.")
         answer(app)
         valueContains(field(app), "Keep this spoken draft without sending")
         let stop = app.buttons["sharedVoiceStop"]; enabled(stop); stop.tap()
         let result = try trace(app)
+        XCTAssertEqual(result["history_barrier_completions"] as? Int, 1)
+        XCTAssertEqual(result["history_barrier_timeouts"] as? Int, 0)
         XCTAssertEqual(result["accepted_turns"] as? Int, 1)
         XCTAssertEqual((result["paths"] as? [String] ?? []).filter { $0 == "POST /v1/me/reflection/turns" }.count, 1)
         XCTAssertEqual((result["submitted_ids"] as? [String])?.count, 1)
@@ -1059,21 +1068,42 @@ final class StudioJourneyTests: XCTestCase {
     @MainActor func test_tc_0110_notebook_has_one_navigation_bar_with_a_toolbar_return_and_no_strip() throws {
         let app = launch("first-answer", arguments: ["--notebook-width-320"])
         openNotebookFromConversation(app)
-        let bars = app.navigationBars.matching(identifier: "기기 기록")
-        XCTAssertTrue(bars.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(bars.count, 1, "The notebook must have one native navigation owner.")
-        XCTAssertTrue(bars.firstMatch.buttons["returnToAccountConversation"].exists, "Return must be a toolbar button of the navigation bar.")
-        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "notebookReturnStrip").firstMatch.exists, "No separate return strip.")
+        let bar = app.navigationBars.containing(.button, identifier: "returnToAccountConversation").firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "Return must be a toolbar button of a native navigation bar.")
+        let scope = app.staticTexts["localNotebookScope"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 5))
+        // Every navigation bar of any name in the notebook sheet; the
+        // conversation's own bar sits above, behind the sheet.
+        let sheetBars = app.navigationBars.allElementsBoundByIndex.filter { $0.frame.minY >= bar.frame.minY - 0.5 && $0.frame.minY < scope.frame.minY }
+        XCTAssertEqual(sheetBars.count, 1, "The notebook must have one native navigation owner: \(sheetBars.map(\.identifier))")
         XCTAssertEqual(app.buttons.matching(identifier: "returnToAccountConversation").count, 1)
+        // Conversation buttons behind the sheet are not hittable; a strip of
+        // any name inside the notebook would be.
+        let returnLike = app.buttons.allElementsBoundByIndex.filter {
+            $0.frame.minY >= bar.frame.minY - 0.5 && ($0.label.contains("대화") || $0.label.contains("돌아가")) && $0.isHittable
+        }
+        XCTAssertEqual(returnLike.map(\.identifier), ["returnToAccountConversation"], "The only return control is the toolbar button.")
+        XCTAssertTrue(bar.frame.contains(bar.buttons["returnToAccountConversation"].frame))
+        // A strip of any name would sit between the bar and the notebook content.
+        XCTAssertLessThan(scope.frame.minY - bar.frame.maxY, 44, "No separate strip between the navigation bar and the notebook.")
+        let band = CGRect(x: bar.frame.minX, y: bar.frame.maxY, width: bar.frame.width, height: max(0, scope.frame.minY - bar.frame.maxY))
+        for query in [app.buttons, app.staticTexts, app.otherElements] {
+            let between = query.allElementsBoundByIndex.filter { !$0.frame.isEmpty && band.contains($0.frame) }
+            XCTAssertTrue(between.isEmpty, "No element between the bar and the notebook: \(between.map(\.debugDescription))")
+        }
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "notebook-one-navigation-bar"; shot.lifetime = .keepAlways; add(shot)
     }
     @MainActor func test_tc_0111_notebook_controls_fit_and_stay_hittable_at_320pt() throws {
         let app = launch("first-answer", arguments: ["--notebook-width-320"])
         openNotebookFromConversation(app)
-        let bar = app.navigationBars["기기 기록"]
+        let bar = app.navigationBars.containing(.button, identifier: "returnToAccountConversation").firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        let title = bar.staticTexts["기기 기록"]
+        let title = bar.staticTexts["localNotebookTitle"]
         let controls = [("return", bar.buttons["returnToAccountConversation"]), ("history", bar.buttons["localNotebookHistory"]), ("menu", bar.buttons["localNotebookMenu"])]
-        XCTAssertTrue(title.exists)
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "기기 기록")
+        XCTAssertTrue(title.isHittable, "The title must be visible, not covered by another control.")
+        XCTAssertFalse(title.frame.isEmpty)
         XCTAssertLessThanOrEqual(bar.frame.width, 320.5, "The 320pt notebook width must be in effect.")
         var frames = [("title", title.frame)]
         for (name, control) in controls {
