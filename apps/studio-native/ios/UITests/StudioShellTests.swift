@@ -961,10 +961,10 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(conversationProgressCount(app), 0, "The held history read must not restore the removed conversation spinner.")
         let voice = app.buttons["sharedVoice"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            voice.exists && voice.isEnabled && voice.isHittable
+            voice.exists && voice.value as? String == "menu-dismissed" && voice.isEnabled && voice.isHittable
                 && !voice.frame.isEmpty && app.frame.contains(voice.frame)
         }, object: voice)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 5), .completed, "Tap voice only after the menu reports dismissed.")
         XCTAssertEqual(conversationProgressCount(app), 0, "History activity is observed through the fixture barrier, not removed UI.")
         let before = try waitForTraceCount("active_history_reads", atLeast: 1, in: app)
         XCTAssertEqual(before["history_sync_automatic"] as? Bool, false, "This journey must hold the explicit Settings refresh, not an earlier quiet poll.")
@@ -998,6 +998,119 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(result["speech_captures"] as? Int ?? 0, 2, "The queued request must retain its voice-reply continuation.")
         XCTAssertFalse(app.staticTexts["sharedError"].exists)
         try evidence("journey-queued-voice", app: app)
+    }
+    /// Opens Settings, refreshes (the history GET stays held), proves the voice
+    /// control is not tappable while the menu is open, waits for the menu to
+    /// report dismissed, and taps voice exactly once. Returns the trace taken
+    /// just before the tap.
+    @MainActor private func refreshThenTapVoiceOnce(_ app: XCUIApplication) throws -> [String: Any] {
+        app.buttons["conversationSettings"].tap()
+        let refresh = app.buttons["새로 고침"]; enabled(refresh)
+        let voice = app.buttons["sharedVoice"]
+        XCTAssertNotEqual(voice.value as? String, "menu-dismissed", "The voice control must not report ready while the menu is open.")
+        refresh.tap()
+        _ = try waitForTraceCount("active_history_reads", atLeast: 1, in: app)
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            voice.exists && voice.value as? String == "menu-dismissed" && voice.isEnabled && voice.isHittable
+        }, object: voice)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Tap voice only after the menu reports dismissed.")
+        XCTAssertFalse(app.buttons["새로 고침"].exists, "The menu must be gone before the single voice tap.")
+        let before = try trace(app)
+        XCTAssertEqual(before["history_barrier_completions"] as? Int, 0, "The history GET must still be held.")
+        XCTAssertEqual(before["voice_start_attempts"] as? [String], [])
+        voice.tap()
+        return before
+    }
+    @MainActor private func voiceStarted(_ app: XCUIApplication) -> Bool {
+        let transport = diagnostic("nativeJourneyTrace", in: app)
+        let started = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let text = transport.value as? String, let bytes = text.data(using: .utf8),
+                  let state = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return false }
+            return (state["voice_start_attempts"] as? [String])?.count == 1
+                && (state["voice_start_attempts"] as? [String])?.first?.hasPrefix("mode=conversation;") == true
+                && (state["speech_captures"] as? Int ?? 0) >= 1
+        }, object: transport)
+        return XCTWaiter.wait(for: [started], timeout: 5) == .completed
+    }
+    @MainActor func test_tc_0115_voice_is_tapped_once_only_after_the_menu_dismissed_while_the_get_is_held() throws {
+        let app = launch("queued-voice"); signIn(app)
+        _ = try refreshThenTapVoiceOnce(app)
+        XCTAssertTrue(voiceStarted(app), "The single tap must start voice.")
+        let held = try trace(app)
+        XCTAssertEqual(held["history_barrier_completions"] as? Int, 0)
+        XCTAssertEqual((held["voice_start_attempts"] as? [String])?.count, 1, "Exactly one voice tap.")
+    }
+    @MainActor func test_tc_0116_single_voice_tap_captures_then_the_reply_shows_with_one_post() throws {
+        let app = launch("queued-voice"); signIn(app)
+        _ = try refreshThenTapVoiceOnce(app)
+        XCTAssertTrue(voiceStarted(app), "One real tap must reach voice capture before waiting for its reply.")
+        answer(app)
+        valueContains(field(app), "Keep this spoken draft without sending")
+        let stop = app.buttons["sharedVoiceStop"]; enabled(stop); stop.tap()
+        let result = try trace(app)
+        XCTAssertEqual(result["accepted_turns"] as? Int, 1)
+        XCTAssertEqual((result["paths"] as? [String] ?? []).filter { $0 == "POST /v1/me/reflection/turns" }.count, 1)
+        XCTAssertEqual((result["submitted_ids"] as? [String])?.count, 1)
+    }
+    @MainActor private func openNotebookFromConversation(_ app: XCUIApplication) {
+        let settings = app.buttons["conversationSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        let notebook = app.buttons["localNotebook"]
+        XCTAssertTrue(notebook.waitForExistence(timeout: 5)); notebook.tap()
+    }
+    @MainActor func test_tc_0110_notebook_has_one_navigation_bar_with_a_toolbar_return_and_no_strip() throws {
+        let app = launch("first-answer", arguments: ["--notebook-width-320"])
+        openNotebookFromConversation(app)
+        let bars = app.navigationBars.matching(identifier: "기기 기록")
+        XCTAssertTrue(bars.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(bars.count, 1, "The notebook must have one native navigation owner.")
+        XCTAssertTrue(bars.firstMatch.buttons["returnToAccountConversation"].exists, "Return must be a toolbar button of the navigation bar.")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "notebookReturnStrip").firstMatch.exists, "No separate return strip.")
+        XCTAssertEqual(app.buttons.matching(identifier: "returnToAccountConversation").count, 1)
+    }
+    @MainActor func test_tc_0111_notebook_controls_fit_and_stay_hittable_at_320pt() throws {
+        let app = launch("first-answer", arguments: ["--notebook-width-320"])
+        openNotebookFromConversation(app)
+        let bar = app.navigationBars["기기 기록"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        let title = bar.staticTexts["기기 기록"]
+        let controls = [("return", bar.buttons["returnToAccountConversation"]), ("history", bar.buttons["localNotebookHistory"]), ("menu", bar.buttons["localNotebookMenu"])]
+        XCTAssertTrue(title.exists)
+        XCTAssertLessThanOrEqual(bar.frame.width, 320.5, "The 320pt notebook width must be in effect.")
+        var frames = [("title", title.frame)]
+        for (name, control) in controls {
+            XCTAssertTrue(control.exists && control.isHittable, "\(name) must be hittable")
+            frames.append((name, control.frame))
+        }
+        for (name, frame) in frames {
+            XCTAssertGreaterThanOrEqual(frame.minX, bar.frame.minX, name)
+            XCTAssertLessThanOrEqual(frame.maxX, bar.frame.minX + 320, name)
+        }
+        for i in frames.indices { for j in frames.indices where j > i {
+            XCTAssertFalse(frames[i].1.intersects(frames[j].1), "\(frames[i].0) overlaps \(frames[j].0)")
+        } }
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "notebook-navigation-320pt"; shot.lifetime = .keepAlways; add(shot)
+        let menu = controls[2].1; menu.tap()
+        XCTAssertTrue(app.buttons["새 생각"].waitForExistence(timeout: 5), "The notebook menu must open.")
+    }
+    @MainActor func test_tc_0113_return_keeps_both_drafts_and_sends_nothing() throws {
+        let app = launch("first-answer", arguments: ["--notebook-width-320"])
+        let account = field(app); account.tap(); account.typeText("abc")
+        openNotebookFromConversation(app)
+        let start = app.buttons["startProject"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10)); start.tap()
+        let notebook = app.textFields["thoughtInput"].waitForExistence(timeout: 5) ? app.textFields["thoughtInput"] : app.textViews["thoughtInput"]
+        XCTAssertTrue(notebook.waitForExistence(timeout: 5)); notebook.tap(); notebook.typeText("xyz")
+        app.buttons["returnToAccountConversation"].tap()
+        valueContains(field(app), "abc")
+        XCTAssertEqual(field(app).value as? String, "abc")
+        XCTAssertTrue((try trace(app)["paths"] as? [String] ?? []).filter { $0.hasPrefix("POST") }.isEmpty, "Returning must send no POST.")
+        openNotebookFromConversation(app)
+        let again = app.textFields["thoughtInput"].waitForExistence(timeout: 5) ? app.textFields["thoughtInput"] : app.textViews["thoughtInput"]
+        XCTAssertEqual(again.value as? String, "xyz")
+        app.buttons["returnToAccountConversation"].tap()
+        XCTAssertEqual(field(app).value as? String, "abc")
+        XCTAssertTrue((try trace(app)["paths"] as? [String] ?? []).filter { $0.hasPrefix("POST") }.isEmpty)
     }
     @MainActor func testSecondSpokenTurnSendsThroughQuietPeriodicHistoryAndStopKeepsTheNextDraft() throws {
         let app = launch("voice-periodic-poll"); signIn(app)
