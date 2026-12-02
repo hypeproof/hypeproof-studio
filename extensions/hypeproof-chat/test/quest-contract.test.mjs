@@ -97,11 +97,25 @@ test("test_tc_0434_live_server_does_not_serve_unterminated_comment", () => {
   assert.ok(r.text.includes("닫히지 않은 HTML 주석"), "blocked issue text is shown");
 });
 
-// TC-0434 retry: once the file is fixed the document is served again
+// TC-0434 retry: an unterminated comment is blocked, and once the same file is fixed it is served again
 test("test_tc_0434_live_server_serves_document_after_fix", () => {
-  const r = servedIndex("<body><!-- ok --><p>고친 문서</p></body>");
-  assert.ok(r.text.includes("고친 문서"));
-  assert.ok(!r.text.includes("닫히지 않은"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hp-quest-"));
+  try {
+    const file = path.join(dir, "index.html");
+    fs.writeFileSync(file, "<body><!-- open forever\n<p>고친 문서</p><footer>BROKEN-FOOTER</footer></body>");
+    const blocked = serveStatic(dir, "/").body.toString("utf8");
+    assert.ok(!blocked.includes("BROKEN-FOOTER"), "broken document is not served");
+    assert.ok(blocked.includes("닫히지 않은 HTML 주석"), "blocked issue text is shown");
+
+    fs.writeFileSync(file, "<body><!-- ok --><p>고친 문서</p></body>");
+    const fixed = serveStatic(dir, "/");
+    const text = fixed.body.toString("utf8");
+    assert.equal(fixed.status, 200);
+    assert.ok(text.includes("고친 문서"));
+    assert.ok(!text.includes("닫히지 않은"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // TC-0435
@@ -112,9 +126,17 @@ test("test_tc_0435_live_server_serves_repaired_html", () => {
   assert.ok(r.text.includes("<p>x</p>"));
 });
 
-// TC-0435: a quest document with a missing element is blocked through the same path
+// TC-0435: a complete quest document with the <!-- Footer */ typo is served repaired; an incomplete one is blocked
 test("test_tc_0435_live_server_blocks_incomplete_quest_document", () => {
-  const r = servedIndex(questDoc('id="hp-quest-finish"'));
+  const typo = questDoc(null).replace("</body>", "<!-- Footer */<p>x</p></body>");
+  const repaired = servedIndex(typo);
+  assert.equal(repaired.status, 200);
+  assert.ok(repaired.text.includes("<!-- Footer -->"), "typo is repaired");
+  assert.ok(!repaired.text.includes("<!-- Footer */"));
+  assert.ok(repaired.text.includes("<p>x</p>"));
+  assert.ok(repaired.text.includes('id="hp-quest-finish"'), "the quest document itself is served");
+
+  const r = servedIndex(questDoc('id="hp-quest-finish"').replace("</body>", "<!-- Footer */<p>x</p></body>"));
   assert.ok(!r.text.includes('id="hp-quest-title"'));
   assert.ok(r.text.includes("hp-quest-finish"));
 });
