@@ -2223,12 +2223,11 @@ export function ChatPanel(props: Props) {
               onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer, false) : undefined}
               onWriteReply={() => textareaRef.current?.focus({ preventScroll: true })}
               replyTyping={composing || draft.length > 0}
-              replySelectionValid={lastReplyChoice.current?.messageId === m.id}
               onSubmitReply={(answer) => {
-                const owned = lastReplyChoice.current;
                 const latest = messages.filter(message => message.role !== 'tool').at(-1);
-                if (!personalWorkspace || frozen || latest?.id !== m.id || owned?.messageId !== m.id || owned.answer !== answer) return false;
-                return submit();
+                if (!personalWorkspace || frozen || latest?.id !== m.id) return false;
+                // The option itself goes out through the ordinary send path; the composer draft is left alone.
+                return submit(answer);
               }}
               pager={shown.pagers[m.id]}
               onPage={(key, index) => setVersionChoice((all) => ({ ...all, [key]: index }))}
@@ -3510,7 +3509,6 @@ function MessageItem({
   onWriteReply,
   onSubmitReply,
   replyTyping,
-  replySelectionValid,
   pager,
   onPage,
   onEdit,
@@ -3557,7 +3555,6 @@ function MessageItem({
   onWriteReply?: () => void;
   onSubmitReply?: (answer: string) => boolean;
   replyTyping?: boolean;
-  replySelectionValid?: boolean;
   /** CGP-CHAT-R-002 — this user line has earlier/later versions. */
   pager?: Pager;
   onPage?: (key: string, index: number) => void;
@@ -3637,7 +3634,7 @@ function MessageItem({
         revertNote={revertNote}
         onCancel={onCancelEdit}
         onSave={onSaveEdit} /> : <div className={`hps-msg-body${question && onPickReply && onWriteReply ? " hps-msg-question" : ""}`} {...(quotable ? { [QUOTE_SCOPE_ATTR]: message.id } : {})}>
-        {question && onPickReply && onWriteReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onPick={onPickReply} onWrite={onWriteReply} onSubmit={onSubmitReply} typing={replyTyping} selectionValid={replySelectionValid} /></CodeBlockScope> : message.role === "assistant" ? (
+        {question && onPickReply && onWriteReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onPick={onPickReply} onWrite={onWriteReply} onSubmit={onSubmitReply} typing={replyTyping} /></CodeBlockScope> : message.role === "assistant" ? (
           <AssistantContent
             content={message.content}
             streaming={isStreamingThis}
