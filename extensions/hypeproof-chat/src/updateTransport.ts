@@ -205,16 +205,20 @@ export async function fetchLatestRelease(): Promise<unknown> {
   return response.json();
 }
 
-/**
- * GitHub marks a rate-limit 403 with `x-ratelimit-remaining: 0` (primary limit),
- * a `retry-after` header (secondary limit), or a "rate limit" message in the body.
- */
-async function isRateLimitResponse(response: Response): Promise<boolean> {
-  if (response.headers.get("x-ratelimit-remaining") === "0") return true;
-  if (response.headers.has("retry-after")) return true;
-  try {
-    return /rate limit/i.test(await response.text());
-  } catch { return false; }
+/** Only a 403 whose `x-ratelimit-remaining` is 0 is a rate limit; headers or wording alone are not. */
+function isRateLimitResponse(response: Response): boolean {
+  return response.headers.get("x-ratelimit-remaining") === "0";
+}
+
+const UPDATE_REROUTED_ERROR_CODE = "update_check_rerouted";
+
+/** The public release request was redirected: a reroute, not a rate limit and not a release. */
+export class UpdateRerouteError extends Error {
+  readonly code = UPDATE_REROUTED_ERROR_CODE;
+  constructor(detail: string) {
+    super(detail);
+    this.name = "UpdateRerouteError";
+  }
 }
 
 /**
@@ -237,13 +241,16 @@ export async function fetchPublicLatestRelease(): Promise<unknown> {
   if (acceptanceToken) headers.authorization = `Bearer ${acceptanceToken}`;
   const response = await fetch(PUBLIC_RELEASES_API, {
     headers,
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(15_000),
   });
+  if (response.status >= 300 && response.status < 400) {
+    throw new UpdateRerouteError(`Public release check was redirected: HTTP ${response.status}`);
+  }
   // Anonymous API budget exhausted: check later. A 403 that is not a rate limit
   // (an abuse block, a repository access change) must not defer forever; it gets
   // the same answer as no access, the homepage download.
-  if (response.status === 429 || (response.status === 403 && await isRateLimitResponse(response))) {
+  if (response.status === 429 || (response.status === 403 && isRateLimitResponse(response))) {
     throw new UpdateDeferredError(`Public release check rate limited: HTTP ${response.status}`);
   }
   if (response.status === 403) throw new UpdateAccessError("Public release not readable: HTTP 403");
