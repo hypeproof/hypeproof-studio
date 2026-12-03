@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { hostStreamError } from "../src/streamErrorMessage.ts";
-import { activityFailure } from "../src/activityAvailability.ts";
+import { activityFailure, responseEvidence } from "../src/activityAvailability.ts";
 
 const message = (err, evidence, audience = "solo") =>
   hostStreamError({ streamId: "s1", err, evidence, error: "표시 문장", unavailable: activityFailure(evidence, audience), requestId: "req-1" });
@@ -17,6 +17,14 @@ test("test_tc_0460_529_timeout_and_stalled_are_sent_retryable_account_and_pass_e
   assert.equal(overloaded.retry, true, "HTTP 529");
   assert.equal(overloaded.requestId, "req-1", "the request id still travels");
   assert.deepEqual(overloaded.activityUnavailable, { cause: "outage", audience: "solo" });
+
+  // The real 529 body carries its type; the host reads it with responseEvidence.
+  const typedEvidence = responseEvidence(529, JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }));
+  assert.equal(typedEvidence.type, "overloaded_error");
+  const typed = message(Object.assign(new Error("API Error: 529"), { status: 529 }), typedEvidence);
+  assert.equal(typed.retry, true, "HTTP 529 with error.type overloaded_error");
+  assert.deepEqual(typed.activityUnavailable, { cause: "outage", audience: "solo" });
+  assert.equal(message(new Error("Overloaded"), { type: "overloaded_error" }).retry, true, "overloaded_error without a status");
 
   assert.equal(message(named("TimeoutError", "The operation timed out"), {}).retry, true, "timeout by name");
   assert.equal(message(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" }), {}).retry, true, "timeout by code");

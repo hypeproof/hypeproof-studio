@@ -9,11 +9,12 @@ const TIMEOUT_TEXT = /timed? ?out|ETIMEDOUT/i;
  */
 export function isRetryableStreamFailure(err: unknown, evidence: FailureEvidence = {}, cause?: ActivityCause | null): boolean {
   if (cause && cause !== "outage") return false;
-  if (evidence.kind || evidence.code || evidence.type) return false;
-  if (evidence.status === 529) return true;
+  // A real 529 body carries `error.type: "overloaded_error"`; that type names the busy service, not an account.
+  if (evidence.status === 529 || evidence.type === "overloaded_error") return true;
   const e = err && typeof err === "object" ? err as { name?: unknown; code?: unknown; status?: unknown; message?: unknown } : undefined;
+  if (e?.status === 529) return true;
+  if (evidence.kind || evidence.code || evidence.type) return false;
   if (!e) return false;
-  if (e.status === 529) return true;
   if (e.name === "CoachStallError") return e.status === undefined || (typeof e.status === "number" && e.status >= 500);
   if (e.status !== undefined && evidence.status !== undefined && evidence.status !== 529) return false;
   return e.name === "TimeoutError" || e.code === "ETIMEDOUT" || e.code === "ESOCKETTIMEDOUT" || (e.name !== "AbortError" && typeof e.message === "string" && TIMEOUT_TEXT.test(e.message));

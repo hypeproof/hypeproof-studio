@@ -967,7 +967,8 @@ export function ChatPanel(props: Props) {
   // CGP-KNOW-D-036: a safety notice keeps the message-area slot; otherwise the status screen replaces the composer.
   // UX W4: the support card is for account or pass reasons only. An outage (busy service, timeout, stall) holds
   // nothing: the composer stays usable, a failed turn offers 다시 시도, and with no failed turn a short line says so.
-  const outageStatus = activityStatus?.cause === "outage";
+  // A rate limit or an unproven cause is not an account or pass reason either: it gets the short line, not the card.
+  const outageStatus = activityStatus?.cause === "outage" || activityStatus?.cause === "limited" || activityStatus?.cause === "unknown";
   const supportStatus = outageStatus ? null : activityStatus;
   const statusScreen = supportStatus && !(error && props.safetyNotice) ? supportStatus : null;
   const unavailable = !!supportStatus || frozen || (!!config?.activity && !config.activity.verified);
@@ -2684,7 +2685,7 @@ export function ChatPanel(props: Props) {
           onSupport={props.onReportProblem} onToken={() => postToHost({type:'setToken'})}
           request={config && <BudgetRequestCard config={config} post={postToHost} />}>
         </ActivityStatus>}
-        {outageStatus && !error && <p className="hps-outage-line" role="status" data-testid="outage-line">서비스가 지금 바쁘거나 연결되지 않아요. 그래도 보낼 수 있어요. 실패하면 바로 다시 시도할 수 있어요.</p>}
+        {outageStatus && !error && <p className="hps-outage-line" role="status" data-testid="outage-line">{activityStatus?.cause === "limited" ? "AI 요청이 잠시 제한됐어요." : activityStatus?.cause === "unknown" ? "AI 실행을 마치지 못했어요." : "서비스가 지금 바쁘거나 연결되지 않아요."} 그래도 보낼 수 있어요. 실패하면 바로 다시 시도할 수 있어요.</p>}
         {/* CGP-SHELL-R-030 — too low to send but not yet out: the same card above the composer (it draws nothing otherwise). */}
         {!statusScreen && config && <BudgetRequestCard config={config} post={postToHost} />}
         {/* CGP-CHAT-D85 — bottom of the chat pane, directly above the composer. */}

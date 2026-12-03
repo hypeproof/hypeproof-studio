@@ -8,7 +8,7 @@ import { click, mountPoint } from "./fixtures/mini-dom.mjs";
 import React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../webview-ui/src/App";
-import { activityFailure } from "../src/activityAvailability";
+import { activityFailure, responseEvidence } from "../src/activityAvailability";
 import { sdkErrorDisplayText, sdkProviderErrorFriendly, SDK_STALL_FRIENDLY } from "../src/sdkCoachHelpers";
 import { hostStreamError } from "../src/streamErrorMessage";
 import type { ChatConfig } from "../src/protocol";
@@ -150,6 +150,25 @@ t("test_tc_0458_support_card_only_for_account_or_pass_reasons", async () => {
     eq(h.retryButtons().length, 1, `${label}: the retry is offered instead`);
     eq(h.inputCard().hasAttribute("hidden"), false, `${label}: composer shown`);
   }
+  // A rate limit or an unproven cause is neither an account nor a pass reason: no support card, composer kept.
+  const notAccount: [string, Record<string, unknown>][] = [
+    ["요청 제한", { error: "AI 요청이 일시적으로 제한되었습니다. 잠시 후 다시 시도해 주세요. 자원 소진 여부는 확인되지 않았습니다.", activityUnavailable: { cause: "limited", audience: "solo" }, retry: false }],
+    ["원인 미상", { error: "AI 실행을 완료하지 못했습니다. 원인이 확인되지 않아 담당자의 확인이 필요합니다.", activityUnavailable: { cause: "unknown", audience: "solo" } }],
+  ];
+  for (const [label, error] of notAccount) {
+    const h = await app();
+    await h.failTurn("안녕", error);
+    eq(h.supportCard(), undefined, `${label}: no support card`);
+    eq(h.supportButton(), undefined, `${label}: no support button`);
+    eq(h.inputCard().hasAttribute("hidden"), false, `${label}: composer shown`);
+    eq(h.textarea().hasAttribute("disabled"), false, `${label}: composer enabled`);
+  }
+  for (const cause of ["limited", "unknown"]) {
+    const h = await app({ ...personal, activityUnavailable: { cause, audience: "solo" } } as ChatConfig);
+    eq(h.supportCard(), undefined, `${cause} in the config: no support card`);
+    ok(h.host.findAll((e) => e.getAttribute("data-testid") === "outage-line").length === 1, `${cause} in the config: the short status line instead`);
+    eq(h.inputCard().hasAttribute("hidden"), false, `${cause} in the config: composer shown`);
+  }
   const account: [string, Record<string, unknown>][] = [
     ["로그인 필요", { error: "참여 인증을 확인하지 못해 AI를 실행할 수 없습니다. 참여 코드를 확인해 주세요.", activityUnavailable: { cause: "auth", audience: "solo" }, retry: false }],
     ["만료", { error: "참여 인증의 이용 기간이 끝나 AI를 실행할 수 없습니다.", activityUnavailable: { cause: "expired", audience: "solo" }, retry: false }],
@@ -228,6 +247,24 @@ t("test_tc_0461_the_exact_529_message_the_host_sends_shows_the_retry_and_an_enab
   await h.press(h.retryButtons()[0]);
   eq(sent("retryMessage").length, 1, "retry posts once");
   eq(sent("retryMessage")[0].prompt, "안녕", "same prompt");
+
+  // The real 529 body names its type: {"type":"error","error":{"type":"overloaded_error",...}}.
+  const typedEvidence = responseEvidence(529, JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }));
+  eq(typedEvidence.type, "overloaded_error", "the host reads the body's type");
+  const typed = hostStreamError({
+    streamId: "s2", err, evidence: typedEvidence, error: sdkErrorDisplayText(err, "solo"),
+    unavailable: activityFailure(typedEvidence, "solo"), requestId: "req-529b",
+  });
+  eq(typed.retry, true, "a 529 with overloaded_error is retryable too");
+  const h2 = await app();
+  await h2.type("안녕");
+  await h2.enter();
+  await hostMsg({ type: "streamStart", streamId: "s2", messageId: "a2" });
+  await hostMsg(typed as unknown as Record<string, unknown>);
+  eq(h2.retryButtons().length, 1, "typed 529: the 다시 시도 button is shown");
+  eq(h2.supportCard(), undefined, "typed 529: no support card");
+  eq(h2.textarea().hasAttribute("disabled"), false, "typed 529: composer enabled");
+  eq(h2.inputCard().hasAttribute("hidden"), false, "typed 529: composer card shown");
 });
 
 (async () => {

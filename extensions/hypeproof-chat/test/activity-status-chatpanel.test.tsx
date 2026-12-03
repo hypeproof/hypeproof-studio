@@ -93,8 +93,17 @@ t("control: with no status the composer sends and nothing of the status is drawn
 });
 
 t("every cause is shown with its own sentence, the composer is held and the draft is kept", async () => {
-  // UX W4: an outage is retryable, so it never gets the support card (see the outage test below); every other cause does.
-  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "limited", "unknown", "revoked"];
+  // UX W4: the support card is for account or pass reasons only. An outage, a rate limit or an unproven cause
+  // never gets it: a short status line instead, and the send goes out.
+  for (const cause of ["outage", "limited", "unknown"] as ActivityCause[]) {
+    const h = await harness(personal, { activityUnavailable: status(cause), error: "x" });
+    eq(h.status(), undefined, `no support card for ${cause}`);
+    eq(h.inputCard().hasAttribute("hidden"), false, `composer shown for ${cause}`);
+    await h.type("고양이 그려 줘");
+    await h.enter();
+    eq(h.sent.length, 1, `send not held for ${cause}`);
+  }
+  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "revoked"];
   for (const cause of causes) {
     const h = await harness(personal, { activityUnavailable: status(cause), error: "x" });
     ok(h.status(), `status drawn for ${cause}`);
@@ -132,7 +141,14 @@ t("상태 다시 확인 clears the error and asks the host to re-read access; no
   }
   const busy = await harness(personal, { activityUnavailable: status("outage") });
   ok(busy.text().includes("서비스가 지금 바쁘거나 연결되지 않아요"), "a short line says the service is busy or unavailable");
-  const h = await harness(personal, { activityUnavailable: status("limited"), error: "x" });
+  for (const cause of ["limited", "unknown"] as ActivityCause[]) {
+    const line = await harness(personal, { activityUnavailable: status(cause) });
+    eq(line.status(), undefined, `${cause}: no support card`);
+    eq(line.button("상태 다시 확인"), undefined, `${cause}: no support recheck`);
+    ok(line.text().includes(cause === "limited" ? "AI 요청이 잠시 제한됐어요." : "AI 실행을 마치지 못했어요."), `${cause}: a short status line instead`);
+    ok(line.text().includes("그래도 보낼 수 있어요."), `${cause}: the line says the send still works`);
+  }
+  const h = await harness(personal, { activityUnavailable: status("paused"), error: "x" });
   await h.type("남겨 둘 글");
   posted.length = 0;
   await h.press(h.button("상태 다시 확인"));
@@ -195,7 +211,9 @@ t("takeaway is not offered for outage, limited, auth or other non-end causes", a
     for (const cause of ["limited", "auth", "forbidden", "paused", "exhausted", "expired", "not_started", "unknown", "revoked"]) {
       const on = await harness({ ...config, workTakeawayEnabled: true }, { activityUnavailable: status(cause as never), error: "x" });
       eq(on.button("내 작업 가져가기"), undefined, cause + " must not offer the takeaway");
-      ok(on.button("상태 다시 확인"), "positive control: status card renders for " + cause);
+      // UX W4: limited and unknown draw no support card at all (so no recheck button either).
+      if (cause === "limited" || cause === "unknown") eq(on.status(), undefined, "no support card for " + cause);
+      else ok(on.button("상태 다시 확인"), "positive control: status card renders for " + cause);
     }
   }
 });
@@ -218,8 +236,9 @@ t("D-036: the status screen takes the composer area; the input card is hidden an
 });
 
 t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file buttons, 다시 쓰려면 contact, announced", async () => {
-  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "limited", "unknown", "revoked"];
-  ok(new Set([...causes, "outage" as const].map((c) => ACTIVITY_CAUSE_HEADLINE[c])).size === causes.length + 1, "one headline per cause");
+  // UX W4: outage, limited and unknown draw no status screen (see above); the headlines stay one per cause.
+  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "revoked"];
+  ok(new Set([...causes, "outage", "limited", "unknown"].map((c) => ACTIVITY_CAUSE_HEADLINE[c as ActivityCause])).size === causes.length + 3, "one headline per cause");
   for (const cause of causes) for (const config of [personal, classroom]) {
     const h = await harness(config, { activityUnavailable: status(cause, config === classroom ? "classroom" : "solo"), error: "x", trialEndCard: card, onTrialEndCardPasses: noop });
     eq(h.announcer().textContent, "", `${cause}: the live region starts empty so its later text is announced`);
