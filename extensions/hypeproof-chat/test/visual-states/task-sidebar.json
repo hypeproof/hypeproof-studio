@@ -1,0 +1,50 @@
+{
+  "expect": ".tw-task-list .tw-task-state",
+  "messages": [
+    {
+      "type": "config",
+      "config": {
+        "proxyUrl": "http://localhost:8787/v1",
+        "model": "claude-sonnet-5",
+        "hasToken": true,
+        "coach": { "name": "코치", "personality": "", "configured": true },
+        "activity": { "id": "a1", "name": "내 작업", "kind": "personal", "workspace": "/w", "verified": true },
+        "profile": {
+          "profile_id": "visual-fixture",
+          "display_name": "내 작업",
+          "language": "ko",
+          "series_index": 1,
+          "series_total": 1,
+          "welcome": { "greeting_md": "", "example_prompts": [] },
+          "ux": {
+            "coach": { "naming_mode": "fixed", "fallback_name": "코치", "naming_prompt_md": "", "personality_prompt_md": "" },
+            "suggestions": { "initial": [], "follow_up": [] },
+            "hints": {
+              "short_input": { "enabled": false, "min_chars": 0, "message_md": "" },
+              "roll_input_button": { "enabled": false, "label": "", "probe_md": "" }
+            },
+            "retry_button": { "enabled": true, "show_counter": false }
+          },
+          "lesson": null
+        },
+        "taskWorkspace": {
+          "scope": "s",
+          "revision": 1,
+          "activeTaskId": "t1",
+          "sourceSelection": null,
+          "tasks": [
+            { "id": "t1", "title": "홈페이지 만들기", "createdAt": 1764633600000, "updatedAt": 1764720000000, "messageCount": 8 },
+            { "id": "t2", "title": "발표 자료 정리", "createdAt": 1764547200000, "updatedAt": 1764633000000, "messageCount": 14 },
+            { "id": "t3", "title": "동아리 포스터 문구", "createdAt": 1764460800000, "updatedAt": 1764546000000, "messageCount": 5 },
+            { "id": "t4", "title": "영어 일기 고치기", "createdAt": 1764374400000, "updatedAt": 1764459000000, "messageCount": 22 },
+            { "id": "t5", "title": "용돈 기록표", "createdAt": 1764288000000, "updatedAt": 1764372000000, "messageCount": 3 },
+            { "id": "t6", "title": "새 작업", "createdAt": 1764201600000, "updatedAt": 1764201600000, "messageCount": 0 }
+          ]
+        }
+      }
+    },
+    { "type": "history", "messages": [{ "id": "u1", "role": "user", "content": "홈페이지 제목을 바꿔 줘", "createdAt": 1764719940000 }] },
+    { "type": "streamStart", "streamId": "s1", "messageId": "a1", "userMessageId": "u1" },
+    { "type": "toolLog", "streamId": "s1", "id": "tool-1", "icon": "✍️", "label": "파일 고치기 index.html", "state": "running", "at": 1764719950000, "kind": "tool" }
+  ]
+}

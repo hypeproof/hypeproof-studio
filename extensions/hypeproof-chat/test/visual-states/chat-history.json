@@ -1,0 +1,51 @@
+{
+  "expect": ".tw-heading",
+  "messages": [
+    {
+      "type": "config",
+      "config": {
+        "proxyUrl": "http://localhost:8787/v1",
+        "model": "claude-sonnet-5",
+        "hasToken": true,
+        "coach": { "name": "코치", "personality": "", "configured": true },
+        "activity": { "id": "a1", "name": "내 작업", "kind": "personal", "workspace": "/w", "verified": true },
+        "profile": {
+          "profile_id": "visual-fixture",
+          "display_name": "내 작업",
+          "language": "ko",
+          "series_index": 1,
+          "series_total": 1,
+          "welcome": { "greeting_md": "", "example_prompts": [] },
+          "ux": {
+            "coach": { "naming_mode": "fixed", "fallback_name": "코치", "naming_prompt_md": "", "personality_prompt_md": "" },
+            "suggestions": { "initial": [], "follow_up": [] },
+            "hints": {
+              "short_input": { "enabled": false, "min_chars": 0, "message_md": "" },
+              "roll_input_button": { "enabled": false, "label": "", "probe_md": "" }
+            },
+            "retry_button": { "enabled": true, "show_counter": false }
+          },
+          "lesson": null
+        },
+        "taskWorkspace": {
+          "scope": "s",
+          "revision": 1,
+          "activeTaskId": "t1",
+          "sourceSelection": null,
+          "tasks": [{ "id": "t1", "title": "홈페이지 만들기", "createdAt": 1764716400000, "updatedAt": 1764720000000, "messageCount": 6 }]
+        }
+      }
+    },
+    {
+      "type": "history",
+      "messages": [
+        { "id": "u1", "role": "user", "content": "우리 동네 빵집 소개 페이지를 만들고 싶어요.", "createdAt": 1764716460000 },
+        { "id": "a1", "role": "assistant", "content": "좋아요. 먼저 가게 이름과 대표 메뉴를 알려 주세요. 그러면 첫 화면 제목과 사진 자리를 함께 정할 수 있어요.", "createdAt": 1764716520000 },
+        { "id": "u2", "role": "user", "content": "이름은 '아침빵집', 대표 메뉴는 소금빵이에요.", "createdAt": 1764716580000 },
+        { "id": "a2", "role": "assistant", "content": "첫 화면에 '아침빵집'을 크게 넣고, 소금빵 소개를 바로 아래에 두었어요.\n\n- 제목: 아침빵집\n- 소개: 매일 아침 구워 내는 소금빵\n- 영업시간 자리", "createdAt": 1764716640000 },
+        { "id": "u3", "role": "user", "content": "영업시간을 오전 7시부터로 바꿔 주세요.", "createdAt": 1764716700000 },
+        { "id": "a3", "role": "assistant", "content": "영업시간을 오전 7시부터 오후 6시까지로 바꿨어요. 미리보기에서 확인해 보세요.", "createdAt": 1764716760000 }
+      ]
+    }
+  ]
+}

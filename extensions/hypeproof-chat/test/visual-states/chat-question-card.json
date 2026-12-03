@@ -1,0 +1,65 @@
+{
+  "expect": "[data-testid=\"user-question-card\"] .hps-question-option[data-selected=\"true\"]",
+  "after": [{ "click": "[data-testid=\"user-question-card\"] .hps-question-option:nth-of-type(2)" }],
+  "messages": [
+    {
+      "type": "config",
+      "config": {
+        "proxyUrl": "http://localhost:8787/v1",
+        "model": "claude-sonnet-5",
+        "hasToken": true,
+        "coach": { "name": "코치", "personality": "", "configured": true },
+        "activity": { "id": "a1", "name": "내 작업", "kind": "personal", "workspace": "/w", "verified": true },
+        "profile": {
+          "profile_id": "visual-fixture",
+          "display_name": "내 작업",
+          "language": "ko",
+          "series_index": 1,
+          "series_total": 1,
+          "welcome": { "greeting_md": "", "example_prompts": [] },
+          "ux": {
+            "coach": { "naming_mode": "fixed", "fallback_name": "코치", "naming_prompt_md": "", "personality_prompt_md": "" },
+            "suggestions": { "initial": [], "follow_up": [] },
+            "hints": {
+              "short_input": { "enabled": false, "min_chars": 0, "message_md": "" },
+              "roll_input_button": { "enabled": false, "label": "", "probe_md": "" }
+            },
+            "retry_button": { "enabled": true, "show_counter": false }
+          },
+          "lesson": null,
+          "automations": { "enabled": true, "provider": "gmail" }
+        },
+        "taskWorkspace": {
+          "scope": "s",
+          "revision": 1,
+          "activeTaskId": "t1",
+          "sourceSelection": null,
+          "tasks": [{ "id": "t1", "title": "주간 안내 자동화", "createdAt": 1764716400000, "updatedAt": 1764720000000, "messageCount": 2 }]
+        }
+      }
+    },
+    {
+      "type": "history",
+      "messages": [
+        { "id": "u1", "role": "user", "content": "매주 안내 메일을 자동으로 보내고 싶어요.", "createdAt": 1764719880000 },
+        { "id": "a1", "role": "assistant", "content": "어떤 방식으로 시작할지 정해 볼게요. 아래에서 골라 주세요.", "createdAt": 1764719940000 }
+      ]
+    },
+    {
+      "type": "automationQuestion",
+      "question": {
+        "id": "q1",
+        "kind": "choice",
+        "title": "안내 메일을 어떻게 보낼까요?",
+        "description": "한 번만 정하면 다음부터는 같은 방식으로 이어져요.",
+        "choices": [
+          { "id": "weekly", "label": "매주 월요일 아침에 보내기" },
+          { "id": "manual", "label": "내가 누를 때만 보내기" },
+          { "id": "later", "label": "나중에 정하기" }
+        ],
+        "allowFreeText": true,
+        "private": false
+      }
+    }
+  ]
+}
