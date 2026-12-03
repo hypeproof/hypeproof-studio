@@ -59,7 +59,17 @@ export function aiCapabilities(
   return (Object.keys(AI_CAPABILITY_LABELS) as AiCapabilityKey[]).map((key) => ({ key, label: AI_CAPABILITY_LABELS[key], on: on[key], ...(on[key] && asks[key] ? { asks: true } : {}) }));
 }
 
+/**
+ * REQ-0410: how commands really run (resolveActionApproval). Whether one asks depends on the seat, the lesson's approval
+ * preset and the command, so the words claim only what holds for every input: some run at once, some are asked, a
+ * hard-to-undo command or a send to a new place can be asked again at any time.
+ */
+export const SHELL_STATE_WORD = "바로 하거나 물어봐요";
+export const SHELL_PANEL_NOTE = "명령은 바로 실행될 때도 있고 물어볼 때도 있어요. 되돌리기 어렵거나 새 곳으로 보내는 명령은 언제든 다시 물을 수 있어요.";
+
 /** Denial always wins, even when an older host payload carries an approval hint. */
 export function aiCapabilityState(item: AiCapability): string {
-  return !item.on ? "안 해요" : item.asks === true ? "물어봐요" : "해요";
+  if (!item.on) return "안 해요";
+  if (item.key === "shell") return SHELL_STATE_WORD;
+  return item.asks === true ? "물어봐요" : "해요";
 }

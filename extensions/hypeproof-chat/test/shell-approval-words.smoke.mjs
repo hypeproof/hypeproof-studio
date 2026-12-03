@@ -150,7 +150,7 @@ try {
   assert.match(AC.aiCapabilityState(on), /바로/, "the chip says commands can run at once");
   assert.match(AC.aiCapabilityState(on), /물어/, "the chip says commands can be asked");
   assert.match(AC.SHELL_PANEL_NOTE, /바로/, "the note says commands run without asking at times");
-  assert.match(AC.SHELL_PANEL_NOTE, /되돌리기 어려운/, "the note names hard-to-undo commands as a kind that can ask");
+  assert.match(AC.SHELL_PANEL_NOTE, /되돌리기 어렵/, "the note names hard-to-undo commands as a kind that can ask");
   assert.match(AC.SHELL_PANEL_NOTE, /새 곳/, "the note names sending to a new place as a kind that can ask");
   assert.match(AC.SHELL_PANEL_NOTE, /다시/, "the note says it can ask again");
   assert.match(AC.SHELL_PANEL_NOTE, /언제든/, "the note says it can happen at any time");

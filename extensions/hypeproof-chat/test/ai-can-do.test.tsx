@@ -71,7 +71,7 @@ t("solo seats get no classroom or teacher words (trial diagnosis D3)", () => {
 // CGP-AGENT-D-002: assert the rendered words and names, never infer from colour.
 t("approval-aware rows keep grants authoritative and expose a complete accessible name", () => {
   const rows = aiCapabilities(adult, "agent-sdk", ["writeFile", "delegateAgent", "webSearch"]);
-  eq(rows.map(aiCapabilityState), ["해요", "물어봐요", "물어봐요", "물어봐요", "물어봐요", "물어봐요"]);
+  eq(rows.map(aiCapabilityState), ["해요", "물어봐요", "바로 하거나 물어봐요", "물어봐요", "물어봐요", "물어봐요"]);
   const html = renderToStaticMarkup(<ChatPanel {...PROPS} config={config(rows)} instructor={false} />);
   for (const row of rows) {
     const rendered = new RegExp(`<li[^>]*data-capability="${row.key}"[^>]*>[\\s\\S]*?</li>`).exec(html)?.[0] ?? "";
