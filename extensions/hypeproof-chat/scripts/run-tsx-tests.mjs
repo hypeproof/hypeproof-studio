@@ -64,6 +64,7 @@ const OVERRIDES = {
   "attachment-failure-ui": { banner: BANNER_POSTED_ARROW },
   "trial-end-card-dismiss": { banner: BANNER_POSTED },
   "activity-status-chatpanel": { banner: BANNER_POSTED },
+  "failed-turn-retry": { banner: BANNER_POSTED },
   "quit-guard-queue": { banner: BANNER_POSTED },
   "publish-sharing-app": { banner: BANNER_POSTED },
   "turn-idle-progress-app": { banner: BANNER_POSTED },

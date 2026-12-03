@@ -93,7 +93,8 @@ t("control: with no status the composer sends and nothing of the status is drawn
 });
 
 t("every cause is shown with its own sentence, the composer is held and the draft is kept", async () => {
-  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "outage", "limited", "unknown", "revoked"];
+  // UX W4: an outage is retryable, so it never gets the support card (see the outage test below); every other cause does.
+  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "limited", "unknown", "revoked"];
   for (const cause of causes) {
     const h = await harness(personal, { activityUnavailable: status(cause), error: "x" });
     ok(h.status(), `status drawn for ${cause}`);
@@ -120,7 +121,18 @@ t("the status also comes from the host config and from the selected access choic
 });
 
 t("상태 다시 확인 clears the error and asks the host to re-read access; nothing is sent", async () => {
-  const h = await harness(personal, { activityUnavailable: status("outage"), error: "x" });
+  // UX W4: an outage shows no support card at all, with or without a failed turn: a short status line, the composer stays usable.
+  for (const props of [{ activityUnavailable: status("outage"), error: "x" }, { activityUnavailable: status("outage") }, { activityUnavailable: status("outage"), error: "x", canRetryLast: true }]) {
+    const o = await harness(personal, props);
+    eq(o.status(), undefined, "an outage draws no support card");
+    eq(o.button("상태 다시 확인"), undefined, "no support recheck for an outage");
+    eq(o.inputCard().hasAttribute("hidden"), false, "the composer card stays");
+    await o.type("바로 보낼 글"); await o.enter();
+    eq(o.sent.length, 1, "an outage does not hold the send");
+  }
+  const busy = await harness(personal, { activityUnavailable: status("outage") });
+  ok(busy.text().includes("서비스가 지금 바쁘거나 연결되지 않아요"), "a short line says the service is busy or unavailable");
+  const h = await harness(personal, { activityUnavailable: status("limited"), error: "x" });
   await h.type("남겨 둘 글");
   posted.length = 0;
   await h.press(h.button("상태 다시 확인"));
@@ -137,7 +149,7 @@ t("the file buttons ask the host, the token button only on auth and expired, sup
   eq(posted.filter((m) => m.type === "activityLocalFile").map((m) => m.action).join(), "open,export");
   await h.press(h.button("참여 코드 확인")); ok(posted.some((m) => m.type === "setToken"), "setToken posted");
   await h.press(h.button("HypeProof 지원 문의")); eq(h.calls.report, 1);
-  for (const cause of ["ended", "paused", "exhausted", "forbidden", "outage", "limited", "unknown", "revoked"] as ActivityCause[]) {
+  for (const cause of ["ended", "paused", "exhausted", "forbidden", "limited", "unknown", "revoked"] as ActivityCause[]) {
     h = await harness(personal, { activityUnavailable: status(cause), error: "x" });
     eq(h.button("참여 코드 확인"), undefined, `no token button for ${cause}`);
   }
@@ -180,7 +192,7 @@ t("takeaway is opt-in and its class-ended button reaches the host", async () => 
 
 t("takeaway is not offered for outage, limited, auth or other non-end causes", async () => {
   for (const config of [personal, classroom]) {
-    for (const cause of ["outage", "limited", "auth", "forbidden", "paused", "exhausted", "expired", "not_started", "unknown", "revoked"]) {
+    for (const cause of ["limited", "auth", "forbidden", "paused", "exhausted", "expired", "not_started", "unknown", "revoked"]) {
       const on = await harness({ ...config, workTakeawayEnabled: true }, { activityUnavailable: status(cause as never), error: "x" });
       eq(on.button("내 작업 가져가기"), undefined, cause + " must not offer the takeaway");
       ok(on.button("상태 다시 확인"), "positive control: status card renders for " + cause);
@@ -206,8 +218,8 @@ t("D-036: the status screen takes the composer area; the input card is hidden an
 });
 
 t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file buttons, 다시 쓰려면 contact, announced", async () => {
-  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "outage", "limited", "unknown", "revoked"];
-  ok(new Set(causes.map((c) => ACTIVITY_CAUSE_HEADLINE[c])).size === causes.length, "one headline per cause");
+  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "limited", "unknown", "revoked"];
+  ok(new Set([...causes, "outage" as const].map((c) => ACTIVITY_CAUSE_HEADLINE[c])).size === causes.length + 1, "one headline per cause");
   for (const cause of causes) for (const config of [personal, classroom]) {
     const h = await harness(config, { activityUnavailable: status(cause, config === classroom ? "classroom" : "solo"), error: "x", trialEndCard: card, onTrialEndCardPasses: noop });
     eq(h.announcer().textContent, "", `${cause}: the live region starts empty so its later text is announced`);
