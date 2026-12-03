@@ -5,7 +5,9 @@
 //
 // Branches driven: auto mode inside the work folder (silent), auto mode reaching outside with a hard-to-undo command
 // (asks), outward send to a new place (asks once, silent after, asks again from another repository), before_changes
-// (every command asks, a hard-to-undo command asks again on rerun), a seat whose shell is off (no row says it runs).
+// (every command asks, a hard-to-undo command asks again on rerun), a remembered per-command allow (silent on rerun,
+// never for a hard-to-undo command), always_ask (the remembered allow is ignored), folder consent short of full
+// (refused with no modal), a seat whose shell is off (no row says it runs).
 // Run: node --experimental-strip-types test/shell-approval-words.smoke.mjs
 
 import assert from "node:assert/strict";
@@ -131,7 +133,47 @@ try {
   win.turnApprovalPreset = null;
   win.turnSeatMinor = true;
   assert.equal((await asked("ls -la", work)).modals, 1, "minor seat: a plain command asks");
+
+  // remembered per-command allow: "이번 작업 동안 이 명령 허용" makes the same command silent; another still asks
+  r = await asked("ls -la", work, "이번 작업 동안 이 명령 허용");
+  assert.deepEqual([r.approved, r.modals, r.prompt.rememberAllowed], [true, 1, true], "remembered allow: the first run asks and offers to remember");
+  r = await asked("ls -la", work, undefined);
+  assert.deepEqual([r.approved, r.modals], [true, 0], "remembered allow: the same command then runs without asking");
+  seen.silent.push("remembered");
+  assert.equal((await asked("pwd", work)).modals, 1, "remembered allow: a different command still asks");
+  r = await asked("rm -rf build", work);
+  assert.deepEqual([r.modals, r.prompt.rememberAllowed], [1, false], "remembered allow: a hard-to-undo command asks and is never remembered");
+  assert.equal((await asked("rm -rf build", work)).modals, 1, "remembered allow: the hard-to-undo command asks again on rerun");
+  seen.askedAgain.push("rm-minor");
+
+  // always_ask: the remembered allow above is ignored and no remember option is offered
+  win.turnApprovalPreset = "always_ask";
+  r = await asked("ls -la", work);
+  assert.deepEqual([r.approved, r.modals, r.prompt.rememberAllowed], [true, 1, false], "always_ask: a remembered command asks again, with no remember option");
+  r = await asked("ls -la", work);
+  assert.deepEqual([r.approved, r.modals], [true, 1], "always_ask: the command asks again on rerun");
+  seen.askedAgain.push("always_ask");
+  win.turnApprovalPreset = null;
   win.turnSeatMinor = false;
+
+  // folder consent not full: refused before any allow is read, with no modal, in auto mode and under a preset
+  // (the open folder is not the activity's own here, so the learner's folder choice applies)
+  win.servedWorkspaceRoot = path.join(tmp, "activity-home");
+  const denials = [];
+  for (const [level, preset] of [["read", null], ["none", null], [undefined, null], ["read", "before_changes"]]) {
+    state.set(FC.FOLDER_CONSENT_KEY, level ? FC.writeFolderConsent(undefined, adult.activity_id, FC.canonicalFolder(work), level) : undefined);
+    win.turnApprovalPreset = preset;
+    win.prompts.length = 0; win.pick = "허락";
+    const ok = await win.resolveActionApproval({ requestId: "r", kind: "executeShell", description: "ls -la", payload: { command: "ls -la", shellCwd: work } }, undefined, (src) => denials.push(src));
+    assert.deepEqual([ok, win.prompts.length], [false, 0], `folder consent ${level ?? "undecided"} (${preset ?? "auto"}): the command is refused without asking`);
+  }
+  assert.deepEqual(denials, ["folder", "folder", "folder", "folder"], "folder consent: each refusal names the folder");
+  seen.refused = true;
+  state.set(FC.FOLDER_CONSENT_KEY, FC.writeFolderConsent(undefined, adult.activity_id, FC.canonicalFolder(work), "full"));
+  win.turnApprovalPreset = null;
+  r = await asked("ls -la", work);
+  assert.deepEqual([r.approved, r.modals], [true, 0], "folder consent full: auto runs the plain command without asking");
+  win.servedWorkspaceRoot = work;
 
   // ── The words ──
   const rows = (runtime, sdk_tools, approvals = []) => AC.aiCapabilities({ sdk_tools }, runtime, approvals);
@@ -142,7 +184,10 @@ try {
 
   // No sentence says a case is never or always asked: the outcomes above include a command that runs silently, a
   // command that asks, and one that asks again, so absolute words about any of them would contradict a branch.
+  // A remembered command (silent) and always_ask (the same command asks again), and a folder refusal (no run at all),
+  // also mean no sentence may promise that a command always runs or is always asked.
   assert.ok(seen.silent.length > 0 && seen.asked.length > 0 && seen.beforeChangesAsksAll && seen.hardAgain && seen.otherRepoAskedAgain && seen.newPlaceAsked);
+  assert.ok(seen.silent.includes("remembered") && seen.askedAgain.includes("always_ask") && seen.askedAgain.includes("rm-minor") && seen.refused);
   for (const s of sentences) {
     assert.ok(!/모든|항상|언제나|절대|한 번도|꼭|반드시|않아요|안 물어|묻지 않(?!고)/.test(s.replace("안 해요", "")), `no absolute claim: ${s}`);
     assert.ok(!/^물어봐요$/.test(s), "the row does not say plainly that commands are asked (rm -rf and a send can run without asking)");
