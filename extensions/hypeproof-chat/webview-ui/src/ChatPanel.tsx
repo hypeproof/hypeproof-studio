@@ -91,7 +91,7 @@ import { SafetyNotice } from './SafetyNotice';
 import { replyChoices } from './replyChoiceParser';
 import { activityDetail, activityLabel, freeSeatEnded, freeSeatEndedNote, trialHeaderLine } from "./activityLabel";
 import { RefusalBanner } from "./RefusalBanner";
-import { errorBannerPresentation } from "./errorBannerPresentation";
+import { errorBannerPresentation, errorBannerSurface } from "./errorBannerPresentation";
 import {NativeObservationPanel} from './NativeObservationPanel';
 import { MissionHeader } from './MissionHeader';
 import { recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
@@ -965,9 +965,16 @@ export function ChatPanel(props: Props) {
   const selectedAccess = config?.access?.view?.choices.find(c => c.id === config.access?.selected);
   const activityStatus = props.activityUnavailable ?? config?.activityUnavailable ?? accessFailure(selectedAccess?.state, statusAudience);
   // CGP-KNOW-D-036: a safety notice keeps the message-area slot; otherwise the status screen replaces the composer.
-  const statusScreen = activityStatus && !(error && props.safetyNotice) ? activityStatus : null;
-  const unavailable = !!activityStatus || frozen || (!!config?.activity && !config.activity.verified);
+  // UX W4: the support card is for account or pass reasons only. An outage (busy service, timeout, stall) holds
+  // nothing: the composer stays usable, a failed turn offers 다시 시도, and with no failed turn a short line says so.
+  const outageStatus = activityStatus?.cause === "outage";
+  const supportStatus = outageStatus ? null : activityStatus;
+  const statusScreen = supportStatus && !(error && props.safetyNotice) ? supportStatus : null;
+  const unavailable = !!supportStatus || frozen || (!!config?.activity && !config.activity.verified);
   const busy = streaming || worldPending || unavailable;
+  // REQ-0412 — every retryable failure (a missing activityUnavailable counts as "not unavailable") retries inside the failed turn.
+  const failedTurnRetry = !!error && !props.safetyNotice && !statusScreen && props.canRetryLast && recovered.length === 0
+    && errorBannerSurface(error) === "retry" && errorBannerPresentation(error).tone !== "notice";
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
   const [answerQuote, dropAnswerQuote] = useAnswerQuote(!unavailable);
@@ -2278,6 +2285,23 @@ export function ChatPanel(props: Props) {
         {lessonLines.bottom.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         </CodeBlockScope>
 
+        {/* UX W4 — a retryable failure (busy 529, timeout, stalled) stays inside the conversation, at the failed turn:
+            the composer is kept and 다시 시도 sends the same prompt again. */}
+        {failedTurnRetry && (() => {
+          const { icon, title } = errorBannerPresentation(error!);
+          return <div className="hps-error-banner hps-failed-turn" role="alert" data-testid="failed-turn">
+            <div className="hps-error-banner-icon"><ChatIcon kind={glyphIconKind(icon)} size={24} /></div>
+            <div className="hps-error-banner-body">
+              <div className="hps-error-banner-title">{title}</div>
+              <div className="hps-error-banner-msg">{error}</div>
+            </div>
+            <div className="hps-error-banner-actions">
+              <button type="button" className="hps-error-banner-retry hps-failed-turn-retry" style={{ minWidth: 40, minHeight: 40 }}
+                onClick={() => { if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return; } recoverToComposer(() => { sendWhenOnline(props.onRetryLast, 'press'); }); }}>다시 시도</button>
+            </div>
+          </div>;
+        })()}
+
         {/* CGP-ART-D-019 — one calm hint for the active turn after20s without visible progress. */}
         {streaming && props.progressSince !== undefined && <PanelBoundary key={props.runningStreamId ?? "active-turn"} panel="long-step"><LongStepHintLine
           since={props.progressSince}
@@ -2413,7 +2437,7 @@ export function ChatPanel(props: Props) {
 
         {error && props.safetyNotice ? (
           <SafetyNotice view={props.safetyNotice} onDismiss={() => recoverToComposer(props.onDismissError)} />
-        ) : statusScreen ? null : error && (
+        ) : statusScreen || failedTurnRetry ? null : error && (
           <ErrorBanner
             message={error}
             requestId={props.errorRequestId}
@@ -2660,6 +2684,7 @@ export function ChatPanel(props: Props) {
           onSupport={props.onReportProblem} onToken={() => postToHost({type:'setToken'})}
           request={config && <BudgetRequestCard config={config} post={postToHost} />}>
         </ActivityStatus>}
+        {outageStatus && !error && <p className="hps-outage-line" role="status" data-testid="outage-line">서비스가 지금 바쁘거나 연결되지 않아요. 그래도 보낼 수 있어요. 실패하면 바로 다시 시도할 수 있어요.</p>}
         {/* CGP-SHELL-R-030 — too low to send but not yet out: the same card above the composer (it draws nothing otherwise). */}
         {!statusScreen && config && <BudgetRequestCard config={config} post={postToHost} />}
         {/* CGP-CHAT-D85 — bottom of the chat pane, directly above the composer. */}

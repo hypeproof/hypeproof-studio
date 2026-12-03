@@ -55,3 +55,17 @@ export function errorBannerPresentation(message: string): ErrorBannerPresentatio
               : "문제가 생겼어요",
   };
 }
+
+/**
+ * UX W4 — where a failed turn is shown. "support": an account or pass reason (login, participation or pass
+ * ended or spent, a trial or free allowance ended) — the availability (support) card, no retry. "retry": a busy
+ * (HTTP 529), slow, stalled or dropped service — shown inside the failed turn with 다시 시도, composer kept.
+ */
+export function errorBannerSurface(message: string): "retry" | "support" {
+  if (errorBannerPresentation(message).tone === "notice") return "support";
+  if (/참여 인증|무료로 쓸 수 있는 AI 요청을 모두 썼|무료 사용 시간이 끝났/.test(message)) return "support";
+  const isPass = /환불|이용권(?:의 AI 요청(?:을| 횟수를) 모두 썼| 기간이 끝|을 더 쓸 수 없)/.test(message);
+  const isRateLimited = /\b429\b|요청이 제한/.test(message);
+  const isAuth = /참여 코드|토큰|세션|강사|만료|등록|인가/.test(message);
+  return isPass || (isAuth && !isRateLimited) || TRIAL_END.test(message) ? "support" : "retry";
+}

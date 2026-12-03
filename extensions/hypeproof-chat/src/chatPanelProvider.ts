@@ -40,6 +40,7 @@ import { modelRefusalNotifier } from "./modelRefusalNotice";
 import { denialNotice, denialNoticeLabel, denialToolLine, FILE_TOOL_NAMES, macPrivacyBlocked, storedDenialNotice, taggedDenialSource, type DenialNotice } from "./denialNotice";
 import { openMacPrivacySettings } from "./macPrivacySettings";
 import { activityFailure, type FailureEvidence } from "./activityAvailability.ts";
+import { hostStreamError, isRetryableStreamFailure } from "./streamErrorMessage.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
 import { confirmOutbound, setOutboundPresenter } from "./outboundConsentHost";
 import { OutboundApproval, type AnyOutboundPrompt } from "./outboundApproval";
@@ -12036,7 +12037,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (unavailable && (err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: false });
+      await this.post(hostStreamError({ streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), err, evidence, unavailable, requestId }));
       return;
     }
     // TUX-COND-07 — the end-of-trial card was a pass offer. No pass is sold and the app has no purchase
@@ -12062,7 +12063,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (unavailable) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: false });
+      await this.post(hostStreamError({ streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), err, evidence, unavailable, requestId }));
       return;
     }
     // REQ-L12 — the SDK's api_retry carries only 401, which is not enough to
@@ -12128,6 +12129,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const reason = sdkErrorDisplayText(err, profileAudience(this.cachedProfile));
     const requestId = err instanceof ProxyTransportError ? err.requestId : undefined;
     if (requestId) this.lastRequestId = requestId;
+    // UX W4 — a timeout or a stalled stream is an outage the learner can retry: no status screen, `retry: true`.
+    if (isRetryableStreamFailure(err, evidence)) { void this.post(hostStreamError({ streamId, error: reason, err, evidence, requestId })); return; }
     void this.post({ type: "streamError", streamId, error: reason, requestId, activityUnavailable: {cause: err instanceof TypeError ? "outage" : "unknown", audience} });
   }
 

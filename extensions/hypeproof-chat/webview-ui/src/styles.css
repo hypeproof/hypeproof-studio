@@ -1056,6 +1056,9 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-error-banner-retry {
   background: var(--vscode-button-background, var(--ds-c-studio-styles-surface-31)); color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-2));
 }
+/* UX W4 — the failed turn's own retry, and the one-line busy-service status: both keep the composer usable. */
+.hps-failed-turn-retry { min-width: var(--ds-c-studio-styles-size-8); min-height: var(--ds-c-studio-styles-size-8); }
+.hps-outage-line { margin: 0; padding: var(--ds-c-studio-styles-space-15) var(--ds-c-studio-styles-space-1); font-size: var(--ds-c-studio-styles-type-1); color: var(--hp-text-primary-default); }
 .hps-error-banner-retry:hover { background-image: linear-gradient(var(--hp-bg-layer-hover), var(--hp-bg-layer-hover)); }
 .hps-error-banner-retry:active { background-image: linear-gradient(var(--hp-bg-layer-pressed), var(--hp-bg-layer-pressed)); }
 .hps-error-banner-report {
