@@ -1,10 +1,12 @@
 // REQ-0409 — scripts/visual-states.mjs in headless Chromium against the built webview (webview-ui/dist):
 // every first state is drawn at exactly the requested size, an unknown state beside real ones leaves the real images
 // and lands alone in .unknown-states, and drawing the same commit twice gives the same bytes for every state.
+// Without Playwright in e2e/node_modules it checks the run fails naming every state and the reason, with no image.
 // Prints NOT RUN when the webview is not built or no browser is installed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,12 +19,28 @@ if (!existsSync(dist) || !findChromium()) {
   console.log('NOT RUN: visual-states needs webview-ui/dist and a Chromium');
   process.exit(0);
 }
+let playwright = true;
+try { createRequire(new URL('../../../e2e/package.json', import.meta.url)).resolve('@playwright/test'); } catch { playwright = false; }
 
 const STATES = ['chat-empty', 'chat-history', 'chat-streaming', 'chat-question-card', 'chat-approval', 'task-sidebar'];
 const work = mkdtempSync(join(tmpdir(), 'visual-states-browser-'));
 const statesFile = join(work, 'states.txt');
 writeFileSync(statesFile, [...STATES.map((s) => `${s} 1000x700`), 'chat-history 390x844', 'not-a-screen 800x600'].join('\n') + '\n');
 const draw = (dir) => spawnSync(process.execPath, [script, statesFile, dir], { encoding: 'utf8', timeout: 300000 });
+if (!playwright) {
+  if (process.env.FOCUS_REQUIRE_BROWSER === '1') throw Error('@playwright/test in e2e/node_modules required');
+  try {
+    const r = draw(join(work, 'a'));
+    assert.notEqual(r.status, 0, 'a state that could not be drawn fails the run');
+    for (const key of [...STATES.map((s) => `${s}@1000x700`), 'chat-history@390x844']) {
+      assert.match(r.stderr, new RegExp(`visual-states: ${key}: could not be drawn: .*@playwright/test`), `${key} is named with the reason: ${r.stderr}`);
+    }
+    assert.deepEqual(readdirSync(join(work, 'a')), ['.unknown-states'], 'no image, the unknown state still listed');
+    assert.equal(readFileSync(join(work, 'a', '.unknown-states'), 'utf8'), 'not-a-screen\n');
+    console.log('NOT RUN: drawing needs @playwright/test in e2e/node_modules; PASS: without it every state fails by name with the reason');
+  } finally { rmSync(work, { recursive: true, force: true }); }
+  process.exit(0);
+}
 try {
   const a = draw(join(work, 'a')), b = draw(join(work, 'b'));
   for (const r of [a, b]) {
