@@ -184,7 +184,7 @@ test('actual SDK 401 + authoritative paid revocation shows recovery without cred
   assert.match(r.posts[0].error, /파일과 대화는 그대로/);
   assert.deepEqual(
     structuredClone(errorBannerPresentation(r.posts[0].error)),
-    { icon: '🎟️', title: '이용권을 더 쓸 수 없어요' },
+    { icon: '🎟️', title: '이용권을 더 쓸 수 없어요', surface: 'support' },
     'the candidate webview renders confirmed paid-pass copy as account-state recovery',
   );
   assert.deepEqual(r.commands, [], 'a confirmed ended pass does not reopen generic code entry');

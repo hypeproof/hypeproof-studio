@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import { errorBannerPresentation } from '../webview-ui/src/errorBannerPresentation.ts';
 
-const TRIAL_END = { icon: '⏳', title: '체험이 끝났어요', tone: 'notice' };
-const CONNECTION = { icon: '🔌', title: '연결이 끊겼어요' };
+const TRIAL_END = { icon: '⏳', title: '체험이 끝났어요', tone: 'notice', surface: 'support' };
+const CONNECTION = { icon: '🔌', title: '연결이 끊겼어요', surface: 'retry' };
 
 // Positive: trial expiry / exhaustion copy (proxyClientHelpers.classifyProfileFailure,
 // Service chat-gate trial_expired, Service native-trial-budget trial_exhausted).
@@ -34,17 +34,17 @@ for (const message of connection) {
 // Existing frames that must not move.
 assert.deepEqual(
   errorBannerPresentation('이용권 기간이 끝났습니다. 만든 파일과 대화는 그대로 보존됩니다.'),
-  { icon: '🎟️', title: '이용권을 더 쓸 수 없어요' },
+  { icon: '🎟️', title: '이용권을 더 쓸 수 없어요', surface: 'support' },
   'a bought pass keeps the pass frame (REQ-L12)',
 );
 assert.deepEqual(
   errorBannerPresentation('이용권의 AI 요청 횟수를 모두 썼습니다. 만든 파일과 대화는 그대로 남아 있습니다.'),
-  { icon: '🎟️', title: '이용권을 더 쓸 수 없어요' },
+  { icon: '🎟️', title: '이용권을 더 쓸 수 없어요', surface: 'support' },
   'a spent pass keeps the pass frame',
 );
 assert.deepEqual(
   errorBannerPresentation('참여 코드가 만료되었습니다. 코드 발급 담당자에게 새 코드를 요청해 주세요.'),
-  { icon: '🔒', title: '잠시 멈춰요' },
+  { icon: '🔒', title: '잠시 멈춰요', surface: 'support' },
   'an expired participation code stays an authentication notice',
 );
 // A busy-or-exhausted notice cannot prove the trial ended, so it is not framed as an ending.
@@ -53,7 +53,7 @@ assert.notDeepEqual(
   TRIAL_END,
   'ambiguous busy/exhausted copy is not claimed as trial end',
 );
-assert.deepEqual(errorBannerPresentation('알 수 없는 오류'), { icon: '⚠️', title: '문제가 생겼어요' });
+assert.deepEqual(errorBannerPresentation('알 수 없는 오류'), { icon: '⚠️', title: '문제가 생겼어요', surface: 'retry' });
 
 function test_tc_0014_trial_expired_sentence_is_trial_end() {
   const r = errorBannerPresentation('개인 체험 시간이 끝났습니다. 이용권을 확인해 주세요.');
