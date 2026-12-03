@@ -111,6 +111,4 @@ Git, a custom Git root from PATH and a WSL distro pass; no Git with only the
 launcher is not Git Bash. Against the previous implementation the user-scope and
 stub cases fail, which is the negative control. Whether winget's user-scope
 `Git.Git` actually lands in `%LOCALAPPDATA%\Programs\Git` is observed only by the
-manual `winget-git-user-scope` job in `platform-fixtures.yml` on a Windows runner
-(dispatch with `winget_user_scope` ticked; it moved there from `private-installers.yml`
-on 2026-12-03).
+manual `winget-git-user-scope` job in `private-installers.yml` on a Windows runner.
