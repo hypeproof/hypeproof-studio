@@ -83,5 +83,9 @@ test('test_visual_states_fixtures_are_host_messages_that_start_with_a_config', (
     assert.ok(Array.isArray(fixture.messages) && fixture.messages.length > 0, `${name}: messages`);
     assert.equal(fixture.messages[0].type, 'config', `${name}: the first host message is the config`);
     assert.equal(typeof fixture.expect, 'string', `${name}: a selector that proves the screen was reached`);
+    for (const step of fixture.after ?? []) {
+      assert.equal(typeof step.click, 'string', `${name}: an after step clicks a selector`);
+      assert.ok(step.ifVisible === undefined || typeof step.ifVisible === 'boolean', `${name}: ifVisible is a boolean`);
+    }
   }
 });

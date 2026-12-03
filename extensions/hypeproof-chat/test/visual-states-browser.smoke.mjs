@@ -25,14 +25,16 @@ try { createRequire(new URL('../../../e2e/package.json', import.meta.url)).resol
 const STATES = ['chat-empty', 'chat-history', 'chat-streaming', 'chat-question-card', 'chat-approval', 'task-sidebar'];
 const work = mkdtempSync(join(tmpdir(), 'visual-states-browser-'));
 const statesFile = join(work, 'states.txt');
-writeFileSync(statesFile, [...STATES.map((s) => `${s} 1000x700`), 'chat-history 390x844', 'not-a-screen 800x600'].join('\n') + '\n');
+// 390x844 is the narrow layout: the task list starts closed there, so task-sidebar must open it to be drawn.
+const NARROW = ['chat-history', 'task-sidebar'];
+writeFileSync(statesFile, [...STATES.map((s) => `${s} 1000x700`), ...NARROW.map((s) => `${s} 390x844`), 'not-a-screen 800x600'].join('\n') + '\n');
 const draw = (dir) => spawnSync(process.execPath, [script, statesFile, dir], { encoding: 'utf8', timeout: 300000 });
 if (!playwright) {
   if (process.env.FOCUS_REQUIRE_BROWSER === '1') throw Error('@playwright/test in e2e/node_modules required');
   try {
     const r = draw(join(work, 'a'));
     assert.notEqual(r.status, 0, 'a state that could not be drawn fails the run');
-    for (const key of [...STATES.map((s) => `${s}@1000x700`), 'chat-history@390x844']) {
+    for (const key of [...STATES.map((s) => `${s}@1000x700`), ...NARROW.map((s) => `${s}@390x844`)]) {
       assert.match(r.stderr, new RegExp(`visual-states: ${key}: could not be drawn: .*@playwright/test`), `${key} is named with the reason: ${r.stderr}`);
     }
     assert.deepEqual(readdirSync(join(work, 'a')), ['.unknown-states'], 'no image, the unknown state still listed');
@@ -49,7 +51,7 @@ try {
     assert.doesNotMatch(r.stderr, /could not be drawn/, r.stderr);
   }
   const files = readdirSync(join(work, 'a')).sort();
-  assert.deepEqual(files, ['.unknown-states', ...[...STATES.map((s) => `${s}@1000x700.png`), 'chat-history@390x844.png'].sort()].sort());
+  assert.deepEqual(files, ['.unknown-states', ...[...STATES.map((s) => `${s}@1000x700.png`), ...NARROW.map((s) => `${s}@390x844.png`)].sort()].sort());
   assert.equal(readFileSync(join(work, 'a', '.unknown-states'), 'utf8'), 'not-a-screen\n');
   for (const f of files.filter((n) => n.endsWith('.png'))) {
     const [, w, h] = /@(\d+)x(\d+)\.png$/.exec(f);

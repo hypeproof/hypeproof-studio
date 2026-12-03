@@ -4,7 +4,7 @@
 // states-file: one "<state> <width>x<height>" per line. Each line writes <out-dir>/<state>@<width>x<height>.png, a viewport
 // screenshot (not the full page) at device scale factor 1 of the built webview (webview-ui/dist) in headless Chromium.
 // A state is a synthetic fixture in test/visual-states/<state>.json: the host messages that bring the real webview to that
-// screen, an optional "after" list of clicks, and "expect", a selector that proves the screen was reached.
+// screen, an optional "after" list of clicks ({ "click": selector, "ifVisible": true to skip it where hidden }), and "expect", a selector that proves the screen was reached.
 // A state without a fixture gets no image; its name goes to <out-dir>/.unknown-states, one per line, and the run fails.
 // Any other failure (malformed line, a request outside the local server, a page error, a state that could not be drawn)
 // fails the run naming the state and the reason, after every image that could be drawn was written.
@@ -88,7 +88,11 @@ async function draw(browser, origin, fixture, { width, height }, out) {
     await page.goto(origin + '/', { waitUntil: 'load' });
     await page.waitForFunction(() => window.__posted.some((m) => m && m.type === 'ready'), null, { timeout: 15000 });
     for (const message of fixture.messages) await page.evaluate((m) => window.postMessage(m, '*'), message);
-    for (const step of fixture.after ?? []) await page.click(step.click, { timeout: 10000 });
+    for (const step of fixture.after ?? []) {
+      // ifVisible: a control only some widths show (the narrow layout's 작업 목록 열기); skipped where it is hidden.
+      if (step.ifVisible && !(await page.isVisible(step.click))) continue;
+      await page.click(step.click, { timeout: 10000 });
+    }
     await page.waitForSelector(fixture.expect, { state: 'visible', timeout: 10000 });
     await page.mouse.move(0, 0);
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });

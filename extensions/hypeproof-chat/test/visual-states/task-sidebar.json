@@ -1,5 +1,6 @@
 {
   "expect": ".tw-task-list .tw-task-state",
+  "after": [{ "click": ".tw-rail-toggle[aria-expanded=\"false\"]", "ifVisible": true }],
   "messages": [
     {
       "type": "config",
