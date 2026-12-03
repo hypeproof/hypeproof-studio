@@ -4508,7 +4508,6 @@
         "scripts/bootstrap-service-packages.mjs",
         "config/service-packages.json",
         "package.json",
-        ".github/workflows/deploy-worker.yml",
         "scripts/setup.sh"
       ],
       "verification_inputs": [

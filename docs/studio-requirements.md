@@ -3916,8 +3916,8 @@ dropping the second-throw refocus, and removing the settings boundary.
 양쪽 활동 검사 누락을 한쪽의 성공으로 보충하지 않는다.
 
 `REQ-STUDIO-ACCEPTANCE-SDK-SEED` (hypeproof/hypeprooflab#997): acceptance that drives a
-packaged App (`e2e/unified-release/run.mjs`, called by `verify-service-activities.yml`
-and `verify-unified-release.yml`) first seeds the native Agent SDK binary at the version
+packaged App (`e2e/unified-release/run.mjs`, called by `verify-unified-release.yml`)
+first seeds the native Agent SDK binary at the version
 the App vendors, the same per-machine step the installers perform. It refuses to start
 (BLOCKED) when that seed is absent or would not be trusted by the App. Without it a native
 trial turn falls back to the proxy runtime, the Service answers `409 trial_requires_sdk`

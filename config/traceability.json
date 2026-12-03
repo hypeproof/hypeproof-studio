@@ -1731,13 +1731,7 @@
           "path": ".github/workflows/mirror-release.yml"
         },
         {
-          "path": ".github/workflows/deploy-worker.yml"
-        },
-        {
           "path": ".github/workflows/verify-unified-release.yml"
-        },
-        {
-          "path": ".github/workflows/verify-service-activities.yml"
         },
         {
           "path": "scripts/verify-owner-console.mjs"
@@ -5294,9 +5288,6 @@
         },
         {
           "path": "scripts/setup.sh"
-        },
-        {
-          "path": ".github/workflows/deploy-worker.yml"
         }
       ]
     },
@@ -5960,9 +5951,6 @@
         },
         {
           "path": "docs/testing/studio-feedback-owner-console.md"
-        },
-        {
-          "path": ".github/workflows/feedback-candidate.yml"
         },
         {
           "path": "e2e/feedback-native/README.md"
