@@ -1353,7 +1353,8 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue((result["submitted_ids"] as? [String] ?? []).isEmpty, "Opening, restoring and switching history must not send an AI request.")
         try evidence("journey-history-entry-and-switch", app: app)
     }
-    @MainActor func test_tc_0106_latest_action_appears_while_reading_older_history_and_returns_to_last_message() throws {
+    // TC-0106
+    @MainActor func testEightyMessageWindowFollowsNewTailWithoutInterruptingReading() throws {
         let app = launch("long-history", arguments: ["--journey-dark"]); signInToHistory(app)
         advanceRemoteHistory(app, revision: 82)
         waitForReply(41, in: app)
@@ -1386,7 +1387,8 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["submitted_texts"] as? [String], ["My next question from this saved history"])
         try evidence("journey-history-rollover-and-reading", app: app)
     }
-    @MainActor func test_tc_0107_reduced_motion_large_text_and_keyboard_keep_last_message_and_latest_action_reachable() throws {
+    // TC-0107
+    @MainActor func testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable() throws {
         let app = launch("long-history", arguments: [
             "--journey-reduce-motion", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
         ])
@@ -1404,7 +1406,8 @@ final class StudioJourneyTests: XCTestCase {
                       "The last message must be reachable above the keyboard.")
         XCTAssertTrue((try trace(app)["submitted_ids"] as? [String] ?? []).isEmpty)
     }
-    @MainActor func test_tc_0108_diagnostic_overlay_does_not_change_conversation_frame_and_helper_reads_trace() throws {
+    // TC-0108
+    @MainActor func testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace() throws {
         let plain = launch("long-history", arguments: ["--journey-no-diagnostics"]); signInToHistory(plain)
         XCTAssertFalse(plain.descendants(matching: .any).matching(identifier: "nativeJourneyTrace").firstMatch.exists)
         let without = plain.scrollViews["conversationTimeline"].frame
@@ -1465,7 +1468,8 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["failed_turns"] as? Int, 1); XCTAssertEqual(result["accepted_turns"] as? Int, 0)
         try evidence("journey-recorded-failure-collision", app: app)
     }
-    @MainActor func test_tc_0109_ai_admission_denial_persists_failed_turn_and_restores_draft_only_explicitly() throws {
+    // TC-0109
+    @MainActor func testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch() throws {
         let app = launch("access-denied"); signIn(app)
         let words = "Do not lose the reason this cannot send"
         let input = field(app); input.tap(); input.typeText(words)
