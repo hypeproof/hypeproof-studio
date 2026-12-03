@@ -25,7 +25,8 @@ traceability, and other workflows. A symlink, submodule or type change outside
 the native inputs keeps full native scope. A native deletion, or a native file
 moved out of the app, is a native change. Adding a native dependency on another
 path requires adding that path here and in the classifier. The approval push
-simulator job follows the same scope. The main push `paths:` filter lists the
+simulator job follows the same scope on manual dispatch, its only trigger since
+2026-12-03. The main push `paths:` filter lists the
 same native inputs, and a test keeps the two lists equal.
 
 Both scope and aggregate execute the helper and existing native identity module
@@ -43,6 +44,13 @@ Pending, absent, failed, skipped or cancelled selected results remain failures.
 Unrelated scope requires all three jobs to be skipped and reports
 `NOT_APPLICABLE` / native execution **NOT_RUN**. Both lightweight jobs have
 five-minute bounds. Existing platform timeouts, recipes and assertions are exact.
+
+Since 2026-12-03 the iOS UI jobs (`iOS UI shard <i>`, `iOS UI real voice` and the
+approval push simulator) do not run on pull requests, to cut macOS minutes. On a
+pull request with native scope the contract, iOS build and Android jobs still run;
+the `ios` job and this aggregate then require the iOS build instead of the UI
+results. Main and manual dispatch run the full native suite as before, and the
+TestFlight gate reads main's result, so release acceptance does not change.
 
 A full pass additionally verifies the existing current-attempt native-candidate
 artifact through `verify-native-candidate.py`. Failed-job-only reruns that lack
