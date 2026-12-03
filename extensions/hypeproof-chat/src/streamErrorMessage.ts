@@ -8,6 +8,8 @@ const TIMEOUT_TEXT = /timed? ?out|ETIMEDOUT/i;
  * An account or pass cause (`cause` other than `outage`) is never retryable, whatever the error says.
  */
 export function isRetryableStreamFailure(err: unknown, evidence: FailureEvidence = {}, cause?: ActivityCause | null): boolean {
+  // A stalled stream is retryable whatever status came last (529, 429 or none): only an account or pass cause stops it.
+  if ((err as { name?: unknown } | null)?.name === "CoachStallError" && (!cause || cause === "outage" || cause === "limited" || cause === "unknown")) return true;
   if (cause && cause !== "outage") return false;
   // A real 529 body carries `error.type: "overloaded_error"`; that type names the busy service, not an account.
   if (evidence.status === 529 || evidence.type === "overloaded_error") return true;

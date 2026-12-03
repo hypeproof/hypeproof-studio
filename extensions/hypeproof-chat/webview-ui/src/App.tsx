@@ -92,6 +92,8 @@ interface State {
   safetyNotice: import("../../src/safetyNotice").SafetyNoticeView | null;
   errorRunbookUrl: string | null;  // #165 — banner renders as clickable link
   errorRetry: boolean;             // REQ-M45 — false when resending cannot help (missing SDK binary)
+  /** REQ-0412 — the host said `retry: true`: a retryable outage, whatever words its sentence uses. */
+  errorHostRetry: boolean;
   pageNoticeAction?: import("../../src/protocol").PageNoticeAction; // CGP-ART-R-023 — the notice's one action
   pageNotice: string | null;        // #308 — "페이지를 코치에게" 인라인 안내 (토스트 대체)
   /** CR-09 — the picked element queued for the next turn; the student can remove it. */
@@ -192,6 +194,7 @@ const initialState: State = {
   errorRequestId: null,
   errorRunbookUrl: null,
   errorRetry: true,
+  errorHostRetry: false,
   trialEndCard: null,
   safetyNotice: null,
   pageNotice: null,
@@ -346,6 +349,7 @@ function reducer(state: State, action: Action): State {
         errorRequestId: action.requestId ?? null,
         errorRunbookUrl: action.runbookUrl ?? null,
         errorRetry: action.retry !== false,
+        errorHostRetry: action.retry === true,
         trialEndCard: action.trialEndCard ?? null,
         safetyNotice: action.safetyNotice ?? null,
         lastOutcome: "error",
@@ -967,6 +971,7 @@ export function App() {
         trialEndCard={state.trialEndCard}
         safetyNotice={state.error ? state.safetyNotice : null}
         canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
+        errorHostRetry={state.errorHostRetry}
         onSend={send}
         sendPending={sendPending}
         onRetry={retry}

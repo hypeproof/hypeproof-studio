@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { hostStreamError } from "../src/streamErrorMessage.ts";
 import { activityFailure, responseEvidence } from "../src/activityAvailability.ts";
+import { rateLimitStallText } from "../src/seatVocabulary.ts";
 
 const message = (err, evidence, audience = "solo") =>
   hostStreamError({ streamId: "s1", err, evidence, error: "표시 문장", unavailable: activityFailure(evidence, audience), requestId: "req-1" });
@@ -30,6 +31,15 @@ test("test_tc_0460_529_timeout_and_stalled_are_sent_retryable_account_and_pass_e
   assert.equal(message(Object.assign(new Error("connect ETIMEDOUT"), { code: "ETIMEDOUT" }), {}).retry, true, "timeout by code");
   assert.equal(message(named("CoachStallError", "응답이 너무 오래 걸려요"), {}).retry, true, "stalled");
   assert.equal(message(named("CoachStallError", "AI 서비스 오류 (529)", { status: 529 }), { status: 529 }).retry, true, "stalled behind a 529");
+  // A stall whose last status was a 429 (the host's evidence then reads `limited`) is still a stalled stream.
+  for (const audience of ["solo", "classroom"]) {
+    const stall429 = message(named("CoachStallError", rateLimitStallText(audience), { status: 429 }), { status: 429 }, audience);
+    assert.equal(stall429.retry, true, `${audience}: stalled behind a 429`);
+    assert.deepEqual(stall429.activityUnavailable, { cause: "limited", audience });
+  }
+  assert.equal(message(named("CoachStallError", "AI 서비스 오류 (500)", { status: 500 }), { status: 500 }).retry, true, "stalled behind a 500");
+  assert.equal(message(named("CoachStallError", "멈춤"), { kind: "expired" }).retry, false, "an account cause wins over a stall");
+  assert.equal(message(named("CoachStallError", "멈춤", { status: 401 }), { status: 401 }).retry, false, "a login cause wins over a stall");
 
   // Account and pass errors stay retry:false, whatever else they say.
   assert.equal(message(Object.assign(new Error("401"), { status: 401 }), { status: 401 }).retry, false, "login needed");

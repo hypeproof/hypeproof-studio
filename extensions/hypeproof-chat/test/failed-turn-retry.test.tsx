@@ -11,6 +11,7 @@ import { App } from "../webview-ui/src/App";
 import { activityFailure, responseEvidence } from "../src/activityAvailability";
 import { sdkErrorDisplayText, sdkProviderErrorFriendly, SDK_STALL_FRIENDLY } from "../src/sdkCoachHelpers";
 import { hostStreamError } from "../src/streamErrorMessage";
+import { rateLimitStallText } from "../src/seatVocabulary";
 import type { ChatConfig } from "../src/protocol";
 
 const act: (fn: () => unknown) => Promise<void> = (React as unknown as { act: (fn: () => unknown) => Promise<void> }).act;
@@ -89,6 +90,7 @@ const sent = (type: string) => posted.filter((m) => m.type === type);
 const OVERLOADED = "AI 서비스가 지금 많이 바빠요. 잠시 뒤에 다시 시도해 주세요.";
 const TIMEOUT = "응답 시간이 초과됐어요. 다시 보내 주세요.";
 const STALLED = SDK_STALL_FRIENDLY;
+const SESSION_TIMEOUT = "세션 시간이 초과됐어요. 다시 보내 주세요.";
 
 // TC-0456
 t("test_tc_0456_a_retryable_overloaded_failure_keeps_the_composer_enabled_and_typable", async () => {
@@ -112,6 +114,9 @@ t("test_tc_0457_retry_button_is_inside_the_failed_turn_at_least_40px_and_posts_o
     ["timeout without activityUnavailable", { error: TIMEOUT }],
     ["stalled without activityUnavailable", { error: STALLED }],
     ["stalled without activityUnavailable and with retry:true", { error: STALLED, retry: true }],
+    // The host's retry:true decides: a timeout sentence that says 세션 is still a timeout, not a login problem.
+    ["session timeout with retry:true", { error: SESSION_TIMEOUT, retry: true }],
+    ["session timeout with retry:true and activityUnavailable", { error: SESSION_TIMEOUT, activityUnavailable: { cause: "outage", audience: "solo" }, retry: true }],
   ];
   for (const [label, error] of cases) {
     const h = await app();
@@ -265,6 +270,31 @@ t("test_tc_0461_the_exact_529_message_the_host_sends_shows_the_retry_and_an_enab
   eq(h2.supportCard(), undefined, "typed 529: no support card");
   eq(h2.textarea().hasAttribute("disabled"), false, "typed 529: composer enabled");
   eq(h2.inputCard().hasAttribute("hidden"), false, "typed 529: composer card shown");
+});
+
+// A stream that stalled behind a 429: the host's exact message retries inside the failed turn, no support card.
+t("a stall whose last status was 429 reaches the webview retryable and shows 다시 시도 in the failed turn", async () => {
+  for (const audience of ["solo", "classroom"] as const) {
+    const err = Object.assign(new Error(rateLimitStallText(audience)), { name: "CoachStallError", status: 429 });
+    const evidence = { status: 429 };
+    const message = hostStreamError({ streamId: "s1", err, evidence, error: err.message, unavailable: activityFailure(evidence, audience) });
+    eq(message.retry, true, `${audience}: the host marks a 429 stall retryable`);
+    const h = await app();
+    posted.length = 0;
+    await h.type("안녕");
+    await h.enter();
+    await hostMsg({ type: "streamStart", streamId: "s1", messageId: "a1" });
+    await hostMsg(message as unknown as Record<string, unknown>);
+    const buttons = h.retryButtons();
+    eq(buttons.length, 1, `${audience}: one 다시 시도`);
+    ok(ancestors(buttons[0]).some((e) => cls(e).includes("hps-failed-turn")), `${audience}: inside the failed turn`);
+    eq(h.supportCard(), undefined, `${audience}: no support card`);
+    eq(h.textarea().hasAttribute("disabled"), false, `${audience}: composer enabled`);
+    posted.length = 0;
+    await h.press(buttons[0]);
+    eq(sent("retryMessage").length, 1, `${audience}: retry posts once`);
+    eq(sent("retryMessage")[0].prompt, "안녕", `${audience}: same prompt`);
+  }
 });
 
 (async () => {

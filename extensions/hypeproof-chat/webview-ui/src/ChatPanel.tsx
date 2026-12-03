@@ -258,6 +258,8 @@ interface Props {
   /** REQ-CGP-LEARN-13 — a moderation block for this turn ending; drawn instead of every other ending card. */
   safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView | null;
   canRetryLast: boolean;
+  /** REQ-0412 — the host sent this failure with `retry: true` (busy 529, timeout or stalled): it retries inside the failed turn. */
+  errorHostRetry?: boolean;
   sendPending?: boolean;
   onSend: (text: string, images?: string[], imports?: ImportRef[], attachments?: StagedPhoto[], toolMode?: TurnToolMode) => void | boolean | string;
   onSelectAttempt?: (rootId: string, attemptId: string, choose: boolean) => void;
@@ -975,7 +977,7 @@ export function ChatPanel(props: Props) {
   const busy = streaming || worldPending || unavailable;
   // REQ-0412 — every retryable failure (a missing activityUnavailable counts as "not unavailable") retries inside the failed turn.
   const failedTurnRetry = !!error && !props.safetyNotice && !statusScreen && props.canRetryLast && recovered.length === 0
-    && errorBannerSurface(error) === "retry" && errorBannerPresentation(error).tone !== "notice";
+    && (props.errorHostRetry || errorBannerSurface(error) === "retry") && errorBannerPresentation(error).tone !== "notice";
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
   const [answerQuote, dropAnswerQuote] = useAnswerQuote(!unavailable);
