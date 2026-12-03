@@ -5321,7 +5321,7 @@
           "path": "scripts/release/test/windows-delivery.smoke.mjs"
         },
         {
-          "path": ".github/workflows/private-installers.yml"
+          "path": ".github/workflows/platform-fixtures.yml"
         },
         {
           "path": "scripts/tests/bootstrap-win-private-fixture.ps1"

@@ -6,8 +6,8 @@
 #
 # ONE job: re-verify the SAME single-source-of-truth manifest (dependencies.yaml)
 # that install.sh (macOS/Linux) and install.ps1 (Windows) install from. It is
-# the last step of both installers and the PR gate CI runs on macos-14 +
-# windows-2022 (see .github/workflows/skills-doctor-matrix.yml).
+# the last step of both installers and the CI gate in the macOS and Windows
+# legs of .github/workflows/platform-fixtures.yml.
 #
 # Cross-platform by design: pure POSIX sh + grep/sed/awk. Runs on macOS, Linux,
 # and Git Bash on Windows (uname -> MINGW*/MSYS*/CYGWIN*). No jq / no PyYAML
