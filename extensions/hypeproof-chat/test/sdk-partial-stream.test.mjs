@@ -87,7 +87,7 @@ function fakeZod() {
 }
 
 /** The real runSdkCoach against a scripted CLI. `script` may call options.canUseTool before it yields. */
-async function runTurn({ events, partialMessages, probeWrite = false }) {
+async function runTurn({ events, partialMessages }) {
   const calls = [];
   const sdk = {
     createSdkMcpServer: (o) => ({ __server: true, name: o.name, tools: o.tools ?? [] }),
@@ -116,7 +116,6 @@ async function runTurn({ events, partialMessages, probeWrite = false }) {
     onUsage: () => {}, onCitations: () => {}, onAssetScore: () => {},
     requestApproval: async (action) => { seen.approvals.push(action); return { approved: true, actor: "user" }; },
   });
-  void probeWrite;
   return { calls, seen, end };
 }
 

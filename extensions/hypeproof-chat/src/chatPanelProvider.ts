@@ -11353,6 +11353,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             // #403 — no-progress budget before the turn is aborted with a
             // visible retry message instead of an endless "생각하는 중…".
             stallTimeoutMs: cfg.get<number>("sdkStallTimeoutMs"),
+            // UX W1 — the reply appears while it is written.
+            partialMessages: true,
             onDelta,
             onRefusal,
             onActivity,
