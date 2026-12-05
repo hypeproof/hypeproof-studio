@@ -30,7 +30,7 @@ import { DownloadLine } from "./DownloadLine";
 import { MemoryWriteLine } from "./MemoryWriteLine";
 import { isMemoryWriteId, memoryWriteLineView } from "../../src/memoryWriteLine";
 import { ActivityStatus } from "./ActivityStatus";
-import { accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
+import { ACCOUNT_OR_PASS_CAUSES, accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
 import { useAttachmentSendPreparation } from "./AttachmentSendPreparation";
 import { AttachmentFailures, AttachmentFailureBadge, AttachmentFailureNotice, useAttachmentFailures } from "./AttachmentFailures";
 import { ATTACHMENT_FAILURE_COPY, attachmentDisplayName, attachmentReadFailure, withAttachmentDeadline } from "../../src/attachmentFailure";
@@ -263,6 +263,8 @@ interface Props {
   onSelectAttempt?: (rootId: string, attemptId: string, choose: boolean) => void;
   onRetry: (prompt: string, source?: ChatMessage) => void;
   onRetryLast: () => void;
+  /** UX W4 — the failure is retryable (529, timeout, stalled): keep the composer, 다시 시도 inside the failed turn, no support card. */
+  errorRetryInline?: boolean;
   /** CGP-CHAT-R-002 — resend an edited copy of the latest prompt. Absent (instructor mode): no "수정". */
   onEditResend?: (original: ChatMessage, editOf: string, text: string, images: string[]) => boolean | void;
   /** CGP-CHAT-R-005 — the learner's verdict per answer, and the setter. Absent: no verdict controls. */
@@ -964,9 +966,15 @@ export function ChatPanel(props: Props) {
   const statusAudience = config?.activity?.kind === "classroom" || config?.profile?.activity_kind === "classroom" ? "classroom" : config?.activity ? seatAudience(config.activity) : profileAudience(config?.profile);
   const selectedAccess = config?.access?.view?.choices.find(c => c.id === config.access?.selected);
   const activityStatus = props.activityUnavailable ?? config?.activityUnavailable ?? accessFailure(selectedAccess?.state, statusAudience);
+  // UX W4 — a retryable failure (529, timeout, stalled) keeps the composer and shows 다시 시도 inside the failed turn;
+  // the card is for account or pass reasons only (an outage, a temporary limit or an unknown cause is not one).
+  const retryInline = !!error && !!props.errorRetryInline && !props.safetyNotice;
+  const accountOrPass = !!activityStatus && ACCOUNT_OR_PASS_CAUSES.includes(activityStatus.cause);
+  const supportStatus = accountOrPass && !retryInline ? activityStatus : null;
+  const outageNotice = !error && !!activityStatus && !accountOrPass;
   // CGP-KNOW-D-036: a safety notice keeps the message-area slot; otherwise the status screen replaces the composer.
-  const statusScreen = activityStatus && !(error && props.safetyNotice) ? activityStatus : null;
-  const unavailable = !!activityStatus || frozen || (!!config?.activity && !config.activity.verified);
+  const statusScreen = supportStatus && !(error && props.safetyNotice) ? supportStatus : null;
+  const unavailable = !!supportStatus || frozen || (!!config?.activity && !config.activity.verified);
   const busy = streaming || worldPending || unavailable;
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
@@ -2413,12 +2421,16 @@ export function ChatPanel(props: Props) {
 
         {error && props.safetyNotice ? (
           <SafetyNotice view={props.safetyNotice} onDismiss={() => recoverToComposer(props.onDismissError)} />
-        ) : statusScreen ? null : error && (
+        ) : statusScreen ? null : outageNotice ? (
+          <div className="hps-outage-line" role="status" data-testid="activity-outage-line">서비스가 바쁘거나 연결되지 않아요. 보내면 다시 시도해요.</div>
+        ) : error && (
           <ErrorBanner
+            inlineRetry={retryInline}
             message={error}
             requestId={props.errorRequestId}
             runbookUrl={props.errorRunbookUrl}
-            canRetry={props.canRetryLast && recovered.length === 0}
+            // UX W4: a retryable failed turn keeps its own 다시 시도 even while a kept message waits below.
+            canRetry={props.canRetryLast && (retryInline || recovered.length === 0)}
             onRetry={() => { if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return; } recoverToComposer(() => { sendWhenOnline(props.onRetryLast, 'press'); }); }}
             onDismiss={() => recoverToComposer(props.onDismissError)}
             onReport={() => props.onReportProblem("error")}
@@ -2527,7 +2539,8 @@ export function ChatPanel(props: Props) {
           {recovered.map((request, index) => <div className="hps-queued hps-recovered" role="status" aria-live="polite" key={index}>
             <span className="hps-queued-label">보내지 못한 메시지{request.toolMode === 'web-search' ? ' · 웹 검색' : ''}{request.images.length ? ` · 사진 ${request.images.length}장` : ''}</span>
             <span className="hps-queued-text" data-hp-tooltip={request.text}>{request.text}</span>
-            <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || unavailable || props.sendLocked} onClick={() => retryRecovered(request)}>다시 보내기</button>
+            {/* UX W4: while a failed turn offers 다시 시도, it is the one retry on screen; the kept message's comes back after. */}
+            {!retryInline && <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || unavailable || props.sendLocked} onClick={() => retryRecovered(request)}>다시 보내기</button>}
             <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || props.sendLocked} onClick={() => editRecovered(request)}>수정하기</button>
             {discardRequest === request ? <span className="hps-recovery-confirm" role="group" aria-label="메시지 삭제 확인" onKeyDown={event => {if(event.key === 'Escape' && !imeComposing(event)){event.preventDefault();setDiscardRequest(null);textareaRef.current?.focus({preventScroll:true});}}}>
               <span>이 메시지와 사진을 삭제할까요?</span>
@@ -3893,6 +3906,7 @@ function splitFences(content: string): FenceSeg[] {
 }
 
 function ErrorBanner({
+  inlineRetry = false,
   message,
   requestId,
   runbookUrl,
@@ -3903,6 +3917,8 @@ function ErrorBanner({
   onDiagnose,
   audience = "classroom",
 }: {
+  /** UX W4 — the host marked this failure retryable: the banner is the failed turn and holds 다시 시도. */
+  inlineRetry?: boolean;
   message: string;
   requestId: string | null;
   runbookUrl: string | null;
@@ -3923,7 +3939,8 @@ function ErrorBanner({
 
   return (
     <div
-      className={notice ? "hps-error-banner hps-error-banner--notice" : "hps-error-banner"}
+      className={notice ? "hps-error-banner hps-error-banner--notice" : inlineRetry ? "hps-error-banner hps-failed-turn" : "hps-error-banner"}
+      {...(inlineRetry ? { "data-failed-turn": "true" } : {})}
       role={notice ? "status" : "alert"}
       aria-live={notice ? "polite" : undefined}
     >
@@ -3947,8 +3964,8 @@ function ErrorBanner({
       </div>
       <div className="hps-error-banner-actions">
         {canRetry && !notice && (
-          <button className="hps-error-banner-retry" onClick={onRetry}>
-            다시 보내기
+          <button className="hps-error-banner-retry" onClick={onRetry} {...(inlineRetry ? { style: { minHeight: 40 } } : {})}>
+            {inlineRetry ? "다시 시도" : "다시 보내기"}
           </button>
         )}
         {!notice && (

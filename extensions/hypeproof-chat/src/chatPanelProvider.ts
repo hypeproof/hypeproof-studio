@@ -40,6 +40,7 @@ import { modelRefusalNotifier } from "./modelRefusalNotice";
 import { denialNotice, denialNoticeLabel, denialToolLine, FILE_TOOL_NAMES, macPrivacyBlocked, storedDenialNotice, taggedDenialSource, type DenialNotice } from "./denialNotice";
 import { openMacPrivacySettings } from "./macPrivacySettings";
 import { activityFailure, type FailureEvidence } from "./activityAvailability.ts";
+import { isRetryableStreamError } from "./streamErrorRetry.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
 import { confirmOutbound, setOutboundPresenter } from "./outboundConsentHost";
 import { OutboundApproval, type AnyOutboundPrompt } from "./outboundApproval";
@@ -12035,10 +12036,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
       : err && typeof err === 'object' ? {status:(err as FailureEvidence).status,...(err as {evidence?:FailureEvidence}).evidence} : {};
     const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : activityFailure(evidence, audience);
+    // UX W4 — an overloaded (529), timed-out or stalled turn may be sent again; account and pass errors may not.
+    const retryable = !(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable);
     if (unavailable && (err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: false });
+      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable });
       return;
     }
     // TUX-COND-07 — the end-of-trial card was a pass offer. No pass is sold and the app has no purchase
@@ -12055,16 +12058,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const ending = trialEnding(err, !!current?.profile?.pass);
     if (ending) {
       if (current?.signal?.aborted) return;
-      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience} });
+      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience}, retry: false });
       return;
     }
     // REQ-L12 — a spent pass is not a crash: say what happened (no pass is sold, so no way to buy is named).
     const spent = passSpentNotice(err);
-    if (spent) { void this.post({ type: "streamError", streamId, error: spent, activityUnavailable: {cause:"exhausted",audience} }); return; }
+    if (spent) { void this.post({ type: "streamError", streamId, error: spent, activityUnavailable: {cause:"exhausted",audience}, retry: false }); return; }
     if (unavailable) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: false });
+      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable });
       return;
     }
     // REQ-L12 — the SDK's api_retry carries only 401, which is not enough to
@@ -12079,7 +12082,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (current.signal?.aborted) return;
       const notice = refreshed && !refreshed.ok ? paidPassEndNotice(current.profile.pass, refreshed.failure) : null;
       if (notice) {
-        void this.post({ type: "streamError", streamId, error: notice, activityUnavailable: {cause: refreshed && !refreshed.ok && refreshed.failure.code === "trial_revoked_or_reissued" ? "revoked" : "expired",audience} });
+        void this.post({ type: "streamError", streamId, error: notice, activityUnavailable: {cause: refreshed && !refreshed.ok && refreshed.failure.code === "trial_revoked_or_reissued" ? "revoked" : "expired",audience}, retry: false });
         return;
       }
     }
@@ -12092,6 +12095,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         activityUnavailable: activityFailure({ ...err.evidence, kind: err.kind }, audience) ?? undefined,
         requestId: err.requestId,
         runbookUrl: err.runbookUrl,
+        retry: false,
       });
       // #596 — the moment the session closes is the natural trigger for "send today's
       // records". It raises **a notice with one button**, not an automatic upload
@@ -12130,7 +12134,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const reason = sdkErrorDisplayText(err, profileAudience(this.cachedProfile));
     const requestId = err instanceof ProxyTransportError ? err.requestId : undefined;
     if (requestId) this.lastRequestId = requestId;
-    void this.post({ type: "streamError", streamId, error: reason, requestId, activityUnavailable: {cause: err instanceof TypeError ? "outage" : "unknown", audience} });
+    void this.post({ type: "streamError", streamId, error: reason, requestId, activityUnavailable: {cause: err instanceof TypeError ? "outage" : "unknown", audience}, ...(retryable ? { retry: true } : {}) });
   }
 
   /**

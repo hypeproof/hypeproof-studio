@@ -40,6 +40,8 @@ interface Props {
   errorRequestId: string | null;
   errorRunbookUrl: string | null;
   canRetryLast: boolean;
+  /** UX W4 — passed through to ChatPanel: a retryable failure shows 다시 시도 inside the failed turn. */
+  errorRetryInline?: boolean;
   onSend: (text: string, images?: string[]) => void;
   onRetry: (prompt: string) => void;
   onRetryLast: () => void;
