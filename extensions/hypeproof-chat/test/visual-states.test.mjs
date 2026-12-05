@@ -67,6 +67,14 @@ test('test_tc_0508_every_fixture_name_uses_only_letters_digits_dot_underscore_da
   assert.equal(isValidFixtureName('chat-empty'), true);
   assert.equal(isValidFixtureName('chat empty'), false);
   assert.equal(isValidFixtureName('a/b'), false);
+
+  // The script itself rejects such a name as a bad line: no image, no .unknown-states, a non-zero exit with the reason.
+  const r = run('a/b 800x600\n');
+  assert.notEqual(r.status, 0);
+  assert.ok(r.all.includes('a/b 800x600'), 'the output names the line');
+  assert.ok(r.all.includes("letters, digits, '.', '_' and '-'"), 'the output says why');
+  assert.deepEqual(r.files, []);
+  assert.deepEqual(parseStates('a/b 800x600\n').entries, []);
 });
 
 test('test_tc_0509_chat_empty_is_drawn_at_exactly_the_requested_viewport', { skip: noBrowser }, () => {

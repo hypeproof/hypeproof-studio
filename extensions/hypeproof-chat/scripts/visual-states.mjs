@@ -34,6 +34,7 @@ export function parseStates(text) {
     if (!trimmed) return;
     const m = /^(\S+)\s+(\d+)x(\d+)$/.exec(trimmed);
     if (!m) { errors.push({ line, text: trimmed, reason: 'expected "<state> <width>x<height>"' }); return; }
+    if (!isValidFixtureName(m[1])) { errors.push({ line, text: trimmed, reason: "a state name uses only letters, digits, '.', '_' and '-'" }); return; }
     const width = Number(m[2]), height = Number(m[3]);
     if (width < 1 || height < 1 || width > 10000 || height > 10000) { errors.push({ line, text: trimmed, reason: 'width and height must be between 1 and 10000' }); return; }
     entries.push({ state: m[1], width, height, line });
