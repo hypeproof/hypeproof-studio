@@ -7,6 +7,7 @@ import { click, mountPoint } from "./fixtures/mini-dom.mjs";
 import React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ChatPanel } from "../webview-ui/src/ChatPanel";
+import { App } from "../webview-ui/src/App";
 import { ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, type ActivityCause, type ActivityUnavailable } from "../src/activityAvailability";
 import type { ChatConfig, TrialEndCardView } from "../src/protocol";
 
@@ -92,8 +93,9 @@ t("control: with no status the composer sends and nothing of the status is drawn
   eq(h.sent.length, 1, "the send goes out");
 });
 
+// UX W4: the support card is for account or pass reasons only; an outage is never one (see the outage tests below).
 t("every cause is shown with its own sentence, the composer is held and the draft is kept", async () => {
-  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "outage", "limited", "unknown", "revoked"];
+  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "limited", "unknown", "revoked"];
   for (const cause of causes) {
     const h = await harness(personal, { activityUnavailable: status(cause), error: "x" });
     ok(h.status(), `status drawn for ${cause}`);
@@ -120,7 +122,8 @@ t("the status also comes from the host config and from the selected access choic
 });
 
 t("상태 다시 확인 clears the error and asks the host to re-read access; nothing is sent", async () => {
-  const h = await harness(personal, { activityUnavailable: status("outage"), error: "x" });
+  // UX W4: an outage no longer holds the composer behind this card, so the recover press is proved on a pause.
+  const h = await harness(personal, { activityUnavailable: status("paused"), error: "x" });
   await h.type("남겨 둘 글");
   posted.length = 0;
   await h.press(h.button("상태 다시 확인"));
@@ -180,7 +183,7 @@ t("takeaway is opt-in and its class-ended button reaches the host", async () => 
 
 t("takeaway is not offered for outage, limited, auth or other non-end causes", async () => {
   for (const config of [personal, classroom]) {
-    for (const cause of ["outage", "limited", "auth", "forbidden", "paused", "exhausted", "expired", "not_started", "unknown", "revoked"]) {
+    for (const cause of ["limited", "auth", "forbidden", "paused", "exhausted", "expired", "not_started", "unknown", "revoked"]) {
       const on = await harness({ ...config, workTakeawayEnabled: true }, { activityUnavailable: status(cause as never), error: "x" });
       eq(on.button("내 작업 가져가기"), undefined, cause + " must not offer the takeaway");
       ok(on.button("상태 다시 확인"), "positive control: status card renders for " + cause);
@@ -208,7 +211,7 @@ t("D-036: the status screen takes the composer area; the input card is hidden an
 t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file buttons, 다시 쓰려면 contact, announced", async () => {
   const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "outage", "limited", "unknown", "revoked"];
   ok(new Set(causes.map((c) => ACTIVITY_CAUSE_HEADLINE[c])).size === causes.length, "one headline per cause");
-  for (const cause of causes) for (const config of [personal, classroom]) {
+  for (const cause of causes.filter((c) => c !== "outage")) for (const config of [personal, classroom]) {
     const h = await harness(config, { activityUnavailable: status(cause, config === classroom ? "classroom" : "solo"), error: "x", trialEndCard: card, onTrialEndCardPasses: noop });
     eq(h.announcer().textContent, "", `${cause}: the live region starts empty so its later text is announced`);
     await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
@@ -230,6 +233,161 @@ t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file b
     ok(h.announcer().textContent.includes(ACTIVITY_CAUSE_HEADLINE[cause]), `${cause}: the live region announces the headline`);
     ok(!/구매|결제|이용권 보기/.test(h.status().textContent), `${cause}: no payment on any seat, even with a card sent`);
   }
+});
+
+// ── UX W4 — a failed turn keeps the composer and offers 다시 시도 inside the turn; the support card is for account or pass reasons only.
+// These tests drive the real App: the learner types, the host's messages arrive as window events, and what is on screen is asserted.
+type Msg = Record<string, unknown>;
+const g = globalThis as unknown as { window: { dispatchEvent(e: unknown): void } };
+const style = (el: El) => (el as unknown as { style: { minHeight: string } }).style;
+async function withApp(config: ChatConfig, run: (a: Awaited<ReturnType<typeof openApp>>) => Promise<void>) {
+  const a = await openApp(config);
+  try { await run(a); } finally { await act(async () => a.root.unmount()); }
+}
+async function openApp(config: ChatConfig) {
+  const host = mountPoint() as unknown as El;
+  const root = createRoot(host as unknown as HTMLElement);
+  const dispatch = (data: Msg) => act(async () => { g.window.dispatchEvent({ type: "message", data }); });
+  await act(async () => { root.render(<App />); });
+  await dispatch({ type: "config", config });
+  const textarea = () => host.findAll((e) => e.localName === "textarea")[0];
+  const buttons = (label: string, within: El = host) => within.findAll((e) => e.localName === "button" && e.textContent.trim() === label);
+  let n = 0;
+  return {
+    root, dispatch, textarea, buttons,
+    /** The learner types a question and presses Enter; the host then opens its stream. */
+    ask: async (text: string) => {
+      const ta = textarea();
+      await act(async () => { ta.value = text; ta.dispatchEvent(ev("input")); });
+      await act(async () => { textarea().dispatchEvent(ev("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, shiftKey: false, isComposing: false })); });
+      n++;
+      await dispatch({ type: "streamStart", streamId: `s${n}`, messageId: `a${n}` });
+      return `s${n}`;
+    },
+    failedTurn: () => host.findAll((e) => e.getAttribute("data-failed-turn") === "true")[0],
+    inputCard: () => host.findAll((e) => (e.getAttribute("class") ?? "").split(" ").includes("hps-input"))[0],
+    supportCard: () => host.findAll((e) => e.getAttribute("aria-label") === "AI 이용 상태")[0],
+    outageLine: () => host.findAll((e) => e.getAttribute("data-testid") === "activity-outage-line")[0],
+    runState: () => host.findAll((e) => e.getAttribute("data-run-state") !== null)[0]?.getAttribute("data-run-state"),
+    text: () => (host as unknown as { textContent: string }).textContent,
+    composerEnabled() {
+      const ta = textarea(); const card = this.inputCard();
+      return !!ta && !ta.hasAttribute("disabled") && !ta.hasAttribute("readonly") && !!card && !card.hasAttribute("hidden");
+    },
+  };
+}
+const OVERLOADED = "AI 서비스 오류로 응답을 받지 못했습니다. 작업 파일은 보존돼 있습니다. (529)";
+const RETRYABLE: { kind: string; msg: Msg }[] = [
+  // The exact shape the host sends for HTTP 529 (handleSendError: outage evidence, retry: true).
+  { kind: "overloaded", msg: { error: OVERLOADED, activityUnavailable: { cause: "outage", audience: "classroom" }, retry: true } },
+  // A timeout and a stalled stream reach the webview with no activityUnavailable at all.
+  { kind: "timeout", msg: { error: "응답 시간이 초과되었어요. 잠시 뒤에 다시 보내 주세요.", retry: true } },
+  { kind: "stalled", msg: { error: "HypeProof 응답이 너무 오래 걸려요. 다시 한 번 보내주세요. 🕐", retry: true } },
+];
+
+// TC-0491
+t("tc_0491 overloaded, timeout and stalled streamError keep the composer enabled and draw no support card", async () => {
+  for (const { kind, msg } of RETRYABLE) {
+    await withApp(classroom, async (a) => {
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, ...msg });
+      ok(a.text().includes(msg.error as string), `${kind}: the failed turn is on screen (control)`);
+      ok(a.composerEnabled(), `${kind}: the .hps-input textarea stays enabled`);
+      eq(a.supportCard(), undefined, `${kind}: no support card`);
+      eq(a.buttons("상태 다시 확인").length, 0, `${kind}: no support card button`);
+    });
+  }
+});
+
+// TC-0492
+t("tc_0492 timeout and stalled without activityUnavailable show one 다시 시도 of 40px inside the failed turn and no 다시 보내기", async () => {
+  for (const { kind, msg } of RETRYABLE.filter((r) => r.kind !== "overloaded")) {
+    await withApp(classroom, async (a) => {
+      ok(!("activityUnavailable" in msg), `${kind}: the input has no activityUnavailable field`);
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, ...msg });
+      const turn = a.failedTurn();
+      ok(turn, `${kind}: a failed turn is drawn`);
+      const inside = a.buttons("다시 시도", turn);
+      eq(inside.length, 1, `${kind}: one 다시 시도 inside the failed turn`);
+      eq(a.buttons("다시 시도").length, 1, `${kind}: and none outside it`);
+      ok(parseFloat(style(inside[0]).minHeight) >= 40 && String(style(inside[0]).minHeight).endsWith("px"), `${kind}: at least 40px high`);
+      eq(a.buttons("다시 보내기").length, 0, `${kind}: no separate 다시 보내기`);
+    });
+  }
+});
+
+// TC-0493
+t("tc_0493 one click on 다시 시도 posts retryMessage once with the failed prompt", async () => {
+  await withApp(classroom, async (a) => {
+    const id = await a.ask("안녕");
+    await a.dispatch({ type: "streamError", streamId: id, ...RETRYABLE[1].msg });
+    posted.length = 0;
+    await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+    const retries = (posted as unknown as Array<{ type: string; prompt?: string }>).filter((m) => m.type === "retryMessage");
+    eq(retries.length, 1, "retryMessage posted once");
+    eq(retries[0].prompt, "안녕", "same prompt as the failed turn");
+  });
+});
+
+// TC-0495
+t("tc_0495 the exact message the host sends for HTTP 529 shows 다시 시도 in the failed turn", async () => {
+  await withApp(classroom, async (a) => {
+    const id = await a.ask("안녕");
+    // handleSendError for a 529: { type, streamId, error, activityUnavailable: outage, requestId, retry: true }
+    await a.dispatch({ type: "streamError", streamId: id, error: OVERLOADED, activityUnavailable: { cause: "outage", audience: "classroom" }, requestId: undefined, retry: true });
+    eq(a.buttons("다시 시도", a.failedTurn()).length, 1, "다시 시도 button in the failed turn");
+    ok(a.composerEnabled(), "composer enabled");
+    eq(a.supportCard(), undefined, "no support card");
+  });
+});
+
+// TC-0496
+t("tc_0496 account and pass reasons draw the support card; an outage with no failed turn draws a status line and an enabled composer", async () => {
+  for (const cause of ["auth", "expired", "paused", "exhausted"] as ActivityCause[]) {
+    await withApp(classroom, async (a) => {
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, error: "x", activityUnavailable: status(cause, "classroom"), retry: false });
+      ok(a.supportCard(), `${cause}: the support card is drawn`);
+      eq(a.failedTurn(), undefined, `${cause}: no inline retry`);
+    });
+  }
+  await withApp({ ...personal, activityUnavailable: status("outage") } as ChatConfig, async (a) => {
+    eq(a.supportCard(), undefined, "an outage with no failed turn draws no support card");
+    ok(a.outageLine(), "a short status line is drawn");
+    ok(a.outageLine().textContent.length > 0 && a.outageLine().textContent.length <= 60, "the line is short");
+    ok(a.composerEnabled(), "the composer is enabled");
+    eq(a.buttons("상태 다시 확인").length, 0, "no support card button");
+  });
+});
+
+// TC-0497
+t("tc_0497 a send made under the outage status line that fails with retry: true gets 다시 시도 inside the failed turn", async () => {
+  await withApp({ ...personal, activityUnavailable: status("outage") } as ChatConfig, async (a) => {
+    ok(a.outageLine(), "the outage line is shown (control)");
+    posted.length = 0;
+    const id = await a.ask("안녕");
+    ok((posted as unknown as Msg[]).some((m) => m.type === "sendMessage"), "the send went out");
+    await a.dispatch({ type: "streamError", streamId: id, ...RETRYABLE[0].msg });
+    eq(a.buttons("다시 시도", a.failedTurn()).length, 1, "다시 시도 inside the failed turn");
+    ok(a.composerEnabled(), "composer still enabled");
+    eq(a.supportCard(), undefined, "no support card");
+  });
+});
+
+// TC-0498
+t("tc_0498 a successful streamEnd after a failed turn clears the header status and the 오류 badge", async () => {
+  await withApp(classroom, async (a) => {
+    const id = await a.ask("안녕");
+    await a.dispatch({ type: "streamError", streamId: id, ...RETRYABLE[0].msg });
+    eq(a.runState(), "error", "the header shows the error state (control)");
+    await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+    await a.dispatch({ type: "streamStart", streamId: "retry-1", messageId: "r1" });
+    await a.dispatch({ type: "streamEnd", streamId: "retry-1" });
+    ok(a.runState() !== "error", "the header status is cleared");
+    ok(!a.text().includes("오류"), "no 오류 badge");
+    eq(a.failedTurn(), undefined, "the failed turn is gone");
+  });
 });
 
 (async () => {

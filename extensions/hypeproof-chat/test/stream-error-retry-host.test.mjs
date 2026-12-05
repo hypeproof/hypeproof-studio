@@ -1,0 +1,48 @@
+// UX W4 — the host tells the webview which failed turns may be retried: an overloaded (HTTP 529),
+// timed-out or stalled turn goes out as streamError with retry: true; account and pass errors stay retry: false.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {createTaskHarness} from './task-workspace-harness.mjs';
+
+async function harness(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-error-retry-')); t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+  const f = await createTaskHarness(root); f.h.loadAccess = async () => {};
+  f.vscode.window.showInformationMessage = async () => {}; f.vscode.window.showWarningMessage = async () => {}; return f;
+}
+async function fail(f, err, profile = {activity_kind: 'personal'}) {
+  f.posts.length = 0;
+  await f.h.handleSendError(err, 'turn', {profile, proxyUrl: 'http://127.0.0.1:1/v1', token: 't'});
+  return f.posts.filter((m) => m.type === 'streamError').at(-1);
+}
+const transport = (f, status, code) => { const e = new f.internals.ProxyTransportError('x'); e.evidence = {status, code}; return e; };
+
+// TC-0494
+test('test_tc_0494_host_sends_529_timeout_and_stalled_as_retry_true_and_account_errors_as_retry_false', async (t) => {
+  const f = await harness(t);
+  // HTTP 529 from the gateway (transport error) and from the SDK (plain error carrying the status).
+  const gateway = await fail(f, transport(f, 529));
+  assert.equal(gateway.retry, true, '529 through the gateway is retryable');
+  const sdk = Object.assign(new Error('Claude Code returned an error result: API Error: 529 overloaded'), {status: 529});
+  assert.equal((await fail(f, sdk)).retry, true, '529 through the SDK is retryable');
+  // A timeout and a stalled stream carry no activityUnavailable evidence at all.
+  const timeout = Object.assign(new Error('The operation timed out'), {name: 'TimeoutError'});
+  const timedOut = await fail(f, timeout);
+  assert.equal(timedOut.retry, true, 'a timeout is retryable');
+  const stalled = Object.assign(new Error('HypeProof 응답이 너무 오래 걸려요. 다시 한 번 보내주세요. 🕐'), {name: 'CoachStallError'});
+  const stall = await fail(f, stalled);
+  assert.equal(stall.retry, true, 'a stalled stream is retryable');
+  // Account and pass errors are not retryable.
+  const auth = await fail(f, new f.internals.ProxyAuthError('missing', '참여 코드를 확인해 주세요.'));
+  assert.equal(auth.retry, false, 'an auth error is not retryable');
+  const expired = await fail(f, transport(f, 401, 'expired'));
+  assert.equal(expired.retry, false, 'an expired code is not retryable');
+  const paused = await fail(f, transport(f, 403, 'cohort_paused'));
+  assert.equal(paused.retry, false, 'a paused activity is not retryable');
+  const spent = await fail(f, transport(f, 429, 'budget_exhausted'));
+  assert.equal(spent.retry, false, 'a spent budget is not retryable');
+  const pass = await fail(f, new Error('API Error: Request rejected (429) · 개인 체험의 총 요청 한도에 도달했습니다.'), {activity_kind: 'trial', profile_id: 'studio-open-trial'});
+  assert.equal(pass.retry, false, 'an ended trial or pass is not retryable');
+});
