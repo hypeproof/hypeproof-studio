@@ -757,7 +757,7 @@ export function App() {
     const root = attemptGroups(messages).find(group => group.attempts.some(attempt => attempt.user.id === source?.id))?.root;
     settleUndo();
     dispatch({ type: "userSent", text: prompt, toolMode, id: userMessageId, images: source?.images, retryOf: root?.id, editOf: root?.editOf });
-    postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt, history: messages, toolMode, sourceMessageId: source?.id, userMessageId, images: source?.images });
+    postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt, text: prompt, history: messages, toolMode, sourceMessageId: source?.id, userMessageId, images: source?.images });
   };
 
   // CGP-CHAT-R-002 — the edited text of the latest prompt goes out as a NEW request: a new id,
@@ -805,7 +805,7 @@ export function App() {
         if (!beginRequest()) return;
         settleUndo();
         dispatch({ type: "userSent", text: m.content, toolMode, id: userMessageId, images: m.images, retryOf: root?.id, editOf: root?.editOf });
-        postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: m.content, history: messages, toolMode, sourceMessageId: m.id, userMessageId, images: m.images });
+        postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: m.content, text: m.content, history: messages, toolMode, sourceMessageId: m.id, userMessageId, images: m.images });
         return;
       }
     }

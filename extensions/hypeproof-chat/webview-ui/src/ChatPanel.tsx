@@ -30,7 +30,7 @@ import { DownloadLine } from "./DownloadLine";
 import { MemoryWriteLine } from "./MemoryWriteLine";
 import { isMemoryWriteId, memoryWriteLineView } from "../../src/memoryWriteLine";
 import { ActivityStatus } from "./ActivityStatus";
-import { accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
+import { ACCOUNT_OR_PASS_CAUSES, accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
 import { useAttachmentSendPreparation } from "./AttachmentSendPreparation";
 import { AttachmentFailures, AttachmentFailureBadge, AttachmentFailureNotice, useAttachmentFailures } from "./AttachmentFailures";
 import { ATTACHMENT_FAILURE_COPY, attachmentDisplayName, attachmentReadFailure, withAttachmentDeadline } from "../../src/attachmentFailure";
@@ -967,10 +967,11 @@ export function ChatPanel(props: Props) {
   const selectedAccess = config?.access?.view?.choices.find(c => c.id === config.access?.selected);
   const activityStatus = props.activityUnavailable ?? config?.activityUnavailable ?? accessFailure(selectedAccess?.state, statusAudience);
   // UX W4 — a retryable failure (529, timeout, stalled) keeps the composer and shows 다시 시도 inside the failed turn;
-  // an outage is never a support-card reason. The card is for account or pass reasons only.
+  // the card is for account or pass reasons only (an outage, a temporary limit or an unknown cause is not one).
   const retryInline = !!error && !!props.errorRetryInline && !props.safetyNotice;
-  const supportStatus = activityStatus && activityStatus.cause !== "outage" && !retryInline ? activityStatus : null;
-  const outageNotice = !error && activityStatus?.cause === "outage";
+  const accountOrPass = !!activityStatus && ACCOUNT_OR_PASS_CAUSES.includes(activityStatus.cause);
+  const supportStatus = accountOrPass && !retryInline ? activityStatus : null;
+  const outageNotice = !error && !!activityStatus && !accountOrPass;
   // CGP-KNOW-D-036: a safety notice keeps the message-area slot; otherwise the status screen replaces the composer.
   const statusScreen = supportStatus && !(error && props.safetyNotice) ? supportStatus : null;
   const unavailable = !!supportStatus || frozen || (!!config?.activity && !config.activity.verified);

@@ -34,6 +34,14 @@ test('test_tc_0494_host_sends_529_timeout_and_stalled_as_retry_true_and_account_
   const stalled = Object.assign(new Error('HypeProof 응답이 너무 오래 걸려요. 다시 한 번 보내주세요. 🕐'), {name: 'CoachStallError'});
   const stall = await fail(f, stalled);
   assert.equal(stall.retry, true, 'a stalled stream is retryable');
+  // The SDK's stall watchdog fires after its retries saw HTTP 429 (#751 U4): the real error carries status 429.
+  const rateStall = new f.internals.CoachStallError(f.internals.rateLimitStallText('solo'), 429);
+  assert.equal(rateStall.name, 'CoachStallError'); assert.equal(rateStall.status, 429);
+  const stalledAfter429 = await fail(f, rateStall);
+  assert.equal(stalledAfter429.type, 'streamError', 'the stall after a 429 is sent as a streamError');
+  assert.equal(stalledAfter429.retry, true, 'a stalled stream that saw a 429 is retryable');
+  const stalledAfter529 = await fail(f, new f.internals.CoachStallError('HypeProof 응답이 너무 오래 걸려요.', 529));
+  assert.equal(stalledAfter529.retry, true, 'a stalled stream that saw a 529 is retryable');
   // Account and pass errors are not retryable.
   const auth = await fail(f, new f.internals.ProxyAuthError('missing', '참여 코드를 확인해 주세요.'));
   assert.equal(auth.retry, false, 'an auth error is not retryable');

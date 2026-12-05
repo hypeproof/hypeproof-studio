@@ -820,7 +820,8 @@ export type WebviewMessage = (
   /** D-028 — the participant removed a staged photo before sending; the host deletes it. */
   | { type: "discardStagedImage"; stageId: string }
   | { type: "selectAnswerAttempt"; activityId?: string; taskId?: string; rootId: string; attemptId: string; choose: boolean }
-  | { type: "retryMessage"; activityId?:string; prompt: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string }
+  /** UX W4 — `text` carries the same prompt as `prompt`, so a retry reads like the sendMessage it repeats. */
+  | { type: "retryMessage"; activityId?:string; prompt: string; text?: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string }
   | { type: "cancelStream"; streamId: string }
   | { type: "stopDelegations"; streamId: string }
   /** CGP-SHELL-R-023 — local first-result education; no verdict or telemetry. */
