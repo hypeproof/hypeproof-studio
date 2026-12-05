@@ -1,12 +1,15 @@
 // UX W2 — Stop keeps the reply written so far. The reducer test feeds chunks and a stop to the
 // timeline; the DOM tests mount the real App on a fake clock and read what a learner sees.
-import { mountPoint } from './fixtures/mini-dom.mjs';
+import { click, mountPoint } from './fixtures/mini-dom.mjs';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from '../webview-ui/src/App';
 import { emptyTimeline, timelineStart, timelineDelta, timelineEnd } from '../src/chatTimeline';
 for (const name of ['Node', 'Element', 'HTMLElement']) (globalThis as any)[name] ??= (globalThis.window as any).Element;
+// What the webview posts to the host (sendMessage, cancelStream). The App reads the API at load, so it is imported after.
+const posted: any[] = [];
+(globalThis.window as any).acquireVsCodeApi = () => ({ postMessage: (m: any) => posted.push(m), getState: () => undefined, setState: () => {} });
+let App: any;
 const act = (React as any).act;
 const STOP = '여기서 멈췄어요';
 let clock = 1700000000000;
@@ -24,6 +27,29 @@ const has = (e: any, cls: string) => (e.getAttribute('class') ?? '').split(' ').
 const byClass = (cls: string) => host.findAll((e: any) => has(e, cls));
 const all = () => String(host.textContent);
 const count = (text: string, part: string) => text.split(part).length - 1;
+const type = (text: string) => act(async () => {
+  const ta = host.querySelector('footer textarea');
+  ta.value = text; ta.dispatchEvent({ type: 'input', bubbles: true, cancelable: true, preventDefault() {}, stopPropagation() {} });
+});
+const press = (cls: string) => act(async () => { const [b] = byClass(cls); assert.ok(b, `no ${cls} button`); click(b); });
+/** The reply area of a turn: every text the conversation shows below the learner's question. The panel-wide
+ *  stop status (#497, `.hps-stop-notice`) is not part of the reply; it is returned apart so it is checked too. */
+const replyArea = (userMessageId: string) => {
+  const list = byClass('hps-messages')[0];
+  const question = list.querySelector(`[data-message-id="${userMessageId}"]`);
+  assert.ok(question, 'the sent question is in the conversation');
+  const reply: string[] = [], panel: string[] = [];
+  let after = false;
+  const walk = (n: any) => {
+    for (const c of n.childNodes) {
+      if (c === question) { after = true; continue; }
+      if (c.nodeType === 3) { if (after) reply.push(c.data); }
+      else if (c.nodeType === 1) { if (after && has(c, 'hps-stop-notice')) panel.push(String(c.textContent)); else walk(c); }
+    }
+  };
+  walk(list);
+  return { reply: reply.join(''), panel };
+};
 const UX = { coach: { naming_mode: 'fixed', fallback_name: 'HypeProof', naming_prompt_md: '', personality_prompt_md: '' }, suggestions: { initial: [], follow_up: [] }, hints: { short_input: { enabled: false, min_chars: 0, message_md: '' }, roll_input_button: { enabled: false, label: '', probe_md: '' } }, retry_button: { enabled: false, show_counter: false } };
 const config = { model: 'claude-sonnet-5', hasToken: true, proxyUrl: 'http://localhost:8787', coach: { name: 'HypeProof', personality: '', configured: true },
   profile: { profile_id: 'p', activity_kind: 'personal', observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: '안녕하세요' }, model_selection: null, ux: UX },
@@ -61,9 +87,22 @@ async function test_tc_0515_stopped_reply_shows_kept_text_then_stop_note_never_n
 // TC-0516
 async function test_tc_0516_stopped_before_any_text_shows_only_the_stop_note() {
   await send({ type: 'history', messages: [{ id: 'u0', role: 'user', content: '이전 질문이에요', createdAt: 1 }, { id: 'a0', role: 'assistant', content: '이전 답이에요', createdAt: 2 }] });
-  await send({ type: 'streamStart', streamId: 's2', messageId: 'a2' });
+  // The learner types a question and presses Send; the host answers the sendMessage with streamStart.
+  await type('3초 안에 멈출 질문이에요');
+  await press('hps-btn-send');
+  const sent = posted.filter((m) => m.type === 'sendMessage');
+  assert.equal(sent.length, 1, 'Send posts the question to the host');
+  assert.equal(sent[0].text, '3초 안에 멈출 질문이에요');
+  const userMessageId = sent[0].userMessageId;
+  await send({ type: 'streamStart', streamId: 's2', messageId: 'a2', userMessageId });
   await advance(3000);
+  // No text has arrived; the learner presses Stop and the host confirms the stop.
+  await press('hps-btn-stop');
+  assert.deepEqual(posted.filter((m) => m.type === 'cancelStream').map((m) => m.streamId), ['s2'], 'Stop cancels this turn');
   await send({ type: 'streamStopped', streamId: 's2' });
+  const area = replyArea(userMessageId);
+  assert.equal(area.reply, STOP, `the reply area shows exactly the stop note: ${JSON.stringify(area.reply)}`);
+  for (const p of area.panel) assert.ok(!p.includes(STOP) && !/초/.test(p) && !p.includes('답변 없음'), `the panel stop status adds nothing to the reply: ${p}`);
   const notes = byClass('hps-stop-note');
   assert.equal(notes.length, 1);
   assert.equal(String(notes[0].textContent).trim(), STOP, 'the reply shows exactly the stop note');
@@ -89,6 +128,7 @@ async function test_tc_0517_stopped_reply_with_text_keeps_elapsed_line_and_one_s
 
 async function main() {
   try {
+    ({ App } = await import('../webview-ui/src/App'));
     test_tc_0514_stream_chunks_then_stopped_keep_text_and_set_stopped_flag();
     await test_tc_0515_stopped_reply_shows_kept_text_then_stop_note_never_no_answer();
     await test_tc_0516_stopped_before_any_text_shows_only_the_stop_note();
