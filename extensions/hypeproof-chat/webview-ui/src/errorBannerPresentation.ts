@@ -20,8 +20,9 @@ const TRIAL_END = /체험[^.]*?(시간이 끝났|기간이 끝났|한도에 도�
 const FAULT_ICON = "⚠️";
 const LINK_ICON = "🔌";
 const BUSY =/\b529\b|overloaded|서버가 (?:많이 )?바빠|과부하/i;
-const TIMEOUT = /timed? ?out|타임아웃|요청 시간이 초과/i;
-const STALLED = /stalled|응답이 (?:중간에 )?멈/i;
+const TIMEOUT = /timed? ?out|타임아웃|(?:요청|응답) 시간이 초과/i;
+// The host's stall watchdog copy (coachIdentity stallNotice): "<name> 응답이 너무 오래 걸려요".
+const STALLED = /stalled|응답이 (?:중간에 )?멈|응답이 너무 오래 걸려요/i;
 const STEP_LIMIT = /max[ _-]?turns|단계 한도|최대 단계/i;
 
 /** Keep account-state notices distinct from generic authentication failures. */
