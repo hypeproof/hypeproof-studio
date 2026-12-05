@@ -111,7 +111,7 @@ for (const [label, error, ending] of [['exhausted', SDK_EXHAUSTED, 'exhausted'],
   test(`observed SDK ${label} text names kept files and no pass, even if a catalogue answers (2026-11-13)`, async () => {
     const r = await present(error, catalogue);
     assert.equal(r.posts.length, 1);
-    assert.deepEqual(structuredClone(r.posts[0]), { type: 'streamError', streamId: 'stream-1', error: P.trialEndNotice(ending), activityUnavailable: {cause:ending,audience:'solo'} });
+    assert.deepEqual(structuredClone(r.posts[0]), { type: 'streamError', streamId: 'stream-1', error: P.trialEndNotice(ending), activityUnavailable: {cause:ending,audience:'solo'}, retry: false });
     assert.match(r.posts[0].error, /만든 파일과 대화는 그대로 있어요/);
     assert.doesNotMatch(r.posts[0].error, /이용권/);
     assert.doesNotMatch(r.posts[0].error, /API Error|코드 발급 담당자|다시 시도/);
