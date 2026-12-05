@@ -92,6 +92,7 @@ interface State {
   safetyNotice: import("../../src/safetyNotice").SafetyNoticeView | null;
   errorRunbookUrl: string | null;  // #165 — banner renders as clickable link
   errorRetry: boolean;             // REQ-M45 — false when resending cannot help (missing SDK binary)
+  errorRetryInline: boolean;       // UX W4 — the host marked the failure retryable (529, timeout, stalled): 다시 시도 inside the failed turn
   pageNoticeAction?: import("../../src/protocol").PageNoticeAction; // CGP-ART-R-023 — the notice's one action
   pageNotice: string | null;        // #308 — "페이지를 코치에게" 인라인 안내 (토스트 대체)
   /** CR-09 — the picked element queued for the next turn; the student can remove it. */
@@ -171,7 +172,7 @@ type Action =
   | { type: "worldOpened"; id: string }
   | { type: "publishStart" }
   | { type: "publishResult"; state: "uploading" | "done" | "error"; url?: string; message?: string }
-  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: false; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
   | { type: "answerAttemptSelected"; root: ChatMessage }
   | { type: "userSent"; text: string; images?: string[]; toolMode?: TurnToolMode; id?: string; editOf?: string; retryOf?: string }
   /** D-028 — the host saved this send's attached photos; append their paths to the message. */
@@ -192,6 +193,7 @@ const initialState: State = {
   errorRequestId: null,
   errorRunbookUrl: null,
   errorRetry: true,
+  errorRetryInline: false,
   trialEndCard: null,
   safetyNotice: null,
   pageNotice: null,
@@ -346,6 +348,7 @@ function reducer(state: State, action: Action): State {
         errorRequestId: action.requestId ?? null,
         errorRunbookUrl: action.runbookUrl ?? null,
         errorRetry: action.retry !== false,
+        errorRetryInline: action.retry === true,
         trialEndCard: action.trialEndCard ?? null,
         safetyNotice: action.safetyNotice ?? null,
         lastOutcome: "error",
@@ -882,6 +885,7 @@ export function App() {
           errorRequestId={state.errorRequestId}
           errorRunbookUrl={state.errorRunbookUrl}
           canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
+          errorRetryInline={state.errorRetryInline}
           streamFor={state.streamFor}
           onSend={send}
           onRetry={retry}
@@ -967,6 +971,7 @@ export function App() {
         trialEndCard={state.trialEndCard}
         safetyNotice={state.error ? state.safetyNotice : null}
         canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
+        errorRetryInline={state.errorRetryInline}
         onSend={send}
         sendPending={sendPending}
         onRetry={retry}

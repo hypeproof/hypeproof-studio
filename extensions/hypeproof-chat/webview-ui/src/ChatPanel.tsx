@@ -263,6 +263,8 @@ interface Props {
   onSelectAttempt?: (rootId: string, attemptId: string, choose: boolean) => void;
   onRetry: (prompt: string, source?: ChatMessage) => void;
   onRetryLast: () => void;
+  /** UX W4 — the failure is retryable (529, timeout, stalled): keep the composer, 다시 시도 inside the failed turn, no support card. */
+  errorRetryInline?: boolean;
   /** CGP-CHAT-R-002 — resend an edited copy of the latest prompt. Absent (instructor mode): no "수정". */
   onEditResend?: (original: ChatMessage, editOf: string, text: string, images: string[]) => boolean | void;
   /** CGP-CHAT-R-005 — the learner's verdict per answer, and the setter. Absent: no verdict controls. */
@@ -964,9 +966,14 @@ export function ChatPanel(props: Props) {
   const statusAudience = config?.activity?.kind === "classroom" || config?.profile?.activity_kind === "classroom" ? "classroom" : config?.activity ? seatAudience(config.activity) : profileAudience(config?.profile);
   const selectedAccess = config?.access?.view?.choices.find(c => c.id === config.access?.selected);
   const activityStatus = props.activityUnavailable ?? config?.activityUnavailable ?? accessFailure(selectedAccess?.state, statusAudience);
+  // UX W4 — a retryable failure (529, timeout, stalled) keeps the composer and shows 다시 시도 inside the failed turn;
+  // an outage is never a support-card reason. The card is for account or pass reasons only.
+  const retryInline = !!error && !!props.errorRetryInline && !props.safetyNotice;
+  const supportStatus = activityStatus && activityStatus.cause !== "outage" && !retryInline ? activityStatus : null;
+  const outageNotice = !error && activityStatus?.cause === "outage";
   // CGP-KNOW-D-036: a safety notice keeps the message-area slot; otherwise the status screen replaces the composer.
-  const statusScreen = activityStatus && !(error && props.safetyNotice) ? activityStatus : null;
-  const unavailable = !!activityStatus || frozen || (!!config?.activity && !config.activity.verified);
+  const statusScreen = supportStatus && !(error && props.safetyNotice) ? supportStatus : null;
+  const unavailable = !!supportStatus || frozen || (!!config?.activity && !config.activity.verified);
   const busy = streaming || worldPending || unavailable;
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
@@ -2413,8 +2420,11 @@ export function ChatPanel(props: Props) {
 
         {error && props.safetyNotice ? (
           <SafetyNotice view={props.safetyNotice} onDismiss={() => recoverToComposer(props.onDismissError)} />
-        ) : statusScreen ? null : error && (
+        ) : statusScreen ? null : outageNotice ? (
+          <div className="hps-outage-line" role="status" data-testid="activity-outage-line">서비스가 바쁘거나 연결되지 않아요. 보내면 다시 시도해요.</div>
+        ) : error && (
           <ErrorBanner
+            inlineRetry={retryInline}
             message={error}
             requestId={props.errorRequestId}
             runbookUrl={props.errorRunbookUrl}
@@ -3893,6 +3903,7 @@ function splitFences(content: string): FenceSeg[] {
 }
 
 function ErrorBanner({
+  inlineRetry = false,
   message,
   requestId,
   runbookUrl,
@@ -3903,6 +3914,8 @@ function ErrorBanner({
   onDiagnose,
   audience = "classroom",
 }: {
+  /** UX W4 — the host marked this failure retryable: the banner is the failed turn and holds 다시 시도. */
+  inlineRetry?: boolean;
   message: string;
   requestId: string | null;
   runbookUrl: string | null;
@@ -3923,7 +3936,8 @@ function ErrorBanner({
 
   return (
     <div
-      className={notice ? "hps-error-banner hps-error-banner--notice" : "hps-error-banner"}
+      className={notice ? "hps-error-banner hps-error-banner--notice" : inlineRetry ? "hps-error-banner hps-failed-turn" : "hps-error-banner"}
+      {...(inlineRetry ? { "data-failed-turn": "true" } : {})}
       role={notice ? "status" : "alert"}
       aria-live={notice ? "polite" : undefined}
     >
@@ -3947,8 +3961,8 @@ function ErrorBanner({
       </div>
       <div className="hps-error-banner-actions">
         {canRetry && !notice && (
-          <button className="hps-error-banner-retry" onClick={onRetry}>
-            다시 보내기
+          <button className="hps-error-banner-retry" onClick={onRetry} {...(inlineRetry ? { style: { minHeight: 40 } } : {})}>
+            {inlineRetry ? "다시 시도" : "다시 보내기"}
           </button>
         )}
         {!notice && (
