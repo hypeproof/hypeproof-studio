@@ -2429,7 +2429,8 @@ export function ChatPanel(props: Props) {
             message={error}
             requestId={props.errorRequestId}
             runbookUrl={props.errorRunbookUrl}
-            canRetry={props.canRetryLast && recovered.length === 0}
+            // UX W4: a retryable failed turn keeps its own 다시 시도 even while a kept message waits below.
+            canRetry={props.canRetryLast && (retryInline || recovered.length === 0)}
             onRetry={() => { if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return; } recoverToComposer(() => { sendWhenOnline(props.onRetryLast, 'press'); }); }}
             onDismiss={() => recoverToComposer(props.onDismissError)}
             onReport={() => props.onReportProblem("error")}
@@ -2538,7 +2539,8 @@ export function ChatPanel(props: Props) {
           {recovered.map((request, index) => <div className="hps-queued hps-recovered" role="status" aria-live="polite" key={index}>
             <span className="hps-queued-label">보내지 못한 메시지{request.toolMode === 'web-search' ? ' · 웹 검색' : ''}{request.images.length ? ` · 사진 ${request.images.length}장` : ''}</span>
             <span className="hps-queued-text" data-hp-tooltip={request.text}>{request.text}</span>
-            <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || unavailable || props.sendLocked} onClick={() => retryRecovered(request)}>다시 보내기</button>
+            {/* UX W4: while a failed turn offers 다시 시도, it is the one retry on screen; the kept message's comes back after. */}
+            {!retryInline && <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || unavailable || props.sendLocked} onClick={() => retryRecovered(request)}>다시 보내기</button>}
             <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || props.sendLocked} onClick={() => editRecovered(request)}>수정하기</button>
             {discardRequest === request ? <span className="hps-recovery-confirm" role="group" aria-label="메시지 삭제 확인" onKeyDown={event => {if(event.key === 'Escape' && !imeComposing(event)){event.preventDefault();setDiscardRequest(null);textareaRef.current?.focus({preventScroll:true});}}}>
               <span>이 메시지와 사진을 삭제할까요?</span>

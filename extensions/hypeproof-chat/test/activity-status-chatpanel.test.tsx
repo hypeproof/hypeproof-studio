@@ -351,6 +351,46 @@ t("tc_0493 one click on 다시 시도 posts retryMessage once with the failed pr
   });
 });
 
+// A message the host refused earlier, kept below the composer ("보내지 못한 메시지") from the saved draft.
+const withKept = (config: ChatConfig) => ({ ...config, activityDraft: { text: "", images: [], queued: null, toolMode: "auto", recovered: [{ text: "보관한 질문", toolMode: "auto", images: [] }] } } as unknown as ChatConfig);
+
+// TC-0492
+t("tc_0492 with a kept message waiting, a 529, timeout or stalled failure still shows one 다시 시도 of 40px in the failed turn and no 다시 보내기", async () => {
+  for (const { kind, msg } of RETRYABLE) {
+    await withApp(withKept(classroom), async (a) => {
+      ok(a.text().includes("보관한 질문"), `${kind}: the kept message is on screen (control)`);
+      eq(a.buttons("다시 보내기").length, 1, `${kind}: the kept message offers 다시 보내기 before the failure (control)`);
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, ...msg });
+      const turn = a.failedTurn();
+      ok(turn, `${kind}: a failed turn is drawn`);
+      const inside = a.buttons("다시 시도", turn);
+      eq(inside.length, 1, `${kind}: one 다시 시도 inside the failed turn`);
+      eq(a.buttons("다시 시도").length, 1, `${kind}: and none outside it`);
+      ok(parseFloat(style(inside[0]).minHeight) >= 40 && String(style(inside[0]).minHeight).endsWith("px"), `${kind}: at least 40px high`);
+      eq(a.buttons("다시 보내기").length, 0, `${kind}: no separate 다시 보내기 outside the failed turn`);
+      ok(a.text().includes("보관한 질문"), `${kind}: the kept message itself stays`);
+      ok(a.composerEnabled(), `${kind}: composer enabled`);
+    });
+  }
+});
+
+// TC-0493
+t("tc_0493 with a kept message waiting, one click on 다시 시도 posts retryMessage once with the failed prompt, not the kept one", async () => {
+  for (const { kind, msg } of RETRYABLE) {
+    await withApp(withKept(classroom), async (a) => {
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, ...msg });
+      posted.length = 0;
+      await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+      const retries = (posted as unknown as Array<{ type: string; text?: string }>).filter((m) => m.type === "retryMessage");
+      eq(retries.length, 1, `${kind}: retryMessage posted once`);
+      eq(retries[0].text, "안녕", `${kind}: retryMessage text is the failed turn's prompt`);
+      eq((posted as unknown as Msg[]).filter((m) => m.type === "sendMessage").length, 0, `${kind}: the kept message is not sent`);
+    });
+  }
+});
+
 type Internals = Record<string, new (...args: never[]) => Error>;
 /**
  * The real extension host (ChatPanelProvider on the task harness, see stream-error-retry-host.test.mjs). Its config is
