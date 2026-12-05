@@ -15,14 +15,14 @@ import { THEMES } from '../test/lib/vscode-default-themes.mjs';
 import { NOW } from '../test/lib/visual-states-base.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const fixtureDir = join(root, 'test', 'visual-states');
+const defaultFixtureDir = join(root, 'test', 'visual-states');
 const distDir = join(root, 'webview-ui', 'dist');
 
 export const FIXTURE_NAME = /^[A-Za-z0-9._-]+$/;
 export const isValidFixtureName = name => typeof name === 'string' && FIXTURE_NAME.test(name);
 
 /** The states that have a fixture at this commit. */
-export function fixtureNames() {
+export function fixtureNames(fixtureDir = defaultFixtureDir) {
   return readdirSync(fixtureDir).filter(f => f.endsWith('.mjs')).map(f => f.slice(0, -4)).sort();
 }
 
@@ -84,6 +84,7 @@ async function draw(browser, origin, fixture, { width, height }) {
       return route.abort();
     });
     page.on('pageerror', error => problems.push(`page error: ${error.message}`));
+    if (fixture.init) await fixture.init(page);
     await page.goto(origin + '/');
     await page.waitForFunction(() => window.__posted.some(m => m.type === 'ready'), null, { timeout: 15_000 });
     const frames = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -98,16 +99,20 @@ async function draw(browser, origin, fixture, { width, height }) {
     await frames();
     const png = await page.screenshot({ animations: 'disabled', caret: 'hide', scale: 'css', fullPage: false });
     return { png, problems };
+  } catch (e) {
+    // A wait that fails after a blocked request or a page error is that cause, not just the timeout.
+    if (problems.length) throw new Error(`${problems.join('; ')} (then: ${e.message})`);
+    throw e;
   } finally { await context.close(); }
 }
 
-export async function run(statesFile, outDir, { log = console.log, error = console.error } = {}) {
+export async function run(statesFile, outDir, { log = console.log, error = console.error, fixtureDir = defaultFixtureDir } = {}) {
   let text;
   try { text = readFileSync(statesFile, 'utf8'); } catch (e) { error(`cannot read states file ${statesFile}: ${e.message}`); return 1; }
   await mkdir(outDir, { recursive: true });
   const { entries, errors } = parseStates(text);
   const failures = errors.map(e => `line ${e.line} "${e.text}": ${e.reason}`);
-  const known = fixtureNames();
+  const known = fixtureNames(fixtureDir);
   const unknown = [...new Set(entries.filter(e => !known.includes(e.state)).map(e => e.state))];
   const wanted = entries.filter(e => known.includes(e.state));
 

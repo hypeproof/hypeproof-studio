@@ -3,13 +3,13 @@
 // (default ~/.cache/ms-playwright) or without the built webview (webview-ui/dist).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { FIXTURE_NAME, fixtureNames, isValidFixtureName, parseStates } from '../scripts/visual-states.mjs';
+import { FIXTURE_NAME, fixtureNames, isValidFixtureName, parseStates, run as runStates } from '../scripts/visual-states.mjs';
 
 const script = fileURLToPath(new URL('../scripts/visual-states.mjs', import.meta.url));
 const dist = fileURLToPath(new URL('../webview-ui/dist/index.html', import.meta.url));
@@ -98,6 +98,32 @@ test('a malformed line alone fails without writing .unknown-states or any image'
   assert.notEqual(r.status, 0);
   assert.ok(r.all.includes('chat-empty 800'));
   assert.deepEqual(r.files, []);
+});
+
+// A blocked external script and a page error that keep the webview from booting are named, not just the ready timeout,
+// and the other state is still drawn.
+test('a blocked request and a page error before ready are named after the drawable images are written', { skip: noBrowser, timeout: 120_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'visual-states-boot-'));
+  const fixtures = join(dir, 'fixtures');
+  mkdirSync(fixtures);
+  writeFileSync(join(fixtures, 'chat-empty.mjs'), `export { default } from ${JSON.stringify(new URL('./visual-states/chat-empty.mjs', import.meta.url).href)};\n`);
+  writeFileSync(join(fixtures, 'boot-fails.mjs'), `export default {
+  messages: [],
+  init: page => page.addInitScript(() => {
+    const s = document.createElement('script'); s.src = 'https://example.invalid/synthetic-blocked.js';
+    document.addEventListener('DOMContentLoaded', () => document.head.appendChild(s));
+    Object.defineProperty(window, 'acquireVsCodeApi', { configurable: true, set() {}, get() { throw new Error('synthetic boot failure'); } });
+  }),
+};\n`);
+  const states = join(dir, 'states.txt'), out = join(dir, 'out');
+  writeFileSync(states, 'boot-fails 640x480\nchat-empty 640x480\n');
+  const lines = [];
+  const code = await runStates(states, out, { fixtureDir: fixtures, log: m => lines.push(m), error: m => lines.push(m) });
+  const all = lines.join('\n');
+  assert.notEqual(code, 0);
+  assert.match(all, /FAILED boot-fails 640x480: .*external request: https:\/\/example\.invalid\/synthetic-blocked\.js/, all);
+  assert.match(all, /FAILED boot-fails 640x480: .*page error: .*synthetic boot failure/, all);
+  assert.deepEqual(readdirSync(out).sort(), ['chat-empty@640x480.png'], 'the drawable state is written, no .unknown-states');
 });
 
 test('test_tc_0511_all_six_states_are_drawn_without_an_external_request', { skip: noBrowser }, () => {
