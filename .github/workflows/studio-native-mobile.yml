@@ -92,9 +92,10 @@ jobs:
         run: node --test scripts/release/test/select-cases.test.mjs scripts/release/test/publish-gate.test.mjs
   approval-push-simulator:
     name: iOS approval push simulator
-    # Pull requests only, and only when the scope job found a native input changed (D3).
+    # Manual dispatch only. It ran on pull requests until 2026-12-03, when iOS UI tests stopped
+    # running on pull requests; it never ran on main, so main's result does not change.
     needs: scope
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.scope.result == 'success' && needs.scope.outputs.run_native != 'false' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.scope.result == 'success' && needs.scope.outputs.run_native != 'false' }}
     # The preview xcode-27 image has intermittently lost its iOS runtime during boot.
     runs-on: macos-26
     env:
@@ -228,6 +229,8 @@ jobs:
   ios-ui:
     name: iOS UI shard ${{ matrix.shard }}
     needs: ios-build
+    # Not on pull requests since 2026-12-03: main, manual dispatch and the nightly workflow run the UI cases.
+    if: github.event_name != 'pull_request'
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -268,6 +271,8 @@ jobs:
   ios-voice:
     name: iOS UI real voice
     needs: ios-build
+    # Not on pull requests since 2026-12-03, like the UI shards.
+    if: github.event_name != 'pull_request'
     runs-on: xcode-27
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
@@ -296,7 +301,8 @@ jobs:
           retention-days: 14
   # The trusted merge gate on base reads exactly the job results scope, contract, ios and
   # android. This job keeps the name ios and passes only when the build, every shard and the
-  # real-voice job did.
+  # real-voice job did. On a pull request the UI jobs do not run (2026-12-03), so it passes
+  # when the build did.
   ios:
     needs: [contract, ios-build, ios-ui, ios-voice]
     if: ${{ !cancelled() && needs.contract.result == 'success' }}
@@ -316,7 +322,15 @@ jobs:
         with:
           pattern: studio-ios-ui-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ios-shard-artifacts
+      - name: Pull requests require the iOS build only
+        if: github.event_name == 'pull_request'
+        env:
+          IOS_BUILD_RESULT: ${{ needs.ios-build.result }}
+        run: |
+          if [ "$IOS_BUILD_RESULT" != success ]; then echo "::error::iOS build job result: $IOS_BUILD_RESULT"; exit 1; fi
+          echo "iOS UI cases do not run on pull requests; main and manual dispatch run them."
       - name: Merge every UI shard and record the native journeys
+        if: github.event_name != 'pull_request'
         env:
           NATIVE_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           IOS_BUILD_RESULT: ${{ needs.ios-build.result }}
@@ -462,7 +476,13 @@ jobs:
           IOS_VOICE_RESULT: ${{ needs.ios-voice.result }}
         run: |
           # The ios job already requires all three; this keeps the requirement visible here too.
-          if [ "$NATIVE_SELECTED" != 'false' ] && { [ "$IOS_BUILD_RESULT" != success ] || [ "$IOS_UI_RESULT" != success ] || [ "$IOS_VOICE_RESULT" != success ]; }; then
+          # A pull request runs no iOS UI job (2026-12-03), so there only the build is required.
+          if [ "$NATIVE_SELECTED" != 'false' ] && [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if [ "$IOS_BUILD_RESULT" != success ]; then
+              echo "::error::iOS build=$IOS_BUILD_RESULT; native acceptance on a pull request requires the iOS build to succeed"
+              exit 1
+            fi
+          elif [ "$NATIVE_SELECTED" != 'false' ] && { [ "$IOS_BUILD_RESULT" != success ] || [ "$IOS_UI_RESULT" != success ] || [ "$IOS_VOICE_RESULT" != success ]; }; then
             echo "::error::iOS build=$IOS_BUILD_RESULT, UI shards=$IOS_UI_RESULT, real voice=$IOS_VOICE_RESULT; native acceptance requires all three to succeed"
             exit 1
           fi
