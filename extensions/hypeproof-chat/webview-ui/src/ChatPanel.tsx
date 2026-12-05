@@ -3933,7 +3933,15 @@ function ErrorBanner({
   // Spot common transport-layer signals so the framing is honest about the
   // recovery path. We don't try to classify perfectly — just enough to pick
   // between "연결 끊김" (worth retrying) and "토큰/세션 문제" (go to the instructor).
-  const { icon, title, tone } = errorBannerPresentation(message);
+  const { icon, title, tone, retryAfterSeconds } = errorBannerPresentation(message);
+  // A busy server: a short countdown before trying again. It only informs; 다시 시도 stays available.
+  const [waitLeft, setWaitLeft] = useState(retryAfterSeconds ?? 0);
+  useEffect(() => {
+    setWaitLeft(retryAfterSeconds ?? 0);
+    if (!retryAfterSeconds) return undefined;
+    const id = setInterval(() => setWaitLeft((n) => Math.max(0, n - 1)), 1000);
+    return () => clearInterval(id);
+  }, [message, retryAfterSeconds]);
   // Free start D4 — a scheduled state (the drained daily cap) is announced politely and offers
   // only 닫기: there is nothing to report, retry or trace.
   const notice = tone === "notice";
@@ -3949,6 +3957,11 @@ function ErrorBanner({
       <div className="hps-error-banner-body">
         <div className="hps-error-banner-title">{title}</div>
         <div className="hps-error-banner-msg">{message}</div>
+        {retryAfterSeconds ? (
+          <div className="hps-error-banner-wait" role="timer">
+            {waitLeft > 0 ? `${waitLeft}초 뒤에 다시 시도해 보세요` : "이제 다시 시도해 보세요"}
+          </div>
+        ) : null}
         {runbookUrl && (
           <div className="hps-error-banner-runbook">
             {/* CGP-ART-R-008: the host decides where a link opens; a raw target=_blank anchor would reach the system browser. */}
