@@ -45,7 +45,7 @@ private struct ConversationTimelinePreference: PreferenceKey {
 
 struct SharedConversationView: View {
     private enum SettingsDestination {
-        case push, experience, approvals, context, exportCache, clearCache, notebook, privacy, feedback, teamRequests, login
+        case push, experience, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
 #endif
@@ -69,6 +69,7 @@ struct SharedConversationView: View {
     @State private var reviewRecording = false
     @State private var exportURL: URL?
     @State private var clearCache = false
+    @State private var deleteAccount = false
     @State private var showHistory = false
     @State private var showNotebook = false
     @State private var notebookAfterHistory = false
@@ -244,6 +245,13 @@ struct SharedConversationView: View {
         .confirmationDialog("이 iPhone의 사본만 삭제할까요?", isPresented: $clearCache, titleVisibility: .visible) {
             Button("이 기기의 사본 삭제", role: .destructive) { voice.stop(); model.clearCache() }
         } message: { Text("서버의 계정 대화와 데스크톱의 기록은 남아요. 서버 기록은 계정의 데이터 관리 대상입니다.") }
+        .onChange(of: deleteAccount) { _, shown in
+            if !shown { Task { @MainActor in await Task.yield(); drainTeamNotifications() } }
+        }
+        .confirmationDialog("계정을 삭제할까요?", isPresented: $deleteAccount, titleVisibility: .visible) {
+            Button("계정 영구 삭제", role: .destructive) { voice.stop(); voiceRequestID = nil; model.deleteAccount() }
+                .accessibilityIdentifier("confirmAccountDeletion")
+        } message: { Text("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요.") }
     }
     private var settingsSheet: some View {
         NavigationStack {
@@ -274,6 +282,8 @@ struct SharedConversationView: View {
                         settingsButton("새로 고침") { showSettings = false; model.refresh() }
                         settingsButton("이 기기의 연동 기록 내보내기") { leaveSettings(for: .exportCache) }
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
+                        settingsButton("계정 삭제") { leaveSettings(for: .deleteAccount) }
+                            .disabled(!model.canLogout).accessibilityIdentifier("deleteAccountEntry")
                         settingsButton("로그아웃") {
                             // Capture this explicit intent now, even while the
                             // sheet dismisses or the current history read ends.
@@ -337,14 +347,14 @@ struct SharedConversationView: View {
     }
     private func leaveSettings(for destination: SettingsDestination) {
         switch destination {
-        case .push, .experience, .approvals, .context, .exportCache, .clearCache, .notebook, .privacy, .feedback, .teamRequests, .login: voice.stop(); focused = false
+        case .push, .experience, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech: break
 #endif
         }
         settingsDestination = destination; showSettings = false
     }
-    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showApprovals || showExperience || showPush || showContext || showHistory || showNotebook || showPrivacy || exportURL != nil || notebookAfterHistory || clearCache }
+    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showApprovals || showExperience || showPush || showContext || showHistory || showNotebook || showPrivacy || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
     private func drainTeamNotifications() { showPendingTeamDestination(); openPendingNotification() }
     private func showPendingTeamDestination() {
         guard pendingTeamRequest != nil, model.signedIn, !model.loggingOut, !teamNotificationModalOccupied else { return }
@@ -383,6 +393,8 @@ struct SharedConversationView: View {
             if model.signedIn && !model.loggingOut { exportURL = model.exportCache() }
         case .clearCache:
             if model.signedIn && !model.loggingOut { clearCache = true }
+        case .deleteAccount:
+            if model.signedIn && !model.loggingOut { deleteAccount = true }
         case .notebook: showNotebook = true
         case .privacy: showPrivacy = true
         case .feedback: showFeedback = true
