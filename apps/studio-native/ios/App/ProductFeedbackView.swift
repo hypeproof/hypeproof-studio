@@ -57,7 +57,8 @@ private final class FeedbackRedirectGuard: NSObject, URLSessionTaskDelegate {
     @State private var confirmSend = false
     @State private var confirmClear = false
     @State private var confirmClose = false
-    init(scope: String) { _model = StateObject(wrappedValue: ProductFeedbackPresentation(scope: scope)) }
+    private let reportedReply: String?
+    init(scope: String, reportedReply: String? = nil) { _model = StateObject(wrappedValue: ProductFeedbackPresentation(scope: scope)); self.reportedReply = reportedReply }
     private var controller: ProductFeedbackController { model.controller }
     private var version: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown") + " (" +
@@ -122,6 +123,7 @@ private final class FeedbackRedirectGuard: NSObject, URLSessionTaskDelegate {
                 }.disabled(controller.busy).accessibilityIdentifier("feedbackClose") }
         }
         .interactiveDismissDisabled(controller.busy || controller.error != nil)
+        .onAppear { if let reportedReply { controller.startAIReplyReport(reportedReply) } }
         .alert("작성한 내용과 표시된 앱 정보를 운영팀에 보낼까요?", isPresented: $confirmSend) {
             Button("보내기") { Task { await controller.submit(version: version, os: "iOS " + UIDevice.current.systemVersion) } }
             Button("취소", role: .cancel) {}

@@ -76,6 +76,7 @@ struct SharedConversationView: View {
     @State private var showPrivacy = false
     @State private var showSettings = false
     @State private var showFeedback = false
+    @State private var reportedReply: String?
     @State private var showTeamRequests = false
     @State private var showTeamInbox = false
     @State private var pendingTeamRequest: String?
@@ -217,7 +218,7 @@ struct SharedConversationView: View {
 #endif
         .sheet(isPresented: $showTeamInbox, onDismiss: { pendingTeamRequest = nil; openPendingNotification() }) { TeamInboxView(model: model.teamInbox, requests: model.teamRequests, initialRequest: pendingTeamRequest).id(model.feedbackScope) }
         .sheet(isPresented: $showTeamRequests, onDismiss: drainTeamNotifications) { TeamRequestsView(model: model.teamRequests).id(model.feedbackScope) }
-        .sheet(isPresented: $showFeedback, onDismiss: drainTeamNotifications) { ProductFeedbackView(scope: model.feedbackScope).id(model.feedbackScope) }
+        .sheet(isPresented: $showFeedback, onDismiss: { reportedReply = nil; drainTeamNotifications() }) { ProductFeedbackView(scope: model.feedbackScope, reportedReply: reportedReply).id(model.feedbackScope) }
         .onChange(of: model.feedbackScope) { _, _ in showFeedback = false; showTeamRequests = false; showTeamInbox = false; pendingTeamRequest = nil }
         .sheet(isPresented: $showSettings, onDismiss: finishSettingsDismissal) { settingsSheet }
         .sheet(isPresented: $showContext, onDismiss: drainTeamNotifications) { contextSheet }
@@ -496,6 +497,12 @@ struct SharedConversationView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                 .accessibilityIdentifier("sharedReply")
                                 .accessibilityLabel("HP Studio의 답변. \(message.content)")
+                                .contextMenu {
+                                    // App Review 1.2 / AI content: report one AI reply through the existing feedback form.
+                                    Button("이 답변 신고", systemImage: "flag") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
+                                        .accessibilityIdentifier("reportReply")
+                                }
+                                .accessibilityAction(named: "이 답변 신고") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                         }
                     }
                     if let request = model.cache.request, !model.isReflection || request.status != "completed" {

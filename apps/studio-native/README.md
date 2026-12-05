@@ -136,6 +136,12 @@ the Lab connection and this account's device cache, and returns to signed out.
 The Service erases the account, its conversations, consents and sessions.
 Test: `Tests/StudioCoreTests/AccountDeletionTests.swift`.
 
+**Reporting an AI reply.** A long press on an HP Studio reply (or the
+accessibility action) offers **이 답변 신고**. It opens the existing
+**의견·문제 보내기** form with the reply quoted (at most 3,000 UTF-16 units) and a
+line for the reason; nothing is sent until the person presses 보내기 and confirms.
+Test: `Tests/StudioCoreTests/AIReplyReportTests.swift`.
+
 ## Signed iPhone delivery
 
 Harness may supply all three optional workflow-dispatch strings: `expected_sha`
