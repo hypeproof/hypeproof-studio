@@ -23,6 +23,8 @@ export type ChatRole = "user" | "assistant" | "system" | "tool";
 export interface ChatMessage {
   /** A receipt measured between observed stream events in this mounted view, never an estimate. */
   elapsedTurn?: { anchorId: string; ms: number; outcome: 'done' | 'stopped' };
+  /** The learner pressed Stop on this reply; its text is what had been written by then. */
+  stopped?: boolean;
   id: string;
   role: ChatRole;
   content: string;
