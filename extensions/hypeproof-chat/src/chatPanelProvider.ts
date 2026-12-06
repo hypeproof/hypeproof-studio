@@ -5379,7 +5379,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
       if (m.role !== "assistant") continue;
-      const html = extractRenderableHtml(m.content);
+      const html = extractRenderableHtml(m.content, { wrapJs: true });
       if (html) return html;
     }
     return null;
@@ -10650,9 +10650,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let lastAttemptedHtml = "";
     // REQ-STUDIO-ARTIFACT-PROVENANCE — reveal writes still in flight; the post-turn scan waits for them.
     const pendingReveals: Promise<unknown>[] = [];
-    const tryReveal = (text: string) => {
+    // UX W8 — mid-stream only a full document reveals: a js block that completes before an html fragment
+    // behind it would otherwise save a page; the finished answer (`final`) may wrap a lone js block.
+    const tryReveal = (text: string, final = false) => {
       if (generalBrowserRequest || revealed || plan.planning) return;
-      const html = extractRenderableHtml(text);
+      const html = extractRenderableHtml(text, { wrapJs: final });
       if (!html) return;
       if (html === lastAttemptedHtml) return; // unchanged → don't re-warn
       lastAttemptedHtml = html;
@@ -11522,7 +11524,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           offer: { scope: accuracyScope, messageId: answer.id }, text: assistantText, instructor: this._instructorMode.isInstructor === true };
         // Fallback reveal in case the stream completed but the per-chunk
         // probe missed it (e.g. the closing ``` was in the very last delta).
-        tryReveal(assistantText);
+        tryReveal(assistantText, true);
         if (!ctrl.signal.aborted) deferCompletion(streamId, ctrl.signal, (spoolStatus as "ok" | "error") === "error");
       }
     } catch (err) {
@@ -13505,17 +13507,27 @@ function stripMd(s: string): string {
 
 /**
  * Pull renderable HTML out of an assistant message. Order of preference:
- *   1. ```html fenced block
+ *   1. ```html fenced block that is a full document (has <html> or <body>)
  *   2. Full <!doctype html...> document anywhere in the text
- *   3. ```javascript or ```js block → wrap into a minimal HTML shell
+ *   3. ```javascript or ```js block → wrap into a minimal HTML shell, unless `wrapJs` is false
+ *      (a streaming probe: the reply is not finished) or the reply holds an html fragment
+ * A fragment (an example in an explanation) is not a page, and a js block beside one is part of the
+ * same example, whatever their order in the reply.
  * Returns null if nothing renderable found.
  */
-export function extractRenderableHtml(text: string): string | null {
-  const htmlFence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (htmlFence) return htmlFence[1].trim();
+export function extractRenderableHtml(text: string, opts?: { wrapJs?: boolean }): string | null {
+  const fullDocument = /<html[\s>]|<body[\s>]/i;
+  const fence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/g;
+  let hasFragment = false;
+  for (let m = fence.exec(text); m; m = fence.exec(text)) {
+    if (fullDocument.test(m[1])) return m[1].trim();
+    hasFragment = true;
+  }
 
   const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
   if (doctype) return doctype[0];
+
+  if (hasFragment || opts?.wrapJs === false) return null;
 
   const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
   if (jsFence) {
