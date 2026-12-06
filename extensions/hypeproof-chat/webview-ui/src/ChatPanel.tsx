@@ -1701,7 +1701,8 @@ export function ChatPanel(props: Props) {
 
   /** One click on a question option sends its text as the learner's message; the draft is left alone. */
   const handleReplyChoiceSend = (answer: string): boolean => {
-    if (!answer || busy || streaming || frozen || unavailable || props.sendLocked || props.sendPending) return false;
+    // Same gate as the composer's send: no task folder, no send.
+    if (!answer || busy || streaming || frozen || unavailable || folderMissing || props.sendLocked || props.sendPending) return false;
     if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return false; }
     if (!reserveRecovery(answer, [], 'auto')) return false;
     lastReplyChoice.current = null;

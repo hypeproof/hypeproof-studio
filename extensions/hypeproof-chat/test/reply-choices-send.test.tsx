@@ -2,12 +2,18 @@
 import { click, mountPoint, document } from './fixtures/mini-dom.mjs';
 import React from 'react';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
 import { createRoot } from 'react-dom/client';
+import { findChromium, launch } from './lib/headless-chromium.mjs';
 import { ReplyChoices } from '../webview-ui/src/ReplyChoices';
 import { ChatPanel } from '../webview-ui/src/ChatPanel';
 import { rules } from './fixtures/stylesheet-rules.mjs';
 import { staticTokens } from './lib/expand-design-tokens.mjs';
+import { missingTaskFolderNotice } from '../src/missingTaskFolder';
 import type { ChatConfig, ChatMessage } from '../src/protocol';
 
 const act = (React as unknown as { act: (fn: () => unknown) => Promise<void> }).act;
@@ -78,6 +84,80 @@ async function panel(config: ChatConfig, sent: string[]) {
   const render = (ms = messages) => root.render(<ChatPanel {...PROPS} config={config} messages={ms} onSend={(v: string) => { sent.push(v); }} />);
   await act(() => render());
   return { host, render: (ms?: ChatMessage[]) => act(() => render(ms)), close: async () => { await act(() => root.unmount()); document.body.removeChild(host); } };
+}
+
+// ---- The pencil's real box and click target, on the cascade in headless Chromium (the real stylesheet order of main.tsx).
+// Without a headless Chromium this returns null and prints NOT RUN; FOCUS_REQUIRE_BROWSER=1 (set by CI) makes that a failure.
+const DARK = '--vscode-font-size:13px;--vscode-font-family:-apple-system, "Apple SD Gothic Neo", sans-serif;--vscode-sideBar-background:#181818;--vscode-foreground:#cccccc;--vscode-editor-foreground:#cccccc;--vscode-descriptionForeground:#9d9d9d;--vscode-editor-background:#1f1f1f;--vscode-focusBorder:#0078d4;--vscode-input-background:#313131;--vscode-input-foreground:#cccccc;--vscode-panel-border:#2b2b2b;--vscode-button-background:#0078d4;--vscode-button-foreground:#fff;';
+const measurePencil = `(() => {
+  const p = document.querySelectorAll('#probe .hps-choice-edit')[0];
+  if (!p) return { found: false };
+  p.scrollIntoView({ block: 'center' });
+  const r = p.getBoundingClientRect();
+  const hits = (x, y) => { const e = document.elementFromPoint(x, y); return !!e && (e === p || p.contains(e)); };
+  const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
+  // Hit testing follows border-radius, so the target's extent is read at the middle of each edge (left, right, top, bottom, centre).
+  return { found: true, w: r.width, h: r.height, left: r.left, top: r.top, right: r.right, bottom: r.bottom, cy, radius: getComputedStyle(p).borderTopLeftRadius,
+    inside: [[r.left + 0.5, cy], [r.right - 0.5, cy], [cx, r.top + 0.5], [cx, r.bottom - 0.5], [cx, cy]].map(([x, y]) => hits(x, y)),
+    outside: [[r.left - 1, cy], [r.right + 1, cy], [cx, r.top - 1], [cx, r.bottom + 1]].map(([x, y]) => hits(x, y)) };
+})()`;
+async function pencilInBrowser(): Promise<any[] | null> {
+  const bin = findChromium();
+  if (!bin) {
+    if (process.env.FOCUS_REQUIRE_BROWSER === '1') throw new Error('reply-choices-send: no headless Chromium and FOCUS_REQUIRE_BROWSER=1');
+    console.log('reply-choices-send pencil click target NOT RUN: no headless Chromium (set HEADLESS_CHROMIUM, or FOCUS_REQUIRE_BROWSER=1 to fail)');
+    return null;
+  }
+  const extension = process.cwd();
+  const { build } = createRequire(path.join(extension, 'package.json'))('esbuild');
+  const webview = path.join(extension, 'webview-ui');
+  const temp = mkdtempSync(path.join(tmpdir(), 'hps-reply-choices-'));
+  const fns = Object.keys(PROPS).filter(k => typeof (PROPS as Record<string, unknown>)[k] === 'function');
+  const data = Object.fromEntries(Object.entries(PROPS).filter(([k]) => !fns.includes(k)));
+  // The real webview entry (stylesheet order) plus the real ChatPanel with a completed coach question, in #probe.
+  const contents = `import './main';
+import { createRoot } from 'react-dom/client';
+import { ChatPanel } from './ChatPanel';
+const fns = Object.fromEntries(${JSON.stringify(fns)}.map((n) => [n, () => {}]));
+window.sent = [];
+createRoot(document.getElementById('probe')).render(<ChatPanel {...${JSON.stringify(data)}} {...fns} config={${JSON.stringify(personal)}} messages={${JSON.stringify(messages)}} onSend={(v) => { window.sent.push(v); }} />);`;
+  await build({
+    stdin: { contents, resolveDir: path.join(webview, 'src'), loader: 'tsx', sourcefile: 'reply-choices-probe.tsx' },
+    bundle: true, platform: 'browser', jsx: 'automatic', outfile: path.join(temp, 'ui.js'), logLevel: 'error',
+    nodePaths: [path.join(webview, 'node_modules')], alias: { react: path.join(webview, 'node_modules/react'), 'react-dom': path.join(webview, 'node_modules/react-dom') },
+    loader: { '.svg': 'dataurl', '.woff2': 'dataurl', '.woff': 'dataurl', '.ttf': 'dataurl', '.png': 'dataurl' },
+  });
+  const server = createServer((req, res) => {
+    const u = (req.url ?? '').split('?')[0];
+    if (u === '/ui.js' || u === '/ui.css') { try { const body = readFileSync(path.join(temp, u)); res.setHeader('content-type', u.endsWith('js') ? 'text/javascript' : 'text/css'); res.end(body); } catch { res.statusCode = 404; res.end(); } return; }
+    res.setHeader('content-type', 'text/html');
+    res.end(`<!doctype html><html lang="ko" style='${DARK}'><head><meta charset="utf-8"><link rel="stylesheet" href="/ui.css"></head><body class="vscode-dark" style='${DARK}margin:0;background:var(--vscode-sideBar-background);color:var(--vscode-foreground)'><div id="root" hidden></div><div id="probe"></div><script>window.acquireVsCodeApi = () => ({ postMessage() {}, getState() {}, setState() {} });</script><script src="/ui.js"></script></body></html>`);
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as any).port}/`;
+  const b: any = await launch(bin);
+  const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+  const results: any[] = [];
+  try {
+    for (const width of [1420, 800, 320]) {
+      await b.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await b.send('Page.navigate', { url: base });
+      for (let i = 0; i < 100 && !(await b.evaluate(`!!document.querySelector('#probe .hps-choice-edit')`).catch(() => false)); i++) await wait(100);
+      const m = await b.evaluate(measurePencil);
+      if (m.found) {
+        const press = async (x: number, y: number) => {
+          for (const type of ['mousePressed', 'mouseReleased']) await b.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+          await wait(50);
+          return b.evaluate(`({ composer: document.querySelector('#probe textarea')?.value ?? null, sent: window.sent.slice() })`);
+        };
+        // A real click 1px right of the pencil does nothing; one 1px inside its left edge edits '예' without sending.
+        m.outsideClick = await press(m.right + 1, m.cy);
+        m.edgeClick = await press(m.left + 1, m.cy);
+      }
+      results.push({ width, ...m });
+    }
+  } finally { await b.close(); server.close(); rmSync(temp, { recursive: true, force: true }); }
+  return results;
 }
 
 // TC-0538
@@ -171,6 +251,40 @@ async function test_tc_0539_pencil_edits_without_sending_and_is_exactly_40px() {
     if (value) assert.equal(px(value), 40, `pencil ${prop}, when set, is 40px`);
   }
   assert.doesNotMatch(rawBlock('hps-choice-edit'), /\b\d*\.?\d+px\b/, 'no literal px on the pencil');
+
+  // The rendered box and the click target, measured in Chromium: exactly 40 x 40 px (31.75 px fails), the target
+  // spans the full 40px on both axes, 1px outside does not hit it, and a real click at its edge edits without sending.
+  const measured = await pencilInBrowser();
+  if (measured) {
+    assert.equal(measured.length, 3, 'every width ran');
+    for (const m of measured) {
+      assert.ok(m.found, `${m.width}px: the pencil renders`);
+      assert.ok(Math.abs(m.w - 40) < 0.01 && Math.abs(m.h - 40) < 0.01, `${m.width}px: the pencil box is ${m.w}x${m.h}px, not exactly 40x40`);
+      assert.deepEqual(m.inside, [true, true, true, true, true], `${m.width}px: the click target spans all 40px across and down (radius ${m.radius})`);
+      assert.deepEqual(m.outside, [false, false, false, false], `${m.width}px: the click target does not reach past the 40px box`);
+      assert.deepEqual(m.outsideClick, { composer: '', sent: [] }, `${m.width}px: a click 1px outside the pencil does nothing`);
+      assert.deepEqual(m.edgeClick, { composer: '예', sent: [] }, `${m.width}px: a click at the pencil's edge edits '예' without sending`);
+    }
+  }
+}
+
+// A task folder that went missing blocks the composer's send; a one-click option obeys the same gate.
+async function option_click_with_missing_task_folder_sends_nothing() {
+  const sent: string[] = [];
+  const p = await panel(personal, sent);
+  const w = (globalThis as unknown as { window: { dispatchEvent(e: unknown): boolean } }).window;
+  const notice = missingTaskFolderNotice('/gone');
+  await act(async () => {
+    w.dispatchEvent({ type: 'message', bubbles: false, data: { type: 'config', config: { activity: personal.activity, taskWorkspace: personal.taskWorkspace } } });
+    w.dispatchEvent({ type: 'message', bubbles: false, data: { type: 'missingTaskFolder', activityId: 'p1', taskId: 't1', notice } });
+  });
+  assert.ok(composer(p.host).hasAttribute('readonly'), 'the missing-folder state is shown');
+  await act(() => click(byClass(p.host, 'hps-choice-option')[0]));
+  assert.deepEqual(sent, [], 'no send without a task folder');
+  await act(async () => { w.dispatchEvent({ type: 'message', bubbles: false, data: { type: 'missingTaskFolder', activityId: 'p1', taskId: 't1', notice: null } }); });
+  await act(() => click(byClass(p.host, 'hps-choice-option')[0]));
+  assert.deepEqual(sent, ['예'], 'once the folder is back, the refused pick can be sent');
+  await p.close();
 }
 
 // TC-0540
@@ -216,10 +330,13 @@ async function test_tc_0541_no_send_link_and_options_use_16px_type_scale_and_40p
 }
 
 async function run() {
-  await test_tc_0538_two_clicks_send_once_and_enter_sends_once();
-  await test_tc_0539_pencil_edits_without_sending_and_is_exactly_40px();
-  await test_tc_0540_digit_keys_move_focus_without_sending();
-  await test_tc_0541_no_send_link_and_options_use_16px_type_scale_and_40px_height();
+  // One PASS line per case: test/reply-choices-suite.test.mjs (TC-0542) reads them from the tsx runner's output.
+  for (const test of [test_tc_0538_two_clicks_send_once_and_enter_sends_once, test_tc_0539_pencil_edits_without_sending_and_is_exactly_40px,
+    test_tc_0540_digit_keys_move_focus_without_sending, test_tc_0541_no_send_link_and_options_use_16px_type_scale_and_40px_height,
+    option_click_with_missing_task_folder_sends_nothing]) {
+    await test();
+    console.log(`PASS ${test.name}`);
+  }
   console.log('reply-choices-send: one send, pencil, digit/Enter keyboard, sizes PASS');
 }
 run().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); });
