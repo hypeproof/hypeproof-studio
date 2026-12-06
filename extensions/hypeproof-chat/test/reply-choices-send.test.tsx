@@ -30,6 +30,8 @@ const expanded = rules(expand(chatDetails));
 const tokens = rules(expand(readFileSync('webview-ui/src/tokens.css', 'utf8')));
 const tokenValue = (name: string): string => {
   for (const r of tokens) if (!r.media && r.decls[name]) return r.decls[name];
+  // The text-size step is 0px at the default text size (tokens.css); chat shells add 2px/4px for larger text.
+  if (name === '--hp-font-step') return '0px';
   throw new Error(`token ${name} not found`);
 };
 const px = (value: string): number => {
