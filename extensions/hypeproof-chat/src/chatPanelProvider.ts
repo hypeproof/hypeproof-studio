@@ -5379,7 +5379,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
       if (m.role !== "assistant") continue;
-      const html = extractRenderableHtml(m.content);
+      const html = extractRenderableHtml(m.content, { wrapJs: true });
       if (html) return html;
     }
     return null;
@@ -13505,17 +13505,27 @@ function stripMd(s: string): string {
 
 /**
  * Pull renderable HTML out of an assistant message. Order of preference:
- *   1. ```html fenced block
+ *   1. ```html fenced block that is a full document (has <html> or <body>)
  *   2. Full <!doctype html...> document anywhere in the text
- *   3. ```javascript or ```js block → wrap into a minimal HTML shell
+ *   3. only with `wrapJs` (the ▶ Run button): ```javascript or ```js block → wrap into a minimal HTML shell
+ * A fragment (an example in an explanation) and a bare script are not a page, whatever their
+ * order in the reply: the save path never sees them, so a js block that completes first in the
+ * stream cannot save a page before the html fragment behind it arrives.
  * Returns null if nothing renderable found.
  */
-export function extractRenderableHtml(text: string): string | null {
-  const htmlFence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (htmlFence) return htmlFence[1].trim();
+export function extractRenderableHtml(text: string, opts?: { wrapJs?: boolean }): string | null {
+  const fullDocument = /<html[\s>]|<body[\s>]/i;
+  const fence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/g;
+  let hasFragment = false;
+  for (let m = fence.exec(text); m; m = fence.exec(text)) {
+    if (fullDocument.test(m[1])) return m[1].trim();
+    hasFragment = true;
+  }
 
   const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
   if (doctype) return doctype[0];
+
+  if (hasFragment || !opts?.wrapJs) return null;
 
   const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
   if (jsFence) {
