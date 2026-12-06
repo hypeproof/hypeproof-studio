@@ -799,9 +799,10 @@ test('shell rows: summary seat collapses the row and every seat settles it from 
 // through the real handleMessage → streaming tryReveal → extractRenderableHtml → revealBuilt → save.
 const fiveLineFragment = '```html\n<div>\n  <h1>제목</h1>\n  <p>예시 문장</p>\n  <button>누르기</button>\n</div>\n```';
 const jsExample = '```javascript\nconsole.log("예시");\n```';
-async function replyTurn(t, chunks, text = authoredPageText) {
+async function replyTurn(t, chunks, text = authoredPageText, prepare = () => {}) {
   const f = fixture(t), page = workspacePreview(f);
   fs.rmSync(page.index); // a fresh folder: "no file" means index.html does not exist afterwards
+  prepare(f);
   f.runtime.sdk = async args => { f.calls.sdk.push(args); for (const chunk of chunks) args.onDelta(chunk); return { kind: 'success' }; };
   await f.h.handleMessage({ type: 'sendMessage', text, history: [], toolMode: 'auto', userMessageId: 'reply-turn' });
   await Promise.all(page.reveals);
@@ -820,16 +821,31 @@ const noPage = ({ f, page }, why) => {
 
 // TC-0545
 test('test_tc_0545_fragment_reply_without_tool_call_saves_no_page', async t => {
-  const r = await replyTurn(t, ['이렇게 쓰면 돼요.\n\n' + fiveLineFragment + '\n\n태그 하나씩 보면 됩니다.']);
+  // The card path runs (storage folder set), so "no page card" is the turn's own result.
+  const r = await replyTurn(t, ['이렇게 쓰면 돼요.\n\n' + fiveLineFragment + '\n\n태그 하나씩 보면 됩니다.'], authoredPageText, f => {
+    f.h.context.globalStorageUri = { fsPath: temporary(t) };
+  });
   noPage(r, 'fragment');
 });
 
 // TC-0546
 test('test_tc_0546_full_document_in_page_building_activity_is_saved_and_previewed', async t => {
-  const r = await replyTurn(t, ['만들었어요.\n\n' + htmlFence]);
+  // A storage folder outside the work folder lets the real turn restore point run, so the turn-end
+  // folder diff builds the page card. Only the card's thumbnail capture (a live server) is recorded instead.
+  const enriched = [];
+  const r = await replyTurn(t, ['만들었어요.\n\n' + htmlFence], authoredPageText, f => {
+    f.h.context.globalStorageUri = { fsPath: temporary(t) };
+    f.h.enrichPageCard = async (...args) => { enriched.push(args); };
+  });
   assert.equal(r.page.reveals.length, 1);
   assert.equal(r.page.shown.length, 1);
   assert.equal(fs.readFileSync(r.page.index, 'utf8'), generatedHtml);
+  const cards = r.f.posts.filter(event => event.type === 'pageCardsState').at(-1)?.cards;
+  assert.ok(cards, 'a page card is posted');
+  assert.equal(cards.length, 1, 'one page card for the turn');
+  assert.deepEqual(cards[0].pages.map(p => ({ path: p.path, kind: p.kind })), [{ path: 'index.html', kind: 'added' }], 'the card names the saved index.html');
+  assert.equal(enriched.length, 1, 'the card is enriched once');
+  assert.equal(enriched[0][2], cards[0].turnId);
 });
 
 // TC-0547
