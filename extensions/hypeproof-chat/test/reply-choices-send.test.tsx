@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { ReplyChoices } from '../webview-ui/src/ReplyChoices';
 import { ChatPanel } from '../webview-ui/src/ChatPanel';
 import { rules } from './fixtures/stylesheet-rules.mjs';
-import { readDesignFile } from './lib/design-token-values.mjs';
+import { staticTokens } from './lib/expand-design-tokens.mjs';
 import type { ChatConfig, ChatMessage } from '../src/protocol';
 
 const act = (React as unknown as { act: (fn: () => unknown) => Promise<void> }).act;
@@ -25,8 +25,9 @@ async function standalone(props: Record<string, unknown>) {
 
 // ---- CSS: sizes come from tokens, never new literals.
 const chatDetails = readFileSync('webview-ui/src/chatDetails.css', 'utf8');
-const expanded = rules(readDesignFile(new URL('../webview-ui/src/chatDetails.css', import.meta.url)));
-const tokens = rules(readDesignFile(new URL('../webview-ui/src/tokens.css', import.meta.url)));
+const expand = staticTokens(readFileSync('webview-ui/src/designTokens.css', 'utf8'));
+const expanded = rules(expand(chatDetails));
+const tokens = rules(expand(readFileSync('webview-ui/src/tokens.css', 'utf8')));
 const tokenValue = (name: string): string => {
   for (const r of tokens) if (!r.media && r.decls[name]) return r.decls[name];
   throw new Error(`token ${name} not found`);
