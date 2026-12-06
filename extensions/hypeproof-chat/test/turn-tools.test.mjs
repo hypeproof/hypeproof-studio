@@ -794,3 +794,84 @@ test('shell rows: summary seat collapses the row and every seat settles it from 
     assert.equal(f.calls.network, 0);
   }
 });
+
+// UX W8 — an example code block inside an explanation is not the learner's page. The turn goes
+// through the real handleMessage → streaming tryReveal → extractRenderableHtml → revealBuilt → save.
+const fiveLineFragment = '```html\n<div>\n  <h1>제목</h1>\n  <p>예시 문장</p>\n  <button>누르기</button>\n</div>\n```';
+const jsExample = '```javascript\nconsole.log("예시");\n```';
+async function replyTurn(t, chunks, text = authoredPageText) {
+  const f = fixture(t), page = workspacePreview(f);
+  fs.rmSync(page.index); // a fresh folder: "no file" means index.html does not exist afterwards
+  f.runtime.sdk = async args => { f.calls.sdk.push(args); for (const chunk of chunks) args.onDelta(chunk); return { kind: 'success' }; };
+  await f.h.handleMessage({ type: 'sendMessage', text, history: [], toolMode: 'auto', userMessageId: 'reply-turn' });
+  await Promise.all(page.reveals);
+  assert.equal(f.calls.sdk.length, 1);
+  assert.equal(f.posts.some(event => event.type === 'streamError'), false);
+  assert.equal(f.calls.network, 0);
+  return { f, page };
+}
+const noPage = ({ f, page }, why) => {
+  assert.equal(page.reveals.length, 0, `${why}: nothing revealed`);
+  assert.equal(page.shown.length, 0, `${why}: no preview tab`);
+  assert.deepEqual(page.written, [], `${why}: no file written`);
+  assert.equal(fs.existsSync(page.index), false, `${why}: no index.html`);
+  assert.equal(f.posts.some(event => event.type === 'pageCardsState' && event.cards.length > 0), false, `${why}: no page card`);
+};
+
+// TC-0545
+test('test_tc_0545_fragment_reply_without_tool_call_saves_no_page', async t => {
+  const r = await replyTurn(t, ['이렇게 쓰면 돼요.\n\n' + fiveLineFragment + '\n\n태그 하나씩 보면 됩니다.']);
+  noPage(r, 'fragment');
+});
+
+// TC-0546
+test('test_tc_0546_full_document_in_page_building_activity_is_saved_and_previewed', async t => {
+  const r = await replyTurn(t, ['만들었어요.\n\n' + htmlFence]);
+  assert.equal(r.page.reveals.length, 1);
+  assert.equal(r.page.shown.length, 1);
+  assert.equal(fs.readFileSync(r.page.index, 'utf8'), generatedHtml);
+});
+
+// TC-0547
+test('test_tc_0547_write_tool_html_is_saved_and_previewed', async t => {
+  const f = fixture(t), page = workspacePreview(f), authored = path.join(f.root, 'reports', 'page.html');
+  const delayed = [], revealWritten = f.h.revealWrittenHtml.bind(f.h);
+  f.h.revealWrittenHtml = (...args) => { const running = revealWritten(...args); delayed.push(running); return running; };
+  fs.mkdirSync(path.dirname(authored));
+  t.after(() => clearTimeout(f.h.revealTimer));
+  f.runtime.sdk = async args => {
+    f.calls.sdk.push(args);
+    args.onActivity({ kind: 'tool_use', id: 'w', name: 'Write', input: { file_path: authored, content: generatedHtml } });
+    fs.writeFileSync(authored, generatedHtml);
+    args.onActivity({ kind: 'tool_result', id: 'w', isError: false });
+    return { kind: 'success' };
+  };
+  await f.h.handleMessage({ type: 'sendMessage', text: authoredPageText, history: [], toolMode: 'auto', userMessageId: 'write-tc' });
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  await Promise.all(delayed); await Promise.all(page.reveals);
+  assert.equal(page.shown.length, 1);
+  assert.equal(page.shown[0].html, generatedHtml);
+});
+
+// TC-0548
+test('test_tc_0548_javascript_block_then_html_fragment_saves_no_page', async t => {
+  // The js block completes in the stream before the fragment arrives.
+  const r = await replyTurn(t, ['먼저 코드예요.\n\n' + jsExample + '\n\n', '그리고 화면 조각이에요.\n\n' + fiveLineFragment + '\n']);
+  noPage(r, 'js then fragment');
+});
+
+// TC-0549
+test('test_tc_0549_html_fragment_then_javascript_block_saves_no_page_and_full_document_wins', async t => {
+  noPage(await replyTurn(t, [fiveLineFragment + '\n\n', '그리고 코드예요.\n\n' + jsExample + '\n']), 'fragment then js');
+  const mixed = await replyTurn(t, [fiveLineFragment + '\n\n' + jsExample + '\n\n', '완성본이에요.\n\n' + htmlFence + '\n']);
+  assert.equal(mixed.page.reveals.length, 1);
+  assert.equal(mixed.page.shown.length, 1);
+  assert.equal(fs.readFileSync(mixed.page.index, 'utf8'), generatedHtml, 'only the full document is saved');
+});
+
+// TC-0550
+test('test_tc_0550_fragment_reply_leaves_preview_closed_and_sends_no_layout_message', async t => {
+  const r = await replyTurn(t, [fiveLineFragment]);
+  assert.equal(r.page.shown.length, 0, 'preview stays closed');
+  assert.deepEqual(r.f.posts.filter(event => /preview|layout|split|column/i.test(event.type)).map(event => event.type), []);
+});
