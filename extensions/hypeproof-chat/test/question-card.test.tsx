@@ -13,11 +13,11 @@ const text='어느 쪽이 좋을까요?\n1. 먼저 계획하기 (추천)\n2. 바
 const question=replyChoices(text)!;
 const key=(el:any,k:string,extra:Record<string,unknown>={})=>el.dispatchEvent({type:'keydown',key:k,bubbles:true,cancelable:true,keyCode:k==='Enter'?13:k===' '?32:0,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},stopPropagation(){this._stopped=true;},...extra});
 const find=(host:any,role:string)=>host.findAll((e:any)=>e.getAttribute('role')===role);
-const button=(host:any,label:string)=>host.findAll((e:any)=>e.tagName==='BUTTON'&&e.textContent===label)[0];
+const byClass=(host:any,name:string)=>host.findAll((e:any)=>(e.getAttribute('class')??'').split(/\s+/).includes(name));
 async function standalone(extra:Record<string,unknown>={}) {
- const host=mountPoint(),root=createRoot(host as unknown as HTMLElement),picked:string[]=[],sent:string[]=[];
- await act(()=>root.render(<ReplyChoices question={question} onPick={v=>picked.push(v)} onWrite={()=>{}} onSubmit={v=>{sent.push(v);return true;}} {...extra}/>));
- return {host,root,picked,sent,radios:()=>find(host,'radio'),card:()=>find(host,'group')[0],close:async()=>{await act(()=>root.unmount());document.body.removeChild(host);}};
+ const host=mountPoint(),root=createRoot(host as unknown as HTMLElement),edited:string[]=[],sent:string[]=[];
+ await act(()=>root.render(<ReplyChoices question={question} onEdit={v=>edited.push(v)} onSend={v=>{sent.push(v);return true;}} {...extra}/>));
+ return {host,root,edited,sent,radios:()=>byClass(host,'hps-choice-option'),card:()=>find(host,'group')[0],close:async()=>{await act(()=>root.unmount());document.body.removeChild(host);}};
 }
 const noop = () => {};
 const PROPS = {
@@ -60,45 +60,37 @@ async function run(){
  assert.equal(replyChoices('설치 순서입니다.\n1. 설치\n2. 실행'),null);
  {
   const v=await standalone(); assert.ok(document.activeElement===v.card(),'idle arrival focuses card');
-  assert.deepEqual(v.radios().map((e:any)=>e.getAttribute('aria-checked')),['false','false']);
   assert.equal(v.host.findAll((e:any)=>(e.getAttribute('class')??'')==='hps-choice-recommended')[0].textContent,'추천');
-  await act(()=>key(v.radios()[0],'Enter'));assert.equal(v.sent.length,0,'Enter cannot select or send');
-  await act(()=>key(v.radios()[0],'ArrowDown'));assert.ok(document.activeElement===v.radios()[1],'ArrowDown focuses next option');assert.equal(v.picked.length,0,'arrows do not choose');
+  await act(()=>key(v.radios()[0],'ArrowDown'));assert.ok(document.activeElement===v.radios()[1],'ArrowDown focuses next option');assert.equal(v.sent.length,0,'arrows do not send');
   for(const k of ['ArrowRight','ArrowUp','ArrowLeft','ArrowDown'])await act(()=>key(document.activeElement,k));
   assert.ok(document.activeElement===v.radios()[1],'all arrows wrap focus');
-  await act(()=>key(v.radios()[1],' ',{repeat:true}));assert.equal(v.picked.length,0,'held Space does not pick repeatedly');
-  await act(()=>key(v.radios()[1],' '));assert.deepEqual(v.picked,['2. 바로 만들기']);assert.equal(v.radios()[1].getAttribute('aria-checked'),'true');assert.equal(v.sent.length,0,'Space only chooses');
-  await act(()=>{key(v.radios()[1],'Enter');key(v.radios()[1],'Enter');});assert.deepEqual(v.sent,['2. 바로 만들기'],'two Enter events send once');
-  await act(()=>click(v.radios()[0]));assert.deepEqual(v.picked,['2. 바로 만들기'],'sent card cannot prepare another answer');await v.close();
+  await act(()=>key(v.radios()[1],'Enter',{repeat:true}));assert.equal(v.sent.length,0,'held Enter does not send');
+  await act(()=>key(v.radios()[1],'Enter'));assert.deepEqual(v.sent,['바로 만들기'],'Enter sends the focused option text');
+  await act(()=>click(v.radios()[0]));assert.deepEqual(v.sent,['바로 만들기'],'a sent card cannot send another answer');await v.close();
  }
  {
   const input=document.createElement('textarea');input.value='쓰는 중';document.body.appendChild(input);input.focus();
   const v=await standalone();assert.ok(document.activeElement===input,'typing focus is preserved');assert.equal(find(v.host,'status')[0].textContent,'질문이 왔어요');
-  await act(()=>click(v.radios()[0]));assert.equal(find(v.host,'status').length,0);await v.close();document.body.removeChild(input);
+  await act(()=>click(v.radios()[0]));assert.deepEqual(v.sent,['먼저 계획하기']);await v.close();document.body.removeChild(input);
   const w=await standalone({typing:true});assert.ok(document.activeElement!==w.card(),'IME/draft signal protects empty composition');assert.equal(find(w.host,'status')[0].textContent,'질문이 왔어요');await w.close();
  }
  {
-  const v=await standalone();await act(()=>click(v.radios()[0]));
+  const v=await standalone();
   for(const extra of [{isComposing:true},{keyCode:229},{repeat:true}])await act(()=>key(v.radios()[0],'Enter',extra));
   assert.equal(v.sent.length,0,'IME/repeat never send');
   await act(()=>v.radios()[0].dispatchEvent({type:'compositionstart',bubbles:true,data:''}));
   await act(()=>key(v.radios()[0],'Enter'));assert.equal(v.sent.length,0,'open composition blocks plain Enter');
-  await act(()=>click(button(v.host,'선택한 답변 보내기')));assert.equal(v.sent.length,0,'confirmation also waits for composition end');
   await act(()=>v.radios()[0].dispatchEvent({type:'compositionend',bubbles:true,data:'한'}));
-  await act(()=>click(button(v.host,'직접 입력')));assert.ok(v.radios().every((e:any)=>e.getAttribute('aria-checked')==='false'));
-  await act(()=>key(v.card(),'Enter'));assert.equal(v.sent.length,0,'write-own clears selection');await v.close();
+  await act(()=>key(v.card(),'Enter'));assert.equal(v.sent.length,0,'Enter on the card itself sends nothing');await v.close();
  }
  {
-  let attempts=0;const v=await standalone({onSubmit:()=>++attempts>1});await act(()=>click(v.radios()[0]));await act(()=>key(v.card(),'Enter'));await act(()=>key(v.card(),'Enter'));assert.equal(attempts,2,'rejected send remains retryable');await v.close();
+  let attempts=0;const v=await standalone({onSend:()=>++attempts>1});await act(()=>click(v.radios()[0]));await act(()=>click(v.radios()[0]));assert.equal(attempts,2,'rejected send remains retryable');await v.close();
  }
  {
   const linked={...question,before:'[설명](https://example.com) 어느 쪽이 좋을까요?'};
-  const v=await standalone({question:linked});await act(()=>click(v.radios()[0]));
+  const v=await standalone({question:linked});
   const link=v.host.findAll((e:any)=>e.tagName==='A')[0];
-  await act(()=>key(link,'Enter'));assert.equal(v.sent.length,0,'prose links cannot submit');
-  await act(()=>v.root.render(<ReplyChoices question={question} onPick={()=>{}} onWrite={()=>{}} onSubmit={()=>true} selectionValid={false}/>));
-  assert.ok(find(v.host,'radio').every((e:any)=>e.getAttribute('aria-checked')==='false'),'manual draft ownership loss clears selection');
-  assert.equal(button(v.host,'선택한 답변 보내기').hasAttribute('disabled'),true);await v.close();
+  await act(()=>key(link,'Enter'));assert.equal(v.sent.length,0,'prose links cannot send');await v.close();
  }
  {
   // A question must never expire or choose automatically while the learner thinks.
@@ -110,7 +102,7 @@ async function run(){
    const v=await standalone();
    for(const tick of timers)await act(()=>tick());
    assert.equal(timers.length,0,'question registers no answer timer');
-   assert.equal(v.radios().length,2);assert.equal(v.sent.length,0);assert.equal(v.picked.length,0);
+   assert.equal(v.radios().length,2);assert.equal(v.sent.length,0);assert.equal(v.edited.length,0);
    await v.close();
   } finally {globalThis.setTimeout=timeout;globalThis.setInterval=interval;}
  }
@@ -120,7 +112,7 @@ async function run(){
   await act(()=>key(v.radios()[0],'ArrowLeft'));assert.ok(document.activeElement===v.radios()[2],'left from first wraps to last');
   await act(()=>key(v.radios()[2],'ArrowRight'));assert.ok(document.activeElement===v.radios()[0],'right from last wraps to first');
   await act(()=>key(v.radios()[0],'ArrowRight'));assert.ok(document.activeElement===v.radios()[1],'right moves forward among three choices');
-  assert.equal(v.picked.length,0);await v.close();
+  assert.equal(v.sent.length,0);await v.close();
  }
  const base={...personal, activityDraft:{text:'내 생각',images:[],queued:null}} as unknown as ChatConfig;
  const messages:ChatMessage[]=[{id:'u1',role:'user',content:'골라줘',createdAt:1},{id:'a1',role:'assistant',content:text,createdAt:2}];
@@ -128,32 +120,25 @@ async function run(){
   const host=mountPoint(),root=createRoot(host as unknown as HTMLElement),sent:string[]=[];
   const render=(ms=messages,extra:Record<string,unknown>={})=>root.render(<ChatPanel {...chatPanelProps()} config={base} messages={ms} onSend={v=>{sent.push(v);}} {...extra}/>);
   await act(()=>render());assert.equal(find(host,'status').some((e:any)=>e.textContent==='질문이 왔어요'),true);
-  find(host,'radio')[0].focus();await act(()=>click(find(host,'radio')[0]));assert.equal(host.findAll((e:any)=>e.tagName==='TEXTAREA')[0].value,'내 생각\n1. 먼저 계획하기','existing draft preserved');assert.equal(sent.length,0);
- await act(async()=>{await new Promise(r=>setTimeout(r,20));});assert.ok(document.activeElement===find(host,'radio')[0],'focus stays on the chosen option, not the composer');
-  await act(()=>key(find(host,'radio')[0],'Enter'));assert.deepEqual(sent,['내 생각\n1. 먼저 계획하기'],'same normal send path sends composed draft');
-  await act(()=>render([...messages,{id:'a2',role:'assistant',content:text,createdAt:3}]));assert.equal(find(host,'radio').length,2,'only latest turn is interactive');
-  await act(()=>key(find(host,'radio')[0],'Enter'));assert.equal(sent.length,1,'new turn has no inherited selection');
-  await act(()=>render(messages,{sendPending:true}));assert.equal(find(host,'radio').length,0,'pending send removes card');
-  await act(()=>render(messages,{streaming:true,streamingId:'a1'}));assert.equal(find(host,'radio').length,0,'streaming fragments are prose');
+  await act(()=>click(byClass(host,'hps-choice-option')[0]));assert.deepEqual(sent,['먼저 계획하기'],'one click sends the option text through the normal send path');assert.equal(host.findAll((e:any)=>e.tagName==='TEXTAREA')[0].value,'내 생각','draft untouched by a send');
+  await act(()=>render([...messages,{id:'a2',role:'assistant',content:text,createdAt:3}]));assert.equal(byClass(host,'hps-choice-option').length,2,'only latest turn is interactive');
+  assert.equal(sent.length,1,'a new turn sends nothing by itself');
+  await act(()=>render(messages,{sendPending:true}));assert.equal(byClass(host,'hps-choice-option').length,0,'pending send removes card');
+  await act(()=>render(messages,{streaming:true,streamingId:'a1'}));assert.equal(byClass(host,'hps-choice-option').length,0,'streaming fragments are prose');
   await act(()=>root.unmount());document.body.removeChild(host);
  }
  {
   const host=mountPoint(),root=createRoot(host as unknown as HTMLElement),sent:string[]=[];
   const render=(content:string)=>root.render(<ChatPanel {...PROPS} config={base} messages={[messages[0],{...messages[1],content}]} onSend={v=>sent.push(v)}/>);
-  await act(()=>render(text));await act(()=>click(find(host,'radio')[0]));
-  const editor=host.findAll((e:any)=>e.tagName==='TEXTAREA')[0];
-  await act(()=>{editor.value='직접 고친 답';editor.dispatchEvent({type:'input',bubbles:true,cancelable:true});});
-  assert.ok(find(host,'radio').every((e:any)=>e.getAttribute('aria-checked')==='false'),'actual composer edit clears card selection');
-  await act(()=>key(find(host,'radio')[0],'Enter'));assert.equal(sent.length,0,'editing requires a new selection');
-  await act(()=>click(find(host,'radio')[0]));
+  await act(()=>render(text));
   await act(()=>render(text.replace('바로 만들기','작게 시작하기')));
-  assert.ok(find(host,'radio').every((e:any)=>e.getAttribute('aria-checked')==='false'),'same-id revised question resets selection');
-  await act(()=>key(find(host,'radio')[0],'Enter'));assert.equal(sent.length,0,'revised content cannot confirm old selection');
+  assert.equal(sent.length,0,'a revised question sends nothing by itself');
+  await act(()=>click(byClass(host,'hps-choice-option')[1]));assert.deepEqual(sent,['작게 시작하기'],'the click sends the revised option text, not the old one');
   await act(()=>root.unmount());document.body.removeChild(host);
  }
  {
   const host=mountPoint(),root=createRoot(host as unknown as HTMLElement);
-  await act(()=>root.render(<ChatPanel {...chatPanelProps()} config={classroom} messages={messages}/>));assert.equal(find(host,'radio').length,0,'classroom gate unchanged');await act(()=>root.unmount());document.body.removeChild(host);
+  await act(()=>root.render(<ChatPanel {...chatPanelProps()} config={classroom} messages={messages}/>));assert.equal(byClass(host,'hps-choice-option').length,0,'classroom gate unchanged');await act(()=>root.unmount());document.body.removeChild(host);
  }
  console.log('question-card: parser, arrival/typing, keyboard/IME, retry/double press, actual draft/send and seat/turn gates PASS');
 }
