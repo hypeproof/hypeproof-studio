@@ -860,6 +860,13 @@ test('test_tc_0548_javascript_block_then_html_fragment_saves_no_page', async t =
   noPage(r, 'js then fragment');
 });
 
+test('a lone javascript block, once the reply is finished, is still saved as the page (no html fragment beside it)', async t => {
+  const r = await replyTurn(t, ['게임 코드예요.\n\n', '```js\nconst title = "합성-예시";\ndocument.body.textContent = title;\n```']);
+  assert.equal(r.page.reveals.length, 1);
+  assert.equal(r.page.shown.length, 1);
+  assert.match(fs.readFileSync(r.page.index, 'utf8'), /합성-예시/);
+});
+
 // TC-0549
 test('test_tc_0549_html_fragment_then_javascript_block_saves_no_page_and_full_document_wins', async t => {
   noPage(await replyTurn(t, [fiveLineFragment + '\n\n', '그리고 코드예요.\n\n' + jsExample + '\n']), 'fragment then js');

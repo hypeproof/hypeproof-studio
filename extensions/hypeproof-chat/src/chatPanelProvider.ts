@@ -10650,9 +10650,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let lastAttemptedHtml = "";
     // REQ-STUDIO-ARTIFACT-PROVENANCE — reveal writes still in flight; the post-turn scan waits for them.
     const pendingReveals: Promise<unknown>[] = [];
-    const tryReveal = (text: string) => {
+    // UX W8 — mid-stream only a full document reveals: a js block that completes before an html fragment
+    // behind it would otherwise save a page; the finished answer (`final`) may wrap a lone js block.
+    const tryReveal = (text: string, final = false) => {
       if (generalBrowserRequest || revealed || plan.planning) return;
-      const html = extractRenderableHtml(text);
+      const html = extractRenderableHtml(text, { wrapJs: final });
       if (!html) return;
       if (html === lastAttemptedHtml) return; // unchanged → don't re-warn
       lastAttemptedHtml = html;
@@ -11522,7 +11524,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           offer: { scope: accuracyScope, messageId: answer.id }, text: assistantText, instructor: this._instructorMode.isInstructor === true };
         // Fallback reveal in case the stream completed but the per-chunk
         // probe missed it (e.g. the closing ``` was in the very last delta).
-        tryReveal(assistantText);
+        tryReveal(assistantText, true);
         if (!ctrl.signal.aborted) deferCompletion(streamId, ctrl.signal, (spoolStatus as "ok" | "error") === "error");
       }
     } catch (err) {
@@ -13507,10 +13509,10 @@ function stripMd(s: string): string {
  * Pull renderable HTML out of an assistant message. Order of preference:
  *   1. ```html fenced block that is a full document (has <html> or <body>)
  *   2. Full <!doctype html...> document anywhere in the text
- *   3. only with `wrapJs` (the ▶ Run button): ```javascript or ```js block → wrap into a minimal HTML shell
- * A fragment (an example in an explanation) and a bare script are not a page, whatever their
- * order in the reply: the save path never sees them, so a js block that completes first in the
- * stream cannot save a page before the html fragment behind it arrives.
+ *   3. ```javascript or ```js block → wrap into a minimal HTML shell, unless `wrapJs` is false
+ *      (a streaming probe: the reply is not finished) or the reply holds an html fragment
+ * A fragment (an example in an explanation) is not a page, and a js block beside one is part of the
+ * same example, whatever their order in the reply.
  * Returns null if nothing renderable found.
  */
 export function extractRenderableHtml(text: string, opts?: { wrapJs?: boolean }): string | null {
@@ -13525,7 +13527,7 @@ export function extractRenderableHtml(text: string, opts?: { wrapJs?: boolean })
   const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
   if (doctype) return doctype[0];
 
-  if (hasFragment || !opts?.wrapJs) return null;
+  if (hasFragment || opts?.wrapJs === false) return null;
 
   const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
   if (jsFence) {
