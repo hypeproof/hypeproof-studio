@@ -68,7 +68,7 @@ const personal = {
   activity: { id: 'p1', name: '내 작업', kind: 'personal', workspace: '/tmp/p', verified: true },
   taskWorkspace: { scope: 's', revision: 1, activeTaskId: 't1', tasks: [{ id: 't1', title: '작업', createdAt: 1, updatedAt: 1, messageCount: 0 }], sourceSelection: null },
 } as unknown as ChatConfig;
-const asked = '계속할까요?\n1. 예\n2. 아니오\n\n편하게 골라 주세요.';
+const asked = '계속할까요? 하나 골라 주세요.\n1. 예\n2. 아니오\n\n편하게 골라 주세요.';
 const messages: ChatMessage[] = [{ id: 'u1', role: 'user', content: '골라줘', createdAt: 1 }, { id: 'a1', role: 'assistant', content: asked, createdAt: 2 }];
 const composer = (host: any) => byTag(host, 'TEXTAREA')[0];
 async function panel(config: ChatConfig, sent: string[]) {
@@ -132,7 +132,7 @@ async function test_tc_0538_two_clicks_send_once_and_enter_sends_once() {
   assert.deepEqual(panelSent, ['예'], 'ChatPanel sends the option once');
   assert.equal(composer(p.host).value, '내 생각', 'one-click send leaves the draft alone');
   // A new coach answer shows its own options; nothing from before is sent again.
-  await p.render([...messages, { id: 'a2', role: 'assistant', content: '또 물을게요.\n1. 좋아요\n2. 싫어요', createdAt: 3 }]);
+  await p.render([...messages, { id: 'a2', role: 'assistant', content: '또 물을게요. 골라 주세요.\n1. 좋아요\n2. 싫어요', createdAt: 3 }]);
   assert.deepEqual(panelSent, ['예'], 'a new answer sends nothing by itself');
   assert.deepEqual(byClass(p.host, 'hps-choice-option').map((o: any) => o.textContent.includes('좋아요')), [true, false]);
   await p.close();
