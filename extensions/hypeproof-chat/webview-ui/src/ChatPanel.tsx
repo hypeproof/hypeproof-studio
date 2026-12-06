@@ -1699,6 +1699,16 @@ export function ChatPanel(props: Props) {
     if (focusComposer) requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   };
 
+  /** One click on a question option sends its text as the learner's message; the draft is left alone. */
+  const handleReplyChoiceSend = (answer: string): boolean => {
+    // Same gate as the composer's send: no task folder, no send.
+    if (!answer || busy || streaming || frozen || unavailable || folderMissing || props.sendLocked || props.sendPending) return false;
+    if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return false; }
+    if (!reserveRecovery(answer, [], 'auto')) return false;
+    lastReplyChoice.current = null;
+    return !!sendWhenOnline(() => props.onSend(answer), 'press');
+  };
+
   const handleChip = (chip: SuggestionChip) => {
     if (chip.style === "weak") return;       // contrast-only chips are not clickable
     // Personal starters share the editable-choice ownership rule: keep manual text.
@@ -2228,16 +2238,10 @@ export function ChatPanel(props: Props) {
               nextStepsMode={compactLayout && m.role === "assistant" ? (streaming && m.id === streamingId ? "streaming" : nextStepChips && m.id === lastSpoken?.id ? "strip" : undefined) : undefined}
               isLatest={m.id === latestAssistantId}
               freeSeat={!!config?.activity?.free}
-              onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer, false) : undefined}
+              onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer) : undefined}
+              onSendReply={(answer) => handleReplyChoiceSend(answer)}
               onWriteReply={() => textareaRef.current?.focus({ preventScroll: true })}
               replyTyping={composing || draft.length > 0}
-              replySelectionValid={lastReplyChoice.current?.messageId === m.id}
-              onSubmitReply={(answer) => {
-                const owned = lastReplyChoice.current;
-                const latest = messages.filter(message => message.role !== 'tool').at(-1);
-                if (!personalWorkspace || frozen || latest?.id !== m.id || owned?.messageId !== m.id || owned.answer !== answer) return false;
-                return submit();
-              }}
               pager={shown.pagers[m.id]}
               onPage={(key, index) => setVersionChoice((all) => ({ ...all, [key]: index }))}
               onEdit={m.id === editableId ? () => { setEditingId(m.id); setInlineEdit(current => current?.messageId === m.id ? current : {messageId:m.id,text:m.content,images:m.images ?? []}); } : undefined}
@@ -3522,10 +3526,9 @@ function MessageItem({
   isLatest = false,
   freeSeat = false,
   onPickReply,
+  onSendReply,
   onWriteReply,
-  onSubmitReply,
   replyTyping,
-  replySelectionValid,
   pager,
   onPage,
   onEdit,
@@ -3568,11 +3571,13 @@ function MessageItem({
    * a "refresh-looking" control would silently spend one of the ten free turns.
    */
   freeSeat?: boolean;
+  /** Pencil on a question option: its text goes into the composer. Present only while the card may be used. */
   onPickReply?: (answer: string) => void;
+  /** Click or Enter on a question option: sends its text; false means it did not go out. */
+  onSendReply?: (answer: string) => boolean;
+  /** "직접 입력": focus the composer. */
   onWriteReply?: () => void;
-  onSubmitReply?: (answer: string) => boolean;
   replyTyping?: boolean;
-  replySelectionValid?: boolean;
   /** CGP-CHAT-R-002 — this user line has earlier/later versions. */
   pager?: Pager;
   onPage?: (key: string, index: number) => void;
@@ -3651,8 +3656,8 @@ function MessageItem({
         onChange={onEditChange}
         revertNote={revertNote}
         onCancel={onCancelEdit}
-        onSave={onSaveEdit} /> : <div className={`hps-msg-body${question && onPickReply && onWriteReply ? " hps-msg-question" : ""}`} {...(quotable ? { [QUOTE_SCOPE_ATTR]: message.id } : {})}>
-        {question && onPickReply && onWriteReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onPick={onPickReply} onWrite={onWriteReply} onSubmit={onSubmitReply} typing={replyTyping} selectionValid={replySelectionValid} /></CodeBlockScope> : message.role === "assistant" ? (
+        onSave={onSaveEdit} /> : <div className={`hps-msg-body${question && onPickReply && onSendReply ? " hps-msg-question" : ""}`} {...(quotable ? { [QUOTE_SCOPE_ATTR]: message.id } : {})}>
+        {question && onPickReply && onSendReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onEdit={onPickReply} onSend={onSendReply} onWrite={() => onWriteReply?.()} typing={replyTyping} /></CodeBlockScope> : message.role === "assistant" ? (
           <AssistantContent
             content={message.content}
             streaming={isStreamingThis}
