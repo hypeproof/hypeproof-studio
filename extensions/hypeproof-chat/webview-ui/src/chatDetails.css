@@ -306,8 +306,9 @@
 }
 .hps-shell[data-chat-detail="personal"] .hps-empty { padding: var(--ds-c-studio-chatdetails-space-20) 0 0; }
 /* REQ-0496 — a new task: the greeting lives in the list and the starters in the footer, so a growing list
-   left a few hundred px of nothing between them. The list shrinks to its content and the pair is centred. */
-.hps-shell[data-chat-detail="personal"]:has(> .hps-messages > .hps-empty) > .hps-messages { flex: 0 1 auto; margin-top: auto; }
+   left a few hundred px of nothing between them. The list shrinks to its content and the pair is centred.
+   A short pane still reserves 96px of transcript, as the growing list did. */
+.hps-shell[data-chat-detail="personal"]:has(> .hps-messages > .hps-empty) > .hps-messages { flex: 0 1 auto; margin-top: auto; min-height: min(var(--ds-c-studio-start-space-30), 100%); }
 .hps-shell[data-chat-detail="personal"]:has(> .hps-messages > .hps-empty) > .hps-input-area { margin-bottom: auto; }
 .hps-shell[data-chat-detail="personal"] .hps-empty-greeting { font-size: var(--hp-font-lead); line-height: var(--hp-leading-prose); max-width: var(--ds-c-studio-chatdetails-size-24); }
 .hps-shell[data-chat-detail="personal"] .hps-chips-rack { margin: 0; padding: 0; gap: var(--ds-c-studio-chatdetails-space-7); }
