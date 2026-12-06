@@ -16,7 +16,7 @@ const find=(host:any,role:string)=>host.findAll((e:any)=>e.getAttribute('role')=
 const byClass=(host:any,name:string)=>host.findAll((e:any)=>(e.getAttribute('class')??'').split(/\s+/).includes(name));
 async function standalone(extra:Record<string,unknown>={}) {
  const host=mountPoint(),root=createRoot(host as unknown as HTMLElement),edited:string[]=[],sent:string[]=[];
- await act(()=>root.render(<ReplyChoices question={question} onEdit={v=>edited.push(v)} onSend={v=>{sent.push(v);return true;}} {...extra}/>));
+ await act(()=>root.render(<ReplyChoices question={question} onEdit={v=>edited.push(v)} onWrite={()=>{}} onSend={v=>{sent.push(v);return true;}} {...extra}/>));
  return {host,root,edited,sent,radios:()=>byClass(host,'hps-choice-option'),card:()=>find(host,'group')[0],close:async()=>{await act(()=>root.unmount());document.body.removeChild(host);}};
 }
 const noop = () => {};

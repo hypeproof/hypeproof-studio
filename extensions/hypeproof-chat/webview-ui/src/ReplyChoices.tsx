@@ -5,11 +5,11 @@ import { imeComposing } from './imeGuard';
 import type { ReplyChoices as Choices } from './replyChoiceParser';
 
 /** A click on an option sends its text once; the pencil only puts it in the composer for editing. */
-export function ReplyChoices({ question, onSend, onEdit, typing = false }: {
+export function ReplyChoices({ question, onSend, onEdit, onWrite, typing = false }: {
   question: Choices;
   /** Returns false (or rejects) when the send did not go out, so the learner can try again. */
   onSend: (text: string) => boolean | void | Promise<boolean | void>;
-  onEdit: (text: string) => void; typing?: boolean;
+  onEdit: (text: string) => void; onWrite: () => void; typing?: boolean;
 }) {
   const card = useRef<HTMLDivElement>(null);
   const options = useRef<(HTMLButtonElement | null)[]>([]);
@@ -68,6 +68,9 @@ export function ReplyChoices({ question, onSend, onEdit, typing = false }: {
         <button type="button" className="hps-choice-edit" aria-label={`${option.label} 입력창에서 고쳐 쓰기`} data-hp-tooltip="입력창에서 고쳐 쓰기" onClick={() => edit(index)}>✎</button>
       </div>)}
     </div>
-    {question.after && <CodeBlockScope id="q-after"><MarkdownText text={question.after} /></CodeBlockScope>}
+    <div className="hps-choice-help" data-quote-skip=""><span>고르면 바로 보내져요. ✎를 누르면 입력창에서 고쳐 쓸 수 있어요.</span>
+      <button type="button" onClick={() => { setNotice(false); onWrite(); }}>직접 입력</button>
+    </div>
+    {question.after &&<CodeBlockScope id="q-after"><MarkdownText text={question.after} /></CodeBlockScope>}
   </div>;
 }

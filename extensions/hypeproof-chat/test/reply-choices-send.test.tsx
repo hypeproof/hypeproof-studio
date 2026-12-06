@@ -19,7 +19,7 @@ const byTag = (host: any, tag: string) => host.findAll((e: any) => e.tagName ===
 
 async function standalone(props: Record<string, unknown>) {
   const host = mountPoint(), root = createRoot(host as unknown as HTMLElement);
-  await act(() => root.render(<ReplyChoices question={question} onSend={noop} onEdit={noop} {...props} />));
+  await act(() => root.render(<ReplyChoices question={question} onSend={noop} onEdit={noop} onWrite={noop} {...props} />));
   return { host, options: () => byClass(host, 'hps-choice-option'), pencils: () => byClass(host, 'hps-choice-edit'), close: async () => { await act(() => root.unmount()); document.body.removeChild(host); } };
 }
 

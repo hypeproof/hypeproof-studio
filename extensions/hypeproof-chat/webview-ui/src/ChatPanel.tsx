@@ -2239,6 +2239,7 @@ export function ChatPanel(props: Props) {
               freeSeat={!!config?.activity?.free}
               onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer) : undefined}
               onSendReply={(answer) => handleReplyChoiceSend(answer)}
+              onWriteReply={() => textareaRef.current?.focus({ preventScroll: true })}
               replyTyping={composing || draft.length > 0}
               pager={shown.pagers[m.id]}
               onPage={(key, index) => setVersionChoice((all) => ({ ...all, [key]: index }))}
@@ -3525,6 +3526,7 @@ function MessageItem({
   freeSeat = false,
   onPickReply,
   onSendReply,
+  onWriteReply,
   replyTyping,
   pager,
   onPage,
@@ -3572,6 +3574,8 @@ function MessageItem({
   onPickReply?: (answer: string) => void;
   /** Click or Enter on a question option: sends its text; false means it did not go out. */
   onSendReply?: (answer: string) => boolean;
+  /** "직접 입력": focus the composer. */
+  onWriteReply?: () => void;
   replyTyping?: boolean;
   /** CGP-CHAT-R-002 — this user line has earlier/later versions. */
   pager?: Pager;
@@ -3652,7 +3656,7 @@ function MessageItem({
         revertNote={revertNote}
         onCancel={onCancelEdit}
         onSave={onSaveEdit} /> : <div className={`hps-msg-body${question && onPickReply && onSendReply ? " hps-msg-question" : ""}`} {...(quotable ? { [QUOTE_SCOPE_ATTR]: message.id } : {})}>
-        {question && onPickReply && onSendReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onEdit={onPickReply} onSend={onSendReply} typing={replyTyping} /></CodeBlockScope> : message.role === "assistant" ? (
+        {question && onPickReply && onSendReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onEdit={onPickReply} onSend={onSendReply} onWrite={() => onWriteReply?.()} typing={replyTyping} /></CodeBlockScope> : message.role === "assistant" ? (
           <AssistantContent
             content={message.content}
             streaming={isStreamingThis}
