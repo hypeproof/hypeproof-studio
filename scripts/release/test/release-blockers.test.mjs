@@ -51,6 +51,8 @@ test('readBlockers asks each repo for open issues with the label, with the block
     assert.deepEqual(c.args.slice(0, 2), ['issue', 'list']);
     assert.ok(c.args.includes('--state') && c.args[c.args.indexOf('--state') + 1] === 'open');
     assert.ok(c.args[c.args.indexOf('--label') + 1] === BLOCKER_LABEL);
+    // auto-release.mjs tells machine issues from product ones by author, so the author must be read.
+    assert.ok(c.args[c.args.indexOf('--json') + 1].split(',').includes('author'));
   }
   assert.equal(v.allow, false);
   assert.equal(v.blockers[0].repo, 'hypeproof/hypeprooflab');
