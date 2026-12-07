@@ -171,6 +171,11 @@ test('policy, workflow and blocker title', () => {
   for (const name of ['verify-unified-release.yml', 'release-promote.yml']) {
     assert.match(fs.readFileSync(path.join(here, '..', '..', '..', '.github', 'workflows', name), 'utf8'), /RELEASE_AUTO: \$\{\{ vars\.RELEASE_AUTO \}\}/, name);
   }
+  // Evidence posted by the runner starts a run at once; the hourly schedule alone left v2026.1206.0 waiting for hours.
+  assert.match(wf, /\n  issue_comment:\n    types: \[created\]\n/);
+  assert.match(wf, /github\.event\.comment\.user\.login == 'hypeproof-agent\[bot\]'/);
+  assert.match(wf, /contains\(github\.event\.comment\.body, 'hps-blackbox-kit\/1'\)/);
+  assert.match(wf, /contains\(github\.event\.issue\.labels\.\*\.name, 'release'\)/);
   const t = blockerTitle('v2026.1116.0', [{id: 'holds', status: 'FAIL'}, {id: 'freeze', status: 'WAIT'}]);
   assert.equal(t, 'Auto-release stopped: v2026.1116.0 (holds)');
 });

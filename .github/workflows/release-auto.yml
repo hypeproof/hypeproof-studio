@@ -20,8 +20,13 @@ on:
   workflow_run:
     workflows: ["Verify and publish Unified Studio"]
     types: [completed]
+  # The evidence runner (hypeproof-agent[bot] on the worker) posts the black-box kit and release-deps records as PR
+  # comments. Run on that comment: the hourly schedule alone fired only every 6-9 h (2026-12-02..07), so a release
+  # whose evidence arrived waited hours for nobody (v2026.1206.0, 2026-12-07).
+  issue_comment:
+    types: [created]
   schedule:
-    - cron: "17 * * * *"   # hourly: picks up evidence comments posted after the rc acceptance
+    - cron: "17 * * * *"   # fallback: GitHub delays or drops scheduled runs under load
   workflow_dispatch:
     inputs:
       pr:
@@ -42,6 +47,13 @@ concurrency:
 jobs:
   # Runs with the switch off too: then nothing is promoted and the whole team is asked instead.
   auto:
+    # On a comment, only an evidence record from the runner's bot on a release PR starts a run.
+    if: >-
+      github.event_name != 'issue_comment' || (
+        github.event.issue.pull_request &&
+        contains(github.event.issue.labels.*.name, 'release') &&
+        github.event.comment.user.login == 'hypeproof-agent[bot]' &&
+        (contains(github.event.comment.body, 'hps-blackbox-kit/1') || contains(github.event.comment.body, 'hps-release-deps/1')))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
