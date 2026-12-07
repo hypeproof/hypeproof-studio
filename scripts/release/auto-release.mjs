@@ -23,6 +23,9 @@
 //         squash-merge of the release PR, verify-unified-release for the v tag, whose publish gate checks
 //         the record again).
 //   WAIT  something is not there yet (CI running, kit not run, freeze). Nothing is written; the next run retries.
+//         A machine stall (the only open gates are the release evidence runner's: its own release-blocker
+//         issue, or no kit/release-deps result yet) is the runner's to fix, not a release decision: no one is
+//         asked until machineAskAfterHours. Its runner retries and keeps its own release-blocker issue.
 //   FAIL  a gate observed a failure. One comment on the release PR (updated in place), one open
 //         `release-blocker` issue in Studio (stops every later cut and promotion until closed), #alerts.
 //         The job itself succeeds: the stop is reported, not a machinery error (#4315).
@@ -48,6 +51,30 @@ import {MAC_RECEIPT} from './macos-signing-receipt.mjs';
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const ACCEPTANCE = 'unified-acceptance.json';
 const MARKER = '<!-- hps-auto-release-status -->';
+
+// Release-blocker issues written by machinery, by author and title. Anything else is a product blocker.
+//   own      this pipeline's "Auto-release stopped" record. It reports a stop; it is not a cause. Counting it
+//            locked every later run on its own issue (v2026.1206.0, studio#4620), so the blockers gate skips
+//            it, and a PASS closes it before promotion (promote.mjs checks blockers too).
+//   machine  the Harness release evidence runner's "Release evidence runner failed" issue: the runner could
+//            not produce the kit or release-deps record. Its fix is the runner's, so the gate waits.
+const OWN_STOP = {authors: ['app/github-actions', 'github-actions[bot]', 'app/hypeproof-org-lab-bot', 'hypeproof-org-lab-bot[bot]'], title: /^Auto-release stopped: /};
+const RUNNER = {authors: ['app/hypeproof-agent', 'hypeproof-agent[bot]'], title: /^Release evidence runner failed: /};
+const by = (rule, i) => rule.title.test(i.title ?? '') && rule.authors.includes(i.author?.login ?? '');
+
+// Pure. [{title, author: {login}, ...}] -> {own, machine, product}
+export function splitBlockers(blockers) {
+  const own = blockers.filter(i => by(OWN_STOP, i));
+  const machine = blockers.filter(i => !own.includes(i) && by(RUNNER, i));
+  return {own, machine, product: blockers.filter(i => !own.includes(i) && !machine.includes(i))};
+}
+
+// Gates the release evidence runner owns while they wait. Pure.
+const MACHINE_WAITS = new Set(['blackbox-kit', 'release-deps']);
+export function machineStall(gates) {
+  const open = gates.filter(x => x.status !== 'PASS');
+  return open.length > 0 && open.every(x => x.status === 'WAIT' && (x.machine || MACHINE_WAITS.has(x.id)));
+}
 
 export function loadPolicy(file = path.join(scriptDir, '..', '..', 'config', 'release-auto.json')) {
   const p = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -97,8 +124,13 @@ export function autoGates(facts, policy) {
   else g.push(gate('notarization', 'FAIL', `notarization ${facts.macReceipt.notarization?.status ?? 'missing'}`));
 
   const b = facts.blockers;
-  if (b.allow) g.push(gate('blockers', 'PASS', 'no open release-blocker issue'));
-  else g.push(gate('blockers', b.blockers.length ? 'FAIL' : 'WAIT', b.reasons.join('; ')));
+  const {own, machine, product} = splitBlockers(b.blockers ?? []);
+  const line = i => `open release-blocker: ${i.url} — ${i.title}`;
+  const unread = b.reasons.filter(r => !r.startsWith('open release-blocker'));
+  if (product.length) g.push(gate('blockers', 'FAIL', [...product.map(line), ...unread].join('; ')));
+  else if (unread.length) g.push(gate('blockers', 'WAIT', unread.join('; ')));
+  else if (machine.length) g.push({...gate('blockers', 'WAIT', `release evidence runner is failing (its fix, not a release decision): ${machine.map(line).join('; ')}`), machine: true});
+  else g.push(gate('blockers', 'PASS', own.length ? `no open release-blocker issue besides this pipeline's own stop record (${own.map(i => i.url).join(', ')})` : 'no open release-blocker issue'));
 
   const kit = kitEvidence({pr, candidate, reporters: policy.evidenceReporters, required: policy.blackboxKit.requiredScenarios});
   g.push(gate('blackbox-kit', kit.status, kit.detail));
@@ -352,7 +384,9 @@ function run({pr: requested, out}) {
 
   // Not every gate passed (or automatic release is off): ask the whole team once per head. A WAIT asks only
   // after askAfterHours; before that the next run may still find the evidence.
-  const reason = askReason({verdict, headDate: facts.promotion.pr.headDate, now: Date.now(), askAfterHours: policy.askAfterHours});
+  const reason = askReason({verdict, headDate: facts.promotion.pr.headDate, now: Date.now(), askAfterHours: policy.askAfterHours,
+    machine: machineStall(gates), machineAskAfterHours: policy.machineAskAfterHours});
+  if (verdict === 'WAIT' && machineStall(gates) && !reason) say('Machine stall: the release evidence runner owns it; no one is asked yet.');
   if (reason) askTeam({repo, number, facts, policy, version, gates, reason, out, runUrl, say, pipelineToken});
   if (verdict === 'WAIT' || verdict === 'OFF') finish(0);
   if (verdict === 'FAIL') {
@@ -378,6 +412,13 @@ function run({pr: requested, out}) {
     // it as a failed check-run on main's head, which turned the next candidate red (#4315). Machinery errors
     // (an exception, a failed promotion) still fail the job.
     finish(0);
+  }
+
+  // PASS: close this pipeline's own stop records first. They report an earlier stop whose gates now pass,
+  // and promote.mjs refuses while any release-blocker issue is open.
+  for (const i of splitBlockers(facts.blockers.blockers ?? []).own) {
+    gh(['issue', 'close', i.url, '--comment', `Every gate passed on ${facts.rcTag} (${facts.candidate.slice(0, 8)}): this stop is resolved. ${runUrl}`]);
+    say(`Closed this pipeline's stop record ${i.url}.`);
   }
 
   // PASS: write the authority record, then promote. promote.mjs and the publish gate both re-check it.
