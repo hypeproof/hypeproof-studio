@@ -261,17 +261,20 @@ await t("#2561: the personal continuation hands over the same replay — A is no
   await sendWith(f, plan.id, "표지 어떻게 해?", "u-1");
   await sendWith(f, notes.id, "온도는?", "u-2");
   // The handoff is offered on the open free seat only; the guards are the real ones, made true here.
+  // The real guards are made true for the press only; the class seat comes back after it, so the 자료 list keeps working.
   const open = async () => {
+    const seat = f.h.cachedProfile, context = f.h.context;
     Object.assign(f.h, { cachedProfile: { activity_kind: "trial", profile_id: "studio-open-trial" }, endCardOfferToken: "offer",
       currentTaskStore: () => ({ getView: () => ({ activeTaskId: "task-a" }) }), retryMessages: () => [], personalContinuationPane: undefined });
-    f.h.context = { ...f.h.context, subscriptions: [], secrets: { get: async () => "offer" } };
-    await f.h.openPersonalClaude("다음에 뭐 해?");
+    f.h.context = { ...context, subscriptions: [], secrets: { get: async () => "offer" } };
+    try { await f.h.openPersonalClaude("다음에 뭐 해?"); } finally { f.h.cachedProfile = seat; f.h.context = context; }
     return f.handoffs.at(-1);
   };
   const before = await open();
   assert.ok(before, "control: the real handoff opened");
   assert.ok(JSON.stringify(before.history).includes("PLAN-MARKER"), "control: before the exclusion the handoff carries A's quoted marker");
-  await f.req("materialExclude", { scope: f.last().view.scope, id: plan.id, excluded: true });
+  const out = await f.req("materialExclude", { scope: f.last().view.scope, id: plan.id, excluded: true });
+  assert.equal(item(out, (i) => i.id === plan.id).excluded, true, "control: A really is out");
   const after = await open();
   assert.equal(f.handoffs.length, 2, "one handoff per press");
   assert.ok(!JSON.stringify(after.history).includes("PLAN-MARKER"), "A's marker is nowhere in the handed-over history");
