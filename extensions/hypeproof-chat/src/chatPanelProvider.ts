@@ -332,7 +332,7 @@ import { LESSON_TIPS_KEY, LessonTipsPreference } from "./lessonTips";
 import { VOICE_TIP_KEY, voiceTipDue, voiceTipStore, withVoiceTipSeen } from "./voiceTip";
 import { VOICE_SOUNDS_KEY, VoiceSoundsPreference } from "./voiceSounds";
 import { MIC_INPUT_KEY, readMicChoice, writeMicChoice } from "./micInput";
-import { READ_ALOUD_VOICE_HINT_KEY, READ_ALOUD_VOICE_KEY, acceptVoicePick, readStoredVoiceUri, voicePickLine } from "./readAloudVoicePrefs";
+import { READ_ALOUD_VOICE_HINT_KEY, READ_ALOUD_VOICE_KEY, acceptVoiceChoice, acceptVoicePick, readStoredVoiceUri, voicePickLine } from "./readAloudVoicePrefs";
 import { VOICE_CONVERSATION_MODE_KEY, readConversationMode, writeConversationMode } from "./voiceConversationMode";
 import { RunFailureTracker, hintSeatFor, joinTurnContext } from "./runFailureHint";
 import { nicknameContext, nicknameKeyForScope, nicknameSeat, screenNickname } from "./learnerNickname";
@@ -9713,11 +9713,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "readAloudVoicePicked": {
-        // Read-aloud voice choice: the picked voiceURI is kept for this computer; one read-only diagnostic line.
+        // Read-aloud voice: one read-only diagnostic line per change of the voice that reads. Nothing is stored here.
         const pick = acceptVoicePick(msg);
         if (!pick) return;
         this.coachLine(voicePickLine(pick));
-        if (pick.uri) await this.context.globalState.update(READ_ALOUD_VOICE_KEY, pick.uri);
+        return;
+      }
+      case "setReadAloudVoice": {
+        // 읽어 주기 목소리 (Jay, 2026-11-16): kept per computer (the voices are the PC's); null goes back to the recommended
+        // voice. A refused value changes nothing. Never synced and never sent to the Service.
+        const uri = acceptVoiceChoice(msg.uri);
+        if (uri === undefined) return;
+        await this.context.globalState.update(READ_ALOUD_VOICE_KEY, uri ?? undefined);
+        await this.postConfig();
         return;
       }
       case "readAloudVoiceHintShown":

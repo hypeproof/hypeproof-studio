@@ -629,19 +629,25 @@ A real coach shell command and the packaged app are not run here.
 
 **Mutants.** Five fail a test: a reopen after the answer, a sticky fallback, an uncaught detector failure, silence ending a hold, and no blur release. Release outside the button is guarded twice, by pointer capture and by a window `pointerup` listener. Removing either alone still passes because the other holds; removing both fails the release-outside case.
 
-## Which Korean voice reads (read-aloud)
+## Which Korean voice reads (read-aloud), and 읽어 주기 목소리
 
 `test/read-aloud-voice.smoke.mjs` has no DOM.
 - It pins Jay's measured Mac list: the old first-match rule picks Eloquence Eddy, and the new ranking picks the compact Yuna.
+- It runs every Apple case in `config/korean-voice-cases.json`, the file the native tests are meant to share.
 - It checks the tiers by voiceURI, including Eloquence names without a URI.
-- It checks the choice: premium over enhanced and compact, although all are named Yuna; Windows Heami; Eloquence as a last resort; no Korean voice; never a server voice; the default, then the voice used last time, as tie-breakers; a newly downloaded premium voice beats the stored compact one.
-- It drives the real `ReadAloud`: it reads with the pick and reports it once per change.
-- It covers the host's report check, the one diagnostic line and the per-computer store.
+- It checks the choice, matching the iPhone (#4309): premium over enhanced and compact, although all are named Yuna; Windows Heami; Eloquence and novelty voices never chosen, even when they are all there is; no Korean voice; never a server voice; the default, then list order, as tie-breakers.
+- It checks the learner's choice: a chosen voice reads although a better one exists; a gone, novelty or server choice falls back to the recommended voice and says so.
+- It checks the list: novelty voices hidden, best first, one entry per voiceURI, the first recommended and equal to the reading's pick.
+- It drives the real `ReadAloud`: it reads with the pick and reports it once per change; a preview reads with one voice, reports nothing and cannot use a novelty or missing voice.
+- It covers the host's report check, the choice check (`acceptVoiceChoice`), the one diagnostic line and the per-computer store, which keeps only an explicit choice.
 
-`test/read-aloud-voice.test.tsx` renders the real `ReadAloudButton`.
-- A Mac with only the compact Yuna shows the hint on the first reading and records it on the host; a later reading shows none, and 닫기 hides it.
-- There is no hint when the host already recorded it.
-- The hint rule holds by tier and platform.
+`test/read-aloud-voice.test.tsx` renders the real `ReadAloudButton` and `ReadAloudVoiceSetting`.
+- A Mac with only the compact Yuna shows the hint on the first reading and records it on the host; a later reading shows none, and 닫기 hides it. There is no hint when the host already recorded it. The hint rule holds by tier and platform.
 - A premium voice reads where one is installed, and Windows reads with Heami.
+- The settings row lists three Yuna voices as `고음질 (추천)`, `향상됨`, `기본`, the first selected, with Eddy and Grandma hidden; one radio group under its legend; each 들어 보기 names its voice.
+- Choosing 향상됨 posts it and the next reading uses it; choosing 추천 posts null.
+- 들어 보기 reads the sample in that voice, only that button is pressed, pressing it again stops it, and nothing is reported or stored; 소리 끄기 disables every preview with the reason in its name.
+- A chosen voice that is gone selects the recommended one and says so in the row; the reading uses the recommended voice and says so once.
+- Nothing renders where read-aloud is not served, and a device with only novelty voices says there is nothing to choose.
 
-Six mutants each fail one of the two tests: the first-match rule, no premium tier, the name deciding the tier, no Eloquence names, no host record of the hint, and the hint off a Mac. Not run: a Mac with a downloaded premium voice, and a real Windows machine.
+Not run: a Mac with a downloaded premium voice, and a real Windows machine.

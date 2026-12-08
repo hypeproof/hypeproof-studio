@@ -159,3 +159,17 @@ export const PTT_TOGGLE_LISTENING = "듣고 있어요. 다시 누르면 보내�
 // Agent copy. The macOS menu labels follow Apple's guide (Accessibility → Spoken Content → Manage Voices); their Korean
 // wording on a Korean-language macOS is NOT VERIFIED.
 export const READ_ALOUD_VOICE_HINT = "더 자연스러운 한국어 목소리로 읽어 줄 수 있어요. 시스템 설정 → 손쉬운 사용 → 읽기 및 말하기 → 음성 관리에서 한국어 Yuna(프리미엄)를 내려받아 주세요.";
+
+// 읽어 주기 목소리 (Jay, 2026-11-16: "고를수있게해주면좋은데"): the settings row that chooses the read-aloud voice. Agent copy.
+export const READ_ALOUD_VOICE_LABEL = "읽어 주기 목소리";
+/** The quality of each voice in words; the compact Yuna and any other default-quality voice are both 기본. */
+export const READ_ALOUD_VOICE_TIER: Record<"premium" | "enhanced" | "compact" | "other", string> = { premium: "고음질", enhanced: "향상됨", compact: "기본", other: "기본" };
+export const READ_ALOUD_VOICE_RECOMMENDED = "추천";
+export const READ_ALOUD_VOICE_PREVIEW = "들어 보기";
+export const READ_ALOUD_VOICE_PREVIEW_STOP = "그만 듣기";
+/** What 들어 보기 reads with the voice. */
+export const READ_ALOUD_VOICE_SAMPLE = "안녕하세요. 이 목소리로 답을 읽어 줄게요.";
+export const READ_ALOUD_VOICE_SETTING_HINT = "고른 목소리는 이 컴퓨터에만 저장돼요.";
+export const READ_ALOUD_VOICE_NONE = "이 컴퓨터에는 고를 수 있는 한국어 목소리가 없어요.";
+/** The chosen voice is no longer on this computer: the recommended one reads, and this is said once. */
+export const READ_ALOUD_VOICE_MISSING = "고른 목소리가 없어져서 추천 목소리로 읽어요.";

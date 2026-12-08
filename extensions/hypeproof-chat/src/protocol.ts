@@ -189,7 +189,7 @@ export interface ChatConfig {
    * label can name a person, so it is never logged, sent to the Service or put in a problem report.
    */
   micInput?: { id: string; label: string };
-  /** Read-aloud: the voiceURI this computer read with last time (a tie-breaker); absent before the first reading. */
+  /** Read-aloud: the voiceURI the learner chose on this computer (읽어 주기 목소리); absent for the recommended voice. */
   readAloudVoice?: string;
   /** Read-aloud: the one-time macOS "better Korean voice" hint was shown on this computer. */
   readAloudVoiceHintShown?: true;
@@ -874,7 +874,9 @@ export type WebviewMessage = (
   /** CGP-VOICE-R-019 — the learner picked a microphone (null: 시스템 기본값); the host keeps it for this computer. */
   | { type: "setMicInput"; choice: { id: string; label: string } | null }
   /** Read-aloud picked a voice (once per change): kept for this computer, and one diagnostic line. */
-  | { type: "readAloudVoicePicked"; uri: string | null; name: string; tier: string | null; candidates: number }
+  | { type: "readAloudVoicePicked"; uri: string | null; name: string; tier: string | null; candidates: number; chosenMissing?: boolean }
+  /** 읽어 주기 목소리: the learner chose a voice (its voiceURI; null: the recommended one); kept for this computer. */
+  | { type: "setReadAloudVoice"; uri: string | null }
   /** The one-time macOS voice hint was shown; it is not shown again on this computer. */
   | { type: "readAloudVoiceHintShown" }
   /** CGP-VOICE-R-026 — the learner chose how the voice conversation captures ("auto" is the default); kept for this computer. */
