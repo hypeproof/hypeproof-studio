@@ -3646,7 +3646,10 @@ function MessageItem({
         {/* Personal chat: the speaker is read out, not drawn — the bubble and the column already
             say who is speaking, and a label on some turns but not others read as inconsistent. */}
         <span>{message.role === "user" ? "나" : message.assistantName ?? coachName}</span>
-        {!personal && renderable && (
+        {/* REQ-0518 — a lesson answer's actions sit in this header: on an older reply they are drawn only on
+            hover or focus, like the personal action row; they stay in the tab order and the accessibility tree. */}
+        {!personal && message.role === "assistant" && <div className={isLatest ? "hps-msg-role-actions" : "hps-msg-role-actions hps-answer-actions-quiet"}>
+        {renderable && (
           <button
             className="hps-msg-run"
             onClick={() => onRunCode(renderable)}
@@ -3655,7 +3658,7 @@ function MessageItem({
             <ChatIcon kind="play" size={16} /> Run
           </button>
         )}
-        {!personal && retryPrompt && (
+        {retryPrompt && (
           <button
             className="hps-msg-retry"
             onClick={() => onRetry(retryPrompt.content, retryPrompt)}
@@ -3665,7 +3668,8 @@ function MessageItem({
             <ChatIcon kind="retry" size={16} />
           </button>
         )}
-        {!personal && message.role === "assistant" && !isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
+        {!isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
+        </div>}
       </div>
       {personal && message.role === 'user' && message.toolMode === 'web-search' && <span className="hps-user-tool"><ChatIcon kind="globe" /> 웹 검색 요청</span>}
       {message.role === 'user' && editing && onCancelEdit && onSaveEdit ? <EditPrompt

@@ -6,6 +6,7 @@ import { mountPoint } from './fixtures/mini-dom.mjs';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { readFileSync } from 'node:fs';
 for (const name of ['Node', 'Element', 'HTMLElement']) (globalThis as any)[name] ??= (globalThis.window as any).Element;
 const posted: any[] = [];
 (globalThis.window as any).acquireVsCodeApi = () => ({ postMessage: (m: any) => posted.push(m), getState: () => undefined, setState: () => {} });
@@ -120,6 +121,38 @@ async function test_tc_0518_saved_preview_line_without_a_receipt_stays_visible()
   assert.equal(count(all(), PREVIEW), 1, 'the saved fact is kept, once');
 }
 
+// TC-0518
+async function test_tc_0518_lesson_older_reply_preview_and_retry_are_quiet_latest_is_not() {
+  // A lesson seat draws its answer actions (미리보기 Run, 다시 받기) in the reply's header, not the personal row.
+  const week = JSON.parse(readFileSync('test/fixtures/session-design/week-3.json', 'utf8'));
+  const { taskWorkspace: _none, ...seat } = config;
+  await send({ type: 'config', config: { ...seat, activity: { id: 'l1', name: '수업', kind: 'classroom', workspace: '/tmp/l', verified: true },
+    profile: { ...config.profile, profile_id: 'lesson', activity_kind: 'classroom', lesson: { course_id: 'synthetic', version: 'v1', sha256: 'f'.repeat(64), content: week } } } });
+  const page = '```html\n<!doctype html><html><body>수업 화면</body></html>\n```';
+  await send({ type: 'history', messages: [
+    { id: 'lu0', role: 'user', content: '첫 화면을 만들어 주세요', createdAt: 1 }, { id: 'la0', role: 'assistant', content: page, createdAt: 2 },
+    { id: 'lu1', role: 'user', content: '다시 만들어 주세요', createdAt: 3 }, { id: 'la1', role: 'assistant', content: page, createdAt: 4 }] });
+  const group = (id: string) => {
+    const msg = byClass('hps-msg').find((e: any) => e.getAttribute('data-message-id') === id);
+    assert.ok(msg, `lesson reply ${id} is on screen`);
+    return msg.findAll((e: any) => has(e, 'hps-msg-role-actions'))[0] ?? null;
+  };
+  const older = group('la0'), latest = group('la1');
+  assert.ok(older && latest, 'both lesson replies keep their header actions');
+  for (const [name, row] of [['older', older], ['latest', latest]] as const) {
+    assert.ok(buttons(row).some((b: any) => has(b, 'hps-msg-run')), `${name} lesson reply offers 미리보기`);
+    assert.ok(buttons(row).some((b: any) => has(b, 'hps-msg-retry')), `${name} lesson reply offers 다시 받기`);
+  }
+  assert.ok(quiet(older), 'the older lesson reply actions are quiet (shown on hover or focus only)');
+  assert.ok(!quiet(latest), 'the latest lesson reply actions are always shown');
+  assert.ok(buttons(older).every(reachable), 'the quiet lesson actions stay in the tab order and the accessibility tree');
+  // a new lesson reply turns the previous latest quiet
+  await send({ type: 'streamStart', streamId: 'l2', messageId: 'la2' });
+  await send({ type: 'streamChunk', streamId: 'l2', delta: page });
+  await send({ type: 'streamEnd', streamId: 'l2' });
+  assert.ok(quiet(group('la1')) && !quiet(group('la2')), 'after a new lesson reply: the previous one is quiet, the new one shown');
+}
+
 async function main() {
   try {
     ({ App } = await import('../webview-ui/src/App'));
@@ -129,6 +162,7 @@ async function main() {
     await test_tc_0518_preview_and_work_time_are_one_quiet_line_per_turn();
     await test_tc_0518_stopped_turn_without_preview_invents_no_preview_line();
     await test_tc_0518_saved_preview_line_without_a_receipt_stays_visible();
+    await test_tc_0518_lesson_older_reply_preview_and_retry_are_quiet_latest_is_not();
     console.log('PASS answer actions quiet: older vs latest, keyboard reach, new reply, merged status line');
   } finally { await act(async () => root.unmount()); Date.now = realNow; (performance as any).now = realPerf; globalThis.setInterval = realSet; globalThis.clearInterval = realClear; }
 }

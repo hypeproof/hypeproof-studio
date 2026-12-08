@@ -106,6 +106,14 @@ html, body, #root {
   color: var(--hp-text-muted-default);
 }
 .hps-msg-role > span { font-weight: var(--ds-c-studio-styles-typography-17); }
+/* REQ-0518 — a lesson answer's header actions (Run · 다시 받기 · extras). The wrapper draws nothing. On an
+   older reply they are only transparent until the pointer is over the reply or focus is inside the group:
+   still in the tab order and the accessibility tree. The rest state hides and the hover/focus state reveals,
+   so no :hover rule fades anything (CGP-DS-D-003). */
+.hps-msg-role-actions { display: contents; }
+.hps-msg-role-actions.hps-answer-actions-quiet > * { opacity: 0; }
+.hps-msg:hover .hps-msg-role-actions.hps-answer-actions-quiet > *,
+.hps-msg-role-actions.hps-answer-actions-quiet:focus-within > * { opacity: 1; }
 
 /* Assistant role gets a friendly mark: the stroke set's sparkle (REQ-STUDIO-STROKE-ICONS), drawn as a
    mask over currentColor so it follows the theme. Forced colors would repaint that background as
