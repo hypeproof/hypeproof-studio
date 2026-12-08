@@ -4733,11 +4733,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     return rebuiltContext(goal, text);
   }
   /** AE-02 — the material ids taken out of the conversation for the current work folder (empty when there is no list). */
-  private async excludedMaterials(): Promise<Set<string>> {
+  private excludedMaterials(): Set<string> {
     const base = this.context?.globalStorageUri?.fsPath, cwd = this.resolveCoachCwd();
     if (!base || !cwd) return new Set();
-    const root = await fs.promises.realpath(cwd).catch(() => "");
-    return root ? new Set(loadManifest(materialsManifestFile(base, root)).excluded ?? []) : new Set();
+    let root = "";
+    try { root = fs.realpathSync(cwd); } catch { return new Set(); }
+    return new Set(loadManifest(materialsManifestFile(base, root)).excluded ?? []);
   }
   /**
    * Part of a fresh send's preflight, before anything of the turn is consumed. The selection must be
@@ -10286,10 +10287,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // version group (an edit, or the error retry of one, which arrives without editOf) drops its whole group.
     const savedHistory = this.getHistory();
     const conversation = activityConnections(this.context) || savedHistory.length ? savedHistory : rawHistory;
+    const history = modelHistory(clampTimeline(modelConversation(attemptHistory(conversation, retrySourceId), versionOf), HISTORY_MAX));
     // AE-02 / AE-41 (#555) — a material taken out of the conversation stays out: from the first message that carried it, the
-    // AI's answers go as one fixed line (contextExclusion.ts). Both runtimes read this same history.
-    const replay = replayHistory(modelHistory(clampTimeline(modelConversation(attemptHistory(conversation, retrySourceId), versionOf), HISTORY_MAX)), this.materialMarks(), await this.excludedMaterials());
-    const history = replay.history;
+    // AI's answers go as one fixed line (contextExclusion.ts). Every runtime below reads modelLines, never history.
+    // Synchronous, so a send keeps its timing (no await before the credential read).
+    const replay = replayHistory(history, this.materialMarks(), this.excludedMaterials());
+    const modelLines = replay.history;
     if (retryRoot && userId !== retryRoot.id) await this.appendHistory([{ ...retryRoot, visibleAttemptId: userId }, userLine(text)]);
     // Learning wiki called by name ("팀 브레인에 정리해 줘", "팀 브레인으로 덱 만들어 줘", "팀 브레인에
     // 뭐 있어?"): the App answers with the skill instead of a coach turn. Checked before the show
@@ -11164,7 +11167,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             helpMode: turnFocus.helpMode,
 
             token,
-            history,
+            history: modelLines,
             userText: userTextForModel,
             ...(turnContext ? { contextText: turnContext } : {}),
             images: effectiveImages,
@@ -11195,7 +11198,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           helpMode: turnFocus.helpMode,
 
           token,
-          history,
+          history: modelLines,
           userText: userTextForModel,
           ...(turnContext ? { contextText: turnContext } : {}),
           images: effectiveImages,
@@ -11273,7 +11276,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           try {
           result=await runInstructorTurn({
             local,cwd,
-            history:history.map(m=>({role:m.role,content:m.content})),userText:localLead?`${localLead}\n\n${userTextForModel}`:userTextForModel,
+            history:modelLines.map(m=>({role:m.role,content:m.content})),userText:localLead?`${localLead}\n\n${userTextForModel}`:userTextForModel,
             brief:this._instructorMode.brief,
             chalkCtx,
             browserTools,
@@ -11305,7 +11308,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // Any other turn keeps the dev prompt (systemPrompt undefined).
           const coachPrompt = mustStayLocal(profile.rehearsal) ? await this.rehearsalCoachPrompt(profile, turnFocus.step, turnFocus.helpMode) : undefined;
           const result=await runLocalCoach({config:local,profile,systemPrompt:coachPrompt,planGate:plan.gate,coachName:this.coachDisplayName(profile),cwd,emailAutomationHost,memoryRememberHost:mode==="auto"&&!generalBrowserRequest?this.memoryRememberHostFor(streamId):undefined,
-            history:history.map(m=>({role:m.role,content:m.content})),userText:localLead?`${localLead}\n\n${userTextForModel}`:userTextForModel,
+            history:modelLines.map(m=>({role:m.role,content:m.content})),userText:localLead?`${localLead}\n\n${userTextForModel}`:userTextForModel,
             signal:ctrl.signal,onDelta:rehearsalDelta,onRefusal,onActivity:rehearsalActivity,
             requestApproval:async action=>{
               if (generalBrowserRequest) return {approved:false,actor:'policy' as const};
@@ -11367,7 +11370,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             // (REQ-M10) — the tuned Korean prompt + classroom key never leave
             // the worker, so there is nothing to send from here.
             systemPrompt: "",
-            history: history.map((m) => ({ role: m.role, content: m.content })),
+            history: modelLines.map((m) => ({ role: m.role, content: m.content })),
             userText: userTextForModel,
             // CGP-KNOW-R-026 — a prompt that carries memory leaves no CLI session file outside the activity (DEC-01).
             // CGP-KNOW-R-029 — so does every turn of a "기록 없이 묻기" task.
