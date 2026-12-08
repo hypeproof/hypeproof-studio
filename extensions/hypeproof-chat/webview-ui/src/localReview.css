@@ -8,11 +8,13 @@
  * Service's (SkillStore.tsx). */
 .skill-store{--store-hair:color-mix(in srgb,var(--hp-text-primary-default) 8%,transparent);--store-fill:color-mix(in srgb,var(--hp-text-primary-default) 4%,transparent);--store-fill-2:color-mix(in srgb,var(--hp-text-primary-default) 2%,transparent);--store-glow:color-mix(in srgb,var(--hp-bg-accent-default) 14%,transparent);--store-lime:color-mix(in srgb,var(--hp-bg-accent-default) 25%,transparent);max-inline-size:none;margin:0;padding:0;color:var(--hp-text-primary-default)}
 body:has(.skill-store){padding:0}
-body:not(.vscode-light):not(.vscode-high-contrast-light):has(.skill-store){background:radial-gradient(ellipse at 72% 0%,color-mix(in srgb,var(--hp-bg-accent-default) 11%,transparent),transparent 55%) fixed,linear-gradient(180deg,var(--ds-c-studio-skillstore-canvas-1),var(--ds-c-studio-skillstore-canvas-2)) fixed}
+/* styles.css paints html, body and #root with the sidebar colour; the store paints the page once, on html. */
+html:has(.skill-store) body,#root:has(.skill-store){background:transparent}
+html:has(body:not(.vscode-light):not(.vscode-high-contrast-light) .skill-store){background:radial-gradient(ellipse at 72% 0%,color-mix(in srgb,var(--hp-bg-accent-default) 11%,transparent),transparent 55%) fixed,linear-gradient(180deg,var(--ds-c-studio-skillstore-canvas-1),var(--ds-c-studio-skillstore-canvas-2)) fixed}
 .skill-store .store-svg{inline-size:var(--hp-space-5);block-size:var(--hp-space-5);flex:none}
 .skill-store .store-banner{display:flex;align-items:center;gap:var(--hp-space-2);margin:0;padding-block:var(--hp-space-2);padding-inline:var(--hp-control-lg);border:0;border-block-end:var(--ds-c-studio-localreview-size-3) solid var(--store-hair);border-radius:0;background:transparent;color:var(--hp-text-muted-default);font-size:var(--hp-font-caption);line-height:var(--hp-leading-label)}
 .skill-store .store-banner .store-svg{inline-size:var(--hp-space-4);block-size:var(--hp-space-4)}
-.skill-store .store-wrap{max-inline-size:var(--ds-c-studio-localreview-size-31);margin-inline:auto;padding-block:var(--hp-space-6) var(--hp-control-lg);padding-inline:var(--hp-control-lg)}
+.skill-store .store-wrap{max-inline-size:calc(var(--ds-c-studio-localreview-size-31) * 1.25);margin-inline:auto;padding-block:var(--hp-space-6) var(--hp-control-lg);padding-inline:var(--hp-control-lg)}
 .skill-store button{min-height:var(--hp-control-md);margin:0;padding-block:0;padding-inline:var(--hp-space-4);border:var(--ds-c-studio-localreview-size-3) solid var(--hp-border-control-default);border-radius:var(--hp-radius-12);background:transparent;color:var(--hp-text-primary-default);font-weight:var(--hp-weight-strong)}
 .skill-store .store-cta{display:inline-flex;align-items:center;justify-content:center;gap:var(--hp-space-2);border:var(--ds-c-studio-localreview-size-3) solid currentColor;background:var(--hp-bg-paper-default);color:var(--hp-text-paper-default);font-size:var(--hp-font-caption)}
 .skill-store .store-cta .store-svg{inline-size:var(--hp-space-4);block-size:var(--hp-space-4)}
@@ -59,17 +61,17 @@ body:not(.vscode-light):not(.vscode-high-contrast-light):has(.skill-store){backg
 .skill-store .store-fm .store-meta{grid-column:auto;grid-row:auto}
 .skill-store .store-fart{display:grid;place-items:center}
 .skill-store .store-art{inline-size:100%;max-inline-size:var(--ds-c-studio-localreview-size-21);block-size:auto}
-.skill-store .store-art .glow{fill:var(--hp-bg-accent-default);opacity:.28}
-.skill-store .store-art .t{stroke:color-mix(in srgb,var(--hp-text-primary-default) 28%,transparent);stroke-width:1.2}
-.skill-store .store-art .layer-0 .t{fill:color-mix(in srgb,var(--hp-bg-accent-default) 16%,var(--ds-c-studio-skillstore-canvas-1))}
-.skill-store .store-art .layer-0 .l{fill:color-mix(in srgb,var(--hp-bg-accent-default) 10%,var(--ds-c-studio-skillstore-canvas-1))}
-.skill-store .store-art .layer-0 .r{fill:color-mix(in srgb,var(--hp-bg-accent-default) 7%,var(--ds-c-studio-skillstore-canvas-1))}
-.skill-store .store-art .layer-1 .t{fill:color-mix(in srgb,var(--hp-bg-accent-default) 22%,var(--ds-c-studio-skillstore-canvas-1))}
-.skill-store .store-art .layer-1 .l{fill:color-mix(in srgb,var(--hp-bg-accent-default) 14%,var(--ds-c-studio-skillstore-canvas-1))}
-.skill-store .store-art .layer-1 .r{fill:color-mix(in srgb,var(--hp-bg-accent-default) 10%,var(--ds-c-studio-skillstore-canvas-1))}
-.skill-store .store-art .layer-2 .t{fill:color-mix(in srgb,var(--hp-bg-accent-default) 34%,var(--ds-c-studio-skillstore-canvas-1))}
-.skill-store .store-art .layer-2 .l{fill:color-mix(in srgb,var(--hp-bg-accent-default) 20%,var(--ds-c-studio-skillstore-canvas-1))}
-.skill-store .store-art .layer-2 .r{fill:color-mix(in srgb,var(--hp-bg-accent-default) 14%,var(--ds-c-studio-skillstore-canvas-1))}
+.skill-store .store-art .glow{fill:color-mix(in srgb,var(--hp-bg-accent-default) 28%,transparent)}
+.skill-store .store-art .t{stroke:color-mix(in srgb,var(--hp-text-primary-default) 22%,transparent);stroke-width:1.5}
+.skill-store .store-art .layer-0 .t{fill:color-mix(in srgb,var(--hp-bg-accent-default) 6%,var(--hp-bg-panel-default))}
+.skill-store .store-art .layer-0 .l{fill:color-mix(in srgb,var(--hp-bg-accent-default) 4%,color-mix(in srgb,var(--hp-bg-panel-default) 60%,var(--ds-c-studio-skillstore-canvas-1)))}
+.skill-store .store-art .layer-0 .r{fill:color-mix(in srgb,var(--hp-bg-accent-default) 2%,color-mix(in srgb,var(--hp-bg-panel-default) 45%,var(--ds-c-studio-skillstore-canvas-1)))}
+.skill-store .store-art .layer-1 .t{fill:color-mix(in srgb,var(--hp-bg-accent-default) 12%,var(--hp-bg-panel-default))}
+.skill-store .store-art .layer-1 .l{fill:color-mix(in srgb,var(--hp-bg-accent-default) 6%,color-mix(in srgb,var(--hp-bg-panel-default) 75%,var(--ds-c-studio-skillstore-canvas-1)))}
+.skill-store .store-art .layer-1 .r{fill:color-mix(in srgb,var(--hp-bg-accent-default) 4%,color-mix(in srgb,var(--hp-bg-panel-default) 60%,var(--ds-c-studio-skillstore-canvas-1)))}
+.skill-store .store-art .layer-2 .t{fill:color-mix(in srgb,var(--hp-bg-accent-default) 22%,var(--hp-bg-panel-default))}
+.skill-store .store-art .layer-2 .l{fill:color-mix(in srgb,var(--hp-bg-accent-default) 12%,var(--hp-bg-panel-default))}
+.skill-store .store-art .layer-2 .r{fill:color-mix(in srgb,var(--hp-bg-accent-default) 8%,color-mix(in srgb,var(--hp-bg-panel-default) 80%,var(--ds-c-studio-skillstore-canvas-1)))}
 .skill-store .store-art .layer-3 .t{fill:var(--hp-bg-accent-default)}
 .skill-store .store-art .layer-3 .l{fill:color-mix(in srgb,var(--hp-bg-accent-default) 80%,var(--ds-c-studio-skillstore-canvas-1))}
 .skill-store .store-art .layer-3 .r{fill:color-mix(in srgb,var(--hp-bg-accent-default) 62%,var(--ds-c-studio-skillstore-canvas-1))}
@@ -87,7 +89,7 @@ body:not(.vscode-light):not(.vscode-high-contrast-light):has(.skill-store){backg
 .skill-store .store-slabel{margin:0 0 var(--hp-space-3);color:var(--hp-text-muted-default);font-size:var(--hp-font-caption);font-weight:var(--hp-weight-strong)}
 .skill-store .store-prose{margin:0;max-inline-size:calc(var(--ds-c-studio-localreview-size-33) * 2.1);font-size:var(--hp-font-body);line-height:var(--hp-leading-prose)}
 .skill-store .store-timeline{margin:0;padding:0;list-style:none;counter-reset:store-step}
-.skill-store .store-timeline > li{position:relative;display:flex;flex-direction:column;justify-content:center;min-height:var(--hp-control-lg);padding-block:var(--hp-space-2);padding-inline-start:calc(var(--hp-control-lg) + var(--hp-space-1));counter-increment:store-step;font-size:var(--hp-font-body);line-height:var(--hp-leading-label)}
+.skill-store .store-timeline > li{position:relative;display:flex;flex-direction:column;justify-content:center;min-height:var(--hp-control-lg);padding-block:var(--hp-space-2);padding-inline-start:var(--hp-control-lg);counter-increment:store-step;font-size:var(--hp-font-body);line-height:var(--hp-leading-label)}
 .skill-store .store-timeline > li::before{content:counter(store-step);position:absolute;inset-inline-start:0;inset-block-start:var(--hp-space-2);display:grid;place-items:center;inline-size:var(--hp-space-8);block-size:var(--hp-space-8);border-radius:var(--hp-radius-full);background:var(--hp-bg-app-default);box-shadow:inset 0 0 0 var(--ds-c-studio-localreview-size-3) color-mix(in srgb,var(--hp-bg-accent-default) 35%,transparent);color:var(--hp-text-accent-default);font-size:var(--hp-font-caption);font-weight:var(--hp-weight-strong)}
 .skill-store .store-timeline > li:not(:last-child)::after{content:"";position:absolute;inset-inline-start:var(--hp-space-4);inset-block:var(--hp-control-md) 0;inline-size:var(--ds-c-studio-localreview-size-3);background:var(--store-hair)}
 .skill-store .store-step-desc{color:var(--hp-text-muted-default);font-size:var(--hp-font-caption)}
