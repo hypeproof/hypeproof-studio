@@ -2265,7 +2265,7 @@ model only when the learner selects it for a message. Decisions: DEC-KNOW-R-003 
   specific rule, an `@media` rule, `outline: none !important` and a non-wrapping title injected and
   must catch each; NOT RUN without a browser, a failure under `FOCUS_REQUIRE_BROWSER=1`).
 
-## Activity home views (CGP-KNOW-R-002)
+## Context exclusion (AE-02 / AE-41, #555)
 
 `REQ-STUDIO-CONTEXT-EXCLUSION` (AE-02 / AE-41, #555, the `context` packet; depends on
 REQ-STUDIO-ACTIVITY-MATERIALS; first slice 2026-11-16): a 자료 **text file** that went with a message can be taken out of the
@@ -2291,6 +2291,8 @@ they were left out.
 - **Evidence.** `test/context-exclusion.smoke.mjs` covers the pure rules, the list, the SDK prompt and the SX audit.
   `test/context-exclusion-host.smoke.mjs` runs on the real provider with a coach that quotes what it read, and covers a reopen,
   another folder, forged text and the verbatim learner messages and goal.
+
+## Activity home views (CGP-KNOW-R-002)
 
 `REQ-STUDIO-ACTIVITY-HOME` (CGP-KNOW-R-002 / REQ-KNOW-02, CGP-KNOW-002, P2, PI#1; depends on
 REQ-STUDIO-TASK-WORKSPACE and REQ-STUDIO-ACTIVITY-MATERIALS; built 2026-10-25): the activity home

@@ -8472,6 +8472,51 @@
       ]
     },
     {
+      "id": "ST-REQ-CONTEXT-EXCLUSION",
+      "stage": "requirement",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-ACTIVITY-MATERIALS"
+      ],
+      "sources": [
+        {
+          "path": "docs/studio-requirements.md",
+          "section": "## Context exclusion (AE-02 / AE-41, #555)"
+        }
+      ]
+    },
+    {
+      "id": "ST-IMP-CONTEXT-EXCLUSION",
+      "stage": "implementation",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-CONTEXT-EXCLUSION",
+        "ST-IMP-ACTIVITY-MATERIALS"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/src/contextExclusion.ts"
+        }
+      ]
+    },
+    {
+      "id": "ST-TEST-CONTEXT-EXCLUSION",
+      "stage": "test",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-CONTEXT-EXCLUSION",
+        "ST-IMP-CONTEXT-EXCLUSION"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/test/context-exclusion.smoke.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/context-exclusion-host.smoke.mjs"
+        }
+      ]
+    },
+    {
       "id": "ST-IMP-OFFLINE-BANNER",
       "stage": "implementation",
       "owner": "jayleekr",
