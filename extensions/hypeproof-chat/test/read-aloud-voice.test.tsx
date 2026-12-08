@@ -109,7 +109,9 @@ const radios = () => all((e) => e.localName === "input" && e.getAttribute("type"
 const rowLabels = () => all((e) => (e.getAttribute("class") ?? "") === "hps-voice-choice-row").map((r) => r.findAll((e) => e.localName === "label")[0].textContent.trim());
 const previews = () => all((e) => (e.getAttribute("class") ?? "").includes("hps-voice-preview"));
 const fire = (target: El, type: string) => target.dispatchEvent({ type, bubbles: true, cancelable: true, defaultPrevented: false, timeStamp: Date.now(), preventDefault() { /* */ }, stopPropagation() { /* */ } });
-const choose = (i: number) => act(() => { const r = radios()[i]; r.checked = true; fire(r, "click"); fire(r, "input"); fire(r, "change"); });
+// A browser reflects the `type` attribute to the property; mini-dom does not, and React 18 sets `type` only as an attribute,
+// so its change plugin would not see a radio. Reflect it, then click as a browser does (checked first, then the click).
+const choose = (i: number) => act(() => { const r = radios()[i] as El & { type?: string }; r.type = "radio"; r.checked = true; fire(r, "click"); });
 const choiceHint = () => all((e) => (e.getAttribute("class") ?? "").includes("hps-voice-choice-hint"))[0]?.textContent ?? null;
 const ENHANCED = [...PREMIUM, ko("Yuna", "com.apple.voice.enhanced.ko-KR.Yuna"), ko("Grandma (Korean (South Korea))", "com.apple.eloquence.ko-KR.Grandma")];
 // The App sets the prefs from the host's config each render; the test plays the host's echo by hand.

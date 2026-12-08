@@ -122,7 +122,7 @@
 .hps-voice-choice-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--hp-space-2) var(--hp-space-3); min-width: 0; }
 .hps-voice-choice-row label { flex: 1 1 auto; min-width: 0; min-block-size: var(--hp-control-min); overflow-wrap: anywhere; word-break: keep-all; }
 .hps-voice-preview {
-  flex: none; min-block-size: var(--hp-control-min); min-inline-size: var(--hp-control-min); padding-block: 0; padding-inline: var(--hp-space-3);
+  flex: none; display: inline-flex; align-items: center; gap: var(--hp-space-2); min-block-size: var(--hp-control-min); min-inline-size: var(--hp-control-min); padding-block: 0; padding-inline: var(--hp-space-3);
   border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-8);
   background: transparent; color: var(--hp-text-primary-default); font: inherit; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); cursor: pointer;
   transition: background-color var(--hp-dur-press) var(--hp-ease);

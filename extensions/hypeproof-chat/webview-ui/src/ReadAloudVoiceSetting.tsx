@@ -13,6 +13,7 @@
 // - A native radio group in a fieldset: arrow keys move the choice, Tab reaches each 들어 보기, and every target is 44px.
 import { useContext, useEffect, useId, useState, useSyncExternalStore } from "react";
 import { hubFor, chooseReadAloudVoice, SpeechEnvContext } from "./ReadAloudButton";
+import { ChatIcon } from "./ChatDetails";
 import { useVoice } from "./VoiceProvider";
 import { windowOutputMute } from "../../src/voiceOutputMute";
 import type { KoreanVoiceChoice, ReadAloud } from "../../src/voiceReadAloud";
@@ -89,7 +90,7 @@ function ReadAloudVoiceRow({ hub, chosen }: { hub: ReadAloud; chosen: string | n
             <button type="button" className="hps-voice-preview" aria-pressed={playing} disabled={muted}
               aria-label={`${label} ${playing ? READ_ALOUD_VOICE_PREVIEW_STOP : READ_ALOUD_VOICE_PREVIEW}${muted ? `, ${OUTPUT_OFF}` : ""}`}
               onClick={() => preview(c)}>
-              <span aria-hidden="true">{playing ? "■" : "▶"}</span> <span>{playing ? READ_ALOUD_VOICE_PREVIEW_STOP : READ_ALOUD_VOICE_PREVIEW}</span>
+              <ChatIcon kind={playing ? "stop" : "play"} size={16} /><span>{playing ? READ_ALOUD_VOICE_PREVIEW_STOP : READ_ALOUD_VOICE_PREVIEW}</span>
             </button>
           </div>
         );
