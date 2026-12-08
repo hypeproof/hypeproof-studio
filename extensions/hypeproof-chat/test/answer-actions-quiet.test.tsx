@@ -135,9 +135,12 @@ async function test_tc_0518_lesson_older_reply_preview_and_retry_are_quiet_lates
   const group = (id: string) => {
     const msg = byClass('hps-msg').find((e: any) => e.getAttribute('data-message-id') === id);
     assert.ok(msg, `lesson reply ${id} is on screen`);
-    return msg.findAll((e: any) => has(e, 'hps-msg-role-actions'))[0] ?? null;
+    // An older reply wraps its header actions in the quiet group; the latest reply keeps them straight in the header.
+    return msg.findAll((e: any) => has(e, 'hps-msg-role-actions'))[0] ?? msg.findAll((e: any) => has(e, 'hps-msg-role'))[0] ?? null;
   };
+  const quietInside = (id: string) => byClass('hps-msg').find((e: any) => e.getAttribute('data-message-id') === id).findAll((e: any) => quiet(e)).length;
   const older = group('la0'), latest = group('la1');
+  assert.equal(quietInside('la1'), 0, 'nothing in the latest lesson reply is quiet');
   assert.ok(older && latest, 'both lesson replies keep their header actions');
   for (const [name, row] of [['older', older], ['latest', latest]] as const) {
     assert.ok(buttons(row).some((b: any) => has(b, 'hps-msg-run')), `${name} lesson reply offers 미리보기`);
@@ -151,6 +154,7 @@ async function test_tc_0518_lesson_older_reply_preview_and_retry_are_quiet_lates
   await send({ type: 'streamChunk', streamId: 'l2', delta: page });
   await send({ type: 'streamEnd', streamId: 'l2' });
   assert.ok(quiet(group('la1')) && !quiet(group('la2')), 'after a new lesson reply: the previous one is quiet, the new one shown');
+  assert.equal(quietInside('la2'), 0, 'nothing in the new latest lesson reply is quiet');
 }
 
 async function main() {

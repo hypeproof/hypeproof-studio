@@ -73,7 +73,9 @@ try{
   await send({type:'config',config:chatConfig(3)});
   const page='```html\n<!doctype html><html><body>수업 화면</body></html>\n```';
   await send({type:'history',messages:[{id:'lu0',role:'user',content:'첫 화면을 만들어 주세요',createdAt:1},{id:'la0',role:'assistant',content:page,createdAt:2},{id:'lu1',role:'user',content:'다시 만들어 주세요',createdAt:3},{id:'la1',role:'assistant',content:page,createdAt:4}]});
-  const ltag=`lesson-${tag}`,header='.hps-msg-role-actions';
+  const ltag=`lesson-${tag}`,header='.hps-msg-role';
+  assert.ok(await b.evaluate(`!!document.querySelector('[data-message-id="la0"] .hps-msg-role-actions.hps-answer-actions-quiet')`),`${ltag}: the older lesson reply's header actions are in a quiet group`);
+  assert.ok(await b.evaluate(`!document.querySelector('[data-message-id="la1"] .hps-answer-actions-quiet')`),`${ltag}: nothing in the latest lesson reply is quiet`);
   for(const id of ['la0','la1'])for(const cls of ['hps-msg-run','hps-msg-retry'])assert.ok(await b.evaluate(`!!document.querySelector('[data-message-id="${id}"] ${header} .${cls}')`),`${ltag}: ${id} offers ${cls}`);
   await shot(`after-${ltag}`);
   const lolder=await seen('la0',header);assert.ok(lolder&&lolder.length>=2&&lolder.every(v=>v===0),`${ltag}: older lesson reply's 미리보기 and 다시 받기 are invisible at rest (${lolder})`);

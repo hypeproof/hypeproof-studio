@@ -3633,22 +3633,8 @@ function MessageItem({
     message.content.length > 0 &&
     (!personal || (isLatest && !freeSeat));
   const retryPrompt = canRetry ? userPromptBefore(messages, message.id) : null;
-
-  return (
-    // CGP-CHAT-R-026 — data-message-id is the task-search jump target.
-    <div className={`hps-msg hps-msg-${message.role}${personal && isStreamingThis ? ' hps-msg-live' : ''}`} data-message-id={message.id} {...(quotable ? { [QUOTE_ROW_ATTR]: message.id } : {})} {...(message.role === 'user' ? { [MY_QUESTION_ATTR]: message.id } : {})}>
-      <div className={personal ? "hps-msg-role hps-sr-only" : "hps-msg-role"}>
-        {/*
-          * #747 (AE-08) — if a stored name exists, use **that**. If not (rows from
-          * before this change, a bubble still streaming) it falls back to the live name.
-          * Re-resolving here would make the past change along the moment the name changes.
-          */}
-        {/* Personal chat: the speaker is read out, not drawn — the bubble and the column already
-            say who is speaking, and a label on some turns but not others read as inconsistent. */}
-        <span>{message.role === "user" ? "나" : message.assistantName ?? coachName}</span>
-        {/* REQ-0518 — a lesson answer's actions sit in this header: on an older reply they are drawn only on
-            hover or focus, like the personal action row; they stay in the tab order and the accessibility tree. */}
-        {!personal && message.role === "assistant" && <div className={isLatest ? "hps-msg-role-actions" : "hps-msg-role-actions hps-answer-actions-quiet"}>
+  // A lesson answer's header actions (Run · 다시 받기 · extras).
+  const headerActions = <>
         {renderable && (
           <button
             className="hps-msg-run"
@@ -3669,7 +3655,24 @@ function MessageItem({
           </button>
         )}
         {!isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
-        </div>}
+  </>;
+
+  return (
+    // CGP-CHAT-R-026 — data-message-id is the task-search jump target.
+    <div className={`hps-msg hps-msg-${message.role}${personal && isStreamingThis ? ' hps-msg-live' : ''}`} data-message-id={message.id} {...(quotable ? { [QUOTE_ROW_ATTR]: message.id } : {})} {...(message.role === 'user' ? { [MY_QUESTION_ATTR]: message.id } : {})}>
+      <div className={personal ? "hps-msg-role hps-sr-only" : "hps-msg-role"}>
+        {/*
+          * #747 (AE-08) — if a stored name exists, use **that**. If not (rows from
+          * before this change, a bubble still streaming) it falls back to the live name.
+          * Re-resolving here would make the past change along the moment the name changes.
+          */}
+        {/* Personal chat: the speaker is read out, not drawn — the bubble and the column already
+            say who is speaking, and a label on some turns but not others read as inconsistent. */}
+        <span>{message.role === "user" ? "나" : message.assistantName ?? coachName}</span>
+        {/* REQ-0518 — a lesson answer's actions sit in this header: on an older reply they are drawn only on
+            hover or focus, like the personal action row; they stay in the tab order and the accessibility tree.
+            Only an older reply gets the wrapper: the latest reply's header is drawn exactly as before. */}
+        {!personal && message.role === "assistant" && (isLatest ? headerActions : <div className="hps-msg-role-actions hps-answer-actions-quiet">{headerActions}</div>)}
       </div>
       {personal && message.role === 'user' && message.toolMode === 'web-search' && <span className="hps-user-tool"><ChatIcon kind="globe" /> 웹 검색 요청</span>}
       {message.role === 'user' && editing && onCancelEdit && onSaveEdit ? <EditPrompt
