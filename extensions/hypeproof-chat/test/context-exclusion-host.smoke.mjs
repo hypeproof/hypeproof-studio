@@ -263,11 +263,12 @@ await t("#2561: the personal continuation hands over the same replay — A is no
   // The handoff is offered on the open free seat only; the guards are the real ones, made true here.
   // The real guards are made true for the press only; the class seat comes back after it, so the 자료 list keeps working.
   const open = async () => {
-    const seat = f.h.cachedProfile, context = f.h.context;
-    Object.assign(f.h, { cachedProfile: { activity_kind: "trial", profile_id: "studio-open-trial" }, endCardOfferToken: "offer",
-      currentTaskStore: () => ({ getView: () => ({ activeTaskId: "task-a" }) }), retryMessages: () => [], personalContinuationPane: undefined });
-    f.h.context = { ...context, subscriptions: [], secrets: { get: async () => "offer" } };
-    try { await f.h.openPersonalClaude("다음에 뭐 해?"); } finally { f.h.cachedProfile = seat; f.h.context = context; }
+    const press = { cachedProfile: { activity_kind: "trial", profile_id: "studio-open-trial" }, endCardOfferToken: "offer",
+      currentTaskStore: () => ({ getView: () => ({ activeTaskId: "task-a" }) }), retryMessages: () => [], personalContinuationPane: undefined,
+      context: { ...f.h.context, subscriptions: [], secrets: { get: async () => "offer" } } };
+    const had = Object.fromEntries(Object.keys(press).map((k) => [k, [Object.prototype.hasOwnProperty.call(f.h, k), f.h[k]]]));
+    Object.assign(f.h, press);
+    try { await f.h.openPersonalClaude("다음에 뭐 해?"); } finally { for (const [k, [own, v]] of Object.entries(had)) { if (own) f.h[k] = v; else delete f.h[k]; } }
     return f.handoffs.at(-1);
   };
   const before = await open();
