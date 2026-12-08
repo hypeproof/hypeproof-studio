@@ -66,6 +66,15 @@ export interface StoreInstallView {
   first_run_at: number | null;
   refundable: boolean;
   refund_until: number | null;
+  /** #4636 Phase 1: false when the author kept a free skill from leaving the store as a file (installers only). */
+  export_allowed?: boolean;
+}
+/** #4636 Phase 1: a free skill as one Markdown file, for its author or an installer (`GET /v1/store/items/:id/export`). */
+export interface StoreExportView {
+  item_id: string;
+  version: number;
+  filename: string;
+  markdown: string;
 }
 /** One of the buyer's own purchases, refunded ones included (#3774). */
 export interface StoreBuyerOrderView {
@@ -194,5 +203,6 @@ export type StoreRequest =
   | { type: "storeOverlayClose" }
   | { type: "storeOverlaySave"; itemId: string; steps: Record<string, StoreOverlaySpec> }
   | { type: "storeAdapt"; itemId: string; text: string }
-  | { type: "storeUpdate"; itemId: string; consent?: boolean };
+  | { type: "storeUpdate"; itemId: string; consent?: boolean }
+  | { type: "storeExport"; itemId: string };
 export type StoreHostMessage = { type: "storeState"; state: StoreState } | { type: "storeDraftBody"; body: string };

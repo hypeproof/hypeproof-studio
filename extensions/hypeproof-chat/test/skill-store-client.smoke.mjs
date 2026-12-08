@@ -152,3 +152,33 @@ console.log('PASS identity notice without a fresh seller view names no amount');
   }
   console.log('PASS receipt opens only an https gateway page');
 }
+
+// #4636 Phase 1: a free skill's Markdown export. The App takes only the item it asked for, and the file name the
+// Service suggests is reduced to one plain .md name (never a folder path). A refusal keeps the Service's reason.
+{
+  const ID = 'ski_' + 'f'.repeat(32);
+  const md = '---\ntitle: "교류 증명"\n---\n\n지침';
+  const { c, calls } = client(() => [200, { item_id: ID, version: 3, filename: '교류-증명.md', markdown: md }]);
+  assert.deepEqual(await c.exportMarkdown(ID), { item_id: ID, version: 3, filename: '교류-증명.md', markdown: md });
+  assert.equal(calls[0].url, `https://service.test/v1/store/items/${ID}/export`);
+  assert.equal(calls[0].method, 'GET');
+  assert.equal(calls[0].headers.authorization, 'Bearer acct-token');
+  for (const [suggested, expected] of [['../../.ssh/authorized_keys', 'authorized_keys.md'], ['C:\\Users\\x\\a.md', 'a.md'], ['a<b>:"c|?*.md', 'abc.md'], ['..', 'skill.md'], [undefined, 'skill.md'], ['  .hidden.md ', 'hidden.md']]) {
+    const r = client(() => [200, { item_id: ID, version: 1, filename: suggested, markdown: md }]);
+    assert.equal((await r.c.exportMarkdown(ID)).filename, expected, String(suggested));
+  }
+  for (const body of [{ item_id: 'ski_other', version: 1, filename: 'x.md', markdown: md }, { item_id: ID, version: 1, filename: 'x.md', markdown: '' }, { item_id: ID, version: 1, filename: 'x.md' }, { item_id: ID, filename: 'x.md', markdown: md }]) {
+    const bad = client(() => [200, body]);
+    await assert.rejects(bad.c.exportMarkdown(ID), (e) => e.code === 'invalid_response', JSON.stringify(body));
+  }
+  for (const [code, message] of [['export_paid_item', '유료 스킬은 .md로 내보낼 수 없어요.'], ['export_not_allowed', '작성자가 내보내기를 막아 둔 스킬이에요.'], ['export_forbidden', '내가 만들었거나 설치한 무료 스킬만 내보낼 수 있어요.']]) {
+    const refused = client(() => [403, { error: code }]);
+    const error = await refused.c.exportMarkdown(ID).catch((e) => e);
+    assert.equal(error.code, code);
+    assert.equal(s.storeErrorMessage(error), message);
+  }
+  const signedOut = client(() => [200, {}], null);
+  await assert.rejects(signedOut.c.exportMarkdown(ID), (e) => e.code === 'account_required');
+  assert.equal(signedOut.calls.length, 0, 'signed out: nothing is asked');
+  console.log('PASS export: only the asked item, a plain .md name, the Service reason on refusal');
+}

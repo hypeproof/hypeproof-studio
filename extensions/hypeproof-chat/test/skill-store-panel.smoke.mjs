@@ -18,12 +18,13 @@ const commands = new Map(); const panels = [];
 globalThis.__vscodeStub = {
   __commands: commands, __panels: panels,
   ViewColumn: { Active: -1 },
-  Uri: { joinPath: (...p) => ({ path: p.map(String).join('/') }), parse: (s) => ({ toString: () => s }) },
+  Uri: { joinPath: (...p) => ({ path: p.map((x) => (typeof x === 'string' ? x : x.path)).join('/') }), file: (p) => ({ path: p }), parse: (s) => ({ toString: () => s }) },
   env: { machineId: 'machine-1', opened: [], async openExternal(u) { this.opened.push(String(u)); return true; } },
-  workspace: { getConfiguration: () => ({ get: (_k, d) => 'https://service.test/v1' }) },
+  workspace: { getConfiguration: () => ({ get: (_k, d) => 'https://service.test/v1' }), workspaceFolders: [{ uri: { path: '/work' } }], written: [], fs: { async writeFile(uri, bytes) { globalThis.__vscodeStub.workspace.written.push({ path: uri.path, text: new TextDecoder().decode(bytes) }); } } },
   commands: { registerCommand: (id, fn) => { commands.set(id, fn); return { dispose() {} }; }, executeCommand: async () => {} },
   window: {
     showInformationMessage: async () => undefined, showWarningMessage: async () => undefined,
+    saveDialogs: [], saveAnswer: undefined, async showSaveDialog(o) { this.saveDialogs.push(o); return this.saveAnswer; },
     createWebviewPanel: () => {
       const p = { posted: [], handler: null, webview: { html: '', postMessage: async (m) => { p.posted.push(JSON.parse(JSON.stringify(m))); return true; }, onDidReceiveMessage: (h) => { p.handler = h; } },
         reveal() {}, onDidChangeViewState() {}, onDidDispose(h) { p.disposeHandler = h; } };
@@ -60,6 +61,9 @@ globalThis.fetch = async (url, init = {}) => {
   if (path === '/identity/start') return reply(201, { session_id: 'idv_' + 'd'.repeat(32), verify_url: 'https://service.test/v1/store/identity/verify?session=idv_' + 'd'.repeat(32), sandbox: true });
   if (path.startsWith('/identity/idv_')) { identityPolls++; if (identityPolls >= 2) sellerUnverified = false; return reply(200, { state: identityPolls >= 2 ? 'verified' : 'pending' }); }
   if (path === '/seller/payout-account') return reply(200, { masked: '국민은행 ****9012', holder: 'self', holder_check: 'sandbox_matched', linked_adult_required: false, updated_at: 1 });
+  // #4636 Phase 1 export: the free item answers its Markdown; a paid one is refused by the Service.
+  if (path === '/items/ski_free/export') return reply(200, { item_id: 'ski_free', version: 2, filename: '../교류 증명.md', markdown: '---\ntitle: "교류 증명"\n---\n\n지침' });
+  if (path === '/items/ski_paid/export') return reply(403, { error: 'export_paid_item' });
   return reply(404, { error: 'not_found' });
 };
 
@@ -196,4 +200,35 @@ assert.equal(refused.seller.course_blocked, true);
 assert.equal(refused.error, undefined);
 assert.equal(refused.busy, false);
 console.log('PASS course block: a refused publish shows the block view');
+
+// #4636 Phase 1: 「.md로 내보내기」 asks the Service first, then saves only where the user picks.
+{
+  const win = stubModule.window, ws = stubModule.workspace;
+  const lastState = () => panel2.posted.filter((m) => m.type === 'storeState').at(-1).state;
+  // Cancelled save dialog: nothing written, nothing announced.
+  win.saveAnswer = undefined;
+  await panel2.handler({ type: 'storeExport', itemId: 'ski_free' });
+  await settle();
+  assert.equal(win.saveDialogs.length, 1);
+  assert.equal(win.saveDialogs[0].defaultUri.path, '/work/교류 증명.md', 'the suggested name loses its folder part');
+  assert.deepEqual(win.saveDialogs[0].filters, { Markdown: ['md'] });
+  assert.equal(ws.written.length, 0);
+  assert.equal(lastState().busy, false);
+  assert.equal(lastState().notice, undefined);
+  // Picked a file: exactly the Service's Markdown goes there.
+  win.saveAnswer = { path: '/picked/my-skill.md' };
+  await panel2.handler({ type: 'storeExport', itemId: 'ski_free' });
+  await settle();
+  assert.deepEqual(ws.written, [{ path: '/picked/my-skill.md', text: '---\ntitle: "교류 증명"\n---\n\n지침' }]);
+  assert.equal(lastState().notice, '「my-skill.md」로 내보냈어요. 다른 AI 도구에서도 열어 쓸 수 있어요.');
+  // Refused (paid): the Service's reason, no dialog, no file.
+  const dialogs = win.saveDialogs.length;
+  await panel2.handler({ type: 'storeExport', itemId: 'ski_paid' });
+  await settle();
+  assert.equal(win.saveDialogs.length, dialogs, 'no save dialog for a refused export');
+  assert.equal(ws.written.length, 1);
+  assert.equal(lastState().error, '유료 스킬은 .md로 내보낼 수 없어요.');
+  assert.equal(lastState().busy, false);
+  console.log('PASS export: Service first, then the picked file only; a refusal writes nothing');
+}
 rmSync(dir, { recursive: true, force: true });

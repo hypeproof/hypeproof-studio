@@ -249,7 +249,7 @@ function MineInstalls({ state, busy, send }: { state: StoreState; busy: boolean;
   const [reporting, setReporting] = useState<string | undefined>();
   const [reason, setReason] = useState("");
   if (!state.installs.length) return <p>아직 설치한 스킬이 없어요.</p>;
-  // One row per install: 실행 is the primary action, 내 방식으로 바꾸기 the secondary one, 신고 sits in the ⋯ menu.
+  // One row per install: 실행 is the primary action, 내 방식으로 바꾸기 and .md로 내보내기 (#4636, free only) the secondary ones, 신고 sits in the ⋯ menu.
   return <section aria-label="내 스킬"><div className="store-rows">{state.installs.map(i => { const steps = i.public?.steps ?? []; return <article key={i.item_id} className="store-card store-row" aria-label={i.title}>
     <span className="store-ico"><Icon name={itemIcon(steps.flatMap(s => s.connections.map(c => c.id)), steps.length)} /></span>
     <div className="store-row-main"><h3 className="store-ctitle">{i.title}</h3><p className="store-cdesc">{i.summary}</p>
@@ -260,6 +260,7 @@ function MineInstalls({ state, busy, send }: { state: StoreState; busy: boolean;
     <div className="store-actions">
       {i.runnable && <button className="store-cta" disabled={busy} onClick={() => send({ type: "storeRun", itemId: i.item_id })}><Icon name="play" />실행</button>}
       {i.runnable && state.overlay?.item_id !== i.item_id && <button disabled={busy} onClick={() => send({ type: "storeOverlayOpen", itemId: i.item_id })}>내 방식으로 바꾸기</button>}
+      {i.price_krw === 0 && i.export_allowed !== false && <button className="store-export" disabled={busy} onClick={() => send({ type: "storeExport", itemId: i.item_id })}><Icon name="down" />{STORE_COPY.exportButton}</button>}
       <details className="store-menu"><summary aria-label={`${i.title} 더 보기`}>⋯</summary><div className="store-menu-panel">
         {reporting === i.item_id
           ? <><label>신고 이유<textarea value={reason} maxLength={500} onChange={e => setReason(e.target.value)} /></label><button disabled={busy || !reason.trim()} onClick={() => { send({ type: "storeReport", itemId: i.item_id, reason }); setReporting(undefined); setReason(""); }}>신고 보내기</button></>
@@ -421,7 +422,8 @@ function Settlement({ s, busy, send }: { s: StoreSellerView; busy: boolean; send
     {s.sales.length ? <table><thead><tr><th>스킬</th><th>판매가</th><th>결제 수수료(예상)</th><th>내 몫 (80%)</th><th>상태</th><th>정책</th></tr></thead>
       <tbody>{s.sales.map(x => <tr key={x.order_id}><td>{x.title}</td><td>{won(x.gross)}</td><td>{won(x.pg_fee)}</td><td>{won(x.seller)}</td><td>{SALE_STATUS[x.status] ?? x.status}</td><td>{x.policy_version}</td></tr>)}</tbody></table>
       : <p>아직 판매가 없어요.</p>}
-    {s.items.length > 0 && <><h3>내 스토어</h3><ul>{s.items.map(i => <li key={i.id}>{i.title} · {i.price_krw ? won(i.price_krw) : "무료"} · {s.course_blocked ? STORE_COPY.courseBlockedItem : i.status === "listed" ? STORE_COPY.listed : i.status === "review" ? "검토 대기" : "내려감"}</li>)}</ul></>}
+    {s.items.length > 0 && <><h3>내 스토어</h3><ul className="store-listings">{s.items.map(i => <li key={i.id}>{i.title} · {i.price_krw ? won(i.price_krw) : "무료"} · {s.course_blocked ? STORE_COPY.courseBlockedItem : i.status === "listed" ? STORE_COPY.listed : i.status === "review" ? "검토 대기" : "내려감"}
+      {i.price_krw === 0 && <>{" "}<button className="store-export" disabled={busy} onClick={() => send({ type: "storeExport", itemId: i.id })}><Icon name="down" />{STORE_COPY.exportButton}</button></>}</li>)}</ul></>}
   </section>;
 }
 
