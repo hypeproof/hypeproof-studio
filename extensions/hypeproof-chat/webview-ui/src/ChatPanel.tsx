@@ -137,6 +137,7 @@ import { DataDeletionRequest } from "./DataDeletionRequest";
 import { TaskMemorySwitches } from "./TaskMemorySwitches";
 import { LessonTip, LessonTipsOffNote, LessonTipsSetting } from "./LessonTip";
 import { MicInputSetting } from "./MicInputSetting";
+import { ReadAloudVoiceSetting } from "./ReadAloudVoiceSetting";
 import { VoiceEarcons, VoiceSoundsSetting } from "./VoiceEarcons";
 import { WhatsNewPanel, WhatsNewSheet, useWhatsNew } from "./WhatsNew";
 import { LESSON_TIP_STATE_KEY, lessonTipFor, prefillWithTip, readDismissed, withDismissed } from "./lessonTipModel";
@@ -2864,6 +2865,8 @@ export function ChatPanel(props: Props) {
         {!props.instructor && !!config.profile?.lesson && <LessonTipsSetting on={config.lessonTips !== false} onChange={(on) => { setTipsOffNote(false); postToHost({ type: "setLessonTips", on }); }} />}
         {/* CGP-VOICE-R-019 — which microphone dictation records from; drawn only where dictation is served. */}
         <MicInputSetting />
+        {/* 읽어 주기 목소리 (Jay, 2026-11-16) — which installed Korean voice reads answers; drawn only where read-aloud is served. */}
+        <ReadAloudVoiceSetting chosen={config.readAloudVoice ?? null} />
         {/* CGP-VOICE-R-018 — this seat's start and end sounds; drawn only where dictation is served. */}
         {!props.instructor && <VoiceSoundsSetting on={config.voiceSounds === true} onChange={(on) => postToHost({ type: "setVoiceSounds", on })} />}
         {/* CGP-SHELL-R-003 — the update state of a frozen cohort: who decided and until when. Read-only, nothing to press. */}
@@ -2895,6 +2898,8 @@ export function ChatPanel(props: Props) {
         </fieldset>
         {/* CGP-VOICE-R-019 — which microphone dictation records from; drawn only where dictation is served, while open. */}
         <MicInputSetting open={preferencesOpen} />
+        {/* 읽어 주기 목소리 (Jay, 2026-11-16) — drawn only where read-aloud is served, while open. */}
+        <ReadAloudVoiceSetting open={preferencesOpen} chosen={config.readAloudVoice ?? null} />
         {/* CGP-VOICE-R-018 — this seat's start and end sounds; drawn only where dictation is served, while open. */}
         {!props.instructor && <VoiceSoundsSetting open={preferencesOpen} on={config.voiceSounds === true} onChange={(on) => postToHost({ type: "setVoiceSounds", on })} />}
         {/* CGP-KNOW-D-022 — the same read-only state line, with the folder, in the settings dialog. */}
