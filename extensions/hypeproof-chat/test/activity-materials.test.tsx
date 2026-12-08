@@ -12,7 +12,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { MaterialsChips, MaterialsPanel } from "../webview-ui/src/MaterialsPanel";
 import { ChatPanel } from "../webview-ui/src/ChatPanel";
-import { MATERIALS_COPY, type MaterialsView } from "../src/activityMaterialsView";
+import { CONTEXT_EXCLUSION_COPY, MATERIALS_COPY, type MaterialsView } from "../src/activityMaterialsView";
 import type { ChatConfig } from "../src/protocol";
 
 const posted = (globalThis as unknown as { __posted: Record<string, unknown>[] }).__posted;
@@ -216,6 +216,27 @@ t("#2641: a file over the cap is never read; the host gets only its name and siz
   const big: FakeFile = { name: "큰 파일.md", size: 100 * 1024 + 1, type: "text/markdown", arrayBuffer: () => { throw new Error("the bytes were read"); } };
   await act(async () => { c.dispatchEvent(drag("drop", [big])); await settle(); });
   eq(drops().map((m) => [m.name, m.size, m.base64]), [["큰 파일.md", 100 * 1024 + 1, ""]], "name and size only");
+  await act(async () => { root.unmount(); });
+});
+
+t("AE-02 (#555): a sent text file offers 이후 대화에서 빼기 with its note; once out it reads 대화에서 뺌, offers 다시 넣기 and cannot be selected", async () => {
+  const root = await mountPanel();
+  const sent = item({ id: "ai:자료/내 메모.md", title: "내 메모.md", detail: "자료/내 메모.md", origin: "ai", originLabel: "AI", excludable: true });
+  const out = item({ id: "me:cccccccccccc", title: "계획.md", detail: "자료/계획.md", excludable: true, excluded: true });
+  await hostSays({ type: "materialsState", view: { ...VIEW, items: [VIEW.items[0], VIEW.items[2], sent, out] } });
+  const excludeBtns = all((e) => e.localName === "button" && e.getAttribute("data-material-exclude") === "exclude");
+  eq(excludeBtns.map((b) => b.textContent), [CONTEXT_EXCLUSION_COPY.exclude], "only the sent text file offers it; the note and the address do not");
+  const hintId = excludeBtns[0].getAttribute("aria-describedby") ?? "";
+  ok(hintId && !/\s/.test(hintId), "the description id has no whitespace, although the material id holds a space");
+  const hint = all((e) => e.getAttribute("id") === hintId);
+  eq(hint.map((e) => e.textContent), [CONTEXT_EXCLUSION_COPY.excludeHint], "it points at the note said before the press");
+  await act(async () => { excludeBtns[0].dispatchEvent(ev("click")); });
+  const asked = last("materialExclude") as Record<string, unknown> | undefined;
+  eq([asked?.id, asked?.excluded, asked?.scope], ["ai:자료/내 메모.md", true, VIEW.scope], "the host is asked; it decides");
+  await hostSays({ type: "materialsState", view: { ...VIEW, items: [VIEW.items[0], VIEW.items[2], sent, out] }, requestId: asked?.requestId });
+  const row = all((e) => e.localName === "li").find((li) => li.textContent.includes("계획.md"))!;
+  ok(row.textContent.includes(`${CONTEXT_EXCLUSION_COPY.excludedBadge} · ${CONTEXT_EXCLUSION_COPY.excludedNote}`), "the excluded row says it is out and that nothing was deleted");
+  eq(row.findAll((e) => e.localName === "button").map((b) => b.textContent), [CONTEXT_EXCLUSION_COPY.include, "목록에서 빼기"], "다시 넣기 instead of 이번 질문에 넣기");
   await act(async () => { root.unmount(); });
 });
 
