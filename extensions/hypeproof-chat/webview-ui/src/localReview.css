@@ -7,10 +7,10 @@
  * their own background so the theme's text colours stay readable. Layout only: every rule and string is the
  * Service's (SkillStore.tsx). */
 .skill-store{--store-hair:color-mix(in srgb,var(--hp-text-primary-default) 8%,transparent);--store-fill:color-mix(in srgb,var(--hp-text-primary-default) 4%,transparent);--store-fill-2:color-mix(in srgb,var(--hp-text-primary-default) 2%,transparent);--store-glow:color-mix(in srgb,var(--hp-bg-accent-default) 14%,transparent);--store-lime:color-mix(in srgb,var(--hp-bg-accent-default) 25%,transparent);max-inline-size:none;margin:0;padding:0;color:var(--hp-text-primary-default)}
-body:has(.skill-store){padding:0}
+html[data-surface="skill-store"] body{padding:0}
 /* styles.css paints html, body and #root with the sidebar colour; the store paints the page once, on html. */
-html:has(.skill-store) body,#root:has(.skill-store){background:transparent}
-html:has(body:not(.vscode-light):not(.vscode-high-contrast-light) .skill-store){background:radial-gradient(ellipse at 72% 0%,color-mix(in srgb,var(--hp-bg-accent-default) 11%,transparent),transparent 55%) fixed,linear-gradient(180deg,var(--ds-c-studio-skillstore-canvas-1),var(--ds-c-studio-skillstore-canvas-2)) fixed}
+html[data-surface="skill-store"] body,html[data-surface="skill-store"] #root{background:transparent}
+html[data-surface="skill-store"]:has(body:not(.vscode-light):not(.vscode-high-contrast-light)){background:radial-gradient(ellipse at 72% 0%,color-mix(in srgb,var(--hp-bg-accent-default) 11%,transparent),transparent 55%) fixed,linear-gradient(180deg,var(--ds-c-studio-skillstore-canvas-1),var(--ds-c-studio-skillstore-canvas-2)) fixed}
 .skill-store .store-svg{inline-size:var(--hp-space-5);block-size:var(--hp-space-5);flex:none}
 .skill-store .store-banner{display:flex;align-items:center;gap:var(--hp-space-2);margin:0;padding-block:var(--hp-space-2);padding-inline:var(--hp-control-lg);border:0;border-block-end:var(--ds-c-studio-localreview-size-3) solid var(--store-hair);border-radius:0;background:transparent;color:var(--hp-text-muted-default);font-size:var(--hp-font-caption);line-height:var(--hp-leading-label)}
 .skill-store .store-banner .store-svg{inline-size:var(--hp-space-4);block-size:var(--hp-space-4)}
