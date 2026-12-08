@@ -10467,7 +10467,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // else from the list. The gate is checked again on this turn's narrowed profile. A retry takes none.
     const takenMaterials = carryFile ? await this.takeMaterials(preparedMaterials, fileAttachAllowed(profile, ChatPanelProvider.learnerClosed(this))) : null;
     const materialContext = takenMaterials?.text ?? null;
-    // AE-02 — which materials went with this user message (ids only, never their text), kept beside the transcript.
+    // AE-02 — which materials went with this user message (ids only, never their text), kept beside the conversation history.
     if (takenMaterials?.sent.length) await this.rememberMaterialMark(userId, takenMaterials.sent);
     const withMaterials = materialContext ? `${materialContext}\n\n${withFile}` : withFile;
     if (materialContext) (this.materialTurnIds ??= new Set()).add(userId);
