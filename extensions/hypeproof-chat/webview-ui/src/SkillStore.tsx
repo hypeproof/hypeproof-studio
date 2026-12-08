@@ -1,7 +1,7 @@
 // Skill store panel (Epic #3418, REQ-STORE-*). Host: src/skillStorePanel.ts. Every rule (price
 // caps, age, refund window, fraud block) is the Service's; this screen shows the state and the
 // Service's own reason. Styles: the local-review surface plus its .skill-store section (design direction A), tokens only.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { StoreAttributionInput, StoreHostMessage, StoreInstallView, StoreItemView, StoreLocalConnections, StoreOverlaySpec, StoreOverlayView, StorePayoutAccountView, StorePublishDraft, StoreQuestDraft, StoreRequest, StoreSellerView, StoreState, StoreStepView, StoreTab } from "../../src/skillStoreProtocol";
 import { PAYOUT_BANKS, STORE_COPY, won } from "../../src/skillStore";
 import "./localReview.css";
@@ -37,29 +37,98 @@ export function SkillStore({ send = postSkillStore }: { send?: (m: StoreRequest)
   return <SkillStoreView state={state} send={send} draftBody={draftBody} />;
 }
 
-export function SkillStoreView({ state, send, draftBody }: { state: StoreState; send: (m: StoreRequest) => void; draftBody?: string }) {
-  const tab = (t: StoreTab) => send({ type: "storeLoad", tab: t });
-  const busy = Boolean(state.busy);
+/** Stroke icons (24px grid, currentColor). Decorative: every one sits next to its words. */
+const ICONS = {
+  doc: <><rect x="5" y="3.5" width="14" height="17" rx="2.5" /><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4" /></>,
+  mail: <><rect x="3.5" y="5.5" width="17" height="13" rx="2.5" /><path d="m4.5 7 7.5 6 7.5-6" /></>,
+  stack: <><path d="m12 3 8.5 4.5L12 12 3.5 7.5 12 3Z" /><path d="m3.5 12 8.5 4.5 8.5-4.5" /><path d="m3.5 16.5 8.5 4.5 8.5-4.5" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
+  info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5h.01" /></>,
+  arrow: <path d="M5 12h14m-6-6 6 6-6 6" />,
+  back: <path d="M19 12H5m6-6-6 6 6 6" />,
+  down: <path d="M12 4v15m-6-6 6 6 6-6" />,
+  play: <path d="M8 5.5v13l10-6.5-10-6.5Z" />,
+  lock: <><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
+  file: <><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" /><path d="M14 3v5h5" /></>,
+};
+type IconName = keyof typeof ICONS;
+const Icon = ({ name }: { name: IconName }) => <svg className="store-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{ICONS[name]}</svg>;
+/** The item's icon from what it really does: a mail connection, a multi-step quest, or a single instruction. */
+const itemIcon = (connections: string[], steps: number): IconName => connections.some(c => c.includes("gmail")) ? "mail" : steps > 2 ? "stack" : "doc";
+/** The isometric layer stack of design direction A; colours come from the stylesheet. */
+function StackArt() {
+  return <svg className="store-art" viewBox="0 0 400 360" aria-hidden="true" focusable="false">
+    <defs><filter id="store-art-blur" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="26" /></filter></defs>
+    <ellipse className="glow" cx="200" cy="280" rx="200" ry="50" filter="url(#store-art-blur)" />
+    {[0, 1, 2, 3].map(k => { const y = 210 - k * 38; return <g key={k} className={`layer layer-${k}`}>
+      <polygon className="l" points={`60,${y} 200,${y + 66} 200,${y + 84} 60,${y + 18}`} />
+      <polygon className="r" points={`200,${y + 66} 340,${y} 340,${y + 18} 200,${y + 84}`} />
+      <polygon className="t" points={`60,${y} 200,${y - 66} 340,${y} 200,${y + 66}`} />
+    </g>; })}
+  </svg>;
+}
+type PriceFilter = "all" | "free" | "paid";
+const HERO: Record<StoreTab, [string, string]> = {
+  browse: ["잘 만든 스킬을 바로 써요", "다른 사람이 코치와 함께 만든 스킬을 설치하고, 내가 만든 스킬을 나눠요."],
+  mine: ["설치한 스킬을 바로 실행해요", "설치한 스킬을 실행하고, 내 방식으로 바꾸고, 구매 내역을 확인해요."],
+  sell: ["내가 만든 스킬을 팔아요", "스킬을 올리고, 판매와 정산을 한곳에서 확인해요."],
+};
 
-  return <main className="local-review skill-store">
-    {state.testPayments && <aside className="record-policy store-banner" role="note">{STORE_COPY.testBanner}</aside>}
-    <header className="store-head"><p className="eyebrow">HypeProof Studio</p><h1>{STORE_COPY.title}</h1><p className="store-sub">다른 사람이 코치와 함께 만든 스킬을 사고, 내가 만든 스킬을 팔아요.</p></header>
-    <nav className="store-tabs" aria-label="스킬 스토어 메뉴">
-      {(["browse", "mine", "sell"] as StoreTab[]).map(t => <button key={t} aria-current={state.tab === t ? "page" : undefined} disabled={busy} onClick={() => tab(t)}>{t === "browse" ? "둘러보기" : t === "mine" ? "내 스킬" : "내 스토어"}</button>)}
-    </nav>
+export function SkillStoreView({ state, send, draftBody, initialDetail }: { state: StoreState; send: (m: StoreRequest) => void; draftBody?: string; initialDetail?: string }) {
+  const [detailId, setDetailId] = useState<string | undefined>(initialDetail);
+  const [query, setQuery] = useState(state.query ?? "");
+  const [price, setPrice] = useState<PriceFilter>("all");
+  const [tool, setTool] = useState<string | undefined>();
+  const tab = (t: StoreTab) => { setDetailId(undefined); send({ type: "storeLoad", tab: t }); };
+  const busy = Boolean(state.busy);
+  const detail = state.tab === "browse" ? state.items.find(i => i.id === detailId) : undefined;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { const input = document.querySelector<HTMLInputElement>(".skill-store input[type=search]"); if (input) { e.preventDefault(); input.focus(); } } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const items = state.items.filter(i => (price === "all" || (price === "free") === (i.price_krw === 0)) && (!tool || i.tools.includes(tool)));
+  const notices = <>
     {busy && <p role="status">불러오는 중이에요…</p>}
     {state.error && <p role="alert">{state.error}</p>}
     {state.checks?.length ? <ul aria-label="자동 검사 결과">{state.checks.map(c => <li key={c}>{c}</li>)}</ul> : null}
     {state.notice && <p role="status">{state.notice}</p>}
-    {state.access === "signedOut" && <section><p>{STORE_COPY.signIn}</p><button onClick={() => send({ type: "storeSignIn" })}>Google로 로그인</button></section>}
+    {state.access === "signedOut" && <section className="store-signin"><p>{STORE_COPY.signIn}</p><button className="store-cta" onClick={() => send({ type: "storeSignIn" })}>Google로 로그인</button></section>}
     {state.access === "ready" && state.ageGroup === "unknown" && <AgeQuestion busy={busy} send={send} />}
     {state.checkout && <section className="submission-preview" aria-label="결제 진행 중">
       <h2>{state.checkout.title} · {won(state.checkout.amount)}</h2><p>{STORE_COPY.checkoutOpen}</p>
       <button onClick={() => send({ type: "storeCancelCheckout" })}>결제 기다리지 않기</button>
     </section>}
-    {state.tab === "browse" && <Browse state={state} busy={busy} send={send} />}
-    {state.tab === "mine" && state.access === "ready" && <Mine state={state} busy={busy} send={send} />}
-    {state.tab === "sell" && state.access === "ready" && <Sell state={state} busy={busy} send={send} draftBody={draftBody} />}
+  </>;
+  const [title, sub] = HERO[state.tab];
+  return <main className="local-review skill-store">
+    {state.testPayments && <aside className="record-policy store-banner" role="note"><Icon name="info" />{STORE_COPY.testBanner}</aside>}
+    <div className="store-wrap">
+    {detail ? <Detail item={detail} state={state} busy={busy} send={send} notices={notices} onBack={() => setDetailId(undefined)} /> : <>
+      <header className="store-top">
+        <div><p className="eyebrow">HypeProof Studio · {STORE_COPY.title}</p><h1 className="store-display">{title}</h1><p className="store-sub">{sub}</p></div>
+        {state.tab === "browse" && state.access !== "unavailable" && <form className="store-cmdk" role="search" onSubmit={e => { e.preventDefault(); send({ type: "storeSearch", query }); }}>
+          <Icon name="search" />
+          <input type="search" aria-label="스킬 찾기" value={query} maxLength={40} placeholder="스킬 찾기 (예: 요약)" onChange={e => setQuery(e.target.value)} />
+          <kbd>⌘</kbd><kbd>K</kbd>
+        </form>}
+      </header>
+      <div className="store-bar">
+        <nav className="store-tabs" aria-label="스킬 스토어 메뉴">
+          {(["browse", "mine", "sell"] as StoreTab[]).map(t => <button key={t} aria-current={state.tab === t ? "page" : undefined} disabled={busy} onClick={() => tab(t)}>{t === "browse" ? "둘러보기" : t === "mine" ? "내 스킬" : "내 스토어"}</button>)}
+        </nav>
+        {state.tab === "browse" && state.items.length > 0 && <div className="store-filters" role="group" aria-label="스킬 거르기">
+          {(["all", "free", "paid"] as PriceFilter[]).map(p => <button key={p} aria-pressed={price === p} onClick={() => setPrice(p)}>{p === "all" ? "전체" : p === "free" ? "무료" : "유료"}</button>)}
+          <span className="store-fdiv" aria-hidden="true" />
+          {SELL_TOOLS.map(k => <button key={k} aria-pressed={tool === k} onClick={() => setTool(tool === k ? undefined : k)}>{TOOL_LABELS[k]}</button>)}
+        </div>}
+      </div>
+      {notices}
+      {state.tab === "browse" && <Browse state={state} items={items} busy={busy} onOpen={setDetailId} />}
+      {state.tab === "mine" && state.access === "ready" && <Mine state={state} busy={busy} send={send} />}
+      {state.tab === "sell" && state.access === "ready" && <Sell state={state} busy={busy} send={send} draftBody={draftBody} />}
+    </>}
+    </div>
   </main>;
 }
 
@@ -76,60 +145,91 @@ function AgeQuestion({ busy, send }: { busy: boolean; send: (m: StoreRequest) =>
 /** The included quest steps, public layer only, and whether this device already has each connection (scene 2). */
 function Steps({ steps, local }: { steps: StoreStepView[]; local?: StoreLocalConnections }) {
   if (!steps.length) return null;
-  return <ol className="store-timeline" aria-label="포함된 퀘스트 단계">{steps.map(st => <li key={st.step_id}>{st.title}: {st.description}
+  return <ol className="store-timeline" aria-label="포함된 퀘스트 단계">{steps.map(st => <li key={st.step_id}><span className="store-step-title">{st.title}</span>{st.description ? <span className="store-step-desc">{st.description}</span> : null}
     {st.connections.length ? <ul aria-label={`${st.title}에 필요한 연결`}>{st.connections.map(c => <li key={c.id}>{CONNECTION_LABELS[c.id] ?? c.id} · {c.why} · <strong>{connectedHere(c.id, local) ? STORE_COPY.connected : STORE_COPY.needsConnection}</strong></li>)}</ul> : null}
   </li>)}</ol>;
 }
 
-/** One listing: the compact face opens in place into the detail (steps, tools, price and the one purchase action). */
-function ItemCard({ item, state, busy, send }: { item: StoreItemView; state: StoreState; busy: boolean; send: (m: StoreRequest) => void }) {
+const priceLabel = (krw: number) => krw === 0 ? "무료" : won(krw);
+const itemMeta = (item: StoreItemView) => [item.steps?.length ? `${item.steps.length}단계` : "", item.seller_name].filter(Boolean);
+const Meta = ({ parts }: { parts: string[] }) => <span className="store-meta">{parts.map((p, i) => <span key={i}>{p}</span>)}</span>;
+
+/** One card in the grid; the title is the button that opens the detail, stretched over the whole card. */
+function ItemCard({ item, onOpen }: { item: StoreItemView; onOpen: (id: string) => void }) {
+  return <article className="store-card" aria-label={item.title}>
+    <span className="store-ico"><Icon name={itemIcon(item.connections, item.steps?.length ?? 0)} /></span>
+    <span className="store-price" data-paid={item.price_krw ? "" : undefined}>{priceLabel(item.price_krw)}</span>
+    <h3 className="store-ctitle"><button className="store-open" onClick={() => onOpen(item.id)}>{item.title}</button></h3>
+    <p className="store-cdesc">{item.summary}</p>
+    <Meta parts={itemMeta(item)} />
+  </article>;
+}
+
+/** The first listing, large: what it does, and the way into its detail. */
+function Featured({ item, onOpen }: { item: StoreItemView; onOpen: (id: string) => void }) {
+  return <article className="store-card store-feat" aria-label={item.title}>
+    <div className="store-ftext">
+      <span className="store-tag">추천</span>
+      <h2>{item.title}</h2>
+      <p>{item.summary}</p>
+      <div className="store-fm"><button className="store-cta" onClick={() => onOpen(item.id)}>자세히 보기 <Icon name="arrow" /></button><Meta parts={[priceLabel(item.price_krw), ...itemMeta(item)]} /></div>
+    </div>
+    <div className="store-fart"><StackArt /></div>
+  </article>;
+}
+
+function Browse({ state, items, busy, onOpen }: { state: StoreState; items: StoreItemView[]; busy: boolean; onOpen: (id: string) => void }) {
+  if (state.access === "unavailable") return null;
+  if (!items.length) return busy ? null : <p className="store-empty">{state.query ? `「${state.query}」에 맞는 스킬이 없어요.` : state.items.length ? "고른 조건에 맞는 스킬이 없어요." : "아직 올라온 스킬이 없어요."}</p>;
+  const [first, ...rest] = items;
+  return <section className="store-bento" aria-label="스킬 목록">
+    <Featured item={first} onOpen={onOpen} />
+    {rest.map(i => <ItemCard key={i.id} item={i} onOpen={onOpen} />)}
+  </section>;
+}
+
+/** The detail of one listing (design A detail): what it does on the left, price and the one purchase action on the right. */
+function Detail({ item, state, busy, send, notices, onBack }: { item: StoreItemView; state: StoreState; busy: boolean; send: (m: StoreRequest) => void; notices: ReactNode; onBack: () => void }) {
   const installed = state.installs.some(i => i.item_id === item.id);
   const free = item.price_krw === 0;
   const minorBlocked = !free && state.ageGroup === "minor";
   const steps = item.steps ?? [];
-  const price = free ? "무료" : won(item.price_krw);
-  return <article className="store-card" aria-label={item.title}>
-    <details>
-      <summary className="store-face">
-        <span className="store-icon" aria-hidden="true">{initial(item.title)}</span>
-        <h3 className="store-title">{item.title}</h3>
-        <span className="store-price" data-paid={free ? undefined : ""}>{price}</span>
-        <span className="store-summary">{item.summary}</span>
-        <span className="store-meta">판매자 {item.seller_name}{steps.length ? ` · 단계 ${steps.length}개` : ""}</span>
-      </summary>
-      <div className="store-detail">
-        <div className="store-main">
-          {steps.length > 0 && <><p className="store-label">이 스킬이 하는 일</p><Steps steps={steps} local={state.connections} /></>}
-          <p className="store-label">쓰는 도구</p>
-          <ul className="store-chips" aria-label="쓰는 도구">{item.tools.length ? item.tools.map(t => <li key={t}>{TOOL_LABELS[t] ?? t}</li>) : <li>없음</li>}</ul>
+  return <article className="store-detail" aria-label={item.title}>
+    <nav className="store-crumb" aria-label="위치"><button onClick={onBack}><Icon name="back" />둘러보기</button><span aria-hidden="true">/</span><span className="cur">{item.title}</span></nav>
+    {notices}
+    <div className="store-layout">
+      <div>
+        <div className="store-hero">
+          <span className="store-appicon"><Icon name={itemIcon(item.connections, steps.length)} /></span>
+          <div><h1 className="store-dt">{item.title}</h1>
+            <p className="store-hmeta"><span className="store-avatar" aria-hidden="true">{initial(item.seller_name)}</span><span>{item.seller_name}</span>{steps.length > 0 && <span>{steps.length}단계</span>}<span>버전 {item.version}</span></p></div>
         </div>
-        <aside className="store-side" aria-label={`${item.title} 설치`}>
-          <p className="store-bigprice">{price}</p>
-          {state.access === "ready" && (installed ? <p>설치했어요.</p>
-            : minorBlocked ? <p>{STORE_COPY.minorBuy}</p>
-            : <button className="store-primary" disabled={busy || Boolean(state.checkout)} onClick={() => send(free ? { type: "storeInstallFree", itemId: item.id } : { type: "storeBuy", itemId: item.id })}>{free ? "무료로 설치" : `${won(item.price_krw)} 카드 결제`}</button>)}
-          {!free && <p>{STORE_COPY.refundRule(item.refund_window_days)}</p>}
-          <p>{STORE_COPY.modelCost}</p>
-        </aside>
+        <section className="store-sect"><h2 className="store-slabel">소개</h2><p className="store-prose">{item.summary}</p></section>
+        {steps.length > 0 && <section className="store-sect"><h2 className="store-slabel">공개 단계</h2><Steps steps={steps} local={state.connections} /></section>}
+        <section className="store-sect"><h2 className="store-slabel">쓰는 도구</h2>
+          <ul className="store-chips">{item.tools.length ? item.tools.map(t => <li key={t}><Icon name="file" />{TOOL_LABELS[t] ?? t}</li>) : <li>없음</li>}</ul></section>
       </div>
-    </details>
-  </article>;
-}
-
-function Browse({ state, busy, send }: { state: StoreState; busy: boolean; send: (m: StoreRequest) => void }) {
-  const [query, setQuery] = useState(state.query ?? "");
-  if (state.access === "unavailable") return null;
-  return <section aria-label="스킬 목록">
-    <div className="store-toolbar">
-    <p className="store-count">{state.items.length ? `스킬 ${state.items.length}개` : ""}</p>
-    <form className="store-search" role="search" onSubmit={e => { e.preventDefault(); send({ type: "storeSearch", query }); }}>
-      <label>스킬 찾기<input type="search" value={query} maxLength={40} placeholder="예: 요약" onChange={e => setQuery(e.target.value)} /></label>
-      <button type="submit" disabled={busy}>검색</button>
-    </form>
+      <aside className="store-panel" aria-label={`${item.title} 설치`}>
+        <div className="store-part"><StackArt /></div>
+        <div className="store-pbody">
+          <p className="store-pprice">{priceLabel(item.price_krw)}</p>
+          {state.access === "ready" && (installed ? <p className="store-phint">설치했어요. 「내 스킬」에서 실행할 수 있어요.</p>
+            : minorBlocked ? <p className="store-phint">{STORE_COPY.minorBuy}</p>
+            : <><button className="store-cta store-cta-wide" disabled={busy || Boolean(state.checkout)} onClick={() => send(free ? { type: "storeInstallFree", itemId: item.id } : { type: "storeBuy", itemId: item.id })}>{free ? "무료로 설치" : `${won(item.price_krw)} 카드 결제`}</button>
+              <p className="store-phint">설치하면 「내 스킬」에서 실행할 수 있어요.</p></>)}
+          <dl className="store-dl">
+            <div><dt>판매자</dt><dd>{item.seller_name}</dd></div>
+            {steps.length > 0 && <div><dt>단계</dt><dd>{steps.length}개</dd></div>}
+            <div><dt>버전</dt><dd>{item.version}</dd></div>
+            {!free && <div><dt>환불</dt><dd>{item.refund_window_days}일 안</dd></div>}
+          </dl>
+          {!free && <p className="store-note">{STORE_COPY.refundRule(item.refund_window_days)}</p>}
+          <p className="store-note">{STORE_COPY.modelCost}</p>
+          <p className="store-lock"><Icon name="lock" /><span>판매자의 원래 지침은 공개되지 않아요. 설치한 뒤에도 보이지 않고, 공개 단계만 보여요.</span></p>
+        </div>
+      </aside>
     </div>
-    {!state.items.length && !busy ? <p>{state.query ? `「${state.query}」에 맞는 스킬이 없어요.` : "아직 올라온 스킬이 없어요."}</p>
-      : <div className="store-grid">{state.items.map(i => <ItemCard key={i.id} item={i} state={state} busy={busy} send={send} />)}</div>}
-  </section>;
+  </article>;
 }
 
 /** The buyer's purchases with the gateway's receipt; a refund removes the install but not this row (#3774). */
@@ -151,13 +251,14 @@ function MineInstalls({ state, busy, send }: { state: StoreState; busy: boolean;
   if (!state.installs.length) return <p>아직 설치한 스킬이 없어요.</p>;
   // One row per install: 실행 is the primary action, 내 방식으로 바꾸기 the secondary one, 신고 sits in the ⋯ menu.
   return <section aria-label="내 스킬"><div className="store-rows">{state.installs.map(i => { const steps = i.public?.steps ?? []; return <article key={i.item_id} className="store-card store-row" aria-label={i.title}>
-    <span className="store-icon" aria-hidden="true">{initial(i.title)}</span>
-    <div className="store-row-main"><h3 className="store-title">{i.title}</h3><p className="store-summary">{i.summary}</p>
+    <span className="store-ico"><Icon name={itemIcon(steps.flatMap(s => s.connections.map(c => c.id)), steps.length)} /></span>
+    <div className="store-row-main"><h3 className="store-ctitle">{i.title}</h3><p className="store-cdesc">{i.summary}</p>
+      <Meta parts={[steps.length ? `${steps.length}단계` : "", i.price_krw ? won(i.price_krw) : "무료", i.update_available ? "새 버전 있음" : ""].filter(Boolean)} />
       {i.warning === "reported" && <p className="store-warn">여러 사람이 신고해서 운영팀이 확인하고 있는 스킬이에요.</p>}
       {!i.runnable && <p className="store-warn">운영자가 내린 스킬이라 실행할 수 없어요.</p>}
     </div>
     <div className="store-actions">
-      {i.runnable && <button className="store-primary" disabled={busy} onClick={() => send({ type: "storeRun", itemId: i.item_id })}>실행</button>}
+      {i.runnable && <button className="store-cta" disabled={busy} onClick={() => send({ type: "storeRun", itemId: i.item_id })}><Icon name="play" />실행</button>}
       {i.runnable && state.overlay?.item_id !== i.item_id && <button disabled={busy} onClick={() => send({ type: "storeOverlayOpen", itemId: i.item_id })}>내 방식으로 바꾸기</button>}
       <details className="store-menu"><summary aria-label={`${i.title} 더 보기`}>⋯</summary><div className="store-menu-panel">
         {reporting === i.item_id
@@ -378,17 +479,17 @@ function Sell({ state, busy, send, draftBody }: { state: StoreState; busy: boole
       <fieldset><legend>쓰는 도구</legend>{SELL_TOOLS.map(k => [k, TOOL_LABELS[k]] as const).map(([k, label]) => <label key={k}><input type="checkbox" checked={draft.tools.includes(k)} onChange={e => set({ tools: e.target.checked ? [...draft.tools, k] : draft.tools.filter(t => t !== k) })} />{label}</label>)}</fieldset>
       <label>가격 (원, 부가세 포함, 0이면 무료)<input inputMode="numeric" value={String(draft.price_krw)} onChange={e => set({ price_krw: Number(e.target.value.replace(/\D/g, "").slice(0, 7) || 0) })} /></label>
       <p>키, 토큰, 비밀번호, 이메일 주소, 전화번호, 외부 MCP 설정은 넣을 수 없어요. 올리면 자동으로 검사해요.</p>
-      <button className="store-primary" disabled={busy || !ready || !a.gate.ready} onClick={() => send({ type: "storePublish", draft, ...(a.gate.input ? { attribution: a.gate.input } : {}) })}>스토어에 올리기</button>
+      <button className="store-cta" disabled={busy || !ready || !a.gate.ready} onClick={() => send({ type: "storePublish", draft, ...(a.gate.input ? { attribution: a.gate.input } : {}) })}>스토어에 올리기</button>
     </section>
     <aside className="store-preview" aria-label="미리보기">
       <p className="store-label">미리보기 · 둘러보기에 이렇게 보여요</p>
-      <div className="store-card"><div className="store-face">
-        <span className="store-icon" aria-hidden="true">{initial(draft.title || "스킬")}</span>
-        <span className="store-title">{draft.title.trim() || "스킬 이름"}</span>
-        <span className="store-price" data-paid={draft.price_krw ? "" : undefined}>{draft.price_krw ? won(draft.price_krw) : "무료"}</span>
-        <span className="store-summary">{draft.summary.trim() || "한 줄 설명이 여기에 보여요."}</span>
-        <span className="store-meta">쓰는 도구: {draft.tools.length ? draft.tools.map(t => TOOL_LABELS[t] ?? t).join(", ") : "없음"}</span>
-      </div></div>
+      <div className="store-card store-preview-card">
+        <span className="store-ico"><Icon name="doc" /></span>
+        <span className="store-price" data-paid={draft.price_krw ? "" : undefined}>{priceLabel(draft.price_krw)}</span>
+        <span className="store-ctitle">{draft.title.trim() || "스킬 이름"}</span>
+        <span className="store-cdesc">{draft.summary.trim() || "한 줄 설명이 여기에 보여요."}</span>
+        <Meta parts={[draft.tools.length ? draft.tools.map(t => TOOL_LABELS[t] ?? t).join(", ") : "쓰는 도구 없음"]} />
+      </div>
     </aside>
     </div>
     {s && <Settlement s={s} busy={busy} send={send} />}
