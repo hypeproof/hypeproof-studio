@@ -159,3 +159,9 @@ body.vscode-high-contrast .skill-store .store-menu-panel{border-color:var(--vsco
 .skill-store .record-omitted,.skill-store .submission-preview,.skill-store .store-signin{margin-block-start:var(--hp-space-5);padding:var(--hp-space-5);border:var(--ds-c-studio-localreview-size-3) solid var(--store-hair);border-radius:var(--hp-radius-16)}
 .skill-store [role=status]{color:var(--hp-text-muted-default);font-size:var(--hp-font-caption)}
 @media (max-width: 860px){.skill-store .store-wrap,.skill-store .store-banner{padding-inline:var(--hp-space-5)}.skill-store .store-top{flex-direction:column;align-items:stretch}.skill-store .store-bento{grid-template-columns:minmax(0,1fr)}.skill-store .store-feat{grid-column:auto;grid-row:auto;grid-template-columns:minmax(0,1fr)}.skill-store .store-fart{display:none}.skill-store .store-layout,.skill-store .store-sell-grid{grid-template-columns:minmax(0,1fr)}.skill-store .store-row{grid-template-columns:var(--hp-control-md) minmax(0,1fr)}.skill-store .store-actions{grid-column:1 / -1}}
+/* #4636 free .md export: a secondary action in A's outlined button style; its down-arrow icon sits before the words, as 실행's play icon does. */
+.skill-store .store-export{display:inline-flex;align-items:center;justify-content:center;gap:var(--hp-space-2);font-size:var(--hp-font-caption)}
+.skill-store .store-export .store-svg{inline-size:var(--hp-space-4);block-size:var(--hp-space-4)}
+/* #4636: 「내 스토어」 listings as quiet rows, the export action at the row's end (A's row actions). */
+.skill-store .store-listings{margin:var(--hp-space-3) 0 0;padding:0;list-style:none}
+.skill-store .store-listings > li{display:flex;align-items:center;justify-content:space-between;gap:var(--hp-space-4);padding-block:var(--hp-space-2);border-block-end:var(--ds-c-studio-localreview-size-3) solid var(--store-hair);color:var(--hp-text-muted-default);font-size:var(--hp-font-caption)}

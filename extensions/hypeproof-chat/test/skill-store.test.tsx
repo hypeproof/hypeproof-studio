@@ -103,6 +103,32 @@ async function main() {
   await act(() => after.root.unmount());
 }
 
+// #4636 Phase 1: 「.md로 내보내기」 is offered for free skills only — a free install (unless its author turned
+// export off) and a free listing of my own. A paid skill never shows it; the Service refuses it anyway.
+{
+  const freeInstall = { item_id: FREE.id, title: FREE.title, summary: FREE.summary, price_krw: 0, version: 2, public: { steps: STEPS, outputs: ['chat_answer'] }, update_available: false, runnable: true, warning: null, order_id: null, first_run_at: null, refundable: false, refund_until: null };
+  const paidInstall = { ...freeInstall, item_id: PAID.id, title: PAID.title, price_krw: 10000, order_id: 'sto_' + 'c'.repeat(32) };
+  const locked = { ...freeInstall, item_id: 'ski_' + 'e'.repeat(32), title: '잠긴 무료 스킬', public: { steps: STEPS, outputs: ['chat_answer'], export_allowed: false } };
+  const mine = await mounted(base({ tab: 'mine', installs: [freeInstall, paidInstall, locked] }));
+  const card = (title: string) => byLabel(mine.host, title);
+  assert.equal(buttons(card(FREE.title), '.md로 내보내기').length, 1, 'free install: offered');
+  assert.equal(buttons(card(PAID.title), '.md로 내보내기').length, 0, 'paid install: not offered');
+  assert.equal(buttons(card('잠긴 무료 스킬'), '.md로 내보내기').length, 0, 'author turned export off: not offered to an installer');
+  await act(() => click(buttons(card(FREE.title), '.md로 내보내기')[0]));
+  assert.deepEqual(mine.sent, [{ type: 'storeExport', itemId: FREE.id }]);
+  await act(() => mine.root.unmount());
+
+  const own = { ...SELLER, items: [{ id: 'ski_' + '1'.repeat(32), title: '내 무료 스킬', price_krw: 0, status: 'listed', report_count: 0 }, { id: 'ski_' + '2'.repeat(32), title: '내 유료 스킬', price_krw: 5000, status: 'listed', report_count: 0 }] };
+  const sell = await mounted(base({ tab: 'sell', seller: own }));
+  const rows = sell.host.querySelectorAll('li').filter((li: any) => /^내 (무료|유료) 스킬/.test(li.textContent));
+  assert.equal(rows.length, 2);
+  assert.equal(buttons(rows[0], '.md로 내보내기').length, 1, 'my free listing: offered');
+  assert.equal(buttons(rows[1], '.md로 내보내기').length, 0, 'my paid listing: not offered');
+  await act(() => click(buttons(rows[0], '.md로 내보내기')[0]));
+  assert.deepEqual(sell.sent.at(-1), { type: 'storeExport', itemId: own.items[0].id });
+  await act(() => sell.root.unmount());
+}
+
 // Sell: the settlement row shows the sale price, the PG fee, the seller's 80% share and the policy version.
 // Jay 2026-11-13: HypeProof's 20% and the partner/instructor referral parts are never on the seller's screen.
 {
