@@ -2202,11 +2202,11 @@ export function ChatPanel(props: Props) {
 
         {/* CGP-CHAT-R-008: code-block wrap choices are scoped to this conversation. */}
         <CodeBlockScope root id={`${activityId ?? ""}/${taskId ?? ""}`}>
-        {shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
+        {(() => { const folded = foldPreviewIntoReceipts(shown.items); return shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
           {i === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
           {i === trimAt && <ContextNote text={CONTEXT_TRIM_NOTE} />}
           {dividers.has(m.id) && <StepDivider id={m.id} label={stepDividerLabel(dividers.get(m.id)!)} />}
-          {(m.elapsedTurn || m.activity || m.stopped) && m.role === "system" && !m.content ? null : m.role === "tool" && m.tool?.state === "error" && storedDenialNotice(m.tool.label) ? (
+          {(m.elapsedTurn || m.activity || m.stopped) && m.role === "system" && !m.content ? null : folded.hidden.has(m.id) ? null : m.role === "tool" && m.tool?.state === "error" && storedDenialNotice(m.tool.label) ? (
             <ToolLine message={m} onReport={props.onReportProblem} />
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
@@ -2257,11 +2257,11 @@ export function ChatPanel(props: Props) {
               onToWiki={wikiTargets?.has(m.id) && props.onAnswerToWiki ? () => props.onAnswerToWiki?.(m.id) : undefined}
               quotable={m.role === 'assistant' && !(streaming && m.id === streamingId)}
               quoteAction={answerQuote?.messageId === m.id && m.role === 'assistant' && !(streaming && m.id === streamingId) ? <QuoteAction quote={answerQuote} disabled={composing} onQuote={quoteAnswer} onDismiss={dismissQuote} /> : undefined}
-              elapsed={m.elapsedTurn ? <ElapsedReceipt message={m} inline /> : undefined}
+              elapsed={m.elapsedTurn ? <ElapsedReceipt message={m} inline preview={folded.receipts.has(m.id)} /> : undefined}
               memoryUse={!props.instructor && m.role === "assistant" && !(streaming && m.id === streamingId) ? props.memoryUse?.[m.id] : undefined}
             />
           )}
-          {m.elapsedTurn && !(m.stopped && !m.content) && !answerActionRowShown(m, personalWorkspace, streaming && m.id === streamingId) && <ElapsedReceipt message={m} />}
+          {m.elapsedTurn && !(m.stopped && !m.content) && !answerActionRowShown(m, personalWorkspace, streaming && m.id === streamingId) && <ElapsedReceipt message={m} preview={folded.receipts.has(m.id)} />}
           {m.stopped && !(streaming && m.id === streamingId) && <p className="hps-stop-note" role="status">여기서 멈췄어요</p>}
           {!streaming && accuracyOffer?.messageId === m.id && m.role === 'assistant' && <AccuracyEducation key={`accuracy-${m.id}`} answer={m.content}
             onDismiss={() => postToHost({ type: 'accuracyEducationDismiss', messageId: m.id })} />}
@@ -2286,7 +2286,7 @@ export function ChatPanel(props: Props) {
             </div>;
           })()}
           {lessonLines.after.get(m.id)?.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
-          </Fragment>}</TurnBoundary>)}
+          </Fragment>}</TurnBoundary>); })()}
         {shown.items.length === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         {lessonLines.bottom.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         </CodeBlockScope>
@@ -3499,13 +3499,31 @@ function answerActionRowShown(message: ChatMessage, personal: boolean, isStreami
   return personal && message.role === 'assistant' && !isStreamingThis && !!message.content.trim();
 }
 
+const PREVIEW_OPENED = '미리보기를 열었어요';
+
+/** REQ-0518 — a finished "미리보기를 열었어요" line folds into the same turn's elapsed receipt. Scanning
+ * from the end, a turn is the run back to the previous question; a line with no receipt in its turn
+ * (a saved history that never observed the time) stays where it is. */
+function foldPreviewIntoReceipts(items: ChatMessage[]): { hidden: Set<string>; receipts: Set<string> } {
+  const hidden = new Set<string>(), receipts = new Set<string>();
+  let receiptId: string | null = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const m = items[i];
+    if (m.role === 'user') { receiptId = null; continue; }
+    if (m.elapsedTurn && elapsedWorkLabel(m.elapsedTurn.ms, m.elapsedTurn.outcome)) receiptId = m.id;
+    if (receiptId && m.role === 'tool' && m.tool?.state === 'done' && stripLeadingGlyph(m.tool.label).trim() === PREVIEW_OPENED) { hidden.add(m.id); receipts.add(receiptId); }
+  }
+  return { hidden, receipts };
+}
+
 /** CGP-CHAT-R-015 / CGP-CHAT-D-015: observed terminal time, secondary text. `inline` = trailing item
  * of the answer action row; otherwise the receipt is the turn's own status line. */
-function ElapsedReceipt({ message, inline = false }: { message: ChatMessage; inline?: boolean }) {
+function ElapsedReceipt({ message, inline = false, preview = false }: { message: ChatMessage; inline?: boolean; /** REQ-0518 — the turn opened the preview: say so in this line, not in a line of its own. */ preview?: boolean }) {
   const receipt = message.elapsedTurn;
   if (!receipt) return null;
-  const text = `${elapsedWorkLabel(receipt.ms, receipt.outcome) ?? ''}${message.role === 'system' && !message.content ? ' · 답변 없음' : ''}`;
-  if (!text) return null;
+  const work = elapsedWorkLabel(receipt.ms, receipt.outcome) ?? '';
+  const text = `${preview && work ? `${PREVIEW_OPENED} · ` : ''}${work}${message.role === 'system' && !message.content ? ' · 답변 없음' : ''}`;
+  if (!work) return null;
   return inline ? <span className="hps-turn-elapsed hps-turn-elapsed-inline" role="status">{text}</span> : <p className="hps-turn-elapsed" role="status">{text}</p>;
 }
 
@@ -3615,6 +3633,29 @@ function MessageItem({
     message.content.length > 0 &&
     (!personal || (isLatest && !freeSeat));
   const retryPrompt = canRetry ? userPromptBefore(messages, message.id) : null;
+  // A lesson answer's header actions (Run · 다시 받기 · extras).
+  const headerActions = <>
+        {renderable && (
+          <button
+            className="hps-msg-run"
+            onClick={() => onRunCode(renderable)}
+            data-hp-tooltip="미리보기 패널에서 실행"
+          >
+            <ChatIcon kind="play" size={16} /> Run
+          </button>
+        )}
+        {retryPrompt && (
+          <button
+            className="hps-msg-retry"
+            onClick={() => onRetry(retryPrompt.content, retryPrompt)}
+            data-hp-tooltip="다른 방식으로 한 번 더 만들기"
+            aria-label="다른 방식으로 한 번 더 만들기"
+          >
+            <ChatIcon kind="retry" size={16} />
+          </button>
+        )}
+        {!isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
+  </>;
 
   return (
     // CGP-CHAT-R-026 — data-message-id is the task-search jump target.
@@ -3628,26 +3669,10 @@ function MessageItem({
         {/* Personal chat: the speaker is read out, not drawn — the bubble and the column already
             say who is speaking, and a label on some turns but not others read as inconsistent. */}
         <span>{message.role === "user" ? "나" : message.assistantName ?? coachName}</span>
-        {!personal && renderable && (
-          <button
-            className="hps-msg-run"
-            onClick={() => onRunCode(renderable)}
-            data-hp-tooltip="미리보기 패널에서 실행"
-          >
-            <ChatIcon kind="play" size={16} /> Run
-          </button>
-        )}
-        {!personal && retryPrompt && (
-          <button
-            className="hps-msg-retry"
-            onClick={() => onRetry(retryPrompt.content, retryPrompt)}
-            data-hp-tooltip="다른 방식으로 한 번 더 만들기"
-            aria-label="다른 방식으로 한 번 더 만들기"
-          >
-            <ChatIcon kind="retry" size={16} />
-          </button>
-        )}
-        {!personal && message.role === "assistant" && !isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
+        {/* REQ-0518 — a lesson answer's actions sit in this header: on an older reply they are drawn only on
+            hover or focus, like the personal action row; they stay in the tab order and the accessibility tree.
+            Only an older reply gets the wrapper: the latest reply's header is drawn exactly as before. */}
+        {!personal && message.role === "assistant" && (isLatest ? headerActions : <div className="hps-msg-role-actions hps-answer-actions-quiet">{headerActions}</div>)}
       </div>
       {personal && message.role === 'user' && message.toolMode === 'web-search' && <span className="hps-user-tool"><ChatIcon kind="globe" /> 웹 검색 요청</span>}
       {message.role === 'user' && editing && onCancelEdit && onSaveEdit ? <EditPrompt
@@ -3694,6 +3719,7 @@ function MessageItem({
       {/* Merge of #1814 polish and #1763: one ghost row (copy · preview · ask again), retry on the
           latest answer only and never on a free seat. */}
       {answerActionRowShown(message, personal, isStreamingThis) && <CopyAnswer
+        latest={isLatest}
         memory={memoryUse ? <MemoryUseChip messageId={message.id} count={memoryUse} /> : undefined}
         content={message.content}
         answerId={message.id}

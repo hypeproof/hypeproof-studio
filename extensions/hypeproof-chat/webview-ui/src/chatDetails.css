@@ -263,6 +263,13 @@
 .hps-shell[data-chat-detail="personal"] .hps-answer-actions .hps-answer-action:hover { background-color: var(--hp-bg-control-hover); color: var(--vscode-foreground, var(--ds-c-studio-chatdetails-ink-1)); opacity: 1; }
 .hps-shell[data-chat-detail="personal"] .hps-answer-actions .hps-answer-action:active { background-color: var(--hp-bg-control-pressed); color: var(--vscode-foreground, var(--ds-c-studio-chatdetails-ink-1)); }
 .hps-shell[data-chat-detail="personal"] .hps-answer-actions .hps-answer-action:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
+/* REQ-0518 — an older reply's actions are drawn only while the pointer is over the reply or focus is inside
+   the row. They are only transparent: still in the tab order and the accessibility tree, and the row keeps its
+   height so nothing moves on hover. The status line stays. The latest reply never gets this class. The rest
+   state hides and the hover/focus state reveals, so no :hover rule fades anything (CGP-DS-D-003). */
+.hps-shell[data-chat-detail="personal"] .hps-answer-actions-quiet > :not(.hps-turn-elapsed-inline) { opacity: 0; }
+.hps-shell[data-chat-detail="personal"] .hps-msg:hover .hps-answer-actions-quiet > *,
+.hps-shell[data-chat-detail="personal"] .hps-answer-actions-quiet:focus-within > * { opacity: 1; }
 .hps-shell[data-chat-detail="personal"] .hps-copy-status { font-size: var(--hp-font-caption); margin-left: var(--ds-c-studio-chatdetails-space-13); }
 
 /* CGP-CHAT-R-005 — answer verdict. The two buttons share the ghost action style above; pressed state is
