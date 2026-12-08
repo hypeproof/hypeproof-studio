@@ -9,6 +9,8 @@
 //   - an excluded item cannot be selected, and taking one out drops it from the pending selection;
 //   - 다시 넣기 restores the original replay; the choice survives a reopen; another work folder is untouched;
 //   - typing the fixed marker texts excludes nothing; an address or an unsent file is never offered as excludable.
+//   - #2561: the personal continuation handoff carries the same replay (no A, the learner's words as written), and 다시 넣기
+//     restores it.
 // No network, CLI, model call or VS Code window.
 // Run: node --experimental-strip-types test/context-exclusion-host.smoke.mjs
 import assert from "node:assert/strict";
@@ -29,9 +31,11 @@ const bundle = await build({
   stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider'; export * as mat from './src/activityMaterials'; export { FOLDER_CONSENT_KEY, folderNoAiCopy } from './src/folderConsent'; export { setHostWriteSink } from './src/artifactProvenance';", resolveDir: extension, loader: "ts" },
   bundle: true, platform: "node", format: "cjs", external: ["vscode"], write: false, logLevel: "silent",
   plugins: [{ name: "scripted-runtime", setup(b) {
-    const swap = { "./proxyClient": "proxy", "./activityConnections": "connections" };
-    b.onResolve({ filter: /^\.\/(proxyClient|activityConnections)$/ }, (args) => args.importer.endsWith("/chatPanelProvider.ts") ? { path: swap[args.path], namespace: "runtime" } : undefined);
-    b.onLoad({ filter: /.*/, namespace: "runtime" }, (args) => ({ loader: "ts", resolveDir: extension, contents: args.path === "proxy"
+    const swap = { "./proxyClient": "proxy", "./activityConnections": "connections", "./personalContinuationHost": "personal" };
+    b.onResolve({ filter: /^\.\/(proxyClient|activityConnections|personalContinuationHost)$/ }, (args) => args.importer.endsWith("/chatPanelProvider.ts") ? { path: swap[args.path], namespace: "runtime" } : undefined);
+    b.onLoad({ filter: /.*/, namespace: "runtime" }, (args) => ({ loader: "ts", resolveDir: extension, contents: args.path === "personal"
+      ? `export const openPersonalContinuation=(ports)=>globalThis.runtime.personal(ports);`
+      : args.path === "proxy"
       ? `export * from ${JSON.stringify(path.join(extension, "src/proxyClient.ts"))}; export const proxyChat=(a)=>globalThis.runtime.proxy(a); export const verifyActivity=async()=>{};`
       : `export * from ${JSON.stringify(path.join(extension, "src/activityConnections.ts"))}; export const activityConnections=()=>globalThis.runtime.connections;` }));
   } }],
@@ -54,7 +58,8 @@ function fixture({ profile, instructor = false, reuse } = {}) {
   let pick = null, onPick = null;
   const watchers = [];
   const connections = { scope: "a1", current: { service: "http://127.0.0.1:1/v1", serverId: "srv" }, token: async () => "synthetic-token", acquire: () => () => {} };
-  const runtime = { connections, proxy: async (a) => { proxyCalls.push(copy({ userText: a.userText, history: a.history, contextText: a.contextText ?? null })); const text = reply(a.userText); a.onDelta?.(text); return { text, toolUses: [] }; } };
+  const handoffs = [];
+  const runtime = { connections, personal: (ports) => { handoffs.push(ports); return { dispose() {} }; }, proxy: async (a) => { proxyCalls.push(copy({ userText: a.userText, history: a.history, contextText: a.contextText ?? null })); const text = reply(a.userText); a.onDelta?.(text); return { text, toolUses: [] }; } };
   const vscode = {
     env: { appName: "HypeProof Studio" },
     workspace: { createFileSystemWatcher: (pattern) => { const w = { pattern, on: {}, disposed: false, dispose() { this.disposed = true; } }; for (const k of ["Create", "Delete", "Change"]) w[`onDid${k}`] = (fn) => { w.on[k] = fn; return { dispose() {} }; }; watchers.push(w); return w; },
@@ -99,7 +104,7 @@ function fixture({ profile, instructor = false, reuse } = {}) {
   const say = async (msg) => { await h.handleMessage({ activityId: "a1", ...msg }); return last(); };
   const req = (type, extra = {}) => say({ type, requestId: `r${++n}`, ...extra });
   const send = (text, id) => h.handleMessage({ type: "sendMessage", activityId: "a1", text, history: [], toolMode: "auto", userMessageId: id });
-  return { h, seat, hostWrites, root, posts, history, proxyCalls, state, last, say, req, send, mat, global, FOLDER_CONSENT_KEY, folderNoAiCopy, setPick: (p) => { pick = p; }, setTask: (t) => { task = t; }, onPick: (fn) => { onPick = fn; }, watchers };
+  return { h, seat, hostWrites, root, posts, history, proxyCalls, handoffs, state, last, say, req, send, mat, global, FOLDER_CONSENT_KEY, folderNoAiCopy, setPick: (p) => { pick = p; }, setTask: (t) => { task = t; }, onPick: (fn) => { onPick = fn; }, watchers };
 }
 
 const t = async (label, fn) => { try { await fn(); passed++; console.log(`  ok   ${label}`); } catch (e) { failures.push(label); console.error(`  FAIL ${label}: ${e.stack ?? e}`); } };
@@ -250,6 +255,37 @@ await t("the learner's own later messages and the confirmed goal go through verb
 
 // The wiring both runtimes share (source pins): one replayed history for every runtime call, the rebuilt context beside the
 // learner's message, and no runtime call in the exclusion handler.
+await t("#2561: the personal continuation hands over the same replay — A is not in it, the learner's own words are", async () => {
+  const f = fixture();
+  const { plan, notes } = await twoMaterials(f);
+  await sendWith(f, plan.id, "표지 어떻게 해?", "u-1");
+  await sendWith(f, notes.id, "온도는?", "u-2");
+  // The handoff is offered on the open free seat only; the guards are the real ones, made true here.
+  // The real guards are made true for the press only; the class seat comes back after it, so the 자료 list keeps working.
+  const open = async () => {
+    const press = { cachedProfile: { activity_kind: "trial", profile_id: "studio-open-trial" }, endCardOfferToken: "offer",
+      currentTaskStore: () => ({ getView: () => ({ activeTaskId: "task-a" }) }), retryMessages: () => [], personalContinuationPane: undefined,
+      context: { ...f.h.context, subscriptions: [], secrets: { get: async () => "offer" } } };
+    const had = Object.fromEntries(Object.keys(press).map((k) => [k, [Object.prototype.hasOwnProperty.call(f.h, k), f.h[k]]]));
+    Object.assign(f.h, press);
+    try { await f.h.openPersonalClaude("다음에 뭐 해?"); } finally { for (const [k, [own, v]] of Object.entries(had)) { if (own) f.h[k] = v; else delete f.h[k]; } }
+    return f.handoffs.at(-1);
+  };
+  const before = await open();
+  assert.ok(before, "control: the real handoff opened");
+  assert.ok(JSON.stringify(before.history).includes("PLAN-MARKER"), "control: before the exclusion the handoff carries A's quoted marker");
+  const out = await f.req("materialExclude", { scope: f.last().view.scope, id: plan.id, excluded: true });
+  assert.equal(item(out, (i) => i.id === plan.id).excluded, true, "control: A really is out");
+  const after = await open();
+  assert.equal(f.handoffs.length, 2, "one handoff per press");
+  assert.ok(!JSON.stringify(after.history).includes("PLAN-MARKER"), "A's marker is nowhere in the handed-over history");
+  assert.deepEqual(after.history.filter((m) => m.role === "user").map((m) => m.content), ["표지 어떻게 해?", "온도는?"], "the learner's own messages go as written");
+  assert.ok(after.history.filter((m) => m.role === "assistant").every((m) => m.content === OMITTED_REPLY), "answers after A was sent go as the fixed line");
+  assert.ok(!JSON.stringify(after.history).includes(REBUILT_CONTEXT_HEAD), "the rebuilt context stays model-only");
+  await f.req("materialExclude", { scope: f.last().view.scope, id: plan.id, excluded: false });
+  assert.deepEqual((await open()).history, before.history, "다시 넣기 restores the original handoff");
+});
+
 await t("both runtimes read the same replayed history; the exclusion handler calls no runtime", async () => {
   const src = fs.readFileSync(path.join(extension, "src/chatPanelProvider.ts"), "utf8");
   assert.match(src, /const history = modelHistory\(clampTimeline\(modelConversation\(attemptHistory\(conversation, retrySourceId\), versionOf\), HISTORY_MAX\)\);[\s\S]{0,400}?const replay = replayHistory\(history, this\.materialMarks\(\), this\.excludedMaterials\(\)\);\s*const modelLines = replay\.history;/, "the replay wraps the one clamp, synchronously");

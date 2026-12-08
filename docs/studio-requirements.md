@@ -2282,7 +2282,8 @@ they were left out.
   from the first message that carried an excluded material, every assistant answer is replayed as one fixed line, while the
   learner's own messages go verbatim. The turn then gets a model-only rebuilt context: a fixed head, the learner's confirmed
   goal, and the kept materials from that span (at most 3), read again from their files. Both the proxy and SDK runtimes, and
-  the local runtimes, read this same history.
+  the local runtimes, read this same history. The personal continuation handoff (#2561) hands over the same replayed history, so an excluded
+  file is not in it either (Jay, 2026-12-08); the rebuilt context stays model-only and is not added to the handoff.
 - **Trade-off.** The coach also loses its own later answers in that span, not only the material. Removing only the quoted
   parts would need answers that can be traced to their sources; that is a follow-up.
 - **Safety and cost.** The fixed texts are descriptive, never instructions, and typing them excludes nothing. The replay is a
@@ -2290,7 +2291,8 @@ they were left out.
   stable. Every turn already sends its history in the prompt, so an exclusion adds no request or session.
 - **Evidence.** `test/context-exclusion.smoke.mjs` covers the pure rules, the list, the SDK prompt and the SX audit.
   `test/context-exclusion-host.smoke.mjs` runs on the real provider with a coach that quotes what it read, and covers a reopen,
-  another folder, forged text and the verbatim learner messages and goal.
+  another folder, forged text, the verbatim learner messages and goal, and the personal continuation handoff before and
+  after an exclusion.
 
 ## Activity home views (CGP-KNOW-R-002)
 

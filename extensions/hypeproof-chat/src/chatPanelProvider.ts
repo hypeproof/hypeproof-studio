@@ -5349,6 +5349,17 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     return this.getHistory();
   }
 
+  /**
+   * AE-02 / AE-41 (#555, #2561) — the conversation the personal continuation hands over. It is the same replay every model
+   * runtime reads: once a 자료 file is taken out of the conversation, the AI answers from the first message that carried it go
+   * as the fixed line here too, so the handoff never carries what the learner took out (Jay, 2026-12-08). The learner's own
+   * messages go as written. The rebuilt context (goal and kept materials) is model-only and is not added to the handoff.
+   */
+  private personalHandoffHistory(): Array<{ role: 'user' | 'assistant'; content: string }> {
+    const lines = this.getHistory().filter((m): m is ChatMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant');
+    return replayHistory(lines, this.materialMarks(), this.excludedMaterials()).history.map(m => ({ role: m.role, content: m.content }));
+  }
+
   /** Explicit personal text continuation; never alters the Service runtime or tool grants. */
   private async openPersonalClaude(draft: unknown): Promise<void> {
     if (this.personalContinuationOpening || this.taskChanging || this.connectionChanging || this.activeStreams.size || !this.currentTaskStore?.()?.getView().activeTaskId || this.cachedProfile?.lesson || !endCardAdvertised(this.cachedProfile) || this.cachedProfile?.minor_cohort === true || ChatPanelProvider.learnerClosed(this) || !this.endCardOfferToken || typeof draft !== 'string' || draft.length > 24000) return;
@@ -5359,7 +5370,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const current = () => scope() === bound && this.endCardOfferToken === token && endCardAdvertised(this.cachedProfile) && !this.cachedProfile?.lesson && !this.activeStreams.size && this.cachedProfile?.minor_cohort !== true && !ChatPanelProvider.learnerClosed(this) && !this.taskChanging && !this.connectionChanging;
     try {
       if (await this.context.secrets.get(TOKEN_KEY) !== token || !current()) return;
-      const history = this.getHistory().filter((m): m is ChatMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant').map(m => ({ role: m.role, content: m.content }));
+      const history = this.personalHandoffHistory();
       const lastRequest = this.retryMessages().filter(m => m.role === 'user').at(-1)?.content ?? '';
       this.personalContinuationPane?.dispose();
       this.personalContinuationPane = openPersonalContinuation({
