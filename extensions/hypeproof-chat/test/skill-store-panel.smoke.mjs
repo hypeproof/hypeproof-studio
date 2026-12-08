@@ -63,7 +63,7 @@ globalThis.fetch = async (url, init = {}) => {
   if (path === '/seller/payout-account') return reply(200, { masked: '국민은행 ****9012', holder: 'self', holder_check: 'sandbox_matched', linked_adult_required: false, updated_at: 1 });
   // #4636 Phase 1 export: the free item answers its Markdown; a paid one is refused by the Service.
   if (path === '/items/ski_free/export') return reply(200, { item_id: 'ski_free', version: 2, filename: '../교류 증명.md', markdown: '---\ntitle: "교류 증명"\n---\n\n지침' });
-  if (path === '/items/ski_paid/export') return reply(403, { error: 'export_paid_item' });
+  if (path === '/items/ski_paid/export') return reply(403, { error: 'export_not_allowed' });
   return reply(404, { error: 'not_found' });
 };
 

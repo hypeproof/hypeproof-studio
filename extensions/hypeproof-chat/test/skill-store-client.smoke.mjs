@@ -171,7 +171,7 @@ console.log('PASS identity notice without a fresh seller view names no amount');
     const bad = client(() => [200, body]);
     await assert.rejects(bad.c.exportMarkdown(ID), (e) => e.code === 'invalid_response', JSON.stringify(body));
   }
-  for (const [code, message] of [['export_paid_item', '유료 스킬은 .md로 내보낼 수 없어요.'], ['export_not_allowed', '작성자가 내보내기를 막아 둔 스킬이에요.'], ['export_forbidden', '내가 만들었거나 설치한 무료 스킬만 내보낼 수 있어요.']]) {
+  for (const [code, message] of [['export_not_allowed', '유료 스킬은 .md로 내보낼 수 없어요.'], ['export_disabled', '작성자가 내보내기를 막아 둔 스킬이에요.'], ['export_forbidden', '내가 만들었거나 설치한 무료 스킬만 내보낼 수 있어요.']]) {
     const refused = client(() => [403, { error: code }]);
     const error = await refused.c.exportMarkdown(ID).catch((e) => e);
     assert.equal(error.code, code);

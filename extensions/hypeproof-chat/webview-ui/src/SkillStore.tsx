@@ -260,7 +260,7 @@ function MineInstalls({ state, busy, send }: { state: StoreState; busy: boolean;
     <div className="store-actions">
       {i.runnable && <button className="store-cta" disabled={busy} onClick={() => send({ type: "storeRun", itemId: i.item_id })}><Icon name="play" />실행</button>}
       {i.runnable && state.overlay?.item_id !== i.item_id && <button disabled={busy} onClick={() => send({ type: "storeOverlayOpen", itemId: i.item_id })}>내 방식으로 바꾸기</button>}
-      {i.price_krw === 0 && i.export_allowed !== false && <button className="store-export" disabled={busy} onClick={() => send({ type: "storeExport", itemId: i.item_id })}><Icon name="down" />{STORE_COPY.exportButton}</button>}
+      {i.price_krw === 0 && i.public?.export_allowed !== false && <button className="store-export" disabled={busy} onClick={() => send({ type: "storeExport", itemId: i.item_id })}><Icon name="down" />{STORE_COPY.exportButton}</button>}
       <details className="store-menu"><summary aria-label={`${i.title} 더 보기`}>⋯</summary><div className="store-menu-panel">
         {reporting === i.item_id
           ? <><label>신고 이유<textarea value={reason} maxLength={500} onChange={e => setReason(e.target.value)} /></label><button disabled={busy || !reason.trim()} onClick={() => { send({ type: "storeReport", itemId: i.item_id, reason }); setReporting(undefined); setReason(""); }}>신고 보내기</button></>

@@ -58,7 +58,7 @@ export interface StoreInstallView {
   summary: string;
   price_krw: number;
   version: number;
-  public: { steps: StoreStepView[]; outputs: string[] };
+  public: { steps: StoreStepView[]; outputs: string[]; export_allowed?: boolean };
   update_available: boolean;
   runnable: boolean;
   warning: "reported" | null;
@@ -66,8 +66,6 @@ export interface StoreInstallView {
   first_run_at: number | null;
   refundable: boolean;
   refund_until: number | null;
-  /** #4636 Phase 1: false when the author kept a free skill from leaving the store as a file (installers only). */
-  export_allowed?: boolean;
 }
 /** #4636 Phase 1: a free skill as one Markdown file, for its author or an installer (`GET /v1/store/items/:id/export`). */
 export interface StoreExportView {

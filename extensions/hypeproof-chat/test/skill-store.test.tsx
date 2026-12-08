@@ -108,7 +108,7 @@ async function main() {
 {
   const freeInstall = { item_id: FREE.id, title: FREE.title, summary: FREE.summary, price_krw: 0, version: 2, public: { steps: STEPS, outputs: ['chat_answer'] }, update_available: false, runnable: true, warning: null, order_id: null, first_run_at: null, refundable: false, refund_until: null };
   const paidInstall = { ...freeInstall, item_id: PAID.id, title: PAID.title, price_krw: 10000, order_id: 'sto_' + 'c'.repeat(32) };
-  const locked = { ...freeInstall, item_id: 'ski_' + 'e'.repeat(32), title: '잠긴 무료 스킬', export_allowed: false };
+  const locked = { ...freeInstall, item_id: 'ski_' + 'e'.repeat(32), title: '잠긴 무료 스킬', public: { steps: STEPS, outputs: ['chat_answer'], export_allowed: false } };
   const mine = await mounted(base({ tab: 'mine', installs: [freeInstall, paidInstall, locked] }));
   const card = (title: string) => byLabel(mine.host, title);
   assert.equal(buttons(card(FREE.title), '.md로 내보내기').length, 1, 'free install: offered');

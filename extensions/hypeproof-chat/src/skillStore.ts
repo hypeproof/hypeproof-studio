@@ -328,8 +328,9 @@ const ERRORS: Record<string, string> = {
   under_minimum_age_identity: "만 14세 미만은 스킬 스토어에서 판매할 수 없어요.",
   identity_already_verified: "이미 본인인증을 마쳤어요.",
   referral_consent_required: "코드를 쓰려면 판매 실적 제공에 동의해 주세요. 동의하지 않으면 코드 없이 올릴 수 있어요.",
-  export_paid_item: "유료 스킬은 .md로 내보낼 수 없어요.",
-  export_not_allowed: "작성자가 내보내기를 막아 둔 스킬이에요.",
+  export_not_allowed: "유료 스킬은 .md로 내보낼 수 없어요.",
+  export_disabled: "작성자가 내보내기를 막아 둔 스킬이에요.",
+  item_not_found: "스킬을 찾을 수 없어요. 스토어에서 다시 확인해 주세요.",
   export_forbidden: "내가 만들었거나 설치한 무료 스킬만 내보낼 수 있어요.",
   referral_consent_missing: "판매 실적 제공에 동의하지 않은 판매자예요. 운영팀에 문의해 주세요.",
 };
