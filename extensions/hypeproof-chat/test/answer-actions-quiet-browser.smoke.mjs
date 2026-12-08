@@ -18,8 +18,9 @@ const b=await launch(bin),evidence=process.env.ANSWER_ACTIONS_EVIDENCE;if(eviden
 const send=async(data,clock)=>{await b.evaluate(`${clock===undefined?'':`window.__clock=${clock};`}window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}))`);await settle()};
 const shot=async name=>{if(!evidence)return;const s=await b.send('Page.captureScreenshot',{format:'png'});writeFileSync(`${evidence}/${name}.png`,Buffer.from(s.data,'base64'))};
 /** Opacity of every action of the reply's row (the status line is not an action). */
-const seen=id=>b.evaluate(`(()=>{const row=document.querySelector('[data-message-id="${id}"] .hps-answer-actions');if(!row)return null;const hits=[...row.querySelectorAll('button')];return hits.map(e=>+getComputedStyle(e).opacity)})()`);
-const forceHover=async(id,on)=>{const {root}=await b.send('DOM.getDocument',{depth:0});const {nodeId}=await b.send('DOM.querySelector',{nodeId:root.nodeId,selector:`[data-message-id="${id}"]`});await b.send('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:on?['hover']:[]})};
+const seen=id=>b.evaluate(`(()=>{const row=document.querySelector('[data-message-id^="${id}"] .hps-answer-actions');if(!row)return null;const hits=[...row.querySelectorAll('button')];return hits.map(e=>+getComputedStyle(e).opacity)})()`);
+let hovered=0;
+const forceHover=async(id,on)=>{if(on){const {root}=await b.send('DOM.getDocument',{depth:0});({nodeId:hovered}=await b.send('DOM.querySelector',{nodeId:root.nodeId,selector:`[data-message-id^="${id}"]`}))}await b.send('CSS.forcePseudoState',{nodeId:hovered,forcedPseudoClasses:on?['hover']:[]});await settle()};
 try{
  for(const dark of [true,false])for(const width of [320,800]){
   const vars=Object.entries(THEMES[dark?'Dark+':'Light+']).filter(([k,v])=>typeof v==='string'&&!['kind','file'].includes(k)).map(([k,v])=>`--vscode-${k.replaceAll('.','-')}:${v}`).join(';');
@@ -42,9 +43,9 @@ try{
   for(const id of ['a0','a1','a2']){const o=await seen(id);assert.ok(o&&o.length>0,`${tag}: ${id} still has actions in the page`);assert.ok(o.every(v=>v===0),`${tag}: ${id} actions are invisible at rest (${o})`)}
   // latest reply: always visible, including 다시 받기
   const latest=await seen('a3');assert.ok(latest.length>=2&&latest.every(v=>v===1),`${tag}: latest reply actions are visible (${latest})`);
-  assert.ok(await b.evaluate(`!!document.querySelector('[data-message-id="a3"] .hps-msg-retry')`),`${tag}: latest reply offers 다시 받기`);
+  assert.ok(await b.evaluate(`!!document.querySelector('[data-message-id^="a3"] .hps-msg-retry')`),`${tag}: latest reply offers 다시 받기`);
   // the older reply's status line stays on screen while its actions are quiet
-  const receipt=await b.evaluate(`(()=>{const e=document.querySelector('[data-message-id="a2"] .hps-turn-elapsed');if(!e)return null;const r=e.getBoundingClientRect();return {opacity:+getComputedStyle(e).opacity,visible:r.width>0&&r.height>0,text:e.textContent}})()`);
+  const receipt=await b.evaluate(`(()=>{const e=document.querySelector('[data-message-id^="a2"] .hps-turn-elapsed');if(!e)return null;const r=e.getBoundingClientRect();return {opacity:+getComputedStyle(e).opacity,visible:r.width>0&&r.height>0,text:e.textContent}})()`);
   assert.ok(receipt&&receipt.opacity===1&&receipt.visible,`${tag}: the quiet status line of an older reply stays visible`);
   // pointer: hovering the older reply shows its actions, leaving hides them again
   await forceHover('a0',true);assert.ok((await seen('a0')).every(v=>v===1),`${tag}: hover shows the older reply's actions`);await shot(`hover-${tag}`);

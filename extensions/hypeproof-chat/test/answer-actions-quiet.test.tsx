@@ -31,7 +31,8 @@ const PREVIEW = '미리보기를 열었어요';
 const UX = { coach: { naming_mode: 'fixed', fallback_name: 'HypeProof', naming_prompt_md: '', personality_prompt_md: '' }, suggestions: { initial: [], follow_up: [] }, hints: { short_input: { enabled: false, min_chars: 0, message_md: '' }, roll_input_button: { enabled: false, label: '', probe_md: '' } }, retry_button: { enabled: true, show_counter: false } };
 const config = { model: 'claude-sonnet-5', hasToken: true, proxyUrl: 'http://localhost:8787', coach: { name: 'HypeProof', personality: '', configured: true },
   profile: { profile_id: 'p', activity_kind: 'personal', observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: '안녕하세요' }, model_selection: null, ux: UX },
-  activity: { id: 'p1', name: '내 작업', kind: 'personal', workspace: '/tmp/p', verified: true } };
+  activity: { id: 'p1', name: '내 작업', kind: 'personal', workspace: '/tmp/p', verified: true },
+  taskWorkspace: { scope: 'quiet-test', revision: 1, activeTaskId: 'task', tasks: [{ id: 'task', title: '동작 확인', createdAt: 1, updatedAt: 1, messageCount: 0 }], sourceSelection: null } };
 
 /** The action row under one reply, found by the reply's message id (null when the reply has none). */
 const rowOf = (messageId: string) => {
