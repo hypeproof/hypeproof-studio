@@ -252,10 +252,15 @@ await t("the learner's own later messages and the confirmed goal go through verb
 // learner's message, and no runtime call in the exclusion handler.
 await t("both runtimes read the same replayed history; the exclusion handler calls no runtime", async () => {
   const src = fs.readFileSync(path.join(extension, "src/chatPanelProvider.ts"), "utf8");
-  assert.match(src, /const replay = replayHistory\(modelHistory\(clampTimeline\(modelConversation\(attemptHistory\(conversation, retrySourceId\), versionOf\), HISTORY_MAX\)\), this\.materialMarks\(\), await this\.excludedMaterials\(\)\);\s*const history = replay\.history;/);
+  assert.match(src, /const history = modelHistory\(clampTimeline\(modelConversation\(attemptHistory\(conversation, retrySourceId\), versionOf\), HISTORY_MAX\)\);[\s\S]{0,400}?const replay = replayHistory\(history, this\.materialMarks\(\), this\.excludedMaterials\(\)\);\s*const modelLines = replay\.history;/, "the replay wraps the one clamp, synchronously");
+  // Every runtime of the send path reads modelLines: the browser loop, the proxy, the SDK and the two local runtimes.
+  const sendAt = src.indexOf("private async handleSend("), send = src.slice(sendAt, src.indexOf("\n  private ", sendAt + 10));
+  assert.equal((send.match(/history: modelLines,/g) ?? []).length, 2, "browser loop and proxy read modelLines");
+  assert.equal((send.match(/history: ?modelLines\.map\(/g) ?? []).length, 3, "SDK and both local runtimes read modelLines");
+  assert.ok(!/history: ?history\.map\(|\bhistory,\n/.test(send), "no runtime gets the raw history");
   assert.match(src, /const turnContext = joinTurnContext\(memoryTurn\?\.text, hintObservation, rebuiltText\);/);
   assert.equal((src.match(/userText:localLead\?`\$\{localLead\}\\n\\n\$\{userTextForModel\}`:userTextForModel,/g) ?? []).length, 2, "both local runtimes");
-  const handler = src.slice(src.indexOf("private async excludeMaterial("), src.indexOf("private async excludedMaterials("));
+  const handler = src.slice(src.indexOf("private async excludeMaterial("), src.indexOf("private excludedMaterials("));
   assert.ok(handler.length > 100 && !/runSdkCoach|proxyChat|runProxy|\bquery\(/.test(handler), "no runtime call when a material is taken out");
 });
 
