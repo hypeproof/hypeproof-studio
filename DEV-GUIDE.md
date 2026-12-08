@@ -216,8 +216,7 @@ git switch -c fix/issue-<N>-<slug>      # 또는 feat/issue-<N>-<slug>
 `scripts/open-pr.sh`(main 거부 → push → `.github/pull_request_template.md`로
 PR 생성)를 실행한 뒤, **본문의 `Closes #<N>` · Essence(챗 패널 변경 시 §4.5
 번호) · Tested를 대화형으로 같이 채워**줍니다. (스킬 없이 직접 하려면
-`bash scripts/open-pr.sh`만 실행하고 본문은 수동.) CI `main-guard`가 비-PR
-main 푸시를 빨간 빌드로 표시(메인테이너·`[skip-main-guard]` 제외). merge 후
+`bash scripts/open-pr.sh`만 실행하고 본문은 수동.) merge 후
 브랜치 삭제.
 
 <details><summary>English</summary>
@@ -227,8 +226,8 @@ In Claude Code run **`/hype-open-pr`** (the PR-side counterpart of
 `/report-ui`): it checks the branch, runs `scripts/open-pr.sh` internally
 (refuses on main → pushes → opens a PR from the template), then fills
 `Closes #<N>` / Essence (§4.5 number for chat-panel) / Tested *with you*.
-Script-only path: `bash scripts/open-pr.sh` (fill the body manually). The
-`main-guard` CI flags non-PR main pushes red. Delete the branch after merge.
+Script-only path: `bash scripts/open-pr.sh` (fill the body manually). Delete
+the branch after merge.
 </details>
 
 ---
@@ -299,9 +298,7 @@ apply in every worktree. Keep worktree dirs under `.claude/worktrees/`
 ## 부록 / Appendix
 
 - **플랫폼**: 빌드/`/report-ui` = macOS arm64만. Win은 CI 빌드만(METAPLAN §0/§6).
-- **가드 2겹**: `.githooks/pre-push`(로컬, `setup.sh`가 활성) +
-  `.github/workflows/main-guard.yml`(CI). 둘 다 소프트 — 서버측 차단은 유료
-  플랜 필요(미적용).
+- **가드**: `.githooks/pre-push`(로컬, `setup.sh`가 활성).
 - **건드리지 말 것**: `vscodium-base` 서브모듈 핀(의도적 bump만 —
   [.claude/rules/build-pipeline.md](.claude/rules/build-pipeline.md)),
   `worker/.dev.vars`(시크릿).
@@ -313,8 +310,9 @@ apply in every worktree. Keep worktree dirs under `.claude/worktrees/`
 
 - **Platform**: build/`/report-ui` = macOS arm64 only; Win is CI-only
   (METAPLAN §0/§6).
-- **Two soft guards**: `.githooks/pre-push` (local, enabled by `setup.sh`) +
-  `main-guard` CI. Server-side blocking needs a paid plan (not applied).
+- **Guards**: `.githooks/pre-push` (local, enabled by `setup.sh`) and `main`'s
+  branch protection (required checks and one approving review). The soft
+  `main-guard` CI was removed on 2026-12-03.
 - **Don't touch**: the `vscodium-base` submodule pin (deliberate bumps only),
   `worker/.dev.vars` (secrets).
 - Skills are created/edited only via `/skill-creator`.

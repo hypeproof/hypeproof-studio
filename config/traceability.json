@@ -1731,13 +1731,7 @@
           "path": ".github/workflows/mirror-release.yml"
         },
         {
-          "path": ".github/workflows/deploy-worker.yml"
-        },
-        {
           "path": ".github/workflows/verify-unified-release.yml"
-        },
-        {
-          "path": ".github/workflows/verify-service-activities.yml"
         },
         {
           "path": "scripts/verify-owner-console.mjs"
@@ -2597,6 +2591,9 @@
         },
         {
           "path": "e2e/classroom/mac-curriculum.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/rehearsal-subscription-release.smoke.mjs"
         }
       ]
     },
@@ -2638,6 +2635,12 @@
         },
         {
           "path": "extensions/hypeproof-chat/webview-ui/src/LessonStepPanel.tsx"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/rehearsalSeat.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/localRuntime/releaseInstructorRuntime.ts"
         }
       ]
     },
@@ -4642,6 +4645,57 @@
       ]
     },
     {
+      "id": "REQ-STUDIO-CHALK-INSTRUCTOR-SEAT",
+      "stage": "requirement",
+      "label": "Chalk-extension runtime: the instructor seat keeps learner-only surfaces and learner record writes closed",
+      "owner": "JinyongShin",
+      "depends_on": [
+        "ST-REQ-CHALK-SUB"
+      ],
+      "sources": [
+        {
+          "path": "docs/studio-requirements.md",
+          "section": "## Chalk authoring surface"
+        }
+      ]
+    },
+    {
+      "id": "ST-IMP-CHALK-INSTRUCTOR-SEAT",
+      "stage": "implementation",
+      "label": "instructorSeat kept by postConfig and read by the learner-only gates",
+      "owner": "JinyongShin",
+      "depends_on": [
+        "REQ-STUDIO-CHALK-INSTRUCTOR-SEAT",
+        "ST-DES-CHALK-INSTRUCTOR"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/src/chatPanelProvider.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/startPage.ts"
+        }
+      ]
+    },
+    {
+      "id": "ST-TEST-CHALK-INSTRUCTOR-SEAT",
+      "stage": "test",
+      "label": "Six real postConfig seats, 31 behaviour checks of the learner-only gates",
+      "owner": "JinyongShin",
+      "depends_on": [
+        "REQ-STUDIO-CHALK-INSTRUCTOR-SEAT",
+        "ST-IMP-CHALK-INSTRUCTOR-SEAT"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/test/chalk-instructor-seat-gates.smoke.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/rehearsal-subscription-release.smoke.mjs"
+        }
+      ]
+    },
+    {
       "id": "ST-TEST-CHALK-MVP",
       "stage": "test",
       "owner": "JinyongShin",
@@ -5234,9 +5288,6 @@
         },
         {
           "path": "scripts/setup.sh"
-        },
-        {
-          "path": ".github/workflows/deploy-worker.yml"
         }
       ]
     },
@@ -5270,7 +5321,7 @@
           "path": "scripts/release/test/windows-delivery.smoke.mjs"
         },
         {
-          "path": ".github/workflows/private-installers.yml"
+          "path": ".github/workflows/platform-fixtures.yml"
         },
         {
           "path": "scripts/tests/bootstrap-win-private-fixture.ps1"
@@ -5900,9 +5951,6 @@
         },
         {
           "path": "docs/testing/studio-feedback-owner-console.md"
-        },
-        {
-          "path": ".github/workflows/feedback-candidate.yml"
         },
         {
           "path": "e2e/feedback-native/README.md"
@@ -8420,6 +8468,51 @@
         },
         {
           "path": "extensions/hypeproof-chat/test/materials-drop-computed.smoke.mjs"
+        }
+      ]
+    },
+    {
+      "id": "ST-REQ-CONTEXT-EXCLUSION",
+      "stage": "requirement",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-ACTIVITY-MATERIALS"
+      ],
+      "sources": [
+        {
+          "path": "docs/studio-requirements.md",
+          "section": "## Context exclusion (AE-02 / AE-41, #555)"
+        }
+      ]
+    },
+    {
+      "id": "ST-IMP-CONTEXT-EXCLUSION",
+      "stage": "implementation",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-CONTEXT-EXCLUSION",
+        "ST-IMP-ACTIVITY-MATERIALS"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/src/contextExclusion.ts"
+        }
+      ]
+    },
+    {
+      "id": "ST-TEST-CONTEXT-EXCLUSION",
+      "stage": "test",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-CONTEXT-EXCLUSION",
+        "ST-IMP-CONTEXT-EXCLUSION"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/test/context-exclusion.smoke.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/context-exclusion-host.smoke.mjs"
         }
       ]
     },
@@ -17843,7 +17936,13 @@
           "path": "extensions/hypeproof-chat/src/micInput.ts"
         },
         {
+          "path": "extensions/hypeproof-chat/src/readAloudVoicePrefs.ts"
+        },
+        {
           "path": "extensions/hypeproof-chat/webview-ui/src/MicInputSetting.tsx"
+        },
+        {
+          "path": "extensions/hypeproof-chat/webview-ui/src/ReadAloudVoiceSetting.tsx"
         },
         {
           "path": "extensions/hypeproof-chat/src/voiceConversationMode.ts"
@@ -17898,7 +17997,13 @@
           "path": "extensions/hypeproof-chat/test/mic-input.smoke.mjs"
         },
         {
+          "path": "extensions/hypeproof-chat/test/read-aloud-voice.smoke.mjs"
+        },
+        {
           "path": "extensions/hypeproof-chat/test/mic-input.test.tsx"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/read-aloud-voice.test.tsx"
         },
         {
           "path": "extensions/hypeproof-chat/test/mic-input-browser.smoke.mjs"

@@ -47,6 +47,7 @@ import type { TaskWorkspaceView } from '../../src/taskWorkspaceContract';
 import type { VerdictMap, VerdictState } from '../../src/answerVerdict';
 import { InstructorChatPanel } from "./InstructorChatPanel"; // #1298
 import { VoiceProvider, useVoiceController } from "./VoiceProvider";
+import { setReadAloudVoicePrefs } from "./ReadAloudButton";
 import { dictationAddonFor } from "./dictationAddon";
 import { ChatErrorBoundary } from "./ChatErrorBoundary";
 import { PanelBoundary } from "./PanelBoundary";
@@ -92,6 +93,7 @@ interface State {
   safetyNotice: import("../../src/safetyNotice").SafetyNoticeView | null;
   errorRunbookUrl: string | null;  // #165 — banner renders as clickable link
   errorRetry: boolean;             // REQ-M45 — false when resending cannot help (missing SDK binary)
+  errorRetryInline: boolean;       // UX W4 — the host marked the failure retryable (529, timeout, stalled): 다시 시도 inside the failed turn
   pageNoticeAction?: import("../../src/protocol").PageNoticeAction; // CGP-ART-R-023 — the notice's one action
   pageNotice: string | null;        // #308 — "페이지를 코치에게" 인라인 안내 (토스트 대체)
   /** CR-09 — the picked element queued for the next turn; the student can remove it. */
@@ -171,7 +173,7 @@ type Action =
   | { type: "worldOpened"; id: string }
   | { type: "publishStart" }
   | { type: "publishResult"; state: "uploading" | "done" | "error"; url?: string; message?: string }
-  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: false; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
   | { type: "answerAttemptSelected"; root: ChatMessage }
   | { type: "userSent"; text: string; images?: string[]; toolMode?: TurnToolMode; id?: string; editOf?: string; retryOf?: string }
   /** D-028 — the host saved this send's attached photos; append their paths to the message. */
@@ -192,6 +194,7 @@ const initialState: State = {
   errorRequestId: null,
   errorRunbookUrl: null,
   errorRetry: true,
+  errorRetryInline: false,
   trialEndCard: null,
   safetyNotice: null,
   pageNotice: null,
@@ -346,6 +349,7 @@ function reducer(state: State, action: Action): State {
         errorRequestId: action.requestId ?? null,
         errorRunbookUrl: action.runbookUrl ?? null,
         errorRetry: action.retry !== false,
+        errorRetryInline: action.retry === true,
         trialEndCard: action.trialEndCard ?? null,
         safetyNotice: action.safetyNotice ?? null,
         lastOutcome: "error",
@@ -754,7 +758,7 @@ export function App() {
     const root = attemptGroups(messages).find(group => group.attempts.some(attempt => attempt.user.id === source?.id))?.root;
     settleUndo();
     dispatch({ type: "userSent", text: prompt, toolMode, id: userMessageId, images: source?.images, retryOf: root?.id, editOf: root?.editOf });
-    postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt, history: messages, toolMode, sourceMessageId: source?.id, userMessageId, images: source?.images });
+    postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt, text: prompt, history: messages, toolMode, sourceMessageId: source?.id, userMessageId, images: source?.images });
   };
 
   // CGP-CHAT-R-002 — the edited text of the latest prompt goes out as a NEW request: a new id,
@@ -802,7 +806,7 @@ export function App() {
         if (!beginRequest()) return;
         settleUndo();
         dispatch({ type: "userSent", text: m.content, toolMode, id: userMessageId, images: m.images, retryOf: root?.id, editOf: root?.editOf });
-        postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: m.content, history: messages, toolMode, sourceMessageId: m.id, userMessageId, images: m.images });
+        postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: m.content, text: m.content, history: messages, toolMode, sourceMessageId: m.id, userMessageId, images: m.images });
         return;
       }
     }
@@ -829,6 +833,8 @@ export function App() {
 
   // Studio voice (voiceServed.ts): `none` unless the served profile carries a `voice` block. Nothing below draws then.
   // CGP-VOICE-R-019: the microphone choice is this computer's (config.micInput), read by dictation and the voice conversation.
+  // Read-aloud voice preferences of this computer (the voiceURI read with last time, the one-time hint), from the host's config.
+  setReadAloudVoicePrefs(state.config);
   const voice = useVoiceController(state.config?.profile, `${state.config?.activity?.id ?? ''}:${state.config?.profile?.profile_id ?? ''}`, !state.config?.isInstructor, state.config?.micInput);
 
   return (<VoiceProvider controller={voice}>
@@ -882,6 +888,7 @@ export function App() {
           errorRequestId={state.errorRequestId}
           errorRunbookUrl={state.errorRunbookUrl}
           canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
+          errorRetryInline={state.errorRetryInline}
           streamFor={state.streamFor}
           onSend={send}
           onRetry={retry}
@@ -967,6 +974,7 @@ export function App() {
         trialEndCard={state.trialEndCard}
         safetyNotice={state.error ? state.safetyNotice : null}
         canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
+        errorRetryInline={state.errorRetryInline}
         onSend={send}
         sendPending={sendPending}
         onRetry={retry}

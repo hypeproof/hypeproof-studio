@@ -6,6 +6,8 @@ export interface ErrorBannerPresentation {
    * alert), without the problem-report action, retry or request id. Absent means a fault.
    */
   tone?: "notice";
+  /** A busy server: seconds the banner counts down before the learner tries again. */
+  retryAfterSeconds?: number;
 }
 
 /**
@@ -14,6 +16,14 @@ export interface ErrorBannerPresentation {
  * "busy or exhausted" copy cannot prove the trial ended and is left alone.
  */
 const TRIAL_END = /체험[^.]*?(시간이 끝났|기간이 끝났|한도에 도달|횟수를 모두 썼|요청을 모두 썼)/;
+
+const FAULT_ICON = "⚠️";
+const LINK_ICON = "🔌";
+const BUSY =/\b529\b|overloaded|서버가 (?:많이 )?바빠|과부하/i;
+const TIMEOUT = /timed? ?out|타임아웃|(?:요청|응답) 시간이 초과/i;
+// The host's stall watchdog copy (coachIdentity stallNotice): "<name> 응답이 너무 오래 걸려요".
+const STALLED = /stalled|응답이 (?:중간에 )?멈|응답이 너무 오래 걸려요/i;
+const STEP_LIMIT = /max[ _-]?turns|단계 한도|최대 단계/i;
 
 /** Keep account-state notices distinct from generic authentication failures. */
 export function errorBannerPresentation(message: string): ErrorBannerPresentation {
@@ -40,8 +50,16 @@ export function errorBannerPresentation(message: string): ErrorBannerPresentatio
   const isInstall = /설치 도구/.test(message);
   // REQ-0015 — an ended personal trial is a calm notice: no retry invitation.
   if (isTrialEnd) return { icon: "⏳", title: "체험이 끝났어요", tone: "notice" };
+  // UX W5 — a passing failure is named by its cause, never as a lost service or a call for support.
+  // Account, pass, install and rate-limit sentences above keep their own frames.
+  if (!isPass && !isInstall && !isRateLimited && !isAuth) {
+    if (BUSY.test(message)) return { icon: FAULT_ICON, title: "서버가 많이 바빠요", retryAfterSeconds: 10 };
+    if (STALLED.test(message)) return { icon: LINK_ICON, title: "응답이 중간에 멈췄어요. 잠시 뒤 다시 보내 주세요" };
+    if (STEP_LIMIT.test(message)) return { icon: FAULT_ICON, title: "한 번에 할 수 있는 단계를 다 썼어요. \"계속해줘\"라고 보내 주세요" };
+    if (TIMEOUT.test(message)) return { icon: FAULT_ICON, title: "응답이 너무 오래 걸렸어요. 다시 보내 주세요" };
+  }
   return {
-    icon: isPass ? "🎟️" : isInstall ? "🧰" : !isRateLimited && isAuth ? "🔒" : !isRateLimited && isConn ? "🔌" : "⚠️",
+    icon: isPass ? "🎟️" : isInstall ? "🧰" : !isRateLimited && isAuth ? "🔒" : !isRateLimited && isConn ? LINK_ICON : FAULT_ICON,
     title: isPass
       ? "이용권을 더 쓸 수 없어요"
       : isInstall

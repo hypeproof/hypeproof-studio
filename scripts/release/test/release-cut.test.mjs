@@ -9,6 +9,7 @@ import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
 import {judge} from '../smoke/checks/s5-candidate-ci.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
+import {commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
 const pr = (number, title, files = [], extra = {}) => ({
   number, title, body: '', author: {login: 'dev'},
@@ -360,4 +361,52 @@ test('render: no-check PRs appear in automatic with reason; rest stay in summary
   // regular chore stays in the collapsible summary
   assert.match(automatic, /#12/);
   assert.match(automatic, /details/);
+});
+
+// Main's head in its post-merge CI made smoke NOT_RUN and stopped the cut on 2026-11-22, 23, 24 and 26.
+test('settleCandidate: takes the newest commit whose CI finished, skipping only commits still running', async () => {
+  const ci = {h3: 'NOT_RUN', h2: 'NOT_RUN', h1: 'PASS', h0: 'PASS'};
+  const judged = [];
+  const judge = async sha => { judged.push(sha); return {result: ci[sha], detail: `${sha} ci`}; };
+  const r = await settleCandidate({commits: ['h3', 'h2', 'h1', 'h0'], judge});
+  assert.equal(r.sha, 'h1');
+  assert.equal(r.verdict.result, 'PASS');
+  assert.deepEqual(r.skipped.map(s => s.sha), ['h3', 'h2']);
+  assert.deepEqual(judged, ['h3', 'h2', 'h1']);  // stops at the first settled commit
+});
+
+test('settleCandidate: a FAIL is that commit\'s verdict and is never skipped for an older PASS', async () => {
+  const ci = {h2: 'NOT_RUN', h1: 'FAIL', h0: 'PASS'};
+  const r = await settleCandidate({commits: ['h2', 'h1', 'h0'], judge: async sha => ({result: ci[sha], detail: ''})});
+  assert.equal(r.sha, 'h1');
+  assert.equal(r.verdict.result, 'FAIL');
+});
+
+test('settleCandidate: nothing finished within the window keeps the head (smoke then says NOT_RUN)', async () => {
+  const r = await settleCandidate({commits: ['h2', 'h1', 'h0'], judge: async () => ({result: 'NOT_RUN', detail: 'running'}), max: 2});
+  assert.equal(r.sha, 'h2');
+  assert.equal(r.verdict, null);
+  assert.equal(r.skipped.length, 2);
+});
+
+test('settledCandidate: never walks past the last rc commit, and keeps the head when CI cannot be read', async () => {
+  // history (first parent): base <- rc <- a <- b(head)
+  const refs = {'v1-rc': 'rc'};
+  const ancestors = {base: ['base'], rc: ['base', 'rc'], a: ['base', 'rc', 'a'], b: ['base', 'rc', 'a', 'b']};
+  const git = (...a) => {
+    if (a[0] === 'for-each-ref') return 'v1-rc';
+    if (a[0] === 'rev-parse') return refs[a[1].replace('^{commit}', '')];
+    if (a[0] === 'merge-base') { if (!ancestors[a[3]].includes(a[2])) throw new Error('no'); return ''; }
+    if (a[0] === 'rev-list') { const [floor, head] = a[3].split('..'); return ancestors[head].slice(ancestors[head].indexOf(floor) + 1).reverse().join('\n'); }
+    throw new Error(`unexpected git ${a.join(' ')}`);
+  };
+  assert.equal(settleFloor(git, {baseline: 'base', head: 'b'}), 'rc');
+  assert.deepEqual(commitsAfter(git, {floor: 'rc', head: 'b'}), ['b', 'a']);
+  const quiet = () => {};
+  // a and b still running: the head stays (the rc commit itself is never cut again)
+  assert.equal(await settledCandidate({git, baseline: 'base', head: 'b', log: quiet, judge: async () => ({result: 'NOT_RUN', detail: ''})}), 'b');
+  assert.equal(await settledCandidate({git, baseline: 'base', head: 'b', log: quiet, judge: async sha => ({result: sha === 'a' ? 'PASS' : 'NOT_RUN', detail: ''})}), 'a');
+  assert.equal(await settledCandidate({git, baseline: 'base', head: 'b', log: quiet, judge: async () => { throw new Error('gh: HTTP 502'); }}), 'b');
+  // no commit after the rc: nothing to settle
+  assert.equal(await settledCandidate({git, baseline: 'base', head: 'rc', log: quiet, judge: async () => { throw new Error('not called'); }}), 'rc');
 });

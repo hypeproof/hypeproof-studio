@@ -81,6 +81,55 @@ final class TeamRouteTests: XCTestCase {
         store.retain(path.steps)
         XCTAssertNotNil(store.existing(detail)); XCTAssertNotNil(store.existing(again))
     }
+    func test_tc_0038_push_above_a_covered_step_returns_nil_and_keeps_path() {
+        var path = TeamPath()
+        let a = path.push(.detail(request: "trq_1"))
+        let b = path.push(.workflow(request: "trq_1", product: "studio"))
+        XCTAssertNil(path.push(.outcome(request: "trq_1"), above: a))
+        XCTAssertEqual(path.steps, [a, b])
+    }
+    func test_tc_0039_pop_middle_removes_it_and_above_and_missing_step_is_noop() {
+        var path = TeamPath()
+        let a = path.push(.detail(request: "trq_1"))
+        let b = path.push(.workflow(request: "trq_1", product: "studio"))
+        let c = path.push(.outcome(request: "trq_1"))
+        path.pop(b)
+        XCTAssertEqual(path.steps, [a])
+        path.pop(c)
+        XCTAssertEqual(path.steps, [a])
+        path.pop(TeamStep(id: 99, route: .detail(request: "trq_1")))
+        XCTAssertEqual(path.steps, [a])
+    }
+    func test_tc_0040_accept_takes_only_prefix_arrays() {
+        var path = TeamPath()
+        let a = path.push(.detail(request: "trq_1"))
+        let b = path.push(.workflow(request: "trq_1", product: "studio"))
+        let c = path.push(.outcome(request: "trq_1"))
+        path.accept([a, b])
+        XCTAssertEqual(path.steps, [a, b])
+        path.accept([a, TeamStep(id: 99, route: .delivery(request: "trq_1"))])
+        XCTAssertEqual(path.steps, [a, b])
+        path.accept([a, b, c])
+        XCTAssertEqual(path.steps, [a, b], "A longer array must be ignored.")
+    }
+    func test_tc_0041_repush_after_pop_gets_a_new_id() {
+        var path = TeamPath()
+        let first = path.push(.detail(request: "trq_1"))
+        path.pop(first)
+        let second = path.push(.detail(request: "trq_1"))
+        XCTAssertEqual(first.id, 1)
+        XCTAssertEqual(second.id, 2)
+    }
+    func test_tc_0042_retain_keeps_only_values_of_remaining_steps() {
+        var store = TeamStepStore<Int>()
+        let one = TeamStep(id: 1, route: .detail(request: "trq_1"))
+        let two = TeamStep(id: 2, route: .outcome(request: "trq_1"))
+        _ = store.value(for: one) { 10 }
+        _ = store.value(for: two) { 20 }
+        store.retain([two])
+        XCTAssertNil(store.existing(one))
+        XCTAssertEqual(store.existing(two), 20)
+    }
     func testKindsAreDistinct() {
         let all: [TeamRoute] = [.detail(request: "r"), .workflow(request: "r", product: "p"), .outcome(request: "r"), .delivery(request: "r"),
                                 .github(request: "r"), .subscription(request: "r", product: "p"), .intake(request: "r", product: "p"),

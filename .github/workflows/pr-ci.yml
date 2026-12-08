@@ -137,7 +137,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/test-tag-is-prerelease.sh
       # dag.yaml task D control (#676): the live-class freeze used by
-      # deploy-worker.yml / build-mac.yml / build-windows.yml must be
+      # build-mac.yml / build-windows.yml must be
       # exercisable with no live class and no real deploy. Fixtures + a
       # planted clock; milliseconds, no network. Includes the fail-closed
       # cases, which are the ones nobody would otherwise ever see run.
@@ -150,6 +150,9 @@ jobs:
       - name: Private Service package integrity and boundary controls
         if: ${{ !cancelled() }}
         run: npm run test:private-service-packages
+      - name: Pinned Chalk release controls (C-4)
+        if: ${{ !cancelled() }}
+        run: npm run test:chalk-release
       - name: Bootstrap pinned private Service packages
         if: ${{ !cancelled() }}
         env:

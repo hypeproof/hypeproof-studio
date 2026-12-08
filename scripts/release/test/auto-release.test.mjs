@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {AUTO_SCHEMA, DEPS_SCHEMA, KIT_SCHEMA, REQUIRED_GATES, autoAuthority, depsEvidence, holds, kitEvidence} from '../auto-release-record.mjs';
-import {autoGates, blockerTitle, loadPolicy, recordBody} from '../auto-release.mjs';
+import {autoGates, blockerTitle, loadPolicy, machineStall, recordBody, splitBlockers} from '../auto-release.mjs';
 import {decide} from '../publish-gate.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -171,6 +171,11 @@ test('policy, workflow and blocker title', () => {
   for (const name of ['verify-unified-release.yml', 'release-promote.yml']) {
     assert.match(fs.readFileSync(path.join(here, '..', '..', '..', '.github', 'workflows', name), 'utf8'), /RELEASE_AUTO: \$\{\{ vars\.RELEASE_AUTO \}\}/, name);
   }
+  // Evidence posted by the runner starts a run at once; the hourly schedule alone left v2026.1206.0 waiting for hours.
+  assert.match(wf, /\n  issue_comment:\n    types: \[created\]\n/);
+  assert.match(wf, /github\.event\.comment\.user\.login == 'hypeproof-agent\[bot\]'/);
+  assert.match(wf, /contains\(github\.event\.comment\.body, 'hps-blackbox-kit\/1'\)/);
+  assert.match(wf, /contains\(github\.event\.issue\.labels\.\*\.name, 'release'\)/);
   const t = blockerTitle('v2026.1116.0', [{id: 'holds', status: 'FAIL'}, {id: 'freeze', status: 'WAIT'}]);
   assert.equal(t, 'Auto-release stopped: v2026.1116.0 (holds)');
 });
@@ -188,4 +193,46 @@ test('post-publish finds the new stable release behind a first page of drafts', 
   // negative controls: only the first page (the old lookup), and a stable release older than 72 h
   assert.equal(latestStableRelease(list.slice(0, 20), now), null);
   assert.equal(latestStableRelease(list, Date.parse('2026-11-22T11:00:00Z')), null);
+});
+
+// v2026.1206.0 (studio#4619): the evidence runner broke, opened its own release-blocker, and release-auto turned
+// that into a FAIL, filed its own stop issue, and pinged eight people for a machine fault. Then its own stop
+// issue kept the blockers gate red after the cause was closed.
+const runnerIssue = {url: 'https://x/service/637', title: 'Release evidence runner failed: v2026.1206.0-rc.1', author: {login: 'app/hypeproof-agent'}};
+const ownStop = {url: 'https://x/studio/4620', title: 'Auto-release stopped: v2026.1206.0 (blockers)', author: {login: 'app/github-actions'}};
+const productIssue = {url: 'https://x/studio/9', title: 'Login loops on Windows', author: {login: 'TJ-kr'}};
+const blocking = (...issues) => ({allow: false, blockers: issues, reasons: issues.map(i => `open release-blocker: ${i.url} — ${i.title}`)});
+
+test('the evidence runner failing is a machine stall: the gate waits and nobody is asked yet', () => {
+  const v = autoGates(facts({blockers: blocking(runnerIssue), comments: []}), policy);
+  assert.equal(v.verdict, 'WAIT', JSON.stringify(v.gates));
+  assert.equal(status(v, 'blockers'), 'WAIT');
+  assert.equal(machineStall(v.gates), true);
+});
+
+test("the pipeline's own stop record does not block the next run (no self-lock)", () => {
+  const v = autoGates(facts({blockers: blocking(ownStop)}), policy);
+  assert.equal(v.verdict, 'PASS', JSON.stringify(v.gates));
+  assert.match(v.gates.find(g => g.id === 'blockers').detail, /own stop record/);
+});
+
+test('a product blocker still fails, even next to machine issues', () => {
+  const v = autoGates(facts({blockers: blocking(runnerIssue, ownStop, productIssue)}), policy);
+  assert.equal(v.verdict, 'FAIL');
+  assert.equal(machineStall(v.gates), false);
+});
+
+test('a machine title from a person, or a person-looking title from the runner, counts as a product blocker', () => {
+  const forged = {...runnerIssue, author: {login: 'someone'}};
+  const forgedStop = {...ownStop, author: {login: 'someone'}};
+  const split = splitBlockers([forged, forgedStop, {...productIssue, author: {login: 'app/hypeproof-agent'}}]);
+  assert.equal(split.own.length + split.machine.length, 0);
+  assert.equal(split.product.length, 3);
+});
+
+test('a stall that includes a non-runner gate is not a machine stall', () => {
+  const v = autoGates(facts({blockers: blocking(runnerIssue), comments: [], live: 'blocked'}), policy);
+  assert.equal(v.verdict, 'WAIT');
+  assert.equal(machineStall(v.gates), false);
+  assert.equal(machineStall(autoGates(facts(), policy).gates), false);
 });

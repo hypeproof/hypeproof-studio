@@ -1353,6 +1353,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue((result["submitted_ids"] as? [String] ?? []).isEmpty, "Opening, restoring and switching history must not send an AI request.")
         try evidence("journey-history-entry-and-switch", app: app)
     }
+    // TC-0106
     @MainActor func testEightyMessageWindowFollowsNewTailWithoutInterruptingReading() throws {
         let app = launch("long-history", arguments: ["--journey-dark"]); signInToHistory(app)
         advanceRemoteHistory(app, revision: 82)
@@ -1366,7 +1367,9 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(previouslyVisible.contains { label in
             transcriptShows(app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch, in: app)
         }, "An already-visible passage must remain in the reading viewport.")
-        let latest = app.buttons["conversationLatest"]; enabled(latest); latest.tap()
+        let latest = app.buttons["conversationLatest"]; enabled(latest)
+        XCTAssertEqual(latest.label, "최신 메시지로", "The latest action needs an accessible label.")
+        latest.tap()
         waitForReply(42, in: app)
         XCTAssertFalse(latest.exists)
         // A deliberate new send, unlike a background refresh, follows its reply.
@@ -1383,6 +1386,36 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual((result["submitted_ids"] as? [String])?.count, 1)
         XCTAssertEqual(result["submitted_texts"] as? [String], ["My next question from this saved history"])
         try evidence("journey-history-rollover-and-reading", app: app)
+    }
+    // TC-0107
+    @MainActor func testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable() throws {
+        let app = launch("long-history", arguments: [
+            "--journey-reduce-motion", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
+        ])
+        signInToHistory(app)
+        readOlderHistory(app)
+        let input = field(app); input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let latest = app.buttons["conversationLatest"]; enabled(latest)
+        XCTAssertTrue(latest.isHittable, "The latest action must stay tappable with the keyboard and large text.")
+        XCTAssertLessThanOrEqual(latest.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        latest.tap()
+        waitForReply(40, in: app)
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(historyReply(40, in: app).isHittable || transcriptShows(historyReply(40, in: app), in: app),
+                      "The last message must be reachable above the keyboard.")
+        XCTAssertTrue((try trace(app)["submitted_ids"] as? [String] ?? []).isEmpty)
+    }
+    // TC-0108
+    @MainActor func testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace() throws {
+        let plain = launch("long-history", arguments: ["--journey-no-diagnostics"]); signInToHistory(plain)
+        XCTAssertFalse(plain.descendants(matching: .any).matching(identifier: "nativeJourneyTrace").firstMatch.exists)
+        let without = plain.scrollViews["conversationTimeline"].frame
+        plain.terminate()
+        let app = launch("long-history"); signInToHistory(app)
+        let with = app.scrollViews["conversationTimeline"].frame
+        XCTAssertEqual(with, without, "Diagnostics must not occupy conversation layout space.")
+        XCTAssertEqual(try trace(app)["history_window_messages"] as? Int, 80)
     }
     @MainActor private func assertSingleRecordedQuestion(_ words: String, in app: XCUIApplication) {
         let question = app.scrollViews["conversationTimeline"].staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", words, "내 메시지. " + words))
@@ -1435,6 +1468,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["failed_turns"] as? Int, 1); XCTAssertEqual(result["accepted_turns"] as? Int, 0)
         try evidence("journey-recorded-failure-collision", app: app)
     }
+    // TC-0109
     @MainActor func testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch() throws {
         let app = launch("access-denied"); signIn(app)
         let words = "Do not lose the reason this cannot send"

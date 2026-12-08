@@ -18,10 +18,13 @@ export const PUBLISHED_SCHEMA = 'hps-release-published/1';
 
 // Should the pipeline ask people now? null when not.
 //   verdict: PASS | WAIT | FAIL | OFF; headDate: ISO; now: ms; askAfterHours: number
-export function askReason({verdict, headDate, now, askAfterHours}) {
+//   machine: the only open gates belong to the release evidence runner (auto-release.mjs machineStall). Its
+//   fix is the runner's, so people are asked only after machineAskAfterHours, as a last resort.
+export function askReason({verdict, headDate, now, askAfterHours, machine = false, machineAskAfterHours = 24}) {
   if (verdict === 'FAIL') return 'fail';
   if (verdict === 'OFF') return 'auto_off';
-  if (verdict === 'WAIT' && headDate && now - Date.parse(headDate) >= askAfterHours * 3600 * 1000) return 'uncertain';
+  const after = machine ? machineAskAfterHours : askAfterHours;
+  if (verdict === 'WAIT' && headDate && now - Date.parse(headDate) >= after * 3600 * 1000) return machine ? 'machine_stalled' : 'uncertain';
   return null;
 }
 
@@ -29,6 +32,7 @@ const REASON_KO = {
   fail: '자동 출시 검사 중 실패한 항목이 있어요.',
   uncertain: '검사 결과가 오래 확정되지 않았어요.',
   auto_off: '자동 출시가 꺼져 있어요 (RELEASE_AUTO).',
+  machine_stalled: '출시 검사기(Ubuntu 블랙박스 러너)가 하루 넘게 결과를 못 내고 있어요. 검사기를 고치거나, 결과 없이 내보낼지 정해 주세요.',
 };
 
 export function askBody({pr, candidate, rcTag, version, reason, gates, approvers, team, runUrl}) {

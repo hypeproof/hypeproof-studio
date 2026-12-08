@@ -4444,7 +4444,7 @@
       "evidence_required": "Studio commit, the Pester output, and the winget-git-user-scope job log. A real Windows install with user-scope Git is required before completion; mocked paths are not an installed-user result.",
       "implementation_paths": [
         "scripts/install.ps1",
-        ".github/workflows/private-installers.yml"
+        ".github/workflows/platform-fixtures.yml"
       ],
       "verification_inputs": [
         "scripts/tests/install-posix-shell.Tests.ps1"
@@ -4508,7 +4508,6 @@
         "scripts/bootstrap-service-packages.mjs",
         "config/service-packages.json",
         "package.json",
-        ".github/workflows/deploy-worker.yml",
         "scripts/setup.sh"
       ],
       "verification_inputs": [

@@ -30,6 +30,62 @@ export interface ReleaseFetchOptions {
    * today's behaviour.
    */
   publicUpdates?: boolean;
+  /** A check the person started by hand: always tries the member mirror once. */
+  manual?: boolean;
+  /** Remembers, without any token, that the mirror refused this machine's login. */
+  refusal?: MirrorRefusalStore;
+}
+
+/** When the mirror last refused the login (ms since epoch). Never holds a token. */
+export interface MirrorRefusalStore {
+  get(): number | undefined;
+  set(at: number | null): Promise<void>;
+}
+
+const MIRROR_REFUSAL_KEY = "hypeproofChat.updateMirrorRefusedAt";
+const MIRROR_REFUSAL_TTL_MS = 24 * 60 * 60 * 1000;
+
+type RefusalMemento = { get<T>(key: string): T | undefined; update(key: string, value: unknown): PromiseLike<void> | void };
+
+/**
+ * What this session last decided, per memento. It wins over the stored value, so a failed
+ * save still keeps automatic checks off the mirror, and a failed clear still lets a member
+ * back on it. `synced` false means the stored value is behind: the next set() writes again.
+ */
+const refusalOverlay = new WeakMap<object, { at: number | null; synced: boolean }>();
+
+function storedRefusal(memento: RefusalMemento): number | undefined {
+  const value = memento.get<unknown>(MIRROR_REFUSAL_KEY);
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+export function mirrorRefusalStore(memento: RefusalMemento): MirrorRefusalStore {
+  return {
+    get() {
+      const overlay = refusalOverlay.get(memento);
+      return overlay ? overlay.at ?? undefined : storedRefusal(memento);
+    },
+    async set(at) {
+      const overlay = refusalOverlay.get(memento);
+      if (overlay ? overlay.synced && overlay.at === at : (storedRefusal(memento) ?? null) === at) return;
+      const next = { at, synced: false };
+      refusalOverlay.set(memento, next);
+      try {
+        await memento.update(MIRROR_REFUSAL_KEY, at ?? undefined);
+        next.synced = true;
+      } catch (error) {
+        // Kept in memory for this session and written again on the next check.
+        console.warn(`[hypeproof-chat/update] could not save the mirror refusal: ${(error as Error)?.message ?? error}`);
+      }
+    },
+  };
+}
+
+function mirrorRecentlyRefused(store: MirrorRefusalStore | undefined): boolean {
+  const at = store?.get();
+  if (at === undefined) return false;
+  const age = Date.now() - at;
+  return age >= 0 && age < MIRROR_REFUSAL_TTL_MS;
 }
 
 const UPDATE_ACCESS_ERROR_CODE = "update_access_unavailable";
@@ -41,6 +97,8 @@ const UPDATE_DEFERRED_ERROR_CODE = "update_check_deferred";
  */
 export class UpdateAccessError extends Error {
   readonly code = UPDATE_ACCESS_ERROR_CODE;
+  /** The mirror itself answered 401/404 to the login (not a missing credential). */
+  mirrorRefused = false;
   constructor(detail: string) {
     super(detail);
     this.name = "UpdateAccessError";
@@ -139,22 +197,28 @@ export async function fetchLatestRelease(): Promise<unknown> {
   // A token without access to the private mirror gets 404 (hidden repo) or
   // 401 (rejected token). Neither recovers by retrying (REQ-I14).
   if (response.status === 401 || response.status === 404) {
-    throw new UpdateAccessError(`Release mirror not readable: HTTP ${response.status}`);
+    const refused = new UpdateAccessError(`Release mirror not readable: HTTP ${response.status}`);
+    refused.mirrorRefused = true;
+    throw refused;
   }
   if (!response.ok) throw new Error(`Update check failed: HTTP ${response.status}`);
   return response.json();
 }
 
-/**
- * GitHub marks a rate-limit 403 with `x-ratelimit-remaining: 0` (primary limit),
- * a `retry-after` header (secondary limit), or a "rate limit" message in the body.
- */
-async function isRateLimitResponse(response: Response): Promise<boolean> {
-  if (response.headers.get("x-ratelimit-remaining") === "0") return true;
-  if (response.headers.has("retry-after")) return true;
-  try {
-    return /rate limit/i.test(await response.text());
-  } catch { return false; }
+/** Only a 403 whose `x-ratelimit-remaining` is 0 is a rate limit; headers or wording alone are not. */
+function isRateLimitResponse(response: Response): boolean {
+  return response.headers.get("x-ratelimit-remaining") === "0";
+}
+
+const UPDATE_REROUTED_ERROR_CODE = "update_check_rerouted";
+
+/** The public release request was redirected: a reroute, not a rate limit and not a release. */
+export class UpdateRerouteError extends Error {
+  readonly code = UPDATE_REROUTED_ERROR_CODE;
+  constructor(detail: string) {
+    super(detail);
+    this.name = "UpdateRerouteError";
+  }
 }
 
 /**
@@ -177,13 +241,16 @@ export async function fetchPublicLatestRelease(): Promise<unknown> {
   if (acceptanceToken) headers.authorization = `Bearer ${acceptanceToken}`;
   const response = await fetch(PUBLIC_RELEASES_API, {
     headers,
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(15_000),
   });
+  if (response.status >= 300 && response.status < 400) {
+    throw new UpdateRerouteError(`Public release check was redirected: HTTP ${response.status}`);
+  }
   // Anonymous API budget exhausted: check later. A 403 that is not a rate limit
   // (an abuse block, a repository access change) must not defer forever; it gets
   // the same answer as no access, the homepage download.
-  if (response.status === 429 || (response.status === 403 && await isRateLimitResponse(response))) {
+  if (response.status === 429 || (response.status === 403 && isRateLimitResponse(response))) {
     throw new UpdateDeferredError(`Public release check rate limited: HTTP ${response.status}`);
   }
   if (response.status === 403) throw new UpdateAccessError("Public release not readable: HTTP 403");
@@ -202,10 +269,22 @@ export async function fetchPublicLatestRelease(): Promise<unknown> {
 export async function fetchLatestUpdateRelease(
   options: ReleaseFetchOptions = {},
 ): Promise<{ release: unknown; source: UpdateSource }> {
-  try {
-    return { release: await fetchLatestRelease(), source: "member" };
-  } catch (error) {
-    if (!options.publicUpdates || !isUpdateAccessError(error)) throw error;
+  // A remembered refusal sends automatic checks straight to the anonymous public release:
+  // no token read, nothing sent. A hand-started check always tries the mirror again.
+  const skipMirror = options.publicUpdates === true && !options.manual && mirrorRecentlyRefused(options.refusal);
+  if (skipMirror) {
+    // A refusal kept only in memory (its save failed) is written again; a saved one is left as is.
+    await options.refusal!.set(options.refusal!.get()!);
+  } else {
+    try {
+      const release = await fetchLatestRelease();
+      // Also retries a clear whose save failed earlier, so a restart does not skip the mirror.
+      await options.refusal?.set(null);
+      return { release, source: "member" };
+    } catch (error) {
+      if (error instanceof UpdateAccessError && error.mirrorRefused) await options.refusal?.set(Date.now());
+      if (!options.publicUpdates || !isUpdateAccessError(error)) throw error;
+    }
   }
   return { release: await fetchPublicLatestRelease(), source: "public" };
 }
