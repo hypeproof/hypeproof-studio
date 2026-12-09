@@ -616,6 +616,26 @@ final class TeamEntryUITests: XCTestCase {
         readReveal(app, item, containerID: "teamIntakeForm")
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data((item.value as? String ?? "{}").utf8)) as? [String:Any])
     }
+    // TC-0256
+    @MainActor func testIntakeKeyboardDoneTappedOnceDismissesFocusKeepsDraftAndNeverSends() throws {
+        let app = githubApp(["HP_TEAM_INTAKE":"unknown","HP_TEAM_TEXT":"1","HP_TEAM_RELATED":"1"])
+        githubReveal(app, app.buttons["teamIntakeEntry"]); app.buttons["teamIntakeEntry"].tap()
+        XCTAssertTrue(app.buttons["teamIntakeLogin"].waitForExistence(timeout:10)); app.buttons["teamIntakeLogin"].tap()
+        XCTAssertTrue(XCTWaiter.wait(for:[XCTNSPredicateExpectation(predicate:NSPredicate(format:"enabled == true"),object:app.buttons["teamIntakePoll"])],timeout:10) == .completed); app.buttons["teamIntakePoll"].tap()
+        XCTAssertTrue(app.buttons["teamIntakeDisconnect"].waitForExistence(timeout:10))
+        let draft = "Keep this public summary draft"
+        let title = app.descendants(matching:.any).matching(identifier:"teamIntakeTitle").firstMatch
+        intakeReveal(app, title); title.tap(); title.typeText(draft)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let done = app.buttons["teamIntakeKeyboardDone"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5)); XCTAssertTrue(done.isHittable)
+        done.tap() // exactly one tap
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed, "Done must remove focus and the keyboard.")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Done must not open the send confirmation.")
+        XCTAssertEqual(title.value as? String, draft, "Done must keep the draft.")
+        XCTAssertEqual(try intakeTrace(app)["posts"] as? Int ?? 0, 0, "Done must not send.")
+    }
     @MainActor func testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue() throws {
         let app = githubApp(["HP_TEAM_INTAKE":"unknown","HP_TEAM_TEXT":"1","HP_TEAM_RELATED":"1","HP_TEAM_INTAKE_ASSOCIATION_FAIL":"1"])
         githubReveal(app, app.buttons["teamIntakeEntry"]); app.buttons["teamIntakeEntry"].tap()
