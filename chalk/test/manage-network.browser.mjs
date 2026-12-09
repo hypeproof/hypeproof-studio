@@ -32,8 +32,15 @@ const json = (body, status = 200) => new Response(JSON.stringify(body), { status
 window.__calls = [];
 window.__mode = 'ok';
 window.__status = { connected: true, expires_at: Date.now() + 3600000, member: { name: '강사' } };
-window.fetch = async (url) => {
+window.__shares = [];
+window.__putMode = 'ok';
+window.fetch = async (url, opts = {}) => {
   const u = String(url); window.__calls.push(u);
+  if (u.includes('/classroom/shares/')) {
+    const s = window.__shares[0];
+    if (opts.method === 'PUT') { window.__calls.push('PUT ' + u); if (window.__putMode === 'drop') throw new TypeError('Failed to fetch'); }
+    return json({ ...s, content: { question: '합성 질문' }, feedback: '', next_action: '', revision: 1 });
+  }
   if (u.startsWith('/connect/status')) return json(window.__status);
   if (u.includes('/board')) {
     if (window.__mode === 'drop') throw new TypeError('Failed to fetch');
@@ -43,7 +50,7 @@ window.fetch = async (url) => {
   }
   if (u.includes('/classroom/shares')) {
     if (window.__mode !== 'ok') throw new TypeError('Failed to fetch');
-    return json({ shares: [], limit: 20, has_more: false, recipient_id: 'inst-1' });
+    return json({ shares: window.__shares, limit: 20, has_more: false, recipient_id: 'inst-1' });
   }
   return json({}, 404);
 };
@@ -124,7 +131,32 @@ async function test_tc_0028_next_refresh_after_a_failure_clears_the_notice() {
   } finally { await b.close(); }
 }
 
-for (const t of [test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice]) {
+// A feedback save on an existing share record is not retried by the 10s refresh, so a drop there must not promise a retry:
+// it says the feedback was not saved, keeps what the instructor wrote, and the PUT is not sent again by the next refresh.
+async function test_feedback_save_drop_does_not_promise_an_automatic_retry() {
+  const b = await launch(bin);
+  try {
+    await b.load(html, { width: 1420, height: 900 });
+    await b.evaluate(`window.__shares = [{ id: 'share-1', student_id: 'learner-01', kind: 'help', status: 'received', session_id: 'sess-1', expires_at: Math.floor(Date.now() / 1000) + 3600 }]; 0`);
+    await until(b, `!!(window.chalkConnection && window.chalkConnection.current)`, 'the connect panel status');
+    await b.evaluate(`document.getElementById('cohort').value = 'c1'; document.getElementById('connect').requestSubmit(); 0`);
+    await until(b, `document.getElementById('status').textContent === ${JSON.stringify(OK_TEXT)}`, 'the first successful refresh');
+    await b.evaluate(`[...document.querySelectorAll('#shares button')].find((x) => x.textContent === '공유 기록 열기').click(); 0`);
+    await until(b, `!document.getElementById('detail').hidden`, 'the open share record');
+    await b.evaluate(`window.__setClock(10, 15); window.__putMode = 'drop'; document.getElementById('feedback-text').value = '합성 피드백'; document.getElementById('next-action').value = '합성 다음 행동'; [...document.querySelectorAll('#feedback button')].find((x) => x.type === 'submit' && !x.hidden).click(); 0`);
+    await until(b, `document.getElementById('detail-status').textContent.includes('10:15')`, 'the save failure notice');
+    const said = await b.evaluate(`document.getElementById('detail-status').textContent`);
+    assertNetworkNotice(said, '10:15');
+    assert.ok(!said.includes('10초마다'), `no automatic retry promised for a save: ${said}`);
+    assert.ok(said.includes('저장되지 않았습니다'), `says the feedback was not saved: ${said}`);
+    assert.equal(await b.evaluate(`document.getElementById('feedback-text').value`), '합성 피드백', 'the typed feedback is kept');
+    await tick(b);
+    await until(b, `document.getElementById('status').textContent === ${JSON.stringify(OK_TEXT)}`, 'the next refresh');
+    assert.equal(await b.evaluate(`window.__calls.filter((u) => u.startsWith('PUT ')).length`), 1, 'the refresh does not resend the save');
+  } finally { await b.close(); }
+}
+
+for (const t of [test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry]) {
   await t();
   console.log('  ok  ' + t.name);
 }
