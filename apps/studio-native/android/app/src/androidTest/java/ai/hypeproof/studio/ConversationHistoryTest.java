@@ -242,6 +242,10 @@ public class ConversationHistoryTest {
         onView(withContentDescription("대화 기록")).perform(swipeDown(),swipeDown());onView(withText("최신 메시지")).check(matches(isCompletelyDisplayed()));
         app.close();app=null;launch();onView(withText(words(79))).check(matches(isDisplayed()));assertEquals("지켜야 하는 초안",store.load("history-account").draft);assertEquals(0,posts.get());screenshot("android-history-reopened-latest");
     }
+    static int awaitScrollSettled(java.util.function.IntSupplier scrollY,java.util.function.LongSupplier clock,java.util.function.LongConsumer sleeper){
+        throw new UnsupportedOperationException("not implemented");
+    }
+    // TC-0099
     @Test public void delayedRolloverKeepsEarlierReadingUntilExplicitLatest()throws Exception{
         try {
         launch();onView(withText(words(79))).check(matches(isDisplayed()));delay.set(true);refresh();assertTrue(entered.await(5,TimeUnit.SECONDS));
