@@ -2267,14 +2267,15 @@ export function ChatPanel(props: Props) {
           {!streaming && accuracyOffer?.messageId === m.id && m.role === 'assistant' && <AccuracyEducation key={`accuracy-${m.id}`} answer={m.content}
             onDismiss={() => postToHost({ type: 'accuracyEducationDismiss', messageId: m.id })} />}
           {steerMarkAfter(m.id)}
-          {/* Compact classroom layout: the changed-page card is not drawn at all. */}
-          {!props.instructor && !compactLayout && pageCards.get(m.id) && <PanelBoundary panel="page-card">{() => {
+          {/* Compact classroom layout: the changed-page card is not drawn, but the 미리보기 button still is. */}
+          {!props.instructor && pageCards.get(m.id) && <PanelBoundary panel="page-card">{() => {
             const card = pageCards.get(m.id)!;
-            // A page saved by write tools opens only on this press; an answer that carries its own HTML has Run instead.
-            const writtenPage = m.role === "assistant" && !extractRenderableHtml(m.content) ? card.pages.find((page) => /\.html?$/i.test(page.path)) : undefined;
+            // A page saved by write tools opens only on this press. The card anchors to the turn's last row, often a
+            // tool row; an answer that carries its own HTML has Run instead.
+            const writtenPage = !(m.role === "assistant" && extractRenderableHtml(m.content)) ? card.pages.find((page) => /\.html?$/i.test(page.path)) : undefined;
             return <>
-              {writtenPage && <button type="button" className="hps-msg-run hps-page-preview" onClick={() => postToHost({ type: "pageCardOpen", turnId: card.turnId, path: writtenPage.path })}>미리보기</button>}
-              <PageCard view={card} onOpen={(path) => postToHost({ type: "pageCardOpen", turnId: card.turnId, path })} onReveal={(path) => postToHost({ type: "pageCardReveal", turnId: card.turnId, path })} />
+              {writtenPage && <button type="button" className="hps-msg-run hps-page-preview" aria-label={`${writtenPage.path} 미리보기`} onClick={() => postToHost({ type: "pageCardOpen", turnId: card.turnId, path: writtenPage.path })}>미리보기</button>}
+              {!compactLayout && <PageCard view={card} onOpen={(path) => postToHost({ type: "pageCardOpen", turnId: card.turnId, path })} onReveal={(path) => postToHost({ type: "pageCardReveal", turnId: card.turnId, path })} />}
             </>;
           }}</PanelBoundary>}
         {(() => {

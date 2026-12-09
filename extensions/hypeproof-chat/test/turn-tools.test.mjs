@@ -919,13 +919,19 @@ async function writeTurn(t, prepare = () => {}) {
 
 // TC-0686
 test('test_tc_0686_write_turn_html_opens_no_preview_until_asked_previewOpensOnlyOnRequest', async t => {
-  const { f, page, authored, delayed } = await writeTurn(t);
-  const reveals = []; f.h.preview.reveal = async () => reveals.push('reveal');
+  // Every recorder is in place before the turn runs, so a reveal during the turn is caught too.
+  const reveals = [], opened = [];
+  const { f, page, authored, delayed } = await writeTurn(t, f => {
+    f.h.preview.reveal = async (...args) => { reveals.push(args); };
+    f.h.openInLiveServer = async (...args) => { opened.push(args); return false; };
+  });
   await new Promise(resolve => setTimeout(resolve, 1050));
   await Promise.all(delayed); await Promise.all(page.reveals);
   assert.equal(page.shown.length, 0, 'preview display count stays 0');
-  assert.deepEqual(reveals, [], 'no reveal either');
-  assert.equal(delayed.length, 0);
+  assert.deepEqual(reveals, [], 'no reveal either, during or after the turn');
+  assert.equal(page.reveals.length, 0, 'the page is never sent to the preview');
+  assert.equal(delayed.length, 0, 'no delayed preview fires');
+  assert.deepEqual(opened, [], 'no live-server tab either');
   assert.equal(fs.readFileSync(authored, 'utf8'), generatedHtml, 'the file is untouched');
   assert.equal(f.posts.some(event => event.type === 'streamError'), false);
 });
