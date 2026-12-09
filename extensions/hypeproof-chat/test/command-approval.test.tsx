@@ -1,5 +1,6 @@
 import {click,document as doc,mountPoint} from './fixtures/mini-dom.mjs';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {CommandApprovalDialog} from '../webview-ui/src/CommandApprovalDialog';
@@ -8,9 +9,54 @@ for(const name of ['Node','Element','HTMLElement'])(globalThis as any)[name]??=(
 const act=(React as any).act,host:any=mountPoint(),root=createRoot(host),answers:any[]=[];
 const prompt:any={id:'normal',purpose:'shell',command:'ls <script>\n  cat long-file',destructive:false,rememberAllowed:true};
 const fire=(el:any,type:string,extra={})=>el.dispatchEvent({type,bubbles:true,cancelable:true,defaultPrevented:false,preventDefault(){this.defaultPrevented=true},stopPropagation(){this._stopped=true},...extra});
+const show=async(p:any)=>act(async()=>root.render(<CommandApprovalDialog key={p.id} prompt={p} onAnswer={()=>{}}/>));
+const describedLine=()=>{const lines=host.querySelectorAll('[data-command-describes]');assert.equal(lines.length,1,'exactly one description line');return lines[0].textContent as string;};
+const READ_ONLY='파일을 바꾸지 않고 읽기만 하는 명령이에요.',MAY_CHANGE='파일을 바꿀 수 있는 명령이에요.';
+// TC-0609
+async function test_tc_0609_long_curl_command_is_fully_shown_and_wraps(){
+ const command='curl -fsSL https://example.test/'+'a'.repeat(300-'curl -fsSL https://example.test/'.length);assert.equal(command.length,300);
+ await show({...prompt,id:'long-curl',command});
+ const pre=host.querySelector('pre');assert.equal(pre.textContent,'$ '+command);assert.ok(pre.textContent.includes(command),'all 300 characters are in the text');
+ assert.ok(!/overflow-x|white-space\s*:\s*nowrap/.test(String(pre.getAttribute?.('style')??'')),'no inline scroll or nowrap');
+ const css=readFileSync(new URL('../webview-ui/src/writeApprovalDialog.css',import.meta.url),'utf8');
+ const rule=/\.hps-write-approval \.hps-command-code\s*\{([^}]*)\}/.exec(css)?.[1]??'';assert.ok(rule,'command rule exists');
+ assert.ok(!/overflow(-x)?\s*:\s*(scroll|auto)/.test(rule),'no horizontal scroll');assert.ok(!/white-space\s*:\s*(nowrap|pre)\s*;/.test(rule),'the command wraps');assert.match(rule,/white-space\s*:\s*pre-wrap/);assert.match(rule,/overflow-wrap\s*:\s*anywhere/);
+}
+// TC-0610
+async function test_tc_0610_one_korean_line_describes_the_command(){
+ await show({...prompt,id:'describe',command:'ls -la'});
+ assert.equal(host.querySelector('pre').textContent,'$ ls -la');assert.equal(describedLine(),READ_ONLY);assert.match(describedLine(),/^[가-힣 .]+$/,'plain Korean');
+}
+// TC-0611
+async function test_tc_0611_read_only_commands_are_described_read_only(){
+ for(const command of ['ls -la','cat README.md']){await show({...prompt,id:'ro-'+command,command});assert.equal(describedLine(),READ_ONLY,command);}
+}
+// TC-0612
+async function test_tc_0612_redirect_targets_quoted_or_not_may_change_files(){
+ for(const command of ['echo hello > "notes.txt"','echo hello > notes.txt',"echo hello > 'notes.txt'",'cat a >> b']){await show({...prompt,id:'redir-'+command,command});assert.equal(describedLine(),MAY_CHANGE,command);}
+}
+// TC-0613
+async function test_tc_0613_output_flags_device_lookalikes_and_pipes_into_writers_may_change_files(){
+ for(const command of ['unzip -oa.zip','echo hi > /dev/null.txt','cat a | tee b','ls --output=list.txt']){await show({...prompt,id:'edge-'+command,command});assert.equal(describedLine(),MAY_CHANGE,command);}
+}
+// TC-0614
+async function test_tc_0614_unknown_command_may_change_files(){
+ await show({...prompt,id:'unknown',command:'frobnicate x'});assert.equal(describedLine(),MAY_CHANGE);
+}
+// TC-0615
+async function test_tc_0615_safe_button_is_primary_and_focused_among_three_choices(){
+ await show({...prompt,id:'three',command:'npm test'});
+ const buttons=[...host.querySelectorAll('button')];assert.equal(buttons.length,3);
+ const deny=host.querySelector('[data-command-deny]'),allow=host.querySelector('[data-command-allow]');
+ assert.equal(deny.getAttribute('data-weight'),'primary');assert.equal(doc.activeElement,deny);
+ const others=buttons.filter((b:any)=>b!==deny);assert.equal(others.length,2);for(const b of others)assert.equal((b as any).getAttribute('data-weight'),'quiet');
+ assert.notEqual(allow.getAttribute('data-weight'),'primary');assert.equal(buttons.filter((b:any)=>b.getAttribute('data-weight')==='primary').length,1,'only one primary');
+ const css=readFileSync(new URL('../webview-ui/src/writeApprovalDialog.css',import.meta.url),'utf8');assert.match(css,/\[data-weight="primary"\]/);assert.match(css,/\[data-weight="quiet"\]/);
+}
 async function main(){
+ await test_tc_0609_long_curl_command_is_fully_shown_and_wraps();await test_tc_0610_one_korean_line_describes_the_command();await test_tc_0611_read_only_commands_are_described_read_only();await test_tc_0612_redirect_targets_quoted_or_not_may_change_files();await test_tc_0613_output_flags_device_lookalikes_and_pipes_into_writers_may_change_files();await test_tc_0614_unknown_command_may_change_files();await test_tc_0615_safe_button_is_primary_and_focused_among_three_choices();
  await act(async()=>root.render(<CommandApprovalDialog prompt={prompt} onAnswer={(...a)=>answers.push(a)}/>));
- assert.equal(host.querySelector('h2').textContent,'코치가 명령을 실행하려고 해요');assert.equal(doc.activeElement,host.querySelector('[data-command-allow]'));assert.equal(host.querySelector('pre').textContent,'$ '+prompt.command);assert.ok(!host.querySelector('script'));assert.equal(host.querySelectorAll('button').length,3);
+ assert.equal(host.querySelector('h2').textContent,'코치가 명령을 실행하려고 해요');assert.equal(doc.activeElement,host.querySelector('[data-command-deny]'),'the safe choice (거절) takes the initial focus');assert.equal(host.querySelector('pre').textContent,'$ '+prompt.command);assert.ok(!host.querySelector('script'));assert.equal(host.querySelectorAll('button').length,3);
  await act(async()=>click(host.querySelectorAll('button')[2]));assert.deepEqual(answers.at(-1),['normal','remember']);await act(async()=>click(host.querySelector('[data-command-allow]')));assert.equal(answers.length,1);
  await act(async()=>root.render(<CommandApprovalDialog key="danger" prompt={{...prompt,id:'danger',destructive:true}} onAnswer={(...a)=>answers.push(a)}/>));
  assert.equal(doc.activeElement,host.querySelector('[data-command-deny]'));assert.equal(host.querySelectorAll('button').length,2);assert.match(host.textContent,/되돌릴 수 없어요/);
