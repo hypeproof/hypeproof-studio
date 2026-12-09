@@ -23,11 +23,16 @@
 .hps-link-confirm .hps-link-url { overflow-wrap: anywhere; word-break: break-all; unicode-bidi: isolate; }
 .hps-link-confirm .hps-link-warning { font-weight: var(--hp-weight-strong); }
 @media (forced-colors: active) { .hps-browser-badge { border-color: CanvasText; color: CanvasText; } }
-/* DES-CGP-AGENT-04: purpose before the complete, horizontally scrollable command. */
+/* DES-CGP-AGENT-04: purpose before the complete command, wrapped inside the dialog (never cut, never scrolled sideways). */
 .hps-command-approval h2 { font-size: var(--hp-font-body); word-break: keep-all; }
 /* A tall command scrolls inside its own block, so focus on the bottom buttons never scrolls its first line away at 320px. */
-.hps-write-approval .hps-command-code { max-width: 100%; max-height: 40dvh; overflow: auto; white-space: pre; overflow-wrap: normal; font-family: var(--vscode-editor-font-family, monospace); font-size: var(--hp-font-caption); }
+.hps-write-approval .hps-command-code { max-width: 100%; max-height: 40dvh; overflow-x: hidden; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family, monospace); font-size: var(--hp-font-caption); }
 .hps-command-approval code { font: inherit; }
+.hps-command-describes { font-weight: var(--hp-weight-strong); }
+/* The safe choice is the one filled button; the others stay outlined. */
+.hps-command-approval button[data-weight="primary"] { background: var(--vscode-button-background, var(--ds-c-studio-writeapprovaldialog-surface-125)); color: var(--vscode-button-foreground, var(--ds-c-studio-writeapprovaldialog-ink-2)); font-weight: var(--hp-weight-strong); }
+.hps-command-approval button[data-weight="quiet"] { background: transparent; border-color: transparent; text-decoration: underline; }
+@media (forced-colors: active) { .hps-command-approval button[data-weight="primary"] { background: ButtonText; color: ButtonFace; } }
 .hps-command-approval .hps-write-actions { flex-wrap: wrap; }
 .hps-command-approval[data-destructive="true"] { border-color: var(--vscode-errorForeground, currentColor); }
 .hps-command-warning { color: var(--vscode-errorForeground, currentColor); }
