@@ -48,6 +48,7 @@ struct SharedConversationView: View {
         case push, experience, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
+        case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError
 #endif
     }
     @StateObject private var model = SharedConversationModel()
@@ -300,6 +301,14 @@ struct SharedConversationView: View {
 #if DEBUG
                 if NativeJourneyFixture.heldPlayback {
                     settingsButton("Deliver playback completion") { leaveSettings(for: .finishPlayback) }.accessibilityIdentifier("nativePlaybackFinish")
+                    settingsButton("Deliver synthesis EOF") { leaveSettings(for: .synthesisEOF) }.accessibilityIdentifier("nativeSynthesisEOF")
+                    settingsButton("Deliver empty candidate") { leaveSettings(for: .emptyCandidate) }.accessibilityIdentifier("nativeEmptyCandidate")
+                    settingsButton("Deliver backchannel candidate") { leaveSettings(for: .backchannelCandidate) }.accessibilityIdentifier("nativeBackchannelCandidate")
+                    settingsButton("Deliver recognition error") { leaveSettings(for: .recognitionError) }.accessibilityIdentifier("nativeRecognitionError")
+                }
+                if NativeJourneyFixture.staleFinalEvents {
+                    settingsButton("Deliver stale final") { leaveSettings(for: .staleFinal) }.accessibilityIdentifier("nativeStaleFinal")
+                    settingsButton("Deliver earlier request callbacks") { leaveSettings(for: .priorRequestCallbacks) }.accessibilityIdentifier("nativePriorRequestCallbacks")
                 }
                 if NativeJourneyFixture.periodicVoice {
                     settingsButton("Deliver second speech result") { leaveSettings(for: .finishSecondSpeech) }.accessibilityIdentifier("nativeSecondSpeechFinish")
@@ -350,7 +359,8 @@ struct SharedConversationView: View {
         switch destination {
         case .push, .experience, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login: voice.stop(); focused = false
 #if DEBUG
-        case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech: break
+        case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech,
+             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError: break
 #endif
         }
         settingsDestination = destination; showSettings = false
@@ -404,6 +414,12 @@ struct SharedConversationView: View {
             if !model.signedIn && !model.busy && model.accountStorageReady { startLogin() }
 #if DEBUG
         case .finishPlayback: voice.finishFixturePlayback()
+        case .synthesisEOF: voice.deliverFixtureSynthesisEOF()
+        case .staleFinal: voice.deliverFixtureStaleFinal()
+        case .emptyCandidate: voice.deliverFixtureCandidate("")
+        case .backchannelCandidate: voice.deliverFixtureCandidate("음")
+        case .priorRequestCallbacks: voice.deliverFixturePriorRequestCallbacks()
+        case .recognitionError: voice.deliverFixtureRecognitionError()
         case .advanceHistory: NativeJourneyFixture.advanceHistory()
         case .holdHistory:
             NativeJourneyFixture.holdNextHistory()
@@ -498,6 +514,8 @@ struct SharedConversationView: View {
                                 .accessibilityIdentifier("sharedReply")
                                 .accessibilityLabel("HP Studio의 답변. \(message.content)")
                                 .contextMenu {
+                                    Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
+                                        .accessibilityIdentifier("copyReply")
                                     // App Review 1.2 / AI content: report one AI reply through the existing feedback form.
                                     Button("이 답변 신고", systemImage: "flag") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                                         .accessibilityIdentifier("reportReply")

@@ -8950,7 +8950,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * (learnerRehearsalRuntime) and never for an instructor seat. It reads the seat and the return key, never the issuer.
    */
   private async learnerRehearsalLocal(rehearsal: boolean): Promise<LocalRuntimeConfig | null> {
-    if (!rehearsal || this._instructorMode.isInstructor === true) return null;
+    // #4659 — the seat decision, not `_instructorMode` alone: the Chalk path resets `_instructorMode` after the contract takes the verdict.
+    if (!rehearsal || this.learnerSurfaceClosed()) return null;
     const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     let folder = root;
     try { if (root) folder = canonicalRoot(root); } catch { folder = root; }

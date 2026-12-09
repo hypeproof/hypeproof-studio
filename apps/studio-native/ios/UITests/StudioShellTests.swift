@@ -514,6 +514,40 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["submitted_texts"] as? [String], ["I want to make time for learning"])
         try evidence("journey-first-answer", app: app)
     }
+    // TC-0275
+    @MainActor func testLongPressedCoachReplyShowsCopyInItsMenu() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to make time for learning")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
+        XCTAssertFalse(app.buttons["복사"].exists, "복사 must not show before the long press.")
+        reply.press(forDuration: 1.2)
+        let copy = app.buttons["복사"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 복사 in its menu.")
+        XCTAssertTrue(copy.isHittable, "The person must be able to choose 복사.")
+    }
+    // TC-0276
+    @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to make time for learning")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
+        XCTAssertEqual(reply.label, "HP Studio의 답변. 첫 줄\n둘째 줄")
+        reply.press(forDuration: 1.2)
+        let copy = app.buttons["복사"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 복사 in its menu.")
+        copy.tap()
+        // The runner process may not read another app's pasteboard (Operation not authorized), so
+        // paste what the app put on UIPasteboard.general into the composer and read it back.
+        let composer = field(app)
+        composer.tap(); composer.press(forDuration: 1.2)
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN {'붙여넣기', 'Paste'}")).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "The copied reply must be pasteable.")
+        paste.tap()
+        XCTAssertEqual(field(app).value as? String, "첫 줄\n둘째 줄")
+    }
     @MainActor private func waitForTraceCount(_ key: String, atLeast count: Int, in app: XCUIApplication) throws -> [String: Any] {
         let node = diagnostic("nativeJourneyTrace", in: app)
         // Diagnostics only (#4432 F21): the time and the key's value of each `node.value` read that the
@@ -646,6 +680,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], ["My existing thought\nI want to understand my next step"])
         try evidence("journey-dictation-send", app: app)
     }
+    // TC-0254
     @MainActor func testHandsFreeReplyStartsNextTurnAndStopPreventsSecondSend() throws {
         let app = launch("voice-answer"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap()
@@ -653,6 +688,26 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertFalse(app.buttons["linkedVoiceStart"].exists)
         answer(app)
         valueContains(field(app), "Keep this spoken draft without sending")
+        // A late final of the earlier request reaches the real receiveTranscript after the next request started.
+        let capturesBefore = try trace(app)["speech_captures"] as? Int
+        deliverVoiceFixture(app, "nativeStaleFinal")
+        waitForVoiceEvent("staleTranscriptRefused", in: app)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The current request must not be ended by a stale final.")
+        XCTAssertFalse((field(app).value as? String)?.contains("Stale final from the earlier request") == true)
+        XCTAssertTrue((field(app).value as? String)?.contains("Keep this spoken draft without sending") == true)
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1, "A stale final must not send a message.")
+        XCTAssertEqual(try trace(app)["speech_captures"] as? Int, capturesBefore)
+        // Negative control for the request generation: loud input and a useful final of the earlier
+        // request carry the current turn token, so only the request fence can refuse them.
+        let staleCandidatesBefore = timelineLines(app, "staleCandidateRefused")
+        deliverVoiceFixture(app, "nativePriorRequestCallbacks")
+        waitForVoiceEvent("staleCandidateRefused", in: app, count: staleCandidatesBefore + 1)
+        waitForVoiceEvent("staleTranscriptRefused", in: app, count: 2)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The current request must not be ended by the earlier request's final.")
+        XCTAssertFalse((field(app).value as? String)?.contains("Late final from the earlier request") == true)
+        XCTAssertTrue((field(app).value as? String)?.contains("Keep this spoken draft without sending") == true)
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1, "The earlier request's final must not send a message.")
+        XCTAssertEqual(try trace(app)["speech_captures"] as? Int, capturesBefore)
         let stop = app.buttons["sharedVoiceStop"]; enabled(stop); stop.tap()
         XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
         let result = try trace(app)
@@ -728,6 +783,7 @@ final class StudioJourneyTests: XCTestCase {
         app.buttons["conversationSettings"].tap()
         let finish = app.buttons["nativePlaybackFinish"]; enabled(finish); finish.tap()
     }
+    // TC-0255
     @MainActor func testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop() throws {
         let app = launch("voice-playback-held"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap(); answer(app)
@@ -762,23 +818,84 @@ final class StudioJourneyTests: XCTestCase {
         afterDrag.name = "journey-settings-after-dismiss-drag"; afterDrag.lifetime = .keepAlways; add(afterDrag)
         XCTAssertTrue(dismissed)
         XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
+        // While the answer plays, this request has no partial. An acoustic candidate, then an empty
+        // and a backchannel recognition (each partial and final) reach the real receiveTranscript.
+        let composerBefore = field(app).value as? String
+        let emptyBefore = timelineLines(app, "emptyRecognition"), ignoredBefore = timelineLines(app, "backchannelIgnored")
+        deliverVoiceFixture(app, "nativeEmptyCandidate")
+        waitForVoiceEvent("playbackPausedForCandidate", in: app)
+        waitForVoiceEvent("playbackResumed", in: app)
+        waitForVoiceEvent("emptyRecognition", in: app, count: emptyBefore + 2)
+        deliverVoiceFixture(app, "nativeBackchannelCandidate")
+        waitForVoiceEvent("playbackPausedForCandidate", in: app, count: 2)
+        waitForVoiceEvent("playbackResumed", in: app, count: 2)
+        waitForVoiceEvent("backchannelIgnored", in: app, count: ignoredBefore + 2)
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1, "An empty or backchannel final creates no message.")
+        XCTAssertEqual((try trace(app)["submitted_ids"] as? [String])?.count, 1, "An empty or backchannel final creates no message.")
+        XCTAssertEqual(field(app).value as? String, composerBefore, "Candidates must not write into the composer.")
+        XCTAssertEqual(timelineLines(app, "playbackInterrupted"), 0, "Candidates must not cancel the answer.")
+        XCTAssertEqual(timelineLines(app, "playbackFinished"), 0)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The answer continues after empty and backchannel finals.")
+        XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
+        // Each final ended its recognition request and a new one was started; the backchannel
+        // candidate above was heard (paused the answer) on the request started after the empty final.
+        XCTAssertEqual(timelineLines(app, "interruptionInputRestarted"), 2, "A final during the answer must start a new request.")
+        // Negative control in the same turn: loud input and a useful final of the ended earlier request.
+        let pausedBefore = timelineLines(app, "playbackPausedForCandidate")
+        let staleBefore = timelineLines(app, "staleTranscriptRefused")
+        deliverVoiceFixture(app, "nativePriorRequestCallbacks")
+        waitForVoiceEvent("staleCandidateRefused", in: app)
+        waitForVoiceEvent("staleTranscriptRefused", in: app, count: staleBefore + 1)
+        XCTAssertEqual(try trace(app)["prior_request_same_turn"] as? [Bool], [true], "The earlier request must belong to this same turn.")
+        XCTAssertEqual(timelineLines(app, "playbackPausedForCandidate"), pausedBefore, "A stale acoustic candidate must not pause the answer.")
+        XCTAssertEqual(timelineLines(app, "playbackInterrupted"), 0, "The earlier request's final must not cancel the answer.")
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1, "The earlier request's final must not send a message.")
+        XCTAssertFalse((field(app).value as? String)?.contains("Late final from the earlier request") == true)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists)
+        // Recognition stopping with an error during the answer is shown, retried once, then reported.
+        deliverVoiceFixture(app, "nativeRecognitionError")
+        waitForVoiceEvent("interruptionInputFailed", in: app)
+        waitForVoiceEvent("interruptionInputRestarted", in: app, count: 3)
+        let status = app.staticTexts["sharedVoiceStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("음성 인식이 잠시 멈춰 다시 듣고 있어요"))
+        deliverVoiceFixture(app, "nativeRecognitionError")
+        waitForVoiceEvent("interruptionInputFailed", in: app, count: 2)
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("말로 답변을 멈출 수 없게 됐어요"))
+        XCTAssertEqual(timelineLines(app, "failed"), 0, "A recognition error must not end the answer through fail().")
+        XCTAssertEqual(timelineLines(app, "playbackFinished"), 0)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "Stop still ends the answer after recognition is unavailable.")
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
         deliverPlaybackCompletion(app)
         waitForVoiceEvent("playbackFinished", in: app)
         waitForVoiceEvent("syntheticCaptureStarted", in: app, count: 2)
         valueContains(field(app), "Keep this spoken draft without sending")
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
         app.buttons["sharedVoiceStop"].tap()
         deliverPlaybackCompletion(app)
         waitForVoiceEvent("stalePlaybackCallback", in: app)
-        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists, "A late playback callback must not revive listening after Stop.")
         XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 2)
         XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
         XCTAssertTrue((field(app).value as? String)?.contains("Keep this spoken draft without sending") == true)
         try evidence("journey-playback-delegate-stop", app: app)
     }
+    // TC-0253
     @MainActor func testPlaybackEndPreservesTypedDraftAndExplainsWhyListeningStopped() throws {
         let app = launch("voice-playback-held"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap(); answer(app)
         waitForVoiceEvent("playbackStarted", in: app)
+        // Synthesis EOF with no scheduled PCM buffer reaches the real controller while it speaks.
+        let stoppedBefore = timelineLines(app, "stopped")
+        deliverVoiceFixture(app, "nativeSynthesisEOF")
+        waitForVoiceEvent("synthesisEOFWithoutPCM", in: app)
+        XCTAssertEqual(timelineLines(app, "playbackFinished"), 0, "EOF alone must not complete playback.")
+        XCTAssertEqual(timelineLines(app, "failed"), 0, "EOF must not go through fail().")
+        XCTAssertEqual(timelineLines(app, "stopped"), stoppedBefore, "EOF must not stop the turn.")
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The phase must not fall to idle.")
+        XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
+        // The turn is still speaking: the real playback completion below is still accepted once.
         let draft = field(app); draft.tap(); draft.typeText("Keep my next thought")
         deliverPlaybackCompletion(app)
         waitForVoiceEvent("draftPresent", in: app)
@@ -790,6 +907,19 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
         XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
         try evidence("journey-playback-draft-preserved", app: app)
+    }
+    /// Delivers one external voice event to the real controller through its DEBUG settings entry.
+    @MainActor private func deliverVoiceFixture(_ app: XCUIApplication, _ id: String) {
+        app.buttons["conversationSettings"].tap()
+        let button = app.buttons[id]
+        // The settings list is lazy: bring the row on screen with real swipes, bounded.
+        var swipes = 0
+        while !(button.exists && button.isHittable) && swipes < 4 { app.windows.firstMatch.swipeUp(); swipes += 1 }
+        enabled(button); button.tap()
+    }
+    @MainActor private func timelineLines(_ app: XCUIApplication, _ event: String) -> Int {
+        ((diagnostic("nativeVoiceTimeline", in: app).value as? String) ?? "").split(separator: "\n")
+            .filter { $0.split(separator: " ").dropFirst().first == Substring(event) }.count
     }
     @MainActor func testRealKoreanPlaybackCompletionReachesNextCaptureBoundary() throws {
         // This scenario opts into OS synthesis. Only Service and microphone
@@ -811,6 +941,8 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(replyLabel, "HP Studio의 답변. 내일은 어떤 작은 일을 해 보고 싶나요?")
         waitForVoiceEvent("playbackStarted", in: app, timeout: 20)
         waitForVoiceEvent("playbackFinished", in: app, timeout: 20)
+        // Completion came from owned PCM that the player node played, not from a bare synthesis EOF.
+        XCTAssertEqual(timelineLines(app, "synthesisEOFWithoutPCM"), 0, "Real synthesis must schedule PCM before its EOF.")
         waitForVoiceEvent("syntheticCaptureStarted", in: app, count: 2)
         valueContains(field(app), "Keep this spoken draft without sending")
         app.buttons["sharedVoiceStop"].tap()
