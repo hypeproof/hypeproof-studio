@@ -45,6 +45,7 @@ KNOWN_GATE = {
     'HPStudioUITests/TeamEntryUITests/testTeamPushWarmAndColdOpenUseAuthorizedRequestAndPreserveDraft',
     'HPStudioUITests/TeamEntryUITests/testSignedInHomeOpensVerifiedInboxWithoutSettingsOrSendingDraft',
     'HPStudioUITests/TeamEntryUITests/testGitHubObservationsPreserveDraftAndSeparateStaleFailure',
+    'HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard',
 }
 # Shard budget: the 35-min job limit, at least 6 min left, and the slowest observed time before the
 # first test (10.6-15.6 min, #4432 F21, the ios-ui matrix comment).
@@ -73,11 +74,11 @@ def planned(doc):
 
 
 class KnownAnswer(unittest.TestCase):
-    def test_gate_is_the_eleven_known_cases_nightly_the_other_59_and_together_all_70(self):
+    def test_gate_is_the_twelve_known_cases_nightly_the_other_59_and_together_all_71(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
-        self.assertEqual(len(declared()), 70)
+        self.assertEqual(len(declared()), 71)
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
-        self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (11, 11))
+        self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (12, 12))
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
         self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (59, 59))
         self.assertEqual(set(planned(gate)) & set(planned(nightly)), set())
