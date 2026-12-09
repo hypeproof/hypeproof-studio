@@ -100,6 +100,7 @@ public struct VoiceTimeline: Sendable {
         case emptyRecognition, noSpeechRetryScheduled, noSpeechRetry, noSpeechPaused, partialRetained
         case synthesisEOFWithoutPCM, staleTranscriptRefused, backchannelIgnored
         case playbackPausedForCandidate, playbackResumed, playbackInterrupted
+        case staleCandidateRefused, interruptionInputRestarted, interruptionInputFailed
     }
     public struct Entry: Sendable {
         public let milliseconds: Int

@@ -15,9 +15,10 @@ import UserNotifications
     static var trace: String {
         let value = JourneyTransport.store.trace()
         guard !emptyStopBoundary.isEmpty || !requestedPlaybackVoice.isEmpty || !retryStages.isEmpty || !signInTiming.isEmpty
-                || !draftSend.isEmpty || !focusTiming.isEmpty,
+                || !draftSend.isEmpty || !focusTiming.isEmpty || !priorRequestSameTurn.isEmpty,
               var fields = (try? JSONSerialization.jsonObject(with: Data(value.utf8))) as? [String: Any] else { return value }
         if !emptyStopBoundary.isEmpty { fields["empty_stop_boundary"] = emptyStopBoundary }
+        if !priorRequestSameTurn.isEmpty { fields["prior_request_same_turn"] = priorRequestSameTurn }
         if !retryStages.isEmpty { fields["retry_stages"] = retryStages }
         if !signInTiming.isEmpty { fields["sign_in_timing"] = signInTiming.fields }
         if !draftSend.isEmpty { fields["draft_send"] = draftSend.fields }
@@ -121,6 +122,9 @@ import UserNotifications
     static var guestHistory: Bool { enabled && JourneyConfiguration.scenario == "draft-collision" && ProcessInfo.processInfo.arguments.contains("--hold-guest-history") }
     static var logoutSync: Bool { enabled && JourneyConfiguration.scenario == "logout-sync" }
     static var syncRecovery: Bool { enabled && ["desktop-list-held", "history-timeout", "history-cancelled"].contains(JourneyConfiguration.scenario) }
+    /// For each delivery of earlier-request callbacks: whether that request belonged to the current turn.
+    private(set) static var priorRequestSameTurn: [Bool] = []
+    static func recordPriorRequestTurn(same: Bool) { if staleFinalEvents { priorRequestSameTurn.append(same) } }
     private(set) static var emptyStopBoundary: [String: Any] = [:]
     static func recordEmptyStopBoundary(active: Bool, phase: String) {
         guard enabled, JourneyConfiguration.scenario == "voice-empty-results" else { return }

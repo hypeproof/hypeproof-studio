@@ -48,7 +48,7 @@ struct SharedConversationView: View {
         case push, experience, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
-        case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate
+        case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError
 #endif
     }
     @StateObject private var model = SharedConversationModel()
@@ -304,9 +304,11 @@ struct SharedConversationView: View {
                     settingsButton("Deliver synthesis EOF") { leaveSettings(for: .synthesisEOF) }.accessibilityIdentifier("nativeSynthesisEOF")
                     settingsButton("Deliver empty candidate") { leaveSettings(for: .emptyCandidate) }.accessibilityIdentifier("nativeEmptyCandidate")
                     settingsButton("Deliver backchannel candidate") { leaveSettings(for: .backchannelCandidate) }.accessibilityIdentifier("nativeBackchannelCandidate")
+                    settingsButton("Deliver recognition error") { leaveSettings(for: .recognitionError) }.accessibilityIdentifier("nativeRecognitionError")
                 }
                 if NativeJourneyFixture.staleFinalEvents {
                     settingsButton("Deliver stale final") { leaveSettings(for: .staleFinal) }.accessibilityIdentifier("nativeStaleFinal")
+                    settingsButton("Deliver earlier request callbacks") { leaveSettings(for: .priorRequestCallbacks) }.accessibilityIdentifier("nativePriorRequestCallbacks")
                 }
                 if NativeJourneyFixture.periodicVoice {
                     settingsButton("Deliver second speech result") { leaveSettings(for: .finishSecondSpeech) }.accessibilityIdentifier("nativeSecondSpeechFinish")
@@ -358,7 +360,7 @@ struct SharedConversationView: View {
         case .push, .experience, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech,
-             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate: break
+             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError: break
 #endif
         }
         settingsDestination = destination; showSettings = false
@@ -416,6 +418,8 @@ struct SharedConversationView: View {
         case .staleFinal: voice.deliverFixtureStaleFinal()
         case .emptyCandidate: voice.deliverFixtureCandidate("")
         case .backchannelCandidate: voice.deliverFixtureCandidate("음")
+        case .priorRequestCallbacks: voice.deliverFixturePriorRequestCallbacks()
+        case .recognitionError: voice.deliverFixtureRecognitionError()
         case .advanceHistory: NativeJourneyFixture.advanceHistory()
         case .holdHistory:
             NativeJourneyFixture.holdNextHistory()

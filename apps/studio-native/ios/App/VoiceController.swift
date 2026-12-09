@@ -60,6 +60,11 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     nonisolated static let candidateLevel = 0.024
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognition: SFSpeechRecognitionTask?
+    /// The current recognition request. Every request has its own generation, so late callbacks of an
+    /// earlier request in the same turn (the question before the answer, or an ended interruption) are refused.
+    private var inputToken: UUID?
+    /// Recognition errors while this answer plays; one restart, then interruption is reported unavailable.
+    private var interruptionFailures = 0
     private var timeout: Task<Void, Never>?
     private var endpointTask: Task<Void, Never>?
     private var endpoint: VoiceEndpoint?
@@ -79,6 +84,9 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     private var fixtureUtterance: AVSpeechUtterance?
     /// The token of the request that was current before the latest start.
     private var fixturePriorToken: UUID?
+    /// The earlier recognition request of the current turn and the turn it belonged to.
+    private var fixturePriorInput: (turn: UUID, input: UUID)?
+    private var fixtureLatestInput: (turn: UUID, input: UUID)?
 #endif
     private var tapInstalled = false
     /// One claim for the process: the audio session is shared by every controller.
@@ -189,8 +197,9 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         if NativeJourneyFixture.enabled {
             guard turn.advance(token, from: [.authorizing], to: .listening) else { return }
             record(.syntheticCaptureStarted)
+            let input = newInput()
             fixtureSpeech = NativeJourneyFixture.speech(deliver: { [weak self] text, isFinal in
-                self?.receiveTranscript(text, isFinal: isFinal, token: token)
+                self?.receiveTranscript(text, isFinal: isFinal, token: token, input: input)
             }, prepareEndpoint: { [weak self] held in
                 guard let self, self.turn.token == token else { return }
                 // Held only for the real-playback journey's second capture (ended
@@ -263,6 +272,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         let review = review ? VoiceReviewCapture(format: format) : nil
         reviewCapture = review
         endpoint = turn.phase == .speaking ? nil : VoiceEndpoint(now: ProcessInfo.processInfo.systemUptime); captureObserved = false
+        let generation = newInput()
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request.append(buffer); review?.append(buffer)
             guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
@@ -273,10 +283,10 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
             Task { @MainActor [weak self] in
                 guard let self, self.turn.token == token else { return }
                 if self.turn.phase == .speaking {
-                    if rms.isFinite, rms >= VoiceController.candidateLevel { self.acousticCandidate(token) }
+                    if rms.isFinite, rms >= VoiceController.candidateLevel { self.acousticCandidate(token, input: generation) }
                     return
                 }
-                guard self.turn.phase == .listening else { return }
+                guard self.turn.phase == .listening, self.inputToken == generation else { return }
                 if !self.captureObserved { self.captureObserved = true; self.record(.captureAudioObserved) }
                 self.endpoint?.audio(rms: rms, now: now)
             }
@@ -287,20 +297,28 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
             let ended = result?.isFinal == true
             let failed = error != nil
             Task { @MainActor in
-                guard let self, self.turn.token == token,
-                      [.listening, .finalizing, .speaking].contains(self.turn.phase) else { return }
-                if let text { self.receiveTranscript(text, isFinal: ended, token: token) }
-                guard failed, !ended else { return }
-                // Recognition that stops during the answer only ends interruption; the answer continues.
-                if self.turn.phase == .speaking {
-                    if self.tapInstalled { self.engine.inputNode.removeTap(onBus: 0); self.tapInstalled = false }
-                    self.request = nil; self.recognition = nil; return
-                }
-                self.fail("음성 인식이 멈췄어요. 인식한 글은 입력창에 남겨 두었어요.")
+                self?.receiveRecognition(text, isFinal: ended, failed: failed, token: token, input: generation)
             }
         }
-        engine.prepare(); try engine.start()
+        // While the answer plays the engine already runs its output; the new request only adds the tap.
+        if !engine.isRunning { engine.prepare(); try engine.start() }
         return true
+    }
+    /// Starts a new recognition generation; the previous one, if any, becomes stale.
+    private func newInput() -> UUID {
+        let input = UUID(); inputToken = input
+#if DEBUG
+        fixturePriorInput = fixtureLatestInput; fixtureLatestInput = (turn.token, input)
+#endif
+        return input
+    }
+    /// One recognition task callback. Only the current request of the current turn is heard.
+    func receiveRecognition(_ text: String?, isFinal: Bool, failed: Bool, token: UUID, input: UUID) {
+        if let text { receiveTranscript(text, isFinal: isFinal, token: token, input: input) }
+        guard failed, !isFinal, turn.token == token, inputToken == input,
+              [.listening, .finalizing, .speaking].contains(turn.phase) else { return }
+        if turn.phase == .speaking { interruptionInputFailed(token); return }
+        fail("음성 인식이 멈췄어요. 인식한 글은 입력창에 남겨 두었어요.")
     }
     private var endpointNow: Double {
 #if DEBUG
@@ -313,11 +331,11 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
         return ["음", "어", "아", "응", "네", "예", "으음", "아하", "어어"].contains(trimmed)
     }
-    func receiveTranscript(_ text: String, isFinal: Bool, token: UUID) {
-        guard turn.token == token, [.listening, .finalizing, .speaking].contains(turn.phase) else {
+    func receiveTranscript(_ text: String, isFinal: Bool, token: UUID, input: UUID) {
+        guard turn.token == token, inputToken == input, [.listening, .finalizing, .speaking].contains(turn.phase) else {
             record(.staleTranscriptRefused); return
         }
-        if turn.phase == .speaking { hearDuringReply(text, isFinal: isFinal, token: token); return }
+        if turn.phase == .speaking { hearDuringReply(text, isFinal: isFinal, token: token, input: input); return }
         if Self.isBackchannel(text) {
             record(.backchannelIgnored)
             if isFinal { finish(endpoint?.transcript ?? "", token: token) }
@@ -335,11 +353,13 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     }
     /// Recognition of the current request while the answer plays. Empty and backchannel results never
     /// become a message and let the answer continue; useful speech cancels the answer and keeps its onset.
-    private func hearDuringReply(_ text: String, isFinal: Bool, token: UUID) {
+    private func hearDuringReply(_ text: String, isFinal: Bool, token: UUID, input: UUID) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if words.isEmpty || Self.isBackchannel(words) {
             record(words.isEmpty ? .emptyRecognition : .backchannelIgnored)
             resumeOutput(token)
+            // A final ends this recognition task; a new request keeps the answer interruptible.
+            if isFinal { restartInterruptionInput(token) }
             return
         }
         guard turn.advance(token, from: [.speaking], to: .listening) else { return }
@@ -347,11 +367,12 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         record(.playbackInterrupted)
         endpoint = VoiceEndpoint(now: endpointNow)
         watchEndpoint(token)
-        receiveTranscript(text, isFinal: isFinal, token: token)
+        receiveTranscript(text, isFinal: isFinal, token: token, input: input)
     }
     /// Loud input while the answer plays pauses it until recognition decides.
-    func acousticCandidate(_ token: UUID) {
-        guard turn.token == token, turn.phase == .speaking, utteranceID != nil else { return }
+    func acousticCandidate(_ token: UUID, input: UUID) {
+        guard turn.token == token, inputToken == input else { record(.staleCandidateRefused); return }
+        guard turn.phase == .speaking, utteranceID != nil else { return }
         candidateResume?.cancel()
         candidateResume = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -420,7 +441,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         }
         guard turn.advance(token, from: [.listening, .finalizing], to: mode == .conversation ? .waiting : .ready) else { return }
         timeout?.cancel(); endpointTask?.cancel(); stopInput(); request?.endAudio(); recognition?.cancel()
-        recognition = nil; request = nil
+        recognition = nil; request = nil; inputToken = nil
         reviewData = reviewCapture?.finish(); canReplayOwnVoice = reviewData != nil
         deactivateAudio()
         if mode == .dictation { status = "입력창에 담았어요. 확인하고 직접 기록하거나 보내 주세요." }
@@ -440,7 +461,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
 #if DEBUG
         fixtureSpeech?.cancel(); fixtureSpeech = nil; fixtureEndpointTime = nil
 #endif
-        stopInput(); request?.endAudio(); recognition?.cancel(); recognition = nil; request = nil
+        stopInput(); request?.endAudio(); recognition?.cancel(); recognition = nil; request = nil; inputToken = nil
         reviewCapture = nil; reviewData = nil; canReplayOwnVoice = false
         endpoint = nil; authorizedToken = nil; deactivateAudio()
         status = "말씀을 기다리고 있어요. 준비되면 편하게 말해 주세요."
@@ -471,6 +492,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
             fixtureUtterance = utterance; beginOutput(utterance)
             record(.syntheticPlaybackQueued)
             status = "답변을 읽고 있어요. 말하면 답변을 멈추고 들을게요."
+            startInterruptionInput(turn.token)
             speechSynthesizer(speaker, didStart: utterance)
             return
         }
@@ -540,17 +562,49 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     private func beginOutput(_ utterance: AVSpeechUtterance) {
         utteranceID = ObjectIdentifier(utterance)
         scheduledPCM = 0; pendingPCM = 0; synthesisEOF = false; outputPaused = false; playbackStartRecorded = false
+        interruptionFailures = 0
     }
     /// The microphone stays on the shared graph while the answer plays, so a person can correct it.
+    /// Each call is a new recognition request with its own generation.
     private func startInterruptionInput(_ token: UUID) {
+        guard turn.token == token, turn.mode == .conversation, turn.phase == .speaking else { return }
 #if DEBUG
-        // Journeys deliver their synthetic recognition through receiveTranscript and acousticCandidate.
-        if NativeJourneyFixture.enabled { return }
+        // Journeys deliver their synthetic recognition through receiveTranscript and acousticCandidate
+        // with this request's generation.
+        if NativeJourneyFixture.enabled { _ = newInput(); return }
 #endif
-        guard turn.mode == .conversation, let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ko-KR")),
-              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { return }
-        // Without the microphone the answer still plays; only interruption is unavailable.
-        do { _ = try startRecognition(token, recognizer: recognizer, review: false) } catch { record(.captureFailed) }
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ko-KR")),
+              recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else { interruptionUnavailable(); return }
+        // Without the microphone the answer still plays; the person is told interruption is unavailable.
+        do {
+            guard try startRecognition(token, recognizer: recognizer, review: false) else { interruptionUnavailable(); return }
+        } catch { interruptionUnavailable() }
+    }
+    /// Ends this answer's recognition request without touching its output.
+    private func endInterruptionInput() {
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+        request?.endAudio(); recognition?.cancel(); request = nil; recognition = nil; inputToken = nil
+    }
+    private func restartInterruptionInput(_ token: UUID) {
+        guard turn.token == token, turn.phase == .speaking else { return }
+        endInterruptionInput()
+        record(.interruptionInputRestarted)
+        startInterruptionInput(token)
+    }
+    /// Recognition stopped with an error while the answer plays: it is shown, tried once more, then
+    /// reported unavailable. The answer continues and Stop still ends it.
+    private func interruptionInputFailed(_ token: UUID) {
+        guard turn.token == token, turn.phase == .speaking else { return }
+        record(.interruptionInputFailed)
+        interruptionFailures += 1
+        guard interruptionFailures <= 1 else { interruptionUnavailable(); return }
+        status = "음성 인식이 잠시 멈춰 다시 듣고 있어요. 멈춤 버튼으로도 답변을 멈출 수 있어요."
+        restartInterruptionInput(token)
+    }
+    private func interruptionUnavailable() {
+        endInterruptionInput()
+        record(.captureFailed)
+        status = "말로 답변을 멈출 수 없게 됐어요. 멈춤 버튼을 누르거나 글로 이어갈 수 있어요."
     }
     /// The synthesizer's PCM callback. Each buffer goes to the controller on the main actor.
     nonisolated private static func synthesisCallback(_ controller: VoiceController, utterance id: ObjectIdentifier) -> @Sendable (AVAudioBuffer) -> Void {
@@ -702,7 +756,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
 #endif
         playbackSetup?.cancel(); playbackSetup = nil; playbackDeadline?.cancel(); playbackDeadline = nil
         cancelOutput()
-        stopInput(); request?.endAudio(); recognition?.cancel(); request = nil; recognition = nil
+        stopInput(); request?.endAudio(); recognition?.cancel(); request = nil; recognition = nil; inputToken = nil
         reviewPlayer?.stop(); reviewPlayer = nil; reviewData = nil; reviewCapture = nil; canReplayOwnVoice = false; reviewEnabled = false
         transcript = { _ in }; final = { _, _ in false }; deactivateAudio(); status = ""
     }
@@ -741,7 +795,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         record(.ready)
         cancelOutput()
         // The interruption microphone of this answer ends with it; the next turn opens its own capture.
-        stopInput(); request?.endAudio(); recognition?.cancel(); request = nil; recognition = nil
+        stopInput(); request?.endAudio(); recognition?.cancel(); request = nil; recognition = nil; inputToken = nil
         deactivateAudio()
         guard turn.mode == .conversation, UIApplication.shared.applicationState == .active, nextTurn != nil else {
             status = "답변을 받았어요. 준비되면 다시 말해 주세요."; return
@@ -790,17 +844,32 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         eof.frameLength = 0
         Self.synthesisCallback(self, utterance: ObjectIdentifier(fixtureUtterance))(eof)
     }
+    /// A final of the previous turn's request, with the current request's generation: only the turn fence refuses it.
     func deliverFixtureStaleFinal() {
-        guard NativeJourneyFixture.staleFinalEvents, let prior = fixturePriorToken else { return }
-        receiveTranscript("Stale final from the earlier request", isFinal: true, token: prior)
+        guard NativeJourneyFixture.staleFinalEvents, let prior = fixturePriorToken, let input = inputToken else { return }
+        receiveTranscript("Stale final from the earlier request", isFinal: true, token: prior, input: input)
+    }
+    /// Callbacks of the earlier recognition request (in the held journey, this turn's question capture or an
+    /// ended interruption request): loud input and a useful final carrying the current turn token, so only
+    /// the request generation fence refuses them.
+    func deliverFixturePriorRequestCallbacks() {
+        guard NativeJourneyFixture.staleFinalEvents, let prior = fixturePriorInput else { return }
+        NativeJourneyFixture.recordPriorRequestTurn(same: prior.turn == turn.token)
+        acousticCandidate(turn.token, input: prior.input)
+        receiveRecognition("Late final from the earlier request", isFinal: true, failed: false, token: turn.token, input: prior.input)
     }
     /// While the answer plays: loud input, then the candidate's partial and final recognition.
     func deliverFixtureCandidate(_ text: String) {
-        guard NativeJourneyFixture.heldPlayback else { return }
+        guard NativeJourneyFixture.heldPlayback, let input = inputToken else { return }
         let token = turn.token
-        acousticCandidate(token)
-        receiveTranscript(text, isFinal: false, token: token)
-        receiveTranscript(text, isFinal: true, token: token)
+        acousticCandidate(token, input: input)
+        receiveRecognition(text, isFinal: false, failed: false, token: token, input: input)
+        receiveRecognition(text, isFinal: true, failed: false, token: token, input: input)
+    }
+    /// The current recognition request stops with an error while the answer plays.
+    func deliverFixtureRecognitionError() {
+        guard NativeJourneyFixture.heldPlayback, let input = inputToken else { return }
+        receiveRecognition(nil, isFinal: false, failed: true, token: turn.token, input: input)
     }
 #endif
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
