@@ -44,6 +44,8 @@ const server = createServer(async (req, res) => {
     else if (req.url === '/studio/latest-release') response = Response.json({ version: '2026.1112.0', checked_at: null, security_critical: true, source: 'test' });
     else if (req.url === '/favicon.ico') response = new Response(null, { status: 204 });
     else if (req.url.startsWith('/admin/cohorts/') && req.url.endsWith('/lab-tokens')) response = Response.json({ tokens: [] });
+    else if (m && m[2] === 'state' && req.method === 'GET' && world.stateFail) response = new Response('{}', { status: 502 });
+    else if (m && m[2] === 'update-freeze' && req.method === 'PUT' && world.drop) { req.socket.destroy(); return; }
     else if (m && m[2] === 'state' && req.method === 'GET') {
       const i = cohorts.indexOf(m[1]);
       response = Response.json({ id: m[1], session: null, paused: false, roster_size: 0, scope: scopes[i], profiles: [{ id: 'track-' + i, display_name: '수업 ' + (i + 1) }], update_freeze: world.freeze[m[1]] ?? null });
@@ -171,6 +173,64 @@ try {
     assert.equal(await ev("document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-until]').value"), '', 'no freeze: the last day is empty');
     console.log(`  ok   ${name}px: badge (${b.contrast.toFixed(2)}:1, ${b.font}px, ${b.height.toFixed(1)}px tall), security label, read-only scope, labelled keyboard date range (inputs ${controls.inputs.map(i => i.h.toFixed(0)).join('/')}px, buttons ${controls.buttons.map(x => x.h.toFixed(0)).join('/')}px), save/refuse/clear`);
   }
+  // Re-read failures and dropped connections after a save (REQ-0025..0028).
+  const reload = async () => {
+    world.stateFail = false; world.drop = false;
+    world.freeze['frozen-class'] = view(kst(0), kst(5));
+    const loaded = browser.waitForEvent(e => e.method === 'Page.loadEventFired', 'console navigation');
+    await browser.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/console` });
+    await loaded;
+    await until("document.querySelectorAll('[data-freeze]').length===2", 'freeze blocks');
+  };
+  const setUntil = (day) => ev("(()=>{const u=document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-until]');u.value=" + JSON.stringify(day) + ";u.dispatchEvent(new Event('input',{bubbles:true}))})()");
+  const msgText = () => ev("document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent");
+  const tests = {
+    async test_req_0025_0026_save_succeeds_but_state_reread_fails_keeps_saved_freeze() {
+      await reload();
+      await setUntil(kst(8));
+      world.stateFail = true;
+      await click('[data-freeze-save]');
+      await until("/저장했어요/.test(document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent)", 'saved message');
+      const b = await badge('frozen-class');
+      assert.equal(b?.text, '업데이트 고정 ~' + md(kst(8)));
+      assert.equal(await ev("document.querySelectorAll('[data-freeze=\"frozen-class\"] [data-freeze-clear]').length"), 1);
+      assert.equal(await ev("document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-from]').value"), kst(0));
+      assert.equal(await ev("document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-until]').value"), kst(8));
+      assert.match(await msgText(), /최신 상태를 다시 읽지 못했/);
+    },
+    async test_req_0027_clear_succeeds_but_state_reread_fails_shows_no_badge() {
+      await reload();
+      world.stateFail = true;
+      await click('[data-freeze="frozen-class"] [data-freeze-clear]');
+      await until("/고정을 풀었어요/.test(document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent)", 'cleared message');
+      assert.equal(await badge('frozen-class'), null);
+    },
+    async test_req_0028_dropped_put_shows_korean_retry_and_reenables_save() {
+      await reload();
+      await setUntil(kst(7));
+      world.drop = true;
+      await click('[data-freeze-save]');
+      await until("document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent.length>0", 'error message');
+      const text = await msgText();
+      assert.ok(!/Failed to fetch/i.test(text), text);
+      assert.match(text, /다시 시도/);
+      assert.equal(await ev("document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-save]').disabled"), false);
+    },
+    async test_req_0028_retry_after_dropped_put_then_reread_failure_shows_saved_period() {
+      await reload();
+      await setUntil(kst(7));
+      world.drop = true;
+      await click('[data-freeze-save]');
+      await until("document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent.length>0", 'error message');
+      world.drop = false; world.stateFail = true;
+      await click('[data-freeze-save]');
+      await until("/저장했어요/.test(document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent)", 'saved message');
+      assert.equal((await badge('frozen-class'))?.text, '업데이트 고정 ~' + md(kst(7)));
+      assert.equal(await ev("document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-until]').value"), kst(7));
+      assert.match(await msgText(), /최신 상태를 다시 읽지 못했/);
+    },
+  };
+  for (const [name, fn] of Object.entries(tests)) { await fn(); console.log('  ok   ' + name); }
   assert.deepEqual(errors, [], 'only fixture paths were requested');
 } finally {
   if (browser) await browser.close();

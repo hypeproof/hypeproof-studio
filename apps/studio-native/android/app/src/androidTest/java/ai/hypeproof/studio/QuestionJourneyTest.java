@@ -27,41 +27,20 @@ public class QuestionJourneyTest {
         Assume.assumeTrue(Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone"));
         context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         File dir=new File(context.getNoBackupFilesDir(),"reflection");if(dir.isDirectory())for(File f:Objects.requireNonNull(dir.listFiles()))Files.delete(f.toPath());
-        QuestionActivity.testTransport=(p,b,t,c)->{if(!p.equals("/me/reflection"))throw new IOException("No live endpoint in fixture");return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",2).put("messages",new JSONArray().put(new JSONObject().put("id","fixture-user").put("role","user").put("content","최근에 이웃의 말을 들어줬어요").put("created_at",1000))).put("turn",JSONObject.NULL).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));};
+        QuestionActivity.testTransport=(p,b,t,c)->{NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(p,b,t,"test-account","test-session");if(accountRead!=null)return accountRead;if(!p.equals("/me/reflection"))throw new IOException("No live endpoint in fixture");return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",2).put("messages",new JSONArray().put(new JSONObject().put("id","fixture-user").put("role","user").put("content","최근에 이웃의 말을 들어줬어요").put("created_at",1000))).put("turn",JSONObject.NULL).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));};
     }
     @After public void teardown(){if(app!=null)app.close();QuestionActivity.testTransport=null;}
+    @Rule public final org.junit.rules.TestWatcher failureEvidence=UiSync.failureWatcher();
+    @Rule public final org.junit.rules.TestRule deviceFocus=UiSync.deviceFocusRule();
+    /** One idle tap on a voice control that must start exactly one new capture. */
+    private void startVoice(String control,VoiceFixture voice){
+        int before=voice.starts;android.speech.RecognitionListener previous=voice.capture;
+        UiSync.tap(onView(withContentDescription(control)),control,a->voice.starts==before+1&&voice.capture!=null&&voice.capture!=previous);
+    }
+    private static boolean composerFocused(QuestionActivity a){return ((android.view.View)UiSync.field(a,"composer")).hasFocus();}
     private void ready()throws Exception{for(int i=0;i<100;i++){java.util.concurrent.atomic.AtomicBoolean busy=new java.util.concurrent.atomic.AtomicBoolean();app.onActivity(a->{try{var field=QuestionActivity.class.getDeclaredField("model");field.setAccessible(true);busy.set(((ReflectionModel)field.get(a)).busy);}catch(Exception e){throw new AssertionError(e);}});if(!busy.get())return;Thread.sleep(50);}throw new AssertionError("fixture did not settle");}
     private void screen(String name)throws Exception{Bitmap pixels=InstrumentationRegistry.getInstrumentation().getUiAutomation().takeScreenshot();assertNotNull(pixels);File dir=new File(context.getExternalFilesDir(null),"evidence");assertTrue(dir.isDirectory()||dir.mkdirs());try(FileOutputStream out=new FileOutputStream(new File(dir,name+".png"))){assertTrue(pixels.compress(Bitmap.CompressFormat.PNG,100,out));}pixels.recycle();}
     private static ReflectionModel questionModel(QuestionActivity a){try{var field=QuestionActivity.class.getDeclaredField("model");field.setAccessible(true);return (ReflectionModel)field.get(a);}catch(Exception e){throw new AssertionError(e);}}
-    private void startReadyVoice(VoiceFixture voice)throws Exception{
-        long deadline=android.os.SystemClock.elapsedRealtime()+5000;
-        var ready=new java.util.concurrent.atomic.AtomicBoolean();
-        var details=new java.util.concurrent.atomic.AtomicReference<String>();
-        do{
-            app.onActivity(a->{try{
-                var field=QuestionActivity.class.getDeclaredField("talk");field.setAccessible(true);android.view.View button=(android.view.View)field.get(a);
-                var foreground=QuestionActivity.class.getDeclaredField("foreground");foreground.setAccessible(true);
-                ReflectionModel model=questionModel(a);android.graphics.Rect bounds=new android.graphics.Rect();boolean visible=button.getGlobalVisibleRect(bounds);
-                ready.set(!model.busy&&button.isEnabled()&&button.isShown()&&button.hasWindowFocus()&&visible);
-                details.set("busy="+model.busy+", enabled="+button.isEnabled()+", shown="+button.isShown()+", windowFocus="+button.hasWindowFocus()+", foreground="+foreground.getBoolean(a)+", bounds="+bounds+", error="+model.error);
-            }catch(Exception e){throw new AssertionError(e);}});
-            if(ready.get())break;
-            long remaining=deadline-android.os.SystemClock.elapsedRealtime();if(remaining>0)Thread.sleep(Math.min(50,remaining));
-        }while(android.os.SystemClock.elapsedRealtime()<deadline);
-        if(!ready.get())failVoiceReadiness("Voice button did not become ready within 5 seconds: "+details.get());
-        onView(withContentDescription("음성 대화")).check(matches(isCompletelyDisplayed())).check(matches(isEnabled())).perform(click());
-        var listening=new java.util.concurrent.atomic.AtomicBoolean();
-        app.onActivity(a->{
-            listening.set(voice.starts==1&&voice.capture!=null&&voice.controller.session.phase()==VoiceSession.Phase.LISTENING);
-            details.set("starts="+voice.starts+", capture="+(voice.capture!=null)+", phase="+voice.controller.session.phase()+", busy="+questionModel(a).busy+", error="+questionModel(a).error);
-        });
-        if(!listening.get())failVoiceReadiness("One actual voice tap did not start capture: "+details.get());
-    }
-    private void failVoiceReadiness(String detail)throws Exception{
-        AssertionError failure=new AssertionError(detail);
-        try{screen("android-voice-start-not-ready");}catch(Exception evidenceError){failure.addSuppressed(evidenceError);}
-        throw failure;
-    }
     private static NativeDeviceSignIn.Reply stopSnapshot(JSONObject request,String status)throws Exception{
         JSONObject turn=request==null?null:new JSONObject(request.toString()).put("status",status);
         JSONArray messages=new JSONArray();if(turn!=null)messages.put(new JSONObject().put("id",turn.getString("id")).put("role","user").put("content",turn.getString("text")).put("created_at",1000));
@@ -112,6 +91,8 @@ public class QuestionJourneyTest {
         var posted=new java.util.concurrent.CountDownLatch(1);var stopRead=new java.util.concurrent.CountDownLatch(1);var releasePost=new java.util.concurrent.CountDownLatch(1);var postReturned=new java.util.concurrent.CountDownLatch(1);var releaseCancel=new java.util.concurrent.CountDownLatch(1);
         var registered=new java.util.concurrent.atomic.AtomicBoolean();var cancelled=new java.util.concurrent.atomic.AtomicBoolean();var posts=new java.util.concurrent.atomic.AtomicInteger();var cancels=new java.util.concurrent.atomic.AtomicInteger();var request=new java.util.concurrent.atomic.AtomicReference<JSONObject>();
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
             assertEquals("synthetic-access",bearer);
             if(path.equals("/me/reflection/turns")){
                 posts.incrementAndGet();JSONObject value=new JSONObject().put("id",body.get("id")).put("text",body.get("text")).put("created_at",1000).put("updated_at",1000);request.set(value);posted.countDown();
@@ -123,8 +104,8 @@ public class QuestionJourneyTest {
         };
         ReflectionStorage store=new ReflectionStorage(context);store.saveCredentials(new NativeDeviceSignIn.Credentials("test-account","test-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
         try{
-            app=ActivityScenario.launch(QuestionActivity.class);VoiceFixture voice=new VoiceFixture();app.onActivity(a->voice.install(a));
-            startReadyVoice(voice);app.onActivity(a->voice.result("중지해도 남겨 둘 나의 말"));assertTrue(posted.await(3,java.util.concurrent.TimeUnit.SECONDS));drain();
+            app=ActivityScenario.launch(QuestionActivity.class);ready();VoiceFixture voice=new VoiceFixture();app.onActivity(a->voice.install(a));
+            startVoice("음성 대화",voice);app.onActivity(a->voice.result("중지해도 남겨 둘 나의 말"));assertTrue(posted.await(3,java.util.concurrent.TimeUnit.SECONDS));drain();
             onView(withText("응답 수신 멈추기")).check(matches(isCompletelyDisplayed())).check((v,e)->{if(e!=null)throw e;assertTrue(v.getHeight()>=48*v.getResources().getDisplayMetrics().density);});
             onView(withText("응답 수신 멈추기")).perform(click());onView(withText("멈추기")).perform(click());assertTrue(stopRead.await(3,java.util.concurrent.TimeUnit.SECONDS));drain();
             assertEquals(0,cancels.get());assertEquals("local",store.load("test-account").status());assertFalse(voice.controller.session.active());
@@ -143,6 +124,8 @@ public class QuestionJourneyTest {
     @Test public void stopDuringAdmissionFailureShowsMonthlyReasonWithoutPretendingCancellation()throws Exception{
         var posted=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);var request=new java.util.concurrent.atomic.AtomicReference<JSONObject>();var posts=new java.util.concurrent.atomic.AtomicInteger();var cancels=new java.util.concurrent.atomic.AtomicInteger();
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
             if(path.equals("/me/reflection/turns")){posts.incrementAndGet();request.set(new JSONObject().put("id",body.get("id")).put("text",body.get("text")).put("created_at",1000).put("updated_at",1000));posted.countDown();if(!release.await(12,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("fixture body not released");return new NativeDeviceSignIn.Reply(429,Map.of("error","reflection_monthly_limit"));}
             if(path.endsWith("/cancel")){cancels.incrementAndGet();throw new AssertionError("terminal failure must not cancel");}
             assertEquals("/me/reflection",path);return stopSnapshot(request.get(),"failed");
@@ -178,30 +161,92 @@ public class QuestionJourneyTest {
         onView(withContentDescription("질문 대화 입력")).check(matches(withText("")));
         ReflectionStorage store=new ReflectionStorage(context);assertEquals("",store.loadGuestDraft());assertNull(store.loadCredentials());assertEquals(0,calls.get());
     }
+    private final java.util.List<JSONObject> dictationTouchEvents=new java.util.ArrayList<>();
+    private void dictationTouch(String phase,QuestionActivity activity,android.view.View target,VoiceFixture voice,android.view.MotionEvent event){
+        try{
+            ReflectionModel model=questionModel(activity);
+            var hostField=NativeVoice.class.getDeclaredField("host");hostField.setAccessible(true);NativeVoice.Host host=(NativeVoice.Host)hostField.get(voice.controller);
+            var composerField=QuestionActivity.class.getDeclaredField("composer");composerField.setAccessible(true);android.view.View composer=(android.view.View)composerField.get(activity);
+            int[] xy=new int[2];target.getLocationOnScreen(xy);android.graphics.Rect visible=new android.graphics.Rect();boolean hasVisibleRect=target.getGlobalVisibleRect(visible);
+            JSONObject row=new JSONObject().put("phase",phase).put("uptime_ms",android.os.SystemClock.uptimeMillis())
+                .put("target_identity",System.identityHashCode(target)).put("attached",target.isAttachedToWindow()).put("enabled",target.isEnabled()).put("pressed",target.isPressed())
+                .put("x",xy[0]).put("y",xy[1]).put("width",target.getWidth()).put("height",target.getHeight()).put("window_focus",target.hasWindowFocus())
+                .put("shown",target.isShown()).put("clickable",target.isClickable()).put("visible_rect",hasVisibleRect).put("visible_width",visible.width()).put("visible_height",visible.height())
+                .put("busy",model.busy).put("read_only",model.readOnly).put("guest_read_only",model.guestReadOnly).put("signed_in",model.account()!=null)
+                .put("model_error_present",model.error!=null&&!model.error.isEmpty())
+                .put("foreground",host.foreground()).put("voice_allowed",host.allowed(false)).put("scope_present",host.projectID()!=null).put("composer_focused",composer.hasFocus()).put("capture_starts",voice.starts).put("voice_phase",voice.controller.session.phase().name()).put("long_press_timeout_ms",android.view.ViewConfiguration.getLongPressTimeout());
+            if(event!=null)row.put("action",event.getActionMasked()).put("event_time_ms",event.getEventTime()).put("down_time_ms",event.getDownTime()).put("event_duration_ms",event.getEventTime()-event.getDownTime());
+            dictationTouchEvents.add(row);
+        }catch(Exception error){throw new AssertionError(error);}
+    }
+    private void saveDictationTouch(String outcome)throws Exception{
+        saveDictationTouch(outcome,"guest-dictation/touch.json");
+    }
+    private void saveDictationTouch(String outcome,String filename)throws Exception{
+        File file=new File(context.getExternalFilesDir(null),"evidence/"+filename);File dir=file.getParentFile();assertTrue(dir.isDirectory()||dir.mkdirs());
+        Files.write(file.toPath(),new JSONObject().put("outcome",outcome).put("events",new JSONArray(dictationTouchEvents)).toString(2).getBytes(StandardCharsets.UTF_8));
+    }
     @Test public void guestDictationAndBackgroundPreserveWordsWithoutAnAccountOrSend()throws Exception{
         java.util.concurrent.atomic.AtomicInteger calls=new java.util.concurrent.atomic.AtomicInteger();QuestionActivity.testTransport=(p,b,t,c)->{calls.incrementAndGet();throw new IOException("No guest network");};
         app=ActivityScenario.launch(QuestionActivity.class);VoiceFixture voice=new VoiceFixture();app.onActivity(a->voice.install(a));
-        onView(withContentDescription("질문 대화 입력")).perform(replaceText("이미 적은 글"),click(),closeSoftKeyboard());
+        onView(withContentDescription("질문 대화 입력")).perform(replaceText("이미 적은 글"));
+        UiSync.tap(onView(withContentDescription("질문 대화 입력")),"guest-composer",QuestionJourneyTest::composerFocused);
+        onView(withContentDescription("질문 대화 입력")).perform(closeSoftKeyboard());
+        java.util.concurrent.atomic.AtomicReference<QuestionActivity> activity=new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<android.view.View> target=new java.util.concurrent.atomic.AtomicReference<>(),edit=new java.util.concurrent.atomic.AtomicReference<>();
+        app.onActivity(activity::set);
+        onView(withContentDescription("질문 대화 입력")).check((v,e)->{if(e!=null)throw e;edit.set(v);});
+        onView(withContentDescription("말로 적기")).check((v,e)->{if(e!=null)throw e;target.set(v);});
+        try {
         // A focus update may arrive between physical DOWN/UP; it must not eat the tap.
-        java.util.concurrent.atomic.AtomicReference<float[]> point=new java.util.concurrent.atomic.AtomicReference<>();
-        onView(withContentDescription("말로 적기")).check((v,e)->{if(e!=null)throw e;int[] xy=new int[2];v.getLocationOnScreen(xy);point.set(new float[]{xy[0]+v.getWidth()/2f,xy[1]+v.getHeight()/2f});});
-        var instrumentation=InstrumentationRegistry.getInstrumentation();float[] xy=point.get();long downTime=android.os.SystemClock.uptimeMillis();
-        android.view.MotionEvent down=android.view.MotionEvent.obtain(downTime,downTime,android.view.MotionEvent.ACTION_DOWN,xy[0],xy[1],0);down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);instrumentation.sendPointerSync(down);down.recycle();
-        onView(withContentDescription("질문 대화 입력")).check((v,e)->{if(e!=null)throw e;v.clearFocus();});
-        android.view.MotionEvent up=android.view.MotionEvent.obtain(downTime,android.os.SystemClock.uptimeMillis(),android.view.MotionEvent.ACTION_UP,xy[0],xy[1],0);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);instrumentation.sendPointerSync(up);up.recycle();drain();
+        // The hook clears focus inside DOWN dispatch, after the mic is pressed and before
+        // UP. No Espresso barrier or main-thread wait sits between the two real events,
+        // so a slow frame cannot stretch this tap into the tooltip long press.
+        java.util.concurrent.atomic.AtomicReference<Throwable> hookFailure=new java.util.concurrent.atomic.AtomicReference<>();
+        UiSync.tap(onView(withContentDescription("말로 적기")),"guest-dictation",true,new UiSync.Hook(){
+            @Override public void touched(android.view.View view,android.view.MotionEvent event){dictationTouch("touch",activity.get(),view,voice,event);}
+            @Override public boolean interceptsDown(){return true;}
+            @Override public void afterDown(android.view.View view){
+                // An assertion thrown inside input dispatch would crash the process; keep it.
+                try{
+                    dictationTouch("before_focus",activity.get(),view,voice,null);
+                    assertTrue("focus change must occur while the actual mic is pressed",view.isPressed());
+                    assertTrue("the composer starts focused",edit.get().hasFocus());
+                    edit.get().clearFocus();
+                    assertFalse("real focus loss completed before UP",edit.get().hasFocus());
+                    dictationTouch("after_focus",activity.get(),view,voice,null);
+                }catch(Throwable failure){hookFailure.compareAndSet(null,failure);}
+            }
+        },a->hookFailure.get()!=null||voice.capture!=null);
+        Throwable focusFailure=hookFailure.get();
+        if(focusFailure instanceof Error)throw (Error)focusFailure;
+        if(focusFailure!=null)throw new AssertionError(focusFailure);
+        drain();
+        app.onActivity(a->dictationTouch("after_up",a,target.get(),voice,null));saveDictationTouch("after_up");screen("android-guest-dictation-after-up");
+        java.util.List<JSONObject> delivered=new java.util.ArrayList<>();for(JSONObject event:dictationTouchEvents)if(event.getString("phase").equals("touch"))delivered.add(event);
+        assertEquals("one actual DOWN/UP, no retry or cancellation",2,delivered.size());
+        assertEquals(android.view.MotionEvent.ACTION_DOWN,delivered.get(0).getInt("action"));assertEquals(android.view.MotionEvent.ACTION_UP,delivered.get(1).getInt("action"));
+        long limit=android.view.ViewConfiguration.getLongPressTimeout();
+        assertTrue("injected gesture must stay below the device long-press threshold",delivered.get(1).getLong("event_duration_ms")<limit);
+        assertTrue("delivered gesture must stay below the device long-press threshold",delivered.get(1).getLong("uptime_ms")-delivered.get(0).getLong("uptime_ms")<limit);
         app.onActivity(a->{try{var f=QuestionActivity.class.getDeclaredField("model");f.setAccessible(true);ReflectionModel model=(ReflectionModel)f.get(a);assertNotNull("dictation tap must start capture; phase="+voice.controller.session.phase()+" error="+model.error,voice.capture);}catch(ReflectiveOperationException e){throw new AssertionError(e);}});
-        app.onActivity(a->voice.partial("말로 이어 적은 글"));app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);app.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+        app.onActivity(a->voice.partial("말로 이어 적은 글"));app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);UiSync.resumeWithFocus(app,"dictation background");
         app.onActivity(a->voice.result("늦게 온 말"));drain();assertFalse(voice.controller.session.active());
-        app.close();app=ActivityScenario.launch(QuestionActivity.class);onView(withContentDescription("질문 대화 입력")).check(matches(withText("이미 적은 글\n말로 이어 적은 글")));assertEquals(0,calls.get());
+        app.close();app=ActivityScenario.launch(QuestionActivity.class);onView(withContentDescription("질문 대화 입력")).check(matches(withText("이미 적은 글\n말로 이어 적은 글")));assertEquals(0,calls.get());saveDictationTouch("PASS");
+        }catch(Exception|AssertionError failure){
+            try{saveDictationTouch("FAIL");screen("android-guest-dictation-failure");}catch(Exception|AssertionError capture){failure.addSuppressed(capture);}throw failure;
+        }
     }
     private java.util.concurrent.atomic.AtomicInteger loginTransport(boolean denied){
         java.util.concurrent.atomic.AtomicInteger sends=new java.util.concurrent.atomic.AtomicInteger();
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
             if(path.equals("/auth/device/start"))return new NativeDeviceSignIn.Reply(200,Map.of("device_code","a".repeat(64),"user_code","ABCD-EFGH","verification_uri","https://hypeproof-ai.xyz/studio/connect","verification_uri_complete","https://hypeproof-ai.xyz/studio/connect?code=ABCD-EFGH","expires_in",30,"interval",3));
             if(path.equals("/auth/device/poll"))return denied?new NativeDeviceSignIn.Reply(403,Map.of("error","access_denied")):new NativeDeviceSignIn.Reply(200,Map.of("access_token","synthetic-access","refresh_token","synthetic-refresh","account_id","test-account","session_id","test-session","expires_in",3600));
-            if(path.equals("/me"))return new NativeDeviceSignIn.Reply(200,Map.of("account_id","test-account","session_id","test-session","account_status","active"));
             if(path.equals("/me/reflection/turns"))sends.incrementAndGet();
             if(path.equals("/auth/logout"))return new NativeDeviceSignIn.Reply(200,Map.of());
+            assertTrue("unexpected fixture route: "+path,path.equals("/me/reflection")||path.equals("/me/reflection/turns"));
             return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",0).put("messages",new JSONArray()).put("turn",JSONObject.NULL).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
         };return sends;
     }
@@ -216,11 +261,38 @@ public class QuestionJourneyTest {
         var sends=loginTransport(false);ReflectionStorage store=new ReflectionStorage(context);store.saveGuestDraft("로그인 뒤에도 내가 보낼 글");app=ActivityScenario.launch(QuestionActivity.class);approveLogin();
         onView(withContentDescription("질문 대화 입력")).check(matches(withText("로그인 뒤에도 내가 보낼 글")));assertEquals("",store.loadGuestDraft());assertEquals("로그인 뒤에도 내가 보낼 글",store.load("test-account").draft);assertNull(store.load("test-account").request);assertEquals(0,sends.get());
     }
+    private void captureGuestRestore(String phase,android.view.View target,ReflectionStorage store)throws Exception{
+        JSONObject observation=new JSONObject().put("phase",phase).put("elapsed_ms",android.os.SystemClock.elapsedRealtime());
+        app.onActivity(a->{try{ReflectionModel model=questionModel(a);observation.put("busy",model.busy).put("draft",model.draft).put("guest_draft",model.guestDraft)
+            .put("target_attached",target!=null&&target.isAttachedToWindow()).put("target_enabled",target!=null&&target.isEnabled()).put("target_pressed",target!=null&&target.isPressed());}catch(Exception e){throw new AssertionError(e);}});
+        observation.put("saved_guest",store.loadGuestDraft()).put("saved_account",store.load("test-account").draft).put("request_present",store.load("test-account").request!=null);
+        File dir=new File(context.getExternalFilesDir(null),"evidence/guest-restore");assertTrue(dir.isDirectory()||dir.mkdirs());
+        Files.write(new File(dir,phase+".json").toPath(),observation.toString(2).getBytes(StandardCharsets.UTF_8));
+    }
     @Test public void realLoginCollisionAndExplicitRestorePreserveBothFilesWithoutSending()throws Exception{
         var sends=loginTransport(false);ReflectionStorage store=new ReflectionStorage(context);store.saveGuestDraft("로그인 전에 적은 글");ReflectionState previous=new ReflectionState("test-account");previous.draft="계정에 남긴 글";store.save(previous);
-        app=ActivityScenario.launch(QuestionActivity.class);approveLogin();onView(withContentDescription("질문 대화 입력")).check(matches(withText("계정에 남긴 글")));assertEquals("로그인 전에 적은 글",store.loadGuestDraft());onView(withText("로그인 전 글 가져오기")).check(matches(org.hamcrest.Matchers.not(isEnabled())));
-        onView(withContentDescription("질문 대화 입력")).perform(replaceText(""),closeSoftKeyboard());onView(withText("로그인 전 글 가져오기")).perform(click());
-        onView(withContentDescription("질문 대화 입력")).check(matches(withText("로그인 전에 적은 글")));assertEquals("",store.loadGuestDraft());assertEquals("로그인 전에 적은 글",store.load("test-account").draft);assertNull(store.load("test-account").request);assertEquals(0,sends.get());screen("android-guest-restored");
+        java.util.concurrent.atomic.AtomicReference<android.view.View> target=new java.util.concurrent.atomic.AtomicReference<>();
+        try{
+            app=ActivityScenario.launch(QuestionActivity.class);approveLogin();onView(withContentDescription("질문 대화 입력")).check(matches(withText("계정에 남긴 글")));assertEquals("로그인 전에 적은 글",store.loadGuestDraft());onView(withText("로그인 전 글 가져오기")).check(matches(org.hamcrest.Matchers.not(isEnabled())));
+            onView(withContentDescription("질문 대화 입력")).perform(replaceText(""),closeSoftKeyboard());
+            java.util.concurrent.atomic.AtomicReference<float[]> point=new java.util.concurrent.atomic.AtomicReference<>();
+            onView(withText("로그인 전 글 가져오기")).check(matches(isEnabled())).check((v,e)->{if(e!=null)throw e;target.set(v);int[] xy=new int[2];v.getLocationOnScreen(xy);point.set(new float[]{xy[0]+v.getWidth()/2f,xy[1]+v.getHeight()/2f});});
+            captureGuestRestore("before_down",target.get(),store);
+            var instrumentation=InstrumentationRegistry.getInstrumentation();float[] xy=point.get();long downTime=android.os.SystemClock.uptimeMillis();
+            android.view.MotionEvent down=android.view.MotionEvent.obtain(downTime,downTime,android.view.MotionEvent.ACTION_DOWN,xy[0],xy[1],0);down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);instrumentation.sendPointerSync(down);down.recycle();
+            try{
+                // A real local save emits the same model/UI update as background reconciliation.
+                // Keep the one physical gesture in flight; do not call the restore handler.
+                app.onActivity(a->questionModel(a).retrySave());
+                captureGuestRestore("after_refresh_before_up",target.get(),store);
+            }finally{
+                android.view.MotionEvent up=android.view.MotionEvent.obtain(downTime,android.os.SystemClock.uptimeMillis(),android.view.MotionEvent.ACTION_UP,xy[0],xy[1],0);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);instrumentation.sendPointerSync(up);up.recycle();
+            }
+            drain();captureGuestRestore("after_up",target.get(),store);
+            onView(withContentDescription("질문 대화 입력")).check(matches(withText("로그인 전에 적은 글")));assertEquals("",store.loadGuestDraft());assertEquals("로그인 전에 적은 글",store.load("test-account").draft);assertNull(store.load("test-account").request);assertEquals(0,sends.get());screen("android-guest-restored");
+        }catch(Exception|AssertionError failure){
+            try{captureGuestRestore("failure",target.get(),store);screen("android-guest-restore-failure");}catch(Exception|AssertionError capture){failure.addSuppressed(capture);}throw failure;
+        }
     }
     @Test public void deniedLoginAndCorruptGuestFileRemainLocalAndIntact()throws Exception{
         var sends=loginTransport(true);ReflectionStorage store=new ReflectionStorage(context);store.saveGuestDraft("취소해도 지킬 글");app=ActivityScenario.launch(QuestionActivity.class);approveLogin();assertNull(store.loadCredentials());assertEquals("취소해도 지킬 글",store.loadGuestDraft());app.close();app=null;
@@ -265,12 +337,15 @@ public class QuestionJourneyTest {
         screen("android-design-guest");compactControl("메뉴");compactControl("말로 적기");app.close();app=null;
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());VoiceFixture voice=conversation(submitted);
         compactControl("말로 적기");compactControl("음성 대화");
-        onView(withContentDescription("음성 대화")).perform(click());compactControl("음성 멈추기");
+        startVoice("음성 대화",voice);compactControl("음성 멈추기");
         onView(withContentDescription("질문 대화 입력")).check(matches(org.hamcrest.Matchers.not(isEnabled())));screen("android-design-listening");
         app.onActivity(a->voice.result("이웃의 이야기를 듣고 내가 할 수 있는 일을 생각했어요."));ready();drain();
         onView(withText("이웃의 이야기를 듣고 내가 할 수 있는 일을 생각했어요.")).check(matches(isDisplayed()));
         onView(withText("내 생각의 답변 1")).check(matches(isDisplayed()));compactControl("음성 멈추기");screen("android-design-messages");
-        onView(withContentDescription("음성 멈추기")).perform(click());drain();assertFalse(voice.controller.session.active());assertEquals(1,submitted.size());
+        // Run 45842954516: a slow frame turned the plain click() into the tooltip long press
+        // ("Overslept and turned a tap into a long press"), so the session stayed active.
+        UiSync.tap(onView(withContentDescription("음성 멈추기")),"voice-stop",a->!voice.controller.session.active());
+        drain();assertFalse(voice.controller.session.active());assertEquals(1,submitted.size());
         compactControl("말로 적기");compactControl("음성 대화");
     }
     @Test public void sameAccountDraftAndVoiceStopSurviveRecreationWithoutLiveNetwork()throws Exception{
@@ -278,7 +353,7 @@ public class QuestionJourneyTest {
         app=ActivityScenario.launch(QuestionActivity.class);
         onView(withContentDescription("질문 대화 입력")).check(matches(withText("내가 더 듣고 싶은 이야기")));
         ready();VoiceFixture voice=new VoiceFixture();app.onActivity(a->voice.install(a));
-        onView(withContentDescription("말로 적기")).perform(click());onView(withContentDescription("음성 멈추기")).perform(click());
+        startVoice("말로 적기",voice);onView(withContentDescription("음성 멈추기")).perform(click());
         onView(withContentDescription("질문 대화 입력")).perform(replaceText("한 번 더 생각한 말"),closeSoftKeyboard());app.recreate();
         app.onActivity(a->{try{var root=QuestionActivity.class.getDeclaredField("root");root.setAccessible(true);assertTrue(((android.view.View)root.get(a)).getPaddingLeft()>0);}catch(Exception e){throw new AssertionError(e);}});
         onView(withContentDescription("질문 대화 입력")).check(matches(withText("한 번 더 생각한 말")));assertEquals("한 번 더 생각한 말",store.load("test-account").draft);screen("android-account-questions");
@@ -306,6 +381,8 @@ public class QuestionJourneyTest {
         store.save(new ReflectionState("test-account"));
         JSONArray messages=new JSONArray();JSONObject[] turn={null};long[] revision={0};
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
             assertEquals("synthetic-access",bearer);
             synchronized(submitted){
                 if(path.equals("/me/reflection/turns")){
@@ -331,7 +408,7 @@ public class QuestionJourneyTest {
     @Test public void voiceAdmissionDenialKeepsServiceReasonAndStopsWithoutReplay()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());VoiceFixture voice=conversation(submitted,"reflection_monthly_limit");
         String words="이번 주에 시도해 보고 싶은 일이 있어요";
-        startReadyVoice(voice);
+        startVoice("음성 대화",voice);
         app.onActivity(a->{voice.partial("이번 주에 시도해 보고 싶은 일");voice.endpoint();voice.result(words);});ready();drain();
         onView(withText("이번 달 이용 한도에 닿았습니다. 다음 달에 다시 쓸 수 있습니다. 만든 파일과 대화는 그대로 남아 있습니다.")).check(matches(isDisplayed()));
         assertFalse(voice.controller.session.active());assertTrue(voice.spoken.isEmpty());assertEquals(1,voice.starts);assertEquals(1,submitted.size());
@@ -348,13 +425,13 @@ public class QuestionJourneyTest {
         screen("android-voice-admission-denial");
     }
     private void confirmFailedTurn()throws Exception{
-        onView(withContentDescription("메뉴")).perform(click());onView(withText("대화 다시 확인")).perform(click());ready();drain();
+        UiSync.openMenu();onView(withText("대화 다시 확인")).perform(click());ready();drain();
         onView(withText("입력란에 가져오기")).check(matches(isCompletelyDisplayed())).check((v,e)->{if(e!=null)throw e;assertTrue(v.getHeight()>=48*v.getResources().getDisplayMetrics().density);});
     }
     @Test public void confirmedFailedQuestionRestoresAfterRestartAndSendsOnlyOnLaterTap()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());
         var denial=new java.util.concurrent.atomic.AtomicReference<String>("reflection_monthly_limit");VoiceFixture first=conversation(submitted,denial::get);
-        String words="다시 확인하고 보낼 내 이야기";onView(withContentDescription("음성 대화")).perform(click());app.onActivity(a->first.result(words));ready();drain();
+        String words="다시 확인하고 보낼 내 이야기";startVoice("음성 대화",first);app.onActivity(a->first.result(words));ready();drain();
         assertFalse(first.controller.session.active());ReflectionStorage store=new ReflectionStorage(context);String failedID=store.load("test-account").request.getString("id");
         assertEquals(1,submitted.size());
         confirmFailedTurn();assertEquals("failed",store.load("test-account").status());
@@ -374,7 +451,7 @@ public class QuestionJourneyTest {
     }
     @Test public void failedRestoreDoesNotOverwriteDraftOrAdoptAWriteFailure()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());VoiceFixture voice=conversation(submitted,"reflection_admission_unavailable");
-        String words="지켜야 하는 실패 질문";onView(withContentDescription("음성 대화")).perform(click());app.onActivity(a->voice.result(words));ready();drain();confirmFailedTurn();
+        String words="지켜야 하는 실패 질문";startVoice("음성 대화",voice);app.onActivity(a->voice.result(words));ready();drain();confirmFailedTurn();
         onView(withContentDescription("질문 대화 입력")).perform(replaceText("따로 쓰던 초안"),closeSoftKeyboard());
         onView(withText("입력란에 가져오기")).check(matches(org.hamcrest.Matchers.not(isEnabled())));
         ReflectionStorage store=new ReflectionStorage(context);String failedID=store.load("test-account").request.getString("id");
@@ -395,6 +472,8 @@ public class QuestionJourneyTest {
         String original="미확인 원래 문장",different="같은 ID로 온 다른 문장";ReflectionState state=new ReflectionState("test-account");state.draft=original;state.enqueue();store.save(state);String id=state.request.getString("id");
         java.util.concurrent.atomic.AtomicInteger sends=new java.util.concurrent.atomic.AtomicInteger();
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
             if(body!=null)sends.incrementAndGet();assertEquals("/me/reflection",path);
             JSONArray messages=new JSONArray().put(new JSONObject().put("id",id).put("role","user").put("content",different).put("created_at",1000));
             return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",5).put("messages",messages).put("turn",JSONObject.NULL).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
@@ -406,7 +485,7 @@ public class QuestionJourneyTest {
     }
     @Test public void oneTapFiveAutomaticTurnsUseDurableOwnRepliesWithoutRmsOrNextTap()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());VoiceFixture voice=conversation(submitted);
-        onView(withContentDescription("음성 대화")).perform(click());onView(withText("말하기 끝")).check(doesNotExist());
+        startVoice("음성 대화",voice);onView(withText("말하기 끝")).check(doesNotExist());
         onView(withText("다시 말하기")).check(doesNotExist());
         for(int i=0;i<5;i++){
             final int n=i;app.onActivity(a->{assertEquals(n+1,voice.starts);voice.partial("생각 "+n);voice.endpoint();voice.endpoint();assertEquals(n,submitted.size());voice.result("생각 "+n+" 최종");voice.result("중복 결과");});
@@ -423,28 +502,109 @@ public class QuestionJourneyTest {
     }
     @Test public void dictationEndpointTimeoutKeepsPartialAndNeverSubmits()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());VoiceFixture voice=conversation(submitted);
-        onView(withContentDescription("말로 적기")).perform(click());
+        java.util.concurrent.atomic.AtomicReference<QuestionActivity> activity=new java.util.concurrent.atomic.AtomicReference<>();app.onActivity(activity::set);
+        var hostField=NativeVoice.class.getDeclaredField("host");hostField.setAccessible(true);NativeVoice.Host host=(NativeVoice.Host)hostField.get(voice.controller);
+        java.util.concurrent.atomic.AtomicReference<android.view.View> target=new java.util.concurrent.atomic.AtomicReference<>();
+        try{
+        onView(withContentDescription("말로 적기")).perform(new androidx.test.espresso.ViewAction(){
+            public org.hamcrest.Matcher<android.view.View> getConstraints(){return isAssignableFrom(android.view.View.class);}
+            public String getDescription(){return "observe foreground, account scope and dictation target readiness before one click";}
+            public void perform(androidx.test.espresso.UiController ui,android.view.View view){
+                target.set(view);view.setOnTouchListener((v,event)->{dictationTouch("touch",activity.get(),v,voice,event);return false;});
+                long deadline=android.os.SystemClock.uptimeMillis()+5000;
+                for(;;){
+                    ReflectionModel model=questionModel(activity.get());android.graphics.Rect visible=new android.graphics.Rect();
+                    assertEquals("test-account",model.account());assertNotNull(model.credentials);assertEquals("test-session",model.credentials.session());
+                    assertEquals("test-account",host.projectID());assertEquals(0,voice.starts);assertNull(voice.capture);
+                    assertEquals(VoiceSession.Phase.IDLE,voice.controller.session.phase());
+                    boolean ready=host.foreground()&&!activity.get().isFinishing()&&!activity.get().isDestroyed()
+                        &&!model.busy&&!model.readOnly&&model.state!=null
+                        &&view.isAttachedToWindow()&&view.hasWindowFocus()&&view.isShown()&&view.isEnabled()&&view.isClickable()
+                        &&view.getGlobalVisibleRect(visible)&&visible.width()==view.getWidth()&&visible.height()==view.getHeight()
+                        &&view.getWidth()>0&&view.getHeight()>0;
+                    if(ready){dictationTouch("ready_before_click",activity.get(),view,voice,null);return;}
+                    if(android.os.SystemClock.uptimeMillis()>=deadline){dictationTouch("readiness_timeout",activity.get(),view,voice,null);fail("dictation target must be ready before the single click");}
+                    ui.loopMainThreadForAtLeast(16);
+                }
+            }
+        });
+        startVoice("말로 적기",voice);
+        app.onActivity(a->{
+            dictationTouch("after_click",a,target.get(),voice,null);
+            assertEquals("one real click must start capture exactly once",1,voice.starts);assertNotNull("capture must start before injecting recognition",voice.capture);
+            assertEquals(VoiceSession.Phase.LISTENING,voice.controller.session.phase());
+            assertEquals("test-account",voice.controller.session.project());assertTrue(host.foreground());assertTrue(host.allowed(false));
+        });
         app.onActivity(a->{voice.partial("인식이 끝나지 않아도 남길 말");voice.endpoint();voice.expire();voice.result("늦게 온 최종");});drain();
         assertFalse(voice.controller.session.active());assertTrue(submitted.isEmpty());
         onView(withContentDescription("질문 대화 입력")).check(matches(withText("인식이 끝나지 않아도 남길 말")));
         app.recreate();onView(withContentDescription("질문 대화 입력")).check(matches(withText("인식이 끝나지 않아도 남길 말")));
+        saveDictationTouch("PASS","guest-dictation/endpoint-timeout.json");
+        }catch(Exception|AssertionError failure){
+            try{if(target.get()!=null)app.onActivity(a->dictationTouch("failure",a,target.get(),voice,null));}
+            catch(Exception|AssertionError capture){failure.addSuppressed(capture);}
+            try{saveDictationTouch("FAIL","failures/dictation-endpoint-timeout.json");}catch(Exception|AssertionError capture){failure.addSuppressed(capture);}
+            try{screen("failures/android-dictation-endpoint-timeout-failure");}catch(Exception|AssertionError capture){failure.addSuppressed(capture);}
+            throw failure;
+        }
     }
     @Test public void editingDuringReplyOrBackgroundInvalidatesAutomaticReopen()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());VoiceFixture voice=conversation(submitted);
-        onView(withContentDescription("음성 대화")).perform(click());app.onActivity(a->voice.result("내가 보낸 말"));ready();drain();
+        startVoice("음성 대화",voice);app.onActivity(a->voice.result("내가 보낸 말"));ready();drain();
         onView(withContentDescription("질문 대화 입력")).perform(replaceText("답변을 들으며 직접 적은 글"),closeSoftKeyboard());
         app.onActivity(a->voice.output.onDone(voice.utterance));drain();assertEquals(1,voice.starts);assertEquals(1,submitted.size());
         onView(withContentDescription("질문 대화 입력")).check(matches(withText("답변을 들으며 직접 적은 글")));
         onView(withContentDescription("질문 대화 입력")).perform(replaceText(""),closeSoftKeyboard());
-        onView(withContentDescription("음성 대화")).perform(click());app.onActivity(a->voice.partial("화면을 떠나도 남길 말"));
-        var old=voice.capture;app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);app.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
-        app.onActivity(a->old.onResults(VoiceFixture.words("뒤늦은 말")));drain();assertFalse(voice.controller.session.active());assertEquals(2,voice.starts);assertEquals(1,submitted.size());
-        onView(withContentDescription("질문 대화 입력")).check(matches(withText("화면을 떠나도 남길 말")));
+        var previousCapture=voice.capture;
+        java.util.concurrent.atomic.AtomicReference<QuestionActivity> activity=new java.util.concurrent.atomic.AtomicReference<>();app.onActivity(activity::set);
+        var hostField=NativeVoice.class.getDeclaredField("host");hostField.setAccessible(true);NativeVoice.Host host=(NativeVoice.Host)hostField.get(voice.controller);
+        java.util.concurrent.atomic.AtomicReference<android.view.View> target=new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.function.Consumer<String> observe=phase->{
+            if(target.get()==null)return;
+            dictationTouch(phase,activity.get(),target.get(),voice,null);
+            try{dictationTouchEvents.get(dictationTouchEvents.size()-1)
+                .put("conversation_allowed",host.allowed(true)).put("draft_empty",questionModel(activity.get()).draft.trim().isEmpty())
+                .put("new_capture",voice.capture!=null&&voice.capture!=previousCapture);}
+            catch(Exception error){throw new AssertionError(error);}
+        };
+        try{
+            onView(withContentDescription("음성 대화")).perform(new androidx.test.espresso.ViewAction(){
+                public org.hamcrest.Matcher<android.view.View> getConstraints(){return isAssignableFrom(android.view.View.class);}
+                public String getDescription(){return "await second conversation target readiness before one real click";}
+                public void perform(androidx.test.espresso.UiController ui,android.view.View view){
+                    target.set(view);long deadline=android.os.SystemClock.uptimeMillis()+5000;
+                    for(;;){
+                        ReflectionModel model=questionModel(activity.get());android.graphics.Rect visible=new android.graphics.Rect();
+                        boolean ready=host.foreground()&&host.allowed(true)&&model.draft.trim().isEmpty()
+                            &&!model.busy&&!model.readOnly&&view.isAttachedToWindow()&&view.hasWindowFocus()
+                            &&view.isShown()&&view.isEnabled()&&view.isClickable()&&view.getWidth()>0&&view.getHeight()>0
+                            &&view.getGlobalVisibleRect(visible)&&visible.width()==view.getWidth()&&visible.height()==view.getHeight();
+                        if(ready){observe.accept("second_capture_ready");return;}
+                        if(android.os.SystemClock.uptimeMillis()>=deadline){observe.accept("second_capture_readiness_timeout");fail("second conversation target must be ready before its single click");}
+                        ui.loopMainThreadForAtLeast(16);
+                    }
+                }
+            });startVoice("음성 대화",voice);
+            app.onActivity(a->{
+                observe.accept("after_second_click");
+                assertEquals("one second click must start exactly one new capture",2,voice.starts);
+                assertNotNull(voice.capture);assertNotSame("must inject into the new capture, never a stale listener",previousCapture,voice.capture);
+                assertEquals(VoiceSession.Phase.LISTENING,voice.controller.session.phase());
+                voice.partial("화면을 떠나도 남길 말");
+            });
+            var old=voice.capture;app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);UiSync.resumeWithFocus(app,"reply background");
+            app.onActivity(a->old.onResults(VoiceFixture.words("뒤늦은 말")));drain();assertFalse(voice.controller.session.active());assertEquals(2,voice.starts);assertEquals(1,submitted.size());
+            onView(withContentDescription("질문 대화 입력")).check(matches(withText("화면을 떠나도 남길 말")));
+        }catch(Exception|AssertionError failure){
+            try{app.onActivity(a->observe.accept("second_capture_failure"));saveDictationTouch("FAIL","failures/second-conversation-capture.json");}
+            catch(Exception|AssertionError capture){failure.addSuppressed(capture);}
+            throw failure;
+        }
     }
 
     @Test public void expiredOrReplacedCredentialCannotSendOrReopenTheOldVoiceTurn()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());VoiceFixture voice=conversation(submitted);
-        onView(withContentDescription("음성 대화")).perform(click());
+        startVoice("음성 대화",voice);
         app.onActivity(a->{voice.partial("연결이 끝나기 전에 적은 말");try{
             var f=QuestionActivity.class.getDeclaredField("model");f.setAccessible(true);ReflectionModel m=(ReflectionModel)f.get(a);
             m.credentials=new NativeDeviceSignIn.Credentials("test-account","test-session","synthetic-access","synthetic-refresh",0);
@@ -453,7 +613,7 @@ public class QuestionJourneyTest {
             m.credentials=new NativeDeviceSignIn.Credentials("test-account","new-session","synthetic-access","new-refresh",System.currentTimeMillis()+3600000);
         }catch(Exception e){throw new AssertionError(e);}});
         onView(withContentDescription("질문 대화 입력")).perform(replaceText(""),closeSoftKeyboard());
-        onView(withContentDescription("음성 대화")).perform(click());app.onActivity(a->voice.result("새 연결의 말"));ready();drain();
+        startVoice("음성 대화",voice);app.onActivity(a->voice.result("새 연결의 말"));ready();drain();
         app.onActivity(a->{try{
             var f=QuestionActivity.class.getDeclaredField("model");f.setAccessible(true);ReflectionModel m=(ReflectionModel)f.get(a);
             m.credentials=new NativeDeviceSignIn.Credentials("test-account","replacement-session","synthetic-access","replacement-refresh",System.currentTimeMillis()+3600000);

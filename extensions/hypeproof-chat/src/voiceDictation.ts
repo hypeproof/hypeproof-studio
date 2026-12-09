@@ -10,6 +10,8 @@
 // The clip is handed to the caller as bytes; sending it is the host's job (voiceHost.ts), because the
 // chat webview's CSP lets it talk to nothing but itself.
 
+import { micAudioConstraint, resolveMicChoice, type MicAudioConstraint, type MicChoice, type MicDevice } from "./micInput.ts";
+
 export const DICTATION_BITS_PER_SECOND = 32_000;
 /** The Service refuses a clip over 60 s, measured from the bytes. */
 export const SERVICE_MAX_SECONDS = 60;
@@ -44,12 +46,91 @@ export interface RecorderCtor {
   new (stream: StreamLike, options: { mimeType: string; audioBitsPerSecond: number }): RecorderLike;
   isTypeSupported(mime: string): boolean;
 }
+/**
+ * CGP-SHELL-R-010: what the browser says about the microphone permission before we ask.
+ * `unknown` when it cannot say (no Permissions API, no `microphone` name, a timeout).
+ */
+export type MicPermission = "granted" | "denied" | "prompt" | "unknown";
+
+/**
+ * CGP-SHELL-R-010 / DES-SHELL-09: show Studio's own explainer before `getUserMedia` may raise the OS
+ * prompt. Not when the permission is already granted (no prompt comes) or denied (no prompt comes; the
+ * denied card explains instead), and once per dictation control: after the learner pressed 허용하기 or
+ * 나중에 the next press goes straight on.
+ */
+export function needsMicExplainer(permission: MicPermission, explainedAlready: boolean): boolean {
+  if (explainedAlready) return false;
+  return permission === "prompt" || permission === "unknown";
+}
+
 export interface DictationEnv {
-  getUserMedia(constraints: { audio: boolean }): Promise<StreamLike>;
+  /** CGP-SHELL-R-010. Absent (older test rigs): treated as granted, so no explainer is drawn. */
+  micPermission?(): Promise<MicPermission>;
+  getUserMedia(constraints: { audio: MicAudioConstraint }): Promise<StreamLike>;
+  /**
+   * CGP-VOICE-R-019: the microphone chosen on this computer, or null for the system default. Absent: the default.
+   * Read at every start, so a change applies to the next recording (and the conversation's next listening turn).
+   */
+  micChoice?(): MicChoice | null;
+  /** CGP-VOICE-R-019: the connected microphones (micInput.ts listMicDevices); null when the browser hides them. */
+  listMics?(): Promise<MicDevice[] | null>;
+  /** CGP-VOICE-R-019: run `fn` when a microphone is plugged in or out; returns the unsubscribe. */
+  onDeviceChange?(fn: () => void): () => void;
   Recorder: RecorderCtor | undefined;
   now(): number;
   setTimeout(fn: () => void, ms: number): unknown;
   clearTimeout(handle: unknown): void;
+  /**
+   * CGP-VOICE-D-010: a decorative input-level meter on the recording stream. It reads the current level only
+   * (no samples are kept), is never connected to the speakers, and is closed when the recording ends.
+   * Absent (tests, or no Web Audio): no meter.
+   */
+  levelMeter?(stream: StreamLike): LevelMeter | null;
+}
+
+export interface LevelMeter {
+  /** The current input level, 0..1, from the stream's RMS. */
+  read(): number;
+  close(): void;
+}
+
+/** The Web Audio pieces the meter uses (the browser's AudioContext; tests pass a fake). */
+export interface AudioContextLike {
+  createMediaStreamSource(stream: never): { connect(to: unknown): unknown; disconnect(): void };
+  createAnalyser(): { fftSize: number; getFloatTimeDomainData(block: Float32Array): void; connect?(to: unknown): unknown; disconnect(): void };
+  close(): Promise<void>;
+}
+
+/**
+ * CGP-VOICE-D-010: the recording's input level, decorative. An analyser on the same stream that is never
+ * connected to the output; `read` overwrites one reused block (no samples are kept); `close` disconnects the
+ * source and the analyser and closes the context. Null without Web Audio.
+ */
+export function webAudioLevelMeter(Ctx: (new () => AudioContextLike) | undefined, stream: StreamLike): LevelMeter | null {
+  if (!Ctx) return null;
+  const context = new Ctx();
+  const source = context.createMediaStreamSource(stream as never);
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 1024;
+  source.connect(analyser);
+  const block = new Float32Array(1024);
+  return {
+    read: () => { analyser.getFloatTimeDomainData(block); return levelOf(block); },
+    close: () => {
+      try { source.disconnect(); } catch { /* ignore */ }
+      try { analyser.disconnect(); } catch { /* ignore */ }
+      void context.close().catch(() => {});
+    },
+  };
+}
+
+/** RMS of one block of time-domain samples, mapped to 0..1 (-60 dB is 0, 0 dB is 1). */
+export function levelOf(samples: ArrayLike<number>): number {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  const rms = samples.length ? Math.sqrt(sum / samples.length) : 0;
+  const db = 20 * Math.log10(Math.max(rms, 1e-10));
+  return Math.min(1, Math.max(0, (db + 60) / 60));
 }
 
 export interface Clip {
@@ -63,6 +144,7 @@ export interface Clip {
 export type DictationFailure =
   | "denied"       // the OS or Studio refused the microphone (NotAllowedError, SecurityError)
   | "no_mic"       // NotFoundError, OverconstrainedError
+  | "mic_missing"  // R-019: the microphone chosen in settings is not connected (never silently the default)
   | "busy"         // NotReadableError, AbortError
   | "unsupported"  // no getUserMedia, no recorder, no webm/ogg opus
   | "too_short"
@@ -115,6 +197,7 @@ export class DictationRecorder {
   private startedAt = 0;
   private mime: (typeof DICTATION_MIME_CANDIDATES)[number] | null = null;
   private keep = true;
+  private meter: LevelMeter | null = null;
   /** Bumped on every start and cancel so a late callback from an older clip cannot act. */
   private generation = 0;
 
@@ -124,32 +207,63 @@ export class DictationRecorder {
 
   get current(): DictationState { return this.state; }
 
+  /** D-010: the current input level while recording, or null (no meter, or not recording). */
+  level(): number | null {
+    if (this.state !== "recording" || !this.meter) return null;
+    try { return this.meter.read(); } catch { return null; }
+  }
+
   private set(state: DictationState) {
     if (this.state === state) return;
     this.state = state;
     this.cb.onState(state);
   }
 
+  private closeMeter() {
+    const meter = this.meter;
+    this.meter = null;
+    try { meter?.close(); } catch { /* already closed */ }
+  }
+
   private release() {
+    this.closeMeter();
     if (this.timer !== null) { this.env.clearTimeout(this.timer); this.timer = null; }
     for (const track of this.stream?.getTracks() ?? []) { try { track.stop(); } catch { /* already stopped */ } }
     this.stream = null;
     this.recorder = null;
   }
 
-  async start(): Promise<void> {
+  /**
+   * Opens the microphone and records. `useDefault`: this one recording uses the system default although a
+   * microphone is chosen (R-019 기본 마이크로 녹음, an explicit press); the stored choice is untouched.
+   */
+  async start(options: { useDefault?: boolean } = {}): Promise<void> {
     if (this.state !== "idle") return;
     const mime = pickDictationMime(this.env.Recorder);
     if (!this.env.Recorder || !mime || typeof this.env.getUserMedia !== "function") { this.cb.onFailure("unsupported"); return; }
     const generation = ++this.generation;
     this.set("starting");
+    // R-019: the chosen microphone, exactly. Not connected: nothing opens, and the learner decides (mic_missing).
+    let choice: MicChoice | null = null;
+    try { choice = options.useDefault ? null : this.env.micChoice?.() ?? null; } catch { choice = null; }
+    let deviceId: string | null = null;
+    if (choice) {
+      let devices: MicDevice[] | null = null;
+      try { devices = (await this.env.listMics?.()) ?? null; } catch { devices = null; }
+      if (generation !== this.generation) return;
+      const resolved = resolveMicChoice(choice, devices);
+      if (resolved.kind === "missing") { this.set("idle"); this.cb.onFailure("mic_missing"); return; }
+      deviceId = resolved.kind === "device" ? resolved.id : null;
+    }
     let stream: StreamLike;
     try {
-      stream = await this.env.getUserMedia({ audio: true });
+      stream = await this.env.getUserMedia({ audio: micAudioConstraint(deviceId) });
     } catch (error) {
       if (generation !== this.generation) return;
       this.set("idle");
-      this.cb.onFailure(classifyMediaError(error));
+      const kind = classifyMediaError(error);
+      // The exact constraint is what failed: the chosen microphone is gone, not "no microphone at all".
+      this.cb.onFailure(deviceId && kind === "no_mic" ? "mic_missing" : kind);
       return;
     }
     // Cancelled while the permission prompt was open: close the microphone we were just given.
@@ -180,6 +294,7 @@ export class DictationRecorder {
       return;
     }
     this.startedAt = this.env.now();
+    try { this.meter = this.env.levelMeter?.(stream) ?? null; } catch { this.meter = null; }
     this.set("recording");
     // The hard stop: whatever the learner does, the clip ends before the Service's limit.
     this.timer = this.env.setTimeout(() => { if (generation === this.generation) this.stop(); }, DICTATION_STOP_AT_MS);
@@ -206,6 +321,7 @@ export class DictationRecorder {
   private finish(generation: number) {
     if (generation !== this.generation || (this.state !== "recording" && this.state !== "stopping")) return;
     this.set("stopping");
+    this.closeMeter();
     const recorder = this.recorder;
     // The microphone closes now; the recorder still flushes what it has into `onstop`.
     for (const track of this.stream?.getTracks() ?? []) { try { track.stop(); } catch { /* ignore */ } }

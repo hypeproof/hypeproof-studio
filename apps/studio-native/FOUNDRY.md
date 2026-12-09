@@ -15,7 +15,7 @@ python3 /trusted/pinned/foundry-native-acceptance.py \
   --workspace /absolute/candidate --platform android \
   --expected-source-sha FULL_BASE_COMMIT \
   --expected-patch-sha256 FULL_INDEX_BINARY_PATCH_SHA256 \
-  --expected-script-sha256 ANDROID_VERIFY_SCRIPT_SHA256
+  --expected-script-sha256 ANDROID_RECIPE_SHA256
 ```
 
 Placeholders must be replaced with verified values. Active product targets are `ios` and `android`. The recipe retains its historical
@@ -24,9 +24,13 @@ the retired Mac Catalyst preview and must not be admitted for new work. The
 current Xcode project disables Catalyst. Existing desktop Studio uses its own
 extension checks and RC pipeline, not this mobile recipe. No arbitrary command
 or artifact path is accepted. The
-recipe invokes only the corresponding existing `scripts/*-verify.sh`. The caller
+recipe invokes only the existing platform verification entrypoint. Android uses
+`android-emulator.py`, which owns its private ADB server and disposable emulator
+then calls `android-verify.sh`; other platform commands are unchanged. The caller
 owns the required `hype-resource local_heavy` slot; the recipe never nests one.
-Android requires an explicitly selected disposable emulator. iOS requires full
+Android requires a Linux runner with procfs and an installed API35 Google APIs
+x86_64 SDK. It creates its own disposable emulator; it never attaches a caller's
+running device. iOS requires full
 Xcode and the matching simulator. No build or device test runs in unit tests.
 
 The candidate must have no untracked or unstaged source. A staged reviewed patch
@@ -81,6 +85,49 @@ No live config, existing product pins, credentials, worker ownership or deployme
 policy is changed by these files. Onboarding and profile admission remain with
 the existing Foundry owner. Do not restart or replace that worker to run this.
 
+## Measuring native verification latency
+
+Preserve source, runner, test inventory and final receipts when comparing duration.
+Main run `43842465814/1` completed the iOS recipe in 42m09s; run
+`43853610332/1` passed the same 37 UI cases but was cancelled during finalization.
+Its UI suite was faster while build/startup was slower. Neither a cancelled job
+nor `TEST SUCCEEDED` alone qualifies a package, and a longer job allowance is not
+a speed improvement.
+
+Studio #4310 removes redundant existence polling only when a fresh query already
+finds the supported text field/text view or diagnostic node. If absent, the
+original bounded fallback and assertions remain. No element is cached across
+launches; late-event/no-repoll observation windows and all 37 journeys remain.
+Report the actual new helper waits, suite duration and full-recipe result before
+claiming a speedup. The source change and equivalence review do not establish
+native execution or faster CI by themselves.
+
+### Observe readiness before injecting speech or judging a gesture
+
+Main `53ac57f4` run `43866573322/1` retained an Android 43/44 failure:
+the endpoint-timeout case injected partial speech before capture had started.
+With this fixture, listener registration is synchronous. The missing listener
+does not distinguish an undelivered tap from a refused start. Wait for observable
+foreground, account, window and target readiness, perform exactly one real click,
+then require one capture start and listening state before injecting speech.
+Retain the original timeout, late-result, no-submit, draft and relaunch checks.
+On failure, capture allowlisted touch/state data and the screen before teardown
+under the existing `evidence/failures` collection path. A later launcher screenshot
+cannot explain the failed user action. Never directly start the controller or
+retry the click to manufacture acceptance.
+
+Run `43862198817/1` retained a separate iOS 36/37 failure: a keyboard dismissal
+drag stopped at 90% of the window, leaving a visible prediction bar and keyboard
+tail with the draft still focused. The team-entry case now completes the same
+single drag at the last in-window point and verifies that its endpoint passes
+the keyboard's lower edge. The original five-second disappearance assertion and
+draft/card/answer/next-question checks remain. Corrected gesture geometry is a
+source correction, not proof that the new native execution passes.
+
+Keep failures, platform/source identity and full-suite results separate. These
+test preparation changes do not establish a product root cause, physical voice
+quality, a new release, or a completed Foundry runtime.
+
 ## Focused synthetic controls
 
 ```sh
@@ -95,18 +142,51 @@ Foundry runtime admission, signing or release readiness.
 
 ## Android runner routing
 
-The caller must own the selected disposable emulator and ADB server. The recipe
-preserves `ANDROID_SERIAL`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, `JAVA_HOME` and
-`GRADLE_USER_HOME`, which the existing Android recipe/build tools consume.
-Explicit `ADB_SERVER_SOCKET` supports only `tcp:127.0.0.1:PORT` or
-`tcp:localhost:PORT`; `ANDROID_ADB_SERVER_PORT` accepts ports 1–65535. Both can be
-set only with matching ports. Malformed, nonloopback and unsupported socket
-forms, and `ANDROID_ADB_SERVER_ADDRESS`, are refused before subprocess execution;
-explicit routing is never silently dropped in favor of port 5037. Without either
-routing variable, ADB retains its ordinary default, so the runner must provision
-and own that default server or supply its dedicated endpoint. Loopback validation
-alone does not establish ownership. No emulator or server is started by this
-adapter. Tests of propagation/refusal use mocked subprocesses only.
+The existing `android-emulator.py` owns one foreground ADB server and emulator.
+CI and this adapter use that same lifecycle. Set `ANDROID_SDK_ROOT` (or
+`ANDROID_HOME`) to the installed SDK. The adapter retains the existing Java and
+Gradle environment. `ANDROID_SERIAL` selects only the new emulator's port
+(default `emulator-5554`), not a device to reuse. Busy emulator or ADB ports are
+refused without stopping their owner. The default private ADB port is 5047; use
+matching `ADB_SERVER_SOCKET=tcp:127.0.0.1:PORT` and
+`ANDROID_ADB_SERVER_PORT=PORT` to select another. Direct bootstrap callers can
+use `--adb-port`. Port 5037, remote/unsupported routes and conflicting values are
+refused; there is no fallback to a shared daemon.
+
+The bootstrap starts `adb -L tcp:PORT nodaemon server`, proves that exact PID
+owns the loopback-only listening socket through Linux procfs, and supplies both
+client socket and emulator port variables. The numeric loopback client route
+prevents missing-server auto-start in the validated SDK; preserve the actual
+installed-tool negative control when changing SDK versions. Tool versions and
+executable hashes, endpoint, PID, recipe hashes and owned cleanup appear in
+`evidence/android/bootstrap/receipt.json`. Only invocation-owned process groups
+are stopped, including remaining children after their leader exits.
+
+Before that server starts, the bootstrap runs `emulator -version` and fails closed
+when the probe exits non-zero. The official emulator binary needs `libpulse.so.0`.
+The hosted Ubuntu job installs the `libpulse0` package before invoking this
+script. The script does not install host packages and does not treat a missing
+library as a successful probe. When `evidence/android/build.log` and both debug
+APKs are already present, the booted emulator runs only `android-verify.sh device`.
+Otherwise this entrypoint runs `android-verify.sh build` before the emulator
+starts, so Gradle does not share the machine with a booting emulator.
+
+For Android, `--expected-script-sha256` now pins the `recipe_record` digest of
+three ordered file records (bootstrap, verifier, readiness classifier), encoded
+as sorted-key compact JSON and hashed with SHA256. Register all three files in
+the trusted profile. An old verifier-only digest fails closed. Candidate and
+full-index patch checks remain unchanged; recipe changes still require separate
+infrastructure admission before app-feature patches can consume them.
+
+`verification.json` separates build, readiness, instrumentation and artifact
+phases. The bootstrap finalizes its aggregate only after cleanup; exception,
+timeout, interruption or cleanup failure cannot inherit an earlier PASS. The
+adapter requires both receipts' phases to pass as well as its original source
+and artifact checks. These receipts cover only the lifecycle these scripts own.
+A failed enclosing resource/SSH/copy operation remains a separate failed or
+unknown result; these files cannot certify that caller. No failed native journey
+is replayed automatically. Original launcher failures and historical product
+runs remain separate evidence; this change does not complete #3693 admission.
 
 Source binding also rejects Git assume-unchanged and skip-worktree flags. It
 compares actual tracked native input bytes and executable mode directly with the

@@ -28,12 +28,23 @@
   overflow-wrap: anywhere; word-break: keep-all; min-width: 0;
 }
 .hps-voice-card { flex-direction: column; align-items: flex-start; }
+/* CGP-SHELL-R-010 / DES-SHELL-09: the microphone explainer is the same inline card (never a modal), the
+   mic glyph before its title; it wraps at 320px like every voice note. */
+.hps-voice-explain > strong { display: inline-flex; align-items: center; gap: var(--ds-c-studio-chatdetails-space-1); }
+.hps-voice-explain > strong > svg { flex: none; }
 .hps-voice-classoff { color: var(--hp-text-muted-default); }
 .hps-voice-recording { gap: var(--hp-space-2) var(--hp-space-3); }
 .hps-voice-rec-dot { width: var(--hp-space-3); height: var(--hp-space-3); border-radius: var(--hp-radius-full); background: var(--hp-ring-focus-default); flex-shrink: 0; }
 .hps-voice-time { color: var(--hp-text-muted-default); font-variant-numeric: tabular-nums; }
 .hps-voice-limit { color: var(--hp-text-muted-default); }
 .hps-voice-recovered { white-space: pre-wrap; }
+/* CGP-VOICE-D-010: the decorative input level while recording (aria-hidden; the words carry the state). Not drawn
+   under reduced motion (DictationControl), and it never transitions. */
+.hps-voice-level { display: inline-block; inline-size: calc(var(--hp-control-min) * 1.5); block-size: var(--hp-space-2); border-radius: var(--hp-radius-full); background: var(--hp-bg-control-pressed); overflow: hidden; flex-shrink: 0; }
+.hps-voice-level > span { display: block; block-size: 100%; inline-size: calc(var(--hps-voice-level, 0) * 100%); background: var(--hp-ring-focus-default); transition: none; }
+/* CGP-VOICE-D-012 / R-015: a failure line: the alert icon, one sentence, one recovery action and 닫기. */
+.hps-voice-failure > .hps-icon { flex-shrink: 0; color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
+.hps-voice-failure-text { flex: 1 1 calc(var(--hp-control-md) * 4); min-inline-size: 0; }
 .hps-voice-btns { display: flex; flex-wrap: wrap; gap: var(--hp-space-2) var(--hp-space-3); }
 .hps-voice-link, .hps-voice-primary {
   min-height: var(--hp-control-min); min-width: var(--hp-control-min); padding: 0 var(--hp-space-3);
@@ -80,8 +91,88 @@
 }
 .hps-voice-disclosure-start:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
 
+/* ---- CGP-VOICE-R-019 / D-015 (DES-CGPV-23): the 마이크 row in the chat's settings dialog ----
+   A native select (full width up to the dialog, 44px, the caption step), the state in words below it, and
+   마이크 시험 with the same decorative level bar as dictation (aria-hidden; not drawn under reduced motion). */
+.hps-mic-setting { flex-direction: column; align-items: stretch; }
+.hps-mic-setting .hps-mic-select {
+  box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; min-block-size: var(--hp-control-min);
+  font: inherit; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label);
+}
+.hps-mic-setting .hps-mic-select:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
+.hps-mic-hint, .hps-mic-test-result { margin: 0; color: var(--hp-text-muted-default); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; word-break: keep-all; }
+.hps-mic-test-result:empty { display: none; }
+.hps-mic-setting .hps-mic-select[data-state="missing"] + .hps-mic-hint, .hps-mic-test-result { color: var(--hp-text-primary-default); }
+.hps-mic-test-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hp-space-2) var(--hp-space-3); }
+.hps-mic-test {
+  min-block-size: var(--hp-control-min); min-inline-size: var(--hp-control-min); padding-block: 0; padding-inline: var(--hp-space-3);
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-8);
+  background: transparent; color: var(--hp-text-primary-default); font: inherit; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); cursor: pointer;
+  transition: background-color var(--hp-dur-press) var(--hp-ease);
+}
+.hps-mic-test:hover { background-color: var(--hp-bg-control-hover); }
+.hps-mic-test:active { background-color: var(--hp-bg-control-pressed); }
+.hps-mic-test[aria-pressed="true"] { background-color: var(--hp-bg-control-pressed); }
+.hps-mic-test:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
+.hps-mic-explain { display: flex; flex-direction: column; align-items: flex-start; gap: var(--hp-space-2); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; word-break: keep-all; }
+
+/* ---- 읽어 주기 목소리 (Jay, 2026-11-16): the read-aloud voice radio group in the chat's settings dialog ----
+   One row per voice: the radio label (44px) and 들어 보기 (44px, the 마이크 시험 look); rows wrap at 320px, the caption step. */
+.hps-voice-choice { flex-direction: column; align-items: stretch; }
+.hps-voice-choice-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--hp-space-2) var(--hp-space-3); min-width: 0; }
+.hps-voice-choice-row label { flex: 1 1 auto; min-width: 0; min-block-size: var(--hp-control-min); overflow-wrap: anywhere; word-break: keep-all; }
+.hps-voice-preview {
+  flex: none; display: inline-flex; align-items: center; gap: var(--hp-space-2); min-block-size: var(--hp-control-min); min-inline-size: var(--hp-control-min); padding-block: 0; padding-inline: var(--hp-space-3);
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-8);
+  background: transparent; color: var(--hp-text-primary-default); font: inherit; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); cursor: pointer;
+  transition: background-color var(--hp-dur-press) var(--hp-ease);
+}
+.hps-voice-preview:hover { background-color: var(--hp-bg-control-hover); }
+.hps-voice-preview:active { background-color: var(--hp-bg-control-pressed); }
+.hps-voice-preview[aria-pressed="true"] { background-color: var(--hp-bg-control-pressed); }
+.hps-voice-preview:disabled { cursor: not-allowed; color: var(--hp-text-muted-default); }
+.hps-voice-preview:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
+.hps-voice-choice-hint { margin: 0; color: var(--hp-text-muted-default); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; word-break: keep-all; }
+.hps-voice-choice-hint[data-state="missing"] { color: var(--hp-text-primary-default); }
+
+/* ---- CGP-VOICE-R-029 / DES-CGPV-42: the voice tip, once per seat, in the flow right under 음성 대화 ----
+   Not a popover: it takes its own row (nothing is covered), its pointer aims at the button above, it never takes
+   focus and it has no animation. Two lines at most at 320px. */
+.hps-voice-tip {
+  position: relative; display: flex; align-items: center; gap: var(--hp-space-2);
+  box-sizing: border-box; margin-block: var(--hp-space-2); padding-block: var(--hp-space-2); padding-inline: var(--hp-space-3) var(--hp-space-2);
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-8);
+  background: transparent; color: var(--hp-text-primary-default);
+  font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); min-width: 0;
+}
+.hps-voice-tip::before {
+  content: ""; position: absolute; inset-block-end: 100%; inset-inline-start: var(--hp-space-4);
+  border: var(--hp-space-2) solid transparent; border-bottom-color: var(--hp-border-control-default);
+}
+.hps-voice-tip-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; word-break: keep-all; }
+.hps-voice-tip-close {
+  display: grid; place-items: center; flex: none;
+  width: var(--hp-control-min); height: var(--hp-control-min); padding: 0;
+  border: 0; border-radius: var(--hp-radius-full); background: transparent; color: var(--hp-text-primary-default); cursor: pointer;
+}
+.hps-voice-tip-close:hover { background-color: var(--hp-bg-control-hover); }
+.hps-voice-tip-close:active { background-color: var(--hp-bg-control-pressed); }
+.hps-voice-tip-close:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
+
 @media (forced-colors: active) {
   .hps-input .hps-voice-mic, .hps-voice-note { border-color: ButtonText; }
+  .hps-voice-tip { border-color: CanvasText; background: Canvas; color: CanvasText; }
+  .hps-voice-tip::before { border-bottom-color: CanvasText; }
+  .hps-voice-tip-close { color: ButtonText; }
+  .hps-mic-test, .hps-mic-setting .hps-mic-select { border: var(--ds-c-studio-styles-size-3) solid ButtonText; }
+  .hps-mic-hint, .hps-mic-test-result { color: CanvasText; }
+  .hps-voice-preview { border: var(--ds-c-studio-styles-size-3) solid ButtonText; color: ButtonText; }
+  .hps-voice-preview:disabled { border-color: GrayText; color: GrayText; }
+  .hps-voice-preview[aria-pressed="true"] { background-color: Highlight; color: HighlightText; }
+  .hps-voice-choice-hint { color: CanvasText; }
+  .hps-voice-level { background: Canvas; border: var(--ds-c-studio-styles-size-3) solid CanvasText; }
+  .hps-voice-level > span { background: Highlight; }
+  .hps-voice-failure > .hps-icon { color: CanvasText; }
   .hps-voice-primary, .hps-voice-disclosure-start { border: var(--ds-c-studio-styles-size-3) solid ButtonText; }
 }
 
@@ -102,3 +193,36 @@
 .hps-voice-agent-status[data-agent-status="approval"] > .hps-icon { color: var(--hp-text-accent-default); }
 .hps-voice-agent-status[data-agent-status="error"] > .hps-icon { color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
 .hps-voice-agent-speech-failed { margin: 0; color: var(--hp-text-primary-default); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; }
+
+/* ---- CGP-VOICE-R-026 / DES-CGPV-38: push-to-talk ----
+   A large hold button (at least 64px), pressed = inset and the words 듣고 있어요 (never colour alone); the mode switch is a
+   native checkbox on a 44px label. Nothing animates. */
+.hps-voice-hold {
+  min-block-size: calc(var(--hp-control-min) * 1.5); min-inline-size: calc(var(--hp-control-min) * 1.5); padding-block: 0; padding-inline: var(--hp-space-4);
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-8);
+  background: transparent; color: var(--hp-text-primary-default); font: inherit; font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong);
+  line-height: var(--hp-leading-label); cursor: pointer; touch-action: none; user-select: none;
+  transition: background-color var(--hp-dur-press) var(--hp-ease);
+}
+.hps-voice-hold:hover:not(:disabled) { background-color: var(--hp-bg-control-hover); }
+.hps-voice-hold:active:not(:disabled) { background-color: var(--hp-bg-control-pressed); }
+.hps-voice-hold[aria-pressed="true"] { background-color: var(--hp-bg-control-pressed); border-color: var(--hp-ring-focus-default); box-shadow: inset 0 0 0 var(--ds-c-studio-styles-size-3) var(--hp-ring-focus-default); }
+.hps-voice-hold:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
+.hps-voice-hold:disabled { opacity: 0.5; cursor: default; }
+.hps-voice-mode { display: inline-flex; align-items: center; gap: var(--hp-space-2); min-block-size: var(--hp-control-min); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); cursor: pointer; }
+.hps-voice-mode input:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
+@media (forced-colors: active) {
+  .hps-voice-hold { border-color: ButtonText; }
+  .hps-voice-hold[aria-pressed="true"] { border-color: Highlight; box-shadow: inset 0 0 0 var(--ds-c-studio-styles-size-3) Highlight; }
+}
+
+/* ---- CGP-VOICE-R-018 / REQ-CGPV-22: the 시작·끝 소리 내기 row in the settings dialog (the 팁 보기 row's shape) ---- */
+.hps-voice-sounds-setting { flex-wrap: wrap; }
+.hps-voice-sounds-setting-hint { flex-basis: 100%; margin: 0; color: var(--hp-text-muted-default); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; word-break: keep-all; }
+@media (forced-colors: active) {
+  .hps-voice-sounds-setting-hint { color: CanvasText; }
+}
+
+/* ---- Read-aloud voice hint (macOS, one time): one sentence and 닫기 in the answer row, wrapping at 320px; the caption
+   step (14px), a 44px 닫기 with the answer-action focus ring; nothing animates. ---- */
+.hps-voice-hint { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-chatdetails-space-1); color: var(--hp-text-primary-default); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; word-break: keep-all; animation: none; transition: none; }

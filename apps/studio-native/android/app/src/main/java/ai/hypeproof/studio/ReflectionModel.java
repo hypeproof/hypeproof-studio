@@ -17,6 +17,8 @@ final class ReflectionModel {
         void markRefreshSpent() throws Exception;
         void forgetCredentials() throws Exception;
     }
+    Consumer<NativeProductExperience.Kind> observed=kind->{};
+    private String observedRequest;
     private final Store store;
     private final NativeDeviceSignIn auth;
     private final NativeDeviceSignIn.Transport http;
@@ -58,6 +60,7 @@ final class ReflectionModel {
         changed.run();
     }
     private void load(){
+        observedRequest=null;
         readOnly=false;draft="";
         try{state=store.load(credentials.account());draft=unsavedDrafts.getOrDefault(credentials.account(),state.draft);}
         catch(Exception e){readOnly=true;try{state=new ReflectionState(credentials.account());}catch(Exception ignored){}error="대화 파일을 읽지 못했어요. 원본을 보존하고 전송을 멈췄어요. 내보내기로 보관할 수 있어요.";}
@@ -153,6 +156,7 @@ final class ReflectionModel {
         return !closed&&credentials!=null&&!brokenCredentials&&!readOnly&&!stoppingResponse
             &&state!=null&&!state.outstanding()&&!draft.trim().isEmpty()&&(!busy||refreshing);
     }
+    void withCurrentAccount(Consumer<NativeDeviceSignIn.Credentials> action){authorized(()->{if(credentials!=null)action.accept(credentials);});}
     boolean send(){
         if(!canSend())return false;
         if(!save(ReflectionState::enqueue)){changed.run();return false;}
@@ -256,10 +260,15 @@ final class ReflectionModel {
         final ResponseFlight flight=sending?new ResponseFlight(current,operation,state.request):null;
         responseFlight=flight;changed.run();
         worker.execute(()->{
-            NativeDeviceSignIn.Reply received=null;try{if(flight==null||flight.claimDispatch())received=http.call(path,body,current.bearer(),operation);}catch(Exception ignored){}
+            NativeDeviceSignIn.Reply received=null;try{if(flight==null||flight.claimDispatch()){if(flight!=null)ui.accept(()->{if(live(ticket,current.account())&&current.equals(credentials)){observedRequest=flight.id;observed.accept(NativeProductExperience.Kind.REFLECTION_STARTED);}});received=http.call(path,body,current.bearer(),operation);}}catch(Exception ignored){}
             NativeDeviceSignIn.Reply result=received;
             ui.accept(()->{
-                if(!live(ticket,current.account())||!current.equals(credentials))return;
+                if(!live(ticket,current.account()))return;
+                if(!current.equals(credentials)){
+                    // Same ticket, replaced session. Drop the result and the
+                    // one-time dispatch permission without leaving the screen busy.
+                    cancel=null;responseFlight=null;queuedSend=null;busy=false;refreshing=false;return;
+                }
                 if(flight!=null){
                     flight.finished=true;
                     if(flight.suppressed){
@@ -294,6 +303,7 @@ final class ReflectionModel {
                         if(continueSend&&!remoteBusy)next.request.put("expected_revision",next.revision);
                     })){
                         notice="같은 계정의 대화를 확인했어요.";
+                        if(state.request!=null&&state.status().equals("completed")&&Objects.equals(observedRequest,state.request.optString("id"))){observedRequest=null;observed.accept(NativeProductExperience.Kind.REFLECTION_ANSWERED);}
                         if(continueSend&&!remoteBusy){
                             if(credentials.expiresAt()>System.currentTimeMillis()+90000)retry();
                             else error="계정 연결을 다시 확인한 뒤 보내 주세요. 보낸 글은 기기에 남아 있어요.";

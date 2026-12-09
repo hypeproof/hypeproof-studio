@@ -7,6 +7,7 @@
 //   node scripts/release/release-cut.mjs --service-url https://example.invalid   # smoke failure case
 //   node scripts/release/release-cut.mjs --since "7 days ago"    # trial: pretend the last release was a week ago
 //   node scripts/release/release-cut.mjs --mode create           # body without the DRY-RUN banner
+//   node scripts/release/release-cut.mjs --no-settle             # main's head even while its CI still runs
 //
 // Steps: baseline (latest published stable release) → candidate → range → smoke → failure issue body | rc tag + release PR body.
 // Exit: 0 PASS or skipped, 1 smoke FAIL, 2 smoke NOT_RUN (a real cut would stop there).
@@ -22,6 +23,8 @@ import {oneLiner, windowsOneLiner} from './install-kit.mjs';
 import {checkoutPlatforms} from './platforms.mjs';
 import {publishedBaseline} from './published-baseline.mjs';
 import {run as selectCases} from './select-cases.mjs';
+import s5 from './smoke/checks/s5-candidate-ci.mjs';
+import {settledCandidate} from './settle-candidate.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
@@ -38,7 +41,8 @@ fs.mkdirSync(out, {recursive: true});
 
 // 1. Draft releases and tag-only promotions have not shipped and cannot narrow the range.
 if (!args.includes('--no-fetch')) git('fetch', '-q', 'origin', 'main', '--tags');
-const candidate = git('rev-parse', `${arg('--candidate', 'origin/main')}^{commit}`);
+const candidateRef = arg('--candidate', 'origin/main');
+let candidate = git('rev-parse', `${candidateRef}^{commit}`);
 let baseline = arg('--since') ? null : publishedBaseline(git, candidate);
 if (arg('--since')) {
   const base = git('rev-list', '-1', `--before=${arg('--since')}`, 'origin/main');
@@ -46,7 +50,13 @@ if (arg('--since')) {
   baseline = base.slice(0, 8);
 }
 
-// 2. Candidate: fixed at cut time. Later merges go to the next cycle.
+// 2. Candidate: fixed at cut time. Later merges go to the next cycle. Main's head is often still in its post-merge CI,
+// which S5 reports as NOT_RUN and create.mjs refuses; the default candidate is therefore the newest main commit whose
+// CI finished (settle-candidate.mjs). An explicit --candidate is taken as given; --no-settle keeps main's head.
+if (candidateRef === 'origin/main' && !arg('--since') && !args.includes('--no-settle')) {
+  console.log(`[2] main head ${candidate.slice(0, 8)}; settling on the newest commit whose CI finished`);
+  candidate = await settledCandidate({git, baseline, head: candidate, judge: sha => s5.run({repo: REPO, sha, env: process.env})});
+}
 const short = candidate.slice(0, 8);
 
 // 3. Range. PR numbers come from squash-merge subjects "... (#N)". Never search PRs by date:

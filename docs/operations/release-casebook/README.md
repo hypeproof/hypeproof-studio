@@ -87,17 +87,88 @@ node scripts/release/select-cases.mjs --target ios --baseline <이전-소스-SHA
 
 ## 판정 규칙
 
-- **P0 가 하나라도 FAIL 이면 승인하지 않는다.** 예외 없음. 고친 뒤 다음 rc 에서 다시 한다.
-- P0 가 BLOCKED 면 승인하지 않는다 — 사람이 직접 실행해서 PASS 로 바꾸거나, 막힌 이유가 제품 밖(예: 결제 대행사 장애)임을 PR 에 적고 Jay 가 결정한다.
+- **P0 가 하나라도 FAIL 이면 승인하지 않는다.** 예외 없음(override 로도 열리지 않는다. 게이트가 기계로 막는다). 고친 뒤 다음 rc 에서 다시 한다.
+- P0 가 BLOCKED 면 승인하지 않는다 — 사람이 직접 실행해서 PASS 로 바꾸거나, 막힌 이유가 제품 밖(예: 결제 대행사 장애)임을 PR 에 적고 Jay 가 결정한다. 결정은 [override](#release-manager-override) 댓글로 남기며 BLOCKED 케이스 id 를 적는다.
 - P1 FAIL 은 이슈 번호를 적고 관리자가 판단한다. 승인하면 PR 에 이유를 남긴다.
 - P2 FAIL 은 이슈만 남긴다.
 - PASS 는 스크린샷이 있어야 PASS 다. 사전 테스트의 FAIL 은 깨끗한 프로필에서 한 번 다시 해 본 뒤의 FAIL 이다.
 - 체크박스를 비워 둔 채 승인하지 않는다. 할 수 없었던 케이스는 `BLOCKED — 이유` 로 적는다.
 - **발행 게이트가 이것을 확인한다**(#3429, `scripts/release/publish-gate.mjs`). 승인 경로의 안정 태그는 릴리스 PR 에
   현재 head 를 테스트한 `hps-blackbox-run/1` 결과 댓글이 태그 시점 `cases.yaml` 의 데스크톱 P0 케이스(자동화됨 제외) 전부에
-  PASS 를 줄 때만 공개된다. 결과 댓글은 멤버·협업자나 조직 봇이 단 것만 센다. 대신 Jay 나 그 PR 을 승인한 writer 가 head
-  커밋 뒤에 `Release manager override` 로 시작하고 이유를 적은 댓글을 남기면 공개된다. 어느 길로 나갔는지 한 줄이 릴리스
+  PASS 를 줄 때만 공개된다. 결과 댓글은 멤버·협업자나 조직 봇이 단 것만 센다. 어느 길로 나갔는지 한 줄이 릴리스
   노트의 `hps-process:v1` 블록에 남는다. 공개 Service 가 rc 수락 뒤에 바뀌어 수락을 다시 돌렸으면 그 사실도 한 줄 남는다.
+- **예외는 override 하나이고, 막힌 케이스와 돌리지 못한 케이스만 면제한다**(#3462). 아래 [Release manager override](#release-manager-override)를 따른다.
+  **P0 FAIL 은 override 로 면제할 수 없다.** 게이트는 FAIL 케이스 id 를 이름으로 대고 거부한다.
+
+## 자동 출시 관문 (`gate`, 2026-11-18)
+
+결정: 자동 출시는 **자동으로 확인되는 케이스만** 관문으로 쓴다 ("자동 항목만 관문", 2026-11-18).
+데스크톱 P0 케이스(`자동화됨` 제외)는 모두 `gate:` 를 적는다. 빠지면 `loadCasebook` 이 케이스북 오류로 멈춘다.
+
+| `gate` | 뜻 | 자동 출시(release-auto)를 막나 |
+|---|---|---|
+| `auto` | 사람 없이 증거가 나온다. `gate_evidence` 에 근거를 적는다 | 막는다. 증거가 PASS 여야 하고, 없으면 기다린다(WAIT) |
+| `after-publish` | 공개된 안정 버전에서만 할 수 있다 (앱 안 업데이트는 공개된 안정 버전만 읽는다) | 막지 않는다 |
+| `human` | 사람이 해야 한다: 실제 Google 로그인·결제, 참여 코드·계정, Windows 11 실기기, 운영 DB 읽기, 또는 아직 무인 러너가 없음 | 막지 않는다 |
+
+`gate_evidence` (auto 에만, 하나 이상):
+
+| 값 | 근거 |
+|---|---|
+| `acceptance:public-classroom` · `public-trial` | rc 의 `unified-acceptance.json`: 릴리스가 내는 모든 플랫폼에서 후보 커밋 PASS, 공개 Service 의 수업/체험 활동 (`e2e/unified-release/public.mjs`) |
+| `acceptance:activity-classroom` · `activity-trial` | 같은 파일, 고정 Service 로 돈 활동 전환·초안·재시작 (`e2e/unified-release/run.mjs`) |
+| `kit:<sN>` | 후보의 `hps-blackbox-kit/1` 기록에서 그 시나리오 PASS |
+| `run` | PR head 의 `hps-blackbox-run/1` 결과 행 (러너나 사람) |
+
+규칙 (`scripts/release/casebook-gate.mjs`):
+
+- 자동 경로는 `auto` 케이스만 본다. 증거가 다 PASS 이면 통과, 아직 없으면 WAIT, 관측된 실패면 FAIL.
+- **어느 gate 든 head 에서 P0 FAIL 이 하나라도 있으면 출시하지 않는다.** 면제 없음.
+- 분류는 지금 main 의 케이스북을 따르고, P0 목록은 태그 자신의 케이스북을 따른다. main 에서 분류되지 않은 P0 는 막는다.
+- 승인 경로(릴리스 승인자의 Approve)는 그대로다: 모든 P0 PASS 또는 Release manager override.
+- 출시 뒤 release-auto 가 **"v<버전> 출시 후 점검"** 이슈를 하나 연다. after-publish·human 케이스 목록과 팀 전체 멘션이 들어간다.
+  결과는 그 이슈에 `hps-blackbox-run/1` 댓글로 남긴다. FAIL 이 있으면 다음 release-auto 실행이 그 이슈에 `release-blocker`
+  라벨을 붙이고, 다음 출시가 멈춘다. 자동으로 도는 출시 후 점검은 아직 없다.
+- 케이스를 `auto` 로 바꾸려면 그 케이스를 **실제로** 덮는 무인 증거가 있어야 한다. 비슷한 흐름을 지나가는 테스트는 근거가 아니다.
+
+## Release manager override
+
+Jay 나 그 PR 을 승인한 writer 가 head 커밋 뒤에 `Release manager override` 로 시작하는 댓글을 남기면
+P0 가 PASS 가 아니어도 공개할 수 있다. 단 다음을 모두 지켜야 한다. 하나라도 어기면 그 댓글은 무시되고 게이트는 이유를 적는다.
+
+| 규칙 | 내용 |
+|---|---|
+| 이유 | 첫 줄 뒤에 이유 한 줄 이상(공백 제외 10자 이상) |
+| 면제 목록 | `hps-release-override/1` JSON 블록. 면제하는 P0 케이스 id 를 **전부** 상태별로 적는다 |
+| 대상 | head 에서 PASS 가 아닌 P0 케이스 전부. 하나라도 빠지면 거부 |
+| 정확성 | 목록은 면제한 기록이다. 그 상태가 아닌 케이스(이미 PASS, BLOCKED 를 `not_run` 에 적음, 케이스북에 없는 id)를 적어도 거부 |
+| P0 FAIL | 면제 불가. 같은 head 의 다음 결과 댓글이 그 케이스를 PASS 로 바꾸면 그때부터 FAIL 이 아니다. 고친 뒤 다음 rc 에서 다시 돌린다 |
+
+````
+Release manager override: 이유 한 줄 (왜 이 케이스들을 못 돌렸고, 왜 그래도 내보내도 되는가)
+
+```json
+{"schema": "hps-release-override/1", "waives": {"blocked": ["BB-007"], "not_run": ["BB-010", "BB-011"]}}
+```
+````
+
+- `blocked`: head 의 최신 결과에서 그 케이스 행이 `BLOCKED` 인 케이스.
+- `not_run`: head 를 테스트한 유효한 결과 어디에도 행이 없는 케이스. **결과 댓글이 하나도 없으면 데스크톱 P0 전부를 `not_run` 에 적는다.**
+- 나중에 같은 head 에 결과 댓글이 더 달려 케이스 상태가 바뀌면 목록이 틀어져 게이트가 거부한다. 새 override 를 단다(가장 최근의 유효한 댓글이 이긴다).
+- 형식은 `scripts/release/validate-blackbox-run.mjs` 의 `OVERRIDE_SCHEMA` 옆에 정의돼 있고, 결과 형식은 [results-schema.md](results-schema.md) 다.
+
+### 게이트 기록 (override 비율 측정)
+
+`publish-gate.mjs --summary <파일>` 은 게이트 결과를 JSON 한 개(`hps-publish-gate/1`)로 쓴다.
+`verify-unified-release` 의 publish 잡이 이것을 잡 아티팩트 `publish-gate`(거부된 실행도 남는다)로 올리고 잡 요약에도 찍는다.
+릴리스 자산으로는 **붙이지 않는다**: `mirror-release.yml` 이 모든 자산을 공개 미러로 복사하는데 이 기록에는 내부 override·면제 정보가 있다.
+필드: `tag`, `route`(`approval`/`hotfix`/`prerelease`/`none`), `casebook`(`blackbox-run`/`override`/`hotfix`),
+`counts`(P0 의 `pass`/`fail`/`blocked`/`not_run`), `fail_ids`, `override`(`used`, `by`, `url`, `waived_blocked`, `waived_not_run`).
+릴리스 노트의 `hps-process:v1` 줄에도 면제한 케이스 수와 id 가 들어간다.
+
+핫픽스 경로(`route: hotfix`)에도 같은 규칙이 있다: 같은 태그의 릴리스 PR 에서 현재 head 의 최신 유효 결과가 P0 FAIL 이면
+(승인 여부와 무관하게) 핫픽스 경로로도 공개되지 않는다. 게이트는 `hotfix: refused, #N has a P0 FAIL at its head: BB-…` 로 거부한다.
+결과 댓글이 없는 핫픽스(보통의 핫픽스)는 전과 같다.
 
 ## iPhone 여정과 증거 연결 (CUJ-8, #3771 / #3784)
 
@@ -116,24 +187,50 @@ node scripts/release/select-cases.mjs --target ios --baseline <이전-소스-SHA
 |---|---|
 | BB-033 | `testFirstInstallSignInToFirstAnswerWithoutDesktop` |
 | BB-033 | `testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking` |
+| BB-033 | `testSignInNetworkTimeoutIsNotPresentedAsExpiredLogin` |
 | BB-033 | `testCancelLoginKeepsFirstThoughtWithoutExchangeOrSend` |
 | BB-033 | `testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice` |
 | BB-033 | `testFirstUseLargeTextDarkAndKeyboardKeepComposerReachable` |
 | BB-034 | `testDictationEditsDraftThenSendGetsReplyWithoutDesktop` |
 | BB-034 | `testVoiceFinishingDuringHistorySyncSendsOnceAndResumesListening` |
+| BB-034 | `testPersonalQuestionReadyAndSendWhileDesktopListIsHeld` |
+| BB-034 | `testHistoryTimeoutWaitsForExplicitRetryAndPreservesDraft` |
+| BB-034 | `testCancelledHistoryStillAllowsTheNextOrdinaryPoll` |
 | BB-035 | `testHandsFreeReplyStartsNextTurnAndStopPreventsSecondSend` |
+| BB-035 | `testSecondSpokenTurnSendsThroughQuietPeriodicHistoryAndStopKeepsTheNextDraft` |
+| BB-035 | `testEmptyRecognitionPreservesWordsRecoversWithinBudgetAndStopCancelsRetry` |
+| BB-035 | `testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop` |
+| BB-035 | `testPlaybackEndPreservesTypedDraftAndExplainsWhyListeningStopped` |
+| BB-035 | `testRealKoreanPlaybackCompletionReachesNextCaptureBoundary` |
 | BB-035 | `testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch` |
 | BB-036 | `testBackgroundStopsCaptureAndPreservesUnsentDraftAcrossRelaunch` |
 | BB-036 | `testFailedSendRetainsOutboxAndRetriesSameRequestAfterRelaunch` |
 | BB-036 | `testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID` |
 | BB-036 | `testRecordedFailureCannotReplaceExistingDraft` |
 | BB-036 | `testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch` |
+| BB-036 | `testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords` |
 | BB-036 | `testEightyMessageWindowFollowsNewTailWithoutInterruptingReading` |
 | BB-037 | `testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch` |
 | BB-037 | `testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch` |
+| BB-039 | TeamEntryUITests · `testSignedInHomeOpensVerifiedInboxWithoutSettingsOrSendingDraft` |
+| BB-039 | TeamEntryUITests · `testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent` |
+| BB-039 | TeamEntryUITests · `testExperienceConsentUsesExplicitSettingsAndDecliningKeepsQuestionEntry` |
+| BB-039 | TeamEntryUITests · `testNotificationReceivedDuringRegistrationOpensOnceWhenRegistrationFinishes` |
+
+`BB-039`는 기존 데스크톱과 iOS·Android의 계정 질문 진입을 함께 확인한다.
+수집기는 위 네 `TeamEntryUITests`의 실제 XCTest 시작·성공 기록도 요구한다.
+다른 클래스의 같은 이름, 빌드만 성공한 결과 또는 합성 로그를 제품 실행 증거로
+대체할 수 없다. 플랫폼별 실행 결과와 대화 원문 없는 사용 기록의 명시적 동의,
+기존 초안 보존을 각각 확인한다.
+등록 대기 중 받은 알림 검사는 실제 등록 요청·상태 전환·질문 열기를 검증하지만
+알림 전달은 합성이며 APNs 기기 수신 증거를 대신하지 않는다.
 
 `hps-native-journey-evidence/1` 의 빌드·시뮬레이터 결과와 소스 SHA를 보존한다. 이 검사는 실제 앱의
-상태·저장 경로를 사용하지만 인증 서버·HTTP·음성 이벤트는 합성이다. 실기기, 실제 브라우저 로그인,
+상태·저장 경로를 사용하지만 인증 서버·HTTP·마이크 입력은 합성이다. 조건 주도 재생 검사는 실제
+delegate 진입을 사용하되 재생 완료 이벤트도 합성이다. `testRealKoreanPlaybackCompletionReachesNextCaptureBoundary`만
+실제 OS 한국어 음성 합성의 시작·완료를 기다리고, 다음 마이크 입력은 여전히 합성이다. 한국어 음성이나
+완료 callback이 없으면 실패로 남기며 합성 완료로 대체하지 않는다. 실제 오디오 입력 재시작의 증거는 아니다.
+실기기, 실제 브라우저 로그인,
 한국어 음성 인식은 따로 실행하기 전까지 `NOT_RUN` 이다. 실제 iPhone 실행은 빌드 번호·소스 SHA·
 iOS 버전·계정 이용 자격과 케이스별 스크린샷/관측·실패 이유를 별도 기록한다. 한 케이스의 일부만
 관측했으면 전체 PASS 로 합치지 않는다. 시뮬레이터 통과는 `status: 자동화됨` 으로 은퇴시키는
@@ -157,6 +254,8 @@ iOS 버전·계정 이용 자격과 케이스별 스크린샷/관측·실패 이
   PR 이 닫는 이슈(`Closes #N` 또는 연결된 이슈)에 `escaped-bug` 라벨이 있거나 `member-report` + `bug` 이면, 이 PR 이
   `cases.yaml` 에서 추가·수정한 케이스 중 하나가 `origin.ref` 에 그 PR 이나 이슈 번호를 적거나, `automated_by` 에 이 PR 이
   추가한 테스트 파일을 적어야 한다. 아니면 빨간불이다.
+  PR head 의 `cases.yaml` 에 이미 그 이슈 번호를 `origin.ref` 에 적은 케이스가 있어도 통과한다. 고친 PR 이 케이스를
+  넣었고, 그 수정을 `closes #N` 으로 적은 릴리스 PR 이 두 번째 케이스를 만들 필요는 없다(#4304).
 - 예외: 라벨 `no-casebook-needed` 와 본문 한 줄 `No casebook: <이유>` 를 함께 단다. 둘 중 하나만 있으면 빨간불이고,
   쓴 기록은 검사 요약과 주석에 남는다.
 - **회원 신고도 운영 발견이다.** 앱 안 신고(`reports`), 회원 메시지, 릴리스 뒤 실패로 찾은 버그는 모두 이 규칙을 따른다.

@@ -14,7 +14,10 @@ public class ReflectionSendDuringSyncTest {
         ReflectionState saved=h.store.load("A");String id=saved.request.getString("id");
         assertEquals("동기화 중에도 보낼 내 생각",saved.request.getString("text"));assertEquals("",saved.draft);assertTrue(h.submitted.isEmpty());
         h.model.edit("뒤에 따로 적은 글");assertFalse(h.model.send());assertEquals(id,h.store.load("A").request.getString("id"));
-        h.snapshot(ReflectionStateTest.reply(7,new JSONArray(),null));h.finish();
+        h.snapshot(ReflectionStateTest.reply(7,new JSONArray(),null));
+        // The read is not terminal: its completion starts the one queued send.
+        h.worker.one();while(!h.ui.isEmpty())h.ui.remove().run();
+        assertTrue("the reconciled read continues the one queued send",h.model.busy);assertEquals(1,h.worker.tasks.size());
         assertEquals("7",h.store.load("A").submission().get("revision"));assertEquals("뒤에 따로 적은 글",h.store.load("A").draft);
         h.networkFailure=true;h.finish();assertEquals(1,h.submitted.size());Map<String,String> sent=h.submitted.get(0);
         assertEquals(id,sent.get("id"));assertEquals("동기화 중에도 보낼 내 생각",sent.get("text"));assertEquals("7",sent.get("revision"));

@@ -24,10 +24,11 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {isAppPackage, sha256} from '../../e2e/unified-release/artifact.mjs';
-import {CASEBOOK, decide, p0CaseIds} from './publish-gate.mjs';
+import {CASEBOOK, autoCasebookInputs, autoSetting, decide, p0CaseIds} from './publish-gate.mjs';
 import {parseYaml} from './casebook.mjs';
 import {pickRelease} from './release-draft.mjs';
 import {MAC_RECEIPT} from './macos-signing-receipt.mjs';
+import {checkBlockers} from './release-blockers.mjs';
 
 const ACCEPTANCE = 'unified-acceptance.json';
 const VERSION = /^v\d+\.\d+\.\d+$/;
@@ -57,7 +58,8 @@ const MERGEABLE_STATES = new Set(['CLEAN', 'UNSTABLE', 'HAS_HOOKS']);
 //   commit:  the PR head commit {sha, parents: [sha], message, files: [path]}
 //   rcTags:  [{name, sha}] for <version>-rc.*; vTagSha: the v tag's commit, or '' when absent
 //   rcRelease: {isDraft, assets: [{name, digest}]} of the recorded rc, or null
-export function promotionDecision({pr, commit, rcTags = [], writers = new Set(), p0, vTagSha = '', rcRelease = null, mergeState = ''}) {
+//   autoCasebook: the automatic route's casebook inputs (publish-gate autoCasebookInputs), as the gate reads them
+export function promotionDecision({pr, commit, rcTags = [], writers = new Set(), p0, vTagSha = '', rcRelease = null, mergeState = '', auto, autoCasebook}) {
   const refuse = reason => ({allow: false, reasons: [reason]});
   const version = branchVersion(pr.headRef);
   if (!version) return refuse(`#${pr.number}: head ${pr.headRef} is not release/vX.Y.Z`);
@@ -85,9 +87,9 @@ export function promotionDecision({pr, commit, rcTags = [], writers = new Set(),
   // The same rule the publish gate applies later: a writer's approval on the PR's current head, and
   // the casebook run (or a release manager override) on that head (#3429). Without p0, the comments
   // and the head date the gate refuses every approval (#3513), so pass exactly what it reads.
-  const gate = decide({tag: version, tagSha: candidate, rcTags, writers, p0,
+  const gate = decide({tag: version, tagSha: candidate, rcTags, writers, p0, auto, autoCasebook,
     releasePrs: [{number: pr.number, labels: pr.labels, head: pr.head, headDate: pr.headDate, comments: pr.comments ?? [], reviews: pr.reviews}]});
-  if (gate.route !== 'approval') return {allow: false, reasons: gate.reasons.filter(r => !r.startsWith('hotfix:'))};
+  if (gate.route !== 'approval' && gate.route !== 'auto') return {allow: false, reasons: gate.reasons.filter(r => !r.startsWith('hotfix:'))};
   if (!rcRelease) return refuse(`${rcTag} has no release: its builds have not uploaded`);
   if (rcRelease.isDraft) return refuse(`${rcTag} is still a draft: its acceptance has not passed yet. Rerun release-promote after it publishes`);
   const assets = rcRelease.assets.filter(a => isAppPackage(a.name) || a.name === ACCEPTANCE || a.name === MAC_RECEIPT);
@@ -173,8 +175,44 @@ export function gatherPromotion(number, repo) {
   // Unreadable leaves p0 undefined, which the gate refuses with "the casebook P0 list was not read".
   let p0;
   try { if (candidate) p0 = p0CaseIds(parseYaml(git('show', `${candidate}:${CASEBOOK}`), CASEBOOK)?.cases ?? []); } catch { p0 = undefined; }
-  return {pr, commit, writers, p0, mergeState, rcTags: version ? rcTagsOf(version) : [], vTagSha: version ? remoteTagSha(version) : '',
+  const auto = autoSetting();
+  // The automatic route's casebook reads the rc's acceptance; only an enabled switch can reach that route.
+  let autoCasebook;
+  try { if (auto.enabled && rcTag && candidate) autoCasebook = autoCasebookInputs({repo, rcTags: [rcTag], candidate, reporters: auto.reporters}); } catch { autoCasebook = undefined; }
+  return {pr, commit, writers, p0, mergeState, auto, autoCasebook, rcTags: version ? rcTagsOf(version) : [], vTagSha: version ? remoteTagSha(version) : '',
     rcRelease: rcTag ? releaseOf(rcTag) : null};
+}
+
+// Completion events only wake the existing gate; they never grant approval.
+export function completionMatches(event, facts, repo) {
+  const run = event?.workflow_run;
+  if (run?.conclusion !== 'success' || run.head_repository?.full_name !== repo
+      || facts.pr.state !== 'open' || facts.pr.merged) return false;
+  if (run.name === 'studio-pr-ci') {
+    return run.event === 'pull_request' && run.head_sha === facts.pr.head
+      && run.head_branch === facts.pr.headRef;
+  }
+  return run.name === 'Verify and publish Unified Studio' && run.event === 'workflow_dispatch'
+    && facts.commit.parents.length === 1 && run.head_sha === facts.commit.parents[0];
+}
+
+function resume({out}) {
+  const repo = process.env.GITHUB_REPOSITORY ?? 'hypeproof/hypeproof-studio';
+  const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+  const prs = JSON.parse(gh('pr', 'list', '--repo', repo, '--state', 'open', '--label', 'release',
+    '--json', 'number,headRefName', '--limit', '100')).filter(p => branchVersion(p.headRefName));
+  const ready = [];
+  for (const pr of prs) {
+    const facts = gatherPromotion(pr.number, repo);
+    if (!completionMatches(event, facts, repo)) continue;
+    const verdict = promotionDecision(facts);
+    if (verdict.allow) ready.push(pr.number);
+    else console.log(`#${pr.number}: waiting; ${verdict.reasons.join('; ')}`);
+  }
+  if (ready.length > 1) throw new Error('Ambiguous completion: multiple release PRs are ready');
+  if (!ready.length) { console.log('No matching approved release is ready; nothing promoted.'); return; }
+  // Re-read all facts immediately before the existing mutation path.
+  run({pr: ready[0], out});
 }
 
 function draftAssets(repo, tag) {
@@ -211,6 +249,14 @@ function run({pr: number, out}) {
   if (!verdict.allow) {
     say('Nothing promoted.');
     verdict.reasons.forEach(say);
+    finish(1);
+  }
+  // An open release-blocker issue stops promotion before the v tag, even after an approval (fail closed).
+  const blockers = checkBlockers();
+  if (!blockers.allow) {
+    say('Nothing promoted: the release is blocked.');
+    blockers.reasons.forEach(say);
+    say(`Fix and close each release-blocker issue, then rerun: gh workflow run release-promote.yml -f pr=${number}`);
     finish(1);
   }
   const {version, rcTag, candidate} = verdict;
@@ -304,6 +350,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(proces
   const {values} = parseArgs({args: rest, options: {pr: {type: 'string'}, out: {type: 'string'},
     tag: {type: 'string'}, sha: {type: 'string'}, version: {type: 'string'}, dir: {type: 'string'}}});
   if (command === 'run' && /^[1-9]\d*$/.test(values.pr ?? '')) run({pr: Number(values.pr), out: values.out ?? process.env.RUNNER_TEMP ?? '.'});
+  else if (command === 'resume') resume({out: values.out ?? process.env.RUNNER_TEMP ?? '.'});
   else if (command === 'reuse-acceptance' && values.tag && /^[a-f0-9]{40}$/.test(values.sha ?? '') && values.version && values.dir) await reuseAcceptance(values);
   else {
     console.error('usage: promote.mjs run --pr N [--out DIR] | reuse-acceptance --tag T --sha S --version V --dir D');

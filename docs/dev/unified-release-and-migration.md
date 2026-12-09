@@ -103,11 +103,10 @@ its own credentials on every run, on a cohort that cannot hold a real participan
 
 Since 2026-10-19 Studio does not deploy the Service Worker. hypeproof-service owns
 the deploy (`npm run release:deploy`, its `worker/DEPLOY.md`), and hypeproof-ops
-`opsdb.py` applies schema migrations. `deploy-worker.yml` is verification only: it
-runs the Service tests at the `config/service-deployment.json` pin, optionally runs
-`verify-service-activities.yml` (the public App's two activities against that
-Service SHA) and optionally the production verification scripts. It holds no
-Cloudflare credential. `config/service-deployment.json` is retired as a deploy pin;
+`opsdb.py` applies schema migrations. Studio's verification-only `deploy-worker.yml`
+and `verify-service-activities.yml` were removed on 2026-12-03 (no runs since
+October); Studio holds no Cloudflare credential for the Service.
+`config/service-deployment.json` is retired as a deploy pin;
 it remains the Service SHA that Studio's compatibility and e2e workflows test.
 Service 변경만으로 App 전체 빌드를 실행하지 않는다.
 

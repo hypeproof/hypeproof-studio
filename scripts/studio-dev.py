@@ -27,6 +27,7 @@ else:
 REPO = Path(__file__).resolve().parents[1]
 FORMAT = 'hps-studio-dev/1'
 SOURCE_SCOPES = ['extensions/hypeproof-chat', 'scripts/studio-dev.py', 'scripts/studio-dev-vendor.mjs', 'config/service-packages.json']
+DEV_APP_NAME = 'HypeProof Studio Dev'
 
 
 def run(args, **kwargs):
@@ -185,6 +186,32 @@ def file_manifest(root):
     return result
 
 
+def electron_app_name(app):
+    """The name Electron gives the app at startup: package.json productName, else name.
+
+    VS Code never calls app.setName, so on macOS this name selects the keychain item
+    "<name> Safe Storage" (account "<name>") that encrypts the app's secrets.
+    """
+    manifest = json.loads((app_resources(app) / 'package.json').read_text(encoding='utf-8'))
+    for key in ('productName', 'name'):
+        value = manifest.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    raise RuntimeError('App package.json has no productName or name; its Safe Storage item is unknown.')
+
+
+def safe_storage_item(app):
+    return electron_app_name(app) + ' Safe Storage'
+
+
+def require_own_safe_storage(candidate, base):
+    """Fail before signing if the copy would ask for the installed app's keychain item."""
+    own, installed = safe_storage_item(candidate), safe_storage_item(base)
+    if own == installed:
+        raise RuntimeError(f'Development copy would use the installed app\'s keychain item "{installed}". Candidate not applied.')
+    return own
+
+
 def configure_copy(app, identifier, account_preview=False):
     root = app_resources(app)
     product_path = root / 'product.json'
@@ -202,6 +229,13 @@ def configure_copy(app, identifier, account_preview=False):
     product_path.write_text(json.dumps(product, indent=2), encoding='utf-8')
     if not is_mac_app(app):
         return
+    # Electron names the macOS "Safe Storage" keychain item after package.json productName
+    # (else name). Set productName so the copy uses its own item, never the installed app's.
+    # Keep name itself unchanged, as below.
+    package_path = root / 'package.json'
+    package = json.loads(package_path.read_text(encoding='utf-8'))
+    package['productName'] = DEV_APP_NAME
+    package_path.write_text(json.dumps(package, indent=2), encoding='utf-8')
     info = app / 'Contents/Info.plist'
     data = plistlib.loads(info.read_bytes())
     # Keep CFBundleName, executable and package.json name: Electron locates its
@@ -359,7 +393,7 @@ def chalk_checkout(repo):
 
 
 def chalk_cli(app):
-    return app_resources(app) / ('bin/hypeproof-studio' if is_mac_app(app) else 'bin/hypeproof-studio.cmd')
+    return app_resources(app) / 'bin/hypeproof-studio' if is_mac_app(app) else app / 'bin/hypeproof-studio.cmd'
 
 
 def chalk_cli_args(state):
@@ -507,7 +541,13 @@ def prepare(repo, base, state, service, account_preview=False, chalk='auto', no_
         shutil.copytree(ext / 'media', target / 'media', dirs_exist_ok=True)
     shutil.copy2(ext / 'package.json', target / 'package.json')
     configure_copy(candidate, hashlib.sha256(str(repo).encode()).hexdigest()[:12], account_preview=account_preview)
+    keychain_item = None
     if is_mac_app(base):
+        try:
+            keychain_item = require_own_safe_storage(candidate, base)
+        except Exception:
+            shutil.rmtree(candidate, ignore_errors=True)
+            raise
         run(['codesign', '--force', '--deep', '--sign', '-', candidate])
         run(['codesign', '--verify', '--deep', candidate])
     chalk_entry = None
@@ -549,6 +589,7 @@ def prepare(repo, base, state, service, account_preview=False, chalk='auto', no_
                'branch': branch, 'app': str(app), 'platform': platform.system(),
                'service': service, 'official_app_unchanged': True, 'extension_sha256': sha(app_resources(app) / 'extensions/hypeproof-chat/dist/extension.js'),
                'sdk_vendor': metadata.get('hps_sdk_vendor'), 'chalk': chalk_entry,
+               'safe_storage_item': keychain_item,
                'previous_app': str(kept_backup) if kept_backup else None, 'prepared_at': time.time()}
     (state / 'receipt.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
     print(json.dumps(receipt, ensure_ascii=False, indent=2), flush=True)
@@ -624,7 +665,8 @@ def launch(app, state, local_runtime=None, cdp_port=None, inmemory_secrets=False
         cmd += [f'--remote-debugging-port={cdp_port}']
     if inmemory_secrets:
         # The copy is ad-hoc signed, so the OS keychain would ask for the login password before it
-        # hands over the shared "Safe Storage" item. Secrets then live only for this process; the
+        # hands over the copy's own "HypeProof Studio Dev Safe Storage" item (configure_copy).
+        # Secrets then live only for this process; the
         # local participant code is read again from the state directory at every launch.
         cmd += ['--use-inmemory-secretstorage']
     options = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}

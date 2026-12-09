@@ -21,7 +21,7 @@ import { AnnotationTray } from "./AnnotationTray";
 import { StyleTweakPanel } from "./StyleTweakPanel";
 import { storedShell } from "../../src/shellDisplay";
 import { ShellRow } from "./ShellRow";
-import { aiCapabilityState } from "../../src/aiCapabilities";
+import { aiCapabilityState, SHELL_PANEL_NOTE } from "../../src/aiCapabilities";
 import { PageAttachment } from './PageAttachment';
 import { UndoToast, newUndoId, offerUndo, settleUndo } from './UndoToast';
 import { denialNoticeView, storedDenialNotice } from "../../src/denialNotice";
@@ -30,7 +30,7 @@ import { DownloadLine } from "./DownloadLine";
 import { MemoryWriteLine } from "./MemoryWriteLine";
 import { isMemoryWriteId, memoryWriteLineView } from "../../src/memoryWriteLine";
 import { ActivityStatus } from "./ActivityStatus";
-import { accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
+import { ACCOUNT_OR_PASS_CAUSES, accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
 import { useAttachmentSendPreparation } from "./AttachmentSendPreparation";
 import { AttachmentFailures, AttachmentFailureBadge, AttachmentFailureNotice, useAttachmentFailures } from "./AttachmentFailures";
 import { ATTACHMENT_FAILURE_COPY, attachmentDisplayName, attachmentReadFailure, withAttachmentDeadline } from "../../src/attachmentFailure";
@@ -44,12 +44,16 @@ import { TurnReviewBar } from './TurnReviewBar';
 import { PageCard } from './PageCard';
 import { MissingFolderNotice } from './MissingFolderNotice';
 import { LowDiskBar } from './LowDiskBar';
+import { BusyBanner, busyBannerShown } from './BusyBanner';
+import { SERVICE_STATUS_POLL_MS } from '../../src/serviceStatus';
 import { PerfTracePill } from './PerfTracePill';
 import { PreviewRecoveryNotice } from './PreviewRecoveryNotice';
 import { previewRecoveryNote, previewRecoveryView, type PreviewSignals } from '../../src/previewFailure';
 import { bindComposerFocus, composerSurfacePress } from './composerFocus';
 import { insertAtCaret, PassThrough } from './composerAddon';
+import { CONVERSATION_BLOCKED_BY_DICTATION, DICTATE_BLOCKED_BY_CONVERSATION } from "../../src/voiceCopy";
 import { VoiceConversationControl } from './VoiceConversationControl';
+import { VoiceTip } from './VoiceTip';
 import { AnswerExtras } from './answerExtras';
 import { ChatIcon, CopyAnswer, ResponsePending, useChatViewport, useGrowingComposer, type IconKind } from './ChatDetails';
 import { ConversationCopyStatus, useConversationCopy } from './ConversationCopy';
@@ -72,12 +76,14 @@ import { CAPABILITY_CHANGE_COPY } from '../../src/aiCapabilities';
 import { placeLessonSettingsLines } from '../../src/lessonSettingsChange';
 import { LessonSettingsChangeLine, useLessonSettingsAnnouncement } from './LessonSettingsChange';
 import { AccessControl, requiresFundingSelection } from './AccessControl';
+import { BudgetRequestCard } from './BudgetRequestCard';
 import { AccessHeader } from './AccessHeader';
 import { EffortControl } from './EffortControl';
 import { ModelControl } from './ModelControl';
 import { ChatPreferences } from './ChatPreferences';
 import { MemorySettingsList } from './MemorySettingsList';
 import { ShortcutSheet, useShortcutSheetKey } from './ShortcutSheet';
+import { useChatKeys } from './chatKeys';
 import { NicknameSetting } from './NicknameSetting';
 import { useDialogFocus } from './dialogFocus';
 import { ReplyChoices } from './ReplyChoices';
@@ -95,12 +101,14 @@ import { LessonStepPanel } from './LessonStepPanel';
 import { GoalStatusBar } from './GoalStatusBar';
 import { StudentGoal } from './StudentGoal';
 import type { StepWork } from '../../src/lessonFocus';
+import { collapseSeat } from '../../src/lessonFocus';
 import { acceptGoalView, goalNoteFor, goalOfLesson, type GoalNote, type GoalSaveRequest, type StudentGoalView } from '../../src/studentGoal';
 import { InstructorInbox } from './InstructorInbox';
-import { MaterialsChips, MaterialsPanel } from './MaterialsPanel';
+import { MaterialsChips, MaterialsPanel, MaterialsScope, MaterialsTags } from './MaterialsPanel';
+import { NextStepChips } from './NextStepChips';
+import { nextSteps, nextStepsBody } from './nextStepsParser';
 import { ActivityHomeContext } from './activityHome';
 import { HelpRequest } from './HelpRequest';
-import { ExternalLinkBlocked, blockedLinkHelpText } from './ExternalLinkBlocked';
 import { acceptHelp } from '../../src/classroomHelp';
 import { addImportRef, canUndoImport, dropImportRef, importIntoDraft, type ImportRef, type LastImport } from './draftImport';
 import { isObservationFormat, showsObservationResults } from '../../src/nativeObservationContract';
@@ -108,7 +116,7 @@ import { CodeBlock, CodeBlockScope } from "./CodeBlock";
 import { MarkdownText } from './MarkdownText';
 import { DisconnectedChat } from "./StartPage";
 import { ChalkInstructorNotice } from "./ChalkInstructorNotice";
-import { Children, cloneElement, Fragment, isValidElement, useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Children, cloneElement, Fragment, isValidElement, useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HeadingSlotContext } from "./headingSlot";
 import { MyQuestions } from "./MyQuestions";
@@ -126,10 +134,18 @@ import type {
 import type { LearningStatePayload } from "../../src/learningStateHelpers";
 import { onHostMessage, patchWebviewState, postToHost, readWebviewState } from "./vscode";
 import { DataDeletionRequest } from "./DataDeletionRequest";
-import { LessonTip } from "./LessonTip";
+import { TaskMemorySwitches } from "./TaskMemorySwitches";
+import { LessonTip, LessonTipsOffNote, LessonTipsSetting } from "./LessonTip";
+import { MicInputSetting } from "./MicInputSetting";
+import { ReadAloudVoiceSetting } from "./ReadAloudVoiceSetting";
+import { VoiceEarcons, VoiceSoundsSetting } from "./VoiceEarcons";
 import { WhatsNewPanel, WhatsNewSheet, useWhatsNew } from "./WhatsNew";
 import { LESSON_TIP_STATE_KEY, lessonTipFor, prefillWithTip, readDismissed, withDismissed } from "./lessonTipModel";
+import { CHECKLIST_EMPTY, CHECKLIST_TITLE, INSERT_BUTTON, NOTE_HINT, REHEARSAL_CHECKLIST_NOTE_MAX, ROUTE_TITLE, VERDICT_FITS, VERDICT_FIX, checklistVersion, getChecklistEntry, routeLines, setChecklistNote, setChecklistVerdict, subscribeChecklist } from "./rehearsalChecklist";
+export type RehearsalPanel = NonNullable<import("../../src/protocol").ChatConfig["rehearsalPanel"]>;
 import { PLAN_WAITING_LABEL, PlanCard, PlanFirstChip, PlanSwitchedOffNotice, SelectedPlanFirst, usePlanFirst } from "./PlanFirst";
+import { QuestCard, QuestOfferCard, useQuestIntake } from "./QuestIntake";
+import { questChoicesAllowed } from "../../src/questIntake";
 import { ProjectIdeas } from "./ProjectIdeas";
 import { PROJECT_IDEAS, PROJECT_IDEAS_MAX, PROJECT_IDEAS_STATE_KEY, ideaOfferFor, ideaOfferKey, readIdeaDismissals, withIdeaDismissal } from "./projectIdeasModel";
 import { hasActivityThisTurn } from "../../src/chatTimeline";
@@ -146,6 +162,8 @@ import { servedApprovalPreset } from "../../src/approvalPreset";
 import { ApprovalPresetLabel, useTurnBoundaryPreset } from "./ApprovalPresetLabel";
 import { learnerHasSent, servedLessonStarters } from "../../src/lessonStarters";
 import { LessonStarters } from "./LessonStarters";
+import { servedSkillCards } from "../../src/lessonSkillCards";
+import { SkillShelf } from "./SkillShelf";
 import { decideEnter, draftAfterStop, shouldFlushQueue, shouldRestoreQueue } from "./sendQueue";
 import { TaskActivity } from "./TaskActivity";
 import { MemoryUseChip } from "./MemoryUseChip";
@@ -171,6 +189,7 @@ interface Props {
    * — that was what split the screen into two blocks.
    */
   messages: ChatMessage[];
+  pageNoticeAction?: import("../../src/protocol").PageNoticeAction; // CGP-ART-R-023 — e.g. the deck PDF's 폴더에서 보기
   pageNotice: string | null;           // #308 — inline notice for "페이지를 코치에게"
   /** CR-09 — the picked element queued for the next turn (Curriculum Runtime only). */
   annotationsEnabled?: boolean;
@@ -245,6 +264,8 @@ interface Props {
   onSelectAttempt?: (rootId: string, attemptId: string, choose: boolean) => void;
   onRetry: (prompt: string, source?: ChatMessage) => void;
   onRetryLast: () => void;
+  /** UX W4 — the failure is retryable (529, timeout, stalled): keep the composer, 다시 시도 inside the failed turn, no support card. */
+  errorRetryInline?: boolean;
   /** CGP-CHAT-R-002 — resend an edited copy of the latest prompt. Absent (instructor mode): no "수정". */
   onEditResend?: (original: ChatMessage, editOf: string, text: string, images: string[]) => boolean | void;
   /** CGP-CHAT-R-005 — the learner's verdict per answer, and the setter. Absent: no verdict controls. */
@@ -272,6 +293,8 @@ interface Props {
   onCancel: () => void;
   onClear: () => void;
   onSetToken: () => void;
+  /** #4048 — the rehearsal band's button: ask the host to leave the rehearsal seat (the host confirms). */
+  onEndRehearsalSeat?: () => void;
   onSettings: () => void;
   onRunCode: (html: string) => void;
   onNamingRitual: () => void;
@@ -327,12 +350,12 @@ function ConversationSupport({ compact, children }: { compact: boolean; children
   return compact ? <details className="hps-conversation-support"><summary>수업 안내 · 도움</summary>{children}</details> : <>{children}</>;
 }
 
-function ConversationSettings({ compact, required, questionId, children }: { compact: boolean; required: boolean; questionId?: string; children: ReactNode }) {
+function ConversationSettings({ compact, required, questionId, usage = true, children }: { compact: boolean; required: boolean; questionId?: string; /** False when the usage panel is not inside (compact layout): the summary must not promise it. */ usage?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(required);
   useEffect(() => { setOpen(required); }, [required]);
   useEffect(() => { if (questionId && !required) setOpen(false); }, [questionId, required]);
   return compact ? <details className="hps-conversation-settings" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{required ? "이용권을 선택해 주세요" : "대화 설정 · 이용권"}</summary>{children}
+    <summary>{required ? "이용권을 선택해 주세요" : usage ? "대화 설정 · 이용권" : "대화 설정"}</summary>{children}
   </details> : <>{children}</>;
 }
 /** REQ-KNOW-35 — how often a visible panel asks the host to measure free space again. */
@@ -568,6 +591,9 @@ export function ChatPanel(props: Props) {
   const [currentStepId, setCurrentStepId] = useState<string | null>(null);
   // CGP-CHAT-R-021 — lesson tips the learner closed, per served step; kept in this panel's webview state.
   const [dismissedTips, setDismissedTips] = useState<string[]>(() => readDismissed(readWebviewState<Record<string, unknown>>()));
+  // CGP-SHELL-R-019 — the note that says tips are off and how to get them back, shown once after 팁 그만 보기.
+  const [tipsOffNote, setTipsOffNote] = useState(false);
+  const tipsResumeRef = useRef<HTMLDivElement | null>(null);
   // CGP-SHELL-R-020 — idea lists the learner closed with "내가 정할래요", per task and answer.
   const [dismissedIdeas, setDismissedIdeas] = useState<string[]>(() => readIdeaDismissals(readWebviewState<Record<string, unknown>>()));
   // #751 F4 — local display state for the learner's step self-report; it is separate from task completion.
@@ -661,6 +687,17 @@ export function ChatPanel(props: Props) {
   const taskId = config?.taskWorkspace?.activeTaskId ?? undefined;
   // CGP-CHAT-R-004 — "먼저 계획 보기": the host's per-task mode and the plan waiting for the learner.
   const planFirst = usePlanFirst(JSON.stringify([activityId, taskId]), props.instructor === true);
+  // REQ-QUEST-* (#4283) — intent → key questions → 퀘스트 생성하기 → quest card.
+  const questIntake = useQuestIntake(JSON.stringify([activityId, taskId]), props.instructor === true);
+  // REQ-QUEST-LIST — the host made the quest: continue on step 1 as the learner's own message, once per quest.
+  // Declared with the other hooks (before any early return); sendWhenOnline is read when the effect runs.
+  const questStartSent = useRef<string | null>(null);
+  useEffect(() => {
+    const start = questIntake.start;
+    if (!start || questStartSent.current === start.id) return;
+    questStartSent.current = start.id;
+    sendWhenOnline(() => props.onSend(start.text), 'press');
+  }, [questIntake.start?.id]);
   const planAwaiting = planFirst.plan !== null;
   const attachmentFailures = useAttachmentFailures(JSON.stringify([activityId, taskId]));
   const attachmentSend = useAttachmentSendPreparation(JSON.stringify([activityId,taskId]));
@@ -837,6 +874,21 @@ export function ChatPanel(props: Props) {
     const stop = () => { off(); clearInterval(timer); document.removeEventListener("visibilitychange", ask); window.removeEventListener("focus", ask); };
     return stop;
   }, []);
+  // CGP-AGENT-R-031 — the Service's busy signal. The panel asks on mount, when it comes back into view, on focus and
+  // once a minute while visible and focused; only the host's confirmed `true` shows the banner. Closing it is kept by the
+  // host for this busy episode, so a remount (task switch) re-posts it closed; the next busy episode shows it again.
+  const [serviceBusy, setServiceBusy] = useState(false);
+  const [busyDismissed, setBusyDismissed] = useState(false);
+  useEffect(() => {
+    const off = onHostMessage((msg) => { if (msg.type === "serviceStatus") { setServiceBusy(msg.busy === true); setBusyDismissed(msg.dismissed === true); } });
+    // Only while the view is visible and the window is focused; the host adds backoff and stops for a seat it is not served to.
+    const ask = () => { if (document.visibilityState !== "hidden" && document.hasFocus()) postToHost({ type: "serviceStatusRequest" }); };
+    postToHost({ type: "serviceStatusRequest", mount: true });
+    document.addEventListener("visibilitychange", ask); window.addEventListener("focus", ask);
+    const timer = setInterval(ask, SERVICE_STATUS_POLL_MS);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    return () => { off(); clearInterval(timer); document.removeEventListener("visibilitychange", ask); window.removeEventListener("focus", ask); };
+  }, []);
   // REQ-STUDIO-PREVIEW-RECOVERY — the host measures the learner's preview tab (server state, HTTP status) and pushes it when a
   // browser tab changes; the panel asks again on mount, when it comes back into view and when the window regains focus.
   const [previewSignals, setPreviewSignals] = useState<PreviewSignals | null>(null);
@@ -858,10 +910,9 @@ export function ChatPanel(props: Props) {
   }, []);
   // #751 native help — the host reads the learner, class connection and Service again for every draw; nothing is kept here.
   const [help, setHelp] = useState<import("../../src/classroomHelp").HelpView | null>(null);
-  // CGP-ART-D-008 — the last safe-session link that did not open, and the host line "선생님께 알리기" puts in the help draft.
-  const [linkBlocked, setLinkBlocked] = useState<{ host: string; at: number } | null>(null);
+  // A text the help panel puts in the learner's draft once (CGP-ART-D-008 used it for blocked links; CGP-SHELL-R-026 replaced
+  // the block with a confirm dialog, so nothing sets it today).
   const [helpPrefill, setHelpPrefill] = useState<{ text: string; nonce: number } | null>(null);
-  useEffect(() => onHostMessage((msg) => { if (msg.type === "externalLinkBlocked" && typeof msg.host === "string") setLinkBlocked({ host: msg.host, at: msg.at }); }), []);
   useEffect(() => {
     // The host numbers its draws; one that arrives after a newer draw (an older learner's, or an older read) is not shown.
     const off = onHostMessage((msg) => { if (msg.type === "helpState") setHelp((prev) => guardHostPayload("help", () => acceptHelp(prev, msg.help), null)); });
@@ -916,9 +967,15 @@ export function ChatPanel(props: Props) {
   const statusAudience = config?.activity?.kind === "classroom" || config?.profile?.activity_kind === "classroom" ? "classroom" : config?.activity ? seatAudience(config.activity) : profileAudience(config?.profile);
   const selectedAccess = config?.access?.view?.choices.find(c => c.id === config.access?.selected);
   const activityStatus = props.activityUnavailable ?? config?.activityUnavailable ?? accessFailure(selectedAccess?.state, statusAudience);
+  // UX W4 — a retryable failure (529, timeout, stalled) keeps the composer and shows 다시 시도 inside the failed turn;
+  // the card is for account or pass reasons only (an outage, a temporary limit or an unknown cause is not one).
+  const retryInline = !!error && !!props.errorRetryInline && !props.safetyNotice;
+  const accountOrPass = !!activityStatus && ACCOUNT_OR_PASS_CAUSES.includes(activityStatus.cause);
+  const supportStatus = accountOrPass && !retryInline ? activityStatus : null;
+  const outageNotice = !error && !!activityStatus && !accountOrPass;
   // CGP-KNOW-D-036: a safety notice keeps the message-area slot; otherwise the status screen replaces the composer.
-  const statusScreen = activityStatus && !(error && props.safetyNotice) ? activityStatus : null;
-  const unavailable = !!activityStatus || frozen || (!!config?.activity && !config.activity.verified);
+  const statusScreen = supportStatus && !(error && props.safetyNotice) ? supportStatus : null;
+  const unavailable = !!supportStatus || frozen || (!!config?.activity && !config.activity.verified);
   const busy = streaming || worldPending || unavailable;
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
@@ -940,6 +997,9 @@ export function ChatPanel(props: Props) {
   const dismissQuote = () => { dropAnswerQuote(); document.getSelection?.()?.removeAllRanges?.(); recoverToComposer(undefined); };
 
   const ux: UxConfig = config?.profile?.ux ?? DEFAULT_UX;
+  // `ux.coach_layout: 'compact'` is a per-cohort opt-in. Everything it changes is gated on this one flag, so
+  // any other value (or none) draws exactly the standard layout. Never on for the instructor console.
+  const compactLayout = ux.coach_layout === 'compact' && !props.instructor;
   // Image paste is a per-profile opt-in (website-copyclone). Default-off so
   // minor cohorts never expose the image flow — the worker enforces the same
   // gate server-side, this just keeps the UI honest (no thumbnail, plain text
@@ -985,6 +1045,11 @@ export function ChatPanel(props: Props) {
   const folderMissing = personalWorkspace && !props.instructor && !!missingFolder;
   // CGP-CHAT-R-021 — the step the rail shows (the first before any is picked); no tip for the instructor console.
   const lessonTip = props.instructor ? null : lessonTipFor(config?.profile?.lesson, currentStepId);
+  // CGP-SHELL-R-019 — the "tips are off" note is said once: the next send (or turning tips back on) ends it.
+  useEffect(() => { if (streaming || props.sendPending) setTipsOffNote(false); }, [streaming, props.sendPending]);
+  // A different learner on this window (shared classroom PCs) never sees the previous learner's note.
+  const tipsSeat = collapseSeat({ activityId: config?.profile?.activity_id, entryId: config?.lessonCapabilityEntry?.id, localActivityId: config?.activity?.id });
+  useEffect(() => { setTipsOffNote(false); }, [tipsSeat]);
   // CGP-CHAT-R-011 — the host grants it (sdk_tools.read, never instructors); the instructor surface never shows it.
   const fileAttachShown = config?.fileAttach === true && !props.instructor && !!props.onAttachFile;
   const responseAnnouncementText = useResponseAnnouncement(streaming, { personal: personalWorkspace, stopped: !!props.stopNotice, failed: !!error, scope: `${activityId ?? ""}/${taskId ?? ""}` });
@@ -1081,7 +1146,11 @@ export function ChatPanel(props: Props) {
   const [dictationBusy, setDictationBusy] = useState(false);
   const dictationBusyRef = useRef(false);
   const reportDictationBusy = useCallback((busy: boolean) => { dictationBusyRef.current = busy; setDictationBusy(busy); }, []);
-  const addonApi = { insert: insertFromAddon, get disabled() { return unavailable || folderMissing || !!props.questionPanel || voiceActive || voiceActiveRef.current; }, onDictationBusy: reportDictationBusy };
+  const addonApi = { insert: insertFromAddon, get disabled() { return unavailable || folderMissing || !!props.questionPanel || voiceActive || voiceActiveRef.current; }, onDictationBusy: reportDictationBusy,
+    // CGP-VOICE-R-014: a dictation press during a voice conversation is refused with this line, not silently.
+    get disabledReason() { return voiceActive || voiceActiveRef.current ? DICTATE_BLOCKED_BY_CONVERSATION : null; },
+    // CGP-VOICE-R-015: 글로 쓰기 puts the caret back in the composer.
+    focusComposer: () => { requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true })); } };
   // Unrelated work belongs to the person. Automatic speech never sends their text/attachments.
   const voiceInterrupted = unavailable || folderMissing || !!props.questionPanel || !!props.sendLocked ||
     !!draft || pendingImages.length > 0 || stagedPhotos.length > 0 || imports.length > 0 || queued !== null ||
@@ -1094,11 +1163,6 @@ export function ChatPanel(props: Props) {
   const classroomPanels = classroomPanelsShown(config?.profile, personalWorkspace);
   // CGP-AGENT-R-002 — the lesson's approval preset, read-only next to the send button; it changes only between turns.
   const approvalPreset = useTurnBoundaryPreset(servedApprovalPreset(config?.profile), streaming);
-  // CGP-ART-D-008 — "선생님께 알리기" only while this learner's class help channel can take a new request.
-  const canAskTeacher = !props.instructor && classroomPanels.help && help?.availability.state === "ready" && !!help.draft_key && !help.envelope;
-  const linkBlockedBanner = linkBlocked && <ExternalLinkBlocked key={linkBlocked.at} host={linkBlocked.host} canAskTeacher={canAskTeacher}
-    onAskTeacher={() => { setHelpPrefill({ text: blockedLinkHelpText(linkBlocked.host), nonce: linkBlocked.at }); setLinkBlocked(null); }}
-    onDismiss={() => setLinkBlocked(null)} />;
   // TUX-SP-13 — a trial seat's personal workspace has no mission header, so its passive remaining
   // line sits in the chat header. Text only (CU-13): no button, no offer. A pass is never read as a trial.
   const trialLine = personalWorkspace && config?.activity && !config.activity.pass ? trialHeaderLine(config.activity.trial, Date.now(), !!config.activity.free) : null;
@@ -1365,6 +1429,13 @@ export function ChatPanel(props: Props) {
     setToolMode(queuedToolMode);
     setQueued(null); setQueuedPaused(false);
   };
+  // CGP-CHAT-R-030 — Esc stops the answer (only while one streams, only an Escape nobody else handled) and Alt+Shift+K
+  // puts the cursor in the message box. Same stop as the stop button: a parked message goes back to the draft.
+  useChatKeys({
+    streaming,
+    stop: () => { restoreQueuedToDraft(); props.onCancel(); },
+    focusComposer: () => { const box = textareaRef.current; if (!box || box.disabled) return false; box.focus({ preventScroll: false }); return true; },
+  });
 
   // Shared attach path for both clipboard paste (⌘V) and drag-and-drop.
   // Downscales oversized screenshots instead of rejecting them (#384), bounds
@@ -1476,9 +1547,19 @@ export function ChatPanel(props: Props) {
   //
   // If you need a new hook, add it **above** this block.
   // ─────────────────────────────────────────────────────────────────────────
-  const updateBanner = config?.update ? (
+  // #4102 — "학생 말 넣기" puts the learner's sentence into the composer; it never sends.
+  const insertExpected = (text: string) => {
+    setDraft(current => prefillWithTip(current, text));
+    requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+  };
+  const updateBannerCore = config?.update ? (
     <UpdateBanner offer={config.update} onInstall={props.onInstallUpdate} onDismiss={props.onDismissUpdate} />
   ) : null;
+  // #4052 — the rehearsal band rides in the same slot as the update banner. Without the signal that slot is exactly the
+  // one main renders, so no sibling's tree position (and no React useId) moves. A new sibling would shift them.
+  const updateBanner = config?.rehearsalSeat ? (
+    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} /></>
+  ) : updateBannerCore;
   // #1298 — config null means postConfig not yet received; show loading regardless of instructor role.
   // Once config arrives, an instructor may render without a profile or activity.
   // #3563 — an instructor verified by the Chalk runtime sees the Chalk tab notice, not the student start screen.
@@ -1493,7 +1574,6 @@ export function ChatPanel(props: Props) {
         {!config.activity.verified && <p role="status">연결을 확인하지 못했습니다. 저장된 기록을 볼 수 있으며, 다시 연결한 뒤 보낼 수 있습니다.</p>}
       </div>}
       {draftError && <p role="alert">{draftError}</p>}
-      {linkBlockedBanner}
       {updateBanner}
       <NamingCard
         namingPromptMd={config.profile.ux.coach.naming_prompt_md}
@@ -1620,6 +1700,16 @@ export function ChatPanel(props: Props) {
     if (focusComposer) requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   };
 
+  /** One click on a question option sends its text as the learner's message; the draft is left alone. */
+  const handleReplyChoiceSend = (answer: string): boolean => {
+    // Same gate as the composer's send: no task folder, no send.
+    if (!answer || busy || streaming || frozen || unavailable || folderMissing || props.sendLocked || props.sendPending) return false;
+    if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return false; }
+    if (!reserveRecovery(answer, [], 'auto')) return false;
+    lastReplyChoice.current = null;
+    return !!sendWhenOnline(() => props.onSend(answer), 'press');
+  };
+
   const handleChip = (chip: SuggestionChip) => {
     if (chip.style === "weak") return;       // contrast-only chips are not clickable
     // Personal starters share the editable-choice ownership rule: keep manual text.
@@ -1693,6 +1783,8 @@ export function ChatPanel(props: Props) {
       : ux.suggestions.initial;
   // DEC-30 step 3 (CGP-KNOW-R-037): the lesson's starters, learner seats only, until the learner has sent a message in this task.
   const lessonStarters = props.instructor || learnerHasSent(messages) ? [] : servedLessonStarters(config?.profile);
+  // CGP-AGENT-R-020 — the lesson's learner skill cards; unlike starters they stay after the first message.
+  const skillCards = props.instructor ? [] : servedSkillCards(config?.profile);
   const showInitialChips =
     messages.length === 0 &&
     !streaming &&
@@ -1702,11 +1794,6 @@ export function ChatPanel(props: Props) {
   // assistant" is judged by the last **bubble**. Otherwise the follow-up chips vanish
   // on a turn that ended with a tool.
   const lastSpoken = [...messages].reverse().find((m) => m.role !== "tool");
-  const showFollowUpChips =
-    !streaming &&
-    messages.length > 0 &&
-    lastSpoken?.role === "assistant" &&
-    ux.suggestions.follow_up.length > 0;
   // #414 — if a real activity log showed up this turn, the spinner does not invent fake stages.
   const turnHasActivity = hasActivityThisTurn(messages);
   const longStep = streaming ? runningProgressStep(messages) : null;
@@ -1725,6 +1812,24 @@ export function ChatPanel(props: Props) {
       !!config?.taskWorkspace?.sourceSelection || props.openWorldId !== null || props.publish !== null) : null;
   const ideaKey = ideaOffer ? ideaOfferKey(activityId, taskId, ideaOffer.messageId) : null;
   const showIdeas = !!ideaKey && !dismissedIdeas.includes(ideaKey);
+  // Compact layout: the coach's own next steps (a trailing 다음에 해볼 만한 것 block) replace the static follow-ups. They
+  // come only from a reply that ended cleanly: not while streaming, not after an error, not after a stopped turn (its
+  // last line may be cut off), and not while the project-ideas offer takes this slot. The same message, and only that
+  // one, loses the block from its bubble (`nextStepsMode` below): coach text never disappears without a chip for it.
+  const lastSpokenAt = lastSpoken ? messages.lastIndexOf(lastSpoken) : -1;
+  const turnStopped = lastSpokenAt >= 0 && messages.slice(lastSpokenAt).some((m) => m.elapsedTurn?.outcome === "stopped");
+  const nextStepChips = compactLayout && !streaming && !error && !turnStopped && !showIdeas && lastSpoken?.role === "assistant" && lastSpoken.id === latestAssistantId
+    ? nextSteps(lastSpoken.content) : null;
+  // Compact layout: the "이용권 · 사용량" panel is not drawn in the footer on any activity (the settings dialog still
+  // has it). The one exception is a funding choice the learner must make before sending: that is a blocking action,
+  // not routine usage. Limit errors and notices are separate messages and are untouched.
+  const footerUsagePanel = !compactLayout || requiresFundingSelection(config);
+  const showFollowUpChips =
+    !streaming &&
+    messages.length > 0 &&
+    lastSpoken?.role === "assistant" &&
+    ux.suggestions.follow_up.length > 0 &&
+    !nextStepChips;
   // REQ-STUDIO-CONTEXT-TRIM-MARKER — derived from the conversation each render; -1 when nothing is left out.
   const trimAt = trimMarkerIndex(shown.items, props.trimBoundaryId);
   // CGP-CHAT-R-023 — read-only step dividers where the served step changes, and the "지금 단계로" target: the
@@ -1795,6 +1900,7 @@ export function ChatPanel(props: Props) {
     <CopyFeedbackRegion><div
       className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}`}
       data-chat-detail={personalWorkspace ? 'personal' : undefined}
+      data-coach-layout={compactLayout ? 'compact' : undefined}
       data-text-size={normalizeTextSize(config?.textSize) === 'base' ? undefined : normalizeTextSize(config?.textSize)}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -1898,7 +2004,7 @@ export function ChatPanel(props: Props) {
           {/* REQ-STUDIO-FEEDBACK-ENTRY (#3413) — a visible way to send a complaint or a problem: the same in-panel form
               (and the same automatic attachments) as the error card's 문제 보내기, opened as a learner's own report. */}
           {personalWorkspace && <button type="button" className="tw-feedback-open" onClick={() => props.onReportProblem()} data-hp-tooltip="불편한 점이나 안 되는 것을 운영팀에 알려요">{FEEDBACK_ENTRY_LABEL}</button>}
-          <button onClick={personalWorkspace ? () => openPreferences(false) : props.onSettings} data-hp-tooltip="설정" aria-label="설정">{personalWorkspace ? "설정" : <ChatIcon kind="settings" size={20} />}</button>
+          <button onClick={personalWorkspace || compactLayout ? () => openPreferences(false) : props.onSettings} data-hp-tooltip="설정" aria-label="설정">{personalWorkspace ? "설정" : <ChatIcon kind="settings" size={20} />}</button>
         </HeaderActions>
       </header>;
       return personalWorkspace && headingSlot ? createPortal(header, headingSlot) : header; })()}
@@ -1954,7 +2060,6 @@ export function ChatPanel(props: Props) {
         } : null}
       />}</PanelBoundary>}
       {draftError && <p role="alert">{draftError}</p>}
-      {linkBlockedBanner}
       {updateBanner}
 
       <ConversationSupport compact={automationCompact}>
@@ -1991,7 +2096,9 @@ export function ChatPanel(props: Props) {
               <p className="hp-rail-lesson-note">안내를 읽은 것만으로 이 단계가 끝나지는 않습니다. 직접 만들고 확인한 기록이 남아야 합니다.</p>
             </details>
             <LessonStepPanel lesson={lesson} step={step} rehearsal={config.profile!.rehearsal} busy={streaming} post={postToHost}
-              work={lessonWork?.sha256 === lesson.sha256 ? lessonWork.work : {}} rehearsalState={rehearsalResult} />
+              seat={collapseSeat({ activityId: config.profile?.activity_id, entryId: config.lessonCapabilityEntry?.id, localActivityId: config.activity?.id })}
+              work={lessonWork?.sha256 === lesson.sha256 ? lessonWork.work : {}} rehearsalState={rehearsalResult}
+              canReport={!props.instructor && !config.profile?.rehearsal && !!inbox?.run && !inbox.offline && !inbox.ended && inbox.reports === true} />
             {/* #751 F4 — a learner self-report for the current step, separate from region D's task completion gate. */}
             <p className="hp-rail-step-report">
               <button type="button" className="hp-cta-quiet hps-lesson-done" aria-pressed={lessonSteps[step.id] === 'submitted'} disabled={lessonSteps[step.id] === 'submitted'} onClick={() => { postToHost({ type: 'lessonStep', stepId: step.id, status: 'submitted' }); setLessonSteps(prev => ({ ...prev, [step.id]: 'submitted' })); }}>{lessonSteps[step.id] === 'submitted' ? '마쳤다고 표시함 · 강사 확인 전' : '이 단계를 마쳤어요'}</button>
@@ -2003,11 +2110,11 @@ export function ChatPanel(props: Props) {
       {/* #751 U2 — instructor notices/materials: the coach rail's "강사 메시지" kind (SX-06), outside the message stream
           (SX-05), closed by default, no Primary (SX-04). Drawn with or without a lesson. */}
       {/* CGP-AGENT-R-003 — what the AI can do on this seat. Same rail, closed by default, no Primary. */}
-      {!props.instructor && !entryOpen && config?.aiCapabilities && <PanelBoundary panel="ai-can-do"><AiCanDo items={config.aiCapabilities} solo={audience === 'solo'} /></PanelBoundary>}
+      {!props.instructor && !entryOpen && !compactLayout && config?.aiCapabilities && <PanelBoundary panel="ai-can-do"><AiCanDo items={config.aiCapabilities} solo={audience === 'solo'} /></PanelBoundary>}
       <PanelBoundary panel="instructor-inbox"><InstructorInbox inbox={inbox} post={postToHost} promptImport={{ onImport: importPrompt, onUndo: undoImport, disabled: frozen, draft, last: lastImport, note: importNote }} /></PanelBoundary>
       {/* CGP-KNOW-R-003 — the activity's 자료 list. Same rail, closed by default, no Primary; only with the file-attach gate.
           CGP-KNOW-R-002: a task workspace draws it as the activity home's 자료 view instead (classroom seats keep it here). */}
-      {!props.instructor && config?.materials && !materialsHome && <PanelBoundary panel="materials"><MaterialsPanel /></PanelBoundary>}
+      {!props.instructor && config?.materials && !materialsHome && !compactLayout && <PanelBoundary panel="materials"><MaterialsPanel /></PanelBoundary>}
       {/* #751 native help — the learner's own request to the instructor of this class. Same rail, closed by default, no Primary. */}
       {/* #1298 — hidden for instructor mode; instructor has no student help-request surface. */}
       {!props.instructor && classroomPanels.help && <PanelBoundary panel="help-request"><HelpRequest view={help} post={postToHost} prefill={helpPrefill} onPrefillUsed={() => setHelpPrefill(null)} /></PanelBoundary>}
@@ -2096,11 +2203,11 @@ export function ChatPanel(props: Props) {
 
         {/* CGP-CHAT-R-008: code-block wrap choices are scoped to this conversation. */}
         <CodeBlockScope root id={`${activityId ?? ""}/${taskId ?? ""}`}>
-        {shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
+        {(() => { const folded = foldPreviewIntoReceipts(shown.items); return shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
           {i === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
           {i === trimAt && <ContextNote text={CONTEXT_TRIM_NOTE} />}
           {dividers.has(m.id) && <StepDivider id={m.id} label={stepDividerLabel(dividers.get(m.id)!)} />}
-          {(m.elapsedTurn || m.activity) && m.role === "system" && !m.content ? null : m.role === "tool" && m.tool?.state === "error" && storedDenialNotice(m.tool.label) ? (
+          {(m.elapsedTurn || m.activity || m.stopped) && m.role === "system" && !m.content ? null : folded.hidden.has(m.id) ? null : m.role === "tool" && m.tool?.state === "error" && storedDenialNotice(m.tool.label) ? (
             <ToolLine message={m} onReport={props.onReportProblem} />
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
@@ -2129,18 +2236,13 @@ export function ChatPanel(props: Props) {
               onRunCode={props.onRunCode}
               onRetry={(prompt, source) => { sendWhenOnline(() => props.onRetry(prompt, source), 'press'); }}
               personal={personalWorkspace}
+              nextStepsMode={compactLayout && m.role === "assistant" ? (streaming && m.id === streamingId ? "streaming" : nextStepChips && m.id === lastSpoken?.id ? "strip" : undefined) : undefined}
               isLatest={m.id === latestAssistantId}
               freeSeat={!!config?.activity?.free}
-              onPickReply={personalWorkspace && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer, false) : undefined}
+              onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer) : undefined}
+              onSendReply={(answer) => handleReplyChoiceSend(answer)}
               onWriteReply={() => textareaRef.current?.focus({ preventScroll: true })}
               replyTyping={composing || draft.length > 0}
-              replySelectionValid={lastReplyChoice.current?.messageId === m.id}
-              onSubmitReply={(answer) => {
-                const owned = lastReplyChoice.current;
-                const latest = messages.filter(message => message.role !== 'tool').at(-1);
-                if (!personalWorkspace || frozen || latest?.id !== m.id || owned?.messageId !== m.id || owned.answer !== answer) return false;
-                return submit();
-              }}
               pager={shown.pagers[m.id]}
               onPage={(key, index) => setVersionChoice((all) => ({ ...all, [key]: index }))}
               onEdit={m.id === editableId ? () => { setEditingId(m.id); setInlineEdit(current => current?.messageId === m.id ? current : {messageId:m.id,text:m.content,images:m.images ?? []}); } : undefined}
@@ -2156,15 +2258,17 @@ export function ChatPanel(props: Props) {
               onToWiki={wikiTargets?.has(m.id) && props.onAnswerToWiki ? () => props.onAnswerToWiki?.(m.id) : undefined}
               quotable={m.role === 'assistant' && !(streaming && m.id === streamingId)}
               quoteAction={answerQuote?.messageId === m.id && m.role === 'assistant' && !(streaming && m.id === streamingId) ? <QuoteAction quote={answerQuote} disabled={composing} onQuote={quoteAnswer} onDismiss={dismissQuote} /> : undefined}
-              elapsed={m.elapsedTurn ? <ElapsedReceipt message={m} inline /> : undefined}
+              elapsed={m.elapsedTurn ? <ElapsedReceipt message={m} inline preview={folded.receipts.has(m.id)} /> : undefined}
               memoryUse={!props.instructor && m.role === "assistant" && !(streaming && m.id === streamingId) ? props.memoryUse?.[m.id] : undefined}
             />
           )}
-          {m.elapsedTurn && !answerActionRowShown(m, personalWorkspace, streaming && m.id === streamingId) && <ElapsedReceipt message={m} />}
+          {m.elapsedTurn && !(m.stopped && !m.content) && !answerActionRowShown(m, personalWorkspace, streaming && m.id === streamingId) && <ElapsedReceipt message={m} preview={folded.receipts.has(m.id)} />}
+          {m.stopped && !(streaming && m.id === streamingId) && <p className="hps-stop-note" role="status">여기서 멈췄어요</p>}
           {!streaming && accuracyOffer?.messageId === m.id && m.role === 'assistant' && <AccuracyEducation key={`accuracy-${m.id}`} answer={m.content}
             onDismiss={() => postToHost({ type: 'accuracyEducationDismiss', messageId: m.id })} />}
           {steerMarkAfter(m.id)}
-          {!props.instructor && pageCards.get(m.id) && <PanelBoundary panel="page-card">{() => {
+          {/* Compact classroom layout: the changed-page card is not drawn at all. */}
+          {!props.instructor && !compactLayout && pageCards.get(m.id) && <PanelBoundary panel="page-card">{() => {
             const card = pageCards.get(m.id)!;
             return <PageCard view={card} onOpen={(path) => postToHost({ type: "pageCardOpen", turnId: card.turnId, path })} onReveal={(path) => postToHost({ type: "pageCardReveal", turnId: card.turnId, path })} />;
           }}</PanelBoundary>}
@@ -2183,7 +2287,7 @@ export function ChatPanel(props: Props) {
             </div>;
           })()}
           {lessonLines.after.get(m.id)?.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
-          </Fragment>}</TurnBoundary>)}
+          </Fragment>}</TurnBoundary>); })()}
         {shown.items.length === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         {lessonLines.bottom.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         </CodeBlockScope>
@@ -2203,9 +2307,18 @@ export function ChatPanel(props: Props) {
             {(() => { const notice = splitLeadingGlyph(props.pageNotice); return <>{notice.glyph && <><ChatIcon kind={glyphIconKind(notice.glyph)} size={16} /> </>}{notice.text}</>; })()}
           </div>
         )}
+        {/* CGP-ART-R-023 (REQ-ART-23 (2)) — the notice's one quiet action, outside its polite region so the region reads only the
+            sentence. The host decides which file it shows and checks it again before the OS call. */}
+        {props.pageNotice && props.pageNoticeAction?.kind === "deckPdfReveal" && (
+          <div className="hps-page-notice-actions">
+            <button type="button" className="hp-cta-quiet" data-page-notice-action="deckPdfReveal"
+              aria-label={`${props.pageNoticeAction.label}: ${props.pageNoticeAction.name}`}
+              onClick={() => postToHost({ type: "deckPdfReveal" })}>{props.pageNoticeAction.label}</button>
+          </div>
+        )}
 
         {/* CGP-KNOW-R-003 — the 자료 selected for the next message, each removable before Send. */}
-        {!props.instructor && config?.materials && <MaterialsChips />}
+        {!props.instructor && config?.materials && !compactLayout && <MaterialsChips />}
 
         {(props.annotationsEnabled || !!props.annotations?.length) && <AnnotationTray key={`${config?.activity?.id ?? ""}/${config?.taskWorkspace?.activeTaskId ?? ""}`} annotations={props.annotations ?? []} onAction={props.onAnnotationAction!} />}
         {/* CR-09 — exactly what goes to the coach with the next message, removable before sending. */}
@@ -2264,12 +2377,13 @@ export function ChatPanel(props: Props) {
         )}
 
         {/* CGP-ART-R-020 — what the AI did in this task, from its tool events only. */}
-        <PanelBoundary panel="task-activity"><TaskActivity
+        {/* Compact classroom layout: the "AI가 한 일" panel is not drawn at all. */}
+        {!compactLayout && <PanelBoundary panel="task-activity"><TaskActivity
           summary={taskActivity}
           reviewPaths={new Set(!props.instructor && turnReview?.state === "open" ? [...turnReview.added, ...turnReview.changed] : [])}
           onShowReview={(path) => { if (turnReview) setReviewFocus((f) => ({ path, seq: (f?.seq ?? 0) + 1, turnId: turnReview.turnId })); }}
           onSavePdf={(path) => postToHost({ type: "savePagePdf", path })}
-        /></PanelBoundary>
+        /></PanelBoundary>}
 
         {/* AE-15 / CGP-ART-R-002 — review of what the last turn changed in the work folder. Never auto-dismissed. */}
         {!props.instructor && turnReview && (
@@ -2309,15 +2423,20 @@ export function ChatPanel(props: Props) {
             label="이어서 이런 것도 해볼래요?"
           />
         )}
+        {nextStepChips && <NextStepChips steps={nextStepChips.steps} onPick={text => handleChip({ style: "good", text })} />}
 
         {error && props.safetyNotice ? (
           <SafetyNotice view={props.safetyNotice} onDismiss={() => recoverToComposer(props.onDismissError)} />
-        ) : statusScreen ? null : error && (
+        ) : statusScreen ? null : outageNotice ? (
+          <div className="hps-outage-line" role="status" data-testid="activity-outage-line">서비스가 바쁘거나 연결되지 않아요. 보내면 다시 시도해요.</div>
+        ) : error && (
           <ErrorBanner
+            inlineRetry={retryInline}
             message={error}
             requestId={props.errorRequestId}
             runbookUrl={props.errorRunbookUrl}
-            canRetry={props.canRetryLast && recovered.length === 0}
+            // UX W4: a retryable failed turn keeps its own 다시 시도 even while a kept message waits below.
+            canRetry={props.canRetryLast && (retryInline || recovered.length === 0)}
             onRetry={() => { if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return; } recoverToComposer(() => { sendWhenOnline(props.onRetryLast, 'press'); }); }}
             onDismiss={() => recoverToComposer(props.onDismissError)}
             onReport={() => props.onReportProblem("error")}
@@ -2340,8 +2459,14 @@ export function ChatPanel(props: Props) {
       )}
 
       <AddonScope api={addonApi}>
+      <MaterialsScope enabled={compactLayout && !!config?.materials}>
       <footer className="hps-input-area">
-      {!props.instructor && <VoiceConversationControl config={config} turn={{ get ready() { return voiceReady && !dictationBusyRef.current; }, interrupted: voiceInterrupted, submit: submitVoice }} onActive={reportVoiceActive} />}
+      {/* #4464(a) — a rehearsal report that was not sent: the reason sits above the input, where the learner looks. Rehearsal seat only. */}
+      <RehearsalRejectLine seat={config?.rehearsalSeat === true} result={rehearsalResult} onClose={() => setRehearsalResult(null)} />
+      {!props.instructor && <VoiceConversationControl config={config} turn={{ get ready() { return voiceReady && !dictationBusyRef.current; }, interrupted: voiceInterrupted, submit: submitVoice, get blockedReason() { return dictationBusy || dictationBusyRef.current ? CONVERSATION_BLOCKED_BY_DICTATION : null; } }} onActive={reportVoiceActive} />}
+      {!props.instructor && <VoiceTip config={config} taskEmpty={messages.length === 0} />}
+      {/* CGP-VOICE-R-018 — the optional start and end sounds of dictation and the conversation; draws nothing. */}
+      {!props.instructor && <VoiceEarcons on={config?.voiceSounds === true} />}
 
         {props.questionPanel && !questionVisible && <button type="button" className="hps-question-return" onClick={() => {
           questionRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
@@ -2354,6 +2479,8 @@ export function ChatPanel(props: Props) {
         {/* CGP-AGENT-D-026: the 느려요 기록 pill; renders nothing unless the host says a recording runs. */}
         <PerfTracePill />
         {lowDisk && <LowDiskBar notice={lowDisk} />}
+        {/* CGP-AGENT-R-031: renders nothing unless the Service reads busy; never holds a send. */}
+        {busyBannerShown(serviceBusy, busyDismissed) && <BusyBanner onDismiss={() => { setBusyDismissed(true); postToHost({ type: "serviceStatusDismiss" }); textareaRef.current?.focus({ preventScroll: true }); }} />}
         {/* CGP-KNOW-R-031: the one-time memory notice; renders nothing unless the host says it is due here. */}
         {!props.instructor && <MemoryNotice scopeKey={JSON.stringify([activityId, taskId])} streaming={streaming} onDone={() => textareaRef.current?.focus({ preventScroll: true })} />}
         {props.refusal && <RefusalBanner onDismiss={() => {
@@ -2363,6 +2490,7 @@ export function ChatPanel(props: Props) {
         {props.pageAttachment && <PageAttachment attachment={props.pageAttachment} onRemove={props.onRemovePageAttachment ? removePageAttachment : undefined} />}
         {/* DEC-30 step 3: starters insert into the draft (a manual draft is kept) and never send. */}
         {lessonStarters.length > 0 && <LessonStarters starters={lessonStarters} onPick={text => handleReplyChoice(text)} disabled={streaming || frozen || unavailable || !!props.sendLocked || !!props.sendPending} />}
+        {skillCards.length > 0 && <SkillShelf cards={skillCards} onTry={text => handleReplyChoice(text)} disabled={streaming || frozen || unavailable || !!props.sendLocked || !!props.sendPending} />}
         {/* CGP-KNOW-R-020: failure rows live in the footer (never inside the shrinking message list), so the reason stays readable. */}
         <AttachmentFailures items={attachmentSend.failures} retry={attachmentSend.retry} remove={id=>{
           const file=attachmentSend.remove(id);
@@ -2372,10 +2500,11 @@ export function ChatPanel(props: Props) {
         <AttachmentFailures items={attachmentFailures.items} retry={attachmentFailures.retry} remove={attachmentFailures.remove} />
         {/* Personal chat (#1763, REQ-STUDIO-CHAT-DETAIL): model, thinking depth and usage live in the
             settings dialog; only an access problem shows a recovery entry here. Classroom keeps its rows. */}
-        {!personalWorkspace && <ConversationSettings compact={automationCompact} required={requiresFundingSelection(config)} questionId={props.questionId}>
-          <ModelControl config={config} streaming={streaming} />
+        {!personalWorkspace && <ConversationSettings compact={automationCompact} required={requiresFundingSelection(config)} questionId={props.questionId} usage={footerUsagePanel}>
+          {/* Compact classroom layout: the model control (select and its note) is not drawn at all. */}
+          {!compactLayout && <ModelControl config={config} streaming={streaming} />}
           <EffortControl config={config} post={postToHost} />
-          <AccessControl config={config} streaming={streaming} post={postToHost} collapseKey={props.questionId} embedded={automationCompact} /></ConversationSettings>}
+          {footerUsagePanel && <AccessControl config={config} streaming={streaming} post={postToHost} collapseKey={props.questionId} embedded={automationCompact} />}</ConversationSettings>}
         {personalWorkspace && accessNeedsAttention && <div className="hps-notice-caution hps-access-attention" role="status">
           <span>이용권 상태를 확인해 주세요.</span><button type="button" onClick={() => openPreferences(true)}>이용권 확인</button>
         </div>}
@@ -2416,7 +2545,8 @@ export function ChatPanel(props: Props) {
           {recovered.map((request, index) => <div className="hps-queued hps-recovered" role="status" aria-live="polite" key={index}>
             <span className="hps-queued-label">보내지 못한 메시지{request.toolMode === 'web-search' ? ' · 웹 검색' : ''}{request.images.length ? ` · 사진 ${request.images.length}장` : ''}</span>
             <span className="hps-queued-text" data-hp-tooltip={request.text}>{request.text}</span>
-            <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || unavailable || props.sendLocked} onClick={() => retryRecovered(request)}>다시 보내기</button>
+            {/* UX W4: while a failed turn offers 다시 시도, it is the one retry on screen; the kept message's comes back after. */}
+            {!retryInline && <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || unavailable || props.sendLocked} onClick={() => retryRecovered(request)}>다시 보내기</button>}
             <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || props.sendLocked} onClick={() => editRecovered(request)}>수정하기</button>
             {discardRequest === request ? <span className="hps-recovery-confirm" role="group" aria-label="메시지 삭제 확인" onKeyDown={event => {if(event.key === 'Escape' && !imeComposing(event)){event.preventDefault();setDiscardRequest(null);textareaRef.current?.focus({preventScroll:true});}}}>
               <span>이 메시지와 사진을 삭제할까요?</span>
@@ -2460,13 +2590,25 @@ export function ChatPanel(props: Props) {
           requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
         }} />}
         {/* CGP-CHAT-R-021 — at most one tip, from the served step's Chalk-authored hint only. Hidden while a turn runs. */}
-        {lessonTip && !streaming && !props.sendPending && !dismissedTips.includes(lessonTip.key) && <PanelBoundary panel="lesson-tip">{() => <LessonTip
+        {/* CGP-SHELL-R-019 — 팁 그만 보기 hides only this row (never the lesson's steps, instructions or mission header). */}
+        {(tipsOffNote || (lessonTip && config?.lessonTips === false && !dismissedTips.includes(lessonTip.key))) && !streaming && !props.sendPending && <div ref={tipsResumeRef}><LessonTipsOffNote announce={tipsOffNote} onResume={() => {
+          setTipsOffNote(false);
+          postToHost({ type: "setLessonTips", on: true });
+          requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+        }} /></div>}
+        {lessonTip && config?.lessonTips !== false && !tipsOffNote && !streaming && !props.sendPending && !dismissedTips.includes(lessonTip.key) && <PanelBoundary panel="lesson-tip">{() => <LessonTip
           tip={lessonTip}
           disabled={frozen || unavailable || !!props.sendLocked || folderMissing}
           onUse={() => {
             if (streaming || frozen || unavailable || props.sendLocked || props.sendPending || folderMissing) return;
             setDraft(current => prefillWithTip(current, lessonTip.text));
             requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+          }}
+          onStopTips={() => {
+            setTipsOffNote(true);
+            postToHost({ type: "setLessonTips", on: false });
+            // Focus moves to the note's 다시 켜기, so the way back is one key press away.
+            requestAnimationFrame(() => tipsResumeRef.current?.querySelector("button")?.focus({ preventScroll: true }));
           }}
           onDismiss={() => {
             const next = withDismissed(dismissedTips, lessonTip.key);
@@ -2534,13 +2676,19 @@ export function ChatPanel(props: Props) {
           onExport={() => postToHost({type:'activityLocalFile',action:'export'})}
           onTakeaway={props.config?.workTakeawayEnabled ? () => postToHost({type:'workTakeaway'}) : undefined}
           onRecover={() => { props.onDismissError(); postToHost({type:'refreshAccess'}); }}
-          onSupport={props.onReportProblem} onToken={() => postToHost({type:'setToken'})}>
+          onSupport={props.onReportProblem} onToken={() => postToHost({type:'setToken'})}
+          request={config && <BudgetRequestCard config={config} post={postToHost} />}>
         </ActivityStatus>}
+        {/* CGP-SHELL-R-030 — too low to send but not yet out: the same card above the composer (it draws nothing otherwise). */}
+        {!statusScreen && config && <BudgetRequestCard config={config} post={postToHost} />}
         {/* CGP-CHAT-D85 — bottom of the chat pane, directly above the composer. */}
         {planFirst.plan && !streaming && <PlanCard plan={planFirst.plan} />}
+        {!streaming && <QuestOfferCard view={questIntake} />}
+        <QuestCard view={questIntake} />
         {planFirst.switchedOff && <PlanSwitchedOffNotice />}
         <UndoToast scope={undoScope} composer={() => textareaRef.current} />
         {addon && <addon.Notice />}
+        {compactLayout && config?.materials && <MaterialsTags />}
         <div
           className={`hps-input${dragActive ? " hps-input-drag" : ""}`}
           data-expanded={personalWorkspace ? composerExpanded && !folderMissing : undefined}
@@ -2560,9 +2708,9 @@ export function ChatPanel(props: Props) {
             {props.fileAttachment && <FileContextChip file={props.fileAttachment} onRemove={props.onRemoveFileAttachment ? removeFileAttachment : undefined} />}
             {props.fileAttachNotice && <p className="hps-file-attach-notice" role="status" data-testid="file-attach-notice">{props.fileAttachNotice}</p>}
           </div>}
-          {personalWorkspace && !folderMissing && <ComposerTools mode={toolMode} onMode={setToolMode} planFirst={props.instructor || planFirst.available === false ? undefined : { on: planFirst.on, locked: streaming }} webSearch={config?.turnTools?.webSearch} locked={queued !== null || !!props.sendPending} onAttach={imagePasteEnabled || imageFilesEnabled ? () => imagePicker.current?.click() : undefined} onAttachFile={fileAttachShown ? props.onAttachFile : undefined} onSketch={sketchAllowed ? () => setSketchOpen(true) : undefined} />}
+          {personalWorkspace && !folderMissing && <ComposerTools mode={toolMode} onMode={setToolMode} planFirst={props.instructor || planFirst.available === false ? undefined : { on: planFirst.on, locked: streaming }} webSearch={config?.turnTools?.webSearch} locked={queued !== null || !!props.sendPending} onAttach={imagePasteEnabled || imageFilesEnabled ? () => imagePicker.current?.click() : undefined} onAttachFile={fileAttachShown ? props.onAttachFile : undefined} onSketch={sketchAllowed ? () => setSketchOpen(true) : undefined} materials={compactLayout && !!config?.materials} />}
           {/* CGP-CHAT-R-011 — a classroom seat has no tool menu; it gets one with the file item only. */}
-          {!personalWorkspace && (fileAttachShown || sketchAllowed) && <ComposerTools mode={toolMode} onMode={setToolMode} locked={queued !== null || !!props.sendPending} onAttachFile={fileAttachShown ? props.onAttachFile : undefined} onSketch={sketchAllowed ? () => setSketchOpen(true) : undefined} webSearchItem={false} />}
+          {!personalWorkspace && (fileAttachShown || sketchAllowed || (compactLayout && !!config?.materials)) && <ComposerTools mode={toolMode} onMode={setToolMode} locked={queued !== null || !!props.sendPending} onAttachFile={fileAttachShown ? props.onAttachFile : undefined} onSketch={sketchAllowed ? () => setSketchOpen(true) : undefined} webSearchItem={false} materials={compactLayout && !!config?.materials} />}
           {/* CGP-CHAT-D-018: the @ file list floats above the composer card, anchored at the @ that opened it. */}
           {fileMentions.view}
           {personalWorkspace && <input ref={imagePicker} type="file" accept="image/*" multiple hidden aria-label="첨부할 이미지 선택" onChange={event => { const files = [...(event.target.files ?? [])]; if (imageFilesEnabled) stagePhotoFiles(files); else if (imagePasteEnabled) attachImageFiles(files); event.target.value = ''; }} />}
@@ -2703,14 +2851,24 @@ export function ChatPanel(props: Props) {
         <AttachmentFailureNotice items={composerFailures} fallback={props.fileAttachError}/>
         <CopyFeedbackOutlet />
       </footer>
+      </MaterialsScope>
       </AddonScope>
       {sketchOpen && <SketchDialog scope={JSON.stringify([activityId,taskId])} allowed={sketchAllowed} onClose={() => setSketchOpen(false)} onAttach={png => {
         if (!sketchAllowedRef.current || imageCount.current >= MAX_IMAGES) return false;
         imageCount.current++;setPendingImages(previous => [...previous,png]);setImgNote('그림을 작업 폴더의 assets에 저장하고 붙였어요. 보내기를 누르면 함께 보내요.');return true;
       }} />}
       {/* CGP-SHELL-D-028: in the DOM only while the chip has it open (A5 old-profile identity). */}
-      {!personalWorkspace && preferencesOpen && <ChatPreferences open={preferencesOpen} onClose={() => { setPreferencesOpen(false); setPreferencesUsage(false); }} initialFocus=".hps-access > summary" opener={() => preferencesOpener.current}>
+      {!personalWorkspace && preferencesOpen && <ChatPreferences open={preferencesOpen} onClose={() => { setPreferencesOpen(false); setPreferencesUsage(false); }} initialFocus={compactLayout && !preferencesUsage ? undefined : ".hps-access > summary"} opener={() => preferencesOpener.current}>
+        {compactLayout && config?.aiCapabilities && <PanelBoundary panel="ai-can-do"><AiCanDo items={config.aiCapabilities} solo={audience === 'solo'} /></PanelBoundary>}
         <AccessControl key={preferencesUsage ? 'usage' : 'plain'} config={config} streaming={streaming} post={postToHost} defaultOpen={preferencesUsage} />
+        {/* CGP-SHELL-R-019 — the lasting way back after 팁 그만 보기: only where a lesson can show tips, never the instructor console. */}
+        {!props.instructor && !!config.profile?.lesson && <LessonTipsSetting on={config.lessonTips !== false} onChange={(on) => { setTipsOffNote(false); postToHost({ type: "setLessonTips", on }); }} />}
+        {/* CGP-VOICE-R-019 — which microphone dictation records from; drawn only where dictation is served. */}
+        <MicInputSetting />
+        {/* 읽어 주기 목소리 (Jay, 2026-11-16) — which installed Korean voice reads answers; drawn only where read-aloud is served. */}
+        <ReadAloudVoiceSetting chosen={config.readAloudVoice ?? null} />
+        {/* CGP-VOICE-R-018 — this seat's start and end sounds; drawn only where dictation is served. */}
+        {!props.instructor && <VoiceSoundsSetting on={config.voiceSounds === true} onChange={(on) => postToHost({ type: "setVoiceSounds", on })} />}
         {/* CGP-SHELL-R-003 — the update state of a frozen cohort: who decided and until when. Read-only, nothing to press. */}
         {config.updateFreeze && <UpdateFreezeLine until={config.updateFreeze.until} />}
         {/* CGP-SHELL-R-028 — local zip of the work folder and the conversation record; no Service call, so it stays after a pass ends. */}
@@ -2719,6 +2877,8 @@ export function ChatPanel(props: Props) {
         {config.dataDeletion && preferencesOpen && <DataDeletionRequest />}
         <button type="button" className="hps-all-settings hps-open-shortcuts" onClick={openShortcutsFromPreferences}>키보드 단축키</button>
         <button type="button" className="hps-all-settings hps-open-shortcuts hps-open-whats-new" onClick={openWhatsNewFromPreferences}>새로운 기능</button>
+        {/* Compact layout: the header gear opens this dialog, so the app's own settings editor is one press away here. */}
+        {compactLayout && <button type="button" className="hps-all-settings" onClick={() => { setPreferencesOpen(false); setPreferencesUsage(false); props.onSettings(); }}>앱 설정 열기</button>}
       </ChatPreferences>}
       {personalWorkspace && <ChatPreferences open={preferencesOpen} onClose={() => { setPreferencesOpen(false); setPreferencesUsage(false); }} initialFocus={preferencesUsage ? '.hps-access > summary' : undefined}>
         {/* CGP-SHELL-R-013 — the dialog (and its close button) stays; only its content falls back. */}
@@ -2736,12 +2896,21 @@ export function ChatPanel(props: Props) {
             <span>{TEXT_SIZE_LABELS[size]}</span>
           </label>)}
         </fieldset>
+        {/* CGP-VOICE-R-019 — which microphone dictation records from; drawn only where dictation is served, while open. */}
+        <MicInputSetting open={preferencesOpen} />
+        {/* 읽어 주기 목소리 (Jay, 2026-11-16) — drawn only where read-aloud is served, while open. */}
+        <ReadAloudVoiceSetting open={preferencesOpen} chosen={config.readAloudVoice ?? null} />
+        {/* CGP-VOICE-R-018 — this seat's start and end sounds; drawn only where dictation is served, while open. */}
+        {!props.instructor && <VoiceSoundsSetting open={preferencesOpen} on={config.voiceSounds === true} onChange={(on) => postToHost({ type: "setVoiceSounds", on })} />}
         {/* CGP-KNOW-D-022 — the same read-only state line, with the folder, in the settings dialog. */}
         {config.memoryState && <MemoryStateLine folder={config.memoryState.folder} place="settings" />}
         {/* CGP-KNOW-D-023 — "AI가 기억하는 것": the memory items of this activity (one store with the 내 작품 기억 view).
             Mounted while the dialog is open, so each opening reads the store fresh; nothing on a seat without the store. */}
         {preferencesOpen && <MemorySettingsList onOpenTask={taskId => { setPreferencesOpen(false); setPreferencesUsage(false); postToHost({ type: 'taskSelect', id: taskId }); }} />}
+        {/* CGP-KNOW-R-028 — the open task's two memory switches (host-computed; absent without the store or in a temporary task). */}
+        {config.taskMemory && <TaskMemorySwitches view={config.taskMemory} post={postToHost} />}
         {config.learnerNickname && <NicknameSetting key={config.activity?.id ?? ''} saved={config.learnerNickname.value} post={postToHost} />}
+        {compactLayout && config?.aiCapabilities && <PanelBoundary panel="ai-can-do"><AiCanDo items={config.aiCapabilities} solo={audience === 'solo'} /></PanelBoundary>}
         <AccessControl key={preferencesUsage ? 'usage' : 'plain'} config={config} streaming={streaming} post={postToHost} defaultOpen={preferencesUsage} />
         {showsObservationResults(config.profile?.observation) && <PanelBoundary panel="observation"><NativeObservationPanel scope={config.profile!.observation!.scope} coachName={coachName} /></PanelBoundary>}
         {/* CGP-SHELL-R-028 — local zip of the work folder and the conversation record; no Service call, so it stays after a pass ends. */}
@@ -2803,9 +2972,10 @@ function AiCanDo({ items, solo, expanded, onNext }: { items: NonNullable<ChatCon
         <span className="hp-ai-can-do-state">{aiCapabilityState(item)}</span>
       </li>)}
     </ul>
-    {items.some(item => item.on && item.asks === true) && <p className="hp-rail-lesson-note">물어봐요: 확인이 필요한 동작을 하기 전에 허락을 받아요. 이미 허락했거나 확인이 필요 없는 동작은 바로 할 수 있어요.</p>}
+    {items.some(item => item.on && item.key === 'shell') && <p className="hp-rail-lesson-note">{SHELL_PANEL_NOTE}</p>}
+    {items.some(item => item.on && item.asks === true && item.key !== 'shell') && <p className="hp-rail-lesson-note">물어봐요: 확인이 필요한 동작을 하기 전에 허락을 받아요. 이미 허락했거나 확인이 필요 없는 동작은 바로 할 수 있어요.</p>}
     {onNext && <button className="hp-capability-next" type="button" onClick={onNext}>알겠어요</button>}
-    <p className="hp-rail-lesson-note">{solo ? '지금 쓰는 체험·이용권에서 정해진 범위예요.' : '수업 설정이 정한 범위예요. 바꾸려면 선생님께 이야기해 주세요.'}</p>
+    <p className="hp-rail-lesson-note">{solo ? '지금 연결된 활동에서 정해진 범위예요.' : '수업 설정이 정한 범위예요. 바꾸려면 선생님께 이야기해 주세요.'}</p>
   </details>;
 }
 
@@ -3195,13 +3365,85 @@ function MemoryStateLine({ folder, place, temporary }: { folder: string; place: 
     // Two items of the header row (the wrapper is display: contents): the state with its scope never shrinks or cuts, the
     // folder yields first and is visually hidden on a narrow header (screen readers still read it; the tooltip names it).
     ? <span className="hps-memory-now" data-testid="memory-state-header">
-        <span className="hps-memory-now-state" data-hp-tooltip={temporary ? `${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}` : MEMORY_SCOPE_SENTENCE}><span className="hps-memory-now-on">{MEMORY_STATE_LABEL}</span><span className="hps-memory-now-scope">{' · '}{MEMORY_SCOPE_HEADER}</span>{temporary && <span className="hps-memory-now-temp" data-testid="memory-temporary-note"><span className="hps-memory-now-temp-sep">{' · '}</span>{MEMORY_TEMPORARY_NOTE}</span>}</span><span className="hps-memory-now-folder" data-hp-tooltip={MEMORY_SCOPE_SENTENCE}>{' · '}<code dir="ltr">{folder}</code></span><span className="hps-sr-only" data-testid="memory-scope-sentence">{' '}{MEMORY_SCOPE_SENTENCE}{temporary && ` ${MEMORY_TEMPORARY_SENTENCE}`}</span>
+        <span className="hps-memory-now-state" data-hp-tooltip={temporary ? `${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}` : MEMORY_SCOPE_SENTENCE}><span className="hps-memory-now-on">{MEMORY_STATE_LABEL}</span>{' '}<span className="hps-memory-now-scope">{'· '}{MEMORY_SCOPE_HEADER}</span>{temporary && <span className="hps-memory-now-temp" data-testid="memory-temporary-note"><span className="hps-memory-now-temp-sep">{' · '}</span>{MEMORY_TEMPORARY_NOTE}</span>}</span><span className="hps-memory-now-folder" data-hp-tooltip={MEMORY_SCOPE_SENTENCE}>{' · '}<code dir="ltr">{folder}</code></span><span className="hps-sr-only" data-testid="memory-scope-sentence">{' '}{MEMORY_SCOPE_SENTENCE}{temporary && ` ${MEMORY_TEMPORARY_SENTENCE}`}</span>
       </span>
     : <p className="hps-memory-state-setting" data-testid="memory-state-settings">{MEMORY_STATE_LABEL} · {MEMORY_SCOPE_HEADER} · <code dir="ltr">{folder}</code></p>;
 }
 
 function ContextNote({ text }: { text: string }) {
   return <div className="hps-context-note" role="note">{text}</div>;
+}
+
+/** #4464(a) — a rehearsal report that was not sent, above the input area. Drawn only on the rehearsal seat and only in the error state. */
+export function RehearsalRejectLine({ seat, result, onClose }: { seat: boolean; result: { state: "sending" | "sent" | "error"; message?: string } | null; onClose: () => void }) {
+  if (!seat || result?.state !== "error") return null;
+  return (
+    <div className="hps-rehearsal-reject" role="alert" data-rehearsal-reject="">
+      <p>{result.message}</p>
+      <button type="button" className="hp-cta-quiet" aria-label="리허설 결과 알림 닫기" onClick={onClose}>닫기</button>
+    </div>
+  );
+}
+
+/** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing. */
+export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void }) {
+  // Hooks run before the early return so the render stays the same without the signal.
+  useSyncExternalStore(subscribeChecklist, checklistVersion, checklistVersion);
+  if (!visible) return null;
+  return (
+    <>
+      <div className="hps-rehearsal-seat" role="status">
+        <span className="hps-rehearsal-seat-label">리허설 중</span>
+        <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
+      </div>
+      {panel?.route ? <RehearsalRoute route={panel.route} /> : null}
+      {panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null}
+    </>
+  );
+}
+
+/** #4102 — 리허설과 수업의 차이: the two model lines, the difference (if any), the minor lines, and the record line. */
+function RehearsalRoute({ route }: { route: NonNullable<RehearsalPanel["route"]> }) {
+  const lines = routeLines(route);
+  return (
+    <div className="hps-rehearsal-route">
+      <p className="hps-rehearsal-route-title">{ROUTE_TITLE}</p>
+      <p>{lines.rehearsal}</p>
+      <p>{lines.lesson}</p>
+      {lines.difference ? <p role="status">{lines.difference}</p> : null}
+      {lines.minor.map((line) => <p key={line}>{line}</p>)}
+      <p>{lines.record}</p>
+    </div>
+  );
+}
+
+/** #4102 — 예상 막힘 점검: one row per expected stuck; 학생 말 넣기 only fills the composer. */
+function RehearsalChecklist({ stucks, onInsert }: { stucks: RehearsalPanel["stucks"]; onInsert?: (text: string) => void }) {
+  if (stucks.length === 0) return <div className="hps-rehearsal-checklist"><p>{CHECKLIST_EMPTY}</p></div>;
+  return (
+    <div className="hps-rehearsal-checklist">
+      <p className="hps-rehearsal-checklist-title">{CHECKLIST_TITLE}</p>
+      {stucks.map((stuck) => <RehearsalCheckRow key={stuck.id} stuck={stuck} onInsert={onInsert} />)}
+    </div>
+  );
+}
+
+function RehearsalCheckRow({ stuck, onInsert }: { stuck: RehearsalPanel["stucks"][number]; onInsert?: (text: string) => void }) {
+  const entry = getChecklistEntry(stuck.id);
+  return (
+    <div className="hps-rehearsal-check-row">
+      <p>{stuck.expected_stuck}</p>
+      <button type="button" className="hp-cta-quiet" onClick={() => onInsert?.(stuck.expected_stuck)}>{INSERT_BUTTON}</button>
+      <button type="button" className="hp-cta-quiet" aria-pressed={entry?.verdict === "fits"}
+        onClick={() => setChecklistVerdict(stuck.id, entry?.verdict === "fits" ? undefined : "fits")}>{VERDICT_FITS}</button>
+      <button type="button" className="hp-cta-quiet" aria-pressed={entry?.verdict === "fix"}
+        onClick={() => setChecklistVerdict(stuck.id, entry?.verdict === "fix" ? undefined : "fix")}>{VERDICT_FIX}</button>
+      {entry?.verdict === "fix" ? (
+        <textarea aria-label={NOTE_HINT} placeholder={NOTE_HINT} rows={2} maxLength={REHEARSAL_CHECKLIST_NOTE_MAX} value={entry.note ?? ""}
+          onChange={(e) => setChecklistNote(stuck.id, e.target.value)} />
+      ) : null}
+    </div>
+  );
 }
 
 export function ToolLine({ message, onReport }: { message: ChatMessage; onReport: () => void }) {
@@ -3262,13 +3504,31 @@ function answerActionRowShown(message: ChatMessage, personal: boolean, isStreami
   return personal && message.role === 'assistant' && !isStreamingThis && !!message.content.trim();
 }
 
+const PREVIEW_OPENED = '미리보기를 열었어요';
+
+/** REQ-0518 — a finished "미리보기를 열었어요" line folds into the same turn's elapsed receipt. Scanning
+ * from the end, a turn is the run back to the previous question; a line with no receipt in its turn
+ * (a saved history that never observed the time) stays where it is. */
+function foldPreviewIntoReceipts(items: ChatMessage[]): { hidden: Set<string>; receipts: Set<string> } {
+  const hidden = new Set<string>(), receipts = new Set<string>();
+  let receiptId: string | null = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const m = items[i];
+    if (m.role === 'user') { receiptId = null; continue; }
+    if (m.elapsedTurn && elapsedWorkLabel(m.elapsedTurn.ms, m.elapsedTurn.outcome)) receiptId = m.id;
+    if (receiptId && m.role === 'tool' && m.tool?.state === 'done' && stripLeadingGlyph(m.tool.label).trim() === PREVIEW_OPENED) { hidden.add(m.id); receipts.add(receiptId); }
+  }
+  return { hidden, receipts };
+}
+
 /** CGP-CHAT-R-015 / CGP-CHAT-D-015: observed terminal time, secondary text. `inline` = trailing item
  * of the answer action row; otherwise the receipt is the turn's own status line. */
-function ElapsedReceipt({ message, inline = false }: { message: ChatMessage; inline?: boolean }) {
+function ElapsedReceipt({ message, inline = false, preview = false }: { message: ChatMessage; inline?: boolean; /** REQ-0518 — the turn opened the preview: say so in this line, not in a line of its own. */ preview?: boolean }) {
   const receipt = message.elapsedTurn;
   if (!receipt) return null;
-  const text = `${elapsedWorkLabel(receipt.ms, receipt.outcome) ?? ''}${message.role === 'system' && !message.content ? ' · 답변 없음' : ''}`;
-  if (!text) return null;
+  const work = elapsedWorkLabel(receipt.ms, receipt.outcome) ?? '';
+  const text = `${preview && work ? `${PREVIEW_OPENED} · ` : ''}${work}${message.role === 'system' && !message.content ? ' · 답변 없음' : ''}`;
+  if (!work) return null;
   return inline ? <span className="hps-turn-elapsed hps-turn-elapsed-inline" role="status">{text}</span> : <p className="hps-turn-elapsed" role="status">{text}</p>;
 }
 
@@ -3285,13 +3545,13 @@ function MessageItem({
   onRunCode,
   onRetry,
   personal = false,
+  nextStepsMode,
   isLatest = false,
   freeSeat = false,
   onPickReply,
+  onSendReply,
   onWriteReply,
-  onSubmitReply,
   replyTyping,
-  replySelectionValid,
   pager,
   onPage,
   onEdit,
@@ -3325,6 +3585,8 @@ function MessageItem({
   onRunCode: (html: string) => void;
   onRetry: (prompt: string, source?: ChatMessage) => void;
   personal?: boolean;
+  /** Compact layout: "strip" cuts the trailing 다음에 해볼 만한 것 block from this answer (its steps are drawn as chips); "streaming" hides a block that is still arriving. */
+  nextStepsMode?: "strip" | "streaming";
   /** Personal chat: retry is offered on the latest coach answer only (the ChatGPT/Claude pattern). */
   isLatest?: boolean;
   /**
@@ -3332,11 +3594,13 @@ function MessageItem({
    * a "refresh-looking" control would silently spend one of the ten free turns.
    */
   freeSeat?: boolean;
+  /** Pencil on a question option: its text goes into the composer. Present only while the card may be used. */
   onPickReply?: (answer: string) => void;
+  /** Click or Enter on a question option: sends its text; false means it did not go out. */
+  onSendReply?: (answer: string) => boolean;
+  /** "직접 입력": focus the composer. */
   onWriteReply?: () => void;
-  onSubmitReply?: (answer: string) => boolean;
   replyTyping?: boolean;
-  replySelectionValid?: boolean;
   /** CGP-CHAT-R-002 — this user line has earlier/later versions. */
   pager?: Pager;
   onPage?: (key: string, index: number) => void;
@@ -3374,6 +3638,29 @@ function MessageItem({
     message.content.length > 0 &&
     (!personal || (isLatest && !freeSeat));
   const retryPrompt = canRetry ? userPromptBefore(messages, message.id) : null;
+  // A lesson answer's header actions (Run · 다시 받기 · extras).
+  const headerActions = <>
+        {renderable && (
+          <button
+            className="hps-msg-run"
+            onClick={() => onRunCode(renderable)}
+            data-hp-tooltip="미리보기 패널에서 실행"
+          >
+            <ChatIcon kind="play" size={16} /> Run
+          </button>
+        )}
+        {retryPrompt && (
+          <button
+            className="hps-msg-retry"
+            onClick={() => onRetry(retryPrompt.content, retryPrompt)}
+            data-hp-tooltip="다른 방식으로 한 번 더 만들기"
+            aria-label="다른 방식으로 한 번 더 만들기"
+          >
+            <ChatIcon kind="retry" size={16} />
+          </button>
+        )}
+        {!isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
+  </>;
 
   return (
     // CGP-CHAT-R-026 — data-message-id is the task-search jump target.
@@ -3387,26 +3674,10 @@ function MessageItem({
         {/* Personal chat: the speaker is read out, not drawn — the bubble and the column already
             say who is speaking, and a label on some turns but not others read as inconsistent. */}
         <span>{message.role === "user" ? "나" : message.assistantName ?? coachName}</span>
-        {!personal && renderable && (
-          <button
-            className="hps-msg-run"
-            onClick={() => onRunCode(renderable)}
-            data-hp-tooltip="미리보기 패널에서 실행"
-          >
-            <ChatIcon kind="play" size={16} /> Run
-          </button>
-        )}
-        {!personal && retryPrompt && (
-          <button
-            className="hps-msg-retry"
-            onClick={() => onRetry(retryPrompt.content, retryPrompt)}
-            data-hp-tooltip="다른 방식으로 한 번 더 만들기"
-            aria-label="다른 방식으로 한 번 더 만들기"
-          >
-            <ChatIcon kind="retry" size={16} />
-          </button>
-        )}
-        {!personal && message.role === "assistant" && !isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
+        {/* REQ-0518 — a lesson answer's actions sit in this header: on an older reply they are drawn only on
+            hover or focus, like the personal action row; they stay in the tab order and the accessibility tree.
+            Only an older reply gets the wrapper: the latest reply's header is drawn exactly as before. */}
+        {!personal && message.role === "assistant" && (isLatest ? headerActions : <div className="hps-msg-role-actions hps-answer-actions-quiet">{headerActions}</div>)}
       </div>
       {personal && message.role === 'user' && message.toolMode === 'web-search' && <span className="hps-user-tool"><ChatIcon kind="globe" /> 웹 검색 요청</span>}
       {message.role === 'user' && editing && onCancelEdit && onSaveEdit ? <EditPrompt
@@ -3415,8 +3686,8 @@ function MessageItem({
         onChange={onEditChange}
         revertNote={revertNote}
         onCancel={onCancelEdit}
-        onSave={onSaveEdit} /> : <div className={`hps-msg-body${question && onPickReply && onWriteReply ? " hps-msg-question" : ""}`} {...(quotable ? { [QUOTE_SCOPE_ATTR]: message.id } : {})}>
-        {question && onPickReply && onWriteReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onPick={onPickReply} onWrite={onWriteReply} onSubmit={onSubmitReply} typing={replyTyping} selectionValid={replySelectionValid} /></CodeBlockScope> : message.role === "assistant" ? (
+        onSave={onSaveEdit} /> : <div className={`hps-msg-body${question && onPickReply && onSendReply ? " hps-msg-question" : ""}`} {...(quotable ? { [QUOTE_SCOPE_ATTR]: message.id } : {})}>
+        {question && onPickReply && onSendReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onEdit={onPickReply} onSend={onSendReply} onWrite={() => onWriteReply?.()} typing={replyTyping} /></CodeBlockScope> : message.role === "assistant" ? (
           <AssistantContent
             content={message.content}
             streaming={isStreamingThis}
@@ -3425,6 +3696,7 @@ function MessageItem({
             hasActivity={hasActivity}
             personal={personal}
             messageId={message.id}
+            nextStepsMode={nextStepsMode}
           />
         ) : (
           <>
@@ -3452,6 +3724,7 @@ function MessageItem({
       {/* Merge of #1814 polish and #1763: one ghost row (copy · preview · ask again), retry on the
           latest answer only and never on a free seat. */}
       {answerActionRowShown(message, personal, isStreamingThis) && <CopyAnswer
+        latest={isLatest}
         memory={memoryUse ? <MemoryUseChip messageId={message.id} count={memoryUse} /> : undefined}
         content={message.content}
         answerId={message.id}
@@ -3547,6 +3820,7 @@ function AssistantContent({
   hasActivity = false,
   personal = false,
   messageId,
+  nextStepsMode,
 }: {
   content: string;
   streaming: boolean;
@@ -3557,8 +3831,17 @@ function AssistantContent({
   personal?: boolean;
   /** CGP-CHAT-R-008: scopes this answer's code-block wrap choices. */
   messageId?: string;
+  /** Compact layout: cut a trailing next-steps block out of what is drawn ("strip": finished, drawn as chips; "streaming": still arriving). */
+  nextStepsMode?: "strip" | "streaming";
 }) {
-  const segments = useMemo(() => splitFences(content), [content]);
+  const shown = useMemo(() => {
+    if (!nextStepsMode) return content;
+    if (nextStepsMode === "streaming") return nextStepsBody(content, true);
+    // A reply that is nothing but the block keeps it: an empty bubble would hide what the coach said.
+    const block = nextSteps(content);
+    return block && block.body.trim() ? block.body : content;
+  }, [content, nextStepsMode]);
+  const segments = useMemo(() => splitFences(shown), [shown]);
   const hasOpenFence = segments.some((s) => s.type === "code-open");
 
   if (content.length === 0) {
@@ -3660,6 +3943,7 @@ function splitFences(content: string): FenceSeg[] {
 }
 
 function ErrorBanner({
+  inlineRetry = false,
   message,
   requestId,
   runbookUrl,
@@ -3670,6 +3954,8 @@ function ErrorBanner({
   onDiagnose,
   audience = "classroom",
 }: {
+  /** UX W4 — the host marked this failure retryable: the banner is the failed turn and holds 다시 시도. */
+  inlineRetry?: boolean;
   message: string;
   requestId: string | null;
   runbookUrl: string | null;
@@ -3683,14 +3969,23 @@ function ErrorBanner({
   // Spot common transport-layer signals so the framing is honest about the
   // recovery path. We don't try to classify perfectly — just enough to pick
   // between "연결 끊김" (worth retrying) and "토큰/세션 문제" (go to the instructor).
-  const { icon, title, tone } = errorBannerPresentation(message);
+  const { icon, title, tone, retryAfterSeconds } = errorBannerPresentation(message);
+  // A busy server: a short countdown before trying again. It only informs; 다시 시도 stays available.
+  const [waitLeft, setWaitLeft] = useState(retryAfterSeconds ?? 0);
+  useEffect(() => {
+    setWaitLeft(retryAfterSeconds ?? 0);
+    if (!retryAfterSeconds) return undefined;
+    const id = setInterval(() => setWaitLeft((n) => Math.max(0, n - 1)), 1000);
+    return () => clearInterval(id);
+  }, [message, retryAfterSeconds]);
   // Free start D4 — a scheduled state (the drained daily cap) is announced politely and offers
   // only 닫기: there is nothing to report, retry or trace.
   const notice = tone === "notice";
 
   return (
     <div
-      className={notice ? "hps-error-banner hps-error-banner--notice" : "hps-error-banner"}
+      className={notice ? "hps-error-banner hps-error-banner--notice" : inlineRetry ? "hps-error-banner hps-failed-turn" : "hps-error-banner"}
+      {...(inlineRetry ? { "data-failed-turn": "true" } : {})}
       role={notice ? "status" : "alert"}
       aria-live={notice ? "polite" : undefined}
     >
@@ -3698,6 +3993,11 @@ function ErrorBanner({
       <div className="hps-error-banner-body">
         <div className="hps-error-banner-title">{title}</div>
         <div className="hps-error-banner-msg">{message}</div>
+        {retryAfterSeconds ? (
+          <div className="hps-error-banner-wait" role="timer">
+            {waitLeft > 0 ? `${waitLeft}초 뒤에 다시 시도해 보세요` : "이제 다시 시도해 보세요"}
+          </div>
+        ) : null}
         {runbookUrl && (
           <div className="hps-error-banner-runbook">
             {/* CGP-ART-R-008: the host decides where a link opens; a raw target=_blank anchor would reach the system browser. */}
@@ -3714,8 +4014,8 @@ function ErrorBanner({
       </div>
       <div className="hps-error-banner-actions">
         {canRetry && !notice && (
-          <button className="hps-error-banner-retry" onClick={onRetry}>
-            다시 보내기
+          <button className="hps-error-banner-retry" onClick={onRetry} {...(inlineRetry ? { style: { minHeight: 40 } } : {})}>
+            {inlineRetry ? "다시 시도" : "다시 보내기"}
           </button>
         )}
         {!notice && (

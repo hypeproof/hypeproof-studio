@@ -7,6 +7,7 @@
 //   work surface  the step's `ui`: a form the learner fills in; its saved text travels with the next turn as context
 //   tool grants   untouched here. They come from the served profile only.
 // A header names a teaching pointer; the Service re-resolves both against the frozen steps and refuses anything else.
+import { boxParams, diagramParams, stageParams, type BoxValues, type DiagramValues, type Stage } from "./blockParams.ts";
 
 export const HELP_MODES = ["demonstrate", "hint", "co_edit", "independent"] as const;
 export type HelpMode = (typeof HELP_MODES)[number];
@@ -18,10 +19,10 @@ export const HELP_MODE_LABELS: Record<HelpMode, string> = {
   independent: "직접 해보기",
 };
 /** Work surfaces this Studio renders. The Service accepts seven `ui` values (MATERIAL_KINDS); the rest are reported as unsupported. */
-export const SUPPORTED_SURFACES = ["chat", "criterion_form", "decision_form"] as const;
+export const SUPPORTED_SURFACES = ["chat", "criterion_form", "decision_form", "box_spacing", "stage_stepper", "narrated_diagram"] as const;
 export const WORK_TEXT_MAX = 1000;
 
-type Step = { id: string; title?: string; help?: { default: string; allowed: string[] }; ui?: string; ui_version?: unknown };
+type Step = { id: string; title?: string; help?: { default: string; allowed: string[] }; ui?: string; ui_version?: unknown; ui_params?: unknown };
 type Lesson = { sha256: string; version: string; content: { steps: Step[] } };
 export interface LessonFocus { sha256: string; stepId: string; helpMode: HelpMode | null }
 
@@ -31,6 +32,10 @@ const isMode = (x: unknown): x is HelpMode => typeof x === "string" && (HELP_MOD
 export function surfaceOf(step: Step): string {
   const kind = typeof step.ui === "string" ? step.ui : "chat";
   if (kind !== "chat" && !rendersPin(kind, step.ui_version)) return "unsupported:" + kind;
+  // CGP-LEARN-R-005/006 — a parametric block draws only with params that fit its v1 spec here too (fail closed).
+  if (kind === "box_spacing" && !boxParams(step.ui_version, step.ui_params)) return "unsupported:" + kind;
+  if (kind === "stage_stepper" && !stageParams(step.ui_version, step.ui_params)) return "unsupported:" + kind;
+  if (kind === "narrated_diagram" && !diagramParams(step.ui_version, step.ui_params)) return "unsupported:" + kind;
   return (SUPPORTED_SURFACES as readonly string[]).includes(kind) ? kind : "unsupported:" + kind;
 }
 
@@ -41,6 +46,7 @@ export function surfaceOf(step: Step): string {
  */
 export const RENDERED_UI_VERSIONS: Readonly<Record<string, readonly number[]>> = {
   canvas_editor: [1], canvas_preview: [1], criterion_form: [1], evidence_note: [1], coach_request: [1], decision_form: [1], metric_board: [1],
+  box_spacing: [1], stage_stepper: [1], narrated_diagram: [1],
 };
 export function rendersPin(kind: string, uiVersion: unknown): boolean {
   const version = uiVersion === undefined ? 1 : uiVersion;
@@ -53,9 +59,27 @@ export function rendersPin(kind: string, uiVersion: unknown): boolean {
  * CGP-LEARN-R-001 (DEC-19) — a step's learning block lives in the step's existing `ui` field: the seven values the Service's
  * learning-design.ts accepts (STEP_UI_KINDS). No other key and no other value is a block.
  */
-export const MATERIAL_KINDS = ["canvas_editor", "canvas_preview", "criterion_form", "evidence_note", "coach_request", "decision_form", "metric_board"] as const;
+export const MATERIAL_KINDS = ["canvas_editor", "canvas_preview", "criterion_form", "evidence_note", "coach_request", "decision_form", "metric_board", "box_spacing", "stage_stepper", "narrated_diagram"] as const;
 export type MaterialKind = (typeof MATERIAL_KINDS)[number];
-export interface StepMaterial { kind: MaterialKind; stepId: string; version: string; sha256: string; uiVersion: number }
+/**
+ * CGP-LEARN-R-007 / D-007: whether a kind animates. None does yet. A kind marked "animated" must draw its frames through
+ * webview-ui/src/BlockPlayback.tsx (starts paused, explicit 재생, 한 단계 always there, nothing under reduced motion);
+ * learning-block-motion-browser.smoke checks both sides: every static kind stays unchanged with no input, and every animated
+ * kind starts paused with the playback controls.
+ */
+export const MATERIAL_MOTION: Readonly<Record<MaterialKind, "static" | "animated">> = {
+  canvas_editor: "static", canvas_preview: "static", criterion_form: "static", evidence_note: "static", coach_request: "static",
+  decision_form: "static", metric_board: "static", box_spacing: "static", stage_stepper: "static", narrated_diagram: "static",
+};
+export interface StepMaterial {
+  kind: MaterialKind; stepId: string; version: string; sha256: string; uiVersion: number;
+  /** CGP-LEARN-R-006 — box_spacing's pinned values, re-validated (the starting state of its controls). */
+  box?: BoxValues;
+  /** CGP-LEARN-R-005 — stage_stepper's stages, re-validated; untrusted text, drawn as text only. */
+  stages?: Stage[];
+  /** CGP-LEARN-R-009 — narrated_diagram's built-in drawing and three beats, re-validated; the beats are untrusted text. */
+  diagram?: DiagramValues;
+}
 
 /**
  * The block the confirmed lesson version attaches to ONE step, or null. The only source is the served lesson (pinned by its
@@ -68,7 +92,41 @@ export function stepMaterial(lesson: Lesson | null | undefined, stepId: string):
   if (!lesson || !step || typeof kind !== "string" || !(MATERIAL_KINDS as readonly string[]).includes(kind)) return null;
   // CGP-LEARN-R-004 — only a pinned version this App renders; otherwise no block (the step shows the unsupported notice).
   if (!rendersPin(kind, step.ui_version)) return null;
-  return { kind: kind as MaterialKind, stepId: step.id, version: lesson.version, sha256: lesson.sha256, uiVersion: (step.ui_version as number | undefined) ?? 1 };
+  const base = { kind: kind as MaterialKind, stepId: step.id, version: lesson.version, sha256: lesson.sha256, uiVersion: (step.ui_version as number | undefined) ?? 1 };
+  if (kind === "box_spacing") { const box = boxParams(step.ui_version, step.ui_params); return box ? { ...base, box } : null; }
+  if (kind === "stage_stepper") { const stages = stageParams(step.ui_version, step.ui_params); return stages ? { ...base, stages } : null; }
+  if (kind === "narrated_diagram") { const diagram = diagramParams(step.ui_version, step.ui_params); return diagram ? { ...base, diagram } : null; }
+  return base;
+}
+
+/**
+ * CGP-LEARN-R-011 (a) / D-011 — "자료가 틀린 것 같아요". The learner picks one of three reasons; there is no text field, for any
+ * seat, because the class board this goes to never carries a learner's words (Service classroom-ops `material_report`).
+ */
+export const MATERIAL_REPORT_REASONS = ["wrong", "broken", "unclear"] as const;
+export type MaterialReportReason = (typeof MATERIAL_REPORT_REASONS)[number];
+export const MATERIAL_REPORT_REASON_WORDS: Record<MaterialReportReason, string> = { wrong: "내용이 틀려요", broken: "열리지 않아요", unclear: "이해하기 어려워요" };
+export const isMaterialReportReason = (v: unknown): v is MaterialReportReason => typeof v === "string" && (MATERIAL_REPORT_REASONS as readonly string[]).includes(v);
+
+/**
+ * The report's payload, built in the HOST from the served lesson only: which block (course, version, step, type and pinned
+ * version) and the reason. The webview names a step and a reason, nothing else; a step that draws no block here, or a reason
+ * outside the three, gives null. There is no params digest: the frozen lesson version already pins the params, and the
+ * Service refuses a client-chosen digest (it would be a free-text channel).
+ */
+export function materialReportPayload(
+  lesson: (Lesson & { course_id: string }) | null | undefined,
+  msg: { stepId?: unknown; reason?: unknown },
+): Record<string, unknown> | null {
+  if (!lesson || typeof msg.stepId !== "string" || !isMaterialReportReason(msg.reason)) return null;
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(lesson.course_id) || !/^[A-Za-z0-9_.+-]{1,64}$/.test(lesson.version) || !/^[A-Za-z0-9_-]{1,128}$/.test(msg.stepId)) return null;
+  const material = stepMaterial(lesson, msg.stepId);
+  if (!material) return null;
+  return {
+    lesson_course: lesson.course_id, lesson_version: lesson.version, step_id: material.stepId,
+    block_type: material.kind, block_version: material.uiVersion,
+    reason: msg.reason,
+  };
 }
 
 /** What a block's state sentence is computed from: the fields as the learner has them now, and the last save, if any. */
@@ -121,6 +179,23 @@ export const MATERIAL_TEXT: Record<MaterialKind, MaterialText> = {
   evidence_note: UNDRAWN("근거 메모"),
   coach_request: UNDRAWN("코치에게 부탁하기"),
   metric_board: UNDRAWN("수치 살펴보기"),
+  // CGP-LEARN-R-006 / R-005 — their state sentence is the caption the block computes from its own values (LessonStepPanel
+  // passes it in); this one is only what a screen reader hears before the block has drawn.
+  box_spacing: {
+    title: "상자 여백 탐색",
+    controlsHelp: "막대를 움직여 안쪽 여백, 테두리, 바깥 여백을 바꾸고 배치를 골라 보세요. 화살표 키는 1px, Page Up과 Page Down은 크게 움직여요. 미리보기 상자는 내용 너비에 안쪽 여백과 테두리를 더한 크기예요. '처음으로'는 시작 상태로, '되돌리기'는 바로 전에 바꾼 것으로 돌아가요.",
+    state: () => ({ key: "box", sentence: "상자 여백 탐색을 준비하고 있어요." }),
+  },
+  stage_stepper: {
+    title: "단계 넘겨 보기",
+    controlsHelp: "'다음'과 '이전'으로 한 단계씩 넘겨 보세요. 이 자료에 포커스가 있을 때는 왼쪽·오른쪽 화살표 키로도 넘길 수 있어요. 저절로 넘어가지 않아요.",
+    state: () => ({ key: "stage", sentence: "단계 넘겨 보기를 준비하고 있어요." }),
+  },
+  narrated_diagram: {
+    title: "그림으로 따라가기",
+    controlsHelp: "'다음'과 '이전'으로 시작, 변화, 결과 세 장면을 차례로 넘겨 보세요. 이 자료에 포커스가 있을 때는 왼쪽·오른쪽 화살표 키로도 넘길 수 있어요. 저절로 넘어가지 않아요. 그림 속 글자는 그림 아래 목록에 적혀 있어요.",
+    state: () => ({ key: "beat", sentence: "그림으로 따라가기를 준비하고 있어요." }),
+  },
 };
 
 /**
@@ -150,6 +225,48 @@ export function historyReset(h: BlockHistory, current: BlockFields): { history: 
 export function historyUndo(h: BlockHistory): { history: BlockHistory; fields: BlockFields } | null {
   const last = h.past[h.past.length - 1];
   return last ? { history: { past: h.past.slice(0, -1), burst: false }, fields: { ...last } } : null;
+}
+
+/**
+ * CGP-LEARN-R-011 (c) — "접기": a learner puts away a block they do not want. The collapsed set is the learner's own view state for
+ * this session, kept in the webview's state and never posted: it is not work, not a report and not an observation event. Keys
+ * are the block's lesson version and step (the open/closed key), so a new lesson version starts with every block shown.
+ */
+export const COLLAPSED_BLOCKS_MAX = 50;
+const COLLAPSED_KEY_MAX = 512;
+/** The collapsed keys read back from webview state; anything malformed is dropped. */
+export function collapsedBlocksFrom(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const keys = value.filter((k): k is string => typeof k === "string" && k.length > 0 && k.length <= COLLAPSED_KEY_MAX);
+  return [...new Set(keys)].slice(-COLLAPSED_BLOCKS_MAX);
+}
+/**
+ * The seat the collapsed set belongs to. Classroom PCs are shared: a second learner signing in on the same window must not
+ * inherit the first learner's collapsed blocks. The order of preference:
+ * - the Service's seat id (`activity_id`, 64 hex);
+ * - the lesson capability receipt id, a hash of the service, the seat or credential, and the lesson;
+ * - the local activity id.
+ * Empty when none is known.
+ */
+export function collapseSeat(input: { activityId?: unknown; entryId?: unknown; localActivityId?: unknown }): string {
+  if (typeof input.activityId === "string" && /^[a-f0-9]{64}$/.test(input.activityId)) return "seat:" + input.activityId;
+  if (typeof input.entryId === "string" && input.entryId.length > 0 && input.entryId.length <= 128) return "entry:" + input.entryId;
+  if (typeof input.localActivityId === "string" && input.localActivityId.length > 0 && input.localActivityId.length <= 200) return "local:" + input.localActivityId;
+  return "";
+}
+export interface CollapsedState { seat: string; keys: string[] }
+/** The stored set, read back from webview state: `{ seat, keys }`. Anything else, including #4023's bare array, is null. */
+export function collapsedStateFrom(value: unknown): CollapsedState | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const v = value as { seat?: unknown; keys?: unknown };
+  return typeof v.seat === "string" && v.seat.length <= 256 ? { seat: v.seat, keys: collapsedBlocksFrom(v.keys) } : null;
+}
+/** The collapsed keys this seat may see: only its own; another seat's set, or none, is empty. */
+export const collapsedFor = (state: CollapsedState | null, seat: string): string[] => (state && state.seat === seat ? state.keys : []);
+/** The set after 접기 (on) or 다시 보기 (off) for one block; newest last, bounded. */
+export function collapseBlock(keys: readonly string[], key: string, on: boolean): string[] {
+  const rest = keys.filter((k) => k !== key);
+  return on ? [...rest, key].slice(-COLLAPSED_BLOCKS_MAX) : rest;
 }
 
 /** Catalog check: every kind needs a title, a controls help sentence and a state sentence in Korean. Returns the gaps. */
@@ -237,11 +354,12 @@ export function boundMission(m: unknown): RenderedMission | undefined {
  * webview), plus the App identity. The host only drops entries for steps this lesson does not have; it never fills in
  * what was not drawn.
  */
-export function rehearsalReport(lesson: Lesson, rendered: RenderedStep[], app: { extension_version: string; host: string; runtime: string; sdk?: string; os: string; arch: string }, mission?: unknown) {
+export function rehearsalReport(lesson: Lesson, rendered: RenderedStep[], app: { extension_version: string; host: string; runtime: string; sdk?: string; os: string; arch: string }, mission?: unknown, checklist?: { schema: "hps-rehearsal-checklist/1"; items: { id: string; verdict: "fits" | "fix"; note?: string }[] }) {
   const byId = new Map(rendered.map((r) => [r.id, r]));
   const drawn = boundMission(mission);
   return {
     ...(drawn ? { mission: drawn } : {}),
+    ...(checklist ? { checklist } : {}),
     schema: "hps-rehearsal-report/1" as const,
     app,
     steps: lesson.content.steps.map((s) => {

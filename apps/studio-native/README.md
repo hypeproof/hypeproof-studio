@@ -57,18 +57,43 @@ prove microphone quality, Korean ASR, natural-language policy or learning. Actua
 five-turn spoken sessions on iPhone and Android remain separate acceptance.
 Question policy/measurement are shared Service work, not a mobile prompt fork.
 
-Run `bash apps/studio-native/scripts/android-verify.sh` with JDK 17, SDK 35,
-Gradle 8.9 and `ANDROID_SERIAL` set to a **disposable emulator**. It rejects
+Run `python3 apps/studio-native/scripts/android-emulator.py --sdk-root "$ANDROID_HOME" --work-dir /absolute/task-owned/avds`
+on Linux with JDK 17, SDK 35 and Gradle 8.9. This owns a private loopback ADB
+server and disposable emulator, then calls the existing verifier. Busy ports
+are refused; use `--port` and `--adb-port` for explicit free private ports. It rejects
 physical devices before instrumentation replaces local preview records.
+`emulator -version` needs `libpulse.so.0`; the hosted job installs `libpulse0`
+and this script fails closed when that probe fails. CI builds the APKs first.
+This entrypoint builds only when those outputs are absent, and it builds before
+the emulator starts.
 Screenshots/logs go to `apps/studio-native/evidence/android/`. The detailed
 requirements and physical acceptance are in the [mobile roadmap](../../docs/requirements/mobile-growth-roadmap.md#native-voice-client-slice--3687).
 
 ## Build and evidence
 
-- iOS: `bash apps/studio-native/scripts/ios-verify.sh` on a Mac with Xcode 26+ and a matching iOS Simulator. CI pins Xcode 26.3 and selects the matching SDK runtime. [Apple upload requirements](https://developer.apple.com/news/upcoming-requirements/) require Xcode 26 / iOS 26 SDK or later. Builds an **unsigned device app** and runs an actual native simulator capture/confirmation/relaunch test. Local Command Line Tools alone are insufficient.
+- iOS: `bash apps/studio-native/scripts/ios-verify.sh` on a Mac with Xcode 27+ and a matching iOS Simulator. CI pins Xcode 27.2 on the standard `xcode-27` image and selects an iPhone explicitly supported by its matching runtime. The upload lane enforces iOS 27+ before materializing signing credentials and records the actual toolchain/SDK versions. This addresses Apple ITMS-90725 ahead of its April 2027 requirement; the earlier 18.1 upload remains historical 26.2 SDK evidence. Builds an **unsigned device app** and runs an actual native simulator capture/confirmation/relaunch test. Local Command Line Tools alone are insufficient.
 - Core controls: `swift test --package-path apps/studio-native/ios`.
 - Android: JDK 17, Android SDK 35, Gradle 8.9. In `android`, `gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`. Debug APK installs independently; release signing/Play distribution remains separate.
 - CI: `.github/workflows/studio-native-mobile.yml`; artifacts identify exact source SHA. Fixture/unit/simulator evidence is never physical-device acceptance.
+- iOS CI runs in three stages. `iOS build` runs `ios-verify.sh build`: core tests, the device build and one simulator `build-for-testing`, plus a shard plan from `scripts/ios-ui-shards.py`. Each `iOS UI shard <i>` job runs `ios-verify.sh shard <i>` (`test-without-building`) on its own simulator. The `ios` job runs `ios-collect.sh`: it merges the shard logs and attachments into the single `evidence/` layout and writes `native-journeys.json` and `signin-journey.json` once. It fails unless the build and every shard succeeded and every planned case started in exactly its own shard (`evidence/ios-ui-shards.json`). The last shard skips the other shards' cases instead of listing its own, so a case the plan parser misses still runs. To add capacity, raise `IOS_UI_SHARDS` and the `ios-ui` matrix together; do not raise a timeout. The PR and main gate plans only the gate set (`IOS_UI_SET: gate`, the cases listed in `scripts/ios-ui-sets.json`). `studio-native-mobile-nightly.yml` runs every other declared case each night and on dispatch (`IOS_UI_SET: nightly`), with the same build, shard and merge scripts. Each plan records the other set's cases as `excluded`; the catch-all shard skips them, and the merge fails if one starts. In `native-journeys.json` a required journey of the other set is `NOT_PLANNED`. The nightly workflow is not a required check, and neither `native / acceptance` nor the TestFlight gate reads it. When it fails, its `report` job comments on the one open issue it opened (marker `hps-native-nightly-failure:v1`), or opens that issue with the job's `GITHUB_TOKEN` when none is open. To move a case between the sets, edit `ios-ui-sets.json`; no case is deleted. One case, `StudioJourneyTests/testRealKoreanPlaybackCompletionReachesNextCaptureBoundary`, is in no shard: the plan gives it its own row (`IOS_UI_SHARDS` + 1, built with `--dedicated`), and the `iOS UI real voice` job (`ios-voice`) runs that row with `ios-verify.sh shard <IOS_UI_SHARDS + 1>`. After `bootstatus` it waits for the device's first-boot work to stop with the seed job's settle rule and 900 s limit, then runs the speech probe once, so the voice list is loaded before the test (`scripts/ios-sim-observe.py settle`; `voice` rows in `simulator-steps.jsonl`, `voice-settle.json` with both times). A settle timeout is recorded and the test still runs; the test decides the job. Its artifact uses the shard name `studio-ios-ui-shard-<row>-…`, so `ios-collect.sh` merges it like a shard; the `ios` job and `native / acceptance` both require the job. The catch-all shard skips this case too. Each shard's artifact also records how its simulator booted (`scripts/ios-sim-observe.py`, observation only): `simulator-steps.jsonl` has the `boot`, `bootstatus`, warm-up `launch` and `terminate` durations and three `boot` `observe` rows 5 s apart after `bootstatus`, then one `test` `observe` row a minute while the test runs (a background sampler that stops with the test). Each row has the wall-clock time, the device's age since boot, its process and runnable counts, load average and free memory pages, and under `daemons` the state, elapsed time and %CPU of the device's speech and accessibility daemons (`axassetsd`, `sirittsd`, `mobileassetd`, `AccessibilityUIServer`, `corespeechd`, `assistantd`; an empty list means not running). These daemons are often runnable at 0 % CPU, so they rarely appear in the busiest-process table; a `ps` that does not return within 30 s is a `timeout` row. `simulator-ps.txt` (the full table at boot, the 40 busiest processes during the test) and `simulator-vmstat.txt` hold each reading.
+
+### Check the iOS approval push without a phone
+
+1. On a Studio PR, open **Checks** and select **iOS approval push simulator** for the current commit.
+2. In the workflow run's **Artifacts**, download `studio-ios-approval-push-<run>-<attempt>`. Open `approval-push-system-notification.png` and `approval-push-matching-read-only-detail.png` on any computer. A successful job has both images.
+3. The passing test injects an iOS system notification, taps its Home banner, opens the matching test card directly, and verifies that the approve, hold and explanation-request buttons are absent. It uses a simulated account and card. No phone, TestFlight install, or production credentials are needed.
+4. If the job fails, read `build.log`, `xcodebuild.log`, `simulator-steps.jsonl` (each simctl call, its limit and its duration) and the simulator notification log when present. A `simctl-hang-<step>.txt` file means a simctl call did not return within its limit; it records the runner's simulator processes, load, samples of the stuck call and of CoreSimulatorService, and the host CoreSimulator log. The `observe` rows in `simulator-steps.jsonl` record the new simulator's process and runnable counts three times, 5 s apart, after `bootstatus`; they only record and never fail the step. For a runner timeout, contributors with repository write access can rerun just this job for the same commit. [GitHub job rerun instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-a-specific-job-in-a-workflow)
+5. The job first tries a cached simulator that has already booted once. The `iOS simulator seed` job makes it on `main` and on dispatch, only when no entry exists for the runner image and Xcode: it boots a new simulator, waits until its first-boot work stops (its own 15-minute settle limit), times one `AVSpeechSynthesisVoice.speechVoices()` call on it (`scripts/ios-speech-probe.swift`, run with `simctl spawn`; its own 180 s build and 240 s run limits; recorded only, never fails the seed), shuts it down and saves the device folder. The approval push job restores it before any `simctl` or `xcodebuild` call. The `cache` rows in `simulator-steps.jsonl` say what happened: `miss` (no entry), `restored` (with archive size and time), then `accepted` or `rejected` with the reason. A rejected or missing cache creates a new simulator exactly as before; the cache never changes the test or its limits. The seed job uploads `studio-ios-sim-seed-<run>-<attempt>` with its settle samples (each with the speech daemons' states), `simulator-ps.txt` (about once a minute while it waits, and at the settled sample: the 40 busiest host processes, then every runnable device process) and `seed.json` (archive size, settle time, speech probe result). The `speech-probe` row gives the call's milliseconds, the voice count, the ko-KR voices and the speech daemons' states before and after; a `timeout` row comes with `simctl-hang-speech-probe.txt`, which holds a sample of the probe.
+
+To run the focused check locally on a Mac with Xcode and its matching iOS Simulator, run from the repository root:
+
+```sh
+export HP_APPROVAL_PUSH_EVIDENCE="$(mktemp -d)"
+python3 apps/studio-native/scripts/verify-approval-push-simulator.py
+printf '%s\n' "$HP_APPROVAL_PUSH_EVIDENCE"
+```
+
+With no argument the script runs its four CI steps in order: `build`, `boot`, `run`, `cleanup`. It creates its own temporary simulator and prints the result. The logs, Xcode result bundle, and PNGs are written to the chosen evidence directory.
 
 ## iPhone installation gate
 
@@ -107,6 +132,21 @@ there is no background microphone or endless automatic AI questioning.
 Account tokens use this-device-only Keychain storage. Local notebook and shared
 cache are separated by account. Logout/revocation stop access; cached data deletion,
 server sharing deletion and original desktop task deletion remain distinct.
+
+**Account deletion (App Store 5.1.1(v)).** Settings → **계정 삭제** asks once
+(**계정 영구 삭제**) and then calls the Service's `DELETE /v1/me` with
+`{"confirmation":"DELETE"}` and the account bearer. Only a `{"ok":true}` answer
+counts; on any failure the account and this device's copies stay and the person
+can retry. After success the app turns push off, removes the Keychain credential,
+the Lab connection and this account's device cache, and returns to signed out.
+The Service erases the account, its conversations, consents and sessions.
+Test: `Tests/StudioCoreTests/AccountDeletionTests.swift`.
+
+**Reporting an AI reply.** A long press on an HP Studio reply (or the
+accessibility action) offers **이 답변 신고**. It opens the existing
+**의견·문제 보내기** form with the reply quoted (at most 3,000 UTF-16 units) and a
+line for the reason; nothing is sent until the person presses 보내기 and confirms.
+Test: `Tests/StudioCoreTests/AIReplyReportTests.swift`.
 
 ## Signed iPhone delivery
 

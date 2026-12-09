@@ -207,7 +207,7 @@ try {
   const rows = [...card.matchAll(/<li data-capability="(\w+)" data-on="(true|false)" aria-label="[^"]+">([\s\S]*?)<\/li>/g)];
   assert.equal(rows.length, 6, "six rows");
   for (const [, key, on, body] of rows) {
-    assert.match(body, /^<span class="hp-ai-can-do-mark"><svg [^>]*data-icon="(?:check|minus|info)"[^>]*aria-hidden="true">(?:(?!<\/svg>)[\s\S])*<\/svg><\/span><span class="hp-ai-can-do-label">[^<]+<\/span><span class="hp-ai-can-do-state">(해요|안 해요|물어봐요)<\/span>$/, `${key}: row shape`);
+    assert.match(body, /^<span class="hp-ai-can-do-mark"><svg [^>]*data-icon="(?:check|minus|info)"[^>]*aria-hidden="true">(?:(?!<\/svg>)[\s\S])*<\/svg><\/span><span class="hp-ai-can-do-label">[^<]+<\/span><span class="hp-ai-can-do-state">(해요|안 해요|물어봐요|바로 하거나 물어봐요)<\/span>$/, `${key}: row shape`);
     assert.equal(/state">안 해요</.test(body), on === "false", `${key}: state word disagrees with data-on`);
     assert.equal(/state">물어봐요</.test(body), key === "browser", `${key}: conditional browser confirmation`);
   }

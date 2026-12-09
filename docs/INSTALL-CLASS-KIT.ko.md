@@ -125,5 +125,5 @@ bash scripts/test-installer-kit.sh                      # 키트 만들기 + mac
 pwsh -NoProfile -File scripts/tests/install-kit-fixture.ps1   # Windows 키트 확인 함수
 ```
 
-두 테스트 모두 실제 설치를 하지 않고 네트워크를 쓰지 않는다. Windows 쪽은 `private-installers` 작업이
+두 테스트 모두 실제 설치를 하지 않고 네트워크를 쓰지 않는다. Windows 쪽은 `platform-fixtures` 작업이
 Windows PowerShell 5.1에서 같이 돌린다.

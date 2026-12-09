@@ -64,7 +64,7 @@ class DeploymentContracts(unittest.TestCase):
 
     def fixture_repo(self, directory):
         root = Path(directory) / 'repo'; scripts = root / 'apps/studio-native/scripts'; scripts.mkdir(parents=True)
-        for name in ['verify-native-candidate.py', 'apple-upload.sh']: shutil.copyfile(NATIVE / 'scripts' / name, scripts / name)
+        for name in ['verify-native-candidate.py', 'apple-upload.sh', 'apple-push-config.py']: shutil.copyfile(NATIVE / 'scripts' / name, scripts / name)
         ios = scripts.parent / 'ios'; ios.mkdir(); (ios / 'placeholder').write_text('fixture')
         (root / '.github/workflows').mkdir(parents=True)
         (root / gate.WORKFLOW).write_text('fixture native workflow')
@@ -208,7 +208,7 @@ print('fixture command completed')
                 evidence = root / 'apps/studio-native/evidence/apple-ios'; evidence.mkdir(parents=True)
                 env.update(PATH=str(commands) + os.pathsep + env['PATH'], FAIL_PHASE=failure, CALLS=str(temp / 'calls'),
                            APPLE_DEVELOPER_TEAM_ID='fixture', APP_STORE_CONNECT_KEY_ID='fixture', APP_STORE_CONNECT_ISSUER_ID='fixture',
-                           private=str(private), evidence=str(evidence), platform='ios', identity='fixture', profile_name='fixture',
+                           private=str(private), evidence=str(evidence), platform='ios', identity='fixture', profile_name='fixture', push_enabled='false',
                            control_scripts=str(scripts), candidate_root=str(root))
                 p = subprocess.run(['bash', '-c', "set -euo pipefail\ndestination='generic/platform=iOS'" + tail], cwd=ios, env=env, capture_output=True, text=True)
                 receipt = evidence / 'upload-receipt.json'
@@ -236,7 +236,8 @@ print('fixture command completed')
         for preserved in ["branches: ['release/studio-unified-preview']", 'needs: native-candidate',
                           'environment: apple-native-preview', 'platform: [ios]', 'cancel-in-progress: false']:
             self.assertIn(preserved, workflow)
-        self.assertEqual(workflow.count('required: false'), 4)
+        self.assertEqual(workflow.count('required: false'), 5)
+        self.assertIn('NATIVE_DISTRIBUTION_AUDIENCE: ${{ inputs.distribution_audience }}', workflow)
         self.assertIn('uses: actions/download-artifact@v4', workflow)
         self.assertEqual(workflow.count('name: studio-native-release-gate-${{ github.run_id }}-${{ github.run_attempt }}'), 2)
         self.assertLess(workflow.index('uses: actions/download-artifact@v4'), workflow.index('name: Archive, validate and upload'))
