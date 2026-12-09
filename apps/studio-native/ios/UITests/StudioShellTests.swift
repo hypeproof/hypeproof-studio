@@ -84,6 +84,9 @@ final class StudioShellTests: XCTestCase {
         reflection.tap()
         XCTAssertTrue(app.navigationBars["생각 정리"].waitForExistence(timeout: 5))
     }
+    // TC-0361
+    // TC-0362
+    // TC-0363
     @MainActor func testNativeCaptureConfirmAndRelaunch() {
         continueAfterFailure = false
         let app = studioApp(); app.launch()
@@ -97,12 +100,17 @@ final class StudioShellTests: XCTestCase {
         app.buttons["sendThought"].tap()
         XCTAssertTrue(app.staticTexts["A small change for local shops"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["openIntent"].tap()
-        let intent = app.textViews["intentInput"]; XCTAssertTrue(intent.waitForExistence(timeout: 5)); intent.tap(); intent.typeText("Observe one shop today")
+        let intent = app.textViews["intentInput"]; XCTAssertTrue(intent.waitForExistence(timeout: 5))
+        XCTAssertEqual(intent.label, "지금 내가 원하는 변화", "VoiceOver must hear what the intent field asks for.")
+        intent.tap(); intent.typeText("Observe one shop today")
         app.buttons["confirmIntent"].tap()
         XCTAssertTrue(app.staticTexts["Observe one shop today"].waitForExistence(timeout: 5))
         openReflection(in: app)
         let observation = editable("reflection-observation", in: app)
-        XCTAssertTrue(observation.waitForExistence(timeout: 5)); observation.tap(); observation.typeText("Two customers waited outside")
+        XCTAssertTrue(observation.waitForExistence(timeout: 5))
+        XCTAssertEqual(observation.label, "직접 본 것은 무엇인가요?")
+        XCTAssertTrue(app.staticTexts["직접 본 것은 무엇인가요?"].exists)
+        observation.tap(); observation.typeText("Two customers waited outside")
         app.buttons["닫기"].tap()
         app.terminate(); app.launch(); openNotebook(app)
         XCTAssertTrue(app.staticTexts["Observe one shop today"].waitForExistence(timeout: 5))
