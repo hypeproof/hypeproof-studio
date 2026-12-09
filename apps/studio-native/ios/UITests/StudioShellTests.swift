@@ -523,12 +523,18 @@ final class StudioJourneyTests: XCTestCase {
         let reply = app.staticTexts["sharedReply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
         XCTAssertEqual(reply.label, "HP Studio의 답변. 첫 줄\n둘째 줄")
-        UIPasteboard.general.string = "before-copy"
         reply.press(forDuration: 1.2)
         let copy = app.buttons["복사"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 복사 in its menu.")
         copy.tap()
-        XCTAssertEqual(UIPasteboard.general.string, "첫 줄\n둘째 줄")
+        // The runner process may not read another app's pasteboard (Operation not authorized), so
+        // paste what the app put on UIPasteboard.general into the composer and read it back.
+        let composer = field(app)
+        composer.tap(); composer.press(forDuration: 1.2)
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN {'붙여넣기', 'Paste'}")).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "The copied reply must be pasteable.")
+        paste.tap()
+        XCTAssertEqual(field(app).value as? String, "첫 줄\n둘째 줄")
     }
     @MainActor private func waitForTraceCount(_ key: String, atLeast count: Int, in app: XCUIApplication) throws -> [String: Any] {
         let node = diagnostic("nativeJourneyTrace", in: app)
