@@ -141,9 +141,11 @@ await build({
 });
 const runtime = createRequire(import.meta.url)(runtimeOut);
 
-// TC-0653
-await t("test_tc_0653_next_chat_request_is_answered_after_the_checkup_signin_fix", async () => {
-  const root = path.join(tmp, "invited-work"); fs.mkdirSync(root);
+// The learner's whole path: signed in and chatting, the server refuses the credential, the check-up's one tap,
+// Google sign-in in the browser, the next chat. `refuseAccount` false: only the activity (pass) token is refused
+// while the account session itself is still accepted.
+async function checkupSignInFix({ folder, refuseAccount }) {
+  const root = path.join(tmp, folder); fs.mkdirSync(root);
   const profile = { activity_id: "b".repeat(64), activity_kind: "trial", profile_id: "adult", display_name: "초대 이용", workspace_root: root, pass: { request_limit: 100, requests_used: 1, expires_at: Date.now() + 30 * 86_400_000 }, ux: { coach: { naming_mode: "fixed", fallback_name: "Coach" } }, welcome: {}, series_index: 1, series_total: 1 };
   // The fake Studio service: account sessions, the invite grant ("super"), pass tokens, profile and chat.
   const svc = { accounts: new Set(["account-secret-1"]), passes: new Set(), sessionOf: new Map([["account-secret-1", "session-1"]]), approved: false, n: 1, passN: 0, opened: [], calls: [], chats: [] };
@@ -223,8 +225,9 @@ await t("test_tc_0653_next_chat_request_is_answered_after_the_checkup_signin_fix
     fs.writeFileSync(path.join(root, "learner.txt"), "my work");
     assert.equal(await ask("첫 질문"), "안녕하세요");
 
-    // The server rejects the session and its pass while the screen still shows signedIn.
-    svc.accounts.clear(); svc.passes.clear();
+    // The server rejects the pass (and, in the first case, the session too) while the screen still shows signedIn.
+    if (refuseAccount) svc.accounts.clear();
+    svc.passes.clear();
     assert.equal(session.view().status, "signedIn");
     await assert.rejects(ask("거절된 질문"), "the rejected credential is refused before the fix");
 
@@ -241,6 +244,7 @@ await t("test_tc_0653_next_chat_request_is_answered_after_the_checkup_signin_fix
     assert.equal(svc.opened.length, 1, "the browser opened once");
     assert.equal(session.view().status, "waiting");
     assert.equal(connections.current, undefined, "the rejected session's activity connection is gone");
+    if (!refuseAccount) assert.ok(svc.calls.includes("/v1/auth/logout"), "the still-accepted session with the refused pass is ended");
 
     // The learner finishes Google sign-in in the browser; Studio's poll picks it up.
     svc.approved = true;
@@ -261,7 +265,13 @@ await t("test_tc_0653_next_chat_request_is_answered_after_the_checkup_signin_fix
   } finally {
     session?.dispose(); globalThis.fetch = realFetch; Object.assign(settings, saved);
   }
-});
+}
+
+// TC-0653
+await t("test_tc_0653_next_chat_request_is_answered_after_the_checkup_signin_fix", () => checkupSignInFix({ folder: "invited-work", refuseAccount: true }));
+
+// TC-0653
+await t("test_tc_0653_next_chat_is_answered_after_the_fix_when_only_the_activity_token_was_refused", () => checkupSignInFix({ folder: "invited-work-pass", refuseAccount: false }));
 
 await t("a sign-in cancelled after the fix started is not completed by a late approval", async () => {
   const { w, client } = accountWorld();

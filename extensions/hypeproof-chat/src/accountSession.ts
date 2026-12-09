@@ -265,10 +265,18 @@ export class AccountSession {
   /**
    * The check-up's 「Google 로그인 다시 열기」: the screen may still say signedIn while the server already refuses
    * the stored session, so ask the server first (a refused session is forgotten) and then start Google sign-in.
-   * A session the server still accepts is kept and nothing starts.
+   * The check-up offers this only when the activity credential was refused: a session the server still accepts
+   * then ends too (best effort on the server, with its activity connection here), so the sign-in that starts brings
+   * a fresh session and grant instead of returning at once with the refused one.
    */
   async reopenSignIn(): Promise<void> {
     if (await this.read()) await this.refreshView();
+    const kept = await this.read();
+    if (kept) {
+      this.cancel(false);
+      await this.call('/auth/logout', {}, kept.accessToken).catch(() => undefined);
+      await this.exclusive(async () => { const b = await this.read(); if (b?.sessionId === kept.sessionId) await this.forget(b, '브라우저에서 Google 로그인을 다시 해 주세요.'); });
+    }
     await this.start();
   }
   async start(): Promise<void> {
