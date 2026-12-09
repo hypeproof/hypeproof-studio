@@ -796,7 +796,7 @@ final class StudioJourneyTests: XCTestCase {
         app.buttons["conversationSettings"].tap()
         let button = app.buttons[id]; enabled(button); button.tap()
     }
-    private func timelineLines(_ app: XCUIApplication, _ event: String) -> Int {
+    @MainActor private func timelineLines(_ app: XCUIApplication, _ event: String) -> Int {
         ((diagnostic("nativeVoiceTimeline", in: app).value as? String) ?? "").split(separator: "\n")
             .filter { $0.split(separator: " ").dropFirst().first == Substring(event) }.count
     }

@@ -63,6 +63,8 @@ private struct VoiceInventory: @unchecked Sendable {
     private var fixtureSpeech: Task<Void, Never>?
     private var fixtureEndpointTime: Double?
     private var fixtureUtterance: AVSpeechUtterance?
+    /// The token of the request that was current before the latest start.
+    private var fixturePriorToken: UUID?
 #endif
     private var tapInstalled = false
     /// One claim for the process: the audio session is shared by every controller.
@@ -91,6 +93,9 @@ private struct VoiceInventory: @unchecked Sendable {
                transcript: @escaping (String) -> Void,
                final: @escaping (String, VoiceTurn.Mode) -> Bool) {
         let retries = automaticContinuation ? emptyCaptureRetries : 0
+#if DEBUG
+        fixturePriorToken = turn.token
+#endif
         stop(reason: .restart); self.transcript = transcript; self.final = final; reviewEnabled = reviewRecording
         emptyCaptureRetries = retries
         self.nextTurn = mode == .conversation ? nextTurn : nil
@@ -266,8 +271,20 @@ private struct VoiceInventory: @unchecked Sendable {
 #endif
         return ProcessInfo.processInfo.systemUptime
     }
-    private func receiveTranscript(_ text: String, isFinal: Bool, token: UUID) {
-        guard turn.token == token, [.listening, .finalizing].contains(turn.phase) else { return }
+    /// Short acknowledgements that are never a message of their own.
+    nonisolated static func isBackchannel(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return ["음", "어", "아", "응", "네", "예", "으음", "아하", "어어"].contains(trimmed)
+    }
+    func receiveTranscript(_ text: String, isFinal: Bool, token: UUID) {
+        guard turn.token == token, [.listening, .finalizing].contains(turn.phase) else {
+            record(.staleTranscriptRefused); return
+        }
+        if Self.isBackchannel(text) {
+            record(.backchannelIgnored)
+            if isFinal { finish(endpoint?.transcript ?? "", token: token) }
+            return
+        }
         endpoint?.recognized(text, now: endpointNow)
         let words = endpoint?.transcript ?? ""
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -588,6 +605,24 @@ private struct VoiceInventory: @unchecked Sendable {
 #endif
         }
     }
+    /// End of the synthesis stream. Synthesis EOF alone is never playback completion and never a failure:
+    /// the turn stays in its phase until playback itself finishes or Stop/fail() ends it.
+    func synthesisEnded() {
+        guard utteranceID != nil, turn.phase == .speaking else { record(.stalePlaybackCallback); return }
+        record(.synthesisEOFWithoutPCM)
+    }
+#if DEBUG
+    /// External events for the journeys; each goes through the real entry points above.
+    func deliverFixtureSynthesisEOF() { guard NativeJourneyFixture.heldPlayback else { return }; synthesisEnded() }
+    func deliverFixtureStaleFinal() {
+        guard NativeJourneyFixture.heldPlayback, let prior = fixturePriorToken else { return }
+        receiveTranscript("Stale final from the earlier request", isFinal: true, token: prior)
+    }
+    func deliverFixtureCandidate(_ text: String) {
+        guard NativeJourneyFixture.heldPlayback else { return }
+        receiveTranscript(text, isFinal: false, token: turn.token)
+    }
+#endif
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in

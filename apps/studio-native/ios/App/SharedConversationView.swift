@@ -48,6 +48,7 @@ struct SharedConversationView: View {
         case push, experience, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
+        case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate
 #endif
     }
     @StateObject private var model = SharedConversationModel()
@@ -300,6 +301,10 @@ struct SharedConversationView: View {
 #if DEBUG
                 if NativeJourneyFixture.heldPlayback {
                     settingsButton("Deliver playback completion") { leaveSettings(for: .finishPlayback) }.accessibilityIdentifier("nativePlaybackFinish")
+                    settingsButton("Deliver synthesis EOF") { leaveSettings(for: .synthesisEOF) }.accessibilityIdentifier("nativeSynthesisEOF")
+                    settingsButton("Deliver stale final") { leaveSettings(for: .staleFinal) }.accessibilityIdentifier("nativeStaleFinal")
+                    settingsButton("Deliver empty candidate") { leaveSettings(for: .emptyCandidate) }.accessibilityIdentifier("nativeEmptyCandidate")
+                    settingsButton("Deliver backchannel candidate") { leaveSettings(for: .backchannelCandidate) }.accessibilityIdentifier("nativeBackchannelCandidate")
                 }
                 if NativeJourneyFixture.periodicVoice {
                     settingsButton("Deliver second speech result") { leaveSettings(for: .finishSecondSpeech) }.accessibilityIdentifier("nativeSecondSpeechFinish")
@@ -350,7 +355,8 @@ struct SharedConversationView: View {
         switch destination {
         case .push, .experience, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login: voice.stop(); focused = false
 #if DEBUG
-        case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech: break
+        case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech,
+             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate: break
 #endif
         }
         settingsDestination = destination; showSettings = false
@@ -404,6 +410,10 @@ struct SharedConversationView: View {
             if !model.signedIn && !model.busy && model.accountStorageReady { startLogin() }
 #if DEBUG
         case .finishPlayback: voice.finishFixturePlayback()
+        case .synthesisEOF: voice.deliverFixtureSynthesisEOF()
+        case .staleFinal: voice.deliverFixtureStaleFinal()
+        case .emptyCandidate: voice.deliverFixtureCandidate("")
+        case .backchannelCandidate: voice.deliverFixtureCandidate("음")
         case .advanceHistory: NativeJourneyFixture.advanceHistory()
         case .holdHistory:
             NativeJourneyFixture.holdNextHistory()
