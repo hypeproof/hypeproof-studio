@@ -138,7 +138,7 @@ export async function forwardInstructorWrite(c: Ctx): Promise<Response> {
 
   // Share usage count (src/lib/share-usage.ts): only a successful send or detail open is counted; the response is untouched.
   const usage = upstream.status >= 200 && upstream.status < 300 ? shareUsageKind(url.pathname, method) : null;
-  if (usage) await recordShareUsage(usage.kind, usage.cohort, upstream);
+  if (usage) await recordShareUsage(usage.kind, usage.cohort, upstream, usage.kind === "sent" ? auth : "");
 
   // Pass the Service's verdict through untouched (status + JSON body): the
   // pages already map its error prose, and a 401/403 from the Service IS the

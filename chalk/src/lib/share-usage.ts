@@ -2,6 +2,8 @@
 // share detail open. The line holds only the event name, kind, UTC day and class (cohort) id — never a name, a student
 // identifier, a share id or any content. The instructor guidance on /start tells where to read it.
 
+import { unb64u } from "./connect.ts";
+
 export type ShareUsageKind = "sent" | "opened";
 
 const SEND = /^\/v1\/classroom\/shares$/;
@@ -29,11 +31,22 @@ async function jsonClass(source: Response): Promise<string | null> {
   } catch { return null; }
 }
 
-/** Writes the log line for one successful share request. Never throws: counting must not change the response. */
-export async function recordShareUsage(kind: ShareUsageKind, pathCohort: string | null, upstream: Response): Promise<void> {
+// The class claim (`c`) of the student token the Service just accepted. Only `c` is read: never the student (`u`).
+function tokenClass(authorization: string): string | null {
   try {
-    // A send names no class in its path: the Service's success body does (cohort_id), else the count says "unknown".
-    const cohort = safeClass(pathCohort ?? (await jsonClass(upstream)));
+    const token = authorization.replace(/^Bearer\s+/i, "").trim();
+    const p = JSON.parse(new TextDecoder().decode(unb64u(token.split(".")[0]!))) as { c?: unknown } | null;
+    return typeof p?.c === "string" && CLASS_ID.test(p.c) ? p.c : null;
+  } catch { return null; }
+}
+
+/** Writes the log line for one successful share request. Never throws: counting must not change the response. */
+export async function recordShareUsage(kind: ShareUsageKind, pathCohort: string | null, upstream: Response, authorization = ""): Promise<void> {
+  try {
+    // A send names no class in its path: the Service's success body does (cohort_id); when the body leaves it out, the
+    // class of the student token the Service accepted for that send does. Only with neither does the count say "unknown".
+    const body = pathCohort ?? (await jsonClass(upstream));
+    const cohort = safeClass(body !== null && CLASS_ID.test(body) ? body : (tokenClass(authorization) ?? body));
     console.log(JSON.stringify({ event: "chalk_share_usage", kind, day: new Date(Date.now()).toISOString().slice(0, 10), cohort }));
   } catch { /* the count is best-effort */ }
 }
