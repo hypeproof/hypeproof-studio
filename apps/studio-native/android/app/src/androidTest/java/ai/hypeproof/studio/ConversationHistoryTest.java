@@ -286,6 +286,66 @@ public class ConversationHistoryTest {
         onView(withText(words)).check((v,e)->{if(e!=null)throw e;assertTrue("acknowledged words remain visible",v.getGlobalVisibleRect(new Rect()));int[] xy=new int[2];v.getLocationOnScreen(xy);assertTrue("acknowledged words keep the same reading offset",Math.abs(xy[1]-y.get())<=3*v.getResources().getDisplayMetrics().density);});
         assertEquals(0,posts.get());screenshot("android-history-acknowledged-anchor");
     }
+    private void launchWithLastReply(String text)throws Exception{
+        ReflectionState state=new ReflectionState("history-account");JSONObject snap=snapshot(0,77,1);
+        snap.getJSONObject("state").getJSONArray("messages").put(new JSONObject().put("id","history-copy").put("role","assistant").put("content",text).put("created_at",3000));
+        reply.set(snap);state.apply(snap);store.save(state);launch();
+    }
+    private String lastClipboardText()throws Exception{
+        AtomicReference<String> text=new AtomicReference<>();
+        app.onActivity(a->{android.content.ClipData clip=a.getSystemService(android.content.ClipboardManager.class).getPrimaryClip();text.set(clip==null||clip.getItemCount()==0?null:String.valueOf(clip.getItemAt(0).getText()));});
+        return text.get();
+    }
+    private void scrollReplyTopToViewport(String text){
+        app.onActivity(a->{var scroll=scrollIn(a.getWindow().getDecorView());List<TextView> texts=new ArrayList<>();collect(scroll,texts);TextView bubble=texts.stream().filter(v->text.contentEquals(v.getText())).findFirst().orElseThrow();int[] xy=new int[2];bubble.getLocationOnScreen(xy);Rect viewport=new Rect();assertTrue(scroll.getGlobalVisibleRect(viewport));scroll.scrollTo(0,scroll.getScrollY()+xy[1]-viewport.top);});
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+    /** Long press at a visible point near the top of the view; the whole view need not be on screen. */
+    private static androidx.test.espresso.ViewAction longPressVisibleTop(){
+        return new androidx.test.espresso.ViewAction(){
+            public org.hamcrest.Matcher<View> getConstraints(){return isDisplayed();}
+            public String getDescription(){return "long press at the visible top-center";}
+            public void perform(androidx.test.espresso.UiController ui,View view){
+                Rect visible=new Rect();assertTrue(view.getGlobalVisibleRect(visible));
+                float[] xy={visible.centerX(),visible.top+Math.min(24*view.getResources().getDisplayMetrics().density,visible.height()/2f)};
+                MotionEvent down=androidx.test.espresso.action.MotionEvents.obtainDownEvent(xy,new float[]{1,1},InputDevice.SOURCE_TOUCHSCREEN,MotionEvent.BUTTON_PRIMARY);
+                long hold=ViewConfiguration.getLongPressTimeout()*2L;
+                MotionEvent up=androidx.test.espresso.action.MotionEvents.obtainUpEvent(down,down.getDownTime()+hold,xy);
+                try{assertTrue(ui.injectMotionEvent(down));ui.loopMainThreadForAtLeast(hold);assertTrue(ui.injectMotionEvent(up));}
+                catch(androidx.test.espresso.InjectEventSecurityException problem){throw new AssertionError(problem);}
+                finally{up.recycle();down.recycle();}
+                ui.loopMainThreadUntilIdle();
+            }
+        };
+    }
+    // TC-0108
+    @Test public void longPressOnShortReplyShowsCopyInPopup()throws Exception{
+        launchWithLastReply("hello");
+        onView(withText("hello")).perform(longPressVisibleTop());
+        onView(withText("복사")).inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup()).check(matches(isDisplayed()));
+    }
+    // TC-0109
+    @Test public void longPressOnTopOfTallReplyShowsCopyInPopup()throws Exception{
+        String text=tallReply();launchWithLastReply(text);scrollReplyTopToViewport(text);
+        onView(withText(text)).check((v,e)->{if(e!=null)throw e;Rect r=new Rect();assertTrue(v.getGlobalVisibleRect(r));assertTrue("reply is taller than what is visible",v.getHeight()>r.height());});
+        onView(withText(text)).perform(longPressVisibleTop());
+        onView(withText("복사")).inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup()).check(matches(isDisplayed()));
+    }
+    // TC-0110
+    @Test public void copyPutsShortReplyOnClipboard()throws Exception{
+        launchWithLastReply("hello");
+        onView(withText("hello")).perform(longPressVisibleTop());
+        onView(withText("복사")).inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup()).perform(click());
+        assertEquals("hello",lastClipboardText());
+    }
+    private static String tallReply(){StringBuilder b=new StringBuilder();for(int i=1;i<=60;i++){if(i>1)b.append('\n');b.append("line ").append(i);}return b.toString();}
+    // TC-0111
+    @Test public void copyPutsWholeLongReplyOnClipboard()throws Exception{
+        String text=tallReply();launchWithLastReply(text);scrollReplyTopToViewport(text);
+        onView(withText(text)).perform(longPressVisibleTop());
+        onView(withText("복사")).inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup()).perform(click());
+        String copied=lastClipboardText();assertEquals(text,copied);assertTrue(copied.endsWith("line 60"));
+    }
     @Test public void queuedLayoutKeepsActualKeyboardScrollBeforeTraversal()throws Exception{
         launch();onView(withText(words(79))).check(matches(isDisplayed()));AtomicReference<Reading> moved=new AtomicReference<>();
         app.onActivity(a->{try{
