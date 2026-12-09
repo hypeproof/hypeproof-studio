@@ -18,9 +18,22 @@ final class ConversationSyncTests: XCTestCase {
         XCTAssertEqual(try SharedRequest.checkedText(ok), ok)
         assertRejected(ok + "a")
     }
-    func test_tc_0057_checked_text_trims_whitespace_and_rejects_blank() throws {
-        XCTAssertEqual(try SharedRequest.checkedText("  \n안녕 질문\t "), "안녕 질문")
+    func test_tc_0057_checked_text_trims_edge_spaces_keeps_newlines_and_rejects_blank() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("  \n안녕 질문\t "), "\n안녕 질문")
         assertRejected("   \n")
+    }
+    func test_tc_0396_checked_text_collapses_double_space_after_starter() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("지금 해보고 싶은 것은  간단한 앱"), "지금 해보고 싶은 것은 간단한 앱")
+    }
+    func test_tc_0397_checked_text_keeps_single_spaces_and_collapses_runs() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("지금 해보고 싶은 것은 간단한"), "지금 해보고 싶은 것은 간단한")
+        XCTAssertEqual(try SharedRequest.checkedText("a   b"), "a b")
+    }
+    func test_tc_0398_checked_text_keeps_every_newline() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("지금 해보고 싶은 것은  첫 줄\n\n둘째  줄"), "지금 해보고 싶은 것은 첫 줄\n\n둘째 줄")
+    }
+    func test_tc_0399_pending_stores_collapsed_text() throws {
+        XCTAssertEqual(try SharedRequest.pending("요즘 신경 쓰이는 일은  시험").text, "요즘 신경 쓰이는 일은 시험")
     }
     func test_tc_0058_checked_text_rejects_nul() {
         assertRejected("a\0b")
