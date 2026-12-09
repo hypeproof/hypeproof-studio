@@ -143,6 +143,12 @@ final class ReflectionModel {
         if(!save(ReflectionState::enqueue)){changed.run();return false;}
         retry();return true;
     }
+    /** Ask the last coach reply again: the same question goes out under a new id and its reply replaces the shown one. */
+    boolean regenerate(){
+        if(closed||busy||state==null||readOnly||!state.canRegenerate())return false;
+        if(!save(ReflectionState::regenerate)){changed.run();return false;}
+        retry();return true;
+    }
     void retry(){authorized(()->{
         if(state==null||!state.status().equals("local"))return;
         try{request("/me/reflection/turns",state.submission(),true);}catch(Exception e){error="전송할 기록을 확인하지 못했어요.";changed.run();}
@@ -250,7 +256,7 @@ final class ReflectionModel {
                     String code=String.valueOf(result.body().get("error"));
                     if(sending&&Set.of("reflection_changed","reflection_busy","invalid_reflection_turn").contains(code)){
                         // The server rejected this ID before dispatch. Preserve its words as a draft.
-                        save(next->{if(next.status().equals("local")){String submitted=next.request.getString("text");if(!next.draft.isEmpty()&&!next.draft.equals(submitted))throw new Exception("preserve_both");next.draft=submitted;next.request=null;}});
+                        save(next->{if(next.status().equals("local")&&next.regen!=null&&next.regen.optString("id").equals(next.request.optString("id"))){next.request=null;next.regen=null;}else if(next.status().equals("local")){String submitted=next.request.getString("text");if(!next.draft.isEmpty()&&!next.draft.equals(submitted))throw new Exception("preserve_both");next.draft=submitted;next.request=null;}});
                     }
                     error=responseError(result);
                     changed.run();return;

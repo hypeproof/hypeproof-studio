@@ -13,6 +13,10 @@ final class ReflectionState {
     JSONArray messages=new JSONArray();
     JSONObject request;
     boolean earlier;
+    /** Ids of transcript rows this device no longer shows: replies it asked again and the repeated questions. */
+    JSONArray hidden=new JSONArray();
+    /** The re-ask in flight: its repeated question id and the reply it will replace. */
+    JSONObject regen;
     ReflectionState(String account) throws Exception {if(!account.matches("[A-Za-z0-9_-]{1,128}"))throw new Exception("invalid_account");this.account=account;}
     ReflectionState(String account,String encoded) throws Exception {
         this(account);JSONObject v=new JSONObject(encoded);
@@ -20,11 +24,13 @@ final class ReflectionState {
         revision=integer(v,"revision");draft=string(v,"draft",4000);opening=string(v,"opening",500);hint=string(v,"hint",1000);
         messages=v.getJSONArray("messages");validateMessages(messages);earlier=bool(v,"has_earlier");
         request=v.isNull("request")?null:v.getJSONObject("request");validateRequest(request,true);
+        JSONArray h=v.optJSONArray("hidden");if(h!=null){for(int i=0;i<h.length();i++)if(!h.getString(i).matches("[A-Za-z0-9._:-]{1,128}"))throw new Exception("invalid_cache");hidden=h;}
+        JSONObject r=v.optJSONObject("regen");if(r!=null){id(r,"id");id(r,"replaces");regen=r;}
     }
     static String decode(byte[] bytes) throws Exception {return java.nio.charset.StandardCharsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString();}
     static byte[] encode(String value) throws Exception {java.nio.ByteBuffer buffer=java.nio.charset.StandardCharsets.UTF_8.newEncoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).encode(java.nio.CharBuffer.wrap(value));byte[] bytes=new byte[buffer.remaining()];buffer.get(bytes);return bytes;}
     ReflectionState copy() throws Exception {return new ReflectionState(account,json().toString());}
-    JSONObject json() throws Exception {return new JSONObject().put("version",1).put("account",account).put("revision",revision).put("draft",draft).put("opening",opening).put("hint",hint).put("messages",messages).put("has_earlier",earlier).put("request",request==null?JSONObject.NULL:request);}
+    JSONObject json() throws Exception {return new JSONObject().put("version",1).put("account",account).put("revision",revision).put("draft",draft).put("opening",opening).put("hint",hint).put("messages",messages).put("has_earlier",earlier).put("request",request==null?JSONObject.NULL:request).put("hidden",hidden).put("regen",regen==null?JSONObject.NULL:regen);}
     static String string(JSONObject v,String key,int limit) throws Exception {Object s=v.get(key);if(!(s instanceof String)||((String)s).length()>limit||((String)s).indexOf('\0')>=0)throw new Exception("invalid_response");return (String)s;}
     static long integer(JSONObject v,String key) throws Exception {Object n=v.get(key);if(!(n instanceof Number)||!Double.isFinite(((Number)n).doubleValue())||((Number)n).doubleValue()!=((Number)n).longValue()||((Number)n).longValue()<0||((Number)n).doubleValue()>9007199254740991d)throw new Exception("invalid_response");return ((Number)n).longValue();}
     private static boolean bool(JSONObject v,String key) throws Exception {if(!(v.get(key) instanceof Boolean))throw new Exception("invalid_response");return v.getBoolean(key);}
@@ -70,6 +76,49 @@ final class ReflectionState {
         if(request!=null)for(int i=0;i<transcript.length();i++){JSONObject m=transcript.getJSONObject(i);if(request.optString("id").equals(m.getString("id"))&&"user".equals(m.getString("role"))&&request.optString("text").equals(m.getString("content")))acknowledged=true;}
         if(!status().equals("local")||(turn!=null&&request.optString("id").equals(turn.optString("id")))||acknowledged)request=turn;
         messages=transcript;revision=next;opening=nextOpening;hint=nextHint;earlier=nextEarlier;
+        settleRegen();
+    }
+    private int indexOf(String id,String role)throws Exception{
+        for(int i=0;i<messages.length();i++){JSONObject m=messages.getJSONObject(i);if(m.getString("id").equals(id)&&m.getString("role").equals(role))return i;}
+        return -1;
+    }
+    /** Once the new reply is in the transcript, the old reply and the repeated question stay hidden for good. */
+    private void settleRegen()throws Exception{
+        if(regen==null)return;
+        int at=indexOf(regen.getString("id"),"user");
+        if(at>=0&&at+1<messages.length()&&messages.getJSONObject(at+1).getString("role").equals("assistant")){hidden.put(regen.getString("id")).put(regen.getString("replaces"));regen=null;}
+    }
+    /** What this device shows: the transcript without the replaced reply and the repeated question. */
+    JSONArray visibleMessages()throws Exception{
+        Set<String> hide=new HashSet<>();for(int i=0;i<hidden.length();i++)hide.add(hidden.getString(i));
+        if(regen!=null)hide.add(regen.getString("id"));
+        JSONArray out=new JSONArray();
+        for(int i=0;i<messages.length();i++){JSONObject m=messages.getJSONObject(i);if(!hide.contains(m.getString("id")))out.put(m);}
+        return out;
+    }
+    /** The last visible user question and coach reply, when they end the conversation; otherwise null. */
+    private JSONObject[] lastPair()throws Exception{
+        JSONArray v=visibleMessages();int n=v.length();
+        if(n<2)return null;
+        JSONObject question=v.getJSONObject(n-2),reply=v.getJSONObject(n-1);
+        return question.getString("role").equals("user")&&reply.getString("role").equals("assistant")?new JSONObject[]{question,reply}:null;
+    }
+    boolean canRegenerate(){
+        try{
+            if(outstanding()||lastPair()==null)return false;
+            String status=status();
+            return request==null||status.equals("completed")||(regen!=null&&request.optString("id").equals(regen.optString("id")));
+        }catch(Exception e){return false;}
+    }
+    /** Queue the last question again under a new id. The draft the person is writing stays untouched. */
+    void regenerate()throws Exception{
+        if(!canRegenerate())throw new Exception("invalid_turn");
+        JSONObject[] pair=lastPair();String text=pair[0].getString("content");
+        if(text.trim().isEmpty()||text.length()>4000||text.indexOf('\0')>=0)throw new Exception("invalid_turn");
+        if(regen!=null)hidden.put(regen.getString("id"));
+        long now=System.currentTimeMillis();String id=UUID.randomUUID().toString();
+        request=new JSONObject().put("id",id).put("text",text).put("status","local").put("created_at",now).put("updated_at",now).put("expected_revision",revision);
+        regen=new JSONObject().put("id",id).put("replaces",pair[1].getString("id"));
     }
     /** Voice may read only the answer attached to its own user turn. */
     String voiceAnswer(String id) throws Exception {

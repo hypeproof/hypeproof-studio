@@ -64,7 +64,7 @@ public final class QuestionActivity extends Activity {
     private LinearLayout root,messages,actions,guestRestoreActions,voiceActions,body;
     private EditText composer;
     private TextView heading,hint,status,voiceStatus,voiceHint;
-    private Button send,latest,guestRestore;
+    private Button send,latest,guestRestore,regenerate;
     private ConversationScroll timeline;
     private ImageButton dictate,talk,voiceStop;
     private String shownAccount,transcriptKey="",voicePrefix="",voiceTurn;
@@ -202,19 +202,23 @@ public final class QuestionActivity extends Activity {
         timeline.beforeContentChange();
         ReflectionState s=model.state;heading.setText(s==null?ReflectionState.OPENING:s.opening);hint.setText(s==null?"로그인 전에는 이 기기에만 저장돼요.":s.hint);
         body.setGravity(Gravity.TOP);heading.setVisibility(s!=null&&s.messages.length()>0?View.GONE:View.VISIBLE);hint.setVisibility(composer.hasFocus()||(s!=null&&s.messages.length()>0)?View.GONE:View.VISIBLE);
-        String key=s==null?"signed-out":s.messages.toString()+String.valueOf(s.request)+s.earlier;
+        String key=s==null?"signed-out":s.messages.toString()+String.valueOf(s.request)+s.earlier+s.hidden+s.regen;
         if(!key.equals(transcriptKey)){
-            transcriptKey=key;messages.removeAllViews();
+            transcriptKey=key;messages.removeAllViews();regenerate=null;
             try{
                 if(s!=null){
                     if(s.earlier)messages.addView(text("최근 대화를 보여주고 있어요.",12,false));
-                    boolean requestShown=false;
-                    for(int i=0;i<s.messages.length();i++){JSONObject m=s.messages.getJSONObject(i);boolean user=m.getString("role").equals("user");addMessage(user?"나의 생각":"함께 생각하기",m.getString("content"),m.getString("id"));if(user&&s.request!=null&&m.getString("id").equals(s.request.optString("id"))&&m.getString("content").equals(s.request.optString("text")))requestShown=true;}
+                    // A re-ask repeats the question the person already sees, so it is never a second bubble.
+                    boolean requestShown=s.regen!=null&&s.request!=null&&s.regen.optString("id").equals(s.request.optString("id"));
+                    JSONArray shownMessages=s.visibleMessages();boolean canRegenerate=s.canRegenerate();
+                    for(int i=0;i<shownMessages.length();i++){JSONObject m=shownMessages.getJSONObject(i);boolean user=m.getString("role").equals("user");LinearLayout box=addMessage(user?"나의 생각":"함께 생각하기",m.getString("content"),m.getString("id"));if(user&&s.request!=null&&m.getString("id").equals(s.request.optString("id"))&&m.getString("content").equals(s.request.optString("text")))requestShown=true;
+                        if(canRegenerate&&i==shownMessages.length()-1){regenerate=button("다시 답하기",()->{stopVoice();if(model.regenerate())timeline.showLatest();});regenerate.setId(R.id.regenerate);box.addView(regenerate);}}
                     if(!requestShown&&(s.status().equals("local")||s.status().equals("failed")))addMessage(s.status().equals("local")?"전송 확인이 필요한 내 생각":"나의 생각",s.request.getString("text"),s.request.getString("id"));
                     if(s.request!=null&&!s.outstanding()&&!s.status().equals("completed"))messages.addView(text("이 답변은 완료되지 않았어요. 이전 글은 남아 있어요.",13,false));
                 }
             }catch(Exception e){model.error="대화를 표시하지 못했어요. 원본은 보존돼요.";}
         }
+        if(regenerate!=null)regenerate.setEnabled(!model.busy&&!model.readOnly&&!model.brokenCredentials&&!(model.state!=null&&model.state.outstanding()));
         if(!composer.getText().toString().equals(model.draft)){editing=true;composer.setText(model.draft);composer.setSelection(composer.length());editing=false;}
         boolean capturing=voice!=null&&(voice.session.phase()==VoiceSession.Phase.LISTENING||voice.session.phase()==VoiceSession.Phase.PERMISSION);
         composer.setEnabled(!model.readOnly&&(s!=null||!model.guestReadOnly)&&!capturing);send.setText(s==null?"로그인":"보내기");send.setEnabled(canActivatePrimary());
@@ -401,12 +405,12 @@ public final class QuestionActivity extends Activity {
         }
         Button refresh=button("새로고침",()->model.withCurrentAccount(c->{if(approvalDialog)team.approvals(c);else team.questions(c);}));refresh.setEnabled(!team.busy&&!model.busy);teamContent.addView(refresh);
     }
-    private void addMessage(String label,String value,String id){
+    private LinearLayout addMessage(String label,String value,String id){
         boolean user=label.equals("나의 생각")||label.equals("전송 확인이 필요한 내 생각");
         LinearLayout box=column();box.setTag(java.util.Arrays.asList(user?"user":"assistant",id,user?value:""));box.setPadding(user?dp(16):0,dp(4),user?dp(16):0,dp(4));
         if(user){GradientDrawable bg=new GradientDrawable();bg.setColor(card);bg.setCornerRadius(dp(16));box.setBackground(bg);}
         TextView t=text(value,17,false);t.setLineSpacing(dp(4),1);t.setTextIsSelectable(true);t.setContentDescription(label+": "+value);box.addView(t);
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(user?-2:-1,-2);params.gravity=user?Gravity.END:Gravity.START;params.bottomMargin=dp(20);if(user)params.leftMargin=dp(24);messages.addView(box,params);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(user?-2:-1,-2);params.gravity=user?Gravity.END:Gravity.START;params.bottomMargin=dp(20);if(user)params.leftMargin=dp(24);messages.addView(box,params);return box;
     }
     private void signIn(){stopVoice();composer.clearFocus();new AlertDialog.Builder(this).setTitle("로그인하고 대화하기").setMessage("대화는 HP Studio 서버에 저장되고 같은 계정의 iPhone·Android·기존 데스크톱에서 읽을 수 있어요. 전송 시 AI가 최근 대화를 처리하며 계정의 AI 이용 권한과 비용 한도가 적용돼요. 전송 구간은 암호화되지만 종단 간 암호화는 아니에요. 기기 기록은 이 기기에 남으며 계정 대화에 자동으로 복사하거나 보내지 않아요.").setNegativeButton("나중에",null).setPositiveButton("동의하고 로그인",(d,w)->model.login(url->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(ActivityNotFoundException e){model.cancelLogin();model.error="로그인할 브라우저를 열지 못했어요.";update();}})).show();}
     private void stopVoice(){voiceTurn=null;if(voice!=null)voice.stop();}
