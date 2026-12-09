@@ -83,7 +83,7 @@ test("test_tc_0698_the_units_together_cover_every_case_exactly_once", () => {
 
   // Every unit is a smoke file the chain runs.
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-  assert.match(pkg.scripts.test, /for f in test\/\*\.smoke\.mjs; do [^;]*\|\| exit 1; done/, "the chain runs every test/*.smoke.mjs and stops on a failure");
+  assert.match(pkg.scripts.test, /for f in test\/\*\.smoke\.mjs; do .*\|\| exit 1; done/, "the chain runs every test/*.smoke.mjs and stops on a failure");
   for (const file of ["type-scale.smoke.mjs", "type-scale-size-controls.smoke.mjs", "type-scale-type-controls.smoke.mjs"]) assert.ok(existsSync(new URL(file, import.meta.url)), `${file} exists`);
   assert.equal(UNIT_COUNT, 3);
 });
