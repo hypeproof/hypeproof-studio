@@ -117,6 +117,18 @@ final class StudioShellTests: XCTestCase {
         openReflection(in: app)
         let restored = editable("reflection-observation", in: app)
         XCTAssertEqual(restored.value as? String, "Two customers waited outside")
+        // Each of the five reflection fields keeps its question as its VoiceOver name and on screen.
+        let questions = [("observation", "관찰", "직접 본 것은 무엇인가요?"), ("audience", "사람", "누구의 어떤 불편인가요?"),
+                         ("change", "바라는 변화", "무엇이 달라지면 좋을까요?"), ("experiment", "작은 실천", "가장 작게 확인할 행동은 무엇인가요?"),
+                         ("learning", "돌아보기", "해보니 무엇이 달랐나요?")]
+        for (id, title, question) in questions {
+            let cell = app.descendants(matching: .any).matching(identifier: "reflection-" + id).firstMatch
+            for _ in 0..<6 where !(cell.exists && cell.isHittable) { app.collectionViews.firstMatch.swipeUp() }
+            XCTAssertTrue(cell.waitForExistence(timeout: 5), "reflection-\(id) must be reachable in 생각 정리.")
+            XCTAssertEqual(cell.label, question, "VoiceOver name of reflection-\(id) must stay its question.")
+            XCTAssertTrue(app.staticTexts[question].exists, "The visible question of reflection-\(id) must stay unchanged.")
+            XCTAssertTrue(app.staticTexts[title].exists, "The visible title of reflection-\(id) must stay unchanged.")
+        }
         app.buttons["닫기"].tap()
         // This disconnected tab records locally; it must not imply an AI reply.
         XCTAssertEqual(app.buttons["sendThought"].label, "생각 기록하기")
