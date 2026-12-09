@@ -39,9 +39,12 @@ import {
   fetchLatestUpdateRelease,
   isUpdateAccessError,
   isUpdateDeferredError,
+  mirrorRefusalStore,
   trustedUpdateUrl,
   type ReleaseFetchOptions,
 } from "./updateTransport";
+
+export { mirrorRefusalStore };
 import {
   compareVersions,
   isUpdateVersion,
@@ -757,7 +760,10 @@ export function scheduleUpdateChecks(deps: SchedulerDeps): vscode.Disposable {
     if (disposed) return;
     let info: UpdateInfo;
     try {
-      info = await checkForUpdates(deps.currentVersion);
+      info = await checkForUpdates(deps.currentVersion, {
+        publicUpdates: publicUpdatesEnabled(),
+        refusal: mirrorRefusalStore(deps.context.globalState),
+      });
     } catch (error) {
       console.warn(`[hypeproof-chat/update] check failed: ${(error as Error).message}`);
       // No release access is permanent, not transient: say once per app

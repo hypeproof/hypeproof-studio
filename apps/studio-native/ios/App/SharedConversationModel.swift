@@ -1326,6 +1326,42 @@ private struct SharedCacheFile: Codable {
             }
         }
     }
+    /// Permanently deletes the signed-in account on the Service, then removes its credentials and copies from this device.
+    func deleteAccount() {
+        guard canLogout, !syncing, let current = account else {
+            error = "진행 중인 작업이 끝난 뒤 다시 시도해 주세요."; return
+        }
+        guard (editing[current.accountID] ?? [:]).isEmpty else {
+            error = "저장하지 못한 수정이 있어요. 기록을 내보내고 저장 오류를 확인해 주세요."; return
+        }
+        queuedSend = nil; busy = true; loggingOut = true; error = nil
+        notice = "계정을 삭제하고 있어요."
+        let intent = LogoutIntent(epoch: epoch, accountID: current.accountID, sessionID: current.tokens.session_id)
+        operation = Task {
+            do {
+                let access = try await token()
+                guard matches(intent) else { return }
+                if var pref = try? loadPushPreference(), pref.matches(.init(accountID: current.accountID, sessionID: current.tokens.session_id)) {
+                    pref.enabled = false; try? savePushPreference(pref)
+                    try? await service.accountPush(pref.installation, method: "DELETE", body: nil, token: access)
+                }
+                try await service.deleteAccount(access)
+            } catch {
+                if matches(intent) { busy = false; loggingOut = false; notice = ""; self.error = "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요." }
+                return
+            }
+            // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.
+            tokenFlight.invalidate(); epoch = UUID()
+            conversationListFlight?.task.cancel(); conversationListFlight = nil; conversationListError = nil
+            try? clearIntakeCredentials(accountID: current.accountID)
+            try? AccountKeychain.remove()
+            try? FileManager.default.removeItem(at: file(current.accountID))
+            approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
+            account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil
+            busy = false; loggingOut = false
+            notice = "계정을 삭제했어요. 서버의 계정 정보와 대화, 이 기기의 사본을 지웠어요."
+        }
+    }
     func exportCache() -> URL? {
         guard let account else { return nil }
         do {

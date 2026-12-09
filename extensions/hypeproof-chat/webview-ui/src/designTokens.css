@@ -638,6 +638,8 @@
   --ds-p-562: #6aa6df;
   --ds-p-563: -.2px;
   --ds-p-564: 190px;
+  --ds-p-store-canvas-1: #0B0D0C;
+  --ds-p-store-canvas-2: #070908;
 }
 :root, [data-theme="dark"], .vscode-dark {
   --ds-s-typography-ui: var(--ds-p-136);
@@ -1398,6 +1400,8 @@
   --ds-s-ink-113: var(--ds-p-562);
   --ds-s-typography-36: var(--ds-p-563);
   --ds-s-size-144: var(--ds-p-564);
+  --ds-s-surface-store-canvas-1: var(--ds-p-store-canvas-1);
+  --ds-s-surface-store-canvas-2: var(--ds-p-store-canvas-2);
 }
 [data-theme="light"], .vscode-light {
   --ds-s-typography-ui: var(--ds-p-136);
@@ -2158,6 +2162,8 @@
   --ds-s-ink-113: var(--ds-p-562);
   --ds-s-typography-36: var(--ds-p-563);
   --ds-s-size-144: var(--ds-p-564);
+  --ds-s-surface-store-canvas-1: var(--ds-p-store-canvas-1);
+  --ds-s-surface-store-canvas-2: var(--ds-p-store-canvas-2);
 }
 :root, body {
   --ds-c-studio-copy-toast-max: var(--ds-s-size-106);
@@ -3904,4 +3910,7 @@
   --ds-c-studio-styles-radius-17: var(--ds-s-radius-1);
   --ds-c-studio-styles-size-144: var(--ds-s-size-139);
   --ds-c-studio-styles-size-145: var(--ds-s-size-144);
+  /* Skill store canvas (design direction A): near-black, branded, equal in both themes; dark hosts only (localReview.css). */
+  --ds-c-studio-skillstore-canvas-1: var(--ds-s-surface-store-canvas-1);
+  --ds-c-studio-skillstore-canvas-2: var(--ds-s-surface-store-canvas-2);
 }

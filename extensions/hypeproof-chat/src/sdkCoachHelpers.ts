@@ -2050,6 +2050,21 @@ export function extractSdkActivity(msg: Record<string, unknown>): SdkActivity[] 
   return out;
 }
 
+/**
+ * The text of one partial-message event (`type: "stream_event"`, SDKPartialAssistantMessage): the delta of a
+ * `content_block_delta` whose delta is a `text_delta`; "" for a `message_start` (a new API message, so earlier
+ * streamed text is settled); null for every other event.
+ */
+export function sdkPartialTextDelta(msg: Record<string, unknown>): string | null {
+  const event = msg["event"] as { type?: unknown; delta?: { type?: unknown; text?: unknown } } | undefined;
+  if (!event || typeof event !== "object") return null;
+  if (event.type === "message_start") return "";
+  if (event.type === "content_block_delta" && event.delta?.type === "text_delta" && typeof event.delta.text === "string" && event.delta.text) {
+    return event.delta.text;
+  }
+  return null;
+}
+
 /** Best-effort text extraction across candidate SDK message shapes. */
 export function extractSdkText(msg: Record<string, unknown>): string {
   const direct = msg["text"];
@@ -2366,6 +2381,8 @@ export async function consumeSdkStream(
    * is done, the coach gets a full budget", regardless of the timing.
    */
   let sawPause = false;
+  /** UX W1 — text already posted from partial messages that the finished assistant message has not yet repeated. */
+  let streamedText = "";
 
   // A2 — busy bookkeeping (spec §11.6 item 4). Inert without h.busy.
   const busy = h.busy;
@@ -2515,8 +2532,9 @@ export async function consumeSdkStream(
       // "assistant" 뿐이다. 부분 스트리밍(includePartialMessages)을 켜도 이 분기는
       // 안 탄다 — 델타는 최상위 `type: "stream_event"` 로 오고 실제 종류는 한 겹
       // 안쪽 `msg.event.type` 에 있으며, 텍스트 경로도 `msg.delta.text` 가 아니라
-      // `msg.event.delta.text` 다(extractSdkText 도 같이 고쳐야 한다). 이 이슈
-      // 범위 밖이라 손대지 않는다 — 사실만 남긴다.
+      // `msg.event.delta.text` 다. UX W1 에서 아래 `stream_event` 분기가 그 경로를
+      // 읽는다(sdkPartialTextDelta) — 이어서 오는 완성된 assistant 메시지는 이미
+      // 낸 만큼을 빼고 내므로 같은 글이 두 번 나가지 않는다.
       if (h.onActivity) {
         for (const activity of extractSdkActivity(msg)) h.onActivity(activity);
       }
@@ -2531,8 +2549,23 @@ export async function consumeSdkStream(
       const cliLine = sdkCliErrorLine(msg);
       // REQ-M44 — the CLI's API-error line is plumbing, not the coach: keep it for the banner, out of the bubble.
       if (cliLine !== null) cliError = cliLine;
-      else if (type === "assistant" || type === "text" || type === "content_block_delta") {
-        const delta = extractSdkText(msg);
+      else if (type === "stream_event") {
+        // UX W1 — with partial messages on, each text delta is one chunk, as it arrives. A delegated helper's
+        // stream (parent_tool_use_id set) is not the coach's reply; it reaches the learner through the helper's row.
+        const text = msg["parent_tool_use_id"] == null ? sdkPartialTextDelta(msg) : null;
+        if (text === "") streamedText = "";
+        else if (text) {
+          streamedText += text;
+          h.onDelta(text);
+        }
+      } else if (type === "assistant" || type === "text" || type === "content_block_delta") {
+        let delta = extractSdkText(msg);
+        // The finished message repeats what was streamed: post only what the chunks did not already carry.
+        if (delta && streamedText && msg["parent_tool_use_id"] == null) {
+          if (delta.startsWith(streamedText)) { delta = delta.slice(streamedText.length); streamedText = ""; }
+          else if (streamedText.startsWith(delta)) { streamedText = streamedText.slice(delta.length); delta = ""; }
+          else { streamedText = ""; delta = ""; }
+        }
         if (delta) h.onDelta(delta);
       }
       // 종료 오류는 조용히 끝나면 안 된다. 예전에는 `error_max_turns` 분기가

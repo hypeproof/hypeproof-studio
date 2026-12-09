@@ -28,7 +28,8 @@ const facts = {
   at: "2026-11-25T00:00:00.000Z", stepId: "step-1",
   helpReceipt: "mode=hint; source=lesson_default; step=step-1; performance=unobserved",
 };
-const body = rehearsalTurnBody(facts);
+// A plan-first turn: the runtime reported no offered tools ([]). An unknown list would omit the field (criterion 2b).
+const body = rehearsalTurnBody({ ...facts, offeredNames: [] });
 const bodyText = JSON.stringify(body);
 
 // Positive control: the detector must catch a planted string that is put into the body on purpose.
@@ -73,10 +74,11 @@ t("body has no text, tool-input, or rehearsal-identity keys (the server takes th
 });
 
 // Server allow-list (service PR #617 may tighten it): the body keys must equal this list exactly, no more and no fewer.
-const ALLOWED_BODY_KEYS = ["answered", "at", "help_receipt", "mode", "model", "step_id", "text_omitted", "tools", "turn_id"];
+// #4547 — tools_offered (names of the tools offered to the model) is the one key added to the contract.
+const ALLOWED_BODY_KEYS = ["answered", "at", "help_receipt", "mode", "model", "step_id", "text_omitted", "tools", "tools_offered", "turn_id"];
 t("body keys equal the allow-list exactly (no extra, no missing)", () => {
   assert.deepEqual(Object.keys(body).sort(), ALLOWED_BODY_KEYS);
-  const noHelp = rehearsalTurnBody({ ...facts, stepId: null, helpReceipt: null });
+  const noHelp = rehearsalTurnBody({ ...facts, offeredNames: [], stepId: null, helpReceipt: null });
   assert.deepEqual(Object.keys(noHelp).sort(), ALLOWED_BODY_KEYS);
 });
 
@@ -97,6 +99,71 @@ t("help receipt follows the Service format (lesson_default and student)", () => 
 t("a step without help gets no receipt", () => {
   assert.equal(helpReceiptFor({ id: "step-2" }, undefined), null);
   assert.equal(helpReceiptFor(undefined, undefined), null);
+});
+
+// #4547 criterion 1 — the upload carries the offered names and the used names together (names only).
+t("criterion 1: the body carries the offered names and the used names together", () => {
+  const b = rehearsalTurnBody({ ...facts, toolNames: ["read_file"], offeredNames: ["Write", "read_file", "Bash"] });
+  assert.deepEqual(b.tools_offered, ["Write", "read_file", "Bash"]);
+  assert.deepEqual(b.tools, [{ name: "read_file" }]);
+});
+
+// #4547 criterion 2 — a plan-first turn offers no tool, so the offered list is empty (the field is still present).
+t("criterion 2: a plan-first turn (no offered names) uploads an empty tools_offered", () => {
+  assert.deepEqual(rehearsalTurnBody({ ...facts, offeredNames: [] }).tools_offered, []);
+});
+
+// #4547 review F2 — an unknown offered list is not sent as []: the field is absent, and the Service keeps its old rule.
+// (Changed from "unknown -> []": [] means "no tool offered" to the Service, which is a different fact.)
+t("criterion 2b: an unknown offered list (undefined) sends no tools_offered field at all, never []", () => {
+  const b = rehearsalTurnBody({ ...facts, offeredNames: undefined });
+  assert.equal("tools_offered" in b, false, "the field must be absent when the list is unknown");
+});
+
+// #4547 criterion 3 — no tool input, path or text reaches the upload through the offered names.
+t("criterion 3: an offered entry with input or a path attached is dropped, and each entry has only a name", () => {
+  const b = rehearsalTurnBody({ ...facts, offeredNames: ["Write", `Write ${PLANT_TOOL_INPUT}`, "/etc/passwd", "ok.name"] });
+  assert.deepEqual(b.tools_offered, ["Write", "ok.name"]);
+  for (const tool of b.tools_offered) assert.equal(typeof tool, "string", "each offered entry is a bare name string");
+  assert.ok(!JSON.stringify(b).includes(PLANT_TOOL_INPUT), "planted tool input must not reach the body");
+});
+
+// #4547 review F3 — an offered list over the limit is not sent (no truncation). Changed from "the first 50 kept": a cut
+// list would tell the Service a tool was not offered when it was.
+t("criterion 2c: an offered list over 50 sends no tools_offered field (no truncation)", () => {
+  const many = Array.from({ length: 51 }, (_, i) => `offer_${i}`);
+  assert.equal("tools_offered" in rehearsalTurnBody({ ...facts, offeredNames: many }), false);
+});
+
+t("criterion 2d: exactly 50 offered names are sent in full", () => {
+  const fifty = Array.from({ length: 50 }, (_, i) => `offer_${i}`);
+  const sent = rehearsalTurnBody({ ...facts, offeredNames: fifty }).tools_offered;
+  assert.equal(sent.length, 50);
+  assert.equal(sent[49], "offer_49");
+});
+
+// The Service's own rule for this field (hypeproof-service worker/src/routes/rehearsal-turns.ts, turnBodyProblem):
+// an array of at most 50 entries, each a string matching the tool name pattern. Copied here on purpose so that a
+// shape drift on either side turns this red instead of being found as a 400 in a Dev run (Dev check of #4642).
+const SERVICE_TOOL_NAME = /^[A-Za-z0-9_.:-]{1,120}$/;
+function serviceOfferedProblem(value) {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || value.length > 50) return "tools_offered is invalid";
+  if (!value.every((n) => typeof n === "string" && SERVICE_TOOL_NAME.test(n))) return "tools_offered entry is invalid";
+  return null;
+}
+
+t("service rule (negative control): the old { name } object shape is refused", () => {
+  assert.equal(serviceOfferedProblem([{ name: "Write" }]), "tools_offered entry is invalid");
+});
+
+t("service rule: every body this module builds passes the Service's tools_offered check", () => {
+  const lists = [["Write", "read_file", "Bash"], [], undefined, ["Write", `Write ${PLANT_TOOL_INPUT}`, "/etc/passwd", "ok.name"],
+    Array.from({ length: 50 }, (_, i) => `offer_${i}`), Array.from({ length: 51 }, (_, i) => `offer_${i}`)];
+  for (const offeredNames of lists) {
+    const b = rehearsalTurnBody({ ...facts, offeredNames });
+    assert.equal(serviceOfferedProblem(b.tools_offered), null, `offered list ${JSON.stringify(offeredNames?.slice(0, 3))} must pass`);
+  }
 });
 
 t("upload without a rehearsal code: no request, outcome no_code", async () => {
@@ -188,6 +255,26 @@ t("the turn upload is called only on the subscription path", () => {
 t("the local run passes text-free facts (delta flag and tool names), not the raw text", () => {
   assert.match(provider, /onDelta:rehearsalDelta,onRefusal,onActivity:rehearsalActivity/);
   assert.match(provider, /rehearsalFacts\.toolNames\.push\(a\.name\)/);
+});
+
+// #4547 — the offered names come only from the runtime's onToolsOffered callback, and reach the upload as names.
+// #4547 review F2 — the offered list starts unknown (undefined), not []: a turn whose runtime never reports it sends no field.
+t("the offered list starts unknown (undefined) in the rehearsal facts", () => {
+  assert.match(provider, /offeredNames: undefined as string\[\] \| undefined/);
+});
+
+t("the offered names are set only by onToolsOffered and passed to the upload", () => {
+  assert.match(provider, /onToolsOffered:names=>\{rehearsalFacts\.offeredNames=names;\}/);
+  assert.match(provider, /offeredNames: rehearsalFacts\.offeredNames/);
+  assert.equal((provider.match(/rehearsalFacts\.offeredNames=/g) || []).length, 1, "one writer for the offered names");
+});
+
+// #4547 criterion 4 — the upload stays on the subscription path: a learner turn outside it sends nothing new.
+t("criterion 4: the upload call is guarded by the subscription check and reads the offered names from the rehearsal facts only", () => {
+  const callAt = provider.indexOf("this.uploadRehearsalTurnFor({");
+  assert.ok(callAt > 0, "the upload call exists");
+  const guardLine = provider.slice(provider.lastIndexOf("\n", callAt - 1) + 1, callAt);
+  assert.match(guardLine, /if \(mustStayLocal\(profile\.rehearsal\)\) void $/, "the call is inside the subscription guard");
 });
 
 t("the report sends nothing before its checks and holds once for unsent turns", () => {

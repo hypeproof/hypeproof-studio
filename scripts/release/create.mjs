@@ -8,8 +8,10 @@
 // open issue labeled release-blocker (Studio, Service, Lab) → nothing created (release-blockers.mjs).
 // smoke PASS    → rc tag on the candidate (its annotation makes the builds embed the final version, #3172), the rc builds, branch release/<version> adding
 //                 releases/<version>.md, and the release PR (or, for a later rc of the same version,
-//                 the existing PR updated with a comment). Then the open smoke-failure issues of this
-//                 version or lower are closed with a link to the release PR. A failed close is a warning.
+//                 the existing PR updated with a comment). Older open release PRs it supersedes are closed, so
+//                 exactly one stays open (release-auto promotes only a single open release PR). Then the open
+//                 smoke-failure issues of this version or lower are closed with a link to the release PR. A failed
+//                 close is a warning.
 // A trial plan (--since) is never created: its baseline is not a release.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -77,6 +79,27 @@ export function supersededComment({rcTag, candidate, version, prUrl}) {
 function openSmokeIssues(run, repo) {
   return JSON.parse(run('gh', 'issue', 'list', '--repo', repo, '--state', 'open',
     '--search', 'Smoke failed in:title', '--limit', '200', '--json', 'number,title,url'));
+}
+
+// The release PR branch names release-cut creates: release/vYYYY.MMDD.N.
+const RELEASE_BRANCH = /^release\/(v\d{4}\.\d+\.\d+)$/;
+
+// Open release PRs that the release PR of `version` supersedes: every other open release/<version> PR of a lower
+// version. release-auto promotes only when exactly one release PR is open; before this, each daily cut left the
+// previous PR open and four piled up (2026-12-02). A PR whose final v tag already exists is being promoted (the
+// pipeline pushes the v tag before it merges the PR), so it is left alone. A higher version is never closed by a lower one.
+//   open: [{number, url, headRefName}]; promoting(version) -> true when that version's v tag exists
+export function supersededReleasePrs(open, {version, branch, promoting = () => false}) {
+  return open
+    .filter(p => p.headRefName !== branch)
+    .map(p => ({...p, version: RELEASE_BRANCH.exec(p.headRefName ?? '')?.[1] ?? null}))
+    .filter(p => p.version && compareReleaseVersions(p.version, version) < 0 && !promoting(p.version));
+}
+
+// The comment left on a superseded release PR as it is closed.
+export function supersededPrComment({rcTag, candidate, version, prUrl}) {
+  return `Superseded by ${version}: release candidate ${rcTag} on ${candidate.slice(0, 8)} is the release now. ` +
+    `Release PR: ${prUrl}. Closing this one so that a single release PR stays open; its rc tag and branch are kept.`;
 }
 
 // The workflow token cannot open pull requests while "Allow GitHub Actions to create and
@@ -226,6 +249,23 @@ function main() {
           '--title', plan.title, '--body-file', body, '--label', 'release');
         releasePrUrl = url;
         say(`Opened ${url}.`);
+      }
+      // After the new PR exists, so a failure here cannot leave no release PR open. Each close is independent.
+      try {
+        const openPrs = JSON.parse(pr('pr', 'list', '--repo', repo, '--state', 'open', '--label', 'release', '--limit', '100',
+          '--json', 'number,url,headRefName'));
+        const promoting = version => Boolean(run('git', 'ls-remote', '--tags', 'origin', `refs/tags/${version}`));
+        for (const old of supersededReleasePrs(openPrs, {version: plan.version, branch: plan.branch, promoting})) {
+          try {
+            pr('pr', 'close', String(old.number), '--repo', repo, '--comment',
+              supersededPrComment({rcTag: plan.rcTag, candidate: plan.candidate, version: plan.version, prUrl: releasePrUrl}));
+            say(`Closed ${old.url}: superseded by ${plan.version}.`);
+          } catch (error) {
+            say(`WARNING: could not close superseded ${old.url}: ${String(error.message).split('\n')[0]}. Close it by hand.`);
+          }
+        }
+      } catch (error) {
+        say(`WARNING: could not list open release PRs: ${String(error.message).split('\n')[0]}. Close superseded ones by hand.`);
       }
     }
     // Runs after the tag and the PR exist, so a failure here cannot stop the release. Each close is independent.

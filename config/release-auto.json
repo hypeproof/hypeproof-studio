@@ -48,5 +48,6 @@
     "rabqatab",
     "JeHyeong2"
   ],
-  "askAfterHours": 6
+  "askAfterHours": 6,
+  "machineAskAfterHours": 24
 }

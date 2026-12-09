@@ -2265,6 +2265,35 @@ model only when the learner selects it for a message. Decisions: DEC-KNOW-R-003 
   specific rule, an `@media` rule, `outline: none !important` and a non-wrapping title injected and
   must catch each; NOT RUN without a browser, a failure under `FOCUS_REQUIRE_BROWSER=1`).
 
+## Context exclusion (AE-02 / AE-41, #555)
+
+`REQ-STUDIO-CONTEXT-EXCLUSION` (AE-02 / AE-41, #555, the `context` packet; depends on
+REQ-STUDIO-ACTIVITY-MATERIALS; first slice 2026-11-16): a 자료 **text file** that went with a message can be taken out of the
+conversation and put back. Pages, images, addresses, instructor notes and tool reads are not offered, so the UI never says
+they were left out.
+
+- **Where.** A sent text file in the 자료 list gets "이후 대화에서 빼기", with the note "이 자료를 보낸 뒤의 AI 답도 다음 질문부터
+  다시 보내지 않아요." before the press. Once out, it reads "대화에서 뺌 · 다음 질문부터 AI에게 보내지 않아요. 이미 보낸 내용은
+  지워지지 않아요." with "다시 넣기". An excluded item cannot be selected for a message, and taking one out drops it from the
+  pending selection. The copy passes the SX audit. It never says anything was deleted from the AI service.
+- **What later requests carry.** Host state decides, never text: the folder's material list holds the excluded ids, and a mark
+  beside the transcript records which materials went with each user message (the task file keeps its shape). A material's
+  text was only ever on its own turn. What can still carry it are the AI's answers after it, which the host cannot trace. So,
+  from the first message that carried an excluded material, every assistant answer is replayed as one fixed line, while the
+  learner's own messages go verbatim. The turn then gets a model-only rebuilt context: a fixed head, the learner's confirmed
+  goal, and the kept materials from that span (at most 3), read again from their files. Both the proxy and SDK runtimes, and
+  the local runtimes, read this same history. The personal continuation handoff (#2561) hands over the same replayed history, so an excluded
+  file is not in it either (Jay, 2026-12-08); the rebuilt context stays model-only and is not added to the handoff.
+- **Trade-off.** The coach also loses its own later answers in that span, not only the material. Removing only the quoted
+  parts would need answers that can be traced to their sources; that is a follow-up.
+- **Safety and cost.** The fixed texts are descriptive, never instructions, and typing them excludes nothing. The replay is a
+  pure function of the saved history, the marks and the excluded ids, so the prompt cache misses once at a change and is then
+  stable. Every turn already sends its history in the prompt, so an exclusion adds no request or session.
+- **Evidence.** `test/context-exclusion.smoke.mjs` covers the pure rules, the list, the SDK prompt and the SX audit.
+  `test/context-exclusion-host.smoke.mjs` runs on the real provider with a coach that quotes what it read, and covers a reopen,
+  another folder, forged text, the verbatim learner messages and goal, and the personal continuation handoff before and
+  after an exclusion.
+
 ## Activity home views (CGP-KNOW-R-002)
 
 `REQ-STUDIO-ACTIVITY-HOME` (CGP-KNOW-R-002 / REQ-KNOW-02, CGP-KNOW-002, P2, PI#1; depends on
@@ -3916,8 +3945,8 @@ dropping the second-throw refocus, and removing the settings boundary.
 양쪽 활동 검사 누락을 한쪽의 성공으로 보충하지 않는다.
 
 `REQ-STUDIO-ACCEPTANCE-SDK-SEED` (hypeproof/hypeprooflab#997): acceptance that drives a
-packaged App (`e2e/unified-release/run.mjs`, called by `verify-service-activities.yml`
-and `verify-unified-release.yml`) first seeds the native Agent SDK binary at the version
+packaged App (`e2e/unified-release/run.mjs`, called by `verify-unified-release.yml`)
+first seeds the native Agent SDK binary at the version
 the App vendors, the same per-machine step the installers perform. It refuses to start
 (BLOCKED) when that seed is absent or would not be trusted by the App. Without it a native
 trial turn falls back to the proxy runtime, the Service answers `409 trial_requires_sdk`
@@ -7339,8 +7368,8 @@ every hinted step shows one quiet line in the tip's place, `팁을 꺼 두었어
 region, so it is not re-read). The chat's settings dialog of a lesson seat (opened from the access
 chip) has a lasting `팁 보기` checkbox with the hint `수업 단계의 도움말을 입력창 위에 보여 줘요.`, bound
 to the host's `lessonTipsState()` / `setLessonTips()`; a seat without a lesson has no such switch.
-The start page's 팁 보기 row (CGP-SHELL-R-014) uses the same host methods and is added by that row's
-follow-up. `setLessonTips` refuses a non-boolean (`refused`, nothing changes) and says whether
+The start page's 팁 보기 row (CGP-SHELL-R-014) uses the same host methods, so it and the chat's
+switches are one choice (see REQ-SHELL-14). `setLessonTips` refuses a non-boolean (`refused`, nothing changes) and says whether
 the choice was `stored` for the seat or kept `memory-only` (no seat known yet, or an empty seat), so a
 caller can tell the learner it was not saved. The host takes the seat only in a config build that passed its staleness check, so a
 press never lands on a previous seat. Per-step 닫기 is unchanged. Seats
@@ -8532,10 +8561,16 @@ behaviour exists in the build (DEC-SHELL-R014):
   result line, its busy and active-turn guards). It is offered where the shipped entry is: the
   chat settings dialog draws that entry with no seat condition, so the row has none either and
   adds no gate of its own. Only the exact `startExportMyWork` message runs it.
+- 팁 보기 (2026-11-16) — one checkbox for the per-seat lesson tips choice (CGP-SHELL-R-019), with the note
+  "수업 단계의 도움말을 입력창 위에 보여 줘요. 대화의 '팁 그만 보기'와 같은 설정이에요.". It is the chat's own choice, not a
+  copy: the host reads `ChatPanelProvider.lessonTipsState()` and writes through `setLessonTips()`, the same
+  `LessonTipsPreference` and seat the chat uses. A press on the row redraws the chat's tip row, and the chat's
+  팁 그만 보기 / 다시 켜기 (or its settings checkbox) or a seat switch redraws an open sheet
+  (`onLessonTipsChanged`), with no reload. With no seat known yet the choice lasts for this window only, and
+  the note adds "아직 수업 좌석이 정해지지 않아서 이 창에서만 기억해요.".
 
-화면 밝기(테마) joins with REQ-SHELL-16 (CGP-SHELL-R-016, #4053). 팁 보기 joins when REQ-SHELL-19
-(CGP-SHELL-R-019) ships: the tips themselves are not built yet. Until then neither is drawn, so
-no row is a switch that does nothing.
+화면 밝기(테마) joined with REQ-SHELL-16 (CGP-SHELL-R-016, #4053) and 팁 보기 with REQ-SHELL-19 (CGP-SHELL-R-019),
+so all six rows are drawn and none is a switch that does nothing.
 
 "고급 설정" at the end of the sheet is the only start-page path to the VS Code settings editor.
 It is hidden for a minor cohort: a connected or previewed profile that `isMinorProfile` calls
@@ -8543,7 +8578,7 @@ minor (it fails closed on an unknown tier) or a free start answered "under14". T
 the same rule when the request arrives, so a forged request from a minor seat opens nothing. With
 no seat and no under-14 answer it stays (adult or staff setup, as before this row).
 
-Every write is host-validated: only the three setting keys with their exact values are stored; any other
+Every write is host-validated: only the known setting keys with their exact values are stored; any other
 key or value stores nothing and sends nothing. A failed write says
 "설정을 저장하지 못했어요. 잠시 뒤 다시 골라 주세요." and keeps the shown value. The sheet reuses the
 chat settings dialog: Escape, × and the backdrop close it, focus returns to "설정", 44px targets,
@@ -10056,6 +10091,7 @@ Custody follows the Epic's design v1 (comment on #3418): the seller's private la
 | REQ-STORE-IDENTITY | An unverified seller (`tier.none`, cap `tier.none.cap_krw`) sees 「휴대폰 본인인증」 in 「내 스토어」. It opens only the Service's own verification page for that session in the browser, and the panel waits until the Service reports the outcome: verified (the seller's tier and cap follow), failed, expired or 「기다리지 않기」. The verified birth date replaces the self-declared year, so a 14–18 seller lands in `tier.minor` and under `age.minor_min` is refused. One person verifies one store account. Only the outcome is stored (no name, phone or birth date). Until the provider contract (#3419) the provider is a sandbox and the page says so. | W `skill-store.test.tsx` · H `skill-store-panel.smoke.mjs` · `skill-store-client.smoke.mjs` · Service `store.test.mjs` identity tests |
 | REQ-STORE-COURSE-BLOCK | A course whose profile does not sell (every minor cohort; any profile with `store.sell: false`) keeps everyone on its seats, and every account marked as coming from it, from listing or selling store skills. 「내 스토어」 then shows 「이 과정에서는 스킬을 팔 수 없어요…」 with no code step and no listing forms; the settlement history stays. Their listed skills are not shown or sold, and buyers who hold one keep running it. Marks come from the account's own seat token or an operator (audited). | W `skill-store.test.tsx` · Service `store.test.mjs` course block test |
 | REQ-STORE-RECEIPT | 「내 스킬」 lists the buyer's purchases (paid and refunded) with amount, state and date, each with 「영수증 보기」. The receipt is the gateway's own page for that payment: the Service reads it from the gateway's record of that order and amount, and the App opens it only when it is an https page. A refund removes the install but keeps its row and receipt. | W `skill-store.test.tsx` · `skill-store-client.smoke.mjs` · Service `store.test.mjs` receipts test |
+| REQ-STORE-EXPORT | #4636 Phase 1 (option B, free skills only; separate from the #4640 store UI): 「내 스킬」 shows 「.md로 내보내기」 on a free install unless the installed version's public layer says `export_allowed: false`, and 「내 스토어」 shows it on each free listing of my own; a paid skill never shows it. The App calls `GET /v1/store/items/:id/export` (account bearer) before any dialog, accepts only an answer for the item it asked for, reduces the suggested `filename` to one plain `.md` name (no folder part, no reserved characters), and writes the `markdown` only to the file picked in the save dialog; a cancelled dialog writes nothing. The Service owns the rule and the text: `{ item_id, version, filename, markdown }` with YAML frontmatter (title, description, version, author, required connections) and the private instructions as the body; allowed only when `price_krw === 0` and the caller is the author or an installer (an installer only while `export_allowed` is not false); a paid item answers 403 `export_not_allowed`, an author-blocked one 403 `export_disabled`, anyone else 403 `export_forbidden`; each decrypt is audited with purpose `export`. The App shows the Service's reason. | W `skill-store.test.tsx` (button only on free installs and own free listings) · `skill-store-client.smoke.mjs` (route, item check, file name, refusals) · `skill-store-panel.smoke.mjs` (Service first, picked file only, refusal writes nothing) · Service `store.test.mjs` Phase 1 free .md export |
 | REQ-STORE-MINOR | A self-declared 14–18 account may install free items only (`minor.buy`), may sell within `tier.minor`, sees its own ledger, and its payout is marked linked adult required (`minor.sell`). The age question appears before the first purchase or sale. | W `skill-store.test.tsx` · Service `store.test.mjs` minors test |
 | REQ-STORE-FRAUD | An order is refused when buyer and seller share a recorded device or network address, and a payment made with a card the seller used is cancelled and never recorded as a sale (`fraud.shared_signal`). A seller's monthly paid total cannot exceed `fraud.seller_monthly_cap_krw`. Reports from `reports.auto_unlist` distinct buyers unlist an item. | Service `store.test.mjs` fraud and report tests |
 
@@ -10088,7 +10124,7 @@ is out of scope and stays unmounted.
 | REQ-CGPV-18 | Failures are said by cause, calmly, with a way on. Service refusals are shown as the Service wrote them (cap `오늘 쓸 수 있는 음성 받아쓰기를 다 썼어요. 글로는 계속 이야기할 수 있어요.` with no retry and no red; busy; too long; minors or kill switch). A clip the Service cannot read, or that held no words, gets `소리가 잘 들리지 않았어요. 다시 말해 볼까요?`. Too short, no microphone, microphone busy, no webm/ogg opus support, network and a provider outage have their own lines. Text typed before dictation is never touched by any failure | `voice-host.smoke.mjs`, `voice-dictation.smoke.mjs`, `voice-ui.test.tsx` |
 | REQ-CGPV-03 | Microphone permission denied (CGP-VOICE-R-003, CGP-VOICE-D-002). A card above the composer says the microphone is not allowed and offers `마이크 설정 열기` (macOS `x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone`, Windows `ms-settings:privacy-microphone`, chosen by the host from the platform; the webview names no URL) and `글로 계속하기`. Pressing it does not try the microphone again and returning to Studio does not retry. A failed handoff says so. Device absence and a busy device are not permission denial | `voice-ui.test.tsx`, `voice-host.smoke.mjs` (`micSettingsUri`), `voice-browser.smoke.mjs` |
 | REQ-CGPV-19 | A clip is audio only in memory (CGP-VOICE-R-016; hiding the window, `pagehide`, a task or seat switch and disposing the panel stop a recording, release the microphone and drop the clip, including a clip still being transcribed (its late answer is ignored, so no retry copy is kept); policy 3; DEC-05). It is never written to a file, a Blob URL, web storage, `globalState` or a log line, by the webview or the host, and Studio emits no telemetry of content. A clip whose transcription failed in a way worth retrying is kept in memory for one retry, dropped on success, dismiss, window close or after ten minutes; a retried transcript is shown with `메시지에 넣기` and `복사` and needs an explicit insert. Not covered here: the Service's own handling (migration 0070 holds metadata only) | `voice-dictation.smoke.mjs` (source scan with planted controls), `voice-host.smoke.mjs` (no log line), `voice-ui.test.tsx` (retry resends the kept clip, recovered text needs a press) |
-| REQ-CGPV-24 | Read-aloud (CGP-VOICE-R-024 half, CGP-CHAT-R-009; policy 1, D1). Each completed assistant answer has `읽어 주기` with the speaker glyph (personal seats: in the answer's action row; classroom seats: beside the speaker's name). It plays only on a press, in Korean (`ko-KR`) on the device's own voice (only an on-device Korean voice is picked; a streaming voice never is), one answer at a time, and the same button stops it. While its answer is read the button is pressed (CGP-CHAT-D-009, CGP-CHAT-D67): `aria-pressed="true"`, `그만 읽기`, a level glyph instead of the speaker and a fill; nothing on it animates in any motion mode; starting another answer releases the first, so at most one button is pressed; forced colours show the pressed state with the system selection pair. Fenced code is not read and `코드는 건너뛰었어요` is announced. No Service call and no network request is made by read-aloud. Without `speechSynthesis` the button is disabled with its reason. Unless read-aloud is served nothing speech-related is looked up or called (no `speechSynthesis.cancel()`). Whether read-aloud is useful needs a real Korean voice check (below) | `voice-read-aloud.smoke.mjs` (network tripwires), `voice-ui.test.tsx`, `voice-mount.test.tsx` (two answers in the real ChatPanel: labels, glyph, `aria-pressed`, one pressed at a time), `voice-browser.smoke.mjs` (real App bundle at 320px, both seats and themes: fill, 44px, 14px, the glyph still under no-preference, OS reduced motion and `data-reduced-motion`, forced colours) |
+| REQ-CGPV-24 | Read-aloud (CGP-VOICE-R-024 half, CGP-CHAT-R-009; policy 1, D1). Each completed assistant answer has `읽어 주기` with the speaker glyph (personal seats: in the answer's action row; classroom seats: beside the speaker's name). It plays only on a press, in Korean (`ko-KR`) on the device's own voice (only an on-device Korean voice is picked; a streaming voice never is), one answer at a time, and the same button stops it. While its answer is read the button is pressed (CGP-CHAT-D-009, CGP-CHAT-D67): `aria-pressed="true"`, `그만 읽기`, a level glyph instead of the speaker and a fill; nothing on it animates in any motion mode; starting another answer releases the first, so at most one button is pressed; forced colours show the pressed state with the system selection pair. Fenced code is not read and `코드는 건너뛰었어요` is announced. No Service call and no network request is made by read-aloud. Without `speechSynthesis` the button is disabled with its reason. Unless read-aloud is served nothing speech-related is looked up or called (no `speechSynthesis.cancel()`). Whether read-aloud is useful needs a real Korean voice check (below)<br>**Korean voice choice (Jay, 2026-11-16).** Taking the first local Korean voice read with Eloquence "Eddy" on Jay's Mac; the measured list is Eddy, Flo, Grandma, Grandpa, Reed, Rocko, Sandy, Shelley and the compact Yuna. The voice is now ranked by its voiceURI, matching the iPhone (#4309): premium, then enhanced, then default quality, where the compact Yuna comes before any other Korean voice (Windows: Microsoft Heami). Eloquence and novelty voices are never chosen and never listed; with only those installed no voice is set and the engine reads with its own Korean default. Among equal voices the system default wins, then list order. A server voice is never chosen.<br>**읽어 주기 목소리 (Jay, 2026-11-16: "고를수있게해주면좋은데").** Where read-aloud is served, the chat settings dialog has a `읽어 주기 목소리` radio group: one row per choosable Korean voice, best first, labelled `고음질` / `향상됨` / `기본`, the best marked `(추천)` and selected until the learner picks another. Each row has `▶ 들어 보기`, which reads `안녕하세요. 이 목소리로 답을 읽어 줄게요.` with that voice through the one read-aloud hub (it stops any reading, obeys 소리 끄기 and the voice disclosure, and the same button reads `그만 듣기` and stops it). The choice is kept per computer (globalState `hypeproofChat.readAloudVoice`, never synced or sent); choosing the 추천 voice stores none, so a better voice downloaded later is used. If the chosen voice is gone the row selects the recommended voice and says `고른 목소리가 없어져서 추천 목소리로 읽어요.`; the next reading uses the recommended voice and says it once per window; the choice is kept. Native radios in a fieldset (arrow keys move the choice; each 들어 보기 names its voice), 44px targets, the caption step.<br>**Diagnostics.** Each change of the picked voice writes one read-only diagnostic line (`[voice] read-aloud voice: <tier> "<name>", <n> Korean voices on this device`, plus a note when the chosen voice is gone), kept for a problem report.<br>**The hint.** On a Mac whose best voice is compact or none, the first reading shows one dismissible hint, `더 자연스러운 한국어 목소리로 읽어 줄 수 있어요…`, with the Spoken Content path. It is recorded per computer and never shown again. Its Korean menu wording is NOT VERIFIED.<br>**Known limits.** Windows: only Heami reaches the app, so there is no hint. Android's ranking and picker are not built yet. | `voice-read-aloud.smoke.mjs` (network tripwires), `voice-ui.test.tsx`, `voice-mount.test.tsx` (two answers in the real ChatPanel: labels, glyph, `aria-pressed`, one pressed at a time), `voice-browser.smoke.mjs` (real App bundle at 320px, both seats and themes: fill, 44px, 14px, the glyph still under no-preference, OS reduced motion and `data-reduced-motion`, forced colours), `read-aloud-voice.smoke.mjs` (ranking with Jay's Mac list and the shared `config/korean-voice-cases.json`, the choice, the list, the preview, the host store), `read-aloud-voice.test.tsx` (the real button and settings row) |
 
 Design tokens only (`voice.css`, `test/design-tokens.smoke.mjs`), stroke icons through the icon set
 (`mic`, `speaker`, `level`; `test/stroke-icons.smoke.mjs`), text at the 14px floor, 44px targets, no overlap and no

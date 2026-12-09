@@ -12,6 +12,16 @@ public struct ProductFeedback: Codable, Equatable, Sendable {
     public var receipt: String?
     public init() {}
 
+    /// The start of a report about one AI reply: the reply quoted (at most 3,000 UTF-16 units) and a line for the reason.
+    public static func aiReplyReportDraft(reply: String) -> String {
+        var quoted = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        if quoted.utf16.count > 3000 {
+            quoted = String(quoted.prefix(3000))
+            while quoted.utf16.count > 3000 { quoted.removeLast() }
+            quoted += "…"
+        }
+        return "[AI 답변 신고]\n신고한 답변:\n\"" + quoted + "\"\n\n신고 이유: "
+    }
     public func request(version: String, os: String) throws -> URLRequest {
         let description = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard phase == .draft, !description.isEmpty, text.utf16.count <= 5000,
@@ -50,6 +60,15 @@ public struct ProductFeedback: Codable, Equatable, Sendable {
         do { try save(value); error = nil }
         catch { self.error = "기기에 저장하지 못했어요. 닫기 전에 내용을 복사해 주세요." }
         changed?()
+    }
+    /// Opens a report about one AI reply in the existing draft. A sent or uncertain report is left alone.
+    public func startAIReplyReport(_ reply: String) {
+        guard !busy, !readOnly, value.phase == .draft else { return }
+        let draft = ProductFeedback.aiReplyReportDraft(reply: reply)
+        if value.text.contains(draft) { return }
+        let text = value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? draft : value.text + "\n\n" + draft
+        guard text.utf16.count <= 5000 else { error = "작성 중인 의견이 길어 답변을 붙이지 못했어요. 먼저 보내거나 지워 주세요."; changed?(); return }
+        edit(text: text, contact: value.contact)
     }
     public func clear() {
         guard !busy, !readOnly else { return }

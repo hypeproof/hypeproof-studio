@@ -21,7 +21,7 @@ import { AnnotationTray } from "./AnnotationTray";
 import { StyleTweakPanel } from "./StyleTweakPanel";
 import { storedShell } from "../../src/shellDisplay";
 import { ShellRow } from "./ShellRow";
-import { aiCapabilityState } from "../../src/aiCapabilities";
+import { aiCapabilityState, SHELL_PANEL_NOTE } from "../../src/aiCapabilities";
 import { PageAttachment } from './PageAttachment';
 import { UndoToast, newUndoId, offerUndo, settleUndo } from './UndoToast';
 import { denialNoticeView, storedDenialNotice } from "../../src/denialNotice";
@@ -30,7 +30,7 @@ import { DownloadLine } from "./DownloadLine";
 import { MemoryWriteLine } from "./MemoryWriteLine";
 import { isMemoryWriteId, memoryWriteLineView } from "../../src/memoryWriteLine";
 import { ActivityStatus } from "./ActivityStatus";
-import { accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
+import { ACCOUNT_OR_PASS_CAUSES, accessFailure, type ActivityUnavailable } from "../../src/activityAvailability";
 import { useAttachmentSendPreparation } from "./AttachmentSendPreparation";
 import { AttachmentFailures, AttachmentFailureBadge, AttachmentFailureNotice, useAttachmentFailures } from "./AttachmentFailures";
 import { ATTACHMENT_FAILURE_COPY, attachmentDisplayName, attachmentReadFailure, withAttachmentDeadline } from "../../src/attachmentFailure";
@@ -137,6 +137,7 @@ import { DataDeletionRequest } from "./DataDeletionRequest";
 import { TaskMemorySwitches } from "./TaskMemorySwitches";
 import { LessonTip, LessonTipsOffNote, LessonTipsSetting } from "./LessonTip";
 import { MicInputSetting } from "./MicInputSetting";
+import { ReadAloudVoiceSetting } from "./ReadAloudVoiceSetting";
 import { VoiceEarcons, VoiceSoundsSetting } from "./VoiceEarcons";
 import { WhatsNewPanel, WhatsNewSheet, useWhatsNew } from "./WhatsNew";
 import { LESSON_TIP_STATE_KEY, lessonTipFor, prefillWithTip, readDismissed, withDismissed } from "./lessonTipModel";
@@ -263,6 +264,8 @@ interface Props {
   onSelectAttempt?: (rootId: string, attemptId: string, choose: boolean) => void;
   onRetry: (prompt: string, source?: ChatMessage) => void;
   onRetryLast: () => void;
+  /** UX W4 — the failure is retryable (529, timeout, stalled): keep the composer, 다시 시도 inside the failed turn, no support card. */
+  errorRetryInline?: boolean;
   /** CGP-CHAT-R-002 — resend an edited copy of the latest prompt. Absent (instructor mode): no "수정". */
   onEditResend?: (original: ChatMessage, editOf: string, text: string, images: string[]) => boolean | void;
   /** CGP-CHAT-R-005 — the learner's verdict per answer, and the setter. Absent: no verdict controls. */
@@ -964,9 +967,15 @@ export function ChatPanel(props: Props) {
   const statusAudience = config?.activity?.kind === "classroom" || config?.profile?.activity_kind === "classroom" ? "classroom" : config?.activity ? seatAudience(config.activity) : profileAudience(config?.profile);
   const selectedAccess = config?.access?.view?.choices.find(c => c.id === config.access?.selected);
   const activityStatus = props.activityUnavailable ?? config?.activityUnavailable ?? accessFailure(selectedAccess?.state, statusAudience);
+  // UX W4 — a retryable failure (529, timeout, stalled) keeps the composer and shows 다시 시도 inside the failed turn;
+  // the card is for account or pass reasons only (an outage, a temporary limit or an unknown cause is not one).
+  const retryInline = !!error && !!props.errorRetryInline && !props.safetyNotice;
+  const accountOrPass = !!activityStatus && ACCOUNT_OR_PASS_CAUSES.includes(activityStatus.cause);
+  const supportStatus = accountOrPass && !retryInline ? activityStatus : null;
+  const outageNotice = !error && !!activityStatus && !accountOrPass;
   // CGP-KNOW-D-036: a safety notice keeps the message-area slot; otherwise the status screen replaces the composer.
-  const statusScreen = activityStatus && !(error && props.safetyNotice) ? activityStatus : null;
-  const unavailable = !!activityStatus || frozen || (!!config?.activity && !config.activity.verified);
+  const statusScreen = supportStatus && !(error && props.safetyNotice) ? supportStatus : null;
+  const unavailable = !!supportStatus || frozen || (!!config?.activity && !config.activity.verified);
   const busy = streaming || worldPending || unavailable;
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
@@ -1691,6 +1700,16 @@ export function ChatPanel(props: Props) {
     if (focusComposer) requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
   };
 
+  /** One click on a question option sends its text as the learner's message; the draft is left alone. */
+  const handleReplyChoiceSend = (answer: string): boolean => {
+    // Same gate as the composer's send: no task folder, no send.
+    if (!answer || busy || streaming || frozen || unavailable || folderMissing || props.sendLocked || props.sendPending) return false;
+    if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return false; }
+    if (!reserveRecovery(answer, [], 'auto')) return false;
+    lastReplyChoice.current = null;
+    return !!sendWhenOnline(() => props.onSend(answer), 'press');
+  };
+
   const handleChip = (chip: SuggestionChip) => {
     if (chip.style === "weak") return;       // contrast-only chips are not clickable
     // Personal starters share the editable-choice ownership rule: keep manual text.
@@ -2184,11 +2203,11 @@ export function ChatPanel(props: Props) {
 
         {/* CGP-CHAT-R-008: code-block wrap choices are scoped to this conversation. */}
         <CodeBlockScope root id={`${activityId ?? ""}/${taskId ?? ""}`}>
-        {shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
+        {(() => { const folded = foldPreviewIntoReceipts(shown.items); return shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
           {i === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
           {i === trimAt && <ContextNote text={CONTEXT_TRIM_NOTE} />}
           {dividers.has(m.id) && <StepDivider id={m.id} label={stepDividerLabel(dividers.get(m.id)!)} />}
-          {(m.elapsedTurn || m.activity) && m.role === "system" && !m.content ? null : m.role === "tool" && m.tool?.state === "error" && storedDenialNotice(m.tool.label) ? (
+          {(m.elapsedTurn || m.activity || m.stopped) && m.role === "system" && !m.content ? null : folded.hidden.has(m.id) ? null : m.role === "tool" && m.tool?.state === "error" && storedDenialNotice(m.tool.label) ? (
             <ToolLine message={m} onReport={props.onReportProblem} />
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
@@ -2220,16 +2239,10 @@ export function ChatPanel(props: Props) {
               nextStepsMode={compactLayout && m.role === "assistant" ? (streaming && m.id === streamingId ? "streaming" : nextStepChips && m.id === lastSpoken?.id ? "strip" : undefined) : undefined}
               isLatest={m.id === latestAssistantId}
               freeSeat={!!config?.activity?.free}
-              onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer, false) : undefined}
+              onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer) : undefined}
+              onSendReply={(answer) => handleReplyChoiceSend(answer)}
               onWriteReply={() => textareaRef.current?.focus({ preventScroll: true })}
               replyTyping={composing || draft.length > 0}
-              replySelectionValid={lastReplyChoice.current?.messageId === m.id}
-              onSubmitReply={(answer) => {
-                const owned = lastReplyChoice.current;
-                const latest = messages.filter(message => message.role !== 'tool').at(-1);
-                if (!personalWorkspace || frozen || latest?.id !== m.id || owned?.messageId !== m.id || owned.answer !== answer) return false;
-                return submit();
-              }}
               pager={shown.pagers[m.id]}
               onPage={(key, index) => setVersionChoice((all) => ({ ...all, [key]: index }))}
               onEdit={m.id === editableId ? () => { setEditingId(m.id); setInlineEdit(current => current?.messageId === m.id ? current : {messageId:m.id,text:m.content,images:m.images ?? []}); } : undefined}
@@ -2245,11 +2258,12 @@ export function ChatPanel(props: Props) {
               onToWiki={wikiTargets?.has(m.id) && props.onAnswerToWiki ? () => props.onAnswerToWiki?.(m.id) : undefined}
               quotable={m.role === 'assistant' && !(streaming && m.id === streamingId)}
               quoteAction={answerQuote?.messageId === m.id && m.role === 'assistant' && !(streaming && m.id === streamingId) ? <QuoteAction quote={answerQuote} disabled={composing} onQuote={quoteAnswer} onDismiss={dismissQuote} /> : undefined}
-              elapsed={m.elapsedTurn ? <ElapsedReceipt message={m} inline /> : undefined}
+              elapsed={m.elapsedTurn ? <ElapsedReceipt message={m} inline preview={folded.receipts.has(m.id)} /> : undefined}
               memoryUse={!props.instructor && m.role === "assistant" && !(streaming && m.id === streamingId) ? props.memoryUse?.[m.id] : undefined}
             />
           )}
-          {m.elapsedTurn && !answerActionRowShown(m, personalWorkspace, streaming && m.id === streamingId) && <ElapsedReceipt message={m} />}
+          {m.elapsedTurn && !(m.stopped && !m.content) && !answerActionRowShown(m, personalWorkspace, streaming && m.id === streamingId) && <ElapsedReceipt message={m} preview={folded.receipts.has(m.id)} />}
+          {m.stopped && !(streaming && m.id === streamingId) && <p className="hps-stop-note" role="status">여기서 멈췄어요</p>}
           {!streaming && accuracyOffer?.messageId === m.id && m.role === 'assistant' && <AccuracyEducation key={`accuracy-${m.id}`} answer={m.content}
             onDismiss={() => postToHost({ type: 'accuracyEducationDismiss', messageId: m.id })} />}
           {steerMarkAfter(m.id)}
@@ -2273,7 +2287,7 @@ export function ChatPanel(props: Props) {
             </div>;
           })()}
           {lessonLines.after.get(m.id)?.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
-          </Fragment>}</TurnBoundary>)}
+          </Fragment>}</TurnBoundary>); })()}
         {shown.items.length === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         {lessonLines.bottom.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         </CodeBlockScope>
@@ -2413,12 +2427,16 @@ export function ChatPanel(props: Props) {
 
         {error && props.safetyNotice ? (
           <SafetyNotice view={props.safetyNotice} onDismiss={() => recoverToComposer(props.onDismissError)} />
-        ) : statusScreen ? null : error && (
+        ) : statusScreen ? null : outageNotice ? (
+          <div className="hps-outage-line" role="status" data-testid="activity-outage-line">서비스가 바쁘거나 연결되지 않아요. 보내면 다시 시도해요.</div>
+        ) : error && (
           <ErrorBanner
+            inlineRetry={retryInline}
             message={error}
             requestId={props.errorRequestId}
             runbookUrl={props.errorRunbookUrl}
-            canRetry={props.canRetryLast && recovered.length === 0}
+            // UX W4: a retryable failed turn keeps its own 다시 시도 even while a kept message waits below.
+            canRetry={props.canRetryLast && (retryInline || recovered.length === 0)}
             onRetry={() => { if (composerBlockedByEdit(editingId, editableId)) { setImgNote(EDIT_OPEN_NOTE); return; } recoverToComposer(() => { sendWhenOnline(props.onRetryLast, 'press'); }); }}
             onDismiss={() => recoverToComposer(props.onDismissError)}
             onReport={() => props.onReportProblem("error")}
@@ -2527,7 +2545,8 @@ export function ChatPanel(props: Props) {
           {recovered.map((request, index) => <div className="hps-queued hps-recovered" role="status" aria-live="polite" key={index}>
             <span className="hps-queued-label">보내지 못한 메시지{request.toolMode === 'web-search' ? ' · 웹 검색' : ''}{request.images.length ? ` · 사진 ${request.images.length}장` : ''}</span>
             <span className="hps-queued-text" data-hp-tooltip={request.text}>{request.text}</span>
-            <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || unavailable || props.sendLocked} onClick={() => retryRecovered(request)}>다시 보내기</button>
+            {/* UX W4: while a failed turn offers 다시 시도, it is the one retry on screen; the kept message's comes back after. */}
+            {!retryInline && <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || unavailable || props.sendLocked} onClick={() => retryRecovered(request)}>다시 보내기</button>}
             <button type="button" className="hps-queued-send" disabled={streaming || frozen || props.sendPending || props.sendLocked} onClick={() => editRecovered(request)}>수정하기</button>
             {discardRequest === request ? <span className="hps-recovery-confirm" role="group" aria-label="메시지 삭제 확인" onKeyDown={event => {if(event.key === 'Escape' && !imeComposing(event)){event.preventDefault();setDiscardRequest(null);textareaRef.current?.focus({preventScroll:true});}}}>
               <span>이 메시지와 사진을 삭제할까요?</span>
@@ -2846,6 +2865,8 @@ export function ChatPanel(props: Props) {
         {!props.instructor && !!config.profile?.lesson && <LessonTipsSetting on={config.lessonTips !== false} onChange={(on) => { setTipsOffNote(false); postToHost({ type: "setLessonTips", on }); }} />}
         {/* CGP-VOICE-R-019 — which microphone dictation records from; drawn only where dictation is served. */}
         <MicInputSetting />
+        {/* 읽어 주기 목소리 (Jay, 2026-11-16) — which installed Korean voice reads answers; drawn only where read-aloud is served. */}
+        <ReadAloudVoiceSetting chosen={config.readAloudVoice ?? null} />
         {/* CGP-VOICE-R-018 — this seat's start and end sounds; drawn only where dictation is served. */}
         {!props.instructor && <VoiceSoundsSetting on={config.voiceSounds === true} onChange={(on) => postToHost({ type: "setVoiceSounds", on })} />}
         {/* CGP-SHELL-R-003 — the update state of a frozen cohort: who decided and until when. Read-only, nothing to press. */}
@@ -2877,6 +2898,8 @@ export function ChatPanel(props: Props) {
         </fieldset>
         {/* CGP-VOICE-R-019 — which microphone dictation records from; drawn only where dictation is served, while open. */}
         <MicInputSetting open={preferencesOpen} />
+        {/* 읽어 주기 목소리 (Jay, 2026-11-16) — drawn only where read-aloud is served, while open. */}
+        <ReadAloudVoiceSetting open={preferencesOpen} chosen={config.readAloudVoice ?? null} />
         {/* CGP-VOICE-R-018 — this seat's start and end sounds; drawn only where dictation is served, while open. */}
         {!props.instructor && <VoiceSoundsSetting open={preferencesOpen} on={config.voiceSounds === true} onChange={(on) => postToHost({ type: "setVoiceSounds", on })} />}
         {/* CGP-KNOW-D-022 — the same read-only state line, with the folder, in the settings dialog. */}
@@ -2949,7 +2972,8 @@ function AiCanDo({ items, solo, expanded, onNext }: { items: NonNullable<ChatCon
         <span className="hp-ai-can-do-state">{aiCapabilityState(item)}</span>
       </li>)}
     </ul>
-    {items.some(item => item.on && item.asks === true) && <p className="hp-rail-lesson-note">물어봐요: 확인이 필요한 동작을 하기 전에 허락을 받아요. 이미 허락했거나 확인이 필요 없는 동작은 바로 할 수 있어요.</p>}
+    {items.some(item => item.on && item.key === 'shell') && <p className="hp-rail-lesson-note">{SHELL_PANEL_NOTE}</p>}
+    {items.some(item => item.on && item.asks === true && item.key !== 'shell') && <p className="hp-rail-lesson-note">물어봐요: 확인이 필요한 동작을 하기 전에 허락을 받아요. 이미 허락했거나 확인이 필요 없는 동작은 바로 할 수 있어요.</p>}
     {onNext && <button className="hp-capability-next" type="button" onClick={onNext}>알겠어요</button>}
     <p className="hp-rail-lesson-note">{solo ? '지금 연결된 활동에서 정해진 범위예요.' : '수업 설정이 정한 범위예요. 바꾸려면 선생님께 이야기해 주세요.'}</p>
   </details>;
@@ -3341,7 +3365,7 @@ function MemoryStateLine({ folder, place, temporary }: { folder: string; place: 
     // Two items of the header row (the wrapper is display: contents): the state with its scope never shrinks or cuts, the
     // folder yields first and is visually hidden on a narrow header (screen readers still read it; the tooltip names it).
     ? <span className="hps-memory-now" data-testid="memory-state-header">
-        <span className="hps-memory-now-state" data-hp-tooltip={temporary ? `${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}` : MEMORY_SCOPE_SENTENCE}><span className="hps-memory-now-on">{MEMORY_STATE_LABEL}</span><span className="hps-memory-now-scope">{' · '}{MEMORY_SCOPE_HEADER}</span>{temporary && <span className="hps-memory-now-temp" data-testid="memory-temporary-note"><span className="hps-memory-now-temp-sep">{' · '}</span>{MEMORY_TEMPORARY_NOTE}</span>}</span><span className="hps-memory-now-folder" data-hp-tooltip={MEMORY_SCOPE_SENTENCE}>{' · '}<code dir="ltr">{folder}</code></span><span className="hps-sr-only" data-testid="memory-scope-sentence">{' '}{MEMORY_SCOPE_SENTENCE}{temporary && ` ${MEMORY_TEMPORARY_SENTENCE}`}</span>
+        <span className="hps-memory-now-state" data-hp-tooltip={temporary ? `${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}` : MEMORY_SCOPE_SENTENCE}><span className="hps-memory-now-on">{MEMORY_STATE_LABEL}</span>{' '}<span className="hps-memory-now-scope">{'· '}{MEMORY_SCOPE_HEADER}</span>{temporary && <span className="hps-memory-now-temp" data-testid="memory-temporary-note"><span className="hps-memory-now-temp-sep">{' · '}</span>{MEMORY_TEMPORARY_NOTE}</span>}</span><span className="hps-memory-now-folder" data-hp-tooltip={MEMORY_SCOPE_SENTENCE}>{' · '}<code dir="ltr">{folder}</code></span><span className="hps-sr-only" data-testid="memory-scope-sentence">{' '}{MEMORY_SCOPE_SENTENCE}{temporary && ` ${MEMORY_TEMPORARY_SENTENCE}`}</span>
       </span>
     : <p className="hps-memory-state-setting" data-testid="memory-state-settings">{MEMORY_STATE_LABEL} · {MEMORY_SCOPE_HEADER} · <code dir="ltr">{folder}</code></p>;
 }
@@ -3480,13 +3504,31 @@ function answerActionRowShown(message: ChatMessage, personal: boolean, isStreami
   return personal && message.role === 'assistant' && !isStreamingThis && !!message.content.trim();
 }
 
+const PREVIEW_OPENED = '미리보기를 열었어요';
+
+/** REQ-0518 — a finished "미리보기를 열었어요" line folds into the same turn's elapsed receipt. Scanning
+ * from the end, a turn is the run back to the previous question; a line with no receipt in its turn
+ * (a saved history that never observed the time) stays where it is. */
+function foldPreviewIntoReceipts(items: ChatMessage[]): { hidden: Set<string>; receipts: Set<string> } {
+  const hidden = new Set<string>(), receipts = new Set<string>();
+  let receiptId: string | null = null;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const m = items[i];
+    if (m.role === 'user') { receiptId = null; continue; }
+    if (m.elapsedTurn && elapsedWorkLabel(m.elapsedTurn.ms, m.elapsedTurn.outcome)) receiptId = m.id;
+    if (receiptId && m.role === 'tool' && m.tool?.state === 'done' && stripLeadingGlyph(m.tool.label).trim() === PREVIEW_OPENED) { hidden.add(m.id); receipts.add(receiptId); }
+  }
+  return { hidden, receipts };
+}
+
 /** CGP-CHAT-R-015 / CGP-CHAT-D-015: observed terminal time, secondary text. `inline` = trailing item
  * of the answer action row; otherwise the receipt is the turn's own status line. */
-function ElapsedReceipt({ message, inline = false }: { message: ChatMessage; inline?: boolean }) {
+function ElapsedReceipt({ message, inline = false, preview = false }: { message: ChatMessage; inline?: boolean; /** REQ-0518 — the turn opened the preview: say so in this line, not in a line of its own. */ preview?: boolean }) {
   const receipt = message.elapsedTurn;
   if (!receipt) return null;
-  const text = `${elapsedWorkLabel(receipt.ms, receipt.outcome) ?? ''}${message.role === 'system' && !message.content ? ' · 답변 없음' : ''}`;
-  if (!text) return null;
+  const work = elapsedWorkLabel(receipt.ms, receipt.outcome) ?? '';
+  const text = `${preview && work ? `${PREVIEW_OPENED} · ` : ''}${work}${message.role === 'system' && !message.content ? ' · 답변 없음' : ''}`;
+  if (!work) return null;
   return inline ? <span className="hps-turn-elapsed hps-turn-elapsed-inline" role="status">{text}</span> : <p className="hps-turn-elapsed" role="status">{text}</p>;
 }
 
@@ -3507,10 +3549,9 @@ function MessageItem({
   isLatest = false,
   freeSeat = false,
   onPickReply,
+  onSendReply,
   onWriteReply,
-  onSubmitReply,
   replyTyping,
-  replySelectionValid,
   pager,
   onPage,
   onEdit,
@@ -3553,11 +3594,13 @@ function MessageItem({
    * a "refresh-looking" control would silently spend one of the ten free turns.
    */
   freeSeat?: boolean;
+  /** Pencil on a question option: its text goes into the composer. Present only while the card may be used. */
   onPickReply?: (answer: string) => void;
+  /** Click or Enter on a question option: sends its text; false means it did not go out. */
+  onSendReply?: (answer: string) => boolean;
+  /** "직접 입력": focus the composer. */
   onWriteReply?: () => void;
-  onSubmitReply?: (answer: string) => boolean;
   replyTyping?: boolean;
-  replySelectionValid?: boolean;
   /** CGP-CHAT-R-002 — this user line has earlier/later versions. */
   pager?: Pager;
   onPage?: (key: string, index: number) => void;
@@ -3595,6 +3638,29 @@ function MessageItem({
     message.content.length > 0 &&
     (!personal || (isLatest && !freeSeat));
   const retryPrompt = canRetry ? userPromptBefore(messages, message.id) : null;
+  // A lesson answer's header actions (Run · 다시 받기 · extras).
+  const headerActions = <>
+        {renderable && (
+          <button
+            className="hps-msg-run"
+            onClick={() => onRunCode(renderable)}
+            data-hp-tooltip="미리보기 패널에서 실행"
+          >
+            <ChatIcon kind="play" size={16} /> Run
+          </button>
+        )}
+        {retryPrompt && (
+          <button
+            className="hps-msg-retry"
+            onClick={() => onRetry(retryPrompt.content, retryPrompt)}
+            data-hp-tooltip="다른 방식으로 한 번 더 만들기"
+            aria-label="다른 방식으로 한 번 더 만들기"
+          >
+            <ChatIcon kind="retry" size={16} />
+          </button>
+        )}
+        {!isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
+  </>;
 
   return (
     // CGP-CHAT-R-026 — data-message-id is the task-search jump target.
@@ -3608,26 +3674,10 @@ function MessageItem({
         {/* Personal chat: the speaker is read out, not drawn — the bubble and the column already
             say who is speaking, and a label on some turns but not others read as inconsistent. */}
         <span>{message.role === "user" ? "나" : message.assistantName ?? coachName}</span>
-        {!personal && renderable && (
-          <button
-            className="hps-msg-run"
-            onClick={() => onRunCode(renderable)}
-            data-hp-tooltip="미리보기 패널에서 실행"
-          >
-            <ChatIcon kind="play" size={16} /> Run
-          </button>
-        )}
-        {!personal && retryPrompt && (
-          <button
-            className="hps-msg-retry"
-            onClick={() => onRetry(retryPrompt.content, retryPrompt)}
-            data-hp-tooltip="다른 방식으로 한 번 더 만들기"
-            aria-label="다른 방식으로 한 번 더 만들기"
-          >
-            <ChatIcon kind="retry" size={16} />
-          </button>
-        )}
-        {!personal && message.role === "assistant" && !isStreamingThis && !!message.content.trim() && <AnswerExtras answerId={message.id} content={message.content} />}
+        {/* REQ-0518 — a lesson answer's actions sit in this header: on an older reply they are drawn only on
+            hover or focus, like the personal action row; they stay in the tab order and the accessibility tree.
+            Only an older reply gets the wrapper: the latest reply's header is drawn exactly as before. */}
+        {!personal && message.role === "assistant" && (isLatest ? headerActions : <div className="hps-msg-role-actions hps-answer-actions-quiet">{headerActions}</div>)}
       </div>
       {personal && message.role === 'user' && message.toolMode === 'web-search' && <span className="hps-user-tool"><ChatIcon kind="globe" /> 웹 검색 요청</span>}
       {message.role === 'user' && editing && onCancelEdit && onSaveEdit ? <EditPrompt
@@ -3636,8 +3686,8 @@ function MessageItem({
         onChange={onEditChange}
         revertNote={revertNote}
         onCancel={onCancelEdit}
-        onSave={onSaveEdit} /> : <div className={`hps-msg-body${question && onPickReply && onWriteReply ? " hps-msg-question" : ""}`} {...(quotable ? { [QUOTE_SCOPE_ATTR]: message.id } : {})}>
-        {question && onPickReply && onWriteReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onPick={onPickReply} onWrite={onWriteReply} onSubmit={onSubmitReply} typing={replyTyping} selectionValid={replySelectionValid} /></CodeBlockScope> : message.role === "assistant" ? (
+        onSave={onSaveEdit} /> : <div className={`hps-msg-body${question && onPickReply && onSendReply ? " hps-msg-question" : ""}`} {...(quotable ? { [QUOTE_SCOPE_ATTR]: message.id } : {})}>
+        {question && onPickReply && onSendReply ? <CodeBlockScope id={message.id}><ReplyChoices key={`${message.id}:${message.content}`} question={question} onEdit={onPickReply} onSend={onSendReply} onWrite={() => onWriteReply?.()} typing={replyTyping} /></CodeBlockScope> : message.role === "assistant" ? (
           <AssistantContent
             content={message.content}
             streaming={isStreamingThis}
@@ -3674,6 +3724,7 @@ function MessageItem({
       {/* Merge of #1814 polish and #1763: one ghost row (copy · preview · ask again), retry on the
           latest answer only and never on a free seat. */}
       {answerActionRowShown(message, personal, isStreamingThis) && <CopyAnswer
+        latest={isLatest}
         memory={memoryUse ? <MemoryUseChip messageId={message.id} count={memoryUse} /> : undefined}
         content={message.content}
         answerId={message.id}
@@ -3892,6 +3943,7 @@ function splitFences(content: string): FenceSeg[] {
 }
 
 function ErrorBanner({
+  inlineRetry = false,
   message,
   requestId,
   runbookUrl,
@@ -3902,6 +3954,8 @@ function ErrorBanner({
   onDiagnose,
   audience = "classroom",
 }: {
+  /** UX W4 — the host marked this failure retryable: the banner is the failed turn and holds 다시 시도. */
+  inlineRetry?: boolean;
   message: string;
   requestId: string | null;
   runbookUrl: string | null;
@@ -3915,14 +3969,23 @@ function ErrorBanner({
   // Spot common transport-layer signals so the framing is honest about the
   // recovery path. We don't try to classify perfectly — just enough to pick
   // between "연결 끊김" (worth retrying) and "토큰/세션 문제" (go to the instructor).
-  const { icon, title, tone } = errorBannerPresentation(message);
+  const { icon, title, tone, retryAfterSeconds } = errorBannerPresentation(message);
+  // A busy server: a short countdown before trying again. It only informs; 다시 시도 stays available.
+  const [waitLeft, setWaitLeft] = useState(retryAfterSeconds ?? 0);
+  useEffect(() => {
+    setWaitLeft(retryAfterSeconds ?? 0);
+    if (!retryAfterSeconds) return undefined;
+    const id = setInterval(() => setWaitLeft((n) => Math.max(0, n - 1)), 1000);
+    return () => clearInterval(id);
+  }, [message, retryAfterSeconds]);
   // Free start D4 — a scheduled state (the drained daily cap) is announced politely and offers
   // only 닫기: there is nothing to report, retry or trace.
   const notice = tone === "notice";
 
   return (
     <div
-      className={notice ? "hps-error-banner hps-error-banner--notice" : "hps-error-banner"}
+      className={notice ? "hps-error-banner hps-error-banner--notice" : inlineRetry ? "hps-error-banner hps-failed-turn" : "hps-error-banner"}
+      {...(inlineRetry ? { "data-failed-turn": "true" } : {})}
       role={notice ? "status" : "alert"}
       aria-live={notice ? "polite" : undefined}
     >
@@ -3930,6 +3993,11 @@ function ErrorBanner({
       <div className="hps-error-banner-body">
         <div className="hps-error-banner-title">{title}</div>
         <div className="hps-error-banner-msg">{message}</div>
+        {retryAfterSeconds ? (
+          <div className="hps-error-banner-wait" role="timer">
+            {waitLeft > 0 ? `${waitLeft}초 뒤에 다시 시도해 보세요` : "이제 다시 시도해 보세요"}
+          </div>
+        ) : null}
         {runbookUrl && (
           <div className="hps-error-banner-runbook">
             {/* CGP-ART-R-008: the host decides where a link opens; a raw target=_blank anchor would reach the system browser. */}
@@ -3946,8 +4014,8 @@ function ErrorBanner({
       </div>
       <div className="hps-error-banner-actions">
         {canRetry && !notice && (
-          <button className="hps-error-banner-retry" onClick={onRetry}>
-            다시 보내기
+          <button className="hps-error-banner-retry" onClick={onRetry} {...(inlineRetry ? { style: { minHeight: 40 } } : {})}>
+            {inlineRetry ? "다시 시도" : "다시 보내기"}
           </button>
         )}
         {!notice && (

@@ -284,6 +284,11 @@ public final class ConversationService: @unchecked Sendable {
         return try JSONDecoder().decode(AccountTokens.self, from: data)
     }
     public func logout(_ token: String) async throws { _ = try await request("/v1/auth/logout", method: "POST", body: [:], token: token) }
+    /// Deletes the account on the Service (App Store 5.1.1(v)). The Service erases it and revokes every session.
+    public func deleteAccount(_ token: String) async throws {
+        let (data, _) = try await request("/v1/me", method: "DELETE", body: ["confirmation": "DELETE"], token: token, timeout: 60)
+        guard (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["ok"] as? Bool == true else { throw SyncFailure.invalidResponse }
+    }
     public func accountQuestion(_ token: String) async throws -> AccountQuestion? {
         struct Envelope: Decodable { let card: AccountQuestion? }
         let (data, _) = try await request("/v1/me/cards?surface=mobile", token: token)

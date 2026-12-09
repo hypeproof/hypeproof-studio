@@ -13,7 +13,7 @@ import fs from 'node:fs';
 export const BLOCKER_LABEL = 'release-blocker';
 export const BLOCKER_REPOS = ['hypeproof/hypeproof-studio', 'hypeproof/hypeproof-service', 'hypeproof/hypeprooflab'];
 
-// Pure decision. results: [{repo, issues: [{number, title, url}]} | {repo, error}]
+// Pure decision. results: [{repo, issues: [{number, title, url, author: {login}}]} | {repo, error}]
 export function blockerDecision(results) {
   const reasons = [];
   const read = new Set(results.filter(r => !r.error).map(r => r.repo));
@@ -33,7 +33,7 @@ export function readBlockers({env = process.env, run = execFileSync} = {}) {
     if (!token) return {repo, error: 'no RELEASE_BLOCKER_TOKEN or GH_TOKEN'};
     try {
       const out = run('gh', ['issue', 'list', '--repo', repo, '--state', 'open', '--label', BLOCKER_LABEL,
-        '--limit', '200', '--json', 'number,title,url'],
+        '--limit', '200', '--json', 'number,title,url,author'],
       {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: {...env, GH_TOKEN: token}});
       const issues = JSON.parse(out);
       if (!Array.isArray(issues)) return {repo, error: 'unexpected answer'};

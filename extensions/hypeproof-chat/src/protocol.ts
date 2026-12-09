@@ -23,6 +23,8 @@ export type ChatRole = "user" | "assistant" | "system" | "tool";
 export interface ChatMessage {
   /** A receipt measured between observed stream events in this mounted view, never an estimate. */
   elapsedTurn?: { anchorId: string; ms: number; outcome: 'done' | 'stopped' };
+  /** The learner pressed Stop on this reply; its text is what had been written by then. */
+  stopped?: boolean;
   id: string;
   role: ChatRole;
   content: string;
@@ -187,6 +189,10 @@ export interface ChatConfig {
    * label can name a person, so it is never logged, sent to the Service or put in a problem report.
    */
   micInput?: { id: string; label: string };
+  /** Read-aloud: the voiceURI the learner chose on this computer (읽어 주기 목소리); absent for the recommended voice. */
+  readAloudVoice?: string;
+  /** Read-aloud: the one-time macOS "better Korean voice" hint was shown on this computer. */
+  readAloudVoiceHintShown?: true;
   /** CGP-VOICE-R-026: the voice conversation's capture mode on this computer; absent for the default (automatic end of speech). */
   voiceConversationMode?: "push_to_talk";
   /** CGP-KNOW-R-032: the saved nickname ("" when none); absent on a seat that does not offer it. */
@@ -767,6 +773,8 @@ export type WebviewMessage = (
   | { type: "materialAddDrop"; requestId: string; name: string; size: number; base64: string }
   | { type: "materialSelect"; requestId: string; scope: string; id: string; selected: boolean }
   | { type: "materialRemove"; requestId: string; scope: string; id: string }
+  /** AE-02 (#555) — take a sent text material out of the conversation, or put it back. */
+  | { type: "materialExclude"; requestId: string; scope: string; id: string; excluded: boolean }
   // cr-verify — "Test my product" (CR-12–CR-16; CR switch only, re-checked by the host).
   | { type: "verifyOpen" }
   // `requestId`: the panel that asked; only it sends the resulting `sendText` (two chat views receive every post).
@@ -820,7 +828,8 @@ export type WebviewMessage = (
   /** D-028 — the participant removed a staged photo before sending; the host deletes it. */
   | { type: "discardStagedImage"; stageId: string }
   | { type: "selectAnswerAttempt"; activityId?: string; taskId?: string; rootId: string; attemptId: string; choose: boolean }
-  | { type: "retryMessage"; activityId?:string; prompt: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string }
+  /** UX W4 — `text` carries the same prompt as `prompt`, so a retry reads like the sendMessage it repeats. */
+  | { type: "retryMessage"; activityId?:string; prompt: string; text?: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string }
   | { type: "cancelStream"; streamId: string }
   | { type: "stopDelegations"; streamId: string }
   /** CGP-SHELL-R-023 — local first-result education; no verdict or telemetry. */
@@ -866,6 +875,12 @@ export type WebviewMessage = (
   | { type: "setVoiceSounds"; on: boolean }
   /** CGP-VOICE-R-019 — the learner picked a microphone (null: 시스템 기본값); the host keeps it for this computer. */
   | { type: "setMicInput"; choice: { id: string; label: string } | null }
+  /** Read-aloud picked a voice (once per change): kept for this computer, and one diagnostic line. */
+  | { type: "readAloudVoicePicked"; uri: string | null; name: string; tier: string | null; candidates: number; chosenMissing?: boolean }
+  /** 읽어 주기 목소리: the learner chose a voice (its voiceURI; null: the recommended one); kept for this computer. */
+  | { type: "setReadAloudVoice"; uri: string | null }
+  /** The one-time macOS voice hint was shown; it is not shown again on this computer. */
+  | { type: "readAloudVoiceHintShown" }
   /** CGP-VOICE-R-026 — the learner chose how the voice conversation captures ("auto" is the default); kept for this computer. */
   | { type: "setVoiceConversationMode"; mode: "auto" | "push_to_talk" }
   /** CGP-KNOW-R-032 — the learner saved (or cleared, with "") the nickname the AI calls them by. */
@@ -1259,7 +1274,7 @@ export type HostMessage = (
     }
   /** `retry: false` — resending cannot help (REQ-M45 missing SDK binary); the panel hides "다시 보내기". `retryable: false` (#1819) — the answer could not be saved; same effect. */
   | { type: "streamRefusal"; streamId: string }
-  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: false; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
   | { type: "actionResult"; requestId: string; approved: boolean }
   /** TUX-COND-08 — the answer to notifyOptinSubmit / notifyOptinWithdraw. Never carries the address. */
   | { type: "notifyOptinResult"; state: "subscribed" | "withdrawn" | "error"; message?: string }

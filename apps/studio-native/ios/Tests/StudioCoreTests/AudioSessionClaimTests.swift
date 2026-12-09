@@ -32,4 +32,35 @@ final class AudioSessionClaimTests: XCTestCase {
         XCTAssertTrue(claim.release(), "A failed setActive(false) must be retried by the next stop, as before.")
         XCTAssertFalse(claim.release())
     }
+    func test_tc_0183_two_activations_make_a_single_claim() {
+        var claim = AudioSessionClaim()
+        claim.activating()
+        claim.activating()
+        XCTAssertTrue(claim.release())
+        XCTAssertFalse(claim.release())
+    }
+    func test_tc_0184_repeated_deactivation_failures_keep_one_claim() {
+        var claim = AudioSessionClaim()
+        claim.activating()
+        XCTAssertTrue(claim.release())
+        claim.deactivationFailed()
+        claim.deactivationFailed()
+        XCTAssertTrue(claim.release())
+        XCTAssertFalse(claim.release())
+    }
+    func test_tc_0185_deactivation_failure_without_activation_holds_the_claim() {
+        var claim = AudioSessionClaim()
+        claim.deactivationFailed()
+        XCTAssertTrue(claim.held)
+        XCTAssertTrue(claim.release())
+        XCTAssertFalse(claim.release())
+    }
+    func test_tc_0186_fresh_claim_never_releases() {
+        var claim = AudioSessionClaim()
+        XCTAssertFalse(claim.held)
+        XCTAssertFalse(claim.release())
+        XCTAssertFalse(claim.release())
+        XCTAssertFalse(claim.release())
+        XCTAssertFalse(claim.held)
+    }
 }

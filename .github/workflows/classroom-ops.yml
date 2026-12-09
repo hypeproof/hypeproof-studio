@@ -3,9 +3,17 @@ name: classroom-ops
 # webview and the real ops host against the in-process Service. Synthetic accounts only; the
 # evaluator and mail provider are replaced at their transport seams. This is NOT evidence of a
 # real Studio app, SDK, school network, D1/R2, model or mailbox.
+#
+# Since 2026-12-03 the `classroom / browser` job also runs the start-page and dental-reference
+# browser suites, which were separate workflows (start-page.yml, dental-reference.yml) with the
+# same setup. `classroom / changes` decides which of the three suites a pull request touches,
+# using each former workflow's own path list, so a suite still runs only on its own changes.
+# The workflow paths below are the union of the three lists; keep them and the case patterns
+# in `classroom / changes` in step.
 on:
   pull_request:
     paths:
+      # classroom
       - 'chalk/**'
       - 'extensions/hypeproof-chat/**'
       - 'scripts/classroom-*.mjs'
@@ -15,6 +23,22 @@ on:
       - 'scripts/check-artifact-budget.py'
       - 'scripts/test-artifact-budget.py'
       - 'scripts/run-playwright-ci.sh'
+      # start page (formerly start-page.yml)
+      - 'assets/brand/**'
+      - 'e2e/start-page/**'
+      - 'e2e/trial-ux/**'
+      - 'e2e/service-provenance.mjs'
+      - 'e2e/voice-conversation/**'
+      - 'e2e/sx/goal-browser.mjs'
+      - 'e2e/curriculum-runtime/workshop-element-trial.mjs'
+      - 'e2e/curriculum-runtime/fixtures/dental-element-trial/**'
+      # dental reference (formerly dental-reference.yml)
+      - 'docs/curriculum/dental-ownership/**'
+      - 'e2e/dental-reference/**'
+      - 'e2e/preview-viewport/**'
+      - 'e2e/reference-design/**'
+      - 'e2e/image-edit/**'
+      - 'e2e/chalk-authoring/**'
 permissions:
   contents: read
 
@@ -23,11 +47,75 @@ concurrency:
   group: classroom-ops-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  changes:
+    name: classroom / changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      classroom: ${{ steps.suites.outputs.classroom }}
+      start_page: ${{ steps.suites.outputs.start_page }}
+      dental: ${{ steps.suites.outputs.dental }}
+    steps:
+      # The pull_request checkout is GitHub's merge commit; its first parent is the base branch head.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Which browser suites this pull request touches
+        id: suites
+        run: |
+          set -euo pipefail
+          classroom=false; start_page=false; dental=false
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"; then
+            echo "::warning::changed files unknown; running every suite"
+            classroom=true; start_page=true; dental=true
+          else
+            while IFS= read -r f || [[ -n "$f" ]]; do
+              case "$f" in
+                .github/workflows/classroom-ops.yml) classroom=true; start_page=true; dental=true ;;
+              esac
+              case "$f" in
+                chalk/*|extensions/hypeproof-chat/*|scripts/classroom-*.mjs|e2e/classroom/*|e2e/package*.json|\
+                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh)
+                  classroom=true ;;
+              esac
+              case "$f" in
+                assets/brand/*|extensions/hypeproof-chat/*|e2e/start-page/*|e2e/trial-ux/*|e2e/service-provenance.mjs|\
+                e2e/voice-conversation/*|e2e/sx/goal-browser.mjs|e2e/curriculum-runtime/workshop-element-trial.mjs|\
+                e2e/curriculum-runtime/fixtures/dental-element-trial/*|e2e/package*.json|\
+                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh)
+                  start_page=true ;;
+              esac
+              case "$f" in
+                docs/curriculum/dental-ownership/*|e2e/dental-reference/*|e2e/preview-viewport/*|e2e/reference-design/*|\
+                e2e/image-edit/*|extensions/hypeproof-chat/src/referenceDesign.ts|extensions/hypeproof-chat/src/imageEditAssets.ts|\
+                extensions/hypeproof-chat/test/fixtures/reference-design/*|extensions/hypeproof-chat/test/fixtures/image-edit/*|\
+                extensions/hypeproof-chat/src/liveServerHelpers.ts|extensions/hypeproof-chat/src/nativeBrowser.ts|\
+                e2e/chalk-authoring/*|e2e/classroom/*|chalk/*|e2e/package*.json|\
+                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py)
+                  dental=true ;;
+              esac
+            done < "$RUNNER_TEMP/changed.txt"
+          fi
+          echo "classroom=$classroom start_page=$start_page dental=$dental"
+          {
+            echo "classroom=$classroom"
+            echo "start_page=$start_page"
+            echo "dental=$dental"
+          } >> "$GITHUB_OUTPUT"
   classroom-browser:
+    # Name is load-bearing: hypeproof-harness loop/gates/required_checks.yaml lists it for Chalk and classroom changes.
     name: classroom / browser
+    needs: changes
     # Playwright 1.60 refuses Chromium on ubuntu-latest (= 26.04 since 2026-11); pin until it supports it.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Three suites share this job: classroom about 5 minutes, start page about 2, dental reference about 1.
+    timeout-minutes: 25
+    env:
+      CLASSROOM: ${{ needs.changes.outputs.classroom }}
+      START_PAGE: ${{ needs.changes.outputs.start_page }}
+      DENTAL: ${{ needs.changes.outputs.dental }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,60 +127,85 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HYPEPROOF_READ_TOKEN }}
         run: node scripts/bootstrap-service-packages.mjs
-      - run: npm ci
+      - if: env.CLASSROOM == 'true' || env.DENTAL == 'true'
+        run: npm ci
         working-directory: chalk
       # Webview protocols consume Service packages; browser fixtures also need
       # esbuild's platform binary, which npm distributes as an optional dependency.
-      - run: npm ci --ignore-scripts
+      - if: env.CLASSROOM == 'true' || env.START_PAGE == 'true'
+        run: npm ci --ignore-scripts
         working-directory: extensions/hypeproof-chat
-      - run: npm ci
+      - if: env.CLASSROOM == 'true' || env.START_PAGE == 'true'
+        run: npm ci
         working-directory: extensions/hypeproof-chat/webview-ui
-      - run: npm run build
+      - if: env.CLASSROOM == 'true' || env.START_PAGE == 'true'
+        run: npm run build
         working-directory: extensions/hypeproof-chat/webview-ui
       - run: npm ci
         working-directory: e2e
-      - run: node --test e2e/classroom/mac-devhost.test.mjs
-      - run: bash ../scripts/run-playwright-ci.sh prepare
+      - if: env.CLASSROOM == 'true' || env.START_PAGE == 'true'
+        run: bash ../scripts/run-playwright-ci.sh prepare
         working-directory: e2e
+
+      # --- classroom ---
+      - if: env.CLASSROOM == 'true'
+        run: node --test e2e/classroom/mac-devhost.test.mjs
       - name: Conversational automation approval and layout
+        if: env.CLASSROOM == 'true'
         run: bash ../../scripts/run-playwright-ci.sh run node --experimental-strip-types test/automation-conversation-ui.browser.mjs
         working-directory: extensions/hypeproof-chat
       - name: Automation quest graph rendering
+        if: env.CLASSROOM == 'true'
         run: bash ../../scripts/run-playwright-ci.sh run node --experimental-strip-types test/automation-quest.browser.mjs
         working-directory: extensions/hypeproof-chat
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-roster
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-roster
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-selection
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-selection
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-distribution
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-distribution
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-lesson-settings
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-lesson-settings
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-help
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-help
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-results
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-results
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-g1
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-g1
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-g1-wrap
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-ops-g1-wrap
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-authoring-g2
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-authoring-g2
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-roster-csv
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-roster-csv
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-authoring-mission
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-authoring-mission
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-feedback-loop
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-feedback-loop
         working-directory: e2e
-      - run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-report
+      - if: env.CLASSROOM == 'true'
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:classroom-report
         working-directory: e2e
       - name: Bound evidence upload (128 MiB, 14 days)
         id: evidence-budget
-        if: always()
+        if: always() && env.CLASSROOM == 'true'
         run: |
           python3 scripts/test-artifact-budget.py
           python3 scripts/check-artifact-budget.py e2e/test-results/classroom-ops-roster/ e2e/test-results/classroom-ops-selection/ e2e/test-results/classroom-ops-distribution/ e2e/test-results/classroom-ops-lesson-settings/ e2e/test-results/classroom-ops-results/ e2e/test-results/classroom-ops-g1/ e2e/test-results/classroom-ops-g1-wrap/ e2e/test-results/classroom-authoring-g2/ e2e/test-results/classroom-roster-csv/ e2e/test-results/classroom-authoring-mission/ e2e/test-results/classroom-feedback-loop/ e2e/test-results/classroom-report/
@@ -114,10 +227,96 @@ jobs:
             e2e/test-results/classroom-feedback-loop/
             e2e/test-results/classroom-report/
           retention-days: 14
+
+      # --- start page (formerly start-page.yml) ---
+      # These and the dental steps run after a classroom failure too, as they did in their own workflows.
+      - if: ${{ !cancelled() && env.START_PAGE == 'true' }}
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:start-page
+        working-directory: e2e
+      - if: ${{ !cancelled() && env.START_PAGE == 'true' }}
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:trial-ux
+        working-directory: e2e
+      - if: ${{ !cancelled() && env.START_PAGE == 'true' }}
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:voice:popup
+        working-directory: e2e
+      # AE-01 (#554): the learner's goal over time in the built webview (late lesson, answers, typed text).
+      - if: ${{ !cancelled() && env.START_PAGE == 'true' }}
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:goal:browser
+        working-directory: e2e
+      - name: Workshop element selection at desktop and mobile widths
+        if: ${{ !cancelled() && env.START_PAGE == 'true' }}
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:workshop-element
+        working-directory: e2e
+      - name: Photo-only Send and Enter with host staging gates
+        if: ${{ !cancelled() && env.START_PAGE == 'true' }}
+        run: bash ../scripts/run-playwright-ci.sh run npm run test:photo-only-send
+        working-directory: e2e
+      - name: Bound start page evidence upload (128 MiB, 14 days)
+        id: start-page-evidence-budget
+        if: always() && env.START_PAGE == 'true'
+        run: |
+          python3 scripts/test-artifact-budget.py
+          python3 scripts/check-artifact-budget.py e2e/test-results/start-page/ e2e/test-results/trial-ux/ e2e/test-results/voice-popup/ e2e/test-results/goal-browser/ e2e/test-results/workshop-element-trial/ e2e/test-results/photo-only-send/
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.start-page-evidence-budget.outcome == 'success'
+        with:
+          name: start-page-evidence
+          path: |
+            e2e/test-results/start-page/
+            e2e/test-results/trial-ux/
+            e2e/test-results/voice-popup/
+            e2e/test-results/goal-browser/
+            e2e/test-results/workshop-element-trial/
+            e2e/test-results/photo-only-send/
+          retention-days: 14
+
+      # --- dental reference (formerly dental-reference.yml) ---
+      # These ran on the runner itself, not in the Playwright image, and still do.
+      - if: ${{ !cancelled() && env.DENTAL == 'true' }}
+        run: npx playwright install --with-deps chromium
+        working-directory: e2e
+      - if: ${{ !cancelled() && env.DENTAL == 'true' }}
+        run: npm run test:chalk-authoring
+        working-directory: e2e
+      # The classroom suite above already ran test:classroom in the Playwright image.
+      - if: ${{ !cancelled() && env.DENTAL == 'true' && env.CLASSROOM != 'true' }}
+        run: npm run test:classroom
+        working-directory: e2e
+      - if: ${{ !cancelled() && env.DENTAL == 'true' }}
+        run: npm run test:preview-viewport
+        working-directory: e2e
+      - if: ${{ !cancelled() && env.DENTAL == 'true' }}
+        run: npm run test:dental-reference
+        working-directory: e2e
+      - if: ${{ !cancelled() && env.DENTAL == 'true' }}
+        run: npm run test:reference-design
+        working-directory: e2e
+      - if: ${{ !cancelled() && env.DENTAL == 'true' }}
+        run: npm run test:image-edit
+        working-directory: e2e
+      - name: Bound dental reference evidence upload (128 MiB, 14 days)
+        id: dental-evidence-budget
+        if: always() && env.DENTAL == 'true'
+        run: |
+          python3 scripts/test-artifact-budget.py
+          python3 scripts/check-artifact-budget.py e2e/test-results/dental-reference/ e2e/test-results/chalk-authoring/ e2e/test-results/classroom/ e2e/artifacts/reference-design/ e2e/artifacts/image-edit-comparison/
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.dental-evidence-budget.outcome == 'success'
+        with:
+          name: dental-reference-evidence
+          path: |
+            e2e/test-results/dental-reference/
+            e2e/test-results/chalk-authoring/
+            e2e/test-results/classroom/
+            e2e/artifacts/reference-design/
+            e2e/artifacts/image-edit-comparison/
+          retention-days: 14
   # The extension build a venue PC injects into a copy of an official shell (e2e/classroom/field-bundle.mjs). Built from
   # the PR's own commit; the manifest carries the source SHA and every file's sha256.
   classroom-field-bundle:
     name: classroom / field bundle
+    needs: changes
+    if: needs.changes.outputs.classroom == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

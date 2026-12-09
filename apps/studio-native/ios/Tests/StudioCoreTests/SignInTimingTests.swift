@@ -107,4 +107,69 @@ final class FocusTimingTests: XCTestCase {
         XCTAssertEqual(timing.marks.first, FocusTiming.Mark(kind: "m3", uptimeMs: 3))
         XCTAssertEqual(timing.marks.last, FocusTiming.Mark(kind: "m\(FocusTiming.capacity + 2)", uptimeMs: FocusTiming.capacity + 2))
     }
+
+    // TC-0181
+    func testCapacityBoundaryDropsTheOldestOnlyOnTheNinthRecord() {
+        var timing = FocusTiming()
+        for index in 1...8 { timing.record("m\(index)", at: index * 10) }
+        XCTAssertEqual(timing.marks.count, 8)
+        XCTAssertEqual(timing.fields.first, "m1@10")
+        timing.record("m9", at: 90)
+        XCTAssertEqual(timing.marks.count, 8)
+        XCTAssertEqual(timing.fields.first, "m2@20")
+        XCTAssertEqual(timing.fields.last, "m9@90")
+    }
+}
+
+final class TimingBoundaryTests: XCTestCase {
+    // TC-0176
+    func testMarkBeforeTapIsIgnored() {
+        var timing = SignInTiming()
+        timing.mark("x", at: 500)
+        XCTAssertEqual(timing.marks, [])
+        XCTAssertTrue(timing.isEmpty)
+        XCTAssertEqual(timing.summary, "HPStudio sign-in timing: no tap")
+    }
+
+    // TC-0177
+    func testSecondVoiceStoppedIsIgnored() {
+        var timing = SignInTiming()
+        timing.tap(at: 1_000)
+        timing.voiceStopped(at: 1_250)
+        timing.voiceStopped(at: 1_900)
+        XCTAssertEqual(timing.fields["voice_stop_ms"], "250")
+    }
+
+    // TC-0178
+    func testSeventeenthMarkIsIgnored() {
+        var timing = SignInTiming()
+        timing.tap(at: 0)
+        for index in 1...16 { timing.mark("m\(index)", at: index) }
+        XCTAssertEqual(timing.marks.count, 16)
+        timing.mark("m17", at: 17)
+        XCTAssertEqual(timing.marks.count, 16)
+        XCTAssertEqual(timing.marks.last?.name, "m16")
+    }
+
+    // TC-0179
+    func testClearingTheDraftResetsFirstTextUntilTypedAgain() {
+        var timing = DraftSendTiming()
+        timing.edited(length: 5, at: 100)
+        timing.edited(length: 0, at: 200)
+        XCTAssertEqual(timing.fields["first_text_ms"], "-")
+        XCTAssertEqual(timing.fields["last_length"], "0")
+        timing.edited(length: 3, at: 300)
+        XCTAssertEqual(timing.fields["first_text_ms"], "300")
+    }
+
+    // TC-0180
+    func testFifthSendDropsTheOldest() {
+        var timing = DraftSendTiming()
+        for index in 1...4 { timing.sent(length: index, canSend: true, at: index * 100) }
+        XCTAssertEqual(timing.sends.count, 4)
+        XCTAssertEqual(timing.sends.first?.uptimeMs, 100)
+        timing.sent(length: 5, canSend: true, at: 500)
+        XCTAssertEqual(timing.sends.count, 4)
+        XCTAssertEqual(timing.sends.first?.uptimeMs, 200)
+    }
 }

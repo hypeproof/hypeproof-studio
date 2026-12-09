@@ -36,7 +36,10 @@ test('personal continuation entry rechecks the actual host seat, active task and
     _instructorMode: { isInstructor: false }, activeStreams: new Map(), profileGeneration: 1,
     endCardOfferToken: 'current-offer', resolveCoachCwd: () => '/synthetic/project',
     currentTaskStore: () => ({ getView: () => ({ activeTaskId: 'current-task' }) }),
-    getHistory: () => [], retryMessages: () => [], ...overrides,
+    getHistory: () => [], retryMessages: () => [],
+    // The handoff history goes through the context-exclusion replay (#2561); this stand-in borrows those methods like the rest.
+    personalHandoffHistory: ChatPanelProvider.prototype.personalHandoffHistory, materialMarks: ChatPanelProvider.prototype.materialMarks, excludedMaterials: ChatPanelProvider.prototype.excludedMaterials,
+    ...overrides,
   });
   const eligible = make();
   await ChatPanelProvider.prototype.openPersonalClaude.call(eligible, 'Unsent draft');

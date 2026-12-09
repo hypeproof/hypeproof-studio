@@ -16,6 +16,30 @@ final class TeamTextRevisionTests: XCTestCase {
         func json(_ v: TeamTextVersion) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(v)) }
         return try JSONDecoder().decode(TeamTextRevisionPage.self, from: JSONSerialization.data(withJSONObject: ["schema":"hps-team-text-history/1", "request_id":request, "target_id":request, "can_edit":canEdit && !hidden, "original":try json(original), "current":try json(current ?? original), "events":try events.map(json), "next_cursor":next as Any? ?? NSNull(), "retention":retention(hidden)]))
     }
+    func test_tc_0043_body_limit_is_5000_utf16_units() {
+        XCTAssertTrue(TeamTextVersion.validBody(String(repeating: "a", count: 5000)))
+        XCTAssertFalse(TeamTextVersion.validBody(String(repeating: "a", count: 5001)))
+    }
+    func test_tc_0044_whitespace_only_body_is_rejected() {
+        XCTAssertFalse(TeamTextVersion.validBody("  \n\t"))
+        XCTAssertFalse(TeamTextVersion.validBody(""))
+    }
+    func test_tc_0045_body_with_nul_is_rejected() {
+        XCTAssertFalse(TeamTextVersion.validBody("a\0b"))
+    }
+    func test_tc_0046_emoji_count_as_two_utf16_units() {
+        XCTAssertTrue(TeamTextVersion.validBody(String(repeating: "😀", count: 2500)))
+        XCTAssertFalse(TeamTextVersion.validBody(String(repeating: "😀", count: 2501)))
+    }
+    func test_tc_0047_cursor_accepts_boundary_values() {
+        XCTAssertEqual(TeamTextRevisionPage.cursor("1"), 1)
+        XCTAssertEqual(TeamTextRevisionPage.cursor("999999999"), 999999999)
+    }
+    func test_tc_0048_cursor_rejects_out_of_range_and_non_canonical() {
+        for value in ["0", "-1", "01", "1000000000", "1.0", ""] {
+            XCTAssertNil(TeamTextRevisionPage.cursor(value), value)
+        }
+    }
     func testParserRejectsWrongIdentityOrderBoundsAndLatestQuestionConfusion() throws {
         let current = try version(3), event = try version(2)
         let good = try page(current: current, events: [event,current]); try good.validate(request: request, target: request)

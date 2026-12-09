@@ -223,7 +223,15 @@ export function timelineEnd(state: TimelineState, now: number, outcome?: 'done' 
   const ms = state.startedClock !== undefined && clock !== undefined ? clock - state.startedClock : NaN;
   const label = outcome ? elapsedWorkLabel(ms, outcome) : null;
   const items = [...closed.items];
-  if (state.baseId && outcome && label) {
+  // Stop keeps the text written so far and flags it; a stop before any text leaves a system row that carries only the flag.
+  const ownedBy = (id: string) => id === state.baseId || id.startsWith(`${state.baseId}#`);
+  const keptAt = state.baseId && outcome === 'stopped' ? items.map((m) => m.role === 'assistant' && !!m.content.trim() && ownedBy(m.id)).lastIndexOf(true) : -1;
+  if (keptAt >= 0) items[keptAt] = { ...items[keptAt], stopped: true };
+  if (state.baseId && outcome === 'stopped' && keptAt < 0) {
+    const id = `${state.baseId}#elapsed`;
+    items.push({ id, role: 'system', content: '', createdAt: now, stopped: true,
+      ...(label ? { elapsedTurn: { anchorId: id, ms, outcome } } : {}) });
+  } else if (state.baseId && outcome && label) {
     if (state.startedIndex !== undefined && items.length > state.startedIndex) {
       const last = items.length - 1;
       items[last] = { ...items[last], elapsedTurn: { anchorId: items[last].id, ms, outcome } };

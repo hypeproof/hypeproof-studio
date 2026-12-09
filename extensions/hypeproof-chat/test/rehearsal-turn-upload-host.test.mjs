@@ -267,3 +267,44 @@ test('a refused upload (Service reason 409 already_judged): the first press show
   assert.equal(posted.filter(m => m.message && m.message.includes('올리지 못했습니다')).length, 0, 'the pending-count sentence is not used for a refusal');
   assert.ok(!every(posted).includes(PLANT_CODE));
 });
+
+// #4547 criterion 1 (wire level): the request body of a subscription turn carries the offered names and the used names.
+test('#4547 criterion 1 (wire): the upload body carries tools_offered next to tools, and no code', async () => {
+  fetches.length = 0;
+  const { provider } = makeProvider({ [CODE_KEY]: PLANT_CODE, [RETURN_KEY]: PLANT_RETURN });
+  await provider.uploadRehearsalTurnFor({
+    turnId: 't-offer', model: 'claude-sonnet-5-5', toolNames: ['Write'], offeredNames: ['Write', 'Read', 'Bash'],
+    answered: true, step: 's1', helpMode: undefined, profile: provider.cachedProfile,
+  });
+  const upload = fetches.find(f => f.url.includes('/classroom/rehearsal/turns'));
+  assert.ok(upload, 'the upload request was made');
+  const sent = JSON.parse(upload.init.body);
+  // Plain name strings: the Service refuses { name } objects in this field (400 tools_offered entry is invalid).
+  assert.deepEqual(sent.tools_offered, ['Write', 'Read', 'Bash']);
+  assert.deepEqual(sent.tools, [{ name: 'Write' }]);
+  assert.ok(!upload.init.body.includes(PLANT_CODE), 'the code is not in the body');
+});
+
+// #4547 criterion 2 (wire level): a plan-first turn sends an empty offered list (facts from the runtime: none offered).
+test('#4547 criterion 2 (wire): a turn with no offered names sends tools_offered []', async () => {
+  fetches.length = 0;
+  const { provider } = makeProvider({ [CODE_KEY]: PLANT_CODE });
+  await provider.uploadRehearsalTurnFor({
+    turnId: 't-plan', model: 'm', toolNames: [], offeredNames: [], answered: true, step: 's1', helpMode: undefined, profile: provider.cachedProfile,
+  });
+  const sent = JSON.parse(fetches.find(f => f.url.includes('/classroom/rehearsal/turns')).init.body);
+  assert.deepEqual(sent.tools_offered, []);
+});
+
+// #4547 criterion 4 (wire level): a learner turn outside the subscription rehearsal uploads nothing; the code is not read.
+test('#4547 criterion 4 (wire): a profile without a rehearsal seat uploads nothing and reads no rehearsal code', async () => {
+  fetches.length = 0;
+  const { provider, reads } = makeProvider({ [CODE_KEY]: PLANT_CODE });
+  reads.length = 0; // count only what the upload path reads, not what the provider reads when it is built
+  provider.cachedProfile = { rehearsal: undefined, lesson: provider.cachedProfile.lesson };
+  await provider.uploadRehearsalTurnFor({
+    turnId: 't-learner', model: 'm', toolNames: ['Write'], offeredNames: ['Write'], answered: true, step: 's1', helpMode: undefined, profile: provider.cachedProfile,
+  });
+  assert.equal(fetches.filter(f => f.url.includes('/classroom/rehearsal/turns')).length, 0, 'no upload for a learner turn');
+  assert.equal(reads.filter(k => k === CODE_KEY).length, 0, 'the rehearsal code is not read');
+});
