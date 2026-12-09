@@ -215,6 +215,24 @@ export class StartPage {
     await this.finishAccountSignIn();
   }
 
+  /**
+   * The check-up's 「Google 로그인 다시 열기」 (studioDoctorHost reopen_signin). The start page shows the sign-in wait and,
+   * exactly as after 「Google로 시작하기」, enters the account's active grant once sign-in finishes: the activity
+   * connection forgotten with the refused session comes back with no code. Every guard of finishAccountSignIn applies.
+   */
+  async reopenSignInFromCheckup(): Promise<void> {
+    if (!this.accounts) return;
+    await this.show();
+    this.reflectionEntry = undefined; this.accountEntryRevision++; this.error = undefined;
+    this.useGrantAfterSignIn = true;
+    try {
+      await this.accounts.reopenSignIn();
+      if (this.accounts.view().status === "signedIn") await this.finishAccountSignIn();
+      else if (this.accounts.view().status === "signedOut" && !this.accounts.view().busy) this.useGrantAfterSignIn = false;
+    } catch (e) { this.useGrantAfterSignIn = false; this.error = e instanceof AccountError ? e.message : "계정을 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요."; }
+    await this.refresh();
+  }
+
   async finishAccountSignIn(): Promise<void> {
     if (this.reflectionEntry) { await this.continuePersonalReflection(); return; }
     if (!this.useGrantAfterSignIn) return;

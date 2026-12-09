@@ -65,14 +65,26 @@ function accountWorld(good = new Set()) {
 const { w: aw, client: accounts } = accountWorld(world.good);
 
 // Drive the real check-up: the learner presses 진단하기, sees the list, taps the row that has a fix.
-const vscodeCalls = { picks: [], info: [] };
+const vscodeCalls = { picks: [], info: [], panels: [], posted: [] };
+const settings = { proxyUrl, siteBase: SITE, accountsEnabled: true, folders: [] };
+// A start-page tab: what it is sent is recorded; nothing else happens.
+const startTab = () => ({
+  webview: { html: "", onDidReceiveMessage: () => ({ dispose() {} }), postMessage: async (m) => { vscodeCalls.posted.push(m); return true; }, asWebviewUri: (u) => u, cspSource: "" },
+  onDidChangeViewState: () => ({ dispose() {} }), onDidDispose: () => ({ dispose() {} }), reveal() {}, dispose() {}, viewColumn: 1,
+});
 globalThis.__vscodeStub = {
   ProgressLocation: { Window: 10 },
-  Uri: { parse: (s) => ({ toString: () => s }), file: (p) => ({ fsPath: p }) },
-  env: { openExternal: async () => true },
+  ConfigurationTarget: { Global: 1 },
+  ViewColumn: { One: 1 },
+  Uri: { parse: (s) => ({ toString: () => s }), file: (p) => ({ fsPath: p }), joinPath: (u, ...parts) => ({ fsPath: path.join(u.fsPath, ...parts) }) },
+  env: { openExternal: async () => true, clipboard: { writeText: async () => undefined } },
   commands: { executeCommand: async () => undefined },
-  workspace: { getConfiguration: () => ({ get: (key, dflt) => (key === "proxyUrl" ? proxyUrl : dflt) }) },
+  workspace: {
+    get workspaceFolders() { return settings.folders; },
+    getConfiguration: () => ({ get: (key, dflt) => (key in settings ? settings[key] : dflt), update: async () => undefined }),
+  },
   window: {
+    createWebviewPanel: () => { const tab = startTab(); vscodeCalls.panels.push(tab); return tab; },
     withProgress: async (_o, fn) => fn(),
     showInformationMessage: async (m) => { vscodeCalls.info.push(m); },
     showQuickPick: async (items, opts) => { vscodeCalls.picks.push({ items, title: opts?.title }); return items.find((i) => i.fix === "reopen_signin"); },
@@ -118,22 +130,137 @@ await t("test_tc_0652_signed_in_screen_with_rejected_session_checks_session_and_
   assert.equal(accounts.view().status, "waiting");
 });
 
+// The real Studio runtime for TC-0653: start page, activity connections (the SecretStorage read every chat turn
+// uses), account session, check-up host and the proxy chat request, in one bundle against one fake Studio service.
+const runtimeOut = path.join(tmp, "runtime.cjs");
+await build({
+  stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';export * from './src/accountSession.ts';export * from './src/studioDoctorHost.ts';export { proxyChat } from './src/proxyClient.ts';", resolveDir: fileURLToPath(new URL("..", import.meta.url)), loader: "ts" },
+  outfile: runtimeOut, bundle: true, platform: "node", format: "cjs", logLevel: "silent",
+  external: ["@anthropic-ai/claude-agent-sdk", "zod"],
+  plugins: [{ name: "vscode-stub", setup(b) { b.onResolve({ filter: /^vscode$/ }, () => ({ path: "vscode", namespace: "stub" })); b.onLoad({ filter: /.*/, namespace: "stub" }, () => ({ contents: "module.exports=globalThis.__vscodeStub;", loader: "js" })); } }],
+});
+const runtime = createRequire(import.meta.url)(runtimeOut);
+
 // TC-0653
 await t("test_tc_0653_next_chat_request_is_answered_after_the_checkup_signin_fix", async () => {
-  // The learner finishes Google sign-in in the browser.
-  aw.approved = true; await accounts.poll();
-  assert.equal(accounts.view().status, "signedIn");
-  const token = await accounts.accessToken();
-  assert.equal(token, "account-token-2");
-  // The check-up now reads the new credential; the next chat request is answered with no reinstall and no code.
-  storedToken = token;
-  const again = await doctor.run();
-  assert.equal(again.checks.find((c) => c.id === "login").code, "login_ok");
-  const res = await fetch(`${proxyUrl}/chat`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: "{}" });
-  assert.equal(res.status, 200); assert.equal((await res.json()).answer, "안녕하세요");
-  assert.equal(world.chats.length, 1);
-  // The old, rejected credential is still refused.
-  assert.equal((await fetch(`${proxyUrl}/chat`, { method: "POST", headers: { authorization: "Bearer stale-token" }, body: "{}" })).status, 401);
+  const root = path.join(tmp, "invited-work"); fs.mkdirSync(root);
+  const profile = { activity_id: "b".repeat(64), activity_kind: "trial", profile_id: "adult", display_name: "초대 이용", workspace_root: root, pass: { request_limit: 100, requests_used: 1, expires_at: Date.now() + 30 * 86_400_000 }, ux: { coach: { naming_mode: "fixed", fallback_name: "Coach" } }, welcome: {}, series_index: 1, series_total: 1 };
+  // The fake Studio service: account sessions, the invite grant ("super"), pass tokens, profile and chat.
+  const svc = { accounts: new Set(["account-secret-1"]), passes: new Set(), sessionOf: new Map([["account-secret-1", "session-1"]]), approved: false, n: 1, passN: 0, opened: [], calls: [], chats: [] };
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const router = async (url, init = {}) => {
+    const p = new URL(String(url)).pathname, auth = (new Headers(init.headers).get("authorization") ?? "").replace(/^Bearer /, "");
+    svc.calls.push(p);
+    if (p === "/v1/health") return json(200, {});
+    if (p === "/v1/auth/device/start") return json(200, { device_code: "device-two", user_code: "HPDX-7M2P", verification_uri_complete: SITE + "/studio/connect?code=HPDX-7M2P", expires_in: 600, interval: 3 });
+    if (p === "/v1/auth/device/poll") {
+      if (!svc.approved) return json(202, { status: "pending" });
+      svc.n++; const token = `account-secret-${svc.n}`; svc.accounts.add(token); svc.sessionOf.set(token, `session-${svc.n}`);
+      return json(200, { access_token: token, refresh_token: `refresh-${svc.n}`, session_id: `session-${svc.n}`, expires_in: 3600 });
+    }
+    if (p === "/v1/auth/logout") return json(200, { ok: true });
+    if (p.startsWith("/v1/me")) {
+      if (!svc.accounts.has(auth)) return json(401, { error: "session_revoked" });
+      if (p === "/v1/me") return json(200, { account: { id: "acc_invited", email: "invitee@example.test", display_name: "초대 계정" }, session_id: svc.sessionOf.get(auth) });
+      if (p === "/v1/me/passes") return json(200, { passes: [{ id: "super", product_name: "초대 이용", status: "active", requests_used: 1, requests_limit: 100, requests_remaining: 99, amount: 0 }] });
+      if (p === "/v1/me/passes/super/activate") { svc.passN++; const token = `pass-${svc.sessionOf.get(auth)}-${svc.passN}`; svc.passes.add(token); return json(200, { access_token: token, expires_in: 3600 }); }
+    }
+    if (p === "/v1/profile") return svc.passes.has(auth) ? json(200, profile) : json(401, { error: { code: "invalid" } });
+    if (p === "/v1/activity") return svc.passes.has(auth) ? json(200, { activity_id: profile.activity_id }) : json(401, { error: { code: "invalid" } });
+    if (p === "/v1/chat/completions") {
+      if (!svc.passes.has(auth)) return json(401, { error: { code: "invalid" } });
+      svc.chats.push(auth);
+      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "안녕하세요" } }] })}\n\ndata: [DONE]\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+    throw new Error("Unexpected request " + p);
+  };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = router;
+  const saved = { ...settings };
+  Object.assign(settings, { proxyUrl: SERVICE, siteBase: SITE, folders: [{ name: "invited-work", uri: { fsPath: root } }] });
+  let session;
+  try {
+    const secrets = new Map(), workspace = new Map(), global = new Map();
+    const ctx = {
+      globalStorageUri: { fsPath: path.join(tmp, "storage") }, extensionUri: { fsPath: tmp }, extension: { packageJSON: { version: "0.0.0" } }, subscriptions: [],
+      workspaceState: { keys: () => [...workspace.keys()], get: (k, d) => workspace.get(k) ?? d, update: async (k, v) => { workspace.set(k, v); } },
+      globalState: { keys: () => [...global.keys()], get: (k, d) => global.get(k) ?? d, update: async (k, v) => { global.set(k, v); } },
+      secrets: { keys: async () => [...secrets.keys()], get: async (k) => secrets.get(k), store: async (k, v) => { secrets.set(k, v); }, delete: async (k) => { secrets.delete(k); } },
+    };
+    const connections = new runtime.ActivityConnections(ctx, () => settings.proxyUrl, () => root, async () => profile), scoped = connections.wrap();
+    let page;
+    // As extension.ts wires it: a forgotten session ends its activity connection; a finished device sign-in continues on the start page.
+    session = new runtime.AccountSession({
+      service: SERVICE, site: SITE, secrets: scoped.secrets, label: "Test Studio", fetch: router, now: () => 1_000_000,
+      openBrowser: async (u) => { svc.opened.push(u); return true; },
+      signedIn: async () => { await page.finishAccountSignIn(); },
+      invalidated: async (id) => { await connections.forgetAccount(id); },
+    });
+    connections.accountToken = (b) => session.resolvePass(b);
+    const chat = { ensureProfile: async () => (connections.current ? profile : null), profileFailure: () => null, coachDisplayName: () => "Coach", coachNameIsChosen: () => true, hasActiveStream: () => false, setConnectionChanging: async () => {}, invalidateProfile() {}, refreshConfig() {}, openInEditor: async () => {}, renderHtml: () => "<html></html>" };
+    const posted = vscodeCalls.posted;
+    page = new runtime.StartPage(scoped, chat, async (_p, commit) => { await commit(root); return false; }, undefined, session);
+    await page.show();
+    // As chatPanelProvider wires the check-up: the work folder, the activity token every turn reads, and the start page's sign-in.
+    const checkup = new runtime.StudioDoctorHost(
+      { globalState: ctx.globalState, extension: ctx.extension },
+      { workFolder: () => root, sdkRequired: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true, showNotice: async () => true,
+        token: () => scoped.secrets.get("hypeproofChat.workshopToken"),
+        reopenSignIn: async () => { await page.reopenSignInFromCheckup(); return true; } },
+    );
+    const ask = async (text) => {
+      let answer = "";
+      await runtime.proxyChat({ proxyUrl: settings.proxyUrl, model: "test-model", token: await scoped.secrets.get("hypeproofChat.workshopToken"), history: [], userText: text, signal: AbortSignal.timeout(5000), onDelta: (d) => { answer += d; } });
+      return answer;
+    };
+
+    // Existing data: the invited account is signed in and works in its granted activity, with the learner's file in the folder.
+    secrets.set(runtime.ACCOUNT_SECRET_KEY, JSON.stringify({ service: SERVICE, accessToken: "account-secret-1", refreshToken: "refresh-1", sessionId: "session-1", expiresAt: 1_000_000 + 3_600_000 }));
+    await session.refreshView();
+    assert.equal(session.view().status, "signedIn");
+    await page.handle({ type: "accountActivate", passId: "super" });
+    assert.equal(connections.current?.accountPass?.sessionId, "session-1");
+    fs.writeFileSync(path.join(root, "learner.txt"), "my work");
+    assert.equal(await ask("첫 질문"), "안녕하세요");
+
+    // The server rejects the session and its pass while the screen still shows signedIn.
+    svc.accounts.clear(); svc.passes.clear();
+    assert.equal(session.view().status, "signedIn");
+    await assert.rejects(ask("거절된 질문"), "the rejected credential is refused before the fix");
+
+    // The check-up: login_rejected with one reopen-sign-in row; the learner taps it.
+    const result = await checkup.run();
+    assert.deepEqual(result.checks.find((c) => c.id === "login"), { id: "login", status: "fail", code: "login_rejected", fix: "reopen_signin" });
+    svc.calls.length = 0;
+    const tabsBefore = vscodeCalls.panels.length;
+    await checkup.showList();
+    assert.equal(vscodeCalls.panels.length, tabsBefore + 1, "the start page opens to show the sign-in wait");
+    const row = vscodeCalls.picks.at(-1).items.find((i) => i.fix === "reopen_signin");
+    assert.ok(row && !row.detail.includes("참여 코드") && !row.detail.includes("이용권"), row?.detail);
+    assert.ok(svc.calls.includes("/v1/me") && svc.calls.includes("/v1/auth/device/start"), "the first tap checked the session and started Google sign-in");
+    assert.equal(svc.opened.length, 1, "the browser opened once");
+    assert.equal(session.view().status, "waiting");
+    assert.equal(connections.current, undefined, "the rejected session's activity connection is gone");
+
+    // The learner finishes Google sign-in in the browser; Studio's poll picks it up.
+    svc.approved = true;
+    await session.poll();
+    assert.equal(session.view().status, "signedIn");
+    assert.equal(connections.current?.accountPass?.passId, "super", "the invite grant is entered again with no code");
+    assert.equal(connections.current?.accountPass?.sessionId, "session-2");
+    assert.equal(fs.realpathSync(connections.current.workspace), fs.realpathSync(root), "same work folder, no reinstall");
+    assert.equal(fs.readFileSync(path.join(root, "learner.txt"), "utf8"), "my work");
+    assert.ok(!posted.some((m) => JSON.stringify(m).includes("account-secret") || JSON.stringify(m).includes("pass-session")), "no credential reaches the screen");
+
+    // The next chat request, through the same token read and request every proxy turn uses, is answered.
+    const chatsBefore = svc.chats.length;
+    assert.equal(await ask("다음 질문"), "안녕하세요");
+    assert.equal(svc.chats.length, chatsBefore + 1);
+    assert.match(svc.chats.at(-1), /^pass-session-2-/, "answered on the new session's grant");
+    assert.equal((await checkup.run()).checks.find((c) => c.id === "login").code, "login_ok");
+  } finally {
+    session?.dispose(); globalThis.fetch = realFetch; Object.assign(settings, saved);
+  }
 });
 
 await t("a sign-in cancelled after the fix started is not completed by a late approval", async () => {
