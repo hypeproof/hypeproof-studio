@@ -515,6 +515,18 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-first-answer", app: app)
     }
     // TC-0275
+    @MainActor func testLongPressedCoachReplyShowsCopyInItsMenu() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to make time for learning")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
+        XCTAssertFalse(app.buttons["복사"].exists, "복사 must not show before the long press.")
+        reply.press(forDuration: 1.2)
+        let copy = app.buttons["복사"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 복사 in its menu.")
+        XCTAssertTrue(copy.isHittable, "The person must be able to choose 복사.")
+    }
     // TC-0276
     @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
         let app = launch("copy-reply"); signIn(app)

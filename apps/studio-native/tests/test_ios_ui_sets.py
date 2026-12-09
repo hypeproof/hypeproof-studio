@@ -46,6 +46,7 @@ KNOWN_GATE = {
     'HPStudioUITests/TeamEntryUITests/testSignedInHomeOpensVerifiedInboxWithoutSettingsOrSendingDraft',
     'HPStudioUITests/TeamEntryUITests/testGitHubObservationsPreserveDraftAndSeparateStaleFailure',
     'HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard',
+    'HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu',
 }
 # Shard budget: the 35-min job limit, at least 6 min left, and the slowest observed time before the
 # first test (10.6-15.6 min, #4432 F21, the ios-ui matrix comment).
@@ -74,11 +75,11 @@ def planned(doc):
 
 
 class KnownAnswer(unittest.TestCase):
-    def test_gate_is_the_twelve_known_cases_nightly_the_other_59_and_together_all_71(self):
+    def test_gate_is_the_thirteen_known_cases_nightly_the_other_59_and_together_all_72(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
-        self.assertEqual(len(declared()), 71)
+        self.assertEqual(len(declared()), 72)
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
-        self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (12, 12))
+        self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (13, 13))
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
         self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (59, 59))
         self.assertEqual(set(planned(gate)) & set(planned(nightly)), set())
@@ -131,7 +132,9 @@ class JourneyNames(unittest.TestCase):
     MARKED = {'TC-0106': 'testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
               'TC-0107': 'testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable',
               'TC-0108': 'testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace',
-              'TC-0109': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch'}
+              'TC-0109': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',
+              'TC-0275': 'testLongPressedCoachReplyShowsCopyInItsMenu',
+              'TC-0276': 'testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard'}
 
     def test_every_journey_is_camel_case_and_each_case_marker_sits_directly_above_its_func(self):
         lines = [line for source in sorted((NATIVE / 'ios/UITests').glob('*.swift'))

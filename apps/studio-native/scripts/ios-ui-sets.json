@@ -15,6 +15,7 @@
   "HPStudioUITests/TeamEntryUITests/testTeamPushWarmAndColdOpenUseAuthorizedRequestAndPreserveDraft",
   "HPStudioUITests/TeamEntryUITests/testSignedInHomeOpensVerifiedInboxWithoutSettingsOrSendingDraft",
   "HPStudioUITests/TeamEntryUITests/testGitHubObservationsPreserveDraftAndSeparateStaleFailure",
-  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard"
+  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard",
+  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu"
  ]
 }
