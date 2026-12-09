@@ -65,7 +65,7 @@ export function aiCapabilities(
  * hard-to-undo command or a send to a new place can be asked again at any time.
  */
 export const SHELL_STATE_WORD = "바로 하거나 물어봐요";
-export const SHELL_PANEL_NOTE = "명령은 바로 실행될 때도 있고 물어볼 때도 있어요. 되돌리기 어렵거나 새 곳으로 보내는 명령은 언제든 다시 물을 수 있어요.";
+export const SHELL_PANEL_NOTE = "이미 허락했거나 정책이 허용한 명령은 바로, 묻지 않고 실행돼요. 되돌리기 어렵거나 새 곳으로 보내는 명령은 먼저 묻기로 하고, 언제든 다시 물을 수 있어요.";
 
 /** Denial always wins, even when an older host payload carries an approval hint. */
 export function aiCapabilityState(item: AiCapability): string {

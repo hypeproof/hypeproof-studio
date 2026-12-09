@@ -18,7 +18,7 @@ async function test_tc_0609_long_curl_command_is_fully_shown_and_wraps(){
  await show({...prompt,id:'long-curl',command});
  const pre=host.querySelector('pre');assert.equal(pre.textContent,'$ '+command);assert.ok(pre.textContent.includes(command),'all 300 characters are in the text');
  assert.ok(!/overflow-x|white-space\s*:\s*nowrap/.test(String(pre.getAttribute?.('style')??'')),'no inline scroll or nowrap');
- const css=readFileSync(new URL('../webview-ui/src/writeApprovalDialog.css',import.meta.url),'utf8');
+ const css=readFileSync('webview-ui/src/writeApprovalDialog.css','utf8');
  const rule=/\.hps-write-approval \.hps-command-code\s*\{([^}]*)\}/.exec(css)?.[1]??'';assert.ok(rule,'command rule exists');
  assert.ok(!/overflow(-x)?\s*:\s*(scroll|auto)/.test(rule),'no horizontal scroll');assert.ok(!/white-space\s*:\s*(nowrap|pre)\s*;/.test(rule),'the command wraps');assert.match(rule,/white-space\s*:\s*pre-wrap/);assert.match(rule,/overflow-wrap\s*:\s*anywhere/);
 }
@@ -51,7 +51,7 @@ async function test_tc_0615_safe_button_is_primary_and_focused_among_three_choic
  assert.equal(deny.getAttribute('data-weight'),'primary');assert.equal(doc.activeElement,deny);
  const others=buttons.filter((b:any)=>b!==deny);assert.equal(others.length,2);for(const b of others)assert.equal((b as any).getAttribute('data-weight'),'quiet');
  assert.notEqual(allow.getAttribute('data-weight'),'primary');assert.equal(buttons.filter((b:any)=>b.getAttribute('data-weight')==='primary').length,1,'only one primary');
- const css=readFileSync(new URL('../webview-ui/src/writeApprovalDialog.css',import.meta.url),'utf8');assert.match(css,/\[data-weight="primary"\]/);assert.match(css,/\[data-weight="quiet"\]/);
+ const css=readFileSync('webview-ui/src/writeApprovalDialog.css','utf8');assert.match(css,/\[data-weight="primary"\]/);assert.match(css,/\[data-weight="quiet"\]/);
 }
 async function main(){
  await test_tc_0609_long_curl_command_is_fully_shown_and_wraps();await test_tc_0610_one_korean_line_describes_the_command();await test_tc_0611_read_only_commands_are_described_read_only();await test_tc_0612_redirect_targets_quoted_or_not_may_change_files();await test_tc_0613_output_flags_device_lookalikes_and_pipes_into_writers_may_change_files();await test_tc_0614_unknown_command_may_change_files();await test_tc_0615_safe_button_is_primary_and_focused_among_three_choices();
