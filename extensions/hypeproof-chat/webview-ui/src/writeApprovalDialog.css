@@ -30,7 +30,7 @@
 .hps-command-approval code { font: inherit; }
 .hps-command-describes { font-weight: var(--hp-weight-strong); }
 /* The safe choice is the one filled button; the others stay outlined. */
-.hps-command-approval button[data-weight="primary"] { background: var(--vscode-button-background, currentColor); color: var(--vscode-button-foreground, Canvas); font-weight: var(--hp-weight-strong); }
+.hps-command-approval button[data-weight="primary"] { background: var(--vscode-button-background, var(--ds-c-studio-writeapprovaldialog-surface-125)); color: var(--vscode-button-foreground, var(--ds-c-studio-writeapprovaldialog-ink-2)); font-weight: var(--hp-weight-strong); }
 .hps-command-approval button[data-weight="quiet"] { background: transparent; border-color: transparent; text-decoration: underline; }
 @media (forced-colors: active) { .hps-command-approval button[data-weight="primary"] { background: ButtonText; color: ButtonFace; } }
 .hps-command-approval .hps-write-actions { flex-wrap: wrap; }
