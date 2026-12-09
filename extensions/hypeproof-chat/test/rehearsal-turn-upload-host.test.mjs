@@ -279,7 +279,8 @@ test('#4547 criterion 1 (wire): the upload body carries tools_offered next to to
   const upload = fetches.find(f => f.url.includes('/classroom/rehearsal/turns'));
   assert.ok(upload, 'the upload request was made');
   const sent = JSON.parse(upload.init.body);
-  assert.deepEqual(sent.tools_offered, [{ name: 'Write' }, { name: 'Read' }, { name: 'Bash' }]);
+  // Plain name strings: the Service refuses { name } objects in this field (400 tools_offered entry is invalid).
+  assert.deepEqual(sent.tools_offered, ['Write', 'Read', 'Bash']);
   assert.deepEqual(sent.tools, [{ name: 'Write' }]);
   assert.ok(!upload.init.body.includes(PLANT_CODE), 'the code is not in the body');
 });

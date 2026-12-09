@@ -104,7 +104,7 @@ t("a step without help gets no receipt", () => {
 // #4547 criterion 1 — the upload carries the offered names and the used names together (names only).
 t("criterion 1: the body carries the offered names and the used names together", () => {
   const b = rehearsalTurnBody({ ...facts, toolNames: ["read_file"], offeredNames: ["Write", "read_file", "Bash"] });
-  assert.deepEqual(b.tools_offered, [{ name: "Write" }, { name: "read_file" }, { name: "Bash" }]);
+  assert.deepEqual(b.tools_offered, ["Write", "read_file", "Bash"]);
   assert.deepEqual(b.tools, [{ name: "read_file" }]);
 });
 
@@ -123,8 +123,8 @@ t("criterion 2b: an unknown offered list (undefined) sends no tools_offered fiel
 // #4547 criterion 3 — no tool input, path or text reaches the upload through the offered names.
 t("criterion 3: an offered entry with input or a path attached is dropped, and each entry has only a name", () => {
   const b = rehearsalTurnBody({ ...facts, offeredNames: ["Write", `Write ${PLANT_TOOL_INPUT}`, "/etc/passwd", "ok.name"] });
-  assert.deepEqual(b.tools_offered, [{ name: "Write" }, { name: "ok.name" }]);
-  for (const tool of b.tools_offered) assert.deepEqual(Object.keys(tool), ["name"]);
+  assert.deepEqual(b.tools_offered, ["Write", "ok.name"]);
+  for (const tool of b.tools_offered) assert.equal(typeof tool, "string", "each offered entry is a bare name string");
   assert.ok(!JSON.stringify(b).includes(PLANT_TOOL_INPUT), "planted tool input must not reach the body");
 });
 
@@ -139,7 +139,31 @@ t("criterion 2d: exactly 50 offered names are sent in full", () => {
   const fifty = Array.from({ length: 50 }, (_, i) => `offer_${i}`);
   const sent = rehearsalTurnBody({ ...facts, offeredNames: fifty }).tools_offered;
   assert.equal(sent.length, 50);
-  assert.deepEqual(sent[49], { name: "offer_49" });
+  assert.equal(sent[49], "offer_49");
+});
+
+// The Service's own rule for this field (hypeproof-service worker/src/routes/rehearsal-turns.ts, turnBodyProblem):
+// an array of at most 50 entries, each a string matching the tool name pattern. Copied here on purpose so that a
+// shape drift on either side turns this red instead of being found as a 400 in a Dev run (Dev check of #4642).
+const SERVICE_TOOL_NAME = /^[A-Za-z0-9_.:-]{1,120}$/;
+function serviceOfferedProblem(value) {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || value.length > 50) return "tools_offered is invalid";
+  if (!value.every((n) => typeof n === "string" && SERVICE_TOOL_NAME.test(n))) return "tools_offered entry is invalid";
+  return null;
+}
+
+t("service rule (negative control): the old { name } object shape is refused", () => {
+  assert.equal(serviceOfferedProblem([{ name: "Write" }]), "tools_offered entry is invalid");
+});
+
+t("service rule: every body this module builds passes the Service's tools_offered check", () => {
+  const lists = [["Write", "read_file", "Bash"], [], undefined, ["Write", `Write ${PLANT_TOOL_INPUT}`, "/etc/passwd", "ok.name"],
+    Array.from({ length: 50 }, (_, i) => `offer_${i}`), Array.from({ length: 51 }, (_, i) => `offer_${i}`)];
+  for (const offeredNames of lists) {
+    const b = rehearsalTurnBody({ ...facts, offeredNames });
+    assert.equal(serviceOfferedProblem(b.tools_offered), null, `offered list ${JSON.stringify(offeredNames?.slice(0, 3))} must pass`);
+  }
 });
 
 t("upload without a rehearsal code: no request, outcome no_code", async () => {

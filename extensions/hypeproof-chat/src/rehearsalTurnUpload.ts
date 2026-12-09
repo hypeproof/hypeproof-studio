@@ -35,11 +35,13 @@ export const TOOLS_OFFERED_FIELD = "tools_offered";
 /**
  * The offered field, only when the offered list is known and within the limit. An unknown list (undefined) or a list
  * over MAX_TOOLS_PER_TURN is not sent at all: the Service then judges by its old rule. Nothing is truncated or sent as [].
- * An empty list is a plan-first turn (no tool offered) and is sent as [].
+ * An empty list is a plan-first turn (no tool offered) and is sent as []. Entries are name strings, not { name } objects.
  */
 export function offeredField(names: string[] | undefined): Record<string, unknown> {
   if (!Array.isArray(names) || names.length > MAX_TOOLS_PER_TURN) return {};
-  return { [TOOLS_OFFERED_FIELD]: names.filter((name) => TOOL_NAME_PATTERN.test(name)).map((name) => ({ name })) };
+  // The Service takes plain name strings here (worker/src/routes/rehearsal-turns.ts: every entry a string matching the
+  // tool name pattern), unlike `tools`, whose entries are { name } objects. An object entry is refused with 400.
+  return { [TOOLS_OFFERED_FIELD]: names.filter((name) => TOOL_NAME_PATTERN.test(name)) };
 }
 
 /** The upload body. No user_text, assistant_text, tool input, rehearsal id, course id or lesson hash, by construction. */

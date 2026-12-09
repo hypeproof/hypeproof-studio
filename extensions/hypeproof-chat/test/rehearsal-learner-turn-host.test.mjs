@@ -113,7 +113,7 @@ test('positive control: a rehearsal-profile upload sends tools_offered (the dete
   const { h } = makeHost(profile);
   await h.uploadRehearsalTurnFor({ turnId: 'pc-1', model: 'm', toolNames: [], offeredNames: ['Write'], answered: true, step: 's1', helpMode: undefined, profile });
   assert.equal(uploadsOf().length, 1, 'the control upload is sent');
-  assert.deepEqual(JSON.parse(uploadsOf()[0].init.body).tools_offered, [{ name: 'Write' }]);
+  assert.deepEqual(JSON.parse(uploadsOf()[0].init.body).tools_offered, ['Write']);
 });
 
 // Criterion 4 (behaviour): a learner turn on the local runtime (server-path rehearsal profile, not subscription) sends
