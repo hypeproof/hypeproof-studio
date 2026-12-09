@@ -3,13 +3,24 @@
 
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { execFileSync } from "node:child_process";
+import { webcrypto } from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import vm from "node:vm";
 import { ChatPanel } from "../webview-ui/src/ChatPanel";
 import { AI_CAPABILITY_LABELS, aiCapabilities, aiCapabilityState } from "../src/aiCapabilities";
 import type { ChatConfig } from "../src/protocol";
 
 (globalThis as unknown as Record<string, unknown>).window = { acquireVsCodeApi: undefined };
 let fail = 0;
-const t = (label: string, fn: () => void) => { try { fn(); console.log(`  ok   ${label}`); } catch (e) { console.error(`  FAIL ${label}: ${(e as Error).message}`); fail++; } };
+const pending: Promise<void>[] = [];
+const t = (label: string, fn: () => void | Promise<void>) => {
+  const settle = (e?: unknown) => { if (e === undefined) console.log(`  ok   ${label}`); else { console.error(`  FAIL ${label}: ${(e as Error)?.message ?? e}`); fail++; } };
+  try { const r = fn(); if (r instanceof Promise) pending.push(r.then(() => settle(), (e) => settle(e ?? new Error("rejected")))); else settle(); } catch (e) { settle(e ?? new Error("thrown")); }
+};
 const eq = (a: unknown, b: unknown, m = "") => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m} ${JSON.stringify(a)} !== ${JSON.stringify(b)}`); };
 const onKeys = (p: Parameters<typeof aiCapabilities>[0], r: "proxy" | "agent-sdk") => aiCapabilities(p, r).filter((c) => c.on).map((c) => c.key);
 
@@ -89,14 +100,77 @@ t("approval-aware rows keep grants authoritative and expose a complete accessibl
   if (renderToStaticMarkup(<ChatPanel {...PROPS} config={config(rows)} instructor={true} />).includes('hp-ai-can-do')) throw new Error("instructor card");
 });
 
-const PANEL_NOTE = "이미 허락했거나 정책이 허용한 명령은 바로, 묻지 않고 실행돼요. 되돌리기 어렵거나 새 곳으로 보내는 명령은 먼저 묻기로 하고, 언제든 다시 물을 수 있어요.";
+const PANEL_NOTE = "이미 허락했거나 정책이 허용한 명령은 바로, 묻지 않고 실행돼요. 작업 폴더 안에서만 일하는 명령은 되돌리기 어렵더라도 묻지 않고 실행될 수 있고, 작업 폴더 밖의 파일을 지우거나 새 곳으로 보내는 명령은 먼저 묻기로 하며, 언제든 다시 물을 수 있어요.";
+
+// REQ-0564: drive the real approval rule (ChatPanelProvider.resolveActionApproval, bundled with esbuild and run with a
+// fake VS Code, as shell-approval-words.smoke.mjs does) and count the approval modals each command opens.
+async function shellApprovalOutcomes(): Promise<Record<string, number>> {
+  const extRoot = process.cwd();
+  const req = createRequire(path.join(extRoot, "package.json"));
+  const { build } = req("esbuild");
+  const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider'; export * as FC from './src/folderConsent'; export {TaskCommandAllows} from './src/taskCommandAllow'; export {CommandApprovalRequest} from './src/commandApprovalPrompt';", resolveDir: extRoot, loader: "ts" }, bundle: true, platform: "node", format: "cjs", external: ["vscode"], write: false, logLevel: "error" });
+  const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "ai-can-do-policy-")));
+  try {
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } as Record<string, string | undefined>;
+    delete gitEnv.CDPATH;
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"], env: gitEnv as NodeJS.ProcessEnv });
+    const work = path.join(tmp, "work"), nested = path.join(work, "nested");
+    for (const [d, name] of [[work, "work"], [nested, "nested"]]) { fs.mkdirSync(d, { recursive: true }); git(d, "init", "-q", "-b", "main"); git(d, "remote", "add", "origin", `https://github.com/learner/${name}.git`); }
+    fs.mkdirSync(path.join(work, "build"), { recursive: true });
+    const toUri = (p: string) => ({ fsPath: p, path: p, scheme: "file" });
+    const vscode = {
+      ViewColumn: { One: 1, Two: 2, Beside: 2 }, ProgressLocation: { Window: 10, Notification: 15 },
+      Uri: { file: toUri, joinPath: (u: { fsPath: string }, ...parts: string[]) => toUri(path.join(u.fsPath, ...parts)), parse: (x: string) => toUri(x) },
+      commands: { executeCommand: async () => undefined },
+      window: { showWarningMessage: async () => undefined, showInformationMessage: async () => undefined },
+      workspace: { workspaceFolders: [{ uri: toUri(work), name: "work" }], getConfiguration: () => ({ get: (_k: string, fallback: unknown) => fallback }) },
+    };
+    const mod: { exports: any } = { exports: {} };
+    vm.runInNewContext(bundle.outputFiles[0].text, { module: mod, exports: mod.exports, require: (id: string) => (id === "vscode" ? vscode : req(id)), console: { ...console, log() {}, warn() {} }, process: { ...process, env: gitEnv }, Buffer, URL, URLSearchParams, TextEncoder, TextDecoder, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate, queueMicrotask, structuredClone, performance, AbortController, AbortSignal, crypto: webcrypto });
+    const { ChatPanelProvider, FC, TaskCommandAllows, CommandApprovalRequest } = mod.exports;
+    const state = new Map<string, unknown>();
+    const adult = { profile_id: "p", activity_id: "e".repeat(64), activity_kind: "personal", sdk_tools: { shell: true }, game: { template_tier: "website" } };
+    state.set(FC.FOLDER_CONSENT_KEY, FC.writeFolderConsent(undefined, adult.activity_id, FC.canonicalFolder(work), "full"));
+    const host = Object.create(ChatPanelProvider.prototype);
+    Object.assign(host, {
+      context: { globalState: { get: (k: string) => state.get(k), update: async (k: string, v: unknown) => { state.set(k, v); } }, workspaceState: { get: () => undefined, update: async () => {} }, secrets: { get: async () => "tok" } },
+      cachedProfile: adult, servedWorkspaceRoot: work, _instructorMode: { isInstructor: false }, activeCohortId: "cohort-1",
+      nativeHistoryScope: "activity-1", approvedBrowserOrigins: new Set(), coachDisplayName: () => "코치",
+      currentTaskStore: () => ({ getView: () => ({ activeTaskId: "task-1" }) }), turnSeatMinor: false, turnApprovalPreset: null,
+      resolveCoachCwd: () => work, taskCommandAllows: new TaskCommandAllows(),
+    });
+    let modals = 0;
+    // The person answers 거절 every time, so nothing is remembered between the commands.
+    const request = new CommandApprovalRequest({ scope: () => JSON.stringify([host.taskCommandAllowState(), host.taskCommandAllows.generation]), present: async (prompt: { id: string } | null) => { if (prompt) { modals++; request.respond(prompt.id, "deny"); } return true; } });
+    host.commandApprovalRequest = request;
+    const asks = async (command: string, shellCwd: string) => { modals = 0; await host.resolveActionApproval({ requestId: "r", kind: "executeShell", description: command, payload: { command, shellCwd } }); return modals; };
+    const out: Record<string, number> = {};
+    out.plain = await asks("ls -la", work);
+    out.hardToUndoInFolder = await asks("rm -rf build", work);
+    out.hardToUndoOutside = await asks(`rm -rf ${path.join(tmp, "elsewhere")}`, work);
+    out.sendToNewPlace = await asks("git push", nested);
+    host.turnSeatMinor = true;
+    out.hardToUndoInFolderMinorSeat = await asks("rm -rf build", work);
+    return out;
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
 
 // TC-0616
-t("test_tc_0616_panel_says_which_commands_run_without_asking_and_which_ask_first", () => {
+t("test_tc_0616_panel_says_which_commands_run_without_asking_and_which_ask_first", async () => {
+  // What actually runs: auto mode (adult seat, no preset) runs a plain command and a hard-to-undo command that stays in
+  // the work folder without asking; deleting outside the folder and a send to a new place ask; a minor seat asks.
+  const outcomes = await shellApprovalOutcomes();
+  eq(outcomes, { plain: 0, hardToUndoInFolder: 0, hardToUndoOutside: 1, sendToNewPlace: 1, hardToUndoInFolderMinorSeat: 1 }, "real approval rule (modals per command)");
+  // What the learner reads in the capability panel for the same seat.
   const html = renderToStaticMarkup(<ChatPanel {...PROPS} config={config(aiCapabilities({ sdk_tools: { shell: true } }, "agent-sdk"))} instructor={false} />);
   const note = /<p class="hp-rail-lesson-note">([^<]*명령[^<]*)<\/p>/.exec(html)?.[1] ?? "";
-  if (!note.includes("묻지 않고 실행")) throw new Error(`no 묻지 않고 실행: ${note}`);
-  if (!note.includes("먼저 묻기")) throw new Error(`no 먼저 묻기: ${note}`);
+  // Each outcome above is described with the panel's words: run without asking, or ask first.
+  if (!/정책이 허용한 명령은 바로, 묻지 않고 실행돼요\./.test(note)) throw new Error(`plain command runs without asking, panel: ${note}`);
+  if (!/작업 폴더 안에서만 일하는 명령은 되돌리기 어렵더라도 묻지 않고 실행될 수 있/.test(note)) throw new Error(`in-folder hard-to-undo runs without asking, panel: ${note}`);
+  if (!/작업 폴더 밖의 파일을 지우거나 새 곳으로 보내는 명령은 먼저 묻기로/.test(note)) throw new Error(`outside delete and new place ask first, panel: ${note}`);
+  if (!/언제든 다시 물을 수 있어요\.$/.test(note)) throw new Error(`a minor seat or a preset can still ask, panel: ${note}`);
+  // The old wording said every hard-to-undo command asks first, which the in-folder outcome contradicts.
+  if (/되돌리기 어려[^,.]*먼저 묻/.test(note)) throw new Error(`panel says hard-to-undo commands ask first: ${note}`);
   if (note.indexOf("묻지 않고 실행") > note.indexOf("먼저 묻기")) throw new Error("order");
   const off = renderToStaticMarkup(<ChatPanel {...PROPS} config={config(aiCapabilities({ sdk_tools: { shell: false, read: true } }, "agent-sdk"))} instructor={false} />);
   if (off.includes("묻지 않고 실행") || off.includes("먼저 묻기")) throw new Error("shell off must not describe how commands run");
@@ -153,5 +227,8 @@ t("negative controls: no change card without a change, or for an instructor", ()
   if (renderToStaticMarkup(<ChatPanel {...PROPS} config={withChange(change)} instructor={true} />).includes("hps-capability-change")) throw new Error("card for an instructor");
 });
 
-if (fail) { console.error(`ai-can-do: ${fail} failed`); process.exit(1); }
-console.log("ai-can-do OK");
+void Promise.all(pending).then(() => {
+  if (fail) { console.error(`ai-can-do: ${fail} failed`); process.exit(1); }
+  console.log("ai-can-do OK");
+  process.exit(0);
+});

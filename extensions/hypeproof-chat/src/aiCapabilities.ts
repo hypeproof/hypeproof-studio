@@ -61,11 +61,12 @@ export function aiCapabilities(
 
 /**
  * REQ-0410: how commands really run (resolveActionApproval). Whether one asks depends on the seat, the lesson's approval
- * preset and the command, so the words claim only what holds for every input: some run at once, some are asked, a
- * hard-to-undo command or a send to a new place can be asked again at any time.
+ * preset and the command, so the words claim only what holds for every input: some run at once; under auto a
+ * hard-to-undo command that stays in the work folder can run without asking (destructiveStaysInFolder); one that
+ * removes outside the folder, or a send to a new place, asks first; any command can be asked again at any time.
  */
 export const SHELL_STATE_WORD = "바로 하거나 물어봐요";
-export const SHELL_PANEL_NOTE = "이미 허락했거나 정책이 허용한 명령은 바로, 묻지 않고 실행돼요. 되돌리기 어렵거나 새 곳으로 보내는 명령은 먼저 묻기로 하고, 언제든 다시 물을 수 있어요.";
+export const SHELL_PANEL_NOTE = "이미 허락했거나 정책이 허용한 명령은 바로, 묻지 않고 실행돼요. 작업 폴더 안에서만 일하는 명령은 되돌리기 어렵더라도 묻지 않고 실행될 수 있고, 작업 폴더 밖의 파일을 지우거나 새 곳으로 보내는 명령은 먼저 묻기로 하며, 언제든 다시 물을 수 있어요.";
 
 /** Denial always wins, even when an older host payload carries an approval hint. */
 export function aiCapabilityState(item: AiCapability): string {
