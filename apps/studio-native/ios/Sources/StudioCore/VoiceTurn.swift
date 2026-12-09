@@ -1,5 +1,41 @@
 import Foundation
 
+/// Select from the device's installed catalog; never infer quality from its order.
+public enum KoreanVoiceSelection {
+    public enum Quality: String, Sendable {
+        case unknown, standard, enhanced, premium
+        fileprivate var rank: Int {
+            switch self {
+            case .unknown: return 0
+            case .standard: return 1
+            case .enhanced: return 2
+            case .premium: return 3
+            }
+        }
+    }
+    public struct Candidate: Sendable {
+        public let language: String
+        public let quality: Quality
+        public let isNovelty: Bool
+        public let isPersonal: Bool
+        public init(language: String, quality: Quality, isNovelty: Bool = false, isPersonal: Bool = false) {
+            self.language = language; self.quality = quality
+            self.isNovelty = isNovelty; self.isPersonal = isPersonal
+        }
+    }
+    public static func preferredIndex(in installed: [Candidate]) -> Int? {
+        var best: Int?
+        for index in installed.indices where installed[index].language == "ko-KR"
+            && !installed[index].isNovelty && !installed[index].isPersonal {
+            // Unknown future qualities remain a last local fallback. Equal
+            // qualities keep their original order rather than changing voices.
+            if let current = best, installed[current].quality.rank >= installed[index].quality.rank { continue }
+            best = index
+        }
+        return best
+    }
+}
+
 /// Client interaction state only. Question selection remains Service-owned.
 public struct VoiceTurn: Equatable, Sendable {
     public enum Mode: Equatable, Sendable { case dictation, conversation }
@@ -28,18 +64,21 @@ public struct VoiceEndpoint: Sendable {
     private let startedAt: Double
     private var lastSpeech: Double?
     private var lastRevision: Double?
-    private var text = ""
+    public private(set) var transcript = ""
     public init(now: Double) { startedAt = now }
     public mutating func audio(rms: Double, now: Double) {
         if rms.isFinite && rms >= 0.012 { lastSpeech = now }
     }
     public mutating func recognized(_ value: String, now: Double) {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value != text { text = value; lastRevision = now }
+        // Empty recognizer updates are not a retraction of words already heard.
+        // In particular, an empty final callback must not erase a useful partial.
+        guard !value.isEmpty else { return }
+        if value != transcript { transcript = value; lastRevision = now }
     }
     public func decision(now: Double) -> Decision {
-        if now - startedAt >= 30 { return text.isEmpty ? .noSpeech : .finish }
-        guard !text.isEmpty, let revision = lastRevision else { return .listen }
+        if now - startedAt >= 30 { return transcript.isEmpty ? .noSpeech : .finish }
+        guard !transcript.isEmpty, let revision = lastRevision else { return .listen }
         return now - max(revision, lastSpeech ?? revision) >= 1.6 ? .finish : .listen
     }
 }
@@ -51,11 +90,17 @@ public struct VoiceTimeline: Sendable {
         case start, restart, speechPermissionGranted, microphonePermissionGranted
         case speechPermissionRequested, microphonePermissionRequested
         case captureStarting, captureStarted, captureAudioObserved, captureFailed, audioDeactivationFailed
+        case inputBuiltIn, inputWired, inputBluetoothHFP, inputOther, inputUnavailable
         case syntheticCaptureStarted, syntheticPlaybackQueued, syntheticPlaybackFinished
         case playbackQueued, playbackStarted, playbackFinished, playbackCancelled
+        case voiceInventoryTimedOut, voiceInventoryLate
         case ready, continuationRequested, stalePlaybackCallback
         case stopped, background, interrupted, routeChanged, scopeChanged
         case draftPresent, requestOutstanding, notReady, failed
+        case emptyRecognition, noSpeechRetryScheduled, noSpeechRetry, noSpeechPaused, partialRetained
+        case synthesisEOFWithoutPCM, staleTranscriptRefused, backchannelIgnored
+        case playbackPausedForCandidate, playbackResumed, playbackInterrupted
+        case staleCandidateRefused, interruptionInputRestarted, interruptionInputFailed
     }
     public struct Entry: Sendable {
         public let milliseconds: Int

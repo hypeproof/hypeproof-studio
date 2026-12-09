@@ -228,6 +228,11 @@ export interface SdkCoachArgs {
   /** REQ-STUDIO-MEMORY-REMEMBER-TOOL — present only on a personal activity (the host decides); absent, no `remember` tool exists. */
   memoryRememberHost?: MemoryRememberHost;
   /**
+   * CGP-KNOW-R-028 — a file-tool write the host refuses because it lands in the activity's memory folder while this
+   * task's "이 작업을 기억에 남기기" is off: the refusal sentence, or null. Checked on the absolute path, before the policy.
+   */
+  memoryFolderRefusal?: (toolName: string, input: unknown) => string | null;
+  /**
    * A4 (ADR 0011) — the front-line orchestrator host. Read only when the served profile
    * carries a roster this seat may use (resolveOrchestrator: an adult seat and a
    * well-formed `orchestrator` value, then A2's orchestratorBindingFor). Then the turn
@@ -255,6 +260,11 @@ export interface SdkCoachArgs {
    * (SDK_STREAM_STALL_MS); 0 disables the watchdog.
    */
   stallTimeoutMs?: number;
+  /**
+   * UX W1 — ask the SDK for partial messages so the reply's text reaches `onDelta` as it is written, not when
+   * the whole message is done. Opt-in per caller; the query options of a caller that leaves it out are unchanged.
+   */
+  partialMessages?: boolean;
   /** Test seam: inject a pre-computed binary resolution (skip fs probes). */
   binaryResolution?: SdkBinaryResolution;
   /**
@@ -820,6 +830,8 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
     // MCP server registration is conditional (see above); mcpServers stays
     // absent for ungranted cohorts, so the model never even sees the tools.
     ...(mcpServers ? { mcpServers } : {}),
+    // UX W1 — text deltas arrive as `stream_event` messages; consumeSdkStream maps each to one onDelta.
+    ...(args.partialMessages ? { includePartialMessages: true } : {}),
     canUseTool: async (name, input, options) => {
       const decision = (allowed: boolean, actor: 'user'|'policy' = 'policy', denialSource?: import('./denialSource').DenialSource, denialDetail?: import('./denialNotice').DenialDetail) => {
         if (!allowed) { webCitations.deny(options.toolUseID);delegationStop?.refused(options.toolUseID); }
@@ -850,6 +862,8 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
         }
       }
       input = abs.input as typeof input;
+      const memoryRefusal = args.memoryFolderRefusal?.(name, input) ?? null;
+      if (memoryRefusal) { decision(false); return { behavior: "deny" as const, message: memoryRefusal }; }
       const verdict = evaluateSdkToolUse({
         toolName: name,
         input,

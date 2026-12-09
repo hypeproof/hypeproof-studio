@@ -312,7 +312,7 @@ D1 fixture SHA-256: `4e20b7bc59d5d7356f5c5288b90e49cadd64f53266096b4a532b40fd838
 
 ### 수업 설정 변경 알림 · 2026-11-11 (ADM-11 · CGP-SHELL-R-024 · CGP-SHELL-D-023)
 
-출처: CGP-SHELL-R-024(REQ-SHELL-24) “강사가 학생의 수업 설정을 바꾸면 학생은 다음 질문 전에 무엇이 바뀌었는지 본다”, 디자인 CGP-SHELL-D-023(DES-SHELL-23) “채팅 안의 시스템 줄, 모달 아님”. 새 Service 계약은 없다. Studio가 이미 받는 `/v1/profile` 값만 비교한다. 개인 좌석은 강사가 없으므로 기존 REQ-STUDIO-CAPABILITY-CHANGE 카드가 맡는다. 에이전트 선택은 `docs/research/chatgpt-desktop-2026-10/decisions.md`의 CGP-SHELL-R-024 항목(Jay 확인 전)이다.
+출처: CGP-SHELL-R-024(REQ-SHELL-24) “강사가 학생의 수업 설정을 바꾸면 학생은 다음 질문 전에 무엇이 바뀌었는지 본다”, 디자인 CGP-SHELL-D-023(DES-SHELL-23) “채팅 안의 시스템 줄, 모달 아님”. 새 Service 계약은 없다. Studio가 이미 받는 `/v1/profile` 값만 비교한다. 개인 좌석은 강사가 없으므로 기존 REQ-STUDIO-CAPABILITY-CHANGE 카드가 맡는다. 에이전트 선택은 `docs/research/chatgpt-desktop-2026-10/decisions/CGP-SHELL-R-024.md`의 CGP-SHELL-R-024 항목(Jay 확인 전)이다.
 
 | 항목 | 계약 |
 |---|---|
@@ -348,7 +348,7 @@ D1 fixture SHA-256: `4e20b7bc59d5d7356f5c5288b90e49cadd64f53266096b4a532b40fd838
 
 ### 좌석별 Studio 버전 · 2026-11-12 (ADM-02 · CGP-SHELL-R-034 · CGP-SHELL-D-033)
 
-출처: CGP-SHELL-R-034(REQ-SHELL-34) “Chalk는 좌석마다 Studio 버전을 보여 주고 수업의 최소 버전보다 낮은 좌석을 표시한다”, 디자인 CGP-SHELL-D-033(DES-SHELL-33) “관리 목록의 버전 열: 96px 이하, 낮으면 amber 아이콘 + ‘업데이트 필요’, 정렬 가능, 밀집 비교 보기에 포함”. 새 Service 계약은 없다. Studio는 45초 heartbeat마다 `x-hps-client-version` 헤더로 자기 버전을 이미 보내고, Service는 좌석의 heartbeat 기록에 저장해 `/board` 읽기의 좌석 행에 `client_version`으로 이미 돌려준다. `/manage`가 그 값을 보이게 할 뿐이다. 기준 버전은 DEC-24(Jay 2026-11-12 확인)이고, 나머지 에이전트 선택은 `docs/research/chatgpt-desktop-2026-10/decisions.md`의 CGP-SHELL-R-034 항목(Jay 확인 전)이다.
+출처: CGP-SHELL-R-034(REQ-SHELL-34) “Chalk는 좌석마다 Studio 버전을 보여 주고 수업의 최소 버전보다 낮은 좌석을 표시한다”, 디자인 CGP-SHELL-D-033(DES-SHELL-33) “관리 목록의 버전 열: 96px 이하, 낮으면 amber 아이콘 + ‘업데이트 필요’, 정렬 가능, 밀집 비교 보기에 포함”. 새 Service 계약은 없다. Studio는 45초 heartbeat마다 `x-hps-client-version` 헤더로 자기 버전을 이미 보내고, Service는 좌석의 heartbeat 기록에 저장해 `/board` 읽기의 좌석 행에 `client_version`으로 이미 돌려준다. `/manage`가 그 값을 보이게 할 뿐이다. 기준 버전은 DEC-24(Jay 2026-11-12 확인)이고, 나머지 에이전트 선택은 `docs/research/chatgpt-desktop-2026-10/decisions/DEC-24.md`의 CGP-SHELL-R-034 항목(Jay 확인 전)이다.
 
 | 항목 | 계약 |
 |---|---|
@@ -366,7 +366,7 @@ D1 fixture SHA-256: `4e20b7bc59d5d7356f5c5288b90e49cadd64f53266096b4a532b40fd838
 
 ### 계정과 데이터 삭제 요청 · 2026-11-13 (ADM-14 · CGP-SHELL-R-027 · CGP-SHELL-D-026)
 
-출처: CGP-SHELL-R-027(REQ-SHELL-27) “학습자나 보호자가 계정과 데이터 삭제를 요청할 수 있고, 요청 상태가 보인다. 설정 창이나 Lab 페이지에서 한 요청이 Service 기록을 만든다. 상태는 접수 / 처리 중 / 완료 / 보류(사유). 공유 기록은 ADM-14를 따른다. 이 컴퓨터의 파일은 따로 확인하지 않고 지우지 않는다”, 디자인 CGP-SHELL-D-026(DES-SHELL-26) “상태 칩이 있는 한 줄. 상태마다 아이콘 + 글, 날짜, ‘보류’는 사유를 줄 안에 보인다”. DEC-23(보호자·삭제 결정)이 정해지지 않았으므로 **기본 꺼짐**이다(decisions.md DEC-23 interim for CGP-SHELL-R-027, Confirmed by Jay: no).
+출처: CGP-SHELL-R-027(REQ-SHELL-27) “학습자나 보호자가 계정과 데이터 삭제를 요청할 수 있고, 요청 상태가 보인다. 설정 창이나 Lab 페이지에서 한 요청이 Service 기록을 만든다. 상태는 접수 / 처리 중 / 완료 / 보류(사유). 공유 기록은 ADM-14를 따른다. 이 컴퓨터의 파일은 따로 확인하지 않고 지우지 않는다”, 디자인 CGP-SHELL-D-026(DES-SHELL-26) “상태 칩이 있는 한 줄. 상태마다 아이콘 + 글, 날짜, ‘보류’는 사유를 줄 안에 보인다”. DEC-23(보호자·삭제 결정)이 정해지지 않았으므로 **기본 꺼짐**이다(decisions/DEC-23.md DEC-23 interim for CGP-SHELL-R-027, Confirmed by Jay: no).
 
 | 항목 | 계약 |
 |---|---|
@@ -375,7 +375,7 @@ D1 fixture SHA-256: `4e20b7bc59d5d7356f5c5288b90e49cadd64f53266096b4a532b40fd838
 | 기록 | Service 표 `data_deletion_requests`(migration 0087, 두 번 적용해도 안전): 좌석(수업 id + 수업 안 사용자 id, 계정 좌석은 계정 id), 좌석 종류, 요청자 `learner`, 상태, 보류 사유, 시각, 마지막으로 바꾼 운영자. 이름·이메일·학습자가 쓴 글은 없다. 로그는 사건과 상태만 남긴다 |
 | 처리 | **자동 삭제는 없다.** 운영자가 `/admin/data-deletion/requests`(운영자 인증만, 강사 토큰 불가)에서 요청을 보고 `처리 중`으로 바꾼 뒤 기존 도구로 직접 지운다: 계정은 계정 삭제(`DELETE /v1/me`), 공유 기록은 ADM-14의 철회 경로(목록이 좌석의 유효한 `classroom_shares` 수를 함께 보인다), 수업·체험 좌석은 기존 보관·회수 도구. 막히면 `보류`와 학습자가 읽을 한 줄 사유, 끝나면 `완료`. 절차: hypeproof-service `docs/requirements/data-deletion-requests.md` |
 | 상태 줄 (D-026) | 칩 하나에 아이콘 + 글: `접수`(깃발) · `처리 중`(시계) · `완료`(체크) · `보류`(경고). 글자색은 테마 전경색, 1px 테두리, 색만으로 뜻을 나르지 않는다. 옆에 `요청한 날 YYYY년 M월 D일`(한국 날짜), 접수가 아니면 `바뀐 날 …`, 보류면 사유를 같은 줄 아래(글로만, 마크업 아님). 14px 이상, 버튼 44px, 320px에서 줄바꿈 |
-| 이 컴퓨터의 파일 | 요청 화면과 확인 단계가 `이 컴퓨터의 작업 폴더와 파일은 지우지 않아요.`를 말한다. 요청은 기기 안 파일을 하나도 건드리지 않는다 |
+| 이 컴퓨터의 파일 | 요청 화면과 확인 단계가 `이 컴퓨터의 작업 폴더와 파일은 지우지 않아요.`를 말한다. 요청은 기기 안 파일을 하나도 건드리지 않는다. 기기 안에만 있는 사본도 마찬가지다. 기억에 남기지 않는 작업에서 되돌린 기억의 보관본(`memory-quarantine/`, 확장의 전역 저장소)은 활동마다 사본 200개, 옮긴 파일 200개, 학습자의 원래 내용 1,000개, 7일까지만 남고, 작업을 보관하거나 옮기면 함께 지워진다. 업로드하거나 로그에 남기지 않는다(CGP-KNOW-R-028) |
 | 하지 않는 것 | 보호자 요청(Lab 페이지): 보호자임을 확인하는 방법이 DEC-23의 결정이다. 권고는 보호자 계정(`guardian-child-profile.md` GRD-12)을 기다리는 것이고, 그 전에는 보호자가 연락하면 운영자·지원 담당이 제품 밖에서 관계를 확인하고 기존 운영 도구로 직접 처리한다. 운영자·강사가 학습자 대신 요청을 만드는 경로는 없으므로 그런 처리는 요청 기록을 남기지 않는다. 만료된 자격으로는 상태를 읽지 못한다. 알림 메일·처리 기한 타이머는 없다 |
 
 검증: [계정과 데이터 삭제 요청](../testing/classroom-admin.md#adm-14-deletion-request-run).
@@ -384,7 +384,7 @@ D1 fixture SHA-256: `4e20b7bc59d5d7356f5c5288b90e49cadd64f53266096b4a532b40fd838
 
 ### 수업별 Studio 업데이트 고정 · 2026-11-12 (ADM-11 · CGP-SHELL-R-003 · CGP-SHELL-D-002)
 
-출처: CGP-SHELL-R-003(REQ-SHELL-03) “강사가 수업의 Studio 버전을 기간을 정해 고정한다. 설정은 수업별로 저장되고, 그 수업의 Studio는 기간 동안 업데이트 배너를 숨기고 정보·업데이트 화면에 ‘선생님이 업데이트 시점을 정했어요’를 보인다. 보안이 중요한 출시는 고정을 넘고 Chalk가 그렇게 표시한다”, 디자인 CGP-SHELL-D-002(DES-SHELL-02) “날짜 범위 고르기 + 수업 줄의 상태 배지 ‘업데이트 고정 ~10/31’(amber, 자물쇠 아이콘), 키보드로 쓰는 날짜 입력, 화면 읽기가 범위를 읽음”. DEC-24의 남은 질문(누가 고정을 넘을 수 있나, 보안 수정은 어떻게 하나)은 에이전트 선택으로 정했다(`docs/research/chatgpt-desktop-2026-10/decisions.md`의 CGP-SHELL-R-003 항목, Jay 확인 전).
+출처: CGP-SHELL-R-003(REQ-SHELL-03) “강사가 수업의 Studio 버전을 기간을 정해 고정한다. 설정은 수업별로 저장되고, 그 수업의 Studio는 기간 동안 업데이트 배너를 숨기고 정보·업데이트 화면에 ‘선생님이 업데이트 시점을 정했어요’를 보인다. 보안이 중요한 출시는 고정을 넘고 Chalk가 그렇게 표시한다”, 디자인 CGP-SHELL-D-002(DES-SHELL-02) “날짜 범위 고르기 + 수업 줄의 상태 배지 ‘업데이트 고정 ~10/31’(amber, 자물쇠 아이콘), 키보드로 쓰는 날짜 입력, 화면 읽기가 범위를 읽음”. DEC-24의 남은 질문(누가 고정을 넘을 수 있나, 보안 수정은 어떻게 하나)은 에이전트 선택으로 정했다(`docs/research/chatgpt-desktop-2026-10/decisions/DEC-24.md`의 CGP-SHELL-R-003 항목, Jay 확인 전).
 
 | 항목 | 계약 |
 |---|---|
@@ -531,7 +531,7 @@ that version in Studio and can reply or mark it handled. The coach is never assi
 responsibility) and 5 (instructor feedback that the learner acts on). The behaviour may expose ADAPT (does the learner
 change the page after the comment) and OWNERSHIP (does the learner answer for their own result). It makes no
 learning-outcome claim, and no capability label appears. The research rows and the parked questions are in
-`docs/research/chatgpt-desktop-2026-10/decisions.md` (DEC-ART-R-005).
+`docs/research/chatgpt-desktop-2026-10/decisions/DEC-ART-R-005.md` (DEC-ART-R-005).
 
 | ID | Requirement | Evidence |
 |---|---|---|
@@ -707,6 +707,7 @@ command envelope: `schema_version, command_id, idempotency_key, payload_hash, co
 | 메일 공급자 | 아래 ‘발송 공급자 선택 근거’. | AT-31 |
 | 평가 큐 (후속 검토) | job의 evaluator/rubric 고정은 덮어쓰지 않는다. 평가기가 (재)설정되면 **한 번도 평가되지 않은** 기본 모델 대기 작업만 `superseded`로 닫고 같은 검증 입력에 현재 버전의 새 job을 만든다(job_key가 버전을 포함 → 반복해도 중복 0, 감사 기록). 초안이 있는 job은 어떤 버전이 만들었든 재평가·덮어쓰기하지 않는다. claim은 호출자가 **지금 실행할 수 있는** 작업만 고르므로(Service: 현재 evaluator·rubric / runner: 선언한 service·legacy·local) 실행 불가 작업이 뒤 학생을 막지 않는다. 일시 장애는 그 작업만 30초→2분→10분 쉬고(`classroom_report_job_attempts`, migration 0019) 3회째에 가시적 실패. | AT-29/30 |
 | 강사 reviewed | 기존 근거 확인 경로(`ops_event_reviews`)를 **학생이 submitted로 표시한 단계 사건**에도 허용한다. 기기가 보고한 status는 그대로 두고 `step.review`를 옆에 붙인다. `coach` capability, `expected_revision` CAS(두 강사 동시 확인은 한쪽만 성공), 다음 단계는 다시 ‘확인 전’. 확인은 점수·수업 완료·발송 승인이 아니다. | AT-17/35/36 |
+| Material report (CGP-LEARN-R-011, 2026-11-15) | A learner's "자료가 틀린 것 같아요" travels as the ops event `material_report`: course, lesson version, step, block type and pinned version, and one reason from `wrong`/`broken`/`unclear`. There is **no text field, for any seat**. The course, version and step must be the lesson the seat runs (the same basis as a step event), and the block type and version must be in the step UI catalog, so no id-shaped field can carry a learner's words. There is no params digest (a client-chosen hex would be a free-text channel; the frozen lesson version pins the params), and the event id must be a canonical UUID. **Limits, in the Service, decided inside the INSERT:** one report per block version per learner on a seat, and at most 5 accepted per learner per 24 h. Refused reports are kept as `duplicate_report` / `report_cap` and never listed. A device that declares the `material_report` capability is told `event_kinds`, and each report's outcome (`material_reports`: accepted, duplicate, capped or rejected) is read back from storage. Studio says "sent" only on accepted. A report moves no board slot. **What the instructor sees** (`material_reports.latest[]`, five per seat): `ref`, `lesson_course`, `lesson_version`, `step_id`, `block_type`, `block_version`, `reason`, `observed_at`, `review_state`, `review_revision`, plus `reported` and `unreviewed` counts. The seat is named as the board already names it; there is no learner name, text, file, transcript or device detail. **Who:** the run's instructors (the class run's board), not the course author. Chalk `/manage` shows them as "자료 신고" in the seat drawer, and "확인함" uses the existing review route (`coach`, `expected_revision` CAS). Reviewing one changes nothing on the learner's side. No migration: event kinds are validated in code. | REQ-CGP-LEARN-11 (a)(b) |
 | 링크 열람자 확인 | 링크는 ‘메일을 가진 사람’만 증명한다. 실제 주소로 나가는 보고서는 운영자가 수신자와 미리 정해 명단과 함께 가져온 확인 값(`phone_last4`·`birth_mmdd`·`passphrase`)을 추가로 요구한다. salt + Service secret 키의 HMAC만 저장(migration 0020), 값의 revision은 발송 승인 범위에 포함, 값 없는 수신자는 live 발송 제외(dry-run은 가능). GET은 질문만 하고 POST로 답하며 5회 실패 시 링크를 영구 잠근다. 낮은 엔트로피 값이므로 **본인 인증이 아니라 전달된 링크를 막는 2차 요소**다. | AT-31 |
 | 보존 자동 실행 | 기존 일일 cron(`0 17 * * *`)에 연결. `HPS_CLASSROOM_RETENTION_DAYS` 미설정(기본)=무동작, 잘못된 값=끔(보정하지 않음), 기간만 설정=dry-run 보고, `HPS_CLASSROOM_RETENTION=enforce`까지 있어야 삭제. `classroom_erasure_log`(migration 0021)에 진행을 남긴다. 보존 실행은 **새 삭제만** 시작하고, 중단된 삭제를 이어서 끝내는 일은 아래 ‘요청된 삭제의 복구’가 맡는다. tick당 상한. | AT-28 |
 | 철회·보존 | tombstone → 링크 폐기 → job `withdrawn` → 대기 outbox 취소 → R2 snapshot·초안 삭제 순. 내용 없는 기록(항목 상태·job 행·전달 원장·감사)은 남긴다. 이미 수신함에 도착한 사본은 회수했다고 말하지 않는다. 보존 기간은 기본값이 없고 운영자가 `POST /admin/classroom/erasures`에 명시한다(dry_run, 기한 전 거부). | AT-28 |

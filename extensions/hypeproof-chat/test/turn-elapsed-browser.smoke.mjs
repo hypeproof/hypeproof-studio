@@ -47,9 +47,10 @@ try{
   await send({type:'streamStart',streamId:'two',messageId:'partial'},100000);await send({type:'streamChunk',streamId:'two',delta:'부분 답변'});await send({type:'streamStopped',streamId:'two'},105000);assert.deepEqual(await labels(),['1분 1초 동안 작업했어요','5초 뒤 멈췄어요']);
   await send({type:'streamStart',streamId:'error',messageId:'failed'},110000);await send({type:'streamChunk',streamId:'error',delta:'완료되지 않은 답변'});await send({type:'streamError',streamId:'error',error:'실패'},115000);assert.equal((await labels()).length,2,'error is not completion');
   await send({type:'streamStart',streamId:'failed-end',messageId:'failed-end'},120000);await send({type:'streamEnd',streamId:'failed-end',failed:true},125000);assert.equal((await labels()).length,2);
-  await send({type:'streamStart',streamId:'empty',messageId:'empty'},130000);await send({type:'streamStopped',streamId:'empty',by:'instructor'},135000);assert.deepEqual(await labels(),['1분 1초 동안 작업했어요','5초 뒤 멈췄어요','5초 뒤 멈췄어요 · 답변 없음']);
+  await send({type:'streamStart',streamId:'empty',messageId:'empty'},130000);await send({type:'streamStopped',streamId:'empty',by:'instructor'},135000);assert.deepEqual(await labels(),['1분 1초 동안 작업했어요','5초 뒤 멈췄어요'],'a stop before any text shows no elapsed line');
+  assert.deepEqual(await b.evaluate(`[...document.querySelectorAll('.hps-stop-note')].map(e=>e.textContent)`),['여기서 멈췄어요','여기서 멈췄어요'],'each stopped reply says so once; the textless one says only that');
   assert.equal(await b.evaluate(`[...document.querySelectorAll('.hps-msg-body')].filter(e=>!e.textContent.trim()).length`),0,'a no-answer stop receipt must not add an empty spoken message row');
-  await placeAt(seat==='personal'?[true,true,false]:[false,false,false]);
+  await placeAt(seat==='personal'?[true,true]:[false,false]);
   const status=await b.evaluate(`(()=>{const e=document.querySelector('.hps-turn-elapsed');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {font:parseFloat(getComputedStyle(e).fontSize),visible:r.width>0&&r.height>0&&r.left>=0&&r.right<=innerWidth,role:e.getAttribute('role')}})()`);assert.ok(status.font>=14);assert.equal(status.visible,true);assert.equal(status.role,'status');
   if(evidence){const shot=await b.send('Page.captureScreenshot',{format:'png'});writeFileSync(`${evidence}/${seat}-${width}-${dark?'dark':'light'}.png`,Buffer.from(shot.data,'base64'));}
   await send({type:'config',config:{...config,activity:{...config.activity,id:'another-scope'}}});assert.deepEqual(await labels(),[],'scope switch clears receipts');

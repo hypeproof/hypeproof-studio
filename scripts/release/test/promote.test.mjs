@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
-import {acceptanceSource, branchVersion, promotionDecision, recordedRcTag, uploadPlan} from '../promote.mjs';
+import {acceptanceSource, branchVersion, completionMatches, promotionDecision, recordedRcTag, uploadPlan} from '../promote.mjs';
 import {buildTagMessage, expectedAppVersion, resolveBuildContract} from '../build-contract.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -24,7 +24,9 @@ const rcAssets = [
 const P0 = ['BB-001', 'BB-005'];
 const HEAD_DATE = '2026-10-29T10:00:00Z';
 const comment = (user, body, at = '2026-10-29T11:00:00Z', association = 'MEMBER') => ({user, association, created_at: at, body, url: 'u'});
-const OVERRIDE = comment('jayleekr', 'Release manager override: P0 run by hand on the pre-tester Mac; results in the thread');
+// No run at the head, so the override lists every P0 case as not run (hps-release-override/1).
+const WAIVER = ['```json', JSON.stringify({schema: 'hps-release-override/1', waives: {blocked: [], not_run: P0}}), '```'].join('\n');
+const OVERRIDE = comment('jayleekr', `Release manager override: P0 run by hand on the pre-tester Mac; results in the thread\n\n${WAIVER}`);
 const good = () => ({
   pr: {number: 3159, state: 'open', merged: false, labels: ['release'], base: 'main', headRef: `release/${V}`, head: HEAD,
     headDate: HEAD_DATE, comments: [OVERRIDE], reviews: [{user: 'minhan', state: 'APPROVED', commit: HEAD}]},
@@ -82,7 +84,8 @@ test('negative controls: every way the approval, the branch or the rc can be wro
     // #3513: the casebook gate of #3429 applies at promotion too, not only at publication.
     'casebook P0 list not read': {p0: undefined},
     'casebook neither run nor overridden': {pr: pr => ({...pr, comments: []})},
-    'override without a reason': {pr: pr => ({...pr, comments: [comment('jayleekr', 'Release manager override')]})},
+    'override without the waived-case list': {pr: pr => ({...pr, comments: [comment('jayleekr', 'Release manager override: P0 run by hand on the pre-tester Mac; results in the thread')]})},
+    'override without a reason': {pr: pr => ({...pr, comments: [comment('jayleekr', `Release manager override\n\n${WAIVER}`)]})},
     'override by a non-approving writer': {pr: pr => ({...pr, comments: [comment('otherwriter', OVERRIDE.body)]})},
     'override older than the head commit': {pr: pr => ({...pr, comments: [{...OVERRIDE, created_at: '2026-10-29T09:00:00Z'}]})},
   };
@@ -199,4 +202,32 @@ test('#3513: studio-pr-ci runs every release control, so a change that breaks on
   assert.deepEqual(missing, [], 'add these to a `node --test` line in .github/workflows/pr-ci.yml');
   // release-promote's own Controls step runs these two before it touches a tag.
   assert.match(fs.readFileSync(`${root}.github/workflows/release-promote.yml`, 'utf8'), /node --test scripts\/release\/test\/promote\.test\.mjs scripts\/release\/test\/publish-gate\.test\.mjs/);
+});
+
+
+test('completion wakes only the current same-repository release identity and never supplies approval', () => {
+  const repo = 'hypeproof/hypeproof-studio';
+  const facts = good();
+  const ci = {workflow_run: {name: 'studio-pr-ci', conclusion: 'success', event: 'pull_request',
+    head_repository: {full_name: repo}, head_sha: HEAD, head_branch: facts.pr.headRef}};
+  const acceptance = {workflow_run: {...ci.workflow_run, name: 'Verify and publish Unified Studio',
+    event: 'workflow_dispatch', head_sha: CAND}};
+  assert.equal(completionMatches(ci, facts, repo), true);
+  assert.equal(completionMatches(acceptance, facts, repo), true);
+  for (const patch of [{conclusion: 'failure'}, {head_sha: OTHER}, {head_branch: 'unrelated'},
+    {head_repository: {full_name: 'outside/fork'}}, {event: 'push'}, {name: 'other workflow'}]) {
+    assert.equal(completionMatches({workflow_run: {...ci.workflow_run, ...patch}}, facts, repo), false);
+  }
+  assert.equal(completionMatches(acceptance, {...facts, commit: {...facts.commit, parents: [OTHER]}}, repo), false);
+  assert.equal(completionMatches(ci, {...facts, pr: {...facts.pr, state: 'closed'}}, repo), false);
+  const unapproved = {...facts, pr: {...facts.pr, reviews: []}};
+  assert.equal(completionMatches(ci, unapproved, repo), true);
+  assert.equal(promotionDecision(unapproved).allow, false);
+  assert.equal(promotionDecision({...facts, mergeState: 'BLOCKED'}).allow, false);
+  const doc = workflow('release-promote.yml');
+  assert.deepEqual(doc[true].workflow_run.workflows, ['studio-pr-ci', 'Verify and publish Unified Studio']);
+  assert.equal(doc.concurrency.group, 'release-promote');
+  assert.equal(workflow('release-auto.yml').concurrency.group, doc.concurrency.group,
+    'automatic authority and approved completion must not race the same tag or draft');
+  assert.match(doc.jobs.promote.steps.find(s => s.name === 'Promote the approved rc').run, /promote.mjs resume/);
 });

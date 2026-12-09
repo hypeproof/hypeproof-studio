@@ -9,6 +9,7 @@ import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
 import {judge} from '../smoke/checks/s5-candidate-ci.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
+import {commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
 const pr = (number, title, files = [], extra = {}) => ({
   number, title, body: '', author: {login: 'dev'},
@@ -165,6 +166,29 @@ test('S5 leaves out GitHub dynamic runs such as Dependabot updates', () => {
   // negative control: a failed push run with the same name still fails
   assert.equal(judge([ci, run('Dependabot', 'failure', 302, 'push')]).result, 'FAIL');
   assert.equal(judge([run('Dependabot', 'success', 303, 'dynamic')]).result, 'NOT_RUN');
+});
+
+test('S5 leaves out the release machinery own workflows (release-auto stopped rc.4, #4315)', () => {
+  const run = (workflowPath, name, conclusion, id, status = 'completed') => ({id, workflowId: id, runNumber: 1, runAttempt: 1, name, status, conclusion,
+    event: 'schedule', workflowPath, url: `https://github.com/o/r/actions/runs/${id}/job/1`});
+  const ci = run('.github/workflows/studio-pr-ci.yml', 'extension / smoke', 'success', 100);
+  // the bug: the scheduled release-auto run on main's head stopped on an older release PR and failed the cut
+  assert.equal(judge([ci, run('.github/workflows/release-auto.yml', 'auto', 'failure', 200)]).result, 'PASS');
+  for (const file of ['release-promote.yml', 'release-cut.yml', 'verify-unified-release.yml']) {
+    assert.equal(judge([ci, run(`.github/workflows/${file}`, 'job', 'failure', 300)]).result, 'PASS', file);
+    assert.equal(judge([ci, run(`.github/workflows/${file}`, 'job', '', 301, 'in_progress')]).result, 'PASS', `${file} running`);
+  }
+  assert.equal(judge([ci, run('.github/workflows/release-auto.yml@refs/heads/main', 'auto', 'failure', 202)]).result, 'PASS');
+  // negative controls: candidate CI still blocks, also when its job is named like a release job, and the
+  // match is by exact workflow file under .github/workflows, never by name or by a look-alike path
+  assert.equal(judge([ci, run('.github/workflows/studio-pr-ci.yml', 'auto', 'failure', 400)]).result, 'FAIL');
+  assert.equal(judge([ci, run('.github/workflows/build-windows.yml', 'release', 'failure', 401)]).result, 'FAIL');
+  assert.equal(judge([ci, run('.github/workflows/release-auto.yml.bak', 'auto', 'failure', 402)]).result, 'FAIL');
+  assert.equal(judge([ci, run('.github/workflows/pre-release-auto.yml', 'auto', 'failure', 403)]).result, 'FAIL');
+  assert.equal(judge([ci, run('elsewhere/release-auto.yml', 'auto', 'failure', 404)]).result, 'FAIL');
+  assert.equal(judge([ci, run(undefined, 'auto', 'failure', 405)]).result, 'FAIL');
+  // only machinery left: nothing tested the candidate
+  assert.equal(judge([run('.github/workflows/release-auto.yml', 'auto', 'success', 500)]).result, 'NOT_RUN');
 });
 
 test('S3 and S4 are NOT_RUN without their scoped credential, even with the admin password', async () => {
@@ -337,4 +361,52 @@ test('render: no-check PRs appear in automatic with reason; rest stay in summary
   // regular chore stays in the collapsible summary
   assert.match(automatic, /#12/);
   assert.match(automatic, /details/);
+});
+
+// Main's head in its post-merge CI made smoke NOT_RUN and stopped the cut on 2026-11-22, 23, 24 and 26.
+test('settleCandidate: takes the newest commit whose CI finished, skipping only commits still running', async () => {
+  const ci = {h3: 'NOT_RUN', h2: 'NOT_RUN', h1: 'PASS', h0: 'PASS'};
+  const judged = [];
+  const judge = async sha => { judged.push(sha); return {result: ci[sha], detail: `${sha} ci`}; };
+  const r = await settleCandidate({commits: ['h3', 'h2', 'h1', 'h0'], judge});
+  assert.equal(r.sha, 'h1');
+  assert.equal(r.verdict.result, 'PASS');
+  assert.deepEqual(r.skipped.map(s => s.sha), ['h3', 'h2']);
+  assert.deepEqual(judged, ['h3', 'h2', 'h1']);  // stops at the first settled commit
+});
+
+test('settleCandidate: a FAIL is that commit\'s verdict and is never skipped for an older PASS', async () => {
+  const ci = {h2: 'NOT_RUN', h1: 'FAIL', h0: 'PASS'};
+  const r = await settleCandidate({commits: ['h2', 'h1', 'h0'], judge: async sha => ({result: ci[sha], detail: ''})});
+  assert.equal(r.sha, 'h1');
+  assert.equal(r.verdict.result, 'FAIL');
+});
+
+test('settleCandidate: nothing finished within the window keeps the head (smoke then says NOT_RUN)', async () => {
+  const r = await settleCandidate({commits: ['h2', 'h1', 'h0'], judge: async () => ({result: 'NOT_RUN', detail: 'running'}), max: 2});
+  assert.equal(r.sha, 'h2');
+  assert.equal(r.verdict, null);
+  assert.equal(r.skipped.length, 2);
+});
+
+test('settledCandidate: never walks past the last rc commit, and keeps the head when CI cannot be read', async () => {
+  // history (first parent): base <- rc <- a <- b(head)
+  const refs = {'v1-rc': 'rc'};
+  const ancestors = {base: ['base'], rc: ['base', 'rc'], a: ['base', 'rc', 'a'], b: ['base', 'rc', 'a', 'b']};
+  const git = (...a) => {
+    if (a[0] === 'for-each-ref') return 'v1-rc';
+    if (a[0] === 'rev-parse') return refs[a[1].replace('^{commit}', '')];
+    if (a[0] === 'merge-base') { if (!ancestors[a[3]].includes(a[2])) throw new Error('no'); return ''; }
+    if (a[0] === 'rev-list') { const [floor, head] = a[3].split('..'); return ancestors[head].slice(ancestors[head].indexOf(floor) + 1).reverse().join('\n'); }
+    throw new Error(`unexpected git ${a.join(' ')}`);
+  };
+  assert.equal(settleFloor(git, {baseline: 'base', head: 'b'}), 'rc');
+  assert.deepEqual(commitsAfter(git, {floor: 'rc', head: 'b'}), ['b', 'a']);
+  const quiet = () => {};
+  // a and b still running: the head stays (the rc commit itself is never cut again)
+  assert.equal(await settledCandidate({git, baseline: 'base', head: 'b', log: quiet, judge: async () => ({result: 'NOT_RUN', detail: ''})}), 'b');
+  assert.equal(await settledCandidate({git, baseline: 'base', head: 'b', log: quiet, judge: async sha => ({result: sha === 'a' ? 'PASS' : 'NOT_RUN', detail: ''})}), 'a');
+  assert.equal(await settledCandidate({git, baseline: 'base', head: 'b', log: quiet, judge: async () => { throw new Error('gh: HTTP 502'); }}), 'b');
+  // no commit after the rc: nothing to settle
+  assert.equal(await settledCandidate({git, baseline: 'base', head: 'rc', log: quiet, judge: async () => { throw new Error('not called'); }}), 'rc');
 });

@@ -1,4 +1,5 @@
 import { registerMobileConversation } from "./mobileConversationHost";
+import { activateAfterReturn } from './returnActivation';
 import type { MobileConversation } from "./mobileConversation";
 import { registerAutomationHost } from "./automationHost";
 import { registerCompanionWorkspace } from "./companionWorkspaceHost";
@@ -13,7 +14,7 @@ import { configureGuardianSwitch, configureChildSeat, GUARDIAN_SETTING } from '.
 import { refuseOnChildSeat } from './childProfileHost';
 import { initializeFilesLayout, closeNativeChatBarOnce, closeRestoredBrowserTabs, resumeKey, consumeActivityResume, activityCheckpoint, type ActivityResume, WORKSPACE_SWITCH_ATTEMPT_KEY } from "./studioNavigation";
 import { registerLocalReview } from "./localReviewPanel";
-import { ActivityConnectionError, ActivityConnections, activityConnections } from './activityConnections';
+import { ActivityConnectionError, ActivityConnections, activityConnections, canonicalRoot } from './activityConnections';
 import { callChalkTool, chalkToolsEnabled } from "./chalk/tools";
 import { fetchProfileResult } from './proxyClient';
 import { ClassroomHelpHost } from './classroomHelpHost';
@@ -28,6 +29,7 @@ import * as os from "os";
 import { StartPage } from "./startPage";
 import { handleJoinLink, type JoinLinkHost } from "./joinLink";
 import { purchaseReturnOrder } from "./purchaseReturnHelpers";
+import { accountHandoffTicket } from "./accountHandoffUri";
 import { ACCOUNTS_ENABLED_DEFAULT, AccountSession, accountPreviewEnabled, accountProductionEnabled } from "./accountSession";
 import { accountLock } from "./accountLock";
 import { ChatPanelProvider } from "./chatPanelProvider";
@@ -49,11 +51,20 @@ import { runReportProblemCommand } from "./reportProblem";
 import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
+import {
+  RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
+  enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
+  leaveWithoutReport, leaveAfterReport, leaveFromBand, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, type LeaveAsk,
+  type SeatHost,
+} from "./rehearsalSeat";
+import { getRehearsalSeatHost, setRehearsalSeatHost } from "./rehearsalSeatHost";
 import { looksLikeIssuerTokenUnverified, testStateCandidates } from "./chatPanelHelpers";
 import { localRuntimeConfig } from "./localRuntime";
 import {
   scheduleUpdateChecks,
   checkForUpdates,
+  publicUpdatesEnabled,
+  mirrorRefusalStore,
   runUpdate,
   installStagedUpdate,
   autoUpdateEnabled,
@@ -88,6 +99,83 @@ import { resolvePublishEndpoints, type PublishOverrideSource } from "./publish/p
 
 const TOKEN_KEY = "hypeproofChat.workshopToken";
 
+/** #4048 — the diagnostic channel for the seat outcome (facts only; no path, token or cohort). */
+let seatChannel: vscode.OutputChannel | undefined;
+function rehearsalSeatChannel(): vscode.OutputChannel {
+  seatChannel ??= vscode.window.createOutputChannel("HypeProof 리허설 기록");
+  return seatChannel;
+}
+
+/** #4048 — the host functions chalk#17 calls: enter a rehearsal in this window, end it, or ask whether a return is held.
+ * The host is set by activate (rehearsalSeatHost.ts); the same getter serves the band, the palette and the report. */
+export async function enterRehearsalSeat(input: { token: string; expiresAt: number; rehearsalId: string; stucks?: unknown }): Promise<void> {
+  const seatHost = getRehearsalSeatHost();
+  if (!seatHost) throw new Error("작업 창이 준비되지 않았어요. 다시 시도해 주세요.");
+  await enterRehearsal(seatHost, input);
+}
+export async function endRehearsalSeat(): Promise<void> {
+  const seatHost = getRehearsalSeatHost();
+  if (!seatHost) return;
+  await endRehearsal(seatHost);
+}
+export async function hasRehearsalReturn(): Promise<boolean> {
+  const seatHost = getRehearsalSeatHost();
+  return seatHost ? hasReturnIssuer(seatHost) : false;
+}
+
+/** #4048 — the approved leave questions. Each asks only inside the rehearsal seat (see leaveWithoutReport). */
+const askLeave: LeaveAsk = async (message, buttons) => vscode.window.showInformationMessage(message, ...buttons);
+/** #4514 — the palette item and the band button share one question: the after-report text only when this seat's report was sent. */
+export async function leaveRehearsalFromBand(): Promise<void> {
+  const seatHost = getRehearsalSeatHost();
+  if (seatHost) await leaveFromBand(seatHost, askLeave).catch(() => undefined);
+}
+/** #4514 — called only after the report route answered 200. A refused or failed report never reaches it. */
+export async function markRehearsalReportSent(): Promise<void> {
+  const seatHost = getRehearsalSeatHost();
+  if (seatHost) await recordReportSent(seatHost).catch(() => undefined);
+}
+/** After a successful report: ask whether to return. A failed report never calls this. */
+export async function leaveRehearsalAfterReport(): Promise<void> {
+  const seatHost = getRehearsalSeatHost();
+  if (seatHost) await leaveAfterReport(seatHost, askLeave).catch(() => undefined);
+}
+
+/** The rehearsal folder is named by the rehearsal id, under global storage. The learner never picks it. */
+function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: ActivityConnections): SeatHost {
+  const canonicalFolder = (p: string) => { try { return canonicalRoot(p); } catch { return p; } };
+  return {
+    secrets: context.secrets,
+    currentRoot: () => {
+      const r = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+      return r ? canonicalFolder(r) : undefined;
+    },
+    rehearsalFolderFor: (rehearsalId) => {
+      const safe = rehearsalId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64);
+      const p = path.join(context.globalStorageUri.fsPath, "rehearsal-seat", safe);
+      fs.mkdirSync(p, { recursive: true });
+      return canonicalFolder(p);
+    },
+    makeFolder: () => undefined,
+    openFolder: async (folder) => {
+      await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceReuseWindow: true });
+    },
+    bindStudentToken: async (token) => {
+      // Through the activity wrap: this stores the token as the rehearsal folder's activity.
+      await context.secrets.store(TOKEN_KEY, token);
+    },
+    releaseStudentBinding: (folder) => connections.dropBindingFor(folder),
+    askResume: async () => {
+      const choice = await vscode.window.showInformationMessage(RESUME_QUESTION, RESUME_CONTINUE, RESUME_RETURN);
+      return choice === RESUME_RETURN ? "return" : choice === RESUME_CONTINUE ? "resume" : undefined;
+    },
+    notify: (message) => { void vscode.window.showWarningMessage(message); },
+    now: () => Date.now(),
+    // #4048 Dev 3차 — label lines (cleared by …) go to the same channel as the seat outcome.
+    log: (line) => rehearsalSeatChannel().appendLine(line),
+  };
+}
+
 let providerRef: ChatPanelProvider | null = null;
 let spoolRef: SessionSpool | null = null;
 /** #596 — re-entry lock on the upload command (banner + palette clicked at once → no double upload). */
@@ -118,6 +206,17 @@ export async function activate(context: vscode.ExtensionContext) {
   try { await connections.initialize(); }
   catch (error) { void vscode.window.showWarningMessage(error instanceof ActivityConnectionError ? error.message : '저장된 활동 연결을 확인하지 못했습니다. 파일은 보존됩니다. 저장된 활동과 연결 서버를 확인해 주세요.'); }
   context = connections.wrap();
+  // #4048 — a same-window rehearsal: enter, bind, or return, decided from the secrets before the resume marker runs.
+  setRehearsalSeatHost(rehearsalSeatHostFor(context, connections));
+  const seatHost = getRehearsalSeatHost() as SeatHost;
+  // #4048 Dev 2차 — one facts-only line per activation, and the safety net for a window that ends without a learner connection.
+  rehearsalSeatChannel().appendLine('[seat] activation reached the seat step');
+  let seatOutcome: string;
+  try { seatOutcome = await resumeOnActivation(seatHost); } catch { seatOutcome = 'threw'; }
+  const seatFactsNow = await seatFacts(seatHost).catch(() => undefined);
+  if (seatFactsNow) rehearsalSeatChannel().appendLine(seatLogLine(seatOutcome, seatFactsNow));
+  await returnAfterUnsettled(seatHost, seatOutcome).catch(() => 'failed' as const);
+  if (seatOutcome === 'ask') void offerResume(seatHost).catch(() => undefined);
   registerCompanionWorkspace(context, connections);
   registerExternalSkillCommands(context);
   const activationRoot = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -249,10 +348,13 @@ export async function activate(context: vscode.ExtensionContext) {
       executeCommand: (id, ...args) => vscode.commands.executeCommand(id, ...args),
     },
     provider.chalkRunner(),
-    provider.chalkOps(),
+    // #4048 — the rehearsal seat entry is a host function of this window, reached through the contract bus.
+    { ...provider.chalkOps(), enterRehearsalSeat: (input) => enterRehearsalSeat(input), notify: (m) => { void vscode.window.showWarningMessage(m); } },
   );
   context.subscriptions.push(...chalkContract.register());
   provider.attachChalkContract(chalkContract);
+  // #4548 — a completed rehearsal return activates the instructor Chalk surface once, without a chat view.
+  void activateAfterReturn(provider, seatOutcome).catch(() => undefined);
   const perfTrace = new PerfTraceController({ context, seatAllowed: () => provider.perfTraceSeatAllowed(), getProfileId: () => provider.getProfileId(), onState: (state) => provider.postPerfTraceState(state) });
   provider.perfTraceObserver = (msg) => perfTrace.observe(msg);
   provider.perfTracePanel = { state: () => perfTrace.state, stop: (id) => perfTrace.stopFromPanel(id) };
@@ -362,6 +464,19 @@ export async function activate(context: vscode.ExtensionContext) {
     ask: async (message, detail, action) => (await vscode.window.showInformationMessage(message, { modal: true, detail }, action)) === action,
     log: line => console.info(line),
   };
+  /** `/account-handoff?ticket=`: exchange once, ask before replacing another signed-in account. */
+  const openAccountHandoff = async (session: AccountSession, uri: vscode.Uri): Promise<boolean> => {
+    const ticket = accountHandoffTicket(uri, vscode.env.uriScheme);
+    if (!ticket) return false;
+    const outcome = await session.handoff(ticket, async (target, current) => {
+      const name = target.display_name || target.email;
+      const detail = current ? `지금은 ${current.display_name || current.email} 계정으로 로그인돼 있어요.` : '지금 이 Studio에 로그인한 계정을 확인하지 못했어요.';
+      return (await vscode.window.showWarningMessage(`${name} 계정으로 바꿀까요?`, { modal: true, detail }, '바꾸기')) === '바꾸기';
+    });
+    if (outcome === 'signedIn') await startPage.accountHandedOff();
+    else await startPage.show();
+    return true;
+  };
   context.subscriptions.push(vscode.window.registerUriHandler({
     handleUri: async uri => {
       if (await handleJoinLink(joinLinkHost, uri)) return;
@@ -370,6 +485,8 @@ export async function activate(context: vscode.ExtensionContext) {
       const returnedOrder = purchaseReturnOrder(uri, vscode.env.uriScheme);
       if (returnedOrder) { await startPage.purchaseReturned(returnedOrder); return; }
       if (!accounts) return;
+      // Web-to-app sign-in handoff: the Lab invite done page's "Studio 열기". Exact shape only.
+      if (await openAccountHandoff(accounts, uri)) return;
       if (uri.scheme !== vscode.env.uriScheme || uri.authority !== 'hypeproof.hypeproof-chat' || uri.path !== '/account-return' || uri.fragment) return;
       const query = new URLSearchParams(uri.query);
       if ([...query.keys()].some(key => key !== 'state' && key !== 'windowId') || query.getAll('state').length !== 1) return;
@@ -432,6 +549,8 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(preview.onResult((r) => provider.attachQuestResult(r)));
   // CGP-ART-D-002 — the preview's review bar presses go to the chat's turn review (one undo).
   context.subscriptions.push(preview.onReviewAction((a) => void provider.handlePreviewReviewAction(a)));
+  // CGP-SHELL-R-026 — a link clicked in the preview goes through the learner link exit (always confirmed, rate-limited).
+  context.subscriptions.push(preview.onOpenLink((href) => void provider.openLearnerLink(href, "preview")));
 
   const classroomOps = new ClassroomOpsHost(context, () => provider.opsRuntime(), {
     hasActiveRun: () => provider.hasActiveStream(),
@@ -462,7 +581,7 @@ export async function activate(context: vscode.ExtensionContext) {
   provider.classWindowSource = () => classroomOps.helpConnection();
   // #1298 — when the background refresh path sees a rejected issuer token, delete it and surface the student start page.
   provider.onIssuerAutoRejected = () => {
-    void context.secrets.delete(ISSUER_TOKEN_KEY).then(() => startPage.show());
+    void forgetIssuer(getRehearsalSeatHost()!).then(() => startPage.show());
   };
   // #751 native help: the learner's help requests to the instructor of their live class connection (ADM-03/05, AT-47).
   // Drafts and requests live one file family per record under globalStorageUri (shared by every window; globalState is one
@@ -710,8 +829,11 @@ export async function activate(context: vscode.ExtensionContext) {
       });
     }),
 
+    // #4048 — palette item; hidden outside a rehearsal seat by the when clause, and a no-op there too.
+    vscode.commands.registerCommand("hypeproof-chat.endRehearsalSeat", () => leaveRehearsalFromBand()),
+
     vscode.commands.registerCommand("hypeproof-chat.forgetIssuerToken", async () => {
-      await context.secrets.delete(ISSUER_TOKEN_KEY);
+      await forgetIssuer(getRehearsalSeatHost()!);
       await provider.refreshConfig();
       vscode.window.showInformationMessage("issuer 토큰이 지워졌어요. 다음 발급 시 다시 물어봅니다.");
     }),
@@ -729,7 +851,8 @@ export async function activate(context: vscode.ExtensionContext) {
         vscode.window.showErrorMessage("issuer 토큰 형식이 아닙니다. 발급받은 강사 토큰을 확인하세요.");
         return;
       }
-      await context.secrets.store(ISSUER_TOKEN_KEY, trimmed);
+      // #4048 — during a rehearsal the held credential is the instructor's; a new one must not be stored over it.
+      if (!(await storeIssuerUnlessHeld(context.secrets, trimmed, (m) => { void vscode.window.showErrorMessage(m); }))) return;
       await provider.refreshConfig();
       const whoamiStatus = provider.lastWhoamiStatus;
       if (whoamiStatus === "rejected") {
@@ -830,7 +953,12 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("hypeproof-chat.checkForUpdates", async () => {
       try {
         const current = currentBundleVersion();
-        const info = await checkForUpdates(current);
+        // A hand-started check tries the member mirror once even after a remembered refusal.
+        const info = await checkForUpdates(current, {
+          publicUpdates: publicUpdatesEnabled(),
+          manual: true,
+          refusal: mirrorRefusalStore(context.globalState),
+        });
         if (info.available) {
           provider.setAvailableUpdate({
             version: info.version,
@@ -874,7 +1002,10 @@ export async function activate(context: vscode.ExtensionContext) {
       try {
         // Re-fetch to be safe (the stored banner state might be stale).
         const current = currentBundleVersion();
-        const info = await checkForUpdates(current);
+        const info = await checkForUpdates(current, {
+          publicUpdates: publicUpdatesEnabled(),
+          refusal: mirrorRefusalStore(context.globalState),
+        });
         if (!info.available) {
           provider.setAvailableUpdate(null);
           vscode.window.showInformationMessage("최신 버전이라 업데이트 안 해도 됩니다.");
@@ -1430,7 +1561,8 @@ async function applyTestBackdoors(
 
   if (token && token.length > 0) {
     try {
-      await context.secrets.store(TOKEN_KEY, token);
+      // #4052 — a Dev seed never overwrites a held rehearsal seat.
+      await storeDevSeed(context.secrets, TOKEN_KEY, token);
     } catch {
       // A stale development seed must not prevent command registration or
       // the normal participation screen from opening. Never log the token.
@@ -1486,7 +1618,7 @@ async function applyTestBackdoors(
         if (fs.existsSync(devIssuerTokenFile)) {
           const t = fs.readFileSync(devIssuerTokenFile, "utf8").trim();
           if (t.length > 20) {
-            await context.secrets.store(ISSUER_TOKEN_KEY, t);
+            await storeDevSeed(context.secrets, ISSUER_TOKEN_KEY, t);
           }
         }
       } catch { /* ignore — best effort */ }

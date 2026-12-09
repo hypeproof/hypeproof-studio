@@ -7,6 +7,7 @@ import { Brand } from "./Brand";
 import { ChatIcon } from "./ChatDetails";
 import "./start.css";
 
+import { MemberApprovalInbox } from "./MemberApprovalInbox";
 import { AccountEntry } from "./AccountEntry";
 import { InstructorInbox } from "./InstructorInbox";
 import { StartSettingsSheet } from "./StartSettingsSheet";
@@ -15,6 +16,8 @@ import { trialEntryNote } from "../../src/trialOffer";
 import { FREE_START_COPY, freeCalmNotice, freeEndedBody } from "../../src/freeStart";
 import { START_UPDATE_COPY, startUpdateNotice } from "../../src/startUpdateNotice";
 import { imeComposing } from "./imeGuard";
+import { accountGreeting } from "../../src/accountGreeting";
+import { AccountQuestionCard } from './AccountQuestionCard';
 
 /** The last two segments of a workspace path ("…/local-trial-744/workspace"); the full path stays in the title and accessible name. */
 export function shortWorkspace(path: string): string {
@@ -30,7 +33,9 @@ export function StartPage() {
   const [entry, setEntry] = useState<"trial" | "classroom" | "purchase" | "account" | null>(null);
   const input = useRef<HTMLInputElement>(null);
   // CGP-SHELL-R-014 — "설정" opens the learner sheet here; the VS Code editor only via its "고급 설정".
+  const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => { if(state.account?.status!=="signedIn" || !state.memberApprovals?.entryVisible) setApprovalsOpen(false); }, [state.account?.status,state.memberApprovals?.entryVisible]);
   const settingsOpener = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const off = onHostMessage(msg => {
@@ -63,6 +68,7 @@ export function StartPage() {
     setToken("");
   };
   const copy = startPageCopy(state.coachName);
+  const greeting = accountGreeting(state.account);
   const freeSeat = !!state.profile?.free;
   const activity = activityLabel(state.profile?.kind, state.profile?.pass, "활동", freeSeat);
   const passLeft = passSummary(state.profile?.pass);
@@ -123,20 +129,30 @@ export function StartPage() {
     : freeEntering ? FREE_START_COPY.preparing
     : state.checking ? "연결 정보를 확인하고 있습니다." : "";
 
-  return <main className="studio-start" onClickCapture={event => {
+  // CGP-SHELL-R-017: the saved text size (설정 → 글자 크기) applies here too; the base size adds no markup.
+  const textSize = state.settings?.textSize && state.settings.textSize !== "base" ? state.settings.textSize : undefined;
+  return <main className="studio-start" data-text-size={textSize} onClickCapture={event => {
     const choice = (event.target as Element).closest('button, a');
     if (state.personalReflectionPending && choice && !choice.closest('[data-personal-question-flow]') && !choice.hasAttribute('data-personal-question-entry')) postToHost({ type: 'cancelPersonalReflection' });
   }}>
-    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.automationsEnabled && <button onClick={() => postToHost({ type: "openEmailAutomation" })}>메일 자동화 열기</button>}<button disabled={state.checking || purchaseHeld} onClick={() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); }}>{state.account?.status === "signedIn" ? "내 계정 · 이용권" : "Google 로그인"}</button><button onClick={() => postToHost({ type: "openLocalReview" })}>나의 변화 기록</button>{state.skillStore && state.profile?.kind !== "classroom" && <button onClick={() => postToHost({ type: "openSkillStore" })}>스킬 스토어</button>}<button onClick={() => postToHost({ type: "openStudioFiles" })}>파일</button><button onClick={() => postToHost({ type: "reportProblem" })}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
+    {approvalsOpen && state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <MemberApprovalInbox view={state.memberApprovals} post={postToHost} close={() => setApprovalsOpen(false)} />}
+    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); }}>확인 요청</button>}{state.automationsEnabled && <button onClick={() => postToHost({ type: "openEmailAutomation" })}>메일 자동화 열기</button>}<button disabled={state.checking || purchaseHeld} onClick={() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); }}>{state.account?.status === "signedIn" ? "내 계정 · 이용권" : "Google 로그인"}</button><button onClick={() => postToHost({ type: "openLocalReview" })}>나의 변화 기록</button>{state.skillStore && state.profile?.kind !== "classroom" && <button onClick={() => postToHost({ type: "openSkillStore" })}>스킬 스토어</button>}<button onClick={() => postToHost({ type: "openStudioFiles" })}>파일</button><button onClick={() => postToHost({ type: "reportProblem" })}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
     <StartUpdateNotice update={state.update} />
     <StartSettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} opener={() => settingsOpener.current} view={state.settings} />
     <div className="studio-main">
       <section className="studio-intro" aria-labelledby="start-title">
-        <p className="studio-eyebrow"><span/> 생각에서, 나의 결과물로</p>
-        <h1 id="start-title">{state.automationsEnabled ? <>어떤 업무를<br/><span>자동화할까요?</span></> : <>생각을 현실로.<br/><span>완성은 내 손으로.</span></>}</h1>
-        <p className="studio-lead">{state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>목표를 정하고, AI와 함께 만들고,<br className="studio-wide"/> 결과를 검토하는 나만의 작업 공간.</>}</p>
+        <p className="studio-eyebrow" data-testid={greeting ? "account-greeting" : undefined}><span/> {greeting ?? "생각에서, 나의 결과물로"}</p>
+        {greeting && state.questionCard && <AccountQuestionCard key={state.questionCard.binding ?? 'none'} view={state.questionCard} post={postToHost} />}
+        {greeting && state.teamProduct?.available && <section className="studio-question" aria-label="질문 시작과 사용 기록">
+          {state.questionCard?.status === 'ready' && state.questionCard.card === null && <><p>어디부터 이야기해 볼까요?</p><div className="studio-question-choices">{([{id:'goal',label:'이루고 싶은 일'}, {id:'method',label:'다르게 해 볼 방법'}, {id:'decision',label:'결정이 필요한 일'}] as const).map(f => <button key={f.id} disabled={state.teamProduct?.busy || (!!state.teamProduct?.pendingFocus && state.teamProduct.pendingFocus !== f.id)} onClick={() => postToHost({type:'teamQuestionFocus',binding:state.teamProduct!.binding!,choice:f.id})}>{f.label}</button>)}<button onClick={() => postToHost({type:'questionCardRefresh'})}>질문 다시 조회</button></div></>}
+          <details><summary>사용 경험 개선 {state.teamProduct.granted ? '참여 중' : '설정'}</summary><p>{state.teamProduct.notice}</p><button disabled={state.teamProduct.busy} onClick={() => postToHost({type:'teamProductConsent',binding:state.teamProduct!.binding!,granted:!state.teamProduct!.granted})}>{state.teamProduct.granted ? '수집 중지' : '동의하고 참여'}</button></details>
+          {state.teamProduct.message && <p role="status">{state.teamProduct.message}</p>}
+        </section>}
+        {!(greeting && state.questionCard?.card) && <><h1 id="start-title">{greeting ? <>오늘 어떤 일을<br/><span>먼저 풀어볼까요?</span></> : state.automationsEnabled ? <>어떤 업무를<br/><span>자동화할까요?</span></> : <>생각을 현실로.<br/><span>완성은 내 손으로.</span></>}</h1>
+        <p className="studio-lead">{greeting ? <>마음에 남은 생각이나 맡은 일부터 이야기해요.<br className="studio-wide"/> 질문을 나누며 다음 행동을 함께 정해요.</> : state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>목표를 정하고, AI와 함께 만들고,<br className="studio-wide"/> 결과를 검토하는 나만의 작업 공간.</>}</p></>}
         <div className="studio-entry-options" aria-label="나를 알아가는 대화">
           <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-choice" disabled={state.checking || purchaseHeld || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>
+          {greeting && state.memberApprovals?.entryVisible && <button data-testid="member-approval-entry" className="studio-choice" disabled={state.checking || purchaseHeld} onClick={() => { setApprovalsOpen(true); postToHost({ type: "memberApprovalRefresh" }); }}>내 검토가 필요한 요청 <span aria-hidden="true">→</span></button>}
           <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>
         </div>
         <div className="studio-process" aria-label="목표 정하기, 함께 만들기, 직접 검토하기">

@@ -9,8 +9,59 @@ The previous checklist for v0.1.0 is archived in
 ## 1. Before the cut
 
 - [ ] Make sure that no class is live. The release workflows stop for a live session.
+- [ ] Make sure that no issue labeled `release-blocker` is open in `hypeproof-studio`, `hypeproof-service` or
+      `hypeprooflab`. release-cut (create) and release-promote list them and stop
+      (`scripts/release/release-blockers.mjs`). Raise one with Harness `scripts/release/flag-blocker.sh`; close it when
+      fixed. Never remove the label to pass the gate.
+- [ ] Never merge a release PR by hand or by an agent. Only the release pipeline (`hypeproof-org-lab-bot` in
+      release-auto or release-promote) merges it.
+
+## Automatic release
+
+When the repository variable `RELEASE_AUTO` is `on`, `release-auto.yml` promotes the open release PR's rc to stable
+with no approval, but only when every gate in `scripts/release/auto-release.mjs` passes on that exact candidate:
+
+- required CI
+- acceptance on every configured platform
+- notarization
+- no `release-blocker` issue
+- the black-box kit record (`hps-blackbox-kit/1`)
+- the casebook P0 run
+- no unhidden comment
+- the release-deps record (`hps-release-deps/1`)
+- no live class
+
+A failed gate comments on the release PR, opens a `release-blocker` issue and posts to #alerts. Missing evidence
+waits for the next hourly run. Hide a handled comment as Resolved, or it holds the release.
+
+Nobody posts the kit and release-deps records by hand. The Harness evidence runner
+(`scripts/release/evidence_runner.py`, a systemd user timer on the worker every 30 minutes) posts both as
+`hypeproof-agent[bot]` when exactly one release PR is open and its head has no current record. It restarts the black-box
+replica from Service and Lab `main` for every run, runs s16 on the second Mac, and posts nothing for a run that did not
+finish. After three failed attempts on one head it opens a `release-blocker` issue in `hypeproof-service` and posts to
+#alerts; it closes that issue itself once both records are posted.
+Off switch: `gh variable set RELEASE_AUTO --body off --repo hypeproof/hypeproof-studio`. The publish gate reads it
+too. With the variable off, the steps below (approval) apply unchanged.
+
+**When the release is not automatic, the whole team is asked.** This happens when a gate failed, when evidence is
+still missing six hours after the head commit, or when the switch is off. The pipeline then:
+- posts an `hps-release-ask/1` comment on the release PR that @mentions all eight members, so GitHub emails each one;
+- requests reviews from the release approvers (`releaseApprovers` in `config/release-auto.json`; canon: Harness
+  `policy/authority.yaml`, area `studio-desktop-release`).
+
+Harness `scripts/notify/stakeholders.py` relays the same ask to #team (one card mentioning everyone), by Discord DM,
+by email when enabled, and to the approval inbox.
+
+Only a release approver's review on the current head counts:
+- Approve releases.
+- Request changes holds.
+- The first such answer wins, and a new head voids older answers.
+
+**After publication** the pipeline checks that `releases/download/<tag>/sdk-seed.json` answers 200 and that every
+tarball it lists is on the release. Then it posts "출시됨 vX" for the whole team (`hps-release-published/1`).
+A failed check opens a `release-blocker` issue and posts to #alerts.
 - [ ] Make sure that the PRs for this release are merged into `main`. Later merges go to
-      the next release.
+      the next release. A Chalk pin PR (`config/chalk-release.json` with `"ship": true`) must be merged before the rc tag is cut, because the build reads the pin at the release commit.
 - [ ] Select the release manager for this week. The release manager is a member with
       write access.
 
@@ -22,6 +73,11 @@ The previous checklist for v0.1.0 is archived in
 4. Check scoped credentials before the cut. S3 requires `HPS_ACCEPTANCE_ISSUER` (missing as of 2026-10-16); S4 requires `HPS_CANARY_ISSUER`. Provision missing credentials and rerun. Only an explicitly approved exception may set `accept_not_run`. The release PR then shows
    the `NOT_RUN` checks.
 5. Wait for the run to finish. Read the job summary.
+
+The cut's candidate is the newest `main` commit whose own CI has finished (`scripts/release/settle-candidate.mjs`), not
+`main`'s head while its post-merge legs still run, which smoke reports as NOT_RUN. A failed commit is not skipped.
+`--candidate <sha>` takes a commit as given. A new release PR closes the older open release PRs it supersedes, so one
+release PR stays open; a PR whose `v` tag already exists is being published and is left alone.
 
 - [ ] If smoke failed: open the smoke failure issue. Find the cause with the authors in the
       range. Merge a fix. Then run the release cut again.

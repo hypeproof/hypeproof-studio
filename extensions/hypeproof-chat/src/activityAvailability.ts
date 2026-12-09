@@ -2,6 +2,11 @@
 export type ActivityCause = 'auth' | 'expired' | 'ended' | 'paused' | 'exhausted' | 'forbidden' | 'not_started' | 'outage' | 'limited' | 'unknown' | 'revoked';
 /** CGP-KNOW-R-035: the local takeaway is offered only when the class itself has ended; never for outage, limit, auth or other causes. */
 export const TAKEAWAY_CAUSES: readonly ActivityCause[] = ['ended'];
+/**
+ * UX W4: the causes that name the learner's account or pass. Only these hold the composer behind the support card;
+ * an outage, a temporary limit or an unknown cause keeps the composer and lets the learner send again.
+ */
+export const ACCOUNT_OR_PASS_CAUSES: readonly ActivityCause[] = ['auth', 'expired', 'ended', 'paused', 'exhausted', 'forbidden', 'not_started', 'revoked'];
 export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom' }
 export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string }
 export function responseEvidence(status: number, body: string): FailureEvidence {

@@ -9,6 +9,7 @@ from pathlib import Path
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -28,10 +29,11 @@ def stop_owned(process):
     if process is None:
         return
     def signal_group(sig):
+        # No live member: ESRCH, or EPERM on macOS when only the unreaped leader is left.
         try:
             os.killpg(process.pid, sig)
             return True
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             return False
     # A shell/launcher can exit while its children remain in the owned group.
     # Waiting for only the leader would leave those children running indefinitely.
@@ -111,6 +113,45 @@ class Bootstrap:
             raise Stopped(result["reason"])
         return result
 
+    # Google Messages raised a foreign ANR after boot on this image (run 44374245152).
+    # The journeys never use it. The AOSP image has no Google apps, but the tests'
+    # disposable-emulator guard accepts only sdk_gphone/generic builds (run 44857179737).
+    DISABLED_PACKAGES = ("com.google.android.apps.messaging",)
+
+    def disable_background_apps(self, deadline):
+        """Record every result; a failed disable is kept visible, never retried or hidden."""
+        results = self.receipt["disabled_packages"] = []
+        for package in self.DISABLED_PACKAGES:
+            code, output = self.adb("shell", "pm", "disable-user", "--user", "0", package,
+                                    timeout=self.remaining(deadline))
+            text = output.decode(errors="replace").strip()
+            if code == 0 and "new state: disabled-user" in text:
+                result = "disabled"
+            elif "Unknown package" in text or "not found" in text.lower():
+                result = "not_installed"
+            else:
+                result = "failed"
+            results.append({"package": package, "result": result, "exit_code": code, "output": text[-500:]})
+
+    def freeze_device_config(self, deadline):
+        """Stop server flag pushes for the rest of this disposable boot, and prove it.
+
+        A DeviceConfig update to the launcher namespace relaunches NexusLauncherActivity.
+        In run 44938132069 that relaunch ("Set visible without transition") came at the
+        end of test 20, and every later test found no focused window. The setting only
+        blocks DeviceConfig writes from outside the shell; it changes no test.
+        """
+        code, _ = self.adb("shell", "device_config", "set_sync_disabled_for_tests", "persistent",
+                           timeout=self.remaining(deadline))
+        if code:
+            raise Stopped("device_preparation_failed")
+        code, mode = self.adb("shell", "device_config", "get_sync_disabled_for_tests",
+                              timeout=self.remaining(deadline))
+        mode = mode.decode(errors="replace").strip()
+        self.receipt["device_config_sync_disabled"] = mode
+        if code or mode != "persistent":
+            raise Stopped("device_config_sync_not_disabled")
+
     def start(self):
         avdmanager = self.sdk / "cmdline-tools/latest/bin/avdmanager"
         code, output = self.command([str(avdmanager), "create", "avd", "--name", self.name,
@@ -162,6 +203,7 @@ class Bootstrap:
             raise Stopped("device_properties_unavailable")
         # Read before preparation as well: never conceal an existing error dialog.
         self.observe(0, deadline)
+        self.disable_background_apps(deadline)
         for command in [("shell", "input", "keyevent", "KEYCODE_WAKEUP"),
                         ("shell", "wm", "dismiss-keyguard"),
                         ("shell", "settings", "put", "global", "window_animation_scale", "0.0"),
@@ -170,6 +212,7 @@ class Bootstrap:
             code, _ = self.adb(*command, timeout=self.remaining(deadline))
             if code:
                 raise Stopped("device_preparation_failed")
+        self.freeze_device_config(deadline)
         stable, previous, number = 0, None, 0
         while stable < 3:
             number += 1
@@ -184,8 +227,13 @@ class Bootstrap:
     def verify(self):
         self.alive()
         self.receipt["verification_started"] = True
-        with (self.evidence / "verification.log").open("wb") as log:
-            process = subprocess.Popen(["bash", str(NATIVE / "scripts/android-verify.sh")], env=self.env,
+        with (self.evidence / "verification.log").open("wb") as log, \
+                (self.evidence / "logcat-stream.txt").open("wb") as stream:
+            # Keep every logcat line from before instrumentation to the end of the run.
+            # In runs 44994131331 and 45814588860 the on-device ring buffer had already
+            # dropped the lines around the moment the device stopped compositing.
+            logcat = self.stream_logcat(stream)
+            process = subprocess.Popen(["bash", str(NATIVE / "scripts/android-verify.sh"), "device"], env=self.env,
                                        stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             try:
                 deadline = time.monotonic() + self.args.test_timeout
@@ -198,6 +246,44 @@ class Bootstrap:
                 return process.returncode
             finally:
                 stop_owned(process)
+                self.stop_logcat(logcat, stream)
+
+    def stream_logcat(self, stream):
+        argv = [str(self.sdk / "platform-tools/adb"), "-s", self.serial, "logcat", "-v", "threadtime",
+                "-b", "main", "-b", "system", "-b", "crash"]
+        self.receipt["commands"].append(argv)
+        process = subprocess.Popen(argv, env=self.env, stdin=subprocess.DEVNULL, stdout=stream,
+                                   stderr=subprocess.STDOUT, start_new_session=True)
+        self.receipt["logcat_stream"] = {"file": "logcat-stream.txt", "pid": process.pid}
+        return process
+
+    def stop_logcat(self, process, stream):
+        """Record whether the stream ran for the whole verification. Diagnostics only."""
+        record = self.receipt["logcat_stream"]
+        record["exited_before_end"] = process.poll() is not None
+        if record["exited_before_end"]:
+            record["exit_code"] = process.returncode
+        stop_owned(process)
+        stream.flush()
+        record["bytes"] = (self.evidence / "logcat-stream.txt").stat().st_size
+
+    def classify_failures(self):
+        """Group failures that share a lost-compositing snapshot in the receipt.
+
+        Reporting only: the exit code and state stay those of the failed verification.
+        """
+        log = NATIVE / "evidence/android/native-ui.log"
+        if not log.is_file():
+            return
+        result = ENVIRONMENT.compositing_loss(log.read_text(errors="replace"))
+        (self.evidence / "device-compositing.json").write_text(json.dumps(result, indent=2) + "\n")
+        self.receipt["device_compositing"] = {key: result[key] for key in ("state", "onset", "failed_tests")}
+        self.receipt["device_compositing"]["same_cause_tests"] = len(result["same_cause_tests"])
+        self.receipt["device_compositing"]["other_failed_tests"] = result["other_failed_tests"]
+        if result["onset"]:
+            print("Device compositing lost from " + result["onset"]["test"] + ": "
+                  + str(len(result["same_cause_tests"])) + " of " + str(result["failed_tests"])
+                  + " failed tests share it (device state). The run still fails.", file=sys.stderr)
 
     def capture_failure(self):
         if not self.owned_device or self.emulator.poll() is not None:
@@ -240,6 +326,11 @@ def main():
         bootstrap.start()
         code = bootstrap.verify()
         bootstrap.receipt["state"] = "passed" if code == 0 else "native_verification_failed"
+        if code:
+            try:
+                bootstrap.classify_failures()
+            except (OSError, ValueError) as error:  # never replace the verification result
+                bootstrap.receipt["classification_error"] = str(error)
     except (Stopped, OSError) as error:
         code = error.code if isinstance(error, Stopped) else 2
         bootstrap.receipt.update(state="failed", reason=error.reason if isinstance(error, Stopped) else str(error))

@@ -1,5 +1,6 @@
 /** REQ-L12 — what the Service reports for a bought pass. `expires_at` is absent until the pass is first connected. */
-export interface PassStatus { request_limit: number; requests_used: number; expires_at?: number }
+/** `grant` (Service #594): an invite or super seat. Its request count is a placeholder, not a limit, so it is not shown. */
+export interface PassStatus { request_limit: number; requests_used: number; expires_at?: number; grant?: "invite" | "super" }
 /**
  * TUX-SP-13 / CU-13 — what the Service confirms about a one-hour trial grant (`trial` on /v1/profile).
  * `ends_at` is null until the grant has started. Never sent for a pass, which keeps `pass`.
@@ -22,6 +23,8 @@ export type ChatRole = "user" | "assistant" | "system" | "tool";
 export interface ChatMessage {
   /** A receipt measured between observed stream events in this mounted view, never an estimate. */
   elapsedTurn?: { anchorId: string; ms: number; outcome: 'done' | 'stopped' };
+  /** The learner pressed Stop on this reply; its text is what had been written by then. */
+  stopped?: boolean;
   id: string;
   role: ChatRole;
   content: string;
@@ -155,6 +158,14 @@ export interface FileAttachmentPreview {
 export interface ChatConfig {
   // #3563 — true when the Chalk runtime verified this user as an instructor. The Studio chat then points to the Chalk tab. Absent otherwise.
   chalkInstructorTab?: true;
+  /** #4048 — true only in a rehearsal seat (a return is held and this window is the rehearsal folder). Absent otherwise. */
+  rehearsalSeat?: true;
+  /** #4102 — the rehearsal panel's content, only with the rehearsal signal: the seat's expected stucks and the route values. */
+  rehearsalPanel?: {
+    stucks: { id: string; expected_stuck: string }[];
+    /** Only a subscription rehearsal (profile.rehearsal.path === 'subscription', #4103). Absent otherwise. */
+    route?: { rehearsalModel: string | null; lessonModel: string | null; minor: boolean };
+  };
   /** Server-provided connected class window; absent when not known for this seat. */
   classWindow?: import("./classWindow").ClassWindow | null;
   /** Persisted consent for this activity and canonical folder; never inferred from UI state. */
@@ -169,6 +180,21 @@ export interface ChatConfig {
   lessonSettingsChanges?: import('./lessonSettingsChange').LessonSettingsNotice[];
   /** CGP-DS-R-009: chat text size chosen on this device. */
   textSize?: import('./textSize').TextSize;
+  /** CGP-SHELL-R-019: lesson tips are shown on this device (false only after 팁 그만 보기). */
+  lessonTips?: boolean;
+  /** CGP-VOICE-R-018 — this seat's 시작·끝 소리 switch (start and end sounds of dictation and the voice conversation). Off when absent. */
+  voiceSounds?: boolean;
+  /**
+   * CGP-VOICE-R-019: the microphone this computer records from; absent for the system default. Local only: the
+   * label can name a person, so it is never logged, sent to the Service or put in a problem report.
+   */
+  micInput?: { id: string; label: string };
+  /** Read-aloud: the voiceURI the learner chose on this computer (읽어 주기 목소리); absent for the recommended voice. */
+  readAloudVoice?: string;
+  /** Read-aloud: the one-time macOS "better Korean voice" hint was shown on this computer. */
+  readAloudVoiceHintShown?: true;
+  /** CGP-VOICE-R-026: the voice conversation's capture mode on this computer; absent for the default (automatic end of speech). */
+  voiceConversationMode?: "push_to_talk";
   /** CGP-KNOW-R-032: the saved nickname ("" when none); absent on a seat that does not offer it. */
   learnerNickname?: { value: string };
   /**
@@ -196,7 +222,9 @@ export interface ChatConfig {
   activityUnavailable?: import("./activityAvailability").ActivityUnavailable;
   activity?: {id:string;name:string;kind?:'trial'|'personal'|'classroom';workspace:string;verified:boolean;pass?:PassStatus;trial?:TrialStatus;
     /** Free start (SPEC iteration 4 §2.4) — the seat is the free allowance (`studio-open-trial`, no pass): its copy says 무료 사용, never 체험. */
-    free?:boolean};
+    free?:boolean;
+    /** #4179: an account-owned seat served as `trial` (reflectionSeat.ts). Presentation only: shows 나의 질문 in the task rail; the entry still checks the account and session. */
+    accountSeat?:boolean};
   activityDraft?: import('./activityDraft').ActivityDraft;
   /** REQ-L12 ⑫ — trial carry-over offer or the read-only trial transcript; absent unless the Service advertises it. */
   carryover?: import('./trialCarryoverHelpers').CarryoverView;
@@ -221,6 +249,8 @@ export interface ChatConfig {
   update?: UpdateOffer | null;             // #72 — auto-update banner state
   /** CGP-SHELL-R-003 — the cohort's update freeze is active on this classroom seat (last frozen day, YYYY-MM-DD). */
   updateFreeze?: { until: string };
+  /** CGP-KNOW-R-028 — the open task's two memory switches (host-computed; the lock comes from the task's messages). */
+  taskMemory?: import('./taskMemorySwitches').TaskMemoryView;
   /** CGP-SHELL-R-027 — host-checked: the settings dialog shows the deletion request row. */
   dataDeletion?: true;
   /**
@@ -316,11 +346,16 @@ export interface ResolvedProfile {
   /** #751 U3 — which lesson binding the Service executes this seat under. Present only where bindings are enforced. The app sends `key` back as its expectation; it never selects a lesson with it. */
   lesson_binding?: LessonBindingView;
   /** #751 G2 — present when this code is an instructor's learner-condition rehearsal of `version`. Data only: grants nothing. */
-  rehearsal?: { id: string; course_id: string; version: string; expires_at: number; judged: boolean };
+  /** #4099 — 'subscription' runs the rehearsal only on the local subscription runtime. Absent or unknown means 'server'. */
+  rehearsal?: { id: string; course_id: string; version: string; expires_at: number; judged: boolean; path?: "server" | "subscription" };
   /** Server-verified identity; never an execution grant. */
   activity_id?: string;
   /** Presentation only; derived from authenticated Service access, never grants authority. */
   activity_kind?: "trial" | "personal" | "classroom";
+  /** Service #536 (#4179): `"account"` when a signed-in account owns this seat; `activity_kind` stays `trial`. Presentation only; absent on an older Service. */
+  seat_owner?: "account";
+  /** Service #594: an invite track seat (the class served on an invite). Shown with the class screen, not the personal task workspace. Presentation only; absent on an older Service. */
+  invite_track?: { name: string };
   /** REQ-L12 — present for a bought pass (a native-trial grant with a longer window). Presentation only. */
   pass?: PassStatus;
   /** TUX-SP-13 — present for a one-hour trial grant (never with `pass`). Presentation only; absent on an older Service. */
@@ -591,6 +626,17 @@ export interface UxConfig {
     show_counter: boolean;
     counter_toast_md?: string;
   };
+  /**
+   * Opt-in compact coach layout, served per cohort. `'compact'` turns on the slimmer chrome, the
+   * one-row running-process card, "AI가 할 수 있는 일" in settings, materials in the "+" menu and
+   * the coach-driven next-step chips. Absent or any other value is the standard layout.
+   */
+  coach_layout?: "compact";
+  /**
+   * REQ-QUEST-POLICY (#4283) — intent → key questions → "퀘스트 생성하기". Absent: on, two questions. Only an explicit
+   * `enabled: false` turns it off; `max_questions` is clamped to 0..3 (questIntake.ts `questIntakePolicy`).
+   */
+  quest_intake?: { enabled?: boolean; max_questions?: number };
 }
 
 export interface SuggestionChip {
@@ -605,6 +651,8 @@ export type WebviewMessage = (
   | { type: 'automationAction'; action: import('./automationProtocol').AutomationAction }
   | { type: 'automationClose' }
   | {type:'browserApprovalAnswer';id:string;choice:import('./browserApprovalPrompt').BrowserApprovalChoice}
+  /** CGP-SHELL-R-026 — the learner's answer to the link confirm dialog. */
+  | {type:'linkConfirmAnswer';id:string;choice:import('./linkConfirm').LinkConfirmChoice}
   | {type:'commandApprovalAnswer';id:string;choice:import('./commandApprovalPrompt').CommandApprovalChoice}
   | {type:'annotationLeaveAnswer';id:string;discard:boolean}
   | { type: "stopRunningProcess"; id: string }
@@ -650,6 +698,8 @@ export type WebviewMessage = (
   | {type:'workTakeaway'}
   /** CGP-SHELL-R-028 — 내 작업 내보내기 from the settings dialog. */
   | {type:'exportMyWork'}
+  /** CGP-KNOW-R-028 — one of the open task's memory switches changed in the settings dialog. The host re-checks the task and the lock. */
+  | {type:'taskMemorySet'; taskId:string; use?:boolean; keep?:boolean}
   /** CGP-SHELL-R-027 — read the seat's deletion request (`load`) or send one after the in-dialog confirm (`submit`). */
   | {type:'dataDeletion'; action:'load'|'submit'}
   | {type:'activityLocalFile'; action:'open'|'export'}
@@ -657,7 +707,7 @@ export type WebviewMessage = (
   | {type:'selectFunding';id:string}
   /** REQ-L12 ⑫ — the learner's explicit answer to the trial carry-over offer. */
   | {type:'carryoverDecision';decision:'confirm'|'decline'}
-  | {type:'requestBudget';note:string}
+  | {type:'requestBudget';note?:string;reason?:string}
   | { type: 'observationOpen' }
   /**
    * SX-45 rule 2 — a learning event is made **only by a webview form submission**.
@@ -723,6 +773,8 @@ export type WebviewMessage = (
   | { type: "materialAddDrop"; requestId: string; name: string; size: number; base64: string }
   | { type: "materialSelect"; requestId: string; scope: string; id: string; selected: boolean }
   | { type: "materialRemove"; requestId: string; scope: string; id: string }
+  /** AE-02 (#555) — take a sent text material out of the conversation, or put it back. */
+  | { type: "materialExclude"; requestId: string; scope: string; id: string; excluded: boolean }
   // cr-verify — "Test my product" (CR-12–CR-16; CR switch only, re-checked by the host).
   | { type: "verifyOpen" }
   // `requestId`: the panel that asked; only it sends the resulting `sendText` (two chat views receive every post).
@@ -776,7 +828,8 @@ export type WebviewMessage = (
   /** D-028 — the participant removed a staged photo before sending; the host deletes it. */
   | { type: "discardStagedImage"; stageId: string }
   | { type: "selectAnswerAttempt"; activityId?: string; taskId?: string; rootId: string; attemptId: string; choose: boolean }
-  | { type: "retryMessage"; activityId?:string; prompt: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string }
+  /** UX W4 — `text` carries the same prompt as `prompt`, so a retry reads like the sendMessage it repeats. */
+  | { type: "retryMessage"; activityId?:string; prompt: string; text?: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string }
   | { type: "cancelStream"; streamId: string }
   | { type: "stopDelegations"; streamId: string }
   /** CGP-SHELL-R-023 — local first-result education; no verdict or telemetry. */
@@ -787,9 +840,21 @@ export type WebviewMessage = (
   | { type: "planFirstRequest" }
   | { type: "planFirstSet"; on: boolean }
   | { type: "planFirstApprove"; planId: string; text: string }
+  /** REQ-QUEST-OFFER / REQ-QUEST-LIST (#4283) — the quest offer card and quest card. The host re-checks every id. */
+  | { type: "questIntakeRequest" }
+  | { type: "questIntakeCreate"; offerId: string }
+  | { type: "questIntakeDismiss"; offerId: string }
+  | { type: "questIntakeStep"; stepId: string }
+  | { type: "questIntakeShow" }
   | { type: "planFirstRedo"; planId: string; text: string }
   | { type: "planFirstDecline"; planId: string }
   | { type: "whatsNewRequest"; requestId: string }
+  /** CGP-VOICE-R-029 — is the voice tip due for this seat? `taskEmpty`: the current task has no messages yet. */
+  | { type: "voiceTipRequest"; requestId: string; taskEmpty: boolean }
+  /** CGP-VOICE-R-029 — the tip was drawn: this seat has now seen it (it stays open in this window until closed). */
+  | { type: "voiceTipShown" }
+  /** CGP-VOICE-R-029 — the drawn tip went away (closed, the task started, or voice became unavailable): never again. */
+  | { type: "voiceTipDismiss" }
   | { type: "whatsNewShown"; notesId: string }
   | { type: "whatsNewDismiss"; notesId: string }
   /**
@@ -804,6 +869,20 @@ export type WebviewMessage = (
   | { type: "openChalkInstructorPanel" } // #3563 — the Chalk tab button in the instructor notice; the host runs the Chalk command
   /** CGP-DS-R-009 — the learner picked a chat text size; the host stores it for this device. */
   | { type: "setTextSize"; size: string }
+  /** CGP-SHELL-R-019: the learner turned lesson tips off (팁 그만 보기) or back on. */
+  | { type: "setLessonTips"; on: boolean }
+  /** CGP-VOICE-R-018 — turn this seat's start and end sounds on or off. */
+  | { type: "setVoiceSounds"; on: boolean }
+  /** CGP-VOICE-R-019 — the learner picked a microphone (null: 시스템 기본값); the host keeps it for this computer. */
+  | { type: "setMicInput"; choice: { id: string; label: string } | null }
+  /** Read-aloud picked a voice (once per change): kept for this computer, and one diagnostic line. */
+  | { type: "readAloudVoicePicked"; uri: string | null; name: string; tier: string | null; candidates: number; chosenMissing?: boolean }
+  /** 읽어 주기 목소리: the learner chose a voice (its voiceURI; null: the recommended one); kept for this computer. */
+  | { type: "setReadAloudVoice"; uri: string | null }
+  /** The one-time macOS voice hint was shown; it is not shown again on this computer. */
+  | { type: "readAloudVoiceHintShown" }
+  /** CGP-VOICE-R-026 — the learner chose how the voice conversation captures ("auto" is the default); kept for this computer. */
+  | { type: "setVoiceConversationMode"; mode: "auto" | "push_to_talk" }
   /** CGP-KNOW-R-032 — the learner saved (or cleared, with "") the nickname the AI calls them by. */
   | { type: "setLearnerNickname"; nickname: string }
   | { type: "setToken" }
@@ -858,8 +937,11 @@ export type WebviewMessage = (
   | { type: "lessonFocus"; stepId: string; helpMode: string | null }
   // #751 G2 — a work-surface save (criterion_form → criterion, decision_form → decision) for one step of the current lesson.
   | { type: "lessonWork"; stepId: string; kind: "criterion" | "decision"; text: string; reason?: string }
+  // CGP-LEARN-R-011 — "자료가 틀린 것 같아요": a step and a reason chip only. The host builds the block identity from the served lesson.
+  | { type: "materialReport"; stepId: string; reason: import("./lessonFocus").MaterialReportReason }
   // #751 G2 — rehearsal only: what the panel DREW for each step, read back from the rendered DOM. The host adds App identity and sends it.
-  | { type: "rehearsalSend"; steps: import("./lessonFocus").RenderedStep[]; mission?: import("./lessonFocus").RenderedMission }
+  | { type: "rehearsalSend"; steps: import("./lessonFocus").RenderedStep[]; mission?: import("./lessonFocus").RenderedMission; checklist?: unknown }
+  | { type: "rehearsalSeatEnd" }
   // AE-01 (#554) — the learner saves their own goal and completion criteria for the lesson revision `lesson` (sha256),
   // starting from revision `base`; `requestId` is the sending view's id for the save. Only these fields are read; the
   // lesson's own criteria are never part of it.
@@ -873,6 +955,10 @@ export type WebviewMessage = (
   | { type: "missingTaskFolderRequest" }
   /** REQ-KNOW-35 (CGP-KNOW-R-019) — ask the host to measure free space on the work folder's volume now; `mount` = the panel has no state yet, so the host re-sends even an unchanged one. */
   | { type: "lowDiskRequest"; mount?: boolean }
+  /** CGP-AGENT-R-031: ask whether the Service reads as busy (mount, back in view, focus, once a minute). */
+  | { type: "serviceStatusRequest"; mount?: boolean }
+  /** CGP-AGENT-R-031: the learner closed the busy banner; the host keeps it closed for this busy episode, across remounts. */
+  | { type: "serviceStatusDismiss" }
   /** CGP-AGENT-D-026 (REQ-STUDIO-PERF-TRACE) — ask whether a 느려요 기록 is running; stop the one recording `id` names (the pill's own id). */
   | { type: "perfTraceStateRequest" }
   | { type: "perfTraceStop"; id: string }
@@ -901,6 +987,8 @@ export type WebviewMessage = (
   | { type: "artifactProvenanceRequest" }
   // CGP-KNOW-D-011 — the 내 작품 drawer asks for one listed image's thumbnail when its row scrolls into view.
   | { type: "artifactThumbnailRequest"; requestId: string; path: string }
+  /** CGP-KNOW-R-011 — open one listed 내 작품 file: HTML in the preview, anything else in an editor tab. */
+  | { type: "myWorksOpen"; requestId: string; path: string }
   /** CGP-KNOW-D-016 — the info popover of one listed work-folder file; answered once per request id. */
   | { type: "artifactInfoRequest"; requestId: string; path: string }
   // REQ-STUDIO-PAGE-CARD — a press on a page card row; the host acts only on a row of a card it issued, inside the work folder.
@@ -1012,6 +1100,13 @@ export type HostMessage = (
   | { type: "lessonWorkState"; sha256: string; work: Record<string, import("./lessonFocus").StepWork> }
   | { type: "rehearsalState"; state: "sending" | "sent" | "error"; verdict?: string; reasons?: string[]; message?: string }
   /**
+   * CGP-LEARN-R-011 — what the Service did with a material report: `sent` (accepted), `already` (it already holds this
+   * learner's report of that block), `capped` (the daily limit), `unconfirmed` (no answer in time), `rejected` (the
+   * Service refused this report, e.g. a lesson it does not match), `not_sent` (no live class connection, the Service does
+   * not store the kind, no block, or the outbox refused).
+   */
+  | { type: "materialReportResult"; sha256: string; stepId: string; state: "sent" | "already" | "capped" | "unconfirmed" | "rejected" | "not_sent" }
+  /**
    * AE-01 (#554) — the answer to one goal save, sent to every chat view. `requestId` names the save, so only the view that
    * sent it shows the note (`saved`, or `error`: the sentence to show). `view` is the goal as stored after a save, or the
    * newer goal a `stale` save lost to; any other refusal carries none, so every view keeps the goal and the text it shows.
@@ -1027,6 +1122,8 @@ export type HostMessage = (
   | { type: "missingTaskFolder"; notice: import("./missingTaskFolder").MissingTaskFolderNotice | null }
   /** REQ-KNOW-35 (CGP-KNOW-R-019) — free space on the work folder's volume is under the threshold: one persistent bar above the composer; null hides it. */
   | { type: "lowDisk"; notice: import("./lowDisk").LowDiskNotice | null }
+  /** CGP-AGENT-R-031: the Service's busy signal; only a confirmed `true` shows the banner. */
+  | { type: "serviceStatus"; busy: boolean; /** Closed by the learner for this busy episode (kept by the host). */ dismissed?: boolean }
   /** CGP-AGENT-D-026 (REQ-STUDIO-PERF-TRACE) — a 느려요 기록 is running (red 기록 중 · 멈추기 pill above the composer) or not; `id` names the recording. */
   | { type: "perfTraceState"; recording: boolean; id: string | null }
   /** REQ-STUDIO-PREVIEW-RECOVERY — the learner's preview tab as measured (server state, HTTP status); null = no preview tab. `result` answers a press. */
@@ -1043,12 +1140,14 @@ export type HostMessage = (
   | { type: "artifactProvenance"; view: import("./artifactProvenanceView").ArtifactProvenanceView | null }
   /** CGP-KNOW-D-011 — an inline data: image read from inside the work folder, or null (the row keeps its type glyph). */
   | { type: "artifactThumbnail"; requestId: string; path: string; src: string | null }
+  /** CGP-KNOW-R-011 — the open's outcome; a refusal carries the one line the drawer shows. */
+  | { type: "myWorksOpened"; requestId: string; ok: boolean; error?: string }
   | { type: "artifactInfo"; requestId: string; info: import("./artifactProvenanceView").ArtifactInfo | null }
   /** REQ-STUDIO-PAGE-CARD — every page card of the current task this session (in memory only); [] removes them. */
   | { type: "pageCardsState"; cards: import("./pageCard").PageCardView[] }
   | { type: "helpState"; help: import("./classroomHelp").HelpView }
-  /** CGP-ART-D-008 — a safe-session link outside the cohort allowlist did not open (flag `safeLinkAllowlistEnabled`). */
-  | { type: "externalLinkBlocked"; host: string; at: number }
+  /** CGP-SHELL-R-026 — confirm an external link before it opens (null closes the dialog). */
+  | { type: "linkConfirmPrompt"; prompt: import("./linkConfirm").LinkConfirmPrompt | null }
   | { type: "history"; messages: ChatMessage[] }
   | { type: "answerAttemptSelected"; root: ChatMessage; scope: string }
   /** REQ-STUDIO-CONTEXT-TRIM-MARKER — first saved message the next model call still sends, when older ones are clamped. */
@@ -1145,7 +1244,10 @@ export type HostMessage = (
   | { type: "accuracyEducationChanged" }
   | { type: "accuracyEducation"; requestId: string; offer: import("./accuracyEducation").AccuracyOffer | null }
   | { type: "planFirstState"; on: boolean; plan: { id: string; text: string } | null; available?: false; switchedOff?: true }
+  | { type: "questIntakeState"; view: import("./questIntake").QuestIntakeView }
   | { type: "whatsNewChanged" }
+  /** CGP-VOICE-R-029 — the host's answer to `voiceTipRequest`. */
+  | { type: "voiceTip"; requestId: string; show: boolean }
   | { type: "whatsNew"; requestId: string; notes: import("./whatsNew").LearnerNotes | null; show: boolean }
   // #384 — an image opened in an editor tab (VS Code intercepts file drops onto
   // the editor and opens them). The host reads the bytes and hands the webview
@@ -1172,7 +1274,7 @@ export type HostMessage = (
     }
   /** `retry: false` — resending cannot help (REQ-M45 missing SDK binary); the panel hides "다시 보내기". `retryable: false` (#1819) — the answer could not be saved; same effect. */
   | { type: "streamRefusal"; streamId: string }
-  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: false; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
   | { type: "actionResult"; requestId: string; approved: boolean }
   /** TUX-COND-08 — the answer to notifyOptinSubmit / notifyOptinWithdraw. Never carries the address. */
   | { type: "notifyOptinResult"; state: "subscribed" | "withdrawn" | "error"; message?: string }

@@ -32,6 +32,9 @@
   .tw-heading .hps-memory-now-state:has(.hps-memory-now-temp) { max-width: 100%; }
   .tw-heading .hps-memory-now-temp { display: block; white-space: nowrap; }
   .tw-heading .hps-memory-now-temp-sep { display: none; }
+  /* With the full-width state the coach run state (band start) would sit under its last line: the state rises one line. */
+  .tw-heading:has(.hps-memory-now-temp):has(.hps-run-state) { padding-bottom: calc(4 * var(--hp-leading-label) * var(--hp-font-caption) + var(--ds-c-studio-coachrunstate-space-2)); }
+  .tw-heading:has(.hps-memory-now-temp):has(.hps-run-state) .hps-memory-now-state { bottom: calc(var(--hp-leading-label) * var(--hp-font-caption) + var(--ds-c-studio-coachrunstate-space-2)); }
 }
 .hps-memory-now code, .hps-memory-state-setting code { font-family: var(--vscode-editor-font-family, monospace); font-size: var(--hp-font-caption); background: transparent; padding: 0; }
 .hps-memory-state-setting { margin: 0; font-size: var(--hp-font-caption); color: var(--vscode-foreground, var(--hp-text-primary-default)); overflow-wrap: anywhere; }
@@ -260,6 +263,13 @@
 .hps-shell[data-chat-detail="personal"] .hps-answer-actions .hps-answer-action:hover { background-color: var(--hp-bg-control-hover); color: var(--vscode-foreground, var(--ds-c-studio-chatdetails-ink-1)); opacity: 1; }
 .hps-shell[data-chat-detail="personal"] .hps-answer-actions .hps-answer-action:active { background-color: var(--hp-bg-control-pressed); color: var(--vscode-foreground, var(--ds-c-studio-chatdetails-ink-1)); }
 .hps-shell[data-chat-detail="personal"] .hps-answer-actions .hps-answer-action:focus-visible { outline: var(--ds-c-studio-chatdetails-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-chatdetails-size-7); }
+/* REQ-0518 — an older reply's actions are drawn only while the pointer is over the reply or focus is inside
+   the row. They are only transparent: still in the tab order and the accessibility tree, and the row keeps its
+   height so nothing moves on hover. The status line stays. The latest reply never gets this class. The rest
+   state hides and the hover/focus state reveals, so no :hover rule fades anything (CGP-DS-D-003). */
+.hps-shell[data-chat-detail="personal"] .hps-answer-actions-quiet > :not(.hps-turn-elapsed-inline) { opacity: 0; }
+.hps-shell[data-chat-detail="personal"] .hps-msg:hover .hps-answer-actions-quiet > *,
+.hps-shell[data-chat-detail="personal"] .hps-answer-actions-quiet:focus-within > * { opacity: 1; }
 .hps-shell[data-chat-detail="personal"] .hps-copy-status { font-size: var(--hp-font-caption); margin-left: var(--ds-c-studio-chatdetails-space-13); }
 
 /* CGP-CHAT-R-005 — answer verdict. The two buttons share the ghost action style above; pressed state is
@@ -302,6 +312,11 @@
   border: 0; padding: 0; margin: 0; background: transparent; color: var(--tw-muted); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label);
 }
 .hps-shell[data-chat-detail="personal"] .hps-empty { padding: var(--ds-c-studio-chatdetails-space-20) 0 0; }
+/* REQ-0496 — a new task: the greeting lives in the list and the starters in the footer, so a growing list
+   left a few hundred px of nothing between them. The list shrinks to its content and the pair is centred.
+   A short pane still reserves 96px of transcript, as the growing list did. */
+.hps-shell[data-chat-detail="personal"]:has(> .hps-messages > .hps-empty) > .hps-messages { flex: 0 1 auto; margin-top: auto; min-height: min(var(--ds-c-studio-start-space-30), 100%); }
+.hps-shell[data-chat-detail="personal"]:has(> .hps-messages > .hps-empty) > .hps-input-area { margin-bottom: auto; }
 .hps-shell[data-chat-detail="personal"] .hps-empty-greeting { font-size: var(--hp-font-lead); line-height: var(--hp-leading-prose); max-width: var(--ds-c-studio-chatdetails-size-24); }
 .hps-shell[data-chat-detail="personal"] .hps-chips-rack { margin: 0; padding: 0; gap: var(--ds-c-studio-chatdetails-space-7); }
 .hps-shell[data-chat-detail="personal"] .hps-chips-label { font-size: var(--hp-font-caption); color: var(--tw-muted); opacity: 1; }
@@ -335,6 +350,16 @@ body.vscode-high-contrast :is(.hps-tools-menu, .hps-shell .hps-tools-menu, .hps-
 /* CGP-SHELL-R-028: 내 작업 내보내기 shares the entry style (44px, caption >=14px) and keeps a border in forced colours. */
 .hps-preferences .hps-open-shortcuts, .hps-preferences .hps-export-work { display: block; font-family: inherit; font-size: var(--hp-font-caption); }
 @media (forced-colors: active) { .hps-preferences .hps-export-work { border: var(--ds-c-studio-chatdetails-size-3) solid ButtonText; } }
+/* CGP-KNOW-R-028 / DES-KNOW-46: the open task's two memory switches. Native checkboxes with visible labels, each row
+   a 44px target, every word at the caption step, the lock glyph and its reason as text (never the disabled grey alone). */
+.hps-task-memory { margin: 0; padding-block: var(--ds-c-studio-chatdetails-space-2); padding-inline: 0; border: 0; border-block-end: var(--ds-c-studio-chatdetails-size-3) solid var(--tw-line, var(--vscode-panel-border, currentColor)); font-size: var(--hp-font-caption); }
+.hps-task-memory > legend { padding: 0; font-weight: var(--hp-weight-strong); font-size: var(--hp-font-caption); }
+.hps-task-memory-row { display: flex; align-items: center; gap: var(--ds-c-studio-chatdetails-space-2); min-block-size: var(--ds-c-studio-chatdetails-size-8); cursor: pointer; }
+.hps-task-memory-row > input { flex: none; margin: 0; inline-size: var(--ds-c-studio-chatdetails-space-5); block-size: var(--ds-c-studio-chatdetails-space-5); }
+.hps-task-memory-row:has(input:disabled) { cursor: default; }
+.hps-preferences .hps-task-memory-hint, .hps-preferences .hps-task-memory-lock { margin-block: 0 var(--ds-c-studio-chatdetails-space-1); font-size: var(--hp-font-caption); }
+.hps-preferences .hps-task-memory-lock { display: flex; align-items: center; gap: var(--ds-c-studio-chatdetails-space-1); color: var(--vscode-foreground, inherit); }
+.hps-task-memory-lock > svg { flex: none; }
 /* CGP-SHELL-R-027 / DES-SHELL-26: the deletion request. Every word at the caption step (>=14px), every
    control 44px tall, the chip carries an icon AND a word in the theme foreground (never colour alone),
    the row and the hold reason wrap at 320px instead of truncating. */
@@ -376,14 +401,17 @@ body.vscode-high-contrast :is(.hps-tools-menu, .hps-shell .hps-tools-menu, .hps-
 .hps-access-attention button:active { background-color: var(--hp-bg-control-pressed); }
 .hps-reply-question { width: 100%; max-width: var(--chat-column, var(--ds-c-studio-chatdetails-size-1)); box-sizing: border-box; overflow-wrap: anywhere; }
 .hps-reply-choices { display: flex; flex-direction: column; gap: var(--ds-c-studio-chatdetails-space-2); margin: var(--ds-c-studio-chatdetails-space-20) 0 var(--ds-c-studio-chatdetails-space-13); }
-.hps-shell[data-chat-detail="personal"] .hps-reply-choices button { display: flex; align-items: baseline; gap: var(--ds-c-studio-chatdetails-space-1); width: 100%; padding: var(--ds-c-studio-chatdetails-space-7) var(--ds-c-studio-chatdetails-space-1); min-height: var(--ds-c-studio-chatdetails-size-8); text-align: left; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); border: var(--ds-c-studio-chatdetails-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-chatdetails-radius-4); color: inherit; background: transparent; }
+.hps-choice-row { display: flex; align-items: stretch; gap: var(--ds-c-studio-chatdetails-space-2); }
+.hps-shell[data-chat-detail="personal"] .hps-reply-choices button { font-size: var(--hp-font-body); border: var(--ds-c-studio-chatdetails-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-chatdetails-radius-4); color: inherit; background: transparent; }
+.hps-shell[data-chat-detail="personal"] .hps-reply-choices .hps-choice-option { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; gap: var(--ds-c-studio-chatdetails-space-1); padding: var(--ds-c-studio-chatdetails-space-7) var(--ds-c-studio-chatdetails-space-1); min-height: var(--ds-c-studio-chatdetails-size-8); text-align: left; font-size: var(--hp-font-body); line-height: var(--hp-leading-label); }
+.hps-shell[data-chat-detail="personal"] .hps-reply-choices .hps-choice-edit { display: flex; align-items: center; justify-content: center; flex: none; padding: 0; width: var(--ds-c-studio-styles-size-42); height: var(--ds-c-studio-styles-size-42); font-size: var(--hp-font-body); line-height: var(--hp-leading-label); }
 .hps-shell[data-chat-detail="personal"] .hps-reply-choices button:hover { background-color: var(--hp-bg-control-hover); }
 .hps-shell[data-chat-detail="personal"] .hps-reply-choices button:active { background-color: var(--hp-bg-control-pressed); }
 .hps-reply-choices button:hover { background-color: var(--hp-bg-control-hover); }
 .hps-reply-choices button:active { background-color: var(--hp-bg-control-pressed); }
-.hps-choice-number { color: var(--tw-muted); flex-shrink: 0; font-size: var(--hp-font-caption); font-variant-numeric: tabular-nums; }
 .hps-choice-help { display: flex; align-items: center; flex-wrap: wrap; gap: var(--ds-c-studio-chatdetails-space-7); color: var(--tw-muted); font-size: var(--hp-font-caption); }
 .hps-choice-help button { border: 0; background: transparent; color: inherit; text-decoration: underline; min-height: var(--ds-c-studio-chatdetails-size-8); padding: 0 var(--ds-c-studio-chatdetails-space-2); font-size: var(--hp-font-caption); }
+.hps-choice-number { color: var(--tw-muted); flex-shrink: 0; font-size: var(--hp-font-caption); font-variant-numeric: tabular-nums; }
 @media (max-height: 500px) {
   .hps-shell[data-chat-detail="personal"] .hps-empty { padding-top: 0; }
   .hps-shell[data-chat-detail="personal"] .hps-messages { --hps-list-gap: var(--ds-c-studio-chatdetails-space-20); gap: var(--hps-list-gap); }
@@ -392,12 +420,13 @@ body.vscode-high-contrast :is(.hps-tools-menu, .hps-shell .hps-tools-menu, .hps-
 /* CGP-DS-R-028: personal prose keeps eojeol line breaks too. */
 .hps-shell[data-chat-detail="personal"] .hps-msg-body { word-break: keep-all; }
 
-/* CGP-DS-R-009 / CGP-DS-R-008: chat text size in personal chat (the picker lives in 대화 설정). The
-   shell sets the step; every --hp-text-* size inside it follows (tokens.css), so 크게 / 아주 크게 add
-   2px / 4px to the body, the composer, reply choices and every caption alike. Control heights and
-   44px targets do not change (min-heights only). */
-.hps-shell[data-chat-detail="personal"][data-text-size="large"] { --hp-font-step: var(--ds-c-studio-chatdetails-size-7); }
-.hps-shell[data-chat-detail="personal"][data-text-size="xlarge"] { --hp-font-step: var(--ds-c-studio-chatdetails-size-13); }
+/* CGP-DS-R-009 / CGP-DS-R-008 / CGP-SHELL-R-017: chat text size in every chat seat, personal and
+   classroom (the pickers live in 대화 설정 and in the start page 설정 sheet). The shell sets the step;
+   every --hp-font-* size inside it follows (tokens.css), so 크게 / 아주 크게 add 2px / 4px to the body,
+   the composer, reply choices, the help sheets (단축키, 새로운 기능), lesson tips, the classroom help
+   request and every caption alike. Control heights and 44px targets do not change (min-heights only). */
+.hps-shell[data-text-size="large"] { --hp-font-step: var(--ds-c-studio-chatdetails-size-7); }
+.hps-shell[data-text-size="xlarge"] { --hp-font-step: var(--ds-c-studio-chatdetails-size-13); }
 
 /* CGP-DS-R-008 (REQ-STUDIO-TYPE-SCALE, DEC-29): learner text in the personal chat reads at 14px or
    more. The shell's own size is the caption step, so text that only inherits follows the step too.
@@ -602,13 +631,10 @@ body.vscode-high-contrast :is(.hps-tools-menu, .hps-shell .hps-tools-menu, .hps-
 }
 
 /* CGP-CHAT-D53: selection and recommendation also have text/shape cues. */
-.hps-shell[data-chat-detail="personal"] .hps-reply-choices button[aria-checked="true"] { border-color: currentColor; box-shadow: inset 0 0 0 var(--ds-c-studio-chatdetails-shadow-31) currentColor; }
 .hps-choice-recommended { color: var(--hp-text-paper-default); background: var(--hp-bg-paper-default); border: var(--ds-c-studio-chatdetails-size-3) solid currentColor; border-radius: var(--ds-c-studio-chatdetails-radius-13); padding: 0 var(--ds-c-studio-chatdetails-space-15); font-size: var(--hp-font-caption); white-space: nowrap; }
 .hps-question-arrived { color: inherit; font-size: var(--hp-font-caption); }
-.hps-choice-help button:disabled { opacity: .6; cursor: default; }
 @media (forced-colors: active) {
   .hps-choice-recommended { color: CanvasText; background: Canvas; border-color: CanvasText; }
-  .hps-shell[data-chat-detail="personal"] .hps-reply-choices button[aria-checked="true"] { border-color: Highlight; }
 }
 
 /* The question occupies the reading column; prose retains its own measure. */
@@ -962,3 +988,98 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 @media (forced-colors: active) {
   .hps-memory-settings-delete, .hps-memory-settings-actions button, .hps-memory-settings-search input, .hps-memory-settings .tw-memory-source button { border-color: ButtonText; }
 }
+
+/* Compact coach layout — the per-cohort opt-in `ux.coach_layout: 'compact'`.
+ *
+ * Every rule here sits under `[data-coach-layout="compact"]` (the shell root, or the running-process
+ * section, which draws outside the shell's own markup), so a cohort that does not opt in matches none
+ * of them and keeps today's layout. Spacing is the --hp-space ladder; every control keeps the learner's
+ * 44px floor (--hp-control-min, DES-06): this file trims padding, margins and rows, never a hit target.
+ * This block closes chatDetails.css so it follows the base rules it adjusts (a separate stylesheet would change the
+ * CSS inventory type-scale.smoke.mjs pins). */
+
+/* ── Chrome above the conversation ─────────────────────────────────────────────────────────── */
+/* The mission header as one row (it wraps rather than clips when a lesson fills it). */
+.hps-shell[data-coach-layout="compact"] > .hp-mission {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0 var(--hp-space-3);
+  padding: var(--hp-space-1) var(--hp-space-3);
+}
+.hps-shell[data-coach-layout="compact"] > .hp-mission > * { margin: 0; }
+/* A collapsed lesson card keeps its 44px summary row and loses the padding around it. */
+.hps-shell[data-coach-layout="compact"] details.hp-rail-lesson:not([open]) { margin: var(--hp-space-1) var(--hp-space-3) 0; padding: 0 var(--hp-space-2); }
+.hps-shell[data-coach-layout="compact"] details.hp-rail-lesson:not([open]) > summary { padding: 0 var(--hp-space-1); min-height: var(--hp-control-min); }
+
+/* ── Chrome below the conversation ─────────────────────────────────────────────────────────── */
+.hps-shell[data-coach-layout="compact"] .hps-input-area .hps-model-selection { gap: var(--hp-space-1) var(--hp-space-3); margin-bottom: var(--hp-space-1); }
+.hps-shell[data-coach-layout="compact"] .hps-input-area .hps-model-selection > * { margin-top: 0; margin-bottom: 0; }
+.hps-shell[data-coach-layout="compact"] .hps-input-area details.hps-access:not([open]) { margin: var(--hp-space-1) 0; padding: var(--hp-space-2) var(--hp-space-3); }
+/* Classroom composer: tools, text and send share one row instead of three stacked rows. A pending file
+   context keeps its own grid (chatDetails.css); the personal chat keeps its own composer layout. */
+.hps-shell[data-coach-layout="compact"]:not([data-chat-detail="personal"]) .hps-input-area .hps-input:not([data-file-context]) {
+  display: grid; grid-template-columns: var(--hp-control-min) minmax(0, 1fr) auto; align-items: end;
+  gap: var(--hp-space-2); padding: var(--hp-space-2);
+}
+.hps-shell[data-coach-layout="compact"]:not([data-chat-detail="personal"]) .hps-input-area .hps-input:not([data-file-context]) > * { grid-column: 1 / -1; }
+.hps-shell[data-coach-layout="compact"]:not([data-chat-detail="personal"]) .hps-input-area .hps-input:not([data-file-context]) > .hps-composer-tools { grid-column: 1; }
+.hps-shell[data-coach-layout="compact"]:not([data-chat-detail="personal"]) .hps-input-area .hps-input:not([data-file-context]) > textarea { grid-column: 2; }
+.hps-shell[data-coach-layout="compact"]:not([data-chat-detail="personal"]) .hps-input-area .hps-input:not([data-file-context]) > .hps-input-buttons { grid-column: 3; justify-self: end; }
+
+/* ── Running processes: one row, title · address · stop ────────────────────────────────────── */
+.hps-running-processes[data-coach-layout="compact"] { margin: var(--hp-space-1) 0; }
+.hps-running-processes[data-coach-layout="compact"] ul { gap: var(--hp-space-1); }
+.hps-running-processes[data-coach-layout="compact"] li.hps-process-card { flex-wrap: nowrap; padding-block: var(--hp-space-1); padding-inline: var(--hp-space-3) var(--hp-space-2); gap: var(--hp-space-3); }
+.hps-running-processes[data-coach-layout="compact"] .hps-process-text { display: flex; align-items: baseline; gap: var(--hp-space-3); }
+.hps-running-processes[data-coach-layout="compact"] .hps-process-text > p { margin: 0; white-space: nowrap; }
+/* A long purpose or address shortens with an ellipsis (the address first); neither can run under the stop button. */
+.hps-running-processes[data-coach-layout="compact"] .hps-process-title { flex: 0 1 auto; min-width: 0; }
+.hps-running-processes[data-coach-layout="compact"] .hps-shell-purpose { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hps-running-processes[data-coach-layout="compact"] .hps-process-address { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--hp-text-muted-default); }
+.hps-running-processes[data-coach-layout="compact"] .hps-process-actions { flex: none; }
+
+/* ── 자료 as tags above the composer ───────────────────────────────────────────────────────── */
+.hps-shell[data-coach-layout="compact"] .hp-materials-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hp-space-1) var(--hp-space-2); min-width: 0; font-size: var(--hp-font-caption); }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag {
+  display: inline-flex; align-items: center; min-width: 0; max-width: 100%; overflow: hidden;
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-full);
+}
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag[data-selected] { border-color: var(--hp-text-accent-default); background: var(--hp-bg-control-pressed); }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag > .hp-materials-tag-title { padding: 0 var(--hp-space-3); }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-pick,
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-remove {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--hp-space-1);
+  min-width: var(--hp-control-min); min-height: var(--hp-control-min); padding: 0 var(--hp-space-2);
+  border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-pick { min-width: 0; padding: 0 var(--hp-space-3); }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-pick:hover:not(:disabled),
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-remove:hover:not(:disabled) { background: var(--hp-bg-control-hover); }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-pick:active:not(:disabled),
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-remove:active:not(:disabled) { background: var(--hp-bg-control-pressed); }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-pick:disabled,
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-remove:disabled { cursor: default; color: var(--hp-text-muted-default); }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-pick > svg { flex: none; }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tag-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tags .hp-materials-url { flex: 1 1 100%; }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tags .hp-materials-url button { min-height: var(--hp-control-min); min-width: var(--hp-control-min); }
+.hps-shell[data-coach-layout="compact"] .hp-materials-tags p { margin: 0; flex: 1 1 100%; }
+@media (forced-colors: active) {
+  .hps-shell[data-coach-layout="compact"] .hp-materials-tag { border-color: ButtonText; }
+  .hps-shell[data-coach-layout="compact"] .hp-materials-tag[data-selected] { border-color: Highlight; background: Canvas; }
+}
+
+/* ── "AI가 할 수 있는 일" inside the settings dialog ───────────────────────────────────────── */
+.hps-shell[data-coach-layout="compact"] .hps-preferences .hp-ai-can-do { margin-inline: 0; }
+
+/* ── Coach-driven next steps under the latest answer ───────────────────────────────────────── */
+.hps-shell[data-coach-layout="compact"] .hps-next-steps { display: flex; flex-direction: column; gap: var(--hp-space-1); padding: var(--hp-space-2) 0; }
+.hps-shell[data-coach-layout="compact"] .hps-next-steps-label { font-size: var(--hp-font-caption); color: var(--hp-text-muted-default); }
+.hps-shell[data-coach-layout="compact"] .hps-next-steps-list { display: flex; flex-wrap: wrap; gap: var(--hp-space-2); }
+.hps-shell[data-coach-layout="compact"] .hps-next-step {
+  min-height: var(--hp-control-min); max-width: 100%; padding: 0 var(--hp-space-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-full);
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.hps-shell[data-coach-layout="compact"] .hps-next-step:hover { background-color: var(--hp-bg-control-hover); }
+.hps-shell[data-coach-layout="compact"] .hps-next-step:active { background-color: var(--hp-bg-control-pressed); }

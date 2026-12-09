@@ -144,7 +144,7 @@ w.h.pendingSends = 1;
 w.h.rememberLinkSafety = async () => {};
 w.h.syncPlanFirstWithProfile = () => {};
 // The fixture's ensureProfile returns `profile`, so it is set to what the preflight adopts (the real one returns cachedProfile).
-// The baseline had write on under 항상 묻기, so the card's word for it was 물어봐요.
+// (Command rows read 바로 하거나 물어봐요, REQ-0410.) The baseline had write on under 항상 묻기, so the card's word for it was 물어봐요.
 profile = classroom({ approval_preset: preset('always_ask'), plan_first: { available: false }, lesson_binding: { key: 'b'.repeat(32), seq: 2, source: 'setting', object_id: 'o', revision: 1, enforced: true }, sdk_tools: { read: true } });
 await w.h.adoptPreflightProfile(profile, TOKEN);
 c = w.posts.filter(p => p.type === 'config').at(-1).config;
