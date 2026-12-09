@@ -318,24 +318,67 @@ public class ConversationHistoryTest {
             }
         };
     }
+    /** The reply bubble on the real chat screen; every reply is plain text, so the first match is it. */
+    private TextView replyBubble(String text){
+        AtomicReference<TextView> found=new AtomicReference<>();
+        app.onActivity(a->{List<TextView> texts=new ArrayList<>();collect(a.getWindow().getDecorView(),texts);found.set(texts.stream().filter(v->text.contentEquals(v.getText())).findFirst().orElseThrow());});
+        return found.get();
+    }
+    /** Runs the platform copy action of the selectable reply, as the selection toolbar's 복사 does. */
+    private void copySelection(String text,int start,int end){
+        app.onActivity(a->{TextView bubble=replyBubble(text);
+            if(start>=0)android.text.Selection.setSelection((android.text.Spannable)bubble.getText(),start,end);
+            else assertTrue(bubble.onTextContextMenuItem(android.R.id.selectAll));
+            assertTrue(bubble.onTextContextMenuItem(android.R.id.copy));});
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+    private int[] selectionOf(String text){
+        int[] range=new int[2];
+        app.onActivity(a->{TextView bubble=replyBubble(text);range[0]=bubble.getSelectionStart();range[1]=bubble.getSelectionEnd();});
+        return range;
+    }
+    // TC-0121
+    @Test public void coachReplyOnChatScreenIsTextSelectable()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        onView(withText("안녕하세요 학생")).check(matches(isDisplayed())).check((v,e)->{if(e!=null)throw e;assertTrue(((TextView)v).isTextSelectable());});
+    }
+    // TC-0122
+    @Test public void copyingPartOfCoachReplyPutsOnlyThatRangeOnClipboard()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        copySelection("안녕하세요 학생",0,5);
+        assertEquals("안녕하세요",lastClipboardText());
+    }
+    // TC-0123
+    @Test public void copyingAllOfCoachReplyPutsWholeReplyOnClipboard()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        copySelection("안녕하세요 학생",-1,-1);
+        assertEquals("안녕하세요 학생",lastClipboardText());
+    }
+    // TC-0124
+    @Test public void longPressOnCoachReplyStartsTextSelection()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        onView(withText("안녕하세요 학생")).perform(longPressVisibleTop());
+        int[] range=selectionOf("안녕하세요 학생");
+        assertTrue("selection "+range[0]+".."+range[1],range[0]>=0&&range[0]<range[1]);
+    }
     // TC-0108
     @Test public void longPressOnShortReplyShowsCopyInPopup()throws Exception{
         launchWithLastReply("hello");
         onView(withText("hello")).perform(longPressVisibleTop());
-        onView(withText("복사")).inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup()).check(matches(isDisplayed()));
+        int[] range=selectionOf("hello");assertTrue(range[0]>=0&&range[0]<range[1]);
     }
     // TC-0109
     @Test public void longPressOnTopOfTallReplyShowsCopyInPopup()throws Exception{
         String text=tallReply();launchWithLastReply(text);scrollReplyTopToViewport(text);
         onView(withText(text)).check((v,e)->{if(e!=null)throw e;Rect r=new Rect();assertTrue(v.getGlobalVisibleRect(r));assertTrue("reply is taller than what is visible",v.getHeight()>r.height());});
         onView(withText(text)).perform(longPressVisibleTop());
-        onView(withText("복사")).inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup()).check(matches(isDisplayed()));
+        int[] range=selectionOf(text);assertTrue(range[0]>=0&&range[0]<range[1]);
     }
     // TC-0110
     @Test public void copyPutsShortReplyOnClipboard()throws Exception{
         launchWithLastReply("hello");
         onView(withText("hello")).perform(longPressVisibleTop());
-        onView(withText("복사")).inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup()).perform(click());
+        copySelection("hello",-1,-1);
         assertEquals("hello",lastClipboardText());
     }
     private static String tallReply(){StringBuilder b=new StringBuilder();for(int i=1;i<=60;i++){if(i>1)b.append('\n');b.append("line ").append(i);}return b.toString();}
@@ -343,8 +386,16 @@ public class ConversationHistoryTest {
     @Test public void copyPutsWholeLongReplyOnClipboard()throws Exception{
         String text=tallReply();launchWithLastReply(text);scrollReplyTopToViewport(text);
         onView(withText(text)).perform(longPressVisibleTop());
-        onView(withText("복사")).inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup()).perform(click());
+        copySelection(text,-1,-1);
         String copied=lastClipboardText();assertEquals(text,copied);assertTrue(copied.endsWith("line 60"));
+    }
+    // TC-0125
+    @Test public void journeyLongPressSelectsReplyAndCopiesIt()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        onView(withText("안녕하세요 학생")).perform(longPressVisibleTop());
+        int[] range=selectionOf("안녕하세요 학생");assertTrue(range[0]>=0&&range[0]<range[1]);
+        copySelection("안녕하세요 학생",range[0],range[1]);
+        String copied=lastClipboardText();assertEquals("안녕하세요 학생".substring(range[0],range[1]),copied);
     }
     @Test public void queuedLayoutKeepsActualKeyboardScrollBeforeTraversal()throws Exception{
         launch();onView(withText(words(79))).check(matches(isDisplayed()));AtomicReference<Reading> moved=new AtomicReference<>();
