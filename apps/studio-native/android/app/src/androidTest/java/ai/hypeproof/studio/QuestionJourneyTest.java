@@ -52,6 +52,8 @@ public class QuestionJourneyTest {
         ReflectionStorage store=new ReflectionStorage(context);store.saveCredentials(new NativeDeviceSignIn.Credentials("test-account","test-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
         ReflectionState initial=new ReflectionState("test-account");initial.draft="동기화가 끝나기 전에 보낼 내 생각";store.save(initial);
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
             assertEquals("synthetic-access",bearer);
             if(path.equals("/me/reflection")){
                 entered.countDown();if(!release.await(12,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("held history not released");
@@ -77,6 +79,8 @@ public class QuestionJourneyTest {
         ReflectionStorage store=new ReflectionStorage(context);store.saveCredentials(new NativeDeviceSignIn.Credentials("test-account","test-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
         ReflectionState initial=new ReflectionState("test-account");initial.draft="나중에 직접 다시 확인할 질문";store.save(initial);
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
             if(body!=null){posts.incrementAndGet();throw new AssertionError("Leaving must not dispatch a queued question");}
             assertEquals("/me/reflection",path);entered.countDown();if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("held history not released");return stopSnapshot(null,"pending");
         };
