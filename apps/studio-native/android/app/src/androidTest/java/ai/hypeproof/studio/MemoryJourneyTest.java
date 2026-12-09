@@ -29,7 +29,8 @@ public class MemoryJourneyTest {
     private final List<Map<String,String>> bodies=Collections.synchronizedList(new ArrayList<>());
     private final AtomicInteger failWrites=new AtomicInteger();
     private final Set<String> gone=Collections.synchronizedSet(new HashSet<>());
-    private volatile boolean allGone;
+    private volatile boolean allGone,failReads;
+    private volatile java.util.concurrent.CountDownLatch holdRead;
 
     @Before public void setup()throws Exception {
         Assume.assumeTrue(Build.FINGERPRINT.contains("generic")||Build.MODEL.contains("sdk_gphone"));
@@ -44,6 +45,8 @@ public class MemoryJourneyTest {
         QuestionActivity.testMemory=(method,suffix,body,bearer,cancel)->{
             assertEquals("synthetic-access",bearer);calls.add(method+" "+suffix);bodies.add(body);
             if(method.equals("GET")){
+                var hold=holdRead;if(hold!=null)hold.await(10,java.util.concurrent.TimeUnit.SECONDS);
+                if(failReads)throw new java.io.IOException("offline");
                 List<Map<String,Object>> items=new ArrayList<>();
                 if(!allGone){
                     if(!gone.contains("m1"))items.add(Map.of("id","m1","said","저는 밤에 공부해요","interpretation","밤 시간대를 선호함"));
@@ -57,7 +60,7 @@ public class MemoryJourneyTest {
             return new NativeDeviceSignIn.Reply(200,Map.of("ok",true));
         };
     }
-    @After public void teardown(){if(app!=null)app.close();QuestionActivity.testTransport=null;QuestionActivity.testMemory=null;}
+    @After public void teardown(){var hold=holdRead;if(hold!=null)hold.countDown();if(app!=null)app.close();QuestionActivity.testTransport=null;QuestionActivity.testMemory=null;}
 
     private void openFromMenu()throws Exception {
         AtomicInteger shown=new AtomicInteger();
@@ -103,6 +106,19 @@ public class MemoryJourneyTest {
         onView(withText("닫기")).inRoot(isDialog()).perform(click());
         gone.add("m2");openFromMenu();
         see("저는 밤에 공부해요");notSeen("발표가 떨려요");
+        assertEquals(List.of("GET ","GET "),calls);
+    }
+
+    // TC-0120
+    @Test public void reopeningWhileTheReadIsPendingThenFailsNeverShowsTheEarlierItems()throws Exception {
+        app=ActivityScenario.launch(QuestionActivity.class);openFromMenu();see("저는 밤에 공부해요");see("발표가 떨려요");
+        onView(withText("닫기")).inRoot(isDialog()).perform(click());
+        gone.add("m2");failReads=true;holdRead=new java.util.concurrent.CountDownLatch(1);openFromMenu();
+        see("불러오고 있어요.");
+        onView(withText("저는 밤에 공부해요")).inRoot(isDialog()).check(doesNotExist());notSeen("발표가 떨려요");notSeen("밤 시간대를 선호함");
+        holdRead.countDown();
+        see("기억한 내용을 불러오지 못했어요. 다시 시도해 주세요.");
+        notSeen("저는 밤에 공부해요");notSeen("발표가 떨려요");notSeen("발표 불안을 느낌");
         assertEquals(List.of("GET ","GET "),calls);
     }
 }

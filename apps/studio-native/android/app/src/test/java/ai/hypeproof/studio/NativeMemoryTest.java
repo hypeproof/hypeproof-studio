@@ -95,4 +95,21 @@ public class NativeMemoryTest {
         rig.replies.add(Rig.ok(Map.of("enabled",true,"items",List.of())));rig.model.refresh(ACCOUNT);rig.settle();
         assertTrue(rig.model.items.isEmpty());assertEquals(List.of("GET ","GET "),rig.calls);
     }
+
+    // TC-0120
+    @Test public void failedReadDropsItemsShownBeforeInsteadOfKeepingThem() {
+        var rig=new Rig();rig.replies.add(Rig.list());rig.model.refresh(ACCOUNT);rig.settle();
+        rig.replies.add(Rig.down());rig.model.refresh(ACCOUNT);rig.settle();
+        assertTrue(rig.model.items.isEmpty());assertTrue(rig.model.status.startsWith("기억한 내용을 불러오지 못했어요"));
+        rig.replies.add(new NativeDeviceSignIn.Reply(503,Map.of("error","unavailable")));rig.model.refresh(ACCOUNT);rig.settle();
+        assertTrue(rig.model.items.isEmpty());
+    }
+
+    // TC-0120
+    @Test public void readStillInFlightWhenTheScreenClosesIsDropped() {
+        var rig=new Rig();rig.replies.add(Rig.list());rig.model.refresh(ACCOUNT);
+        rig.worker.one();Runnable lateRead=rig.ui.remove();
+        rig.model.invalidate();lateRead.run();
+        assertTrue(rig.model.items.isEmpty());assertFalse(rig.model.loading);assertEquals("",rig.model.status);
+    }
 }

@@ -325,7 +325,8 @@ public final class QuestionActivity extends Activity {
     }
     private void openMemory(){
         if(model.credentials==null||model.busy)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);memoryContent=column();memoryContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(memoryContent);
-        memoryDialog=new AlertDialog.Builder(this).setTitle("Studio가 기억하는 나").setView(scroll).setNegativeButton("닫기",null).create();memoryDialog.setOnDismissListener(d->{memoryDialog=null;memoryContent=null;});memoryDialog.show();renderMemory();memory.refresh(model.credentials);
+        memory.invalidate();AlertDialog shown=new AlertDialog.Builder(this).setTitle("Studio가 기억하는 나").setView(scroll).setNegativeButton("닫기",null).create();memoryDialog=shown;
+        shown.setOnDismissListener(d->{if(memoryDialog!=shown)return;memoryDialog=null;memoryContent=null;memory.invalidate();});shown.show();renderMemory();memory.refresh(model.credentials);
     }
     private void renderMemory(){
         if(memoryDialog==null||memoryContent==null||!memoryDialog.isShowing())return;memoryContent.removeAllViews();

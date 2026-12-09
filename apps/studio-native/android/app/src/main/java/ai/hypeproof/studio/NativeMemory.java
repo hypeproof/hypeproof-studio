@@ -4,7 +4,7 @@ import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.function.*;
 
-/** What Studio remembers about a person. Held in memory only while the screen is open; never stored or logged. */
+/** What Studio remembers about a person. Held in memory only while the screen is open (dropped on close and on a failed read); never stored or logged. */
 final class NativeMemory {
     interface Wire {NativeDeviceSignIn.Reply call(String method,String suffix,Map<String,String> body,String bearer,NativeDeviceSignIn.Cancel cancel)throws Exception;}
     record Item(String id,String said,String interpretation) {}
@@ -36,7 +36,7 @@ final class NativeMemory {
         long g=generation;loading=true;status="";var cancel=new NativeDeviceSignIn.Cancel();changed.run();
         worker.execute(()->{NativeDeviceSignIn.Reply reply=null;try{reply=wire.call("GET","",null,c.bearer(),cancel);}catch(Exception ignored){}
             NativeDeviceSignIn.Reply r=reply;ui.accept(()->{if(!live(g,c))return;loading=false;
-                if(r==null||r.status()<200||r.status()>=300||r.body().containsKey("error"))status=LOAD_FAILED;
+                if(r==null||r.status()<200||r.status()>=300||r.body().containsKey("error")){items=List.of();status=LOAD_FAILED;}
                 else{items=items(r.body());enabled=!Boolean.FALSE.equals(r.body().get("enabled"));status=items.isEmpty()?NOT_READY:"";}
                 changed.run();});});
     }
