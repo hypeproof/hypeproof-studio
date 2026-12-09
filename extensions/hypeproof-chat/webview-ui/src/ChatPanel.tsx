@@ -2270,7 +2270,12 @@ export function ChatPanel(props: Props) {
           {/* Compact classroom layout: the changed-page card is not drawn at all. */}
           {!props.instructor && !compactLayout && pageCards.get(m.id) && <PanelBoundary panel="page-card">{() => {
             const card = pageCards.get(m.id)!;
-            return <PageCard view={card} onOpen={(path) => postToHost({ type: "pageCardOpen", turnId: card.turnId, path })} onReveal={(path) => postToHost({ type: "pageCardReveal", turnId: card.turnId, path })} />;
+            // A page saved by write tools opens only on this press; an answer that carries its own HTML has Run instead.
+            const writtenPage = m.role === "assistant" && !extractRenderableHtml(m.content) ? card.pages.find((page) => /\.html?$/i.test(page.path)) : undefined;
+            return <>
+              {writtenPage && <button type="button" className="hps-msg-run hps-page-preview" onClick={() => postToHost({ type: "pageCardOpen", turnId: card.turnId, path: writtenPage.path })}>미리보기</button>}
+              <PageCard view={card} onOpen={(path) => postToHost({ type: "pageCardOpen", turnId: card.turnId, path })} onReveal={(path) => postToHost({ type: "pageCardReveal", turnId: card.turnId, path })} />
+            </>;
           }}</PanelBoundary>}
         {(() => {
             const group = attempts.groups.find(group => group.attempts.length > 1 && (group.attempts[group.index].lines.at(-1)?.id ?? group.root.id) === m.id);
