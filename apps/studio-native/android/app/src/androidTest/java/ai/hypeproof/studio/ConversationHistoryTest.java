@@ -243,7 +243,17 @@ public class ConversationHistoryTest {
         app.close();app=null;launch();onView(withText(words(79))).check(matches(isDisplayed()));assertEquals("지켜야 하는 초안",store.load("history-account").draft);assertEquals(0,posts.get());screenshot("android-history-reopened-latest");
     }
     static int awaitScrollSettled(java.util.function.IntSupplier scrollY,java.util.function.LongSupplier clock,java.util.function.LongConsumer sleeper){
-        throw new UnsupportedOperationException("not implemented");
+        long start=clock.getAsLong();int last=scrollY.getAsInt(),run=1;
+        while(run<3){
+            long elapsed=clock.getAsLong()-start;if(elapsed>=5000)throw new AssertionError("scroll did not settle");
+            sleeper.accept(Math.min(16,5000-elapsed));
+            if(clock.getAsLong()-start>=5000)throw new AssertionError("scroll did not settle");
+            int next=scrollY.getAsInt();run=next==last?run+1:1;last=next;
+        }
+        return last;
+    }
+    private void awaitScrollSettled(){
+        awaitScrollSettled(()->{AtomicInteger y=new AtomicInteger();app.onActivity(a->y.set(scrollIn(a.getWindow().getDecorView()).getScrollY()));return y.get();},SystemClock::elapsedRealtime,ms->{try{Thread.sleep(ms);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}});
     }
     // TC-0099
     @Test public void delayedRolloverKeepsEarlierReadingUntilExplicitLatest()throws Exception{
@@ -255,7 +265,7 @@ public class ConversationHistoryTest {
             assertHoldHealthy();fail("unreleased hold must fail the test");
         }
         refreshPhase="earlier_reading_swipes";
-        onView(withContentDescription("대화 기록")).perform(swipeDown(),swipeDown(),swipeDown());Reading kept=reading();assertNotEquals(words(79),kept.text());
+        onView(withContentDescription("대화 기록")).perform(swipeDown(),swipeDown(),swipeDown());awaitScrollSettled();Reading kept=reading();assertNotEquals(words(79),kept.text());
         assertHoldHealthy();refreshPhase="release_rollover";
         reply.set(snapshot(2,81,2));release.countDown();ready();assertEquals(2,store.load("history-account").revision);assertEquals(80,store.load("history-account").messages.length());assertReading(kept);
         onView(withText("최신 메시지")).check(matches(isCompletelyDisplayed())).perform(click());onView(withText(words(81))).check(matches(isDisplayed()));
