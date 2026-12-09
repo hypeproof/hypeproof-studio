@@ -615,7 +615,7 @@ private struct VoiceInventory: @unchecked Sendable {
     /// External events for the journeys; each goes through the real entry points above.
     func deliverFixtureSynthesisEOF() { guard NativeJourneyFixture.heldPlayback else { return }; synthesisEnded() }
     func deliverFixtureStaleFinal() {
-        guard NativeJourneyFixture.heldPlayback, let prior = fixturePriorToken else { return }
+        guard NativeJourneyFixture.staleFinalEvents, let prior = fixturePriorToken else { return }
         receiveTranscript("Stale final from the earlier request", isFinal: true, token: prior)
     }
     func deliverFixtureCandidate(_ text: String) {

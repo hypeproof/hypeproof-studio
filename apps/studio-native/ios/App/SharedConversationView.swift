@@ -302,9 +302,11 @@ struct SharedConversationView: View {
                 if NativeJourneyFixture.heldPlayback {
                     settingsButton("Deliver playback completion") { leaveSettings(for: .finishPlayback) }.accessibilityIdentifier("nativePlaybackFinish")
                     settingsButton("Deliver synthesis EOF") { leaveSettings(for: .synthesisEOF) }.accessibilityIdentifier("nativeSynthesisEOF")
-                    settingsButton("Deliver stale final") { leaveSettings(for: .staleFinal) }.accessibilityIdentifier("nativeStaleFinal")
                     settingsButton("Deliver empty candidate") { leaveSettings(for: .emptyCandidate) }.accessibilityIdentifier("nativeEmptyCandidate")
                     settingsButton("Deliver backchannel candidate") { leaveSettings(for: .backchannelCandidate) }.accessibilityIdentifier("nativeBackchannelCandidate")
+                }
+                if NativeJourneyFixture.staleFinalEvents {
+                    settingsButton("Deliver stale final") { leaveSettings(for: .staleFinal) }.accessibilityIdentifier("nativeStaleFinal")
                 }
                 if NativeJourneyFixture.periodicVoice {
                     settingsButton("Deliver second speech result") { leaveSettings(for: .finishSecondSpeech) }.accessibilityIdentifier("nativeSecondSpeechFinish")

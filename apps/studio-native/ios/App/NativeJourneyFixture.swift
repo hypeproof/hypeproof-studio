@@ -84,6 +84,8 @@ import UserNotifications
     static var queuedVoice: Bool { enabled && JourneyConfiguration.scenario == "queued-voice" }
     static var realPlayback: Bool { enabled && JourneyConfiguration.scenario == "voice-playback-real" }
     static var heldPlayback: Bool { enabled && JourneyConfiguration.scenario == "voice-playback-held" }
+    /// Journeys that may deliver a late final from the earlier recognition request.
+    static var staleFinalEvents: Bool { heldPlayback || (enabled && JourneyConfiguration.scenario == "voice-answer") }
     /// Real-synthesis path whose voice list returns only after the playback deadline (#4432).
     nonisolated static var slowVoiceInventory: Bool { enabled && JourneyConfiguration.scenario == "voice-inventory-slow" }
     static var periodicVoice: Bool { enabled && JourneyConfiguration.scenario == "voice-periodic-poll" }
