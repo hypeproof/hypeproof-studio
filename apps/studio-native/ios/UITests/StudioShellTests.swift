@@ -794,7 +794,11 @@ final class StudioJourneyTests: XCTestCase {
     /// Delivers one external voice event to the real controller through its DEBUG settings entry.
     @MainActor private func deliverVoiceFixture(_ app: XCUIApplication, _ id: String) {
         app.buttons["conversationSettings"].tap()
-        let button = app.buttons[id]; enabled(button); button.tap()
+        let button = app.buttons[id]
+        // The settings list is lazy: bring the row on screen with real swipes, bounded.
+        var swipes = 0
+        while !(button.exists && button.isHittable) && swipes < 4 { app.windows.firstMatch.swipeUp(); swipes += 1 }
+        enabled(button); button.tap()
     }
     @MainActor private func timelineLines(_ app: XCUIApplication, _ event: String) -> Int {
         ((diagnostic("nativeVoiceTimeline", in: app).value as? String) ?? "").split(separator: "\n")
@@ -805,11 +809,12 @@ final class StudioJourneyTests: XCTestCase {
         let app = launch("voice-playback-held"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap(); answer(app)
         waitForVoiceEvent("playbackStarted", in: app)
+        let stoppedBefore = timelineLines(app, "stopped")
         deliverVoiceFixture(app, "nativeSynthesisEOF")
         waitForVoiceEvent("synthesisEOFWithoutPCM", in: app)
         XCTAssertEqual(timelineLines(app, "playbackFinished"), 0, "EOF alone must not complete playback.")
         XCTAssertEqual(timelineLines(app, "failed"), 0, "EOF must not go through fail().")
-        XCTAssertEqual(timelineLines(app, "stopped"), 0)
+        XCTAssertEqual(timelineLines(app, "stopped"), stoppedBefore, "EOF must not stop the turn.")
         XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The phase must not fall to idle.")
         XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
         // The turn is still speaking: the real playback completion is still accepted once.
