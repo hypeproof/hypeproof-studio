@@ -451,3 +451,35 @@ body.vscode-light .tw-works-drawer::backdrop, body.vscode-high-contrast-light .t
 @media (forced-colors: active) { .tw-temporary-band { border-color: CanvasText; background: Canvas; color: CanvasText; } }
 /* The classroom header row draws its buttons small; this control keeps the learner floors (14px text, 44px target). */
 .hps-actions .tw-temporary-open { font-size: var(--hp-font-caption); min-height: var(--hp-control-min); min-width: var(--hp-control-min); }
+/* Glass redesign: the task workspace floats translucent surfaces over a soft lime/forest glow. Fills, blur and the
+   backdrop come from the --hp-glass-* tokens (tokens.css); edges and highlights are the text role at low alpha and
+   the lime is the brand lime, so they follow the host theme. Borders that identify a control, the focus ring and
+   every elevation level are untouched, and no glass rule adds an outer shadow (CGP-DS-R-012): highlights are inset
+   1px lines. Everything is inside the --hp-glass switch, so high contrast, forced colors and
+   prefers-reduced-transparency keep the flat rules above. */
+@container style(--hp-glass: on) {
+  .tw-workspace {
+    --tw-glass-edge: color-mix(in srgb, var(--hp-text-primary-default) 14%, transparent);
+    --tw-glass-sheen: color-mix(in srgb, var(--hp-text-primary-default) 16%, transparent);
+    --tw-lime: var(--ds-c-studio-tokens-ink-12);
+    --tw-lime-ink: var(--ds-c-studio-tokens-ink-13);
+    --tw-lime-sheen: color-mix(in srgb, var(--tw-lime) 40%, var(--ds-c-studio-tokens-surface-70));
+    --tw-lime-fill: linear-gradient(135deg, color-mix(in srgb, var(--tw-lime) 65%, var(--ds-c-studio-tokens-surface-70)), var(--tw-lime) 50%, color-mix(in srgb, var(--tw-lime) 85%, var(--ds-c-studio-tokens-surface-68)));
+    background-image: var(--hp-glass-backdrop);
+  }
+  .tw-workspace .tw-conversation .hps-shell { background: transparent; }
+  .tw-rail, .tw-sources { background: var(--hp-glass-fill); backdrop-filter: var(--hp-glass-blur); }
+  .tw-rail { border-right-color: var(--tw-glass-edge); }
+  .tw-sources { border-left-color: var(--tw-glass-edge); }
+  /* The heading's own stacking context (backdrop-filter) must stay above the transcript, or its popovers slide under the message cards. */
+  .tw-heading { position: relative; z-index: 1; background: var(--hp-glass-fill-strong); backdrop-filter: var(--hp-glass-blur); box-shadow: inset 0 var(--ds-c-studio-taskworkspace-size-3) 0 var(--tw-glass-sheen); border-bottom-color: var(--tw-glass-edge); border-radius: 0 0 var(--hp-radius-16) var(--hp-radius-16); }
+  .tw-heading .tw-quiet { border-radius: var(--hp-radius-full); background: var(--hp-glass-fill); }
+  .tw-heading .tw-sources-toggle { padding-inline: var(--hp-space-4); }
+  .tw-home-tabs { gap: var(--hp-space-1); padding: var(--hp-space-1); border: var(--ds-c-studio-taskworkspace-size-3) solid var(--tw-glass-edge); border-radius: var(--hp-radius-full); background: var(--hp-glass-fill); box-shadow: inset 0 var(--ds-c-studio-taskworkspace-size-3) 0 var(--tw-glass-sheen); backdrop-filter: var(--hp-glass-blur); }
+  .tw-workspace .tw-home-tab { border-radius: var(--hp-radius-full); }
+  .tw-workspace .tw-home-tab[aria-selected="true"] { background-color: var(--tw-lime); background-image: var(--tw-lime-fill); color: var(--tw-lime-ink); border-bottom-color: transparent; box-shadow: inset 0 var(--ds-c-studio-taskworkspace-size-3) 0 var(--tw-lime-sheen); }
+  .tw-new { border-radius: var(--hp-radius-full); background: var(--hp-glass-fill); padding-inline: var(--hp-space-4); }
+  .tw-workspace .tw-search input { border-radius: var(--hp-radius-full); padding-inline: var(--hp-space-4); }
+  .tw-task { border-radius: var(--hp-radius-12); }
+  .tw-task[aria-current="page"] { background: var(--hp-glass-lime-soft); border-color: var(--hp-border-accent-default); }
+}
