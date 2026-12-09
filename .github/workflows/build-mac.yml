@@ -372,9 +372,11 @@ jobs:
 
       # Pinned Chalk extension (C-4, config/chalk-release.json). After both paths
       # join, so the cached base never carries Chalk and a reused base or release
-      # zip cannot keep an old copy. ship=false: no download; the step only removes
-      # a leftover. Mac only for now (Windows is not in this change).
-      - name: Install the pinned Chalk extension (ship=false removes only)
+      # zip cannot keep an old copy. ship=true: download the pinned vsix with the
+      # App token above, verify size, sha256 and version, then install it.
+      # ship=false: no download; the step only removes a leftover. Mac only for now
+      # (Windows is not in this change).
+      - name: Install the pinned Chalk extension (verified release vsix)
         shell: bash
         env:
           GH_TOKEN: ${{ steps.chalk_token.outputs.token }}
