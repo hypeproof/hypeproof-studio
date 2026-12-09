@@ -175,6 +175,8 @@ class DevLauncherTests(unittest.TestCase):
             self.assertNotIn('updateUrl', product)
             self.assertEqual((app/'HypeProof Studio.exe').read_bytes(), b'original signed shell')
             self.assertEqual(json.loads((root/'package.json').read_text())['name'], 'HypeProof Studio')
+            # Windows Safe Storage is per user-data directory, so the package stays untouched.
+            self.assertNotIn('productName', json.loads((root/'package.json').read_text()))
 
     def test_windows_inspection_is_scoped_and_fails_closed(self):
         with patch.object(dev.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as inspect:
@@ -258,6 +260,76 @@ class DevLauncherTests(unittest.TestCase):
 
             self.assertEqual(json.loads((root/'package.json').read_text())['name'],'HypeProof Studio')
             self.assertNotIn('updateUrl',json.loads((root/'product.json').read_text()))
+            # #4654 step 1: the copy's Electron name, and so its keychain item, is its own.
+            self.assertEqual(json.loads((root/'package.json').read_text())['productName'],'HypeProof Studio Dev')
+            self.assertEqual(dev.electron_app_name(app),'HypeProof Studio Dev')
+            self.assertEqual(dev.safe_storage_item(app),'HypeProof Studio Dev Safe Storage')
+
+    def test_safe_storage_item_follows_electron_name_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp)/'x.app'; root = app/'Contents/Resources/app'; root.mkdir(parents=True)
+            manifest = root/'package.json'
+            for content, expected in (({'name':'HypeProof Studio'}, 'HypeProof Studio Safe Storage'),
+                                      ({'name':'HypeProof Studio','productName':' Other '}, 'Other Safe Storage'),
+                                      ({'name':'HypeProof Studio','productName':''}, 'HypeProof Studio Safe Storage')):
+                manifest.write_text(json.dumps(content))
+                self.assertEqual(dev.safe_storage_item(app), expected)
+            manifest.write_text('{}')
+            with self.assertRaises(RuntimeError): dev.safe_storage_item(app)
+
+    def mac_fixture(self, root, base_package):
+        repo = root/'repo'; base = root/'installed.app'; state = root/'state'; state.mkdir()
+        source = repo/'extensions/hypeproof-chat'; source.mkdir(parents=True)
+        (source/'package.json').write_text('{"name":"hypeproof-chat"}', encoding='utf-8')
+        payload = base/'Contents/Resources/app'; shipped = payload/'extensions/hypeproof-chat'
+        (shipped/'dist').mkdir(parents=True); (shipped/'webview-ui/dist').mkdir(parents=True)
+        (payload/'product.json').write_text('{"nameShort":"HypeProof Studio"}', encoding='utf-8')
+        (payload/'package.json').write_text(json.dumps(base_package), encoding='utf-8')
+        (shipped/'package.json').write_text('{"name":"hypeproof-chat"}', encoding='utf-8')
+        (shipped/'dist/extension.js').write_text('official', encoding='utf-8')
+        (base/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleName':'HypeProof Studio','CFBundleExecutable':'HypeProof Studio','CFBundleIdentifier':'ai.hypeproof.studio'}))
+        self.init_repo(repo)
+        def build(repo, stage):
+            (stage/'webview').mkdir(parents=True, exist_ok=True)
+            (stage/'extension.js').write_text('current local source', encoding='utf-8')
+            (stage/'webview/index.html').write_text('current webview', encoding='utf-8')
+            return {}
+        calls = []
+        def run(args, **kwargs):
+            calls.append([str(a) for a in args])
+            if args[0] == '/usr/bin/ditto':
+                shutil.copytree(args[1], args[2], symlinks=True)
+        return repo, base, state, build, run, calls
+
+    def test_mac_prepare_records_own_safe_storage_and_keeps_installed_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, base, state, build, run, calls = self.mac_fixture(Path(tmp), {'name':'HypeProof Studio'})
+            original = dev.file_manifest(base)
+            with patch.object(dev, 'build', side_effect=build), patch.object(dev, 'app_running', return_value=False), \
+                 patch.object(dev, 'run', side_effect=run), patch('builtins.print'):
+                app = dev.prepare(repo, base, state, 'local', chalk='off')
+            receipt = json.loads((state/'receipt.json').read_text(encoding='utf-8'))
+            self.assertEqual(receipt['safe_storage_item'], 'HypeProof Studio Dev Safe Storage')
+            self.assertEqual(dev.safe_storage_item(app), receipt['safe_storage_item'])
+            self.assertEqual(dev.safe_storage_item(base), 'HypeProof Studio Safe Storage')
+            self.assertEqual(dev.file_manifest(base), original)
+            self.assertEqual(json.loads((app/'Contents/Resources/app/package.json').read_text())['name'], 'HypeProof Studio')
+            self.assertTrue(any(c[0] == 'codesign' for c in calls))
+
+    def test_mac_prepare_refuses_a_copy_that_would_share_the_installed_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Negative control: an installed app already named like the copy would share its item.
+            repo, base, state, build, run, calls = self.mac_fixture(Path(tmp), {'name':'HypeProof Studio','productName':'HypeProof Studio Dev'})
+            original = dev.file_manifest(base)
+            with patch.object(dev, 'build', side_effect=build), patch.object(dev, 'app_running', return_value=False), \
+                 patch.object(dev, 'run', side_effect=run), patch('builtins.print'):
+                with self.assertRaisesRegex(RuntimeError, 'installed app\'s keychain item "HypeProof Studio Dev Safe Storage"'):
+                    dev.prepare(repo, base, state, 'local', chalk='off')
+            self.assertFalse(any(c[0] == 'codesign' for c in calls))
+            self.assertEqual(list(state.glob('candidate-*')), [])
+            self.assertFalse((state/'HypeProof Studio Dev.app').exists())
+            self.assertFalse((state/'receipt.json').exists())
+            self.assertEqual(dev.file_manifest(base), original)
 
     def test_windows_account_protocol_is_unique_and_keeps_owned_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
