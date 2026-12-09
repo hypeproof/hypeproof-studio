@@ -3,10 +3,10 @@
   "repository": "hypeproof/hypeproof-chalk",
   "ship": true,
   "release": {
-    "tag": "chalk-v0.1.1",
-    "version": "0.1.1",
-    "asset": "hypeproof-chalk-0.1.1.vsix",
-    "sha256": "9fda27a840468b051612c2e8580b6d7d9dab556702338e971d370fb1fb2027f2",
-    "size": 345392
+    "tag": "chalk-v0.1.2",
+    "version": "0.1.2",
+    "asset": "hypeproof-chalk-0.1.2.vsix",
+    "sha256": "fe689170a218820f0713000d7d4b24a3352c609770de2728fcc588843497db59",
+    "size": 354046
   }
 }
