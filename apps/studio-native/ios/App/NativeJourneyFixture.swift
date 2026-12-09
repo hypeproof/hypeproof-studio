@@ -771,7 +771,7 @@ private final class JourneyStore: @unchecked Sendable {
             ]
             let assistantMessage: [String: Any] = [
                 "id": "answer-" + turn.id, "role": "assistant",
-                "content": JourneyConfiguration.scenario == "long-history" ? "Account \(historyAccount) answer \(index + 1). What would you like to try next? This saved reply stays with its own conversation." : (JourneyConfiguration.scenario == "voice-playback-real" ? "내일은 어떤 작은 일을 해 보고 싶나요?" : "What small change would make tomorrow better?"),
+                "content": JourneyConfiguration.scenario == "long-history" ? "Account \(historyAccount) answer \(index + 1). What would you like to try next? This saved reply stays with its own conversation." : (JourneyConfiguration.scenario == "voice-playback-real" ? "내일은 어떤 작은 일을 해 보고 싶나요?" : JourneyConfiguration.scenario == "copy-reply" ? "첫 줄\n둘째 줄" : "What small change would make tomorrow better?"),
                 "created_at": (index * 2 + 2 + failureOffset) * 1000,
             ]
             messages.append(userMessage)

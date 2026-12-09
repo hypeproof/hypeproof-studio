@@ -514,6 +514,8 @@ struct SharedConversationView: View {
                                 .accessibilityIdentifier("sharedReply")
                                 .accessibilityLabel("HP Studio의 답변. \(message.content)")
                                 .contextMenu {
+                                    Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
+                                        .accessibilityIdentifier("copyReply")
                                     // App Review 1.2 / AI content: report one AI reply through the existing feedback form.
                                     Button("이 답변 신고", systemImage: "flag") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                                         .accessibilityIdentifier("reportReply")
