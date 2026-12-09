@@ -42,6 +42,8 @@ final class ReflectionModel {
     ReflectionState state;
     boolean busy,signing,readOnly,brokenCredentials,guestReadOnly,stoppingResponse;
     String draft="",guestDraft="",error="",notice="";
+    /** A refused re-ask's message, kept on screen through the read that follows it. */
+    private String keptError="";
     ReflectionModel(Store store,NativeDeviceSignIn auth,NativeDeviceSignIn.Transport http,ExecutorService worker,Consumer<Runnable> ui,Runnable changed){this.store=store;this.auth=auth;this.http=http;this.worker=worker;this.ui=ui;this.changed=changed;}
     void restore(){
         try{guestDraft=store.loadGuestDraft();draft=guestDraft;}
@@ -232,7 +234,7 @@ final class ReflectionModel {
     });}
     private void request(String path,Map<String,String> body,boolean sending){
         if(closed||busy||credentials==null)return;
-        NativeDeviceSignIn.Credentials current=credentials;busy=true;long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error="";
+        NativeDeviceSignIn.Credentials current=credentials;busy=true;long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error=keptError;keptError="";
         final ResponseFlight flight=sending?new ResponseFlight(current,operation,state.request):null;
         responseFlight=flight;changed.run();
         worker.execute(()->{
@@ -259,6 +261,10 @@ final class ReflectionModel {
                         save(next->{if(next.status().equals("local")&&next.regen!=null&&next.regen.optString("id").equals(next.request.optString("id"))){next.request=null;next.regen=null;}else if(next.status().equals("local")){String submitted=next.request.getString("text");if(!next.draft.isEmpty()&&!next.draft.equals(submitted))throw new Exception("preserve_both");next.draft=submitted;next.request=null;}});
                     }
                     error=responseError(result);
+                    if(sending&&result.status()>=400&&result.status()<500&&state!=null&&state.regenerating()&&state.status().equals("local")&&save(ReflectionState::regenerateFailed)){
+                        // A refused re-ask may still be recorded by the service; read it so the next try uses its revision.
+                        keptError=error;refresh();
+                    }
                     changed.run();return;
                 }
                 try{JSONObject snapshot=new JSONObject(result.body());ReflectionState candidate=state.copy();candidate.apply(snapshot);if(save(next->next.apply(snapshot))){notice="같은 계정의 대화를 확인했어요.";if(state.request!=null&&state.status().equals("completed")&&Objects.equals(observedRequest,state.request.optString("id"))){observedRequest=null;observed.accept(NativeProductExperience.Kind.REFLECTION_ANSWERED);}}}

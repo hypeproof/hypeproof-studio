@@ -48,7 +48,7 @@ final class ReflectionState {
     boolean outstanding(){return Set.of("local","pending","running").contains(status());}
     /** Only a server-confirmed terminal failure can become a new draft. */
     String failedDraftText(){
-        if(!status().equals("failed"))return null;
+        if(!status().equals("failed")||regenerating())return null;
         String text=request.optString("text");
         return text.trim().isEmpty()||text.length()>4000||text.indexOf('\0')>=0?null:text;
     }
@@ -102,6 +102,13 @@ final class ReflectionState {
         if(n<2)return null;
         JSONObject question=v.getJSONObject(n-2),reply=v.getJSONObject(n-1);
         return question.getString("role").equals("user")&&reply.getString("role").equals("assistant")?new JSONObject[]{question,reply}:null;
+    }
+    /** The current request is a re-ask of the last question, not a new one. */
+    boolean regenerating(){return regen!=null&&request!=null&&regen.optString("id").equals(request.optString("id"));}
+    /** The service refused the re-ask: the shown reply stays, and 다시 답하기 can be tried again. */
+    void regenerateFailed()throws Exception{
+        if(!regenerating()||!status().equals("local"))throw new Exception("invalid_turn");
+        request.put("status","failed").put("updated_at",System.currentTimeMillis());
     }
     boolean canRegenerate(){
         try{

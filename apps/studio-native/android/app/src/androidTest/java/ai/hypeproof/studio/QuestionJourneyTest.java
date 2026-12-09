@@ -433,6 +433,10 @@ public class QuestionJourneyTest {
         onView(withId(R.id.regenerate)).perform(click());ready();drain();
         assertEquals(1,shown("질문 A"));assertEquals(1,shown("질문 B"));assertEquals(1,shown("내 생각의 답변 1"));assertEquals(1,shown("내 생각의 답변 2"));
         assertEquals(1,regenerateButtons());
+        // The refusal stays on screen, and a refused re-ask is not offered back as a draft.
+        assertEquals(1,shown("AI 이용 상태를 확인하지 못했어요. 잠시 뒤 다시 확인해 주세요. 보낸 이야기와 기록은 남아 있어요."));assertEquals(0,shown("입력란에 가져오기"));
+        app.close();app=ActivityScenario.launch(QuestionActivity.class);ready();drain();
+        assertEquals(1,shown("질문 B"));assertEquals(1,shown("내 생각의 답변 2"));assertEquals(1,regenerateButtons());assertEquals(3,submitted.size());
         denial.set(null);
         onView(withId(R.id.regenerate)).perform(click());ready();drain();
         assertEquals(1,shown("질문 A"));assertEquals(1,shown("질문 B"));assertEquals(1,shown("내 생각의 답변 1"));assertEquals(0,shown("내 생각의 답변 2"));assertEquals(1,shown("내 생각의 답변 4"));
