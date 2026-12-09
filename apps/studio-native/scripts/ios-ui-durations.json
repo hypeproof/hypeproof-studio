@@ -3,6 +3,7 @@
  "purpose": "Measured seconds per UI case, used by ios-ui-shards.py plan --durations to balance the regular shards by time (#4432 F21). A case missing here is placed by count; a key that is no longer declared is ignored and counted as stale in the plan.",
  "statistic": "median of the case's passed durations in the source runs; failed runs are left out",
  "refresh": "Re-measure when a shard runs much longer than the others or after many cases change: collect 'Test Case ... passed (N seconds)' from the latest main runs' shard logs and replace cases and source_runs.",
+ "estimated": "testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace and testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable (added by #4581, nightly set) have no measured run yet. Each holds 48.5, the median of the 32 measured StudioJourneyTests cases, until the next refresh replaces it.",
  "source_runs": [
   {
    "run": 45345206919,
@@ -25,6 +26,7 @@
   "HPStudioUITests/StudioJourneyTests/testBackgroundStopsCaptureAndPreservesUnsentDraftAcrossRelaunch": 65.1,
   "HPStudioUITests/StudioJourneyTests/testCancelLoginKeepsFirstThoughtWithoutExchangeOrSend": 36.9,
   "HPStudioUITests/StudioJourneyTests/testCancelledHistoryStillAllowsTheNextOrdinaryPoll": 29.9,
+  "HPStudioUITests/StudioJourneyTests/testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace": 48.5,
   "HPStudioUITests/StudioJourneyTests/testDictationEditsDraftThenSendGetsReplyWithoutDesktop": 68.1,
   "HPStudioUITests/StudioJourneyTests/testEightyMessageWindowFollowsNewTailWithoutInterruptingReading": 60.3,
   "HPStudioUITests/StudioJourneyTests/testEmptyRecognitionPreservesWordsRecoversWithinBudgetAndStopCancelsRetry": 30.1,
@@ -45,6 +47,7 @@
   "HPStudioUITests/StudioJourneyTests/testRealKoreanPlaybackCompletionReachesNextCaptureBoundary": 50.0,
   "HPStudioUITests/StudioJourneyTests/testRecordedFailureCannotReplaceExistingDraft": 42.2,
   "HPStudioUITests/StudioJourneyTests/testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID": 62.7,
+  "HPStudioUITests/StudioJourneyTests/testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable": 48.5,
   "HPStudioUITests/StudioJourneyTests/testSecondSpokenTurnSendsThroughQuietPeriodicHistoryAndStopKeepsTheNextDraft": 40.6,
   "HPStudioUITests/StudioJourneyTests/testSignInNetworkTimeoutIsNotPresentedAsExpiredLogin": 30.6,
   "HPStudioUITests/StudioJourneyTests/testSingleExplicitRetryQueuesBehindHeldPeriodicHistoryWithoutAutomaticReplay": 74.0,

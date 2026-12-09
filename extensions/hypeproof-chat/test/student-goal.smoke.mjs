@@ -346,6 +346,8 @@ function makeHost(context, profile, provider = proto) {
     applyPendingFundingSelection: proto.applyPendingFundingSelection,
     // CGP-SHELL-R-024 — postConfig asks the classroom settings-change line (no globalState here, so it draws none).
     observeLessonSettings: proto.observeLessonSettings,
+    // #4548 — the instructor-seat decision postConfig calls (extracted method). Harness wiring only; no assertion changed.
+    refreshInstructorSeat: proto.refreshInstructorSeat,
     ensureProfile: async () => profile,
     lastProfileFailure: null,
     refreshCrDirectorContext: async () => {},
@@ -367,6 +369,9 @@ function makeHost(context, profile, provider = proto) {
     // on the prototype, which this stand-in object does not inherit). Tips on, nothing stored.
     lessonTips: { forSeat() {}, on: () => true, write: () => undefined, currentSeat: "" },
     voiceSounds: { forSeat() {}, on: () => false, write: () => undefined, currentSeat: "" },
+    // CGP-SHELL-R-014 — postConfig tells the start page's 팁 보기 row when the seat changes (no listener here). Harness
+    // wiring only; no assertion changed.
+    emitLessonTipsChanged: proto.emitLessonTipsChanged,
     post: async (msg) => { posts.push(msg); return true; },
     handleSend: (...args) => effects.push(["runtime-send", ...args]),
     // Everything a completion, a step move or a record would go through. A goal save must reach none of them.

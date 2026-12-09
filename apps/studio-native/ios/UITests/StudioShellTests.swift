@@ -1353,6 +1353,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue((result["submitted_ids"] as? [String] ?? []).isEmpty, "Opening, restoring and switching history must not send an AI request.")
         try evidence("journey-history-entry-and-switch", app: app)
     }
+    // TC-0106
     @MainActor func testEightyMessageWindowFollowsNewTailWithoutInterruptingReading() throws {
         let app = launch("long-history", arguments: ["--journey-dark"]); signInToHistory(app)
         advanceRemoteHistory(app, revision: 82)
@@ -1366,7 +1367,9 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(previouslyVisible.contains { label in
             transcriptShows(app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch, in: app)
         }, "An already-visible passage must remain in the reading viewport.")
-        let latest = app.buttons["conversationLatest"]; enabled(latest); latest.tap()
+        let latest = app.buttons["conversationLatest"]; enabled(latest)
+        XCTAssertEqual(latest.label, "최신 메시지로", "The latest action needs an accessible label.")
+        latest.tap()
         waitForReply(42, in: app)
         XCTAssertFalse(latest.exists)
         // A deliberate new send, unlike a background refresh, follows its reply.
@@ -1383,6 +1386,36 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual((result["submitted_ids"] as? [String])?.count, 1)
         XCTAssertEqual(result["submitted_texts"] as? [String], ["My next question from this saved history"])
         try evidence("journey-history-rollover-and-reading", app: app)
+    }
+    // TC-0107
+    @MainActor func testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable() throws {
+        let app = launch("long-history", arguments: [
+            "--journey-reduce-motion", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
+        ])
+        signInToHistory(app)
+        readOlderHistory(app)
+        let input = field(app); input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let latest = app.buttons["conversationLatest"]; enabled(latest)
+        XCTAssertTrue(latest.isHittable, "The latest action must stay tappable with the keyboard and large text.")
+        XCTAssertLessThanOrEqual(latest.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        latest.tap()
+        waitForReply(40, in: app)
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(historyReply(40, in: app).isHittable || transcriptShows(historyReply(40, in: app), in: app),
+                      "The last message must be reachable above the keyboard.")
+        XCTAssertTrue((try trace(app)["submitted_ids"] as? [String] ?? []).isEmpty)
+    }
+    // TC-0108
+    @MainActor func testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace() throws {
+        let plain = launch("long-history", arguments: ["--journey-no-diagnostics"]); signInToHistory(plain)
+        XCTAssertFalse(plain.descendants(matching: .any).matching(identifier: "nativeJourneyTrace").firstMatch.exists)
+        let without = plain.scrollViews["conversationTimeline"].frame
+        plain.terminate()
+        let app = launch("long-history"); signInToHistory(app)
+        let with = app.scrollViews["conversationTimeline"].frame
+        XCTAssertEqual(with, without, "Diagnostics must not occupy conversation layout space.")
+        XCTAssertEqual(try trace(app)["history_window_messages"] as? Int, 80)
     }
     @MainActor private func assertSingleRecordedQuestion(_ words: String, in app: XCUIApplication) {
         let question = app.scrollViews["conversationTimeline"].staticTexts.matching(NSPredicate(format: "label == %@ OR label == %@", words, "내 메시지. " + words))
@@ -1435,6 +1468,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["failed_turns"] as? Int, 1); XCTAssertEqual(result["accepted_turns"] as? Int, 0)
         try evidence("journey-recorded-failure-collision", app: app)
     }
+    // TC-0109
     @MainActor func testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch() throws {
         let app = launch("access-denied"); signIn(app)
         let words = "Do not lose the reason this cannot send"
@@ -1546,13 +1580,25 @@ final class StudioJourneyTests: XCTestCase {
     /// `input.isEnabled && input.isHittable`, read once in the same order (isHittable only when enabled). When it is
     /// false, the two values it was decided from are attached (#4432 F21: run 45338232297 failed here and the log
     /// could not tell which half was false). The returned value is the one recorded; nothing is read twice.
-    @MainActor private func composerReachable(_ input: XCUIElement) -> Bool {
+    /// Only after the value is decided, and only when it is false, the field's snapshot frame, the window, the centre
+    /// point XCTest would use, whether a keyboard exists and the app hierarchy are attached (#4432: main runs 45828625133
+    /// and 45860675447 recorded `isHittable=false` with the field drawn and uncovered). No wait, tap or retry is added.
+    @MainActor private func composerReachable(_ input: XCUIElement, app: XCUIApplication) -> Bool {
         let enabled = input.isEnabled
         let hittable: Bool? = enabled ? input.isHittable : nil
         let reachable = enabled && hittable == true
         if !reachable {
-            let record = XCTAttachment(string: "isEnabled=\(enabled) isHittable=\(hittable.map { String($0) } ?? "not read (disabled)")")
+            let field: String
+            do {
+                let snapshot = try input.snapshot()
+                field = "frame=\(snapshot.frame) identifier=\(snapshot.identifier) type=\(snapshot.elementType.rawValue)"
+            } catch { field = "snapshot unavailable: \(error)" }
+            let centre = input.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).screenPoint
+            let record = XCTAttachment(string: "isEnabled=\(enabled) isHittable=\(hittable.map { String($0) } ?? "not read (disabled)")"
+                + "\n\(field) centre=\(centre) window=\(app.frame) keyboard=\(app.keyboards.firstMatch.exists)")
             record.name = "composer-reachability"; record.lifetime = .keepAlways; add(record)
+            let hierarchy = XCTAttachment(string: app.debugDescription)
+            hierarchy.name = "composer-reachability-hierarchy"; hierarchy.lifetime = .keepAlways; add(hierarchy)
         }
         return reachable
     }
@@ -1562,7 +1608,7 @@ final class StudioJourneyTests: XCTestCase {
         let dark = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'dark'"), object: diagnostic("nativeJourneyAppearance", in: app))
         XCTAssertEqual(XCTWaiter.wait(for: [dark], timeout: 5), .completed, "Observe the actual view environment, not just a launch preference.")
         let input = field(app)
-        XCTAssertTrue(composerReachable(input))
+        XCTAssertTrue(composerReachable(input, app: app))
         try evidence("journey-first-use-dark-large-text", app: app)
         let thought = "This is my first thought\nI have more to say\nI want to understand it\nAnd keep these words\nBefore I sign in"
         input.tap(); input.typeText(thought)

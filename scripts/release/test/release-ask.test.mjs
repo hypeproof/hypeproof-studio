@@ -79,3 +79,13 @@ test('first answer wins among release approvers; answers on an older head or by 
   // an approval of an older head is void
   assert.equal(decide({...base, releasePrs: [pr([{user: 'jayleekr', state: 'APPROVED', commit: 'b'.repeat(40)}])]}).allow, false);
 });
+
+test('askReason: a machine stall asks only after machineAskAfterHours, with its own reason', () => {
+  const headDate = '2026-11-16T00:00:00Z';
+  const at = h => Date.parse(headDate) + h * 3600 * 1000;
+  const ask = h => askReason({verdict: 'WAIT', headDate, now: at(h), askAfterHours: 6, machine: true, machineAskAfterHours: 24});
+  assert.equal(ask(6), null);
+  assert.equal(ask(23.9), null);
+  assert.equal(ask(24), 'machine_stalled');
+  assert.equal(askReason({verdict: 'FAIL', headDate, now: at(0), askAfterHours: 6, machine: true, machineAskAfterHours: 24}), 'fail');
+});

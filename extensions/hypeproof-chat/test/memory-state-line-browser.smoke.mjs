@@ -37,6 +37,47 @@ const rgb = v => v.match(/[\d.]+/g).map(Number);
 const contrast = (a, c) => { const x = lum(rgb(a)), y = lum(rgb(c)); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
 const bgOf = `e=>{let n=e;while(n){const c=getComputedStyle(n).backgroundColor;if(c&&!/rgba\\(0, 0, 0, 0\\)|transparent/.test(c))return c;n=n.parentElement;}return getComputedStyle(document.body).backgroundColor}`;
 
+// Named cases (TC-0304..TC-0309): each runs on the rows it covers below and must run at least once.
+const ran = new Map();
+const runCase = (name, fn) => { fn(); ran.set(name, (ran.get(name) || 0) + 1); };
+let forced0305 = false;
+const assertSpaceBeforeSeparator = (header, tag) => {
+  assert.ok(header.rendered.startsWith(`${MEMORY_STATE_LABEL} · `), `${tag}: the header reads "${MEMORY_STATE_LABEL} · " (${JSON.stringify(header.rendered)})`);
+  assert.match(header.rendered, /켜짐 · /, `${tag}: a space before the separator (${JSON.stringify(header.rendered)})`);
+  assert.doesNotMatch(header.rendered, /켜짐·/, `${tag}: 켜짐 and the separator are not glued`);
+  assert.ok(header.sepGap === 'wrapped' || header.sepGap > 1, `${tag}: a visible gap before the separator (${header.sepGap})`);
+};
+const assertScopeWordsWhole = (header, tag) => {
+  assert.deepEqual(header.words.map(w => w.w), ['·', ...MEMORY_SCOPE_HEADER.split(' ')], `${tag}: the scope words are drawn`);
+  for (const w of header.words) assert.ok(w.lines === 1 && w.inside, `${tag}: scope word "${w.w}" whole on one line, in view (${JSON.stringify(w)})`);
+};
+function test_tc_0304_temporary_header_at_480_keeps_space_before_separator(header, tag) {
+  assertSpaceBeforeSeparator(header, tag);
+}
+function test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words(header, tag) {
+  assertSpaceBeforeSeparator(header, tag);
+  assertScopeWordsWhole(header, tag);
+}
+function test_tc_0306_normal_header_keeps_state_and_scope_text(header, tag) {
+  assert.equal(header.state, `${MEMORY_STATE_LABEL} · ${MEMORY_SCOPE_HEADER}`, `${tag}: the normal header reads "AI 기억: 켜짐 · 이 작업 공간 안에서만"`);
+  assert.equal(header.state, 'AI 기억: 켜짐 · 이 작업 공간 안에서만', `${tag}: the normal header wording is unchanged`);
+  assert.match(header.rendered, /^AI 기억: 켜짐 · 이 작업 공간 안에서만/, `${tag}: the rendered normal header (${JSON.stringify(header.rendered)})`);
+}
+function test_tc_0307_settings_memory_line_unchanged(setting, tag) {
+  assert.equal(setting.text, 'AI 기억: 켜짐 · 이 작업 공간 안에서만 · .hypeproof/memory/', `${tag}: the settings memory line is unchanged`);
+}
+function test_tc_0308_temporary_header_label_and_tooltip_unchanged(header, tag) {
+  assert.equal(header.label, `${STATE} · ${MEMORY_TEMPORARY_NOTE} · ${MEMORY_FOLDER_LABEL} ${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}`, `${tag}: the accessible label`);
+  assert.equal(header.sentence, `${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}`, `${tag}: the accessible scope sentence`);
+  assert.equal(header.tip, `${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}`, `${tag}: the state tooltip`);
+  assert.equal(header.scopeTip, MEMORY_SCOPE_SENTENCE, `${tag}: the folder tooltip`);
+}
+function test_tc_0309_smoke_space_check_at_320_and_480(header, tag) {
+  assert.match(header.rendered, /켜짐 · /, `${tag}: rendered header matches /켜짐 · /`);
+  assert.doesNotMatch(header.rendered, /켜짐·/, `${tag}: rendered header does not match /켜짐·/`);
+  assertScopeWordsWhole(header, tag);
+}
+
 let states = 0;
 try {
   for (const [seat, dark, width, forcedColors, minor, temp = false] of [
@@ -45,6 +86,8 @@ try {
     // A "기록 없이 묻기" task (R-029) adds the no-write phrase: whole and overlapping nothing at the narrow widths.
     ['personal', true, 320, false, false, true], ['personal', false, 320, false, false, true], ['personal', true, 480, false, false, true], ['personal', false, 480, false, false, true],
     ['personal', true, 800, false, false, true], ['personal', false, 1420, false, false, true],
+    // TC-0305: 320px, dark theme with forced colours, in a temporary task.
+    ['personal', true, 320, true, false, true],
   ]) {
     const tag = `${seat}${temp ? '-temporary' : ''}-${width}-${dark ? 'dark' : 'light'}${forcedColors ? '-forced' : ''}${minor ? '-minor' : ''}`;
     const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
@@ -64,7 +107,11 @@ try {
       const scope=e.querySelector('.hps-memory-now-scope');const words=[];if(scope){const text=scope.textContent;let i=0;for(const w of text.split(/\\s+/)){if(!w)continue;const at=text.indexOf(w,i);i=at+w.length;const node=[...scope.childNodes].find(n=>n.nodeType===3&&n.textContent.includes(w));if(!node)continue;const off=node.textContent.indexOf(w);const g=document.createRange();g.setStart(node,off);g.setEnd(node,off+w.length);const rs=[...g.getClientRects()].filter(q=>q.width>0);const box=s.getBoundingClientRect();words.push({w,lines:new Set(rs.map(q=>Math.round(q.top))).size,inside:rs.every(q=>q.left>=box.left-.5&&q.right<=box.right+.5&&q.left>=0&&q.right<=innerWidth+.5)});}}
       const sr=e.querySelector('[data-testid=memory-scope-sentence]');const srText=sr?.textContent.trim();
       const tp=e.querySelector('.hps-memory-now-temp');const temp=tp?(()=>{const q=tp.getBoundingClientRect();const g=document.createRange();g.selectNodeContents(tp);const t=g.getBoundingClientRect();return {whole:tp.scrollWidth<=tp.clientWidth+1,inside:t.left>=0&&t.right<=innerWidth,height:t.height,lineHeight:parseFloat(getComputedStyle(tp).lineHeight)||parseFloat(getComputedStyle(tp).fontSize)*1.5}})():null;
-      return {temp,words,sentence:srText,srHidden:sr?getComputedStyle(sr).clipPath.includes('inset(50%'):null,scopeTip:e.querySelector('.hps-memory-now-folder')?.getAttribute('data-hp-tooltip'),out,overlap,label:e.textContent.replace(/\u00a0/g,' '),tip:s.getAttribute('data-hp-tooltip'),text:e.textContent.replace(/\u00a0/g,' '),state:s.textContent,whole:s.scrollWidth<=s.clientWidth+1&&r.width>0,inside:r.left>=0&&r.right<=innerWidth+.5,visible:r.width>0&&r.height>0&&getComputedStyle(s).visibility!=='hidden'&&!getComputedStyle(s).clipPath.includes('inset(50%'),
+      // TC-0304/0305: the rendered (not the DOM) text keeps the space between 켜짐 and the separator.
+      const rendered=s.innerText;const on=e.querySelector('.hps-memory-now-on');const sep=scope?(()=>{const g=document.createRange();g.setStart(scope.firstChild,0);g.setEnd(scope.firstChild,1);return g.getClientRects()[0]})():null;const onr=on?(()=>{const g=document.createRange();g.selectNodeContents(on);return g.getBoundingClientRect()})():null;
+      const sepGap=sep&&onr?(Math.abs(sep.top-onr.top)>2?'wrapped':sep.left-onr.right):null;
+      const overlapWith=others.filter(q=>q.left<r.right-.5&&q.right>r.left+.5&&q.top<r.bottom-.5&&q.bottom>r.top+.5).map(q=>[q.left,q.top,q.right,q.bottom].map(Math.round)).concat([...document.querySelectorAll('.hps-run-state')].map(x=>[x.className,x.textContent.slice(0,30)]));
+      return {overlapWith,stateBox:[r.left,r.top,r.right,r.bottom].map(Math.round),rendered,sepGap,temp,words,sentence:srText,srHidden:sr?getComputedStyle(sr).clipPath.includes('inset(50%'):null,scopeTip:e.querySelector('.hps-memory-now-folder')?.getAttribute('data-hp-tooltip'),out,overlap,label:e.textContent.replace(/\u00a0/g,' '),tip:s.getAttribute('data-hp-tooltip'),text:e.textContent.replace(/\u00a0/g,' '),state:s.textContent,whole:s.scrollWidth<=s.clientWidth+1&&r.width>0,inside:r.left>=0&&r.right<=innerWidth+.5,visible:r.width>0&&r.height>0&&getComputedStyle(s).visibility!=='hidden'&&!getComputedStyle(s).clipPath.includes('inset(50%'),
         font:parseFloat(c.fontSize),fg:c.color,bg:(${bgOf})(s),controls:e.querySelectorAll('button,input,select,textarea,[role=switch],[tabindex]').length,tab:e.tabIndex}})()`);
     if (seat === 'classroom') {
       assert.equal(header, null, `${tag}: no memory state on a seat without the store`);
@@ -79,9 +126,19 @@ try {
     assert.equal(header.scopeTip, MEMORY_SCOPE_SENTENCE, `${tag}: the folder's tooltip explains the scope too`);
     assert.deepEqual(header.words.map(w => w.w), ['·', ...MEMORY_SCOPE_HEADER.split(' ')], `${tag}: the scope words are drawn`);
     for (const w of header.words) assert.ok(w.lines === 1 && w.inside, `${tag}: scope word "${w.w}" whole on one line, in view (${JSON.stringify(w)})`);
+    if (temp) {
+      assert.match(header.rendered, /켜짐 · /, `${tag}: a space before the separator (${JSON.stringify(header.rendered)})`);
+      assert.doesNotMatch(header.rendered, /켜짐·/, `${tag}: 켜짐 and the separator are not glued`);
+      assert.ok(header.sepGap === 'wrapped' || header.sepGap > 1, `${tag}: a visible gap before the separator (${header.sepGap})`);
+      runCase('test_tc_0308_temporary_header_label_and_tooltip_unchanged', () => test_tc_0308_temporary_header_label_and_tooltip_unchanged(header, tag));
+      if (width === 480) runCase('test_tc_0304_temporary_header_at_480_keeps_space_before_separator', () => test_tc_0304_temporary_header_at_480_keeps_space_before_separator(header, tag));
+      if (width === 320 && dark && forcedColors) forced0305 = true;
+      if (width === 320 && dark) runCase('test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words', () => test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words(header, tag));
+      if (width === 320 || width === 480) runCase('test_tc_0309_smoke_space_check_at_320_and_480', () => test_tc_0309_smoke_space_check_at_320_and_480(header, tag));
+    } else runCase('test_tc_0306_normal_header_keeps_state_and_scope_text', () => test_tc_0306_normal_header_keeps_state_and_scope_text(header, tag));
     if (temp) assert.ok(header.temp && header.temp.whole && header.temp.inside && header.temp.height < header.temp.lineHeight * 1.5, `${tag}: the no-write phrase is one whole line in view (${JSON.stringify(header.temp)})`);
     else assert.equal(header.temp, null, `${tag}: no no-write phrase outside a temporary task`);
-    assert.equal(header.overlap, false, `${tag}: nothing in the header row overlaps the state words`);
+    assert.equal(header.overlap, false, `${tag}: nothing in the header row overlaps the state words (${JSON.stringify(header.overlapWith)} vs ${JSON.stringify(header.stateBox)})`);
     assert.equal(header.out, 0, `${tag}: every header control stays inside the window`);
     assert.equal(header.tip, temp ? `${MEMORY_SCOPE_SENTENCE} ${MEMORY_TEMPORARY_SENTENCE}` : MEMORY_SCOPE_SENTENCE, `${tag}: the tooltip explains the scope in one sentence (naming the folder)`);
     assert.equal(header.state, temp ? `${STATE} · ${MEMORY_TEMPORARY_NOTE}` : STATE, `${tag}: state and scope`);
@@ -99,6 +156,7 @@ try {
       return {text:e.textContent,font:parseFloat(c.fontSize),fg:c.color,bg:(${bgOf})(e),inside:r.left>=d.left-.5&&r.right<=d.right+.5,controls:e.querySelectorAll('button,input,select,textarea,[role=switch],[tabindex]').length,tag:e.tagName}})()`);
     assert.ok(setting, `${tag}: the settings dialog has the line`);
     assert.equal(setting.text, FULL, `${tag}: same words in settings`);
+    runCase('test_tc_0307_settings_memory_line_unchanged', () => test_tc_0307_settings_memory_line_unchanged(setting, tag));
     assert.equal(setting.tag, 'P', `${tag}: a paragraph, not a control`);
     assert.equal(setting.controls, 0);
     assert.ok(setting.font >= 14 && setting.inside, `${tag}: 14px and inside the dialog`);
@@ -165,5 +223,11 @@ try {
     if (r.lineWhole === false) assert.ok(r.folderW <= 1, `long-name-${width}: the folder yields before the activity line is cut (folder ${r.folderW}px)`);
     assert.deepEqual(r.overlaps, [], `long-name-${width}: no two heading items overlap`);
   }
+  for (const name of ['test_tc_0304_temporary_header_at_480_keeps_space_before_separator', 'test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words', 'test_tc_0306_normal_header_keeps_state_and_scope_text', 'test_tc_0307_settings_memory_line_unchanged', 'test_tc_0308_temporary_header_label_and_tooltip_unchanged', 'test_tc_0309_smoke_space_check_at_320_and_480']) {
+    assert.ok(ran.get(name) > 0, `${name} ran`);
+    console.log(`PASS ${name} (${ran.get(name)} rows)`);
+  }
+  assert.ok(forced0305 && ran.get('test_tc_0305_temporary_header_at_320_dark_and_forced_keeps_space_and_whole_scope_words') >= 2, 'TC-0305 ran on 320px dark, with and without forced colours');
+  assert.ok(ran.get('test_tc_0309_smoke_space_check_at_320_and_480') >= 4, 'TC-0309 ran at both 320px and 480px');
   console.log(`PASS memory state line: ${states} states (personal dark/light 1420/800/320, forced colours, minor; classroom none)`);
 } finally { await b.close(); }

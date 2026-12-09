@@ -197,9 +197,12 @@ const voiceHits = (text) => (text.match(VOICE_SYMBOL) ?? []).length;
   assert.ok(declared.length >= 6, `필드 추출이 실패했다: ${JSON.stringify(declared)}`);
   assert.deepEqual(
     declared,
-    ["elapsedTurn", "id", "role", "content", "createdAt", "toolMode", "tool", "citations", "images", "assistantName", "editOf", "activity", "retryOf", "visibleAttemptId", "chosenAttemptId"],
+    ["elapsedTurn", "stopped", "id", "role", "content", "createdAt", "toolMode", "tool", "citations", "images", "assistantName", "editOf", "activity", "retryOf", "visibleAttemptId", "chosenAttemptId"],
     "ChatMessage 필드가 늘었다/줄었다 — 음성이 기록 모양을 바꾸려 한다면 여기서 멈춰라",
   );
+  // REQ-0469: Stop on a text reply is a plain boolean on the text turn, never audio.
+  assert.match(block, /stopped\?: boolean;/);
+  assert.ok(persisted.every(message => message.stopped === undefined), 'a turn that ends without Stop never carries the stop flag');
   // CGP-CHAT-R-015: an observed live-view duration is text-turn evidence, never audio.
   assert.match(block, /elapsedTurn\?: \{ anchorId: string; ms: number; outcome: 'done' \| 'stopped' \};/);
   assert.ok(persisted.every(message => message.elapsedTurn === undefined), 'the existing host persistence path never invents a live-observer receipt');

@@ -7,6 +7,72 @@ import XCTest
 @testable import StudioCore
 final class ProductFeedbackTests: XCTestCase {
     @MainActor func testDurableSubmissionBoundaries() async throws { try await verifyProductFeedback() }
+
+    private func feedback(text: String = "질문", contact: String = "", phase: ProductFeedback.Phase = .draft) -> ProductFeedback {
+        var value = ProductFeedback(); value.text = text; value.contact = contact; value.phase = phase
+        return value
+    }
+
+    func test_tc_0065_text_limit_is_5000_utf16_units() throws {
+        _ = try feedback(text: String(repeating: "a", count: 5000)).request(version: "t", os: "t")
+        XCTAssertThrowsError(try feedback(text: String(repeating: "a", count: 5001)).request(version: "t", os: "t")) {
+            XCTAssertTrue($0 is StudioError)
+        }
+    }
+
+    func test_tc_0066_contact_limit_counts_emoji_as_two_units() throws {
+        _ = try feedback(contact: String(repeating: "😀", count: 100)).request(version: "t", os: "t")
+        XCTAssertThrowsError(try feedback(contact: String(repeating: "😀", count: 101)).request(version: "t", os: "t")) {
+            XCTAssertTrue($0 is StudioError)
+        }
+    }
+
+    func test_tc_0067_whitespace_only_text_is_rejected_and_text_is_trimmed() throws {
+        XCTAssertThrowsError(try feedback(text: "  \n ").request(version: "t", os: "t")) {
+            XCTAssertTrue($0 is StudioError)
+        }
+        let request = try feedback(text: " 질문 ").request(version: "t", os: "t")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["description"] as? String, "질문")
+    }
+
+    func test_tc_0068_non_draft_phase_is_rejected() {
+        for phase in [ProductFeedback.Phase.uncertain, .received] {
+            XCTAssertThrowsError(try feedback(phase: phase).request(version: "t", os: "t")) {
+                XCTAssertTrue($0 is StudioError)
+            }
+        }
+    }
+
+    @MainActor private func submit(reportID: String) async -> (ProductFeedbackController, Int) {
+        var calls = 0
+        let controller = ProductFeedbackController(load: { self.feedback() }, save: { _ in }, send: { _ in
+            calls += 1
+            return (Data(#"{"report_id":"\#(reportID)"}"#.utf8), 200)
+        })
+        await controller.submit(version: "t", os: "t")
+        await controller.submit(version: "t", os: "t")
+        return (controller, calls)
+    }
+
+    @MainActor func test_tc_0069_valid_receipt_is_received_and_invalid_stays_uncertain() async {
+        let (ok, okCalls) = await submit(reportID: "r-1_A")
+        XCTAssertEqual(ok.value.phase, .received)
+        XCTAssertEqual(ok.value.receipt, "r-1_A")
+        XCTAssertEqual(okCalls, 1)
+        let (bad, badCalls) = await submit(reportID: "r-한글")
+        XCTAssertEqual(bad.value.phase, .uncertain)
+        XCTAssertNil(bad.value.receipt)
+        XCTAssertEqual(badCalls, 1)
+    }
+
+    @MainActor func test_tc_0070_receipt_length_limit_is_128() async {
+        let (long, longCalls) = await submit(reportID: String(repeating: "a", count: 129))
+        XCTAssertEqual(long.value.phase, .uncertain)
+        XCTAssertEqual(longCalls, 1)
+        let (max, _) = await submit(reportID: String(repeating: "a", count: 128))
+        XCTAssertEqual(max.value.phase, .received)
+    }
 }
 #else
 // Also executable with Command Line Tools when the XCTest SDK is unavailable.

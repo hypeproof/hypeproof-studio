@@ -249,6 +249,12 @@ await t("H10 계약 턴이 humanWait 를 runLocalCoach 에 넘긴다", async () 
   assert.ok(src.includes("humanWait: input.humanWait,"), "contract turn passes its wait counter");
 });
 
+await t("H10 계약 턴이 humanWait 를 runLocalCoach 에 넘긴다", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/chatPanelProvider.ts", import.meta.url), "utf8");
+  assert.ok(src.includes("humanWait: input.humanWait,"), "contract turn passes its wait counter");
+});
+
 await t("H11 로컬 턴의 정지 문구는 코치 이름을 쓴다 (SDK 와 같은 stallNotice(coachName))", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../src/localRuntime/index.ts", import.meta.url), "utf8");

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { APPROVED_DIGEST, ENDPOINT, canonical, digest, loadApprovedPrice,
   validateApprovedPrice, publishApprovedPrice } from './publish-approved-usage-price.mjs';
 const price = await loadApprovedPrice();
@@ -67,9 +67,13 @@ test('missing, oversized, malformed or altered success response cannot pass', as
   }
 });
 
+// deploy-worker.yml, the last Service workflow here, was removed on 2026-12-03.
 test('Studio no longer deploys or publishes: the price step moved to hypeproof-service release:deploy', async () => {
-  const workflow = await readFile(new URL('../.github/workflows/deploy-worker.yml', import.meta.url), 'utf8');
-  const steps = workflow.replace(/^\s*#.*$/gm, '');
-  assert.doesNotMatch(steps, /wrangler|CLOUDFLARE_API_TOKEN|publish-approved-usage-price|HPS_USAGE_APPROVED_PRICE_DIGESTS|d1 execute/);
-  assert.match(workflow, /npm run release:deploy/);
+  const dir = new URL('../.github/workflows/', import.meta.url);
+  const names = (await readdir(dir)).filter(name => /\.ya?ml$/.test(name));
+  assert.ok(names.length > 0, 'workflows were read');
+  for (const name of names) {
+    const steps = (await readFile(new URL(name, dir), 'utf8')).replace(/^\s*#.*$/gm, '');
+    assert.doesNotMatch(steps, /publish-approved-usage-price|HPS_USAGE_APPROVED_PRICE_DIGESTS/, name);
+  }
 });

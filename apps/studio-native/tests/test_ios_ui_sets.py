@@ -73,13 +73,13 @@ def planned(doc):
 
 
 class KnownAnswer(unittest.TestCase):
-    def test_gate_is_the_eleven_known_cases_nightly_the_other_57_and_together_all_68(self):
+    def test_gate_is_the_eleven_known_cases_nightly_the_other_59_and_together_all_70(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
-        self.assertEqual(len(declared()), 68)
+        self.assertEqual(len(declared()), 70)
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
         self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (11, 11))
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
-        self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (57, 57))
+        self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (59, 59))
         self.assertEqual(set(planned(gate)) & set(planned(nightly)), set())
         self.assertEqual(set(planned(gate)) | set(planned(nightly)), declared())
         # Each plan excludes exactly the other set; the system browser case moved to the nightly set.
@@ -123,6 +123,24 @@ class KnownAnswer(unittest.TestCase):
         doc = real_plan('nightly', shard_count(NIGHTLY_WORKFLOW) - 1)
         self.assertGreater(max(BEFORE_FIRST_TEST_MIN + row['estimated_seconds'] / 60 for row in doc['shards']),
                            JOB_LIMIT_MIN - MARGIN_MIN)
+
+
+class JourneyNames(unittest.TestCase):
+    """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
+    MARKED = {'TC-0106': 'testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
+              'TC-0107': 'testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable',
+              'TC-0108': 'testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace',
+              'TC-0109': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch'}
+
+    def test_every_journey_is_camel_case_and_each_case_marker_sits_directly_above_its_func(self):
+        lines = [line for source in sorted((NATIVE / 'ios/UITests').glob('*.swift'))
+                 for line in source.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([line for line in lines if re.search(r'func\s+test_', line)], [])
+        for case, name in self.MARKED.items():
+            with self.subTest(case=case):
+                above = [lines[i - 1].strip() for i, line in enumerate(lines) if re.search(rf'func\s+{name}\(', line)]
+                self.assertEqual(above, [f'// {case}'])
+                self.assertTrue(any(c.endswith('/' + name) for c in declared()))
 
 
 class SetFile(unittest.TestCase):

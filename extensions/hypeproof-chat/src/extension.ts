@@ -1,4 +1,5 @@
 import { registerMobileConversation } from "./mobileConversationHost";
+import { activateAfterReturn } from './returnActivation';
 import type { MobileConversation } from "./mobileConversation";
 import { registerAutomationHost } from "./automationHost";
 import { registerCompanionWorkspace } from "./companionWorkspaceHost";
@@ -61,6 +62,8 @@ import { localRuntimeConfig } from "./localRuntime";
 import {
   scheduleUpdateChecks,
   checkForUpdates,
+  publicUpdatesEnabled,
+  mirrorRefusalStore,
   runUpdate,
   installStagedUpdate,
   autoUpdateEnabled,
@@ -349,6 +352,8 @@ export async function activate(context: vscode.ExtensionContext) {
   );
   context.subscriptions.push(...chalkContract.register());
   provider.attachChalkContract(chalkContract);
+  // #4548 — a completed rehearsal return activates the instructor Chalk surface once, without a chat view.
+  void activateAfterReturn(provider, seatOutcome).catch(() => undefined);
   const perfTrace = new PerfTraceController({ context, seatAllowed: () => provider.perfTraceSeatAllowed(), getProfileId: () => provider.getProfileId(), onState: (state) => provider.postPerfTraceState(state) });
   provider.perfTraceObserver = (msg) => perfTrace.observe(msg);
   provider.perfTracePanel = { state: () => perfTrace.state, stop: (id) => perfTrace.stopFromPanel(id) };
@@ -860,7 +865,12 @@ export async function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("hypeproof-chat.checkForUpdates", async () => {
       try {
         const current = currentBundleVersion();
-        const info = await checkForUpdates(current);
+        // A hand-started check tries the member mirror once even after a remembered refusal.
+        const info = await checkForUpdates(current, {
+          publicUpdates: publicUpdatesEnabled(),
+          manual: true,
+          refusal: mirrorRefusalStore(context.globalState),
+        });
         if (info.available) {
           provider.setAvailableUpdate({
             version: info.version,
@@ -904,7 +914,10 @@ export async function activate(context: vscode.ExtensionContext) {
       try {
         // Re-fetch to be safe (the stored banner state might be stale).
         const current = currentBundleVersion();
-        const info = await checkForUpdates(current);
+        const info = await checkForUpdates(current, {
+          publicUpdates: publicUpdatesEnabled(),
+          refusal: mirrorRefusalStore(context.globalState),
+        });
         if (!info.available) {
           provider.setAvailableUpdate(null);
           vscode.window.showInformationMessage("최신 버전이라 업데이트 안 해도 됩니다.");

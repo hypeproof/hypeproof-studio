@@ -19,12 +19,16 @@ for (const message of trialEnd) {
   assert.notEqual(errorBannerPresentation(message).icon, '🔌', `trial end never reads as connection loss: ${message}`);
 }
 
-// Negative controls: real network / timeout failures keep the connection frame.
+// A timeout now has its own title (UX W5, owner decision); it is no longer the connection frame.
+for (const message of ['요청 시간이 초과되었어요. 네트워크를 확인하고 다시 보내 주세요.', 'Request timed out']) {
+  assert.notDeepEqual(errorBannerPresentation(message), CONNECTION, `a timeout is not a lost connection: ${message}`);
+  assert.equal(errorBannerPresentation(message).title, '응답이 너무 오래 걸렸어요. 다시 보내 주세요', message);
+}
+
+// Negative controls: real network failures keep the connection frame.
 const connection = [
   '서버에 연결하지 못했어요. 인터넷 연결을 확인해주세요. 🌐',
-  '요청 시간이 초과되었어요. 네트워크를 확인하고 다시 보내 주세요.',
   '네트워크 오류: fetch failed',
-  'Request timed out',
   'stream interrupted',
 ];
 for (const message of connection) {

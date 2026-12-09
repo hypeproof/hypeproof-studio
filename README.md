@@ -182,7 +182,7 @@ Studio's tests and dev scripts use it through the pinned
 
 `VSCodium/vscodium` → `jayleekr/vscodium` (fork; `hps/main` carries brand patches)
 → submodule pointer bump in this repo (deliberate, reviewed) → tagged release.
-Releases are automated (`build-mac.yml`, `build-windows.yml`, `mirror-release.yml`). Upstream sync is still manual — `.github/workflows/upstream-sync.yml` is a placeholder.
+Releases are automated (`build-mac.yml`, `build-windows.yml`, `mirror-release.yml`). Upstream sync is still manual; there is no upstream-sync workflow.
 
 ## Contributing
 
