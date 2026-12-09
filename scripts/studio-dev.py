@@ -28,6 +28,12 @@ REPO = Path(__file__).resolve().parents[1]
 FORMAT = 'hps-studio-dev/1'
 SOURCE_SCOPES = ['extensions/hypeproof-chat', 'scripts/studio-dev.py', 'scripts/studio-dev-vendor.mjs', 'config/service-packages.json']
 DEV_APP_NAME = 'HypeProof Studio Dev'
+# One bundle identifier for every worktree's copy (#4654 step 2), so a copy signed with the
+# local development certificate keeps the same designated requirement across builds and
+# worktrees. Data folder, application name and URL scheme stay per worktree.
+DEV_BUNDLE_ID = 'ai.hypeproof.studio.dev'
+DEV_SIGNING_IDENTITY = 'HypeProof Studio Dev Signing'
+IDENTITY_LINE = re.compile(r'^\s*\d+\)\s+([0-9A-F]{40})\s+"(.*)"(?:\s+\(.*\))?\s*$')
 
 
 def run(args, **kwargs):
@@ -212,6 +218,43 @@ def require_own_safe_storage(candidate, base):
     return own
 
 
+def signing_identity():
+    """Return the SHA-1 of the one local code-signing identity with the configured name, or None.
+
+    `security find-identity -p codesigning` lists identities only; it reads no key or secret.
+    The same identity can appear in more than one section of the listing, so hashes are
+    deduplicated. Two different identities with the name stop preparation.
+    """
+    name = os.environ.get('HPS_DEV_SIGNING_IDENTITY') or DEV_SIGNING_IDENTITY
+    try:
+        listing = run(['security', 'find-identity', '-p', 'codesigning'], capture_output=True, text=True, encoding='utf-8')
+    except (OSError, subprocess.CalledProcessError):
+        raise RuntimeError('Could not list code-signing identities (security find-identity). Candidate not applied.') from None
+    found = set()
+    for line in (listing.stdout or '').splitlines():
+        match = IDENTITY_LINE.match(line)
+        if match and match.group(2) == name:
+            found.add(match.group(1))
+    if len(found) > 1:
+        raise RuntimeError(f'{len(found)} code-signing identities are named "{name}". Keep one. Candidate not applied.')
+    return found.pop() if found else None
+
+
+def sign_copy(candidate):
+    """Sign the candidate copy, never the installed app, and describe how it was signed."""
+    identity = signing_identity()
+    if identity is None:
+        print(f'NOTE: no "{os.environ.get("HPS_DEV_SIGNING_IDENTITY") or DEV_SIGNING_IDENTITY}" code-signing identity; '
+              'signing ad hoc, so the keychain asks again after each build.', flush=True)
+    run(['codesign', '--force', '--deep', '--sign', identity or '-', candidate])
+    run(['codesign', '--verify', '--deep', candidate])
+    shown = run(['codesign', '-d', '-r-', candidate], capture_output=True, text=True, encoding='utf-8')
+    requirement = next((line.split('=>', 1)[1].strip() for line in ((shown.stdout or '') + (shown.stderr or '')).splitlines()
+                        if line.startswith('designated =>')), None)
+    return {'mode': 'identity' if identity else 'adhoc', 'identity_sha1': identity,
+            'designated_requirement': requirement}
+
+
 def configure_copy(app, identifier, account_preview=False):
     root = app_resources(app)
     product_path = root / 'product.json'
@@ -240,7 +283,7 @@ def configure_copy(app, identifier, account_preview=False):
     data = plistlib.loads(info.read_bytes())
     # Keep CFBundleName, executable and package.json name: Electron locates its
     # shipped Helper apps by that name. Changing it causes a fatal launch error.
-    data['CFBundleIdentifier'] = product['darwinBundleIdentifier']
+    data['CFBundleIdentifier'] = DEV_BUNDLE_ID
     data['CFBundleDisplayName'] = 'HypeProof Studio Dev'
     if account_preview:
         data['CFBundleURLTypes'] = [{'CFBundleURLName': product['darwinBundleIdentifier'], 'CFBundleURLSchemes': [product['urlProtocol']]}]
@@ -548,8 +591,13 @@ def prepare(repo, base, state, service, account_preview=False, chalk='auto', no_
         except Exception:
             shutil.rmtree(candidate, ignore_errors=True)
             raise
-        run(['codesign', '--force', '--deep', '--sign', '-', candidate])
-        run(['codesign', '--verify', '--deep', candidate])
+        try:
+            signing = sign_copy(candidate)
+        except Exception:
+            shutil.rmtree(candidate, ignore_errors=True)
+            raise
+    else:
+        signing = None
     chalk_entry = None
     try:
         if chalk_plan is not None:
@@ -589,7 +637,7 @@ def prepare(repo, base, state, service, account_preview=False, chalk='auto', no_
                'branch': branch, 'app': str(app), 'platform': platform.system(),
                'service': service, 'official_app_unchanged': True, 'extension_sha256': sha(app_resources(app) / 'extensions/hypeproof-chat/dist/extension.js'),
                'sdk_vendor': metadata.get('hps_sdk_vendor'), 'chalk': chalk_entry,
-               'safe_storage_item': keychain_item,
+               'safe_storage_item': keychain_item, 'signing': signing,
                'previous_app': str(kept_backup) if kept_backup else None, 'prepared_at': time.time()}
     (state / 'receipt.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
     print(json.dumps(receipt, ensure_ascii=False, indent=2), flush=True)
