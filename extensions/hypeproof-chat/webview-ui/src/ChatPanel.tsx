@@ -82,6 +82,7 @@ import { EffortControl } from './EffortControl';
 import { ModelControl } from './ModelControl';
 import { ChatPreferences } from './ChatPreferences';
 import { MemorySettingsList } from './MemorySettingsList';
+import { TendenciesSettings } from './TendenciesSettings';
 import { ShortcutSheet, useShortcutSheetKey } from './ShortcutSheet';
 import { useChatKeys } from './chatKeys';
 import { NicknameSetting } from './NicknameSetting';
@@ -2913,6 +2914,8 @@ export function ChatPanel(props: Props) {
         {/* CGP-KNOW-D-023 — "AI가 기억하는 것": the memory items of this activity (one store with the 내 작품 기억 view).
             Mounted while the dialog is open, so each opening reads the store fresh; nothing on a seat without the store. */}
         {preferencesOpen && <MemorySettingsList onOpenTask={taskId => { setPreferencesOpen(false); setPreferencesUsage(false); postToHost({ type: 'taskSelect', id: taskId }); }} />}
+        {/* REQ-0647 — 'Studio가 배운 나의 대화 방식': see, correct, pause and erase response tendencies; nothing without an account. */}
+        {preferencesOpen && <TendenciesSettings />}
         {/* CGP-KNOW-R-028 — the open task's two memory switches (host-computed; absent without the store or in a temporary task). */}
         {config.taskMemory && <TaskMemorySwitches view={config.taskMemory} post={postToHost} />}
         {config.learnerNickname && <NicknameSetting key={config.activity?.id ?? ''} saved={config.learnerNickname.value} post={postToHost} />}

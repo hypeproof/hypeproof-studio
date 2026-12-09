@@ -26,7 +26,8 @@ import { runShowWhatIMade } from "./showWhatIMadeHost";
 import { captureShowPage } from "./showWhatIMade";
 import { runWorkExport } from "./workExportHost";
 import { heldSecretValues } from "./workExport";
-import { DATA_DELETION_COPY, dataDeletionOffered, readDeletionRequest, sendDeletionRequest } from "./dataDeletionRequest";
+import { runTendencies } from "./tendenciesClient";
+import { DATA_DELETION_COPY,dataDeletionOffered, readDeletionRequest, sendDeletionRequest } from "./dataDeletionRequest";
 import { ACCOUNT_SECRET_KEY } from "./accountSession";
 import { CREDENTIAL_KEY as CLASSROOM_OPS_CREDENTIAL_KEY } from "./classroomOpsHost";
 import { loadLedger, provenanceLedgerFile } from "./artifactProvenance";
@@ -9419,6 +9420,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "activityTrashRequest": await this.postActivityTrash(); return;
       case "activityTrashAction": await this.runActivityTrashAction(msg); return;
       case "activityMemoryRequest": await this.postActivityMemory(); return;
+      case "tendencies": void this.handleTendencies(msg.requestId, msg.action, msg.patch); return;
       case "memoryWriteUndo": await this.runMemoryWriteUndo(msg); return;
       case "taskMemorySet": await this.setTaskMemory(msg); return;
       case "activityMemoryAction": await this.runActivityMemoryAction(msg); return;
@@ -12016,6 +12018,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     } finally {
       await turnBrowser.release();
     }
+  }
+
+  /**
+   * REQ-0647..0650 — read, correct, pause or erase the person's response tendencies with the account session.
+   * Codes and numbers only; nothing from the answer or the request is logged. A seat without an account gets
+   * `unavailable`, and the webview draws nothing.
+   */
+  private async handleTendencies(requestId: string, action: import("./tendenciesClient").TendenciesAction, patch: unknown): Promise<void> {
+    const accounts = this.reflectionAccounts;
+    const reply: import("./tendenciesClient").TendenciesReply = accounts && typeof requestId === "string" && ["load", "patch", "delete"].includes(action)
+      ? await runTendencies((method, body) => accounts.tendenciesRequest(method, body), action, patch)
+      : { state: "unavailable" };
+    void this.post({ type: "tendenciesState", requestId, action, reply });
   }
 
   private dataDeletionSending = false;

@@ -3,6 +3,7 @@
 // Run: node scripts/run-tsx-tests.mjs tendencies-settings
 import { act as reactAct, createElement } from "react";
 import { click, mountPoint } from "./fixtures/mini-dom.mjs";
+import "./fixtures/posted-bridge.mjs";
 import { createRoot } from "react-dom/client";
 import { TendenciesSettings } from "../webview-ui/src/TendenciesSettings";
 
