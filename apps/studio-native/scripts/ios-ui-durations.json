@@ -39,6 +39,8 @@
   "HPStudioUITests/StudioJourneyTests/testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice": 70.3,
   "HPStudioUITests/StudioJourneyTests/testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords": 66.0,
   "HPStudioUITests/StudioJourneyTests/testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch": 51.5,
+  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard": 40.0,
+  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu": 19.8,
   "HPStudioUITests/StudioJourneyTests/testMemberInboxKeepsDraftAndReconcilesUncertainChoiceWithoutResend": 72.9,
   "HPStudioUITests/StudioJourneyTests/testOrdinaryAccountDoesNotShowMemberApprovalEntry": 21.2,
   "HPStudioUITests/StudioJourneyTests/testPersonalQuestionReadyAndSendWhileDesktopListIsHeld": 49.9,
