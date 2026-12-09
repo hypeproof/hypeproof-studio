@@ -337,6 +337,23 @@ public class ConversationHistoryTest {
         app.onActivity(a->{TextView bubble=replyBubble(text);range[0]=bubble.getSelectionStart();range[1]=bubble.getSelectionEnd();});
         return range;
     }
+    /** Watches the reply's selection popup; the platform fills in its own items before it asks this callback. */
+    private AtomicBoolean watchCopyInPopup(String text){
+        AtomicBoolean copy=new AtomicBoolean();
+        app.onActivity(a->replyBubble(text).setCustomSelectionActionModeCallback(new ActionMode.Callback(){
+            public boolean onCreateActionMode(ActionMode mode,Menu menu){if(menu.findItem(android.R.id.copy)!=null)copy.set(true);return true;}
+            public boolean onPrepareActionMode(ActionMode mode,Menu menu){if(menu.findItem(android.R.id.copy)!=null)copy.set(true);return false;}
+            public boolean onActionItemClicked(ActionMode mode,MenuItem item){return false;}
+            public void onDestroyActionMode(ActionMode mode){}
+        }));
+        return copy;
+    }
+    /** The popup may open after an async smart selection; wait for it so it never opens on a closing screen. */
+    private void awaitCopyInPopup(AtomicBoolean copy)throws Exception{
+        for(int i=0;i<200&&!copy.get();i++){Thread.sleep(50);InstrumentationRegistry.getInstrumentation().waitForIdleSync();}
+        assertTrue("selection popup offers copy",copy.get());
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
     // TC-0121
     @Test public void coachReplyOnChatScreenIsTextSelectable()throws Exception{
         launchWithLastReply("안녕하세요 학생");
@@ -363,15 +380,18 @@ public class ConversationHistoryTest {
     }
     // TC-0108
     @Test public void longPressOnShortReplyShowsCopyInPopup()throws Exception{
-        launchWithLastReply("hello");
+        launchWithLastReply("hello");AtomicBoolean copy=watchCopyInPopup("hello");
         onView(withText("hello")).perform(longPressVisibleTop());
+        awaitCopyInPopup(copy);
         int[] range=selectionOf("hello");assertTrue(range[0]>=0&&range[0]<range[1]);
     }
     // TC-0109
     @Test public void longPressOnTopOfTallReplyShowsCopyInPopup()throws Exception{
         String text=tallReply();launchWithLastReply(text);scrollReplyTopToViewport(text);
         onView(withText(text)).check((v,e)->{if(e!=null)throw e;Rect r=new Rect();assertTrue(v.getGlobalVisibleRect(r));assertTrue("reply is taller than what is visible",v.getHeight()>r.height());});
+        AtomicBoolean copy=watchCopyInPopup(text);
         onView(withText(text)).perform(longPressVisibleTop());
+        awaitCopyInPopup(copy);
         int[] range=selectionOf(text);assertTrue(range[0]>=0&&range[0]<range[1]);
     }
     // TC-0110
