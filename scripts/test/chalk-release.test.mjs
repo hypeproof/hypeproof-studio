@@ -135,7 +135,7 @@ test('the committed pin is well formed and ships nothing yet', async () => {
   const pin = await loadManifest(join(root, 'config/chalk-release.json'));
   assert.equal(pin.ship, false);
   assert.equal(pin.repository, 'hypeproof/hypeproof-chalk');
-  assert.equal(pin.version, '0.1.0');
+  assert.equal(pin.version, '0.1.1');
 });
 
 // ── install + post-build check 8c, with a synthetic app and a pre-verified cache (no network) ──
