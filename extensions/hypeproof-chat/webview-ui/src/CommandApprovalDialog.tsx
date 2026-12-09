@@ -1,5 +1,5 @@
 import {useEffect,useRef,type CSSProperties} from 'react';
-import {commandApprovalPurposeText,compactDestructiveNote,COMPACT_DESTRUCTIVE_TITLE,type CommandApprovalPrompt,type CommandApprovalChoice} from '../../src/commandApprovalPrompt';
+import {commandApprovalPurposeText,describeCommand,compactDestructiveNote,COMPACT_DESTRUCTIVE_TITLE,type CommandApprovalPrompt,type CommandApprovalChoice} from '../../src/commandApprovalPrompt';
 import {TASK_COMMAND_ALLOW_LABEL} from '../../src/taskCommandAllow';
 import {normalizeTextSize} from '../../src/textSize';
 import {useDialogFocus} from './dialogFocus';
@@ -10,7 +10,7 @@ import './writeApprovalDialog.css';
 const visible = (value:string) => value.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/g,ch=>`\\u${ch.charCodeAt(0).toString(16).padStart(4,'0')}`);
 export function CommandApprovalDialog({prompt,onAnswer,textSize,compact=false}:{prompt:CommandApprovalPrompt;onAnswer:(id:string,choice:CommandApprovalChoice)=>void;textSize?:unknown;/** ux.coach_layout compact: calmer wording only. */compact?:boolean}) {
   const dialog=useRef<HTMLDialogElement>(null),answered=useRef(false),composing=useRef(false);
-  const initial=prompt.destructive?'[data-command-deny]':'[data-command-allow]';
+  const initial='[data-command-deny]';
   const finish=(choice:CommandApprovalChoice)=>{if(answered.current)return;answered.current=true;finishModal(dialog.current,()=>onAnswer(prompt.id,choice));};
   useDialogFocus(dialog,{open:true,kind:'modal',initialFocus:initial});
   useEffect(()=>{const node=dialog.current;node?.showModal();node?.querySelector<HTMLButtonElement>(initial)?.focus();return()=>node?.close();},[]);
@@ -19,10 +19,11 @@ export function CommandApprovalDialog({prompt,onAnswer,textSize,compact=false}:{
     onKeyDownCapture={e=>{if(imeComposing(e,composing.current)){e.stopPropagation();return;}if(e.key==='Escape'){e.preventDefault();e.stopPropagation();finish('deny');}}}>
     <h2 id="command-approval-purpose">{compact&&prompt.purpose==='destructive'?COMPACT_DESTRUCTIVE_TITLE:commandApprovalPurposeText(prompt.purpose)}</h2>
     <pre className="hps-command-code" tabIndex={0} aria-label="실행할 명령"><code>{'$ '+visible(prompt.command)}</code></pre>
+    <p className="hps-command-describes" data-command-describes>{describeCommand(prompt.command)}</p>
     {prompt.outward && <p className="hps-command-destination" data-command-destination>{prompt.outward.destinations.length ? `보내는 곳: ${prompt.outward.destinations.slice(0,5).map(visible).join(', ')}${prompt.outward.destinations.length>5?` 외 ${prompt.outward.destinations.length-5}곳`:''}` : '보내는 곳을 알 수 없어요'}</p>}
     {prompt.outward && <p className="hps-command-destination-note">{prompt.outward.remembers ? '허락하면 이 작업 폴더에서는 같은 곳으로 보낼 때 다시 묻지 않아요' : '보내는 곳을 알 수 없어서 다음에도 다시 물어요'}</p>}
     {prompt.destructive && (compact ? <p className="hps-command-warning hps-command-warning-compact">{compactDestructiveNote(prompt.command)}</p> : <p className="hps-command-warning">되돌릴 수 없어요</p>)}
-    <div className="hps-write-actions"><button type="button" data-command-deny onClick={()=>finish('deny')}>거절</button><button type="button" data-command-allow onClick={()=>finish('allow')}>허락</button>
-      {!prompt.destructive && prompt.rememberAllowed && <button type="button" onClick={()=>finish('remember')}>{TASK_COMMAND_ALLOW_LABEL}</button>}</div>
+    <div className="hps-write-actions"><button type="button" data-command-deny data-weight="primary" onClick={()=>finish('deny')}>거절</button><button type="button" data-command-allow data-weight="quiet" onClick={()=>finish('allow')}>허락</button>
+      {!prompt.destructive && prompt.rememberAllowed && <button type="button" data-weight="quiet" onClick={()=>finish('remember')}>{TASK_COMMAND_ALLOW_LABEL}</button>}</div>
   </dialog>;
 }

@@ -19,6 +19,21 @@ export const commandApprovalPurposeText = (purpose: unknown): string =>
 export const commandApprovalPurposeFor = (payload: unknown, destructive: boolean): CommandApprovalPurpose =>
   typeof (payload as { command?: unknown } | null | undefined)?.command !== 'string' ? 'unrecognized' : destructive ? 'destructive' : 'shell';
 /**
+ * One plain line on what a command does. Read-only is claimed only for a short allowlist of known read-only commands
+ * run alone: no redirection (quoted or not), no -o/--output style flag, no pipe, chain or substitution. Everything else,
+ * including every unknown command, reads as may-change-files. Flags are not classified one by one.
+ */
+export const COMMAND_DESCRIPTION = { readOnly: '파일을 바꾸지 않고 읽기만 하는 명령이에요.', mayChange: '파일을 바꿀 수 있는 명령이에요.' } as const;
+const READ_ONLY_COMMANDS = new Set(['ls', 'cat', 'pwd', 'head', 'tail', 'wc', 'date', 'whoami', 'which']);
+export function describeCommand(command: unknown): string {
+  const text = typeof command === 'string' ? command.trim() : '';
+  const words = text.split(/\s+/);
+  if (!text || !READ_ONLY_COMMANDS.has(words[0])) return COMMAND_DESCRIPTION.mayChange;
+  if (/[<>|;&`$()\\\n\r]/.test(text)) return COMMAND_DESCRIPTION.mayChange;
+  if (words.some(w => /^-o/i.test(w) || /^--out/i.test(w))) return COMMAND_DESCRIPTION.mayChange;
+  return COMMAND_DESCRIPTION.readOnly;
+}
+/**
  * Compact coach layout only (`ux.coach_layout: 'compact'`): the destructive prompt reads as a calm question plus one
  * small line on when the command can be risky. Wording only: the classification, the buttons and the approval
  * logic are untouched. The prompt carries no reason code (the classifier answers yes or no), so the line is chosen

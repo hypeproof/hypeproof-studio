@@ -586,9 +586,13 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
         XCTAssertFalse(app.buttons["복사"].exists, "복사 must not show before the long press.")
         reply.press(forDuration: 1.2)
-        let copy = app.buttons["복사"].firstMatch
-        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 복사 in its menu.")
-        XCTAssertTrue(copy.isHittable, "The person must be able to choose 복사.")
+        // copyReply is the menu action. A label query also matched the system edit
+        // menu's "복사", which existed before it could be chosen (runs 48290777159, 48299159646).
+        let copy = app.buttons["copyReply"].firstMatch
+        let choosable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "복사"),
+            object: copy)
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 복사.")
     }
     // TC-0276
     @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
@@ -599,8 +603,9 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
         XCTAssertEqual(reply.label, "HP Studio의 답변. 첫 줄\n둘째 줄")
         reply.press(forDuration: 1.2)
-        let copy = app.buttons["복사"].firstMatch
+        let copy = app.buttons["copyReply"].firstMatch
         XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 복사 in its menu.")
+        XCTAssertEqual(copy.label, "복사")
         copy.tap()
         // The runner process may not read another app's pasteboard (Operation not authorized), so
         // paste what the app put on UIPasteboard.general into the composer and read it back.
