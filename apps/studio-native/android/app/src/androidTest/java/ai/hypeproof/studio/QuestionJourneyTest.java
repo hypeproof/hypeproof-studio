@@ -335,10 +335,14 @@ public class QuestionJourneyTest {
         return conversation(submitted,()->denial);
     }
     private VoiceFixture conversation(java.util.List<String> submitted,java.util.function.Supplier<String> denial)throws Exception{
+        return conversation(submitted,denial,new JSONArray());
+    }
+    /** Like the service, answers with only the most recent 80 rows of the whole transcript, which starts with {@code earlier}. */
+    private VoiceFixture conversation(java.util.List<String> submitted,java.util.function.Supplier<String> denial,JSONArray earlier)throws Exception{
         ReflectionStorage store=new ReflectionStorage(context);
         store.saveCredentials(new NativeDeviceSignIn.Credentials("test-account","test-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
         store.save(new ReflectionState("test-account"));
-        JSONArray messages=new JSONArray();JSONObject[] turn={null};long[] revision={0};
+        JSONArray messages=new JSONArray(earlier.toString());JSONObject[] turn={null};long[] revision={0};
         QuestionActivity.testTransport=(path,body,bearer,cancel)->{
             NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
             if(accountRead!=null)return accountRead;
@@ -358,7 +362,8 @@ public class QuestionJourneyTest {
                     messages.put(new JSONObject().put("id","answer-"+id).put("role","assistant").put("content","내 생각의 답변 "+submitted.size()).put("created_at",1001+revision[0]));
                     turn[0]=new JSONObject().put("id",id).put("text",text).put("status","completed").put("created_at",1000).put("updated_at",1001);revision[0]++;
                 }else assertEquals("/me/reflection",path);
-                return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",revision[0]).put("messages",new JSONArray(messages.toString())).put("turn",turn[0]==null?JSONObject.NULL:new JSONObject(turn[0].toString())).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
+                JSONArray recent=new JSONArray();for(int i=Math.max(0,messages.length()-80);i<messages.length();i++)recent.put(new JSONObject(messages.getJSONObject(i).toString()));
+                return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",revision[0]).put("messages",recent).put("turn",turn[0]==null?JSONObject.NULL:new JSONObject(turn[0].toString())).put("has_earlier",messages.length()>80),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
             }
         };
         app=ActivityScenario.launch(QuestionActivity.class);ready();VoiceFixture voice=new VoiceFixture();app.onActivity(a->voice.install(a));return voice;
@@ -378,6 +383,17 @@ public class QuestionJourneyTest {
         if(v instanceof android.widget.TextView&&v.getVisibility()==android.view.View.VISIBLE&&text.equals(((android.widget.TextView)v).getText().toString()))n++;
         if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)n+=countText(g.getChildAt(i),text);}
         return n;
+    }
+    /** The words of every question and reply bubble on screen, top to bottom. */
+    private static List<String> transcript(){
+        List<String> out=new ArrayList<>();
+        onView(withId(android.R.id.content)).check((v,e)->{if(e!=null)throw e;collectBubbles((android.view.View)v,out);});
+        return out;
+    }
+    private static void collectBubbles(android.view.View v,List<String> out){
+        if(v.getVisibility()!=android.view.View.VISIBLE)return;
+        if(v.getTag() instanceof List&&v instanceof android.view.ViewGroup&&((android.view.ViewGroup)v).getChildAt(0) instanceof android.widget.TextView){out.add(((android.widget.TextView)((android.view.ViewGroup)v).getChildAt(0)).getText().toString());return;}
+        if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)collectBubbles(g.getChildAt(i),out);}
     }
     private static int regenerateButtons(){
         int[] count={0};
@@ -414,16 +430,46 @@ public class QuestionJourneyTest {
     @Test public void newReplyReplacesTheLastReplyAndKeepsEarlierTurns()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());conversation(submitted,()->null);
         askTyped("질문 A");askTyped("질문 B");
+        assertEquals(List.of("질문 A","내 생각의 답변 1","질문 B","내 생각의 답변 2"),transcript());
         onView(withId(R.id.regenerate)).perform(click());ready();drain();
+        assertEquals(List.of("질문 A","내 생각의 답변 1","질문 B","내 생각의 답변 3"),transcript());
         assertEquals(1,shown("질문 A"));assertEquals(1,shown("내 생각의 답변 1"));assertEquals(1,shown("질문 B"));
         assertEquals(0,shown("내 생각의 답변 2"));assertEquals(1,shown("내 생각의 답변 3"));assertEquals(1,regenerateButtons());
         // Polling and a restart read the server transcript again and must not bring the old reply or a duplicate question back.
         UiSync.openMenu();onView(withText("대화 다시 확인")).perform(click());ready();drain();
+        assertEquals(List.of("질문 A","내 생각의 답변 1","질문 B","내 생각의 답변 3"),transcript());
         app.close();app=ActivityScenario.launch(QuestionActivity.class);ready();drain();
+        assertEquals(List.of("질문 A","내 생각의 답변 1","질문 B","내 생각의 답변 3"),transcript());
         assertEquals(1,shown("질문 A"));assertEquals(1,shown("질문 B"));assertEquals(0,shown("내 생각의 답변 2"));assertEquals(1,shown("내 생각의 답변 3"));assertEquals(1,regenerateButtons());
         // Regenerating again still replaces the one visible reply.
         onView(withId(R.id.regenerate)).perform(click());ready();drain();
+        assertEquals(List.of("질문 A","내 생각의 답변 1","질문 B","내 생각의 답변 4"),transcript());
         assertEquals(1,shown("질문 B"));assertEquals(0,shown("내 생각의 답변 3"));assertEquals(1,shown("내 생각의 답변 4"));assertEquals(1,shown("내 생각의 답변 1"));
+    }
+    @Test public void regenerateInAFullRecentWindowKeepsEveryEarlierTurnInOrder()throws Exception{
+        // 80 rows on screen: the most the service sends. Each re-ask pushes the oldest rows out of its window.
+        JSONArray earlier=new JSONArray();List<String> expected=new ArrayList<>();
+        for(int i=1;i<=40;i++){
+            earlier.put(new JSONObject().put("id","earlier-q-"+i).put("role","user").put("content","이전 질문 "+i).put("created_at",i*2));
+            earlier.put(new JSONObject().put("id","earlier-a-"+i).put("role","assistant").put("content","이전 답변 "+i).put("created_at",i*2+1));
+            expected.add("이전 질문 "+i);expected.add("이전 답변 "+i);
+        }
+        java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());conversation(submitted,()->null,earlier);drain();
+        assertEquals(expected,transcript());assertEquals(1,regenerateButtons());
+        for(int n=1;n<=3;n++){
+            onView(withId(R.id.regenerate)).perform(click());ready();drain();
+            assertEquals(n,submitted.size());
+            expected.set(79,"내 생각의 답변 "+n);
+            assertEquals(expected,transcript());assertEquals(1,regenerateButtons());
+        }
+        UiSync.openMenu();onView(withText("대화 다시 확인")).perform(click());ready();drain();
+        assertEquals(expected,transcript());
+        app.close();app=ActivityScenario.launch(QuestionActivity.class);ready();drain();
+        assertEquals(expected,transcript());assertEquals(1,regenerateButtons());
+        // A new question after the re-asks still pushes rows out as usual, and the turns before it stay in order.
+        askTyped("질문 C");
+        List<String> after=new ArrayList<>(expected.subList(2,80));after.add("질문 C");after.add("내 생각의 답변 4");
+        assertEquals(after,transcript());
     }
     @Test public void failedRegenerateKeepsEarlierTurnsAndALaterRetryReplacesTheReply()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());

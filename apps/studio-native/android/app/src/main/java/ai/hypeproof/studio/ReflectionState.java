@@ -17,6 +17,8 @@ final class ReflectionState {
     JSONArray hidden=new JSONArray();
     /** The re-ask in flight: its repeated question id and the reply it will replace. */
     JSONObject regen;
+    /** Earlier rows this device already showed that the server's recent window pushed out only because hidden rows still take room in it. */
+    JSONArray kept=new JSONArray();
     ReflectionState(String account) throws Exception {if(!account.matches("[A-Za-z0-9_-]{1,128}"))throw new Exception("invalid_account");this.account=account;}
     ReflectionState(String account,String encoded) throws Exception {
         this(account);JSONObject v=new JSONObject(encoded);
@@ -26,11 +28,12 @@ final class ReflectionState {
         request=v.isNull("request")?null:v.getJSONObject("request");validateRequest(request,true);
         JSONArray h=v.optJSONArray("hidden");if(h!=null){for(int i=0;i<h.length();i++)if(!h.getString(i).matches("[A-Za-z0-9._:-]{1,128}"))throw new Exception("invalid_cache");hidden=h;}
         JSONObject r=v.optJSONObject("regen");if(r!=null){id(r,"id");id(r,"replaces");regen=r;}
+        JSONArray k=v.optJSONArray("kept");if(k!=null){validateMessages(k);kept=k;}
     }
     static String decode(byte[] bytes) throws Exception {return java.nio.charset.StandardCharsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString();}
     static byte[] encode(String value) throws Exception {java.nio.ByteBuffer buffer=java.nio.charset.StandardCharsets.UTF_8.newEncoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).encode(java.nio.CharBuffer.wrap(value));byte[] bytes=new byte[buffer.remaining()];buffer.get(bytes);return bytes;}
     ReflectionState copy() throws Exception {return new ReflectionState(account,json().toString());}
-    JSONObject json() throws Exception {return new JSONObject().put("version",1).put("account",account).put("revision",revision).put("draft",draft).put("opening",opening).put("hint",hint).put("messages",messages).put("has_earlier",earlier).put("request",request==null?JSONObject.NULL:request).put("hidden",hidden).put("regen",regen==null?JSONObject.NULL:regen);}
+    JSONObject json() throws Exception {return new JSONObject().put("version",1).put("account",account).put("revision",revision).put("draft",draft).put("opening",opening).put("hint",hint).put("messages",messages).put("has_earlier",earlier).put("request",request==null?JSONObject.NULL:request).put("hidden",hidden).put("regen",regen==null?JSONObject.NULL:regen).put("kept",kept);}
     static String string(JSONObject v,String key,int limit) throws Exception {Object s=v.get(key);if(!(s instanceof String)||((String)s).length()>limit||((String)s).indexOf('\0')>=0)throw new Exception("invalid_response");return (String)s;}
     static long integer(JSONObject v,String key) throws Exception {Object n=v.get(key);if(!(n instanceof Number)||!Double.isFinite(((Number)n).doubleValue())||((Number)n).doubleValue()!=((Number)n).longValue()||((Number)n).longValue()<0||((Number)n).doubleValue()>9007199254740991d)throw new Exception("invalid_response");return ((Number)n).longValue();}
     private static boolean bool(JSONObject v,String key) throws Exception {if(!(v.get(key) instanceof Boolean))throw new Exception("invalid_response");return v.getBoolean(key);}
@@ -75,8 +78,24 @@ final class ReflectionState {
         boolean acknowledged=request!=null&&request.optString("id").equals(reply.optString("acknowledged_id"));
         if(request!=null)for(int i=0;i<transcript.length();i++){JSONObject m=transcript.getJSONObject(i);if(request.optString("id").equals(m.getString("id"))&&"user".equals(m.getString("role"))&&request.optString("text").equals(m.getString("content")))acknowledged=true;}
         if(!status().equals("local")||(turn!=null&&request.optString("id").equals(turn.optString("id")))||acknowledged)request=turn;
+        JSONArray before=new JSONArray();for(int i=0;i<kept.length();i++)before.put(kept.get(i));for(int i=0;i<messages.length();i++)before.put(messages.get(i));
         messages=transcript;revision=next;opening=nextOpening;hint=nextHint;earlier=nextEarlier;
-        settleRegen();
+        settleRegen();keepPushedOut(before);
+    }
+    private Set<String> hiddenIds()throws Exception{
+        Set<String> hide=new HashSet<>();for(int i=0;i<hidden.length();i++)hide.add(hidden.getString(i));
+        if(regen!=null)hide.add(regen.getString("id"));
+        return hide;
+    }
+    /** Keep as many earlier shown rows as the window spends on hidden rows, so a re-ask never drops earlier turns from this screen. */
+    private void keepPushedOut(JSONArray before)throws Exception{
+        Set<String> hide=hiddenIds(),inWindow=new HashSet<>();int room=0;
+        for(int i=0;i<messages.length();i++){String id=messages.getJSONObject(i).getString("id");inWindow.add(id);if(hide.contains(id))room++;}
+        int start=-1;
+        if(messages.length()>0){String first=messages.getJSONObject(0).getString("id");for(int i=0;i<before.length();i++)if(before.getJSONObject(i).getString("id").equals(first)){start=i;break;}}
+        LinkedList<JSONObject> out=new LinkedList<>();
+        for(int i=start-1;i>=0&&out.size()<room;i--){JSONObject m=before.getJSONObject(i);String id=m.getString("id");if(!hide.contains(id)&&!inWindow.contains(id))out.addFirst(m);}
+        kept=new JSONArray(out);
     }
     private int indexOf(String id,String role)throws Exception{
         for(int i=0;i<messages.length();i++){JSONObject m=messages.getJSONObject(i);if(m.getString("id").equals(id)&&m.getString("role").equals(role))return i;}
@@ -88,11 +107,11 @@ final class ReflectionState {
         int at=indexOf(regen.getString("id"),"user");
         if(at>=0&&at+1<messages.length()&&messages.getJSONObject(at+1).getString("role").equals("assistant")){hidden.put(regen.getString("id")).put(regen.getString("replaces"));regen=null;}
     }
-    /** What this device shows: the transcript without the replaced reply and the repeated question. */
+    /** What this device shows: kept earlier rows, then the transcript without the replaced reply and the repeated question. */
     JSONArray visibleMessages()throws Exception{
-        Set<String> hide=new HashSet<>();for(int i=0;i<hidden.length();i++)hide.add(hidden.getString(i));
-        if(regen!=null)hide.add(regen.getString("id"));
+        Set<String> hide=hiddenIds();
         JSONArray out=new JSONArray();
+        for(int i=0;i<kept.length();i++)out.put(kept.getJSONObject(i));
         for(int i=0;i<messages.length();i++){JSONObject m=messages.getJSONObject(i);if(!hide.contains(m.getString("id")))out.put(m);}
         return out;
     }
