@@ -46,7 +46,7 @@ test('test_tc_0043_start_guides_lab_login_and_never_asks_for_an_instructor_code'
 // TC-0044
 test('test_tc_0044_every_emphasised_button_name_is_a_button_on_the_linked_page', () => {
   const section = sectionOf(start, '2.');
-  assert.deepEqual(linkedPages(section), ['/authoring']);
+  assert.deepEqual(linkedPages(section), ['/authoring', '/manage']);
   const names = strongs(section);
   for (const must of ['수업 설정 불러오기', '새 강의 만들기', '초안 저장', '저장한 초안을 리허설 후보로 고정', '통과한 후보를 수업 버전으로 확정'])
     assert.ok(names.includes(must), must + ' 가 강조돼 있다');
