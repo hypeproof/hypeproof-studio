@@ -9,7 +9,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { onHostMessage, postToHost } from './vscode';
 import { LENGTH_CODES, TENDENCIES_COPY as COPY, TENDENCY_LABELS, TONE_CODES, type TendenciesAction, type TendencyItem } from '../../src/tendenciesClient';
-import './tendencies.css';
+// No stylesheet of its own: the layout reuses the sibling memory list's settings classes (chatDetails.css), so
+// shared chat styles and the stylesheet bundle stay exactly as they are.
 
 type Patch = { length?: string; tone?: string; learning?: 'on' | 'off' };
 interface Data { items: TendencyItem[]; learning: 'on' | 'off' }
@@ -61,15 +62,15 @@ export function TendenciesSettings() {
   useEffect(() => { if (confirming) cancelRef.current?.focus(); }, [confirming]);
 
   if (!data) return null;
-  const options = (table: Record<string, string>, key: 'length' | 'tone', current: string) => <div className="hps-tend-choices" role="group" aria-label={`${TENDENCY_LABELS[key]} ${COPY.correct}`}>
+  const options = (table: Record<string, string>, key: 'length' | 'tone', current: string) => <div className="hps-tend-choices hps-memory-settings-meta" role="group" aria-label={`${TENDENCY_LABELS[key]} ${COPY.correct}`}>
     {Object.entries(table).map(([code, label]) => <button key={code} type="button" aria-pressed={label === current} disabled={busy}
       onClick={() => send('patch', { [key]: code })}>{label}</button>)}
   </div>;
-  return <section className="hps-tend" aria-labelledby="hps-tend-entry">
+  return <section className="hps-tend hps-memory-settings" aria-labelledby="hps-tend-entry">
     <button type="button" id="hps-tend-entry" className="hps-all-settings hps-tend-entry" aria-expanded={opened} onClick={() => setOpened(!opened)}>{COPY.entry}</button>
-    {opened && <div className="hps-tend-body">
-      {data.items.length === 0 ? <p className="hps-tend-empty">{COPY.empty}</p>
-        : <ul className="hps-tend-list" aria-label={COPY.entry}>{data.items.map(item => <li key={item.key}>
+    {opened && <div className="hps-tend-body hps-memory-settings">
+      {data.items.length === 0 ? <p className="hps-tend-empty hps-memory-settings-empty">{COPY.empty}</p>
+        : <ul className="hps-tend-list hps-memory-settings-list" aria-label={COPY.entry}>{data.items.map(item => <li key={item.key} className="hps-memory-settings-meta">
           <span className="hps-tend-label">{TENDENCY_LABELS[item.key as keyof typeof TENDENCY_LABELS]}</span>
           <span className="hps-tend-value">{item.value}</span>
           {item.key === 'length' && options(LENGTH_CODES, 'length', item.value)}
@@ -77,14 +78,14 @@ export function TendenciesSettings() {
         </li>)}</ul>}
       <button type="button" role="switch" className="hps-tend-pause" aria-checked={data.learning === 'off'} disabled={busy}
         onClick={() => send('patch', { learning: data.learning === 'off' ? 'on' : 'off' })}>{COPY.pause}</button>
-      {error && <p role="alert" className="hps-tend-error">{error}</p>}
-      <p role="status" className="hps-tend-note">{notice}</p>
+      {error && <p role="alert" className="hps-tend-error hps-memory-settings-note">{error}</p>}
+      <p role="status" className="hps-tend-note hps-memory-settings-note">{notice}</p>
       {!confirming && <button type="button" className="hps-tend-erase-all" disabled={busy} onClick={() => setConfirming(true)}>{COPY.eraseAll}</button>}
       {confirming && <div className="hps-tend-confirm" role="group" aria-labelledby="hps-tend-confirm-text">
-        <p id="hps-tend-confirm-text">{COPY.eraseConfirm}</p>
-        <div className="hps-tend-actions">
+        <p id="hps-tend-confirm-text" className="hps-memory-settings-note">{COPY.eraseConfirm}</p>
+        <div className="hps-tend-actions hps-memory-settings-actions">
           <button type="button" ref={cancelRef} disabled={busy} onClick={() => setConfirming(false)}>{COPY.cancel}</button>
-          <button type="button" className="hps-tend-erase" disabled={busy} onClick={() => send('delete')}>{COPY.erase}</button>
+          <button type="button" className="hps-tend-erase hps-memory-settings-danger"disabled={busy} onClick={() => send('delete')}>{COPY.erase}</button>
         </div>
       </div>}
     </div>}
