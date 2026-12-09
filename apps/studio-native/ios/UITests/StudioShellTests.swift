@@ -84,6 +84,9 @@ final class StudioShellTests: XCTestCase {
         reflection.tap()
         XCTAssertTrue(app.navigationBars["생각 정리"].waitForExistence(timeout: 5))
     }
+    // TC-0361
+    // TC-0362
+    // TC-0363
     @MainActor func testNativeCaptureConfirmAndRelaunch() {
         continueAfterFailure = false
         let app = studioApp(); app.launch()
@@ -97,18 +100,35 @@ final class StudioShellTests: XCTestCase {
         app.buttons["sendThought"].tap()
         XCTAssertTrue(app.staticTexts["A small change for local shops"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["openIntent"].tap()
-        let intent = app.textViews["intentInput"]; XCTAssertTrue(intent.waitForExistence(timeout: 5)); intent.tap(); intent.typeText("Observe one shop today")
+        let intent = app.textViews["intentInput"]; XCTAssertTrue(intent.waitForExistence(timeout: 5))
+        XCTAssertEqual(intent.label, "지금 내가 원하는 변화", "VoiceOver must hear what the intent field asks for.")
+        intent.tap(); intent.typeText("Observe one shop today")
         app.buttons["confirmIntent"].tap()
         XCTAssertTrue(app.staticTexts["Observe one shop today"].waitForExistence(timeout: 5))
         openReflection(in: app)
         let observation = editable("reflection-observation", in: app)
-        XCTAssertTrue(observation.waitForExistence(timeout: 5)); observation.tap(); observation.typeText("Two customers waited outside")
+        XCTAssertTrue(observation.waitForExistence(timeout: 5))
+        XCTAssertEqual(observation.label, "직접 본 것은 무엇인가요?")
+        XCTAssertTrue(app.staticTexts["직접 본 것은 무엇인가요?"].exists)
+        observation.tap(); observation.typeText("Two customers waited outside")
         app.buttons["닫기"].tap()
         app.terminate(); app.launch(); openNotebook(app)
         XCTAssertTrue(app.staticTexts["Observe one shop today"].waitForExistence(timeout: 5))
         openReflection(in: app)
         let restored = editable("reflection-observation", in: app)
         XCTAssertEqual(restored.value as? String, "Two customers waited outside")
+        // Each of the five reflection fields keeps its question as its VoiceOver name and on screen.
+        let questions = [("observation", "관찰", "직접 본 것은 무엇인가요?"), ("audience", "사람", "누구의 어떤 불편인가요?"),
+                         ("change", "바라는 변화", "무엇이 달라지면 좋을까요?"), ("experiment", "작은 실천", "가장 작게 확인할 행동은 무엇인가요?"),
+                         ("learning", "돌아보기", "해보니 무엇이 달랐나요?")]
+        for (id, title, question) in questions {
+            let cell = app.descendants(matching: .any).matching(identifier: "reflection-" + id).firstMatch
+            for _ in 0..<6 where !(cell.exists && cell.isHittable) { app.collectionViews.firstMatch.swipeUp() }
+            XCTAssertTrue(cell.waitForExistence(timeout: 5), "reflection-\(id) must be reachable in 생각 정리.")
+            XCTAssertEqual(cell.label, question, "VoiceOver name of reflection-\(id) must stay its question.")
+            XCTAssertTrue(app.staticTexts[question].exists, "The visible question of reflection-\(id) must stay unchanged.")
+            XCTAssertTrue(app.staticTexts[title].exists, "The visible title of reflection-\(id) must stay unchanged.")
+        }
         app.buttons["닫기"].tap()
         // This disconnected tab records locally; it must not imply an AI reply.
         XCTAssertEqual(app.buttons["sendThought"].label, "생각 기록하기")
