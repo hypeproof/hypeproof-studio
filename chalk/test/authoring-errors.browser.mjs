@@ -62,7 +62,9 @@ async function openedDraft(b) {
   assert.deepEqual(typed, { title: '제목', objective: '목표', step: '단계' });
   return typed;
 }
-const ACTIONS = { load: 'load', freeze: 'freeze', 'version-load': 'version-load' };
+// Each button and the request it must have sent: 'versions-load' is '이 강의의 버전 불러오기' (GET …/versions, the list);
+// 'version-load' ('버전 확인', GET …/versions/:v) is kept as extra coverage.
+const ACTIONS = { load: /^GET [/]admin[/].*[/]authoring[/][\w-]+$/, freeze: /^PUT [/]admin[/].*[/]versions[/][\w.-]+$/, 'versions-load': /^GET [/]admin[/].*[/]versions$/, 'version-load': /^GET [/]admin[/].*[/]versions[/][\w.-]+$/ };
 async function press(b, id) {
   await b.evaluate(`window.__calls.length = 0; document.getElementById(${JSON.stringify(id)}).click(); 0`);
   await until(b, `!busy && document.getElementById('status').textContent !== '' && !document.getElementById('status').textContent.startsWith('저장본을 열었습니다')`, 'the failure notice');
@@ -84,9 +86,11 @@ async function assertExpired(b, id, typed) {
   assert.equal(await b.evaluate(`document.getElementById('freeze').disabled`), false, 'the pin button stays usable');
 }
 async function assertRetryNotice(b, mode, typed) {
-  for (const id of Object.values(ACTIONS)) {
+  for (const [id, sent] of Object.entries(ACTIONS)) {
     await b.evaluate(`window.__mode = ${JSON.stringify(mode)}; 0`);
     await press(b, id);
+    const calls = await b.evaluate(`window.__calls`);
+    assert.ok(calls.some((c) => sent.test(c)), `${id} sent its request (${sent}); calls: ${JSON.stringify(calls)}`);
     const text = await status(b);
     assertNoRaw(text);
     assert.ok(text.includes('다시 시도'), `Korean retry guidance for ${id} in: ${text}`);
