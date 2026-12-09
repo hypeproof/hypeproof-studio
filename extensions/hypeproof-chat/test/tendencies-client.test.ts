@@ -60,3 +60,15 @@ test('test_tc_0649_delete_success_is_reported_and_failure_claims_nothing', async
   assert.equal(reply.state, 'error');
   assert.equal(reply.state === 'error' && reply.message, TENDENCIES_COPY.deleteFailed);
 });
+
+test('test_tc_0649_delete_answered_tendencies_not_ready_is_a_failure_not_an_empty_list', async () => {
+  const { request, calls } = fake([coded('tendencies_not_ready')]);
+  const reply = await runTendencies(request, 'delete');
+  assert.deepEqual(calls, [{ method: 'DELETE' }]);
+  assert.deepEqual(reply, { state: 'error', message: TENDENCIES_COPY.deleteFailed });
+});
+
+test('test_tc_0647_initial_read_network_failure_is_an_error_not_an_empty_list', async () => {
+  const { request } = fake([coded('unavailable')]);
+  assert.deepEqual(await runTendencies(request, 'load'), { state: 'error', message: TENDENCIES_COPY.loadFailed });
+});

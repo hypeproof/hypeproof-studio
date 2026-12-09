@@ -29,6 +29,7 @@ export const TENDENCIES_COPY = {
   patchFailed: '바꾸지 못했어요. 다시 시도해 주세요.',
   deleteFailed: '지우지 못했어요. 다시 시도해 주세요.',
   correct: '고치기',
+  retry: '다시 시도',
 } as const;
 
 export const TENDENCY_LABELS = { length: '답 길이', tone: '말투', question_ratio: '질문 비율' } as const;
@@ -76,7 +77,8 @@ export async function runTendencies(request: TendenciesRequest, action: Tendenci
     const view = readTendencies(await request('GET'));
     return view.items.length === 0 && view.learning === undefined ? { state: 'empty', message: TENDENCIES_COPY.empty } : { state: 'ready', view };
   } catch (error) {
-    if (codeOf(error) === 'tendencies_not_ready') return { state: 'empty', message: TENDENCIES_COPY.empty };
+    // Not ready means nothing learned yet only when reading; a DELETE or PATCH that did not happen is a failure.
+    if (action === 'load' && codeOf(error) === 'tendencies_not_ready') return { state: 'empty', message: TENDENCIES_COPY.empty };
     return { state: 'error', message: FAILED[action] };
   }
 }

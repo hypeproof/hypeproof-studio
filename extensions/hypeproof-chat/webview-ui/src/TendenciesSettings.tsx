@@ -27,6 +27,8 @@ export function TendenciesSettings() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  // The first read failed (network, Service): the entry stays, with the error and 다시 시도, until a read succeeds.
+  const [loadFailed, setLoadFailed] = useState(false);
   const pending = useRef<{ id: string; action: TendenciesAction; patch?: Patch } | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -47,7 +49,8 @@ export function TendenciesSettings() {
       const reply = message.reply;
       if (reply.state === 'unavailable') { setData(null); return; }
       setConfirming(false);
-      if (reply.state === 'error') { setError(reply.message); return; }
+      if (reply.state === 'error') { setError(reply.message); if (own.action === 'load') setLoadFailed(true); return; }
+      setLoadFailed(false);
       if (reply.state === 'empty') { setData(previous => ({ items: [], learning: previous?.learning ?? 'on' })); return; }
       if (reply.state === 'deleted') { setData(previous => ({ items: [], learning: previous?.learning ?? 'on' })); setNotice(COPY.erased); return; }
       const learning = reply.view.learning ?? own.patch?.learning ?? 'on';
@@ -61,13 +64,21 @@ export function TendenciesSettings() {
   // The confirm opens with 취소 focused: erasing needs a second, deliberate press.
   useEffect(() => { if (confirming) cancelRef.current?.focus(); }, [confirming]);
 
-  if (!data) return null;
+  if (data === null || (data === undefined && !loadFailed)) return null;
+  const entry = <button type="button" id="hps-tend-entry" className="hps-all-settings hps-tend-entry" aria-expanded={opened} onClick={() => setOpened(!opened)}>{COPY.entry}</button>;
+  if (!data) return <section className="hps-tend hps-memory-settings" aria-labelledby="hps-tend-entry">
+    {entry}
+    {opened && <div className="hps-tend-body hps-memory-settings">
+      {error && <p role="alert" className="hps-tend-error hps-memory-settings-note">{error}</p>}
+      <button type="button" className="hps-tend-retry" disabled={busy} onClick={() => send('load')}>{COPY.retry}</button>
+    </div>}
+  </section>;
   const options = (table: Record<string, string>, key: 'length' | 'tone', current: string) => <div className="hps-tend-choices hps-memory-settings-meta" role="group" aria-label={`${TENDENCY_LABELS[key]} ${COPY.correct}`}>
     {Object.entries(table).map(([code, label]) => <button key={code} type="button" aria-pressed={label === current} disabled={busy}
       onClick={() => send('patch', { [key]: code })}>{label}</button>)}
   </div>;
   return <section className="hps-tend hps-memory-settings" aria-labelledby="hps-tend-entry">
-    <button type="button" id="hps-tend-entry" className="hps-all-settings hps-tend-entry" aria-expanded={opened} onClick={() => setOpened(!opened)}>{COPY.entry}</button>
+    {entry}
     {opened && <div className="hps-tend-body hps-memory-settings">
       {data.items.length === 0 ? <p className="hps-tend-empty hps-memory-settings-empty">{COPY.empty}</p>
         : <ul className="hps-tend-list hps-memory-settings-list" aria-label={COPY.entry}>{data.items.map(item => <li key={item.key} className="hps-memory-settings-meta">
@@ -85,7 +96,7 @@ export function TendenciesSettings() {
         <p id="hps-tend-confirm-text" className="hps-memory-settings-note">{COPY.eraseConfirm}</p>
         <div className="hps-tend-actions hps-memory-settings-actions">
           <button type="button" ref={cancelRef} disabled={busy} onClick={() => setConfirming(false)}>{COPY.cancel}</button>
-          <button type="button" className="hps-tend-erase hps-memory-settings-danger"disabled={busy} onClick={() => send('delete')}>{COPY.erase}</button>
+          <button type="button" className="hps-tend-erase hps-memory-settings-danger" disabled={busy} onClick={() => send('delete')}>{COPY.erase}</button>
         </div>
       </div>}
     </div>}
