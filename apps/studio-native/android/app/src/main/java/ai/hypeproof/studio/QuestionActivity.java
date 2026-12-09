@@ -361,11 +361,6 @@ public final class QuestionActivity extends Activity {
         LinearLayout box=column();box.setTag(java.util.Arrays.asList(user?"user":"assistant",id,user?value:""));box.setPadding(user?dp(16):0,dp(4),user?dp(16):0,dp(4));
         if(user){GradientDrawable bg=new GradientDrawable();bg.setColor(card);bg.setCornerRadius(dp(16));box.setBackground(bg);}
         TextView t=text(value,17,false);t.setLineSpacing(dp(4),1);t.setTextIsSelectable(true);t.setContentDescription(label+": "+value);box.addView(t);
-        if(!user)t.setOnLongClickListener(v->{
-            android.widget.PopupMenu popup=new android.widget.PopupMenu(this,v);popup.getMenu().add("복사");
-            popup.setOnMenuItemClickListener(item->{getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("코치 답변",value));return true;});
-            popup.show();return true;
-        });
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(user?-2:-1,-2);params.gravity=user?Gravity.END:Gravity.START;params.bottomMargin=dp(20);if(user)params.leftMargin=dp(24);messages.addView(box,params);
     }
     private void signIn(){stopVoice();composer.clearFocus();new AlertDialog.Builder(this).setTitle("로그인하고 대화하기").setMessage("대화는 HP Studio 서버에 저장되고 같은 계정의 iPhone·Android·기존 데스크톱에서 읽을 수 있어요. 전송 시 AI가 최근 대화를 처리하며 계정의 AI 이용 권한과 비용 한도가 적용돼요. 전송 구간은 암호화되지만 종단 간 암호화는 아니에요. 기기 기록은 이 기기에 남으며 계정 대화에 자동으로 복사하거나 보내지 않아요.").setNegativeButton("나중에",null).setPositiveButton("동의하고 로그인",(d,w)->model.login(url->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(ActivityNotFoundException e){model.cancelLogin();model.error="로그인할 브라우저를 열지 못했어요.";update();}})).show();}
