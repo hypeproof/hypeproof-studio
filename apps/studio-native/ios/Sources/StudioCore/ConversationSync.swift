@@ -53,7 +53,9 @@ public struct SharedRequest: Codable, Identifiable, Equatable, Sendable {
         return SharedRequest(id: UUID().uuidString.lowercased(), text: checked, status: "local", created_at: now, updated_at: now)
     }
     public static func checkedText(_ text: String) throws -> String {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
+        var value = text.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        while value.contains("  ") { value = value.replacingOccurrences(of: "  ", with: " ") }
         guard !value.isEmpty, value.utf16.count <= 4000, !value.contains("\0") else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
         return value
     }
