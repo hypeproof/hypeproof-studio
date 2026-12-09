@@ -395,7 +395,7 @@ const FREEZE_REASONS = {
 async function freezeRequest(cohort, method, body) {
   const res = await fetch('/admin/cohorts/' + encodeURIComponent(cohort) + '/update-freeze', {
     method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
-  });
+  }).catch(() => { throw new Error('서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.'); });
   const data = await res.json().catch(() => ({}));
   if (res.ok) return data;
   const e = data.error;
@@ -423,9 +423,11 @@ function wireFreeze(wrap, cohort, f) {
   from.addEventListener('input', update); until.addEventListener('input', update);
   from.addEventListener('change', update); until.addEventListener('change', update);
   const busy = (on) => box.querySelectorAll('button').forEach(b => { b.disabled = on; });
-  const done = async (text) => {
+  const done = async (text, saved) => {
     const state = await api('/admin/cohorts/' + encodeURIComponent(cohort) + '/state', { method: 'GET' }).catch(() => null);
-    const next = state ? state.update_freeze : null;
+    // The write already succeeded: if the re-read fails, show what the Service just answered.
+    const next = state ? state.update_freeze : saved;
+    if (!state) text += ' 최신 상태를 다시 읽지 못했어요. 화면을 새로고침해 확인해 주세요.';
     const fresh = document.createElement('div');
     fresh.innerHTML = freezeSection(cohort, next, true);
     box.replaceWith(fresh.firstChild);
@@ -444,13 +446,13 @@ function wireFreeze(wrap, cohort, f) {
     try {
       const saved = await freezeRequest(cohort, 'PUT', { from: from.value, until: until.value });
       const v = saved.update_freeze;
-      await done('저장했어요. ' + koDay(v.from) + '부터 ' + koDay(v.until) + '까지 이 수업 학생들의 Studio 업데이트를 고정해요. 학생 화면에는 1분쯤 뒤에 반영돼요.');
+      await done('저장했어요. ' + koDay(v.from) + '부터 ' + koDay(v.until) + '까지 이 수업 학생들의 Studio 업데이트를 고정해요. 학생 화면에는 1분쯤 뒤에 반영돼요.', v);
     } catch (err) { busy(false); msg.className = 'freeze-msg err'; msg.textContent = err.message; }
   };
   const clear = box.querySelector('[data-freeze-clear]');
   if (clear) clear.onclick = async () => {
     busy(true);
-    try { await freezeRequest(cohort, 'DELETE'); await done('고정을 풀었어요. 학생 Studio에 업데이트 안내가 다시 뜰 수 있어요.'); }
+    try { await freezeRequest(cohort, 'DELETE'); await done('고정을 풀었어요. 학생 Studio에 업데이트 안내가 다시 뜰 수 있어요.', null); }
     catch (err) { busy(false); msg.className = 'freeze-msg err'; msg.textContent = err.message; }
   };
 }
