@@ -165,6 +165,9 @@ const SPEC = {
   // An instructor decision (issuer verified, legacy runtime, expired learner token so the learner slot does not win)
   // with the rehearsal return and inside record also present. The learner gate must stay closed (N6, M4).
   instructorInside: { secrets: { [ISSUER_TOKEN_KEY]: ISSUER_SENTINEL, [REHEARSAL_RETURN_KEY]: ISSUER_SENTINEL, [REHEARSAL_SEAT_KEY]: rehearsalRecord('inside'), [TOKEN_KEY]: EXPIRED }, run: 'legacy' },
+  // #4659 — the same instructor-inside state on the Chalk extension path (the only instructor runtime after C-5).
+  // The Chalk reset clears `_instructorMode`, so the learner rehearsal gate must read the seat decision instead.
+  instructorInsideChalk: { secrets: { [ISSUER_TOKEN_KEY]: ISSUER_SENTINEL, [REHEARSAL_RETURN_KEY]: ISSUER_SENTINEL, [REHEARSAL_SEAT_KEY]: rehearsalRecord('inside'), [TOKEN_KEY]: EXPIRED } },
 };
 const SEATS = Object.keys(SPEC);
 const OPEN = ['rehearsal', 'rehearsalExpired'];
