@@ -58,11 +58,17 @@ public class ScrollSettleTest {
 
         // A sleeping thread that wakes late is scheduling delay: still no new poll, throw at the first check.
         now=0;sleeps.clear();pollTimes.clear();counter[0]=0;
+        List<Long> clockReads=new ArrayList<>();
         try{
-            ConversationHistoryTest.awaitScrollSettled(()->{pollTimes.add(now);return counter[0]++;},()->now,ms->{sleeps.add(ms);now+=ms;if(now>=4992)now+=38;});
+            ConversationHistoryTest.awaitScrollSettled(()->{pollTimes.add(now);return counter[0]++;},()->{clockReads.add(now);return now;},ms->{sleeps.add(ms);now+=ms;if(ms<16)now+=30;});
             fail("a moving scroll must not settle");
         }catch(AssertionError error){assertEquals("scroll did not settle",error.getMessage());}
+        assertEquals("the sleep requested at elapsed 4992 ms is the remaining 8 ms",Long.valueOf(8),sleeps.get(sleeps.size()-1));
+        assertEquals("the thread woke late, at 5030 ms",5030,now);
+        assertEquals("one initial poll and one poll per 16 ms sleep up to 4992 ms",313,pollTimes.size());
         for(long t:pollTimes)assertTrue("no poll starts after a late wake-up",t<5000);
-        assertTrue(now>=5000);
+        int pastDeadline=0;for(long t:clockReads)if(t>=5000)pastDeadline++;
+        assertEquals("throws on the first check past the deadline, with no further checks",1,pastDeadline);
+        assertEquals("the last clock check is the late wake-up at 5030 ms",Long.valueOf(5030),clockReads.get(clockReads.size()-1));
     }
 }
