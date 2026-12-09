@@ -364,6 +364,79 @@ public class QuestionJourneyTest {
         app=ActivityScenario.launch(QuestionActivity.class);ready();VoiceFixture voice=new VoiceFixture();app.onActivity(a->voice.install(a));return voice;
     }
     private void drain(){InstrumentationRegistry.getInstrumentation().waitForIdleSync();}
+    private void askTyped(String words)throws Exception{
+        onView(withContentDescription("질문 대화 입력")).perform(replaceText(words),closeSoftKeyboard());
+        onView(withText("보내기")).perform(click());ready();drain();
+    }
+    private static int shown(String text){
+        int[] count={0};
+        onView(withId(android.R.id.content)).check((v,e)->{if(e!=null)throw e;count[0]=countText((android.view.View)v,text);});
+        return count[0];
+    }
+    private static int countText(android.view.View v,String text){
+        int n=0;
+        if(v instanceof android.widget.TextView&&v.getVisibility()==android.view.View.VISIBLE&&text.equals(((android.widget.TextView)v).getText().toString()))n++;
+        if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)n+=countText(g.getChildAt(i),text);}
+        return n;
+    }
+    private static int regenerateButtons(){
+        int[] count={0};
+        onView(withId(android.R.id.content)).check((v,e)->{if(e!=null)throw e;count[0]=countRegenerate((android.view.View)v);});
+        return count[0];
+    }
+    private static int countRegenerate(android.view.View v){
+        int n=v.getId()==R.id.regenerate&&v.getVisibility()==android.view.View.VISIBLE?1:0;
+        if(v instanceof android.view.ViewGroup){android.view.ViewGroup g=(android.view.ViewGroup)v;for(int i=0;i<g.getChildCount();i++)n+=countRegenerate(g.getChildAt(i));}
+        return n;
+    }
+    // TC-0133
+    @Test public void regenerateActionShowsOnlyOnTheLastCoachReply()throws Exception{
+        java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());conversation(submitted,()->null);
+        askTyped("질문 A");askTyped("질문 B");
+        assertEquals(1,shown("질문 A"));assertEquals(1,shown("질문 B"));assertEquals(1,shown("내 생각의 답변 1"));assertEquals(1,shown("내 생각의 답변 2"));
+        assertEquals(1,regenerateButtons());
+        onView(withText("다시 답하기")).check(matches(isDisplayed()));
+        // The action sits in the box of reply B, not reply A.
+        onView(withId(R.id.regenerate)).check((v,e)->{if(e!=null)throw e;android.view.ViewGroup box=(android.view.ViewGroup)v.getParent();assertEquals("assistant",((List<?>)box.getTag()).get(0));assertEquals("answer-"+submitted.get(1),((List<?>)box.getTag()).get(1));});
+        app.close();app=ActivityScenario.launch(QuestionActivity.class);ready();drain();
+        assertEquals(1,regenerateButtons());assertEquals(1,shown("내 생각의 답변 2"));
+    }
+    // TC-0134
+    @Test public void regenerateActionResendsTheSameQuestionOnce()throws Exception{
+        java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());conversation(submitted,()->null);
+        askTyped("질문 A");askTyped("질문 B");
+        ReflectionStorage store=new ReflectionStorage(context);
+        onView(withId(R.id.regenerate)).perform(click());ready();drain();
+        assertEquals(3,submitted.size());assertNotEquals(submitted.get(1),submitted.get(2));
+        ReflectionState saved=store.load("test-account");assertEquals("질문 B",saved.request.getString("text"));assertEquals(submitted.get(2),saved.request.getString("id"));
+    }
+    // TC-0135
+    @Test public void newReplyReplacesTheLastReplyAndKeepsEarlierTurns()throws Exception{
+        java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());conversation(submitted,()->null);
+        askTyped("질문 A");askTyped("질문 B");
+        onView(withId(R.id.regenerate)).perform(click());ready();drain();
+        assertEquals(1,shown("질문 A"));assertEquals(1,shown("내 생각의 답변 1"));assertEquals(1,shown("질문 B"));
+        assertEquals(0,shown("내 생각의 답변 2"));assertEquals(1,shown("내 생각의 답변 3"));assertEquals(1,regenerateButtons());
+        // Polling and a restart read the server transcript again and must not bring the old reply or a duplicate question back.
+        UiSync.openMenu();onView(withText("대화 다시 확인")).perform(click());ready();drain();
+        app.close();app=ActivityScenario.launch(QuestionActivity.class);ready();drain();
+        assertEquals(1,shown("질문 A"));assertEquals(1,shown("질문 B"));assertEquals(0,shown("내 생각의 답변 2"));assertEquals(1,shown("내 생각의 답변 3"));assertEquals(1,regenerateButtons());
+        // Regenerating again still replaces the one visible reply.
+        onView(withId(R.id.regenerate)).perform(click());ready();drain();
+        assertEquals(1,shown("질문 B"));assertEquals(0,shown("내 생각의 답변 3"));assertEquals(1,shown("내 생각의 답변 4"));assertEquals(1,shown("내 생각의 답변 1"));
+    }
+    @Test public void failedRegenerateKeepsEarlierTurnsAndALaterRetryReplacesTheReply()throws Exception{
+        java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());
+        var denial=new java.util.concurrent.atomic.AtomicReference<String>(null);conversation(submitted,denial::get);
+        askTyped("질문 A");askTyped("질문 B");
+        denial.set("reflection_admission_unavailable");
+        onView(withId(R.id.regenerate)).perform(click());ready();drain();
+        assertEquals(1,shown("질문 A"));assertEquals(1,shown("질문 B"));assertEquals(1,shown("내 생각의 답변 1"));assertEquals(1,shown("내 생각의 답변 2"));
+        assertEquals(1,regenerateButtons());
+        denial.set(null);
+        onView(withId(R.id.regenerate)).perform(click());ready();drain();
+        assertEquals(1,shown("질문 A"));assertEquals(1,shown("질문 B"));assertEquals(1,shown("내 생각의 답변 1"));assertEquals(0,shown("내 생각의 답변 2"));assertEquals(1,shown("내 생각의 답변 4"));
+    }
     @Test public void voiceAdmissionDenialKeepsServiceReasonAndStopsWithoutReplay()throws Exception{
         java.util.List<String> submitted=Collections.synchronizedList(new ArrayList<>());VoiceFixture voice=conversation(submitted,"reflection_monthly_limit");
         String words="이번 주에 시도해 보고 싶은 일이 있어요";
