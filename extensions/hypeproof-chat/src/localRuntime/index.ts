@@ -189,6 +189,8 @@ export async function runLocalCoach(args: {
   humanWait?: HumanWait;
   /** CGP-CHAT-R-004 — set on a "먼저 계획 보기" planning turn: no tool is offered and any call is refused on the host. */
   planGate?: PlanFirstGate;
+  /** #4547 — the names of the tools offered to the model this turn (after the plan-first gate: empty when it offers none). Names only. */
+  onToolsOffered?: (names: string[]) => void;
 }) {
   const lifetime = new AbortController();
   const humanWait = args.humanWait ?? createHumanWait();
@@ -275,6 +277,8 @@ export async function runLocalCoach(args: {
           }
         },
       };
+  // #4547 — report the offered names once, from the same list the model is given (plan-first: []). Names only.
+  args.onToolsOffered?.(tools.definitions.map((d) => d.name));
   const system = args.systemPrompt ?? localDevSystemPrompt(args.profile);
   const emailGuide = email.definitions.length ? [
     'Email automation is available through these exact local tool names: ' + email.definitions.map(tool => tool.name).join(', ') + '.',
