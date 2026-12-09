@@ -3872,6 +3872,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       sdkRequired: () => profileRequiresSdk(this.cachedProfile),
       hasActiveStream: () => this.hasActiveStream(),
       refreshProfile: async () => !!(await this.refreshProfileAndConfig()),
+      reopenSignIn: async () => { if (!this.reflectionAccounts) return false; await this.reflectionAccounts.reopenSignIn(); return true; },
       reseedSdk: () => this.doctorReseedSdk(),
       showNotice: (notice) => { this.doctorShown = notice; return this.post({ type: "doctorNotice", notice }); },
       token: () => Promise.resolve(this.context.secrets.get(TOKEN_KEY)),

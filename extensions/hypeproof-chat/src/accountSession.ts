@@ -262,6 +262,15 @@ export class AccountSession {
     this.emit();
     await this.completeReturn();
   }
+  /**
+   * The check-up's 「Google 로그인 다시 열기」: the screen may still say signedIn while the server already refuses
+   * the stored session, so ask the server first (a refused session is forgotten) and then start Google sign-in.
+   * A session the server still accepts is kept and nothing starts.
+   */
+  async reopenSignIn(): Promise<void> {
+    if (await this.read()) await this.refreshView();
+    await this.start();
+  }
   async start(): Promise<void> {
     if (await this.read()) return;
     this.cancel(false); const generation = this.generation;
