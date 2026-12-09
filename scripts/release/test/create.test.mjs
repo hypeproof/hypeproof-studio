@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   actions, branchPushEnv, compareReleaseVersions, prToken, smokeFailureTarget, smokeIssueVersion,
-  smokeIssuesToClose, supersededComment,
+  smokeIssuesToClose, supersededComment, supersededPrComment, supersededReleasePrs,
 } from '../create.mjs';
 import {nextRcTag, versionFor} from '../version.mjs';
 
@@ -181,4 +181,39 @@ test('branchPushEnv: the release branch push sends only the App credential (#197
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
+});
+
+test('supersededReleasePrs: a new release PR closes every lower open one, so exactly one stays open (2026-12-02)', () => {
+  const open = [
+    {number: 4542, url: 'u/4542', headRefName: 'release/v2026.1128.0'},
+    {number: 4560, url: 'u/4560', headRefName: 'release/v2026.1129.0'},
+    {number: 4574, url: 'u/4574', headRefName: 'release/v2026.1201.0'},
+    {number: 4600, url: 'u/4600', headRefName: 'release/v2026.1202.0'},
+  ];
+  const closed = supersededReleasePrs(open, {version: 'v2026.1202.0', branch: 'release/v2026.1202.0'});
+  assert.deepEqual(closed.map(p => p.number), [4542, 4560, 4574]);
+  // a later rc of the same version updates its own PR and closes nothing else of that version
+  assert.deepEqual(supersededReleasePrs(open.slice(3), {version: 'v2026.1202.0', branch: 'release/v2026.1202.0'}), []);
+});
+
+test('supersededReleasePrs: never closes a PR being promoted, a higher version or a non-release branch', () => {
+  const open = [
+    {number: 1, url: 'u/1', headRefName: 'release/v2026.1201.0'},
+    {number: 2, url: 'u/2', headRefName: 'release/v2026.1203.0'},
+    {number: 3, url: 'u/3', headRefName: 'release/notes'},
+    {number: 4, url: 'u/4', headRefName: 'feat/release-x'},
+    {number: 5, url: 'u/5', headRefName: 'release/v2026.1130.0'},
+  ];
+  const promoting = v => v === 'v2026.1201.0';  // its v tag exists: the pipeline is publishing it
+  assert.deepEqual(supersededReleasePrs(open, {version: 'v2026.1202.0', branch: 'release/v2026.1202.0', promoting}).map(p => p.number), [5]);
+  // negative control: without the promotion, the same PR would be closed
+  assert.deepEqual(supersededReleasePrs(open, {version: 'v2026.1202.0', branch: 'release/v2026.1202.0'}).map(p => p.number), [1, 5]);
+});
+
+test('supersededPrComment: names the new version, rc tag, candidate and PR, and keeps the tag and branch', () => {
+  const text = supersededPrComment({rcTag: 'v2026.1202.0-rc.1', candidate: 'abcdef0123456789', version: 'v2026.1202.0', prUrl: 'https://x/pull/9'});
+  assert.match(text, /v2026\.1202\.0-rc\.1/);
+  assert.match(text, /abcdef01/);
+  assert.match(text, /https:\/\/x\/pull\/9/);
+  assert.match(text, /rc tag and branch are kept/);
 });

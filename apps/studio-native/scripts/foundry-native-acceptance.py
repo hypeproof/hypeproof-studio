@@ -271,7 +271,7 @@ def invoke(argv: list[str], workspace: Path, log: Path, timeout: int) -> dict:
             try:
                 # Bootstrap owns separate verifier/emulator/ADB sessions. Allow
                 # their bounded cleanup (up to ten seconds each), plus a normal
-                # failure's already-running bounded diagnostics (at most15s).
+                # failure's already-running bounded diagnostics (at most 15s).
                 # Cancellation itself skips diagnostics. Never kill that owner
                 # before it has had time to reap its independently owned groups.
                 process.wait(timeout=60)

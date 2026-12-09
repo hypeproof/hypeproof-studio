@@ -28,6 +28,7 @@ import * as path from "path";
 import { createHash } from "crypto";
 import { decodeTokenPayloadUnverified } from "./chatPanelHelpers.ts";
 import { UPLOADED_MARKER } from "./spoolUploader.ts";
+import { MAX_RESULT_KEYS } from "./questResultHelpers.ts";
 
 export const SPOOL_SCHEMA_VERSION = 1;
 
@@ -228,6 +229,8 @@ interface SessionState {
   lastSeq: number;
   /** A failed append may have left a line without its newline; the next append isolates it rather than gluing onto it. */
   tornTail: boolean;
+  /** #681 — `quest_result` events written to this session; the next one is n = questResults + 1. */
+  questResults: number;
 }
 
 /** What the snapshot freezer needs to say what a copy covers — read under the write queue, so it matches the bytes. */
@@ -524,6 +527,25 @@ export class SessionSpool {
   }
 
   /**
+   * #681 — one `quest_result` workflow event for a sanitized `hp:result`. `n` is counted per session inside the write
+   * queue, so a session rotated by an identity change starts again at 1. The payload holds `ok` plus at most
+   * MAX_RESULT_KEYS - 1 other result fields, so it never carries more result fields than sanitizeQuestResult allows.
+   */
+  recordQuestResult(result: Record<string, unknown>): void {
+    const fields = Object.entries(result).filter(([k]) => k !== "ok" && k !== "n").slice(0, MAX_RESULT_KEYS - 1);
+    const ok = result.ok === true;
+    this.enqueue(async () => {
+      const s = await this.materialize();
+      const n = ++s.questResults;
+      await this.writeEvent(s, {
+        type: "workflow",
+        event: "quest_result",
+        payload: clampPayload({ ...Object.fromEntries(fields), ok, n }),
+      });
+    });
+  }
+
+  /**
    * #751 — the current session's files together with its sequence state, read INSIDE the write queue: every event
    * queued before this call is on disk, none queued after it is, and `last_seq` is the counter at that same instant.
    * Reads only. Resolves null when there is no session or the files cannot be read.
@@ -744,6 +766,7 @@ export class SessionSpool {
       seenArtifactHashes: new Set(),
       lastSeq: 0,
       tornTail: false,
+      questResults: 0,
     };
     await fs.promises.mkdir(s.dir, { recursive: true });
     // meta 실패는 세션을 버릴 이유가 아니다 — 이벤트가 본체고, meta 는 다음

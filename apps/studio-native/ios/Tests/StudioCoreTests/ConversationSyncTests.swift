@@ -2,6 +2,68 @@ import XCTest
 @testable import StudioCore
 
 final class ConversationSyncTests: XCTestCase {
+    private func assertRejected(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try SharedRequest.checkedText(text), file: file, line: line) { error in
+            guard case StudioError.message = error else { return XCTFail("expected StudioError.message, got \(error)", file: file, line: line) }
+        }
+    }
+    func test_tc_0055_checked_text_accepts_4000_units_and_rejects_4001() throws {
+        let ok = String(repeating: "a", count: 4000)
+        XCTAssertEqual(try SharedRequest.checkedText(ok), ok)
+        assertRejected(String(repeating: "a", count: 4001))
+    }
+    func test_tc_0056_checked_text_counts_emoji_as_two_units() throws {
+        let ok = String(repeating: "😀", count: 2000)
+        XCTAssertEqual(ok.utf16.count, 4000)
+        XCTAssertEqual(try SharedRequest.checkedText(ok), ok)
+        assertRejected(ok + "a")
+    }
+    func test_tc_0057_checked_text_trims_whitespace_and_rejects_blank() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("  \n안녕 질문\t "), "안녕 질문")
+        assertRejected("   \n")
+    }
+    func test_tc_0058_checked_text_rejects_nul() {
+        assertRejected("a\0b")
+    }
+    func test_tc_0059_outstanding_only_for_local_pending_running() throws {
+        var request = try SharedRequest.pending("질문")
+        for (status, expected) in [("local", true), ("pending", true), ("running", true),
+                                   ("completed", false), ("cancelled", false), ("unknown", false), ("failed", false)] {
+            request.status = status
+            XCTAssertEqual(request.outstanding, expected, status)
+        }
+    }
+    func testAcknowledgedStopSurvivesRestartWithoutReplacingHumanWordsOrAnotherDraft() throws {
+        var cache = ConversationCache(); cache.draft = "Keep my submitted words"
+        try cache.enqueue(reflection: true)
+        let original = try XCTUnwrap(cache.request)
+        cache.draft = "A separate unsent thought"
+        func snapshot(id: String, text: String, status: String, revision: Int = 1) throws -> PersonalReflection {
+            let state: [String: Any] = ["id": "personal-reflection", "revision": revision, "has_earlier": false,
+                "messages": [["id": original.id, "role": "user", "content": original.text, "created_at": 1]],
+                "turn": ["id": id, "text": text, "status": status, "created_at": 1, "updated_at": 2]]
+            return try JSONDecoder().decode(PersonalReflection.self, from: JSONSerialization.data(withJSONObject: ["state": state, "opening": "Question?", "hint": "Optional"]))
+        }
+        for value in [try snapshot(id: "another-turn", text: original.text, status: "cancelled"),
+                      try snapshot(id: original.id, text: "Different words", status: "cancelled"),
+                      try snapshot(id: original.id, text: original.text, status: "running")] {
+            XCTAssertThrowsError(try cache.applyReflectionStop(value, request: original))
+            XCTAssertEqual(cache.request, original); XCTAssertEqual(cache.cursor, 0)
+        }
+        cache.requestFailure = "이 계정의 AI 이용 권한을 확인해 주세요."
+        try cache.applyReflectionStop(snapshot(id: original.id, text: original.text, status: "failed"), request: original)
+        XCTAssertEqual(cache.requestFailure, "이 계정의 AI 이용 권한을 확인해 주세요.")
+        try cache.applyReflectionStop(snapshot(id: original.id, text: original.text, status: "unknown"), request: original)
+        XCTAssertEqual(cache.request?.status, "unknown"); XCTAssertNotNil(cache.requestFailure)
+        try cache.applyReflectionStop(snapshot(id: original.id, text: original.text, status: "cancelled"), request: original)
+        cache = try JSONDecoder().decode(ConversationCache.self, from: JSONEncoder().encode(cache))
+        XCTAssertEqual(cache.request?.id, original.id); XCTAssertEqual(cache.request?.status, "cancelled")
+        XCTAssertEqual(cache.messages.map(\.content), [original.text]); XCTAssertEqual(cache.draft, "A separate unsent thought")
+        XCTAssertEqual(ConversationVoiceReply.resolve(id: original.id, request: cache.request, messages: cache.messages, sending: false, readAloud: true), .needsAttention)
+        // Completion winning the race is truthful completion, never fake cancel.
+        try cache.applyReflectionStop(snapshot(id: original.id, text: original.text, status: "completed", revision: 2), request: original)
+        XCTAssertEqual(cache.request?.status, "completed")
+    }
     func testReflectionOutboxKeepsOriginalRevisionAcrossRestartAndOtherDeviceUpdates() throws {
         var cache = ConversationCache(); cache.cursor = 4; cache.draft = "내가 처음 보낸 생각"
         try cache.enqueue(reflection: true)

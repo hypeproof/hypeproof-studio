@@ -2,6 +2,7 @@ import type { AccountView } from '../../src/accountSession';
 import type { StartRequest } from '../../src/startPageProtocol';
 import { ChatIcon } from './ChatDetails';
 import { SIGN_IN_LINK_COPY } from '../../src/signInLink';
+import { accountGreeting } from '../../src/accountGreeting';
 /** Credentials stay in the extension host; this view receives display fields and emits intents. */
 export function AccountEntry({ account, checking, post }: { account: AccountView; checking: boolean; post: (message: StartRequest) => void }) {
   const disabled = checking || account.busy;
@@ -21,14 +22,14 @@ export function AccountEntry({ account, checking, post }: { account: AccountView
       </div>}
       <button className="studio-text-button" onClick={() => post({type:'accountCancel'})}>로그인 취소</button>
     </> : account.status === 'signedIn' ? <>
-      <div className="studio-account-identity"><strong>{account.account?.display_name} 님</strong><span>{account.account?.email}</span></div>
+      <div className="studio-account-identity"><strong>{accountGreeting(account)}</strong><span>{account.account?.email}</span></div>
       <h3>내 이용권</h3>
       {!account.passes?.length && <p className="studio-help">아직 이 계정에 받은 이용권이 없어요. 이용권을 받으면 이 계정으로 로그인한 컴퓨터에서 사용할 수 있어요.</p>}
       {account.passes?.map(pass => {
         const deadline = pass.expires_at ?? pass.activation_deadline_at;
         const usable = ['paid','active','available','ready'].includes(pass.status) && pass.requests_remaining > 0 && (!deadline || deadline * 1000 > Date.now());
-        return <div className="studio-account-pass" key={pass.id}><strong>{pass.product_name}</strong><span>{pass.id === "super" ? "관리자가 부여한 무제한 이용 권한" : `AI 요청 ${pass.requests_remaining.toLocaleString('ko-KR')} / ${pass.requests_limit.toLocaleString('ko-KR')}회 남음`}</span>
-          {pass.expires_at ? <span>종료일 · {date(pass.expires_at)}</span> : <>
+        return <div className="studio-account-pass" key={pass.id}><strong>{pass.product_name}</strong><span>{pass.id === "super" ? "관리자가 부여한 무제한 이용 권한" : pass.id.startsWith("invite-") ? "초대받은 이용 권한 · 요청 횟수 제한 없이 사용" : `AI 요청 ${pass.requests_remaining.toLocaleString('ko-KR')} / ${pass.requests_limit.toLocaleString('ko-KR')}회 남음`}</span>
+          {pass.expires_at ? <span>종료일 · {date(pass.expires_at)}</span> : (pass.id === "super" || pass.id.startsWith("invite-")) ? null : <>
             <span>{pass.duration_seconds > 0 ? `처음 사용부터 최대 ${Math.ceil(pass.duration_seconds / 86400)}일` : '아직 시작하지 않았어요'}</span>
             {pass.activation_deadline_at && <><span>전체 제공 기한 · {date(pass.activation_deadline_at)}</span><span>시작한 날과 관계없이 이 기한에 이용이 종료돼요.</span></>}
           </>}

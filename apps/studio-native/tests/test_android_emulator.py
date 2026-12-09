@@ -19,9 +19,8 @@ import json,os,pathlib,signal,socket,subprocess,sys,time
 s=pathlib.Path(os.environ['MOCK_STATE']); mode=os.environ['MOCK_MODE']
 tool=pathlib.Path(sys.argv[0]).name; args=sys.argv[1:]
 with (s/'calls.jsonl').open('a') as f: f.write(json.dumps([tool,*args])+'\n')
-def publish(name,value):
- target=s/name; temporary=s/(name+'.publishing')
- temporary.write_text(value);temporary.replace(target)
+def publish(name,value,delay=0):
+ temporary=s/(name+'.publishing'); temporary.write_text(value); time.sleep(delay); os.replace(temporary, s/name)
 if args in [['version'],['-version']]:print('synthetic SDK fixture 1');sys.exit(0)
 if tool=='adb' and args[:1]==['-L']:
  if mode=='adb_early_exit':sys.exit(7)
@@ -44,7 +43,7 @@ elif tool=='emulator':
   while not (s/'name-read-before-publish').exists():
    if time.monotonic()>deadline:sys.exit(8)
    time.sleep(.01)
- publish('name',args[args.index('-avd')+1])
+ publish('name',args[args.index('-avd')+1],float(os.environ.get('MOCK_NAME_DELAY','0')))
  def stop(*_):
   (s/'stopped').write_text('owned emulator terminated');sys.exit(0)
  signal.signal(signal.SIGTERM,stop)
@@ -80,11 +79,32 @@ elif tool=='adb':
   print('mCurrentFocus='+focus+'\nisKeyguardShowing=false')
  elif args==['shell','dumpsys','power']:print('mWakefulness=Awake')
  elif args==['shell','getprop','ro.build.fingerprint']:print('fixture fingerprint')
+ elif args==['shell','device_config','set_sync_disabled_for_tests','persistent']:
+  if mode!='sync_not_disabled':(s/'sync').write_text('persistent')
+ elif args==['shell','device_config','get_sync_disabled_for_tests']:print((s/'sync').read_text() if (s/'sync').exists() else 'none')
+ elif args[:1]==['logcat'] and '-d' not in args:
+  (s/'logcat-pid').write_text(str(os.getpid()))
+  print('11-26 11:58:57.000 552 572 V WindowManager: stream line before tests',flush=True)
+  if mode=='logcat_exits':sys.exit(3)
+  while not (s/'verification').exists():time.sleep(.01)
+  print('11-26 11:59:02.000 552 572 V WindowManager: stream line during tests',flush=True)
+  while True:time.sleep(.02)
+ elif args[:3]==['shell','pm','disable-user']:
+  pkg=args[-1]
+  if mode=='messaging_absent':print('Exception occurred while executing \'disable-user\':\njava.lang.IllegalArgumentException: Unknown package: '+pkg);sys.exit(255)
+  elif mode=='disable_fails':print('Error: java.lang.SecurityException: Shell cannot change component state');sys.exit(1)
+  else:print('Package '+pkg+' new state: disabled-user')
  else:print('retained diagnostic fixture')
 '''
 VERIFY = r'''#!/bin/bash
-printf 'started\n' >> "$MOCK_STATE/verification"
+printf 'started %s\n' "$*" >> "$MOCK_STATE/phases"
+if [ "${1:-}" = build ]; then exit 0; fi
+printf 'started %s\n' "$*" >> "$MOCK_STATE/verification"
 if [ "$MOCK_MODE" = verify_failure ] || [ "$MOCK_MODE" = failed_test_hung_diagnostics ]; then exit 23; fi
+if [ -f "$MOCK_STATE/native-ui.log" ]; then
+  mkdir -p "$(dirname "$0")/../evidence/android"; cp "$MOCK_STATE/native-ui.log" "$(dirname "$0")/../evidence/android/native-ui.log"
+fi
+if [ "$MOCK_MODE" = verify_ui_failure ]; then sleep .3; exit 1; fi
 if [ "$MOCK_MODE" = emulator_dies_in_test ]; then kill -TERM "$(cat "$MOCK_STATE/pid")"; sleep 2; fi
 if [ "$MOCK_MODE" = adb_dies_in_test ]; then kill -TERM "$(cat "$MOCK_STATE/adb-pid")"; sleep 2; fi
 if [ "$MOCK_MODE" = native_and_adb_fail ]; then kill -TERM "$(cat "$MOCK_STATE/adb-pid")"; exit 23; fi
@@ -130,7 +150,7 @@ class AndroidEmulatorBootstrap(unittest.TestCase):
             except ProcessLookupError: pass
         self.temp.cleanup()
 
-    def start(self, mode, boot=3, test=3, routing=None, injection=None, adapter_timeout=None, adapter_source=None):
+    def start(self, mode, boot=3, test=3, routing=None, injection=None, adapter_timeout=None, adapter_source=None, name_delay=0):
         entry = self.native / "scripts/android-emulator.py"
         if injection:
             driver = self.root / "inject.py"
@@ -140,7 +160,8 @@ class AndroidEmulatorBootstrap(unittest.TestCase):
             driver = self.root / "adapter-driver.py"
             driver.write_text("import importlib.util,pathlib,sys\ns=importlib.util.spec_from_file_location('adapter'," + repr(str(adapter_source or SCRIPTS / 'foundry-native-acceptance.py')) + ")\nm=importlib.util.module_from_spec(s);s.loader.exec_module(m)\nr=m.invoke([sys.executable," + repr(str(entry)) + ",*sys.argv[1:]],pathlib.Path(" + repr(str(self.root)) + "),pathlib.Path(" + repr(str(self.root / 'outer.log')) + ")," + str(adapter_timeout) + ")\nraise SystemExit(r['exit_code'])\n")
             entry = driver
-        env = dict(os.environ, MOCK_STATE=str(self.state), MOCK_MODE=mode, PYTHONDONTWRITEBYTECODE="1")
+        env = dict(os.environ, MOCK_STATE=str(self.state), MOCK_MODE=mode, MOCK_NAME_DELAY=str(name_delay),
+                   PYTHONDONTWRITEBYTECODE="1")
         for key in ("ADB_SERVER_SOCKET", "ANDROID_ADB_SERVER_PORT", "ANDROID_ADB_SERVER_ADDRESS"):
             env.pop(key, None)
         env.update(routing or {})
@@ -174,7 +195,9 @@ class AndroidEmulatorBootstrap(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertGreaterEqual(int((self.state / "windows").read_text()), 6)
         self.assertTrue(receipt["verification_started"])
-        self.assertEqual((self.state / "verification").read_text(), "started\n")
+        self.assertEqual((self.state / "verification").read_text(), "started device\n")
+        self.assertEqual((self.state / "phases").read_text(), "started build\nstarted device\n")
+        self.assertEqual(receipt["build"], "PASS")
         self.assertEqual(receipt["stable_focus_observations"], 3)
         self.assertEqual(receipt["adb_listener"]["address"], "127.0.0.1")
         self.assertEqual(receipt["adb_listener"]["pid"], receipt["adb_server_pid"])
@@ -188,7 +211,74 @@ class AndroidEmulatorBootstrap(unittest.TestCase):
         self.assertTrue((self.state / "name-read-before-publish").exists())
         self.assertEqual((self.state / "name").read_text(), receipt["avd"])
         self.assertTrue(receipt["verification_started"])
-        self.assertEqual((self.state / "verification").read_text(), "started\n")
+        self.assertEqual((self.state / "verification").read_text(), "started device\n")
+
+    def test_prebuilt_inputs_skip_the_second_build(self):
+        evidence = self.native / "evidence/android"
+        evidence.mkdir(parents=True)
+        (evidence / "build.log").write_text("prebuilt\n")
+        for relative in ("android/app/build/outputs/apk/debug/app-debug.apk",
+                         "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"):
+            path = self.native / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"not-an-apk")
+        code, receipt, _ = self.finish(self.start("unstable"))
+        self.assertEqual(code, 0)
+        self.assertEqual(receipt["build"], "prebuilt")
+        self.assertEqual((self.state / "phases").read_text(), "started device\n")
+
+    def test_device_config_sync_is_frozen_and_read_back_before_tests(self):
+        code, receipt, calls = self.finish(self.start("unstable"))
+        self.assertEqual(code, 0)
+        self.assertEqual(receipt["device_config_sync_disabled"], "persistent")
+        adb = [c[3:] for c in calls if c[:1] == ["adb"]]
+        freeze = adb.index(["shell", "device_config", "set_sync_disabled_for_tests", "persistent"])
+        self.assertLess(freeze, adb.index(["shell", "device_config", "get_sync_disabled_for_tests"]))
+        self.assertLess(adb.index(["shell", "settings", "put", "global", "animator_duration_scale", "0.0"]), freeze)
+
+    def test_unconfirmed_device_config_freeze_never_starts_tests(self):
+        code, receipt, calls = self.finish(self.start("sync_not_disabled"))
+        self.assertNotEqual(code, 0)
+        self.assertEqual(receipt["device_config_sync_disabled"], "none")
+        self.assertFalse(receipt["verification_started"])
+        self.assertFalse((self.state / "verification").exists())
+
+    def disabled(self, receipt):
+        return [(r["package"], r["result"]) for r in receipt["disabled_packages"]]
+
+    def test_messaging_is_disabled_after_first_observation_and_before_tests(self):
+        code, receipt, calls = self.finish(self.start("unstable"))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.disabled(receipt), [("com.google.android.apps.messaging", "disabled")])
+        disable = ["adb", "-s", f"emulator-{self.port}", "shell", "pm", "disable-user", "--user", "0", "com.google.android.apps.messaging"]
+        self.assertEqual(calls.count(disable), 1)
+        window = ["adb", "-s", f"emulator-{self.port}", "shell", "dumpsys", "window"]
+        self.assertLess(calls.index(window), calls.index(disable))
+        self.assertEqual(receipt["recipe"]["target"], "google_apis")
+
+    def test_absent_messaging_is_recorded_and_tests_still_run(self):
+        code, receipt, _ = self.finish(self.start("messaging_absent"))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.disabled(receipt), [("com.google.android.apps.messaging", "not_installed")])
+        self.assertTrue(receipt["verification_started"])
+
+    def test_failed_disable_is_recorded_not_hidden_or_retried(self):
+        code, receipt, calls = self.finish(self.start("disable_fails"))
+        self.assertEqual(code, 0)
+        [entry] = receipt["disabled_packages"]
+        self.assertEqual((entry["result"], entry["exit_code"]), ("failed", 1))
+        self.assertIn("SecurityException", entry["output"])
+        self.assertEqual(sum(c[4:6] == ["pm", "disable-user"] for c in calls), 1)
+
+    def test_foreign_anr_before_disable_still_blocks(self):
+        code, receipt, calls = self.finish(self.start("foreign_anr"))
+        self.assertEqual((code, receipt["reason"]), (2, "foreign_anr"))
+        self.assertFalse(any("disable-user" in c for c in calls))
+
+    def test_slow_emulator_name_write_is_not_read_as_another_avd(self):
+        code, receipt, _ = self.finish(self.start("no_focus", boot=.7, name_delay=.2))
+        self.assertEqual(code, 124)
+        self.assertTrue(receipt["reason"].startswith(("boot_or_focus_timeout", "command_timeout")), receipt["reason"])
 
     def test_absent_focus_blocks_tests_and_retains_observations(self):
         code, receipt, _ = self.finish(self.start("no_focus", boot=.7))
@@ -305,7 +395,7 @@ m.Bootstrap.verify=fail"""
         self.assertEqual(code, 2); self.assertEqual(receipt["state"], "failed")
         self.assertTrue(receipt["child_returned_zero"])
         self.assertEqual(receipt["phases"]["verification"], "FAIL")
-        self.assertEqual((self.state / "verification").read_text(), "started\n")
+        self.assertEqual((self.state / "verification").read_text(), "started device\n")
 
     def test_cleanup_exception_after_pass_preserves_verification_but_fails_aggregate(self):
         injection = """original=m.stop_owned
@@ -395,6 +485,49 @@ m.stop_owned=fail"""
         code, _, _ = self.finish(self.start("resistant_child"))
         self.assertEqual(code, 0)
         self.assert_descendant_stopped()
+
+    def test_logcat_streams_for_the_whole_verification_and_is_stopped(self):
+        code, receipt, calls = self.finish(self.start("unstable"))
+        self.assertEqual(code, 0)
+        stream = (self.native / "evidence/android/bootstrap/logcat-stream.txt").read_text()
+        self.assertIn("stream line before tests", stream)
+        self.assertIn("stream line during tests", stream)
+        record = receipt["logcat_stream"]
+        self.assertEqual((record["file"], record["exited_before_end"], record["bytes"]), ("logcat-stream.txt", False, len(stream.encode())))
+        self.assertIn(["adb", "-s", f"emulator-{self.port}", "logcat", "-v", "threadtime", "-b", "main", "-b", "system", "-b", "crash"], calls)
+        with self.assertRaises(ProcessLookupError): os.kill(int((self.state / "logcat-pid").read_text()), 0)
+
+    def test_early_logcat_exit_is_recorded_and_changes_no_result(self):
+        code, receipt, _ = self.finish(self.start("logcat_exits"))
+        self.assertEqual(code, 0)
+        self.assertEqual(receipt["state"], "passed")
+        self.assertEqual((receipt["logcat_stream"]["exited_before_end"], receipt["logcat_stream"]["exit_code"]), (True, 3))
+
+    def test_compositing_loss_groups_failures_but_the_run_still_fails(self):
+        shutil.copyfile(Path(__file__).parent / "fixtures/android-compositing-loss-45814588860.txt", self.state / "native-ui.log")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure"))
+        self.assertEqual((code, receipt["state"]), (1, "native_verification_failed"))
+        summary = receipt["device_compositing"]
+        self.assertEqual((summary["state"], summary["failed_tests"], summary["same_cause_tests"], summary["other_failed_tests"]),
+                         ("observed", 2, 2, []))
+        self.assertEqual(summary["onset"]["test"], "QuestionJourneyTest#guestDictationAndBackgroundPreserveWordsWithoutAnAccountOrSend")
+        detail = json.loads((self.native / "evidence/android/bootstrap/device-compositing.json").read_text())
+        self.assertEqual(len(detail["same_cause_tests"]), 2)
+
+    def test_other_ui_failure_is_not_grouped(self):
+        (self.state / "native-ui.log").write_text("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\n"
+                                                  "INSTRUMENTATION_STATUS: test=t\nINSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft\n"
+                                                  "INSTRUMENTATION_STATUS_CODE: -2\n")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure"))
+        self.assertEqual(code, 1)
+        self.assertEqual((receipt["device_compositing"]["state"], receipt["device_compositing"]["other_failed_tests"]),
+                         ("not_observed", ["JourneyTest#t"]))
+        self.assertNotEqual((self.native / "evidence/android/bootstrap/device-compositing.json").read_text(), "")
+
+    def test_passing_run_writes_no_classification(self):
+        code, receipt, _ = self.finish(self.start("unstable"))
+        self.assertEqual(code, 0)
+        self.assertNotIn("device_compositing", receipt)
 
     def test_already_exited_leader_does_not_skip_group_cleanup(self):
         code, receipt, _ = self.finish(self.start("leader_already_exited"))

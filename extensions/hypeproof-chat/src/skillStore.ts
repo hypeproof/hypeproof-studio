@@ -2,8 +2,9 @@
 // surface, this file owns the Service calls (`/v1/store/*`) and the Korean copy. The Service
 // decides every rule (price caps, age, refund window, fraud block); the App only shows the result
 // and the Service's reason. Custody (design v1 D1): the App receives the public layer of a skill
-// only. A run is composed by the Service on the buyer's chat turn; no call returns the seller's text.
-import type { StoreBuyerOrderView, StoreAttributionInput, StoreAttributionPreview, StoreAttributionView, StoreInstallView, StoreItemView, StoreOverlaySpec, StoreOverlayView, StorePayoutAccountView, StorePublishDraft, StoreSaleView, StoreSellerView } from "./skillStoreProtocol.ts";
+// only. A run is composed by the Service on the buyer's chat turn; no call returns the seller's text,
+// except the #4636 Phase 1 export of a free skill to its author or an installer (`exportMarkdown`).
+import type { StoreExportView, StoreBuyerOrderView, StoreAttributionInput, StoreAttributionPreview, StoreAttributionView, StoreInstallView, StoreItemView, StoreOverlaySpec, StoreOverlayView, StorePayoutAccountView, StorePublishDraft, StoreSaleView, StoreSellerView } from "./skillStoreProtocol.ts";
 
 /**
  * The seller's sales row (Jay 2026-11-13): sale price, PG fee and the seller's own share only.
@@ -157,6 +158,16 @@ export class StoreClient {
   installFree(itemId: string) {
     return this.call<{ item_id: string }>(`/items/${encodeURIComponent(itemId)}/install`, { method: "POST", body: {} });
   }
+  /**
+   * #4636 Phase 1: a free skill as Markdown. The Service decides who may (free only; the author, or an installer
+   * unless the author turned export off) and audits the decrypt; the App checks the answer is the item asked for
+   * and names the file itself, so a Service string never becomes a path.
+   */
+  async exportMarkdown(itemId: string): Promise<StoreExportView> {
+    const r = await this.call<StoreExportView>(`/items/${encodeURIComponent(itemId)}/export`);
+    if (r?.item_id !== itemId || typeof r.markdown !== "string" || !r.markdown.trim() || r.markdown.length > EXPORT_MAX_CHARS || !Number.isInteger(r.version)) throw new StoreClientError("invalid_response");
+    return { item_id: r.item_id, version: r.version, markdown: r.markdown, filename: exportFilename(r.filename) };
+  }
   report(itemId: string, reason: string) {
     return this.call<{ status: string }>(`/items/${encodeURIComponent(itemId)}/report`, { body: { reason } });
   }
@@ -262,6 +273,8 @@ export const STORE_COPY = {
   consent: "새 버전이 연결이나 도구를 더 써요. 확인한 뒤에만 바꿔요.",
   mailSent: (sent: number, failed: number) => failed ? `${sent}명에게 보냈고 ${failed}명은 보내지 못했어요. 자동화 기록에서 확인해 주세요.` : `${sent}명에게 메일을 보냈어요.`,
   mailCancelled: "메일을 보내지 않았어요.",
+  exportButton: ".md로 내보내기",
+  exported: (filename: string) => `「${filename}」로 내보냈어요. 다른 AI 도구에서도 열어 쓸 수 있어요.`,
 } as const;
 /** A store skill runs only where the Service composes it (design v1 D2/D8). */
 export const STORE_RUN_NEEDS_SERVICE = "스토어 스킬은 HypeProof 서버에 연결된 AI 코치에서만 실행돼요. 내 구독이나 로컬 연결로는 실행할 수 없어요.";
@@ -315,6 +328,10 @@ const ERRORS: Record<string, string> = {
   under_minimum_age_identity: "만 14세 미만은 스킬 스토어에서 판매할 수 없어요.",
   identity_already_verified: "이미 본인인증을 마쳤어요.",
   referral_consent_required: "코드를 쓰려면 판매 실적 제공에 동의해 주세요. 동의하지 않으면 코드 없이 올릴 수 있어요.",
+  export_not_allowed: "유료 스킬은 .md로 내보낼 수 없어요.",
+  export_disabled: "작성자가 내보내기를 막아 둔 스킬이에요.",
+  item_not_found: "스킬을 찾을 수 없어요. 스토어에서 다시 확인해 주세요.",
+  export_forbidden: "내가 만들었거나 설치한 무료 스킬만 내보낼 수 있어요.",
   referral_consent_missing: "판매 실적 제공에 동의하지 않은 판매자예요. 운영팀에 문의해 주세요.",
 };
 /** Korean bank codes (금융결제원 표준 코드) the Service accepts for a payout account. */
@@ -333,5 +350,14 @@ export function storeErrorMessage(error: unknown): string {
   // (an internal or English error) stays behind the generic sentence.
   if (error instanceof Error && /[가-힣]/.test(error.message) && error.message.length <= 200) return error.message;
   return STORE_COPY.unavailable;
+}
+/** A skill's text is at most 20,000 characters per step; a whole export stays well under this. */
+const EXPORT_MAX_CHARS = 1_000_000;
+/** The Service's suggested name as one plain `.md` file name: no folders, no reserved characters, never empty. */
+export function exportFilename(suggested: unknown): string {
+  const base = (typeof suggested === "string" ? suggested : "").split(/[\\/]/).pop() ?? "";
+  const edge = /^[.\s]+|[.\s]+$/g;
+  const stem = base.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, "").replace(edge, "").replace(/\.md$/i, "").replace(edge, "").slice(0, 80);
+  return `${stem || "skill"}.md`;
 }
 export const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;

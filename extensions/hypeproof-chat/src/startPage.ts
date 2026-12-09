@@ -5,6 +5,7 @@ import { ChatPanelProvider } from "./chatPanelProvider";
 import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, passTakesOver } from "./activityConnections";
 import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, validOffer } from "./trialCarryoverHelpers";
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
+import { mustStayLocal } from "./rehearsalRoute";
 import { sanitizeWorkshopToken, looksLikeIssuerTokenUnverified, reentryWorkspace } from "./chatPanelHelpers";
 import * as path from "node:path";
 import type { ResolvedProfile } from "./protocol";
@@ -16,13 +17,18 @@ import { fetchTrialOffer, freeStartAdvertised, type TrialOffer } from "./trialOf
 import { AGE_KEY, FREE_CLAIM_REFUSALS, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
 import type { FreeStartView } from "./startPageProtocol";
 import { isFreeSeat } from "./seatVocabulary";
+import { mayBeAccountSeatRecord, reflectionProfileAccepted, reflectionRecordAccepted, seatOwnership } from "./reflectionSeat";
 import { randomUUID } from "node:crypto";
 import type { ClassRepo } from "./publish/githubContinue";
 import { JOIN_LINK_COPY, classOfCode, isClassId } from "./joinLink";
 import { isMinorProfile } from "./sdkCoachHelpers";
-import { parseStartSettingWrite, startSettingsView, type StartSettingsView } from "./startSettings";
+import { parseStartSettingWrite, startSettingsView, themeState, themeWrites, type StartSettingsView } from "./startSettings";
 import { TEXT_SIZE_KEY } from "./textSize";
 import type { ActivityResume } from './studioNavigation';
+import { MemberApprovalController, parseApprovalPending } from './memberApproval';
+import { AccountCardsController } from './accountCards';
+import { TeamProductLoop } from './teamProductLoop';
+import { isChildSeat, childRefusalNow } from "./childProfile";
 
 /**
  * "GitHub에서 이어하기" for a code being confirmed (user requirement 2026-10-13): look at the
@@ -89,6 +95,7 @@ export class StartPage {
   // build is still waited on, claimed and recovered here.
   // TUX-SP-12 — what the Service advertises about the trial before entry. `null`: not advertised (or unreadable).
   private trialOffer?: TrialOffer | null;
+  private trialOfferRead?: Promise<void>;
   private order?: PendingOrder;
   private purchaseStage?: PurchaseView["stage"];
   private purchaseMessage?: string;
@@ -116,6 +123,12 @@ export class StartPage {
   private reflectionEntry?: ReflectionEntry;
   private reflectionEntering = false;
   private openingChat?: vscode.WebviewPanel;
+  private memberApprovals?: MemberApprovalController;
+  private questionCards?: AccountCardsController;
+  private teamProduct?: TeamProductLoop;
+  private memberAccount?: string;
+  private memberSession?: string;
+  private memberProbe = 0;
   constructor(
     private context: vscode.ExtensionContext,
     private chat: ChatPanelProvider,
@@ -123,9 +136,41 @@ export class StartPage {
     private githubSource?: GithubContinueSource,
     private accounts?: AccountSession,
   ) {
+    if (accounts?.questionCardRequest) this.questionCards = new AccountCardsController({
+      identity: () => accounts.approvalIdentity(),
+      request: (identity,key,action,answer) => accounts.questionCardRequest(identity,key,action,answer),
+      uuid: randomUUID, changed: () => { if (this.panel) void this.refresh(); },
+      observed: (type,journey) => { void this.teamProduct?.observe(type,journey); },
+    });
+    if (accounts?.productLoopRequest) this.teamProduct = new TeamProductLoop({
+      identity: () => accounts.approvalIdentity(), request: (identity,route,body) => accounts.productLoopRequest(identity,route,body),
+      load: async account => context.globalState.get('hypeproof.productEvents.'+account,[]),
+      save: async (account,events) => context.globalState.update('hypeproof.productEvents.'+account,events),
+      paused: async account => context.globalState.get('hypeproof.productEventsPaused.'+account,false),
+      pause: async (account,paused) => context.globalState.update('hypeproof.productEventsPaused.'+account,paused),
+      pendingFocus: async account => context.globalState.get('hypeproof.questionFocus.'+account),
+      saveFocus: async (account,intent) => context.globalState.update('hypeproof.questionFocus.'+account,intent),
+      changed: () => { if(this.panel)void this.refresh(); }, questionsChanged: async () => { await this.questionCards?.refresh(); },
+      uuid: randomUUID, version: context.extension.packageJSON.version,
+    });
+    if (accounts) this.memberApprovals = new MemberApprovalController({
+      identity: () => accounts.approvalIdentity(), request: (identity,id,decision) => accounts.approvalRequest(identity,id,decision), uuid: randomUUID,
+      load: async accountID => {
+        const prefix = 'hypeproof.memberApproval.v1.' + Buffer.from(accountID).toString('base64url') + '.';
+        return parseApprovalPending(context.globalState.keys().filter(k=>k.startsWith(prefix)).map(k=>context.globalState.get(k)),accountID);
+      },
+      save: async (accountID,pending) => {
+        const prefix = 'hypeproof.memberApproval.v1.' + Buffer.from(accountID).toString('base64url') + '.';
+        for(const row of pending) await context.globalState.update(prefix+row.id,row);
+      },
+      remove: async (accountID,id) => { await context.globalState.update('hypeproof.memberApproval.v1.' + Buffer.from(accountID).toString('base64url') + '.' + id,undefined); },
+      changed: () => { if(this.panel)void this.refresh(); },
+    });
     // REQ-STUDIO-START-UPDATE-NOTICE — a found, cleared or dismissed update redraws an open start page.
     // Optional: hosts without the hook (tests, older providers) just show no notice.
     this.chat.onAvailableUpdateChanged?.(() => { if (this.panel) void this.refresh(); });
+    // CGP-SHELL-R-014 — the chat's 팁 그만 보기 / 다시 켜기 (or a seat switch) redraws an open sheet's 팁 보기 row.
+    this.chat.onLessonTipsChanged?.(() => { if (this.panel) void this.refresh(); });
   }
   /** The chat banner's offer, for the start page; the dismissal rule already ran in the scheduler. */
   private updateView(): StartState["update"] {
@@ -140,12 +185,36 @@ export class StartPage {
     const account = this.accounts?.view();
     if (this.reflectionEntry && ((this.reflectionEntry.accountId && account?.account?.id !== this.reflectionEntry.accountId)
         || (this.reflectionEntry.waiting && account?.status === 'signedOut' && !account.busy))) this.reflectionEntry = undefined;
+    const memberAccount = account?.status === 'signedIn' ? account.account?.id : undefined;
+    const changedMember = memberAccount!==this.memberAccount;
+    if(changedMember || !memberAccount) { this.memberAccount=memberAccount; this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.teamProduct?.invalidate(); }
+    const probe=++this.memberProbe;
+    if(memberAccount && this.accounts?.approvalSessionKey) void this.accounts.approvalSessionKey().then(session=>{
+      if(probe!==this.memberProbe || this.memberAccount!==memberAccount) return;
+      if(session!==this.memberSession || changedMember) {
+        this.memberSession=session; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.teamProduct?.invalidate();
+        if(session) void this.memberApprovals?.discover();
+        if(session) void this.questionCards?.refresh();
+        if(session) void this.teamProduct?.refresh();
+      }
+    }).catch(()=>{ if(probe===this.memberProbe) { this.memberSession=undefined; this.memberApprovals?.invalidate(); this.questionCards?.invalidate(); this.teamProduct?.invalidate(); } });
     if (this.candidate?.accountPass && this.accounts?.view().status === "signedOut") this.candidate = undefined;
     if (this.panel) void this.refresh();
     void this.loadStore().then((changed) => { if (changed && this.panel) return this.refresh(); });
   }
 
   /** Explicit login resumes granted personal use; background refresh never changes activities. */
+  /**
+   * Web-to-app handoff finished (accountSession.handoff): show the start page and, exactly as after a
+   * sign-in pressed from the start page, enter the account's active invite/super grant when nothing
+   * else is in use. Every guard of finishAccountSignIn still applies.
+   */
+  async accountHandedOff(): Promise<void> {
+    await this.show();
+    this.useGrantAfterSignIn = true;
+    await this.finishAccountSignIn();
+  }
+
   async finishAccountSignIn(): Promise<void> {
     if (this.reflectionEntry) { await this.continuePersonalReflection(); return; }
     if (!this.useGrantAfterSignIn) return;
@@ -173,7 +242,7 @@ export class StartPage {
   async openPersonalReflectionEntry(): Promise<void> {
     if (this.reflectionEntry || this.reflectionEntering || this.busy) return;
     const current = activityConnections(this.context)?.current;
-    if (current?.kind === 'classroom' || current?.lesson || this.chat.isInstructor) {
+    if (current?.kind === 'classroom' || current?.lesson || this.chat.learnerSurfaceClosed()) {
       await this.show(); this.error = '수업은 그대로 유지했어요. 개인 활동을 선택한 뒤 나의 질문을 시작해 주세요.'; await this.refresh(); return;
     }
     if (this.chat.hasActiveStream()) {
@@ -213,10 +282,13 @@ export class StartPage {
       if (!session || account.status !== 'signedIn' || !account.account?.id) throw new ActivityConnectionError('Google 로그인을 마친 뒤 나의 질문을 다시 선택해 주세요.');
       entry.sessionId = session; entry.accountId = account.account.id;
       const current = activityConnections(this.context)?.current;
-      if (current?.kind === 'personal' && activityConnections(this.context)?.matchesService) {
-        if (current.accountPass && current.accountPass.sessionId !== session) throw new ActivityConnectionError('이 개인 활동의 계정이 달라요. 내 계정의 활동을 선택해 주세요.');
+      // #4179: an account-owned seat is served as `trial` (see reflectionSeat.ts), so a `personal`
+      // record is no longer the only one that may host 나의 질문.
+      const owner = seatOwnership(current, account.account.id, session);
+      if ((current?.kind === 'personal' || mayBeAccountSeatRecord(current)) && owner === 'other') throw new ActivityConnectionError('이 개인 활동의 계정이 달라요. 내 계정의 활동을 선택해 주세요.');
+      if (reflectionRecordAccepted(current, owner) && activityConnections(this.context)?.matchesService) {
         const profile = await this.chat.ensureProfile(true); await this.assertReflectionEntry(entry);
-        if (profile?.activity_kind !== 'personal' || profile.lesson) throw new ActivityConnectionError('개인 활동 연결을 확인하지 못했어요. 내 계정 · 이용권에서 확인해 주세요.');
+        if (!reflectionProfileAccepted(profile, owner)) throw new ActivityConnectionError('개인 활동 연결을 확인하지 못했어요. 내 계정 · 이용권에서 확인해 주세요.');
         entry.opening = true;
         if (this.panel) await this.openChat();
         await this.chat.refreshConfig(); await this.assertReflectionEntry(entry);
@@ -240,7 +312,9 @@ export class StartPage {
         await this.refresh(); return;
       }
       await this.assertReflectionEntry(entry);
-      if (this.candidate?.profile.activity_kind !== 'personal' || this.candidate.profile.lesson) throw new ActivityConnectionError('이 이용권은 개인 질문 활동이 아니에요. 기존 활동은 그대로 유지했어요.');
+      // The pass was just activated with this account session, so its binding is this account's.
+      const chosenSeat = this.candidate ? seatOwnership(this.candidate, account.account.id, session) : 'unknown';
+      if (!reflectionProfileAccepted(this.candidate?.profile, chosenSeat)) throw new ActivityConnectionError('이 이용권은 개인 질문 활동이 아니에요. 기존 활동은 그대로 유지했어요.');
       await this.handle({ type: 'beginCourse' }, () => this.reflectionStillWanted(entry), entry);
     } catch (error) { await this.reflectionEntryFailed(entry, error); }
     finally { this.reflectionEntering = false; }
@@ -249,7 +323,8 @@ export class StartPage {
   async resumePersonalReflection(intent: NonNullable<ActivityResume['personalReflection']>): Promise<void> {
     if (this.reflectionEntry || !this.accounts) return;
     const current = activityConnections(this.context)?.current, revision = this.accountEntryRevision;
-    if (current?.kind !== 'personal') return;
+    // Shape only here; continuePersonalReflection checks the account and session.
+    if (!current || (current.kind !== 'personal' && !mayBeAccountSeatRecord(current))) return;
     const task = this.chat.mobileConversationScope(true)?.task;
     await this.accounts.refreshView();
     if (this.accountEntryRevision !== revision || activityConnections(this.context)?.current !== current
@@ -455,7 +530,7 @@ export class StartPage {
     // (retainContextWhenHidden), so re-read the identity whenever it comes back
     // to the front instead of showing the name from before the rename.
     panel.onDidChangeViewState(e => { if (e.webviewPanel.active) void this.refresh(); });
-    panel.onDidDispose(() => { if (this.panel === panel) { this.panel = undefined; if (!this.reflectionEntry?.opening) this.reflectionEntry = undefined; this.useGrantAfterSignIn = false; this.candidate = undefined; this.stopPurchaseWait();
+    panel.onDidDispose(() => { if (this.panel === panel) { this.panel = undefined; this.memberApprovals?.dismiss(); if (!this.reflectionEntry?.opening) this.reflectionEntry = undefined; this.useGrantAfterSignIn = false; this.candidate = undefined; this.stopPurchaseWait();
       this.accounts?.cancel(false); } });
     this.context.subscriptions.push(panel);
     void this.resumePurchase();
@@ -487,9 +562,11 @@ export class StartPage {
     };
   }
   /** TUX-SP-12 — one credential-free read per window; never `/v1/profile`, which would start a trial clock. */
-  private async loadTrialOffer(): Promise<void> {
-    if (this.trialOffer !== undefined) return;
-    this.trialOffer = await fetchTrialOffer(this.settings().proxyUrl);
+  private loadTrialOffer(): Promise<void> {
+    if (this.trialOffer !== undefined) return Promise.resolve();
+    // A Service slower than the first-paint wait is still read once: later callers join this read.
+    return this.trialOfferRead ??= (async () => { this.trialOffer = await fetchTrialOffer(this.settings().proxyUrl); })()
+      .finally(() => { this.trialOfferRead = undefined; });
   }
 
   // ── Free start (SPEC iteration 4 §2; TUX-SP-14/15/16) ────────────────────────────────────────
@@ -744,6 +821,14 @@ export class StartPage {
   }
   /** REQ-L12 ⑤ — the recovery intents for a legacy order. There is no way to start a new order here. */
   private async handlePurchase(msg: StartRequest): Promise<void> {
+    // GRD-10 — a child seat never continues a legacy purchase (reopen, retry). Cancel and hide still work; a saved order is kept.
+    const childRefusal = msg.type === "purchaseCancel" || msg.type === "purchaseHide" ? null : childRefusalNow("purchase");
+    if (childRefusal) {
+      this.stopPurchaseWait();
+      this.purchaseStage = undefined; this.purchaseMessage = undefined;
+      void vscode.window.showInformationMessage(childRefusal);
+      await this.refresh(); return;
+    }
     if (msg.type === "purchaseCancel") {
       // Cancelling stops the wait only. A saved paid order is never thrown away from here.
       this.stopPurchaseWait();
@@ -813,6 +898,8 @@ export class StartPage {
     const running = this.candidate ? null : p;
     this.freeSeatNow = isFreeSeat(running);
     const freeStart = this.freeStartView(running);
+    // GRD-10 — a child seat has no pass purchase and no skill store entry (no change with the guardian switch off).
+    const childSeat = isChildSeat(p);
     const state: StartState = {
       automationsEnabled: !this.candidate && p?.automations?.enabled === true,
       legacyConnection:await activityConnections(this.context)?.hasLegacyConnection(),
@@ -829,9 +916,10 @@ export class StartPage {
       version: this.context.extension.packageJSON.version,
       workspace: vscode.workspace.workspaceFolders?.[0]?.name,
       ...(this.chat.inboxSource ? { inbox: await this.chat.inboxSource.inboxView() } : {}),
-      purchase: this.purchaseView(),
-      ...(this.storeOn ? { skillStore: true } : {}),
+      ...(childSeat ? {} : { purchase: this.purchaseView() }),
+      ...(this.storeOn && !childSeat ? { skillStore: true } : {}),
       ...(this.accounts ? {account:this.accounts.view()} : {}),
+      ...(this.memberApprovals ? {memberApprovals:this.memberApprovals.view()} : {}),
       ...(this.trialOffer ? { trialOffer: this.trialOffer } : {}),
       ...(freeStart ? { freeStart } : {}),
       ...(this.look() ? { github: this.look()!.state } : {}),
@@ -845,6 +933,12 @@ export class StartPage {
         coach: this.chat.coachNameIsChosen(p) ? this.chat.coachDisplayName(p) : "직접 이름 짓는 코치",
         series: p.lesson?.version ?? `${p.series_index} / ${p.series_total}`, workspace: this.candidate?.workspace ?? p.workspace_root ?? "현재 작업 폴더" } } : {}),
     };
+    // Account-bound cards are read after settings/profile awaits so an older render
+    // cannot put a previous account's card back after logout or a new session.
+    if (this.memberApprovals) state.memberApprovals = this.memberApprovals.view();
+    if (this.questionCards) state.questionCard = this.questionCards.view();
+    if (this.teamProduct) state.teamProduct = this.teamProduct.view();
+    if (this.accounts) state.account = this.accounts.view();
     await this.panel?.webview.postMessage({ type: "startState", state });
     if (this.panel) this.maybeRefill(running);
   }
@@ -853,12 +947,19 @@ export class StartPage {
    * CGP-SHELL-R-014 — the learner settings sheet. `profile` is the one this refresh shows (a previewed
    * candidate or the running seat); without it the seat is read the way refresh reads it.
    */
+  /** CGP-SHELL-R-016 — the effective theme, the theme the learner set explicitly in user/workspace settings, and auto-detect. */
+  private themeInput() {
+    const wb = vscode.workspace.getConfiguration("workbench"), info = wb.inspect?.<string>("colorTheme");
+    return { colorTheme: wb.get("colorTheme"), explicitTheme: info?.workspaceValue ?? info?.globalValue, autoDetect: vscode.workspace.getConfiguration("window").get("autoDetectColorScheme") };
+  }
   private async settingsView(profile?: ResolvedProfile | null): Promise<StartSettingsView> {
     const p = profile !== undefined ? profile : this.candidate?.profile ?? (this.deferProfileUntilEntry ? null : await this.chat.ensureProfile());
     return startSettingsView({
       textSize: this.context.globalState?.get(TEXT_SIZE_KEY),
+      theme: this.themeInput(),
       reduceMotion: vscode.workspace.getConfiguration("workbench").get("reduceMotion"),
       notices: vscode.workspace.getConfiguration("hypeproofChat").get("osTaskNotices"),
+      tips: this.chat.lessonTipsState?.(),
       profileMinor: p ? isMinorProfile(p) : null,
       age: this.context.globalState?.get<unknown>(AGE_KEY),
     });
@@ -874,10 +975,16 @@ export class StartPage {
 
   private async handle(msg: StartRequest, continuation?: () => boolean, reflection?: ReflectionEntry): Promise<void> {
     if (!msg || typeof msg !== "object" || typeof msg.type !== "string") return;
+    if (msg.type === 'teamProductConsent') { await this.teamProduct?.consent(msg.binding,msg.granted); return; }
+    if (msg.type === 'teamQuestionFocus') { await this.teamProduct?.focus(msg.binding,msg.choice); return; }
+    if (msg.type === 'questionCardRefresh') { await this.questionCards?.refresh(); return; }
+    if (msg.type === 'questionCardAct') { await this.questionCards?.act(msg.binding,msg.key,msg.action,msg.answer); return; }
     if (msg.type === 'openPersonalReflection') { await this.openPersonalReflectionEntry(); return; }
     if (msg.type === 'accountActivate' && this.reflectionEntry) { await this.continuePersonalReflection(msg.passId); return; }
     if (!continuation && !['startReady', 'accountRefresh', 'accountReopen', 'accountCopyLink'].includes(msg.type)) this.reflectionEntry = undefined;
     if (msg.type === 'cancelPersonalReflection') { if (this.accounts?.view().status === 'waiting' || this.accounts?.view().busy) this.accounts.cancel(); await this.refresh(); return; }
+    if(msg.type==='memberApprovalRefresh') { await this.memberApprovals?.refresh(); return; }
+    if(msg.type==='memberApprovalDecision') { await this.memberApprovals?.decide(msg.id,msg.requestDigest,msg.choice); return; }
     if (!continuation && !["startReady", "accountRefresh", "accountReopen", "accountCopyLink"].includes(msg.type)) this.accountEntryRevision++;
     if (!["startReady", "accountSignIn", "accountReopen", "accountCopyLink", "accountRefresh"].includes(msg.type)) this.useGrantAfterSignIn = false;
     if (msg.type.startsWith("account")) {
@@ -973,12 +1080,22 @@ export class StartPage {
       if ((await this.settingsView()).advanced) await vscode.commands.executeCommand("workbench.action.openSettings");
       return;
     }
+    // CGP-SHELL-R-014 — the sheet's 내 작업 내보내기 row runs the shipped export (CGP-SHELL-R-028) through the same host
+    // function as the chat settings entry, so the same guards apply (work folder, no running turn, one at a time).
+    if (msg.type === "startExportMyWork") { await this.chat.exportMyWork?.(); return; }
     if (msg.type === "startSetting") {
       const write = parseStartSettingWrite(msg);
       if (!write) return;
       try {
         if (write.key === "textSize") { await this.context.globalState.update(TEXT_SIZE_KEY, write.value); void this.chat.refreshConfig(); }
+        else if (write.key === "theme") {
+          // CGP-SHELL-R-016: a theme the learner chose in VS Code themselves is never overwritten (#725). The row offers no
+          // write then; a message that asks anyway changes nothing.
+          if (themeState(this.themeInput()) !== "custom") for (const w of themeWrites(write.value)) await vscode.workspace.getConfiguration(w.section).update(w.key, w.value, true);
+        }
         else if (write.key === "reduceMotion") await vscode.workspace.getConfiguration("workbench").update("reduceMotion", write.value, true);
+        // CGP-SHELL-R-014 / R-019 — the chat's own switch, same preference and seat: the chat redraws its tip row.
+        else if (write.key === "tips") { if (await this.chat.setLessonTips?.(write.value) === "refused") throw Error("tips refused"); }
         else await vscode.workspace.getConfiguration("hypeproofChat").update("osTaskNotices", write.value, true);
       } catch { this.error = "설정을 저장하지 못했어요. 잠시 뒤 다시 골라 주세요."; }
       await this.refresh(); return;
@@ -1106,7 +1223,8 @@ export class StartPage {
         if (connections) {
           const token = candidate?.token ?? await connections.token();
           if (!token) throw new Error('참여 코드를 다시 입력해 주세요.');
-          await verifyActivity({proxyUrl:candidate?.proxyUrl ?? vscode.workspace.getConfiguration('hypeproofChat').get<string>('proxyUrl','https://api.hypeproof-ai.xyz/v1'),token},profile.activity_id ?? '');
+          // #4513 — a subscription rehearsal never calls the server activity route (Service #450 answers 403 subscription_rehearsal).
+          if (!mustStayLocal(profile.rehearsal)) await verifyActivity({proxyUrl:candidate?.proxyUrl ?? vscode.workspace.getConfiguration('hypeproofChat').get<string>('proxyUrl','https://api.hypeproof-ai.xyz/v1'),token},profile.activity_id ?? '');
         }
         const commit = async (directory?: string) => {
           if (reflection) await this.assertReflectionEntry(reflection);

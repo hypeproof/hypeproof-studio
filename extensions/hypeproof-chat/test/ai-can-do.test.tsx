@@ -63,12 +63,15 @@ t("solo seats get no classroom or teacher words (trial diagnosis D3)", () => {
   const card = /<details class="hp-rail-lesson hp-ai-can-do">[\s\S]*?<\/details>/.exec(html)?.[0] ?? "";
   if (!card.includes("여기서 AI가 할 수 있는 일")) throw new Error("solo title missing");
   for (const word of ["수업", "선생님"]) if (card.includes(word)) throw new Error(`solo card says ${word}`);
+  // #4179: free and account seats read this note today; it no longer says 체험.
+  if (!card.includes("지금 연결된 활동에서 정해진 범위예요.")) throw new Error("solo note missing");
+  if (card.includes("체험")) throw new Error("solo card says 체험");
 });
 
 // CGP-AGENT-D-002: assert the rendered words and names, never infer from colour.
 t("approval-aware rows keep grants authoritative and expose a complete accessible name", () => {
   const rows = aiCapabilities(adult, "agent-sdk", ["writeFile", "delegateAgent", "webSearch"]);
-  eq(rows.map(aiCapabilityState), ["해요", "물어봐요", "물어봐요", "물어봐요", "물어봐요", "물어봐요"]);
+  eq(rows.map(aiCapabilityState), ["해요", "물어봐요", "바로 하거나 물어봐요", "물어봐요", "물어봐요", "물어봐요"]);
   const html = renderToStaticMarkup(<ChatPanel {...PROPS} config={config(rows)} instructor={false} />);
   for (const row of rows) {
     const rendered = new RegExp(`<li[^>]*data-capability="${row.key}"[^>]*>[\\s\\S]*?</li>`).exec(html)?.[0] ?? "";
@@ -84,6 +87,22 @@ t("approval-aware rows keep grants authoritative and expose a complete accessibl
   const askHtml = renderToStaticMarkup(<ChatPanel {...PROPS} config={config([{ ...denied[0], on: true }])} instructor={false} />);
   if (!askHtml.includes('aria-label="파일 고치기: 물어봐요"')) throw new Error("approval accessible name");
   if (renderToStaticMarkup(<ChatPanel {...PROPS} config={config(rows)} instructor={true} />).includes('hp-ai-can-do')) throw new Error("instructor card");
+});
+
+// TC-0410: the command row and its note say how commands really run: some run at once, some can be asked, again, at any time.
+t("test_tc_0410_command_row_and_note_do_not_say_commands_are_asked", () => {
+  const shellOnly = { sdk_tools: { shell: true } };
+  const html = renderToStaticMarkup(<ChatPanel {...PROPS} config={config(aiCapabilities(shellOnly, "agent-sdk"))} instructor={false} />);
+  const row = /<li[^>]*data-capability="shell"[^>]*>[\s\S]*?<\/li>/.exec(html)?.[0] ?? "";
+  if (!row.includes('<span class="hp-ai-can-do-state">바로 하거나 물어봐요</span>')) throw new Error(`chip word: ${row}`);
+  if (!row.includes('aria-label="명령 실행하기: 바로 하거나 물어봐요"')) throw new Error("accessible name");
+  const note = /<p class="hp-rail-lesson-note">([^<]*명령[^<]*)<\/p>/.exec(html)?.[1] ?? "";
+  if (note !== "명령은 바로 실행될 때도 있고 물어볼 때도 있어요. 되돌리기 어렵거나 새 곳으로 보내는 명령은 언제든 다시 물을 수 있어요.") throw new Error(`panel note: ${note}`);
+  if (html.includes("물어봐요:") || />물어봐요</.test(html)) throw new Error("a shell-only seat must not say plainly that commands are asked");
+  if ((html.match(/<p class="hp-rail-lesson-note">/g) ?? []).length > 3) throw new Error("more than three lines");
+  const off = renderToStaticMarkup(<ChatPanel {...PROPS} config={config(aiCapabilities({ sdk_tools: { shell: false, read: true } }, "agent-sdk"))} instructor={false} />);
+  if (!/data-capability="shell" data-on="false"[^>]*>[\s\S]*?<span class="hp-ai-can-do-state">안 해요<\/span>/.test(off)) throw new Error("shell off must read 안 해요");
+  if (off.includes("바로 실행될 때도")) throw new Error("shell off must not describe how commands run");
 });
 
 t("the browser row asks only where an approval exists: agent-sdk asks, proxy and a fallback run without a modal", () => {

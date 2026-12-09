@@ -6,9 +6,11 @@
 // server to server). The App never sees card data and never decides a refund or a price rule.
 import * as vscode from "vscode";
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 import { StoreClient, StoreClientError, STORE_COPY, storeErrorMessage } from "./skillStore";
 import type { StoreAttributionInput, StoreHostMessage, StoreLocalConnections, StoreQuestDraft, StoreRequest, StoreState, StoreStepView, StoreTab } from "./skillStoreProtocol";
 import { adaptOverlay } from "./questSkill";
+import { refuseOnChildSeat } from "./childProfileHost";
 
 export const SKILL_STORE_COMMAND = "hypeproof-chat.skillStore";
 /** The quest completion card's "스토어에 등록": the sell tab with the finished quest prefilled (scene 1). */
@@ -331,6 +333,17 @@ export function registerSkillStore(context: vscode.ExtensionContext, deps: Skill
           }
           await load("mine", { consent: undefined, overlay: undefined, notice: STORE_COPY.updated });
         });
+      case "storeExport":
+        // #4636 Phase 1: fetch first (the Service refuses a paid or someone else's skill before any dialog),
+        // then write only where the user picked in the save dialog.
+        return run(async () => {
+          const exported = await c.exportMarkdown(msg.itemId);
+          const folder = vscode.workspace.workspaceFolders?.[0]?.uri ?? vscode.Uri.file(homedir());
+          const target = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.joinPath(folder, exported.filename), filters: { Markdown: ["md"] }, title: "스킬을 .md 파일로 내보내기", saveLabel: "내보내기" });
+          if (!target) return void (await push({ busy: false }));
+          await vscode.workspace.fs.writeFile(target, new TextEncoder().encode(exported.markdown));
+          await push({ busy: false, notice: STORE_COPY.exported(target.path.split("/").pop() || exported.filename) });
+        });
       case "storeImportFile": {
         const picked = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { "스킬 문서": ["md", "txt"] }, title: "스토어에 올릴 스킬 파일 고르기" });
         if (!picked?.[0]) return;
@@ -368,8 +381,9 @@ export function registerSkillStore(context: vscode.ExtensionContext, deps: Skill
     });
   };
   context.subscriptions.push(
-    vscode.commands.registerCommand(SKILL_STORE_COMMAND, () => open()),
+    vscode.commands.registerCommand(SKILL_STORE_COMMAND, () => refuseOnChildSeat("store") ? undefined : open()),
     vscode.commands.registerCommand(SKILL_STORE_PUBLISH_QUEST_COMMAND, () => {
+      if (refuseOnChildSeat("store")) return;
       const offer = deps.questOffer?.();
       if (!offer) return void vscode.window.showInformationMessage("먼저 자동화 퀘스트의 모든 단계를 완료해 주세요.");
       open("sell", { questDraft: offer.draft, notice: STORE_COPY.questPrefill });

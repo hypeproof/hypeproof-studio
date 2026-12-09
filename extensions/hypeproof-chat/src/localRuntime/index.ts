@@ -127,16 +127,17 @@ export function mergeBrowserTools(
 
 /**
  * The lesson as the dev local runtime puts it in the prompt. Mirrors the Service's `coachVisibleLesson` for the DEC-30
- * fields: `assistant.role`, `assistant.tone` and `starters` are removed, because the raw values are unclamped (a
- * `playful`/`formal` tone on a minor seat, a hostile role string) and starters are learner chips, not teaching data.
+ * fields: `assistant.role`, `assistant.tone`, `starters` and `skill_cards` are removed, because the raw values are
+ * unclamped (a `playful`/`formal` tone on a minor seat, a hostile role string) and starters and skill cards
+ * (CGP-AGENT-R-020) are learner-facing text, not teaching data.
  * When none of those keys is present the object is returned as is (same reference, same bytes).
  */
-export function devCoachVisibleLesson<T extends { assistant?: object; starters?: unknown }>(content: T): T {
+export function devCoachVisibleLesson<T extends { assistant?: object; starters?: unknown; skill_cards?: unknown }>(content: T): T {
   const a = content.assistant as Record<string, unknown> | undefined;
   const hasA = !!a && ("role" in a || "tone" in a);
-  const hasS = "starters" in content;
+  const hasS = "starters" in content || "skill_cards" in content;
   if (!hasA && !hasS) return content;
-  const { starters: _s, ...rest } = content;
+  const { starters: _s, skill_cards: _k, ...rest } = content;
   const base = (hasS ? rest : content) as T;
   if (!hasA) return base;
   const { role: _r, tone: _t, ...keep } = a!;
@@ -188,6 +189,8 @@ export async function runLocalCoach(args: {
   humanWait?: HumanWait;
   /** CGP-CHAT-R-004 — set on a "먼저 계획 보기" planning turn: no tool is offered and any call is refused on the host. */
   planGate?: PlanFirstGate;
+  /** #4547 — the names of the tools offered to the model this turn (after the plan-first gate: empty when it offers none). Names only. */
+  onToolsOffered?: (names: string[]) => void;
 }) {
   const lifetime = new AbortController();
   const humanWait = args.humanWait ?? createHumanWait();
@@ -274,6 +277,8 @@ export async function runLocalCoach(args: {
           }
         },
       };
+  // #4547 — report the offered names once, from the same list the model is given (plan-first: []). Names only.
+  args.onToolsOffered?.(tools.definitions.map((d) => d.name));
   const system = args.systemPrompt ?? localDevSystemPrompt(args.profile);
   const emailGuide = email.definitions.length ? [
     'Email automation is available through these exact local tool names: ' + email.definitions.map(tool => tool.name).join(', ') + '.',
@@ -331,7 +336,7 @@ export async function runLocalCoach(args: {
     try {
       await client.connect();
       return await client.complete({
-        model: args.config.model,
+        model: client.resolveModel(args.config.model),
         messages,
         signal,
         onDelta: args.onDelta,

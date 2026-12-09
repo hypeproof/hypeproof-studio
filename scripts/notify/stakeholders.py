@@ -3,7 +3,9 @@
 
     stakeholders.py plan    --repo hypeproof/R --pr N [--card card.json] [--registry reg.json]
     stakeholders.py request --repo hypeproof/R --pr N --card card.json --registry reg.json --state ledger.db [--only LOGIN] [--apply]
-    stakeholders.py tick    --registry reg.json --state ledger.db [--apply]
+    stakeholders.py tick    --registry reg.json --state ledger.db [--apply] [--no-release] [--inbox-config C --inbox-state S]
+
+`tick` also relays Studio release asks ("출시 결정") and "출시됨 vX" to the whole team (release_relay.py).
 
 Recipients come from data, never guesses: the human approvers a gate still needs (the
 approval inbox's GitHubProvider.snapshot, i.e. hype-merge and the control-plane gate), the
@@ -48,6 +50,13 @@ from pathlib import Path
 from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[2]
+_owner_spec = importlib.util.spec_from_file_location("notify_ownership", Path(__file__).with_name("ownership.py"))
+ownership = importlib.util.module_from_spec(_owner_spec)
+_owner_spec.loader.exec_module(ownership)
+_relay_spec = importlib.util.spec_from_file_location("notify_release_relay", Path(__file__).with_name("release_relay.py"))
+release_relay = importlib.util.module_from_spec(_relay_spec)
+_relay_spec.loader.exec_module(release_relay)
+
 KST = dt.timezone(dt.timedelta(hours=9))
 QUIET_FROM, QUIET_UNTIL = 22, 9
 STEPS = ((1, 0, ("discord", "github")), (2, 4 * 3600, ("discord_dm",)), (3, 24 * 3600, ("discord",)))
@@ -143,7 +152,7 @@ def touched_nodes(traceability: dict | None, paths: list[str]) -> list[dict]:
 
 
 def recipients(facts: dict, snapshot: dict, traceability: dict | None, issues: dict[int, dict],
-               approvers: list[str]) -> list[dict]:
+               approvers: list[str], *, owner_members=None, repo=None) -> list[dict]:
     """[{login, role, blocking, reasons: [why_ko, ...]}] ordered blocking first."""
     head, author = facts["headRefOid"], login(facts.get("author"))
     approved = {login(r.get("author")) for r in facts.get("reviews", [])
@@ -174,7 +183,10 @@ def recipients(facts: dict, snapshot: dict, traceability: dict | None, issues: d
             add(who, "approver", "정책·보안 파일을 바꾸는 PR이라 사람 승인 1건이 있어야 머지됩니다.", True)
     owned: dict[str, list[str]] = {}
     for node in touched_nodes(traceability, [f["path"] for f in facts.get("files", [])]):
-        owned.setdefault(node["owner"], []).append(node["id"])
+        owners = (ownership.resolve("core", repo, owner_members)
+                  if node["owner"] == "core" else [node["owner"]])
+        for who in owners:
+            owned.setdefault(who, []).append(node["id"])
     for who, ids in owned.items():
         more = f" 외 {len(ids) - 1}개" if len(ids) > 1 else ""
         add(who, "owner", f"이 PR이 맡으신 기준({ids[0]}{more})의 파일을 바꿉니다.", False)
@@ -251,11 +263,12 @@ def render_text(card: dict) -> list[str]:
             f"바뀌는 점: {card['change_ko']}", f"받는 이유: {card['why_ko']}", f"질문: {card['question_ko']}  {choices}", card["url"]]
 
 
-def render_github(card: dict, approvals_hint: str, step: int) -> str:
+def render_github(card: dict, approvals_hint: str, step: int, *, discord_sent: bool = False) -> str:
     """English durable record on the PR; GitHub records stay English."""
     ask = "your approval" if card["blocking"] else "a quick look (you are a stakeholder)"
+    delivery = "A short summary was posted on Discord. " if discord_sent else "Discord delivery is not confirmed. "
     return (f"@{card['to']['login']} this PR is waiting on {ask}{approvals_hint}. "
-            "A short summary was sent to you on Discord; review or reply here to stop the reminders.\n\n"
+            f"{delivery}Review or reply here to stop the reminders.\n\n"
             f"<!-- hype-notify:v1 card={card['id']} person={card['to']['login']} head={card['head']} step={step} -->")
 
 
@@ -357,7 +370,13 @@ def plan(repo: str, pr: int, card: dict | None, registry: dict, *, gh: Callable 
     for ref in facts.get("closingIssuesReferences", []):
         issues[ref["number"]] = gh(["issue", "view", str(ref["number"]), "--repo", repo, "--json", "author,assignees"])
     names = member_names(content(gh, *MEMBERS))
-    people = recipients(facts, snap, trace, issues, approvers())
+    roster = None
+    if any(n.get("owner") == "core" for n in (trace or {}).get("nodes", [])):
+        import yaml
+        data = gh(["api", "repos/hypeproof/hypeproof-harness/contents/policy/members.yaml?ref=main"])
+        membership = yaml.safe_load(base64.b64decode(data["content"]))
+        roster = sorted({m for group in membership["members"].values() for m in group})
+    people = recipients(facts, snap, trace, issues, approvers(), owner_members=roster, repo=repo)
     card = validate_card(card) if card else {"change_ko": "(작성된 카드 없음: --card로 한 줄 요약을 넣어야 보낼 수 있습니다)"}
     contacts = registry.get("contacts", {})
     approvals_hint = next((f" (approvals {m[1]}/{m[2]})" for b in snap.get("assessment", {}).get("blockers", [])
@@ -368,7 +387,7 @@ def plan(repo: str, pr: int, card: dict | None, registry: dict, *, gh: Callable 
         decision = decision_card(card, person, name, repo, pr, facts["url"], facts["headRefOid"])
         contact = contacts.get(person["login"], {})
         out.append({**person, "name": name, "member": person["login"] in names, "card": decision,
-                    "text": render_text(decision), "github_comment": render_github(decision, approvals_hint, 1),
+                    "text": render_text(decision), "approvals_hint": approvals_hint, "github_comment": render_github(decision, approvals_hint, 1),
                     "channels": {"discord": bool(contact.get("discord_id") and all(_discord(registry))),
                                  "discord_dm": bool(contact.get("discord_id") and _discord(registry)[0]),
                                  "github": True,
@@ -384,10 +403,19 @@ def deliver(db, registry: dict, row: dict, step: int, channels: tuple, now: floa
     results = []
     for channel in channels:
         key = (row["repo"], row["pr"], row["head"], row["person"], step, channel)
-        if db.execute("SELECT 1 FROM sends WHERE repo=? AND pr=? AND head=? AND person=? AND step=? AND channel=?", key).fetchone():
-            results.append({"channel": channel, "step": step, "status": "already_sent"})
+        previous = db.execute("SELECT status FROM sends WHERE repo=? AND pr=? AND head=? AND person=? AND step=? AND channel=?", key).fetchone()
+        if previous:
+            results.append({"channel": channel, "step": step,
+                            "status": "already_sent" if previous["status"] == "sent" else "already_attempted",
+                            "original_status": previous["status"]})
             continue
-        text = person["github_comment"].replace("step=1", f"step={step}") if channel == "github" else "\n".join(card_lines)
+        # Render from observed receipts, never a cached plan (including old ledger rows).
+        discord_sent = db.execute(
+            "SELECT 1 FROM sends WHERE repo=? AND pr=? AND head=? AND person=? "
+            "AND channel IN ('discord', 'discord_dm') AND status='sent' LIMIT 1",
+            key[:4]).fetchone() is not None
+        text = (render_github(person["card"], person.get("approvals_hint", ""), step,
+                              discord_sent=discord_sent) if channel == "github" else "\n".join(card_lines))
         if not apply:
             results.append({"channel": channel, "step": step, "status": "would_send"})
             continue
@@ -479,10 +507,32 @@ def tick(registry: dict, db, *, apply: bool = False, now: float | None = None, g
         for step, delay, channels in STEPS[1:]:
             if now - row["first_sent_at"] >= delay:
                 results = deliver(db, registry, dict(row), step, step_channels(channels, registry, step), now, apply)
-                if any(r["status"] not in ("already_sent",) for r in results):
+                if any(r["status"] not in ("already_sent", "already_attempted") for r in results):
                     report.append({"person": row["person"], "pr": f"{row['repo']}#{row['pr']}", "step": step, "results": results})
                     break
     return report
+
+
+def team_post(registry: dict) -> Callable[[str, list[str]], tuple[str, str]]:
+    """A whole-team #team card (Studio release asks and "출시됨 vX"); may ping every named contact."""
+    def post(text: str, ids: list[str]) -> tuple[str, str]:
+        token, channel = _discord(registry)
+        if not token or not channel:
+            return "skipped", "no Discord bot or #team channel"
+        mod = _transport("discord_bot")
+        status, info = asyncio.run(mod.post(channel, text, token=token, mention_user_ids=ids, limit=mod.TEAM_MENTIONS))
+        return ("sent", info) if 200 <= status < 300 else ("failed", f"HTTP {status} {info}")
+    return post
+
+
+def release_tick(registry: dict, db, *, apply: bool = False, now: float | None = None, gh: Callable = gh_json,
+                 inbox: Callable | None = None) -> list[dict]:
+    """Studio release asks and announcements to the whole team (release_relay.py)."""
+    now = time.time() if now is None else now
+    names = member_names(content(gh, *MEMBERS))
+    return release_relay.relay(registry, db, senders=SENDERS, team_post=team_post(registry), gh=gh, now=now,
+                               quiet=quiet(now), apply=apply, approvers=release_relay.release_approvers(ROOT),
+                               names=names, inbox=inbox)
 
 
 def bot_token_from(env_file: str) -> str:
@@ -530,6 +580,9 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--discord-env")
     t.add_argument("--team-channel")
     t.add_argument("--apply", action="store_true")
+    t.add_argument("--no-release", action="store_true", help="skip the Studio release relay (release_relay.py)")
+    t.add_argument("--inbox-config", help="approval-inbox controller config: also put release asks in the inbox")
+    t.add_argument("--inbox-state", help="approval-inbox controller state database")
     args = p.parse_args(argv)
     try:
         registry = with_discord(load_registry(args.registry), args.discord_env, args.team_channel)
@@ -541,7 +594,15 @@ def main(argv: list[str] | None = None) -> int:
                 raise NotifyError("request needs --card")
             out = request(args.repo, args.pr, card, registry, ledger(args.state), only=args.only, apply=args.apply)
         else:
-            out = tick(registry, ledger(args.state), apply=args.apply)
+            db = ledger(args.state)
+            out = tick(registry, db, apply=args.apply)
+            if not args.no_release:
+                hook = (release_relay.inbox_hook(args.inbox_config, args.inbox_state, ROOT)
+                        if args.inbox_config and args.inbox_state else None)
+                try:
+                    out = {"requests": out, "release": release_tick(registry, db, apply=args.apply, inbox=hook)}
+                except (NotifyError, ValueError, OSError) as exc:  # the PR notifier keeps working
+                    out = {"requests": out, "release": {"status": "error", "error": str(exc)[:300]}}
     except (NotifyError, OSError, json.JSONDecodeError) as exc:
         print(json.dumps({"status": "error", "error": str(exc)[:300]}, ensure_ascii=False))
         return 2

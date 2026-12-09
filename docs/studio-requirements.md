@@ -1,19 +1,101 @@
 # Studio behavioral requirements
 
+## Personal reflection admission messages (#3958)
+
+MPER-03/04 retain the person's account, words and history when existing AI access
+is refused. iPhone and the existing desktop distinguish an authoritative monthly
+invite limit from missing access or temporarily unavailable admission. Only the
+typed monthly refusal states the next-month reset. Legacy generic budget refusals
+remain period-neutral; they must not promise a daily reset, reopen login or send
+again automatically. The existing allowance, consent and accounting policy is
+unchanged. Service #462 supplies the typed monthly/unavailable codes; older
+server errors remain supported. Android adoption follows baseline #3735.
+
+## iPhone conversation from first use (#3937)
+
+MPER-01/03/04 require a usable question and composer on the first screen, including
+before login. Typed or dictated guest words stay local through cancellation,
+failed login and relaunch. Explicit successful login moves them only into an empty
+personal local draft; sending remains a separate action. Existing account drafts
+and outstanding turns are never replaced. Cached personal history opens without
+waiting for the network, and refresh does not change an explicit selection.
+
+MPER-02/03 continuation opens cached history at its latest exchange, including an
+equal-length conversation switch or a capped history window (#3962). New replies
+follow only while the person is at the bottom; reading older words must not force
+a jump. An explicit send or the accessible “최신 메시지” action resumes following.
+Account changes reset the view's following state. Native test diagnostics must not
+change transcript layout or substitute accessibility existence for visible bounds.
+
+Under MPER-03, the iPhone hides retained request text only when history already
+shows the same user ID and exact words (#3992). An inconsistent same-ID history
+row must not hide an unacknowledged local question, including after relaunch.
+An identical recorded question still appears once; this display rule does not
+acknowledge, resend or replace the durable request.
+
+The iPhone follows the existing desktop's conversation hierarchy: quiet assistant
+prose, user bubbles, one rounded composer and secondary history navigation. It
+uses native system surfaces, desktop accent roles and Dynamic Type. The existing
+local notebook remains reachable from the menu. There is no new Mac application.
+Voice stops on navigation and draft restoration; accessibility retains message
+authorship. The bounded implementation and acceptance contract are in
+[mobile growth](requirements/mobile-growth-roadmap.md#conversation-from-the-first-screen-studio-3937)
+and [native verification](testing/native-mobile-growth.md). Source/fixture checks,
+native screenshots, real account login and installed-device acceptance remain
+separate; this slice does not claim full desktop or Android parity.
+
 ## Personal question entry (#3798)
+
+MPER-02/03 also require the existing desktop to receive same-account phone replies
+while its personal conversation has an unsent draft (#3968). Reading history
+preserves that draft and advances the bound revision without sending a turn.
+Account/task changes and unsafe active work still fence the read; creating a
+making task or executing a mobile request retains its stricter readiness checks.
+The next explicit send uses the refreshed revision. If Send overlaps that GET
+(#3975), one explicit request retains its durable ID and words while waiting for
+the same read. It posts once only after refreshed revision and account/activity/task
+checks. Failed reads, failed persistence, cancellation or changed scope preserve
+recoverable input without later automatic replay. An uncertain earlier POST keeps
+its original idempotent payload. Host/store regression evidence does not replace
+installed two-device acceptance.
 
 MPER-02 and MPER-04 require a discoverable “나의 질문” action on the first
 screen and existing personal task navigation, including shipped layouts with the
 status/activity bars hidden. The explicit intent uses existing account sign-in,
 personal admission and activity/workspace preparation before opening the existing
-reflection task. Normal pass selection retains that intent; it never starts checkout
+reflection task. Normal pass selection (an invite grant arrives as the `super` pass) retains that intent; it never starts checkout
 or grants AI access. A validated, consumed-once activity-resume marker carries the
 account/session binding through a required folder reload. Cancel, logout, a changed
 account/task/activity, active work or failed persistence preserves the original work
 and cannot trigger a late question redirect. Classroom entry remains explicit.
 
+Account-owned seats (#4179). The Service serves every seat a signed-in account owns
+(the `super` grant, an invite seat, an earlier bought pass) as `activity_kind: "trial"`,
+and keeps doing so. “나의 질문” therefore also opens on a non-free, non-lesson `trial`
+seat that this account owns. Ownership is read from the saved activity's account pass
+binding (same account session) or the seat credential's `personal_account` /
+`account_session` claims (unverified, comparison only), and the profile's
+`seat_owner: "account"` (Service #536) is accepted when present. Activities saved
+earlier with `kind: "trial"` and an account pass qualify. A seat bound to another
+account or session is refused with “이 개인 활동의 계정이 달라요. 내 계정의 활동을
+선택해 주세요.” Classroom seats, lessons and instructor mode are refused as before. The
+anonymous free seat has no account path, so it still goes through sign-in and the pass
+chooser, and a code-issued seat without an account keeps “현재 활동은 그대로
+유지했어요. …”. The `trial` kind on the wire, folder ownership, carry-over, SDK/busy
+handling and metering do not change. iPhone sharing of an ordinary task still needs a
+`personal` activity.
+
 See [MPER design](requirements/mobile-growth-roadmap.md#desktop-visible-question-entry-studio-3798)
 and [entry acceptance](testing/native-mobile-growth.md#desktop-visible-question-entry-3798).
+
+MPER-05 also exposes “만들기로 이어가기” inside the active personal-question
+conversation (#3940), including layouts with the status bar hidden. The host's
+current reflection binding supplies this action; a personal activity alone does
+not. The existing review dialog copies only the person's reviewed words into one
+ordinary unsent task draft. Cancel, stale scope and failed persistence preserve
+the conversation; opening a draft never dispatches AI or tools. This supports
+the Product Intent principles “Human judgment stays visible” and “Minimum
+necessary intervention” without adding a new runtime.
 
 ## Personal task workspace (#1756)
 
@@ -327,7 +409,7 @@ rows already evaluated under the learner's inputs, so an instructor capability c
 inputs hide and the learner's next runtime or access change reveals is not told; the follow-up is to
 persist the served capability fields (classroom-admin.md, 기준선 row). A runtime-setting change posts
 the config at once, so the coincident case is told outside a running turn. Contract (Korean, with the copy): `docs/requirements/classroom-admin.md#adm-11-settings-change`;
-agent choices: decisions.md "CGP-SHELL-R-024 / CGP-SHELL-D-023: classroom settings-change line".
+agent choices: decisions/CGP-SHELL-R-024.md "CGP-SHELL-R-024 / CGP-SHELL-D-023: classroom settings-change line".
 Code: `src/lessonSettingsChange.ts` (pure), `observeLessonSettings` in `chatPanelProvider.ts`,
 `webview-ui/src/LessonSettingsChange.tsx`. Tests: `test/lesson-settings-change-host.smoke.mjs`
 (real `postConfig`, `handleMessage` and preflight adoption), `test/lesson-settings-change.test.tsx`
@@ -778,10 +860,24 @@ CGP-DS-R-009 (2026-10-19): in personal chat the learner chooses a text size, 기
 in the 대화 설정 dialog. Message bodies and the composer read 16/18/20px, and the reply-choice text
 inside answers grows by the same 2px steps; control heights and 44px targets do not change. The
 choice is a device preference (`globalState`, not part of any lesson or activity) and applies when
-the host confirms it. The default size adds no markup. Not built: classroom seats have no settings
-dialog, so they keep the base size. Since `REQ-STUDIO-TYPE-SCALE` the choice is one step
+the host confirms it. The default size adds no markup. Since `REQ-STUDIO-TYPE-SCALE` the choice is one step
 variable on the shell, so every caption in the personal chat (code pills included) follows it too.
-Test: `test/text-size.test.tsx`; `test/text-size-geometry.smoke.mjs` (CGP-DS-D-006) measures the built webview in headless Chromium: 16/18/20px body and composer, no horizontal overflow at 320px, Send stays 44px and inside the viewport.
+CGP-SHELL-R-017 (REQ-SHELL-17, 2026-11-14) carries the same choice to the classroom chat, the help
+sheets and panels inside the chat (키보드 단축키, 새로운 기능, the lesson tip, and the classroom help-request,
+approval and lesson panels, whose fixed 15px size now adds the step, plus the mission header's sentence and the lesson
+material cards, which also had fixed sizes) and
+the start page with its 설정 sheet: the step is set on every chat shell, not only the personal one, and
+on the start page root, where every font size adds it. A classroom seat's 대화 설정 (compact classrooms, #3931) has no text-size picker, so its
+learner sets the size in the start page 설정 sheet, whose note now says "대화와 시작 화면의 글자 크기예요.".
+At 아주 크게 every surface fits a 320px pane and a 640px pane at 200% zoom without horizontal scroll or a
+clipped control; in a 320px pane at 200% (160 CSS px) the start-page footer tagline and the lesson tip's 입력창에 넣기
+action wrap. The personal
+workspace's task rail and heading stay outside the chat shell at their own sizes, as before. Kept as
+shipped, a recorded difference from REQ-SHELL-17: 16 / 18 / 20px, not 15 / 17 / 20px, and the label
+기본, not 보통 (decisions/CGP-SHELL-R-017.md "CGP-SHELL-R-017"). Not covered: the entry screen shown before the start
+page connects (`.studio-disconnected`, it has no settings yet) and the separate automation,
+local-review and skill-store webviews.
+Test: `test/text-size.test.tsx`; `test/text-size-geometry.smoke.mjs` (CGP-DS-D-006) measures the built webview in headless Chromium: 16/18/20px body and composer, no horizontal overflow at 320px, Send stays 44px and inside the viewport. `test/text-size-reach.smoke.mjs` (CGP-SHELL-R-017) renders the start page, its 설정 sheet, the classroom and personal chat and the shortcut sheet in both seats at each size, dark and light, at 320 and 800px and at 200% zoom: every visible line computes to its base size plus the step, and no control leaves the viewport, clips its label or gets shorter.
 
 CGP-CHAT-D-002 (D65, 2026-10-20) extends this edit flow: the latest prompt's
 44px edit control has a 16px pencil and the Korean label `수정`. It remains visible
@@ -1231,7 +1327,7 @@ chips and domains, chip captions, AI disclosure, rail time and message count, ru
 host names and source policy line rise from 10-13px to 14px. Values are recorded first in
 `docs/design/studio-learning-experience.md` §디자인 시스템. The text-size choice (CGP-DS-R-009) is
 one variable: `--hp-font-step` is 0px on `:root`, and the personal shell sets 2px (크게) or 4px
-(아주 크게). The size tokens are declared on `:root, .hps-shell`, because a custom property is
+(아주 크게); since CGP-SHELL-R-017 every chat shell and the start page root set it. The size tokens are declared on `:root, .hps-shell, .studio-start`, because a custom property is
 substituted where it is declared: re-declared on the shell they pick up its step, so every token
 size inside the chat grows by the same 2px/4px, and the shell's own size is the caption step so text
 that only inherits follows as well. Control heights and 44px targets do not change; they are
@@ -1291,13 +1387,13 @@ runner bar and gallery notice, and the automation question card (`UserQuestionCa
 The naming screen's activity line (`start.css`, ChatPanel only, outside any shell) moves from .9em to
 the caption step in both seats. Side effect in the personal seat: the error-boundary screen and the
 coach-naming card draw a bare `.hps-shell`, so their inherited text grows from 13px to 14px. The
-personal rules and the personal text-size step are unchanged; the classroom keeps the base step
-(0px). DEC-27 palettes, weights, spacing and 44px targets do not change. Still exempt: visually
+personal rules and the personal text-size step are unchanged; the classroom kept the base step
+(0px) until CGP-SHELL-R-017 gave it the same step. DEC-27 palettes, weights, spacing and 44px targets do not change. Still exempt: visually
 hidden text, decorative glyphs, glyph-only buttons with an accessible name, instructor-only text and
 the unmounted VoicePanel. Not covered: the error-boundary screen's own 11-13px lines (both seats), the
 naming screen's draft-error line and update banner (drawn beside the naming card, outside any shell), the entry page (`start.css`), the automation and local-review surfaces (their own webview
 entry points), DES-CGP-DS-09 weights/tracking/upper steps in the classroom (CGP-DS-D-005 is
-personal-scoped) and the text-size choice in the classroom (CGP-DS-R-009).
+personal-scoped). The text-size choice in the classroom, listed here as not covered, landed with CGP-SHELL-R-017.
 Tests: `test/type-scale.smoke.mjs` step 7 classifies every sub-14px rule in every file the classroom
 loads (not only `styles.css`; personal-scoped and `.tw-*` selectors skip) and computes each classroom learner selector, plus inherited probes
 (CTA, bare paragraph, answer paragraph, trial line, code copy status, tools caption, citation chip,
@@ -1977,7 +2073,7 @@ model/tool tests do not establish live inference or installed release behavior.
 `REQ-STUDIO-TASK-MOVE` (CGP-KNOW-R-009 / REQ-KNOW-14, traces CGP-KNOW-014, P2, PI#1; design
 DES-KNOW-14; depends on REQ-STUDIO-TASK-WORKSPACE; built 2026-10-25): a personal task can move
 between personal activities; class tasks cannot leave their class activity. Decisions:
-DEC-KNOW-R009 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+DEC-KNOW-R009 in `docs/research/chatgpt-desktop-2026-10/decisions/DEC-KNOW-R009.md`.
 
 - **Who is personal.** A personal activity is one of kind `personal`, or a bought pass, with no
   served lesson. A classroom activity, any seat with a served lesson (live profile, or a lesson
@@ -1989,8 +2085,9 @@ DEC-KNOW-R009 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
   name, as plain text. Nothing else is listed.
 - **Class task.** There is nothing to pick. The one item "다른 활동으로 옮기기" stays focusable
   (`aria-disabled="true"`, not `disabled`) and its description is the reason, shown and announced on
-  focus: "수업 작업은 이 수업 활동 안에만 둘 수 있어요. 다른 활동으로 옮길 수 없어요." A trial shows
-  "체험 활동의 작업은 다른 활동으로 옮길 수 없어요." and a personal activity with no other personal
+  focus: "수업 작업은 이 수업 활동 안에만 둘 수 있어요. 다른 활동으로 옮길 수 없어요." A trial seat
+  (the free seat or a code-issued seat) shows "이 활동의 작업은 다른 활동으로 옮길 수 없어요." (no 체험
+  wording since #4179) and a personal activity with no other personal
   activity shows "옮길 수 있는 다른 개인 활동이 없어요." Pressing it sends nothing. A classroom seat
   has no task rail, so there is no task menu at all.
 - **Moving.** The host re-derives the destination from a fresh activity list (the webview's ref is
@@ -2043,7 +2140,7 @@ DEC-KNOW-R009 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
 depends on REQ-STUDIO-CHAT-FILE-ATTACH; built 2026-10-22): a learner can add a file or an https
 address to the activity's 자료 list. Each item says who added it (나, 강사 or AI) and reaches the
 model only when the learner selects it for a message. Decisions: DEC-KNOW-R-003 in
-`docs/research/chatgpt-desktop-2026-10/decisions.md`.
+`docs/research/chatgpt-desktop-2026-10/decisions/README.md`.
 
 - **Where.** A closed-by-default "자료 N개" card in the coach rail (no Primary, outside the
   message stream), on every learner seat that has the file-attach gate. The host's `materials`
@@ -2168,12 +2265,41 @@ model only when the learner selects it for a message. Decisions: DEC-KNOW-R-003 
   specific rule, an `@media` rule, `outline: none !important` and a non-wrapping title injected and
   must catch each; NOT RUN without a browser, a failure under `FOCUS_REQUIRE_BROWSER=1`).
 
+## Context exclusion (AE-02 / AE-41, #555)
+
+`REQ-STUDIO-CONTEXT-EXCLUSION` (AE-02 / AE-41, #555, the `context` packet; depends on
+REQ-STUDIO-ACTIVITY-MATERIALS; first slice 2026-11-16): a 자료 **text file** that went with a message can be taken out of the
+conversation and put back. Pages, images, addresses, instructor notes and tool reads are not offered, so the UI never says
+they were left out.
+
+- **Where.** A sent text file in the 자료 list gets "이후 대화에서 빼기", with the note "이 자료를 보낸 뒤의 AI 답도 다음 질문부터
+  다시 보내지 않아요." before the press. Once out, it reads "대화에서 뺌 · 다음 질문부터 AI에게 보내지 않아요. 이미 보낸 내용은
+  지워지지 않아요." with "다시 넣기". An excluded item cannot be selected for a message, and taking one out drops it from the
+  pending selection. The copy passes the SX audit. It never says anything was deleted from the AI service.
+- **What later requests carry.** Host state decides, never text: the folder's material list holds the excluded ids, and a mark
+  beside the transcript records which materials went with each user message (the task file keeps its shape). A material's
+  text was only ever on its own turn. What can still carry it are the AI's answers after it, which the host cannot trace. So,
+  from the first message that carried an excluded material, every assistant answer is replayed as one fixed line, while the
+  learner's own messages go verbatim. The turn then gets a model-only rebuilt context: a fixed head, the learner's confirmed
+  goal, and the kept materials from that span (at most 3), read again from their files. Both the proxy and SDK runtimes, and
+  the local runtimes, read this same history. The personal continuation handoff (#2561) hands over the same replayed history, so an excluded
+  file is not in it either (Jay, 2026-12-08); the rebuilt context stays model-only and is not added to the handoff.
+- **Trade-off.** The coach also loses its own later answers in that span, not only the material. Removing only the quoted
+  parts would need answers that can be traced to their sources; that is a follow-up.
+- **Safety and cost.** The fixed texts are descriptive, never instructions, and typing them excludes nothing. The replay is a
+  pure function of the saved history, the marks and the excluded ids, so the prompt cache misses once at a change and is then
+  stable. Every turn already sends its history in the prompt, so an exclusion adds no request or session.
+- **Evidence.** `test/context-exclusion.smoke.mjs` covers the pure rules, the list, the SDK prompt and the SX audit.
+  `test/context-exclusion-host.smoke.mjs` runs on the real provider with a coach that quotes what it read, and covers a reopen,
+  another folder, forged text, the verbatim learner messages and goal, and the personal continuation handoff before and
+  after an exclusion.
+
 ## Activity home views (CGP-KNOW-R-002)
 
 `REQ-STUDIO-ACTIVITY-HOME` (CGP-KNOW-R-002 / REQ-KNOW-02, CGP-KNOW-002, P2, PI#1; depends on
 REQ-STUDIO-TASK-WORKSPACE and REQ-STUDIO-ACTIVITY-MATERIALS; built 2026-10-25): the activity home
 offers two views, 작업 (tasks) and 자료 (materials), and switching between them never loses the
-composer draft. Decisions: DEC-KNOW-R-002 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+composer draft. Decisions: DEC-KNOW-R-002 in `docs/research/chatgpt-desktop-2026-10/decisions/DEC-KNOW-R-002.md`.
 
 - **Where.** The task workspace rail (personal and trial seats), under the brand: a tablist
   "활동 보기" with two equal tabs, 작업 and 자료. 작업 holds what the rail had before (새 작업, the
@@ -2629,7 +2755,7 @@ Instructor-mode credential isolation (#1298): changing the saved issuer clears t
 | REQ-I10 | win32 wrapper 는 UTF-8 BOM 으로 기록 — 한글 계정명 머신에서 업데이트 성립 | `renderWindowsUpdateWrapper` 반환값이 **U+FEFF 로 시작**하고 호출부가 그대로(`fs.writeFileSync(p, s, "utf8")`) 기록해 디스크에 `EF BB BF` 가 남아야 한다. 이유: 벤치 머신의 `powershell.exe` 는 Windows PowerShell **5.1** 이고, BOM 없는 `-File` 스크립트를 UTF-8 이 아니라 **ANSI 코드페이지(한국은 CP949)** 로 디코드한다. wrapper 에 박히는 설치 관리자 경로는 `%TEMP%` = `C:\Users\<계정명>\AppData\Local\Temp\…` 아래라, 계정명이 한글이면(코호트 대다수) 경로가 모지바케가 되어 `Start-Process` 가 아무것도 못 찾는다. 그런데 호출부는 wrapper 를 띄운 직후 앱을 종료하므로 **Studio 는 꺼지고 업데이트는 안 된 채 끝난다** — 실패가 조용하다. 실측(Windows 11 / PS 5.1.26100 / `C:\Users\신제형`): BOM 없음 → 설치 관리자 미기동, UTF-8 BOM → 기동. PS 5.1·PS 7 모두 UTF-8 BOM 을 존중한다. **주의(닭-달걀): 이 결함이 있는 빌드는 인앱 업데이트로 자신을 고칠 수 없다 — 해당 머신은 재설치가 유일한 경로다** | U (`test/update-checker`) + M (한글 경로 실기기 확인) |
 | REQ-I16 | No update install during a class (CGP-SHELL-R-001, 2026-10-19) | While the active seat is a classroom activity, the update banner shows the new version with "수업이 끝나면 설치할 수 있어요." and no install button, the install command refuses with "수업 중에는 업데이트를 설치하지 않아요. 수업이 끝나면 설치할 수 있어요." before any download, and a manual check reports the same. Outside a class seat REQ-I2/I4 behave as before; every restart is still approved by the user (REQ-I4). The client does not yet receive the class window's end time (DEC-25), so the whole class seat counts as the window. It fails closed with the seat-vocabulary rule: a profile without a kind (older Service) holds, and without a loaded profile the saved activity decides; a bought pass, trial and personal seat never hold. An instructor-set freeze range and its security-critical override are REQ-I21 (CGP-SHELL-R-003) | U (`test/class-update-hold.test.tsx`) |
 | REQ-I17 | During class the update state is one line, not a card or a modal (CGP-SHELL-D-001, DES-SHELL-01, 2026-10-21) | While the REQ-I16 hold applies, the chat panel shows the update as a single status line (`role="status"`): a 16px icon, "새 버전 v<version>" and "수업이 끝나면 설치할 수 있어요." with no install, dismiss or release-notes control. The line is at most 32px tall, its text is 14px, nothing animates or transitions, and it uses the theme foreground on the panel's own background (no tint, fade or muted token), which is ≥4.5:1 in the HP dark theme and VS Code dark and light themes. At 320px the version ellipsizes first and the verb is never shrunk, wrapped or cut. The held install command and a manual check answer with a non-modal notification (REQ-I16). Outside a class seat the REQ-I2 card is unchanged. Studio draws no update state on the start page or in the native About dialog, so the chat panel line is the only in-class surface (DEC-SHELL-D001) | U (`test/update-line.smoke.mjs`, `test/class-update-hold.test.tsx`) |
-| REQ-I21 | A cohort's update freeze hides the update for its range; a security-critical release is never held (CGP-SHELL-R-003, REQ-SHELL-03, 2026-11-12) | The Service serves `update_freeze {from, until, starts_at, ends_at}` on `/v1/profile` only to a classroom seat of the cohort, while the range (Korea calendar days, at most 60) has not ended; Chalk `/console` sets it (`docs/requirements/classroom-admin.md#adm-11-update-freeze`). Studio treats the seat as frozen when it is a classroom seat and `starts_at` ≤ now < `ends_at` (`updateFreeze`); a personal, trial or pass seat, a missing, past, future or malformed range is no freeze. While frozen: the chat banner (the REQ-I17 line included) and the start-page notice are not drawn, background staging does not start, and the manual check and the install command answer "선생님이 업데이트 시점을 정했어요. M월 D일까지 지금 버전을 써요."; the classroom settings dialog shows that sentence as a read-only line with a lock icon (`role="note"`). A release whose notes carry the line `<!-- hps-update: security-critical -->` (`SECURITY_CRITICAL_MARKER`) is not held by the freeze: the banner returns, labelled `보안 업데이트 v…`; the REQ-I16 class hold and the user's restart approval (REQ-I4) still apply. The marker is removed from the notes a learner sees, and `mirror-release.yml` copies it into the member mirror's notes when it mirrors; a release marked after it was mirrored needs a manual `mirror-release` re-dispatch for that tag, or member-mirror installs will not see it as security-critical. Agent choices: decisions.md CGP-SHELL-R-003 (Confirmed by Jay: no) | U (`test/cohort-update-freeze.test.tsx`, `test/start-update-notice.smoke.mjs`) + Service (`hypeproof-service` `worker/test/update-freeze.test.mjs`) + Chalk (`chalk/test/update-freeze.browser.mjs`) |
+| REQ-I21 | A cohort's update freeze hides the update for its range; a security-critical release is never held (CGP-SHELL-R-003, REQ-SHELL-03, 2026-11-12) | The Service serves `update_freeze {from, until, starts_at, ends_at}` on `/v1/profile` only to a classroom seat of the cohort, while the range (Korea calendar days, at most 60) has not ended; Chalk `/console` sets it (`docs/requirements/classroom-admin.md#adm-11-update-freeze`). Studio treats the seat as frozen when it is a classroom seat and `starts_at` ≤ now < `ends_at` (`updateFreeze`); a personal, trial or pass seat, a missing, past, future or malformed range is no freeze. While frozen: the chat banner (the REQ-I17 line included) and the start-page notice are not drawn, background staging does not start, and the manual check and the install command answer "선생님이 업데이트 시점을 정했어요. M월 D일까지 지금 버전을 써요."; the classroom settings dialog shows that sentence as a read-only line with a lock icon (`role="note"`). A release whose notes carry the line `<!-- hps-update: security-critical -->` (`SECURITY_CRITICAL_MARKER`) is not held by the freeze: the banner returns, labelled `보안 업데이트 v…`; the REQ-I16 class hold and the user's restart approval (REQ-I4) still apply. The marker is removed from the notes a learner sees, and `mirror-release.yml` copies it into the member mirror's notes when it mirrors; a release marked after it was mirrored needs a manual `mirror-release` re-dispatch for that tag, or member-mirror installs will not see it as security-critical. Agent choices: decisions/CGP-SHELL-R-003.md CGP-SHELL-R-003 (Confirmed by Jay: no) | U (`test/cohort-update-freeze.test.tsx`, `test/start-update-notice.smoke.mjs`) + Service (`hypeproof-service` `worker/test/update-freeze.test.mjs`) + Chalk (`chalk/test/update-freeze.browser.mjs`) |
 
 ## J. Build / branding integrity (Phase 2-3 게이트)
 
@@ -2651,6 +2777,8 @@ Instructor-mode credential isolation (#1298): changing the saved issuer clears t
 
 ## L. Safety / observability
 
+멤버 확인 요청은 [MAI-01–06](requirements/member-approval-inbox.md)의 계정·최신 버전·명시적 선택·결과 조회 계약을 따른다. 기존 데스크톱과 iPhone에 같은 요청을 표시하며, 전송 완료를 GitHub 승인 반영으로 표시하지 않는다.
+
 후속 설계: [AB 이용권·예산·정산](requirements/access-budget-settlement.md)과
 [HC 후보 역량 해석 계약](requirements/capability-model-contract.md). 두 문서는 Lab #777 / #800의
 후속 요구사항이다. #853의 이용권 게시·조회 계약부터 구현하며 각 단계의 실행 근거는
@@ -2671,7 +2799,7 @@ Instructor-mode credential isolation (#1298): changing the saved issuer clears t
 | REQ-L10 | 공급자가 **실제로 보내는** usage 모양으로 원가를 매긴다 — 부재를 미지로 읽지 않는다 (#897 조사) | `openai-chat` 정규화가 세 입력 차원을 모두 `prompt_tokens_details.cache_write_tokens` 에서 유도했는데, **OpenAI 는 그 필드를 보내지 않는다**(레포 전체에서 하네스 fixture 와 그것을 읽는 두 줄 말고는 등장하지 않았다). 부재 시 `write` 가 null → `valid` 가 false → `tokens:input`·`cache_read`·`cache_write` 가 전부 null + `input_cache_split_unconfirmed`. 사유가 하나라도 있으면 상태가 `priced` 가 될 수 없으므로 **모든 openai-chat 턴이 입력 차원에서 영구히 정산되지 않았고 홀드만 남았다.** 2026-09-10 실측: 현실적인 모양 셋(details 없음 / `cached_tokens` 만 / reasoning 포함) 전부 입력 전멸, 가격이 나온 유일한 입력은 발명된 필드가 든 레포 자신의 fixture. 계약: ① 이 프로토콜에서 **부재는 미지가 아니라 알려진 0 이다** — `cached_tokens` 부재는 캐시 히트 0, cache-write 차원 부재는 0(OpenAI 는 캐시 쓰기를 과금하지 않는다); ② 그러나 **공급자가 값을 보내면 존중한다** — OpenAI 호환 표면을 쓰는 다른 공급자가 채울 수 있고 0 으로 덮으면 과소 계량이다; ③ 값이 **있는데** 숫자가 아니면 그건 진짜 미지이므로 null 로 두어 거절을 유도한다 (문자열·null·음수·비정수·합계 초과 여덟 모양을 음성 대조군으로 상시 검증); ④ 세 입력 차원의 합은 항상 `prompt_tokens` 와 같다 — 토큰이 사라지거나 중복되지 않는다; ⑤ 입력 경로를 살린 뒤에도 오디오·이미지 토큰은 **텍스트 단가를 타지 않는다**(REQ-R3 의 성질이며, 되살린 길로 회귀하기 쉬우므로 같은 파일에서 다시 검증한다); ⑥ 계측기 자신을 잠근다 — 하네스 fixture 가 여전히 발명된 필드를 들고 있다는 사실을 단언한다. 그 fixture 가 현실적으로 바뀌는 날 이 행의 근거를 다시 읽어야 한다. 이 해석은 이 레포가 이미 적어둔 경고와 일치한다 — `docs/design/usage-observation-audit.md` 는 "지원하는 새 모델의 캐시 쓰기 상세가 포함된다. Responses 예제를 Studio의 Chat Completions 추출기에 그대로 적용하지 않고 실제 응답 스키마를 대조해야 한다" 고 적었다. 즉 누군가 이 불일치를 이미 의심했고, 대조는 이뤄지지 않았다. 그래서 "부재는 0, 존재하면 존중" 이 **양쪽 답 모두에서 맞는** 유일한 모양이다. **이 행이 주장하지 않는 것**: 실제 OpenAI API 가 `cache_write_tokens` 를 보내지 않는다는 **확인** 아님 — 이 레포에 api.openai.com 의 200 기록이 없다(유일한 시도가 `429 credit_balance_exhausted`, #841). 두 답 모두에서 동작하도록 만들었을 뿐이다. 그리고 프로덕션 정산 검증 아님 — `HPS_ACCESS_CONTRACTS` 가 `wrangler.toml [vars]` 에 없다 | Service (`openai-usage-shape.test`, `usage-costs.test`) |
 | REQ-L11 | 운영자 표면은 **운영자 자격증명**을 요구한다 — 요청 헤더는 출처의 증거가 아니다 (#897 조사) | `/v1/health/deep` 이 `x-cron-trigger: true` 라는 **요청 헤더 하나로** 인증을 통과시켰다. 2026-09-10 프로덕션에서 자격증명 없이 실제로 열렸고(200, 공급자별 상태·지연·KV·D1·Anthropic 프록시 호스트명), 소스 주석은 그 헤더가 "set by the scheduled() entry point" 라고 단정하고 있었다. 두 번 틀렸다: 요청 헤더는 요청자가 정하므로 내부 출처의 증거가 될 수 없고, **그 헤더를 보내는 코드는 존재하지 않았다** (`scheduled()` 는 `runHeartbeat(env)` 를 평범한 함수로 부른다; 레포 전체 grep 결과가 우회 분기 자신의 두 줄뿐). 보호하는 호출자는 없고 노출만 있었다. **단정하는 주석이 이것을 살려뒀다** — 원인을 못박아서 아무도 그쪽을 보지 않았고, 이 레포에는 같은 실패 기록이 이미 있다("토큰 만료" 배너가 이틀을 태웠다). 공개보다 나쁜 것: 호출 한 번이 워커로 하여금 **네 공급자에 실제 probe** 를 보내게 한다 — 인증 없는 요청 하나가 유료 요청 넷으로 증폭됐다. 계약: ① 운영자 표면은 관리자 Basic 만 받는다. 세션 토큰도 받지 않는다; ② **핸들러는 `authorization` 외의 요청 헤더를 읽지 않는다** — 소스 단언으로 잠가, 다른 이름으로 같은 패턴이 되살아나는 것을 막는다; ③ 거절은 **업스트림 probe 를 하나도 보내지 않는다** — 401 을 주면서 probe 를 쏘면 증폭은 그대로 남으므로, 호출 수로 직접 확인한다; ④ 거절 본문은 아무것도 흘리지 않고 실패 **사유를 구분해 주지 않는다**(추측 공격에 단서를 주지 않는다); ⑤ 비밀번호 미설정 배포는 **열리지 않는다** — fail-open 이 가장 비싼 실수다; ⑥ 깨진 base64 는 500 이 아니라 401 이다(`atob` 는 던진다); ⑦ `scheduled()` 가 자기 자신에게 HTTP 요청을 하지 않는다는 사실을 시험이 지킨다 — 그게 우회를 지운 근거이므로, cron 이 HTTP 호출로 바뀌면 시험이 터지고 인증을 다시 설계해야 한다. **이 행이 주장하지 않는 것**: 다른 운영자 경로의 감사 아님 — `/admin/*` 은 이 변경 범위가 아니다 | Service (`deep-health-auth.test`) |
 | REQ-L12 | 이용권을 **앱 안에서** 카드로 산다 — 결제됐는지는 Service 만 판정한다 (Lab #1210 · Service #40) | **2026-11-13 상태: ①–④ 이번 릴리스에서 제거됨, ⑤ 유지.** 이용권 판매는 2026-11-11에 멈췄고(Lab 결정 `2026-11-11-stop-studio-pass-sales.md`, Service `PASS_SALES_OPEN = false`), 2026-11-13 결정(Jay)으로 앱 안 구매 화면을 뺀다. 앱은 상품 목록을 읽지 않고 주문을 만들지 않는다. 시작 화면의 `이용권으로 시작하기`·`이어서 하려면 이용권으로 시작하기`, 이용권 목록과 `{금액} 결제하러 가기`, 결제자 나이 질문과 보호자 결제 QR, 구매 때 Google 로그인 안내, 채팅의 체험 종료 카드와 머리줄의 `이용권 살펴보기`가 없다. 체험·무료 사용·이용권이 끝났을 때의 안내는 만든 파일과 대화가 남는다는 것만 말하고 새로 사라는 문장을 붙이지 않는다. ⑤(이전 빌드가 만든 주문의 결제 확인, 좌석 받기, 잃어버린 답 복구, 결제 복귀 링크, `다시 연결`, `결제 창 다시 열기`, `결제 중인 이용권 이어서 보기`)와 환불·만료·소진 안내는 기존 이용권 보유자를 위해 그대로 유효하다. 아래 ①–④ 본문은 기록으로 남긴다. 시작 화면의 구매 경로. 근거: [Product Intent](PRODUCT-INTENT.md)의 이용 권한 Intent(INT-ACCESS-01 실행 전에 포함 범위와 비용 부담을 이해한다 · INT-ACCESS-05 한도·만료 뒤에도 만든 결과를 유지하고 불필요한 업그레이드 압박을 하지 않는다). 계약: ① 시작 방법의 세 번째 선택지 `이용권으로 시작하기` 는 Service 가 상품을 줄 때만 그린다. 다른 두 선택지와 같은 급이고(SX-04), **사람이 눌러야만** 열린다 — 한도·만료·오류가 이 화면을 대신 열지 않는다. Service 가 `/v1/profile` 에서 `profile_id: "studio-open-trial"`(Service 의 `HPS_OPEN_TRIAL` 뒤에서만, 기본 꺼짐)로 내려준 열린 체험 좌석에서는 체험이 끝난 턴이 채팅 안 카드(TUX-COND-07)로 끝나고, 그 카드의 `이용권 살펴보기` 를 사람이 누를 때만 이 화면의 이용권 목록이 열린다. 카드의 이용권 사실(이름·기간·AI 요청 횟수·금액)은 ②와 같은 카탈로그에서 읽는다. 카탈로그를 읽지 못하면 한 번 더 읽고, 그래도 못 읽으면 이용권 사실 없이 `이용권 살펴보기` 가 있는 최소 카드로 끝나며(CONV-ENDCARD-R-005), 배너로 끝나는 것은 Service 가 이용권을 팔지 않는다고 답할 때(404·빈 목록)뿐이다; ② 결제 전 화면이 이용권을 **선택지 목록**으로 보여 준다 — 이름, 누구에게 맞는지 한 줄, 결제 금액, 포함된 AI 요청 횟수와 하루 환산. Service 가 추천으로 표시한 것이 먼저 선택돼 있고, Primary 는 목록 뒤 하나(`{금액} 결제하러 가기`)다. 화면은 `자동으로 다시 결제되지 않아요` 를 적는다. 구매 화면의 문구는 해요체다(2026-10-12 Jay) — 시작 화면의 다른 문구는 그대로 둔다; ③ 주문 비밀값은 **브라우저를 열기 전에** SecretStorage 에 저장한다 — 결제할 수 있게 된 사람은 창을 닫거나 앱을 다시 켜도 돌아올 수 있어야 한다. 비밀값과 발급된 코드는 webview 로 가지 않는다; ④ 브라우저는 설정된 사이트(`hypeproofChat.siteBase`)의 결제 페이지로만 연다. Service 응답이 다른 주소를 주면 열지 않고 아무것도 저장하지 않는다; ⑤ 앱은 결제를 판정하지 않는다 — Service 가 `paid` 라고 답하기 전에는 좌석을 받으러 가지 않는다. Service 를 못 읽은 것과 확인 중(`confirming`)인 것은 결제 실패가 아니므로 **주문을 버리지 않고 계속 기다린다**. 기한 뒤 여유 시간이 지나 끝내는 것은 Service 가 아직 `pending`(미결제)이라고 답한 주문뿐이다(2026-10-14 리허설: 오래 오프라인이었다가 돌아오면 결제한 주문을 지우는 경로가 있었다). Purchase-return link (CONV-PURCHASE-R-004): `hypeproof-studio://hypeproof.hypeproof-chat/purchase-return?order=ord_<32 lowercase hex>` from the Lab done page is accepted only in that exact shape (the app's own scheme, that authority and path, no fragment, exactly one `order` key matching `^ord_[0-9a-f]{32}$`, nothing else; `src/purchaseReturnHelpers.ts`). It brings the start page forward and, only when this window holds (in memory or in SecretStorage) a pending, unclaimed order with the same id, runs the check `purchaseRetry` runs, once (a check already on the wire is not doubled; repeated links leave one pending check). Another id, no held order, a claimed record or a claim in progress only shows the page (which, like any reopened start tab, resumes the held order's own wait; nothing is done for the link's id); a malformed link does nothing. A link never creates, claims or reissues anything, carries no credential and draws no error; ⑥ 받은 코드는 평범한 참여 코드로 **기존 입장 경로**(미리보기 → `이 활동 시작하기`)를 그대로 탄다. 구매가 별도 인증·별도 권한 경로를 만들지 않는다. 무료 좌석에서 산 이용권은 같은 입장 경로를 누르지 않고 탄다(⑮). A paid answer reached through the purchase-return link takes this same path, including ⑮'s in-place switch; there is no separate link path; ⑦ 주문 기록은 활동에 **실제로 들어간 뒤에** 지운다. 그 전에 연결이 실패하거나 앱이 꺼지면 `다시 연결` 이 코드를 **교체**받는다 — 다시 결제하게 하지 않는다. 교체는 자격증명을 바꾸므로 사람이 누를 때만 한다; ⑧ `그만두기` 는 기다림만 멈추고 **다른 시작 방법으로 돌아간다**. 결제됐을 수 있는 주문을 버리지 않고, 시작 방법 목록에 `결제 중인 이용권 이어서 보기` 로 다시 보여 준다. 시작 탭을 닫았다 다시 열면 기다림이 다시 시작된다. 기다리는 화면에는 `결제했는데 그대로예요` 가 있어 브라우저는 끝났는데 앱이 그대로일 때 Service 에 다시 묻는다; ⑨ 저장된 주문은 그것을 만든 Service 로만 보낸다 — 설정이 바뀌면 비밀값을 어디에도 보내지 않는다. ⑩ 산 이용권은 `체험` 이 아니라 **`이용권`** 으로 표시한다(시작 화면 미리보기·저장된 활동·채팅 머리말). 기준은 Service `/v1/profile` 의 `pass` 블록이다(Service #70; 종류는 호환을 위해 `trial` 그대로). 시작 화면은 연결할 때 읽은 남은 AI 요청 횟수와 끝나는 날을, 채팅 머리말은 끝나는 날만 보여 준다. 머리말은 턴마다 다시 읽지 않으므로 횟수를 적지 않는다; ⑪ 다 쓴 이용권으로 끝난 턴은 오류가 아니라 이용권 안내로 끝낸다 — 파일은 남고 `이용권으로 시작하기` 에서 새로 살 수 있다고 적는다. 환불·교체된 코드(401 `trial_revoked_or_reissued`)와 기간이 끝난 이용권(403 `trial_expired`)은 Service 가 보낸 문장을 그대로 보여 준다(Service #72 가 이용권용 문장을 보낸다). SDK 스트림이 본문 없는 401만 주면, 이미 산 이용권으로 확인된 프로필에 한해 같은 코드로 `/profile`을 다시 읽고 이 두 코드가 확인될 때만 이용권 종료 안내를 보인다. 일반 401은 원인을 단정하지 않는다. 이 안내의 제목은 `이용권을 더 쓸 수 없어요` 다; 상태코드만 있는 429나 이용권 확인을 권하는 일반 오류는 종료 증거가 아니므로 이 제목을 쓰지 않는다. 429는 `AI 요청이 제한됐어요`로 표시하고, 강사 화면도 요청 제한의 원인을 제공자나 예산으로 단정하지 않는다; ⑫ 새로 산 이용권은 이용권의 기본 작업 폴더(프로필의 `workspace_root`)를 앞 활동에게서 **이어받는다**. Claude Code 가 시작한 폴더에서 이어서 일하는 방식을 따른다(2026-10-14 Jay). 파일은 그대로 남고 대화 기록은 새 활동으로 시작한다. **예외 — 사용자가 확인한 체험 대화 이어가기**(ot-conversation-carryover, 기본 꺼짐): Service 가 이용권 프로필에 `conversation_carryover.available` 을 줄 때만(Service 플래그), 이용권이 **체험**(이용권 표시 없는 `trial`) 활동의 기본 폴더를 이어받은 경우에 한해 첫 입장 뒤 채팅에 `체험에서 하던 대화 이어가기` 를 한 번 제안한다. 사람이 `이어가기` 를 누르기 전에는 아무것도 섞지 않고, 이용권 대화에 학습자 메시지가 생기면 제안을 거둔다. `이어가기` 는 체험 대화를 **읽기 전용**으로 보여 주고(이용권 기록에 복사하지 않는다), 체험 대화는 체험 활동 자신의 작업 기록(`TaskWorkspaceStore`, 마지막으로 열린 작업)에서 읽는다 — 작업 기록 파일이 아직 없는 체험만 이전 기록(`workspaceState`)을 읽는다, 줄인 내용을 이용권 대화의 **보이는 앱 메시지**로 남겨 코치가 다음 턴 기록에서 읽게 한다. `새 대화로 시작하기` 는 기본 동작 그대로다. 체험 좌석의 SDK 세션·자격증명은 이어 쓰지 않는다 — 이용권은 자기 grant 로 새로 시작한다(US-09 는 그대로 인용: 재사용은 사용자가 범위를 확인한 별도 행동). 이어받을 기본 폴더는 입장 직전에 Service에서 다시 읽은 `workspace_root`로만 판정한다. 사용자가 고른 폴더나 저장된 활동의 폴더는 탐색 대상이며 이 값을 바꾸지 않는다. 기본 폴더라면 앞 활동이 수업이어도 이어받을 수 있고, 다른 폴더와 이용권이 아닌 새 활동에는 기존 충돌 차단을 유지한다. 폴더 준비는 기존 연결을 바꾸지 않으며, 준비·자격 저장·폴더 열기 실패 시 이전 연결·폴더 바인딩·파일을 보존한다. ⑬ 무료 체험이 끝난 턴도 오류가 아니라 체험 종료 안내로 끝낸다(2026-10-18 진단 P1-01). SDK 는 Service 의 체험 문장만 넘기고 코드는 넘기지 않으므로, 실측한 세 문장(`개인 체험의 총 요청 한도에 도달했습니다` · `개인 체험 시간이 끝났습니다` · AI 사용량 한도 429 `trial_cost_exhausted` 의 `체험에서 쓸 수 있는 AI 사용량을 모두 썼습니다`)으로 판정한다. 산 이용권으로 돈 턴에는 코드만 있는 `trial_exhausted`·`trial_cost_exhausted` 를 체험으로 읽지 않는다. 안내는 `체험에서 쓸 수 있는 AI 요청을 모두 썼어요.` / `체험 시간이 끝났어요.` 다음에 `만든 파일과 대화는 그대로 있어요.` 를 적고(CU-14), Service 가 상품을 줄 때만(①) `계속하려면 시작 화면의 '이용권으로 시작하기'에서 이용권을 고를 수 있어요.` 를 붙인다. 상품 확인은 코드 없이 읽는 공개 카탈로그 한 번이며 3초 안에 답이 없으면 붙이지 않는다. 구매 화면·코드 입력창을 열지 않고, 저장된 코드를 지우지 않으며, 주문을 만들지 않는다. 배너 제목은 `체험이 끝났어요` 다 — 연결 끊김·이용권 종료와 구분한다. 수업의 429(`이 수업의 요청 한도`)·예산 429·`trial_busy` 는 체험 종료가 아니다. 체험이 끝난 뒤 시작 화면(같은 코드로 다시 연결 · 403 `trial_expired`)은 더 이상 `코드 발급 담당자` 에게 보내지 않는다 — `체험 시간이 끝났어요. 만든 파일과 대화는 그대로 있어요.` 를 적고, 상품이 있을 때만 `계속하려면 '이용권으로 시작하기'에서 이용권을 고를 수 있어요.` 를 붙인다(TUX-SP-05). 이 항목이 주장하지 않는 것: 남은 시간·횟수 표시(CU-13), 소진 뒤 시작 화면의 `이어서 하기` 카드는 그대로다; **이 행이 주장하지 않는 것**: 2026-10-14 로컬 리허설(개발 앱 · 로컬 Service · 토스 테스트 키, 카드와 토스페이 간편결제)에서 결제 → 코드 → 시작 → 실제 AI 작업 → 소진 → 환불(좌석 회수)까지 왕복했다. 운영 결제대행사·출시 앱 인수는 아니다. 월 구독·자동결제·해지 화면 아님. 채팅 중 남은 횟수 실시간 표시, 재구매 시 기간 연장 규칙은 아직이다. 설치된 앱에 닿으려면 App 릴리스가 필요하다. ⑭ **무료 시작에서 결제로**(SPEC iteration 4 §2.5, 2026-10-19 결정): 무료 좌석(`profile_id: "studio-open-trial"`, `pass` 없음)에서 만드는 주문은 그 좌석의 참여 자격을 `x-hps-free-credential` 헤더로만 보내 Service 가 주문을 무료 시작에 잇게 한다(webview·결제 페이지로 가지 않으며, 다른 좌석은 보내지 않는다). 무료 좌석에서 처음 결제하기 전에 `결제하는 분이 만 19세 이상인가요?` 를 한 번 묻는다(답은 globalState `hypeproofChat.freeStart.payerAdult.v1`). `아니요` 면 Primary 가 `보호자에게 결제 요청하기` 로 바뀌고, 이 컴퓨터에서 브라우저를 열지 않고 결제 페이지 주소를 링크와 QR 로 보여 준다(`결제는 보호자가 해 주세요. 보호자 휴대폰으로 이 QR을 열면 결제 페이지가 열립니다.`); 결제 확인·좌석 받기는 ⑤~⑦ 그대로다. **결제할 때 Google 로그인은 필수다**(2026-10-19 Jay `결제할때 구글로그인 필수로 하자`, TUX-SP-17): 무료 좌석과 무료 시작이 광고될 때 활동이 없는 새 사용자는 이용권 목록에서 로그인하기 전에는 결제 버튼·결제자 질문을 보지 못하고, 계정 입구(`Google로 시작하기`)가 그 화면의 유일한 Primary 다. 로그인한 주문은 계정 bearer 를 함께 보낸다. **로그인에서 돌아오면 같은 목록이다**(CONV-PURCHASE-R-002): 이용권 목록의 `Google로 시작하기` 를 누를 때 고른 이용권 id 를 호스트가 메모리에만 기억하고(SecretStorage·URL·로그에 넣지 않는다, 카탈로그에 있는 id 만), 목록이 열려 있는 동안(`stage: "choosing"`)에만 `purchase.selected` 로 돌려준다. 계정이 생긴 순간 목록이 열려 있으면 다시 누르지 않아도 그 이용권이 선택된 채 `{금액} 결제하러 가기` 가 Primary 로 보인다(무료 좌석이면 결제자 질문이 먼저다). 로그인을 취소하면 목록과 선택은 그대로이고 계정 입구가 Primary 로 남는다(`로그인을 취소했어요.`). 결제 버튼을 누르면 기억한 선택은 쓰인 것으로 지운다 — 주문이 실패해 목록으로 돌아와도 예전 이용권이 새 선택을 덮지 않는다. 목록을 떠난 뒤 로그인이 끝났거나 목록 밖에서 시작한 로그인은 아무 선택도 되살리지 않는다(음성 대조군: `test/start-page-purchase.smoke.mjs`; webview 쪽은 `test/purchase-return.test.tsx`). 계정 흐름(REQ-L13)이 이 빌드·Service 에 없으면 익명 결제로 대신하지 않고 `결제는 Google 로그인과 함께 열려요. 잠시 뒤 다시 확인해 주세요.` 만 보인다. 코드·수업 좌석은 Service 가 주문에 401 `account_required`(Service `HPS_PURCHASE_ACCOUNT_REQUIRED`)로 답할 때만 같은 단계로 간다. Service 는 무료 시작을 이 플래그와 계정 흐름(`HPS_ACCOUNTS`·`HPS_ACCOUNT_LAB_KEY`) 없이는 열지 않는다. 로그인은 **구매 화면에서만** 보이고 무료 시작의 첫 화면에는 없다. ① 은 그대로다 — 무엇도 이 화면을 대신 열지 않는다. **무료 시작은 폴더 때문에 멈추지도, 묻지도 않는다**(2026-10-20 Jay 출시 앱 2026.1020.0 실측: 예전 코드 체험이 묶어 둔 `~/HypeProofTrial` 에서 `이 폴더는 다른 활동에 연결돼 있습니다` 로 막혔다 — `자동으로 돼야지`). 새 무료 좌석은 자기 기본 폴더(`workspace_root`)와 그 번호 폴더(`~/HypeProofTrial-2`, `-3` …)를 **이 컴퓨터 주인의 앞선 혼자 쓰기**에게서 이어받는다: 앞의 무료 좌석(바인딩 `free:true` 또는 기록의 `free`), 앞의 코드 체험(기록 `kind: "trial"`, `pass` 없음), 그리고 **기록을 읽을 수 없는 주인**이다. 기록은 이 설치의 SecretStorage(이 사용자 계정의 OS 키체인)에 있으므로, 수업·이용권 기록이 남아 있으면 그대로 읽혀 막히고, 기록이 사라졌다면 키체인이 지워졌거나 앱을 다시 설치한 것이라 그 바인딩은 이 컴퓨터에서 어차피 다시 열 수 없다(`이 폴더의 활동 연결을 읽지 못했습니다`) — 이를 막으면 Service 가 정해 준 폴더에서 새 사용자만 갇힌다. 주인 종류는 `prepare()`(동기) 전에 SecretStorage 에서 비동기로 읽어 넘기고(`folderOwners`), `commit()` 도 잠금 전에 같은 판정을 읽는다. 읽은 뒤 바인딩이 바뀌면(ref 가 다르면) 판정이 맞지 않아 막힌 쪽으로 남는다. 수업·수업 레슨·개인 활동·이용권이 묶은 기본 폴더는 이어받지 않는다 — 대신 다음 번호 폴더(`~/HypeProofTrial-2`, 없으면 만든다)로 **묻지 않고** 들어가 바로 채팅으로 간다. 바인딩이 없는데 파일이 있는 번호 폴더는 남의 것일 수 있어 건너뛴다. 빨간 오류·추가 버튼·질문은 없다; 다른 창이 그 사이에 폴더를 가져가면 다음 번호로 조용히 다시 시도한다. 파일은 옮기거나 지우지 않는다. 앞 활동은 저장된 기록을 그대로 가지며, 나중에 고르면 이용권 이어받기(⑫)와 같이 폴더가 사용 중이라고 알린다. 무료 좌석이 아닌 활동(코드 체험·수업·이용권)의 충돌 차단과 기본 폴더가 아닌 폴더의 차단은 그대로다(음성 대조군: 코드 좌석이 수업 폴더에 들어가면 여전히 `이 폴더는 다른 활동에 연결돼 있습니다`). ⑮ **결제되면 무료 좌석이 그 자리에서 이용권 좌석이 된다**(CONV-PURCHASE-R-005): 이 창이 무료 좌석(저장 기록 `free`)을 돌리는 동안 Service 가 주문을 `paid` 로 답하고 좌석을 받으면(코드 주문·계정 주문 모두), 미리보기에서 `이 활동 시작하기` 를 누르지 않고 ⑥의 입장 경로(프로필·활동 확인, 바인딩, 실패 시 되돌림)를 곧바로 탄다. 폴더는 무료 좌석이 쓰던 그 폴더다 — 창이 그 폴더를 열고 있으면(그 자리) 이용권의 기본 폴더가 아닌 번호 폴더(`~/HypeProofTrial-2` …)여도 창을 바꾸지 않는다. 창이 다른 폴더를 열고 있으면 ⑥의 폴더 전환을 그대로 따르고, 번호 폴더라 전환이 막히면 아래 실패 경로로 간다. 이 이어받기는 **그 무료 좌석의 바인딩**(`free:true`, 같은 id)에만 허용되고, 다른 주인의 폴더는 ⑫·⑭의 차단 그대로다. 들어간 뒤 채팅 설정이 새 활동 id 로 다시 가므로 끝 카드(TUX-COND-07)와 체험 종료 문장은 사라지고, 다음 전송은 이용권 자격으로 나간다. 코드 주문의 기록은 ⑦대로 입장이 확인된 뒤(프로필 재확인까지 끝난 뒤)에 지운다 — 이 순서는 사람이 누르는 입장에도 같다. 계정 주문은 기존대로 계정 이용권을 활성화한 직후 지운다(이용권은 계정에 남는다). 대화 이어가기 제안(⑫ 예외)은 Service 가 `conversation_carryover.available` 을 줄 때만, 무료 좌석에서 한 번 기록된다(문구는 `무료 사용`). `pending`·`confirming`·읽지 못한 응답은 아무것도 바꾸지 않는다. 입장 중 무엇이든 실패하면(자격 저장 실패, 바인딩 뒤 프로필 재확인 실패 포함) 되돌림이 무료 좌석과 그 바인딩을 그대로 두고, 빨간 오류 없이 오늘의 미리보기(이용권 기본 폴더로 가는 `이 활동 시작하기`)가 남는다. 코드 주문의 저장된 기록도 남아, 시작 탭을 다시 열면 `다시 연결` 이 보인다 — 무료 시작은 막히지 않는다. 실패 전에 기록된 이어가기 제안은 지우지 않는다(같은 이용권이 나중에 들어갈 때 그대로 쓰인다). 코드 체험·수업·이용권 좌석에서 산 이용권은 ⑥ 그대로 미리보기에서 누른다. 남은 횟수는 보이지 않는다(CU-13). 근거: host `test/paid-seat-switch.smoke.mjs`(양성: 기본 폴더·번호 폴더·계정 주문; 음성: 제안 플래그 없음/false, 미결제 폴링, 자격 저장 실패, 바인딩 뒤 확인 실패, 다른 id·무료가 아닌 바인딩의 `replacesFree`, 무료가 아닌 좌석), webview `test/paid-seat-end-card.test.tsx`(새 활동 id 의 설정이 끝 카드를 지운다; 같은 활동은 유지) | Host (`test/purchase-return-uri.smoke.mjs`, `test/paid-seat-switch.smoke.mjs`, `test/paid-seat-end-card.test.tsx`, `test/free-start-host.smoke.mjs`, `test/free-start-folder.smoke.mjs`, `test/activity-connections.smoke.mjs`, `test/pass-purchase.smoke.mjs`, `test/start-page-purchase.smoke.mjs`, `test/pass-takeover-transaction.smoke.mjs`, `test/sdk-paid-pass-ending.test.mjs`, `test/trial-end-notice.smoke.mjs`, `test/sdk-trial-end-notice.test.mjs`, `test/trial-end-card.smoke.mjs`, `test/trial-end-card-host.smoke.mjs`, `test/trial-carryover.smoke.mjs`) · Browser (`e2e/trial-ux/run.mjs` TUX-SP-05, TUX-SP-17, TUX-COND-07) · Webview (`webview-ui/src/activityLabel.ts`, `webview-ui/src/TrialEndCard.tsx`, `webview-ui/src/TrialCarryover.tsx`) |
-| REQ-L13 | 개인 계정으로 이용권을 복사하지 않고 시작한다 — Lab #1254 P4의 **로컬 미리보기** | 근거: INT-ACCESS-01/05 및 REQ-L12. 기본은 꺼져 있고 머신의 로컬 미리보기 설정과 loopback Service·Lab가 모두 있어야 미리보기 `Google로 시작하기`를 표시한다. 별도 `accountsEnabled` 설정은 **기본으로 켜져 있다**(결정 B3, 2026-10-19: 무료 시작 사용자가 결제할 때 Google 로그인을 할 수 있어야 한다). 켜져 있어도 정확한 공식 HTTPS Service(`https://api.hypeproof-ai.xyz/v1`)·Lab(`https://hypeproof-ai.xyz`) 주소에서만 운영 계정 경로를 연다. 다른 Service·Lab·http·포트·경로·질의가 붙은 주소에서는 기본값이 켜져 있어도 계정이 없다(음성 대조군: `test/account-session.smoke.mjs`). 사용자가 끄면 꺼진다. 미리보기 설정·환경 변수로 운영 계정을 켤 수 없다. ① Service 기기 요청 → 브라우저의 명시 승인 → polling 순서이며 취소·거절·만료는 계정을 만들지 않는다. 취소와 승인 응답이 겹치면 받은 세션을 즉시 회수한다. ② access/refresh/device credential은 호스트 SecretStorage·메모리에만 있고 webview·URL·로그에 없다. 사용자 비교용 번호만 화면과 승인 URL에 쓴다. 돌아가기 URI에는 credential 대신 단회 nonce·원래 windowId를 넣고 Service 승인이 확인돼야 계정 화면을 연다. 브라우저 재시도 실패를 표시하며 기본 브라우저 복구 후 다시 열 수 있다. ③ refresh rotation은 창 사이에도 직렬화하고 SDK·proxy가 실제 읽는 `ActivityConnections.token()` 경로에서 활성 이용권을 다시 발급받는다. 240초 실행 한도보다 긴 5분 만료 여유를 둔다. ④ Service가 거절한 세션은 활성 실행을 중지하고 해당 계정의 저장 credential을 지운다. 다른 창의 로그아웃과 원격 회수는 15초 간격으로 확인한다. 네트워크 오류는 로그아웃으로 추정하지 않는다. 수업 연결·작업 파일은 보존한다. ⑤ 계정의 이용권과 남은 횟수·종료일을 보여 주며 기존 미리보기 → `이 활동 시작하기` 트랜잭션을 탄다. Service가 소유권·횟수·기간을 판정한다. ⑥ 미리보기의 새 구매는 로그인이 필요하고 주문에 계정 bearer를 보낸다. 무료 좌석·무료 시작 신규 사용자·Service 의 `account_required` 뒤에는 운영 설정에서도 같다(REQ-L12 ⑭, TUX-SP-17) — 계정 런타임이 없으면 익명 주문으로 대신하지 않는다. 결제된 계정 주문은 코드 claim 없이 계정 이용권으로 활성화한다. ⑦ 영수증·기기·동의·삭제는 인증된 웹 계정 화면을 연다. 기존 수업·체험·익명 이용권 경로는 switch-off 상태에서 그대로 동작한다. ⑧ 브라우저 승인을 기다리는 동안 **링크 복사**를 제공한다(CGP-SHELL-R-022). 복사하는 값은 흐름이 이미 여는 확인 URL 을 정규화한 형태이고, 화면의 연결 번호(`code`, 필수)만 담은 URL 일 때만 버튼을 그린다. 안내 문구는 "내 다른 브라우저나 기기에서만 여세요. 이 링크를 다른 사람에게 보내지 마세요."이다 — device-code 피싱 때문이다: 링크를 승인한 사람의 계정으로 이 Studio 가 로그인되므로, "링크 보내 주면 내가 승인해 줄게"에 응하면 학습자의 작업·이용권이 남의 계정으로 간다. 복사 버튼은 이 전달을 한 번의 붙여넣기로 쉽게 만들기 때문에 문구가 "내 것"과 "다른 사람에게 보내지 말 것"을 말한다. device code·access/refresh token 은 클립보드에 가지 않는다. 클립보드가 거절하면 복사했다고 말하지 않고 주소를 보여 준다. 세부: [Sign-in link copy](#sign-in-link-copy-cgp-shell-r-022). **Free seat link at sign-in (CONV-FUNNEL-R-007, hypeproof-service #176):** when a Google sign-in starts on a free seat (`isFreeSeat`, the same rule as the order header of REQ-L12), the host reads the seat's own grant token once at start (`StartPage.freeSignInCredential`) and sends it as `x-hps-free-credential` on every `POST /v1/auth/device/poll` of that sign-in, so the Service links the free seat to the account on the completing poll. `/auth/device/start`, `/me` and every other call carry no such header; a paid, code-issued or class seat, no seat, an empty token or a failed token read sends none; the value is never the account token and is not stored with the account, shown or logged. The header never blocks, retries or changes the sign-in: the calls and outcome are identical without it, and a read that hangs is abandoned after 2 s (`FREE_CREDENTIAL_READ_MS`) so the sign-in starts without it. The free-seat decision is the start page's as of its last refresh (it refreshes on activation and after each action); while another activity is being previewed the running free seat is not counted, as for orders. Not claimed: the Service deployment and its `HPS_FREE_START`/`HPS_TRIAL_FUNNEL` state. **범위 한계:** 실제 Google 동의·카드 결제·운영 계정 활성화·출시 앱·Windows 인수·법률 검토를 증명하지 않는다. | Host (`test/account-session.smoke.mjs`, `test/account-runtime.smoke.mjs`, `test/account-lock.smoke.mjs`, `test/signin-copy-link.smoke.mjs`, `test/account-signin-free-link.smoke.mjs` — free seat link: header on every poll, none on start; negative controls no option / non-free seat / empty / failed read / hanging read / changed seat / cancel during the read / late-poll revoke; `test/free-start-host.smoke.mjs` — free seat gives the grant token, code-issued, paid and no seat give none) · Webview render (`test/signin-copy-link.test.tsx`) · 실제 Mac 개발 앱 (`e2e/accounts/mac-preview.mjs`) · [개발·수용 기준](dev/studio-account-preview.md) |
+| REQ-L13 | 개인 계정으로 이용권을 복사하지 않고 시작한다 — Lab #1254 P4의 **로컬 미리보기** | 근거: INT-ACCESS-01/05 및 REQ-L12. 기본은 꺼져 있고 머신의 로컬 미리보기 설정과 loopback Service·Lab가 모두 있어야 미리보기 `Google로 시작하기`를 표시한다. 별도 `accountsEnabled` 설정은 **기본으로 켜져 있다**(결정 B3, 2026-10-19: 무료 시작 사용자가 결제할 때 Google 로그인을 할 수 있어야 한다. 2026-11-12 상태: 이용권 판매가 2026-11-11에 멈춘 뒤 Google 로그인은 결제가 아니라 초대받은 계정으로 들어오는 길이다. 초대 권한은 `/v1/me/passes`의 `super` 이용권으로 온다). 켜져 있어도 정확한 공식 HTTPS Service(`https://api.hypeproof-ai.xyz/v1`)·Lab(`https://hypeproof-ai.xyz`) 주소에서만 운영 계정 경로를 연다. 다른 Service·Lab·http·포트·경로·질의가 붙은 주소에서는 기본값이 켜져 있어도 계정이 없다(음성 대조군: `test/account-session.smoke.mjs`). 사용자가 끄면 꺼진다. 미리보기 설정·환경 변수로 운영 계정을 켤 수 없다. ① Service 기기 요청 → 브라우저의 명시 승인 → polling 순서이며 취소·거절·만료는 계정을 만들지 않는다. 취소와 승인 응답이 겹치면 받은 세션을 즉시 회수한다. ② access/refresh/device credential은 호스트 SecretStorage·메모리에만 있고 webview·URL·로그에 없다. 사용자 비교용 번호만 화면과 승인 URL에 쓴다. 돌아가기 URI에는 credential 대신 단회 nonce·원래 windowId를 넣고 Service 승인이 확인돼야 계정 화면을 연다. 브라우저 재시도 실패를 표시하며 기본 브라우저 복구 후 다시 열 수 있다. ③ refresh rotation은 창 사이에도 직렬화하고 SDK·proxy가 실제 읽는 `ActivityConnections.token()` 경로에서 활성 이용권을 다시 발급받는다. 240초 실행 한도보다 긴 5분 만료 여유를 둔다. ④ Service가 거절한 세션은 활성 실행을 중지하고 해당 계정의 저장 credential을 지운다. 다른 창의 로그아웃과 원격 회수는 15초 간격으로 확인한다. 네트워크 오류는 로그아웃으로 추정하지 않는다. 수업 연결·작업 파일은 보존한다. ⑤ 계정의 이용권과 남은 횟수·종료일을 보여 주며 기존 미리보기 → `이 활동 시작하기` 트랜잭션을 탄다. Service가 소유권·횟수·기간을 판정한다. ⑥ 미리보기의 새 구매는 로그인이 필요하고 주문에 계정 bearer를 보낸다. 무료 좌석·무료 시작 신규 사용자·Service 의 `account_required` 뒤에는 운영 설정에서도 같다(REQ-L12 ⑭, TUX-SP-17) — 계정 런타임이 없으면 익명 주문으로 대신하지 않는다. 결제된 계정 주문은 코드 claim 없이 계정 이용권으로 활성화한다. ⑦ 영수증·기기·동의·삭제는 인증된 웹 계정 화면을 연다. 기존 수업·체험·익명 이용권 경로는 switch-off 상태에서 그대로 동작한다. ⑧ 브라우저 승인을 기다리는 동안 **링크 복사**를 제공한다(CGP-SHELL-R-022). 복사하는 값은 흐름이 이미 여는 확인 URL 을 정규화한 형태이고, 화면의 연결 번호(`code`, 필수)만 담은 URL 일 때만 버튼을 그린다. 안내 문구는 "내 다른 브라우저나 기기에서만 여세요. 이 링크를 다른 사람에게 보내지 마세요."이다 — device-code 피싱 때문이다: 링크를 승인한 사람의 계정으로 이 Studio 가 로그인되므로, "링크 보내 주면 내가 승인해 줄게"에 응하면 학습자의 작업·이용권이 남의 계정으로 간다. 복사 버튼은 이 전달을 한 번의 붙여넣기로 쉽게 만들기 때문에 문구가 "내 것"과 "다른 사람에게 보내지 말 것"을 말한다. device code·access/refresh token 은 클립보드에 가지 않는다. 클립보드가 거절하면 복사했다고 말하지 않고 주소를 보여 준다. 세부: [Sign-in link copy](#sign-in-link-copy-cgp-shell-r-022). **Free seat link at sign-in (CONV-FUNNEL-R-007, hypeproof-service #176):** when a Google sign-in starts on a free seat (`isFreeSeat`, the same rule as the order header of REQ-L12), the host reads the seat's own grant token once at start (`StartPage.freeSignInCredential`) and sends it as `x-hps-free-credential` on every `POST /v1/auth/device/poll` of that sign-in, so the Service links the free seat to the account on the completing poll. `/auth/device/start`, `/me` and every other call carry no such header; a paid, code-issued or class seat, no seat, an empty token or a failed token read sends none; the value is never the account token and is not stored with the account, shown or logged. The header never blocks, retries or changes the sign-in: the calls and outcome are identical without it, and a read that hangs is abandoned after 2 s (`FREE_CREDENTIAL_READ_MS`) so the sign-in starts without it. The free-seat decision is the start page's as of its last refresh (it refreshes on activation and after each action); while another activity is being previewed the running free seat is not counted, as for orders. Not claimed: the Service deployment and its `HPS_FREE_START`/`HPS_TRIAL_FUNNEL` state. **Web-to-app sign-in handoff (Jay 2026-11-15, invite UX):** the Lab invite done page's `Studio 열기` opens `<uriScheme>://hypeproof.hypeproof-chat/account-handoff?ticket=<64 lowercase hex>`, accepted only in that exact shape (this build's scheme, that authority and path, no fragment, exactly `ticket=<hex>`; `src/accountHandoffUri.ts`) and only when the account runtime exists. The host sends the ticket once to `POST /v1/auth/handoff/exchange` with the device label (and the free-seat header as on the device poll) and receives the device-poll bundle; no device code, no browser. The ticket is never stored, logged or shown. A refused ticket (used, expired, unknown) shows `이 연결 링크는 이미 쓰였거나 시간이 지났어요. 웹 페이지에서 Studio 열기를 다시 눌러 주세요.` and changes nothing. When another account is signed in, a modal asks `{이름} 계정으로 바꿀까요?` (detail names the current account) with `바꾸기`; declining revokes the new session and keeps the current one (`지금 로그인한 계정을 그대로 쓸게요.`), accepting stores the new session, revokes the replaced one and ends its pass binding. An account that cannot be confirmed (`/me` failed) is asked about too, never replaced silently. The same account already signed in is kept without a question and the extra session is revoked (`이미 이 계정으로 로그인돼 있어요.`). After a sign-in the start page opens and, exactly as after `Google로 시작하기` on the start page, an active invite/super grant is entered when nothing else is in use. Duplicate deliveries share one exchange. Once the session is stored the view reads signed in as the account the exchange named, even if the account refresh right after fails (its message is shown and the 15-second watch fills in the passes); a session the Service refuses at once is forgotten and the handoff reports refused. Not claimed: the Lab done page, the Service deployment of the exchange route, and a released app (needs an app release). **범위 한계:** 실제 Google 동의·카드 결제·운영 계정 활성화·출시 앱·Windows 인수·법률 검토를 증명하지 않는다. | Host (`test/account-session.smoke.mjs`, `test/account-runtime.smoke.mjs`, `test/account-lock.smoke.mjs`, `test/signin-copy-link.smoke.mjs`, `test/account-handoff.smoke.mjs` — handoff link shape, exchange, switch-account confirm, same account, refused ticket, wiring; `test/account-signin-free-link.smoke.mjs` — free seat link: header on every poll, none on start; negative controls no option / non-free seat / empty / failed read / hanging read / changed seat / cancel during the read / late-poll revoke; `test/free-start-host.smoke.mjs` — free seat gives the grant token, code-issued, paid and no seat give none) · Webview render (`test/signin-copy-link.test.tsx`) · 실제 Mac 개발 앱 (`e2e/accounts/mac-preview.mjs`) · [개발·수용 기준](dev/studio-account-preview.md) |
 | REQ-L14 | Solo seats are not told to call staff — trial/pass/personal wording (trial diagnosis 2026-10-18 D3/D9) | A seat is **solo** when its `activity_kind` is `trial` or `personal`, or it carries a `pass`; anything else, including a profile with no kind, keeps the classroom copy byte for byte. On a solo seat no host or webview string covered here names 스태프, 강사, 운영 담당자 or Jay: the generic proxy failure card ("…계속되면 ‘문제 신고하기’로 알려 주세요."), the SDK 429 stall line, the SDK-degraded notice, the chat error banner hover titles, and the report flow's contact prompt and receipt. The chat send button reads "보내기" on every seat (was "Send"); the start page eyebrow reads "시작하기" and the footer motto "만들기 · 검토하기 · 내 것으로" (was "GET STARTED" / "MAKE · VERIFY · OWN"). One pure module (`src/seatVocabulary.ts`) holds both variants; the host passes the seat to `proxyChat` (`audience`), `coachDegradedNotice` and the report command, and the webview derives it from `config.activity`. Out of scope here: the missing-SDK error path (ind-missing-sdk-error) and classroom-only surfaces (help requests, ops, instructor tools). | U (`test/seat-vocabulary.smoke.mjs`: per-seat strings with a classroom positive control and a solo negative control, `proxyChat` fed a 500) · W (`test/seat-vocabulary-render.test.tsx`: rendered chat panel per trial/pass/classroom seat, start page chrome) · E (`e2e/trial-ux/run.mjs` TUX-CHAT-02 selects the button by "보내기") |
 
 
@@ -2917,7 +3045,7 @@ dev-host 검증(자동화 셸 불가). REQ-D3(iframe 샌드박싱)은 live_serve
 
 | REQ-N9 | 미리보기 주소는 추측하지 않는다 (#507, #470 재발) | 라이브 서버는 `listen(0)` 으로 매 실행 **다른 에페메랄 포트**를 받는다(실측 2026-07-28: 58085). 그런데 그 주소가 코치 컨텍스트로 가는 통로가 **아예 없었다** — Run 버튼은 확장이 `liveServer.ensure()` 로 URL 을 직접 받아 정상이고, 코치만 알 방법이 없어 `127.0.0.1:3000` 을 반사적으로 찍고 `ERR_CONNECTION_REFUSED` 로 멈췄다(코드·프롬프트 어디에도 `3000` 은 없다 — 모델의 추측이다. 그 포트는 사용 중이라서가 아니라 **비어 있어서** 죽는다). 계약 3겹: ① **주소를 준다** — `liveServer.currentUrl()`(떠 있을 때만, 시작 부작용 없음)을 `x-hps-preview-url` 헤더로 실어 보내고(프록시=요청 헤더, SDK=`ANTHROPIC_CUSTOM_HEADERS`, 작업 폴더 #431 과 같은 통로: 워커가 클라이언트 `system` 을 통째로 교체하므로 프롬프트에 붙이는 길은 없다), 워커가 `# 미리보기 (라이브 서버)` 블록을 만든다. **문구는 워커 소유**, 클라이언트는 주소만 — 값은 루프백 http(s) 만 통과(`sanitizeLoopbackUrl`)라 주입 통로가 되지 않는다. 서버가 없으면 블록도 없다(빈 블록이 곧 추측 유도); ② **추측을 교정한다** — `resolveLivePreviewUrl`(pure): 루프백→루프백만, 서버 주소를 **알 때만**, 경로·쿼리·해시 보존. 프록시 경로는 실행 직전(`retargetLoopbackNavigation`), SDK 경로는 `resolveAlreadyOpen` 안에서(모달과 핸들러가 같은 주소를 봐야 한다). 서버가 안 떠 있는 걸 **아는** 상태에서 루프백을 요청하면 그 주소는 반드시 틀렸으므로 `startLivePreview()` 로 띄우고 진짜 주소를 연다. 호스트가 `livePreviewUrl?()` 를 지원하지 않으면(=모름) **아무것도 바꾸지 않는다**; ③ **교정했으면 말한다** — 도구 결과에 원래 주소와 실제 주소를 함께 적는다. 조용히 고치면 다음 턴에 또 추측한다. 프롬프트 안전망은 런타임별 브라우저 규약 + live-server preview 계약(도구 이름 없이 — REQ-N8 ②) | U(`test/live-preview-url` — 양성/음성 대조군 + 미지원 호스트 무회귀) + R(`worker/test/messages-integration` — 전달·음성·주입 대조군) |
 | REQ-N16 | The coach can open the learner's own localhost server and is told what it serves (#3425, extends REQ-N9 / #507, 2026-11-03) | Member report on v2026.1102.2: a server on `localhost:9000` served `homepage/` (no index.html); the coach said "브라우저 도구는 9000번을 열지 못합니다" and asked the learner to describe the screen. Cause: REQ-N9 ② rewrote **every** loopback port other than Studio's live server to the live server, and with no live server up started one instead, so no other local server could ever be opened; and no tool result named the folder or file a server serves. Contract: ① **An answering loopback port is not a guess.** Before the #507 correction (SDK `resolveAlreadyOpen` + `runBrowserOpen`, proxy `retargetLoopbackNavigation`) the requested loopback address (`127.0.0.1`/`localhost`/`[::1]`, any port) is HEAD-probed (2 s); any HTTP status means a server listens there and the address is opened as asked, without starting the live server. Only no answer keeps the #507 correction (dead guessed port → the real live server, or start it). ② **Boundary unchanged for everything else.** Only `isLoopbackUrl` addresses are probed (look-alikes such as `localhost.evil.com`, `127.0.0.1.nip.io` are external and are never probed); external sites keep the approval modal; hostile schemes stay denied; with the Curriculum Runtime switch on, CR-11 still refuses an origin outside its scope. Loopback was already auto-allowed (it is the learner's own machine, which the coach's shell can already reach), so no new reach is granted. ③ **Served-folder fact.** `browser_open` / `live_preview_start` results for a loopback address carry one line (`previewServerFacts.ts`): address and port, Studio's server or another local server, the served folder relative to the work folder, and the file at `/` — or, when the folder has no index.html, that fact plus the folder's HTML files and how to open one by name. Studio's server is described from its root on disk; another server from its answer at `/`: a directory listing whose names match exactly one folder, or a page whose bytes equal exactly one HTML file. Otherwise the folder is "확인 불가", never guessed. ④ Restoring a file (e.g. from a backup) is unchanged: a write, so plan-then-approve. Not claimed: the root of a non-Studio server whose answer matches no file (e.g. a framework dev server that rewrites HTML); installed-app observation on Windows. | U(`test/coach-localhost-preview.smoke.mjs` — real HTTP servers on 127.0.0.1: answering port opened as asked with and without a live server, dead port keeps #507, external/hostile/look-alike/CR-11 negative controls, folder without index.html named for Studio's and another server; `test/live-preview-url.smoke.mjs` unchanged) |
-| REQ-N11 | Chat links never bypass the safe browser (CGP-ART-R-008, 2026-10-19) | A link the learner clicks in chat (citation chip, classroom inbox link) goes through one exit, `openLearnerLink` → `routeExternalLink`. Minor cohorts (`browser_session.mode = "safe"`) open it in the integrated browser; before this row both paths called `vscode.env.openExternal` and left the safe session. (Correction 2026-11-04: the `persist:hp-safe` core patch that was to enforce the cohort allowlist inside the integrated browser is not in the pinned `vscodium-base` — it exists only on the fork branch `feat/306-hp-safe-session` — so the integrated browser itself enforces no allowlist; see the CGP-ART-D-008 clause below.) Every other cohort sees a modal "바깥 사이트를 열까요?" naming the host, with **열기** and **링크 복사**; only **열기** reaches the system browser. Anything but an absolute http(s) URL with a host is refused for everyone. **Fail closed**: without a loaded profile (first load, refetch, token expiry) the persisted `hypeproof.browser.safeSession` decides and an unknown value counts as safe; if the integrated browser cannot open, nothing falls back to the system browser. The chat webview has no raw `target="_blank"` anchor; the error-banner runbook link posts to the host like a citation chip. Not covered: account sign-in, pass and guardian checkout, and the learner's own published-site "열기" (`publish/publishHost.ts`), which use the system browser by design. **CGP-ART-D-008 (2026-11-04).** ① Adult dialog: the native modal's message is "바깥 사이트를 열까요?" with the host on its own line of the message (the bold line of a native modal); the detail is the full address. The host is shown whole up to 48 characters and middle-ellipsized beyond (start and registrable end kept, never fewer than 24 characters shown); buttons stay **열기** and **링크 복사** (`externalLinkDialog`). ② The learner's own loopback address (WHATWG hostname `127.0.0.1`, `localhost` or `[::1]`, so `http://2130706433/` too) opens in the integrated browser for every cohort with no dialog; look-alikes (`localhost.evil.com`, `127.0.0.1.nip.io`, `localhost@evil.com`) are external. ③ Minor blocked notice, turned on by the served profile (Jay, 2026-11-04; `safeLinkEnforced`): on only when the loaded profile marks the seat minor (`minor_cohort: true`) in the safe session (`browser_session.mode = "safe"`) with a `browser_session.allowlist` holding at least one usable entry; without a loaded profile, a persisted safe session with a persisted usable allowlist keeps it on, but those two settings are registered only by the `persist:hp-safe` core patch, so on builds without it the block is off until the profile loads (the link still opens only in the integrated browser, never the system browser). A minor seat served an empty list (or only malformed entries) keeps the integrated route rather than blocking every link, and adults are unchanged. The machine-scoped `hypeproofChat.safeLinkAllowlistEnabled` (default true) is the support override: an explicit `false` turns the block off on that machine. The Service pins every minor seat to a non-empty, well-formed allowlist in its `/v1/profile` snapshot test (hypeproof-service#321). While on, a safe-session link the cohort allowlist does not admit does not navigate, and the chat panel draws an inline alert "이 사이트는 수업에서 열 수 없어요" with the host in bold (same length rule) and **닫기**, plus **선생님께 알리기** only while this learner's class help channel is ready with no preview open. That button only appends "수업 중에 이 사이트를 열어야 해요: {host}" to the learner's own help draft (once per notice) and opens the help panel; the learner still previews and consents before anything leaves, and nothing notifies the instructor automatically (DEC-14). Allowlist entries: a bare host (`example.org`, `*.example.org`) admits that host and its subdomains; an entry with a scheme admits that origin and path prefix on a segment boundary; malformed entries admit nothing; an empty list admits nothing (fail closed). Without a loaded profile the persisted `hypeproof.browser.safeAllowlist` is used. A trailing-dot host (`example.org.`) matches like `example.org`. Chalk's `openExternal` contract op returns `{ ok: false, reason: "blocked" }` for a blocked link after the notice is drawn. With the block off, today's integrated route is unchanged. The notice is drawn beside the composer, not inside the browser tab: the BrowserTab contract has no trusted in-tab surface. **Saved allowlist and the hardened session (second core batch, 2026-11-05).** ④ Every served profile is saved in the extension's own `globalState` (`hypeproofChat.savedLinkSafety`: seat, `minor_cohort`, safe session, allowlist strings), never in settings.json. The seat is a one-way key of the token's cohort (else of the credential). Without a loaded profile (first load, refetch, token expiry) this seat's copy decides the route as its profile did, ahead of the persisted settings: a minor seat with a usable saved list stays blocked outside it, an adult copy keeps the confirm dialog, `safeLinkAllowlistEnabled: false` still turns the block off. Another seat's copy is never applied and is removed on a token change or profile reset; sign-out removes it; a later served profile replaces it. With no copy, the persisted-settings fallback above is unchanged. ⑤ A failed profile fetch writes no `hypeproof.browser.*` setting (it used to write `safeSession: false`). ⑥ The `persist:hp-safe` session ships as the Studio core patch `scripts/patches/core/hps-safe-session.patch` (ported from the fork branch, not a submodule bump), off until `hypeproof.browser.hardenedSessionEnabled` (application scope, default false; the extension writes it only as clause ⑧ says) is turned on after a real-device check. On, a seat the extension marks safe gets a session that denies every permission, cancels downloads, refuses popups and devtools, and lets a main-frame load or navigation through only for `file:`, `about:`, the learner's loopback address or an allowlist match (same grammar as above, checked by the same vectors). `safeSession`, `safeAllowlist` and the flag are application-scoped, so a workspace settings file cannot change them. ⑦ **Every tab, no exit (2026-11-07).** While on, a hardened tab offers no way to the system browser or devtools: the context menu has no "Open Link in External Browser" and no "Inspect", and the toolbar/command "Open in External Browser" is disabled and refuses to run if called directly. The workbench tells the main process at startup and on every `hypeproof.browser.*` change whether the hardened session is on; while it is, every tab the main process creates takes the hardened session: editor tabs (even without per-call options), CDP `Target.createTarget` with or without a browser context, context-menu tabs, and a reused view id; a popup child Electron made in another session fails closed. Tabs open when it turns on are closed and their pages (not blank tabs) reopened in the hardened session, where the allowlist decides; an allowlist change applies to the next navigation in open hardened tabs (a page already on screen is not re-checked). Turned off, new tabs follow upstream and hardened tabs stay hardened. Not claimed: a real-device run of the hardened session, sub-frame filtering, Korean labels for the three core settings, dragging a link out of a tab to another app, the system print dialog (`window.print()`; its PDF options hand the page to other apps), (listed in decisions.md as conditions before the flag is turned on). ⑧ **Locked for minor and safe seats (Jay, 2026-11-07).** The three settings `hardenedSessionEnabled`, `safeSession` and `safeAllowlist` come from the served profile for a seat whose profile is minor (`minor_cohort: true`) or safe (`browser_session.mode = "safe"`): each served profile saves a lock `{ hardened, safeSession, allowlist }` in the extension's `globalState` (`hypeproofChat.browserSettingsLock`); `hardened` is the served `browser_session.hardened === true` or the registered default (false today), so nothing turns the session on before the real-device check. An adult profile removes the lock; a failed fetch and sign-out keep it (only another seat's served profile replaces it). (a) The extension puts a loosened value back on every `hypeproof.browser.*` change and at startup: `false` where the lock says `true`, and any allowlist other than the served one; a stricter value (`true` where the lock says `false`) stays. Adult seats are never written. (b) The core patch does not wait for the extension: the value the workbench pushes to the main process, the value new views use, the toolbar exit's context key (`hypeproofBrowserSafeSession`, no longer a `config.` key) and the command guard all come from `hpSafeSessionOptions`, which reads that lock straight from the extension's stored state (this VS Code profile's copy, else the default profile's) and lets a setting only tighten it, with the lock's allowlist replacing the settings list. So a settings.json edit while the app runs, an edit made before the extension activates, a new VS Code profile, a workspace settings file (application scope) or a disabled extension does not turn the hardened session off or widen the list; a lock change is pushed at once. Support override: change the cohort's served profile on the Service; there is no local override on the learner's Mac. Only the allowlist can ping-pong between two windows in different VS Code profiles holding different locks (the booleans only ever go to `true`), so a list this window wrote less than 5 s ago is not rewritten at once but checked again when the 5 s have passed; the core patch enforces each window's lock either way. The chat-link fallback (no loaded profile and no saved copy, e.g. after sign-out or before another seat's profile loads) reads the lock before the settings file, so a locked seat stays in the safe route with the served list. Not claimed: a learner who edits the app's state database on disk, deletes the extension's stored state (for example with "Developer: Remove Large Storage Database Entries") and then restarts while the profile cannot be fetched, or runs the workbench with developer tools; a learner keybinding that sets the toolbar context key re-enables the button but the command still refuses; and a fresh `--user-data-dir` before its first sign-in (no seat yet, as on a fresh install) | U (`test/external-link-route.smoke.mjs`, `test/external-link-blocked.test.tsx`, `test/saved-link-safety-host.smoke.mjs`: real provider, real `ensureProfile` over a fake /v1/profile, refetch/expiry block, override, seat change, sign-out; `test/safe-session-patch.smoke.mjs`: applies to the pristine 1.116 files, default off, application scope, request filter, shipped matcher run against the extension's vectors, staging; `test/safe-session-gaps.smoke.mjs`: the patched main-process service compiled and run against stand-ins — context menu of hardened and normal tabs, CDP targets, the flip, popup child, allowlist refresh, off again — plus the workbench push and the toolbar gate; `test/browser-settings-lock.smoke.mjs`: clause ⑧, pure lock and reverts, the real provider over a fake /v1/profile putting back edits while running and before activation, sign-out and adult seats, and the patched workbench functions compiled and run against a stand-in storage holding the extension's lock) + Ubuntu worker: clauses ①–⑥, the patch applied after the fork's own patches and the other Studio core patches on the pinned VS Code tree, plus a TypeScript check of the patched tree; clauses ⑦–⑧ (2026-11-07), a full `tsc --noEmit` of the pinned 1.116 tree with this patch applied to the pristine browserView files reports the same 71 errors (all pre-existing `lib.dom.d.ts` conflicts) as the tree without it |
+| REQ-N11 | Chat links never bypass the safe browser (CGP-ART-R-008, 2026-10-19) | A link the learner clicks in chat (citation chip, classroom inbox link) goes through one exit, `openLearnerLink` → `routeExternalLink`. Minor cohorts (`browser_session.mode = "safe"`) open it in the integrated browser; before this row both paths called `vscode.env.openExternal` and left the safe session. (Correction 2026-11-04: the `persist:hp-safe` core patch that was to enforce the cohort allowlist inside the integrated browser is not in the pinned `vscodium-base` — it exists only on the fork branch `feat/306-hp-safe-session` — so the integrated browser itself enforces no allowlist; see the CGP-ART-D-008 clause below.) Every other cohort sees a modal "바깥 사이트를 열까요?" naming the host, with **열기** and **링크 복사**; only **열기** reaches the system browser. Anything but an absolute http(s) URL with a host is refused for everyone. **Fail closed**: without a loaded profile (first load, refetch, token expiry) the persisted `hypeproof.browser.safeSession` decides and an unknown value counts as safe; if the integrated browser cannot open, nothing falls back to the system browser. The chat webview has no raw `target="_blank"` anchor; the error-banner runbook link posts to the host like a citation chip. Not covered: account sign-in, pass and guardian checkout, and the learner's own published-site "열기" (`publish/publishHost.ts`), which use the system browser by design. **CGP-ART-D-008 (2026-11-04).** ① Adult dialog: the native modal's message is "바깥 사이트를 열까요?" with the host on its own line of the message (the bold line of a native modal); the detail is the full address. The host is shown whole up to 48 characters and middle-ellipsized beyond (start and registrable end kept, never fewer than 24 characters shown); buttons stay **열기** and **링크 복사** (`externalLinkDialog`). ② The learner's own loopback address (WHATWG hostname `127.0.0.1`, `localhost` or `[::1]`, so `http://2130706433/` too) opens in the integrated browser for every cohort with no dialog; look-alikes (`localhost.evil.com`, `127.0.0.1.nip.io`, `localhost@evil.com`) are external. ③ Minor blocked notice, turned on by the served profile (Jay, 2026-11-04; `safeLinkEnforced`): on only when the loaded profile marks the seat minor (`minor_cohort: true`) in the safe session (`browser_session.mode = "safe"`) with a `browser_session.allowlist` holding at least one usable entry; without a loaded profile, a persisted safe session with a persisted usable allowlist keeps it on, but those two settings are registered only by the `persist:hp-safe` core patch, so on builds without it the block is off until the profile loads (the link still opens only in the integrated browser, never the system browser). A minor seat served an empty list (or only malformed entries) keeps the integrated route rather than blocking every link, and adults are unchanged. The machine-scoped `hypeproofChat.safeLinkAllowlistEnabled` (default true) is the support override: an explicit `false` turns the block off on that machine. The Service pins every minor seat to a non-empty, well-formed allowlist in its `/v1/profile` snapshot test (hypeproof-service#321). While on, a safe-session link the cohort allowlist does not admit does not navigate, and the chat panel draws an inline alert "이 사이트는 수업에서 열 수 없어요" with the host in bold (same length rule) and **닫기**, plus **선생님께 알리기** only while this learner's class help channel is ready with no preview open. That button only appends "수업 중에 이 사이트를 열어야 해요: {host}" to the learner's own help draft (once per notice) and opens the help panel; the learner still previews and consents before anything leaves, and nothing notifies the instructor automatically (DEC-14). Allowlist entries: a bare host (`example.org`, `*.example.org`) admits that host and its subdomains; an entry with a scheme admits that origin and path prefix on a segment boundary; malformed entries admit nothing; an empty list admits nothing (fail closed). Without a loaded profile the persisted `hypeproof.browser.safeAllowlist` is used. A trailing-dot host (`example.org.`) matches like `example.org`. Chalk's `openExternal` contract op returns `{ ok: false, reason: "blocked" }` for a blocked link after the notice is drawn. With the block off, today's integrated route is unchanged. The notice is drawn beside the composer, not inside the browser tab: the BrowserTab contract has no trusted in-tab surface. **Saved allowlist and the hardened session (second core batch, 2026-11-05).** ④ Every served profile is saved in the extension's own `globalState` (`hypeproofChat.savedLinkSafety`: seat, `minor_cohort`, safe session, allowlist strings), never in settings.json. The seat is a one-way key of the token's cohort (else of the credential). Without a loaded profile (first load, refetch, token expiry) this seat's copy decides the route as its profile did, ahead of the persisted settings: a minor seat with a usable saved list stays blocked outside it, an adult copy keeps the confirm dialog, `safeLinkAllowlistEnabled: false` still turns the block off. Another seat's copy is never applied and is removed on a token change or profile reset; sign-out removes it; a later served profile replaces it. With no copy, the persisted-settings fallback above is unchanged. ⑤ A failed profile fetch writes no `hypeproof.browser.*` setting (it used to write `safeSession: false`). ⑥ The `persist:hp-safe` session ships as the Studio core patch `scripts/patches/core/hps-safe-session.patch` (ported from the fork branch, not a submodule bump), off until `hypeproof.browser.hardenedSessionEnabled` (application scope, default false; the extension writes it only as clause ⑧ says) is turned on after a real-device check. On, a seat the extension marks safe gets a session that denies every permission, cancels downloads, refuses popups and devtools, and lets a main-frame load or navigation through only for `file:`, `about:`, the learner's loopback address or an allowlist match (same grammar as above, checked by the same vectors). `safeSession`, `safeAllowlist` and the flag are application-scoped, so a workspace settings file cannot change them. ⑦ **Every tab, no exit (2026-11-07).** While on, a hardened tab offers no way to the system browser or devtools: the context menu has no "Open Link in External Browser" and no "Inspect", and the toolbar/command "Open in External Browser" is disabled and refuses to run if called directly. The workbench tells the main process at startup and on every `hypeproof.browser.*` change whether the hardened session is on; while it is, every tab the main process creates takes the hardened session: editor tabs (even without per-call options), CDP `Target.createTarget` with or without a browser context, context-menu tabs, and a reused view id; a popup child Electron made in another session fails closed. Tabs open when it turns on are closed and their pages (not blank tabs) reopened in the hardened session, where the allowlist decides; an allowlist change applies to the next navigation in open hardened tabs (a page already on screen is not re-checked). Turned off, new tabs follow upstream and hardened tabs stay hardened. Not claimed: a real-device run of the hardened session, sub-frame filtering, Korean labels for the three core settings, dragging a link out of a tab to another app, the system print dialog (`window.print()`; its PDF options hand the page to other apps), (listed in decisions/README.md as conditions before the flag is turned on). ⑧ **Locked for minor and safe seats (Jay, 2026-11-07).** The three settings `hardenedSessionEnabled`, `safeSession` and `safeAllowlist` come from the served profile for a seat whose profile is minor (`minor_cohort: true`) or safe (`browser_session.mode = "safe"`): each served profile saves a lock `{ hardened, safeSession, allowlist }` in the extension's `globalState` (`hypeproofChat.browserSettingsLock`); `hardened` is the served `browser_session.hardened === true` or the registered default (false today), so nothing turns the session on before the real-device check. An adult profile removes the lock; a failed fetch and sign-out keep it (only another seat's served profile replaces it). (a) The extension puts a loosened value back on every `hypeproof.browser.*` change and at startup: `false` where the lock says `true`, and any allowlist other than the served one; a stricter value (`true` where the lock says `false`) stays. Adult seats are never written. (b) The core patch does not wait for the extension: the value the workbench pushes to the main process, the value new views use, the toolbar exit's context key (`hypeproofBrowserSafeSession`, no longer a `config.` key) and the command guard all come from `hpSafeSessionOptions`, which reads that lock straight from the extension's stored state (this VS Code profile's copy, else the default profile's) and lets a setting only tighten it, with the lock's allowlist replacing the settings list. So a settings.json edit while the app runs, an edit made before the extension activates, a new VS Code profile, a workspace settings file (application scope) or a disabled extension does not turn the hardened session off or widen the list; a lock change is pushed at once. Support override: change the cohort's served profile on the Service; there is no local override on the learner's Mac. Only the allowlist can ping-pong between two windows in different VS Code profiles holding different locks (the booleans only ever go to `true`), so a list this window wrote less than 5 s ago is not rewritten at once but checked again when the 5 s have passed; the core patch enforces each window's lock either way. The chat-link fallback (no loaded profile and no saved copy, e.g. after sign-out or before another seat's profile loads) reads the lock before the settings file, so a locked seat stays in the safe route with the served list. Not claimed: a learner who edits the app's state database on disk, deletes the extension's stored state (for example with "Developer: Remove Large Storage Database Entries") and then restarts while the profile cannot be fetched, or runs the workbench with developer tools; a learner keybinding that sets the toolbar context key re-enables the button but the command still refuses; and a fresh `--user-data-dir` before its first sign-in (no seat yet, as on a fresh install) **CGP-SHELL-R-026 (2026-11-14, Jay #4090; supersedes CGP-ART-D-008's block for this scope).** One route and one dialog for every link the learner opens: chat links, citations, inbox links and Chalk runtime links, links clicked in the preview, and page-requested navigations to another site in the browser panel. Loopback opens with no dialog. A minor (safe-session) seat opens an allowlisted link in Studio's browser with no dialog and confirms every other link, which then opens in Studio's browser; nothing is blocked any more, and `hypeproofChat.safeLinkAllowlistEnabled: false` makes every external link confirm. An adult opens the system browser with no dialog unless `hypeproofChat.confirmExternalLinks` (default off) is on. **The host is the boundary for the preview:** every preview-originated open shows the confirm, for adults and minors alike, and at most one per 2 s; the page's relay acts only on a trusted click on an external anchor, which is defence in depth only, because a page script can post the same message. The dialog is Studio's `LinkConfirmDialog` in the chat (VS Code's native modal cannot make 취소 the default): the host on its own line in bold ASCII (punycode for an IDN), the decoded form and a look-alike warning for an IDN or mixed-script host, the full address wrapping, 취소 as the first focus (Enter on it and Esc cancel), 열기 and 링크 복사; userinfo is stripped. If the chat cannot show it, nothing opens. The browser panel is held through each tab's CDP session (`LinkNavigationGuard`), so no core patch is needed, and every hold is at the network layer before the request leaves: `Fetch` holds main-frame documents, and a page-requested move (link, script, meta refresh, form POST) or a server redirect hop to another origin is decided before it is sent. **Existing-window fix:** every other cross-origin main-frame Document is decided too (a form submitted by name into an existing popup or the opener fires no `frameRequestedNavigation`). Only a navigation Studio itself started goes on undecided: its `Page.navigate` calls and `openStudioTab` record the address first (`studioNavigations`). Popups exempt nothing. Cost: on confirm-on adult seats a typed address or a cross-origin back/forward asks; minors ask only off the list. Popups on a minor seat: the page's `window.open`, its links and forms aimed at another window, and the script paths to them (`a.click()` on a detached anchor, a dispatched click, `form.submit`/`requestSubmit`) are replaced before its scripts run (a binding; no popup is created, an allowed address opens as a Studio tab, a form aimed at another window is stopped; off the lesson list it shows the `blocked` line, at most once per 3 s per tab counting only shown lines, and on the list the stop is silent; the form's target and the submitter's formtarget/formaction are read through the prototype getters, so a field named `target` or `action` cannot change them; a same-origin form or link aimed at a named iframe of the page goes through; the effective target includes `<base target>`, and `_self`/`_blank`/`_parent`/`_top` match ASCII case-insensitively; layer 1 listens in every shadow root made by `attachShadow`, and layer 2 holds a declarative one's popups; named targets resolve by the frame's browsing-context name, and an empty target defers to `<base target>`), and a popup that gets round that starts paused (`Target.setAutoAttach` with `waitForDebuggerOnStart`) and keeps the page's main-frame rules for its whole life: its first document is decided against its opener, and every later page-requested move or redirect hop to another origin is decided too (a popup that opens on this site and then leaves is held at the hop). A tab a page opened anyway, or a page that moved before the guard attached, is closed and asked again (`StudioTabLedger`). On adult seats popups and a move before attach are known gaps. **Subframes (#4128):** on a minor seat a document of another origin than the top page loads only when the lesson list or loopback admits it (`decideFrame` → `frameAllowed`, no dialog), on its first load in the container's session and on every later load or hop in the out-of-process iframe's own auto-attached session; a session that cannot attach its iframes refuses cross-site frames; a session without the network hold sends an off-list frame back to `about:blank` on commit, and closes the tab when it cannot; on a minor seat, a loopback (AI-made) page's cross-site `fetch`/XHR/beacon/EventSource off the list is refused with one quiet line per tab per 10 s (Jay, 2026-11-15; `test/outbound-hold-browser.smoke.mjs`); images, CSS, fonts and CDN scripts are not held, and WebSocket, shared workers and service workers, in Jay's scope, are NOT yet covered: they are pinned as expected residuals until the #4209 core patch, of which Jay approved only the ws/wss commit on 2026-11-16 (draft #4216; the xhr/ping commit that would also cover shared and service workers in core is not approved, so those worker requests stay a residual; decisions/4128-cross-site-subframes-on-minor-seats-2026-11-15-plan-app.md); redirect hops, `pagehide` keepalive/beacon and dedicated workers are held; "loopback" (`isLoopbackHost`) includes `*.localhost`, a trailing dot, IPv4-mapped `::ffff:127.x` and `0.0.0.0`; `test/subframe-hold-browser.smoke.mjs`. **Fail closed:** a minor tab whose session rejects `Target.setAutoAttach`, `Fetch.enable` or `Page.enable` falls back to the old allowlist block (refuse, never confirm; without the network hold a committed move off the list closes the tab), so minors never fall below the behaviour before this row. Guards: the answer must carry the prompt's own single-use random id; a second request while the dialog is open is refused with "먼저 열린 링크 확인 창에 답해 주세요." (not stacked, not replaced); message markdown cannot draw or answer the dialog; 열기 needs a trusted click or a fresh Enter/Space on 열기 (a key held from the composer does nothing). Why not VS Code's native modal: it always makes its first non-cancel button the default (`defaultId = 0`, the close affordance moved last), so Enter would open the link. | U (`test/external-link-route.smoke.mjs`, `test/external-link-blocked.test.tsx`, `test/saved-link-safety-host.smoke.mjs`: real provider, real `ensureProfile` over a fake /v1/profile, refetch/expiry block, override, seat change, sign-out; `test/safe-session-patch.smoke.mjs`: applies to the pristine 1.116 files, default off, application scope, request filter, shipped matcher run against the extension's vectors, staging; `test/safe-session-gaps.smoke.mjs`: the patched main-process service compiled and run against stand-ins — context menu of hardened and normal tabs, CDP targets, the flip, popup child, allowlist refresh, off again — plus the workbench push and the toolbar gate; `test/browser-settings-lock.smoke.mjs`: clause ⑧, pure lock and reverts, the real provider over a fake /v1/profile putting back edits while running and before activation, sign-out and adult seats, and the patched workbench functions compiled and run against a stand-in storage holding the extension's lock) + Ubuntu worker: clauses ①–⑥, the patch applied after the fork's own patches and the other Studio core patches on the pinned VS Code tree, plus a TypeScript check of the patched tree; clauses ⑦–⑧ (2026-11-07), a full `tsc --noEmit` of the pinned 1.116 tree with this patch applied to the pristine browserView files reports the same 71 errors (all pre-existing `lib.dom.d.ts` conflicts) as the tree without it; CGP-SHELL-R-026: `test/external-link-route.smoke.mjs` (the route, IDN and mixed-script hosts, userinfo, the 2 s limiter), `test/link-confirm-host.smoke.mjs` (the request, the guard on a fake CDP session, and the real provider for chat, adult, preview including a relay-shaped message sent straight to the host, the browser panel, fail closed and Chalk), `test/link-confirm-browser.smoke.mjs` (the dialog in the real App: focus, Enter, Esc, 열기, 링크 복사, the IDN warning, wrapping at 320px, 44px buttons; the relay with a real click, an untrusted click and a same-page link; the guard on a real page with two origins), `test/saved-link-safety-host.smoke.mjs` and `test/browser-settings-lock.smoke.mjs` updated |
 | REQ-N12 | Page text sent to the coach is visible, removable and quoted as data (CGP-ART-R-007, extends REQ-N3, 2026-10-19) | After "페이지를 코치에게" the composer area shows "페이지 내용 · {host}" with the exact text that will go with the next message (trimmed, capped at 3,000 characters, the same string the model receives), whether a screenshot goes too, and **빼기**. Removing it clears the page text, screenshot and notice, so nothing from the page is sent. The model receives the page inside `<page_content source="{host}">…</page_content>` followed by an instruction to treat it as reference material and not follow instructions inside it; a closing tag inside the page cannot end the block. The chip also shows the title and full URL, because both reach the model. A later quest result or experiment capture that reuses the same slot drops the preview; switching or creating a task and clearing the conversation drop the page itself; a config post re-shows a pending chip, so page text is never sent after the webview reset it from view. The chip is host-owned (2026-10-20, with REQ-STUDIO-CHAT-FILE-ATTACH): the webview no longer clears it on send, and the host releases it only where a model turn takes the page, so a send turned away before that (activity scope, edit/tool checks, instructor hold, activity switch, turn restore, product re-test) leaves it visible instead of sending it unseen later; closing-tag variants (`</ page_content>`, no `>`, fullwidth) are defused too. Gating is unchanged (REQ-N3: minors off). CGP-ART-D-007 / DES-ART-07 (PI#2 and PI#4; ADAPT): the composer footer keeps the origin chip visible; activating that native button expands a read-only region headed “보낼 페이지 내용”, with a monospace origin, full queued text in a 3px-left-border quote, and a single scrollable panel capped at 40vh. The independent 빼기 action remains available folded or expanded. A replacement capture starts folded; task changes/removal follow existing host ownership. Shown is sent (2026-10-21): the page text, title and URL pass one sanitizer (`sanitizePageString`) before both the preview and the model text. Bidi controls, Cf format characters, every Default_Ignorable_Code_Point (variation selectors, combining grapheme joiner, Hangul/Khmer fillers, Mongolian free variation selectors, the whole tag block), U+FFF0–U+FFF8, zero-width characters and C0/C1 controls except `\n` and `\t` are removed (emoji and Korean text keep their glyphs; only the invisible selector goes); CR, U+2028 and U+2029 become `\n`. The closing-tag defuse applies to the preview too, so the visible strings are byte for byte the queued ones. `user:password@` is removed from the URL shown and sent; a page without a host (data:, about:, blob:) is labelled "주소 없음 (scheme:)", never its raw address; the title is capped at 200 characters ending in "…"; the URL is capped at 2,048 characters ending in "…" and shown as readable text only when its percent-escapes decode to safe text (otherwise it stays percent-encoded), the same string in the chip and in the model text; the folded chip's "보낼 내용 전체 보기 (N자)" counts URL, title and text together. | U (`test/page-attachment.test.tsx`, `test/page-attachment-disclosure.test.tsx`); browser layout/keyboard acceptance separately |
 | REQ-N13 | Preview failures say why, with one action (`REQ-STUDIO-PREVIEW-RECOVERY`, CGP-ART-R-009 / REQ-ART-09, DES-ART-09; extends #751 U4, 2026-10-20) | When the learner's live preview tab cannot show its page, the chat panel (personal and classroom) shows one calm cause line and exactly **one** action. The cause comes from measured signals only (`previewFailure.ts`, pure): the live server's own state for the tab's address (`LiveServer.isListening()`, the socket, not the object), the page probe (HTTP status, a refused connection, or no answer in 3 s), and the webview's `navigator.onLine`. Error text is never read. **Off is decided from the server's state only**: on Studio's current address the server is off only when its socket no longer listens (closed or crashed); on an old Studio address only when the connection is refused (nothing listens on that port). A server that is listening but answers late is **slow**, never off. Causes: **server not running** → "미리보기 서버가 꺼져 있어요." + **다시 켜기**, the existing start path (`startLivePreview` → `LiveServer.ensure`, which drops a server whose socket no longer listens and starts a fresh one on a new port, then opens one tab); **page missing** (404 from the running Studio server) → "{file} 파일이 없어서 페이지를 열 수 없어요." naming the file only (decoded first, then cut at the last `/` or `\`, so an encoded separator never shows folders; names over 60 characters are shortened in the middle and keep their extension; a folder is its index.html) + **파일 목록 보기** (Explorer); **slow** → "미리보기가 응답이 늦어요." + **다시 시도**; **offline**, only for a page that needs the network (never the loopback preview) → "인터넷 연결이 끊겨서 미리보기를 열 수 없어요." + **다시 시도**; **unknown** (any other status, or another process answering or hanging on an old port) → "미리보기를 열지 못했어요." + **다시 시도** (reloads the tab through a tab-pinned CDP session), never naming a cause or a file. The technical code sits folded under 자세히 (DES-ART-09), never in the line. The action is a 44px target with text on the type-scale tokens (≥14px), keeps a ButtonText outline in forced colors, carries no capability label; the card sits in the personal chat's 740px reading column and, in classroom chat, inset like the composer. **Whose tab:** only tabs on an address Studio's preview server served are judged — this run's addresses, or ones remembered in `globalState` (at most 20, each forgotten after 7 days). 다시 켜기 closes only tabs on addresses this run's server served; a tab Studio did not open in this run (another localhost tool, or a tab restored from an earlier run) is never closed. **Every press is answered once** with its result (`done` / `refused` / `failed`, also when measuring or the action throws), which is the only thing that re-enables the button. The host measures again on every press and refuses an action that no longer fits (`previewActionFits`); a refused or failed press shows one more line: "지금 상태와 맞지 않아 실행하지 않았어요. 위 안내를 확인해 주세요.", "미리보기 상태가 바뀌어서 실행하지 않았어요." (no card left) or "실행하지 못했어요. 잠시 뒤 다시 눌러 주세요." (including a start path that could not run, e.g. no work folder). The panel asks on mount, focus and visibility; the host pushes after a browser tab opens, closes or changes. **CGP-ART-D-009:** a Studio core patch also renders this classification in the preview tab: illustration-free, 16px cause, one 44px action focused on visible load, and collapsed `자세히` technical details. A measured 404 hides the native page even without a native load-error flag. The host binds a one-use request to the exact tab object, URL, activity/task and freshly measured action; ambiguous duplicate URLs, changed scope, token changes and disposal refuse it. Tab navigation invalidates delayed shell responses; hidden editors do not steal focus. This new restart action reuses only its requested tab and preserves the page path on the new server origin; the existing chat recovery path remains unchanged. Common native surface for all seats, no new instructor access. Remote offline browsing remains outside this known-loopback bridge. Not claimed: full native shell compilation, installed-app focus and actual native error URL behaviour. Headless rendering and extracted patched-shell methods are local evidence only. | U (`test/preview-failure.test.mjs`: causes, slow ≠ off, file names, refusal, results and lines; `test/preview-recovery-provider.test.mjs`: the real provider over real loopback ports — another tool's tab gets no card, is never closed, a refused and a failed press are answered; `test/preview-recovery-host.smoke.mjs`: real `LiveServer` over HTTP — running, 404, slow, crash, the real `ensure` restart, old port, other process, memory cap and expiry; `test/preview-recovery.test.tsx`: real `ChatPanel` in personal and classroom) + headless Chromium screenshots |
 
@@ -3070,7 +3198,11 @@ PR — 이 도메인은 "각 PC 에 빠짐없이, 깨지지 않게 쌓인다"까
 | REQ-STUDIO-CHALK-AUTHORING-UI | Instructor can import and edit course drafts, save/reopen and view frozen versions | Preserve edits on 401/403/409; no token in URLs/storage/export; support request draft is explicitly unsubmitted | Surface; `e2e/chalk-authoring/run.mjs` |
 | REQ-STUDIO-LOCAL-TURN-BUDGET | A local turn's 180 s budget counts only active model time. Time spent waiting for a person (an approval, the overwrite confirmation, an email question) does not count, and a turn that ends while the person is answering denies that answer, so a late approval or confirmation never runs the write. | Fake-clock checks: a 200 s wait does not stop the turn; 180 s of active time after the answer does; a late approval or pick after the turn ended is denied and the file is unchanged. Email wait behaviour unchanged. The Chalk-side wait for a tool result is not counted here (see the PR). | Unit (`test/human-wait.smoke.mjs`, `test/local-email-runtime.smoke.mjs`); agent Dev run (👁) pending |
 | REQ-STUDIO-LOCAL-BROWSER-OPEN | On the instructor local runner (legacy turn and Chalk contract turn) `browser_open` follows the student rule (REQ-M20/M28): an outside address is asked once through the turn's approval gate and not opened if refused; loopback (127.0.0.1, localhost, [::1]) and an address already open are not asked; `live_preview_start` is not asked; a policy-denied address is not opened. The judgement is `evaluateSdkToolUse`; remembered origins are the host's. 0.0.0.0 stays asked (known, unchanged). | `test/local-browser-open-approval.smoke.mjs` (loopback allow, outside ask/refuse, already open, live preview, deny, origin memory, budget during the wait, late answer denied); agent Dev run (👁) pending | Unit (`test/local-browser-open-approval.smoke.mjs`); wiring by source (`src/chatPanelProvider.ts`) |
+| REQ-STUDIO-INSTRUCTOR-SUBSCRIPTION | On the release app, an instructor can run the instructor turn with their own Claude or Codex CLI subscription. The gate opens only when the server verifies instructor mode (whoami), the setting `hypeproofChat.instructorSubscription` is on (default off, machine scope), the seat is the instructor's own panel (not a student slot), the seat is not a rehearsal, and a CLI is found at an absolute path and its status command succeeds. A learner never gets it. Credentials are never read, stored or logged: only the status command's exit status is used, and the CLI child environment drops vendor keys, `HPS_*` values and token-shaped names. The Dev-only runner (`HPS_DEV_RUNTIME`) stays closed on the release app name. | `test/release-instructor-runner.smoke.mjs` (open on the release name with instructor and setting on; closed for learner, student slot, setting off, rehearsal, no CLI, relative path, login failure; Dev env ignored on the release name; no credential file read; env allowlist); release-build check by JY (NOT RUN here) | Unit (`test/release-instructor-runner.smoke.mjs`); agent Dev run (👁) pending |
+| REQ-STUDIO-REHEARSAL-SEAT | On the release app, an instructor can enter a learner rehearsal in the same window (chalk#17, #4048). The instructor credential moves from the issuer key to `chalk.rehearsal.returnIssuer` while the seat runs, so no instructor tool reads it. The learner token binds to a dedicated folder under global storage (never chosen by the learner), and the instructor's own folder binding is not touched. A closed window with a valid token asks once: continue, or return. An expired token returns without asking. Both keys present (start interrupted) releases the seat and deletes the return key. A failed return keeps the return key and shows the failure; the next start retries. Forgetting the instructor token also deletes the return key. Saved-activity lists hide the rehearsal folder. The credential lives in SecretStorage only. The contract command `hypeproof.runtime.enterRehearsalSeat` starts the seat for Chalk; a failed or refused call shows one sentence. In a rehearsal seat only, the student panel shows a band ("리허설 중", "끝내고 돌아가기"), the palette item "리허설 끝내고 강사로 돌아가기" is offered, and a question asks before returning (after a sent report: 돌아가기 / 계속하기; without one: 돌아가기 / 취소). The band button and the palette item use the same question. The host records the seat's rehearsal id only after the report route answers 200 (#4514); a refused or failed report records nothing, so the question stays the without-report one. Outside the seat the panel is unchanged. | `test/rehearsal-seat.smoke.mjs` (cases 1–4, consumers, leak, forget, guards, leave questions), `test/rehearsal-seat-bindings.smoke.mjs` (list hide, drop), `test/rehearsal-seat-mint-guard.smoke.mjs`, `test/chalk-rehearsal-seat-command.smoke.mjs`, `test/rehearsal-seat-wiring.smoke.mjs`, `test/rehearsal-seat-band.test.tsx`; agent Dev run (👁) pending |
+| REQ-STUDIO-CHALK-MODEL-ALLOWLIST | On the instructor local runner, the model an instructor picks in Chalk runs the Chalk contract turn only when it is in the provider allowlist (claude `sonnet`, `opus`; codex has no extra model, only the configured one; the configured model is always included). The list is sent only through `activateInstructor.models`. A requested model outside the list, or none, runs the default and is reported as `executorModel`; the turn is not refused, and Chalk shows a notice when the two differ. The legacy panel's single-choice model list is unchanged. The proxy path's model selection is unchanged. CLI `--model` receives the executed value (chalk#25). | `test/chalk-instructor-model.smoke.mjs` (allowlist shape; positive: `opus` reaches the CLI `--model` argument; negative: `fable`, `haiku`, arbitrary text keep the default in both the pure check and the CLI argument; legacy choice count and source guard) | Unit (`test/chalk-instructor-model.smoke.mjs`); Dev run with the claude CLI on `opus` pending (agent, Dev) |
 | REQ-STUDIO-CHALK-RUNTIME-SWITCH | Changing `hypeproofChat.instructorRuntime` takes effect without a reload. Leaving `chalk-extension` ends the active Chalk session once (`deactivateInstructor` with `reason: "runtimeChanged"`); with no session nothing is sent. Returning to `chalk-extension` activates again with a new nonce. | After the switch to legacy, a turn with the old nonce is refused `noSession`; the switch runs from the configuration event alone, and the session ends before the refresh, so a failing refresh (profile or whoami) cannot keep it alive and the chat view need not be resolved. Chalk-side screen text: hypeproof/hypeproof-chalk#38, checked in an agent Dev run (👁). | Unit (`test/chalk-contract.smoke.mjs`, runtime switch checks incl. a rejecting refresh, via `applyInstructorRuntimeSetting`); wiring by source (`src/extension.ts` listener); Dev run pending |
+| REQ-STUDIO-CHALK-INSTRUCTOR-SEAT | (#4535) With `hypeproofChat.instructorRuntime` set to `chalk-extension`, an instructor seat keeps the learner-only surfaces and learner record writes closed, as the legacy runtime does. The chalk-extension branch still resets the instructor decision (Studio runs no instructor turn there), but postConfig first keeps the seat's last instructor decision (`instructorSeat`), and those gates read it: the config's file attach, mentions, materials, turn tools, class window, lesson entry card, "이 파일에 대해 묻기" and restricted-folder chip, and a pending file attachment is dropped; editing the latest prompt, the personal reflection binding and entry, plan-first, the learning wiki answer, attaching and restoring a work-folder file, file mentions and materials, the learner nickname, the file, material and nickname context of a send, the learning goal, the accuracy card dismissal, the turn restore point, the review bar and its actions, and the personal Claude continuation. A learner seat and a rehearsal window (also after its learner token expires) keep them open, and so does a window with both an issuer and a live learner token. `invalidateProfile` clears the seat; overlapping postConfig runs cannot let an older decision win. The instructor turn paths (store skill refusal, instructor chat branch) are unchanged (#4535 decision items). The learner rehearsal gate (#4659) reads the same seat decision, so an instructor seat with a rehearsal record runs and uploads no learner rehearsal turn on the Chalk path; a learner inside a rehearsal seat is unchanged (#4546). | `test/chalk-instructor-seat-gates.smoke.mjs`: the real postConfig builds six seats (chalk-extension instructor with an expired learner token and a cached profile, the same seat on legacy, learner, rehearsal window, rehearsal window with an expired learner token, issuer plus learner); each gate is closed on the first two and open on the other four. Controls: on the unfixed code only the chalk-extension seat fails; reverting one gate fails only that gate's check. | Host |
 
 REQ-A8 fixture isolation: both the environment flag and the existing user-data test-state file keep an explicitly opened practice folder. The activation verdict is shared with spool suppression and passed through onboarding and token changes (#713). Normal cohort switching remains unchanged.
 
@@ -3081,6 +3213,15 @@ REQ-A8 fixture isolation: both the environment flag and the existing user-data t
 | REQ-STUDIO-PREVIEW-WIDTH | Manually inspect local HTML at 390px or 1280px | Command opens the active local preview in a width-controlled iframe with two buttons and an original-page link; reports the actual child innerWidth. Missing/nonlocal preview gives guidance | App, real Electron |
 
 시작 화면 #723: `test/start-page.smoke.mjs`는 host 인증 오류/연결 보존/해제를, `e2e/start-page/run.mjs`는 빌드된 화면의 상태 전이와 390/768/1280px를 검증한다. 실제 Mac 관측은 `e2e/start-page/README.md` 참조.
+
+### Theme choice: HP Dark, HP Light, 기기 설정 따르기 (CGP-SHELL-R-016)
+
+CGP-SHELL-R-016 / CGP-SHELL-D-015 (REQ-SHELL-16, DES-SHELL-15). A comfort setting for reading during work; it makes no
+learning claim. It extends the HP shell defaults below without changing the default (HP Dark).
+
+| ID | Requirement | Evidence |
+|---|---|---|
+| REQ-STUDIO-THEME | The extension contributes HP Dark (`HypeProof Studio`, vs-dark) and HP Light (`HypeProof Studio Light`, vs). HP Light uses Paper `#F4F6F0` with forest text and colours every key HP Dark colours. Body text is ≥ 7:1, the lime CTA keeps forest text at ≥ 4.5:1, secondary text and links are ≥ 4.5:1, and control boundaries and the focus ring are ≥ 3:1. `configurationDefaults` keeps HP Dark as `workbench.colorTheme` and names the pair as `workbench.preferredDarkColorTheme` / `preferredLightColorTheme`. The learner settings sheet (REQ-SHELL-14) shows `화면 밝기` with `어둡게` / `밝게` / `기기 설정 따르기`. Dark or light writes `window.autoDetectColorScheme: false` and that HP theme as `workbench.colorTheme`, in user scope. The device option writes `window.autoDetectColorScheme: true` and leaves the theme setting alone. When the learner has explicitly chosen a non-HP theme in VS Code, the row shows `직접 고른 테마` disabled, with `VS Code에서 직접 고른 테마를 쓰고 있어요. 여기서는 바꾸지 않아요.`, and the host refuses any write (#725: explicit user theme settings are never overwritten). The chat webview and the start page follow through the host theme mapping (CGP-DS-D-002) with no reload. HP Light also sets the keys HP Dark leaves to the colour registry whose light defaults fail on Paper (`charts.green`, `editorInfo.*`, `errorForeground`), and the error banner takes the host error colour on every light host theme. A chosen high-contrast theme counts as the learner's own, and no write touches the high-contrast auto switch. The webview text is measured under HP Light by `text-contrast-computed.smoke.mjs`, the way the default light themes are. | `extensions/hypeproof-chat/test/hp-light-theme.smoke.mjs`, `extensions/hypeproof-chat/test/start-settings-host.smoke.mjs`, `extensions/hypeproof-chat/test/start-settings-sheet.smoke.mjs` |
 
 ### HP shell defaults (#725)
 
@@ -3195,7 +3336,7 @@ browser is found, otherwise it prints NOT RUN).
 | REQ-STUDIO-LESSON-NAME | A frozen lesson may carry a fixed AI display name (`assistant.display_name`); the Service projects it onto `ux.coach` so the start page, chat header and message labels show it for seats delivered from that version. | REQ-F7 · [ADR-0005](adr/0005-lesson-assistant-identity.md) · `worker/test/authoring.test.mjs` (AE-07/08 checks), `chalk/test/authoring-ui.test.mjs`. Draft edits after freezing do not change delivered seats. Real-screen acceptance is the Codex feature A record. |
 | REQ-STUDIO-LESSON-STEP | The current step of the served lesson changes the NEXT turn (#751 G2, #1008 · EDU-02). The rail draws the step's help choices (`steps[].help`, lesson default pre-selected, labels only) and its work surface (`steps[].ui`: `criterion_form` / `decision_form`; any other valid kind is drawn as "not available in this Studio", never faked). Both runtimes send `x-hps-lesson-step` for the step on screen and `x-hps-help-mode` only for a mode that step offers, captured once at turn start (a running turn keeps its snapshot; a focus made under another lesson is not carried after a switch). The learner's saved criterion/decision travels, labelled as their own words, with the next turn of that step. Help is teaching strategy only: tool grants still come from the served profile. | U (`extensions/hypeproof-chat/test/lesson-focus.smoke.mjs`), Service (`worker/test/lesson-help-mode.test.mjs`, `worker/test/authoring-rehearsal.test.mjs`), browser (`e2e/classroom/authoring-g2.mjs`), actual Mac (`e2e/classroom/mac-curriculum.mjs`). A real model's teaching quality is NOT RUN. |
 | REQ-STUDIO-LESSON-GOAL | The learner's own goal is kept beside the lesson's criteria (AE-01, [#554](https://github.com/hypeproof/hypeproof-studio/issues/554)). On a seat with a served lesson, region A draws the learner's saved goal under the lesson's own conditions, at most two lines (read whole in the rail), fixed with the header: wholly on screen at 1280×800, also with the result beside the chat and the conversation scrolled to its end; on a short window the header packs and the goal follows the completion conditions, inside the header's own scroll when the header is full. The rail right under region A holds the goal sentence and up to five personal completion criteria, closed by default (closed, it adds no field to the screen) and edited in place with quiet controls (region A keeps the screen's one Primary). The host stores them on this device (VS Code `workspaceState` key `hps.studentGoal`) per lesson revision (sha256) and activity and answers every chat view; every config (mount, reload, reopen, and one that arrives after the chat view was drawn, e.g. once the Service answers) starts from that record, so the same goal stays on screen while the learner moves between the conversation and the result beside it and after a reconnect. The editor's fields follow every stored change, another chat view's included, except text the learner typed and has not saved: another chat view's save keeps it, the editor says the goal was changed on another screen, and the save made after that starts from the newer goal. Region A keeps drawing the lesson's own criteria (step acceptance, week completion conditions) from the frozen lesson; the save message cannot carry or change them. Another lesson's, revision's or activity's goal is never restored; a save sent from an older revision (sent before another chat view's save reached this view) is refused; only the view that saved says "저장했어요." or why not, and a refusal changes no screen's goal or typed text. Opening or saving the goal records no learning event, step move, class-board event or completion. Nothing is sent to the Service, and nothing is added to model requests. | U (`extensions/hypeproof-chat/test/student-goal.smoke.mjs`: the rules, the real host handler and config path, the rendered chat screen, each with planted-defect controls), browser (`e2e/sx/goal-browser.mjs`, CI `start-page`: the built webview over time — a lesson that arrives after the chat view was drawn, save answers, another view's save reaching typed text, a refusal, another lesson), actual Mac App (`e2e/sx/goal-app.spec.ts`: save, change, the short window, the result open beside the chat, the conversation scrolled, a reopen, a second chat view, clearing, text typed in one view while the other saves). A real student and Windows are NOT RUN. |
-| REQ-STUDIO-REHEARSAL | A learner code issued for an instructor's rehearsal (`rehearsal` claim, Service record) shows a rehearsal line in the rail; "리허설 결과 보내기" sends what the panel actually DREW per step plus the App identity. The Service judges it once against the candidate and its own records of requests made with that code; sending before any request is refused as "not executed", not judged. The report also carries the mission header as read back from the rendered DOM (week line, mission sentence, completion texts); a candidate with a mission passes only when it matches word for word (`mission_mismatch` / `mission_not_reported` otherwise), a candidate without one makes no mission claim (#751 G2 mission). | Same as above; contract in [chalk-authoring G2](requirements/chalk-authoring.md#g2-curriculum-runtime-20260922). |
+| REQ-STUDIO-REHEARSAL | A learner code issued for an instructor's rehearsal (`rehearsal` claim, Service record) shows a rehearsal line in the rail; "리허설 결과 보내기" sends what the panel actually DREW per step plus the App identity. The Service judges it once against the candidate and its own records of requests made with that code; sending before any request is refused as "not executed", not judged. The report also carries the mission header as read back from the rendered DOM (week line, mission sentence, completion texts); a candidate with a mission passes only when it matches word for word (`mission_mismatch` / `mission_not_reported` otherwise), a candidate without one makes no mission claim (#751 G2 mission). A rehearsal whose `rehearsal.path` is `subscription` (#4099) runs its turns only on the local subscription runtime: with no local runtime the turn stops with the no-local-runtime sentence before any server conversation route is called. Absent or unknown `path` means `server` (unchanged). A report that is not sent shows one Korean sentence chosen from the Service reason code (#4464); the sentence also sits above the input area on the rehearsal seat, and the English Service text is never shown. On the subscription path (#4501) each finished turn is uploaded to the Service without conversation text (`text_omitted`, answered flag, tool names only, help receipt); the learner rehearsal code of this window is the upload credential (`POST /v1/classroom/rehearsal/turns`, read on the host only; the instructor credential is never read); the body carries no rehearsal, course or lesson ids (the Service takes them from the code). With no code in this window the seat says so once and the report is not sent; a refused upload shows its Service reason in a Korean sentence; unsent turns are retried once before the report, and the report names how many remain. On a subscription rehearsal each turn runs with the Service lesson-seat system prompt for its step and help mode (`GET /v1/classroom/rehearsal/coach?step=&help=`, learner rehearsal code only, #19; the field `system` is the server path's first system block). It replaces the development prompt and is held in host memory for the seat only, once per (rehearsal, step, help); it is never written to disk, logged, or posted to the webview. The client context the local runtime already adds follows it (email and remember guides). Not byte-identical to the full server system: the coach tail, the fast-model notes and the store-run block are added locally (decision 2026-11-26). The Claude CLI receives the system text as an argument `--system-prompt` (visible to same-account processes; not written to disk, `--no-session-persistence`, `claudeClient.mjs:66`). A refused or failed download, or a missing code, runs no turn and shows one student sentence ("이 리허설의 강사 지시를 받지 못해 답을 만들지 않았습니다. 강사에게 알려 주세요." / "이 창에 리허설 코드가 없어 답을 만들지 않았습니다. 리허설 코드로 다시 들어오세요."). The start page (beginCourse, #4513) does not call `GET /v1/activity` for a subscription rehearsal, because the Service answers 403 `subscription_rehearsal` there (#450); a server-path rehearsal and an ordinary code still call it, and a 403 still stops their entry. | `test/rehearsal-coach-host.test.mjs` (coach download: order, memory, refusals, no leak, call site); `test/rehearsal-begin-skip-activity.test.mjs` (subscription: 0 activity calls and entry reached; controls: ordinary and server path 1 call, 403 stops entry). Same as above; contract in [chalk-authoring G2](requirements/chalk-authoring.md#g2-curriculum-runtime-20260922). |
 
 ## Service-gated seminar surface (hype-dental, 2026-10)
 
@@ -3225,10 +3366,10 @@ Three per-cohort switches the 2026-10-17 dental seminar turns on through `/v1/pr
 | REQ-STUDIO-NATIVE-EVENTS | Host roles, task/session/program IDs and actual tool decisions survive replay; missing records are explicit and cannot be assessed. | nativeObservationRecorder.ts; worker/test/native-observation.test.mjs |
 | REQ-STUDIO-NATIVE-OBSERVATION | Seven provisional observations cite exact source events, retain unobserved assets and distinguish help; no numeric score or unsupported independence. | worker/src/routes/observations.ts; NativeObservationPanel.tsx; native-trial-live.spec.ts |
 | REQ-STUDIO-NATIVE-LIFETIME | Existing issuer flow grants a fixed individual window, attempt allowance and atomic concurrency; reissue cannot reset them. | native-trial-grants.ts; native-trial-grants.test.mjs; native-trial-d1.test.mjs |
-| REQ-STUDIO-NATIVE-ALLOWANCE-UI | TUX-SP-13 (trial diagnosis C2/U3, CU-13/14, INT-ACCESS-05). The only source is the Service's `trial` block on `/v1/profile` (`state`, `ends_at`, `request_limit`, `requests_used`; Service `svc-profile-trial-status`). The candidate card states the allowance (`AI 요청 40번 · 오후 3시 20분까지`; no end time before the grant starts). The connected card shows what is left. The chat header carries a passive remaining line, re-read after each trial turn (a profile read spends no attempt). It is text only, with no button or offer. Exception (CONV-ENDCARD-R-003): an ended free seat (`free`, no pass, `trial` ended) keeps one quiet text link `이용권 살펴보기` after the ended line once the end card is closed or absent. It takes the end card's own path (`trialEndCardPasses`). The press is counted as `offer_clicked` surface `end_card` only after a card was drawn in this window; on a reopened chat with no card it opens the pass list without an event, so no click is recorded without its `offer_viewed`. A line above the composer says why the AI no longer answers. Neither carries a count, and neither is drawn while the card is on screen, while the seat is in use, on a pass seat or on a code-issued trial. An exhausted or expired grant shows the ended card (`체험이 끝났습니다`) instead of `이어서 하기`: the files are kept, and peer choices follow (`이어서 하려면 이용권으로 시작하기`, only when passes are sold and only on press, per REQ-L12 ①; `지난 대화 보기` for an exhausted grant). A malformed block shows nothing, never 0 or unlimited. A pass keeps REQ-L12 ⑩ (`passSummary`/`passEnd`) and is never read as a trial. Older Service without the block: today's screens, unchanged. **Not claimed**: an expired grant whose profile read is refused (403 `trial_expired`) still reaches the start page as an error with entry choices (ind-trial-end-notice owns that copy); turn-based counting (svc-turn-allowance) is not shipped, so the line counts attempts. | `webview-ui/src/activityLabel.ts` (pure); `test/trial-status.smoke.mjs`; `test/trial-end-card-dismiss.test.tsx` (CONV-ENDCARD-R-003 link and note, with in-use, pass and code-trial controls); `e2e/trial-ux/run.mjs` TUX-SP-13A/B/C/D/N |
-| REQ-STUDIO-FREE-START | Free start without a code, a trial word or a class push (SPEC iteration 4 §2, Jay 2026-10-19; TUX-SP-14/15/16, US-04/19, REQ-L12 ⑭). A free seat shows no allowance or remaining count while in use (start card, connected card, chat header); only the end card speaks, and it offers a pass (Jay 2026-10-19, TUX-SP-13G/13H, TUX-SP-14A). Runs only while the Service advertises it at `GET /v1/trial/offer` (`entry: "open"` + `claim: "/v1/free/claim"` + boolean `available`); the machine setting `hypeproofChat.freeStart: "off"` forces today's page. With the Service flag off the offer is `code`/404 and every screen is today's (negative controls in the host test: `code`, 404, `open` without `claim`, setting off). First open: one age question, then `POST /v1/free/claim` with a per-install UUID v4 (SecretStorage, globalState fallback) and straight into the served workspace and chat through the ordinary `connectCourse` → `beginCourse` path, with no preview, folder choice or 체험/수업 choice. `참여 코드가 있어요` is a small secondary link to the existing code form (one label `참여 코드`). The card leads with what the person can do: title `바로 시작할 수 있습니다` and `로그인 없이 바로 시작합니다.` on both the age step and the saved-age step, then directly the age question (or, with a saved age, the Primary). There is no allowance line and no request or hour count anywhere on the card before use (Jay 2026-10-19, CONV-DEC-03, TUX-SP-14): the host's `freeStartView` sends no allowance and Studio has no helper that builds one (CONV-ENDCARD-R-008 removed the unused `freeAllowanceLine`); the code-issued trial's candidate allowance (TUX-SP-12/13, `webview-ui/src/activityLabel.ts`) is a separate path and unchanged. The secondary links sit on the card's left axis (design re-critique iter4, `e2e/trial-ux/run.mjs` TUX-SP-14A: no `.studio-free-allowance` and no `AI 요청 N번` on the free card, with today's start page as the control; alignment check; `test/free-start.smoke.mjs` asserts the helper is gone). On a free seat, leaving the pass list says `돌아가기`, not `시작 방법 다시 선택` (it goes back; it is not a start-over, REQ-L12-14 with flag-off TUX-SP-13 keeping the old label), and the connected card's footer says `만든 파일과 대화는 이 컴퓨터에 남습니다. 로그인은 이용권을 결제할 때만 합니다.` instead of the code sentence (TUX-SP-13F, negative control: a code-issued seat keeps `참여 코드에 연결된 활동과 이용 조건이 적용됩니다.`). Under 14 is blocked locally and only counted at the Service (`age_ok:false`). Refusals show the Service sentence; daily cap and pause are calm notices; `claim_busy` retries once; below `min_app_version` nothing is claimed and `업데이트 확인` is offered. App versions are `x.y.z[-pre]` with up to four digits in major and minor (Service `APP_VERSION_RE`), so the shipped calendar versions (`2026.1019.0`, tags `v2026.MMDD.N`) are compared against the floor and sent in the claim unchanged; a 1-3 digit bound refused every release (iteration-4 e2e D1, host test calendar floor case). Free-seat copy (profile `studio-open-trial`, no pass) never says 체험: activity label `무료 사용`, allowance and remaining lines `무료 AI 요청 …`, ended card `무료 사용이 끝났습니다`, end card `만든 작업을 그대로 이어서 할 수 있어요` with the ending last (`무료로 쓸 수 있는 AI 요청은 모두 썼어요.` / `무료 사용 시간은 끝났어요.`; CONV-ENDCARD-R-002, TUX-COND-07), notices `무료로 쓸 수 있는 AI 요청을 모두 썼어요…` / `무료 사용 시간이 끝났어요…`, banner titles, the image-edit busy sentence, carry-over strings, and the in-chat daily-cap notice (no retry; a calm `role="status"` notice in the stop-notice palette with only `닫기` — no `🚨 신고하기`, no request id, because a drained day is a scheduled state, not a fault — D4, `test/seat-vocabulary-render.test.tsx` with a generic-failure positive control). Relaunch on an ended free seat never offers a fresh start (iteration-4 e2e D2): the Service serves the ended profile under `HPS_FREE_START` (`trial.state: "expired"`), so the connected card becomes the ended card; if the profile is still refused with 403 `trial_expired` and the free sentence, the free card is drawn as `무료 사용이 끝났습니다` / `무료 사용 시간이 끝났습니다. 만든 파일은 작업 폴더에 그대로 있습니다.` with `이어서 하려면 이용권으로 시작하기` (only while passes are sold) and `참여 코드가 있어요`, no `바로 시작하기`, no allowance line, and the failure sentence is not repeated as an error (host test D2 case; negative controls: a code-issued trial's expiry keeps today's error, a served profile wins over a stale failure). Matchers accept the Service's free sentences (Service SPEC §1.3) as separate whole phrases; code-issued trial (`studio-native-trial`) and pass sentences stay byte-equal (negative controls). The install id and the issued token never reach a webview, log or funnel event; `trial_entry` reports the claim's outcome. 무료 시작은 작업 폴더 때문에 멈추거나 묻지 않는다(2026-10-20 Jay, REQ-L12 ⑭): 이 컴퓨터의 앞선 무료 좌석·코드 체험·기록을 읽을 수 없는 주인이 묶은 기본 폴더는 그 자리에서 이어받고, 수업·이용권이 묶었으면 다음 번호 폴더(`~/HypeProofTrial-2`, `-3` …)로 바로 들어가 채팅을 연다. 무료 경로에는 `이 폴더는 다른 활동에 연결돼 있습니다` 가 나타나지 않는다(`test/free-start-folder.smoke.mjs`, 대조군: 코드 좌석은 같은 폴더에서 여전히 그 문장을 받는다; `test/activity-connections.smoke.mjs` 의 양성 3·음성 3 사례와 변이 검사). 번호 폴더로 들어간 무료 좌석은 첫 메시지 전에 폴더 권한 질문 "이 폴더에서 작업할까요?"(REQ-STUDIO-FOLDER-CONSENT, CGP-KNOW-R-010)도 받지 않는다: 무료 시작이 만든 `~/HypeProofTrial`·`~/HypeProofTrial-N` 은 그 좌석의 자기 폴더다. 학습자가 직접 고른 다른 폴더는 무료 좌석에서도 묻는다(BB-005, `test/folder-consent.smoke.mjs` §8 무료 좌석 사례와 대조군). Login at purchase (Jay 2026-10-19, TUX-SP-17): before purchase there is no login; at purchase a free seat, or a newcomer while free start is advertised, must sign in with Google first. The account entry is the one Primary on the pass list and no pay button, payer question or order exists until signed in; the order then carries the account bearer. Without an account runtime (accounts not enabled on this build or Service) the pass list shows the calm notice `결제는 Google 로그인과 함께 열려요. 잠시 뒤 다시 확인해 주세요.` and never falls back to an anonymous checkout. Code-issued and class seats are unchanged until the Service answers 401 `account_required`, after which the same gate applies and no anonymous retry is sent. The Service refuses free start (`free_start_unavailable`) unless `HPS_PURCHASE_ACCOUNT_REQUIRED`, `HPS_ACCOUNTS` and `HPS_ACCOUNT_LAB_KEY` are all set (host test login-at-purchase cases with a no-runtime negative control and a code-seat control; `e2e/trial-ux/run.mjs` TUX-SP-17 with a today's-choice-list control). **Not claimed**: a real Google sign-in or the production account rollout, a real Service with `HPS_FREE_START` enabled (built in parallel), a packaged app, the non-member update source (SPEC §2.6, separate item), or Jay's two visual remarks (separate item). | `src/freeStart.ts`, `src/trialOffer.ts`, `src/startPage.ts`, `webview-ui/src/StartPage.tsx`; `test/free-start.smoke.mjs` (pure, with controls), `test/free-start-host.smoke.mjs` (host over an HTTP stub on 127.0.0.1:18851), `test/free-start-folder.smoke.mjs` (host + real ActivityConnections, 127.0.0.1:18900–18949); `e2e/trial-ux/run.mjs` TUX-SP-13F/13G/14A/14B/15/16/17 and REQ-L12-14; `e2e/start-page/run.mjs` |
-| REQ-STUDIO-FREE-DAILY-REFILL | The free allowance refills per install every KST day (Jay 2026-10-29, CONV-DEC-13 superseding CONV-DEC-04; TUX-SP-18). The Service (branch `feat/free-daily-refill`) mints one seat per install per KST day and adds `refills_at` (epoch ms, next 00:00 KST) to the claim response (with `refilled`), to the free `/v1/profile` `trial` block and to the free `trial_expired` / `trial_exhausted` / `trial_cost_exhausted` refusals. **Re-claim:** at launch and on every start-page refresh, when the saved free seat is spent or expired (served `trial` block: `state` `exhausted`/`expired`, count reached or `ends_at` passed; or the profile refused with 403 `trial_expired` and the free sentence) and its `refills_at` is now or past, Studio sends `POST /v1/free/claim` once and enters the returned code through the ordinary free entry (`connectCourse` → `beginCourse`), in the same folder (the activity id is unchanged across days, so the folder binding matches), with no prompt. Requires the saved age `14+`, an advertised free start and no active turn. At most one claim per `refills_at` per window, so a refusal or an unexpected same-seat answer cannot loop. A seat in use, a code-issued trial or a pass is never re-claimed. **Older Service:** without `refills_at` nothing changes: a spent or expired free seat shows today's end card and never claims again (a bare free `trial_expired` would only get the same seat back as `reused`). **Copy:** while the refill is ahead, the start page ended card (served and refused profile), the chat end card's ending line, the chat notice and the composer note say `오늘 무료 사용량을 다 썼어요. 밤 12시(한국 시간)에 다시 채워져요.` (Jay's sentence, verbatim) next to the existing pass offer; a free allowance line with `refills_at` says `오늘 밤 12시까지`, never a 24-hour window. The daily-cap paths (`daily_cap_reached`, offer `daily_cap`, `open_trial_daily_cap:`) are kept for older Workers. **Not claimed:** a real Service with the branch deployed, a packaged app, a midnight crossing while the chat stays open (re-claim waits for the next start-page refresh or relaunch), the optional `refilled` moment. | `src/freeStart.ts` (`freeSeatRefill`, `freeEndedBody`, claim parsing), `src/startPage.ts` (`maybeRefill`), `src/passPurchase.ts` (`FREE_REFILL_WAITING`, `freeRefillPending`, `trialEndNotice`), `src/proxyClientHelpers.ts` (`refillsAt`), `src/trialEndCard.ts`, `webview-ui/src/activityLabel.ts`, `webview-ui/src/StartPage.tsx`, `webview-ui/src/ChatPanel.tsx`; `test/free-daily-refill.smoke.mjs` (pure, positive and negative controls, older-Service cases), `test/free-start-host.smoke.mjs` (host over HTTP: re-claim at launch, loop guard, refill ahead, older Service, code seat, no age, refused profile) |
-| REQ-STUDIO-FREE-NOTIFY-OPTIN | Optional email opt-in on a free seat's end card (Jay 2026-10-19, "ㅇㅇ 해야지"; TUX-COND-08). Purpose: HypeProof can reach people who leave without paying, without adding upgrade pressure ([Product Intent](PRODUCT-INTENT.md) INT-ACCESS-05: keep the results after a limit or expiry and apply no unnecessary upgrade pressure; CU-13). Shown only on the TUX-COND-07 end card of a free seat whose `/v1/profile` carries `notify_optin: { available: true, consent_version }` (Service `HPS_FREE_NOTIFY_OPTIN`, default off, free seats only). It is a quiet secondary section below the pass offer; the pass Primary stays the card's one Primary. Explicit opt-in (Korean advertising consent, 정보통신망법 §50): no checkbox, nothing pre-checked or pre-filled, pressing `받기` is the consent and the consent items are printed above it. The address travels webview → host → Service (`POST /v1/free/notify-optin` with the seat's own credential, body `{ email, consent: true, consent_version }`) and is never stored by Studio (no settings, globalState, SecretStorage, log or webview state); only a per-seat submitted flag keyed by a one-way hash of the credential is kept. After success: `소식을 보내 드릴게요.` with a small `그만 받기` that calls `DELETE /v1/free/notify-optin`. It blocks nothing and adds no login before purchase. **Not shown**: not advertised, `available` false, code-issued trials, passes, before the end. **Not claimed**: the final consent copy, retention period and minors (14-18) policy are pending Jay's decision; no email is sent by this change. | `src/trialEndCard.ts` (`notifyOptinOffered`, `NOTIFY_OPTIN_COPY`), `src/notifyOptin.ts`, `src/chatPanelProvider.ts` (`handleNotifyOptin`), `webview-ui/src/TrialEndCard.tsx`; `test/notify-optin-host.smoke.mjs`; `e2e/trial-ux/run.mjs` TUX-COND-08/08N |
+| REQ-STUDIO-NATIVE-ALLOWANCE-UI | **Status 2026-11-13:** pass sales stopped on 2026-11-11, and the 2026-11-13 decision removed the in-app purchase view (REQ-L12 ①–④, #3863), so the `이용권 살펴보기` link and the `이어서 하려면 이용권으로 시작하기` choice are gone. The allowance wording below is otherwise unchanged. TUX-SP-13 (trial diagnosis C2/U3, CU-13/14, INT-ACCESS-05). The only source is the Service's `trial` block on `/v1/profile` (`state`, `ends_at`, `request_limit`, `requests_used`; Service `svc-profile-trial-status`). The candidate card states the allowance (`AI 요청 40번 · 오후 3시 20분까지`; no end time before the grant starts). The connected card shows what is left. The chat header carries a passive remaining line, re-read after each trial turn (a profile read spends no attempt). It is text only, with no button or offer. Exception (CONV-ENDCARD-R-003): an ended free seat (`free`, no pass, `trial` ended) keeps one quiet text link `이용권 살펴보기` after the ended line once the end card is closed or absent. It takes the end card's own path (`trialEndCardPasses`). The press is counted as `offer_clicked` surface `end_card` only after a card was drawn in this window; on a reopened chat with no card it opens the pass list without an event, so no click is recorded without its `offer_viewed`. A line above the composer says why the AI no longer answers. Neither carries a count, and neither is drawn while the card is on screen, while the seat is in use, on a pass seat or on a code-issued trial. An exhausted or expired grant shows the ended card (`체험이 끝났습니다`) instead of `이어서 하기`: the files are kept, and peer choices follow (`이어서 하려면 이용권으로 시작하기`, only when passes are sold and only on press, per REQ-L12 ①; `지난 대화 보기` for an exhausted grant). A malformed block shows nothing, never 0 or unlimited. A pass keeps REQ-L12 ⑩ (`passSummary`/`passEnd`) and is never read as a trial. Older Service without the block: today's screens, unchanged. **Not claimed**: an expired grant whose profile read is refused (403 `trial_expired`) still reaches the start page as an error with entry choices (ind-trial-end-notice owns that copy); turn-based counting (svc-turn-allowance) is not shipped, so the line counts attempts. | `webview-ui/src/activityLabel.ts` (pure); `test/trial-status.smoke.mjs`; `test/trial-end-card-dismiss.test.tsx` (CONV-ENDCARD-R-003 link and note, with in-use, pass and code-trial controls); `e2e/trial-ux/run.mjs` TUX-SP-13A/B/C/D/N |
+| REQ-STUDIO-FREE-START | **Status 2026-11-12:** Studio is invite-only (Lab decision `2026-11-12-studio-invite-only.md`); Service refuses free start once its invite-required switch is on, and no pass is sold since 2026-11-11, so the end card has no pass to offer. Whether the app keeps this anonymous entry or replaces it with an invite entry is an open decision (audit U6/R2/R4/O2). The app still ships the behaviour below, which is kept as written. Free start without a code, a trial word or a class push (SPEC iteration 4 §2, Jay 2026-10-19; TUX-SP-14/15/16, US-04/19, REQ-L12 ⑭). A free seat shows no allowance or remaining count while in use (start card, connected card, chat header); only the end card speaks, and it offers a pass (Jay 2026-10-19, TUX-SP-13G/13H, TUX-SP-14A). Runs only while the Service advertises it at `GET /v1/trial/offer` (`entry: "open"` + `claim: "/v1/free/claim"` + boolean `available`); the machine setting `hypeproofChat.freeStart: "off"` forces today's page. With the Service flag off the offer is `code`/404 and every screen is today's (negative controls in the host test: `code`, 404, `open` without `claim`, setting off). First open: one age question, then `POST /v1/free/claim` with a per-install UUID v4 (SecretStorage, globalState fallback) and straight into the served workspace and chat through the ordinary `connectCourse` → `beginCourse` path, with no preview, folder choice or 체험/수업 choice. `참여 코드가 있어요` is a small secondary link to the existing code form (one label `참여 코드`). The card leads with what the person can do: title `바로 시작할 수 있습니다` and `로그인 없이 바로 시작합니다.` on both the age step and the saved-age step, then directly the age question (or, with a saved age, the Primary). There is no allowance line and no request or hour count anywhere on the card before use (Jay 2026-10-19, CONV-DEC-03, TUX-SP-14): the host's `freeStartView` sends no allowance and Studio has no helper that builds one (CONV-ENDCARD-R-008 removed the unused `freeAllowanceLine`); the code-issued trial's candidate allowance (TUX-SP-12/13, `webview-ui/src/activityLabel.ts`) is a separate path and unchanged. The secondary links sit on the card's left axis (design re-critique iter4, `e2e/trial-ux/run.mjs` TUX-SP-14A: no `.studio-free-allowance` and no `AI 요청 N번` on the free card, with today's start page as the control; alignment check; `test/free-start.smoke.mjs` asserts the helper is gone). On a free seat, leaving the pass list says `돌아가기`, not `시작 방법 다시 선택` (it goes back; it is not a start-over, REQ-L12-14 with flag-off TUX-SP-13 keeping the old label), and the connected card's footer says `만든 파일과 대화는 이 컴퓨터에 남습니다. 로그인은 이용권을 결제할 때만 합니다.` instead of the code sentence (TUX-SP-13F, negative control: a code-issued seat keeps `참여 코드에 연결된 활동과 이용 조건이 적용됩니다.`). Under 14 is blocked locally and only counted at the Service (`age_ok:false`). Refusals show the Service sentence; daily cap and pause are calm notices; `claim_busy` retries once; below `min_app_version` nothing is claimed and `업데이트 확인` is offered. App versions are `x.y.z[-pre]` with up to four digits in major and minor (Service `APP_VERSION_RE`), so the shipped calendar versions (`2026.1019.0`, tags `v2026.MMDD.N`) are compared against the floor and sent in the claim unchanged; a 1-3 digit bound refused every release (iteration-4 e2e D1, host test calendar floor case). Free-seat copy (profile `studio-open-trial`, no pass) never says 체험: activity label `무료 사용`, allowance and remaining lines `무료 AI 요청 …`, ended card `무료 사용이 끝났습니다`, end card `만든 작업을 그대로 이어서 할 수 있어요` with the ending last (`무료로 쓸 수 있는 AI 요청은 모두 썼어요.` / `무료 사용 시간은 끝났어요.`; CONV-ENDCARD-R-002, TUX-COND-07), notices `무료로 쓸 수 있는 AI 요청을 모두 썼어요…` / `무료 사용 시간이 끝났어요…`, banner titles, the image-edit busy sentence, carry-over strings, and the in-chat daily-cap notice (no retry; a calm `role="status"` notice in the stop-notice palette with only `닫기` — no `🚨 신고하기`, no request id, because a drained day is a scheduled state, not a fault — D4, `test/seat-vocabulary-render.test.tsx` with a generic-failure positive control). Relaunch on an ended free seat never offers a fresh start (iteration-4 e2e D2): the Service serves the ended profile under `HPS_FREE_START` (`trial.state: "expired"`), so the connected card becomes the ended card; if the profile is still refused with 403 `trial_expired` and the free sentence, the free card is drawn as `무료 사용이 끝났습니다` / `무료 사용 시간이 끝났습니다. 만든 파일은 작업 폴더에 그대로 있습니다.` with `이어서 하려면 이용권으로 시작하기` (only while passes are sold) and `참여 코드가 있어요`, no `바로 시작하기`, no allowance line, and the failure sentence is not repeated as an error (host test D2 case; negative controls: a code-issued trial's expiry keeps today's error, a served profile wins over a stale failure). Matchers accept the Service's free sentences (Service SPEC §1.3) as separate whole phrases; code-issued trial (`studio-native-trial`) and pass sentences stay byte-equal (negative controls). The install id and the issued token never reach a webview, log or funnel event; `trial_entry` reports the claim's outcome. 무료 시작은 작업 폴더 때문에 멈추거나 묻지 않는다(2026-10-20 Jay, REQ-L12 ⑭): 이 컴퓨터의 앞선 무료 좌석·코드 체험·기록을 읽을 수 없는 주인이 묶은 기본 폴더는 그 자리에서 이어받고, 수업·이용권이 묶었으면 다음 번호 폴더(`~/HypeProofTrial-2`, `-3` …)로 바로 들어가 채팅을 연다. 무료 경로에는 `이 폴더는 다른 활동에 연결돼 있습니다` 가 나타나지 않는다(`test/free-start-folder.smoke.mjs`, 대조군: 코드 좌석은 같은 폴더에서 여전히 그 문장을 받는다; `test/activity-connections.smoke.mjs` 의 양성 3·음성 3 사례와 변이 검사). 번호 폴더로 들어간 무료 좌석은 첫 메시지 전에 폴더 권한 질문 "이 폴더에서 작업할까요?"(REQ-STUDIO-FOLDER-CONSENT, CGP-KNOW-R-010)도 받지 않는다: 무료 시작이 만든 `~/HypeProofTrial`·`~/HypeProofTrial-N` 은 그 좌석의 자기 폴더다. 학습자가 직접 고른 다른 폴더는 무료 좌석에서도 묻는다(BB-005, `test/folder-consent.smoke.mjs` §8 무료 좌석 사례와 대조군). Login at purchase (Jay 2026-10-19, TUX-SP-17): before purchase there is no login; at purchase a free seat, or a newcomer while free start is advertised, must sign in with Google first. The account entry is the one Primary on the pass list and no pay button, payer question or order exists until signed in; the order then carries the account bearer. Without an account runtime (accounts not enabled on this build or Service) the pass list shows the calm notice `결제는 Google 로그인과 함께 열려요. 잠시 뒤 다시 확인해 주세요.` and never falls back to an anonymous checkout. Code-issued and class seats are unchanged until the Service answers 401 `account_required`, after which the same gate applies and no anonymous retry is sent. The Service refuses free start (`free_start_unavailable`) unless `HPS_PURCHASE_ACCOUNT_REQUIRED`, `HPS_ACCOUNTS` and `HPS_ACCOUNT_LAB_KEY` are all set (host test login-at-purchase cases with a no-runtime negative control and a code-seat control; `e2e/trial-ux/run.mjs` TUX-SP-17 with a today's-choice-list control). **Not claimed**: a real Google sign-in or the production account rollout, a real Service with `HPS_FREE_START` enabled (built in parallel), a packaged app, the non-member update source (SPEC §2.6, separate item), or Jay's two visual remarks (separate item). | `src/freeStart.ts`, `src/trialOffer.ts`, `src/startPage.ts`, `webview-ui/src/StartPage.tsx`; `test/free-start.smoke.mjs` (pure, with controls), `test/free-start-host.smoke.mjs` (host over an HTTP stub on 127.0.0.1:18851), `test/free-start-folder.smoke.mjs` (host + real ActivityConnections, 127.0.0.1:18900–18949); `e2e/trial-ux/run.mjs` TUX-SP-13F/13G/14A/14B/15/16/17 and REQ-L12-14; `e2e/start-page/run.mjs` |
+| REQ-STUDIO-FREE-DAILY-REFILL | **Status 2026-11-12:** under the invite-only decision free start closes once the invite-required switch is on, and an invitee has a monthly cap with no daily cap. Whether the daily refill survives for anyone is an open decision. The behaviour below is unchanged while Service advertises free start. The free allowance refills per install every KST day (Jay 2026-10-29, CONV-DEC-13 superseding CONV-DEC-04; TUX-SP-18). The Service (branch `feat/free-daily-refill`) mints one seat per install per KST day and adds `refills_at` (epoch ms, next 00:00 KST) to the claim response (with `refilled`), to the free `/v1/profile` `trial` block and to the free `trial_expired` / `trial_exhausted` / `trial_cost_exhausted` refusals. **Re-claim:** at launch and on every start-page refresh, when the saved free seat is spent or expired (served `trial` block: `state` `exhausted`/`expired`, count reached or `ends_at` passed; or the profile refused with 403 `trial_expired` and the free sentence) and its `refills_at` is now or past, Studio sends `POST /v1/free/claim` once and enters the returned code through the ordinary free entry (`connectCourse` → `beginCourse`), in the same folder (the activity id is unchanged across days, so the folder binding matches), with no prompt. Requires the saved age `14+`, an advertised free start and no active turn. At most one claim per `refills_at` per window, so a refusal or an unexpected same-seat answer cannot loop. A seat in use, a code-issued trial or a pass is never re-claimed. **Older Service:** without `refills_at` nothing changes: a spent or expired free seat shows today's end card and never claims again (a bare free `trial_expired` would only get the same seat back as `reused`). **Copy:** while the refill is ahead, the start page ended card (served and refused profile), the chat end card's ending line, the chat notice and the composer note say `오늘 무료 사용량을 다 썼어요. 밤 12시(한국 시간)에 다시 채워져요.` (Jay's sentence, verbatim) next to the existing pass offer; a free allowance line with `refills_at` says `오늘 밤 12시까지`, never a 24-hour window. The daily-cap paths (`daily_cap_reached`, offer `daily_cap`, `open_trial_daily_cap:`) are kept for older Workers. **Not claimed:** a real Service with the branch deployed, a packaged app, a midnight crossing while the chat stays open (re-claim waits for the next start-page refresh or relaunch), the optional `refilled` moment. | `src/freeStart.ts` (`freeSeatRefill`, `freeEndedBody`, claim parsing), `src/startPage.ts` (`maybeRefill`), `src/passPurchase.ts` (`FREE_REFILL_WAITING`, `freeRefillPending`, `trialEndNotice`), `src/proxyClientHelpers.ts` (`refillsAt`), `src/trialEndCard.ts`, `webview-ui/src/activityLabel.ts`, `webview-ui/src/StartPage.tsx`, `webview-ui/src/ChatPanel.tsx`; `test/free-daily-refill.smoke.mjs` (pure, positive and negative controls, older-Service cases), `test/free-start-host.smoke.mjs` (host over HTTP: re-claim at launch, loop guard, refill ahead, older Service, code seat, no age, refused profile) |
+| REQ-STUDIO-FREE-NOTIFY-OPTIN | **Status 2026-11-11:** with pass sales stopped there is no pass offer above this section and nobody "pays" on a free seat; read the purpose as reaching people who leave at the end of a free seat. The section goes dormant with free start once the invite-required switch is on (2026-11-12). Optional email opt-in on a free seat's end card (Jay 2026-10-19, "ㅇㅇ 해야지"; TUX-COND-08). Purpose: HypeProof can reach people who leave without paying, without adding upgrade pressure ([Product Intent](PRODUCT-INTENT.md) INT-ACCESS-05: keep the results after a limit or expiry and apply no unnecessary upgrade pressure; CU-13). Shown only on the TUX-COND-07 end card of a free seat whose `/v1/profile` carries `notify_optin: { available: true, consent_version }` (Service `HPS_FREE_NOTIFY_OPTIN`, default off, free seats only). It is a quiet secondary section below the pass offer; the pass Primary stays the card's one Primary. Explicit opt-in (Korean advertising consent, 정보통신망법 §50): no checkbox, nothing pre-checked or pre-filled, pressing `받기` is the consent and the consent items are printed above it. The address travels webview → host → Service (`POST /v1/free/notify-optin` with the seat's own credential, body `{ email, consent: true, consent_version }`) and is never stored by Studio (no settings, globalState, SecretStorage, log or webview state); only a per-seat submitted flag keyed by a one-way hash of the credential is kept. After success: `소식을 보내 드릴게요.` with a small `그만 받기` that calls `DELETE /v1/free/notify-optin`. It blocks nothing and adds no login before purchase. **Not shown**: not advertised, `available` false, code-issued trials, passes, before the end. **Not claimed**: the final consent copy, retention period and minors (14-18) policy are pending Jay's decision; no email is sent by this change. | `src/trialEndCard.ts` (`notifyOptinOffered`, `NOTIFY_OPTIN_COPY`), `src/notifyOptin.ts`, `src/chatPanelProvider.ts` (`handleNotifyOptin`), `webview-ui/src/TrialEndCard.tsx`; `test/notify-optin-host.smoke.mjs`; `e2e/trial-ux/run.mjs` TUX-COND-08/08N |
 | REQ-STUDIO-CHAT-POLISH | Personal chat reads as one calm column (Jay 2026-10-19 on the Dev app: "아이콘이 너무 크다", "다시 시작하는 것이 안 어울린다", "너무 구려"; UI audit iter4 P0-1/P0-2/P0-J). Both remarks were the bordered 44px `↻` (답변 다시 만들기) beside the small `h 코치` label, confirmed against Jay's own screenshot and re-rendered headlessly before/after. Personal task chat only (`data-chat-detail="personal"`); classroom chat renders byte-identical (render control). ① Answer actions: copy, preview (`.hps-msg-run`, `미리보기`) and ask-again (`.hps-msg-retry`, `다시 받기`, aria-label `답변 다시 받기`) sit in one ghost row under the answer, same size (44px hit area as REQ-STUDIO-CHAT-DETAIL asks, no visible box), the first icon on the text's left edge. Retry is offered on the latest coach answer only, and never on a free seat (`activity.free`), because a retry is a new turn (REQ-STUDIO-TURN-ID) and would spend one of the free turns. ② Speaker labels (`나`, coach name) are read by screen readers but not drawn; the `h` mark is gone (this supersedes the 18px mark of #1763's REQ-STUDIO-CHAT-DETAIL wording). One spacing scale for turns (24px between turns, 8px inside). ③ The code disclosure is a 12px ghost toggle with a line icon (`코드 보기 · N줄` / `코드 숨기기`, `aria-expanded`), not a 16px emoji pill. ④ `내 작업 돌아보기` lives in the settings dialog (REQ-STUDIO-CHAT-DETAIL, #1763). ⑤ Merged with #1763: model, thinking depth and usage live in the `대화 설정` dialog, not on the work surface. Under `응답 고급 설정` the model select (`대화 모델`) and `생각 깊이` (가볍게/보통/깊게; classroom keeps `Effort` on its own rows) with `적용 기록` for the effort records. The header menu keeps `이용권 · 사용량`, which opens the same dialog with the usage section open and focused; `설정` opens it with focus on its close button. An access problem (unknown, notice, required choice, unavailable choice) shows the `이용권 확인` recovery entry above the composer, which opens the dialog on usage. On a free seat its default-policy line says `무료 사용의 기본 이용 정책을 적용합니다.` instead of `수업·체험의 …`. ⑥ The chat header is drawn into the task heading (`HeadingSlotContext`), giving one row: task title, the current activity (`현재 활동`: kind · name, US-05, because personal chat has no mission header; muted text, the name yields first and at ≤640px it is screen-reader only, and with a trial's remaining line the whole activity line is, so the count stays whole; `e2e/trial-ux/run.mjs` US-05-PERSONAL with a no-activity negative control), the passive remaining line (still a `span` inside `.hps-header`, TUX-SP-13), `자료` as a plain header button, then the menu; a fixed coach name is screen-reader only. ⑦ The disabled send button reads as disabled (neutral fill, muted icon at full opacity), not as a dimmed Primary. ⑧ On a narrow header (≤640px: sidebar, 390px) the remaining count is never clipped (`무료 AI 요청 8번 남음`, not `무료 AI 요청 8…`); only the ` · …까지` part gives way, and the span's `title` keeps the full line (design re-critique iter4; TUX-SP-13B 390px whole-count check with a 1280px positive control). **Not claimed**: the VS Code shell (editor watermark, Dock icon) and the packaged Dev app itself were not rendered; the remaining line keeps SPEC §2.4 copy (`무료 AI 요청 {n}번 남음`). | `webview-ui/src/ChatPanel.tsx`, `ChatDetails.tsx`, `EffortControl.tsx`, `AccessControl.tsx`, `TaskWorkspace.tsx`, `headingSlot.ts`, `chatDetails.css`, `taskWorkspace.css`; `e2e/trial-ux/run.mjs` TUX-CHAT-10P (retry: paid personal seat latest answer only = positive, free seat = negative, classroom unchanged) and TUX-CHAT-17 (one header row, model/effort/usage only in the settings dialog, usage from the menu) |
 | REQ-STUDIO-NATIVE-FUNNEL-EVENTS | Trial diagnosis fix card studio-funnel-events (U5; design `open-trial-conversion.md` §8.1), consuming the Service contract of fix card ot-funnel-events (hypeproof-service `worker/src/routes/trial-events.ts`, `lib/trial-funnel.ts`, schema `hps-trial-funnel/1`). Default off: only a seat whose token is a native trial grant (`native_trial: true`) is probed, once per token, with `GET /v1/trial/events`; only a 200 `{schema: "hps-trial-funnel/1", events}` turns it on (the Service answers 404 while `HPS_OPEN_TRIAL` is not `enabled`). Cohort seats are never probed. Events go to `POST /v1/trial/events` with the grant's bearer token and exactly `{type, fields}`; never to the session-only `/v1/trace/event`, which refuses a trial grant (403 `session_inactive`). Only types the probe lists are sent. App types and fields are the Service's: `trial_entry` {outcome: granted/reused/signed_in, app_version? (calendar versions such as `2026.1019.0` included), os?: darwin/win32/linux} (signed_in for a personal-account credential, reused for a grant stored before this launch, granted otherwise), `trial_tool_result` {kind: write/edit/preview/publish, ok}, `offer_viewed`/`offer_clicked`/`offer_dismissed` {surface: start_page/end_card}, `pass_list_viewed`/`sign_in_started`/`sign_in_completed`/`checkout_opened` {surface: end_card/start_page/header_menu}. Any other field (ids, paths, text) is dropped; an unknown type or out-of-range value is not sent; an optional field the Service would refuse is omitted. Entry, first offer view and first result per kind/outcome once per grant. **End card view (CONV-FUNNEL-R-002, TUX-COND-07):** when the host draws the free end card (open-trial seat, trial-end refusal, readable catalogue), it emits `offer_viewed {surface: end_card}` and nothing else; the reporter keeps the first view per grant in memory (once per grant per App launch), so redrawing the card on the same grant in the same launch sends no second row. No event when the card is not drawn: the banner fallback without a catalogue, a code-issued trial (`studio-native-trial`), a bought pass, or a mid-work failure; nothing at all while the probe is off. **End card buttons (CONV-FUNNEL-R-003, TUX-COND-07):** pressing `이용권 살펴보기` (webview `trialEndCardPasses`) sends `offer_clicked {surface: end_card}` and still opens the pass list; pressing `오늘은 여기까지` (webview `trialEndCardDismiss`) sends `offer_dismissed {surface: end_card}` and closes the card. One event per press; the Service keeps the first per grant and surface. The card's route into the pass list (`StartPage.showPurchase`) adds no `start_page` click, while the start page's own `purchaseOpen` / `purchaseHide` keep sending `surface: start_page`. A press counts only when the host drew the card for the seat the funnel probed: no event from a code-issued trial, a bought pass, the banner fallback, a seat that changed after the card was drawn, or while the probe is off. **Purchase path (CONV-FUNNEL-R-006, Service hypeproof-service #168):** on a free seat (`studio-open-trial`, no pass) the start page asks the chat host's reporter for four events, each with exactly `{surface}`: `pass_list_viewed` each time the pass list appears on screen (every open, and every return to the list from another purchase stage; repaints while it stays on screen add none, and a closed and reopened start page tab is not a view until the list is opened again), `sign_in_started` when the purchase-time Google sign-in is pressed on the list (login at purchase, REQ-L12 ⑭), `sign_in_completed` when that sign-in ends signed in (a cancelled or failed sign-in, or one begun off the list, completes nothing), and `checkout_opened` each time Studio opens the checkout URL in the browser (first open and `purchaseReopen`; a guardian checkout shown as a link and QR is not opened here and is not counted; a refused checkout address is not counted). `surface` is where the list was opened from: `start_page` for the start page's own `purchaseOpen`, `end_card` for the end card's `이용권 살펴보기`, `header_menu` when the chat posts `trialEndCardPasses` with `surface: "header_menu"` (the chat header link); the host passes it as the `hypeproof-chat.showPasses` argument and any other value falls back to `end_card`. They go through the same reporter as every other type, so they carry the free seat's grant bearer token (never the Google account token, which would key the rows to another id), are sent only when the probe lists them (an older Service without #168 gets none), and are fire-and-forget: a send or reporter failure never blocks or slows the purchase. A pass, a code-issued trial, a class seat or no seat sends none of them. Events before a grant exists wait in a 16-entry memory queue and are dropped when the seat is not a trial grant or the probe says off. With the route on, a trial grant stops liveness posts to `/v1/trace/event`. Fire-and-forget; a failure never reaches the learner. **What ships and what production accepts (CONV-OPS-R-001).** Studio sends nine types: `trial_entry` and `trial_tool_result` (U5), `offer_viewed`/`offer_clicked`/`offer_dismissed` with `surface: end_card` (#2170, #2180) and `start_page`, and the four purchase-path types `pass_list_viewed`/`sign_in_started`/`sign_in_completed`/`checkout_opened` (#2219). #2221 (CONV-FUNNEL-R-007) adds no event type: it sends the free seat's grant as `x-hps-free-credential` on device-sign-in polls. hypeproof-service `main` accepts all nine since #168 (`test/fixtures/service-contracts/trial-funnel.json`, probe `events` with nine entries). Read-only anonymous production probe, 2026-10-20T22:28:44Z (2026-10-21 07:28:44 KST): `GET /v1/trial/offer` 200 with `entry: "open"`, `claim: "/v1/free/claim"`, `available: true`, `min_app_version: "2026.1020.2"`; `GET /v1/trial/events` 200 with `schema: "hps-trial-funnel/1"` and `events` = `trial_entry`, `trial_tool_result`, `offer_viewed`, `offer_clicked`, `offer_dismissed` (five; the four purchase-path types are absent); `GET /v1/purchase/products` 200 with `pass-lite` (라이트), `pass-basic` (기본), `pass-plus` (넉넉). So the route is deployed and on in production, but production runs a Service build without #168: Studio's whitelist (send only listed types) drops the four purchase-path events there, and only entry, tool-result and offer rows reach production until #168 is deployed. **Not claimed**: entry view and age answer are not Service event types, so the App sends neither; sign-in events are sent only for the purchase-time sign-in of a free seat, never for an account-only seat; the chat header link that posts `surface: "header_menu"` is a separate webview change (CONV-ENDCARD-R-003), so until it ships no `header_menu` row is produced; Service #168 is not deployed to production as of the probe above; `offer_viewed` on the start page is approximated as "passes sold and no activity card shown"; the probe shows advertised types only, not that any row was stored. | `src/funnelEvents.ts` (pure); `test/funnel-events.smoke.mjs` against `test/fixtures/service-contracts/trial-funnel.json` (verdicts captured from the Service `parseAppEvent`; real-parser cross-check with `HPS_SERVICE_WORKER_DIR`), flag-off and whitelist negative controls; end card view: `test/trial-end-card-host.smoke.mjs` (real probe through `refreshFunnelTarget`, synthetic Service records POST bodies; negative controls for probe off, banner fallback, code-issued trial, pass, mid-work); end card buttons: the same host test drives `handleMessage` (`trialEndCardPasses`, `trialEndCardDismiss`) and `StartPage.handle`/`showPurchase` (negative controls: probe off, code-issued trial, pass, banner fallback, changed seat), and `test/trial-end-card-dismiss.test.tsx` renders the real `ChatPanel` and checks that the escape posts `trialEndCardDismiss` (controls: Primary, ordinary error banner); purchase path: `test/start-page-purchase.smoke.mjs` drives the real `StartPage` (free seat end card → list → sign-in → checkout → reopen; one view per open; surfaces; sign-in completes on the surface it started on; tab close and reopen; negative controls: pass and code-issued seats, a checkout the system did not open, cancelled and off-list sign-ins, guardian checkout, refused checkout address, a throwing funnel), `test/funnel-events.smoke.mjs` (fixture regenerated from Service #168: bodies, surfaces, grant token, unlisted types dropped, failing send) and `test/trial-end-card-host.smoke.mjs` (`showPasses` surface argument) |
 
@@ -3517,7 +3658,18 @@ against the slice's label set (AI/Studio/올림/기록 없음 only). Cases cover
   while its bytes stay, anything else reads 기록 없음;
 - a ledger file carrying a learner-change event is rejected as damaged;
 - a lock that the label table, event kinds, host-write actors, provider and webview contain no
-  `내가 고침`, no learner-save kind and no editor save subscription;
+  `내가 고침` and no learner-save kind;
+- a save-subscription lock (`test/artifact-provenance-saves.smoke.mjs`, #4124 follow-up). A save-event subscription, in
+  any spelling (property or element access, alias, method reference, `.bind`, `.call`, a string folded from literals or a
+  template, a computed `workspace[...]` key), is allowed only in `extension.ts`, `memoryEditorSaves.ts` and
+  `previewProvider.ts`; any other file fails. In those files every save callback must be inline, and everything it can
+  reach must be a reviewed node: a module with no import route to provenance, a listed function with its reason, or a
+  listed call. A reviewed cut, such as the preview's webview message handler, is a call that does not run on the save.
+  Anything the walk cannot resolve fails, and so do: every `vscode` call that is not individually reviewed;
+  `executeCommand` always; `new` of anything but a built-in or a class from a module with no route; a function or method
+  passed as a value (`.then(fn)`, an object literal holding it); an unreviewed getter; and a reviewed name that is not
+  declared exactly once with a body. It is a closed, reviewed graph rather than a proof over the whole program, and
+  planted negatives cover every case the earlier lock missed;
 - the real `saveImageEditOutput`, `writeFiles` and `prepareWorkspaceDirectory` through the hook;
 - the hash cache and skipped Python environments.
 
@@ -3793,8 +3945,8 @@ dropping the second-throw refocus, and removing the settings boundary.
 양쪽 활동 검사 누락을 한쪽의 성공으로 보충하지 않는다.
 
 `REQ-STUDIO-ACCEPTANCE-SDK-SEED` (hypeproof/hypeprooflab#997): acceptance that drives a
-packaged App (`e2e/unified-release/run.mjs`, called by `verify-service-activities.yml`
-and `verify-unified-release.yml`) first seeds the native Agent SDK binary at the version
+packaged App (`e2e/unified-release/run.mjs`, called by `verify-unified-release.yml`)
+first seeds the native Agent SDK binary at the version
 the App vendors, the same per-machine step the installers perform. It refuses to start
 (BLOCKED) when that seed is absent or would not be trusted by the App. Without it a native
 trial turn falls back to the proxy runtime, the Service answers `409 trial_requires_sdk`
@@ -4389,15 +4541,15 @@ black-box cases that hang under the core user journeys in
 [docs/operations/release-casebook/](operations/release-casebook/README.md) (`journeys.yaml`
 CUJ-1–4, `cases.yaml` BB-nnn with priority, linked requirement ids, steps, verbatim expected
 Korean copy, origin and optional `automated_by`). `scripts/release/select-cases.mjs` selects,
-from local git only, every P0 case, every case linked to a requirement id touched since the last
-stable `v` tag (commit subjects/bodies and changed lines of requirement docs; a touched child id
+every P0 case, every case linked to a requirement id touched since the latest published stable
+GitHub release (local commit subjects/bodies and changed requirement-doc lines; a touched child id
 reaches its parent case) and every escaped-bug case dated within 14 days; `자동화됨` cases are
 never selected. release-cut puts the rc install one-liner first in the release PR body, lists the
 touched requirement ids and the selected checklist, and the release PR carries the `release` label
 (created when missing, re-applied when a later rc updates the PR). A broken casebook does not stop
 the cut; the body says the selection failed and the manager runs every P0 case. `release-cut.yml`
 also runs at 17:00 KST: `scripts/release/daily-gate.mjs` skips the run when the repository variable
-`RELEASE_CUT_DAILY` is `off` (or unrecognised), when no app path changed since the last stable tag,
+`RELEASE_CUT_DAILY` is `off` (or unrecognised), when no app path changed since the latest published stable release,
 or when the live-class freeze (`scripts/check-live-sessions.mjs`) does not answer `proceed`, and
 otherwise cuts with `mode=create` (`dry-run` when the variable says so); a manual dispatch keeps its
 inputs and defaults to dry-run. Existing smoke, NOT_RUN, publish-gate and freeze gates are
@@ -4406,6 +4558,9 @@ one `hps-blackbox-run/1` result (`scripts/release/validate-blackbox-run.mjs`: a 
 screenshot, a FAIL needs one clean-profile retry, any P0 FAIL requires `승인 보류 권장`, every selected
 case has a row); it never approves. Any P0 FAIL means no approval; a production-found bug's fix adds a
 case; a case whose automation has not failed for six months moves to `자동화됨`.
+Draft releases and tag-only promotions cannot narrow the default range. Missing release metadata
+or a published tag absent from the candidate ancestry stops selection without a tag fallback (#3910).
+Explicit baseline/PR ranges and dry-run trial ranges remain explicit overrides.
 
 Studio #3771 extends this same casebook to native iPhone first-use failures.
 Cases declare validated release targets; omission retains the existing desktop
@@ -4423,6 +4578,23 @@ negative controls; schedule gate negative controls for no app change, a blocked 
 an override and the pause switch). **Not claimed**: a scheduled run on GitHub, a release PR opened with
 the new body, a real pre-tester run on the Mac, or the cases themselves executed against an installed
 rc; the expected copy is read from source at `f9bde411`, not from a running app.
+
+**Automatic release gate (Jay, 2026-11-18, "자동 항목만 관문").** Every desktop P0 case declares
+`gate: auto | after-publish | human` (a missing gate is a casebook error). The automatic route
+(release-auto's `casebook` gate and the publish gate's `auto` route, `scripts/release/casebook-gate.mjs`)
+requires PASS only for `auto` cases, from the unattended evidence each one names in `gate_evidence`: the
+rc's `unified-acceptance.json` on every shipped platform, a black-box kit scenario for the candidate, or a
+trusted `hps-blackbox-run/1` row at the head. An auto case without that evidence waits. after-publish
+cases (only a published stable can exercise them) and human cases (real Google sign-in or payment, a class
+code or account, Windows 11 hardware, a production DB read, or no unattended runner yet) do not hold the
+release. Any P0 FAIL at the head, whatever its gate, still stops it. After publication release-auto opens one
+`v<version> 출시 후 점검` issue listing the after-publish and human P0 cases and mentioning the team. A trusted
+FAIL row posted there turns that issue into a `release-blocker`, which stops the next cut and promotion. The
+approval route (a release approver's Approve) still needs every P0 case or a release manager override.
+Tests: `scripts/release/test/casebook-gate.test.mjs` (positive control; negative controls for missing,
+foreign-candidate, untrusted and partial evidence; FAIL on any gate; unclassified P0; the real casebook's
+mapping; the publish gate's auto and approval routes; checklist body and FAIL detection). **Not claimed**: a
+post-release checklist issue opened by a real publication, or any after-publish case run automatically.
 
 
 ## Artifact version list and single-file restore (CGP-KNOW-R-017)
@@ -4614,9 +4786,29 @@ percentage appears. Builds on REQ-STUDIO-ARTIFACT-PROVENANCE: same list, same se
   that changed during the read. The webview renders only a `data:image/(png|jpeg|gif|webp)`
   answer; anything else (a URL, SVG, HTML) keeps the glyph. Nothing is loaded from the network
   or from outside the work folder.
+- **Open a listed file (CGP-KNOW-R-011 / REQ-KNOW-20).** Each row is one 44px button (name:
+  the path, then the provenance label). Pressing it asks the host to open that file
+  (`myWorksOpen`). The host opens only a path the last list it sent showed, for the same seat
+  (activity scope and profile) and work folder; any sign-in change (the token, the issuer token,
+  the account, a rehearsal seat) drops that list. It runs the thumbnail's canonical check again
+  at open time (`resolveMyWorksFile`). That check refuses any absolute path, `..`, empty or dot
+  segment, control character or backslash, a colon anywhere in a segment, a trailing dot or
+  space (Windows names), any link on the way, a folder, and a hard-linked file, and it catches a
+  file replaced by a link after the list was built.
+  - An `.html`/`.htm` page opens in Studio's preview.
+  - An allowlisted image (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`) opens in VS Code's
+    built-in image preview, where an SVG's scripts do not run.
+  - Anything else opens in the default text editor with `vscode.openWith(uri, "default")`, so no
+    custom editor or notebook renderer is chosen. `.ipynb` and `.code-workspace` open as text, and
+    a `.vsix` gets the binary notice.
+  - Never `vscode.open`, the OS default app or an external browser.
+  - An open the host carried out closes the drawer. A refusal keeps it open and shows one line,
+    "이 파일은 지금 열 수 없어요. 내 작품을 닫았다가 다시 열어 주세요.", with focus left on the row.
+  - Evidence: `my-works-open.smoke.mjs` (real temp folders, the provider with a scripted
+    `vscode`) and `my-works-drawer.smoke.mjs` (row buttons, Enter, a forged answer ignored, the
+    refusal line, close on success).
 - Not built: HTML page thumbnails (rendering the page would run it and could load network
-  resources; the page glyph is shown instead); opening a file from a row (REQ-KNOW-20's
-  "opening an item reveals it"); trash actions in the drawer (they stay in the 작업 자료
+  resources; the page glyph is shown instead); trash actions in the drawer (they stay in the 작업 자료
   panel, CGP-KNOW-D-013); remembering the grid choice across openings.
 - **기억 filter (CGP-KNOW-D-030 / DES-KNOW-48).** A `파일`/`기억` group (aria-pressed, 44px) sits in
   the header; `기억` shows the activity's memory view (state line, 작업별 기억 and files;
@@ -5021,6 +5213,11 @@ successful sibling attachments and the existing per-item retry/remove semantics
 remain intact. Batch attachment-count limits remain picker policy notices.
 Behavioral check: `test/attachment-error-design.test.tsx` mounts personal and classroom
 ChatPanel, diagnoses causes and checks actual host/retry/preparation events.
+The chip's remove × (2026-11-14, a #4053 follow-up) reaches 4.5:1 against what is painted behind it in every theme.
+- On the refused chip, the button stays positioned (`relative`), so its dark dot stays under the white ×.
+- The personal seat's × is a transparent square with a foreground ×, so it draws no dot.
+- Check: `test/attachment-remove-contrast-computed.smoke.mjs` runs the real ChatPanel with every bundled theme, for the
+  classroom and personal seats and a refused chip.
 
 ## Semantic colour roles and token order (CGP-DS-D-001)
 
@@ -5103,7 +5300,7 @@ palette exactly.
 
 Test: `extensions/hypeproof-chat/test/host-theme-mapping.smoke.mjs` (recorded theme table,
 re-derived from `theme-defaults` when `vscodium-base` is checked out, and 14 negative controls).
-Decision: DEC-DS-D-002 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+Decision: DEC-DS-D-002 in `docs/research/chatgpt-desktop-2026-10/decisions/DEC-DS-D-002.md`.
 
 ## Host theme kinds (CGP-DS-R-004)
 
@@ -5145,7 +5342,7 @@ surface, kind and width with `HOST_THEME_KINDS_EVIDENCE=<dir>`, seven negative c
 fails under `FOCUS_REQUIRE_BROWSER=1` without a browser). Colours are read from the computed
 cascade, never sampled from glyphs, so the result does not depend on installed fonts.
 Verification: `docs/testing/host-theme-kinds.md`. Decision: CGP-DS-R-004 in
-`docs/research/chatgpt-desktop-2026-10/decisions.md`.
+`docs/research/chatgpt-desktop-2026-10/decisions/README.md`.
 
 ## Text contrast table (CGP-DS-D-028)
 
@@ -5223,7 +5420,7 @@ fades, and each must fail. It uses `test/lib/headless-chromium.mjs`: no browser 
 `pr-ci.yml`, and part of chalk `npm test`) uses the same helper and the same NOT RUN /
 `FOCUS_REQUIRE_BROWSER` contract; 8 positive and negative controls run first; the table goes to
 `CHALK_CONTRAST_REPORT`, uploaded as `chalk-contrast-table`).
-Decision: DEC-DS-D-028 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+Decision: DEC-DS-D-028 in `docs/research/chatgpt-desktop-2026-10/decisions/DEC-DS-D-028.md`.
 
 ## State layers and control boundary (CGP-DS-D-003)
 
@@ -5273,7 +5470,7 @@ Tests: `extensions/hypeproof-chat/test/control-state-layers.smoke.mjs` (tokens p
 hover/pressed coverage of every quiet control, pressed outranking hover in the cascade, the
 secondary CTA boundary; 20 negative controls) and `chalk/test/control-boundary.test.mjs` (served
 CSS of all nine Chalk pages with tokens resolved, the state layers on eight pages, the cascade
-that could erase them, and no other hover fill on a non-primary control; 19 negative controls). Decision: DEC-DS-D-003 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+that could erase them, and no other hover fill on a non-primary control; 19 negative controls). Decision: DEC-DS-D-003 in `docs/research/chatgpt-desktop-2026-10/decisions/DEC-DS-D-003.md`.
 
 ## Status chip (CGP-DS-D-004)
 
@@ -5317,7 +5514,7 @@ fill, contrast, no truncation, forced colours; 16 negative controls),
 `extensions/hypeproof-chat/test/status-chip.test.tsx` (rendered chips, grayscale signatures,
 evidence drawer rows), `chalk/test/board-status-css.test.mjs` (geometry, soft fill, contrast; 11
 negative controls) and `chalk/test/board-status.test.mjs` (16px SVG icons, distinct shapes).
-Decision: DEC-DS-D-004 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+Decision: DEC-DS-D-004 in `docs/research/chatgpt-desktop-2026-10/decisions/DEC-DS-D-004.md`.
 
 ## Learner type scale (CGP-DS-D-005)
 
@@ -5367,7 +5564,7 @@ and every shared rule with an off-scale value. It also checks the token values a
 in the four personal files, and proves 23 CGP-DS-D-005 negative controls and 2 positive controls. A
 headless Chromium run of the built webview reads the same computed styles from real Hangul text (see
 the slice report). Decision: DEC-DS-D-005 in
-`docs/research/chatgpt-desktop-2026-10/decisions.md`.
+`docs/research/chatgpt-desktop-2026-10/decisions/README.md`.
 
 ## Hover and pressed fills and control boundaries everywhere (CGP-DS-R-005)
 
@@ -5418,7 +5615,7 @@ Tests: `extensions/hypeproof-chat/test/hover-pressed-fills.smoke.mjs` (state tok
 fill in every webview stylesheet, pressed coverage, field and secondary boundaries, the control
 token against the HP palette, Paper, eight default themes, notice tints and field fills, and the
 cascade: a resting fill never out-ranks the hover, two layers never stack; 29 negative controls) and `chalk/test/hover-pressed-fills.test.mjs` (served CSS of all nine pages; 12 negative
-controls). Decision: DEC-DS-R-005 in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+controls). Decision: DEC-DS-R-005 in `docs/research/chatgpt-desktop-2026-10/decisions/DEC-DS-R-005.md`.
 
 ## Status intents (CGP-DS-R-006)
 
@@ -5733,6 +5930,26 @@ separate.
 |---|---|---|
 | REQ-STUDIO-PUBLISH-SHARING | In the publish panel, each distinct test version, including the current unpublished version, has one persistent sharing label: `나만 볼 수 있어요`, `링크가 있는 누구나 · {date}까지`, or `링크 끊김`, plus its active link count. Aggregate across that version's experiments, deduplicate link IDs, exclude revoked/expired/invalid links, and show the last active link's expiry. Copy is disabled with a visible reason when no live link exists. Copy re-reads the Service and checks activity, token, base and capability before writing the clipboard. Expiry updates locally; remote state refreshes on focus and every 15 seconds while open. Older responses cannot overwrite newer state or reopen a closed panel. A failed or malformed read is unknown, never evidence of privacy and never reported as a failed publish: the panel says `공유 상태를 확인하지 못했어요` in a status region, keeps the last known rows marked with the time they were read and with copy off, and clears the marker on the next good read. | `test/publish-sharing.test.tsx`, `test/publish-sharing-layout.smoke.mjs`, `test/publish-sharing-host.smoke.mjs`, `test/publish-sharing-app.test.tsx`; CGP-ART-012 / REQ-ART-11; Product Intent 2 (visible responsibility), OWNERSHIP hypothesis, no learning-outcome claim. |
 
+## Test version 7-day counts (CGP-ART-R-013)
+
+CGP-ART-R-013 / CGP-ART-D-013 (REQ-ART-13, CGP-ART-14) add two counts under each test version in the publish panel.
+They show what participants did with the learner's product: a usage observation, never a demand or learning-outcome
+claim (SX-58). The counts may expose ADAPT (does the learner change the next version after seeing them). Choices are in
+`docs/research/chatgpt-desktop-2026-10/decisions/DEC-ART-R-013.md` (DEC-ART-R-013).
+
+| ID | Requirement | Evidence |
+|---|---|---|
+| REQ-STUDIO-PUBLISH-STATS | Each version row of the publish panel (beside REQ-STUDIO-PUBLISH-SHARING) shows two tiles, `열어 본 횟수 · 지난 7일` and `끝까지 한 횟수 · 지난 7일`, from the Service's participant sessions only (CR-23). The source is `GET /v1/curriculum/experiments/:id/evidence` for that version's experiments, recomputed from stored events on every read. A session counts for the version it records, else its experiment's pinned version, and is counted once. "Finished" means at least one completed task. The windows are the last 7 days and the 7 before, by the session's open time. The change is `▲ 지난주보다 +n`, `▼ 지난주보다 -n` or `지난주와 같아요`, with tabular figures and never colour alone. Each tile is a button that expands exactly the sessions it counted (CR-27): `참가 세션 {6} · {time} · 화면 n · 누름 n · 끝까지 함`, and `실험 기록에서 보기` opens that experiment's evidence panel. No pseudonym or other participant identity is kept or shown (CR-65, CR-72). With no session in the 14 days, `아직 연 사람이 없어요` replaces the tiles. A version whose evidence could not be read says `횟수를 확인하지 못했어요`, never 0. While the sharing state is stale, no tiles are drawn. There are no charts. The counts never hold back the panel: the view is drawn from what is in hand, and a version still being read says `횟수 확인 중` quietly (no live region). Missing evidence reads start in the background, in parallel (at most 6 per view), each cut off after 4 s, and the panel redraws when they settle while it is open. A successful read is kept for 60 s; a failed read shows the unknown sentence and is retried after 30 s. | `extensions/hypeproof-chat/test/version-stats.test.mjs`, `extensions/hypeproof-chat/test/version-stats-tiles.test.tsx`, `extensions/hypeproof-chat/test/version-stats-layout.smoke.mjs` |
+
+## Instructor comments on an approved artifact version (CGP-ART-R-005)
+
+CGP-ART-R-005 / CGP-ART-D-005 (REQ-ART-05) add instructor comments to the learner inbox. A comment is anchored to
+one place of a page version the learner approved (#751 U1b). The rows are ADM-CMT-01 to ADM-CMT-06 in
+[classroom-admin.md](requirements/classroom-admin.md#artifact-comments-cgp-art-r-005). The Studio-side rows are
+ADM-CMT-05 (placed only on this learner's own approved version, current vs previous) and ADM-CMT-06 (side list, pin,
+text as text, reply/handled sent only on a press, nothing to the coach). Choices and the open question about minors
+are in `docs/research/chatgpt-desktop-2026-10/decisions/DEC-ART-R-005.md` (DEC-ART-R-005).
+
 ## Publish responsibility notice (CGP-ART-R-012)
 
 CGP-ART-R-012 / CGP-ART-D-012 (CGP-ART-013, REQ-ART-12) add a short responsibility notice before
@@ -5740,7 +5957,7 @@ a learner's first test-version link. It exposes the learner's own responsibility
 publish (Product Intent 2, visible responsibility; OWNERSHIP hypothesis) and makes no
 learning-outcome claim; no capability label appears. This slice is the notice for every seat.
 The minor-cohort instructor confirmation (REQ-ART-12 parts 2 and 3) is not built: it needs a
-Service link state, a Chalk list and the SX-41 policy flag, planned in `decisions.md`
+Service link state, a Chalk list and the SX-41 policy flag, planned in `decisions/README.md`
 (DEC-ART-R-012). Until it exists, a minor cohort's link opens as it did before this change.
 
 | ID | Requirement | Evidence |
@@ -6172,6 +6389,48 @@ separate from installed Studio and native OS IME acceptance.
 | REQ-CGPV-02 | PI#2 (the learner keeps visible control of what the AI hears and says) / CGP-VOICE-002 / VO-06 / VO-40: microphone mute and speaker (output) mute are two separate switches. `마이크 끄기` is the session's mute: it closes capture (the `mute` session event, so the OS microphone indicator goes off) and never changes the speaker switch. `소리 끄기` is the window's output switch (`src/voiceOutputMute.ts`, memory only, never stored, logged or sent): it stops audible output in the same press (read-aloud cancels the synthesizer synchronously, well inside 200ms), holds every output while on (a read-aloud press speaks nothing; its button is disabled with `읽어 주기, 소리 꺼짐` and the tooltip `소리를 꺼 두었어요. 음성 대화에서 소리를 켜면 들을 수 있어요`), and sends no session event, so capture stays as it was. A reading keeps going when the microphone is muted. Each change is announced in its own words (`마이크 꺼짐`/`마이크 켜짐`, `소리 꺼짐`/`소리 켜짐`). Both survive collapsing and expanding the panel; ending the conversation (종료, X, Escape, 텍스트로 전환) or the chat leaving the window turns sound back on, so read-aloud is never left held with no `소리 끄기` on screen. Unchanged: the realtime session's existing VO rule that a microphone mute also stops the AI's reply in progress (voice-conversation.md state table), which is a session fact, not the speaker switch. Not claimed: voice works or the panel is mounted. VoicePanel is still unmounted (REQ-R1/REQ-R6) and read-aloud draws nothing unless the Service serves it, so every seat renders as before | `voice-mute.test.tsx` (real VoicePanel through the real popup and session reducers next to a real read-aloud button under a served-voice profile: two named toggles in both presentations, speaker mute stops and holds a reading with no mute event, microphone mute closes capture and leaves the reading and the switch alone, both kept across collapse and expand, reset on end), `voice-read-aloud.smoke.mjs` (the hub obeys the switch synchronously; a disposed hub stops listening), `voice-popup.smoke.mjs` (`COMPACT_CONTROLS` carries `output_mute`) |
 | DES-CGPV-02 | The two switches are two square icon buttons in the big panel's action row and in the compact control: microphone and speaker glyphs at 20px, struck through when off (`mic-off`, `speaker-off`). The accessible names stay `마이크 끄기` and `소리 끄기` while pressed; `aria-pressed` carries the state. Off states are also written beside them at the 14px caption step (`마이크 꺼짐`, `소리 꺼짐`; the compact control adds only `소리 꺼짐` when its status name already says `마이크 꺼짐`). Pressed = the struck glyph, the pressed fill, primary ink and the selected edge (`--hp-border-control-selected`), never colour alone; forced colours use the global `[aria-pressed="true"]` Highlight pair. Learner floors win over the row's 32px: 44px targets. Visible at 320px with no sideways scroll | `voice-mute-controls.smoke.mjs` (headless Chromium, dark/light at 1420 and 320 and forced colours, real mouse presses: exactly two named toggles per presentation, 44px, 20px glyphs, inside the viewport, pressed differs by glyph, fill and edge, off words at 14px or more, switches independent and kept across collapse and expand; negative controls: the base panel and a pressed rule without the edge both fail it) |
 
+## Voice agent-status line (CGP-VOICE-R-007 / CGP-VOICE-D-006)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-CGPV-08 | PI#2 (the learner sees what the AI actually did, not what it says it did) / PI#5 / CGP-VOICE-008 / VO-18 / VO-20: while the agent works, the voice panel's status line shows, announces and reads aloud only events the host actually sent on the chat channel: a real tool call (`toolLog` marked `kind: "tool"`, set by the host only on SDK tool_use / tool_result lines and browser-loop calls, keyed by the call id) starting, finishing or failing, the approval wait (`approvalWait`), and the turn's start, stop (`streamStopped`), end (`streamEnd`) and error (`streamError` or a failed end). The coach's prose (`streamChunk`) is never read, so a reply claiming `파일을 저장했어요` with no tool result makes no status. The other `toolLog` lines the host posts carry no `kind` and are ignored: the adult thinking text (`💭`, model prose), busy and orchestrator notices (`⏳`), the compaction note and the pending placeholder (`다음 단계를 준비하는 중…` and its `생각했어요` / `고쳤어요` close). The `kind` marker is live-channel only; persisted timeline lines keep their shape. Words are the chat header's coach run state (`COACH_RUN_STATES`: `생각 중`, `찾는 중`, `만드는 중`, `확인이 필요해요`, `멈춤`, `문제가 생겼어요`, `준비됨`) plus the host's own tool label, e.g. `만드는 중 · 파일 고치기 index.html`; `끝났어요` is written only after that call's own result event, for a call whose start was seen (`파일 고치기 index.html 끝났어요`). A summary-mode seat (one work line instead of per-call lines) gets no per-call status; only its shell rows and failures do. A call with no result when the turn ends or stops is dropped, never called finished. An open approval keeps its line until answered; a result or refusal that arrives meanwhile is held and said when it closes. Every failure ends the running line it belongs to: a tool error, a refused or timed-out approval (the denial card), an SDK policy or runtime denial and a browser-loop error all keep the call's `kind` through the host's denial rewrite (`denialToolLine`), and a failed end clears every running call. Lines of another stream are ignored. Nothing estimates time or predicts the next step. A start or finish is announced once (one polite `role="status"` region) and read aloud through the window's read-aloud hub only where the Service serves read-aloud, never while `소리 끄기` is on (muting stops a status reading in the same press), and never over an answer the learner is listening to, nor over an answer whose reading the engine refused (`blocked`, CGP-VOICE-R-028), so that answer's `소리 켜기` still reads its unheard part. A step update of a running call changes the words but is neither announced nor read. A failed reading, including one the engine refused to start (`blocked`), is said on its own line, `작업 상태를 소리로 읽지 못했어요. 화면의 글로 볼 수 있어요.`, apart from any tool failure. Memory only: nothing is stored, logged or sent to the host. Not claimed: voice works or the panel is mounted. VoicePanel is still unmounted and read-aloud draws nothing unless served, so every seat renders as before | `voice-agent-status.test.tsx` (real VoicePanel through the real popup and session reducers, served-voice profile, scripted synthesizer, real read-aloud button, host messages on the real window channel: start shown, announced and read once; step update not re-announced; `끝났어요` only after the result; negative control on prose; negative controls for each non-tool host line (thinking, `⏳` notices, compaction, pending placeholder and close) and for a result with no start; a source check that only tool_use / tool_result / browser-loop posts carry `kind: "tool"`; unanswered call never done; tool failure vs failed reading; `소리 끄기` holds and stops readings; an answer reading is not cut off; approval, other stream, stop and error; pacing; collapse and expand; not served touches no synthesizer; red on main: 15 of 15 behavioural cases fail) |
+| DES-CGPV-08 | One line under the voice panel's state label: a static 16px run-state icon and the words at the 14px caption step, clamped to two lines (`line-clamp: 2`) with the whole text in the DOM and in the tooltip (`data-hp-tooltip`). The visible line changes at most once per second; the newest event wins. The line has no live role; the one `role="status"` region is filled only for starts and finishes, so updates are not announced. The icon never animates or transitions in any motion mode (no spinner to turn off under reduced motion). Approval and error lines take primary ink and their icon colours as the header's run state does. Logical properties and tokens only. The compact control carries the announcer, not the line | `voice-agent-status.smoke.mjs` (headless Chromium, dark/light at 1420 and 320, with and without reduced motion, and forced colours: the line below the state label at 14px or more, 16px icon with no animation or transition, a long label held to two computed line heights with the whole text in the DOM and the tooltip, no live role on the line and one status announcer for starts and finishes only, inside the viewport with no sideways scroll; reads computed styles and line heights, not text widths) |
+
+## Voice tip, at most once per seat (CGP-VOICE-R-029)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-CGPV-42 | PI#4 (the learner discovers what the prepared environment offers without being pushed) / CGP-VOICE-042: one short tip, "음성 대화를 누르면 말로 코치와 이야기할 수 있어요.", tells the learner that the automatic voice conversation exists. It is shown at most once per seat. The seat is the 팁 보기 seat (CGP-SHELL-R-019, `collapseSeat`), so each learner on a shared classroom PC counts separately. The host keeps the seats that have seen it in globalState (`hypeproofChat.voiceTip`, `{seen: string[]}`, bounded at 200, oldest first out, never synced). A seat counts as having seen it as soon as the tip is drawn, so a reload or a closed window never brings it back. A panel remount in the same window keeps a tip that is still open, until it is closed. It is never shown: to a seat that chose 팁 그만 보기; when no seat is known yet (nothing is stored then); mid-task, for every seat (only while the current task has no messages, judged only after that task's history has arrived); in the instructor console; or where voice is not served (the same condition as the 음성 대화 button: dictation and read-aloud served, a verified activity, a token). Once drawn, any hide closes it for good: its close button, the first message of the task, or voice becoming unavailable. Nothing is sent to the Service or logged. | `test/voice-tip-host.smoke.mjs` (real ChatPanelProvider over a shared globalState: seat A once, remount keeps it, reload does not; seat B on the same PC once; a tips-off seat never, with a tips-on control; an empty seat never and stores nothing; mid-task and instructor never; a late shown after a close cannot reopen it; junk records, bound, de-duplication) |
+| DES-CGPV-42 | Tip (CGP-VOICE-D-022, tip part): a note (`role="note"`), not a dialog and not an overlay. It takes its own row in the flow right under the voice control, so it covers nothing. A border pointer above it aims at the 음성 대화 button. The text is at the caption step (14px or more), at most two lines at 320px in base and xlarge text. The close button is at least 44px, with the label and tooltip "음성 대화 팁 닫기". It never takes focus and has no animation or transition. In forced colours the box, the pointer and the text use CanvasText on Canvas. Tokens only. | `test/voice-tip-layout.smoke.mjs` (real App in headless Chromium, every default theme at 320 and 800px, base and xlarge, plus forced colours: below the control, pointer within the button, two computed lines at most, 14px text, 44px close, inside the column with no sideways scroll, no focus move, no animation; asked only after the empty history arrived, never mid-task, never without voice, never for the instructor; closing and the first message both report the close); CSS `.hps-voice-tip` in `webview-ui/src/voice.css` |
+
+## Voice session marker in the task rail (CGP-VOICE-R-030)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-CGPV-43 | PI#2 (the learner can see when the microphone or the voice is live) / CGP-VOICE-043 / VO-40: while the automatic voice conversation (VoiceConversationControl → `voiceConversation.ts`) has a live session, its task's row in the task rail carries a marker: a static 16px `level` icon and the words "음성 대화 중" at the 14px caption step. The words keep the row's own text colour, and only the icon carries the accent text token: the accent on the selected row is under 4.5:1 in Dark+ and 2026 Light. In forced colours the UA gives the row's button ButtonText on ButtonFace, and the marker inherits it. The row's accessible name ends with ", 음성 대화 중", after the run state label when there is one. The session runs from starting to speaking. It includes the transcribing and answering gaps between capture and playback, so the marker does not blink on every turn. The marker is removed when the session stops, which happens only after the microphone was released (`recorder.cancel` stops the tracks before the phase becomes `stopped`). The stops are: Stop, Escape, a task, account or activity switch, a cap refusal, blocked playback, hiding the window, and voice no longer served. The marker is only ever on the active task, because the conversation is scoped to it. When voice is not served (dictation and read-aloud), there is no conversation control and never a marker. The live task id is memory only, one per window. It is never stored, logged or sent to the host. The conversation's own behaviour (#3976's composer and minor path) is unchanged. | `test/voice-conversation-browser.smoke.mjs` runs the real App, host store, MediaRecorder and analyser. It checks: no marker before a session; one marked row, the active one, named "…, 음성 대화 중", 14px, contrast 4.5:1 or more, while capture is live; still marked while the answer plays; removed after Escape, Stop, blocked playback, a scope switch and the cap refusal; none once voice is unserved. On main's code it fails with "one row is marked while capture is live". `test/voice-live-task.smoke.mjs` covers the store and the row name. `test/voice-live-task-marker-computed.smoke.mjs` runs the real App with every bundled theme (Light+, Light Modern, Dark+, Dark Modern, HC Dark, HC Light, 2026 Dark, 2026 Light) and with forced colours. It checks that the words take the row's colour at 4.5:1 or more, that in forced colours the words and the icon take the row button's forced colour, and that no marker shows without a live task. |
+
+## Start and end sounds (CGP-VOICE-R-018)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-CGPV-22 | PI#2 (the learner can tell when the microphone is live) / CGP-VOICE-022 / VO-26: a 시작·끝 소리 내기 switch in the chat settings dialog (hint "받아쓰기와 음성 대화가 시작하고 끝날 때 짧은 소리를 내요."), drawn only where dictation is served and never in the instructor console. Off by default. It is kept per seat (the 팁 보기 seat, `collapseSeat`): the host keeps the seats that turned it on in globalState (`hypeproofChat.voiceSounds`, `{on: string[]}`, bounded at 200, oldest first out, never synced), so a new learner on a shared PC starts with it off. An empty seat keeps the choice for this window only and stores nothing. The host accepts only a boolean `setVoiceSounds`. With it on, a short rising WebAudio glide (660→880 Hz, 120 ms, gain 0.08) plays when dictation starts recording or the automatic voice conversation's session goes live (`windowVoiceLiveTask`), and a falling one (880→587 Hz) when it ends: after the microphone was released for a cancel, and when the session stops. Each session gives at most one start and one end, however fast it starts and stops; an end whose start was silent stays silent. Nothing sounds while the switch is off or while the window's sound is off (`voiceOutputMute`, 소리 끄기). The coach's read-aloud, in the conversation or from an answer's 읽어 주기, never makes a sound. No asset files, no network, nothing stored or logged; a missing or failing AudioContext is silent. The visual and ARIA state is the same with the sounds on or off. | `test/voice-sounds-host.smoke.mjs` (real ChatPanelProvider: default off, per seat with seat B on the same PC still off, empty seat memory only, refused non-boolean writes, never synced, config wiring; the pairing rules including flapping, off, muted and independent sources; the player gates on the window mute and has no read-aloud source); `test/voice-earcons-browser.smoke.mjs` (real App on the existing host/account/disk store with an oscillator microphone: off makes no sound for a dictation and a two-turn conversation; on gives exactly one start and one end per dictation, per immediate start→cancel and per conversation session with two read answers; an answer's 읽어 주기 makes none; the same visual and ARIA state; the settings row off by default, its press posts setVoiceSounds, a 44px target, its hint inside at 320px at 14px or more) |
+
+## Blocked read-aloud recovery (CGP-VOICE-R-028 / CGP-VOICE-D-021)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-CGPV-41 | PI#2 (the learner keeps visible control of what the AI says) / CGP-VOICE-041 / VO-38 / VO-42: when the engine refuses to start sound without a press (autoplay policy: the speech synthesizer's `not-allowed` error, its form of the media `NotAllowedError`), read-aloud does not pretend to be reading. The answer's button returns to `읽어 주기` (`aria-pressed="false"`), the row's status says `소리가 막혔어요.` and never `읽는 중이에요`, and one action `소리 켜기` appears. One press of it reads on from the first chunk that did not finish: nothing already heard is repeated and nothing is lost. The press goes through the served-voice gate like any read-aloud press. `소리 끄기` (REQ-CGPV-02) clears the notice, and nothing speaks while it is on. Any other engine error keeps today's silent failure, because a press cannot fix it. Voice stays inert until served: an unserved seat has no read-aloud and no notice. Today the only audio Studio plays is read-aloud through the OS voice; the voice conversation has no audio transport yet, so it has no blocked state to recover (see decisions/README.md). Nothing is stored or logged. | `test/voice-autoplay-blocked.test.tsx` |
+| DES-CGPV-41 | Fallback notice, autoplay part (CGP-VOICE-D-021): one sentence and one action inline in the answer's action row, not a modal. It does not move focus. The action is a real button with the answer-action target and focus ring, the speaker glyph and the words `소리 켜기`. The text uses the theme's primary ink at the caption step (14px or more) and wraps at 320px. There is no animation or transition, so reduced motion has nothing to stop. It is shown once per refusal and disappears after the press, a stop, a normal end or 소리 끄기. The VAD-failure half of D-021 (REQ-CGPV-39) is not in this slice. | `test/voice-autoplay-blocked.test.tsx` (style case); CSS `.hps-voice-blocked` in `webview-ui/src/voice.css` |
+
+## Microphone explainer before the OS prompt (CGP-SHELL-R-010 / CGP-SHELL-D-009)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-SHELL-10 | PI#2 (the learner knows why something is asked before it is asked) / PI#4 / CGP-SHELL-017. Dictation is the only Studio feature that can raise an OS permission prompt (`getUserMedia` in `src/voiceDictation.ts`). The voice capability probe runs only from its command, never at activation (`src/voiceCapability.ts`). The voice panel has no capture. **Not served, nothing asked**: a seat without served dictation never sees the card and never has the microphone requested. The composer mounts the control only when dictation is served, and the press checks it again. Minor seats follow the served policy like any seat, with no extra rule. **Nothing asks at launch or at mount**: no permission query and no `getUserMedia` until the learner presses 받아쓰기. On that press, after the served-voice gate and the disclosure sheet, the control reads the browser's microphone permission (Permissions API, `unknown` when it cannot say, 1 s at most). When it is `prompt` or `unknown`, Studio shows its own card before anything can raise the OS prompt. Only `허용하기` calls `getUserMedia`. `나중에` calls nothing, stores nothing and leaves text chat as it was. The only memory is an in-memory flag for the life of the control, with no settings, globalState or webview state. The card is shown once per dictation control, so the next press goes straight on. `granted` (no prompt will come) and `denied` (the existing denied card explains, with `마이크 설정 열기` and `글로 계속하기`) show no card. A denial after `허용하기` ends in that denied card, and the mic button stays available for a retry. | `test/voice-mic-explainer.test.tsx` |
+| DES-SHELL-09 | The explainer is an inline card in the composer's dictation status area (the same card as the other voice notes), not a modal: `role="group"`, labelled by its title. It shows the 20px mic glyph, the title `목소리로 말하려면 마이크가 필요해요` and one sentence: `허용하기를 누르면 이 컴퓨터가 마이크를 써도 되는지 물어요. 허용하지 않아도 글로는 계속 이야기할 수 있어요.`. It has one primary `허용하기`, in the accent colour, focused when the card appears, and a secondary `나중에`. It wraps at 320px and keeps the voice notes' 44px controls and forced-colours borders. | same |
+
+Not covered: the desktop app's own OS purpose string (`NSMicrophoneUsageDescription` in the macOS bundle) still comes from VSCodium. Changing it needs a `vscodium-base` patch and a full build, so it is left to a separate change.
+
 ## Class window notice (CGP-SHELL-R-025)
 
 `REQ-STUDIO-CLASS-WINDOW` (PI#4, PI#1; REQ-B5): the chat rail shows a passive
@@ -6317,6 +6576,12 @@ guard already used by HeaderActions and the shared dismissal hook. This does not
 capability availability, reservation locks, tool execution or OS dialog approvals.
 The computed guard mounts the real components with built application CSS, exercises both
 composer modes, themes,800/1420 windows, token overrides, keyboard focus and forced colors.
+The rail's task menu (CGP-KNOW-R-009, `TaskMenu.tsx`) uses the same set (2026-11-14): its panel takes the
+4px gutter, its items the 44px item height, the 8px/12px item padding, the nested item radius
+(`--hp-radius-menu-item`, 8px; it was 6px from a 6px gutter and 10px block padding) and
+start-aligned text (it was `left`). `test/task-menu-computed.smoke.mjs` now reads each of these
+against the token resolved in the panel's own scope, never a literal pixel; on main it failed
+on the gutter, item padding, item radius and alignment in all eight seat/theme/width cases.
 CGP-DS-D-019 adds label-prefix focus search to both menus: printable keys accumulate for 700ms,
 repeating the same first letter cycles matches, navigation and closing reset the prefix.
 Committed IME text searches only after composition ends; composition keys never navigate or
@@ -6559,32 +6824,89 @@ headless synthetic approval tests do not prove real SDK execution or native focu
 
 ## Request more allowance (CGP-SHELL-D-029)
 
-`REQ-STUDIO-BUDGET-REQUEST` (CGP-SHELL-D-029 / DES-SHELL-29, parent REQ-SHELL-30, P1): when the
-selected funding choice can be requested (`can_request`) and the usage details are authoritative
-(`access.status === 'ready'`), the usage panel shows a "선생님께 더 요청하기" form. At 10% or less
-of the request meter, or when the choice is exhausted, the form sits under the notice "남은 사용량이
-부족해요."
+`REQ-STUDIO-BUDGET-REQUEST` (CGP-SHELL-D-029 / DES-SHELL-29, parent REQ-SHELL-30 / CGP-SHELL-R-030, P1):
+when the selected funding choice can be requested (`can_request`) and the usage details are
+authoritative (`access.status === 'ready'`), the usage panel offers "선생님께 더 요청하기". What the
+form may send comes from the Service's `request_policy` on that choice.
 
-- **Reason is required, up to 200 characters.** The pinned Service rejects a blank reason, so the
-  field is labelled "(필수)" and the button stays disabled until it holds text. The input caps at 200
-  UTF-16 units and a live counter ("N / 200자") sits in a block under it.
-- **Korean IME.** Enter during composition (`compositionstart`, `isComposing` or keyCode 229) neither
-  submits nor reaches the form handler; the draft is kept until the host answers.
-- **Receipt.** The Service record decides: "요청함 · 강사 검토 대기" while pending, or the resolution
-  text once handled. The panel never claims approval it did not receive. The form is keyed by the
-  funding choice, so another choice starts with an empty draft.
-- **Layout (computed, headless Chromium).** The input stays inside the usage panel at 1420, 800 and
-  320 px in the personal and classroom seats, dark and light. The reason input and the button are at
-  least 44px high, the counter and input text are at least 14px, and both controls carry the shared
-  2px focus ring.
-- **Blocked on the Service contract, not built.** The parent REQ-SHELL-30 reason choices (an optional
-  reason, approval/refusal wording picked by the learner) and the 10-minute cooldown between requests
-  need a Service change; the pinned Service has no cooldown and requires a non-blank reason. Studio
-  does not invent either. See `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+**With a request policy (CGP-SHELL-R-030).**
 
-Evidence: `budget-request-form.test.tsx` (counter, length boundary, IME guards, retained draft,
-receipt, scope) and `budget-request-layout.test.tsx` (computed layout in headless Chromium; fails
-under `FOCUS_REQUIRE_BROWSER=1` without a browser).
+- **Only inside the low-allowance notice.** The form shows at 10% or less of any metered allowance
+  (`limit > 0`), or when the choice is exhausted, under "남은 사용량이 부족해요. 선생님께 추가 사용을
+  요청할 수 있어요." It does not show above 10%.
+- **Fixed reasons.** The Service names them (하던 작업을 마무리하고 싶어요 / 문제를 고치는 중이에요 /
+  결과를 한 번 더 확인하고 싶어요). Each is a radio row of at least 44px with text of at least 14px, in a
+  fieldset titled "요청 이유".
+- **Minor seat (`note: false`).** There is no text field at all, and the button stays disabled until a
+  reason is picked. Only the reason id is sent. A note from a minor seat (a released app still sends
+  one) is dropped by the Service: never stored, returned or logged; the request succeeds with the
+  reason's label, or "추가 사용을 요청했어요" when no reason came. A profile it cannot resolve counts as a
+  minor seat. No minor-written text reaches the instructor. This narrows REQ-SHELL-30's optional
+  reason for minor seats (agent choice, privacy; decisions/CGP-SHELL-R-030.md).
+- **Adult seat (`note: true`).**
+  - The reason is optional ("요청 이유 (선택)"), and so is the note ("하고 싶은 말 (선택)", up to
+    `note_max`, 200, with a live "N / 200자" counter). Either, both or neither may be sent.
+  - Whitespace alone is not a note.
+  - The IME guard is the same as the older form.
+- **Repeat block.**
+  - A new request within 10 minutes of the previous one is refused (429 `budget_request_cooldown`, its
+    own code); the form reads it as "방금 요청했어요. 10분이 지나면 다시 요청할 수 있어요." Released apps
+    show their generic "추가 사용 요청을 보내지 못했습니다." for it (known limitation).
+  - The form disables the button and says "방금 요청했어요. HH:MM 이후에 다시 요청할 수 있어요." from
+    `cooldown_until`, as a status line the button is described by. It re-enables at that time.
+  - A retry while a request is pending returns the pending request.
+- **Malformed policy.** It parses to `null`, and the form is not offered. It never falls back to the
+  free-text form.
+- **Outbound list (REQ-KNOW-09).** A picked reason is listed as "고른 이유: <label>". A note is listed as
+  "추가 사용이 필요한 이유 (내가 쓴 글)" with its byte size. Nothing is sent on Cancel.
+- **Request side only.** Resolving a request changes no cap, budget or charge.
+
+**In-chat request card (Jay, 2026-11-16).** `BudgetRequestCard` puts the request where the learner meets the problem.
+- **When it shows.** It needs a request policy, a requestable choice and authoritative usage. When the allowance has run out
+  (exhausted), it is drawn inside the status screen, under the cause. At 10% or less it is drawn above the composer, which
+  stays usable.
+- **What it shows.** "AI를 더 쓰려면 선생님께 요청할 수 있어요" (16 px) and a 요청하기 button of at least 48 px. The button opens
+  the same policy form (fixed reasons, 44 px rows, no text field on minor seats, and the adult note of 200), with 보내기 and
+  취소.
+- **States** are plain words in a polite status line: "요청했어요 · 선생님 확인 기다리는 중" (no second request), and "방금
+  요청했어요. HH:MM 이후에 다시 요청할 수 있어요." during the repeat block. Once answered, "선생님이 확인했어요: <resolution>" is
+  shown.
+- **No figures.** The card shows no meter figure, and it passes the SX audit.
+- **Usage panel.** A minor seat (profile `minor_cohort`, or a policy with `note: false`) sees no token or meter rows there,
+  only "남은 사용량이 얼마 없어요."; adults and instructors keep them.
+- **Evidence.** `budget-request-card.test.tsx` and `budget-request-card-browser.smoke.mjs` (real ChatPanel; exhausted and
+  low; light/dark at 320 and 800 px; forced colours).
+
+**Without a request policy (an older Service).** The form is the earlier one:
+- a reason of up to 200 characters, labelled "(필수)";
+- the "N / 200자" counter and the IME guard;
+- shown whenever a request is possible, with the low notice at 10% of the request meter.
+
+**Receipt.** The Service record decides: "요청함 · 강사 검토 대기" while pending, or the resolution text
+once handled. The panel never claims approval it did not receive. The form is keyed by the funding
+choice.
+
+**Not built.** The resolution is free text without a 승인/거절 outcome. Adding one needs a Service
+column, and the approval side is out of scope here.
+
+**Layout (computed, headless Chromium).** In both forms, the controls stay inside the usage panel:
+- at 1420, 800 and 320 px;
+- in the personal and classroom seats;
+- in dark and light.
+
+The older form's input and button are at least 44px high, and its counter and input text are at least
+14px. The minor form has three reason rows of at least 44px, 14px text and no text field. Every control
+carries the shared 2px focus ring.
+
+Evidence:
+- `budget-request-policy.test.tsx`: minor and adult forms, cooldown, low-allowance gate, malformed
+  policy, pending.
+- `access-client.smoke.mjs`: policy parsing, a refused minor note sending zero requests, the bodies,
+  the outbound items, and the 429 copy.
+- `budget-request-form.test.tsx`: the older form.
+- `budget-request-layout.test.tsx`: both forms, computed. It fails under `FOCUS_REQUIRE_BROWSER=1`
+  without a browser.
+- Service: `worker/test/budget-request.test.mjs`.
 
 ## Source-kind labels (CGP-CHAT-R-014)
 
@@ -6742,7 +7064,7 @@ app-answered shortcuts, tool lines) neither start nor break a run. Region A's fo
 transcript to that step's latest divider (instantly under reduced motion) and never changes the
 rail, the header's step or the host's focus. Personal workspaces (no lesson) and instructor mode
 draw no dividers. Owner-delegated choices are in
-`docs/research/chatgpt-desktop-2026-10/decisions.md`. The divider is orientation only; it is not a
+`docs/research/chatgpt-desktop-2026-10/decisions/README.md`. The divider is orientation only; it is not a
 completion judgement, score or capability label (SX-59).
 
 Evidence: `extensions/hypeproof-chat/test/lesson-step-divider.smoke.mjs` (pure rules with negative
@@ -6944,7 +7266,7 @@ model input; success (`명령을 복사했습니다`, 4 s) waits for the clipboa
 (`복사하지 못했습니다. 명령을 선택해 복사해 주세요.`) stays, through the shared copy outlet
 (CGP-DS-R-025). Studio shows no shell output in the row: the "output block" of the design row is
 this command block. Every seat that draws the transcript gets the button; it copies only text
-the seat already shows. Agent choices: decisions.md "CGP-AGENT-D-025".
+the seat already shows. Agent choices: decisions/CGP-AGENT-D-025.md "CGP-AGENT-D-025".
 
 ## Copy the task conversation (CGP-CHAT-R-024)
 
@@ -7014,8 +7336,8 @@ The tip may expose FRAMING and JUDGMENT behaviour (whether a learner uses or edi
 help); showing, using or dismissing it is not recorded as evidence and is not a learning outcome.
 Presentation (design CGP-CHAT-D-021 / CGP-CHAT-D19): the tip is one row element in the
 composer column's flow, never positioned over the composer; at chat-column widths (800px and
-up) the 도움말 badge, the text and both buttons share one line, and a narrow panel (320px) may
-wrap the two buttons under the text inside the same row (44px targets win over a single visual
+up) the 도움말 badge, the text and the buttons share one line, and a narrow panel (320px) may
+wrap the buttons under the text inside the same row (44px targets win over a single visual
 line). However long the hint is, the text is clamped to two lines, so the row stays above the
 composer and the composer stays on screen at every text size. Under forced colours the row keeps
 a CanvasText border and the buttons use ButtonText/GrayText.
@@ -7024,6 +7346,71 @@ Validation: `lesson-tip.test.tsx` (source, hygiene, keys, dismiss bound, prefill
 `FOCUS_REQUIRE_BROWSER=1` without a browser), which also covers the instructor console, an
 unavailable seat, a rehearsal, a pending send (posted, not yet started, then rejected), a
 twelve-line hint at 320/800/1420px with base and xlarge text, and forced colours.
+
+### Turning lesson tips off (CGP-SHELL-R-019)
+
+REQ-SHELL-19 / CGP-SHELL-035 / PI#4 (the learner decides how much help the screen offers; it may
+expose OWNERSHIP): the tip row has a third, quiet action, `팁 그만 보기`, after `입력창에 넣기`.
+Pressing it turns every lesson tip off for this learner: in every step, task and window, until the
+learner on this seat turns tips on again. It hides only this row. The lesson's steps, instructions, mission
+header, the rail's 힌트 보기 and anything an instructor marked as required stay as they are.
+The choice belongs to one learner, not the computer (classroom PCs are shared): the host's
+globalState key `hypeproofChat.lessonTips` (`src/lessonTips.ts`) holds the seats that turned tips
+off on this computer, keyed by the same seat id as the collapsed learning blocks (`collapseSeat`:
+the Service seat id, else the lesson capability receipt, else the local activity). A seat not on
+the list sees tips, so another learner on the same window starts with tips on; an empty seat keeps
+its choice in memory only and loses it on any seat switch. It is written only from a boolean
+`setLessonTips` message, bounded to 200 seats, never synced, logged or sent to the Service, and
+reaches the chat as `config.lessonTips`. The off note never carries over to another seat. Right after the press the row is replaced by a
+`role="status"` line, `팁을 껐어요. 여기 다시 켜기로 언제든 다시 켤 수 있어요.`, whose `다시 켜기`
+(focused) turns tips back on. The choice is never one-way: after the next send, and after a reload,
+every hinted step shows one quiet line in the tip's place, `팁을 꺼 두었어요.` with `다시 켜기` (no live
+region, so it is not re-read). The chat's settings dialog of a lesson seat (opened from the access
+chip) has a lasting `팁 보기` checkbox with the hint `수업 단계의 도움말을 입력창 위에 보여 줘요.`, bound
+to the host's `lessonTipsState()` / `setLessonTips()`; a seat without a lesson has no such switch.
+The start page's 팁 보기 row (CGP-SHELL-R-014) uses the same host methods, so it and the chat's
+switches are one choice (see REQ-SHELL-14). `setLessonTips` refuses a non-boolean (`refused`, nothing changes) and says whether
+the choice was `stored` for the seat or kept `memory-only` (no seat known yet, or an empty seat), so a
+caller can tell the learner it was not saved. The host takes the seat only in a config build that passed its staleness check, so a
+press never lands on a previous seat. Per-step 닫기 is unchanged. Seats
+without a served lesson, hintless steps and the instructor console draw no tip and no action.
+**Observed trigger (Jay, 2026-11-15: the coach judges when to hint; it is not a Chalk field).**
+- **What the coach gets.** After 3 consecutive failed runs on a lesson step, the next request carries one model-only
+  observation for the coach (`src/runFailureHint.ts`). The coach decides whether a hint helps, and how; the Service's
+  intervention ladder bounds it to rung 3: point at one place to check, no answer.
+- **What counts as a failed run.** One learner turn whose last run-kind tool result was an error. Run-kind means a shell
+  command (Bash, PowerShell) or the live preview start. The host cannot tell a run the learner asked for from one the
+  coach chose, so it counts per learner turn: retries inside one turn are one run, and retries that ended in success are a
+  success. Other tools change nothing.
+- **Resets and limits.** The count resets on a successful run and on a step change. There is at most one observation per
+  step per window session, held in memory only.
+- **What it carries.** A count only: no error text, path or command output.
+- **Where it rides.** The per-turn context channel memory uses: `contextText` on the proxy runtime, `memoryContext` on the
+  agent-sdk runtime. The learner's text, the saved conversation, the session spool and every webview post hold none of it.
+- **Never sent:**
+  - with tips off (`팁 그만 보기`);
+  - on a lesson without a `learning` block. That lesson gets no ladder from the Service, so the line could invite
+    answer-giving; this is a stated limit;
+  - for an instructor;
+  - on a local runtime.
+- **Minor seats.** Same behaviour. They run on the proxy runtime, where the only run tool is the preview start inside
+  browser control; a proxy seat without browser control runs no tool, so nothing is counted.
+- **What is unmeasured.** Whether a Bash non-zero exit arrives as `is_error` from the SDK is not measured here (the SDK's
+  CLI is a native binary); the counter uses the host's `isError`. Agent choices: decisions/CGP-SHELL-R-019.md "CGP-SHELL-R-019:
+  AI-judged hint after failed runs".
+Validation (observed trigger): `run-failure-hint.smoke.mjs` (count, resets, once per step, seat gate, the line pinned
+verbatim) and `run-failure-hint-host.smoke.mjs` (the real provider, both runtimes, adult and minor seats; never with tips
+off, without `learning` or without a lesson; never in the learner's text, history, spool or posts); 9 mutants each fail one.
+Validation: `lesson-tips-off.smoke.mjs` (actual App in headless Chromium, 18 cases: one off write and
+the way back; off hides every tip but never the lesson or the rail's 힌트 보기; the quiet 다시 켜기
+line after a send and after a reload; a seat switch drops the note; the settings switch reads and
+writes the seat; 닫기 unchanged; negative controls; 44px/14px/focus ring in Dark+/Light+ at
+320-1420px and 4.5:1 ink with visible edges in HC Dark, HC Light and forced colours; red on main;
+mutants for a one-way off, a hidden 힌트 보기 and a note that survives a seat switch are caught) and
+`lesson-tips-host.smoke.mjs` (the provider's own `LessonTipsPreference` over a fake globalState:
+learner A off, learner B on the same window still on, A again off; empty seat memory-only and
+reset on a switch; junk is on; bounded; never synced; the seat is taken after the staleness
+check; a seat-blind control fails it).
 
 ## Find in chat (CGP-CHAT-R-027)
 
@@ -7105,7 +7492,7 @@ the narrow task list closes. A typed or still-composing query never folds, so an
 never hidden. Escape keeps its one meaning on the narrow list (close it). At 320px neither the page,
 the rail nor the task panel scrolls sideways, folded or open. With 200 tasks the list changes within
 100ms of the committed input event. The no-match line stays the owner-reconciled
-찾는 이름이 없습니다. 다른 이름으로 찾아보세요. (decisions.md "CGP-KNOW-D-001").
+찾는 이름이 없습니다. 다른 이름으로 찾아보세요. (decisions/CGP-KNOW-D-001.md "CGP-KNOW-D-001").
 
 Tests: `extensions/hypeproof-chat/test/task-rail-search.smoke.mjs` (pure controls, then the real
 App bundle in headless Chromium: IME composition through CDP, NFD title, clear, blank and
@@ -7244,7 +7631,7 @@ state, no data leaves the device. It is available in every seat whose chat panel
 header (personal, trial, pass and classroom/lesson; also instructor mode, where the prompts are the
 instructor's own). The classroom transcript keeps its existing scroll-to-latest on a new message
 or stream change, so a reply arriving after a jump scrolls it back down there (a jump while a turn
-streams is not pinned in the classroom seat). Owner-delegated choices are in `docs/research/chatgpt-desktop-2026-10/decisions.md`.
+streams is not pinned in the classroom seat). Owner-delegated choices are in `docs/research/chatgpt-desktop-2026-10/decisions/README.md`.
 
 Evidence: `extensions/hypeproof-chat/test/my-questions.smoke.mjs` (pure rules with positive and
 negative controls: threshold, drawn versions, quote skip, hostile characters, grapheme cut) and
@@ -7367,13 +7754,31 @@ between key caps only in a window 480px wide or narrower, so the table keeps two
 |---|---|---|
 | Enter | 메시지 보내기 (답하는 중에 누르면 끝나고 보내도록 예약해요) | composer key handler, #416 queue; nothing while the composer is read-only |
 | Shift + Enter | 줄 바꾸기 | the textarea's own newline |
+| Esc | 답변 멈추기 (답하는 중에 눌러요. 메뉴나 창이 열려 있으면 그것부터 닫아요) | `chatKeys.ts` `useChatKeys`, every ChatPanel seat: the same stop as the stop button (a parked message goes back to the draft), only while an answer streams |
+| Alt + Shift + K (macOS ⌥ Option + ⇧ Shift + K) | 입력창으로 가기 | `chatKeys.ts` `useChatKeys`, every ChatPanel seat, matched by the physical K key; not under a dialog or in an IME composition |
 | Esc | 열린 창·메뉴 닫기 | dialog, menu and panel focus contract |
 | Cmd + F (macOS) / Ctrl + F | 대화에서 찾기 (찾기 칸에서 Enter는 다음, Shift + Enter는 이전 결과) | ChatFindBar (CGP-CHAT-R-027), every ChatPanel seat |
 | Alt + Shift + J | 대화로 바로 가기 (작업 화면 안에서 눌러요; listed only while the personal task layout is shown) | TaskWorkspace (CGP-AGENT-D-019), focus inside the task layout |
 | ? | 이 단축키 목록 열기 (입력창 밖에서) | this sheet |
 
-Not listed because nothing binds them yet: Esc to stop an answer (Stop stays the button) and a
-focus-the-composer key. Cmd/Ctrl+Z in the sketch dialog is that dialog's own key and is not
+**Esc has many owners, and stopping an answer comes last** (CGP-CHAT-R-030, 2026-11-14). Esc stops only while an answer
+streams, and only when all of these hold:
+- the Escape has no modifier, is not a repeat and is not part of an IME composition;
+- it starts in the composer's text box or in a non-text place in the chat, not in another text field, the find bar, the
+  voice panel, a dialog, a menu or a list;
+- no dialog, open menu or list, dictation recording or microphone card (`.hps-voice-card`: mic denied, recovered
+  text) is on screen;
+- no other listener handled it. The stop decision waits until the whole dispatch has finished, so an owner that calls
+  `preventDefault` after the chat's own listener still keeps its Escape. An Escape pressed while a tooltip is on screen
+  closes the tooltip only and the answer keeps running. The chat notes the tooltip in a window-capture listener, which
+  runs before `tooltips.ts` hides it; the event is not consumed, so every other Escape owner is unchanged.
+
+Tests: `test/chat-keys.test.tsx` (the guard on the real `DictationNoticeView` markup), the same file (a
+press that met the real tooltip is noted and not consumed) and `test/shortcut-sheet-browser.smoke.mjs` (on the real App:
+a message parked during the stream is back in the composer after Esc, and not sent).
+
+Alt+Shift+K has no VS Code default and no OS default on macOS or Windows, and sits beside the chat's Alt+Shift+J and
+Alt+Shift+M. Cmd/Ctrl+Z in the sketch dialog is that dialog's own key and is not
 listed in the chat sheet. A row is added in
 `webview-ui/src/chatShortcuts.ts` in the same change that binds its key. The sheet does not
 read the VS Code keybinding editor and does not reflect user rebinding (REQ-CGPV-29 asks for
@@ -7386,7 +7791,9 @@ colours; opens from settings and from `?`, not from the composer or with a modif
 composition; the listed rows equal the bound set and each listed key is pressed on the real
 panel with real key input: Enter sends, Shift+Enter inserts a line break without sending, Esc
 closes, Cmd+F (macOS) or Ctrl+F (Windows) opens find and the other platform's modifier does not,
-Alt+Shift+J focuses the conversation, `?` opens; the computed table has two columns side by side
+Alt+Shift+J focuses the conversation, Alt+Shift+K focuses the composer, Esc stops a streaming answer from the composer and
+does nothing without a stream, while the find bar or the sheet takes the Escape, in an IME composition, with Shift, or
+when a later listener handles it, `?` opens; the computed table has two columns side by side
 in every row at every width, key caps on one line at 800px and wider, Tab and Shift+Tab stay in
 the sheet; 44px entry and close, >=14px text,
 opaque surface inside the viewport, outlined key caps). It fails under
@@ -7524,6 +7931,94 @@ and mouse events, the accessibility tree inside the bar, line boxes and clipping
 personal and classroom, dark/light, 320/1420 px). This serves PI#1 (useful work first: the learner learns why a save may fail
 before losing work) and the access principle that limits never hide or take away the
 learner's own files; no capability labels appear. See DEC-KNOW-35 in the parity decisions.
+
+## Busy banner (CGP-AGENT-R-031)
+
+REQ-CGP-AGENT-66 / CGP-AGENT-R-031 / DES-CGP-AGENT-66 / CGP-AGENT-D-027 / PI#4 / ADAPT:
+while the AI side is struggling, Studio says so before the learner sends, calmly, and
+never stops them from sending.
+
+- Signal: the Service serves `GET /v1/service-status` → `{"busy": true|false}` to an
+  authenticated participant seat only (hypeproof-service#465). It is derived from the
+  upstream failures learner turns already meet (429, 529, 5xx and unreachable, not a
+  learner's own Stop), over a short window. The body names no provider, model, status
+  or count, and the public `/health` carries no such flag.
+- When Studio asks: the panel asks on mount, when it comes back into view, on window
+  focus, and once a minute while the view is visible and the window is focused. The host
+  asks only for a signed-in participant seat on the Service (no token, a local coach, or an
+  instructor or issuer seat asks nothing, because the route answers 401 to an issuer token), and never more than once a minute: a remount inside that minute (a task switch, the panel
+  coming back) re-posts the last answer without asking again. After an error (network, timeout, 5xx)
+  the wait doubles up to 15 minutes and a good answer returns it to a minute. When the Service
+  has no such route (404), that seat stops asking until its token or the Service address changes.
+  A 401 or 403 is an error and backs off like one: a 403 `session_inactive` clears when the class
+  opens with the same token. An
+  unchanged answer is not re-posted, and concurrent asks share one request
+  (`src/serviceStatus.ts`, `ChatPanelProvider.refreshServiceStatus`).
+- Fail quiet: only an explicit `busy: true` from a 200 shows the banner. A network error,
+  a 5-second timeout, a 401, a 404 from a Service without the route, or a malformed body
+  reads as not busy. The offline banner (CGP-SHELL-R-011) covers a lost network.
+- What: one info line above the composer, in every seat: an icon, "AI가 지금 붐벼요", and one
+  close button ("붐빔 알림 닫기"). It is `role="status"`. It
+  leaves on its own when the Service reads healthy and comes back if busy returns. Closing it
+  hides it for that busy episode: the host keeps the closed state with the last answer, so a
+  remount (a task switch) re-posts it closed. The episode ends only when the Service answers
+  healthy (a 200 with `busy: false`); an error answer hides the banner but keeps it closed for
+  the episode. The next busy episode shows the banner again. Focus returns to the composer.
+- Not: it never holds a send, disables the composer, names a provider or a cause, or
+  replaces the stall watchdog (REQ-M26), which still handles a turn that does not answer.
+- Design (DES-CGP-AGENT-66): an amber edge (`--hp-border-warn-default`) on the widget
+  background, one line of text at least 14px from 320 to 1420 px, a 44px close with the
+  shared focus ring, no animation or transition at all (so reduced motion needs no
+  override), and in forced colours the edge becomes a text-coloured line and the ring
+  stays.
+
+Evidence: `extensions/hypeproof-chat/test/service-status.smoke.mjs` (pure URL, parse and
+fail-quiet fetch with positive and negative controls, outcomes and backoff; the real
+`ChatPanelProvider` for busy, dedupe, recovery, the minimum interval, backoff and its cap,
+the 404 stop and 401/403 backoff (a 403 that clears with the same token), remount, shared requests, a seat without a token,
+instructor and issuer seats that never ask (control: a participant seat with the same token does), and a dismissal that
+survives remounts for the busy episode and ends when the Service reads not busy) and
+`busy-banner-browser.smoke.mjs` (the real ChatPanel in headless Chromium: personal and
+classroom, dark/light, 320/800/1420 px, forced colours and reduced motion; one line,
+44px close, focus ring, Enter still sends, healthy removes it, closing tells the host, and after a remount the host's
+`dismissed` keeps it closed (control: busy without `dismissed` shows it); fails
+under `FOCUS_REQUIRE_BROWSER=1` without a browser). The installed app against the
+deployed Service is NOT RUN.
+
+## Lesson skill shelf (CGP-AGENT-R-020)
+
+REQ-CGP-AGENT-36 / CGP-AGENT-R-020 / DES-CGP-AGENT-36 / CGP-AGENT-D-017 / PI#1 / PI#3: Jay approved this on 2026-11-14.
+A lesson can offer the learner up to six skill cards. An instructor authors them in Chalk (CH-13: a name, a one-line
+summary and a starter prompt), and they are frozen with the lesson version (`skill_cards`, hypeproof-service#488).
+
+- Source: `/v1/profile` serves `skill_cards` only when the frozen lesson has them. Studio re-validates them
+  (`src/lessonSkillCards.ts`) and skips anything malformed:
+  - more than 6 cards;
+  - a name over 30 units, a summary over 80, or a prompt over 300 units or 6 lines;
+  - control, bidi or zero-width characters;
+  - a link, by the Service's `hasLink`. It applies NFKC and folds colon look-alikes, then refuses `<scheme>://`, a
+    known scheme directly followed by `:` (http(s), ftp(s), javascript, vbscript, data, file, blob, mailto, tel,
+    sms, intent, about, vscode*, hypeproof*, x-*; marks stripped and Cyrillic/Greek look-alikes folded), a bare
+    `http:`/`https:`, `www.` plus a domain, and `//` plus a host. Coding text with colons passes (`color:red`,
+    `a:hover`, `std::cout`, `C:\Users`, `//주석`, `Q:답`). The cases live in `chalk/test/fixtures/link-cases.json`;
+  - a duplicate name.
+- What: a collapsed "이 수업의 스킬 (N)" disclosure above the composer, after the starter chips. Each card
+  shows its name and summary and one "써 보기" button ("써 보기: <name>"). It stays after the learner's first
+  message (unlike starters). Instructor surfaces draw no shelf.
+- 써 보기 puts the card's starter prompt into the draft through the same rule as a starter chip: a manual draft is
+  kept, a second press replaces the first card's text, and nothing is sent.
+- Not: no install, enable, delete or source control, and no "보기". The coach's SKILL.md and `Profile.skills` are
+  never shown. The cards never reach the coach. The Service drops them from the coach's lesson JSON, and the dev
+  local runtime drops them too (`devCoachVisibleLesson`).
+- A lesson without cards renders byte-identical to before.
+- Design (DES-CGP-AGENT-36): one column at every width, 44px summary and buttons, 14px text, tokens only.
+
+Evidence:
+- `extensions/hypeproof-chat/test/lesson-skill-cards.test.tsx`: the real ChatPanel on the minimal DOM. It covers
+  placement and collapse, the controls, insert without send, the manual draft, the shelf staying after a send,
+  byte-identity without cards, the reader's refusals, HTML as text, no instructor shelf, and the CSS floors.
+- `test/local-runtime.smoke.mjs`: the dev prompt carries no card text.
+- The installed app against the deployed Service is NOT RUN.
 
 ## Browser downloads (CGP-KNOW-R-021)
 
@@ -7823,9 +8318,28 @@ skill's menu) saves the deck skill's `deck.html` as `deck.pdf` in the same folde
 - **Progress.** The first in-chat notice ("덱을 PDF로 저장하고 있어요 (0 / N장)") is posted before
   anything is awaited (DES-ART-23: within 300 ms), then one per slide, then "덱을 PDF로 저장했어요:
   <path> (N장, 발표자 노트 없이)". One export at a time; a second press while one runs is refused.
-- **Folder.** REQ-ART-23 (2), **폴더에서 보기** from the result card, is the page card's action
-  (REQ-STUDIO-PAGE-CARD): for the learner's page in the served root it reveals that root with the page
-  selected; a nested page reveals its own folder inside the root (kept from CGP-ART-R-010).
+- **Folder.** REQ-ART-23 (2), **폴더에서 보기** from the result (2026-11-14, the #4057 §7.2 gap).
+  - The saved notice carries one quiet 44px button, "폴더에서 보기" (accessible name "폴더에서 보기: <path>").
+    It sits under the notice, outside its polite region.
+  - A press posts `deckPdfReveal` with no path. The host keeps the last export in memory only: the task,
+    the canonical served root it was written in, and `deck.pdf` relative to that root.
+  - Right before the OS call, the host walks that path again under the served root with the page card's
+    checks: every segment lstat-checked, no link, a regular file, inside the root, the same inode on two
+    walks (`resolveFileInFolder` / `recheckFileInFolder`, the page card's walk). Only then does it call
+    `revealFileInOS`, which shows `deck.pdf` selected in its folder.
+  - Refusals ("저장한 PDF를 찾지 못했어요. 다시 PDF로 저장해 주세요.") make no OS call. They cover: another
+    task, nothing exported yet, the file deleted, replaced by a link, a linked folder on its path, a
+    climbing or rooted path, or swapped between the two walks. They also cover the served root itself
+    replaced by a link after the save: the walk runs with `exactRoot`, and a recorded root that no longer
+    canonicalizes to itself is refused. Nothing outside the served root is ever revealed. The page card's
+    open, reload and reveal walk the same way, from the canonical turn root.
+  - The page card's own 폴더에서 보기 is unchanged: for the learner's page in the served root it reveals that
+    root with the page selected, and a nested page reveals its own folder inside the root
+    (CGP-ART-R-010).
+  - Evidence: `test/deck-pdf-host.test.mjs` (the real export's notice and press, and every refusal) and
+    `test/page-card.smoke.mjs` (the shared walk for a non-page file, including the seam swaps).
+    `test/page-notice-action-browser.smoke.mjs` covers the button: 44px, 14px, name, focus ring, outside
+    the live region, and a press posting only `deckPdfReveal`.
 
 Tests: `test/deck-pdf.smoke.mjs` (PDF structure; the real `renderDeck` deck in headless Chromium with
 the notes painted red over every slide and the switch on: three pages at 1280x720 and no red pixel on
@@ -8008,7 +8522,7 @@ instructor mode). In the personal task workspace the header is drawn into the ta
 own run note (CGP-DS-R-006 `.tw-run-note`) then leaves the row and keeps only its screen-reader
 sentence, so one state is visible there too; the task rail's per-task chip is unchanged. Display
 only: no host message, no stored state. Owner-delegated choices are in
-`docs/research/chatgpt-desktop-2026-10/decisions.md`.
+`docs/research/chatgpt-desktop-2026-10/decisions/README.md`.
 
 Evidence: `extensions/hypeproof-chat/test/coach-run-state.smoke.mjs` (pure derivation: fixed set,
 icon classifier with negative controls, current-turn scan, precedence),
@@ -8034,15 +8548,29 @@ stale one opens nothing). The sheet lists at most six rows, in the order REQ-SHE
 behaviour exists in the build (DEC-SHELL-R014):
 
 - 글자 크기 — a 기본 / 크게 / 아주 크게 list, the same device preference as the personal chat settings
-  (CGP-DS-R-009, `hypeproof.textSize`); the row says it is the size of personal-activity chat text.
-  An open chat picks the change up at once.
+  (CGP-DS-R-009, `hypeproof.textSize`); since CGP-SHELL-R-017 it applies to every chat seat and the
+  start page itself, and the row's note says "대화와 시작 화면의 글자 크기예요.". An open chat and the
+  start page pick the change up at once.
 - 움직임 줄이기 — a 기기 설정 따르기 / 줄이기 / 줄이지 않기 list, written to `workbench.reduceMotion`
   (`auto` / `on` / `off`), which the chat already honours (CGP-DS-R-015).
 - 알림 — one checkbox for `hypeproofChat.osTaskNotices` (off by default), the existing opt-in for
   native task notices while the window is unfocused; notices never carry answer text.
+- 내 작업 내보내기 (2026-11-14) — an action row drawn like "고급 설정", with the note "작업 폴더와 대화를
+  ZIP 파일 하나로 저장해요. 저장할 폴더는 직접 골라요." under it. It closes the sheet and the host runs the
+  shipped export (CGP-SHELL-R-028, `ChatPanelProvider.exportMyWork`: folder picker, progress, the
+  result line, its busy and active-turn guards). It is offered where the shipped entry is: the
+  chat settings dialog draws that entry with no seat condition, so the row has none either and
+  adds no gate of its own. Only the exact `startExportMyWork` message runs it.
+- 팁 보기 (2026-11-16) — one checkbox for the per-seat lesson tips choice (CGP-SHELL-R-019), with the note
+  "수업 단계의 도움말을 입력창 위에 보여 줘요. 대화의 '팁 그만 보기'와 같은 설정이에요.". It is the chat's own choice, not a
+  copy: the host reads `ChatPanelProvider.lessonTipsState()` and writes through `setLessonTips()`, the same
+  `LessonTipsPreference` and seat the chat uses. A press on the row redraws the chat's tip row, and the chat's
+  팁 그만 보기 / 다시 켜기 (or its settings checkbox) or a seat switch redraws an open sheet
+  (`onLessonTipsChanged`), with no reload. With no seat known yet the choice lasts for this window only, and
+  the note adds "아직 수업 좌석이 정해지지 않아서 이 창에서만 기억해요.".
 
-화면 밝기(테마), 팁 보기 and 내 작업 내보내기 join when REQ-SHELL-16, REQ-SHELL-19 and
-REQ-SHELL-28 ship; until then they are not drawn, so no row is a switch that does nothing.
+화면 밝기(테마) joined with REQ-SHELL-16 (CGP-SHELL-R-016, #4053) and 팁 보기 with REQ-SHELL-19 (CGP-SHELL-R-019),
+so all six rows are drawn and none is a switch that does nothing.
 
 "고급 설정" at the end of the sheet is the only start-page path to the VS Code settings editor.
 It is hidden for a minor cohort: a connected or previewed profile that `isMinorProfile` calls
@@ -8050,7 +8578,7 @@ minor (it fails closed on an unknown tier) or a free start answered "under14". T
 the same rule when the request arrives, so a forged request from a minor seat opens nothing. With
 no seat and no under-14 answer it stays (adult or staff setup, as before this row).
 
-Every write is host-validated: only the three keys with their exact values are stored; any other
+Every write is host-validated: only the known setting keys with their exact values are stored; any other
 key or value stores nothing and sends nothing. A failed write says
 "설정을 저장하지 못했어요. 잠시 뒤 다시 골라 주세요." and keeps the shown value. The sheet reuses the
 chat settings dialog: Escape, × and the backdrop close it, focus returns to "설정", 44px targets,
@@ -8193,7 +8721,7 @@ dark-only Chalk); `tokens.css` binds the alpha to the host theme. In VS Code hig
 light) and under forced colors there is no shadow: each elevated surface draws a 1px solid border,
 in the theme's `contrastBorder` for menus, popovers, the dialog and the drawer, the fixed control
 boundary for the composer and the catch-up button, and the text colour for the forest-only start
-card. Inset selection bars and the pending glow are not elevation. Decisions: decisions.md
+card. Inset selection bars and the pending glow are not elevation. Decisions: decisions/README.md
 CGP-DS-R-012. CGP-DS-D-009 pins the DES-CGP-DS-13 numbers on the computed cascade: the composer,
 the catch-up button and the start card compute to exactly `0 1px 2px`, menus, popovers, the dialog
 and the drawer to exactly `0 4px 8px -2px`, with alpha exactly .30 on dark hosts and .10 on light
@@ -8344,6 +8872,34 @@ with stubbed dialogs, and the real provider in personal, trial, classroom and in
 320/800/1420 and forced colours; fails under `FOCUS_REQUIRE_BROWSER=1` without a browser). The native
 folder dialog and notification are owner-run checks.
 
+
+## Account and data deletion request (CGP-SHELL-R-027)
+
+`REQ-STUDIO-DATA-DELETION-REQUEST` implements REQ-SHELL-27 / CGP-SHELL-061 and DES-SHELL-26 /
+CGP-SHELL-D-026; contract in [classroom-admin.md](requirements/classroom-admin.md#adm-14-deletion-request).
+Default off (decisions/DEC-23.md "DEC-23 (interim, for CGP-SHELL-R-027)"; the learner request flow is not confirmed by Jay, and only DEC-23's interim guardian half is decided): the row exists only when the seat's `/v1/profile`
+carries `data_deletion: {available: true}` (Service `HPS_DATA_DELETION_REQUESTS`).
+
+1. Both chat settings dialogs (personal workspace and classroom) show `계정과 데이터 삭제 요청` with what
+   happens and `이 컴퓨터의 작업 폴더와 파일은 지우지 않아요.`. It reads the seat's latest request each
+   time the dialog opens (`dataDeletion` `load`).
+2. `삭제 요청하기` opens an in-place confirm group (`정말 삭제를 요청할까요?`, `취소` focused first,
+   `요청 보내기`). Only `요청 보내기` sends (`dataDeletion` `submit`); the host re-checks the profile
+   advertisement and calls `POST /v1/data-deletion/requests` with the seat's own credential. While a
+   request is open there is nothing to press; after `완료` the button reads `다시 요청하기`.
+3. Status row: one chip with an icon and a word (`접수` flag, `처리 중` clock, `완료` check, `보류` alert),
+   `요청한 날 <Korea date>`, `바뀐 날 <date>` after the first change, and the hold reason inline as text.
+   A failed refresh keeps the last known status and shows the Service's Korean sentence (`role="alert"`).
+4. Nothing in Studio deletes anything. The Service records the request; an operator processes it by hand.
+   The host logs nothing about it and touches no file.
+5. Local copies a request does not reach, because they never leave the device: the memory quarantine of keep-off turns
+   (REQ-STUDIO-TASK-MEMORY-SWITCHES, `memory-quarantine/` in the extension's global storage). It keeps at most 200 copies,
+   200 moved files and 1,000 of the learner's own displaced originals per activity, and seven days. It is removed with its task when the task is archived or moved, and it is never uploaded
+   or logged.
+
+Tests: `extensions/hypeproof-chat/test/data-deletion-request.test.tsx`; Service
+`worker/test/data-deletion-requests.test.mjs`. Not claimed: guardian requests (by DEC-23's interim guardian half, Jay 2026-11-14, an operator or support handles them by hand outside the product until the guardian account GRD-12 exists), status after the
+credential expired, a live-app run.
 
 ## Desktop-first mobile companion (DMC-01–15)
 
@@ -8572,6 +9128,271 @@ caption under the work surface, inside the card, drawn (hit test), 14px+, 4.5:1+
 viewport, no sideways scroll, the same node updated within 500 ms on typing, a host save, a cleared field and a step switch
 onto a closed card; six injected overrides caught).
 
+REQ-STUDIO-LEARNING-BLOCK-PIN / REQ-CGP-LEARN-04 and DES-CGP-LEARN-04 (traces to REQ-STUDIO-LEARNING-BLOCK-ATTACH,
+CGP-LEARN-R-004) / PI#4: a block is drawn only at a catalog version this Studio renders. A confirmed lesson pins each
+step's block as `ui` (type) plus `ui_version` (and `ui_params` where the version has params), written by the Service at
+confirm from its versioned catalog (hypeproof-service#461). A lesson frozen before pinning carries no `ui_version`, and
+that means v1. `RENDERED_UI_VERSIONS` (`extensions/hypeproof-chat/src/lessonFocus.ts`) lists the versions drawn: v1
+of every kind today. A pinned version outside it gives no block, and the step's work surface is the unsupported
+notice. It is never drawn with another version's behaviour, so a class pinned to v1 keeps v1 after v2 is published and an
+App that predates v2 never fakes it. The learner never sees a type id, `ui_version`, `ui_params` or a version number:
+the unsupported notice reads "이 단계의 작업 화면은 이 Studio에서 아직 열 수 없습니다. 대화로 진행하고 강사에게 알려 주세요."
+(the type id it used to show between brackets is gone; it stays only in the `data-surface` attribute). Seats: every seat
+that draws the lesson rail. Default: on; display only, no new data flow.
+
+Evidence: `extensions/hypeproof-chat/test/learning-block-attach.test.tsx` (the real ChatPanel on the minimal DOM: a v1 pin
+draws the block, a v2 pin draws none and shows the notice, and no kind id, `ui_version`, `ui_params` or version number
+appears in the learner's text on either step) and `test/lesson-focus.smoke.mjs` (`surfaceOf` / `rendersPin`: an unpinned
+lesson is v1, v2 and a non-integer pin are unsupported, every kind renders v1 only).
+
+REQ-STUDIO-LEARNING-BLOCK-RESET-UNDO / REQ-CGP-LEARN-10 and DES-CGP-LEARN-10 (traces to REQ-STUDIO-LEARNING-BLOCK-ATTACH,
+CGP-LEARN-R-010) / PI#4: a learner can reset a learning block to its preset and undo the last change. Every block this
+Studio draws (`criterion_form`, `decision_form`, catalog v1, no params) has empty fields as its preset, so "처음으로"
+empties the block's fields exactly. "되돌리기" reverts one change. A change is one burst of typing in a field (it ends on
+blur, after a 1 s pause, or with a reset or undo), or one reset. Undo is disabled while there is nothing to undo, and
+reset is disabled while the fields are the preset. The history belongs to the lesson version and step, and holds at most
+50 changes. Reset and undo change only the fields on screen: nothing is posted to the host, so no work is saved and no
+observation event is emitted. The learner's saved work stays saved until the next 저장 (the state line then reads "칸을
+비웠어요. 전에 저장한 기준은 그대로 있어요."). Both are quiet buttons (not Primary, SX-04), side by side under the save button,
+with 44px targets and 14px text. A disabled one is drawn in the muted text token with a dashed boundary, so it reads
+differently from an enabled one, and it carries the native `disabled` state that assistive technology announces. Each
+block's controls help names both buttons. Seats: every seat that draws the lesson rail. Default: on; display only, no
+new data flow.
+
+Evidence: `extensions/hypeproof-chat/test/learning-block-reset-undo-browser.smoke.mjs` (headless Chromium, light and dark, 800
+and 1420px, criterion and decision blocks: preset exactly, undo of a reset, then one burst at a time, both disabled states,
+no host message, saved work kept, quiet 44px/14px buttons, disabled colour and dashed boundary) and
+`test/lesson-focus.smoke.mjs` (the pure history: one change per burst or reset, empty history disables undo, bounded).
+
+REQ-STUDIO-LEARNING-BLOCK-PARAMS / REQ-CGP-LEARN-06 and DES-CGP-LEARN-06 (box_spacing), REQ-CGP-LEARN-05 and
+DES-CGP-LEARN-05 (stage_stepper) (traces to REQ-STUDIO-LEARNING-BLOCK-PIN, CGP-LEARN-R-006 / R-005) / PI#3, PI#4: the first
+two parametric blocks, drawn in the existing 자료 card. Studio part only; Chalk authoring follows.
+
+- **Specs and re-validation.** The Service pins `ui_params` at confirm (hypeproof-service #509 box_spacing v1, #510
+  stage_stepper v1). Studio re-validates the served params against its own copy of the v1 specs (`src/blockParams.ts`).
+  That copy is checked against the Service's published snapshot, vendored byte-for-byte as
+  `test/fixtures/step-ui-catalog-published.json` with a sha256 pin. Params that do not fit draw the unsupported notice,
+  never a guessed value.
+- **box_spacing.**
+  - Three ranges: 안쪽 여백 0–48, 테두리 0–8 and 바깥 여백 0–48, each in whole px with its value as text beside it.
+    Keys: ←/→ ±1, PageUp/PageDown ±10 % of the range, Home/End. No key acts while an IME composition is open.
+  - 배치 is a segmented radio group with 4 options. A choice with more than 4 options is a list behind one
+    "{값}. {라벨} 전체 보기" button; no shipped type has one.
+  - The preview is a static box with fixed sample content. It is a React style object built from clamped numbers
+    (`boxStyle`): no style text, no `<style>` block, no learner or authored markup, no script.
+  - It uses `box-sizing: content-box`, so the box is 2 × (padding + border) wider than its content, and the margin is
+    space outside the box.
+  - The caption is the card's polite line, computed from the same clamped values. Example: "안쪽 여백 16px · 테두리 1px ·
+    바깥 여백 8px · 블록 배치 → 상자가 내용보다 34px 넓어요. 바깥 여백 8px는 상자 밖의 빈 공간이에요.". At 0/0 it reads
+    "상자가 내용과 같은 너비예요".
+  - 처음으로 returns to the pinned preset. 되돌리기 undoes one change; a drag or a run of keys is one change, ending after
+    a 1 s pause.
+  - The values are local and never posted, so there is no save and no observation event.
+- **stage_stepper.**
+  - Shows "N / M 단계" as text, the stage title at 16px semibold and its one sentence.
+  - 이전 and 다음 are 44px quiet buttons, disabled at the ends. ←/→ move while the stepper has focus, never during an
+    IME composition.
+  - Nothing advances on its own.
+  - The stages are instructor text and untrusted: they are rendered only as text nodes, never as markup, links or
+    markdown. The caption is "N / M 단계: <title>". The position is local and per lesson version and step.
+  - Served stages must also pass the Service's single-line safe-text rule (no control, format, bidi or invisible
+    characters, no surrounding whitespace, a readable glyph), checked against the shared `safe-text-cases.json`;
+    otherwise the block draws the unsupported notice. Links are not re-checked, because nothing is made clickable.
+- **Style.** 44px targets and 14px text throughout. Hover and pressed use the shared state layers, the focus ring is
+  tokens.css's, and forced colours use system colours.
+- **Evidence.**
+  - `test/block-params.smoke.mjs`: spec parity with the vendored, sha-pinned snapshot, plus a live comparison with a
+    Service checkout when `HYPEPROOF_SERVICE_DIR` is set. Re-validation, the style object with served CSS text, the
+    caption at the default, 0 and maximum, the key steps, the stage shapes, fail-closed rendering and the box history.
+  - `test/param-blocks-browser.smoke.mjs` (headless Chromium, real keys, light/dark at 320/800/1420 px, forced colours):
+    bounds by keys, PageUp/Down at 10 %, the caption following every change, a measured preview equal to the caption,
+    reset and undo, no host message, a bypassed "8px;background:url(x)" reaching no DOM, the >4 overflow list, stepper
+    moves, keys and the IME guard, no autoplay, `<img onerror>` and `<script>` stage text drawn literally with no element
+    made, and 44px / 14px / 16px with focus rings.
+
+REQ-STUDIO-NARRATED-DIAGRAM / REQ-CGP-LEARN-09 and DES-CGP-LEARN-09 (narrated_diagram) (traces to
+REQ-STUDIO-LEARNING-BLOCK-PIN, CGP-LEARN-R-009 / D-009) / PI#3: one of Studio's own drawings, narrated in exactly three
+instructor beats. Studio part; the Service catalog is hypeproof-service#541 (merged, not yet deployed). Until the Service
+serves the kind, no confirmed lesson can attach it, so nothing changes for learners.
+
+- **Contract.** `ui: "narrated_diagram"`, `ui_version: 1`, `ui_params: {diagram, beats}`.
+  - `diagram` is `page_request` (웹 페이지가 열리는 과정) or `html_to_page` (HTML이 화면이 되기까지).
+  - `beats` is exactly three `{title ≤ 20, sentence ≤ 60}` for 시작 / 변화 / 결과, in that order.
+  - Studio re-validates against its copy of the v1 spec, the vendored snapshot pinned by sha256 in block-params.smoke. That
+    covers the shape, the safe single-line rule and the width rule: `textLayerWidthPx` is the Service's estimate, case for
+    case. A title is 168 px at 14 px on one line; a sentence is two lines of 488 px.
+  - Anything else draws the unsupported notice, never a guess.
+- **Drawings are built in.** `src/narratedDiagram.ts` holds the boxes, arrows, marker positions and the per-beat emphasis
+  on a 640×400 artboard. The reserved 120×120 control area is kept empty. Colours are role names (text, muted, accent,
+  line, surface) resolved by tokens, with system colours under forced colours. Lesson data never carries SVG, HTML, paths
+  or colours.
+- **Only the shapes scale; every word is HTML at 14 px or more** (agent choice: in a 280 px rail a 640 px artboard would
+  draw SVG text at about 6 px).
+  - The SVG (role="img", named with every box's letter and label) scales to the rail and holds only shapes and the box
+    letters. The letters are drawn at 40 units, so they render at 14 px or more down to a 280 px rail. The beat marker
+    is a ring with a dot, with no numeral.
+  - The node labels are a localisable text table, drawn as an HTML legend keyed by the same letters.
+  - The beat is HTML: "2 / 3 장면 · 변화", the "N / M 장면" position shape the SX audit allows; the title at 14 px semibold in its 168 px box, and the sentence in its 488 px box.
+  - 이전 / 다음 are 44 px quiet buttons in the control area beside the caption, not inside the scaled art.
+- **Beats** move only on the learner's action: the buttons, or ←/→ while the block has focus (never during an IME
+  composition). Nothing autoplays, and nothing is posted.
+  - The card's polite caption is "N / 3 장면 · 역할: <title>. <sentence>".
+  - The beats are instructor text and untrusted: they are rendered as text nodes only.
+- **Evidence.**
+  - `test/block-params.smoke.mjs`: snapshot parity, the width estimate case for case with the Service, and
+    `diagramParams` refusing bad counts, unknown drawings, authored colour keys, unsafe text and over-wide titles
+    (13 syllables, 13 stars), with surfaceOf failing closed.
+  - `test/narrated-diagram.smoke.mjs`: the geometry stays on the board with the control area clear, three beats, role
+    names only, labels fitting 168 px, the SVG name mapping every letter, and a negative control.
+  - `test/narrated-diagram-browser.smoke.mjs` (headless Chromium), in the ChatPanel in light/dark at 320 and 800 px and
+    under forced colours:
+    - moves by button and keys, the IME guard, no autoplay, the caption, literal `<img onerror>`/`<script>`, no posts,
+      44 px targets and the ring;
+    - and the block alone in 280/360/480 px rails at 100 % and 200 %, measuring rendered sizes: HTML text ≥ 14 px inside
+      the rail, SVG letters ≥ 14 px rendered (font units × on-screen scale), no horizontal overflow, and 12 syllables on
+      one line in the 168 px title.
+
+REQ-STUDIO-LEARNING-BLOCK-MOTION / REQ-CGP-LEARN-07 and DES-CGP-LEARN-07 (traces to REQ-STUDIO-LEARNING-BLOCK-ATTACH,
+CGP-LEARN-R-007) / PI#3: animated blocks start paused, play is the learner's explicit action, and step-by-step is always there.
+**No shipped block kind animates yet**, so this row delivers a guard and a ready controller, not an animated block:
+
+- **Guard.** `MATERIAL_MOTION` (`src/lessonFocus.ts`) marks every kind `static` or `animated`. All ten are `static` today. A static
+  kind must not change on its own: opened and left alone for 3 s, its text, field values, markup and computed styles stay the
+  same and no animation runs. This catches a future autoplay or timer in any block.
+- **Controller.** An `animated` kind must draw its frames through `webview-ui/src/BlockPlayback.tsx`, with its rules in
+  `src/blockPlayback.ts`:
+  - It starts paused on the first frame. 재생 / 멈춤 / 한 단계 are 44px quiet buttons, and the position reads as text, "2 / 4 장면"
+    (2–8 frames).
+  - Only 재생 starts play. A frame lasts at least 334 ms, whatever the block asks, so nothing changes faster than 3 Hz.
+  - 멈춤 keeps the current frame. 한 단계 moves one frame, playing or not. Play stops on the last frame.
+  - When motion is reduced, by the host's `workbench.reduceMotion` or the OS `prefers-reduced-motion` (`motion.ts`), 재생 is not
+    offered, a running play stops on its frame, 한 단계 stays, and the tokens.css override zeroes transitions.
+  - A hidden page (another tab, a minimised window) stops play on its frame, and play does not resume by itself.
+  - Focus never drops to the page. 재생 and 멈춤 are one button whose label changes. An unavailable button stays focusable
+    (`aria-disabled`, not `disabled`) and does nothing. When reduced motion removes 재생 / 멈춤 while it has focus, focus
+    moves to 한 단계.
+  - There are no key shortcuts. This differs from stage_stepper's ←/→ on purpose: a stepper stage is a page of instructor
+    text the learner turns, while a frame is a step of motion. The three buttons are one Tab stop each, and Enter or Space
+    on a focused button already does each action.
+- **Not in this row:** an animated block type. The catalog is unchanged; the first one needs a Service catalog version and an
+  owner decision on its content.
+- **Evidence.**
+  - `test/block-playback.smoke.mjs`: the pure rules, the 334 ms floor, the 2–8 frames, and every kind having a motion flag
+    (all static).
+  - `test/learning-block-motion-browser.smoke.mjs` (headless Chromium):
+    - the guard over all nine kinds on the mounted ChatPanel;
+    - the controller on a test-only 5-frame block: paused start, ≥ 334 ms frames, pause, step, the end, host and OS reduced
+      motion;
+    - 44px / 14px in light/dark at 320/800/1420 px and forced colours.
+  - `test/sx-audit.mjs` allows "N / M 장면" only in the same tight shape as "N / M 단계", with its own negative controls.
+
+REQ-STUDIO-LEARNING-BLOCK-COLLAPSE / REQ-CGP-LEARN-11 (c) and DES-CGP-LEARN-11, collapse half (traces to
+REQ-STUDIO-LEARNING-BLOCK-ATTACH, CGP-LEARN-R-011) / PI#2: a learner can put away a learning block they do not want and bring
+it back. This row covers (c) "접기". The report half, (a) and (b), is REQ-STUDIO-LEARNING-BLOCK-REPORT below.
+
+The open 자료 card has a 자료 메뉴 button in its head, after 닫기. It is a quiet 44×44 button, named "자료 메뉴: <block title>",
+with `aria-haspopup="menu"`. The closed card keeps DES-CGP-LEARN-01's one row and has no menu button, because a fourth head
+column would leave the title no width in a 280px rail. The open card gains no height. The button opens an in-flow menu as a row
+under the head, with one item, "접기" (`role="menuitem"`, named "접기: <title>", 44px, 14px). Closing the card
+closes its menu. ArrowDown or ArrowUp on
+the button, or Enter or a click, opens the menu with focus on its first item. Escape closes it and returns focus to the button,
+and Tab closes it.
+
+접기 replaces the card with one row: "접은 자료: <title>" and a quiet 44px "다시 보기" button named "다시 보기: <title>", and focus
+moves to that button. While collapsed, the card body stays mounted and hidden (the rehearsal read-back keeps its nodes), and the
+polite state line is not drawn. 다시 보기 restores the card open, the state it was collapsed from (also after a re-mount, which forgets open/closed), and focus moves to the menu button.
+
+The collapsed set belongs to the learner's own view. It is keyed by lesson version and step, like open/closed, and kept in the
+webview's own state, so it survives a hide/show re-mount in the session. It is stored with its seat. The seat is the Service seat
+id (`activity_id`); without one, the lesson capability receipt id; without that, the local activity id. A seat sees only its
+own set. Classroom PCs are shared, so when another learner's seat appears on the same window, the previous learner's set is
+cleared from the webview state, not only hidden. A window with no seat (a local/dev runtime, or an instructor profile without
+a Service seat id) would make every such window share one set, so its set is kept in memory only and never stored. Switching
+to it clears what another seat stored. A seat switch sends the host nothing that a same-seat re-mount does not, and fetches
+nothing. It is bounded to 50, and a new lesson version starts
+with every block shown. It is never sent to the host, so it is not work, not a report and not an observation event. Seats:
+every seat that draws the lesson rail. Default: on. Display only, with no new data flow and no new learner text field.
+
+Evidence:
+- `extensions/hypeproof-chat/test/learning-block-collapse-browser.smoke.mjs` runs in headless Chromium with real key events,
+  light and dark, at 800 and 1420px, on the criterion and decision blocks. It checks:
+  - the closed card has no menu button, and in the open card Tab from 닫기 reaches it;
+  - ArrowDown, Escape and Enter work as described;
+  - names, 44px, 14px, focus ring, and no sideways scroll;
+  - the collapsed row and where focus goes;
+  - no host message and no fetch;
+  - the state survives a re-mount for the same learner;
+  - a second learner on the same window sees every block, and the first learner's set is cleared;
+  - host traffic across a seat switch equals a same-seat re-mount's, with no fetch (post-on-seat and fetch-on-seat mutants fail);
+  - with no seat, the block collapses in view, nothing is stored, a re-mount shows it again, and the previous seat's set is cleared;
+  - another step and a new lesson version are shown;
+  - the card is restored open, and closing it closes its menu and leaves one row of 72px or less.
+- `test/lesson-focus.smoke.mjs` covers the pure collapsed set: per key, restorable, bounded, and malformed state dropped.
+
+REQ-STUDIO-LEARNING-BLOCK-REPORT / REQ-CGP-LEARN-11 (a) and DES-CGP-LEARN-11, report half (traces to
+REQ-STUDIO-LEARNING-BLOCK-COLLAPSE, CGP-LEARN-R-011) / PI#2: a learner can tell the class instructor that a learning block looks
+wrong, and the instructor learns which block it was without reading anything the learner wrote.
+
+The open card's 자료 메뉴 gains "자료가 틀린 것 같아요", before 접기, only while this window has a live class connection to a
+Service that stores material reports. The inbox view must have a run, be neither offline nor ended, and carry `reports`.
+The host sets `reports` only after the Service's sync answer names `material_report` in `event_kinds`, which it sends to a
+device that declares the `material_report` capability. Without that, there is no instructor to reach, or the Service would
+drop the report, so the item is not drawn. Instructor windows and rehearsals never draw it. The item opens the report inline, as a row under the card head, never as a
+modal. The row asks "어떤 점이 이상한가요?" and offers three reasons as native radios in 44px labels at a 14px floor: 내용이 틀려요,
+열리지 않아요, 이해하기 어려워요. Focus moves to the first reason. A note says "어떤 자료인지와 고른 이유만 선생님께 가요. 대화 내용은
+가지 않아요." "선생님께 보내기" stays disabled until a reason is picked, and "취소" or Escape closes the row with focus on the
+menu button.
+
+**There is no text field, for any seat.** DES-CGP-LEARN-11's optional 0–300 character field is deferred (decisions/README.md
+CGP-LEARN-R-011 (a)). The class board this goes to never carries a learner's words, and an optional field would break that.
+
+The webview posts `{ type: "materialReport", stepId, reason }` and nothing else. The host builds the payload from the served
+lesson only (`lessonFocus.ts` `materialReportPayload`):
+- the course, version and step;
+- the block type and pinned version of the block that step draws;
+- the reason.
+
+A step that draws no block, or an unknown reason, gives nothing. The host queues the payload as a classroom-ops
+`material_report` event with actor student (`ClassroomOpsHost.materialReport`). It then waits up to 15 seconds for the
+Service's outcome for that event's seq in the sync answer (`material_reports`). **A queued report is never called sent.**
+- `accepted` → "sent": the row closes, the toast "선생님께 전달했어요" is announced in the polite live region, and focus returns to
+  the menu button.
+- `duplicate` → "already": the Service already holds this learner's report of that block. The row closes, and the toast says
+  "이미 선생님께 전달한 자료예요".
+- `capped` → the row stays and says "오늘은 자료를 더 알릴 수 없어요. 선생님께 직접 말해 주세요."
+- No answer in time, or the connection dropped → "unconfirmed": the row stays and says "선생님께 전달됐는지 아직 확인하지 못했어요. 잠시
+  뒤 다시 보내 보세요." Sending again is safe, because a report the Service already has comes back as "already".
+- `rejected` (the connection is fine, but the Service refused this report, for example because the lesson on this
+  computer is not the class's lesson) → "rejected": the row stays and says "이 자료는 선생님께 보낼 수 없었어요. 선생님께 직접
+  말해 주세요."
+- No connection, a Service that does not store the kind, or a refused outbox → "not_sent": the row stays and says
+  "수업 연결이 없어 보내지 못했어요. 선생님께 직접 말해 주세요."
+- An outcome that arrives while the report is still being queued (the sync loop can send it before the outbox write
+  returns) is kept by seq and given to that report, never dropped as unconfirmed.
+
+The report is not work, not evidence and not a spool line, and it carries no transcript. The Service lists it
+on the run's instructor board, and Chalk `/manage` shows it as "자료 신고" (hypeproof-service material_report; Chalk
+`chalk/test/material-report.test.mjs`). Seats: classroom seats with a live class connection. Default: on.
+
+Evidence:
+- `extensions/hypeproof-chat/test/learning-block-report-browser.smoke.mjs` runs in headless Chromium with real key events,
+  light and dark, at 800 and 1420px. It checks:
+  - with no connection, an offline one, an ended one, or a Service that does not store the kind, the menu holds only 접기 (the control);
+  - the inline row has no dialog, nothing positioned and no text field, three 44px/14px radios, focus on the first and a focus ring;
+  - opening it sends nothing, and the post is exactly a step and a reason;
+  - "not_sent", "capped" and "unconfirmed" are said with no toast, and another lesson's answer is ignored;
+  - "sent" and "already" close it with their polite announcement, and "sent" returns focus to the menu button;
+  - Escape closes it, and a dropped connection removes the item and the open row.
+- `extensions/hypeproof-chat/test/learning-block-report-host.smoke.mjs` runs the pure payload with positive and negative controls
+  against the Service allowlist. It drives the real `ChatPanelProvider.handleMessage`, which drops webview-supplied block fields
+  and text, records no spool line and maps each Service outcome (only `accepted` is "sent"). The sync loop hands every 200
+  answer of its own stream to the host. The real `ClassroomOpsHost.materialReport` answers with the outcome for its own seq:
+  an older Service that does not name the kind, a rejected seq, a timeout and the real `stopConnection` are never "sent".
+- `extensions/hypeproof-chat/test/learning-block-report-gate-host.test.mjs` runs the real `ClassroomOpsHost` with fetch
+  intercepted: the device declares `material_report` on connect and every sync; the inbox view offers reports only after
+  a sync answer names the kind (never for an older Service, withdrawn when a later answer stops naming it); and after a
+  disconnect, the next connection offers nothing before its own first answer.
+
 ## Activity memory state line (CGP-KNOW-R-022)
 
 REQ-STUDIO-ACTIVITY-MEMORY-STATE / REQ-KNOW-40 (CGP-KNOW-040) / PI#2 (the learner can see what the AI
@@ -8611,7 +9432,7 @@ keeps); DEC-01 and DEC-02 (ruled 2026-10-28). Builds on REQ-STUDIO-ACTIVITY-MEMO
   is two lines tall there), breaking only between words, never cut; the run state and the memory state never overlap. Both header tooltips and a screen-reader-only sentence explain the scope in one sentence:
   "AI 기억은 이 작업 공간의 `.hypeproof/memory/` 폴더에만 남고, 수업 활동에서는 이 기억을 읽거나 쓰지 않아요." The words carry it
   (no colour or icon stands for the scope). A class or lesson seat has no memory store and therefore no line: there is no
-  "이 수업 안에서만" wording until a class store exists (decisions.md "CGP-KNOW-D-005").
+  "이 수업 안에서만" wording until a class store exists (decisions/CGP-KNOW-D-005.md "CGP-KNOW-D-005").
 - **A "기록 없이 묻기" task says it writes nothing (CGP-KNOW-D-005 / CGP-KNOW-R-029).** A temporary task reads memory (DEC-02 keeps it on)
   and writes none. While the open task is the temporary one (`taskWorkspace.temporaryTaskId` equals the active task), the task
   heading keeps "AI 기억: 켜짐 · 이 작업 공간 안에서만" and appends "· 이 작업은 기억에 남기지 않아요", inside the scope words (whole, never cut);
@@ -9098,6 +9919,153 @@ REQ-STUDIO-ACTIVITY-MEMORY-SCOPE (the binding) and REQ-STUDIO-MEMORY-USE.
   `test/memory-remember-tool.smoke.mjs` (the tool on both runtimes, the real provider, class refusal, traversal and oversize,
   a minor seat, persisted undo, the oversized replaced file).
 
+## Task memory switches: use memory / remember this task (CGP-KNOW-R-028, CGP-KNOW-D-028)
+
+`REQ-STUDIO-TASK-MEMORY-SWITCHES` implements REQ-KNOW-46 / DES-KNOW-46. PI#2 (the learner sees and decides what the AI
+keeps) and PI#5. DEC-01 and DEC-02 apply unchanged. It builds on REQ-STUDIO-MEMORY-USE and the memory write line above.
+
+- **Where.** In the personal settings dialog, under the memory list, a group `이 작업의 기억` holds two native
+  checkboxes with visible labels: `이 작업에서 기억 쓰기` and `이 작업을 기억에 남기기`. Each has a one-line hint, a
+  44px row and the caption step, and none uses a physical box property. The host draws the group only where the memory
+  store binding exists (personal and trial activities, minors included) and the open task is an ordinary one. An
+  instructor, a class or lesson seat, or a `기록 없이 묻기` task gets no group; a temporary task keeps its own no-write
+  rule (R-029).
+- **Defaults.** Both switches are on, which is today's behaviour. No Service profile key serves other defaults yet, so
+  none is read.
+- **기억 쓰기 (use).** Off: the task's requests carry no memory (`takeMemoryContext` returns nothing before reading the
+  store). In the Agent SDK runtime the coach's own `Read`, `Grep`, `Glob` and `NotebookRead` are also denied, with
+  `이 작업에서는 기억을 쓰지 않게 해 두었어요`, when their target is inside the memory folder or their pattern names
+  `.hypeproof`. A shell command naming `.hypeproof` is denied too. It is locked once the task has a message: the box is disabled, with a lock glyph and the reason
+  `첫 메시지를 보낸 뒤에는 바꿀 수 없어요. 새 작업에서 다시 정할 수 있어요.` as text tied to it (`aria-describedby`). The
+  host decides the lock from the task's own message count and refuses a locked change, whatever the webview sends.
+- **기억에 남기기 (keep).** It can change at any time. Off: no memory write comes from this task's turns.
+  - The `remember` tool is not offered.
+  - A host made earlier refuses its next call.
+  - `recordTurnMemoryWrite()` refuses (`memoryWriteRefusal`, the same path as REQ-KNOW-47).
+  - The coach's own file tools (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`) are denied in the Agent SDK runtime when
+    they target the activity's `.hypeproof/memory/`, with `이 작업은 기억에 남기지 않게 해 두었어요`. The target is
+    compared after links are resolved (the real path of its deepest existing folder) and with case folded where the OS
+    folds it (macOS, Windows), so `.HYPEPROOF/MEMORY/…` and a symlinked folder are the same folder.
+  - In the same runtime, any shell command that names `.hypeproof`, in any case and in any form of the path, is denied
+    before the policy runs. This is a coarse, deny-only string check, and it refuses reads as well as writes.
+
+  These checks run in the host, where the write happens: the webview only asks. Memory is local files, so no request
+  leaves the client either way (tested).
+
+  Each turn is bound to the task it began in, so a task switch mid-turn cannot move its writes. Turning keep off mid-turn
+  stops the next write.
+- **Storage.** `workspaceState` key `hps.taskMemory.v1`: per activity scope, per task id, the two booleans. An entry
+  equal to the default is removed. At most 50 scopes and 200 tasks per scope are kept, and the oldest go first. A
+  malformed value falls back to on. No memory text and no task title are stored.
+
+**Status: partially met.** Every known gap:
+
+- **Write side, keep off.** Not stopped by these checks:
+  - shell quote or escape splitting (`.hype''proof`, `.hype"proof"`, `.hype\proof`);
+  - interpreter one-liners (`python3 -c`, `node -e`);
+  - names built at run time (a variable, a glob, `cd` steps);
+  - the local CLI runtime's shell;
+  - a `Write` through a dangling symlink (`dangling.md -> .hypeproof/memory/ghost.md`): the link's target does not
+    exist yet, so the path check resolves only the link's own folder.
+
+  These are covered once #4059 (#4014, the turn-end check of the memory folder) lands: it puts the folder back after
+  the turn.
+- **Read side, use off.** Not stopped; this stays partial after #4014:
+  - shell reads written in any of the forms above;
+  - a search from an ancestor folder whose pattern does not name `.hypeproof`;
+  - reads by the local CLI runtime's tools.
+
+  Through any of these, memory text could reach that task's later requests.
+
+**Turn-end folder check (#4014).** A turn that begins with keep off takes a snapshot of `.hypeproof/memory/` and compares
+it when the turn ends, in every runtime: the Agent SDK runtime and the local CLI runtime share the same turn `finally`. That
+catches what the checks above cannot see: a shell command that builds the path at run time, or the local runtime's shell.
+  - **What happens to changes.** An added file is moved out of the store into a quarantine. A changed file gets its earlier
+    bytes back (written beside it and renamed over it), and the turn's version goes to the quarantine. A deleted file is
+    restored.
+  - **Studio's own changes are left alone:** every `ActivityMemory` append, restore and remove (the memory list, an undo),
+    and the learner's own save of a memory file in the editor.
+  - **The line.** One line in that turn, kept with it, names only the count: `이 작업에서 기억에 쓴 내용 N개를 되돌렸어요.`.
+    It never shows memory content or a file name.
+  - **Snapshot bounds (the store's own limits). Fail closed.** Every entry's name is listed, up to 10,000, so anything
+    new the turn adds is always found and moved out. Contents are read for at most 250 entries, the store's memory-named
+    files first, and only up to the 16 KiB item size. Every entry whose content was tracked at turn start is read again
+    at the end, so a flood of new files cannot push it out of the read set and hide a rewrite. An entry past the bound at
+    turn start is tracked by name only: a change inside it cannot be seen, and the turn says `기억 폴더에 파일이 많아서 일부 파일의 바뀐 내용은 확인하지 못했어요. 새로 생긴 파일은 모두 옮겼어요. 기억 목록에서 확인해 주세요.`.
+    A file past the item size cannot be put back. It is left in place (it is never read as memory either), and the turn
+    says `기억 파일 N개는 되돌리지 못했어요. 기억 목록에서 확인해 주세요.`.
+  - **Studio's own changes during the turn win.** The journal keeps the state Studio left each file in, with its bytes up
+    to the item size. A learner's save followed by a shell overwrite in the same turn puts back the learner's save, not
+    the pre-turn version. An editor save is journaled from the bytes on disk, so a byte-order mark or CRLF line endings
+    are not mistaken for a foreign write.
+  - **Other files are moved, never deleted.** A new name the store would never read as memory (a photo the learner
+    dropped in from the file manager, or junk) is renamed into the quarantine: no copy, no extra disk. At most 200 per
+    turn; the rest is left in place and reported. A move across volumes is not attempted, and the file stays and is
+    reported. Moved files have their own count cap (200 per activity) and the seven-day cap, but not the byte cap. Age and order come from the stamp in
+    the quarantined file's name, never its mtime (a move keeps the original's date, and a turn can set any date); the
+    moved file's times are set to the move as well.
+  - **An item that cannot be put back keeps its bytes.** When the item was replaced by a folder, its earlier bytes are
+    copied into the quarantine before the failure is reported, also when the folder sits past the read bound.
+  - **The learner's own bytes are a protected pool.** A copy whose bytes are the learner's own (the item's state at turn
+    start, or the learner's save during the turn) is kept as an original (`orig-…`): an item that could not be put back,
+    or one that was still on disk when the target differed. Originals are never removed by count, only after seven days,
+    so nothing the turn writes or moves can evict one. Per activity at most 1,000 (five times the item count); at that cap
+    an item that would need a new original is left as it is and reported, and no original is dropped. Bytes that exist
+    nowhere else any more (a folder swap) are kept even past the cap.
+  - **Quarantine bounds.**
+    - It lives in the extension's global storage, so it belongs to this OS account only. Folders are 0700 and files 0600,
+      with one folder per seat activity (a keyed hash of its scope) and per task.
+    - Per activity, three pools: originals (above); copies of what the turn wrote, at most the store's item count (200)
+      and that many full items' bytes, oldest first; moved files, at most 200, oldest first. Equal stamps are ordered by
+      name.
+    - Ages come from the stamp in each name. A stamp more than 60 s ahead of the clock was not written by Studio and
+      counts as oldest; one within 60 s is clamped to now. Known residual: an entry Studio really wrote while the clock
+      ran more than 60 s fast, after the clock is corrected, is taken for a planted one and removed at the next prune.
+    - Nothing older than seven days is kept, applied at every check and at activation.
+    - A task's folder is removed when the task is archived or moved. The folder is renamed to a `.purge-…` tombstone at
+      once, before the handler moves on, and only the tombstone is deleted afterwards, so a turn right after a restore
+      writes into a fresh folder the late delete cannot reach. A tombstone a crash left behind is removed at the next
+      prune. If the rename is refused (EPERM/EBUSY, as on Windows with an open handle), nothing is deleted in place.
+      The task is marked (`.pending-purge-<task>`) with the exact file names it held at purge time and the tombstone name
+      to use. The next prune retries: it renames the folder to that tombstone, moves every unlisted file back (a restored
+      task's new turns, whatever their stamps), deletes only the listed names, and removes the tombstone only once it is
+      empty and then the mark. No clock is used. A crash at any step leaves the mark and the tombstone, and the next prune
+      resumes; a tombstone a mark names is never swept whole. The mark is written atomically (a temp file, then a rename),
+      a second refused purge adds its names to the first's, and while any mark-like file of a task exists (a mark, a torn
+      or unreadable one, or a temp file) no tombstone of that task is swept: an unreadable mark means keep everything.
+      The mark is removed only when nothing it lists is left. A temp file of its write is removed after 10 minutes. A
+      pinned tombstone's copies still age out by the seven-day retention (by the stamp in each name), and an unreadable
+      mark older than the retention goes once no tombstone of its task is left.
+      Known limits:
+      - New bytes written under a name the mark lists are deleted with it. That needs a same-millisecond name collision
+        (names carry a stamp and a per-turn counter) or a foreign writer in Studio's storage.
+      - When a file cannot be moved back because the name is taken in the task folder, the mark and the tombstone stay,
+        holding that file, until the name is free; nothing is lost and nothing is overwritten. Tombstones and marks are not
+      counted in the originals cap. A host without global storage, or a seat without a memory scope, archives and moves
+      as before with nothing to purge. Tested by behaviour (`test/memory-quarantine-purge.smoke.mjs`: archive, move,
+      refused move, the race, the tombstone sweep, a refused rename and its retry, the originals count, and the no-op
+      hosts with a rejection counter), not by source text.
+    - Nothing reads it back into memory, uploads it or logs it (tested).
+    - A data deletion request (CGP-SHELL-R-027) does not reach it, because it never leaves the device.
+  - **Write side, with this check.** A new or deleted memory file, or a changed one among the read entries, does not
+    survive a keep-off turn, in either runtime. The shell form does not matter. What remains, and is told or named:
+    - a change inside an entry past the read bound (told in the turn);
+    - a file past the item size (told);
+    - a write by a process the turn started in the background that lands after the turn ended (for example
+      `nohup sh -c 'sleep 30; …' &`). The next keep-off turn's snapshot already includes it, so it is not put back. This
+      one is not told.
+  - **A turn that began with keep on is not checked.** If keep is turned on during a keep-off turn, a shell write after
+    that is still put back.
+
+- **Policy.** The switches only narrow what the served memory policy allows. Where memory is not available for the seat
+  (no store binding: class, lesson and instructor seats), there is no group and no write path.
+- **Evaluation surface.** The group lives in the settings dialog, not on the work screen. It shows no score, label or
+  evaluation sentence (SX-01/06/07/59).
+- **Lock timing.** Any message in the task counts, including a stored tool line before the first send.
+
+Tests: `test/task-memory-switches.smoke.mjs` (ledger rules, the real provider on real files, the bundled SDK runtime's
+`canUseTool`), `test/task-memory-switches.test.tsx` (render, posts, lock, mount, style floors).
+
 ## Public skill store (#3418)
 
 [Intent](intents/skill-store.md) INT-ST-01..03. Rows cite keys of [docs/policy/skill-store-policy.md](policy/skill-store-policy.md); a policy value change does not reopen a row.
@@ -9123,8 +10091,22 @@ Custody follows the Epic's design v1 (comment on #3418): the seller's private la
 | REQ-STORE-IDENTITY | An unverified seller (`tier.none`, cap `tier.none.cap_krw`) sees 「휴대폰 본인인증」 in 「내 스토어」. It opens only the Service's own verification page for that session in the browser, and the panel waits until the Service reports the outcome: verified (the seller's tier and cap follow), failed, expired or 「기다리지 않기」. The verified birth date replaces the self-declared year, so a 14–18 seller lands in `tier.minor` and under `age.minor_min` is refused. One person verifies one store account. Only the outcome is stored (no name, phone or birth date). Until the provider contract (#3419) the provider is a sandbox and the page says so. | W `skill-store.test.tsx` · H `skill-store-panel.smoke.mjs` · `skill-store-client.smoke.mjs` · Service `store.test.mjs` identity tests |
 | REQ-STORE-COURSE-BLOCK | A course whose profile does not sell (every minor cohort; any profile with `store.sell: false`) keeps everyone on its seats, and every account marked as coming from it, from listing or selling store skills. 「내 스토어」 then shows 「이 과정에서는 스킬을 팔 수 없어요…」 with no code step and no listing forms; the settlement history stays. Their listed skills are not shown or sold, and buyers who hold one keep running it. Marks come from the account's own seat token or an operator (audited). | W `skill-store.test.tsx` · Service `store.test.mjs` course block test |
 | REQ-STORE-RECEIPT | 「내 스킬」 lists the buyer's purchases (paid and refunded) with amount, state and date, each with 「영수증 보기」. The receipt is the gateway's own page for that payment: the Service reads it from the gateway's record of that order and amount, and the App opens it only when it is an https page. A refund removes the install but keeps its row and receipt. | W `skill-store.test.tsx` · `skill-store-client.smoke.mjs` · Service `store.test.mjs` receipts test |
+| REQ-STORE-EXPORT | #4636 Phase 1 (option B, free skills only; separate from the #4640 store UI): 「내 스킬」 shows 「.md로 내보내기」 on a free install unless the installed version's public layer says `export_allowed: false`, and 「내 스토어」 shows it on each free listing of my own; a paid skill never shows it. The App calls `GET /v1/store/items/:id/export` (account bearer) before any dialog, accepts only an answer for the item it asked for, reduces the suggested `filename` to one plain `.md` name (no folder part, no reserved characters), and writes the `markdown` only to the file picked in the save dialog; a cancelled dialog writes nothing. The Service owns the rule and the text: `{ item_id, version, filename, markdown }` with YAML frontmatter (title, description, version, author, required connections) and the private instructions as the body; allowed only when `price_krw === 0` and the caller is the author or an installer (an installer only while `export_allowed` is not false); a paid item answers 403 `export_not_allowed`, an author-blocked one 403 `export_disabled`, anyone else 403 `export_forbidden`; each decrypt is audited with purpose `export`. The App shows the Service's reason. | W `skill-store.test.tsx` (button only on free installs and own free listings) · `skill-store-client.smoke.mjs` (route, item check, file name, refusals) · `skill-store-panel.smoke.mjs` (Service first, picked file only, refusal writes nothing) · Service `store.test.mjs` Phase 1 free .md export |
 | REQ-STORE-MINOR | A self-declared 14–18 account may install free items only (`minor.buy`), may sell within `tier.minor`, sees its own ledger, and its payout is marked linked adult required (`minor.sell`). The age question appears before the first purchase or sale. | W `skill-store.test.tsx` · Service `store.test.mjs` minors test |
 | REQ-STORE-FRAUD | An order is refused when buyer and seller share a recorded device or network address, and a payment made with a card the seller used is cancelled and never recorded as a sale (`fraud.shared_signal`). A seller's monthly paid total cannot exceed `fraud.seller_monthly_cap_krw`. Reports from `reports.auto_unlist` distinct buyers unlist an item. | Service `store.test.mjs` fraud and report tests |
+
+## Intent to quest (#4283)
+
+Sponsor feedback (TJ, 2026-11-16, Windows): after the learner states an intent, the coach asks about two key questions, then offers 「퀘스트 생성하기」, and the click lists the quest. Reference: demo video v9 scenes `intent` → `native-question` / `native-choice` → `quest-map`. Any work goal, not only the email recipe. Applies to adult personal seats (task workspace; not a lesson, minor seat, instructor surface, "기록 없이 묻기" task, or a seat with the email automation flow, which keeps its own quest). The host owns the state (`questIntake.ts`); the coach only reads a guidance line.
+
+| ID | Acceptance criteria | Implementation / verification |
+|---|---|---|
+| REQ-QUEST-POLICY | The question limit is a served policy value, `ux.quest_intake.max_questions` (default 2, clamped to 0..3). An absent block means on; only `enabled: false` turns it off. | `questIntake.ts` `questIntakePolicy`, `protocol.ts` `UxConfig.quest_intake` · `quest-intake.test.mjs` policy test |
+| REQ-QUEST-ASK | On the first fresh message of a task, the turn carries a model-only guidance line with the questions left: one key question per turn, followed by 「아래에서 골라 주세요.」 and 2–4 numbered suggested answers that the existing reply choices draw (free text stays available through 「직접 입력」); a clear intent may be summarised at once; a one-off request is answered directly and ends the flow. A retry or edited resend records no answer. | `questIntake.ts` `beginTurn`/`afterReply`, `chatPanelProvider.ts` `handleSend` · `quest-intake.test.mjs` · `e2e/task-workspace/quest-intake-native.mjs` |
+| REQ-QUEST-OFFER | The host enforces the limit: once the limit is used, the next turn is told to stop asking, and its reply ends in the offer whatever it says (a host-composed summary of the intent and answers when the coach wrote no 「목표 정리:」 line). The offer card shows the understood goal, 「퀘스트 생성하기」 first and 「그냥 대화하기」; the numbered-answer UI is gone. A learner who types instead of clicking gets an updated summary, never another question. | `questIntake.ts`, `QuestIntake.tsx` `QuestOfferCard` · `quest-intake.test.mjs`, W `quest-intake.test.tsx`, Mac dev host |
+| REQ-QUEST-LIST | 「퀘스트 생성하기」 makes exactly one non-streaming structured call on the coach route with no model id (the Service seat policy picks the model; free seats run Haiku), recorded with its model and reason (`quest_generated`). The answer becomes the existing quest graph with stable ids `step-1`…, in order, step 1 current, drawn in the work canvas (`renderQuestHtml`, quest copy) and in a quest card above the composer; an unusable answer brings the offer back with a retry line and no second call. The conversation then continues on step 1 as the learner's turn (「「<step>」 단계부터 시작할게요.」), and every later turn names the current step. Only the learner's 「「<step>」 완료」 completes a step; the coach's words never change one. The state survives a reload per task. | `questIntake.ts` `startGeneration`/`finishGeneration`/`completeStep`, `chatPanelProvider.ts` `handleQuestIntake`, `automationQuest.ts` `LEARNER_QUEST_COPY` · `quest-intake.test.mjs`, W `quest-intake.test.tsx`, Mac dev host |
+
+Cost per flow: the questions are ordinary coach turns (at most `max_questions` + 1 before the offer), plus one structured call of about 600 input and 400 output tokens; each later turn carries one extra guidance line (about 100 tokens). The per-person cost ceiling of the seat bounds all of it.
 
 ## Studio voice: dictation and read-aloud (hps-voice-policy/1; CGP-VOICE-R-003, R-004, R-012, R-016, R-024, CGP-VOICE-D-003, D-018, CGP-CHAT-R-009)
 
@@ -9142,12 +10124,57 @@ is out of scope and stays unmounted.
 | REQ-CGPV-18 | Failures are said by cause, calmly, with a way on. Service refusals are shown as the Service wrote them (cap `오늘 쓸 수 있는 음성 받아쓰기를 다 썼어요. 글로는 계속 이야기할 수 있어요.` with no retry and no red; busy; too long; minors or kill switch). A clip the Service cannot read, or that held no words, gets `소리가 잘 들리지 않았어요. 다시 말해 볼까요?`. Too short, no microphone, microphone busy, no webm/ogg opus support, network and a provider outage have their own lines. Text typed before dictation is never touched by any failure | `voice-host.smoke.mjs`, `voice-dictation.smoke.mjs`, `voice-ui.test.tsx` |
 | REQ-CGPV-03 | Microphone permission denied (CGP-VOICE-R-003, CGP-VOICE-D-002). A card above the composer says the microphone is not allowed and offers `마이크 설정 열기` (macOS `x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone`, Windows `ms-settings:privacy-microphone`, chosen by the host from the platform; the webview names no URL) and `글로 계속하기`. Pressing it does not try the microphone again and returning to Studio does not retry. A failed handoff says so. Device absence and a busy device are not permission denial | `voice-ui.test.tsx`, `voice-host.smoke.mjs` (`micSettingsUri`), `voice-browser.smoke.mjs` |
 | REQ-CGPV-19 | A clip is audio only in memory (CGP-VOICE-R-016; hiding the window, `pagehide`, a task or seat switch and disposing the panel stop a recording, release the microphone and drop the clip, including a clip still being transcribed (its late answer is ignored, so no retry copy is kept); policy 3; DEC-05). It is never written to a file, a Blob URL, web storage, `globalState` or a log line, by the webview or the host, and Studio emits no telemetry of content. A clip whose transcription failed in a way worth retrying is kept in memory for one retry, dropped on success, dismiss, window close or after ten minutes; a retried transcript is shown with `메시지에 넣기` and `복사` and needs an explicit insert. Not covered here: the Service's own handling (migration 0070 holds metadata only) | `voice-dictation.smoke.mjs` (source scan with planted controls), `voice-host.smoke.mjs` (no log line), `voice-ui.test.tsx` (retry resends the kept clip, recovered text needs a press) |
-| REQ-CGPV-24 | Read-aloud (CGP-VOICE-R-024 half, CGP-CHAT-R-009; policy 1, D1). Each completed assistant answer has `읽어 주기` with the speaker glyph (personal seats: in the answer's action row; classroom seats: beside the speaker's name). It plays only on a press, in Korean (`ko-KR`) on the device's own voice (only an on-device Korean voice is picked; a streaming voice never is), one answer at a time, and the same button stops it. While its answer is read the button is pressed (CGP-CHAT-D-009, CGP-CHAT-D67): `aria-pressed="true"`, `그만 읽기`, a level glyph instead of the speaker and a fill; nothing on it animates in any motion mode; starting another answer releases the first, so at most one button is pressed; forced colours show the pressed state with the system selection pair. Fenced code is not read and `코드는 건너뛰었어요` is announced. No Service call and no network request is made by read-aloud. Without `speechSynthesis` the button is disabled with its reason. Unless read-aloud is served nothing speech-related is looked up or called (no `speechSynthesis.cancel()`). Whether read-aloud is useful needs a real Korean voice check (below) | `voice-read-aloud.smoke.mjs` (network tripwires), `voice-ui.test.tsx`, `voice-mount.test.tsx` (two answers in the real ChatPanel: labels, glyph, `aria-pressed`, one pressed at a time), `voice-browser.smoke.mjs` (real App bundle at 320px, both seats and themes: fill, 44px, 14px, the glyph still under no-preference, OS reduced motion and `data-reduced-motion`, forced colours) |
+| REQ-CGPV-24 | Read-aloud (CGP-VOICE-R-024 half, CGP-CHAT-R-009; policy 1, D1). Each completed assistant answer has `읽어 주기` with the speaker glyph (personal seats: in the answer's action row; classroom seats: beside the speaker's name). It plays only on a press, in Korean (`ko-KR`) on the device's own voice (only an on-device Korean voice is picked; a streaming voice never is), one answer at a time, and the same button stops it. While its answer is read the button is pressed (CGP-CHAT-D-009, CGP-CHAT-D67): `aria-pressed="true"`, `그만 읽기`, a level glyph instead of the speaker and a fill; nothing on it animates in any motion mode; starting another answer releases the first, so at most one button is pressed; forced colours show the pressed state with the system selection pair. Fenced code is not read and `코드는 건너뛰었어요` is announced. No Service call and no network request is made by read-aloud. Without `speechSynthesis` the button is disabled with its reason. Unless read-aloud is served nothing speech-related is looked up or called (no `speechSynthesis.cancel()`). Whether read-aloud is useful needs a real Korean voice check (below)<br>**Korean voice choice (Jay, 2026-11-16).** Taking the first local Korean voice read with Eloquence "Eddy" on Jay's Mac; the measured list is Eddy, Flo, Grandma, Grandpa, Reed, Rocko, Sandy, Shelley and the compact Yuna. The voice is now ranked by its voiceURI, matching the iPhone (#4309): premium, then enhanced, then default quality, where the compact Yuna comes before any other Korean voice (Windows: Microsoft Heami). Eloquence and novelty voices are never chosen and never listed; with only those installed no voice is set and the engine reads with its own Korean default. Among equal voices the system default wins, then list order. A server voice is never chosen.<br>**읽어 주기 목소리 (Jay, 2026-11-16: "고를수있게해주면좋은데").** Where read-aloud is served, the chat settings dialog has a `읽어 주기 목소리` radio group: one row per choosable Korean voice, best first, labelled `고음질` / `향상됨` / `기본`, the best marked `(추천)` and selected until the learner picks another. Each row has `▶ 들어 보기`, which reads `안녕하세요. 이 목소리로 답을 읽어 줄게요.` with that voice through the one read-aloud hub (it stops any reading, obeys 소리 끄기 and the voice disclosure, and the same button reads `그만 듣기` and stops it). The choice is kept per computer (globalState `hypeproofChat.readAloudVoice`, never synced or sent); choosing the 추천 voice stores none, so a better voice downloaded later is used. If the chosen voice is gone the row selects the recommended voice and says `고른 목소리가 없어져서 추천 목소리로 읽어요.`; the next reading uses the recommended voice and says it once per window; the choice is kept. Native radios in a fieldset (arrow keys move the choice; each 들어 보기 names its voice), 44px targets, the caption step.<br>**Diagnostics.** Each change of the picked voice writes one read-only diagnostic line (`[voice] read-aloud voice: <tier> "<name>", <n> Korean voices on this device`, plus a note when the chosen voice is gone), kept for a problem report.<br>**The hint.** On a Mac whose best voice is compact or none, the first reading shows one dismissible hint, `더 자연스러운 한국어 목소리로 읽어 줄 수 있어요…`, with the Spoken Content path. It is recorded per computer and never shown again. Its Korean menu wording is NOT VERIFIED.<br>**Known limits.** Windows: only Heami reaches the app, so there is no hint. Android's ranking and picker are not built yet. | `voice-read-aloud.smoke.mjs` (network tripwires), `voice-ui.test.tsx`, `voice-mount.test.tsx` (two answers in the real ChatPanel: labels, glyph, `aria-pressed`, one pressed at a time), `voice-browser.smoke.mjs` (real App bundle at 320px, both seats and themes: fill, 44px, 14px, the glyph still under no-preference, OS reduced motion and `data-reduced-motion`, forced colours), `read-aloud-voice.smoke.mjs` (ranking with Jay's Mac list and the shared `config/korean-voice-cases.json`, the choice, the list, the preview, the host store), `read-aloud-voice.test.tsx` (the real button and settings row) |
 
 Design tokens only (`voice.css`, `test/design-tokens.smoke.mjs`), stroke icons through the icon set
 (`mic`, `speaker`, `level`; `test/stroke-icons.smoke.mjs`), text at the 14px floor, 44px targets, no overlap and no
 sideways scroll at 320 and 480 px in both seats and both themes. The webview reaches the seam through
-`composerAddon.ts` and `answerExtras.tsx`; `ChatPanel.tsx` names no voice symbol (`pre-voice-text-flow.smoke.mjs`).
+`composerAddon.ts` and `answerExtras.tsx`. #3686 adds a bounded automatic-turn adapter
+at the composer; direct device capture and playback stay outside `ChatPanel.tsx`.
+The queue, timeline, stored message format and host send path remain audio-independent
+(`pre-voice-text-flow.smoke.mjs`).
+
+**#3686 — 기존 데스크톱 자동 음성 대화 (PI#1 · PI#2, VO-04/06/08/25,
+REQ-CGPV-04/17/18/19/24/33).** 기존 Service 프로필이 받아쓰기와 읽기를 모두 허용한
+자리에서 한 번 시작하면 관측한 발화 종료 → 기존 전사 → 일반 입력창 전송/복구 →
+해당 요청의 답변 읽기 → 다음 듣기를 잇는다. 전사·응답·읽기 중에는 캡처를 닫는다.
+받아쓰기 단독은 여전히 편집 후 전송이다. 이미 정책 안내를 확인한 사람에게 추가
+확인을 요구하지 않고 시작 옆에 자동 전송·읽기·중지를 설명한다. 기존 안내가 필요한
+경우에만 해당 모드의 동작을 알린다. 중지/Escape, 숨김, 계정·활동·작업 변경, 거절,
+승인 대기나 별도 초안·첨부 작업은 연쇄를 끝내며 이미 보낸 요청을 취소했다고 하지 않는다.
+학습 자산은 기존 대화의 확정 텍스트/답변이며 오디오를 저장 자산으로 추가하지 않는다.
+`voice-conversation.smoke.mjs`와 `voice-conversation-browser.smoke.mjs`가 합성 오디오의
+실제 Recorder/Analyser, 일반 UI→호스트→디스크 기록, 두 턴·중지·이전 범위 응답을 검증한다.
+한국어 종료 임계값은 임시값이다. 설치 앱·물리 마이크·실제 청취·운영 이용량은 NOT RUN이며,
+이 클라이언트 변경은 운영 플래그·권한·요금·예산을 변경하지 않는다.
+
+### Dictation as its own control; failures by cause, each with one recovery (CGP-VOICE-R-014, R-015, D-010, D-012)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-CGPV-17c | PI#1 / VO-36 / VO-09: dictation (`받아쓰기`) and the voice conversation (`자동 음성 대화 시작`) are separate buttons with their own names, and only one holds the microphone. While one runs the other is disabled and says why, in its accessible name and its tooltip (`받아쓰기, 음성 대화 중에는 받아쓰기를 쓸 수 없어요`; `자동 음성 대화 시작, 받아쓰기가 끝나면 쓸 수 있어요`). The dictation key Alt+Shift+M pressed during a conversation is refused with the same line in the composer's notice slot and never asks for the microphone. | `dictation-recovery.test.tsx` (the refusal by name, tooltip and key; no `getUserMedia`), `voice-conversation-browser.smoke.mjs` (the real App during a live conversation) |
+| REQ-CGPV-18 | PI#1 / CGP-VOICE-018: every failure is said by its cause and offers exactly one recovery action, chosen by the cause (`src/dictationRecovery.ts`), with `닫기` as the quiet way out. `다시 보내기` resends the same clip, only for a failure the host marked retryable, and only while the clip is still in memory. A problem with the clip itself (unreadable or silent, too short, too large, too long) is never resent, even when the host marks it retryable: the same clip would fail the same way and spend hosted transcription again. Such a clip is not kept, and its line offers `다시 말하기`. Policy 3 applies to every seat, minors included: memory only, dropped after transcription, on dismiss, on a task or seat switch, on window hide or after 10 minutes, never on disk. When the copy goes while the line is shown, its `다시 보내기` turns into `다시 말하기` in place. A press under the `다시 보내기` label never opens the microphone: a stale press only updates the label. `다시 말하기` starts a new recording. It is offered for no microphone, microphone busy, too short, too large, too long, unreadable and a recorder failure. `글로 쓰기` closes the line and puts the caret in the composer. It is offered for unsupported, the daily cap, sign-in, voice unavailable and anything unknown. The permission card (REQ-CGPV-03) keeps its settings action. The Service's sentences are shown as written, and the draft is never touched. | `dictation-recovery.test.tsx` (every cause's line and its one action for an adult seat and a minor seat; resend sends the same bytes without reopening the microphone; after 10 minutes resend records instead; 글로 쓰기 focuses the composer; the draft is untouched; for both seats the kept copy is dropped on success, 닫기, a hidden window, pagehide, leaving the chat and 10 minutes, with no storage API, blob URL, webview state or other host message holding the audio); `voice-ui.test.tsx` |
+| DES-CGPV-17 | The button is the `mic` stroke glyph, distinct from the conversation's `level` glyph. Starting is said in words, `마이크를 켜는 중이에요`, with `취소`, which also closes a microphone granted after it. There is no spinner: an unbounded indicator is not allowed and the OS prompt can take any time. While recording: the dot, `듣고 있어요`, the seconds and `취소`, plus a decorative input-level bar. The bar is `aria-hidden` and fed by an `AnalyserNode` on the same stream that is never connected to the speakers. Only the current level is read (no samples kept), and the analyser is disconnected and its context closed when recording ends. Under reduced motion no bar is drawn. Then `글로 바꾸는 중이에요` and `입력창에 넣었어요. 고쳐서 보내세요.`. Every state has words, Esc cancels, and the text box keeps its height across states (within 4px). | `dictation-recovery.test.tsx` (the starting line and its cancel; the bar follows the meter, is flat for silence, is absent under reduced motion; the meter is closed on stop); `voice-browser.smoke.mjs` (the real recorder on an AudioContext stream draws the bar; the text box height idle vs recording vs failure within 4px; 320/480/800, both seats and themes) |
+| DES-CGPV-18 | A failure line in the composer's notice slot, not modal: the `alert` glyph (20px), one sentence at 14px, one recovery action and `닫기`, all 44px. Only too short goes away on its own, after 8 s, and not while focus is inside it. The timer belongs to that line, keyed on its id, so a parent re-render never restarts it, for example while an answer streams. Permission, no-microphone and every other line stay until the learner acts. Placement is the composer's existing notice slot above the text box rather than "under composer" (agent choice, decisions/CGP-VOICE-R-014.md CGP-VOICE-R-014). | `dictation-recovery.test.tsx` (too short gone after 8 s, the no-microphone line stays); `voice-browser.smoke.mjs` (icon 20px, sentence 14px, both buttons 44px, inside the viewport and clear of the composer) |
+
+### Choosing the microphone (CGP-VOICE-R-019, D-015)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-CGPV-23 | PI#1 / VO-29: where dictation is served, the chat's settings dialog has a `마이크` row: the personal dialog, and the lesson-seat dialog reached from the access chip.<br>**Listing.** It lists `enumerateDevices` audio inputs with `시스템 기본값` first. The browser's `default`/`communications` pseudo-entries are dropped. Opening it never calls `getUserMedia`.<br>**Storage.** A pick posts one `setMicInput` with the device id and label. The host keeps it per computer in globalState (`hypeproofChat.micInput`, no record for the default). It reaches the webview config only when set, and is never logged, synced, sent to the Service or put in a problem report.<br>**Recording from it.** Dictation and the voice conversation record with `{ deviceId: { exact } }`. The device is found by its id; if the browser changed the id, by the one device with the same label.<br>**Unplugged.** Nothing records and there is no silent fallback. Dictation shows `선택한 마이크가 연결되어 있지 않아요` with one action, `기본 마이크로 녹음`, which records once with the default. The choice is kept, and the next press asks again. An `OverconstrainedError` or `NotFoundError` on the exact constraint reads the same. The conversation stops with its own line and the same one action, which restarts that session with the default.<br>**Mid-session change.** A change applies to the next recording, and to the conversation's next listening turn in the same session, with the previous tracks stopped. | `mic-input.smoke.mjs` (record, list, resolution, the real recorder and conversation, host source), `mic-input.test.tsx` (adult and minor seats), `mic-input-browser.smoke.mjs` |
+| DES-CGPV-23 | **The row.** A native select named by its legend `마이크`, 44px with 14px text, inside the dialog at 320 / 480 / 800px. The state is in words below it: `받아쓰기와 음성 대화에 쓸 마이크예요.`, `마이크를 한 번 허용하면 이름을 보고 고를 수 있어요.` (before permission, when the browser hides the list), `마이크를 찾을 수 없어요` (none) or `고른 마이크가 연결되어 있지 않아요. ...` (the select shows `연결되지 않은 마이크`). A plug-in event refreshes it.<br>**마이크 시험** (44px). It runs only on an explicit press, behind the voice disclosure and the microphone explainer. It listens to the chosen microphone for at most 5 s (a 5000 ms timer) and shows the real input level as a decorative bar (`aria-hidden`, none under reduced motion). It then says `소리가 들려요.` or `소리가 들리지 않았어요. ...`.<br>**Nothing kept.** Nothing is recorded, sent or kept: the tracks are stopped and the context closed on the end, on `시험 멈추기`, on the dialog closing and on a hide. HC themes and forced colours keep edges and ink. | `mic-input.test.tsx`, `mic-input-browser.smoke.mjs` (geometry, the real AudioContext stream, HC and forced colours), the style smokes |
+
+Not covered: real microphones, and whether webview device ids stay stable across a restart and an upgrade on a Windows class laptop and a Mac. This is part of the real-device check (#3626), NOT RUN. Agent choices: decisions/CGP-VOICE-R-019.md CGP-VOICE-R-019.
+
+### Push-to-talk in the voice conversation (CGP-VOICE-R-026, R-027)
+
+| ID | Requirement and acceptance | Evidence |
+|---|---|---|
+| REQ-CGPV-38 | PI#1 / VO-08: the shipped voice conversation (`VoiceConversationControl`) offers an optional `누르고 말하기` mode.<br>**Choosing it.** A native checkbox on a 44px label. The choice is kept per computer in globalState `hypeproofChat.voiceConversationMode`, the same store as the microphone choice. It reaches the webview config only when push-to-talk was chosen. A running session keeps its mode (`다음 대화부터 바뀌어요`).<br>**The default.** Automatic end of speech stays the default for every seat, minors included (Jay, 2026-11-14).<br>**A session.** It starts with the microphone closed (`ready`). Holding the button, or Space while the button has focus, opens it for one turn; the release ends and sends that turn.<br>**What ends a hold.** A release anywhere (pointer capture and a window listener), Space up, the window losing focus, or a hide (which stops the session). None of these leaves the microphone open.<br>**Rules inside a turn.** Detected silence never ends a held turn. After the answer is read, the microphone stays closed until the next hold.<br>**Retries.** A hold too short (`너무 짧게 들렸어요…`) or too long (`한 번에 1분 안으로…`) is a retry, never the end of the session.<br>**Space and the text box.** Space in the text box is an ordinary space. On the hold button it is consumed, so no space reaches any field.<br>**Keyboard and assistive technology (agent choice).** Enter, or an assistive-technology click, toggles: the first press starts, the second sends, and `aria-pressed` reflects it. Focus leaving the button ends a Space or toggle hold, and Space repeats after that are swallowed until keyup.<br>**pointercancel (agent choice).** It discards the turn: closed, nothing sent, no extra line.<br>**Not built.** The Chalk class default; nothing serves it. | `voice-ptt.smoke.mjs` (the real VoiceConversation), `voice-conversation-browser.smoke.mjs` (the real App) |
+| REQ-CGPV-39 | PI#5 / VO-08: when the endpoint detector (`observeVoiceEndpoint`) cannot start, the automatic session switches to push-to-talk for that session only and says `자동 말끝 감지를 쓸 수 없어 눌러서 말하기로 바꿨어요` in its status line. It never sits in `듣고 있어요` without endpointing, and the microphone it opened is closed. The stored mode is not written; the next ordinary start is automatic again. | `voice-ptt.smoke.mjs`, `voice-conversation-browser.smoke.mjs` (a failing analyser in the real App; no `setVoiceConversationMode` post) |
+| DES-CGPV-38 | The hold button is at least 64px and reads `누르고 말하기`. Pressed is inset with `듣고 있어요` and `aria-pressed`, never colour alone, and nothing animates. Forced colours use ButtonText, and Highlight when pressed. The group is named `음성 대화` in push-to-talk and `자동 음성 대화` in automatic mode (unchanged). | `voice-conversation-browser.smoke.mjs`, the style smokes |
+
+Not covered: real microphones and a real-device hold on Windows and macOS (#3626): NOT RUN. Agent choices: decisions/CGP-VOICE-R-026.md.
 
 Not covered, by design: real-device behaviour. This row set is synthetic and headless; nothing is on for any seat
 (Service flags default off) and nothing was run in the installed app. The microphone core patch (DEC-03) and
@@ -9166,15 +10193,46 @@ commands: [native preview](../apps/studio-native/README.md). Signed iOS/Mac
 0.1.1 (2.1) is the separately observed TestFlight baseline; newer reflection and
 voice changes need their own package/device evidence.
 
+Android response Stop (#3997): MADR-02/03/04 and MPER-04 apply while the turn POST is still waiting: an accessible
+Stop remains available, halts voice continuation and confirms the same request's
+server registration before cancellation. Original words, drafts and request IDs
+survive unconfirmed cancellation; late replies cannot restart voice or overwrite
+confirmed cancellation. See the [Android contract](requirements/mobile-growth-roadmap.md#android-in-flight-response-stop--studio-3997).
+
 `ST-REQ-MOBILE-VOICE` / MVOICE-01–05 in the [mobile roadmap](requirements/mobile-growth-roadmap.md#native-voice-client-slice--3687)
 extend expression with project-bound editable dictation and consented final-text
 auto-send/read-aloud. System on-device recognition is required with no cloud
 recognizer fallback. Next-turn recording originally required a visible tap;
-MFR-03 below supersedes that step within a deliberately started foreground voice
-session. Stop, background,
+MVOICE-02/03 and MFR-03 below supersede that step within a deliberately started
+foreground voice session on iPhone and Android. Android personal questions and
+local notebooks share the controller, use native recognizer completion, and bind
+continuation to the initiating credential, request and final TTS utterance. Stop, background,
 permission denial and expired access preserve text and fence late callbacks.
+When an automatic Android voice turn is refused, stopping its continuation must
+retain the existing Service error explanation instead of replacing it with a
+generic voice-wait message. The submitted words and request identity remain
+recoverable; no reply playback, resumed capture or automatic replay follows (#3971).
 The shared Service owns policy/admission. Core/native fixtures do not establish
 physical Korean ASR, five-turn acceptance or a human growth outcome.
+
+On iPhone, reply playback selects the highest known quality among installed
+exact `ko-KR` standard-purpose voices, with stable equal-quality ties (#4307).
+Automatic selection excludes novelty/character and personal voices. Premium precedes
+enhanced, then default; unsupported future quality values use the conservative
+fallback. Active assistive-technology settings take precedence through Apple's
+utterance option. The requested voice is not proof of the effective accessibility
+voice or perceived naturalness. Missing Korean assets keep the existing text
+fallback; this does not add a cloud voice provider or change Stop/continuation.
+
+On iPhone, both dictation and voice-conversation controls expose the full 44×44pt
+label as a touch target, including the padding outside the icon (#4259). A single
+touch in that padding must start the same guarded action. Existing draft-only
+dictation, explicit conversation start, reply continuation and Stop semantics
+remain unchanged; a layout frame alone is not evidence of a usable target.
+The login pill similarly includes its visible padding inside the actionable label
+(#4236). Its existing account-storage readiness guard and login flow remain intact.
+One touch inside the pill must start login; input reliability is checked separately
+from credential exchange and authenticated account adoption.
 
 ### Native iPhone credential continuity — MIRS-01
 
@@ -9191,6 +10249,14 @@ and [journey verification](testing/native-mobile-growth.md). This is source work
 actual provider sign-in, physical audio and distributed-package acceptance must
 be reported separately. Existing desktop execution remains unchanged.
 
+Studio #4093 makes personal-question readiness independent of desktop-list
+latency, preserves drafts through bounded read failures, and keeps cancellation
+eligible for ordinary recovery. Empty speech results preserve earlier recognized
+words; bounded automatic recapture never sends an empty turn, and Stop cancels
+pending continuation. Verified callback expiry is tested separately from network
+failure. These additions refine MFR-01–05 and retain the same account, outbox and
+existing desktop contracts; native and physical evidence remain separate.
+
 Every escaped user failure follows the same delivery loop: retain the observed
 version and failure (or mark the installed version unknown), add its requirement
 and release-casebook scenario, reproduce the failed boundary, fix it, run the
@@ -9198,6 +10264,18 @@ exact-source native journeys, distribute a verified test candidate, and record
 the installed retest separately. Missing, skipped or failed required journeys
 cannot pass the native gate. Compilation, simulator, uploaded package, tester
 availability and actual device behavior remain distinct states throughout.
+
+### Continue after an account question — Studio #4236
+
+`ST-REQ-ACCOUNT-QUESTION-ENTRY` / MENT-01–03 keeps the existing iOS, Android and
+desktop question flow open after a confirmed answer. “다음 질문 보기” explicitly
+reads the next card once; answering never starts that read automatically. Starting
+choices appear after a successful empty read, while uncertain answers and failed
+reads retain recovery without replaying a POST. Closing or returning to the existing
+conversation preserves its draft and account/session boundaries. See
+[account question requirements](requirements/mobile-growth-roadmap.md#account-question-entry--4111)
+and [MENT-T01/T02 verification](testing/native-mobile-growth.md#account-question-entry-verification--4111).
+Source, controlled native UI and installed/live-account results remain separate.
 
 ### Correlated iPhone testing delivery — MTF-01
 
@@ -9283,3 +10361,239 @@ pins and cap, host against a recording Service: flag and sign-in gates, nothing 
 consent gate, upload bytes, copy, revoke, share.json, bad link, error lines). The served page's 0 third-party requests
 and CSP are proven in hypeproof-service `test/show-links.test.mjs` in headless Chromium. Not covered: the installed
 Electron app and a deployed Service; both are NOT RUN in this slice.
+
+## Compact coach layout: `ux.coach_layout` (REQ-STUDIO-COACH-LAYOUT-COMPACT)
+
+`REQ-STUDIO-COACH-LAYOUT-COMPACT` (2026-11-12; instructor feedback from a dental-seminar test on a 761px-tall
+window, where the conversation area was left at 24px by the chrome above and below it). The served profile may carry
+`ux.coach_layout: 'compact'`. That one value turns on everything below; an absent field or any other value draws exactly
+today's layout (same DOM, same classes, the static `ChipRack`), and the instructor console never takes it. The gate is
+`data-coach-layout="compact"` on the shell root (CSS: the closing block of `chatDetails.css`, every rule scoped under it) plus one
+`compactLayout` flag in `ChatPanel`; the running-process card reads the same field in `App.tsx`. No host change.
+
+- **Chrome.** The mission header is one wrapping row; a collapsed lesson card, the model row, the collapsed access card
+  and (classroom seats) the composer lose padding and stacked rows. Every control keeps the learner's 44px floor
+  (`--hp-control-min`); only padding, margins and rows shrink.
+- **Composer footer.** The model control (the "모델" select and its "선생님이 정한 설정이에요" note) is not drawn at all
+  (class owner decision 2026-11-15, replacing the earlier "note stays visually hidden"). The model control inside the
+  settings sheet is unchanged. The collapsed
+  "이용권 · 사용량" panel (`AccessControl`) is not drawn in the footer on ANY activity (instructor decision 2026-11-13,
+  replacing the earlier "only where the header chip carries it"); it stays in the gear dialog next to "AI가 할 수 있는 일".
+  The one exception is a funding choice the learner must make before sending (`requiresFundingSelection`): that blocks
+  sending, so the footer panel and its "이용권을 선택해 주세요" summary stay. Limit errors and notices are separate
+  messages and are unchanged. The automation seat's summary says "대화 설정" when the panel is not inside it.
+- **Changed-page card and "AI가 한 일".** Neither the "이번 답에서 바뀐 페이지" card (`PageCard`, with its version label
+  and check status) nor the "AI가 한 일" panel (`TaskActivity`) is drawn (class owner decision 2026-11-15: jargon for a
+  non-developer learner). The "이번 요청 동안 바뀐 파일 N개" block with "모두 되돌리기 / 이대로 둘게요" and the
+  preview-server row are unchanged. Covered by `test/coach-layout-compact.test.tsx`; the standard layout's page card
+  markup is pinned by `test/fixtures/coach-layout-head-page-card.html`.
+- **Command approval (위험한 명령).** Only a prompt whose heading would read "코치가 위험한 명령을 실행하려고 해요"
+  (`purpose: 'destructive'`) changes. Title: `이 명령을 실행할까요?`. The fixed "되돌릴 수 없어요" line becomes one small
+  line (`.hps-command-warning-compact`, caption size) in the same slot. The prompt carries no reason code (the classifier
+  answers yes or no), so `compactDestructiveNote(command)` picks the sentence from the command's shape: a download piped
+  into a shell: "내려받은 것을 바로 실행하는 경우 내용을 확인할 수 없어 위험할 수 있습니다."; a delete/move/overwrite verb or
+  redirect: "파일을 지우거나 옮기거나 덮어쓰는 경우 되돌리기 어려워 위험할 수 있습니다."; several commands joined (`&&`, `;`,
+  `|`): "여러 명령을 이어 붙인 경우 그중에 파일을 지우거나 덮어쓰는 명령이 섞여 있으면 위험할 수 있습니다."; otherwise
+  "파일을 지우거나 덮어쓰는 명령이면 되돌리기 어려울 수 있습니다." The command, the 거절/허락 buttons, the deny-first focus, the
+  classifier and the approval flow are untouched; the outward and ordinary prompts keep their headings. The webview reads
+  `coach_layout` from the served profile itself, so no host change.
+- **Running processes.** One row per card: title, address (a shell shows its folder), and the 끄기/멈추기 button. The
+  "실행 중인 것" heading, the "보여 주는 곳" line, the "켜 두어요" note and the state word are not drawn; the heading and
+  state word stay for screen readers.
+- **Rail panels.** "이 수업에서 AI가 할 수 있는 일" (CGP-AGENT-R-003) and the "자료 N개" card
+  (REQ-STUDIO-ACTIVITY-MATERIALS) are no longer drawn above the conversation. The capabilities card is the first block in
+  the settings dialog, and the header gear opens that in-panel dialog on a classroom seat too (it used to open the app's
+  settings editor); the dialog's "앱 설정 열기" reaches it. The 자료 actions move into the composer's "+" menu as
+  "파일 넣기" and "주소 넣기 (https)", which post the rail card's own messages (`materialAddFile`, `materialAddUrl`);
+  the host-side behaviour, checks and refusal text are unchanged. The list shows as small tags directly above the
+  composer; pressing a tag puts it in or takes it out of the next question (`aria-pressed`), × removes a removable
+  item, nothing is pre-selected, and only selected items are sent ("고른 자료만 다음 질문과 함께 AI에게 보내요").
+- **Next steps.** A reply that ENDS with a line of exactly `다음에 해볼 만한 것` (optional trailing `:`) followed by one
+  to three lines each starting `→ ` is a block. Each step is trimmed, 1 to 60 characters, with no control or format
+  character, none of `<>` and the backtick, no `http`, no markdown link; anything else (text after the block, a fourth step,
+  a bad step) leaves the text as ordinary prose. A matched block is cut out of the bubble, also while it streams in (from a
+  complete header line on, while every non-empty line after it starts with `→`). Under the latest spoken answer, not while
+  streaming, the steps are single-line pills under a muted caption; a press fills the composer like any chip and never
+  sends. A latest reply with a block shows these and not the static follow-up chips; without one, the static chips behave
+  as before. Coach text never disappears without a chip for it: the block is cut only from the answer whose steps are drawn
+  as chips (not an older answer, not after an error or a stopped turn whose last line may be cut off, not while the
+  project-ideas offer holds the slot, and not when nothing else would be left of the bubble). The format-character check
+  applies to the block's own lines, not the body; an unclosed fence (3 or more backticks or tildes) hides a block inside
+  it; a step with `**`, `__` or a leading `www.` is refused.
+- **자료 menu.** The two "+" menu entries are offered only once the host has answered with its list (a press would
+  otherwise show nothing). The address form closes only on the answer to its own request and returns focus to the "+"
+  button or the text box.
+- **Evidence.** Parser: `test/next-steps-parser.test.tsx`. Gate on and off, tags, "+" menu, settings dialog, footer reason and usage panel,
+  next steps, running-process markup: `test/coach-layout-compact.test.tsx`; command-approval wording on and off: `test/command-approval.test.tsx`. Not covered: real-app pixel heights at 761px (run in the
+  installed app), and the Service serving the field (hypeproof-service).
+
+
+### Android question-first local draft — Studio #3946
+
+MPER-01/03/04 and MREF-05 apply before Android login too: the existing
+question screen exposes an editable, device-local draft and dictation immediately.
+Cancel, failed login and relaunch preserve it. Only successful explicit login can
+copy it into an empty account draft without an outstanding turn; a collision keeps
+both copies and offers explicit restore after the account composer is cleared.
+An eligible restore remains the same touch target while ordinary focus or saved-state
+updates occur during the person's single tap (Studio #4190); eligibility is still
+rechecked by the current account model. Persist the account copy before clearing the guest file. Neither login nor restore
+sends a turn. History and account settings remain secondary, while the native
+composer and normal user/assistant hierarchy support system theme, font scaling
+and the software keyboard. This follows **Human judgment stays visible** and
+**Minimum necessary intervention**: writing is available first and sending remains
+the person's choice. See the existing [mobile checks](testing/native-mobile-growth.md).
+
+### iOS product feedback — internal team first
+
+ST-REQ-NATIVE-MOBILE: settings must expose a feedback form before and after login.
+Keep guest and account drafts separate on the device. Send only explicitly entered
+text, optional contact and disclosed app/OS versions after confirmation to the
+existing support endpoint. Show an actual `report_id` as an operations receipt,
+never as proof of a GitHub issue or completed fix. Persist uncertain state before
+sending; interrupted requests must not replay on reopen. Preserve text and allow
+export, including when receipt persistence fails. Do not overwrite unreadable
+storage. This is the first internal feedback slice; issue synchronization, push
+updates and reporter verification remain follow-up work.
+The input limit is 5,000 UTF-16 units for text and 200 for contact; show the
+current counts and explain that emoji can consume multiple units. Input rejection
+and failure to persist the pre-send state must have distinct guidance.
+
+### Visible iOS account entry
+
+ST-REQ-NATIVE-MOBILE: settings must show signed-in or guest state and the
+locally authenticated account ID when available. Guest settings offer Login using
+the existing device sign-in flow after settings dismissal. Never send the account
+ID to the conversational model just to answer an account question.
+
+### Internal request triage — MTR-06–08
+
+The signed-in iOS request detail exposes current classification, assignee,
+priority, next action and immutable change history. Changes require server
+operator authority, an explicit confirmation and durable account-isolated drafts.
+Unknown delivery never permits a new-key replay; definitive stale revisions
+require refresh and explicit rebase. This is internal triage, not completed
+delivery or reporter resolution. Canonical requirements and test cases are in
+`mobile-growth-roadmap.md` and `testing/native-mobile-growth.md` (MTR-06–08,
+MTR-T04–05). Production policy and real-device evidence remain separate gates.
+
+## iPhone internal GitHub association evidence (#4349)
+
+MTR-09/10/11 require operator-authorized existing-issue association from request
+detail, verified provider metadata with canonical repository URLs, complete optional
+PR/SHA/CI run-attempt evidence, ordered history and verification timestamps.
+Association is an operator assertion, not provider-proven issue/PR causality.
+CI never implies TestFlight availability, device installation or reporter acceptance.
+Edits and uncertain mutation keys stay account-scoped and durable; only explicit
+confirmation sends. Cancellation, read-only access and failed storage send nothing.
+Core and native UI controls belong to the mobile roadmap/testing contract.
+
+
+### Native conversation status simplification — 2026-11-18
+
+Under `ST-REQ-NATIVE-MOBILE` / `ST-INT-NATIVE`, Jay requested removal of the
+completed personal-message saved caption, routine same-account explanation, and
+main-conversation syncing spinner. Preserve background synchronization and all
+actionable error, retry, logout, pending-send and unsent-draft warnings. Settings
+may still indicate an in-progress refresh. The intent is to keep attention on
+the conversation while retaining information needed for user judgment.
+Local outbox status likewise says only pending transmission; it does not repeat
+the device-storage explanation.
+
+## iPhone request delivery evidence (#4364)
+
+The request detail provides a read-only delivery record with exact build,
+observation freshness, instructions and history (MTR-12–14). A valid group
+observation cannot imply personal invitation acceptance, installation or
+resolution. Unsupported or inaccessible server capability stays explicitly
+unverified, and account changes remove prior records. No new operator or
+reporter mutation is exposed by this screen.
+
+
+## iPhone reporter outcome confirmation (#4366)
+
+MTR-15–17 adds an explicit reporter-only result flow from request detail,
+separate from read-only delivery evidence. Exact build choice, required reopen
+reason, cancel-before-send, protected drafts, uncertain same-key recovery,
+and refreshed revisions preserve human judgment and prevent duplicate results.
+After a saved receipt, an automatic read updates current history. Failed reads
+preserve the receipt and label the older snapshot instead of presenting it as
+the latest result; they never resend the result.
+History is explicitly self-reported; server capability failures remain visible.
+### Durable retry touch target — 2026-11-18
+
+A saved local request's explicit retry action must expose at least a 44pt touch
+area. A single activation retries the preserved request identity and words;
+restart and background history reads must not create an automatic replay.
+This applies the existing native touch-target contract to the outbox action.
+An ordinary background history read must not disable this explicit action.
+One activation during the read queues the existing request identity; only that
+intent may dispatch after reconciliation, with the existing account, selection,
+logout and stop fences. A second activation cannot enqueue another send.
+
+
+## iPhone team notification inbox (#4368)
+
+MTR-18–21 adds a permission-independent team inbox, explicit product/request
+notification preferences, and server-authorized cold/warm push destinations.
+Uncertain subscription outcomes never replay automatically. Existing question
+and approval registration remains independent of internal-product entitlement.
+Notification entry preserves current drafts and does not switch accounts or
+replace an occupied composition screen. Discussion labels are descriptive.
+
+
+## iPhone explicit question and reply authoring (#4370)
+
+Members choose whether their text is a discussion, question or reply. A reply
+identifies the request or selected comment; labels describe the posted event
+without deciding whether a question is answered or a problem resolved.
+Uncertain drafts keep their exact pre-upgrade payload and transmission key.
+A definitive missing-target rejection permits an explicit new choice; unknown
+results never automatically change schema or resend. Authoring support is
+discovered separately from push permission and notification capability.
+
+
+## iPhone current GitHub observations (#4373)
+
+The existing request GitHub screen links to readonly current observations while
+preserving the association draft. Historical linkage evidence remains explicitly
+historical. Display checked time, expiry, source mismatch and provider failure;
+never infer build availability or resolution. See MTR-25–27 in
+[mobile growth requirements](requirements/mobile-growth-roadmap.md).
+
+
+## iPhone related requests (#4375)
+
+Related-request navigation and explicit operator link/unlink use existing product
+membership and account drafts. Every change previews target/action/reason; unknown
+outcomes retain the same mutation. Related originals remain independent. See
+MTR-28–30 in [mobile growth requirements](requirements/mobile-growth-roadmap.md).
+
+
+## iPhone hidden retained content (#4377)
+
+Expired server content remains navigable through minimal request and build
+identity. Logical hiding and completed physical cleanup have different labels.
+Fresh authoritative receipts scrub acknowledged copies; unknown sends keep their
+words and stable keys. See MTR-31–33 in
+[mobile growth requirements](requirements/mobile-growth-roadmap.md).
+
+
+## iPhone author text revisions (#4379)
+
+Members read original and current request/comment text separately, with server
+byline/time and explicit revision history. Only the original author confirms an
+edit. Latest posted questions are visible independently of comment pagination;
+no answer/resolution judgment is inferred. See MTR-34–36 in
+[mobile growth requirements](requirements/mobile-growth-roadmap.md).
+
+
+## iPhone explicit public summaries (#4381)
+
+Internal members can explicitly sign in to Lab and preview a separately authored
+public summary for the product's configured repository. Submission reuses Intake
+and may publish immediately under existing policy. Unknown results retain the
+original approval/key; existing verified issue and board/association states remain
+separate. Only current operators may associate the published issue with an
+internal request. Implementation evidence and installed-device acceptance are
+tracked separately; see MTR-37–39 in the mobile growth roadmap.

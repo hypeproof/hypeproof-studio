@@ -44,6 +44,51 @@ M3 user test: a cohort participant shares deliberately, receives peer feedback, 
 
 ## Delivery boundaries
 
+### Account question entry — #4111
+
+Owner: jayleekr. Extend the existing native and desktop products under #3767;
+account identity is not membership, and observations of usage are not evidence of human growth.
+
+| ID | Required behavior | Evidence boundary |
+|---|---|---|
+| MENT-01 | Greet the current signed-in account using its verified Service display name; omit an unknown name. Clear the greeting and private cards on account/session changes without discarding conversation drafts. | MENT-T01/T02, two-account and delayed-response controls. |
+| MENT-02 | Present existing account questions and eligible approval requests through their respective Service contracts. A question choice never becomes a GitHub approval. Existing notebook, classroom and desktop work stay intact. | MENT-T01/T02 and existing MAI controls. |
+| MENT-03 | A deliberate focus selection may request one question. Persist its immutable intent before POST, retain it across unknown outcomes, and validate the matching source/revision receipt before clearing it. Refresh/restart never creates an AI turn or approval. | MENT-T03, actual transport plus persistence failure/restart controls. |
+| MENT-04 | Content-free usage observations require explicit optional consent; refusal leaves question and approval use available. Keep account-bound immutable event IDs, bounded queues and safe retry. Never collect raw audio, transcript, question/answer text, credentials or arbitrary analytics properties. | MENT-T04, opt-out/race/identity/replay controls; installed emission separately. |
+| MENT-05 | Optional push notifications use the current device registration and a generic notice. Opening one reauthenticates and fetches current authorized data; no action in a notification approves or sends a question. Revocation, invalid tokens, unknown provider results and retry limits are explicit. | MENT-T05; provider acceptance and actual device receipt are separate. |
+| MENT-06 | Source, controlled UI/HTTP, installed platform, live account/provider delivery and human acceptance are reported separately. Failed login, stale pending work and voice re-listening remain release blockers for the affected path. | MENT-T06 and existing M1/MAI release gates. |
+
+One visible question, optional short choices and an always-available conversation entry keep the
+screen focused. Philosophy informs perspective-taking and reflection; it does not become a forced
+identity questionnaire or a numeric score of a person. The same existing desktop is used when a
+chosen idea needs files, tools and a software outcome. Quiet cached-history refresh continues
+reconciliation without transient progress in an already ready conversation; initial/manual loading
+and errors remain visible. This does not change send authority, request IDs or polling.
+
+Under #4236, a confirmed question-answer receipt offers an explicit “다음 질문 보기”
+action in the existing iOS, Android and desktop surfaces. It performs one card GET
+only after a tap. An empty result keeps the existing available starting choices and
+the route back to the conversation; Close/Stop remain voluntary. An uncertain answer
+or a failed read must not appear as confirmed success or replay an answer, trigger,
+AI turn or approval. Account/session fences and the original conversation draft remain intact.
+
+The client requires Service `team-product-api` line `1` in the shared release
+dependency ledger. That line proves compatible source, not enabled operation:
+0091/0092 schema, team-event/push flags, verified membership and provider readiness
+must be checked separately before activating the corresponding experience.
+Starting choices require current-account capability metadata. Missing, stale or
+rejected metadata hides those choices and blocks trigger submission while keeping
+pending intent and normal conversation intact. Capability availability is separate
+from optional measurement consent: declining measurement does not disable questions.
+Notification permission is also a separate explicit choice. An unconfigured
+provider remains visibly unavailable; a late permission/token callback after
+logout or disable cannot register for the previous account.
+The existing TestFlight environment defaults push configuration off. Enabling it
+requires a matching App Store distribution profile with production APNs; the
+exported signed app must carry the expected app/team entitlements and enabled
+configuration before upload. Qualification preserves the existing candidate/run
+gate and upload receipt and does not prove provider acceptance or device receipt.
+
 The existing Mac desktop is the sole desktop product. The previous Catalyst preview is superseded and no longer built or uploaded; its local data is preserved. Mobile parity means the essential user outcomes, not replicating a desktop IDE on a phone. Foundry owns versioned execution and verification; existing platform CI and release engines remain the executors. Keep Foundry/policy/adapter/product versions distinct. READY, merged, signed, uploaded, available to testers, installed and user-accepted are separate states.
 
 Foundry's active Ubuntu control plane and registered desktop runner are owned by another session. Do not take over that session, change its pins or relabel its runs as mobile development. Mobile registration/adapter admission is a tracked prerequisite. Signing keys remain in the release environment, outside model workspaces.
@@ -127,18 +172,40 @@ The interaction target below incorporates the 2026-11-12 correction in MFR-03:
 one deliberate start, automatic turn boundaries and an always-available stop.
 Earlier requirements for a separate voice confirmation sheet, manual end-speech
 or a next-turn tap are superseded. The current iPhone account-conversation source
-implements that target. The iPhone legacy notebook also uses the shared automatic
-voice controls but still needs verification against these revised cases. Android
-retains manual controls and needs alignment under #3687. Neither platform is
-accepted from this document or source presence alone.
+implements that target. Automatic conversation belongs to the account question
+screen on each platform. Under Studio #3985, the secondary device notebook retains
+local on-device dictation and editable records, without an independent anonymous
+AI connection or automatic conversation. The Android account candidate in
+#3733/#3735 uses the shared automatic controller. Physical five-turn Korean voice
+acceptance remains open under #3687; source and synthetic controls do not establish it.
 
 | ID | Requirement | Verification boundary |
 |---|---|---|
 | MVOICE-01 | Dictation appends a Korean transcript to the selected project's editable draft and never automatically sends or confirms intent. | Native control/persistence regressions; actual Korean ASR separately.  MVOICE-T01. |
 | MVOICE-02 | A deliberate conversation-microphone action starts the foreground interaction after required OS permissions and existing AI/storage consent. Explain auto-send and read-aloud in the interface without a recurring app confirmation sheet. Unsent draft, expired access and changed account/conversation block auto-send. | Native permission/expiry/draft tests and generation-token checks; iPhone also MFR-T03. MVOICE-T02. |
-| MVOICE-03 | Stable speech plus acoustic silence finalizes one transcript through existing Service admission. After its matching reply is read, the still-active foreground conversation resumes listening without an end-speech or next-turn tap. Stop or an invalidated session prevents reopening. | State/duplicate callback and matching-reply regressions; five spoken turns on each physical platform remain required. MVOICE-T03. |
+| MVOICE-03 | Stable speech plus acoustic silence finalizes one transcript through existing Service admission. After its matching reply is read, the still-active foreground conversation resumes listening without an end-speech or next-turn tap. Stop or an invalidated session prevents reopening. iPhone replies request the highest known installed standard-purpose Korean voice quality with stable ties, excluding novelty/personal defaults and respecting active assistive-technology settings. | State/duplicate callback and matching-reply regressions; five spoken turns on each physical platform remain required. MVOICE-T03. |
 | MVOICE-04 | Stop, background, project change, audio interruption and late permission callbacks release/fence microphone, playback and pending client work. Partial words remain recoverable. | Native lifecycle/permission tests plus physical interruption check.  MVOICE-T04. |
 | MVOICE-05 | Require platform on-device recognition; no network recognizer fallback or paid voice API. Missing engine, permission, voice or network keeps text usable. | Capability/error paths and source review; offline physical Korean recognition is not inferred from a simulator.  MVOICE-T05. |
+
+### Installed Korean reply voice — Studio #4307
+
+MVOICE-03/05 refine the existing iPhone playback path: choose among installed
+exact `ko-KR` standard-purpose voices by known quality, premium before enhanced before default,
+preserving catalog order for equal-quality choices. Unknown quality values are
+conservative fallbacks. Exclude novelty/character and personal voices from this
+automatic assistant default; do not request personal-voice authorization. Do not
+assume that enhanced or premium assets are present,
+force a download, change speech rate, or introduce hosted synthesis.
+
+Use the platform option that lets active assistive-technology settings take
+precedence. The app's requested voice and the effective accessibility voice are
+different observations; arbitrary Siri or system voice preferences are not inferred.
+Missing Korean voices retain the existing usable text/error path. Utterance/turn
+identity, Stop, lifecycle/account eligibility and next capture remain governed by
+MVOICE-03/04. This supports minimum necessary intervention while the person
+expresses their thoughts; a higher voice quality enum does not establish easier
+reflection, natural speech or a human growth outcome. Barge-in remains separate
+under #4300 and the parent #898.
 
 Interaction: '말로 적기' keeps text for review and explicit Send. A deliberate
 conversation-microphone action starts automatic listening, finalization and
@@ -149,6 +216,33 @@ background requires a new deliberate start. Keyboard use remains available
 outside capture. A failed or cancelled service reply preserves the already saved
 human message; it is not automatically replayed. Silence without words cannot
 send a turn.
+
+For iPhone playback continuation (#4024), already granted OS permissions do not
+require another permission-request round trip. Show the active listening,
+finalizing, waiting or playback phase; if a concurrent draft or unavailable
+conversation blocks the next capture, explain it and preserve the words. A
+bounded memory-only enum/timing record can be deliberately shared for diagnosis;
+it contains no audio, conversation content, identity or credentials. Actual OS
+playback callbacks, synthetic next capture and physical Korean continuation are
+separate evidence; this hardening alone does not establish the incident's cause.
+
+For iPhone microphone routing (#4107), admit Bluetooth HFP inputs alongside the
+system-selected built-in or wired microphone without forcing a preferred port.
+Keep capture in its preparing phase until an active input has a valid format and
+the audio engine has started. Missing input is not empty recognition: stop safely,
+preserve words and offer text recovery. Playback still runs with capture off.
+The manual diagnostic record may include only a route category, never a device
+name or identifier. Built-in, wired and HFP capture/playback/capture, disconnect
+and Stop require separate physical acceptance; simulator speech is not that proof.
+
+Conversation settings use an explicitly presented native sheet. Opening it,
+closing it or swiping it away must not stop an active voice turn. Refresh and
+Logout explicitly dismiss settings even when a history read changes state;
+Logout records its accepted intent immediately. Context, notebook, privacy and
+export destinations open once after settings has dismissed, with current account
+guards rechecked. Actions have at least 44pt targets and settings remain scrollable
+at larger text sizes. This preserves the existing voice/sync acceptance, including
+the requirement that settings has actually closed before the next voice tap.
 
 Capture is bounded (iOS 30 seconds, Android 60 seconds) with finalization timeouts.
 No raw audio is written to files or uploaded by the app. Optional self-listening
@@ -219,6 +313,119 @@ An example path is: install and use the same account → “요즘 어떤 일에
 
 Delivery: Studio #3725 is the bounded iPhone/existing-desktop slice, under #3690. Service reflection-api@1 and migration 0073 are release prerequisites. Input uses recent conversation (20 messages / 24,000 UTF-16 units), not an inferred permanent personality. The display shows the latest 80 messages; account export retains older rows. New free-account entitlement, Android account sync, scheduled push questions, approved durable personal context and an automatic Foundry handoff remain follow-up work; existing local notebooks remain available. The broader iOS/Android goal is unchanged.
 
+Under MPER-03/04 and MIRS-01, an explicit iPhone logout remains available during
+background history synchronization. It waits for the existing credential/read
+operation without cancelling one-use token rotation, then revokes the same
+account/session once using its current credentials. Pending logout blocks new
+edits and execution, takes precedence over an in-memory queued Send, and retains
+the durable request ID and words in that account's cache. Stale callbacks cannot
+clear a newer account. The app shows pending status until confirmation; an
+uncertain revoke retains the account and requires another explicit action.
+
+### Conversation from the first screen (Studio #3937)
+
+MPER-01 includes an editable text/voice composer before login. A person can write
+or dictate locally, then choose the existing account login. Cancelled or failed
+login and relaunch preserve those words. Successful explicit login places them
+in the personal account's local draft only when that draft is empty and has no
+outstanding request; it never sends them. An existing account draft wins and the
+guest copy stays available for explicit restoration when safe. Unreadable storage
+is preserved and blocks overwrite. A cached account opens its personal history
+immediately; a delayed refresh cannot replace the person's later selection.
+
+The iPhone adapts the existing desktop chat hierarchy: one conversation home,
+unboxed assistant prose, right-aligned user bubbles, system canvas/light and dark
+surfaces, and a single rounded composer. Native Dynamic Type replaces fixed web
+font sizes; desktop forest/lime accent roles are adapted for readable controls.
+Conversation history is secondary navigation. The existing device notebook remains
+available through that navigation and settings, without becoming a competing tab.
+Microphone use remains explicit and subject to OS permission. Leaving for history,
+privacy or the notebook stops capture. No new Mac app or account/AI entitlement is
+introduced. This bounded iPhone change does not establish Android parity or full
+desktop feature/design parity.
+
+### Android personal questions · issue #3733
+
+Extend the existing `apps/studio-native` Android package with the same Service
+reflection conversation. The local notebook remains a separate destination;
+this does not revive the older companion WebView or introduce another product.
+
+| ID | Requirement | Evidence |
+|---|---|---|
+| MADR-01 | Launch into an optional everyday question. Account approval opens the existing browser page with its exact code included; no desktop, copied pairing code, age/job form or new account protocol. | Native launcher/consent UI and protocol controls. |
+| MADR-02 | Read/write `reflection-api@1` using the same account as iPhone and existing desktop. Persist an account-scoped outbox before dispatch; retry an uncertain ID/revision, never silently create a second turn. | Real HTTP serialization, state/model controls and two-device acceptance. |
+| MADR-03 | Preserve drafts, original corrupt files and saved words on write/network/refresh failures. Reject stale/account-switched data. Store credentials under Android Keystore encryption in no-backup storage; mark one-use refresh spent before dispatch. | Failure controls and actual emulator Keystore/AtomicFile tests. |
+| MADR-04 | Reuse existing Korean on-device speech and installed local TTS through one deliberate microphone action after OS permissions and existing AI/storage consent. Under MVOICE-02/03, native final results send once and only the initiating answer may be read before foreground capture resumes. Stop, account/session/navigation/background changes, expired access and unsent drafts prevent reopening. | VoiceSession and actual callback/Host/model composition controls, inline disclosure and the separate physical Korean voice gate. |
+| MADR-05 | Disclose server/AI processing and existing entitlement/cost limits. Guide making requests to the existing desktop's reviewed unsent task flow. Preserve local notebook and free local drafting. | Native UI, existing desktop handoff controls and installed-device review. |
+
+Dependency: Service #386 / migration 0073 and Harness #557 release contract must
+be released before claiming live Android reflection readiness. Current account
+entitlements apply; this work does not invent a free signed-in AI allowance.
+Physical Korean ASR, live account approval and iPhone/Android/desktop sync remain
+separate acceptance gates. Source/build tests are not those observations.
+
+#### Android in-flight response Stop — Studio #3997
+
+MADR-02/03/04 and MPER-04 keep `응답 수신 멈추기` available while the original
+turn POST is waiting. Stop ends local voice continuation and observes the exact
+request ID and words before calling the existing Service cancel route. Only a
+matching terminal acknowledgement changes the durable outbox; an unconfirmed stop
+preserves its original identity and words without replay. Same-account/session
+fences reject late responses; a confirmed failed turn retains its later typed
+monthly/admission error. Cancellation does not promise zero provider cost.
+Real JVM HTTP and Activity/Keystore tests cover separate boundaries; native live
+HTTP, physical speech and billing remain separate acceptance.
+
+#### Confirmed failed-question recovery — Studio #3974
+
+MPER-03/04 and MREF-05 preserve the person's decision after a server-confirmed
+`failed` turn: `입력란에 가져오기` copies its text only into an empty effective
+account draft, using the existing atomic save-before-adopt path. The failed request
+and transcript remain unchanged, and its user message is displayed once. Another
+draft, including unsaved edits, is never replaced. Restore stops voice and neither
+sends nor resumes capture. Only a later explicit Send creates a new request ID at
+the latest confirmed revision. An uncertain `local` outbox keeps its ID and existing
+reconciliation path; a transport error alone does not enable failed-turn restore.
+This follows **Human judgment stays visible**: the person reviews retained words
+before authorizing another request. No provider, account, grant or price policy changes.
+Source tests and disposable emulator evidence are distinct from physical/live acceptance.
+
+#### Android long-conversation reading — Studio #3978
+
+Under MPER-03 and MREF-05, reopening the existing Android question conversation
+starts at its newest turn. New content and keyboard/layout changes follow the
+latest turn only while the person is already near it. A person reading earlier
+messages keeps a surviving message and its viewport offset when the recent
+80-message window rolls forward; if that anchor has left the available window,
+the nearest surviving later message is retained. The **최신 메시지** action has a
+48dp minimum touch target and deliberately returns to the latest content. An
+explicit Send also returns to the new turn. This view-local behavior changes no
+account, persisted draft/outbox, transport, voice policy or recovery contract.
+It supports the Product Intent principle that human judgment stays visible by
+letting the person review earlier words without an arriving answer taking away
+their place. Real Activity geometry/gesture controls cover long history, delayed
+snapshot, rollover, keyboard and large text; physical/live acceptance is separate.
+
+### One conversation home and local records (Studio #3985)
+
+MPER-01/03 and MREF-01–05 keep the device notebook as secondary local storage.
+Its title and save action distinguish records on this device from account questions.
+Existing v1 messages, drafts, reflection notes, confirmed intent revisions, search,
+export and corrupt-file recovery remain available in their original storage.
+Opening, saving or leaving a notebook never creates an AI grant, dispatches a
+question, or imports its archive or draft into the account conversation. The
+notebook's old anonymous AI onboarding and continuous-conversation controls are
+removed; account conversation keeps the existing voice and admission contract.
+Optional on-device dictation only edits the notebook draft. Returning is an
+explicit navigation action that preserves both destinations' drafts and stops
+capture. Existing server compatibility for older versions remains unchanged.
+
+The notebook owns one native navigation bar. Its title, return action, record
+history and menu must remain visible without overlapping each other or a parent
+disclosure strip. The local-storage notice belongs below that bar in the record
+content. Studio #3998 follows the actual simulator overlap found after #3985;
+source integration does not establish visual or installed-device acceptance.
+
 ### Desktop visible question entry (Studio #3798)
 
 This follow-up to #3725 reuses the existing StartPage account panel, AccountSession,
@@ -273,9 +480,231 @@ outcome or change account eligibility, financial limits or desktop tool authorit
 | MFR-05 | Tests cover the full visible login-to-answer path with a deterministic transport, including desktop-off, denied access, offline/uncertain send and restart. Fixtures cannot replace app identity/outbox logic or reach live providers. | MFR-T05. |
 | MFR-06 | Release evidence lists required simulator journeys by exact name and marks absent/skipped/failed cases honestly. Package availability, simulator evidence, live sign-in and physical-device acceptance are separate. Unverified TestFlight candidates may be distributed for testing but cannot be reported as accepted. | MFR-T06; existing Foundry and Harness receipts. |
 
+Studio #4093 refines MFR-01–05 after observed expiry, persistent checking and
+empty-recognition failures. A successful personal history read makes the question
+composer ready without waiting for desktop discovery. Failed personal reads end
+checking and expose an explicit retry while retaining the account and draft;
+automatic polling pauses only for real failures, never for cancellation. Each
+HTTP operation has an elapsed deadline as well as its existing idle timeout,
+without automatic credential exchange or POST replay. A verified expired callback
+and a network timeout remain different errors.
+
+Within an already-started voice conversation, an empty recognizer update cannot
+retract earlier words. A useful partial is finalized once. A capture with no words
+sends nothing and may restart at most twice with a 350 ms cancellable delay before
+pausing. Useful speech or a deliberate new conversation start resets that budget.
+Stop stays available during the delay; foreground, account, conversation, draft
+and outstanding-request checks still govern every automatic continuation.
+
 Cost: no new hosted ASR/TTS calls. Existing Service money limits and routing apply
 to each automatically submitted conversation turn. Device energy, CI minutes and
 human time remain costs. Endpoint thresholds require physical Korean/noisy-room
 validation; synthetic silence controls are not speech-quality evidence. Speech
 recognition and microphone OS permissions may both be required by iOS; app-level
 repeat approvals are removed, OS consent is not bypassed.
+
+Studio #3995 adds an explicit iPhone personal-response Stop action (at least
+44pt) while a submission is in flight or a saved request is pending/running.
+It uses the existing Service cancel route and preserves submitted words, request
+identity and separate drafts. Stop immediately ends local voice continuation;
+only a matching terminal server snapshot confirms the outcome. A completed reply
+winning the race remains completed, and an uncertain cancel leaves the outbox
+recoverable without replay. Already dispatched AI work may still incur cost.
+Source, synthetic native acceptance and installed/live acceptance remain distinct.
+
+### iOS internal product-feedback slice
+
+The settings feedback entry is available without authentication. Device-local
+storage separates guest and signed-in account scopes, excludes backups and uses
+iOS file protection. Confirm the disclosed payload before anonymous support
+submission. A support receipt is not a GitHub issue. Persist before sending and
+never automatically retry uncertain submissions. Explicit local deletion must
+explain that it does not cancel a submitted report and can permit duplicates.
+
+| ID | Internal iOS feedback requirement |
+|---|---|
+| MFB-01 | Settings shows current login state and account identity; logout clears identity and preserves isolated guest/account drafts. |
+| MFB-02 | A feedback draft survives reopening; explicit confirmation discloses the anonymous payload, and cancellation sends nothing. |
+| MFB-03 | Persist uncertain state before sending; unknown results never replay, and only a valid support receipt marks received. |
+| MFB-04 | Preserve unsaved text/receipts for export, explain UTF-16 input limits, and keep optional experience consent reachable through the settings list. |
+
+### Authenticated internal iOS intake and discussion
+
+Service owns the private request contract (hypeproof/hypeproof-service#561,
+PR #562). Jay confirmed Lab internal membership plus separate product grants,
+product-wide internal readership, unresolved retention and 90 days after reporter
+confirmation for resolved threads. Existing anonymous reports remain separate.
+No deployment, real-account or physical-iPhone acceptance is implied by this source.
+
+| ID | Internal request requirement |
+|---|---|
+| MTR-01 | Verify the current account/session and server product grants before loading private requests; discard delayed responses across logout/account changes. |
+| MTR-02 | Keep account-isolated durable request/comment drafts; explicitly disclose product-wide sharing; cancel sends nothing; preserve unsaved text for export. |
+| MTR-03 | Save uncertain state and a stable request key before POST; unknown sends never retry automatically; recover the account-owned result or explicitly resend the same key. |
+| MTR-04 | Browse product-shared requests and append-only discussion with bounded pagination; accept only validated server receipts bound to the submitted content. |
+| MTR-05 | Expose team requests from the signed-in home and settings with keyboard, Dynamic Type and accessible controls; distinguish submitted from resolved or delivered. |
+
+Assignment/status history, GitHub/build links, notifications, reporter confirmation
+and server resolved-retention execution remain subsequent slices. Until their
+rollout, the source API is disabled and current records stay submitted/unresolved.
+
+### Internal request triage client — Studio #4342
+
+| ID | Requirement |
+|---|---|
+| MTR-06 | Show server-confirmed current status, assignee, priority, next action and paged append-only history; triage never implies delivered or reporter-confirmed resolution. |
+| MTR-07 | Permit edits only with server operator authority; select current product members by name and same-product duplicate requests. Require an explicit confirmation and a change reason. |
+| MTR-08 | Persist an account-bound stable mutation key before dispatch. Unknown outcomes remain locked across restart; only a definitive first-attempt rejection permits correction. Revision conflicts require fresh state and explicit rebase. Preserve unsaved text for export and guard navigation. |
+
+Existing Lab membership plus separate product enrollment remains the admission
+contract. Operator-policy choice and production activation remain pending.
+
+### Internal GitHub association client — Studio #4349
+
+| ID | Requirement |
+|---|---|
+| MTR-09 | Show verified existing GitHub issue and optional complete PR/source SHA/CI run-attempt records, verification time and ordered association history. Distinguish operator-asserted association from provider records; CI never proves TestFlight availability or reporter confirmation. |
+| MTR-10 | Only server-authorized operators may explicitly associate an existing issue with a reason. Repository selection and provider credentials stay server-side. Never publish private request text or reason to GitHub. |
+| MTR-11 | Preserve protected account-scoped edits and a stable mutation key across unknown outcomes and restart. Cancel sends nothing; definitive conflicts require refresh before explicit rebase. Reject foreign URLs, mismatched receipts and delayed account/session replies. Storage failure preserves export and guards exit. |
+
+This slice consumes Service #567 (source 9e20acf) without activating a production
+registry, running a migration, publishing GitHub content or changing operator policy.
+The existing 18.1 release contains M0 only; source and simulator results are separate
+from deployed API integration and physical-device acceptance.
+
+### Read-only delivery evidence — Studio #4364
+
+| ID | Requirement |
+|---|---|
+| MTR-12 | Request members can read the exact iOS version/build, observation time, freshness deadline, verification instructions and ordered delivery history. Refresh and pagination are explicit reads through existing account authentication. |
+| MTR-13 | Group availability is a time-bounded provider observation, never personal invitation eligibility, installation or reporter confirmation. Expired evidence loses current-availability wording without a reload. Default-off/unavailable/invalid responses cannot appear as an empty or available delivery. |
+| MTR-14 | Bind every response and history page to its request/account/session; discard late success and failure after account changes. This screen cannot associate raw run IDs, resolve/reopen a request, or confirm delivery. |
+
+Consumes Service #569's `hps-team-deliveries/1` read contract. No production
+feature activation, enrollment, signing/upload or reporter-action contract is
+introduced by this client. The earlier removal of routine conversation status
+labels remains intact. Provider observations, local tests and installed-app
+acceptance are separate evidence.
+
+
+### Reporter outcome confirmation — Studio #4366
+
+| ID | Requirement |
+|---|---|
+| MTR-15 | Only the original reporter can explicitly choose resolved or still failing for an exact delivery version/build. Reopening requires a reason. Default to latest; allow explicit prior-result build selection for reopening, including unavailable delivery evidence. |
+| MTR-16 | Persist account-bound draft and mutation key before POST. An ambiguous result remains uncertain across navigation/restart; only explicit same-key recovery resends. Never change an uncertain target or treat an old replay receipt as latest history. After acknowledgement, automatically read current history without resending. Require coherent refreshed current revision before starting another response; label prior snapshots explicitly if reading fails. |
+| MTR-17 | Preserve exportable words on storage failure and block sending; invalidate visible state and discard late replies across account/session boundaries. Read-only members cannot submit. Reporter statements do not prove installation or tester eligibility. |
+
+This child of the read-only delivery slice consumes Service #571 / PR #572.
+It implements PRD VERIFY-01/02 under ST-INT-NATIVE: people explicitly judge and
+own their reported result. A successful receipt is a reporter statement, not
+provider verification. Retention eligibility is 90 days after resolution;
+the client accepts either purge capability and never claims deletion happened.
+No production activation, upload, push notification or installed-device acceptance
+is established by this implementation.
+
+
+### Team inbox and explicit subscriptions — Studio #4368
+
+| ID | Requirement |
+|---|---|
+| MTR-18 | Team notification subscriptions are explicit product or request opt-ins; request mute overrides product settings. Ambiguous writes retain the exact durable mutation and recover only on explicit action. Conflicts require a fresh revision and explicit choice. |
+| MTR-19 | An authenticated in-app unread/read inbox works without OS notification permission, with bounded explicit pagination/catch-up. Opening a row re-fetches current authorized detail before read acknowledgement and navigation. Preserve unsent drafts across navigation. |
+| MTR-20 | Team push capability advertisement intersects implemented formats with freshly admitted server discovery. Missing/unknown support and definitive unsupported responses preserve separately authorized legacy registration; transient discovery failure never falls through to another PUT. Authenticated opened destinations must match request/event identity and re-fetch detail before display. |
+| MTR-21 | New question, reply and discussion labels describe explicit events, never inferred unanswered/resolved state. Discussion inbox reads/acks opt in with include_discussion=true; team_discussion/1 requires team_request/1. Provider acceptance, installed receipt and reporter results remain distinct. |
+
+This source slice consumes Service #573/#576 and the explicitly negotiated #579
+compatibility extension. OS permission/token/envelope fixtures do not establish
+real provider delivery. Comment intent authoring is a separate follow-up; no
+production subscription or feature-flag change is authorized by client tests.
+The product intent remains explicit human notification choice and authorized
+continuation, using the existing account/session and protected local storage.
+
+
+### Explicit question and reply authoring — Studio #4370
+
+| ID | Requirement |
+|---|---|
+| MTR-22 | Fresh authenticated comment-schema discovery is independent of push capability. Missing discovery keeps new legacy discussion drafts; unknown transport failure does not grant support. Existing uncertain drafts retain exact schema, key, text, intent and target across upgrades. |
+| MTR-23 | A member explicitly chooses discussion, question or reply, and replies select this request or a currently loaded comment from this request. Render intent and target context without inferring answered or resolved status. Persist before dispatch; no automatic resend or schema downgrade. |
+| MTR-24 | Only the specific receipt-first missing-target conflict enables an explicit fresh-key choice preserving words; the replacement remains unsendable until a target/type is chosen. Generic conflicts stay uncertain. Retention-expired writes remain unavailable/exportable; server tombstones scrub only matching acknowledged content, never uncertain drafts by elapsed time. |
+
+Uses Service #579 comment/2 semantics and #583 separate authoring discovery, not
+notification capability or notification flags. Existing account/session and
+protected per-request draft storage remain authoritative. No provider delivery,
+production authoring availability or installed-device acceptance is implied.
+
+
+### Current GitHub observations — Studio #4373
+
+| ID | Requirement |
+|---|---|
+| MTR-25 | Show readonly recent GitHub observations separately from immutable association receipts. Issue/PR state and the recorded run's latest attempt never imply newest PR checks, TestFlight availability, installation or reporter resolution. Preserve association drafts. |
+| MTR-26 | Current status requires both server freshness and unexpired device-time bounds. A failed provider check retains clearly historical evidence; unavailable/malformed API responses clear visible data rather than become empty success. Validate normalized sources, match flags, request identity and bounded cursors. |
+| MTR-27 | On association-bound cursor conflict discard accumulated history before first-page reload. Account/session changes invalidate all live views and late responses cannot repaint. Refresh performs only authenticated GETs against stored observations, never provider fetches or writes. |
+
+Consumes Service #581 / PR #582. This implements PRD GH-02 under the existing
+account/session boundary. User decisions and original association evidence remain
+separate from provider observations; no production activation or phone acceptance
+is established by source or synthetic simulator checks.
+
+
+### Explicit related requests — Studio #4375
+
+| ID | Requirement |
+|---|---|
+| MTR-28 | Related requests are explicit same-product undirected links, independent of duplicate status, ownership or resolution. Members can inspect current links/history and open the original; only current operators can link or unlink with a preview and explicit reason. Cancel never sends. |
+| MTR-29 | Persist the account-bound target/action/revision/reason/key before POST. Unknown outcomes retain immutable exact-key recovery across restart. A recognized conflict retains the old key and words; a deliberate fresh choice requires newly fetched authoritative pair history, never an inferred failed commit or automatic rebase. |
+| MTR-30 | Preserve unrelated drafts and request originals through navigation. Bound/validate both list and history pages; permission, unavailable content and account/session changes clear remote data and fence late responses. Retained identities and masked reasons are not evidence of failed commits or physical deletion. |
+
+Consumes Service #589 under existing operator policy and protected per-account
+request storage. Ordinary link triangles do not imply a duplicate representative.
+No provider write, notification or workflow transition is triggered. The broader
+Service #590 hidden-content contract and native cache adoption remain separate
+integration before deployment, not implicit in this source slice.
+
+
+### Hidden retained content — Studio #4377
+
+| ID | Requirement |
+|---|---|
+| MTR-31 | Accept authenticated logical-hidden and physical-purge response metadata without inventing missing private fields. Preserve request, receipt and exact build identity, distinguish deadline hiding from deletion, and keep explicit reporter reopening available. |
+| MTR-32 | Scrub only matching acknowledged local content after validated server evidence, clearing the visible copy before persistence. Failed saves and restarted offline views must not reveal acknowledged content without fresh matching evidence; uncertain and unsent words and keys remain exportable. |
+| MTR-33 | Discard accumulated private pages on a retention-generation change and fence the automatic first-page retry to the observed generation. Explicit fresh reads may observe genuine reopening or a new delivery; this is not a universal cross-refresh watermark. Preserve account/session boundaries and block authoring known-expired content. |
+
+Consumes Service #590 logical hiding and existing retention cleanup. Actual D1
+route fixtures include the additive #593 response metadata, which this slice
+ignores; text revisions remain separate. No server feature activation, deletion
+job execution, TestFlight delivery or installed-phone acceptance is implied.
+
+
+### Author text revisions — Studio #4379
+
+| ID | Requirement |
+|---|---|
+| MTR-34 | Display immutable original, authenticated current text, author and server timestamps with bounded revision history. A failed fetch never promotes original text to current. Latest explicit question is independent of the oldest comment page and does not imply unanswered or resolved status. |
+| MTR-35 | Only the original author may explicitly confirm a supported text edit. Persist words, expected revision and stable mutation key before dispatch; unknown results recover with the exact payload. A definitive revision conflict requires fresh history and a deliberate new edit; never auto-rebase or change intent/reply target. |
+| MTR-36 | Preserve unsent/unknown edits and export on storage failure or account change. Withhold acknowledged local copies until fresh matching history; validated retention may hide acknowledged copies while preserving receipt identity. Navigation preserves unrelated drafts and all live controllers are cleared on account boundaries. |
+
+Uses Service #593 / PR #595 and existing authoring discovery, session binding and
+protected draft storage. No operator proxy edit, automatic edit notification,
+implicit publish, production activation or installed-device acceptance is granted.
+
+
+### Explicit public request summaries — Studio #4381
+
+| ID | Requirement |
+|---|---|
+| MTR-37 | Reuse separate Lab DeviceAuth and the existing Intake MCP publisher. Validate endpoints, expire/cancel authorization and isolate secrets in Keychain; never infer Lab identity from Studio membership. Each operation binds both identities, source revisions, exact approved public summary, destination and durable key. |
+| MTR-38 | Require a visible public-summary preview and explicit confirmation before submit/revise because current policy may publish immediately. Intersect authenticated configured repository with Intake policy, recheck before dispatch, and preserve the exact uncertain operation across restart or explicit same-owner reauthentication. Never automatically publish private history or manufacture an authority decision. |
+| MTR-39 | Keep verified issue creation separate from project linkage and internal association. Reconcile existing proposals/publications; operator-only association requires its own explicit confirmation and cannot erase a published issue on failure. Storage, account, policy and retention failures preserve unsent/unknown summary export and prevent silent rekey or resend. |
+
+Service source contract: `worker/src/routes/intake-device-auth.ts`,
+`worker/src/lib/intake/device-auth.ts`, `worker/src/routes/intake.ts`,
+`worker/src/lib/intake/policy.ts`, `worker/src/lib/intake/service.ts`, and
+`worker/src/lib/team-request-github-links.ts` in `hypeproof/hypeproof-service`.
+Initial runtime audit was d31bb402; configured repository discovery is #596/PR597.
+The native preview covers the submitted structured summary; Service may append
+review annotations. This is not a signed server-side source-revision delegation.
+No remembered login/refresh, new publication authority, provider write during
+validation, production feature activation or installed-device acceptance is granted.
