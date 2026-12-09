@@ -174,7 +174,7 @@ console.log("  ok   S-2b spy: the shared builder exposes the two browser tools a
 
 // ── Tool name set: contract composition equals legacy composition ─────────
 // The contract turn composes workspace tools, then the Chalk extra tools, then the browser tools.
-// (C-5: Studio's legacy chalkExtraTools is removed; the Chalk list comes from the contract's a.tools.)
+// (The Chalk list comes from the contract's a.tools.)
 {
   const nameSet = (approved) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hps-spy-names-"));

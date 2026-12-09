@@ -1,5 +1,4 @@
 // The instructor's tool policy for the local runner (the Chalk contract turn uses it).
-// Moved here from the removed legacy turn file chalk/instructorTurn.ts (C-5).
 import type { ResolvedProfile } from "../protocol";
 
 // Instructor tool policy — NOT a student profile.

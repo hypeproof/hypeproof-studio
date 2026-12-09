@@ -286,7 +286,7 @@ await t("#2561: the personal continuation hands over the same replay — A is no
   assert.deepEqual((await open()).history, before.history, "다시 넣기 restores the original handoff");
 });
 
-await t("every runtime reads the same replayed history; the exclusion handler calls no runtime", async () => {
+await t("both runtimes read the same replayed history; the exclusion handler calls no runtime", async () => {
   const src = fs.readFileSync(path.join(extension, "src/chatPanelProvider.ts"), "utf8");
   assert.match(src, /const history = modelHistory\(clampTimeline\(modelConversation\(attemptHistory\(conversation, retrySourceId\), versionOf\), HISTORY_MAX\)\);[\s\S]{0,400}?const replay = replayHistory\(history, this\.materialMarks\(\), this\.excludedMaterials\(\)\);\s*const modelLines = replay\.history;/, "the replay wraps the one clamp, synchronously");
   // Every runtime of the send path reads modelLines: the browser loop, the proxy, the SDK and the local runtime (C-5).

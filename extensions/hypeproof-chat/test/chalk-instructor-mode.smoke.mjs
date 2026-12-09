@@ -315,8 +315,6 @@ t("handleAutoReadResult: ok → ok_noop", async () => {
   assert.strictEqual(mgr.handleAutoReadResult(), "ok_noop");
 });
 
-// (C-5) mergeChalkTools chalk_* cases and the execGetKnowledge URL case moved out with chalk/tools.ts.
-// Their chalk-repo pairs: chalk test/chalk-instructor-tools.smoke.mjs (N-T-L8, N-T-L9), chalk test/chalk-instructor-mode.smoke.mjs (execGetKnowledge).
 
 // --- adminBaseFrom: URL stripping ---
 // Verifies the canonical base URL function that routes all three callers
