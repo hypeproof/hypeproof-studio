@@ -2043,7 +2043,7 @@ final class PersonMemoryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].exists, "Stopping does not erase what was already remembered.")
         app.buttons["personMemoryDeleteAll"].tap()
         XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].exists, "Nothing is erased before the confirmation.")
-        app.buttons["모두 지우기"].tap()
+        app.buttons["모두 지우기"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["personMemoryEmpty"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-a"].exists); XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
         XCTAssertEqual(app.staticTexts["personMemoryStatus"].label, "모두 " + erased)
