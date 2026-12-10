@@ -60,6 +60,7 @@ export function rosterCsvKit() {
         cell += ch; i++; continue;
       }
       if (ch === '"' && cell.trim() === "" && !wasQuoted) { quoted = true; wasQuoted = true; cell = ""; i++; continue; }
+      if (ch === '"' && !wasQuoted) return { ok: false, error: line + "번째 줄: 따옴표로 감싸지 않은 칸 안에 따옴표가 있어요. 칸 전체를 따옴표로 감싸고 안의 따옴표는 두 번(\"\") 써 주세요." };
       if (ch === '"' && wasQuoted) return { ok: false, error: line + "번째 줄: 따옴표가 닫힌 뒤에 글자가 더 있어요." };
       if (ch === ",") { if (wasQuoted && cell.trim() !== "") return { ok: false, error: line + "번째 줄: 따옴표가 닫힌 뒤에 글자가 더 있어요." }; endCell(); i++; continue; }
       if (ch === "\r" || ch === "\n") {

@@ -199,3 +199,26 @@ test('L4: the page example uses numbered handles and does not over-promise', asy
   assert.doesNotMatch(html, /이름은 보내지 않아요|이름은 이 화면에서 확인할 때만/, 'the old absolute wording is gone');
   assert.match(html, /name 열은 이 가져오기에서 보내지 않아요/);
 });
+
+// TC-0066
+test('test_tc_0066_a_quote_inside_an_unquoted_cell_refuses_the_file_with_its_physical_line', () => {
+  const p = kit.preview('handle,name\ns01,김"민지');
+  assert.equal(p.ok, false);
+  assert.match(p.error, /^2번째 줄/);
+  assert.match(p.error, /따옴표/);
+  // after a good row, and after a quoted cell that spans lines, the physical line is still the faulty one
+  assert.match(kit.preview('handle,name\ns01,김민지\ns02,이"서준').error, /^3번째 줄.*따옴표/);
+  assert.match(kit.preview('handle,name\ns01,"김\n민지"\ns02,이"서준').error, /^4번째 줄.*따옴표/);
+  // fixing the file and previewing again shows the student
+  const fixed = kit.preview('handle,name\ns01,김민지');
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.valid, 1);
+});
+
+// TC-0067
+test('test_tc_0067_escaped_quotes_inside_a_quoted_cell_read_as_one_quote', () => {
+  const p = kit.preview('handle,name\ns01,"김 ""별"""');
+  assert.equal(p.ok, true);
+  assert.equal(p.valid, 1);
+  assert.equal(p.rows[0].name, '김 "별"');
+});

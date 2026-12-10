@@ -7141,9 +7141,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
        * blocks, index.html (old world) and engine.js (new world) are left mismatched.
        */
       engineJs?: string;
+      /** false = save the page only; no preview opens and no "미리보기" line or event is recorded. */
+      openPreview?: boolean;
     },
   ): Promise<boolean> {
     const releasePower = workPower.acquire("preview-build");
+    const openPreview = opts?.openPreview !== false;
     try {
     // #359 — structural guard: auto-repair the known comment-close typo, and
     // refuse to reveal a still-broken document as if it succeeded. Returns
@@ -7154,7 +7157,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // it is recorded here, in one place. **After** the structure guard — a blocked
     // reveal never reached the screen, and recording it would overcount "preview
     // opened".
-    if (!checked.blocked) {
+    if (!checked.blocked && openPreview) {
       const spoolTurn = opts?.streamId ?? opts?.spoolTurnId;
       this.spool?.recordWorkflow({
         ...(spoolTurn ? { turnId: spoolTurn } : {}),
@@ -7189,7 +7192,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const summaryActivity = toolActivityMode(this.cachedProfile) === "summary";
     const revealLogId = summaryActivity ? `pending-reveal-${randomId()}` : randomId();
     const logReveal = (state: "running" | "done" | "error", label: string): void => {
-      if (!opts?.streamId) return;
+      if (!opts?.streamId || !openPreview) return;
       const shown = summaryActivity && state === "running" ? PREVIEW_PHRASE.label : label;
       this.postToolLog(opts.streamId, { id: revealLogId, icon: "🖼️", label: shown, state });
     };
@@ -7233,6 +7236,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (opts?.engineJs !== undefined) await this.saveEngineToWorkspace(opts.engineJs, opts?.streamId);
     // REQ-STUDIO-FOLDER-CONSENT — not saved (읽기만): the live server would show the old file, so the reply renders from memory.
     const saved = await this.saveGameToWorkspace(checked.html, opts?.streamId);
+    if (!openPreview) return true;
     if (saved && this.isLiveServerPreview() && (await this.openInLiveServer())) {
       logReveal("done", "미리보기를 열었어요");
       return true;
@@ -10749,7 +10753,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (html === lastAttemptedHtml) return; // unchanged → don't re-warn
       lastAttemptedHtml = html;
       revealed = true; // optimistic — stop later chunks from re-revealing
-      pendingReveals.push(this.revealBuilt(html, { streamId, artifactSource: "assistant_response" }).then((ok) => {
+      // The page is saved for the learner's 미리보기 press; no tab opens by itself (openPreview: false).
+      pendingReveals.push(this.revealBuilt(html, { streamId, artifactSource: "assistant_response", openPreview: false }).then((ok) => {
         // #359 — a blocked (still-broken after repair) build didn't ship;
         // let a later, CORRECTED (different) HTML block in the same stream try.
         if (!ok) revealed = false;
@@ -10883,8 +10888,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const shownLabels = new Map<string, { icon: string; label: string }>();
       const shellRows = new Map<string, import("./shellPresentation").ShellPresentation>();
       const toolLineIds = new Map<string, string>();
-      // .html paths Written/Edited during an SDK turn (tool_use id → absolute path) — previewed when the tool_result succeeds.
-      const htmlWrites = new Map<string, string>();
       const funnelTools = new Map<string, ToolResultKind>();
       // The "building the next action" notice line (the silent stretch between a tool
       // result and the next call).
@@ -11040,16 +11043,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             // drifted into "press ▶ Run / open 127.0.0.1:<port>" (2026-08-19, real
             // device, guest worlds T1). Remember which file is being written.
             {
-              const inp = a.input as { file_path?: unknown } | undefined;
-              const fp = typeof inp?.file_path === "string" ? inp.file_path : "";
               const isWrite = (WRITE_TOOL_NAMES as readonly string[]).includes(a.name);
-              // Separately from the preview case (.html), the "고쳤어요" verdict counts
-              // **every write tool** — editing engine.js or any other file is still
-              // editing.
+              // The "고쳤어요" verdict counts **every write tool** — editing engine.js or any
+              // other file is still editing.
               if (isWrite) writeToolIds.add(a.id);
-              if (isWrite && /\.html?$/i.test(fp)) {
-                htmlWrites.set(a.id, fp);
-              }
             }
             if (line.kind === "row") {
               const header = delegationHeader(a.input, this.resolveCoachCwd());
@@ -11145,25 +11142,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             // fixed". On a failure, or when it was never a write in the first place,
             // the notice line closes with "생각했어요".
             if (!a.isError && writeToolIds.has(a.id)) wroteOk = true;
-            // Preview the file a tool successfully wrote at its own path.
+            // A written page never opens a preview by itself: the learner presses 미리보기 on the turn's page card.
             if (work || line.kind !== "child") showPending();
-            if (!a.isError && htmlWrites.has(a.id)) {
-              const fp = htmlWrites.get(a.id)!;
-              htmlWrites.delete(a.id);
-              // 2026-08-19 — reopening the preview on every consecutive edit (5 Edits
-              // before MultiEdit existed) stacks five "미리보기를 열었어요" lines and
-              // reopens the live server just as many times. Open once, after the last
-              // save (debounce).
-              // Instructor mode uses live_preview_start + browser_open; skip
-              // the student auto-preview when the instructor writes an HTML file.
-              if (!generalBrowserRequest && !this._instructorMode.isInstructor) {
-                if (this.revealTimer) clearTimeout(this.revealTimer);
-                this.revealTimer = setTimeout(() => {
-                  this.revealTimer = undefined;
-                  if (!ctrl.signal.aborted && accuracyScope === this.turnRequestScope()) void this.revealWrittenHtml(fp, streamId);
-                }, 900);
-              }
-            }
             break;
           }
           case "compaction":

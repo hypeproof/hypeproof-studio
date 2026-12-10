@@ -12,6 +12,7 @@ import { readDesignFile } from "./lib/design-token-values.mjs";
 // is the one the browser applies to these chains.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 
 const SRC = new URL("../webview-ui/src/", import.meta.url);
 const read = (f) => readDesignFile(new URL(f, SRC), "utf8");
@@ -66,6 +67,28 @@ function parseCss(raw, file, base) {
     }
   };
   walk(0, css.length, []);
+  return rules;
+}
+// Each stylesheet text is parsed once. A rule's `order` is its file's bundle position times 1e6 plus
+// its place in the file, so it does not move when another file changes, and the parsed rules (and
+// what was matched against them) can be shared by every check() that sees the same text.
+export const stats = { sheetsParsed: 0, selectorMatches: 0 };
+const sheetCache = new Map();
+function parsedSheet(file, raw, index) {
+  const key = `${index}\u0000${file}\u0000${raw}`;
+  let sheet = sheetCache.get(key);
+  if (!sheet) {
+    stats.sheetsParsed++;
+    const rules = parseCss(raw, file, index * 1e6);
+    sheet = { id: sheetCache.size, rules, rel: rules.filter((r) => r.decls.some(typeRelevant)) };
+    sheetCache.set(key, sheet);
+  }
+  return sheet;
+}
+export function loadRules(files) {
+  const sheets = ORDER.map((f, i) => parsedSheet(f, files[f], i));
+  const rules = sheets.flatMap((s) => s.rules);
+  rules.sheets = sheets;
   return rules;
 }
 
@@ -193,12 +216,19 @@ function mediaOk(list, env) {
     if (name === "min-height") return env.h >= px;
     if (name === "forced-colors") return v === "active" ? env.forced : !env.forced;
     if (name === "prefers-reduced-motion") return v === "reduce" ? env.reduce : !env.reduce;
+    if (name === "prefers-reduced-transparency") return v !== "reduce"; // the measured environment never asks for reduced transparency
     throw new Error(`media feature not modelled: ${name}`);
   })));
 }
 
 // ─── Cascade ───────────────────────────────────────────────────────────────────────────────────
+const elementCache = new Map();
 function element(desc) {
+  let el = elementCache.get(desc);
+  if (!el) elementCache.set(desc, (el = buildElement(desc)));
+  return el;
+}
+function buildElement(desc) {
   const k = parseCompound(desc);
   const attrs = new Map(k.attrs.map((a) => [a.name, a.value ?? ""]));
   // A test-only attribute marks a classroom shell that holds a mission sentence, so the mission header's
@@ -247,7 +277,53 @@ const beats = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) 
 // `descs`, so an identical cascade is evaluated once instead of once per viewport (#3417: this
 // sweep was 7.6 min of CI). The verdicts are unchanged: same inputs, same function.
 const computeCache = new WeakMap();
-function compute(rules, descs, env) {
+const ROOT_EL = { tag: "html", classes: new Set(), attrs: new Map(), root: true, desc: "html" };
+// The element chain for `descs` with a key per prefix: matching an element depends only on the
+// chain down to it, so the matches are kept per prefix and found once however many sizes ask.
+function chainFor(descs) {
+  const chain = [ROOT_EL, ...descs.map(element)], keys = [];
+  let key = "";
+  chain.forEach((el, i) => keys.push((key += (i ? "\u0001" : "") + el.desc)));
+  return { chain, keys };
+}
+const specCache = new Map(), sheetMatchCache = new Map();
+function specOf(r, chain, ci, byText) {
+  let spec = byText.get(r.text);
+  if (spec === undefined) {
+    stats.selectorMatches++;
+    spec = null;
+    for (const s of r.selectors) if (matchesAt(s, chain, ci) && (spec === null || s.spec > spec)) spec = s.spec;
+    byText.set(r.text, spec);
+  }
+  return spec;
+}
+// [rule, specificity] for every live rule that matches element `ci` of the chain.
+function matchedRules(rules, live, chain, keys, ci, uncached) {
+  const out = [];
+  if (uncached) {
+    for (const r of rules) {
+      if (!live.has(r)) continue;
+      const spec = r.selectors.filter((s) => matchesAt(s, chain, ci)).map((s) => s.spec).sort((x, y) => y - x)[0];
+      if (spec !== undefined) out.push([r, spec]);
+    }
+    return out;
+  }
+  const key = keys[ci];
+  let bySheet = sheetMatchCache.get(key), byText = specCache.get(key);
+  if (!bySheet) { sheetMatchCache.set(key, (bySheet = new Map())); specCache.set(key, (byText = new Map())); }
+  for (const sheet of rules.sheets) {
+    let m = bySheet.get(sheet.id);
+    if (!m) {
+      m = [];
+      for (const r of sheet.rel) { const spec = specOf(r, chain, ci, byText); if (spec !== null) m.push([r, spec]); }
+      bySheet.set(sheet.id, m);
+    }
+    for (const e of m) if (live.has(e[0])) out.push(e);
+  }
+  return out;
+}
+export function compute(rules, descs, env, { uncached = false } = {}) {
+  if (uncached) return computeLive(rules, env, descs, true);
   let perRules = computeCache.get(rules);
   if (!perRules) computeCache.set(rules, (perRules = { lives: new Map(), results: new Map() }));
   const envKey = `${env.w}x${env.h}:${env.forced}:${env.reduce}`;
@@ -258,18 +334,17 @@ function compute(rules, descs, env) {
     perRules.lives.set(envKey, (lv = { mask, live }));
   }
   const key = `${lv.mask}\u0000${descs.join("\u0001")}`;
-  if (!perRules.results.has(key)) perRules.results.set(key, computeLive(lv.live, descs));
+  if (!perRules.results.has(key)) perRules.results.set(key, computeLive(rules, env, descs, false));
   return perRules.results.get(key);
 }
 // Computes font-size (px) and the winning declaration for the last element of `descs`.
-function computeLive(live, descs) {
-  const chain = [{ tag: "html", classes: new Set(), attrs: new Map(), root: true, desc: "html" }, ...descs.map(element)];
+function computeLive(rules, env, descs, uncached) {
+  const live = liveSet(rules, env, uncached);
+  const { chain, keys } = chainFor(descs);
   let parentPx = 16, parentVars = new Map(), winner = null;
   for (let ci = 0; ci < chain.length; ci++) {
     const best = new Map();
-    for (const r of live) {
-      const spec = r.selectors.filter((s) => matchesAt(s, chain, ci)).map((s) => s.spec).sort((x, y) => y - x)[0];
-      if (spec === undefined) continue;
+    for (const [r, spec] of matchedRules(rules, live, chain, keys, ci, uncached)) {
       r.decls.forEach((d, di) => {
         if (d.prop !== "font-size" && !d.prop.startsWith("--")) return;
         const key = [d.important ? 1 : 0, spec, r.order, di];
@@ -342,24 +417,24 @@ function leadingOf(v, px, parent) {
 // Only rules that declare one of these properties take part (cached per rule list and viewport).
 const typeRuleCache = new WeakMap();
 const typeRelevant = (d) => d.prop === "font-size" || d.prop === "font" || TYPE_PROPS.includes(d.prop) || d.prop.startsWith("--");
-function typeLive(rules, env) {
+function liveSet(rules, env, uncached = false) {
+  const fresh = () => new Set(rules.filter((r) => mediaOk(r.media, env) && r.decls.some(typeRelevant)));
+  if (uncached) return fresh();
   let byEnv = typeRuleCache.get(rules);
   if (!byEnv) typeRuleCache.set(rules, (byEnv = new Map()));
   const key = `${env.w}x${env.h}:${env.forced}:${env.reduce}`;
-  if (!byEnv.has(key)) byEnv.set(key, rules.filter((r) => mediaOk(r.media, env) && r.decls.some(typeRelevant)));
+  if (!byEnv.has(key)) byEnv.set(key, fresh());
   return byEnv.get(key);
 }
-function typeOf(rules, descs, env) {
-  const chain = [{ tag: "html", classes: new Set(), attrs: new Map(), root: true, desc: "html" }, ...descs.map(element)];
-  const live = typeLive(rules, env);
+export function typeOf(rules, descs, env, { uncached = false } = {}) {
+  const { chain, keys } = chainFor(descs);
+  const live = liveSet(rules, env, uncached);
   let px = 16, vars = new Map();
   let cur = { "font-weight": 400, "letter-spacing": 0, "line-height": { normal: true } };
   const from = { "font-weight": "initial", "letter-spacing": "initial", "line-height": "initial" };
   for (let ci = 0; ci < chain.length; ci++) {
     const best = new Map();
-    for (const r of live) {
-      const spec = r.selectors.filter((sel) => matchesAt(sel, chain, ci)).map((sel) => sel.spec).sort((x, y) => y - x)[0];
-      if (spec === undefined) continue;
+    for (const [r, spec] of matchedRules(rules, live, chain, keys, ci, uncached)) {
       r.decls.forEach((d, di) => {
         if (d.prop !== "font-size" && d.prop !== "font" && !TYPE_PROPS.includes(d.prop) && !d.prop.startsWith("--")) return;
         const key = [d.important ? 1 : 0, spec, r.order, di];
@@ -573,9 +648,12 @@ function flexShrink(rules, descs, env) {
   if (short && (!long || beats(short.key, long.key))) return fromShort;
   return long ? +long.value : 1;
 }
-function check(files, { typeOnly = false } = {}) {
+// `trace`, when given, receives one entry per case the sweep checks (chain, viewport, text size, floor).
+function check(files, { typeOnly = false, trace = null } = {}) {
   const findings = [];
-  const rules = []; for (const f of ORDER) rules.push(...parseCss(files[f], f, rules.length));
+  const envName = (e) => `${e.w}x${e.h}`;
+  const note = (kind, label, descs, env, size, floor) => { if (trace) trace.push({ kind, label, chain: descs.join(" > "), env, size, floor }); };
+  const rules = loadRules(files);
   const fontRules = (f) => rules.filter((r) => r.file === f && !r.media.some((m) => /forced-colors/.test(m)) && r.decls.some((d) => d.prop === "font-size"));
 
   // 1. Tokens exist with DES-CGP-DS-09 values and are declared where the text-size step is set.
@@ -623,6 +701,7 @@ function check(files, { typeOnly = false } = {}) {
   // (CGP-DS-D-005 controls run with typeOnly: they leave sizes alone, and this sweep is the slow part.)
   for (const p of typeOnly ? [] : probes) {
     for (const env of ENVS) {
+      note("floor", p.label, [...p.ctx("base"), ...p.chain], envName(env), "base", `${FLOOR}px`);
       const got = compute(rules, [...p.ctx("base"), ...p.chain], env);
       if (got.px < FLOOR) { findings.push(`${p.label} computes to ${got.px}px at ${env.w}x${env.h} (${got.file}: ${got.rule} { font-size: ${got.value} })`); break; }
     }
@@ -631,6 +710,7 @@ function check(files, { typeOnly = false } = {}) {
       const base = compute(rules, [...p.ctx("base"), ...p.chain], env).px;
       for (const [size, step] of Object.entries(STEPS)) {
         if (!step) continue;
+        note("step", p.label, [...p.ctx(size), ...p.chain], envName(env), size, `base+${step}px`);
         const got = compute(rules, [...p.ctx(size), ...p.chain], env);
         if (Math.abs(got.px - (base + step)) > 0.01) { findings.push(`${p.label} at ${size} is ${got.px}px, want ${base}+${step} (does not follow the text-size step; ${got.file}: ${got.rule})`); break scale; }
       }
@@ -676,6 +756,7 @@ function check(files, { typeOnly = false } = {}) {
   const typeChecked = [...probes.filter(workspace), ...PROSE_PROBES, ...HEADING_PROBES, ...BARE_PROBES, ...DIALOG_PROBES, ...typeProbes.filter(workspace)];
   for (const p of typeChecked) {
     for (const env of TYPE_ENVS) {
+      note("type", p.label, [...p.ctx("base"), ...p.chain], envName(env), "base", "scale 14/16/18/22/28, weight 400/600, tracking 0, leading 1.5");
       const t = typeOf(rules, [...p.ctx("base"), ...p.chain], env);
       const bad = [];
       if (!SCALE.includes(Math.round(t.px * 100) / 100)) bad.push(`size ${t.px}px is off the 14/16/18/22/28 scale`);
@@ -689,6 +770,7 @@ function check(files, { typeOnly = false } = {}) {
   //  d. Hangul prose (answers, the learner's own bubble, the greeting, source detail) reads at
   //     1.65-1.75 at every text size.
   for (const p of PROSE_PROBES) for (const size of Object.keys(STEPS)) {
+    note("prose", p.label, [...p.ctx(size), ...p.chain], envName(ENVS[0]), size, "leading 1.65-1.75");
     const t = typeOf(rules, [...p.ctx(size), ...p.chain], ENVS[0]);
     if (t.leading === null || t.leading < 1.65 - 1e-9 || t.leading > 1.75 + 1e-9) { findings.push(`${p.label} at ${size}: prose line-height ${t.leading === null ? "normal" : +t.leading.toFixed(3)}, want 1.65-1.75 (${t.from["line-height"]})`); break; }
   }
@@ -699,6 +781,7 @@ function check(files, { typeOnly = false } = {}) {
   const narrow = { w: 390, h: 800, forced: false, reduce: false };
   for (const h of HEADER_TEXT) {
     const descs = [...h.ctx, ...h.chain];
+    note("header", h.label, descs, envName(narrow), "base", "nowrap gives way");
     const ws = declOf(rules, descs, narrow, "white-space")?.value ?? "normal";
     const ellipsis = declOf(rules, descs, narrow, "text-overflow")?.value === "ellipsis";
     const shrink = flexShrink(rules, descs, narrow);
@@ -726,10 +809,12 @@ function check(files, { typeOnly = false } = {}) {
   for (const sel of Object.keys(CLASSROOM_OUT)) if (!CLASSROOM_FILES.some((f) => fontRules(f).some((r) => r.selectors.some((s) => s.text === sel) && small(r.decls.find((d) => d.prop === "font-size").value)))) findings.push(`classroom: CLASSROOM_OUT "${sel}" no longer sets a size below 14px (stale inventory)`);
   classroomProbes.push(...CLASSROOM_PROBES);
   for (const p of typeOnly ? [] : classroomProbes) for (const env of ENVS) {
+    note("classroom", p.label, [...(p.ctx ?? ROOM), ...p.chain], envName(env), "base", `${FLOOR}px`);
     const got = compute(rules, [...(p.ctx ?? ROOM), ...p.chain], env);
     if (got.px < FLOOR) { findings.push(`${p.label} computes to ${got.px}px at ${env.w}x${env.h} (${got.file}: ${got.rule} { font-size: ${got.value} })`); break; }
   }
   if (!typeOnly) for (const env of ENVS) {
+    note("body", "classroom message body", [...ROOM, "div.hps-messages", "div.hps-msg.hps-msg-assistant", "div.hps-msg-body.hps-prose"], envName(env), "base", "16px");
     const body = compute(rules, [...ROOM, "div.hps-messages", "div.hps-msg.hps-msg-assistant", "div.hps-msg-body.hps-prose"], env).px;
     if (body !== 16) { findings.push(`classroom message body is ${body}px at ${env.w}x${env.h}, want 16px`); break; }
   }
@@ -900,13 +985,19 @@ const HEADER_TEXT = [
 ];
 
 // ─── Run on the real files ─────────────────────────────────────────────────────────────────────
+let realCache;
+export function loadReal() {
+if (realCache) return realCache;
 const cssFiles = readdirSync(SRC).filter((n) => n.endsWith(".css") && n !== "designTokens.css").sort();
 assert.deepEqual(cssFiles, [...ORDER].sort(), "every rule-bearing webview CSS file is in the bundle order list (canonical static aliases are expanded by readDesignFile)");
-const real = { ...Object.fromEntries(ORDER.map((f) => [f, read(f)])), "TaskWorkspace.tsx": read("TaskWorkspace.tsx"), "ChatPanel.tsx": read("ChatPanel.tsx") };
+realCache = { ...Object.fromEntries(ORDER.map((f) => [f, read(f)])), "TaskWorkspace.tsx": read("TaskWorkspace.tsx"), "ChatPanel.tsx": read("ChatPanel.tsx") };
+return realCache;
+}
 
 // Emulator self-checks on known cascade facts (fail loudly if the model drifts from the CSS).
+function selfChecks(real) {
 {
-  const rules = []; for (const f of ORDER) rules.push(...parseCss(real[f], f, rules.length));
+  const rules = loadRules(real);
   const env = { w: 1280, h: 900, forced: false, reduce: false };
   assert.equal(compute(rules, ["body"], env).px, 13, "body is the VS Code 13px");
   assert.ok(compute(rules, [...WS], env).px >= 14, "task workspace base is at least 14px");
@@ -918,7 +1009,7 @@ const real = { ...Object.fromEntries(ORDER.map((f) => [f, read(f)])), "TaskWorks
 }
 
 // CGP-AGENT-D-002: the capability label is body-sized in both seats, even at 320px.
-const capabilityRules = []; for (const f of ORDER) capabilityRules.push(...parseCss(real[f], f, capabilityRules.length));
+const capabilityRules = loadRules(real);
 for (const personal of [true, false]) for (const w of [320, 800, 1420]) {
   const ctx = personal ? shellCtx("base") : ["body", "div.hps-shell"];
   const label = compute(capabilityRules, [...ctx, "details.hp-rail-lesson.hp-ai-can-do", "ul", "li", "span.hp-ai-can-do-label"], { w, h: 900, forced: false, reduce: false });
@@ -932,7 +1023,7 @@ assert.equal(cardProperty(".hp-ai-can-do ul", "grid-template-columns"), "minmax(
 assert.equal(cardProperty(".hp-ai-can-do li", "overflow-wrap"), "anywhere", "long labels wrap inside the column");
 // CGP-AGENT-D-006: denial body and action remain 14px in both seat layouts at 320px.
 {
-  const rules = []; for (const f of ORDER) rules.push(...parseCss(real[f], f, rules.length));
+  const rules = loadRules(real);
   for (const ctx of [shellCtx("base"), ["body", "div.hps-shell"]]) for (const child of ["p", "button"]) {
     assert.equal(compute(rules, [...ctx, "div.hps-denial-notice", ...(child === "p" ? ["div"] : []), child], { w: 320, h: 900, forced: false, reduce: false }).px, 14, "denial notice text floor");
   }
@@ -940,6 +1031,9 @@ assert.equal(cardProperty(".hp-ai-can-do li", "overflow-wrap"), "anywhere", "lon
   assert.equal(button?.decls.find(d => d.prop === "min-height")?.value, "44px", "denial action target floor");
 }
 
+}
+
+function mainSweep(real) {
 const result = check(real);
 if (result.findings.length) {
   console.error(`type-scale: ${result.findings.length} findings`);
@@ -947,8 +1041,11 @@ if (result.findings.length) {
   process.exit(1);
 }
 assert.ok(result.probes >= 120, `only ${result.probes} probes ran; the inventory is not being read`);
+return result;
+}
 
 // ─── Negative controls: each mutation must be caught ───────────────────────────────────────────
+const controls = (real) => {
 const mutate = (file, fn) => ({ ...real, [file]: fn(real[file]) });
 const NEGATIVE = [
   ["caption token below the floor", mutate("tokens.css", (s) => s.replace("--hp-font-caption: calc(14px + var(--hp-font-step))", "--hp-font-caption: calc(13px + var(--hp-font-step))")), /hp-font-caption is calc\(13px/],
@@ -1002,15 +1099,61 @@ const NEGATIVE_TYPE = [
   ["the outbound recipient at the user agent's bold", mutate("outboundDialog.css", (s) => s.replace(".hps-outbound strong { font-weight: var(--hp-weight-strong); }", "")), /outbound recipient \(strong\) at 1280px: weight 700/],
   ["a stale TYPE_SHARED_OUT entry", mutate("styles.css", (s) => s.replace(/(\.hps-roll-probe \{[^}]*?)line-height: [^;]*;/, "$1")), /TYPE_SHARED_OUT "\.hps-roll-probe" no longer/],
 ];
-for (const [what, files, expect, opts] of [...NEGATIVE, ...NEGATIVE_TYPE.map((n) => [...n, { typeOnly: true }])]) {
+return { mutate, NEGATIVE, NEGATIVE_TYPE };
+};
+function runControls(list) {
+for (const [what, files, expect, opts] of list) {
   let found;
   try { found = check(files, opts).findings; } catch (e) { found = [String(e.message)]; }
   assert.ok(found.length > 0, `negative control not caught: ${what}`);
   assert.ok(found.some((f) => expect.test(f)), `negative control "${what}" caught for the wrong reason:\n  ${found.slice(0, 4).join("\n  ")}`);
 }
+}
+function runPositives(real) {
+const { mutate } = controls(real);
 // Positive control: a learner rule that moves up the scale must not be flagged.
 assert.deepEqual(check(mutate("chatDetails.css", (s) => `${s}\n.hps-shell[data-chat-detail="personal"] .hps-cit-chip { font-size: var(--hp-font-body); }\n`)).findings, [], "positive control flagged");
 // CGP-DS-D-005 positive controls: the other scale steps, the regular weight and prose leading pass.
 assert.deepEqual(check(mutate("chatDetails.css", (s) => `${s}\n.hps-shell[data-chat-detail="personal"] .hps-cit-chip { font-size: var(--hp-font-display); font-weight: var(--hp-weight-regular); line-height: var(--hp-leading-prose); letter-spacing: var(--hp-tracking-hangul); }\n`)).findings, [], "D-005 positive control flagged");
 assert.deepEqual(check(mutate("styles.css", (s) => `${s}\n.hps-edit-note { font-weight: 600; letter-spacing: 0; line-height: 1.7; }\n`)).findings, [], "D-005 shared positive control flagged");
-console.log(`type-scale OK: ${result.probes} personal and ${result.classroomProbes} classroom probes ≥${FLOOR}px across ${ENVS.length} viewports, text-size steps followed; DES-CGP-DS-09 scale, weights, tracking and leading on ${result.typeChecked} probes; ${NEGATIVE.length + NEGATIVE_TYPE.length} negative controls caught`);
+}
+const POSITIVES = ["a learner rule that moves up the scale is not flagged", "the other scale steps, regular weight and prose leading pass", "a shared rule with a 600 weight, tracking 0 and leading 1.7 passes"];
+
+// ─── Cases and smoke units ─────────────────────────────────────────────────────────────────────
+// A case is one thing the smoke checks: an element chain at a viewport and text size against a floor
+// (or one negative / positive control). The smoke is split into UNIT_COUNT units, each its own
+// `*.smoke.mjs` file picked up by the smoke chain (`for f in test/*.smoke.mjs`); every case belongs to
+// exactly one unit: 1 = the sweep and positive controls, 2 = the size negative controls, 3 = the type controls.
+export const UNIT_COUNT = 3;
+const unitOfKind = { negative: 2, "negative-type": 3 };
+let casesMemo;
+export function listTypeScaleCases() {
+  if (casesMemo) return casesMemo;
+  const real = loadReal(), trace = [];
+  check(real, { trace });
+  const { NEGATIVE, NEGATIVE_TYPE } = controls(real);
+  const control = (kind, label) => ({ kind, label, chain: "", env: "", size: "", floor: "caught" });
+  trace.push(...POSITIVES.map((label) => ({ kind: "positive", label, chain: "", env: "", size: "", floor: "passes" })));
+  trace.push(...NEGATIVE.map((n) => control("negative", n[0])), ...NEGATIVE_TYPE.map((n) => control("negative-type", n[0])));
+  return (casesMemo = trace.map((c, seq) => ({ seq, unit: unitOfKind[c.kind] ?? 1, ...c })));
+}
+export const casesOfUnit = (unit) => listTypeScaleCases().filter((c) => c.unit === unit);
+
+export function runUnit(unit) {
+  const started = Date.now();
+  const real = loadReal();
+  let what;
+  if (unit === 1) {
+    selfChecks(real);
+    const result = mainSweep(real);
+    runPositives(real);
+    what = `${result.probes} personal and ${result.classroomProbes} classroom probes ≥${FLOOR}px across ${ENVS.length} viewports, text-size steps followed; DES-CGP-DS-09 scale, weights, tracking and leading on ${result.typeChecked} probes`;
+  } else {
+    const { NEGATIVE, NEGATIVE_TYPE } = controls(real);
+    const list = unit === 2 ? NEGATIVE : NEGATIVE_TYPE.map((n) => [...n, { typeOnly: true }]);
+    runControls(list);
+    what = `${list.length} negative controls caught`;
+  }
+  console.log(`type-scale unit ${unit}/${UNIT_COUNT} OK in ${((Date.now() - started) / 1000).toFixed(1)}s: ${what}`);
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) runUnit(1);

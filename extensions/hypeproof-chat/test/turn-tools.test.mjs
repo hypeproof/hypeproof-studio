@@ -175,7 +175,7 @@ test('browser-only streamed HTML cannot overwrite a page or save instructions; e
     assert.equal(f.calls.sdk.length, 1);
     assert.equal(f.posts.some(event => event.type === 'streamError'), false);
     assert.equal(page.reveals.length, browserOnly ? 0 : 1, text);
-    assert.equal(page.shown.length, browserOnly ? 0 : 1, text);
+    assert.equal(page.shown.length, 0, `${text}: the page is saved but no preview opens until the learner asks`);
     assert.equal(page.written.length, browserOnly ? 0 : 1, text);
     assert.equal(fs.readFileSync(page.index, 'utf8'), browserOnly ? 'PRESERVE EXISTING WORK' : generatedHtml, text);
     assert.equal(agentSaves.length, browserOnly ? 0 : 1, 'browser-only turns cannot persist model-authored instructions');
@@ -204,14 +204,11 @@ test('a successful HTML Write previews its own page without overwriting the home
     await Promise.all(page.reveals);
     assert.equal(f.calls.sdk.length, 1);
     assert.equal(f.posts.some(event => event.type === 'streamError'), false);
-    assert.equal(delayedReveals.length, browserOnly ? 0 : 1, text);
-    assert.equal(page.reveals.length, browserOnly ? 0 : 1, text);
-    assert.equal(page.shown.length, browserOnly ? 0 : 1, text);
-    if (!browserOnly) {
-      assert.equal(page.shown[0].html, generatedHtml);
-      assert.equal(fs.realpathSync(page.shown[0].base.fsPath), fs.realpathSync(path.dirname(authored)));
-    }
+    assert.equal(delayedReveals.length, 0, `${text}: no delayed preview is scheduled after the write`);
+    assert.equal(page.reveals.length, 0, text);
+    assert.equal(page.shown.length, 0, `${text}: no preview opens without the learner pressing 미리보기`);
     assert.deepEqual(page.written, [], 'the preview does not write a second file');
+    assert.equal(fs.readFileSync(authored, 'utf8'), generatedHtml, 'the written page is kept as it is');
     assert.equal(fs.readFileSync(page.index, 'utf8'), 'PRESERVE EXISTING WORK');
     assert.equal(f.calls.network, 0);
   }
@@ -838,7 +835,7 @@ test('test_tc_0546_full_document_in_page_building_activity_is_saved_and_previewe
     f.h.enrichPageCard = async (...args) => { enriched.push(args); };
   });
   assert.equal(r.page.reveals.length, 1);
-  assert.equal(r.page.shown.length, 1);
+  assert.equal(r.page.shown.length, 0, 'the page is saved; the preview waits for the learner');
   assert.equal(fs.readFileSync(r.page.index, 'utf8'), generatedHtml);
   const cards = r.f.posts.filter(event => event.type === 'pageCardsState').at(-1)?.cards;
   assert.ok(cards, 'a page card is posted');
@@ -865,8 +862,8 @@ test('test_tc_0547_write_tool_html_is_saved_and_previewed', async t => {
   await f.h.handleMessage({ type: 'sendMessage', text: authoredPageText, history: [], toolMode: 'auto', userMessageId: 'write-tc' });
   await new Promise(resolve => setTimeout(resolve, 1050));
   await Promise.all(delayed); await Promise.all(page.reveals);
-  assert.equal(page.shown.length, 1);
-  assert.equal(page.shown[0].html, generatedHtml);
+  assert.equal(page.shown.length, 0, 'the written page opens no preview on its own');
+  assert.equal(fs.readFileSync(authored, 'utf8'), generatedHtml);
 });
 
 // TC-0548
@@ -879,7 +876,7 @@ test('test_tc_0548_javascript_block_then_html_fragment_saves_no_page', async t =
 test('a lone javascript block, once the reply is finished, is still saved as the page (no html fragment beside it)', async t => {
   const r = await replyTurn(t, ['게임 코드예요.\n\n', '```js\nconst title = "합성-예시";\ndocument.body.textContent = title;\n```']);
   assert.equal(r.page.reveals.length, 1);
-  assert.equal(r.page.shown.length, 1);
+  assert.equal(r.page.shown.length, 0);
   assert.match(fs.readFileSync(r.page.index, 'utf8'), /합성-예시/);
 });
 
@@ -888,7 +885,7 @@ test('test_tc_0549_html_fragment_then_javascript_block_saves_no_page_and_full_do
   noPage(await replyTurn(t, [fiveLineFragment + '\n\n', '그리고 코드예요.\n\n' + jsExample + '\n']), 'fragment then js');
   const mixed = await replyTurn(t, [fiveLineFragment + '\n\n' + jsExample + '\n\n', '완성본이에요.\n\n' + htmlFence + '\n']);
   assert.equal(mixed.page.reveals.length, 1);
-  assert.equal(mixed.page.shown.length, 1);
+  assert.equal(mixed.page.shown.length, 0, 'the full document is saved without opening a preview');
   assert.equal(fs.readFileSync(mixed.page.index, 'utf8'), generatedHtml, 'only the full document is saved');
 });
 
@@ -897,4 +894,74 @@ test('test_tc_0550_fragment_reply_leaves_preview_closed_and_sends_no_layout_mess
   const r = await replyTurn(t, [fiveLineFragment]);
   assert.equal(r.page.shown.length, 0, 'preview stays closed');
   assert.deepEqual(r.f.posts.filter(event => /preview|layout|split|column/i.test(event.type)).map(event => event.type), []);
+});
+
+// A write-tool turn that saves reports/page.html through the real send path; the card needs the storage folder.
+async function writeTurn(t, prepare = () => {}) {
+  const f = fixture(t), page = workspacePreview(f), authored = path.join(f.root, 'reports', 'page.html');
+  f.h.context.globalStorageUri = { fsPath: temporary(t) };
+  f.h.enrichPageCard = async () => {};
+  const delayed = [], revealWritten = f.h.revealWrittenHtml.bind(f.h);
+  f.h.revealWrittenHtml = (...args) => { const running = revealWritten(...args); delayed.push(running); return running; };
+  fs.mkdirSync(path.dirname(authored));
+  t.after(() => clearTimeout(f.h.revealTimer));
+  prepare(f);
+  f.runtime.sdk = async args => {
+    f.calls.sdk.push(args);
+    args.onActivity({ kind: 'tool_use', id: 'w', name: 'Write', input: { file_path: authored, content: generatedHtml } });
+    fs.writeFileSync(authored, generatedHtml);
+    args.onActivity({ kind: 'tool_result', id: 'w', isError: false });
+    return { kind: 'success' };
+  };
+  await f.h.handleMessage({ type: 'sendMessage', text: authoredPageText, history: [], toolMode: 'auto', userMessageId: 'write-on-request' });
+  return { f, page, authored, delayed };
+}
+
+// TC-0686
+test('test_tc_0686_write_turn_html_opens_no_preview_until_asked_previewOpensOnlyOnRequest', async t => {
+  // Every recorder is in place before the turn runs, so a reveal during the turn is caught too.
+  const reveals = [], opened = [];
+  const { f, page, authored, delayed } = await writeTurn(t, f => {
+    f.h.preview.reveal = async (...args) => { reveals.push(args); };
+    f.h.openInLiveServer = async (...args) => { opened.push(args); return false; };
+  });
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  await Promise.all(delayed); await Promise.all(page.reveals);
+  assert.equal(page.shown.length, 0, 'preview display count stays 0');
+  assert.deepEqual(reveals, [], 'no reveal either, during or after the turn');
+  assert.equal(page.reveals.length, 0, 'the page is never sent to the preview');
+  assert.equal(delayed.length, 0, 'no delayed preview fires');
+  assert.deepEqual(opened, [], 'no live-server tab either');
+  assert.equal(fs.readFileSync(authored, 'utf8'), generatedHtml, 'the file is untouched');
+  assert.equal(f.posts.some(event => event.type === 'streamError'), false);
+});
+
+// TC-0687
+test('test_tc_0687_complete_html_answer_is_saved_but_preview_count_stays_zero', async t => {
+  const r = await replyTurn(t, ['만들었어요.\n\n' + htmlFence + '\n']);
+  assert.equal(fs.readFileSync(r.page.index, 'utf8'), generatedHtml, 'index.html is saved');
+  assert.equal(r.page.shown.length, 0, 'no preview before the learner asks');
+});
+
+// TC-0688
+test('test_tc_0688_write_only_turn_card_opens_preview_once_with_written_html_on_request', async t => {
+  const { f, page } = await writeTurn(t, f => { f.h.preview.watchForReload = () => {}; });
+  const cards = f.posts.filter(event => event.type === 'pageCardsState').at(-1)?.cards;
+  assert.equal(cards?.length, 1, 'one page card is published for the write-only turn');
+  assert.deepEqual(cards[0].pages.map(p => p.path), ['reports/page.html']);
+  assert.equal(page.shown.length, 0, 'nothing opened before the press');
+  await f.h.handleMessage({ type: 'pageCardOpen', turnId: cards[0].turnId, path: 'reports/page.html' });
+  assert.equal(page.shown.length, 1, 'the press opens the preview exactly once');
+  assert.equal(page.shown[0].html, generatedHtml);
+  assert.equal(fs.realpathSync(page.shown[0].base.fsPath), fs.realpathSync(path.join(f.root, 'reports')));
+});
+
+// TC-0689
+test('test_tc_0689_fragment_reply_and_write_turn_post_no_preview_layout_split_or_column_message', async t => {
+  const fragment = await replyTurn(t, [fiveLineFragment]);
+  const { f } = await writeTurn(t);
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  for (const posts of [fragment.f.posts, f.posts]) {
+    assert.deepEqual(posts.filter(event => /preview|layout|split|column/i.test(event.type)).map(event => event.type), []);
+  }
 });

@@ -23,6 +23,7 @@ import type { Context } from "hono";
 import { resolveChalkVersion, resolveLabOrigin, resolveServiceOrigin, type ChalkEnv } from "../env.ts";
 import { isIssuerAllowedEndpoint } from "../shared.ts";
 import { completionProblems } from "../lib/completion-checklist.ts";
+import { recordShareUsage, shareUsageKind } from "../lib/share-usage.ts";
 import { CONNECT_SECRET_HEADER, connectSecret, instructorAuthorization } from "../lib/connect.ts";
 
 const SECTION_REVISION = /^\/admin\/chalk\/cohorts\/[^/]+\/courses\/[^/]+\/plan\/section-revision$/;
@@ -134,6 +135,10 @@ export async function forwardInstructorWrite(c: Ctx): Promise<Response> {
       502,
     );
   }
+
+  // Share usage count (src/lib/share-usage.ts): only a successful send or detail open is counted; the response is untouched.
+  const usage = upstream.status >= 200 && upstream.status < 300 ? shareUsageKind(url.pathname, method) : null;
+  if (usage) await recordShareUsage(usage.kind, usage.cohort, upstream, usage.kind === "sent" ? auth : "");
 
   // Pass the Service's verdict through untouched (status + JSON body): the
   // pages already map its error prose, and a 401/403 from the Service IS the
