@@ -214,7 +214,13 @@ public final class ConversationService: @unchecked Sendable {
         guard !id.isEmpty, id.count <= 128, id.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", options: .regularExpression) != nil else { throw SyncFailure.invalidResponse }
         return "/v1/me/conversations/" + id
     }
-    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, token: String? = nil, timeout: TimeInterval? = nil) async throws -> (Data, Int) {
+    /// A copy of `session` with no URL cache, for what a person told Studio: the reply is never stored on this device.
+    private static func uncached(_ session: URLSession) -> URLSession {
+        let config = session.configuration.copy() as! URLSessionConfiguration
+        config.urlCache = nil; config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }
+    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, token: String? = nil, timeout: TimeInterval? = nil, noStore: Bool = false) async throws -> (Data, Int) {
         guard let url = URL(string: path, relativeTo: base)?.absoluteURL, url.host == base.host else { throw SyncFailure.invalidResponse }
         var req = URLRequest(url: url, timeoutInterval: timeout ?? (path == "/v1/me/reflection/turns" ? 120 : 25))
         req.httpMethod = method
@@ -226,6 +232,8 @@ public final class ConversationService: @unchecked Sendable {
         // bytes can otherwise hold login/history indefinitely. Own one request
         // and cancel it when the same elapsed deadline expires; never retry it.
         let request = req
+        let session = noStore ? Self.uncached(self.session) : self.session
+        defer { if noStore { session.finishTasksAndInvalidate() } }
         let (data, response) = try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
             group.addTask { [session] in try await session.data(for: request) }
             group.addTask {
@@ -296,6 +304,25 @@ public final class ConversationService: @unchecked Sendable {
         let (data, _) = try await request("/v1/me/cards?surface=mobile", token: token)
         let value = try JSONDecoder().decode(Envelope.self, from: data).card
         try value?.validate(); return value
+    }
+    /// What Studio remembers about the person (QE1-S05). Nothing here is cached by URLSession or kept on disk.
+    public func personMemory(token: String) async throws -> PersonMemory {
+        let (data, _) = try await request("/v1/me/memory", token: token, noStore: true)
+        let value = try JSONDecoder().decode(PersonMemory.self, from: data); try value.validate(); return value
+    }
+    public func deletePersonMemoryItem(_ id: String, token: String) async throws {
+        guard PersonMemoryItem.validID(id) else { throw SyncFailure.invalidResponse }
+        try await personMemoryReceipt("/v1/me/memory/items/" + id, method: "DELETE", body: nil, token: token)
+    }
+    public func deleteAllPersonMemory(token: String) async throws {
+        try await personMemoryReceipt("/v1/me/memory", method: "DELETE", body: nil, token: token)
+    }
+    public func setPersonMemoryEnabled(_ enabled: Bool, token: String) async throws {
+        try await personMemoryReceipt("/v1/me/memory/settings", method: "PUT", body: ["enabled": enabled], token: token)
+    }
+    private func personMemoryReceipt(_ path: String, method: String, body: [String: Any]?, token: String) async throws {
+        let (data, _) = try await request(path, method: method, body: body, token: token, noStore: true)
+        guard (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["ok"] as? Bool == true else { throw SyncFailure.invalidResponse }
     }
     public func startAccountQuestion(id: String, choice: String, token: String) async throws {
         guard UUID(uuidString: id)?.uuidString.lowercased() == id, ["goal", "method", "decision"].contains(choice) else { throw SyncFailure.invalidResponse }

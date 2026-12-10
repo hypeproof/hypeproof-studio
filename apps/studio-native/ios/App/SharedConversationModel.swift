@@ -540,6 +540,24 @@ private struct SharedCacheFile: Codable {
         try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     private var observedReflectionID: String?
+    lazy var memory: PersonMemoryPresentation = makeMemory()
+    private func makeMemory() -> PersonMemoryPresentation {
+        let presentation = PersonMemoryPresentation()
+        presentation.controller = PersonMemoryController(identity: { [weak self] in try await self?.approvalIdentity() }, load: { [weak self] binding in
+            guard let self else { throw CancellationError() }
+            return try await self.teamService.personMemory(token: self.approvalToken(binding))
+        }, deleteItem: { [weak self] binding, id in
+            guard let self else { throw CancellationError() }
+            try await self.teamService.deletePersonMemoryItem(id, token: self.approvalToken(binding))
+        }, deleteAll: { [weak self] binding in
+            guard let self else { throw CancellationError() }
+            try await self.teamService.deleteAllPersonMemory(token: self.approvalToken(binding))
+        }, setEnabled: { [weak self] binding, enabled in
+            guard let self else { throw CancellationError() }
+            try await self.teamService.setPersonMemoryEnabled(enabled, token: self.approvalToken(binding))
+        }, changed: { [weak presentation] in presentation?.state = $0 })
+        return presentation
+    }
     lazy var questions: AccountQuestionPresentation = makeQuestions()
     private func makeQuestions() -> AccountQuestionPresentation {
         let presentation = AccountQuestionPresentation()

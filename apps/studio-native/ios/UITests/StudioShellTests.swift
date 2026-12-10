@@ -1977,3 +1977,75 @@ final class RequestBoundaryPolls: @unchecked Sendable {
         return lines.joined(separator: "\n") + "\n"
     }
 }
+
+/// "Studio가 기억하는 나" (QE1-S05) through the real settings sheet against the synthetic Service.
+final class PersonMemoryUITests: XCTestCase {
+    private let erased = "지웠어요. 이 내용은 질문에 다시 쓰지 않아요"
+    @MainActor private func openMemory(mode: String) -> XCUIApplication {
+        let app = studioApp(); app.launchArguments = ["--native-journey"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_MEMORY"] = mode
+        app.launch()
+        let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
+        XCTAssertTrue(app.staticTexts["accountGreeting"].waitForExistence(timeout: 10))
+        let settings = app.buttons["conversationSettings"]; XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        let entry = app.buttons["personMemoryEntry"]
+        for _ in 0..<6 where !(entry.exists && entry.isHittable) { app.swipeUp() }
+        XCTAssertTrue(entry.waitForExistence(timeout: 5)); entry.tap()
+        XCTAssertTrue(app.navigationBars["Studio가 기억하는 나"].waitForExistence(timeout: 5))
+        return app
+    }
+    @MainActor private func waitGone(_ element: XCUIElement) {
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)], timeout: 10), .completed)
+    }
+    @MainActor func testMemoryScreenShowsOwnWordsApartFromInterpretationAndDeletingOneShowsTheNotice() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "1")
+        let own = app.staticTexts["personMemoryOwnWords-mem-a"], reading = app.staticTexts["personMemoryInterpretation-mem-a"]
+        XCTAssertTrue(own.waitForExistence(timeout: 10)); XCTAssertTrue(reading.exists)
+        XCTAssertEqual(own.label, "저는 발표 전에 자주 떨려요"); XCTAssertEqual(reading.label, "발표 불안을 다루는 방법에 관심이 있어 보여요")
+        XCTAssertTrue(app.staticTexts["내가 한 말"].firstMatch.exists); XCTAssertTrue(app.staticTexts["Studio의 해석"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        app.buttons["personMemoryDelete-mem-a"].tap()
+        waitGone(own)
+        let status = app.staticTexts["personMemoryStatus"]; XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertEqual(status.label, erased)
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        XCTAssertFalse(app.staticTexts["personMemoryError"].exists)
+        // Reopening reads the Service again: the erased item stays gone.
+        app.buttons["personMemoryClose"].tap()
+        app.buttons["conversationSettings"].tap()
+        let entry = app.buttons["personMemoryEntry"]
+        for _ in 0..<6 where !(entry.exists && entry.isHittable) { app.swipeUp() }
+        entry.tap()
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-a"].exists)
+    }
+    @MainActor func testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "fail-once")
+        let own = app.staticTexts["personMemoryOwnWords-mem-a"]; XCTAssertTrue(own.waitForExistence(timeout: 10))
+        app.buttons["personMemoryDelete-mem-a"].tap()
+        let error = app.staticTexts["personMemoryError"]; XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertEqual(error.label, "지우지 못했어요. 항목은 그대로 남아 있어요. 다시 시도해 주세요.")
+        XCTAssertTrue(own.exists); XCTAssertFalse(app.staticTexts["personMemoryStatus"].exists)
+        let retry = app.buttons["personMemoryDelete-mem-a"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: retry)], timeout: 5), .completed)
+        retry.tap(); waitGone(own)
+        let status = app.staticTexts["personMemoryStatus"]; XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertEqual(status.label, erased)
+        XCTAssertFalse(app.staticTexts["personMemoryError"].exists)
+    }
+    @MainActor func testDeleteEverythingAndStopRememberingAreExplicitActions() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "1")
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].waitForExistence(timeout: 10))
+        app.buttons["personMemoryStop"].tap()
+        let stopped = app.staticTexts["personMemoryStopped"]; XCTAssertTrue(stopped.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].exists, "Stopping does not erase what was already remembered.")
+        app.buttons["personMemoryDeleteAll"].tap()
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].exists, "Nothing is erased before the confirmation.")
+        app.buttons["모두 지우기"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["personMemoryEmpty"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-a"].exists); XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        XCTAssertEqual(app.staticTexts["personMemoryStatus"].label, "모두 " + erased)
+    }
+}
