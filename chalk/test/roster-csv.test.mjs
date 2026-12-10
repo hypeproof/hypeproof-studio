@@ -215,6 +215,40 @@ test('test_tc_0066_a_quote_inside_an_unquoted_cell_refuses_the_file_with_its_phy
   assert.equal(fixed.valid, 1);
 });
 
+// TC-0076
+test('test_tc_0076_a_quoted_handle_followed_by_a_comma_previews_as_a_valid_student', () => {
+  const p = kit.preview('handle,name\n"synthetic-a",가상학생');
+  assert.equal(p.ok, true);
+  assert.equal(p.valid, 1);
+  assert.equal(p.rows[0].handle, 'synthetic-a');
+  assert.equal(p.rows[0].name, '가상학생');
+  assert.equal(p.rows[0].ok, true);
+});
+
+// TC-0077
+test('test_tc_0077_quoted_comma_and_escaped_quotes_are_kept_and_trailing_spaces_are_dropped', () => {
+  const p = kit.preview('handle,name\nsynthetic-a,"가상, ""학생"""  ');
+  assert.equal(p.ok, true);
+  assert.equal(p.valid, 1);
+  assert.equal(p.rows[0].name, '가상, "학생"');
+  // a space after the closing quote before the next comma is not part of the value either
+  const q = kit.preview('handle,name\n"synthetic-a"  ,가상학생');
+  assert.equal(q.ok, true);
+  assert.equal(q.rows[0].handle, 'synthetic-a');
+});
+
+// TC-0078
+test('test_tc_0078_a_character_after_the_closing_quote_refuses_the_whole_preview', () => {
+  const p = kit.preview('handle,name\n"synthetic-a"x,가상학생');
+  assert.equal(p.ok, false);
+  assert.match(p.error, /따옴표가 닫힌 뒤에/);
+  // refused whole even after a good row; fixing the file previews the student again
+  assert.equal(kit.preview('handle,name\nsynthetic-b,나\n"synthetic-a"x,가상학생').ok, false);
+  const fixed = kit.preview('handle,name\nsynthetic-b,나\n"synthetic-a",가상학생');
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.valid, 2);
+});
+
 // TC-0067
 test('test_tc_0067_escaped_quotes_inside_a_quoted_cell_read_as_one_quote', () => {
   const p = kit.preview('handle,name\ns01,"김 ""별"""');
