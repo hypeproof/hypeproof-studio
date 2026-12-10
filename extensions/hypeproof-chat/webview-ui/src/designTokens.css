@@ -22,6 +22,20 @@
   --ds-p-elevation-raised-light: 0 1px 2px rgb(0 0 0 / 10%);
   --ds-p-elevation-overlay-dark: 0 4px 8px -2px rgb(0 0 0 / 30%);
   --ds-p-elevation-overlay-light: 0 4px 8px -2px rgb(0 0 0 / 10%);
+  /* Glass (task workspace redesign): translucent surfaces over a soft lime/forest glow. Fills are gradients,
+   * never a bare colour, so the colour-role rules of tokens.css (every colour reads a host key) are untouched;
+   * edges, highlights and the lime accent are derived in taskWorkspace.css from the text role and the brand lime.
+   * Dark and light each get their own alpha. tokens.css turns the set off in high contrast, forced colors and
+   * prefers-reduced-transparency (--hp-glass: off). */
+  --ds-p-glass-backdrop-dark: radial-gradient(40rem 40rem at 0% 0%, rgb(213 242 121 / 20%), transparent 70%), radial-gradient(44rem 44rem at 100% 25%, rgb(52 170 140 / 28%), transparent 70%), radial-gradient(36rem 36rem at 35% 100%, rgb(110 190 90 / 20%), transparent 70%);
+  --ds-p-glass-backdrop-light: radial-gradient(40rem 40rem at 0% 0%, rgb(213 242 121 / 45%), transparent 70%), radial-gradient(44rem 44rem at 100% 25%, rgb(52 170 140 / 16%), transparent 70%), radial-gradient(36rem 36rem at 35% 100%, rgb(110 190 90 / 18%), transparent 70%);
+  --ds-p-glass-fill-dark: linear-gradient(180deg, rgb(255 255 255 / 10%), rgb(255 255 255 / 5%));
+  --ds-p-glass-fill-light: linear-gradient(180deg, rgb(255 255 255 / 72%), rgb(255 255 255 / 48%));
+  --ds-p-glass-fill-strong-dark: linear-gradient(180deg, rgb(255 255 255 / 14%), rgb(255 255 255 / 7%));
+  --ds-p-glass-fill-strong-light: linear-gradient(180deg, rgb(255 255 255 / 86%), rgb(255 255 255 / 62%));
+  --ds-p-glass-lime-soft-dark: linear-gradient(135deg, rgb(213 242 121 / 20%), rgb(213 242 121 / 8%));
+  --ds-p-glass-lime-soft-light: linear-gradient(135deg, rgb(213 242 121 / 55%), rgb(213 242 121 / 25%));
+  --ds-p-glass-blur: blur(20px) saturate(150%);
   --ds-p-assistant-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5c.6 4.3 2.2 5.9 6.5 6.5-4.3.6-5.9 2.2-6.5 6.5-.6-4.3-2.2-5.9-6.5-6.5 4.3-.6 5.9-2.2 6.5-6.5ZM18.5 16v4M16.5 18h4'/%3E%3C/svg%3E");
   --ds-p-inline-hit-target: 44px;
   --ds-p-inline-row-gap: 5px;
@@ -664,6 +678,15 @@
   --ds-s-elevation-raised-light: var(--ds-p-elevation-raised-light);
   --ds-s-elevation-overlay-dark: var(--ds-p-elevation-overlay-dark);
   --ds-s-elevation-overlay-light: var(--ds-p-elevation-overlay-light);
+  --ds-s-glass-backdrop-dark: var(--ds-p-glass-backdrop-dark);
+  --ds-s-glass-backdrop-light: var(--ds-p-glass-backdrop-light);
+  --ds-s-glass-fill-dark: var(--ds-p-glass-fill-dark);
+  --ds-s-glass-fill-light: var(--ds-p-glass-fill-light);
+  --ds-s-glass-fill-strong-dark: var(--ds-p-glass-fill-strong-dark);
+  --ds-s-glass-fill-strong-light: var(--ds-p-glass-fill-strong-light);
+  --ds-s-glass-lime-soft-dark: var(--ds-p-glass-lime-soft-dark);
+  --ds-s-glass-lime-soft-light: var(--ds-p-glass-lime-soft-light);
+  --ds-s-glass-blur: var(--ds-p-glass-blur);
 
   --ds-s-assistant-mark: var(--ds-p-assistant-mask);
   --ds-s-chalk-list-action-icon: var(--ds-p-chalk-list-action-icon);
@@ -1426,6 +1449,15 @@
   --ds-s-elevation-raised-light: var(--ds-p-elevation-raised-light);
   --ds-s-elevation-overlay-dark: var(--ds-p-elevation-overlay-dark);
   --ds-s-elevation-overlay-light: var(--ds-p-elevation-overlay-light);
+  --ds-s-glass-backdrop-dark: var(--ds-p-glass-backdrop-dark);
+  --ds-s-glass-backdrop-light: var(--ds-p-glass-backdrop-light);
+  --ds-s-glass-fill-dark: var(--ds-p-glass-fill-dark);
+  --ds-s-glass-fill-light: var(--ds-p-glass-fill-light);
+  --ds-s-glass-fill-strong-dark: var(--ds-p-glass-fill-strong-dark);
+  --ds-s-glass-fill-strong-light: var(--ds-p-glass-fill-strong-light);
+  --ds-s-glass-lime-soft-dark: var(--ds-p-glass-lime-soft-dark);
+  --ds-s-glass-lime-soft-light: var(--ds-p-glass-lime-soft-light);
+  --ds-s-glass-blur: var(--ds-p-glass-blur);
 
   --ds-s-assistant-mark: var(--ds-p-assistant-mask);
   --ds-s-chalk-list-action-icon: var(--ds-p-chalk-list-action-icon);
@@ -2199,6 +2231,15 @@
   --ds-c-elevation-raised-light: var(--ds-s-elevation-raised-light);
   --ds-c-elevation-overlay-dark: var(--ds-s-elevation-overlay-dark);
   --ds-c-elevation-overlay-light: var(--ds-s-elevation-overlay-light);
+  --ds-c-glass-backdrop-dark: var(--ds-s-glass-backdrop-dark);
+  --ds-c-glass-backdrop-light: var(--ds-s-glass-backdrop-light);
+  --ds-c-glass-fill-dark: var(--ds-s-glass-fill-dark);
+  --ds-c-glass-fill-light: var(--ds-s-glass-fill-light);
+  --ds-c-glass-fill-strong-dark: var(--ds-s-glass-fill-strong-dark);
+  --ds-c-glass-fill-strong-light: var(--ds-s-glass-fill-strong-light);
+  --ds-c-glass-lime-soft-dark: var(--ds-s-glass-lime-soft-dark);
+  --ds-c-glass-lime-soft-light: var(--ds-s-glass-lime-soft-light);
+  --ds-c-glass-blur: var(--ds-s-glass-blur);
 
   --ds-c-tooltip-font: var(--ds-s-shadow-2);
   --ds-c-tooltip-leading: var(--ds-s-typography-5);
