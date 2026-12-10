@@ -89,11 +89,11 @@ const mounted: Root[] = [];
 const fromHost = (data: object) => act(async () => {
   (globalThis.window as unknown as { dispatchEvent(e: object): boolean }).dispatchEvent({ type: "message", data, bubbles: false, cancelable: false, defaultPrevented: false, preventDefault() {}, stopPropagation() {} });
 });
-async function mount(config: ChatConfig, instructor = false) {
+async function mount(config: ChatConfig, instructor = false, messages: ChatMessage[] = CONVO) {
   const host = mountPoint() as unknown as El;
   const root = createRoot(host as unknown as HTMLElement);
   mounted.push(root);
-  await act(async () => { root.render(<ChatPanel {...PROPS} config={config} instructor={instructor} messages={CONVO} />); });
+  await act(async () => { root.render(<ChatPanel {...PROPS} config={config} instructor={instructor} messages={messages} />); });
   const cards = () => host.findAll((e) => e.getAttribute("data-testid") === "page-card");
   const button = (label: string) => host.findAll((e) => e.localName === "button" && e.getAttribute("aria-label") === label)[0];
   return { host, cards, button, unmount: () => act(async () => root.unmount()) };
@@ -137,6 +137,38 @@ t("negative control: a card whose anchor is not in this transcript is not drawn"
   eq(v.cards().length, 0, "card drawn without its turn");
   await fromHost({ type: "pageCardsState", cards: [] });
   eq(v.cards().length, 0, "empty state");
+  await v.unmount();
+});
+// REQ-0629 — a turn that only used write tools: the host anchors its card on the last row, the Write tool row.
+// The learner sees 미리보기 (in the compact classroom layout too, where the card itself is not drawn) and one
+// press posts exactly the pageCardOpen the host turns into one preview of that page.
+const compactClassroom = { ...classroom, profile: { ...classroom.profile, ux: { ...UX, coach_layout: "compact" } } } as unknown as ChatConfig;
+const WRITE_TURN = [u("u1", "보고서 페이지 만들어줘"), tool("tool-w", "reports/page.html 저장"), u("u2", "고마워")];
+const WRITTEN: PageCardView = { turnId: "turn-w", anchorId: "tool-w", pages: [{ path: "reports/page.html", kind: "added" }] };
+for (const [name, config] of [["compact classroom", compactClassroom], ["classroom", classroom], ["personal", personal]] as const) {
+  t(`${name}: a write-only turn shows 미리보기 and one press asks the host for that page's preview once`, async () => {
+    posted().length = 0;
+    const v = await mount(config, false, WRITE_TURN);
+    eq(v.button("reports/page.html 미리보기"), undefined, "no button before the host sends the card");
+    await fromHost({ type: "pageCardsState", cards: [WRITTEN] });
+    const press = v.button("reports/page.html 미리보기");
+    ok(press, "the 미리보기 button is drawn");
+    eq(press.textContent, "미리보기", "visible label");
+    const text = v.host.textContent;
+    ok(text.indexOf("미리보기") > text.indexOf("보고서 페이지 만들어줘") && text.indexOf("미리보기") < text.indexOf("고마워"), "under the write turn");
+    eq(v.cards().length, name === "compact classroom" ? 0 : 1, "the card itself follows the layout");
+    eq(posted().filter((m) => m.type === "pageCardOpen"), [], "nothing opens before the press");
+    click(press as never);
+    eq(posted().filter((m) => m.type === "pageCardOpen").map((m) => ({ ...m })), [{ type: "pageCardOpen", turnId: "turn-w", path: "reports/page.html" }], "exactly one preview request for the written page");
+    eq(posted().filter((m) => /layout|split|column/i.test(m.type)).map((m) => m.type), [], "no layout message");
+    await v.unmount();
+  });
+}
+t("negative control: an answer that carries its own HTML has Run, not a second 미리보기 button", async () => {
+  const html = "```html\n<!doctype html>\n<html><head><title>합성</title></head><body><p>합성 페이지</p></body></html>\n```";
+  const v = await mount(compactClassroom, false, [u("u1", "페이지 만들어줘"), a("m-html", `만들었어요.\n\n${html}`)]);
+  await fromHost({ type: "pageCardsState", cards: [{ turnId: "turn-h", anchorId: "m-html", pages: [{ path: "index.html", kind: "added" }] }] });
+  eq(v.button("index.html 미리보기"), undefined, "no page-card 미리보기 on an HTML answer");
   await v.unmount();
 });
 t("negative control: the instructor surface draws no card", async () => {

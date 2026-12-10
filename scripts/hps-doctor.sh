@@ -482,8 +482,11 @@ if [ "$SKIP_STUDIO" != "1" ]; then
     else
       _seed_cmd="bash scripts/seed-sdk-binary.sh"
     fi
-    warn "native SDK not seeded (no claude[.exe].verified.json under any HypeProof-Studio/sdk); Studio does not download it on launch" \
-         "run the seed script:  $_seed_cmd"
+    # doctor_reports_missing_sdk_with_install_hint: a hard failure with a stable
+    # code and one install hint line (printed here, not via fail's fix: line,
+    # which the verdict would repeat).
+    fail "doctor_sdk_missing: native agent SDK not seeded (no claude[.exe].verified.json under any HypeProof-Studio/sdk); Studio does not download it on launch"
+    printf '        hint: install the agent SDK:  %s\n' "$_seed_cmd"
   else
     SEEDED_BIN="${VERIFIED_FILE%.verified.json}"
     MK_VER="$(sed -n 's/.*"sdkVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$VERIFIED_FILE" 2>/dev/null | head -n1)"

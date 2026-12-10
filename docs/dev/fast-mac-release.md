@@ -235,15 +235,17 @@ without Windows acceptance. Add `win32-x64` to the config before cutting instead
 
 ## Pinned Chalk extension (C-4)
 
-The Chalk instructor extension is not in the app until its pin says so. The pin is
+The Chalk instructor extension is in the app only while its pin says so (`ship`). The pin is
 `config/chalk-release.json`. It names the `hypeproof/hypeproof-chalk` release, the asset,
 its size and its sha256 (the release's own `SHA256SUMS`).
 
-- `ship` is `false` by default. With `false`, the build downloads nothing, needs no token,
+- With `ship` `false`, the build downloads nothing, needs no token,
   and removes any Chalk folder a reused base or release zip carries. `scripts/fetch-chalk-release.mjs --print-ship`
   prints the state from the manifest alone.
 - With `true`, `scripts/install-chalk-extension.sh` fetches the asset with
-  `HYPEPROOF_READ_TOKEN` (an authenticated `gh release download`), checks the size, the
+  a per-run org App token (`build-mac.yml` step "Chalk release read token", Contents: read on
+  `hypeproof/hypeproof-chalk` only; `private-release-access.yml` checks the same access on every
+  change) through an authenticated `gh release download`, checks the size, the
   sha256 and the `extension/package.json` version inside the vsix, keeps it in the ignored
   `.private-chalk-cache/`, and copies its `extension/` folder to
   `Resources/app/extensions/hypeproof-chalk`. Nothing unverified is installed.

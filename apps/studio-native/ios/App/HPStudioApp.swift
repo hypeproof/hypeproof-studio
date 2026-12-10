@@ -213,7 +213,7 @@ struct StudioHome: View {
             Form {
                 Section("지금 내가 원하는 변화") {
                     Text("누구를 위해, 무엇을 바꾸고, 어떤 작은 행동으로 확인할지 내 말로 적어 보세요.")
-                    TextEditor(text: Binding(get: { model.intentText }, set: { text in model.editDraft(text, intent: true) })).frame(minHeight: 140).accessibilityIdentifier("intentInput")
+                    TextEditor(text: Binding(get: { model.intentText }, set: { text in model.editDraft(text, intent: true) })).frame(minHeight: 140).accessibilityLabel("지금 내가 원하는 변화").accessibilityIdentifier("intentInput")
                     Button("내 의도로 확인") {
                         if model.confirmIntent() { showIntent = false }
                     }.disabled((try? Project.checked(model.intentText)) == nil).accessibilityIdentifier("confirmIntent")
