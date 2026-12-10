@@ -46,6 +46,51 @@ public class QuestionJourneyTest {
         JSONArray messages=new JSONArray();if(turn!=null)messages.put(new JSONObject().put("id",turn.getString("id")).put("role","user").put("content",turn.getString("text")).put("created_at",1000));
         return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",turn==null?0:3).put("messages",messages).put("turn",turn==null?JSONObject.NULL:turn).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
     }
+    @Test public void sendDuringHeldHistoryUsesOneDurableIntentAndKeepsLaterDraft()throws Exception{
+        var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);
+        var sent=new java.util.concurrent.atomic.AtomicReference<Map<String,String>>();var posts=new java.util.concurrent.atomic.AtomicInteger();
+        ReflectionStorage store=new ReflectionStorage(context);store.saveCredentials(new NativeDeviceSignIn.Credentials("test-account","test-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
+        ReflectionState initial=new ReflectionState("test-account");initial.draft="동기화가 끝나기 전에 보낼 내 생각";store.save(initial);
+        QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
+            assertEquals("synthetic-access",bearer);
+            if(path.equals("/me/reflection")){
+                entered.countDown();if(!release.await(12,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("held history not released");
+                if(sent.get()==null)return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",7).put("messages",new JSONArray()).put("turn",JSONObject.NULL).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
+            }else{assertEquals("/me/reflection/turns",path);posts.incrementAndGet();sent.set(new HashMap<>(body));assertEquals("7",body.get("revision"));}
+            Map<String,String> value=sent.get();JSONObject turn=new JSONObject().put("id",value.get("id")).put("text",value.get("text")).put("status","completed").put("created_at",1000).put("updated_at",1001);
+            JSONArray messages=new JSONArray().put(new JSONObject().put("id",value.get("id")).put("role","user").put("content",value.get("text")).put("created_at",1000)).put(new JSONObject().put("id","queued-answer").put("role","assistant").put("content","그 경험에서 무엇을 바꾸고 싶으세요?").put("created_at",1001));
+            return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",8).put("messages",messages).put("turn",turn).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
+        };
+        try{
+            app=ActivityScenario.launch(QuestionActivity.class);assertTrue(entered.await(3,java.util.concurrent.TimeUnit.SECONDS));drain();
+            onView(withText("보내기")).check(matches(isEnabled())).perform(click());
+            ReflectionState queued=store.load("test-account");String id=queued.request.getString("id");assertEquals(initial.draft,queued.request.getString("text"));assertEquals("local",queued.status());assertEquals(0,posts.get());
+            onView(withContentDescription("질문 대화 입력")).perform(replaceText("기다리는 동안 적은 다음 생각"),closeSoftKeyboard());onView(withText("보내기")).check(matches(org.hamcrest.Matchers.not(isEnabled())));
+            screen("android-send-waits-for-history");release.countDown();ready();drain();
+            onView(withText("그 경험에서 무엇을 바꾸고 싶으세요?")).check(matches(isDisplayed()));onView(withContentDescription("질문 대화 입력")).check(matches(withText("기다리는 동안 적은 다음 생각")));
+            assertEquals(1,posts.get());assertEquals(id,sent.get().get("id"));assertEquals(initial.draft,sent.get().get("text"));assertEquals("completed",store.load("test-account").status());
+            app.close();app=ActivityScenario.launch(QuestionActivity.class);ready();drain();assertEquals(1,posts.get());assertEquals(id,store.load("test-account").request.getString("id"));onView(withContentDescription("질문 대화 입력")).check(matches(withText("기다리는 동안 적은 다음 생각")));screen("android-queued-send-restored");
+        }finally{release.countDown();}
+    }
+    @Test public void leavingWhileSendWaitsForHistoryKeepsWordsWithoutLaterDispatch()throws Exception{
+        var entered=new java.util.concurrent.CountDownLatch(1);var release=new java.util.concurrent.CountDownLatch(1);var posts=new java.util.concurrent.atomic.AtomicInteger();
+        ReflectionStorage store=new ReflectionStorage(context);store.saveCredentials(new NativeDeviceSignIn.Credentials("test-account","test-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
+        ReflectionState initial=new ReflectionState("test-account");initial.draft="나중에 직접 다시 확인할 질문";store.save(initial);
+        QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
+            if(body!=null){posts.incrementAndGet();throw new AssertionError("Leaving must not dispatch a queued question");}
+            assertEquals("/me/reflection",path);entered.countDown();if(!release.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("held history not released");return stopSnapshot(null,"pending");
+        };
+        try{
+            app=ActivityScenario.launch(QuestionActivity.class);assertTrue(entered.await(3,java.util.concurrent.TimeUnit.SECONDS));drain();onView(withText("보내기")).check(matches(isEnabled())).perform(click());String id=store.load("test-account").request.getString("id");
+            app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);release.countDown();app.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);ready();drain();
+            assertEquals(0,posts.get());assertEquals(id,store.load("test-account").request.getString("id"));assertEquals(initial.draft,store.load("test-account").request.getString("text"));
+            app.close();app=ActivityScenario.launch(QuestionActivity.class);ready();drain();assertEquals(0,posts.get());assertEquals(id,store.load("test-account").request.getString("id"));onView(withText(initial.draft)).check(matches(isDisplayed()));screen("android-queued-send-background");
+        }finally{release.countDown();}
+    }
     @Test public void heldVoiceResponseCanStopBeforePostReturnsAndKeepsWordsAcrossRestart()throws Exception{
         var posted=new java.util.concurrent.CountDownLatch(1);var stopRead=new java.util.concurrent.CountDownLatch(1);var releasePost=new java.util.concurrent.CountDownLatch(1);var postReturned=new java.util.concurrent.CountDownLatch(1);var releaseCancel=new java.util.concurrent.CountDownLatch(1);
         var registered=new java.util.concurrent.atomic.AtomicBoolean();var cancelled=new java.util.concurrent.atomic.AtomicBoolean();var posts=new java.util.concurrent.atomic.AtomicInteger();var cancels=new java.util.concurrent.atomic.AtomicInteger();var request=new java.util.concurrent.atomic.AtomicReference<JSONObject>();
@@ -375,6 +420,12 @@ public class QuestionJourneyTest {
         assertEquals(words,saved.request.getString("text"));assertEquals(submitted.get(0),saved.request.getString("id"));assertNotNull(store.loadCredentials());
         app.onActivity(a->{voice.result("오래된 최종 결과");voice.endpoint();});drain();
         assertFalse(voice.controller.session.active());assertEquals(1,voice.starts);assertEquals(1,submitted.size());assertTrue(voice.spoken.isEmpty());
+        confirmFailedTurn();
+        onView(withText("이번 달 이용 한도에 닿았습니다. 다음 달에 다시 쓸 수 있습니다. 만든 파일과 대화는 그대로 남아 있습니다.")).check(matches(isDisplayed()));
+        app.close();app=ActivityScenario.launch(QuestionActivity.class);ready();drain();
+        onView(withText("이번 달 이용 한도에 닿았습니다. 다음 달에 다시 쓸 수 있습니다. 만든 파일과 대화는 그대로 남아 있습니다.")).check(matches(isDisplayed()));
+        onView(withText(words)).check(matches(isDisplayed()));assertEquals(1,submitted.size());assertEquals(submitted.get(0),store.load("test-account").request.getString("id"));
+        app.onActivity(a->{try{var field=QuestionActivity.class.getDeclaredField("voice");field.setAccessible(true);assertFalse(((NativeVoice)field.get(a)).session.active());}catch(Exception e){throw new AssertionError(e);}});
         screen("android-voice-admission-denial");
     }
     private void confirmFailedTurn()throws Exception{
