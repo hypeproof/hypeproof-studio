@@ -62,13 +62,14 @@ export function rosterCsvKit() {
       if (ch === '"' && cell.trim() === "" && !wasQuoted) { quoted = true; wasQuoted = true; cell = ""; i++; continue; }
       if (ch === '"' && !wasQuoted) return { ok: false, error: line + "번째 줄: 따옴표로 감싸지 않은 칸 안에 따옴표가 있어요. 칸 전체를 따옴표로 감싸고 안의 따옴표는 두 번(\"\") 써 주세요." };
       if (ch === '"' && wasQuoted) return { ok: false, error: line + "번째 줄: 따옴표가 닫힌 뒤에 글자가 더 있어요." };
-      if (ch === ",") { if (wasQuoted && cell.trim() !== "") return { ok: false, error: line + "번째 줄: 따옴표가 닫힌 뒤에 글자가 더 있어요." }; endCell(); i++; continue; }
+      if (ch === ",") { endCell(); i++; continue; }
       if (ch === "\r" || ch === "\n") {
         endRecord();
         i += ch === "\r" && s[i + 1] === "\n" ? 2 : 1;
         line++; start = line; continue;
       }
       if (wasQuoted && ch !== " " && ch !== "\t") return { ok: false, error: line + "번째 줄: 따옴표가 닫힌 뒤에 글자가 더 있어요." };
+      if (wasQuoted) { i++; continue; }
       cell += ch; i++;
     }
     if (quoted) return { ok: false, error: start + "번째 줄에서 연 따옴표가 닫히지 않았어요." };
