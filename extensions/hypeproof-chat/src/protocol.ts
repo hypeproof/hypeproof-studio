@@ -976,6 +976,8 @@ export type WebviewMessage = (
   | { type: "activityTrashRequest" }
   | { type: "activityTrashAction"; requestId: string; scope: string; action: import("./activityTrashView").ActivityTrashAction; target: string }
   | { type: "activityMemoryRequest" }
+  // REQ-0647 — response tendencies: codes only. `patch` carries length, tone, sharing or learning, never words.
+  | { type: "tendencies"; requestId: string; action: import("./tendenciesClient").TendenciesAction; patch?: { length?: string; tone?: string; sharing?: boolean; learning?: "on" | "off" } }
   | { type: "memoryWriteUndo"; id: string }
   // REQ-STUDIO-MEMORY-OVERVIEW — `text` is the learner's correction, sent only with action "correct".
   | { type: "activityMemoryAction"; requestId: string; scope: string; action: import("./activityMemoryView").ActivityMemoryAction; name: string; text?: string; names?: string[]; confirmedPin?: string }
@@ -1131,6 +1133,7 @@ export type HostMessage = (
   /** REQ-STUDIO-ARTIFACT-PROVENANCE — one label per work-folder file, from recorded events only; null when there is no folder. */
   /** CGP-KNOW-D-013 — the current activity's trash; null when unavailable. `requestId`/`result` answer one press. */
   | { type: "activityTrashState"; view: import("./activityTrashView").ActivityTrashView | null; requestId?: string; result?: import("./activityTrashView").ActivityTrashResult }
+  | { type: "tendenciesState"; requestId: string; action: import("./tendenciesClient").TendenciesAction; reply: import("./tendenciesClient").TendenciesReply }
   | { type: "activityMemoryState"; view: import("./activityMemoryView").ActivityMemoryView | null; requestId?: string; result?: import("./activityMemoryView").ActivityMemoryResult }
   /** REQ-STUDIO-MEMORY-NOTICE (CGP-KNOW-R-031) — the activity whose one-time memory notice is due; null shows none. */
   | { type: "memoryNoticeState"; notice: import("./memoryNotice").MemoryNoticeView | null }
