@@ -5,3 +5,10 @@
 - Radius: keep the shipped `18px 18px 6px 18px` (tail corner at bottom right). The test asserts the four computed radii.
 - Kept as shipped: prose 40em, user bubble max-width 85% including padding (border-box).
 
+
+### Amendment 2026-12-10: glass redesign (#4675, approved by Jay)
+
+- With glass on (`--hp-glass: on`, Dark+/Light+), the personal user bubble is brand lime `#D5F279` under the lime gradient with ink `#18231C`; the ink keeps at least 4.5:1 on the base and on every gradient stop. The assistant message is a glass card (1px low-alpha edge, translucent gradient fill, blur, no shadow) instead of unboxed prose.
+- With glass off (high contrast, forced colors, prefers-reduced-transparency), the bubble background stays the host token above and the assistant stays unboxed.
+- Identity mark (none), radii `18px 18px 6px 18px`, prose 40em and the 85% border-box width are unchanged in both modes.
+- `test/prose-bubble-geometry.smoke.mjs` asserts both modes (glass off via emulated prefers-reduced-transparency).

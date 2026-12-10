@@ -7,17 +7,23 @@
 // and given a personal task-workspace config with the `materials` flag. Dark and light, 1420, 800 and 320 px
 // (at 320 the rail is the drawer, opened by its own button), forced colours off and on:
 //   - both tabs are 44px targets with at least 14px text, inside the rail, and of equal width;
-//   - the chosen tab differs by weight (>= 600 against < 600) and by a 2px solid underline in its own text
-//     colour, so the state never rests on colour alone; the other tab has no visible underline;
+//   - the chosen tab differs by weight (>= 600 against < 600), so the state never rests on colour alone, and by
+//     a second cue that depends on the --hp-glass switch (tokens.css, #4675):
+//       glass on (Dark+/Light+): the chosen tab is a filled pill, brand lime #D5F279 under the lime gradient,
+//         with ink that keeps 4.5:1 on the base and on every gradient stop; the other tab has no fill;
+//       glass off (forced colours, prefers-reduced-transparency): a 2px solid underline in its own text
+//         colour; the other tab has no visible underline;
 //   - the tab text has at least 4.5:1 against what is behind it, forced colours included;
 //   - the shared 2px focus ring (CGP-DS-D-014) on a tab;
 //   - 작업 shows the task list with a real height; 자료 hides it and shows the 자료 list; the composer
 //     keeps a typed draft through both switches.
 // CGP-KNOW-D-002: the tabs sit under the activity title. The title is shown on one line at >= 14px with 4.5:1,
 // inside the rail and above the tablist; a long name ellipsizes (and the page still does not scroll sideways);
-// the two segments together fill the tablist, and the tablist fills the rail's row, at every width (320 included).
-// A classroom seat (no task workspace) draws no tabs. Self-test: four injected later stylesheets must each
-// be caught (seven, three of them for D-002). Without a headless Chromium this prints NOT RUN; FOCUS_REQUIRE_BROWSER=1 makes that a failure.
+// the two segments together fill the tablist's inner box (glass on: inside the pill's border and padding, an inset
+// of at most 8px; glass off: edge to edge, no inset), and the tablist fills the rail's row, at every width (320 included).
+// Reduced transparency (glass off) is measured at dark/800 when this Chromium can emulate it.
+// A classroom seat (no task workspace) draws no tabs. Self-test: every injected later stylesheet in MUTANTS must be
+// caught (ten: three for D-002, three for the glass tab). Without a headless Chromium this prints NOT RUN; FOCUS_REQUIRE_BROWSER=1 makes that a failure.
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -74,6 +80,7 @@ const DRAFT = '발표 자료를 같이 정리해 줘 각 👩‍💻';
 
 const measure = `(() => {
   const parse = (c) => { const m = c.match(/rgba?\\(([^)]+)\\)/); if (!m) return null; const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
+  const stops = (img) => [...img.matchAll(/rgba?\\([^)]+\\)|color\\(srgb [^)]+\\)/g)].map(([c]) => c.startsWith('color(') ? (() => { const p = c.slice(11, -1).split(/[ /]+/).filter(Boolean).map(Number); return { r: p[0] * 255, g: p[1] * 255, b: p[2] * 255, a: p.length > 3 ? p[3] : 1 }; })() : parse(c));
   const lum = ({ r, g, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const behind = (e) => { for (let n = e; n; n = n.parentElement) { const c = parse(getComputedStyle(n).backgroundColor); if (c && c.a > 0.99) return c; } return { r: 255, g: 255, b: 255, a: 1 }; };
   const shows = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
@@ -81,13 +88,17 @@ const measure = `(() => {
   const tabs = [...document.querySelectorAll('.tw-home-tabs [role="tab"]')].map((e) => {
     const s = getComputedStyle(e), b = e.getBoundingClientRect(), fg = parse(s.color), bg = behind(e);
     const ratio = fg ? (Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05) : 0;
-    const under = parse(s.borderBottomColor);
+    const under = parse(s.borderBottomColor), fill = parse(s.backgroundColor), grad = stops(s.backgroundImage);
+    const cr = (c) => fg ? (Math.max(lum(fg), lum(c)) + 0.05) / (Math.min(lum(fg), lum(c)) + 0.05) : 0;
     return { name: e.textContent, selected: e.getAttribute('aria-selected') === 'true', w: b.width, h: b.height, left: b.left, right: b.right, font: parseFloat(s.fontSize), weight: Number(s.fontWeight),
+      glass: s.getPropertyValue('--hp-glass').trim(), fill: s.backgroundColor, filled: !!fill && fill.a > 0, gradient: /linear-gradient/.test(s.backgroundImage), stops: grad.length,
+      opaqueStops: grad.every((c) => c.a > 0.99), stopRatio: grad.length ? Math.min(...grad.map(cr)) : 0,
       underlineWidth: parseFloat(s.borderBottomWidth), underlineStyle: s.borderBottomStyle, underlineVisible: !!under && under.a > 0 && s.borderBottomStyle !== 'none' && parseFloat(s.borderBottomWidth) > 0,
       underlineIsText: s.borderBottomColor === s.color, ratio, shown: shows(e) };
   });
   const tl = document.querySelector('.tw-home-tabs'), tlb = tl?.getBoundingClientRect(), rs = rail ? getComputedStyle(rail) : null;
-  const tablist = tlb ? { left: tlb.left, right: tlb.right, top: tlb.top, rowLeft: rb.left + parseFloat(rs.paddingLeft), rowRight: rb.right - parseFloat(rs.paddingRight) - parseFloat(rs.borderRightWidth) } : null;
+  const ts = tl ? getComputedStyle(tl) : null;
+  const tablist = tlb ? { left: tlb.left, right: tlb.right, top: tlb.top, innerLeft: tlb.left + parseFloat(ts.borderLeftWidth) + parseFloat(ts.paddingLeft), innerRight: tlb.right - parseFloat(ts.borderRightWidth) - parseFloat(ts.paddingRight), rowLeft: rb.left + parseFloat(rs.paddingLeft), rowRight: rb.right - parseFloat(rs.paddingRight) - parseFloat(rs.borderRightWidth) } : null;
   const te = document.querySelector('.tw-activity-title');
   const title = te ? (() => { const s = getComputedStyle(te), b = te.getBoundingClientRect(), fg = parse(s.color), bg = behind(te);
     const lh = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.6;
@@ -102,9 +113,9 @@ const measure = `(() => {
 
 const wait = async (b, expr, tries = 60) => { for (let i = 0; i < tries && !(await b.evaluate(expr).catch(() => false)); i++) await new Promise((r) => setTimeout(r, 100)); };
 
-async function open(b, surface, theme, width, forced, extraCss) {
+async function open(b, surface, theme, width, forced, extraCss, reduced = false) {
   await b.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: forced ? 'active' : 'none' }, { name: 'prefers-color-scheme', value: theme }] });
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: forced ? 'active' : 'none' }, { name: 'prefers-color-scheme', value: theme }, { name: 'prefers-reduced-transparency', value: reduced ? 'reduce' : 'no-preference' }] });
   const { identifier } = await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.sent = []; window.state = undefined;
     window.acquireVsCodeApi = () => ({ postMessage: (m) => window.sent.push(m), getState: () => window.state, setState: (s) => { window.state = s; } });
@@ -118,11 +129,21 @@ async function open(b, surface, theme, width, forced, extraCss) {
   await b.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
 }
 
+// Glass is off under prefers-reduced-transparency (tokens.css); measured once when this Chromium can emulate it.
+let canReduce = null;
 async function runMatrix(b, extraCss) {
   const results = [];
-  for (const theme of ['dark', 'light']) for (const width of [1420, 800, 320]) for (const forced of [false, true]) {
-    const where = `personal/${theme}/${width}${forced ? '/forced' : ''}`;
-    await open(b, 'personal', theme, width, forced, extraCss);
+  if (canReduce === null) {
+    await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+    canReduce = await b.evaluate(`matchMedia('(prefers-reduced-transparency: reduce)').matches`);
+    if (!canReduce) console.log('  NOT RUN reduced-transparency combination: this Chromium cannot emulate prefers-reduced-transparency');
+  }
+  const combos = [];
+  for (const theme of ['dark', 'light']) for (const width of [1420, 800, 320]) for (const forced of [false, true]) combos.push({ theme, width, forced, reduced: false });
+  if (canReduce) combos.push({ theme: 'dark', width: 800, forced: false, reduced: true });
+  for (const { theme, width, forced, reduced } of combos) {
+    const where = `personal/${theme}/${width}${forced ? '/forced' : ''}${reduced ? '/reduced-transparency' : ''}`;
+    await open(b, 'personal', theme, width, forced, extraCss, reduced);
     if (width <= 700) { await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await wait(b, `!!document.querySelector('.tw-rail') && document.querySelector('.tw-rail').getClientRects().length > 0`); }
     await wait(b, `!!document.querySelector('#tw-home-tab-tasks')`);
     // A typed draft, through React's own input path.
@@ -138,9 +159,9 @@ async function runMatrix(b, extraCss) {
     const materials = await b.evaluate(measure);
     if (pngDir && !extraCss) {
       const shot = await b.send('Page.captureScreenshot', { format: 'png' });
-      writeFileSync(path.join(pngDir, `activity-home-${theme}-${width}${forced ? '-forced' : ''}.png`), Buffer.from(shot.data, 'base64'));
+      writeFileSync(path.join(pngDir, `activity-home-${theme}-${width}${forced ? '-forced' : ''}${reduced ? '-reduced-transparency' : ''}.png`), Buffer.from(shot.data, 'base64'));
     }
-    results.push({ where, forced, tasks, materials, ring });
+    results.push({ where, forced, reduced, tasks, materials, ring });
   }
   // Classroom: no task workspace, no tabs.
   await open(b, 'classroom', 'dark', 1420, false, extraCss);
@@ -153,6 +174,8 @@ function check(results) {
   const expect = (ok, msg) => { if (!ok) failures.push(msg); };
   for (const r of results) {
     if (r.classroom) { expect(r.tabs === 0, `${r.where}: ${r.tabs} tablists on a classroom seat`); continue; }
+    // Glass is on in Dark+/Light+ and off under forced colours and reduced transparency (tokens.css --hp-glass).
+    const glass = !r.forced && !r.reduced;
     for (const [phase, m, chosen] of [['작업', r.tasks, '작업'], ['자료', r.materials, '자료']]) {
       const at = `${r.where} (${phase})`;
       expect(m.tabs.length === 2, `${at}: ${m.tabs.length} tabs`);
@@ -165,22 +188,35 @@ function check(results) {
         if (m.rail) expect(t.left >= m.rail.left - 0.5 && t.right <= m.rail.right + 0.5, `${at}: ${t.name} ${Math.round(t.left)}..${Math.round(t.right)} outside the rail ${Math.round(m.rail.left)}..${Math.round(m.rail.right)}`);
         // Forced colours too: a label drawn in the colour of its own fill (the system selection pair under Chrome's text backplate) is invisible.
         expect(t.ratio >= 4.5, `${at}: ${t.name} contrast ${t.ratio.toFixed(2)}:1, under 4.5`);
+        expect(t.glass === (glass ? 'on' : 'off'), `${at}: --hp-glass is ${JSON.stringify(t.glass)}, expected ${glass ? 'on' : 'off'}`);
         if (t.selected) {
           expect(t.name === chosen, `${at}: ${t.name} is selected, expected ${chosen}`);
+          // The non-colour cue in both modes.
           expect(t.weight >= 600, `${at}: the chosen tab weight is ${t.weight}`);
-          expect(t.underlineVisible && t.underlineStyle === 'solid' && t.underlineWidth >= 2, `${at}: the chosen tab has no 2px solid underline (${t.underlineStyle} ${t.underlineWidth})`);
-          if (!r.forced) expect(t.underlineIsText, `${at}: the chosen tab's underline is not its text colour`);
+          if (glass) {
+            // #4675: a filled lime pill with ink that reads on every part of the gradient.
+            expect(t.fill === LIME, `${at}: the chosen tab's fill is ${t.fill}, not brand lime ${LIME}`);
+            expect(t.gradient && t.stops >= 2 && t.opaqueStops, `${at}: the chosen tab has no opaque lime gradient (${t.stops} stops, opaque ${t.opaqueStops})`);
+            expect(t.stopRatio >= 4.5, `${at}: the chosen tab's ink is ${t.stopRatio.toFixed(2)}:1 on its weakest gradient stop, under 4.5`);
+          } else {
+            expect(t.underlineVisible && t.underlineStyle === 'solid' && t.underlineWidth >= 2, `${at}: the chosen tab has no 2px solid underline (${t.underlineStyle} ${t.underlineWidth})`);
+            if (!r.forced) expect(t.underlineIsText, `${at}: the chosen tab's underline is not its text colour`);
+          }
         } else {
           expect(t.weight < 600, `${at}: the other tab weight is ${t.weight}`);
+          if (glass) expect(!t.filled && !t.gradient, `${at}: the other tab is also filled (${t.fill}, gradient ${t.gradient})`);
           if (!r.forced) expect(!t.underlineVisible, `${at}: the other tab also shows an underline`);
         }
       }
       if (m.tabs.length === 2) expect(Math.abs(m.tabs[0].w - m.tabs[1].w) <= 1, `${at}: unequal tabs ${Math.round(m.tabs[0].w)} and ${Math.round(m.tabs[1].w)}`);
-      // CGP-KNOW-D-002: full-width segments — the two tabs span the tablist edge to edge, and the tablist spans the rail's row.
+      // CGP-KNOW-D-002: full-width segments — the two tabs span the tablist's inner box, and the tablist spans the rail's row.
+      // Glass on: the pill's border and padding inset the segments by at most 8px a side; glass off: no inset.
       const tl = m.tablist;
       expect(!!tl, `${at}: no tablist box`);
       if (tl && m.tabs.length === 2) {
-        expect(Math.abs(m.tabs[0].left - tl.left) <= 1 && Math.abs(m.tabs[1].right - tl.right) <= 1, `${at}: the segments ${Math.round(m.tabs[0].left)}..${Math.round(m.tabs[1].right)} do not fill the tablist ${Math.round(tl.left)}..${Math.round(tl.right)}`);
+        expect(Math.abs(m.tabs[0].left - tl.innerLeft) <= 1 && Math.abs(m.tabs[1].right - tl.innerRight) <= 1, `${at}: the segments ${Math.round(m.tabs[0].left)}..${Math.round(m.tabs[1].right)} do not fill the tablist's inner box ${Math.round(tl.innerLeft)}..${Math.round(tl.innerRight)}`);
+        const inset = Math.max(tl.innerLeft - tl.left, tl.right - tl.innerRight), maxInset = glass ? 8 : 1;
+        expect(inset <= maxInset, `${at}: the tablist insets its segments by ${inset.toFixed(1)}px, over ${maxInset}px`);
         expect(Math.abs(tl.left - tl.rowLeft) <= 1 && Math.abs(tl.right - tl.rowRight) <= 1, `${at}: the tablist ${Math.round(tl.left)}..${Math.round(tl.right)} does not fill the rail row ${Math.round(tl.rowLeft)}..${Math.round(tl.rowRight)}`);
       }
       // CGP-KNOW-D-002: the activity title above the tabs.
@@ -210,10 +246,12 @@ function check(results) {
   }
   const narrow = results.filter((r) => !r.classroom && r.where.includes('/320'));
   expect(narrow.length > 0 && narrow.every((r) => r.tasks.title?.clipped && r.tasks.title?.ellipsis), 'at 320px the long activity name should ellipsize on one line');
-  expect(results.length === 13, `ran ${results.length} of 13 combinations`);
+  const want = 13 + (canReduce ? 1 : 0);
+  expect(results.length === want, `ran ${results.length} of ${want} combinations`);
   return failures;
 }
 
+const LIME = 'rgb(213, 242, 121)';
 const MUTANTS = {
   'a later rule shrinks the tabs and their text': '.tw-workspace .tw-home-tabs .tw-home-tab { min-height: 24px !important; height: 24px !important; font-size: 11px !important; }',
   'the chosen tab loses its weight and underline (colour only)': '.tw-workspace .tw-home-tab[aria-selected="true"] { font-weight: 400 !important; border-bottom-color: transparent !important; color: #0078d4 !important; }',
@@ -222,6 +260,9 @@ const MUTANTS = {
   'D-002: the title wraps onto several lines': 'html body .tw-workspace .tw-activity-title { white-space: normal !important; }',
   'D-002: the title moves below the tabs': 'html body .tw-rail .tw-activity-title { order: 9 !important; }',
   'D-002: the segments shrink to their labels': '.tw-workspace .tw-home-tabs .tw-home-tab { flex: 0 0 auto !important; }',
+  'glass: the chosen tab loses its lime pill': '.tw-workspace .tw-home-tab[aria-selected="true"] { background: transparent !important; }',
+  'glass: the lime gradient ends in a dark stop the ink cannot read on': '.tw-workspace .tw-home-tab[aria-selected="true"] { background-image: linear-gradient(135deg, #D5F279, #2a3a10) !important; }',
+  'glass: the pill padding grows past the inset': '.tw-workspace .tw-home-tabs { padding-inline: 24px !important; }',
 };
 
 const b = await launch(bin);
@@ -237,4 +278,4 @@ try {
   }
 } finally { await b.close(); server.close(); rmSync(temp, { recursive: true, force: true }); }
 if (failures.length) { console.error(failures.map((f) => '  FAIL ' + f).join('\n')); console.error(`activity-home-computed: ${failures.length} failed`); process.exit(1); }
-console.log('PASS activity home computed: 작업/자료 tabs are 44px, >=14px, weight + 2px underline (not colour only), 4.5:1, the shared focus ring, full-width segments under a one-line activity title; 작업 shows tasks, 자료 the list, the draft kept; dark/light x 1420/800/320 x forced colours; classroom has no tabs; seven overrides caught');
+console.log(`PASS activity home computed: 작업/자료 tabs are 44px, >=14px, weight + a lime pill with 4.5:1 ink on every stop (glass on) or a 2px underline (glass off), never colour only, 4.5:1, the shared focus ring, segments filling the tablist's inner box under a one-line activity title; 작업 shows tasks, 자료 the list, the draft kept; dark/light x 1420/800/320 x forced colours; reduced transparency; classroom has no tabs; ${Object.keys(MUTANTS).length} overrides caught`);
