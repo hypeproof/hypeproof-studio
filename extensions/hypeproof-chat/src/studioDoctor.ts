@@ -22,7 +22,7 @@ export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
  * reconnect = re-read the profile (refused during a run); mac_privacy = open System Settings › Files and Folders;
  * open_folder = show the work folder in Finder/Explorer.
  */
-export type DoctorFixId = "reseed_sdk" | "reconnect" | "mac_privacy" | "open_folder";
+export type DoctorFixId = "reseed_sdk" | "reconnect" | "reopen_signin" | "mac_privacy" | "open_folder";
 
 export interface DoctorCheck { id: DoctorCheckId; status: DoctorStatus; code: string; fix?: DoctorFixId }
 export interface DoctorResult { checks: DoctorCheck[]; duration_ms: number }
@@ -90,10 +90,10 @@ export function classifyLogin(f: LoginFacts): DoctorCheck {
   // The network is the Service check's finding; it is not also a login finding.
   if (p.reason === "network") return { id: "login", status: "skip", code: "login_unknown" };
   if (p.code === "trial_expired" || p.code === "trial_revoked_or_reissued") return { id: "login", status: "warn", code: "seat_ended" };
-  if (p.reason === "expired") return { id: "login", status: "fail", code: "login_expired" };
+  if (p.reason === "expired") return { id: "login", status: "fail", code: "login_expired", fix: "reopen_signin" };
   // A server-side failure: re-reading the profile is the safe retry.
   if (p.reason === "server") return { id: "login", status: "fail", code: "login_unverified", fix: "reconnect" };
-  return { id: "login", status: "fail", code: "login_rejected" };
+  return { id: "login", status: "fail", code: "login_rejected", fix: "reopen_signin" };
 }
 
 export interface WorkFolderFacts {
@@ -146,8 +146,8 @@ export const DOCTOR_TEXT: Record<string, string> = {
   login_ok: "로그인과 이용권이 정상이에요.",
   login_missing: "아직 연결되지 않았어요. 시작 화면에서 바로 시작하거나 참여 코드를 넣어 주세요.",
   login_unknown: "서버에 연결되지 않아 로그인 상태를 확인하지 못했어요.",
-  login_expired: "로그인이 풀렸어요. 참여 코드나 이용권으로 다시 연결해 주세요.",
-  login_rejected: "서버가 이 연결을 받아 주지 않았어요. 참여 코드나 이용권을 다시 확인해 주세요.",
+  login_expired: "로그인이 풀렸어요. Google 로그인을 다시 열어 주세요.",
+  login_rejected: "서버가 이 로그인을 받아 주지 않았어요. Google 로그인을 다시 열어 주세요.",
   login_unverified: "서버가 잠시 로그인 상태를 확인해 주지 못했어요. 다시 연결해 보세요.",
   seat_ended: "이용 기간이 끝났어요. 이어서 쓰려면 이용권을 확인해 주세요.",
   quota_exhausted: "오늘 쓸 수 있는 사용량을 다 썼어요. 사용량이 다시 채워지면 이어서 할 수 있어요.",
@@ -165,6 +165,7 @@ export const DOCTOR_TEXT: Record<string, string> = {
 export const DOCTOR_FIX_LABEL: Record<DoctorFixId, string> = {
   reseed_sdk: "AI 작업 도구 다시 받기",
   reconnect: "다시 연결",
+  reopen_signin: "Google 로그인 다시 열기",
   mac_privacy: "Mac 설정 열기",
   open_folder: "작업 폴더 열기",
 };

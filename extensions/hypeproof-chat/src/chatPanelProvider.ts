@@ -710,6 +710,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private reflectionMaking = false;
   isPersonalReflection(): boolean { return !!this.reflectionBinding(); }
   setReflectionAccount(accounts: AccountSession | undefined): void { this.reflectionAccounts = accounts; }
+  /** The check-up's 「Google 로그인 다시 열기」: the start page's sign-in, which re-enters the account's grant afterwards. */
+  private checkupSignIn?: () => Promise<void>;
+  setCheckupSignIn(open: (() => Promise<void>) | undefined): void { this.checkupSignIn = open; }
   private reflectionStreams = new Map<string,{binding:ReflectionBinding;id:string}>();
   private reflectionBindings(): ReflectionBinding[] {
     return this.context.globalState.keys().filter(k=>k.startsWith(REFLECTION_BINDING_KEY+':')).map(k=>this.context.globalState.get<ReflectionBinding>(k)).filter((b):b is ReflectionBinding=>!!b);
@@ -3873,6 +3876,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       sdkRequired: () => profileRequiresSdk(this.cachedProfile),
       hasActiveStream: () => this.hasActiveStream(),
       refreshProfile: async () => !!(await this.refreshProfileAndConfig()),
+      reopenSignIn: async () => { if (!this.checkupSignIn) return false; await this.checkupSignIn(); return true; },
       reseedSdk: () => this.doctorReseedSdk(),
       showNotice: (notice) => { this.doctorShown = notice; return this.post({ type: "doctorNotice", notice }); },
       token: () => Promise.resolve(this.context.secrets.get(TOKEN_KEY)),

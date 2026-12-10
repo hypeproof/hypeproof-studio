@@ -34,6 +34,8 @@ export interface DoctorPanel {
   sdkRequired(): boolean;
   hasActiveStream(): boolean;
   refreshProfile(): Promise<boolean>;
+  /** Checks the stored session and starts Google sign-in; false when this install has no account sign-in. */
+  reopenSignIn(): Promise<boolean>;
   /** The REQ-M46 seed offer; false when the seed is switched off for this seat. */
   reseedSdk(): Promise<boolean>;
   showNotice(notice: DoctorNotice | null): Promise<boolean | void>;
@@ -164,6 +166,10 @@ export class StudioDoctorHost implements vscode.Disposable {
       case "reconnect":
         if (this.panel.hasActiveStream()) { void vscode.window.showInformationMessage("지금 하는 작업이 끝난 뒤에 다시 연결할 수 있어요."); return; }
         void vscode.window.showInformationMessage((await this.panel.refreshProfile()) ? "다시 연결했어요." : "아직 연결되지 않았어요. 잠시 뒤 다시 해 보세요.");
+        return;
+      case "reopen_signin":
+        if (this.panel.hasActiveStream()) { void vscode.window.showInformationMessage("지금 하는 작업이 끝난 뒤에 로그인을 다시 열 수 있어요."); return; }
+        if (!(await this.panel.reopenSignIn())) void vscode.window.showInformationMessage("Google 로그인을 열지 못했어요. 시작 화면에서 Google로 시작하기를 눌러 주세요.");
         return;
       case "mac_privacy": await openMacPrivacySettings(); return;
       case "open_folder": {
