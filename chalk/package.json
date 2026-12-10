@@ -27,7 +27,7 @@
     "@cloudflare/workers-types": "^5.20260801.1",
     "postcss": "^8.5.23",
     "typescript": "^5.4.0",
-    "wrangler": "^4.147.0",
+    "wrangler": "^4.173.0",
     "@hypeproof/service-testkit": "file:../.private-service-cache/hypeproof-service-testkit-0.1.15.tgz"
   },
   "overrides": {
