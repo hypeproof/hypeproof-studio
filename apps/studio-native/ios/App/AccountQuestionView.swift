@@ -7,6 +7,52 @@ import SwiftUI
     func answer(action: String? = nil, choice: String? = nil, skip: Bool = false) { Task { await controller?.submit(action: action, choice: choice, skip: skip) } }
 }
 
+@MainActor final class PersonMemoryPresentation: ObservableObject {
+    @Published var state = PersonMemoryController.View()
+    var controller: PersonMemoryController?
+}
+
+/// What Studio remembers (QE1-S05): the person's own words and Studio's reading of them, kept apart.
+/// The content lives in this view state only; nothing here is saved to the device or logged.
+struct PersonMemoryView: View {
+    @ObservedObject var model: PersonMemoryPresentation
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmDeleteAll = false
+    var body: some View {
+        NavigationStack {
+            List {
+                if !model.state.message.isEmpty { Text(model.state.message).accessibilityIdentifier("personMemoryStatus") }
+                if !model.state.error.isEmpty { Text(model.state.error).foregroundStyle(.red).accessibilityIdentifier("personMemoryError") }
+                if model.state.loaded && model.state.items.isEmpty { Text("Studio가 기억하는 내용이 없어요.").accessibilityIdentifier("personMemoryEmpty") }
+                if !model.state.enabled { Text("기억하기를 멈췄어요. 새 내용은 기억하지 않아요.").foregroundStyle(.secondary).accessibilityIdentifier("personMemoryStopped") }
+                ForEach(model.state.items) { item in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("내가 한 말").font(.caption).foregroundStyle(.secondary)
+                        Text(item.ownWords).accessibilityIdentifier("personMemoryOwnWords-" + item.id)
+                        Text("Studio의 해석").font(.caption).foregroundStyle(.secondary)
+                        Text(item.interpretation).accessibilityIdentifier("personMemoryInterpretation-" + item.id)
+                        Button("지우기", role: .destructive) { Task { await model.controller?.delete(item.id) } }
+                            .frame(minHeight: 44).disabled(model.state.busy).accessibilityIdentifier("personMemoryDelete-" + item.id)
+                    }
+                }
+                Section {
+                    Button("전부 지우기", role: .destructive) { confirmDeleteAll = true }
+                        .frame(minHeight: 44).disabled(model.state.busy || model.state.items.isEmpty).accessibilityIdentifier("personMemoryDeleteAll")
+                    Button("기억하기 멈추기") { Task { await model.controller?.stopRemembering() } }
+                        .frame(minHeight: 44).disabled(model.state.busy || !model.state.enabled).accessibilityIdentifier("personMemoryStop")
+                }
+            }
+            .navigationTitle("Studio가 기억하는 나").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() }.accessibilityIdentifier("personMemoryClose") } }
+            .confirmationDialog("기억하는 내용을 모두 지울까요?", isPresented: $confirmDeleteAll, titleVisibility: .visible) {
+                Button("모두 지우기", role: .destructive) { Task { await model.controller?.deleteAll() } }.accessibilityIdentifier("personMemoryConfirmDeleteAll")
+            } message: { Text("지운 내용은 질문에 다시 쓰지 않아요.") }
+            .task { await model.controller?.refresh() }
+            .onDisappear { model.controller?.invalidate() }
+        }
+    }
+}
+
 struct AccountQuestionView: View {
     @ObservedObject var model: AccountQuestionPresentation
     @Environment(\.dismiss) private var dismiss
