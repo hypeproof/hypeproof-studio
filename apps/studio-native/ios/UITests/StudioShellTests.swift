@@ -597,6 +597,19 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["submitted_texts"] as? [String], ["I want to make time for learning"])
         try evidence("journey-first-answer", app: app)
     }
+    @MainActor func testCoachReplyMarkdownInConversationAndSavedHistory() throws {
+        let app = launch("markdown-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to learn")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let expected = "HP Studio의 답변. 중요와 코드\n• 사과\n1. 배\n# 제목"
+        XCTAssertEqual(reply.label, expected)
+        app.terminate(); app.launch()
+        let saved = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        XCTAssertEqual(saved.label, expected)
+    }
     // TC-0275
     @MainActor func testLongPressedCoachReplyShowsCopyInItsMenu() throws {
         let app = launch("copy-reply"); signIn(app)
