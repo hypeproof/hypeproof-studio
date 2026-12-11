@@ -16,6 +16,8 @@ final class ReflectionModel {
         void saveCredentials(NativeDeviceSignIn.Credentials value) throws Exception;
         void markRefreshSpent() throws Exception;
         void forgetCredentials() throws Exception;
+        /** Removes this device's copies for an account the Service has deleted. */
+        default void forgetAccount(String account) throws Exception {}
     }
     Consumer<NativeProductExperience.Kind> observed=kind->{};
     private String observedRequest;
@@ -134,6 +136,29 @@ final class ReflectionModel {
         catch(Exception e){error="기기의 계정 연결을 지우지 못했어요. 다시 시도해 주세요.";}
         changed.run();
     }
+    /**
+     * Deletes the signed-in account on the Service (DELETE /me), then removes its credentials and
+     * this device's copies. A failed or uncertain deletion changes nothing on the device.
+     */
+    void deleteAccount(Runnable deleted){authorized(()->{
+        if(closed||busy||credentials==null)return;
+        NativeDeviceSignIn.Credentials current=credentials;busy=true;long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error="";notice="계정을 삭제하고 있어요.";changed.run();
+        worker.execute(()->{
+            boolean ok=false;try{NativeDeviceSignIn.Reply reply=http.deleteAccount(current.bearer(),operation);ok=reply.status()==200&&Boolean.TRUE.equals(reply.body().get("ok"));}catch(Exception ignored){}
+            boolean erased=ok;
+            ui.accept(()->{
+                if(!erased){if(live(ticket,current.account())){busy=false;notice="";error="계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요.";changed.run();}return;}
+                // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.
+                try{store.forgetAccount(current.account());}catch(Exception ignored){}
+                unsavedDrafts.remove(current.account());
+                if(Objects.equals(current.account(),account())){
+                    invalidate();try{store.forgetCredentials();}catch(Exception ignored){}
+                    credentials=null;state=null;draft=guestDraft;readOnly=false;error="";notice="계정을 삭제했어요.";
+                }
+                deleted.run();changed.run();
+            });
+        });
+    });}
     private void authorized(Runnable next){
         if(closed||busy||credentials==null||readOnly)return;
         if(credentials.expiresAt()>System.currentTimeMillis()+90000){next.run();return;}
