@@ -16063,6 +16063,53 @@
       ]
     },
     {
+      "id": "ST-REQ-APP-ICON",
+      "stage": "requirement",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-INT-NATIVE"
+      ],
+      "sources": [
+        {
+          "path": "docs/studio-requirements.md",
+          "section": "## J. Build / branding integrity (Phase 2-3 게이트)"
+        }
+      ]
+    },
+    {
+      "id": "ST-TEST-APP-ICON",
+      "stage": "test",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-APP-ICON"
+      ],
+      "sources": [
+        {
+          "path": "scripts/test/app-icon.test.mjs"
+        }
+      ]
+    },
+    {
+      "id": "ST-IMP-APP-ICON",
+      "stage": "implementation",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-APP-ICON",
+        "ST-TEST-APP-ICON"
+      ],
+      "sources": [
+        {
+          "path": "assets/app-icon/hp-studio.icns"
+        },
+        {
+          "path": "scripts/stamp-mac-icon.sh"
+        },
+        {
+          "path": "scripts/install-app-icon.sh"
+        }
+      ]
+    },
+    {
       "id": "ST-REQ-EMOJI-STACK",
       "stage": "requirement",
       "owner": "jayleekr",
