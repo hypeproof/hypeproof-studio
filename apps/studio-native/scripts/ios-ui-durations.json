@@ -3,7 +3,7 @@
  "purpose": "Measured seconds per UI case, used by ios-ui-shards.py plan --durations to balance the regular shards by time (#4432 F21). A case missing here is placed by count; a key that is no longer declared is ignored and counted as stale in the plan.",
  "statistic": "median of the case's passed durations in the source runs; failed runs are left out",
  "refresh": "Re-measure when a shard runs much longer than the others or after many cases change: collect 'Test Case ... passed (N seconds)' from the latest main runs' shard logs and replace cases and source_runs.",
- "estimated": "testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace and testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable (added by #4581, nightly set) have no measured run yet. Each holds 48.5, the median of the 32 measured StudioJourneyTests cases, until the next refresh replaces it. Five StudioTendenciesTests cases use a provisional 43.5 second estimate.",
+ "estimated": "testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace and testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable (added by #4581, nightly set) have no measured run yet. Each holds 48.5, the median of the 32 measured StudioJourneyTests cases, until the next refresh replaces it. Five StudioTendenciesTests cases use a provisional 43.5 second estimate. testEditLastMessageReplacesTurnBeforeNewReplyArrives uses a provisional 48.5 second estimate until measured.",
  "source_runs": [
   {
    "run": 45345206919,
@@ -103,6 +103,7 @@
   "HPStudioUITests/StudioTendenciesTests/testTendenciesNotReadyShowsNothingLearnedYet": 43.5,
   "HPStudioUITests/StudioTendenciesTests/testFailedDeleteKeepsItemsAndShowsErrorNotDeleted": 43.5,
   "HPStudioUITests/StudioTendenciesTests/testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt": 43.5,
-  "HPStudioUITests/StudioTendenciesTests/testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage": 43.5
+  "HPStudioUITests/StudioTendenciesTests/testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage": 43.5,
+  "HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives": 48.5
  }
 }

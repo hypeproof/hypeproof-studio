@@ -34,6 +34,7 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives',
     'HPStudioUITests/StudioShellTests/testFirstInstallExplainsAccountStorageWithoutASeparateForm',
     'HPStudioUITests/StudioJourneyTests/testFirstInstallSignInToFirstAnswerWithoutDesktop',
     'HPStudioUITests/StudioJourneyTests/testFirstUseLargeTextDarkAndKeyboardKeepComposerReachable',
@@ -78,9 +79,9 @@ def planned(doc):
 class KnownAnswer(unittest.TestCase):
     def test_gate_is_the_known_cases_and_nightly_is_every_other_declared_case(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
-        self.assertEqual(len(declared()), 83)
+        self.assertEqual(len(declared()), 84)
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
-        self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (14, 14))
+        self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (15, 15))
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
         self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (69, 69))
         self.assertEqual(set(planned(gate)) & set(planned(nightly)), set())
@@ -133,7 +134,8 @@ class KnownAnswer(unittest.TestCase):
 
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
-    MARKED = {'TC-0106': 'testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
+    MARKED = {'TC-0490': 'testEditLastMessageReplacesTurnBeforeNewReplyArrives',
+              'TC-0106': 'testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
               'TC-0107': 'testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable',
               'TC-0108': 'testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace',
               'TC-0109': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',
