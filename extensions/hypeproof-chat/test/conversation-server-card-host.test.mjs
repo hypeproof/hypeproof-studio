@@ -47,7 +47,8 @@ const taskOf = f => f.store.getView().activeTaskId;
 const view = f => f.posts.filter(m => m.type === 'serverCardState').at(-1)?.view;
 const request = f => f.handle(f.scoped({ type: 'serverCardRequest' }));
 const act = (f, action, answer) => f.handle(f.scoped({ type: 'serverCardAct', binding: view(f).binding, key: CARD.key, action, ...(answer ? { answer } : {}) }));
-const bubbles = (f, task = taskOf(f)) => f.store.getHistory(task).filter(m => m.role === 'user').map(m => m.content);
+// The store lives in the harness's vm context: copy into this realm so deepEqual compares plain arrays.
+const bubbles = (f, task = taskOf(f)) => [...f.store.getHistory(task).filter(m => m.role === 'user').map(m => m.content)];
 const open = async (f, expectedTask) => { await f.store.select(expectedTask, { taskId: taskOf(f), revision: f.store.getView().revision }); await request(f); };
 const newTask = async f => { const first = taskOf(f); await f.store.create('둘째 대화', { taskId: first, revision: f.store.getView().revision }); return first; };
 async function inRoot(body) {
@@ -298,5 +299,22 @@ test('unknown outcome after relaunch follows whether the server still offers the
       assert.equal(view(again).value.text, '첫 답변');
       assert.equal(view(again).error, ERROR_LINE);
     } else assert.equal(view(again), null);
+  });
+});
+
+test('skip pending during a switch is saved only to the original conversation', async () => {
+  await inRoot(async root => {
+    const service = fakeService(), f = await launch(root, service);
+    await request(f);
+    const original = taskOf(f);
+    let release; service.gate = new Promise(resolve => { release = resolve; });
+    const saving = act(f, 'skip');
+    await newTask(f);
+    const other = taskOf(f);
+    release(); await saving;
+    assert.deepEqual(bubbles(f, original), ['나중에']);
+    assert.deepEqual(bubbles(f, other), []);
+    await open(f, original);
+    assert.equal(view(f), null);
   });
 });

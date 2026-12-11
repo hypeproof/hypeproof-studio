@@ -134,6 +134,7 @@ import type {
 } from "../../src/protocol";
 import type { LearningStatePayload } from "../../src/learningStateHelpers";
 import { onHostMessage, patchWebviewState, postToHost, readWebviewState } from "./vscode";
+import { ConversationServerCard } from "./ConversationServerCard";
 import { DataDeletionRequest } from "./DataDeletionRequest";
 import { TaskMemorySwitches } from "./TaskMemorySwitches";
 import { LessonTip, LessonTipsOffNote, LessonTipsSetting } from "./LessonTip";
@@ -851,6 +852,14 @@ export function ChatPanel(props: Props) {
     postToHost({ type: "pageCardsRequest" });
     return off;
   }, []);
+  // REQ-0713 — Studio's server question for the open conversation, asked again whenever the conversation changes.
+  const [serverCard, setServerCard] = useState<import("../../src/accountCards").ServerCardView | null>(null);
+  useEffect(() => {
+    setServerCard(null);
+    const off = onHostMessage((msg) => { const m = msg as unknown as { type: string; view?: import("../../src/accountCards").ServerCardView | null }; if (m.type === "serverCardState") setServerCard(m.view ?? null); });
+    postToHost({ type: "serverCardRequest" } as never);
+    return off;
+  }, [activityId, taskId]);
   // REQ-STUDIO-MISSING-TASK-FOLDER — the host says whether this task's folder is gone; asked again on mount,
   // when the panel comes back into view and when the window regains focus (the folder may have moved meanwhile).
   const [missingFolder, setMissingFolder] = useState<import("../../src/missingTaskFolder").MissingTaskFolderNotice | null>(null);
@@ -2298,6 +2307,7 @@ export function ChatPanel(props: Props) {
         {shown.items.length === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         {lessonLines.bottom.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
         </CodeBlockScope>
+        {!props.instructor && !streaming && serverCard && <PanelBoundary panel="server-card">{() => <ConversationServerCard key={serverCard.binding} view={serverCard} post={postToHost} />}</PanelBoundary>}
 
         {/* CGP-ART-D-019 — one calm hint for the active turn after20s without visible progress. */}
         {streaming && props.progressSince !== undefined && <PanelBoundary key={props.runningStreamId ?? "active-turn"} panel="long-step"><LongStepHintLine

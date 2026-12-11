@@ -36,6 +36,15 @@ export function parseQuestionCard(v: unknown): QuestionCard {
   if (v.text !== null) { const t = v.text; if (!object(t) || !string(t.label, 500) || !string(t.placeholder, 500) || !Number.isInteger(t.max) || t.max < 1 || t.max > 2000 || !nullable(t.value, t.max)) throw new Error('Invalid text field'); text = {label:t.label,placeholder:t.placeholder,max:t.max,value:t.value}; }
   return {schema:'hps-card/1',key:v.key,kind:v.kind,attempt:v.attempt,urgency:v.urgency,expires_at:v.expires_at,deliver_via:[...v.deliver_via],title:v.title,preface:v.preface,prompt:v.prompt,segments,choices,select:v.select,text,actions,skip:v.skip,note:v.note};
 }
+/** The existing answer rules, shared by the start-page card and the conversation card. */
+export function validAnswer(card: QuestionCard, answer: unknown): answer is CardAnswer {
+  if (!object(answer) || Object.keys(answer).some(k => !['choice','action','text'].includes(k))) return false;
+  if (answer.choice !== undefined && !card.choices.some(c => c.id === answer.choice)) return false;
+  if (answer.text !== undefined && (!card.text || !string(answer.text, card.text.max))) return false;
+  if (card.select === 'tap') return !!answer.choice && answer.action === undefined;
+  const chosen = card.actions.find(a => a.id === answer.action);
+  return !!chosen && !(chosen.needs_answer && !answer.choice && !answer.text?.trim());
+}
 export class AccountCardsController {
   private epoch = 0;
   private identity?: ApprovalIdentity;
@@ -61,6 +70,7 @@ export class AccountCardsController {
       if (!await this.current(epoch, identity)) { if (epoch === this.epoch) this.invalidate(); return; }
       if (!object(result) || !('card' in result)) throw new Error('Invalid cards response');
       const card = result.card === null ? null : parseQuestionCard(result.card);
+      if (card && card.kind !== 'qe:question') card = null;
       if (card?.expires_at && card.expires_at <= (this.options.now?.() ?? Date.now())) throw new Error('Expired card');
       // Preserve an unsent answer through an ordinary refresh of the identical card.
       const unchanged = same(this.identity, identity) && JSON.stringify(card) === JSON.stringify(this.state.card);
@@ -75,13 +85,7 @@ export class AccountCardsController {
     if (!identity || this.state.busy || binding !== this.state.binding || !card || card.key !== key || (card.expires_at !== null && card.expires_at <= (this.options.now?.() ?? Date.now()))) return;
     if (action === 'shown' && this.shown) return;
     if (action === 'skip' && card.skip === null) return;
-    if (action === 'answer') {
-      if (!object(answer) || Object.keys(answer).some(k => !['choice','action','text'].includes(k))) return;
-      if (answer.choice !== undefined && !card.choices.some(c => c.id === answer.choice)) return;
-      if (answer.text !== undefined && (!card.text || !string(answer.text, card.text.max))) return;
-      if (card.select === 'tap') { if (!answer.choice || answer.action !== undefined) return; }
-      else { const chosen = card.actions.find(a => a.id === answer.action); if (!chosen || (chosen.needs_answer && !answer.choice && !answer.text?.trim())) return; }
-    }
+    if (action === 'answer' && !validAnswer(card, answer)) return;
     this.state = {...this.state,busy:true,message:undefined}; this.emit();
     try {
       if (!await this.current(epoch, identity)) { if (epoch === this.epoch) this.invalidate(); return; }
@@ -100,5 +104,127 @@ export class AccountCardsController {
       else this.state = {status:'error',card:null,busy:false,message:'처리 결과를 확인하지 못했어요. 다시 조회해 주세요. 선택은 자동으로 다시 보내지 않아요.'};
     } }
     if (epoch === this.epoch) { this.state = {...this.state,busy:false}; this.emit(); }
+  }
+}
+
+/** Studio's own question as its next message in an open conversation. The copy is the server's; only the failure line is fixed. */
+export const SERVER_CARD_ERROR = '답변을 저장하지 못했어요. 다시 시도해 주세요.';
+export interface ServerCardView { binding: string; card: QuestionCard; busy: boolean; error?: string; value?: CardAnswer; tried?: 'answer' | 'skip' }
+export interface ServerCardMessage { id: string; role: 'user'; content: string; createdAt: number }
+/** What the device keeps per account and conversation: the last tried value, then the server's acceptance. */
+interface Held { key: string; kind: 'answer' | 'skip'; answer?: CardAnswer; content: string; id: string; accepted: boolean; card?: QuestionCard }
+interface Entry { card: QuestionCard; binding: string; identity: ApprovalIdentity; busy: boolean; error: boolean; held?: Held; messageID: string }
+const entryKey = (account: string, task: string) => account + '\n' + task;
+const b64 = (v: string) => Buffer.from(v).toString('base64url');
+export const CONVERSATION_CARD_KEY = 'hypeproof.conversationCard.v1.';
+export const CONVERSATION_CARD_ACCEPTED_KEY = 'hypeproof.conversationCardAccepted.v1.';
+function parseHeld(v: unknown): Held | undefined {
+  if (!object(v) || !validQuestionKey(v.key) || !['answer','skip'].includes(v.kind) || !string(v.content) || !string(v.id, 256) || !v.id || typeof v.accepted !== 'boolean') return;
+  if (v.answer !== undefined && (!object(v.answer) || Object.keys(v.answer).some(k => !['choice','action','text'].includes(k)))) return;
+  let card: QuestionCard | undefined;
+  if (v.card !== undefined) { try { card = parseQuestionCard(v.card); } catch { return; } }
+  return {key:v.key,kind:v.kind as Held['kind'],answer:v.answer as CardAnswer | undefined,content:v.content,id:v.id,accepted:v.accepted,card};
+}
+function bubbleText(card: QuestionCard, kind: 'answer' | 'skip', answer?: CardAnswer): string {
+  if (kind === 'skip') return card.skip ?? '';
+  const parts = [card.choices.find(c => c.id === answer?.choice)?.label, answer?.text?.trim()].filter((p): p is string => !!p);
+  return (parts.length ? parts : [card.actions.find(a => a.id === answer?.action)?.label ?? '']).join('\n');
+}
+export class ConversationServerCards {
+  private entries = new Map<string, Entry>();
+  private answered = new Set<string>();
+  private account?: string;
+  constructor(private readonly options: {
+    identity(): Promise<ApprovalIdentity | undefined>;
+    request(identity: ApprovalIdentity, key?: string, action?: CardAction, answer?: CardAnswer): Promise<unknown>;
+    /** The device record of the confirmed bubble; repeating the same id must not add a second one. */
+    append(task: string, message: ServerCardMessage): Promise<void>;
+    read(key: string): unknown; write(key: string, value: unknown): Promise<void>;
+    changed(task: string): void; uuid(): string; now?(): number;
+  }) {}
+  view(task: string): ServerCardView | null {
+    const entry = this.account ? this.entries.get(entryKey(this.account, task)) : undefined;
+    if (!entry) return null;
+    const held = entry.held;
+    return {binding:entry.binding,card:structuredClone(entry.card),busy:entry.busy,...(entry.error ? {error:SERVER_CARD_ERROR} : {}),...(held?.answer ? {value:{...held.answer}} : {}),...(held ? {tried:held.kind} : {})};
+  }
+  private suffix(account: string, task: string) { return b64(account) + '.' + b64(task); }
+  private load(account: string, task: string): Held | undefined {
+    const suffix = this.suffix(account, task);
+    const read = (prefix: string) => { try { return parseHeld(this.options.read(prefix + suffix)); } catch { return undefined; } };
+    const primary = read(CONVERSATION_CARD_KEY), fallback = read(CONVERSATION_CARD_ACCEPTED_KEY);
+    return fallback?.accepted && (!primary || primary.key === fallback.key) ? fallback : primary;
+  }
+  private async clear(account: string, task: string) {
+    const suffix = this.suffix(account, task);
+    for (const prefix of [CONVERSATION_CARD_KEY, CONVERSATION_CARD_ACCEPTED_KEY]) await this.options.write(prefix + suffix, undefined).catch(() => {});
+  }
+  private ownedElsewhere(account: string, task: string, key: string) {
+    return [...this.entries].some(([k, e]) => k !== entryKey(account, task) && k.startsWith(account + '\n') && e.card.key === key);
+  }
+  /** Ask the Service for the card, and settle what an earlier launch left for this conversation. */
+  async refresh(task: string) {
+    const identity = await this.options.identity();
+    if (!identity) { this.account = undefined; this.options.changed(task); return; }
+    const account = identity.accountID, k = entryKey(account, task);
+    this.account = account;
+    if (this.entries.get(k)?.busy) return;
+    let card: QuestionCard | null;
+    try {
+      const result = await this.options.request(identity);
+      if (!object(result) || !('card' in result)) throw new Error('Invalid cards response');
+      card = result.card === null ? null : parseQuestionCard(result.card);
+      if (card && card.kind !== 'qe:question') card = null;
+      if (card?.expires_at && card.expires_at <= (this.options.now?.() ?? Date.now())) card = null;
+    } catch { this.options.changed(task); return; }
+    const existing = this.entries.get(k);
+    if (existing?.busy) return;
+    const fresh = (): Entry | undefined => card && !this.answered.has(account + '\n' + card.key) && !this.ownedElsewhere(account, task, card.key)
+      ? {card,binding:this.options.uuid(),identity,busy:false,error:false,messageID:'server-card-' + this.options.uuid()} : undefined;
+    if (existing) {
+      // An accepted answer waits for its device write; an answer the server may not have taken goes with the card.
+      if (!existing.held?.accepted && card?.key !== existing.card.key) { this.entries.delete(k); await this.clear(account, task); const next = fresh(); if (next) this.entries.set(k, next); }
+    } else {
+      const held = this.load(account, task);
+      if (held?.accepted) {
+        try { await this.options.append(task, {id:held.id,role:'user',content:held.content,createdAt:this.options.now?.() ?? Date.now()}); await this.clear(account, task); } catch {
+          if (held.card) { this.entries.set(k, {card:held.card,binding:this.options.uuid(),identity,busy:false,error:true,held,messageID:held.id}); this.options.changed(task); return; }
+        }
+        this.answered.add(account + '\n' + held.key);
+        if (card?.key === held.key) card = null;
+        const next = fresh(); if (next) this.entries.set(k, next);
+      } else if (held) {
+        // The outcome was never seen: the Service's own offer decides.
+        if (card?.key === held.key && !this.ownedElsewhere(account, task, card.key)) this.entries.set(k, {card,binding:this.options.uuid(),identity,busy:false,error:true,held,messageID:held.id});
+        else { await this.clear(account, task); const next = fresh(); if (next) this.entries.set(k, next); }
+      } else { const next = fresh(); if (next) this.entries.set(k, next); }
+    }
+    this.options.changed(task);
+  }
+  /** Save in this conversation, whichever one is open when the answer comes back. */
+  async act(task: string, binding: string, key: string, action: unknown, answer?: unknown) {
+    const account = this.account, entry = account ? this.entries.get(entryKey(account, task)) : undefined;
+    if (!account || !entry || entry.busy || binding !== entry.binding || entry.card.key !== key || (action !== 'answer' && action !== 'skip')) return;
+    const card = entry.card, expired = card.expires_at !== null && card.expires_at <= (this.options.now?.() ?? Date.now());
+    if (expired || (action === 'skip' && card.skip === null) || (action === 'answer' && !validAnswer(card, answer))) return;
+    const given = action === 'answer' ? answer as CardAnswer : undefined, suffix = this.suffix(account, task);
+    entry.busy = true; entry.error = false; this.options.changed(task);
+    try {
+      if (!entry.held?.accepted) {
+        const held: Held = {key,kind:action,...(given ? {answer:{...given}} : {}),content:bubbleText(card,action,given),id:entry.messageID,accepted:false,card};
+        entry.held = held;
+        await this.options.write(CONVERSATION_CARD_KEY + suffix, held);
+        const response = await this.options.request(entry.identity, key, action, given);
+        if (!object(response) || response.ok !== true) throw new Error('Invalid action response');
+        entry.held = {...held,accepted:true};
+        // Two chances to remember that the server took it, so a relaunch can still show the confirmed bubble.
+        await this.options.write(CONVERSATION_CARD_KEY + suffix, entry.held).catch(() => this.options.write(CONVERSATION_CARD_ACCEPTED_KEY + suffix, entry.held).catch(() => {}));
+      }
+      await this.options.append(task, {id:entry.held.id,role:'user',content:entry.held.content,createdAt:this.options.now?.() ?? Date.now()});
+      this.entries.delete(entryKey(account, task)); this.answered.add(account + '\n' + key);
+      await this.clear(account, task);
+    } catch { entry.error = true; }
+    entry.busy = false;
+    this.options.changed(task);
   }
 }

@@ -52,7 +52,7 @@ const CARD = {
 const ERROR_LINE = "답변을 저장하지 못했어요. 다시 시도해 주세요.";
 const state = (extra: object = {}) => ({ type: "serverCardState", view: { binding: "binding-1", card: CARD, busy: false, ...extra } });
 
-type El = { localName: string; getAttribute(n: string): string | null; textContent: string; value: string; disabled?: boolean; childNodes: El[]; parentNode: El | null; dispatchEvent(e: object): boolean; findAll(test: (e: El) => boolean): El[] };
+type El = { localName: string; getAttribute(n: string): string | null; textContent: string; value: string; childNodes: El[]; parentNode: El | null; dispatchEvent(e: object): boolean; findAll(test: (e: El) => boolean): El[] };
 const mounted: Root[] = [];
 const fromHost = (data: object) => act(async () => {
   (globalThis.window as unknown as { dispatchEvent(e: object): boolean }).dispatchEvent({ type: "message", data, bubbles: false, cancelable: false, defaultPrevented: false, preventDefault() {}, stopPropagation() {} });
@@ -100,7 +100,7 @@ t("test_tc_0752_card_shows_the_servers_copy_quotes_own_words_and_does_not_submit
   eq(quote.length, 1, "only the person's own words are quoted");
   ok(quote[0].textContent.includes("발표가 걱정돼요"), "own_words quoted as the person's words");
   eq(v.inCard((e) => e.localName === "img").length, 0, "server text is drawn as text");
-  ok(v.button("답하기").disabled, "a needs_answer action is off with nothing chosen or typed");
+  ok(v.button("답하기").getAttribute("disabled") !== null, "a needs_answer action is off with nothing chosen or typed");
   click(v.button("답하기") as never);
   eq(acts(), [], "nothing is submitted");
   await v.type("   ");
