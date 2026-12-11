@@ -168,16 +168,18 @@ export class ConversationServerCards {
     const account = identity.accountID, k = entryKey(account, task);
     this.account = account;
     if (this.entries.get(k)?.busy) return;
-    let card: QuestionCard | null;
+    let card: QuestionCard | null, offline = false;
     try {
       const result = await this.options.request(identity);
       if (!object(result) || !('card' in result)) throw new Error('Invalid cards response');
       card = result.card === null ? null : parseQuestionCard(result.card);
       if (card && card.kind !== 'qe:question') card = null;
       if (card?.expires_at && card.expires_at <= (this.options.now?.() ?? Date.now())) card = null;
-    } catch { this.options.changed(task); return; }
+    } catch { card = null; offline = true; }
     const existing = this.entries.get(k);
     if (existing?.busy) return;
+    // Without the Service only an answer it already accepted can be settled; anything else waits for its offer.
+    if (offline && (existing || !this.load(account, task)?.accepted)) { this.options.changed(task); return; }
     const fresh = (): Entry | undefined => card && !this.answered.has(account + '\n' + card.key) && !this.ownedElsewhere(account, task, card.key)
       ? {card,binding:this.options.uuid(),identity,busy:false,error:false,messageID:'server-card-' + this.options.uuid()} : undefined;
     if (existing) {
@@ -205,7 +207,8 @@ export class ConversationServerCards {
     const account = this.account, entry = account ? this.entries.get(entryKey(account, task)) : undefined;
     if (!account || !entry || entry.busy || binding !== entry.binding || entry.card.key !== key || (action !== 'answer' && action !== 'skip')) return;
     const card = entry.card, expired = card.expires_at !== null && card.expires_at <= (this.options.now?.() ?? Date.now());
-    if (expired || (action === 'skip' && card.skip === null) || (action === 'answer' && !validAnswer(card, answer))) return;
+    // Once the server accepted, retry confirms that answer whatever the card shows now (D40a).
+    if (!entry.held?.accepted && (expired || (action === 'skip' && card.skip === null) || (action === 'answer' && !validAnswer(card, answer)))) return;
     const given = action === 'answer' ? answer as CardAnswer : undefined, suffix = this.suffix(account, task);
     entry.busy = true; entry.error = false; this.options.changed(task);
     try {

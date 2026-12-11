@@ -19,12 +19,12 @@ const CARD = {
 
 /** The Service: offers one card until it takes an answer or skip. `mode` decides how the next write behaves. */
 function fakeService() {
-  const s = { card: CARD, mode: 'ok', calls: [], gate: null, onAccept: () => {},
+  const s = { card: CARD, mode: 'ok', listOffline: false, calls: [], gate: null, onAccept: () => {},
     accounts: {
       approvalIdentity: async () => ({ accountID: 'acct-a', sessionID: 'session-1' }),
       questionCardRequest: async (_identity, key, action, answer) => {
         s.calls.push({ key, action, answer });
-        if (key === undefined) return { card: s.card };
+        if (key === undefined) { if (s.listOffline) throw new Error('network down'); return { card: s.card }; }
         if (s.gate) await s.gate;
         if (s.mode === 'refuse') return { ok: false };
         if (s.mode === 'offline') throw new Error('network down');
@@ -137,6 +137,61 @@ test('test_tc_0754_device_write_failure_keeps_the_card_and_retry_records_once_wi
     assert.equal(service.writes().length, 1, 'the server already took the answer: it is not sent again');
     assert.equal(view(f), null);
     assert.deepEqual(bubbles(f), ['첫 답변'], 'the bubble is the answer the server accepted, recorded once');
+  });
+});
+
+// TC-0808
+// Scenario review:23372:REQ-0770:1
+test('test_tc_0808_accepted_answer_retried_with_cleared_input_confirms_the_accepted_answer_once_without_resending', async () => {
+  await inRoot(async root => {
+    const service = fakeService(), f = await launch(root, service);
+    await request(f);
+    const task = taskOf(f);
+    failAppendOnce(f);
+    await act(f, 'answer', { action: 'continue', text: '첫 답변' });
+    assert.equal(view(f).error, ERROR_LINE);
+    assert.deepEqual(bubbles(f, task), []);
+    // The person clears the required text, then presses 다시 시도: the card posts the empty value it now shows.
+    await act(f, 'answer', { action: 'continue', text: '' });
+    assert.equal(service.writes().length, 1, 'not sent to the server again');
+    assert.equal(view(f), null, 'the card closes');
+    assert.deepEqual(bubbles(f, task), ['첫 답변'], 'the accepted answer is recorded once in the original conversation');
+    await request(f);
+    assert.equal(view(f), null, 'never asked again');
+    assert.deepEqual(bubbles(f, task), ['첫 답변']);
+  });
+});
+
+// TC-0807
+// Scenario review:23372:REQ-0769:1
+test('test_tc_0807_accepted_answer_with_failed_device_write_relaunched_offline_restores_the_bubble_or_shows_card_and_error', async () => {
+  for (const deviceFailsAgain of [false, true]) await inRoot(async root => {
+    const service = fakeService(), f = await launch(root, service);
+    await request(f);
+    const task = taskOf(f);
+    failAppendOnce(f);
+    await act(f, 'answer', { action: 'continue', text: '첫 답변' });
+    assert.equal(view(f).error, ERROR_LINE);
+    assert.deepEqual(bubbles(f, task), []);
+    service.listOffline = true;
+    const again = await launch(root, service, f);
+    if (deviceFailsAgain) failAppendOnce(again);
+    await request(again);
+    assert.ok(service.calls.at(-1).key === undefined, 'the relaunch asked the Service, which could not be reached');
+    if (deviceFailsAgain) {
+      assert.equal(view(again).card.key, CARD.key, 'the card stays');
+      assert.equal(view(again).value.text, '첫 답변', 'with the accepted value');
+      assert.equal(view(again).error, ERROR_LINE, 'with the error line and 다시 시도');
+      assert.deepEqual(bubbles(again, task), []);
+      await act(again, 'answer', { action: 'continue', text: '첫 답변' });
+    }
+    assert.equal(view(again), null, 'the card closes once the device recorded it');
+    assert.deepEqual(bubbles(again, task), ['첫 답변'], 'the confirmed bubble of the accepted answer, once');
+    assert.equal(service.writes().length, 1, 'the answer is never sent twice');
+    service.listOffline = false;
+    await request(again);
+    assert.equal(view(again), null, 'never asked again once back online');
+    assert.deepEqual(bubbles(again, task), ['첫 답변']);
   });
 });
 
