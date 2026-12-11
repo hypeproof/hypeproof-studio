@@ -942,7 +942,7 @@ export class StartPage {
       version: this.context.extension.packageJSON.version,
       workspace: vscode.workspace.workspaceFolders?.[0]?.name,
       ...(this.chat.inboxSource ? { inbox: await this.chat.inboxSource.inboxView() } : {}),
-      ...(childSeat || mas ? {} : { purchase: this.purchaseView() }),
+      ...(childSeat ? {} : { purchase: this.purchaseView() }),
       ...(this.storeOn && !childSeat && !mas ? { skillStore: true } : {}),
       ...(mas ? { codeEntry: false as const } : {}),
       ...(this.accounts ? {account:this.accounts.view()} : {}),
@@ -966,6 +966,7 @@ export class StartPage {
     if (this.questionCards) state.questionCard = this.questionCards.view();
     if (this.teamProduct) state.teamProduct = this.teamProduct.view();
     if (this.accounts) state.account = this.accounts.view();
+    if (mas) delete state.purchase;
     await this.panel?.webview.postMessage({ type: "startState", state });
     if (this.panel) this.maybeRefill(running);
   }

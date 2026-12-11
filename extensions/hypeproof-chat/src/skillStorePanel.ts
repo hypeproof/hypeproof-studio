@@ -382,9 +382,10 @@ export function registerSkillStore(context: vscode.ExtensionContext, deps: Skill
     });
   };
   context.subscriptions.push(
-    vscode.commands.registerCommand(SKILL_STORE_COMMAND, () => refuseOnMas("store") || refuseOnChildSeat("store") ? undefined : open()),
+    vscode.commands.registerCommand(SKILL_STORE_COMMAND, () => refuseOnChildSeat("store") || refuseOnMas("store") ? undefined : open()),
     vscode.commands.registerCommand(SKILL_STORE_PUBLISH_QUEST_COMMAND, () => {
-      if (refuseOnMas("store") || refuseOnChildSeat("store")) return;
+      if (refuseOnChildSeat("store")) return;
+      if (refuseOnMas("store")) return;
       const offer = deps.questOffer?.();
       if (!offer) return void vscode.window.showInformationMessage("먼저 자동화 퀘스트의 모든 단계를 완료해 주세요.");
       open("sell", { questDraft: offer.draft, notice: STORE_COPY.questPrefill });

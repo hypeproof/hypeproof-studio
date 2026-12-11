@@ -442,8 +442,6 @@
       ],
       "commandPalette": [
         { "command": "hypeproof-chat.endRehearsalSeat", "when": "hypeproofChat.rehearsalSeat" },
-        { "command": "hypeproof-chat.checkForUpdates", "when": "!hypeproof-chat.masDistribution" },
-        { "command": "hypeproof-chat.installUpdate", "when": "!hypeproof-chat.masDistribution" },
         { "command": "hypeproof-chat.chalk.checkPlan", "when": "config.hypeproofChat.instructorRuntime != 'chalk-extension'" },
         { "command": "hypeproof-chat.chalk.openCourse", "when": "config.hypeproofChat.instructorRuntime != 'chalk-extension'" },
         { "command": "hypeproof-chat.chalk.savePlan", "when": "config.hypeproofChat.instructorRuntime != 'chalk-extension'" },

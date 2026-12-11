@@ -18,7 +18,7 @@ export type Distribution = "direct" | "mas";
 /** The product.json key the build stamps. */
 export const PRODUCT_DISTRIBUTION_KEY = "hpsDistribution";
 
-/** Context key the manifest hides MAS-closed commands on. Unset (false) on `direct`. */
+/** Context key set to true at activation on `mas`, for later manifest gates. Never set on `direct`. */
 export const MAS_CONTEXT_KEY = "hypeproof-chat.masDistribution";
 
 /**

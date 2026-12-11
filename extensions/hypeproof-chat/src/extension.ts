@@ -185,7 +185,7 @@ let uploadInFlight = false;
 
 export async function activate(context: vscode.ExtensionContext) {
   // REQ-STUDIO-MAS-DISTRIBUTION — first, before any gate reads it. product.json without the stamp is direct: no change.
-  configureDistribution(readDistribution(vscode.env.appRoot, file => fs.readFileSync(file, "utf8")));
+  configureDistribution(readDistribution(vscode.env?.appRoot, file => fs.readFileSync(file, "utf8")));
   if (masDistribution()) void vscode.commands.executeCommand("setContext", MAS_CONTEXT_KEY, true);
   // CGP-SHELL-R-035: first, while globalState still tells a fresh install from an updated profile.
   try { await recordWhatsNewBaseline(context.globalState, learnerNotes(LEARNER_RELEASE_NOTES)); }

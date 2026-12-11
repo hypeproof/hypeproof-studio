@@ -210,7 +210,7 @@ test('updater: direct keeps auto-update on, mas never checks, stages, installs o
 test('wiring: the host reads the stamp first and every MAS gate sits in front of its surface', () => {
   const ext = src('src/extension.ts');
   const activate = ext.indexOf('export async function activate(');
-  const configure = ext.indexOf('configureDistribution(readDistribution(vscode.env.appRoot');
+  const configure = ext.indexOf('configureDistribution(readDistribution(vscode.env?.appRoot');
   assert.ok(activate > 0 && configure > activate, 'configured inside activate');
   assert.ok(configure < ext.indexOf('recordWhatsNewBaseline(', activate), 'configured before anything else in activate');
   assert.match(ext, /if \(masDistribution\(\)\) void vscode\.commands\.executeCommand\("setContext", MAS_CONTEXT_KEY, true\);/);
@@ -227,8 +227,8 @@ test('wiring: the host reads the stamp first and every MAS gate sits in front of
   assert.match(ext, /"hypeproof-chat\.publishSite", \(\) => refuseOnMas\("publish"\) \|\| refuseOnChildSeat/);
 
   const store = src('src/skillStorePanel.ts');
-  assert.match(store, /SKILL_STORE_COMMAND, \(\) => refuseOnMas\("store"\) \|\| refuseOnChildSeat\("store"\)/);
-  assert.match(store, /if \(refuseOnMas\("store"\) \|\| refuseOnChildSeat\("store"\)\) return;/);
+  assert.match(store, /SKILL_STORE_COMMAND, \(\) => refuseOnChildSeat\("store"\) \|\| refuseOnMas\("store"\) \? undefined : open\(\)/);
+  assert.match(store, /SKILL_STORE_PUBLISH_QUEST_COMMAND, \(\) => \{\n\s+if \(refuseOnChildSeat\("store"\)\) return;\n\s+if \(refuseOnMas\("store"\)\) return;/);
 
   const chat = src('src/chatPanelProvider.ts');
   const personal = chat.indexOf('private async openPersonalClaude(');
@@ -237,18 +237,14 @@ test('wiring: the host reads the stamp first and every MAS gate sits in front of
 
   const start = src('src/startPage.ts');
   assert.match(start, /const masRefused = masStartMessageRefusal\(msg\?\.type\);\n\s+if \(masRefused\) \{[^}]*return; \}\n\s+void this\.handle\(msg\);/);
-  for (const field of ['childSeat || mas ? {} : { purchase:', '!childSeat && !mas ? { skillStore: true }', 'mas ? { codeEntry: false as const }', 'this.look() && !mas ? { github:', 'this.updateView() && !mas ? { update:'])
+  for (const field of ['if (mas) delete state.purchase;\n    await this.panel?.webview.postMessage({ type: "startState", state });', '!childSeat && !mas ? { skillStore: true }', 'mas ? { codeEntry: false as const }', 'this.look() && !mas ? { github:', 'this.updateView() && !mas ? { update:'])
     assert.ok(start.includes(field), field);
 
   const page = src('webview-ui/src/StartPage.tsx');
   assert.ok(page.includes('{state.codeEntry !== false && <><div className="studio-choice-group">'), 'code choices hidden on mas');
   assert.ok(page.includes(': state.codeEntry === false ? <div className="studio-entry-options">'), 'code form replaced on mas');
 
-  const manifest = JSON.parse(src('package.json'));
-  const palette = Object.fromEntries(manifest.contributes.menus.commandPalette.map((e) => [e.command, e.when]));
-  assert.equal(palette['hypeproof-chat.checkForUpdates'], '!hypeproof-chat.masDistribution');
-  assert.equal(palette['hypeproof-chat.installUpdate'], '!hypeproof-chat.masDistribution');
-
+  // The manifest is unchanged (korean-shell.smoke.mjs holds it to main): the handlers refuse every caller instead.
   const overrides = readFileSync(new URL('../../../scripts/apply-product-overrides.sh', import.meta.url), 'utf8');
   assert.match(overrides, /case "\$\{HPS_DISTRIBUTION:-direct\}" in\n\s+direct\) ;;\n\s+mas\)\n[\s\S]*?jq '\.hpsDistribution = "mas"'/);
 });

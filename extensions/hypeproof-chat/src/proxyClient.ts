@@ -476,8 +476,10 @@ export async function fetchProfileResult(args: FetchProfileArgs): Promise<Profil
   }
   try {
     // GRD-08 — every reader of the profile sees a child seat's fail-closed posture (no change while the
-    // guardian switch is off). REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build also sees its posture (none on direct).
-    return { ok: true, profile: applyDistributionPosture(applyChildPosture((await res.json()) as ResolvedProfile)) };
+    // guardian switch is off).
+    const served = { ok: true as const, profile: applyChildPosture((await res.json()) as ResolvedProfile) };
+    // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build also sees its posture (the same object on direct).
+    return { ok: true, profile: applyDistributionPosture(served.profile) };
   } catch {
     // 200 with an unparseable body — a captive portal / proxy page, not a token
     // problem. Classified as server-side so the copy doesn't blame the paste.
