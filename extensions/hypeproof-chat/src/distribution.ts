@@ -125,6 +125,7 @@ export const MAS_GATES = [
   "chatPanelProvider.openPersonalClaude → not opened",
   "updateChecker: autoUpdateEnabled false; checkForUpdates, runUpdate, stageUpdateInBackground, installStagedUpdate, applyStagedUpdateNow → refused",
   "extension.activate: no update scheduling or announce; update and publish commands refuse",
+  "chatPanelProvider / PublishSession: curriculum publish messages, reads and writes refuse on MAS",
   "skillStorePanel commands → refused",
   "startPage: no purchase, store, GitHub, update or code entry in the state; webview messages refused",
   "workPower.nativePowerCommand → none (no caffeinate child)",

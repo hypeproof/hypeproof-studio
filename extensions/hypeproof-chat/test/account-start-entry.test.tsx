@@ -52,6 +52,19 @@ async function main(){
  await update({...base,purchase:{available:true,order:{id:'order-test',label:'Pass',amount:1000}}});
  assert(button('로그인 없이 무료로 시작하기'));
  assert.equal(button('Google 로그인').disabled,false);
+ // MAS account navigation must not promise the activation that its host disables.
+ for (const accountActivation of [false, true]) {
+  await update({...base, accountActivation});
+  await act(async()=>button('Google 로그인').click());
+  const description=document.querySelector('.studio-card-description')?.textContent ?? '';
+  if (accountActivation) assert.match(description,/그 외 받은 이용권도 여기서 사용할 수 있어요/);
+  else {
+   assert.doesNotMatch(description,/이용권|무제한|바로 시작/);
+   assert.match(description,/로그인하여 계정과 이용 권한을 확인/);
+   assert(button('Google 로그인'));
+  }
+  await act(async()=>button('돌아가기').click());
+ }
  await act(async()=>root.unmount()); dom.window.close();
  console.log('PASS: free entry exposes Google auth, approval, granted activation and saved-activity login without checkout');
 }

@@ -20,6 +20,8 @@ import { localRuntimeConfig } from '../src/localRuntime/index.ts';
 import { instructorLocalRuntime, releaseCliRuntime, releaseGateNotice } from '../src/localRuntime/releaseInstructorRuntime.ts';
 import { nativePowerCommand } from '../src/workPower.ts';
 import { fetchProfileResult } from '../src/proxyClient.ts';
+import { PublishSession } from '../src/publishSession.ts';
+import { isCurriculumRuntimeEnabled } from '../src/curriculumRuntime.ts';
 
 const root = new URL('../', import.meta.url).pathname;
 const src = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
@@ -249,4 +251,71 @@ test('wiring: the host reads the stamp first and every MAS gate sits in front of
   const overrides = readFileSync(new URL('../../../scripts/apply-product-overrides.sh', import.meta.url), 'utf8');
   assert.match(overrides, /case "\$\{HPS_DISTRIBUTION:-direct\}" in\n\s+direct\)\n[\s\S]*?jq 'del\(\.hpsDistribution\)'[\s\S]*?;;\n\s+mas\)\n[\s\S]*?jq '\.hpsDistribution = "mas"'/);
 
+});
+
+
+test('MAS refuses curriculum publishing before credentials, even with a served publishing tier', async () => {
+  for (const tier of ['website', 'search-webapp']) {
+    for (const d of BOTH) await underAsync(d, async () => {
+      const profile = applyDistributionPosture({ ...PROFILE, curriculum_runtime: { enabled: true }, game: { template_tier: tier } });
+      assert.equal(isCurriculumRuntimeEnabled(profile), true, 'non-publishing curriculum tools remain available');
+      let credentials = 0;
+      const session = new PublishSession({
+        switchOn: () => isCurriculumRuntimeEnabled(profile),
+        token: async () => { credentials++; return null; },
+        base: () => 'https://service.invalid/v1/curriculum',
+        root: () => '/unused', entry: () => '/index.html',
+        projectId: () => null,
+      });
+      const results = [await session.view(), await session.submit({ expires_in_days: 3 }), await session.link('experiment', { expires_in_days: 3 })];
+      if (d === 'mas') {
+        assert.equal(credentials, 0, 'MAS sends nothing and does not access credentials');
+        assert.equal(results[0].available, false);
+        assert.equal(results[0].reason, MAS_REFUSAL.publish);
+        for (const result of results.slice(1)) assert.deepEqual(result, { ok: false, message: MAS_REFUSAL.publish });
+      } else {
+        assert.equal(credentials, 3, 'direct still reaches normal authentication for each action');
+        assert.equal(results[0].reason, '참여 코드를 먼저 입력해 주세요.');
+      }
+    });
+  }
+});
+
+test('actual host publish message handler closes the MAS panel before invoking a session', async () => {
+  const source = src('src/chatPanelProvider.ts');
+  const start = source.indexOf('  private async handlePublishMessage(');
+  const end = source.indexOf('\n  // ── Experiment evidence', start);
+  assert.ok(start > 0 && end > start);
+  const entry = `import { masRefusal } from './src/distribution.ts';
+    import { lessonFeatureOff } from './src/denialSource.ts';
+    export { configureDistribution } from './src/distribution.ts';
+    export class Host { ${source.slice(start, end)} }`;
+  const out = await build({ stdin: { contents: entry, resolveDir: root, loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent' });
+  const module = { exports: {} };
+  vm.runInThisContext(`(function(require,module,exports){${out.outputFiles[0].text}\n})`)(createRequire(import.meta.url), module, module.exports);
+  const { Host, configureDistribution: configure } = module.exports;
+  for (const d of BOTH) {
+    configure(d);
+    const calls = [], posts = [];
+    let closed = 0;
+    const host = Object.assign(new Host(), {
+      isCurriculumRuntimeEnabled: () => true,
+      post: async message => posts.push(message),
+      postPublishState: async () => calls.push('view'),
+      publishReadGate: { open() {}, close() { closed++; }, beginAction() {}, endAction() {} },
+      publishSession: {
+        setManifest() { calls.push('manifest'); },
+        async submit() { calls.push('submit'); return { ok: true, share_url: 'https://example.invalid' }; },
+        async link() { calls.push('link'); return { ok: true, share_url: 'https://example.invalid' }; },
+      },
+    });
+    for (const message of [{ type: 'publishOpen', manifest: [] }, { type: 'publishSubmit', form: {} }, { type: 'publishLink', experimentId: 'fixture' }])
+      await host.handlePublishMessage(message);
+    if (d === 'mas') {
+      assert.deepEqual(calls, [], 'MAS invokes neither session actions nor panel reads');
+      assert.equal(closed, 3);
+      assert.equal(posts.length, 3);
+      for (const post of posts) assert.deepEqual(post, { type: 'publishState', view: null, error: MAS_REFUSAL.publish });
+    } else assert.deepEqual(calls, ['manifest', 'view', 'submit', 'view', 'link', 'view']);
+  }
 });

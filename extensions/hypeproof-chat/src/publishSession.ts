@@ -1,3 +1,4 @@
+import { masDistribution, masRefusal } from "./distribution.ts";
 import type { VisitorPreview } from "./visitorPreview.ts";
 import { activePublishLink, publishSharing } from "./publishSharing.ts";
 import { memoryOutboundPath, privateOutboundPath, contentBytes, type OutboundConfirmation } from "./outboundConsent.ts";
@@ -112,6 +113,15 @@ export class PublishSession {
     this.ports = ports;
   }
 
+  /** Distribution is a host boundary, even if a served profile or caller enables CR. */
+  private publishingEnabled(): boolean {
+    return !masDistribution() && this.ports.switchOn();
+  }
+
+  private publishingRefusal(): string {
+    return masRefusal("publish") ?? lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.());
+  }
+
   private now(): number {
     return this.ports.now?.() ?? Date.now();
   }
@@ -119,7 +129,7 @@ export class PublishSession {
   /** CR-11: the published test origin of the student's own Project (none until known). */
   publishedOrigins(): string[] {
     const origin = this.origin ?? this.ports.rememberedOrigin?.() ?? null;
-    return this.ports.switchOn() && this.ports.projectId() && origin ? [origin] : [];
+    return this.publishingEnabled() && this.ports.projectId() && origin ? [origin] : [];
   }
 
   private async client(): Promise<Client | null> {
@@ -261,7 +271,7 @@ export class PublishSession {
 
   private async readView(notice: string | null): Promise<PublishView> {
     const empty = this.emptyView(notice);
-    if (!this.ports.switchOn()) return { ...empty, reason: lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.()) };
+    if (!this.publishingEnabled()) return { ...empty, reason: this.publishingRefusal() };
     const client = await this.client();
     if (!client) return { ...empty, reason: SIGN_IN };
     const publishNotice = { version: PUBLISH_NOTICE_VERSION, acknowledged: this.ports.publishNotice?.acknowledged(client.token, PUBLISH_NOTICE_VERSION) === true };
@@ -376,9 +386,9 @@ export class PublishSession {
   /** Re-read before copying: another window may have revoked the link. No URL from the webview is trusted. */
   async copyLink(versionId: string, write: (url: string) => PromiseLike<void>): Promise<string | null> {
     const scope = this.activityKey(), base = this.ports.base(), token = await this.ports.token();
-    if (!this.ports.switchOn() || !token) return "공유 상태를 확인할 수 없어요.";
+    if (!this.publishingEnabled() || !token) return "공유 상태를 확인할 수 없어요.";
     const view = await this.view();
-    if (!view.available || this.activityKey() !== scope || this.ports.base() !== base || await this.ports.token() !== token || !this.ports.switchOn()) return "공유 상태를 다시 확인해 주세요.";
+    if (!view.available || this.activityKey() !== scope || this.ports.base() !== base || await this.ports.token() !== token || !this.publishingEnabled()) return "공유 상태를 다시 확인해 주세요.";
     const sharing = publishSharing(versionId, view.experiments, this.now());
     if (!sharing.url) return sharing.reason;
     await write(sharing.url);
@@ -413,7 +423,7 @@ export class PublishSession {
 
   private async submitOnce(form: PublishForm): Promise<{ ok: true; share_url: string } | { ok: false; message: string; lines?: string[] }> {
     form = structuredClone(form);
-    if (!this.ports.switchOn()) return { ok: false, message: lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.()) };
+    if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
@@ -422,7 +432,7 @@ export class PublishSession {
     const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
     if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.ports.switchOn() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });
@@ -528,7 +538,7 @@ export class PublishSession {
 
   private async linkOnce(experimentId: string, form: { channel?: string; expires_in_days?: number; notice_version?: string }): Promise<{ ok: true; share_url: string } | { ok: false; message: string }> {
     form = structuredClone(form);
-    if (!this.ports.switchOn()) return { ok: false, message: lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.()) };
+    if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
@@ -537,7 +547,7 @@ export class PublishSession {
     const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
     if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.ports.switchOn() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });
@@ -557,7 +567,7 @@ export class PublishSession {
 
   /** Turn a link off for good (CR-19). Other links of the experiment keep serving (CR-73). */
   async revoke(linkId: string): Promise<{ ok: true } | { ok: false; message: string }> {
-    if (!this.ports.switchOn()) return { ok: false, message: lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.()) };
+    if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
     const client = await this.client();
     if (!client) return { ok: false, message: SIGN_IN };
     const r = await curriculumRequest(client, "POST", `/links/${encodeURIComponent(linkId)}/revoke`, {});

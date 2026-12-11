@@ -67,7 +67,7 @@ import { CHALK_INSTRUCTOR_TAB_COMMAND, chalkInstructorTabField } from "./chalkIn
 import { FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
 import { endCardAdvertised, notifyOptinOffered } from "./trialEndCard";
 import { openPersonalContinuation } from "./personalContinuationHost";
-import { masDistribution } from "./distribution";
+import { masDistribution, masRefusal } from "./distribution";
 import { NOTIFY_OPTIN_ERRORS, notifySubmitted, plausibleEmail, setNotifySubmitted, submitNotifyOptin, withdrawNotifyOptin } from "./notifyOptin";
 import { canonicalizeExistingPath, relativeEscapes } from "./workspaceRouting";
 import { InstructorModeManager } from './instructorMode';
@@ -2837,14 +2837,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     defaultTitle: () => vscode.workspace.workspaceFolders?.[0]?.name ?? "내 제품",
     qr: qrDataUrl,
     // CGP-ART-R-013: background counts arrived; redraw only while the panel is open (the read gate decides).
-    statsChanged: () => { if (this.isCurriculumRuntimeEnabled() && this.publishReadGate.canRefresh) void this.postPublishState(); },
+    statsChanged: () => { if (!masDistribution() && this.isCurriculumRuntimeEnabled() && this.publishReadGate.canRefresh) void this.postPublishState(); },
   });
 
   private readonly publishReadGate = new PublishReadGate();
 
   /** Post the publish panel state (null hides it with the switch off). */
   private async postPublishState(extra: { error?: string; errorLines?: string[]; shareUrl?: string } = {}): Promise<void> {
-    if (!this.isCurriculumRuntimeEnabled()) {
+    if (masDistribution() || !this.isCurriculumRuntimeEnabled()) {
       await this.post({ type: "publishState", view: null, ...extra });
       return;
     }
@@ -2870,6 +2870,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.postPageNotice(lessonFeatureOff("사용자 테스트 공개", this.getSeatAudience()), "lesson");
       return;
     }
+    const refusal = masRefusal("publish");
+    if (refusal) { this.postPageNotice(refusal, "lesson"); return; }
     await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
     this.publishReadGate.open();
     await this.postPublishState();
@@ -2880,6 +2882,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (!this.isCurriculumRuntimeEnabled()) {
       await this.postDenialNotice("lesson");
       await this.post({ type: "publishState", view: null, error: lessonFeatureOff("사용자 테스트 공개", this.getSeatAudience()) });
+      this.publishReadGate.close();
+      return;
+    }
+    const refusal = masRefusal("publish");
+    if (refusal) {
+      await this.post({ type: "publishState", view: null, error: refusal });
       this.publishReadGate.close();
       return;
     }
