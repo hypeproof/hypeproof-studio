@@ -119,6 +119,16 @@ test('test_tc_0754_device_write_failure_keeps_the_card_and_retry_records_once_wi
   await inRoot(async root => {
     const service = fakeService(), f = await launch(root, service);
     await request(f);
+    service.mode = 'refuse';
+    await act(f, 'answer', { action: 'continue', text: '첫 답변' });
+    service.mode = 'ok';
+    await act(f, 'answer', { action: 'continue', text: '수정 답변' });
+    assert.deepEqual(service.writes().map(c => c.answer.text), ['첫 답변', '수정 답변']);
+    assert.deepEqual(bubbles(f), ['수정 답변']);
+  });
+  await inRoot(async root => {
+    const service = fakeService(), f = await launch(root, service);
+    await request(f);
     failAppendOnce(f);
     await act(f, 'answer', { action: 'continue', text: '첫 답변' });
     assert.equal(view(f).error, ERROR_LINE);
