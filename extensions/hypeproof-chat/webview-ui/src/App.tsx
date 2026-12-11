@@ -580,7 +580,7 @@ export function App() {
         case "attachedImagesSaved": dispatch({ type: "attachmentsSaved", note: msg.note }); break;
         case "streamChunk": dispatch({ type: "streamChunk", delta: msg.delta }); break;
         case "streamCitations": dispatch({ type: "streamCitations", citations: msg.citations }); break;
-        case "toolLog": dispatch({ type: "toolLog", entry: { ...(msg.shell ? { shell: msg.shell } : {}), id: msg.id, icon: msg.icon, label: msg.label, state: msg.state, ...(msg.at ? { at: msg.at } : {}), ...(msg.step !== undefined && msg.since !== undefined ? { step: msg.step, since: msg.since } : {}) } }); break;
+        case "toolLog": dispatch({ type: "toolLog", entry: { ...(msg.shell ? { shell: msg.shell } : {}), id: msg.id, icon: msg.icon, label: msg.label, state: msg.state, ...(msg.at !== undefined ? { at: msg.at } : {}), ...(msg.step !== undefined && msg.since !== undefined ? { step: msg.step, since: msg.since } : {}) } }); break;
         case "denialNotice":
           if (storedDenialNotice(msg.label)) dispatch({ type: "toolLog", entry: { id: msg.id, icon: '', label: msg.label, state: 'error', at: msg.at } });
           break;

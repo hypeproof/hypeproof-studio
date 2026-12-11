@@ -365,7 +365,9 @@ html, body, #root {
 .hps-markdown-table table { border-collapse: collapse; width: max-content; min-width: 100%; }
 .hps-markdown-table th, .hps-markdown-table td { min-width: var(--ds-c-studio-styles-size-47); max-width: var(--ds-c-studio-styles-size-48); text-align: left; padding: var(--ds-c-studio-styles-space-48) var(--ds-c-studio-styles-space-49); border: var(--ds-c-studio-styles-size-3) solid var(--vscode-panel-border, var(--ds-c-studio-styles-boundary-20)); }
 .hps-thinking-details { margin: var(--ds-c-studio-styles-space-13) 0; min-width: 0; }
-.hps-thinking-details summary { cursor: pointer; }
+.hps-thinking-details summary { cursor: pointer; gap: var(--hp-space-2); }
+/* Keep the disclosure arrow beside the words, including in a wide chat pane. */
+.hps-thinking-details .hps-tool-label { flex: 0 1 auto; }
 .hps-thinking-details pre { margin: 0; padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--ds-c-studio-styles-type-1); color: var(--hp-text-muted-default); }
 
 .hps-code-progress {

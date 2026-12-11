@@ -3493,18 +3493,8 @@ export function ToolLine({ message, onReport }: { message: ChatMessage; onReport
   if (message.id.startsWith('pending-') && t.state === 'done') return null;
   const shell = t.shell ?? storedShell(t.label);
   if (shell) return <ShellRow shell={shell} state={t.state} />;
-  const thinking = /^think-\d+$/.test(message.id);
-  if (thinking && t.state === 'done') {
-    return (
-      <details className="hps-thinking-details">
-        <summary className="hps-tool-log-line hps-tool-done" aria-label="AI 처리 내용 보기">
-          <span className="hps-tool-icon" data-glyph={t.icon}><ChatIcon kind={glyphIconKind(t.icon)} size={16} /></span>
-          <span className="hps-tool-label">응답 준비</span>
-          <span className="hps-tool-mark"><ChatIcon kind="chevron-down" size={16} /></span>
-        </summary>
-        <pre>{t.label}</pre>
-      </details>
-    );
+  if (t.thinking || /^think-\d+(?:@.+)?$/.test(message.id)) {
+    return <ThinkingLine key={`${message.id}/${t.thinking?.startedAt ?? message.createdAt}`} message={message} />;
   }
   return (
     <div className={`hps-tool-log-line hps-tool-${t.state}`} role="status" aria-live="polite">
@@ -3512,10 +3502,51 @@ export function ToolLine({ message, onReport }: { message: ChatMessage; onReport
           and drops a label's leading copy of it. The state mark has a Korean name: it is the only
           place that says whether the step failed. */}
       <span className="hps-tool-icon" data-glyph={t.icon}><ChatIcon kind={glyphIconKind(t.icon)} size={16} /></span>
-      <span className="hps-tool-label">{thinking ? '응답을 준비하는 중…' : stripLeadingGlyph(t.label)}</span>
+      <span className="hps-tool-label">{stripLeadingGlyph(t.label)}</span>
       <span className="hps-tool-mark">
         {t.state === "running" ? <ChatIcon kind="dots" size={16} label="처리 중" /> : t.state === "error" ? <ChatIcon kind="alert" size={16} label="실패" /> : <ChatIcon kind="check" size={16} label="완료" />}
       </span>
+    </div>
+  );
+}
+
+/** Row timing belongs to the timeline; this clock only refreshes its visible seconds. */
+function ThinkingLine({ message }: { message: ChatMessage }) {
+  const t = message.tool!;
+  const running = t.state === "running";
+  const startedAt = t.thinking?.startedAt ?? message.createdAt;
+  const [now, setNow] = useState(Date.now);
+  const [observedEnd, setObservedEnd] = useState<number>();
+  const sawRunning = useRef(false);
+  useEffect(() => {
+    if (!running) {
+      // Also support a mounted ToolLine whose caller supplies only state transitions.
+      // A completed history row never observed running and must not invent a duration.
+      if (sawRunning.current) setObservedEnd(Date.now());
+      return;
+    }
+    sawRunning.current = true;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running, startedAt]);
+  const endedAt = t.thinking?.endedAt ?? observedEnd;
+  const seconds = Math.max(0, Math.floor(((running ? now : endedAt ?? startedAt) - startedAt) / 1000));
+  if (t.state === "done") return (
+    <details className="hps-thinking-details">
+      <summary className="hps-tool-log-line hps-tool-done" aria-label="AI 처리 내용 보기">
+        <span className="hps-tool-icon" data-glyph={t.icon}><ChatIcon kind={glyphIconKind(t.icon)} size={16} /></span>
+        <span className="hps-tool-label">{endedAt === undefined ? '응답 준비' : `${seconds}초 생각함`}</span>
+        <span className="hps-tool-mark"><ChatIcon kind="chevron-down" size={16} /></span>
+      </summary>
+      <pre>{t.label}</pre>
+    </details>
+  );
+  return (
+    <div className={`hps-tool-log-line hps-tool-${t.state}`} role="status" aria-live="polite">
+      <span className="hps-tool-icon" data-glyph={t.icon}><ChatIcon kind={glyphIconKind(t.icon)} size={16} /></span>
+      <span className="hps-tool-label">{running ? `생각하는 중 · ${seconds}초` : '응답 준비 중단'}</span>
+      <span className="hps-tool-mark"><ChatIcon kind={running ? "dots" : "alert"} size={16} label={running ? "처리 중" : "실패"} /></span>
     </div>
   );
 }
