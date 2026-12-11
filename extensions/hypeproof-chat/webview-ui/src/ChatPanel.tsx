@@ -205,11 +205,11 @@ function TurnResult({ turnId, card, review, focus, compact, previewPath }: {
     {card && (!compact || expanded) && <PageCard view={card}
       onOpen={path => postToHost({ type: 'pageCardOpen', turnId, path })}
       onReveal={path => postToHost({ type: 'pageCardReveal', turnId, path })} />}
-    {review && <TurnReviewBar view={review} focus={focus}
+    {review && <PanelBoundary panel="turn-review"><TurnReviewBar view={review} focus={focus}
       onRevert={path => postToHost({ type: 'turnRevert', turnId, ...(path === undefined ? {} : { path }) })}
       onKeep={() => postToHost({ type: 'turnKeep', turnId })}
       onClose={() => postToHost({ type: 'turnReviewClose', turnId })}
-      onCheckpointSave={message => postToHost({ type: 'checkpointSave', turnId, message })} />}
+      onCheckpointSave={message => postToHost({ type: 'checkpointSave', turnId, message })} /></PanelBoundary>}
   </details>;
 }
 
@@ -1583,6 +1583,62 @@ export function ChatPanel(props: Props) {
   // Same attach path as paste. dragover must preventDefault so drop fires.
   const [dragActive, setDragActive] = useState(false);
 
+  // CGP-CHAT-R-002 — one version per prompt is drawn; "수정" sits on the latest prompt only, and
+  // never while a turn runs, a message waits in the queue or recovery list, or in instructor mode.
+  const attempts = visibleAttempts(messages);
+  const shown = visibleVersions(attempts.items, versionChoice);
+  useLayoutEffect(() => {
+    const scope = `${activityId ?? ""}/${taskId ?? ""}`;
+    const previous = replyTransition.current;
+    replyTransition.current = { streaming, scope };
+    if (streaming || previous.scope !== scope) completedReply.current = null;
+    if (!previous.streaming || streaming || previous.scope !== scope || props.lastOutcome !== 'done') return;
+    const requestAt = shown.items.map(m => m.role).lastIndexOf('user');
+    const answer = [...shown.items.slice(requestAt + 1)].reverse().find(m => m.role === 'assistant' && m.content.trim());
+    const scroller = scrollRef.current;
+    const row = answer && [...(scroller?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])]
+      .find(element => element.getAttribute('data-message-id') === answer.id)?.querySelector<HTMLElement>('.hps-msg-body');
+    if (!scroller || !row || props.questionPanel) return;
+    completedReply.current = answer!.id;
+    // Pause the existing observer before positioning, so late result/thumbnail updates cannot
+    // pull a long reply back to its last line. No wrapper or positioned ancestor changes the gutter.
+    viewport.pauseFollowing();
+    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  }, [streaming, messages, props.lastOutcome, activityId, taskId]);
+
+  // A host card can anchor to the final tool row. Find the last answer within that request,
+  // without crossing a user boundary or borrowing an answer from a hidden retry/version.
+  const resultAnswer = (anchorId: string | undefined): string | undefined => {
+    if (!anchorId) return undefined;
+    const at = shown.items.findIndex(m => m.id === anchorId || m.id.startsWith(`${anchorId}#`));
+    if (at < 0) return undefined;
+    let start = at, end = at + 1;
+    while (start > 0 && shown.items[start].role !== 'user') start--;
+    while (end < shown.items.length && shown.items[end].role !== 'user') end++;
+    return [...shown.items.slice(start, end)].reverse().find(m => m.role === 'assistant' && m.content.trim())?.id ?? shown.items[end - 1]?.id;
+  };
+  const turnResults = new Map<string, { turnId: string; card?: PageCardView; review?: TurnReviewView }>();
+  const cardsByTurn = new Map([...pageCards.values()].map(card => [card.turnId, card]));
+  for (const card of cardsByTurn.values()) {
+    const anchor = resultAnswer(card.anchorId);
+    if (anchor && card.pages?.length) turnResults.set(anchor, { turnId: card.turnId, card });
+  }
+  const hasReview = turnReview && ([turnReview.added, turnReview.changed, turnReview.deleted].some(paths => paths?.length) || turnReview.state !== 'open' || turnReview.checkpoint);
+  if (hasReview && turnReview) {
+    const card = cardsByTurn.get(turnReview.turnId);
+    const knownStart = resultStarts.current.get(turnReview.turnId);
+    // On reopening a task the host supplies only its last review; page cards supply older bindings.
+    const anchor = resultAnswer(card?.anchorId ?? knownStart)
+      ?? (!card && !knownStart ? [...shown.items].reverse().find(m => m.role === 'assistant' && m.content.trim())?.id : undefined);
+    if (anchor) turnResults.set(anchor, { ...turnResults.get(anchor), turnId: turnReview.turnId, review: turnReview });
+  }
+  useEffect(() => {
+    // Retain a restored review's binding when a later request starts without a page card.
+    if (!turnReview || resultStarts.current.has(turnReview.turnId)) return;
+    const binding = [...turnResults].find(([, result]) => result.review?.turnId === turnReview.turnId);
+    if (binding) resultStarts.current.set(turnReview.turnId, binding[0]);
+  }, [turnReview, messages, pageCards]);
+
   // ─────────────────────────────────────────────────────────────────────────
   // Hook order — do not add hooks below this line. The early return is here.
   //
@@ -1853,59 +1909,6 @@ export function ChatPanel(props: Props) {
   const longStep = streaming ? runningProgressStep(messages) : null;
   // Personal chat offers retry on the latest coach answer only.
   const latestAssistantId = [...visibleAttempts(messages).items].reverse().find(m => m.role === 'assistant')?.id;
-  // CGP-CHAT-R-002 — one version per prompt is drawn; "수정" sits on the latest prompt only, and
-  // never while a turn runs, a message waits in the queue or recovery list, or in instructor mode.
-  const attempts = visibleAttempts(messages);
-  const shown = visibleVersions(attempts.items, versionChoice);
-  useLayoutEffect(() => {
-    const scope = `${activityId ?? ""}/${taskId ?? ""}`;
-    const previous = replyTransition.current;
-    replyTransition.current = { streaming, scope };
-    if (streaming || previous.scope !== scope) completedReply.current = null;
-    if (!previous.streaming || streaming || previous.scope !== scope || props.lastOutcome !== 'done') return;
-    const requestAt = shown.items.map(m => m.role).lastIndexOf('user');
-    const answer = [...shown.items.slice(requestAt + 1)].reverse().find(m => m.role === 'assistant' && m.content.trim());
-    const scroller = scrollRef.current;
-    const row = answer && scroller?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(answer.id)}"] .hps-msg-body`);
-    if (!scroller || !row || props.questionPanel) return;
-    completedReply.current = answer!.id;
-    // Pause the existing observer before positioning, so late result/thumbnail updates cannot
-    // pull a long reply back to its last line. No wrapper or positioned ancestor changes the gutter.
-    viewport.pauseFollowing();
-    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-  }, [streaming, messages, props.lastOutcome, activityId, taskId]);
-
-  // A host card can anchor to the final tool row. Find the last answer within that request,
-  // without crossing a user boundary or borrowing an answer from a hidden retry/version.
-  const resultAnswer = (anchorId: string | undefined): string | undefined => {
-    if (!anchorId) return undefined;
-    const at = shown.items.findIndex(m => m.id === anchorId || m.id.startsWith(`${anchorId}#`));
-    if (at < 0) return undefined;
-    let start = at, end = at + 1;
-    while (start > 0 && shown.items[start].role !== 'user') start--;
-    while (end < shown.items.length && shown.items[end].role !== 'user') end++;
-    return [...shown.items.slice(start, end)].reverse().find(m => m.role === 'assistant' && m.content.trim())?.id ?? shown.items[end - 1]?.id;
-  };
-  const turnResults = new Map<string, { turnId: string; card?: PageCardView; review?: TurnReviewView }>();
-  const cardsByTurn = new Map([...pageCards.values()].map(card => [card.turnId, card]));
-  for (const card of cardsByTurn.values()) {
-    const anchor = resultAnswer(card.anchorId);
-    if (anchor && card.pages?.length) turnResults.set(anchor, { turnId: card.turnId, card });
-  }
-  if (turnReview && ([turnReview.added, turnReview.changed, turnReview.deleted].some(paths => paths?.length) || turnReview.state !== 'open' || turnReview.checkpoint)) {
-    const card = cardsByTurn.get(turnReview.turnId);
-    const knownStart = resultStarts.current.get(turnReview.turnId);
-    // On reopening a task the host supplies only its last review; page cards supply older bindings.
-    const anchor = resultAnswer(card?.anchorId ?? knownStart)
-      ?? (!card && !knownStart ? [...shown.items].reverse().find(m => m.role === 'assistant' && m.content.trim())?.id : undefined);
-    if (anchor) turnResults.set(anchor, { ...turnResults.get(anchor), turnId: turnReview.turnId, review: turnReview });
-  }
-  useEffect(() => {
-    // Retain a restored review's binding when a later request starts without a page card.
-    if (!turnReview || resultStarts.current.has(turnReview.turnId)) return;
-    const binding = [...turnResults].find(([, result]) => result.review?.turnId === turnReview.turnId);
-    if (binding) resultStarts.current.set(turnReview.turnId, binding[0]);
-  }, [turnReview, messages, pageCards]);
   // CGP-SHELL-R-020 — example ideas only after a no-idea answer to a goal question, never on the first
   // screen (that needs a learner message), never in a lesson or the instructor console, never mid-turn,
   // and never mid-work (the task must be at its start: no tool work, no artifact, an early conversation).
@@ -2370,7 +2373,7 @@ export function ChatPanel(props: Props) {
           {!streaming && accuracyOffer?.messageId === m.id && m.role === 'assistant' && <AccuracyEducation key={`accuracy-${m.id}`} answer={m.content}
             onDismiss={() => postToHost({ type: 'accuracyEducationDismiss', messageId: m.id })} />}
           {steerMarkAfter(m.id)}
-          {!props.instructor && turnResults.has(m.id) && !(streaming && m.id === streamingId) && <PanelBoundary panel="turn-result">
+          {!props.instructor && turnResults.has(m.id) && !(streaming && m.id === streamingId) && <PanelBoundary panel="page-card">
             <TurnResult key={turnResults.get(m.id)!.turnId} {...turnResults.get(m.id)!} compact={compactLayout}
               previewPath={!(m.role === 'assistant' && extractRenderableHtml(m.content))
                 ? turnResults.get(m.id)!.card?.pages.find(page => /\.html?$/i.test(page.path))?.path : undefined}
@@ -2489,6 +2492,19 @@ export function ChatPanel(props: Props) {
           onShowReview={(path) => { if (turnReview) setReviewFocus((f) => ({ path, seq: (f?.seq ?? 0) + 1, turnId: turnReview.turnId })); }}
           onSavePdf={(path) => postToHost({ type: "savePagePdf", path })}
         /></PanelBoundary>}
+
+        {/* A review can be restored before its transcript. Keep its controls available until
+            an answer binding exists; bound reviews live only inside that answer's result. */}
+        {!props.instructor && hasReview && turnReview && ![...turnResults.values()].some(result => result.review) && (
+          <PanelBoundary panel="turn-review"><TurnReviewBar
+            view={turnReview}
+            focus={reviewFocus?.turnId === turnReview.turnId ? reviewFocus : null}
+            onRevert={path => postToHost({ type: 'turnRevert', turnId: turnReview.turnId, ...(path === undefined ? {} : { path }) })}
+            onKeep={() => postToHost({ type: 'turnKeep', turnId: turnReview.turnId })}
+            onClose={() => postToHost({ type: 'turnReviewClose', turnId: turnReview.turnId })}
+            onCheckpointSave={message => postToHost({ type: 'checkpointSave', turnId: turnReview.turnId, message })}
+          /></PanelBoundary>
+        )}
 
         {showIdeas && ideaKey && <PanelBoundary panel="project-ideas">{() => <ProjectIdeas
           ideas={PROJECT_IDEAS.slice(0, PROJECT_IDEAS_MAX)}

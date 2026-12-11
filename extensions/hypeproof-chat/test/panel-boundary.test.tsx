@@ -270,7 +270,8 @@ const PANELS: Row[] = [
     const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
     await act(async () => { (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document.dispatchEvent(ev("keydown", { key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac, altKey: false, shiftKey: false, isComposing: false })); });
   } },
-  { panel: "page-card", key: "PageCard.tsx:PageCard", mode: "personal", msgs: () => [{ type: "pageCardsState", cards: [{ turnId: "s1", anchorId: "a1", pages: [] }] }] },
+  // A nonempty artifact reaches the actual panel; empty results intentionally draw no block.
+  { panel: "page-card", key: "PageCard.tsx:PageCard", mode: "personal", msgs: () => [{ type: "pageCardsState", cards: [{ turnId: "s1", anchorId: "a1", pages: [{ path: "index.html", kind: "added" }] }] }] },
   // REQ-0766: Studio's server question draws below the last message of the open conversation.
   { panel: "server-card", key: "ConversationServerCard.tsx:ConversationServerCard", mode: "personal", msgs: () => [{ type: "serverCardState", view: { binding: "b1", busy: false, card: {
     schema: "hps-card/1", key: "qe:question:one", kind: "qe:question", attempt: 1, urgency: "normal", expires_at: null, deliver_via: ["in_app"],

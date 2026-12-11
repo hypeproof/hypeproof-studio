@@ -58,7 +58,7 @@ function review(turnId) {
   return { turnId, state: 'open', added: ['index.html'], changed: [], deleted: [], notCovered: [],
     files: [{ path: 'index.html', added: 1, removed: 0, lines: [{ kind: 'added', text: '<h1>연습</h1>' }] }] };
 }
-async function load(dark = false, compact = false) {
+async function load(dark = false, compact = false, nameCoach = false) {
   await b.send('Page.navigate', { url: 'about:blank' });
   const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+'])
     .filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k))
@@ -73,6 +73,19 @@ async function load(dark = false, compact = false) {
     window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>undefined,setState:()=>{}});
     </script><script>${script.replaceAll('</script', '<\\/script')}</script></body></html>`,
     { width: 1440, height: 900, dark, appReady: true });
+  if (nameCoach) {
+    // The same ChatPanel must survive both directions through its early naming return.
+    await send({ type: 'config', config });
+    await waitFor("!!document.querySelector('.hps-input textarea')");
+    await send({ type: 'config', config: { ...config, coach: { ...config.coach, configured: false },
+      profile: { ...config.profile, ux: { ...config.profile.ux, coach: { ...config.profile.ux.coach,
+        naming_mode: 'user_names_it', naming_prompt_md: '코치 이름을 정해 주세요', personality_prompt_md: '' } } } } });
+    await waitFor("!!document.querySelector('.hps-naming-input')");
+    await b.evaluate("document.querySelector('.hps-naming-input').focus()");
+    await b.send('Input.insertText', { text: '연습 코치' });
+    await b.evaluate("document.querySelector('.hps-naming-btn').click()");
+    await waitFor("sent.some(m=>m.type==='saveCoach' && m.name==='연습 코치')");
+  }
   await send({ type: 'config', config: { ...config, profile: { ...config.profile,
     ux: { ...config.profile.ux, ...(compact ? { coach_layout: 'compact' } : {}) } } } });
   await send({ type: 'history', messages: earlier });
@@ -182,7 +195,7 @@ async function hiddenInternals() {
 try {
   await test('tc_0854 turn-result-first-line-in-viewport after write completion and failure/stop retries', async () => {
     for (const prior of [null, 'streamError', 'streamStopped', 'failedEnd']) {
-      await load();
+      await load(false, false, prior === null);
       if (prior) {
         const failed = await start('failed');
         await send(prior === 'failedEnd' ? { type: 'streamEnd', streamId: failed.turnId, failed: true }
@@ -239,6 +252,38 @@ try {
       })()`);
       assert.deepEqual(placement, { count: 1, afterOld: true, beforeLatest: true }, 'restored review stays with its original answer');
     }
+    // The host can restore the review before any transcript. Its existing save/diff actions
+    // remain usable, then move under the answer as a single collapsed result when history arrives.
+    await load();
+    await send({ type: 'history', messages: [] });
+    const restored = { turnId: 'restored', answerId: 'restored-answer' };
+    const restoredReview = { ...review(restored.turnId), checkpoint: {
+      suggestion: '연습 페이지를 저장했어요.', source: 'ai', history: [] } };
+    await send({ type: 'turnReviewState', view: restoredReview });
+    assert.equal(await b.evaluate("document.querySelectorAll('[data-testid=turn-result]').length"), 0);
+    assert.equal(await b.evaluate("document.querySelector('[data-testid=turn-review]').checkVisibility()"), true,
+      'a review restored before its answer is still reachable');
+    await b.evaluate("[...document.querySelectorAll('.hps-checkpoint button')].find(e=>e.textContent==='저장 지점 남기기').click()");
+    await waitFor("document.activeElement?.id==='hps-checkpoint-message'");
+    assert.deepEqual(await b.evaluate(`(()=>{const field=document.querySelector('#hps-checkpoint-message');
+      return [field.value,field.selectionStart,field.selectionEnd]})()`),
+      [restoredReview.checkpoint.suggestion, 0, restoredReview.checkpoint.suggestion.length]);
+    await b.send('Input.insertText', { text: '연습 페이지 저장' });
+    await b.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 });
+    await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: 2 });
+    await waitFor("sent.some(m=>m.type==='checkpointSave')");
+    assert.deepEqual(await b.evaluate("sent.filter(m=>m.type==='checkpointSave').map(m=>[m.turnId,m.message])"),
+      [[restored.turnId, '연습 페이지 저장']]);
+    await send({ type: 'history', messages: [
+      { id: 'restored-user', role: 'user', content: '연습 페이지를 만들어 줘', createdAt: 40 },
+      { id: restored.answerId, role: 'assistant', content: shortAnswer, createdAt: 41 }] });
+    await send({ type: 'pageCardsState', cards: [card(restored.turnId, restored.answerId)] });
+    await oneCollapsed(restored);
+    await openResult();
+    await b.evaluate("[...document.querySelectorAll('.hps-checkpoint button')].find(e=>e.textContent==='저장 지점 남기기').click()");
+    await waitFor("document.activeElement?.id==='hps-checkpoint-message'");
+    assert.equal(await b.evaluate("document.querySelector('#hps-checkpoint-message').checkVisibility()"), true);
+    assert.deepEqual(await b.evaluate('errors'), []);
   });
 
   await test('tc_0856 completed answer without artifacts or review has zero result blocks', async () => {
