@@ -59,7 +59,7 @@ Apple tools (the pr-ci step runs this file). `test_macos_sign_mas.py` can also r
 
 ## Verify protected CI inputs
 
-The manual `Studio MAS signing input probe` workflow (`studio-mas-inputs.yml`) runs
+The manual `Desktop MAS signing input probe` workflow (`studio-mas-inputs.yml`) runs
 only from `main` in the existing `apple-native-preview` environment. It performs
 no application build, signing, upload, TestFlight assignment or review submission.
 It does not modify the existing native TestFlight workflow or environment rules.
