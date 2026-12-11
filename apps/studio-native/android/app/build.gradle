@@ -12,7 +12,7 @@ android {
         // code for every upload, so uploads come only from studio-android-play.yml, whose code
         // is 1000 + 10 x run number + attempt. Local and PR builds keep 3.
         versionCode hpsVersionCode()
-        versionName '0.1.2'
+        versionName '0.2.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     // The upload key never enters git. It comes from the environment only, and only for

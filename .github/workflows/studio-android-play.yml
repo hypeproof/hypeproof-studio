@@ -13,7 +13,7 @@ name: Studio Android Google Play bundle
 # Repository secrets (never in git): ANDROID_UPLOAD_KEYSTORE_BASE64 (PKCS12),
 # ANDROID_UPLOAD_KEYSTORE_PASSWORD, ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD.
 # Repository variable: ANDROID_UPLOAD_CERT_SHA256, the upload certificate the bundle must carry.
-# Upload: secret GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (a service account linked in Play Console with
+# Upload: secret PLAY_SERVICE_ACCOUNT_JSON (a service account linked in Play Console with
 # release rights for this app). Without it the bundle is built and kept, and the upload is skipped.
 on:
   push:
@@ -117,11 +117,11 @@ jobs:
       - name: Upload to the Google Play track
         if: steps.configured.outputs.signing == 'true'
         env:
-          SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
           if [[ -z "$SERVICE_ACCOUNT_JSON" ]]; then
-            echo "::notice::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON is not configured; bundle kept as an artifact, upload skipped."
+            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON is not configured; bundle kept as an artifact, upload skipped."
             exit 0
           fi
           umask 077
