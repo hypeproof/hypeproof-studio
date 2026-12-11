@@ -374,7 +374,10 @@ public class ConversationHistoryTest {
     // TC-0124
     @Test public void longPressOnCoachReplyStartsTextSelection()throws Exception{
         launchWithLastReply("안녕하세요 학생");
+        AtomicBoolean copy=watchCopyInPopup("안녕하세요 학생");
         onView(withText("안녕하세요 학생")).perform(longPressVisibleTop());
+        // Smart selection is asynchronous; let its popup finish before teardown closes the Activity.
+        awaitCopyInPopup(copy);
         int[] range=selectionOf("안녕하세요 학생");
         assertTrue("selection "+range[0]+".."+range[1],range[0]>=0&&range[0]<range[1]);
     }
