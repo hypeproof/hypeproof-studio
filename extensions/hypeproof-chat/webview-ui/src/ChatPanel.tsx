@@ -42,6 +42,8 @@ import { FileContextChip } from "./FileContextChip";
 import { ComposerTools, SelectedTool } from './ComposerTools';
 import { TurnReviewBar } from './TurnReviewBar';
 import { PageCard } from './PageCard';
+import type { PageCardView } from '../../src/pageCard';
+import type { TurnReviewView } from '../../src/turnReviewView';
 import { MissingFolderNotice } from './MissingFolderNotice';
 import { LowDiskBar } from './LowDiskBar';
 import { BusyBanner, busyBannerShown } from './BusyBanner';
@@ -180,6 +182,36 @@ import {
   shouldShowRunner,
   type RunnerFace,
 } from "./runner";
+
+/** One disclosure per answer, shared by page artifacts and the host's change review. */
+function TurnResult({ turnId, card, review, focus, compact, previewPath }: {
+  turnId: string;
+  card?: PageCardView;
+  review?: TurnReviewView;
+  compact: boolean;
+  previewPath?: string;
+  focus: { path: string; seq: number } | null;
+}) {
+  const details = useRef<HTMLDetailsElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  // An explicit “바뀐 곳 보기” opens the outer disclosure before FileReview focuses its control.
+  useLayoutEffect(() => { if (focus?.seq && details.current) details.current.open = true; }, [focus?.seq]);
+  return <details ref={details} className="hps-turn-review" data-testid="turn-result"
+    onToggle={event => setExpanded(event.currentTarget.open)}
+    style={{ maxWidth: '100%', boxSizing: 'border-box' }}>
+    <summary>결과{card ? ` · 페이지 ${card.pages.length}개` : ''}{review ? ' · 변경 검토' : ''}</summary>
+    {previewPath && <button type="button" className="hps-msg-run hps-page-preview"
+      aria-label={`${previewPath} 미리보기`} onClick={() => postToHost({ type: 'pageCardOpen', turnId, path: previewPath })}>미리보기</button>}
+    {card && (!compact || expanded) && <PageCard view={card}
+      onOpen={path => postToHost({ type: 'pageCardOpen', turnId, path })}
+      onReveal={path => postToHost({ type: 'pageCardReveal', turnId, path })} />}
+    {review && <PanelBoundary panel="turn-review"><TurnReviewBar view={review} focus={focus}
+      onRevert={path => postToHost({ type: 'turnRevert', turnId, ...(path === undefined ? {} : { path }) })}
+      onKeep={() => postToHost({ type: 'turnKeep', turnId })}
+      onClose={() => postToHost({ type: 'turnReviewClose', turnId })}
+      onCheckpointSave={message => postToHost({ type: 'checkpointSave', turnId, message })} /></PanelBoundary>}
+  </details>;
+}
 
 interface Props {
   config: ChatConfig | null;
@@ -823,9 +855,13 @@ export function ChatPanel(props: Props) {
     return stop;
   }, []);
   // AE-15 / CGP-ART-R-002 — the last coach turn's file review. The host owns it and re-sends it on "ready"; null clears it.
+  const resultStarts = useRef(new Map<string, string>());
   const [turnReview, setTurnReview] = useState<import("../../src/turnReviewView").TurnReviewView | null>(null);
   useEffect(() => {
-    const off = onHostMessage((msg) => { if (msg.type === "turnReviewState") setTurnReview(msg.view); });
+    const off = onHostMessage((msg) => {
+      if (msg.type === "streamStart") resultStarts.current.set(msg.streamId, msg.userMessageId ?? msg.messageId);
+      if (msg.type === "turnReviewState") setTurnReview(msg.view);
+    });
     // Subscribe before asking: ready/config can precede this task-scoped panel's mount.
     postToHost({ type: "turnReviewRequest" });
     return off;
@@ -1127,6 +1163,10 @@ export function ChatPanel(props: Props) {
     (!!funding.view?.required && !funding.selected) || (!!fundingChoice && (!fundingChoice.available ||
       !!config?.profile?.model_selection?.choices.some(model => model.alias === config.model && !fundingChoice.allowed.models.includes(model.id)))));
   const viewport = useChatViewport(scrollRef, personalWorkspace, messages, normalizeTextSize(config?.textSize));
+  // A successful completion is a reading position, not another bottom-follow update.
+  // Keep this separate from history loads and failed/stopped attempts.
+  const replyTransition = useRef({ streaming, scope: `${activityId ?? ""}/${taskId ?? ""}` });
+  const completedReply = useRef<string | null>(null);
   const headingSlot = useContext(HeadingSlotContext);
   // CGP-KNOW-R-002: inside a task workspace whose rail has the 자료 view, the list lives there, not here.
   const { materialsHome } = useContext(ActivityHomeContext);
@@ -1259,7 +1299,7 @@ export function ChatPanel(props: Props) {
       // Keep a new question's beginning visible instead of jumping to its last button.
       const top = questionRef.current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       scroller.scrollTo({ top, behavior: "instant" });
-    } else if (!personalWorkspace) scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
+    } else if (!personalWorkspace && !completedReply.current) scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
   }, [messages.length, streaming, personalWorkspace, props.questionId, !!props.questionPanel]);
 
   // NOTE: the early return into the naming card sits **below this component's last
@@ -1543,6 +1583,62 @@ export function ChatPanel(props: Props) {
   // Same attach path as paste. dragover must preventDefault so drop fires.
   const [dragActive, setDragActive] = useState(false);
 
+  // CGP-CHAT-R-002 — one version per prompt is drawn; "수정" sits on the latest prompt only, and
+  // never while a turn runs, a message waits in the queue or recovery list, or in instructor mode.
+  const attempts = visibleAttempts(messages);
+  const shown = visibleVersions(attempts.items, versionChoice);
+  useLayoutEffect(() => {
+    const scope = `${activityId ?? ""}/${taskId ?? ""}`;
+    const previous = replyTransition.current;
+    replyTransition.current = { streaming, scope };
+    if (streaming || previous.scope !== scope) completedReply.current = null;
+    if (!previous.streaming || streaming || previous.scope !== scope || props.lastOutcome !== 'done') return;
+    const requestAt = shown.items.map(m => m.role).lastIndexOf('user');
+    const answer = [...shown.items.slice(requestAt + 1)].reverse().find(m => m.role === 'assistant' && m.content.trim());
+    const scroller = scrollRef.current;
+    const row = answer && [...(scroller?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])]
+      .find(element => element.getAttribute('data-message-id') === answer.id)?.querySelector<HTMLElement>('.hps-msg-body');
+    if (!scroller || !row || props.questionPanel) return;
+    completedReply.current = answer!.id;
+    // Pause the existing observer before positioning, so late result/thumbnail updates cannot
+    // pull a long reply back to its last line. No wrapper or positioned ancestor changes the gutter.
+    viewport.pauseFollowing();
+    scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  }, [streaming, messages, props.lastOutcome, activityId, taskId]);
+
+  // A host card can anchor to the final tool row. Find the last answer within that request,
+  // without crossing a user boundary or borrowing an answer from a hidden retry/version.
+  const resultAnswer = (anchorId: string | undefined): string | undefined => {
+    if (!anchorId) return undefined;
+    const at = shown.items.findIndex(m => m.id === anchorId || m.id.startsWith(`${anchorId}#`));
+    if (at < 0) return undefined;
+    let start = at, end = at + 1;
+    while (start > 0 && shown.items[start].role !== 'user') start--;
+    while (end < shown.items.length && shown.items[end].role !== 'user') end++;
+    return [...shown.items.slice(start, end)].reverse().find(m => m.role === 'assistant' && m.content.trim())?.id ?? shown.items[end - 1]?.id;
+  };
+  const turnResults = new Map<string, { turnId: string; card?: PageCardView; review?: TurnReviewView }>();
+  const cardsByTurn = new Map([...pageCards.values()].map(card => [card.turnId, card]));
+  for (const card of cardsByTurn.values()) {
+    const anchor = resultAnswer(card.anchorId);
+    if (anchor && card.pages?.length) turnResults.set(anchor, { turnId: card.turnId, card });
+  }
+  const hasReview = turnReview && ([turnReview.added, turnReview.changed, turnReview.deleted].some(paths => paths?.length) || turnReview.state !== 'open' || turnReview.checkpoint);
+  if (hasReview && turnReview) {
+    const card = cardsByTurn.get(turnReview.turnId);
+    const knownStart = resultStarts.current.get(turnReview.turnId);
+    // On reopening a task the host supplies only its last review; page cards supply older bindings.
+    const anchor = resultAnswer(card?.anchorId ?? knownStart)
+      ?? (!card && !knownStart ? [...shown.items].reverse().find(m => m.role === 'assistant' && m.content.trim())?.id : undefined);
+    if (anchor) turnResults.set(anchor, { ...turnResults.get(anchor), turnId: turnReview.turnId, review: turnReview });
+  }
+  useEffect(() => {
+    // Retain a restored review's binding when a later request starts without a page card.
+    if (!turnReview || resultStarts.current.has(turnReview.turnId)) return;
+    const binding = [...turnResults].find(([, result]) => result.review?.turnId === turnReview.turnId);
+    if (binding) resultStarts.current.set(turnReview.turnId, binding[0]);
+  }, [turnReview, messages, pageCards]);
+
   // ─────────────────────────────────────────────────────────────────────────
   // Hook order — do not add hooks below this line. The early return is here.
   //
@@ -1813,10 +1909,6 @@ export function ChatPanel(props: Props) {
   const longStep = streaming ? runningProgressStep(messages) : null;
   // Personal chat offers retry on the latest coach answer only.
   const latestAssistantId = [...visibleAttempts(messages).items].reverse().find(m => m.role === 'assistant')?.id;
-  // CGP-CHAT-R-002 — one version per prompt is drawn; "수정" sits on the latest prompt only, and
-  // never while a turn runs, a message waits in the queue or recovery list, or in instructor mode.
-  const attempts = visibleAttempts(messages);
-  const shown = visibleVersions(attempts.items, versionChoice);
   // CGP-SHELL-R-020 — example ideas only after a no-idea answer to a goal question, never on the first
   // screen (that needs a learner message), never in a lesson or the instructor console, never mid-turn,
   // and never mid-work (the task must be at its start: no tool work, no artifact, an early conversation).
@@ -2281,17 +2373,12 @@ export function ChatPanel(props: Props) {
           {!streaming && accuracyOffer?.messageId === m.id && m.role === 'assistant' && <AccuracyEducation key={`accuracy-${m.id}`} answer={m.content}
             onDismiss={() => postToHost({ type: 'accuracyEducationDismiss', messageId: m.id })} />}
           {steerMarkAfter(m.id)}
-          {/* Compact classroom layout: the changed-page card is not drawn, but the 미리보기 button still is. */}
-          {!props.instructor && pageCards.get(m.id) && <PanelBoundary panel="page-card">{() => {
-            const card = pageCards.get(m.id)!;
-            // A page saved by write tools opens only on this press. The card anchors to the turn's last row, often a
-            // tool row; an answer that carries its own HTML has Run instead.
-            const writtenPage = !(m.role === "assistant" && extractRenderableHtml(m.content)) ? card.pages.find((page) => /\.html?$/i.test(page.path)) : undefined;
-            return <>
-              {writtenPage && <button type="button" className="hps-msg-run hps-page-preview" aria-label={`${writtenPage.path} 미리보기`} onClick={() => postToHost({ type: "pageCardOpen", turnId: card.turnId, path: writtenPage.path })}>미리보기</button>}
-              {!compactLayout && <PageCard view={card} onOpen={(path) => postToHost({ type: "pageCardOpen", turnId: card.turnId, path })} onReveal={(path) => postToHost({ type: "pageCardReveal", turnId: card.turnId, path })} />}
-            </>;
-          }}</PanelBoundary>}
+          {!props.instructor && turnResults.has(m.id) && !(streaming && m.id === streamingId) && <PanelBoundary panel="page-card">
+            <TurnResult key={turnResults.get(m.id)!.turnId} {...turnResults.get(m.id)!} compact={compactLayout}
+              previewPath={!(m.role === 'assistant' && extractRenderableHtml(m.content))
+                ? turnResults.get(m.id)!.card?.pages.find(page => /\.html?$/i.test(page.path))?.path : undefined}
+              focus={reviewFocus?.turnId === turnResults.get(m.id)!.turnId ? reviewFocus : null} />
+          </PanelBoundary>}
         {(() => {
             const group = attempts.groups.find(group => group.attempts.length > 1 && (group.attempts[group.index].lines.at(-1)?.id ?? group.root.id) === m.id);
             if (!group || !props.onSelectAttempt || props.instructor) return null;
@@ -2406,15 +2493,16 @@ export function ChatPanel(props: Props) {
           onSavePdf={(path) => postToHost({ type: "savePagePdf", path })}
         /></PanelBoundary>}
 
-        {/* AE-15 / CGP-ART-R-002 — review of what the last turn changed in the work folder. Never auto-dismissed. */}
-        {!props.instructor && turnReview && (
+        {/* A review can be restored before its transcript. Keep its controls available until
+            an answer binding exists; bound reviews live only inside that answer's result. */}
+        {!props.instructor && hasReview && turnReview && ![...turnResults.values()].some(result => result.review) && (
           <PanelBoundary panel="turn-review"><TurnReviewBar
             view={turnReview}
             focus={reviewFocus?.turnId === turnReview.turnId ? reviewFocus : null}
-            onRevert={(path) => postToHost({ type: "turnRevert", turnId: turnReview.turnId, ...(path === undefined ? {} : { path }) })}
-            onKeep={() => postToHost({ type: "turnKeep", turnId: turnReview.turnId })}
-            onClose={() => postToHost({ type: "turnReviewClose", turnId: turnReview.turnId })}
-            onCheckpointSave={(message) => postToHost({ type: "checkpointSave", turnId: turnReview.turnId, message })}
+            onRevert={path => postToHost({ type: 'turnRevert', turnId: turnReview.turnId, ...(path === undefined ? {} : { path }) })}
+            onKeep={() => postToHost({ type: 'turnKeep', turnId: turnReview.turnId })}
+            onClose={() => postToHost({ type: 'turnReviewClose', turnId: turnReview.turnId })}
+            onCheckpointSave={message => postToHost({ type: 'checkpointSave', turnId: turnReview.turnId, message })}
           /></PanelBoundary>
         )}
 
