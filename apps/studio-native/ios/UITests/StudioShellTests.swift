@@ -755,6 +755,21 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual((result["paths"] as? [String] ?? []).filter { $0 == "POST /v1/auth/native/exchange" }.count, 1)
         try evidence("journey-history-cancellation-auto-recovery", app: app)
     }
+    /// App Store 5.1.2(i): the first send names the AI providers and sends nothing until the person agrees.
+    @MainActor func testFirstSendAsksAIProviderConsentBeforeAnythingLeaves() throws {
+        let app = launch("first-answer", arguments: ["--ai-consent-prompt"]); signIn(app)
+        let input = field(app); input.tap(); input.typeText("My first thought")
+        app.buttons["sharedSend"].tap()
+        XCTAssertTrue(app.buttons["aiConsentAccept"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Anthropic (Claude)"].exists)
+        app.buttons["aiConsentDecline"].tap()
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String] ?? [], [], "Declining must send nothing.")
+        app.buttons["sharedSend"].tap()
+        XCTAssertTrue(app.buttons["aiConsentAccept"].waitForExistence(timeout: 10))
+        app.buttons["aiConsentAccept"].tap(); answer(app)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], ["My first thought"])
+        try evidence("journey-ai-provider-consent", app: app)
+    }
     @MainActor func testDictationEditsDraftThenSendGetsReplyWithoutDesktop() throws {
         let app = launch("first-answer"); signIn(app)
         let input = field(app); input.tap(); input.typeText("My existing thought")
