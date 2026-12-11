@@ -17,8 +17,8 @@
 //   - the shared 2px focus ring (CGP-DS-D-014) on a tab;
 //   - 작업 shows the task list with a real height; 자료 hides it and shows the 자료 list; the composer
 //     keeps a typed draft through both switches.
-// CGP-KNOW-D-002: the tabs sit under the activity title. The title is shown on one line at >= 14px with 4.5:1,
-// inside the rail and above the tablist; a long name ellipsizes (and the page still does not scroll sideways);
+// CGP-KNOW-D-002: the tabs sit under the activity title. The title is shown at >= 14px with 4.5:1,
+// inside the rail and above the tablist; a long name wraps to at most two lines, then ellipsizes (the full name stays in the tooltip, and the page still does not scroll sideways);
 // the two segments together fill the tablist's inner box (glass on: inside the pill's border and padding, an inset
 // of at most 8px; glass off: edge to edge, no inset), and the tablist fills the rail's row, at every width (320 included).
 // Reduced transparency (glass off) is measured at dark/800 when this Chromium can emulate it.
@@ -103,7 +103,7 @@ const measure = `(() => {
   const title = te ? (() => { const s = getComputedStyle(te), b = te.getBoundingClientRect(), fg = parse(s.color), bg = behind(te);
     const lh = parseFloat(s.lineHeight) || parseFloat(s.fontSize) * 1.6;
     return { text: te.textContent, tag: te.localName, tooltip: te.getAttribute('data-hp-tooltip'), left: b.left, right: b.right, bottom: b.bottom, h: b.height, lh, font: parseFloat(s.fontSize),
-      clipped: te.scrollWidth > te.clientWidth + 0.5, ellipsis: s.textOverflow === 'ellipsis', shown: shows(te),
+      clipped: te.scrollWidth > te.clientWidth + 0.5 || te.scrollHeight > te.clientHeight + 0.5, clamp: s.webkitLineClamp, ellipsis: s.textOverflow === 'ellipsis', shown: shows(te),
       ratio: fg ? (Math.max(lum(fg), lum(bg)) + 0.05) / (Math.min(lum(fg), lum(bg)) + 0.05) : 0 }; })() : null;
   const list = document.querySelector('.tw-task-list'), materials = document.querySelector('.tw-home-materials .hp-materials');
   return { vw: document.documentElement.clientWidth, docScroll: document.documentElement.scrollWidth, rail: rb ? { left: rb.left, right: rb.right, shown: shows(rail) } : null, tabs, tablist, title,
@@ -228,8 +228,8 @@ function check(results) {
         if (m.rail) expect(ti.left >= m.rail.left - 0.5 && ti.right <= m.rail.right + 0.5, `${at}: the title ${Math.round(ti.left)}..${Math.round(ti.right)} is outside the rail`);
         expect(ti.font >= 14, `${at}: the title text is ${ti.font}px, under 14`);
         expect(ti.ratio >= 4.5, `${at}: the title contrast ${ti.ratio.toFixed(2)}:1, under 4.5`);
-        expect(ti.h <= ti.lh * 1.5, `${at}: the title wraps (${Math.round(ti.h)}px for a ${Math.round(ti.lh)}px line)`);
-        if (ti.clipped) expect(ti.ellipsis, `${at}: the title is cut without an ellipsis`);
+        expect(ti.h <= ti.lh * 2.5, `${at}: the title runs past two lines (${Math.round(ti.h)}px for a ${Math.round(ti.lh)}px line)`);
+        if (ti.clipped) expect(ti.clamp === '2', `${at}: the title is cut without a two-line clamp and ellipsis`);
       }
     }
     expect(r.tasks.taskListShown && r.tasks.taskListHeight >= 44, `${r.where}: 작업 shows no task list (height ${Math.round(r.tasks.taskListHeight)})`);
@@ -245,7 +245,7 @@ function check(results) {
     }
   }
   const narrow = results.filter((r) => !r.classroom && r.where.includes('/320'));
-  expect(narrow.length > 0 && narrow.every((r) => r.tasks.title?.clipped && r.tasks.title?.ellipsis), 'at 320px the long activity name should ellipsize on one line');
+  expect(narrow.length > 0 && narrow.every((r) => r.tasks.title && r.tasks.title.h > r.tasks.title.lh * 1.5 && r.tasks.title.h <= r.tasks.title.lh * 2.5), 'at 320px the long activity name should wrap onto two lines, not cut on one');
   const want = 13 + (canReduce ? 1 : 0);
   expect(results.length === want, `ran ${results.length} of ${want} combinations`);
   return failures;
@@ -257,7 +257,7 @@ const MUTANTS = {
   'the chosen tab loses its weight and underline (colour only)': '.tw-workspace .tw-home-tab[aria-selected="true"] { font-weight: 400 !important; border-bottom-color: transparent !important; color: #0078d4 !important; }',
   'an @media rule hides the task list under 작업': '@media (min-width: 1px) { .tw-home-panel .tw-task-list { display: none !important; } }',
   'outline: none !important removes the ring': 'html body .tw-home-tab:focus-visible { outline: none !important; }',
-  'D-002: the title wraps onto several lines': 'html body .tw-workspace .tw-activity-title { white-space: normal !important; }',
+  'D-002: the title is cut to one line again': 'html body .tw-workspace .tw-activity-title { display: block !important; white-space: nowrap !important; text-overflow: ellipsis !important; }',
   'D-002: the title moves below the tabs': 'html body .tw-rail .tw-activity-title { order: 9 !important; }',
   'D-002: the segments shrink to their labels': '.tw-workspace .tw-home-tabs .tw-home-tab { flex: 0 0 auto !important; }',
   'glass: the chosen tab loses its lime pill': '.tw-workspace .tw-home-tab[aria-selected="true"] { background: transparent !important; }',
@@ -278,4 +278,4 @@ try {
   }
 } finally { await b.close(); server.close(); rmSync(temp, { recursive: true, force: true }); }
 if (failures.length) { console.error(failures.map((f) => '  FAIL ' + f).join('\n')); console.error(`activity-home-computed: ${failures.length} failed`); process.exit(1); }
-console.log(`PASS activity home computed: 작업/자료 tabs are 44px, >=14px, weight + a lime pill with 4.5:1 ink on every stop (glass on) or a 2px underline (glass off), never colour only, 4.5:1, the shared focus ring, segments filling the tablist's inner box under a one-line activity title; 작업 shows tasks, 자료 the list, the draft kept; dark/light x 1420/800/320 x forced colours; reduced transparency; classroom has no tabs; ${Object.keys(MUTANTS).length} overrides caught`);
+console.log(`PASS activity home computed: 작업/자료 tabs are 44px, >=14px, weight + a lime pill with 4.5:1 ink on every stop (glass on) or a 2px underline (glass off), never colour only, 4.5:1, the shared focus ring, segments filling the tablist's inner box under an activity title of at most two lines; 작업 shows tasks, 자료 the list, the draft kept; dark/light x 1420/800/320 x forced colours; reduced transparency; classroom has no tabs; ${Object.keys(MUTANTS).length} overrides caught`);

@@ -649,7 +649,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
         setSearch({ scope: view.scope, text, applied: composing ? railSearch.applied : text });
       }} onCompositionEnd={event => { const text = event.currentTarget.value; setSearch({ scope: view.scope, text, applied: text }); }} onBlur={event => {
         if (event.currentTarget.value === '' && !event.currentTarget.closest('.tw-search')?.contains(event.relatedTarget as Node | null)) setSearchOpenScope(null);
-      }} placeholder="작업 이름이나 대화 내용으로 찾기…" /></label>}
+      }} placeholder="작업·대화 찾기…" /></label>}
       {/* CGP-SHELL-R-013 — the task list fails alone; 새 작업, search and the chat keep working. */}
       <PanelBoundary panel="task-rail">{() => archiveOpen ? <>
       {/* CGP-CHAT-R-025 — archived tasks keep their whole conversation; 다시 열기 lists and opens one. Nothing here deletes. */}
