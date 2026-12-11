@@ -32,7 +32,10 @@ async function test_tc_0837_thinkingRowLiveTimer_completed_row_geometry() {
       .filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k))
       .map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
     await b.load(`<html lang="ko" style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div>
-<script>window.thinkingClock=0;Date.now=()=>window.thinkingClock;window.sent=[];window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>undefined,setState:()=>{}});</script>
+<script>
+// about:blank lacks the secure-context UUID API that App.send uses in the real webview.
+if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=>'00000000-0000-4000-8000-'+String(++n).padStart(12,'0');}
+window.thinkingClock=0;Date.now=()=>window.thinkingClock;window.sent=[];window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>undefined,setState:()=>{}});</script>
 <script>${script}</script></body></html>`, { width, height: 1000, dark, appReady: true });
     const config = chatConfig(3, { activity: { ...chatConfig().activity, kind: seat },
       profile: { ...chatConfig().profile, lesson: null },
@@ -46,7 +49,11 @@ async function test_tc_0837_thinkingRowLiveTimer_completed_row_geometry() {
     await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await waitFor('window.sent.some(m=>m.type==="sendMessage")');
-    const userMessageId = await b.evaluate('window.sent.find(m=>m.type==="sendMessage").userMessageId');
+    const sentMessages = await b.evaluate('window.sent.filter(m=>m.type==="sendMessage")');
+    assert.equal(sentMessages.length, 1, `${tag}: Enter submits exactly once`);
+    assert.equal(sentMessages[0].text, '합성 예제를 설명해 주세요', `${tag}: typed text reaches the host`);
+    const { userMessageId } = sentMessages[0];
+    assert.match(userMessageId, /^local-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i, `${tag}: App assigns the submitted message ID`);
     await send({ type: 'streamStart', streamId: 'synthetic-run', messageId: 'answer', userMessageId });
     await send({ type: 'toolLog', streamId: 'synthetic-run', id: 'think-0', icon: '💭', label: '합성 생각 내용', state: 'running', at: 0 });
     await waitFor(`document.querySelector('.hps-tool-label')?.textContent==='생각하는 중 · 0초'`);
