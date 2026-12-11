@@ -2245,7 +2245,8 @@ final class StudioTendenciesTests: XCTestCase {
     @MainActor func testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation() throws {
         continueAfterFailure = false
         let app = openTendencies("seeded")
-        XCTAssertTrue(app.buttons["tendencyDeleteAll"].exists)
+        // The delete control appears once the first GET has loaded.
+        wait(app.buttons["tendencyDeleteAll"])
         wait(app.staticTexts["tendencyRow.length"])
         XCTAssertEqual(app.staticTexts["tendencyRow.length"].label, "답 길이: 짧게")
         XCTAssertEqual(app.staticTexts["tendencyRow.tone"].label, "말투: 편하게")
@@ -2269,7 +2270,7 @@ final class StudioTendenciesTests: XCTestCase {
     @MainActor func testTendenciesNotReadyShowsNothingLearnedYet() throws {
         continueAfterFailure = false
         let app = openTendencies("not_ready")
-        XCTAssertTrue(app.buttons["tendencyDeleteAll"].exists)
+        wait(app.buttons["tendencyDeleteAll"])
         wait(app.staticTexts["아직 배운 것이 없어요"])
         XCTAssertEqual(rows(app), 0); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
     }
