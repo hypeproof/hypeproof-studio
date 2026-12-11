@@ -234,7 +234,7 @@ class WorkflowShardCount(unittest.TestCase):
                 self.assertIn(line, job.splitlines()); self.assertIn(line, shard_job.splitlines())
         self.assertNotIn('continue-on-error', job)
         ios_job, acceptance = PrebootCache.job_block(text, 'ios'), PrebootCache.job_block(text, 'acceptance')
-        self.assertIn('    needs: [contract, ios-build, ios-ui, ios-voice]', ios_job.splitlines())
+        self.assertIn('    needs: [contract, ios-build, ios-ui, ios-voice, ios-signin]', ios_job.splitlines())
         self.assertIn('IOS_VOICE_RESULT: ${{ needs.ios-voice.result }}', ios_job)
         self.assertIn('ios-voice', re.search(r'^    needs: \[(.*)\]$', acceptance, re.M)[1].split(', '))
         self.assertIn('IOS_VOICE_RESULT: ${{ needs.ios-voice.result }}', acceptance)

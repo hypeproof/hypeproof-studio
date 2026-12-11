@@ -2028,6 +2028,55 @@ final class StudioSignInBoundaryTests: XCTestCase {
     }
 }
 
+/// The authenticated half of the signed-in journey (hops browser_form_post_through_lab_proxy,
+/// callback_returns_to_app_from_lab, token_exchange_and_account_load): the real Service start, the
+/// real system browser, the live Lab sign-in with the single App Review account, the callback into
+/// the app, the token exchange and the account load. The credentials come only from the runner
+/// environment (TEST_RUNNER_HP_REVIEW_EMAIL / _PASSWORD, CI job `ios-signin`); without them the case skips.
+final class StudioReviewAccountSignInTests: XCTestCase {
+    @MainActor func testReviewAccountSignsInThroughLabAndLoadsAccount() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let email = environment["HP_REVIEW_EMAIL"], !email.isEmpty,
+              let password = environment["HP_REVIEW_PASSWORD"], !password.isEmpty else {
+            throw XCTSkip("No App Review account in this runner")
+        }
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchArguments = ["--native-journey"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "sign-in-live-boundary"
+        app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launch()
+        let start = app.buttons["linkDesktop"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15)); start.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let consent = springboard.alerts.buttons["Continue"]
+        if consent.waitForExistence(timeout: 30) { consent.tap() }
+        let browser = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 60), "The system sign-in browser must open.")
+        let reviewEntry = browser.staticTexts["심사·테스트 계정으로 로그인"]
+        XCTAssertTrue(reviewEntry.waitForExistence(timeout: 45), "The Lab sign-in page must offer the review sign-in.")
+        reviewEntry.tap()
+        let emailField = browser.textFields.firstMatch
+        XCTAssertTrue(emailField.waitForExistence(timeout: 15))
+        emailField.tap(); emailField.typeText(email)
+        let passwordField = browser.secureTextFields.firstMatch
+        XCTAssertTrue(passwordField.waitForExistence(timeout: 15))
+        passwordField.tap(); passwordField.typeText(password)
+        let submit = browser.buttons.matching(NSPredicate(format: "label == '로그인'")).firstMatch
+        XCTAssertTrue(submit.waitForExistence(timeout: 10)); submit.tap()
+        // Lab signs in, approves the pending native request and redirects to the app's callback.
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 90), "The Lab callback must return to the app.")
+        let status = app.staticTexts["accountSignInStatus"]
+        let signedIn = NSPredicate(format: "label == '로그인됨'")
+        let settings = app.buttons["conversationSettings"]
+        if settings.waitForExistence(timeout: 30) { settings.tap() }
+        XCTAssertTrue(status.waitForExistence(timeout: 30))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: signedIn, object: status)], timeout: 60), .completed,
+                       "The token exchange and account load must finish signed in.")
+        XCTAssertTrue(app.staticTexts["currentAccountID"].exists, "The loaded account must show its ID.")
+    }
+}
+
 /// Each trace read of one request-boundary wait: start (system uptime ms, the clock of the app's stall
 /// lines), how long the `node.value` read took and the key's value (-1 when the trace could not be read).
 /// At most `capacity` reads are kept; later ones are counted as dropped. `ios-sim-observe.py
