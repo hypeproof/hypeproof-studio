@@ -153,9 +153,13 @@ globalThis.chalkConnection?.onChange((c) => {
 });
 
 let timer = null, readGeneration = 0;
+function clearBoard() {
+  statusBoard=null;statusFilter="all";
+  $("summary").replaceChildren();$("tbl").replaceChildren();$("foot").replaceChildren();
+}
 function stop() {
   readGeneration++;
-  statusBoard=null;statusFilter="all";$("summary").replaceChildren();$("tbl").replaceChildren(); if (timer) { clearInterval(timer); timer = null; } }
+  clearBoard(); if (timer) { clearInterval(timer); timer = null; } }
 
 function mapServerError(raw) {
   const e = String(raw || "").toLowerCase();
@@ -185,6 +189,13 @@ async function load() {
   let body;
   try {
     const res = await fetch(url, { cache: "no-store" });
+    if (!current()) return;
+    // A temporary server failure keeps the existing poll, even with a non-JSON body.
+    if (res.status >= 500 && res.status <= 599) {
+      clearBoard();
+      $("banners").innerHTML = '<div class="banner err">일시적인 서버 장애로 보드를 불러오지 못했어요. 10초마다 자동으로 다시 시도합니다.</div>';
+      return;
+    }
     body = await res.json();
     if (!current()) return;
     if (!res.ok) {
@@ -194,7 +205,7 @@ async function load() {
     }
   } catch (e) {
     if (!current()) return;
-    statusBoard=null;statusFilter="all";$("summary").replaceChildren();$("tbl").replaceChildren();
+    clearBoard();
     $("banners").innerHTML = '<div class="banner err">보드를 불러오지 못했어요 (네트워크). 다시 시도 중…</div>';
     return;
   }
