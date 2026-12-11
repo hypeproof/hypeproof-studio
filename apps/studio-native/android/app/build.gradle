@@ -2,17 +2,46 @@ plugins { id 'com.android.application' }
 android {
     namespace 'ai.hypeproof.studio'
     buildFeatures { buildConfig true }
-    compileSdk 35
+    // Google Play: new apps and updates must target Android 16 (API 36) since 2026-08-31.
+    compileSdk 36
     defaultConfig {
         applicationId 'ai.hypeproof.studio.mobile'
         minSdk 26
-        targetSdk 35
-        versionCode 3
+        targetSdk 36
+        // Store builds pass -PhpsVersionCode (scripts/android-release.sh). Play needs a higher
+        // code for every upload, so uploads come only from studio-android-play.yml, whose code
+        // is 1000 + 10 x run number + attempt. Local and PR builds keep 3.
+        versionCode hpsVersionCode()
         versionName '0.1.2'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
+    // The upload key never enters git. It comes from the environment only, and only for
+    // release builds; without it bundleRelease produces an unsigned bundle.
+    signingConfigs {
+        if (System.getenv('HPS_UPLOAD_KEYSTORE')) {
+            upload {
+                storeFile file(System.getenv('HPS_UPLOAD_KEYSTORE'))
+                storePassword System.getenv('HPS_UPLOAD_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('HPS_UPLOAD_KEY_ALIAS')
+                keyPassword System.getenv('HPS_UPLOAD_KEY_PASSWORD')
+            }
+        }
+    }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    buildTypes { debug { applicationIdSuffix '.preview' }; release { minifyEnabled false } }
+    buildTypes {
+        debug { applicationIdSuffix '.preview' }
+        release {
+            minifyEnabled false
+            if (System.getenv('HPS_UPLOAD_KEYSTORE')) signingConfig signingConfigs.upload
+        }
+    }
+}
+
+int hpsVersionCode() {
+    def value = project.findProperty('hpsVersionCode')
+    if (value == null) return 3
+    if (!(value ==~ /[1-9][0-9]{0,9}/) || (value as long) > 2100000000L) throw new GradleException("hpsVersionCode must be 1..2100000000, got ${value}")
+    return value as int
 }
 dependencies {
     implementation 'androidx.core:core:1.15.0'

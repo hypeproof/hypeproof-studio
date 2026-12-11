@@ -1,0 +1,81 @@
+name: Studio Android Google Play bundle
+# Builds the HP Studio Android bundle for Google Play, signed with the upload key, and
+# verifies it (scripts/android-release.sh). Manual and main-only. Play App Signing holds
+# the app signing key; this key only proves the upload. The first uploads are manual in
+# Play Console from this run's artifact.
+#
+# Version code: 1000 + 10 x run number + attempt. Every Play upload must come from this
+# workflow so the code only grows.
+#
+# Repository secrets (never in git): ANDROID_UPLOAD_KEYSTORE_BASE64 (PKCS12),
+# ANDROID_UPLOAD_KEYSTORE_PASSWORD, ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD.
+# Repository variable: ANDROID_UPLOAD_CERT_SHA256, the upload certificate the bundle must carry.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: studio-android-play
+  cancel-in-progress: false
+jobs:
+  bundle:
+    name: Signed Google Play bundle
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+          cache-read-only: true
+      - name: Install the Android SDK platform and build tools
+        run: |
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          set -o pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' 'build-tools;35.0.0' --channel=0
+      - name: Version code for this run
+        id: version
+        run: |
+          code=$((1000 + 10 * GITHUB_RUN_NUMBER + GITHUB_RUN_ATTEMPT))
+          if (( GITHUB_RUN_ATTEMPT > 9 )); then echo 'More than 9 attempts would reuse a version code; dispatch a new run.' >&2; exit 1; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Version code $code"
+      - name: Build, sign with the upload key and verify
+        env:
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+          HPS_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.p12
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          HPS_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          HPS_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          HPS_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+          HPS_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          for name in KEYSTORE_BASE64 HPS_UPLOAD_KEYSTORE_PASSWORD HPS_UPLOAD_KEY_ALIAS HPS_UPLOAD_KEY_PASSWORD HPS_UPLOAD_CERT_SHA256; do
+            if [[ -z "${!name}" ]]; then echo "$name is not configured; see the header of this workflow." >&2; exit 1; fi
+          done
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$HPS_UPLOAD_KEYSTORE"
+          unset KEYSTORE_BASE64
+          bash apps/studio-native/scripts/android-bundletool.sh "$BUNDLETOOL"
+          bash apps/studio-native/scripts/android-release.sh --version-code "$VERSION_CODE"
+      - name: Remove the upload key from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.p12"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-android-play-${{ steps.version.outputs.code }}
+          path: |
+            apps/studio-native/evidence/android-release/*.aab
+            apps/studio-native/evidence/android-release/release.json
+            apps/studio-native/evidence/android-release/verify.log
+          if-no-files-found: error
+          retention-days: 30
