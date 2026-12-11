@@ -113,7 +113,8 @@ t("test_tc_0752_card_shows_the_servers_copy_quotes_own_words_and_does_not_submit
   eq(acts().at(-1), { type: "serverCardAct", binding: "binding-1", key: "qe:question:one", action: "skip" }, "the skip link");
   await fromHost({ type: "serverCardState", view: { binding: "binding-2", card: { ...CARD, choices: [{ id: "one", label: "서버 선택지" }] }, busy: false } });
   ok(v.button("서버 선택지"), "the server's choice is visible");
-  click(v.button("서버 선택지") as never);
+  await act(async () => { click(v.button("서버 선택지") as never); });
+  ok(v.button("서버 선택지").getAttribute("aria-pressed") === "true", "the chosen choice is marked");
   click(v.button("답하기") as never);
   eq(acts().at(-1), { type: "serverCardAct", binding: "binding-2", key: "qe:question:one", action: "answer", answer: { choice: "one", action: "continue", text: "" } }, "a choice satisfies the answer rule");
   await v.unmount();
