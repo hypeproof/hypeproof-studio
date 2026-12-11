@@ -65,6 +65,7 @@
   "HPStudioUITests/PersonMemoryUITests/testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt": 25.0,
   "HPStudioUITests/PersonMemoryUITests/testDeleteEverythingAndStopRememberingAreExplicitActions": 25.0,
   "HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp": 52.8,
+  "HPStudioUITests/StudioReviewAccountSignInTests/testReviewAccountSignsInThroughLabAndLoadsAccount": 1.0,
   "HPStudioUITests/TeamEntryUITests/testExperienceConsentUsesExplicitSettingsAndDecliningKeepsQuestionEntry": 43.5,
   "HPStudioUITests/TeamEntryUITests/testExplicitQuestionRecoveryAndSelectedCommentReply": 130.2,
   "HPStudioUITests/TeamEntryUITests/testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent": 52.2,
