@@ -2,6 +2,9 @@
 
 The Mac App Store edition is the same `ai.hypeproof.studio` app with Electron's mas runtime,
 under App Sandbox. MAS v1 is proxy only, with no purchases or unlock codes (Jay, 2026-12-11).
+The signer stamps `LSApplicationCategoryType=public.app-category.education` in the
+main bundle before the first signature, in both development and App Store modes,
+to match the Education category selected for the store record.
 The direct Developer ID download and its updater are unchanged: see
 [macos-developer-id.md](./macos-developer-id.md). This page covers only the signer. A passing
 mocked test does not establish an Apple-signed build, App Review acceptance or a sandboxed launch.
