@@ -94,9 +94,13 @@ mv "$tmp" "$PRODUCT_JSON"
 
 # REQ-STUDIO-MAS-DISTRIBUTION: a Mac App Store build is stamped `hpsDistribution: "mas"`; the
 # hypeproof-chat extension reads it (src/distribution.ts) and closes the surfaces MAS v1 does not
-# ship. Any other build leaves product.json without the key, so `direct` is byte-for-byte unchanged.
+# ship. Direct builds remove the stamp, including when reusing a prior MAS product.json.
 case "${HPS_DISTRIBUTION:-direct}" in
-  direct) ;;
+  direct)
+    tmp=$(mktemp)
+    jq 'del(.hpsDistribution)' "$PRODUCT_JSON" > "$tmp"
+    mv "$tmp" "$PRODUCT_JSON"
+    ;;
   mas)
     tmp=$(mktemp)
     jq '.hpsDistribution = "mas"' "$PRODUCT_JSON" > "$tmp"

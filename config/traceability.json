@@ -1915,6 +1915,9 @@
         },
         {
           "path": "extensions/hypeproof-chat/test/mas-account-entry.test.tsx"
+        },
+        {
+          "path": "scripts/test-product-distribution.py"
         }
       ]
     },
