@@ -13,8 +13,9 @@ name: Studio Android Google Play bundle
 # Repository secrets (never in git): ANDROID_UPLOAD_KEYSTORE_BASE64 (PKCS12),
 # ANDROID_UPLOAD_KEYSTORE_PASSWORD, ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD.
 # Repository variable: ANDROID_UPLOAD_CERT_SHA256, the upload certificate the bundle must carry.
-# Upload: secret PLAY_SERVICE_ACCOUNT_JSON (a service account linked in Play Console with
-# release rights for this app). Without it the bundle is built and kept, and the upload is skipped.
+# Upload: keyless. GitHub's OIDC token is exchanged through Workload Identity Federation for an
+# access token of play-uploader@hypeproof-play-publisher, which Play Console allows to release
+# HP Studio to testing tracks only (no production). Only this repository may impersonate it.
 on:
   push:
     branches: ['main']
@@ -34,7 +35,9 @@ on:
 permissions:
   contents: read
 env:
-  # The only app-specific inputs of the upload step.
+  # The only app-specific inputs of the upload step. Not secrets.
+  PLAY_WIF_PROVIDER: projects/305940059207/locations/global/workloadIdentityPools/github-actions/providers/github
+  PLAY_SERVICE_ACCOUNT: play-uploader@hypeproof-play-publisher.iam.gserviceaccount.com
   PLAY_PACKAGE: ai.hypeproof.studio.mobile
   PLAY_TRACK: ${{ inputs.track || 'internal' }}
   PLAY_STATUS: ${{ inputs.status || 'completed' }}
@@ -47,6 +50,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,25 +120,26 @@ jobs:
             apps/studio-native/evidence/android-release/verify.log
           if-no-files-found: error
           retention-days: 30
+      - name: Access token for Google Play (Workload Identity Federation, no key)
+        id: gcp
+        if: steps.configured.outputs.signing == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.PLAY_WIF_PROVIDER }}
+          service_account: ${{ env.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
       - name: Upload to the Google Play track
         if: steps.configured.outputs.signing == 'true'
         env:
-          SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PLAY_ACCESS_TOKEN: ${{ steps.gcp.outputs.access_token }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
-          if [[ -z "$SERVICE_ACCOUNT_JSON" ]]; then
-            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON is not configured; bundle kept as an artifact, upload skipped."
-            exit 0
-          fi
-          umask 077
-          credentials="$RUNNER_TEMP/play-service-account.json"
-          trap 'rm -f "$credentials"' EXIT
-          printf '%s' "$SERVICE_ACCOUNT_JSON" > "$credentials"
-          unset SERVICE_ACCOUNT_JSON
           version_name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version_name"])' apps/studio-native/evidence/android-release/release.json)"
           git log -1 --format='%s' | cut -c1-450 > "$RUNNER_TEMP/release-notes.txt"
           python3 apps/studio-native/scripts/play-upload.py --package "$PLAY_PACKAGE" --track "$PLAY_TRACK" --status "$PLAY_STATUS" \
-            --aab "apps/studio-native/evidence/android-release/hp-studio-$VERSION_CODE.aab" --credentials "$credentials" \
+            --aab "apps/studio-native/evidence/android-release/hp-studio-$VERSION_CODE.aab" --access-token-env PLAY_ACCESS_TOKEN \
             --release-name "$version_name ($VERSION_CODE)" --release-notes-file "$RUNNER_TEMP/release-notes.txt" \
             --receipt apps/studio-native/evidence/android-release/play-upload.json
           cat apps/studio-native/evidence/android-release/play-upload.json

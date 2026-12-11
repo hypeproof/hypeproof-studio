@@ -2,14 +2,20 @@
 """Upload a verified Android App Bundle to a Google Play track through the Android Publisher API.
 
 App-agnostic on purpose: the package name, track, bundle and credentials are all inputs, so any
-app with a Play Console record and a linked service account can use it (Foundry customer apps
-included). Standard library plus the `openssl` command only; no Google client library.
+app with a Play Console record and a service account invited in Play Console can use it (Foundry
+customer apps included). Standard library plus the `openssl` command only; no Google client library.
 
-    play-upload.py --package ai.hypeproof.studio.mobile --track internal \
-        --aab app.aab --credentials service-account.json [--release-name NAME] \
+Two ways to authenticate:
+- keyless (preferred): an OAuth access token for the service account in an environment variable,
+  e.g. from google-github-actions/auth with Workload Identity Federation and the
+  androidpublisher scope: --access-token-env PLAY_ACCESS_TOKEN
+- a service account JSON key file: --credentials service-account.json
+
+    play-upload.py --package ai.hypeproof.studio.mobile --track internal --aab app.aab \
+        --access-token-env PLAY_ACCESS_TOKEN [--release-name NAME] \
         [--release-notes-file notes.txt --release-notes-language ko-KR] [--validate-only]
 
-Steps, each one call: token, edits.insert, edits.bundles.upload, edits.tracks.update,
+Steps, each one call: token (JSON key only), edits.insert, edits.bundles.upload, edits.tracks.update,
 edits.commit (edits.validate + edits.delete with --validate-only). At most 6 API calls per run,
 a declared cap. On any failure the open edit is deleted, so nothing half-done reaches Play.
 
@@ -86,7 +92,9 @@ def main():
     p.add_argument('--package', required=True, help='application id, e.g. ai.hypeproof.studio.mobile')
     p.add_argument('--track', required=True, help='internal, alpha, beta or a custom closed track')
     p.add_argument('--aab', required=True)
-    p.add_argument('--credentials', required=True, help='service account JSON key file')
+    auth = p.add_mutually_exclusive_group(required=True)
+    auth.add_argument('--access-token-env', help='environment variable holding an androidpublisher access token (keyless)')
+    auth.add_argument('--credentials', help='service account JSON key file')
     p.add_argument('--release-name')
     p.add_argument('--release-notes-file')
     p.add_argument('--release-notes-language', default='ko-KR')
@@ -104,13 +112,18 @@ def main():
         print(f'note: custom track {a.track!r}', file=sys.stderr)
     aab = Path(a.aab)
     digest = hashlib.sha256(aab.read_bytes()).hexdigest()
-    account = json.loads(Path(a.credentials).read_text())
-    for field in ('client_email', 'private_key', 'token_uri'):
-        if not account.get(field):
-            raise SystemExit(f'FAIL: the service account key has no {field}')
-    token_uri = os.environ.get('PLAY_UPLOAD_TOKEN_URI', account['token_uri'])
-    client = Client(a.api, token_uri)
-    client.authenticate(account)
+    if a.access_token_env:
+        client = Client(a.api, None)
+        client.token = os.environ.get(a.access_token_env, '')
+        if not client.token:
+            raise SystemExit(f'FAIL: {a.access_token_env} is empty')
+    else:
+        account = json.loads(Path(a.credentials).read_text())
+        for field in ('client_email', 'private_key', 'token_uri'):
+            if not account.get(field):
+                raise SystemExit(f'FAIL: the service account key has no {field}')
+        client = Client(a.api, os.environ.get('PLAY_UPLOAD_TOKEN_URI', account['token_uri']))
+        client.authenticate(account)
     base = f'{client.api}/androidpublisher/v3/applications/{urllib.parse.quote(a.package)}/edits'
     edit = client.request('POST', base, {})['id']
     committed = False

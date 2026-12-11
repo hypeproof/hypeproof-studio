@@ -88,7 +88,7 @@ class PlayUpload(unittest.TestCase):
 
     def test_commits_one_release_to_the_track_with_a_signed_service_account_assertion(self):
         receipt = Path(self.dir.name) / "receipt.json"
-        result = self.run_upload("--release-name", "0.1.2 (1011)", "--receipt", str(receipt))
+        result = self.run_upload("--release-name", "0.2.0 (1011)", "--receipt", str(receipt))
         self.assertEqual(result.returncode, 0, result.stderr)
         steps = [(m, p) for m, p, _, _ in FakePlay.calls]
         self.assertEqual(steps, [
@@ -109,9 +109,25 @@ class PlayUpload(unittest.TestCase):
         self.assertEqual(verified.returncode, 0)
         self.assertTrue(all(a == "Bearer fixture-token" for _, p, a, _ in FakePlay.calls[1:]))
         self.assertEqual(FakePlay.calls[2][3], b"fixture bundle bytes")
-        self.assertEqual(json.loads(FakePlay.calls[3][3]), {"track": "internal", "releases": [{"versionCodes": ["1011"], "status": "completed", "name": "0.1.2 (1011)"}]})
+        self.assertEqual(json.loads(FakePlay.calls[3][3]), {"track": "internal", "releases": [{"versionCodes": ["1011"], "status": "completed", "name": "0.2.0 (1011)"}]})
         value = json.loads(receipt.read_text())
         self.assertEqual((value["version_code"], value["outcome"], value["api_calls"]), (1011, "committed", 5))
+
+    def test_keyless_access_token_skips_the_token_endpoint(self):
+        env = {**os.environ, "PLAY_UPLOAD_API": self.base, "PLAY_ACCESS_TOKEN": "wif-token"}
+        args = [sys.executable, str(SCRIPT), "--package", "com.example.app", "--track", "internal", "--aab", str(self.aab), "--access-token-env", "PLAY_ACCESS_TOKEN"]
+        result = subprocess.run(args, capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("/token", [p for _, p, _, _ in FakePlay.calls])
+        self.assertEqual(len(FakePlay.calls), 4)
+        self.assertTrue(all(a == "Bearer wif-token" for _, _, a, _ in FakePlay.calls))
+
+    def test_an_empty_access_token_is_refused_before_any_call(self):
+        env = {**os.environ, "PLAY_UPLOAD_API": self.base, "PLAY_ACCESS_TOKEN": ""}
+        args = [sys.executable, str(SCRIPT), "--package", "com.example.app", "--track", "internal", "--aab", str(self.aab), "--access-token-env", "PLAY_ACCESS_TOKEN"]
+        result = subprocess.run(args, capture_output=True, text=True, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(FakePlay.calls, [])
 
     def test_production_needs_the_explicit_flag(self):
         result = self.run_upload(track="production")
