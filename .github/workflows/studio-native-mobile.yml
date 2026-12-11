@@ -12,7 +12,6 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 25
     env:
-      HPS_MEDIA_DERIVED: ${{ runner.temp }}/store-media-build-${{ github.run_id }}-${{ github.run_attempt }}
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +22,10 @@ jobs:
           python3 - <<'PY'
           import json, os
           from pathlib import Path
-          products = Path(os.environ['HPS_MEDIA_DERIVED']) / 'Build/Products/Debug-iphonesimulator'
+          derived = Path(os.environ['RUNNER_TEMP']) / ('store-media-build-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write('HPS_MEDIA_DERIVED=' + str(derived) + '\n')
+          products = derived / 'Build/Products/Debug-iphonesimulator'
           record = {'run_id': os.environ['GITHUB_RUN_ID'], 'purpose': 'Owned store-media experiment', 'apps': [str(products / n) for n in ['HPStudio.app', 'HPStudioUITests-Runner.app']]}
           Path(os.environ['RUNNER_TEMP'], 'store-media-owner.json').write_text(json.dumps(record))
           PY
