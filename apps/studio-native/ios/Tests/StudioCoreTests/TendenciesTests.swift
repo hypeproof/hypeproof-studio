@@ -1,10 +1,12 @@
 import XCTest
+import Darwin
 @testable import StudioCore
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
 
 private final class TendencyProtocol: URLProtocol {
+    static var cacheable = false
     static var respond: ((URLRequest, [String: Any]) throws -> (Int, [String: Any]))?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -16,7 +18,7 @@ private final class TendencyProtocol: URLProtocol {
             }
             let body = data.isEmpty ? [:] : try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             let (code, result) = try Self.respond!(request, body)
-            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "application/json", "Cache-Control": Self.cacheable ? "public, max-age=3600" : "no-store"])!, cacheStoragePolicy: Self.cacheable ? .allowed : .notAllowed)
             client?.urlProtocol(self, didLoad: try JSONSerialization.data(withJSONObject: result)); client?.urlProtocolDidFinishLoading(self)
         } catch { client?.urlProtocol(self, didFailWithError: error) }
     }
@@ -165,15 +167,73 @@ final class TendenciesTests: XCTestCase {
         XCTAssertTrue(controller.view.items.isEmpty); XCTAssertEqual(controller.view.emptyMessage, "아직 배운 것이 없어요")
         XCTAssertEqual(controller.view.error, "")
     }
+    // Reviewer (02ceebbfce3ad2513b1665718b7fe0043ecb02b9, event 23553):
+    // apps/studio-native/ios/Tests/StudioCoreTests/TendenciesTests.swift:168: 합성 대화 원문을 포함한 응답을 처리한 뒤 반환된 프로필만 검사하므로 원문이 저장소나 로그에 남는 경우를 이 테스트가 잡지 못한다.
     // TC-0483
+    // Scenario review:23553:TC-0483:1
     func testSyntheticConversationTextIsNotRetainedInTendencyProfile() async throws {
-        let (service, session) = service(); defer { session.invalidateAndCancel(); TendencyProtocol.respond = nil }
         let privateText = "synthetic private conversation phrase"
-        TendencyProtocol.respond = { _, _ in (200, ["learning": "on", "conversation": privateText,
-            "tendencies": ["length": "short", "tone": "casual", "question_ratio": 0.3, "message": privateText]]) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = URLCache(memoryCapacity: 1_000_000, diskCapacity: 1_000_000,
+                             diskPath: directory.appendingPathComponent("cache").path)
+        let config = URLSessionConfiguration.default
+        config.protocolClasses = [TendencyProtocol.self]; config.urlCache = cache
+        let session = URLSession(configuration: config)
+        let service = ConversationService(session: session, base: URL(string: "https://fixture.invalid")!)
+        defer { session.invalidateAndCancel(); cache.removeAllCachedResponses()
+            TendencyProtocol.respond = nil; TendencyProtocol.cacheable = false }
+        let request = URLRequest(url: URL(string: "https://fixture.invalid/v1/me/tendencies")!)
+        // Positive control: this is a working storage sink, not an always-empty spy.
+        cache.storeCachedResponse(CachedURLResponse(response: URLResponse(url: request.url!,
+            mimeType: "application/json", expectedContentLength: -1, textEncodingName: nil),
+            data: Data(privateText.utf8)), for: request)
+        XCTAssertEqual(cache.cachedResponse(for: request)?.data, Data(privateText.utf8))
+        cache.removeAllCachedResponses()
+
+        // Capture the real process descriptors so print/fputs/NSLog regressions are observable.
+        // A file avoids blocking the async GET on a full pipe and is removed after the test.
+        let logURL = directory.appendingPathComponent("output.log")
+        XCTAssertTrue(FileManager.default.createFile(atPath: logURL.path, contents: nil))
+        let log = try FileHandle(forUpdating: logURL)
+        defer { try? log.close() }
+        fflush(nil)
+        let savedOut = dup(STDOUT_FILENO), savedErr = dup(STDERR_FILENO)
+        XCTAssertGreaterThanOrEqual(savedOut, 0); XCTAssertGreaterThanOrEqual(savedErr, 0)
+        guard savedOut >= 0, savedErr >= 0 else { return XCTFail("Cannot capture process logs") }
+        defer { fflush(nil); _ = dup2(savedOut, STDOUT_FILENO); _ = dup2(savedErr, STDERR_FILENO)
+            close(savedOut); close(savedErr) }
+        XCTAssertGreaterThanOrEqual(dup2(log.fileDescriptor, STDOUT_FILENO), 0)
+        XCTAssertGreaterThanOrEqual(dup2(log.fileDescriptor, STDERR_FILENO), 0)
+        print("tendency stdout capture control")
+        fputs("tendency stderr capture control\n", stderr)
+
+        var requests = 0
+        TendencyProtocol.cacheable = true
+        TendencyProtocol.respond = { request, _ in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/v1/me/tendencies")
+            requests += 1
+            return (200, ["learning": "on", "conversation": privateText,
+                "tendencies": ["length": "short", "tone": "casual", "question_ratio": 0.3, "message": privateText]])
+        }
         let profile = try await service.tendencies(token: "synthetic-access")
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(profile.items.map(\.title), ["답 길이", "말투", "질문 비율"])
         XCTAssertEqual(profile.items.map(\.value), ["짧게", "편하게", "30%"])
         XCTAssertFalse(String(reflecting: profile).contains(privateText))
+        XCTAssertNil(cache.cachedResponse(for: request))
+        XCTAssertEqual(cache.currentMemoryUsage, 0)
+        XCTAssertEqual(cache.currentDiskUsage, 0)
+        XCTAssertFalse(String(reflecting: UserDefaults.standard.dictionaryRepresentation()).contains(privateText))
+        fflush(nil)
+        try log.synchronize()
+        let output = try String(contentsOf: logURL, encoding: .utf8)
+        XCTAssertTrue(output.contains("tendency stdout capture control"))
+        XCTAssertTrue(output.contains("tendency stderr capture control"))
+        XCTAssertFalse(output.contains(privateText), "GET must not log conversation text")
+
     }
 
 }

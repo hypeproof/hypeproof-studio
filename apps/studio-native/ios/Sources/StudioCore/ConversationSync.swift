@@ -385,7 +385,7 @@ public final class ConversationService: @unchecked Sendable {
     /// A 503 `tendencies_not_ready` means Studio has learned nothing yet; any other failure is an error.
     public func tendencies(token: String) async throws -> TendencyProfile {
         do {
-            let (data, _) = try await request("/v1/me/tendencies", token: token)
+            let (data, _) = try await request("/v1/me/tendencies", token: token, noStore: true)
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SyncFailure.invalidResponse }
             return TendencyProfile(response: object)
         } catch SyncFailure.http(503, "tendencies_not_ready") { return TendencyProfile(items: [], learning: true, notReady: true) }
