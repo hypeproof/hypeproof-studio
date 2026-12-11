@@ -56,3 +56,28 @@ signer does not read `mas/`.
 
 `python3 scripts/release/test/test_macos_sign.py` runs both signers' controls with mocked
 Apple tools (the pr-ci step runs this file). `test_macos_sign_mas.py` can also run alone.
+
+## Verify protected CI inputs
+
+The manual `Studio MAS signing input probe` workflow (`studio-mas-inputs.yml`) runs
+only from `main` in the existing `apple-native-preview` environment. It performs
+no application build, signing, upload, TestFlight assignment or review submission.
+It does not modify the existing native TestFlight workflow or environment rules.
+
+It checks both expected private-key identities in a unique temporary keychain,
+then reads Desktop profile `LK82D7U3G4` through the existing ASC identity. It checks
+the exact provision profile hash, Desktop bundle/team, store distribution kind,
+expiry and Distribution certificate binding. The profile is fetched into the
+private temporary directory; no additional profile secret is needed.
+
+Only `mas-input-probe.json` is retained, containing result booleans, public source
+and run identifiers, and cleanup results. Private certificates, keys, passwords,
+tokens and raw API responses are not printed or uploaded. The private directory
+and its keychain are removed in `finally`, including when input checks fail.
+A renewed profile or certificate intentionally fails the pinned checks until a
+reviewed change updates the expected public identifiers and hashes.
+
+A passing input receipt proves only CI access and consistency of these inputs.
+MAS package signing, sandbox runtime acceptance and store upload remain separate
+gates. Run the workflow once after its independently reviewed main merge, then
+inspect the actual receipt and both cleanup booleans before marking inputs ready.
