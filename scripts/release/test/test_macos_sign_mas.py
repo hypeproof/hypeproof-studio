@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Process-level controls for the Mac App Store signer with mocked Apple tools.
+
+NOT evidence of an Apple-signed build, App Review acceptance or a sandboxed launch.
+Run directly, or through test_macos_sign.py (the pr-ci step runs that file).
+"""
+import argparse
+import contextlib
+from datetime import datetime, timedelta
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import plistlib
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("macos_sign_mas", HERE.parent / "macos-sign-mas.py")
+mas = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mas)
+direct_spec = importlib.util.spec_from_file_location("macos_sign_direct", HERE.parent / "macos-sign.py")
+direct = importlib.util.module_from_spec(direct_spec)
+direct_spec.loader.exec_module(direct)
+TEAM = "A1B2C3D4E5"
+APP_CERT = "A" * 40
+PKG_CERT = "B" * 40
+SOURCE = "1" * 40
+
+# Mock executables consume the real CLI arguments and log every invocation.
+TOOLS = r'''#!/usr/bin/env python3
+import json, os, pathlib, plistlib, sys
+tool = pathlib.Path(sys.argv[0]).name
+a = sys.argv[1:]
+with open(os.environ['MOCK_LOG'], 'a') as f: f.write(json.dumps([tool, *a]) + '\n')
+def fail(message):
+    print(message, file=sys.stderr); sys.exit(1)
+team = os.environ.get('MOCK_TEAM', 'A1B2C3D4E5')
+state = pathlib.Path(os.environ['MOCK_STATE'])
+signed = json.loads(state.read_text()) if state.exists() else {}
+if tool == 'security':
+    if a[0] == 'list-keychains':
+        search = pathlib.Path(os.environ['MOCK_SEARCH_LIST'])
+        if '-s' in a: search.write_text(json.dumps(a[a.index('-s')+1:]))
+        else:
+            for item in json.loads(search.read_text()): print(json.dumps(item))
+    elif a[0] == 'cms':
+        sys.stdout.write(pathlib.Path(a[a.index('-i')+1]).read_text())
+    elif a[0] == 'find-identity':
+        app_kind = os.environ.get('MOCK_APP_KIND', 'Apple Distribution')
+        print('  1) ' + 'A'*40 + ' "' + app_kind + ': Fixture (' + team + ')"')
+        if '-p' not in a:
+            pkg_kind = os.environ.get('MOCK_PKG_KIND', '3rd Party Mac Developer Installer')
+            print('  2) ' + 'B'*40 + ' "' + pkg_kind + ': Fixture (' + team + ')"')
+elif tool == 'file':
+    p = a[-1]
+    print('Mach-O 64-bit executable arm64' if '/MacOS/' in p or p.endswith('runtime')
+          else 'Mach-O 64-bit dynamically linked shared library arm64')
+elif tool == 'codesign':
+    p = a[-1]
+    if '--sign' in a:
+        search = json.loads(pathlib.Path(os.environ['MOCK_SEARCH_LIST']).read_text())
+        if a[a.index('--keychain')+1] not in search: fail('The specified item could not be found in the keychain.')
+        policy = None
+        if '--entitlements' in a:
+            policy = plistlib.loads(pathlib.Path(a[a.index('--entitlements')+1]).read_bytes())
+            drop = os.environ.get('MOCK_DROP_SANDBOX')
+            if drop and drop in p: policy.pop('com.apple.security.app-sandbox', None)
+        signed[p] = policy
+        state.write_text(json.dumps(signed))
+    elif '--display' in a and '--entitlements' in a:
+        print('Executable=' + p)
+        if signed.get(p) is not None: sys.stdout.write(plistlib.dumps(signed[p]).decode())
+    elif '--display' in a:
+        if p not in signed: fail('code object is not signed at all')
+        print('Authority=' + os.environ.get('MOCK_SIGNED_KIND', 'Apple Distribution') + ': Fixture (' + team + ')')
+        print('TeamIdentifier=' + team)
+elif tool == 'productbuild':
+    pathlib.Path(a[-1]).write_bytes(b'xar fixture package')
+elif tool == 'pkgutil':
+    print('Status: signed by a certificate trusted by macOS\n    1. '
+          + os.environ.get('MOCK_PKG_KIND', '3rd Party Mac Developer Installer') + ': Fixture (' + team + ')')
+'''
+
+
+class MasSigningControls(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name).resolve()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name in ["security", "file", "codesign", "productbuild", "pkgutil"]:
+            tool = self.bin / name
+            tool.write_text(TOOLS)
+            tool.chmod(0o755)
+        self.log = self.root / "invocations.jsonl"
+        self.keychain = self.root / "mas.keychain-db"
+        self.keychain.touch()
+        self.search = self.root / "search-list.json"
+        self.original_search = ["/fixture/login.keychain-db"]
+        self.search.write_text(json.dumps(self.original_search))
+        self.app = self.root / "HypeProof Studio.app"
+        (self.app / "Contents/Resources/app/bin").mkdir(parents=True)
+        (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "ai.hypeproof.studio", "CFBundleShortVersionString": "2026.1211.0"}))
+        self.product = {"commit": SOURCE, "nameShort": "HypeProof Studio"}
+        self.write_product()
+        self.native("Contents/MacOS/HypeProof Studio")
+        self.native("Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework")
+        (self.app / "Contents/Frameworks/Electron Framework.framework/Versions/Current").symlink_to("A")
+        self.native("Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libffmpeg.dylib")
+        for helper in ["", " (GPU)", " (Plugin)", " (Renderer)"]:
+            self.native(f"Contents/Frameworks/HypeProof Studio Helper{helper}.app/Contents/MacOS/HypeProof Studio Helper{helper}")
+        self.native("Contents/Resources/app/extensions/chat/dist/vendor/runtime")
+        self.native("Contents/Resources/app/extensions/chat/dist/vendor/addon.node")
+        self.native("Contents/Resources/app/bin/hypeproof-studio-cli-helper", magic=b"#!/bin/sh\n")
+        self.profile = self.root / "fixture.provisionprofile"
+        self.write_profile()
+        self.args = argparse.Namespace(
+            identity=APP_CERT, installer_identity=PKG_CERT, team_id=TEAM, keychain=str(self.keychain),
+            profile=str(self.profile), development=False, app=str(self.app), source_sha=SOURCE,
+            output=str(self.root / "dist"), evidence=str(self.root / "evidence"))
+        environment = {k: v for k, v in os.environ.items() if not k.startswith(("MOCK_", "GITHUB_"))}
+        environment.update(PATH=str(self.bin) + os.pathsep + os.environ["PATH"], MOCK_LOG=str(self.log),
+                           MOCK_SEARCH_LIST=str(self.search), MOCK_STATE=str(self.root / "signed.json"))
+        self.env = patch.dict(os.environ, environment, clear=True)
+        self.env.start(); self.addCleanup(self.env.stop)
+        self.platform = patch.object(mas.sys, "platform", "darwin")
+        self.platform.start(); self.addCleanup(self.platform.stop)
+
+    def native(self, relative, magic=b"\xcf\xfa\xed\xfe"):
+        p = self.app / relative
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(magic + b"fixture")
+        p.chmod(0o755)
+
+    def write_product(self):
+        (self.app / "Contents/Resources/app/product.json").write_text(json.dumps(self.product))
+
+    def write_profile(self, **changes):
+        profile = {"UUID": "11111111-2222-3333-4444-555555555555", "Name": "HP Studio Mac App Store",
+                   "TeamIdentifier": [TEAM], "ExpirationDate": datetime.now() + timedelta(days=300),
+                   "Entitlements": {"com.apple.application-identifier": f"{TEAM}.ai.hypeproof.studio"}}
+        profile.update(changes)
+        self.profile.write_bytes(plistlib.dumps({k: v for k, v in profile.items() if v is not None}))
+
+    def release(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            mas.release(self.args)
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def sign_calls(self):
+        return [c for c in self.calls() if c[0] == "codesign" and "--sign" in c]
+
+    def receipt(self):
+        return Path(self.args.output) / mas.RECEIPT
+
+    def assertRefusedBeforeSigning(self, pattern):
+        with self.assertRaisesRegex(mas.SigningError, pattern):
+            self.release()
+        self.assertEqual(self.sign_calls(), [])
+        self.assertFalse(self.receipt().exists())
+        self.assertFalse((Path(self.args.output) / mas.PACKAGE).exists())
+
+    def test_app_store_release_signs_inside_out_with_sandbox_and_packages(self):
+        self.release()
+        commands = self.sign_calls()
+        paths = [Path(c[-1]) for c in commands]
+        self.assertEqual(paths[-1], self.app)
+        for child in paths:
+            for parent in paths:
+                if parent != child and parent in child.parents:
+                    self.assertLess(paths.index(child), paths.index(parent))
+        by_path = {Path(c[-1]): c for c in commands}
+        for path, command in by_path.items():
+            self.assertNotIn("--deep", command)
+            self.assertEqual(command[command.index("--sign") + 1], APP_CERT)
+            policy = command[command.index("--entitlements") + 1] if "--entitlements" in command else None
+            if path == self.app:
+                granted = plistlib.loads(Path(policy).read_bytes())
+                self.assertIs(granted[mas.SANDBOX], True)
+                self.assertEqual(granted["com.apple.application-identifier"], f"{TEAM}.ai.hypeproof.studio")
+                self.assertEqual(granted["com.apple.security.application-groups"], [f"{TEAM}.ai.hypeproof.studio"])
+            elif path.suffix == ".app" or "/MacOS/" in str(path) or path.name == "runtime":
+                self.assertEqual(Path(policy), mas.ENTITLEMENTS / "inherit.plist")
+            else:
+                self.assertIsNone(policy, path)
+        self.assertNotIn(self.app / "Contents/Resources/app/bin/hypeproof-studio-cli-helper", by_path)
+        info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
+        self.assertEqual(info["ElectronTeamID"], TEAM)
+        self.assertEqual((self.app / "Contents/embedded.provisionprofile").read_bytes(), self.profile.read_bytes())
+        build = [c for c in self.calls() if c[0] == "productbuild"]
+        self.assertEqual(len(build), 1)
+        self.assertEqual(build[0][build[0].index("--sign") + 1], PKG_CERT)
+        self.assertEqual(build[0][build[0].index("--component") + 1], str(self.app))
+        receipt = json.loads(self.receipt().read_text())
+        self.assertEqual(receipt["schema"], "hps-macos-mas-signing/v1")
+        self.assertEqual(receipt["mode"], "app-store")
+        self.assertEqual(receipt["signing"]["type"], "Apple Distribution")
+        self.assertEqual(receipt["artifact"]["sha256"], mas.sha256(Path(self.args.output) / mas.PACKAGE))
+        self.assertFalse(receipt["release_eligible"])
+        self.assertEqual(json.loads(self.search.read_text()), self.original_search)
+        original = self.receipt().read_bytes()
+        self.args.evidence = str(self.root / "evidence-2")
+        with self.assertRaisesRegex(mas.SigningError, "already exists"):
+            self.release()
+        self.assertEqual(self.receipt().read_bytes(), original)
+
+    def test_developer_id_and_other_wrong_identities_fail_before_signing(self):
+        for kind in ["Developer ID Application", "Apple Development", "Self Signed",
+                     "3rd Party Mac Developer Application"]:
+            with self.subTest(kind=kind):
+                os.environ["MOCK_APP_KIND"] = kind
+                self.args.evidence = str(self.root / f"evidence-{kind}")
+                self.assertRefusedBeforeSigning("not a Mac App Store release signing identity")
+        os.environ.pop("MOCK_APP_KIND")
+        for identity, pattern in [("-", "SHA-1 required"), (None, "SHA-1 required")]:
+            with self.subTest(identity=identity):
+                self.args.identity = identity
+                self.assertRefusedBeforeSigning(pattern)
+
+    def test_developer_id_installer_and_wrong_team_fail_before_signing(self):
+        os.environ["MOCK_PKG_KIND"] = "Developer ID Installer"
+        self.assertRefusedBeforeSigning("not a Mac App Store installer identity")
+        os.environ.pop("MOCK_PKG_KIND")
+        os.environ["MOCK_TEAM"] = "Z9Y8X7W6V5"
+        self.args.evidence = str(self.root / "evidence-team")
+        self.assertRefusedBeforeSigning("not found in the signing keychain")
+
+    def test_executable_without_sandbox_entitlement_fails_without_package_or_receipt(self):
+        os.environ["MOCK_DROP_SANDBOX"] = "Helper (Renderer).app/Contents/MacOS"
+        with self.assertRaisesRegex(mas.SigningError, "without the sandbox entitlement"):
+            self.release()
+        self.assertFalse(self.receipt().exists())
+        self.assertFalse((Path(self.args.output) / mas.PACKAGE).exists())
+        self.assertEqual([c for c in self.calls() if c[0] == "productbuild"], [])
+
+    def test_squirrel_tunnel_and_marketplace_fail_before_signing(self):
+        squirrel = self.app / "Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel"
+        squirrel.parent.mkdir(parents=True)
+        squirrel.write_bytes(b"\xcf\xfa\xed\xfefixture")
+        self.assertRefusedBeforeSigning("Squirrel updater present")
+        squirrel.unlink()
+        squirrel.parent.parent.parent.rename(self.root / "Squirrel.framework.removed")
+        tunnel = self.app / "Contents/Resources/app/bin/hypeproof-studio-tunnel"
+        tunnel.write_bytes(b"\xcf\xfa\xed\xfefixture")
+        self.assertRefusedBeforeSigning("tunnel binary present")
+        tunnel.unlink()
+        self.product["extensionsGallery"] = {"serviceUrl": "https://open-vsx.org/vscode/gallery"}
+        self.write_product()
+        self.assertRefusedBeforeSigning("extensionsGallery")
+
+    def test_profile_must_match_team_app_mode_and_date(self):
+        cases = [
+            ({"TeamIdentifier": ["Z9Y8X7W6V5"]}, "different team"),
+            ({"Entitlements": {"com.apple.application-identifier": f"{TEAM}.ai.hypeproof.other"}}, "not for"),
+            ({"ExpirationDate": datetime.now() - timedelta(days=1)}, "expired"),
+            ({"ProvisionedDevices": ["00006030-000459E22682001C"]}, "App Store profile"),
+            ({"ProvisionsAllDevices": True}, "App Store profile"),
+        ]
+        for changes, pattern in cases:
+            with self.subTest(pattern=pattern):
+                self.write_profile(**changes)
+                self.assertRefusedBeforeSigning(pattern)
+
+    def test_development_mode_needs_apple_development_and_device_profile_and_builds_no_package(self):
+        self.args.development = True
+        self.args.installer_identity = None
+        self.assertRefusedBeforeSigning("lists the test Mac")
+        self.write_profile(ProvisionedDevices=["00006030-000459E22682001C"])
+        self.assertRefusedBeforeSigning("not a Mac App Store development signing identity")
+        os.environ.update(MOCK_APP_KIND="Apple Development", MOCK_SIGNED_KIND="Apple Development")
+        self.release()
+        receipt = json.loads(self.receipt().read_text())
+        self.assertEqual(receipt["mode"], "development")
+        self.assertEqual(receipt["signing"]["type"], "Apple Development")
+        self.assertIsNone(receipt["artifact"])
+        self.assertEqual([c for c in self.calls() if c[0] in {"productbuild", "pkgutil"}], [])
+
+    def test_developer_id_policy_and_receipt_inputs_are_untouched_by_the_mas_files(self):
+        self.assertEqual(sorted(p.name for p in direct.ENTITLEMENTS.glob("*.plist")),
+                         ["app.plist", "jit.plist", "plugin.plist"])
+        self.assertEqual(mas.ENTITLEMENTS.parent, direct.ENTITLEMENTS)
+        app = self.app
+        for path in [app, app / "Contents/Frameworks/HypeProof Studio Helper (Plugin).app",
+                     app / "Contents/Frameworks/HypeProof Studio Helper.app"]:
+            self.assertNotIn("/mas/", str(direct.entitlements(path, app)))
+        self.assertEqual(direct.SCHEMA, "hps-macos-release-signing/v1")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
