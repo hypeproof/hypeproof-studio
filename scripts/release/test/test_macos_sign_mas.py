@@ -50,7 +50,7 @@ if tool == 'security':
         sys.stdout.write(pathlib.Path(a[a.index('-i')+1]).read_text())
     elif a[0] == 'find-identity':
         app_kind = os.environ.get('MOCK_APP_KIND', 'Apple Distribution')
-        print('  1) ' + 'A'*40 + ' "' + app_kind + ': Fixture (' + team + ')"')
+        print('  1) ' + 'A'*40 + ' "' + app_kind + ': Fixture (' + os.environ.get('MOCK_APP_PAREN', team) + ')"')
         if '-p' not in a:
             pkg_kind = os.environ.get('MOCK_PKG_KIND', '3rd Party Mac Developer Installer')
             print('  2) ' + 'B'*40 + ' "' + pkg_kind + ': Fixture (' + team + ')"')
@@ -71,12 +71,13 @@ elif tool == 'codesign':
         signed[p] = policy
         state.write_text(json.dumps(signed))
     elif '--display' in a and '--entitlements' in a:
-        print('Executable=' + p)
-        if signed.get(p) is not None: sys.stdout.write(plistlib.dumps(signed[p]).decode())
+        # Like the real tool: plist on stdout without a trailing newline, the path on stderr.
+        if signed.get(p) is not None: sys.stdout.write(plistlib.dumps(signed[p]).decode().rstrip('\n'))
+        print('Executable=' + p, file=sys.stderr)
     elif '--display' in a:
         if p not in signed: fail('code object is not signed at all')
         print('Authority=' + os.environ.get('MOCK_SIGNED_KIND', 'Apple Distribution') + ': Fixture (' + team + ')')
-        print('TeamIdentifier=' + team)
+        print('TeamIdentifier=' + os.environ.get('MOCK_CODE_TEAM', team))
 elif tool == 'productbuild':
     pathlib.Path(a[-1]).write_bytes(b'xar fixture package')
 elif tool == 'pkgutil':
@@ -274,7 +275,14 @@ class MasSigningControls(unittest.TestCase):
         self.assertRefusedBeforeSigning("lists the test Mac")
         self.write_profile(ProvisionedDevices=["00006030-000459E22682001C"])
         self.assertRefusedBeforeSigning("not a Mac App Store development signing identity")
-        os.environ.update(MOCK_APP_KIND="Apple Development", MOCK_SIGNED_KIND="Apple Development")
+        # Real Apple Development names end in the member's personal ID, not the team.
+        os.environ.update(MOCK_APP_KIND="Apple Development", MOCK_SIGNED_KIND="Apple Development",
+                          MOCK_APP_PAREN="4M7BM7255Y", MOCK_CODE_TEAM="Z9Y8X7W6V5")
+        with self.assertRaisesRegex(mas.SigningError, "missing Team ID"):
+            self.release()
+        self.assertFalse(self.receipt().exists())
+        os.environ.pop("MOCK_CODE_TEAM")
+        self.args.evidence = str(self.root / "evidence-dev")
         self.release()
         receipt = json.loads(self.receipt().read_text())
         self.assertEqual(receipt["mode"], "development")

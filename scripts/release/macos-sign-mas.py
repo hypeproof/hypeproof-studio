@@ -60,7 +60,12 @@ def validate_inputs(args):
 def identity_kind(listing, sha1, team):
     """Return the certificate kind for sha1 in a `security find-identity` listing."""
     match = re.search(r"\b" + re.escape(sha1.upper()) + r'\s+"([^":\n]+): [^"\n]+ \(([A-Z0-9]{10})\)"', listing)
-    if not match or match.group(2) != team:
+    if not match:
+        raise SigningError(f"identity {sha1[:8]}… not found in the signing keychain")
+    # Distribution and installer names end in the Team ID. An Apple Development
+    # name ends in the member's personal ID instead; its team is checked from
+    # every signed object's TeamIdentifier in verify(), before any receipt.
+    if match.group(1) != "Apple Development" and match.group(2) != team:
         raise SigningError(f"identity {sha1[:8]}… for Team {team} not found in the signing keychain")
     return match.group(1)
 
@@ -152,6 +157,19 @@ def sign_objects(app, objects, args, scratch):
     return main
 
 
+def entitlements_of(path):
+    # codesign prints the plist on stdout and "Executable=..." on stderr; run()
+    # joins both, so cut out exactly the plist. No plist means no entitlements.
+    output = run("codesign", "--display", "--entitlements", "-", "--xml", path)
+    start, end = output.find("<?xml"), output.find("</plist>")
+    if start < 0 or end < start:
+        return {}
+    try:
+        return plistlib.loads(output[start:end + len("</plist>")].encode())
+    except Exception as error:
+        raise SigningError(f"unreadable entitlements on {path.name}: {error}") from error
+
+
 def verify(app, objects, args, kind):
     for path in objects:
         details = run("codesign", "--display", "--verbose=4", path)
@@ -159,10 +177,7 @@ def verify(app, objects, args, kind):
                 or f"Authority={kind}:" not in details):
             raise SigningError(f"missing Team ID or {kind} authority: {path.relative_to(app.parent)}")
         if executable(path, app):
-            granted = run("codesign", "--display", "--entitlements", "-", "--xml", path)
-            start = granted.find("<?xml")
-            values = plistlib.loads(granted[start:].encode()) if start >= 0 else {}
-            if values.get(SANDBOX) is not True:
+            if entitlements_of(path).get(SANDBOX) is not True:
                 raise SigningError(f"Mach-O without the sandbox entitlement: {path.relative_to(app.parent)}")
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
 
