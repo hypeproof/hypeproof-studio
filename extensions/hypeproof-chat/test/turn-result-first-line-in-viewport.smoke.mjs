@@ -62,6 +62,7 @@ async function load(dark = false, compact = false) {
   await b.load(`<!doctype html><html style="${vars}"><head><style>${css}</style></head>
     <body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>
     window.sent=[];window.errors=[];window.addEventListener('error',e=>errors.push(e.message));
+    if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=>'00000000-0000-4000-8000-'+String(++n).padStart(12,'0');}
     window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>undefined,setState:()=>{}});
     </script><script>${script.replaceAll('</script', '<\\/script')}</script></body></html>`,
     { width: 1440, height: 900, dark, appReady: true });
@@ -88,8 +89,14 @@ async function start(turnId, answer = longAnswer) {
   return { turnId, answerId, request };
 }
 async function finish(turn) {
+  // Sample the first rendered completion frame, before delayed host result updates.
+  await b.evaluate(`window.firstReplyFrame=null;requestAnimationFrame(function sample(){
+    if(!document.querySelector('[data-message-id="${turn.answerId}"] .hps-answer-actions')){requestAnimationFrame(sample);return;}
+    window.firstReplyFrame=${lineProbe(turn)};
+  })`);
   await send({ type: 'streamEnd', streamId: turn.turnId });
   await waitFor(`!!document.querySelector('[data-message-id="${turn.answerId}"] .hps-answer-actions')`);
+  await waitFor('!!window.firstReplyFrame');
   await settle(250); // Allow ResizeObserver and catch-up layout to run too.
 }
 async function results(turn, order = ['page', 'review']) {
@@ -97,18 +104,24 @@ async function results(turn, order = ['page', 'review']) {
     ? { type: 'pageCardsState', cards: [card(turn.turnId, turn.answerId)] }
     : { type: 'turnReviewState', view: review(turn.turnId) });
 }
+const lineProbe = turn => `(()=>{
+  const list=document.querySelector('.hps-messages'), body=document.querySelector('[data-message-id="${turn.answerId}"] .hps-msg-body');
+  const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT); let n;
+  while((n=walker.nextNode())&&!n.textContent.trim()){}
+  const range=document.createRange();range.selectNodeContents(n);
+  const line=[...range.getClientRects()].find(r=>r.height>0&&r.width>0), v=list.getBoundingClientRect();
+  const composer=document.querySelector('.hps-input-area').getBoundingClientRect();
+  return {top:line.top,bottom:line.bottom,viewTop:Math.max(0,v.top),viewBottom:Math.min(v.bottom,composer.top,innerHeight),
+    text:n.textContent,width:innerWidth,height:innerHeight};
+})()`;
 async function firstLine(turn) {
-  const g = await b.evaluate(`(()=>{
-    const list=document.querySelector('.hps-messages'), body=document.querySelector('[data-message-id="${turn.answerId}"] .hps-msg-body');
-    const walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT); let n;
-    while((n=walker.nextNode())&&!n.textContent.trim()){}
-    const range=document.createRange();range.selectNodeContents(n);
-    const line=[...range.getClientRects()].find(r=>r.height>0&&r.width>0), v=list.getBoundingClientRect();
-    return {top:line.top,bottom:line.bottom,viewTop:v.top,viewBottom:v.bottom,text:n.textContent};
-  })()`);
-  assert.equal(g.text, '페이지 작성을 마쳤어요.');
-  assert.ok(g.top >= g.viewTop && g.bottom <= g.viewBottom,
-    `turn-result-first-line-in-viewport: the ENTIRE line must be visible: ${JSON.stringify(g)}`);
+  for (const g of [await b.evaluate('window.firstReplyFrame'), await b.evaluate(lineProbe(turn))]) {
+    assert.ok(g, 'the first completed animation frame was sampled');
+    assert.equal(g.width, 1440); assert.equal(g.height, 900);
+    assert.equal(g.text, '페이지 작성을 마쳤어요.');
+    assert.ok(g.top >= g.viewTop && g.bottom <= g.viewBottom,
+      `turn-result-first-line-in-viewport: the ENTIRE line must be visible on first paint and after settling: ${JSON.stringify(g)}`);
+  }
 }
 async function oneCollapsed(turn) {
   const state = await b.evaluate(`(()=>{
@@ -129,7 +142,7 @@ async function oneCollapsed(turn) {
 }
 async function openResult() {
   await b.evaluate("document.querySelector('[data-testid=turn-result] > summary').click()");
-  await settle();
+  await waitFor("!!document.querySelector('[data-testid=page-card]') && !!document.querySelector('[data-testid=turn-review]')");
   assert.equal(await b.evaluate("document.querySelector('[data-testid=turn-result]').open"), true);
   assert.equal(await b.evaluate("!!document.querySelector('[data-testid=page-card]') && !!document.querySelector('[data-testid=turn-review]')"), true);
 }
@@ -190,6 +203,18 @@ try {
       await oneCollapsed(turn);
       await hiddenInternals();
       await openResult();
+      await send({ type: 'pageCardsState', cards: [] });
+      const next = await start('next', shortAnswer);
+      await finish(next);
+      const placement = await b.evaluate(`(()=>{
+        const block=document.querySelector('[data-testid=turn-result]');
+        const old=document.querySelector('[data-message-id="${turn.answerId}"]');
+        const latest=document.querySelector('[data-message-id="${next.answerId}"]');
+        return {count:document.querySelectorAll('[data-testid=turn-result]').length,
+          afterOld:!!(old.compareDocumentPosition(block)&Node.DOCUMENT_POSITION_FOLLOWING),
+          beforeLatest:!!(block.compareDocumentPosition(latest)&Node.DOCUMENT_POSITION_FOLLOWING)};
+      })()`);
+      assert.deepEqual(placement, { count: 1, afterOld: true, beforeLatest: true }, 'restored review stays with its original answer');
     }
   });
 
@@ -218,6 +243,10 @@ try {
       await openResult();
       // Page metadata must also hide the internal version until its own details are opened.
       await hiddenInternals();
+      await b.evaluate("document.querySelector('.hps-page-result-meta details > summary').click();document.querySelector('.hps-process-text details > summary').click()");
+      await settle();
+      const detailsText = await b.evaluate('document.body.innerText');
+      assert.ok(detailsText.includes(version) && detailsText.includes(addresses[0]), 'explicit detail disclosures retain diagnostic information');
       await b.evaluate("document.querySelector('.hps-process-actions button').click()");
       assert.equal(await b.evaluate("sent.filter(m=>m.type==='stopRunningProcess').at(-1)?.id"), 'preview-0');
     }
