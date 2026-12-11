@@ -1888,6 +1888,54 @@
       ]
     },
     {
+      "id": "ST-REQ-MAS-DISTRIBUTION",
+      "stage": "requirement",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-INT-NATIVE",
+        "ST-INT-CAPABILITY-ACCESS"
+      ],
+      "sources": [
+        {
+          "path": "docs/studio-requirements.md",
+          "section": "## J. Build / branding integrity (Phase 2-3 게이트)"
+        }
+      ]
+    },
+    {
+      "id": "ST-TEST-MAS-DISTRIBUTION",
+      "stage": "test",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-MAS-DISTRIBUTION"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/test/mas-distribution.test.mjs"
+        }
+      ]
+    },
+    {
+      "id": "ST-IMP-MAS-DISTRIBUTION",
+      "stage": "implementation",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-MAS-DISTRIBUTION",
+        "ST-TEST-MAS-DISTRIBUTION"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/src/distribution.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/distributionHost.ts"
+        },
+        {
+          "path": "scripts/apply-product-overrides.sh"
+        }
+      ]
+    },
+    {
       "id": "ST-DES-UNIFIED-DELIVERY",
       "stage": "design",
       "owner": "JinyongShin",
