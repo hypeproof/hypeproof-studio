@@ -568,10 +568,11 @@ struct SharedConversationView: View {
                             // while its activation point is still invalid (main run 48290777159
                             // and #4091 run 48299159646: isHittable stayed false). "복사" here
                             // copies the whole reply. The person's own message stays selectable.
-                            Text(message.content).lineSpacing(5)
+                            let formatted = CoachReplyFormatter.format(message.content)
+                            Text(formatted).lineSpacing(5)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                 .accessibilityIdentifier("sharedReply")
-                                .accessibilityLabel("HP Studio의 답변. \(message.content)")
+                                .accessibilityLabel("HP Studio의 답변. \(String(formatted.characters))")
                                 .contextMenu {
                                     Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
                                         .accessibilityIdentifier("copyReply")

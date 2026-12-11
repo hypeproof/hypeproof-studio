@@ -3,8 +3,8 @@
 # products. testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp proves the browser hops;
 # testReviewAccountSignsInThroughLabAndLoadsAccount signs in the single App Review account
 # (TEST_RUNNER_HP_REVIEW_EMAIL / TEST_RUNNER_HP_REVIEW_PASSWORD, repository secrets) and proves the
-# authenticated hops. The result bundle is never uploaded: XCTest records typed text in it. The log
-# is written only after the account email and password are replaced, and is the only test output kept.
+# authenticated hops. The result bundle is never uploaded: XCTest records typed text in it. The kept
+# log holds only result lines, with no part of the account (scrub-signin-log.py), and is the only output kept.
 # Writes ../evidence/signin-test.log and ../evidence/signin-test-exit.txt; never fails the job on a
 # test failure (the TestFlight gate reads the record collect-signin-journey.py writes from them).
 set -uo pipefail
@@ -27,15 +27,7 @@ xcodebuild -xctestrun "${xctestruns[0]}" -destination "platform=iOS Simulator,id
   -only-testing:HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp \
   -only-testing:HPStudioUITests/StudioReviewAccountSignInTests/testReviewAccountSignsInThroughLabAndLoadsAccount \
   test-without-building > "$results/raw.log" 2>&1 || test_status=$?
-python3 - "$results/raw.log" ../evidence/signin-test.log <<'PY'
-import os, sys
-text = open(sys.argv[1], errors='replace').read()
-for name in ('TEST_RUNNER_HP_REVIEW_PASSWORD', 'TEST_RUNNER_HP_REVIEW_EMAIL'):
-    value = os.environ.get(name, '')
-    if value:
-        text = text.replace(value, '[redacted]')
-open(sys.argv[2], 'w').write(text)
-PY
+python3 ../scripts/scrub-signin-log.py "$results/raw.log" ../evidence/signin-test.log
 printf '%s\n' "$test_status" > ../evidence/signin-test-exit.txt
 grep -E "^Test Case|\*\* TEST" ../evidence/signin-test.log || true
 exit 0

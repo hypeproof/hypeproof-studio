@@ -597,6 +597,19 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["submitted_texts"] as? [String], ["I want to make time for learning"])
         try evidence("journey-first-answer", app: app)
     }
+    @MainActor func testCoachReplyMarkdownInConversationAndSavedHistory() throws {
+        let app = launch("markdown-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to learn")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let expected = "HP Studio의 답변. 중요와 코드\n• 사과\n1. 배\n# 제목"
+        XCTAssertEqual(reply.label, expected)
+        app.terminate(); app.launch()
+        let saved = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        XCTAssertEqual(saved.label, expected)
+    }
     // TC-0275
     @MainActor func testLongPressedCoachReplyShowsCopyInItsMenu() throws {
         let app = launch("copy-reply"); signIn(app)
@@ -2049,23 +2062,53 @@ final class StudioReviewAccountSignInTests: XCTestCase {
         let start = app.buttons["linkDesktop"]
         XCTAssertTrue(start.waitForExistence(timeout: 15)); start.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let consent = springboard.alerts.buttons["Continue"]
-        if consent.waitForExistence(timeout: 30) { consent.tap() }
+        // The web-authentication consent can take about 95 s under load; its button is "Continue" or "계속".
+        // Plain subscripts only: a predicate query over SpringBoard timed out while being evaluated.
         let browser = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        let consentDeadline = Date().addingTimeInterval(120)
+        // SafariViewService reports foreground while the alert still covers it, so only the tapped consent
+        // or the Lab page itself ends the wait.
+        let labPage = browser.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "심사·테스트 계정으로 로그인")).firstMatch
+        consentLoop: while Date() < consentDeadline {
+            for label in ["계속", "Continue"] {
+                let button = springboard.alerts.buttons[label]
+                if button.exists { button.tap(); break consentLoop }
+            }
+            if labPage.exists { break }
+            Thread.sleep(forTimeInterval: 2)
+        }
         XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 60), "The system sign-in browser must open.")
-        let reviewEntry = browser.staticTexts["심사·테스트 계정으로 로그인"]
+        // The Lab cookie banner can cover the form: keep essential cookies only when it shows.
+        let essentialOnly = browser.buttons.matching(NSPredicate(format: "label IN %@", ["필수만", "Essential only"])).firstMatch
+        if essentialOnly.waitForExistence(timeout: 10) { essentialOnly.tap() }
+        // A <summary> is exposed as a button (disclosure), not static text: match any element by its label.
+        let reviewEntry = browser.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "심사·테스트 계정으로 로그인")).firstMatch
         XCTAssertTrue(reviewEntry.waitForExistence(timeout: 45), "The Lab sign-in page must offer the review sign-in.")
         reviewEntry.tap()
-        let emailField = browser.textFields.firstMatch
-        XCTAssertTrue(emailField.waitForExistence(timeout: 15))
-        emailField.tap(); emailField.typeText(email)
-        let passwordField = browser.secureTextFields.firstMatch
-        XCTAssertTrue(passwordField.waitForExistence(timeout: 15))
-        passwordField.tap(); passwordField.typeText(password)
+        // Keystrokes into the web view can be dropped on a loaded host: focus, wait for the keyboard, type,
+        // read the field back and retry once. Failure messages never include the typed value.
+        func fill(_ field: XCUIElement, with text: String, filled: (String) -> Bool, _ name: String) {
+            XCTAssertTrue(field.waitForExistence(timeout: 15), "The \(name) field must exist.")
+            for _ in 0..<3 {
+                field.tap()
+                _ = browser.keyboards.firstMatch.waitForExistence(timeout: 10)
+                field.typeText(text)
+                if filled((field.value as? String) ?? "") { return }
+                field.doubleTap()
+                if browser.menuItems["모두 선택"].waitForExistence(timeout: 2) { browser.menuItems["모두 선택"].tap() }
+                field.typeText(XCUIKeyboardKey.delete.rawValue)
+            }
+            XCTFail("The \(name) field stayed empty after typing.")
+        }
+        fill(browser.textFields.firstMatch, with: email, filled: { $0.contains("@") }, "email")
+        fill(browser.secureTextFields.firstMatch, with: password, filled: { $0.count >= password.count }, "password")
         let submit = browser.buttons.matching(NSPredicate(format: "label == '로그인'")).firstMatch
         XCTAssertTrue(submit.waitForExistence(timeout: 10)); submit.tap()
-        // Lab signs in, approves the pending native request and redirects to the app's callback.
-        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 90), "The Lab callback must return to the app.")
+        // Lab signs in, approves the pending native request and redirects to the app's callback. The sign-in
+        // browser is presented over the app, which stays in the foreground, so wait for the signed-in composer.
+        XCTAssertTrue(app.buttons["sharedSend"].waitForExistence(timeout: 150),
+                      "The Lab callback and token exchange must finish with the app signed in.")
         let status = app.staticTexts["accountSignInStatus"]
         let signedIn = NSPredicate(format: "label == '로그인됨'")
         let settings = app.buttons["conversationSettings"]

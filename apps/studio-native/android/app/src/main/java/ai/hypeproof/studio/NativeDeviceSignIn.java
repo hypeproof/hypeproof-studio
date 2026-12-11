@@ -34,6 +34,8 @@ final class NativeDeviceSignIn {
  interface Transport {
   Reply call(String path,Map<String,String> body,String bearer,Cancel cancel) throws Exception;
   default Reply call(String path,Map<String,String> body,String bearer,Cancel cancel,long timeoutMillis) throws Exception { return call(path,body,bearer,cancel); }
+  /** Account deletion (DELETE /me). Only the production transport implements it. */
+  default Reply deleteAccount(String bearer,Cancel cancel) throws Exception { throw new Exception("unsupported"); }
  }
  interface Clock { long now(); void pause(long ms,Cancel cancel) throws Exception; }
  static final Clock MONOTONIC=new Clock(){public long now(){return System.nanoTime()/1_000_000;}public void pause(long ms,Cancel c)throws Exception{c.pause(ms);}};

@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Fail-closed Mac App Store signing for a mas-flavour Studio app.
+
+Signs every Mach-O inside-out with an Apple Distribution identity, embeds the
+App Store provisioning profile, stamps ElectronTeamID, wraps the app with
+productbuild under the installer identity and writes an immutable receipt
+(hps-macos-mas-signing/v1). `--development` signs with Apple Development and a
+macOS App Development profile for a device test and builds no package.
+
+The Developer ID path (macos-sign.py) is separate and unchanged; this file only
+reuses its pure helpers. No ad-hoc, self-signed or Developer ID fallback.
+See docs/dev/macos-mas.md.
+"""
+import argparse
+from datetime import datetime, timezone
+import importlib.util
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+ENTITLEMENTS = ROOT / "scripts/release/macos-entitlements/mas"
+BUNDLE_ID = "ai.hypeproof.studio"
+PACKAGE = "HypeProof-Studio-mas-arm64.pkg"
+RECEIPT = "HypeProof-Studio-mas-arm64.signing.json"
+SCHEMA = "hps-macos-mas-signing/v1"
+SANDBOX = "com.apple.security.app-sandbox"
+
+_spec = importlib.util.spec_from_file_location("macos_sign", Path(__file__).with_name("macos-sign.py"))
+_direct = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_direct)
+SigningError = _direct.SigningError
+run, sha256, write_once, tree_hash = _direct.run, _direct.sha256, _direct.write_once, _direct.tree_hash
+mach_o, code_objects, signing_keychain = _direct.mach_o, _direct.code_objects, _direct.signing_keychain
+
+# Leaf certificate common-name prefixes this signer accepts, per mode.
+APP_KINDS = {"release": ("Apple Distribution",), "development": ("Apple Development",)}
+INSTALLER_KINDS = ("3rd Party Mac Developer Installer", "Mac Installer Distribution")
+
+
+def validate_inputs(args):
+    if sys.platform != "darwin":
+        raise SigningError("Mac App Store signing requires macOS")
+    if not re.fullmatch(r"[A-Fa-f0-9]{40}", args.identity or ""):
+        raise SigningError("explicit Apple Distribution SHA-1 required; no ad-hoc fallback")
+    if not args.development and not re.fullmatch(r"[A-Fa-f0-9]{40}", args.installer_identity or ""):
+        raise SigningError("explicit installer identity SHA-1 required for the App Store package")
+    if not re.fullmatch(r"[A-Z0-9]{10}", args.team_id or ""):
+        raise SigningError("explicit ten-character Apple Team ID required")
+    if not args.keychain or not Path(args.keychain).is_file():
+        raise SigningError("an existing isolated keychain is required")
+    if not args.profile or not Path(args.profile).is_file():
+        raise SigningError("a provisioning profile file is required")
+
+
+def identity_kind(listing, sha1, team):
+    """Return the certificate kind for sha1 in a `security find-identity` listing."""
+    match = re.search(r"\b" + re.escape(sha1.upper()) + r'\s+"([^":\n]+): [^"\n]+ \(([A-Z0-9]{10})\)"', listing)
+    if not match or match.group(2) != team:
+        raise SigningError(f"identity {sha1[:8]}… for Team {team} not found in the signing keychain")
+    return match.group(1)
+
+
+def check_identities(args):
+    mode = "development" if args.development else "release"
+    listing = run("security", "find-identity", "-v", "-p", "codesigning", args.keychain)
+    kind = identity_kind(listing, args.identity, args.team_id)
+    # Developer ID, self-signed and the other mode's certificate all stop here.
+    if kind not in APP_KINDS[mode]:
+        raise SigningError(f"{kind} is not a Mac App Store {mode} signing identity")
+    if args.development:
+        return kind, None
+    installer = identity_kind(run("security", "find-identity", "-v", args.keychain),
+                              args.installer_identity, args.team_id)
+    if installer not in INSTALLER_KINDS:
+        raise SigningError(f"{installer} is not a Mac App Store installer identity")
+    return kind, installer
+
+
+def read_profile(args):
+    profile = plistlib.loads(run("security", "cms", "-D", "-i", args.profile).encode())
+    granted = profile.get("Entitlements") or {}
+    expected = f"{args.team_id}.{BUNDLE_ID}"
+    if args.team_id not in (profile.get("TeamIdentifier") or []):
+        raise SigningError("provisioning profile belongs to a different team")
+    if granted.get("com.apple.application-identifier") != expected:
+        raise SigningError(f"provisioning profile is not for {expected}")
+    expires = profile.get("ExpirationDate")
+    if not isinstance(expires, datetime) or expires.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
+        raise SigningError("provisioning profile is expired or has no expiration date")
+    devices = profile.get("ProvisionedDevices")
+    if args.development and not devices:
+        raise SigningError("development signing needs a profile that lists the test Mac")
+    if not args.development and (devices or profile.get("ProvisionsAllDevices")):
+        raise SigningError("App Store signing needs an App Store profile, not a development or ad hoc one")
+    return profile
+
+
+def check_bundle(app, args):
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    product = json.loads((app / "Contents/Resources/app/product.json").read_text())
+    if info.get("CFBundleIdentifier") != BUNDLE_ID or product.get("commit") != args.source_sha:
+        raise SigningError("existing Studio bundle ID/source stamp mismatch")
+    if not isinstance(info.get("CFBundleShortVersionString"), str) or not info["CFBundleShortVersionString"]:
+        raise SigningError("product version stamp required before signing")
+    # App Review rejects these; the mas build must have removed them already.
+    if "extensionsGallery" in product:
+        raise SigningError("product.json still has extensionsGallery (no marketplace in the App Store build)")
+    squirrel = [p for p in app.rglob("Squirrel.framework")]
+    if squirrel:
+        raise SigningError(f"Squirrel updater present: {squirrel[0].relative_to(app)}")
+    tunnels = sorted((app / "Contents/Resources/app/bin").glob("*tunnel*"))
+    if tunnels:
+        raise SigningError(f"tunnel binary present: {tunnels[0].relative_to(app)}")
+    return info
+
+
+def executable(path, app):
+    # Bundles and Mach-O executables run as processes and need the sandbox;
+    # libraries, frameworks and .node modules load into one and carry none.
+    if path == app or path.suffix in {".app", ".xpc", ".appex"}:
+        return True
+    if path.is_dir() or path.suffix in {".dylib", ".node", ".so"}:
+        return False
+    return "executable" in run("file", "-b", path)
+
+
+def app_entitlements(args, scratch):
+    policy = plistlib.loads((ENTITLEMENTS / "app.plist").read_bytes())
+    policy.update({"com.apple.application-identifier": f"{args.team_id}.{BUNDLE_ID}",
+                   "com.apple.developer.team-identifier": args.team_id,
+                   "com.apple.security.application-groups": [f"{args.team_id}.{BUNDLE_ID}"]})
+    path = scratch / "app.entitlements.plist"
+    path.write_bytes(plistlib.dumps(policy))
+    return path
+
+
+def sign_objects(app, objects, args, scratch):
+    main = app_entitlements(args, scratch)
+    for path in objects:
+        command = ["codesign", "--force", "--sign", args.identity, "--keychain", args.keychain]
+        if path == app:
+            command += ["--entitlements", main]
+        elif executable(path, app):
+            command += ["--entitlements", ENTITLEMENTS / "inherit.plist"]
+        # Never --deep when signing: every object is listed explicitly.
+        run(*command, path)
+    return main
+
+
+def verify(app, objects, args, kind):
+    for path in objects:
+        details = run("codesign", "--display", "--verbose=4", path)
+        if (f"TeamIdentifier={args.team_id}" not in details
+                or f"Authority={kind}:" not in details):
+            raise SigningError(f"missing Team ID or {kind} authority: {path.relative_to(app.parent)}")
+        if executable(path, app):
+            granted = run("codesign", "--display", "--entitlements", "-", "--xml", path)
+            start = granted.find("<?xml")
+            values = plistlib.loads(granted[start:].encode()) if start >= 0 else {}
+            if values.get(SANDBOX) is not True:
+                raise SigningError(f"Mach-O without the sandbox entitlement: {path.relative_to(app.parent)}")
+    run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
+
+
+def package(app, output, args, installer):
+    pkg = output / PACKAGE
+    if pkg.exists():
+        raise SigningError(f"refusing to overwrite package: {pkg}")
+    run("productbuild", "--component", app, "/Applications", "--sign", args.installer_identity,
+        "--keychain", args.keychain, pkg, timeout=900)
+    signature = run("pkgutil", "--check-signature", pkg)
+    if installer not in signature or f"({args.team_id})" not in signature:
+        raise SigningError("package signature does not show the installer identity")
+    return pkg
+
+
+def provenance():
+    ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    run_id, attempt = os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    if ci and (os.environ.get("GITHUB_REPOSITORY") != "hypeproof/hypeproof-studio"
+               or not re.fullmatch(r"[1-9][0-9]*", run_id) or not re.fullmatch(r"[1-9][0-9]*", attempt)):
+        raise SigningError("CI receipt requires the Studio repository and actual run identity")
+    return {"kind": "github-actions" if ci else "local",
+            "run_id": int(run_id) if ci else None, "run_attempt": int(attempt) if ci else None}
+
+
+def release(args):
+    validate_inputs(args)
+    app, output, evidence = Path(args.app).resolve(), Path(args.output).resolve(), Path(args.evidence).resolve()
+    if app.suffix != ".app" or not app.is_dir() or Path(args.app).is_symlink():
+        raise SigningError("an explicit existing .app directory is required")
+    if output.is_relative_to(app) or evidence.is_relative_to(app) or output == evidence:
+        raise SigningError("output and evidence must be distinct directories outside the app")
+    if not re.fullmatch(r"[a-f0-9]{40}", args.source_sha or ""):
+        raise SigningError("full source SHA required")
+    info = check_bundle(app, args)
+    profile = read_profile(args)
+    origin = provenance()
+    output.mkdir(parents=True, exist_ok=True)
+    evidence.mkdir(parents=True, exist_ok=True)
+    receipt_path = output / RECEIPT
+    if receipt_path.exists():
+        raise SigningError("immutable signing receipt already exists; use it, do not re-sign")
+    if any(evidence.iterdir()):
+        raise SigningError("nonempty evidence directory; use a new one")
+    with signing_keychain(args):
+        kind, installer = check_identities(args)
+        # Bundle mutations happen before the first signature, never after.
+        info["ElectronTeamID"] = args.team_id
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+        (app / "Contents/embedded.provisionprofile").write_bytes(Path(args.profile).read_bytes())
+        objects = code_objects(app)
+        main = sign_objects(app, objects, args, evidence)
+        verify(app, objects, args, kind)
+        pkg = None if args.development else package(app, output, args, installer)
+    receipt = {
+        "schema": SCHEMA, "repository": "hypeproof/hypeproof-studio", "platform": "darwin-arm64-mas",
+        "mode": "development" if args.development else "app-store",
+        "source_sha": args.source_sha, "team_id": args.team_id, "bundle_id": BUNDLE_ID,
+        "bundle_version": info["CFBundleShortVersionString"], "provenance": origin,
+        # No App Store upload lane exists yet; a later workflow decides eligibility.
+        "release_eligible": False,
+        "signing": {"type": kind, "certificate_sha1": args.identity.upper(), "sandbox": True,
+                    "installer_type": installer,
+                    "installer_certificate_sha1": None if args.development else args.installer_identity.upper()},
+        "profile": {"uuid": profile.get("UUID"), "name": profile.get("Name"),
+                    "sha256": sha256(Path(args.profile)),
+                    "expires": profile["ExpirationDate"].replace(tzinfo=timezone.utc).isoformat()},
+        "entitlements_sha256": {"app": sha256(main), "inherit": sha256(ENTITLEMENTS / "inherit.plist")},
+        "objects": [str(p.relative_to(app)) or "." for p in objects],
+        "app_tree_sha256": tree_hash(app),
+        "verification": {"codesign": True, "sandbox_every_executable": True,
+                         "package_signature": pkg is not None},
+        "artifact": None if pkg is None else {"name": pkg.name, "sha256": sha256(pkg),
+                                              "bytes": pkg.stat().st_size},
+    }
+    write_once(receipt_path, receipt)
+    print(json.dumps({"receipt": str(receipt_path), "artifact": receipt["artifact"], "mode": receipt["mode"]}))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=["release"])
+    parser.add_argument("--identity", default=os.environ.get("HPS_MAS_APP_SHA1"))
+    parser.add_argument("--installer-identity", default=os.environ.get("HPS_MAS_INSTALLER_SHA1"))
+    parser.add_argument("--team-id", default=os.environ.get("HPS_APPLE_TEAM_ID"))
+    parser.add_argument("--keychain", default=os.environ.get("HPS_MAS_SIGNING_KEYCHAIN"))
+    parser.add_argument("--profile", default=os.environ.get("HPS_MAS_PROFILE"))
+    parser.add_argument("--development", action="store_true",
+                        help="Apple Development identity and macOS App Development profile; no package")
+    parser.add_argument("--app")
+    parser.add_argument("--output", default="dist")
+    parser.add_argument("--evidence")
+    parser.add_argument("--source-sha", default=os.environ.get("BUILD_SOURCEVERSION"))
+    args = parser.parse_args()
+    try:
+        if not args.app or not args.evidence:
+            raise SigningError("release requires --app and --evidence")
+        release(args)
+    except (SigningError, OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print(f"macos-sign-mas: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
