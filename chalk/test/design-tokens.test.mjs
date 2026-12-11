@@ -139,3 +139,6 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     console.log(`PASS npm test registration: ${before.size} -> ${after.size} unique files (+1, -0)`);
   });
 }
+
+// The nine served-page style checks also run the real 320px layout regression.
+await import('./page-overflow-320.browser.mjs');
