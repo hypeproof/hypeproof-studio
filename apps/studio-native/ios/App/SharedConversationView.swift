@@ -570,9 +570,14 @@ struct SharedConversationView: View {
                             if model.cache.messages.last(where: { $0.role == "user" })?.id == message.id {
                                 HStack {
                                     Spacer()
-                                    Button("메시지 수정", systemImage: "pencil") {
+                                    Button {
                                         voice.stop(); model.startEdit(message.id); focused = true
+                                    } label: {
+                                        Label("메시지 수정", systemImage: "pencil")
+                                            .padding(.horizontal, 12).frame(minHeight: 44)
+                                            .contentShape(Rectangle())
                                     }
+                                    .buttonStyle(.plain)
                                     .disabled(!model.canEditMessage(message.id))
                                     .accessibilityIdentifier("editMessage")
                                 }

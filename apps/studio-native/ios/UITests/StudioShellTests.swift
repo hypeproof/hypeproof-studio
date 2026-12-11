@@ -607,9 +607,17 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(identifier: "sharedReply").allElementsBoundByIndex.map(\.label),
                        ["HP Studio의 답변. 답변1", "HP Studio의 답변. 답변2"])
         let edit = app.buttons["editMessage"]
-        enabled(edit); edit.tap()
+        enabled(edit)
+        let editFrame = try edit.snapshot().frame
+        XCTAssertGreaterThanOrEqual(editFrame.width, 44)
+        XCTAssertGreaterThanOrEqual(editFrame.height, 44)
+        XCTAssertTrue(edit.isHittable, "The last message's edit action must accept a real touch.")
+        // A single center tap must enter editing; never retry a missed action.
+        edit.tap()
         let input = field(app)
         XCTAssertEqual(input.value as? String, "질문2")
+        XCTAssertTrue(app.staticTexts["보낸 메시지 수정 중"].exists)
+        XCTAssertTrue(app.buttons["cancelMessageEdit"].exists)
         input.tap()
         input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "질문2".count))
         input.typeText("수정질문")
