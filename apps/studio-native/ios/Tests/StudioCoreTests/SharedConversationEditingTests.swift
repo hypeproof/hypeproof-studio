@@ -27,7 +27,7 @@ import XCTest
         func accept(_ request: SharedRequest) {
             sent.append(request)
             var completed = request; completed.status = "completed"
-            cache.request = completed; cache.requestFailure = nil
+            cache.request = completed
         }
     }
 
@@ -173,6 +173,43 @@ import XCTest
         XCTAssertEqual(reopened.draftText, "기존 초안")
         XCTAssertNil(reopened.cache.messageEdit)
         XCTAssertNil(reopened.error)
+    }
+
+    func testNetworkFailurePreservesEditedOutboxAndDraftInHelper() throws {
+        let store = Store(); store.cache.draft = "다음 질문"
+        var drafts = SharedConversationDrafts(cache: store.cache)
+        try drafts.startEdit("u2", save: store.save)
+        try drafts.editDraft("수정 질문", save: store.save)
+        try drafts.send(reflection: true, save: store.save)
+        let pending = try XCTUnwrap(drafts.cache.request)
+        let failure = URLError(.notConnectedToInternet)
+        try drafts.failed(pending, error: failure, reflection: true, save: store.save)
+        XCTAssertEqual(drafts.cache.request, pending)
+        XCTAssertEqual(drafts.cache.draft, "다음 질문")
+        XCTAssertNil(drafts.cache.messageEdit)
+        XCTAssertEqual(drafts.cache.requestFailure, failure.localizedDescription)
+    }
+
+    func testHistoryCannotClearEditRejectionOrRestoreOldRequest() async throws {
+        let store = Store(), model = store.model(), original = store.cache.messages
+        model.editDraft("다음 질문"); model.startEdit("u2"); model.editDraft("수정 질문")
+        _ = try XCTUnwrap(model.send())
+        let rejection = SyncFailure.http(400, "invalid_request")
+        do { try await model.retryFromUser { _ in throw rejection }; XCTFail("Expected rejection") }
+        catch { XCTAssertEqual(error.localizedDescription, rejection.localizedDescription) }
+        let payload: [String: Any] = ["state": ["id": "personal-reflection", "revision": 4,
+            "messages": try JSONSerialization.jsonObject(with: JSONEncoder().encode(original)),
+            "has_earlier": false, "turn": ["id": "u2", "text": "원래 질문", "status": "completed", "created_at": 3, "updated_at": 4]],
+            "opening": "질문", "hint": "힌트"]
+        let reflection = try JSONDecoder().decode(PersonalReflection.self, from: JSONSerialization.data(withJSONObject: payload))
+        for _ in 0..<2 {
+            try store.cache.applyReflection(reflection)
+            model.choose()
+            XCTAssertEqual(model.draftText, "다음 질문\n수정 질문")
+            XCTAssertEqual(model.error, rejection.localizedDescription)
+            XCTAssertNil(model.cache.request)
+            XCTAssertEqual(model.cache.messages.map(\.content), ["질문1", "답변1"])
+        }
     }
 
     func testHistoryRefreshCannotBringBackReplacedTurn() throws {
