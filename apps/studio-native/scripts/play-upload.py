@@ -19,8 +19,8 @@ Steps, each one call: token (JSON key only), edits.insert, edits.bundles.upload,
 edits.commit (edits.validate + edits.delete with --validate-only). At most 6 API calls per run,
 a declared cap. On any failure the open edit is deleted, so nothing half-done reaches Play.
 
-The production track is refused unless --allow-production is given: promotion to production is
-a deliberate step, not part of the automatic upload.
+Production tracks, including form-factor names such as wear:production, are refused unless
+--allow-production is given: promotion is a deliberate step, not part of the automatic upload.
 """
 import argparse
 import base64
@@ -106,9 +106,12 @@ def main():
     p.add_argument('--api', default=os.environ.get('PLAY_UPLOAD_API', API), help=argparse.SUPPRESS)
     a = p.parse_args()
 
-    if a.track == 'production' and not a.allow_production:
+    # Form-factor tracks use "<prefix>:<track>". Classify the track before reading
+    # credentials or creating an edit, including prefixes introduced in the future.
+    track_name = a.track.rsplit(':', 1)[-1]
+    if track_name == 'production' and not a.allow_production:
         raise SystemExit('FAIL: production is a deliberate promotion; pass --allow-production to upload there')
-    if a.track not in TRACKS_WITHOUT_FLAG and a.track != 'production':
+    if a.track not in TRACKS_WITHOUT_FLAG and track_name != 'production':
         print(f'note: custom track {a.track!r}', file=sys.stderr)
     aab = Path(a.aab)
     digest = hashlib.sha256(aab.read_bytes()).hexdigest()

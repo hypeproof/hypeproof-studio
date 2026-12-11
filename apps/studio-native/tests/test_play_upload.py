@@ -12,6 +12,10 @@ import threading
 import unittest
 
 SCRIPT = Path(__file__).parents[1] / "scripts/play-upload.py"
+PRODUCTION_TRACKS = (
+    "production", "wear:production", "automotive:production", "tv:production",
+    "android_xr:production", "google_play_games_pc:production", "future:production",
+)
 
 
 class FakePlay(http.server.BaseHTTPRequestHandler):
@@ -130,10 +134,42 @@ class PlayUpload(unittest.TestCase):
         self.assertEqual(FakePlay.calls, [])
 
     def test_production_needs_the_explicit_flag(self):
-        result = self.run_upload(track="production")
+        for track in PRODUCTION_TRACKS:
+            with self.subTest(track=track):
+                FakePlay.calls = []
+                result = self.run_upload(track=track)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("deliberate promotion", result.stderr)
+                self.assertEqual(FakePlay.calls, [])
+
+    def test_prefixed_production_is_refused_before_keyless_api_calls(self):
+        env = {**os.environ, "PLAY_UPLOAD_API": self.base, "PLAY_ACCESS_TOKEN": "wif-token"}
+        args = [sys.executable, str(SCRIPT), "--package", "com.example.app",
+                "--track", "wear:production", "--aab", str(self.aab),
+                "--access-token-env", "PLAY_ACCESS_TOKEN"]
+        result = subprocess.run(args, capture_output=True, text=True, env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("deliberate promotion", result.stderr)
         self.assertEqual(FakePlay.calls, [])
+
+    def test_explicit_flag_allows_production_including_form_factor_tracks(self):
+        for track in PRODUCTION_TRACKS:
+            with self.subTest(track=track):
+                FakePlay.calls = []
+                result = self.run_upload("--allow-production", track=track)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                updates = [json.loads(body) for method, _, _, body in FakePlay.calls if method == "PUT"]
+                self.assertEqual([update["track"] for update in updates], [track])
+                self.assertEqual(FakePlay.calls[-1][1].rsplit("/", 1)[-1], "edit-1:commit")
+
+    def test_testing_tracks_remain_available_without_production_flag(self):
+        for track in ("internal", "alpha", "beta", "wear:qa", "automotive:beta",
+                      "tv:school-pilot", "preproduction", "wear:preproduction"):
+            with self.subTest(track=track):
+                FakePlay.calls = []
+                result = self.run_upload(track=track)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(FakePlay.calls[-1][1].endswith(":commit"))
 
     def test_a_refused_track_update_deletes_the_edit_and_commits_nothing(self):
         FakePlay.fail_on = "/tracks/"
