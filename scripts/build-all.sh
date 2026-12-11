@@ -28,6 +28,7 @@ run_full() {
 
   echo "==> Phase 2.1: brand assets"
   bash scripts/install-brand-assets.sh
+  bash scripts/install-app-icon.sh
   (cd vscodium-base && bash icons/build_icons.sh)
 
   echo "==> Phase 1: fetch + prepare VS Code source"
@@ -54,6 +55,7 @@ run_full() {
 run_rebrand() {
   echo "==> Re-applying brand + product overrides (no source re-fetch)"
   bash scripts/install-brand-assets.sh
+  bash scripts/install-app-icon.sh
   (cd vscodium-base && bash icons/build_icons.sh)
   (cd vscodium-base && bash prepare_vscode.sh)
   (cd vscodium-base && bash ../scripts/apply-product-overrides.sh)

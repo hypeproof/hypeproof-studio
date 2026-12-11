@@ -2550,7 +2550,7 @@ The native implementation includes host event capture, separate observation API/
 and individual trial grants. [Executed laptop evidence](testing/studio-native-trial-results-2026-09-08.md) records results and remaining release gates. The profile stays hidden
 from public issuance until the applicable gates are satisfied.
 
-> **Spec version:** v0.3.3
+> **Spec version:** v0.3.4
 > **Last reviewed:** 2026-08-19
 > **Live tracker:** [epic #200](https://github.com/hypeproof/hypeproof-studio/issues/200)
 > **Philosophy anchor:** [docs/seven-assets.md](./seven-assets.md) — 7 AI Native Assets; chat-panel features follow [METAPLAN §4.5](../METAPLAN.md).
@@ -2766,6 +2766,7 @@ Instructor-mode credential isolation (#1298): changing the saved issuer clears t
 | REQ-J3 | Data folder = `~/Library/Application Support/HypeProof Studio/` | 첫 실행 후 디렉토리 존재 | M (`scripts/verify-branding.sh`) |
 | REQ-J4 | "VSCodium" 잔존 문자열 없음 (About attribution 외) | `grep -ri "VSCodium\|codium" Resources \| grep -v -i "license\|notice\|attribution\|third-party"` 결과 0 | M (`scripts/verify-branding.sh`) |
 | REQ-J5 | 빌트인 확장 자동 활성 | `onStartupFinished` 시 activity bar 에 hypeproof-chat container 노출 | E |
+| REQ-J6 | App icon = the HP Studio icon (2026-12-11 logo) on every platform build | The committed icons in `assets/app-icon/` reach the build: `scripts/stamp-mac-icon.sh` (from `stamp-mac-app.sh`, full build and repack) writes the file the bundle's `CFBundleIconFile` names; check 10 of `verify-branding.sh` fails unless that file is byte-identical to `assets/app-icon/hp-studio.icns`. The icons live outside `assets/brand/`, so the Mac base key is unchanged and the next release can still repack. `scripts/install-app-icon.sh` fills `darwin/code.icns`, `win32/code.ico`, `linux/code.png` and `server/*` before `build_icons.sh` in `build-all.sh`; the Windows workflow does not call it yet, so a Windows build still ships the old icon. Not covered: the Windows tile and installer bitmaps that `build_icons.sh` derives from the brand SVG, and the in-app SVG mark | U (`scripts/test/app-icon.test.mjs`) + M (`scripts/verify-branding.sh`) |
 
 ## K. Settings & config
 

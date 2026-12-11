@@ -16,6 +16,8 @@
 
 set -uo pipefail
 
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
 APP="${1:-vscodium-base/VSCode-darwin-arm64/HypeProof Studio.app}"
 
 if [[ ! -d "$APP" ]]; then
@@ -271,17 +273,15 @@ if [[ -n "$PJSON" ]]; then
   fi
 fi
 
-# 10. Icon is HPS (Mac .icns)
-ICNS="$APP/Contents/Resources/Code.icns"
-[[ -f "$ICNS" ]] || ICNS=$(find "$APP/Contents/Resources" -name "*.icns" -maxdepth 1 | head -1)
-if [[ -f "$ICNS" ]]; then
-  ICNS_SIZE=$(stat -f %z "$ICNS")
-  # HPS .icns is ~351KB; VSCodium's is ~640KB. Rough check.
-  if [[ "$ICNS_SIZE" -lt 500000 && "$ICNS_SIZE" -gt 50000 ]]; then
-    ok "App icon looks like HPS (size $ICNS_SIZE bytes)"
-  else
-    warn "App icon size $ICNS_SIZE bytes — may be VSCodium fallback. Inspect manually."
-  fi
+# 10. Icon is the HP Studio app icon: the bundle's CFBundleIconFile is byte-identical to
+# assets/app-icon/hp-studio.icns (scripts/stamp-mac-icon.sh writes it on both Mac paths).
+ICON_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "$APP/Contents/Info.plist" 2>/dev/null || echo "Code.icns")
+[[ "$ICON_NAME" == *.icns ]] || ICON_NAME="$ICON_NAME.icns"
+ICNS="$APP/Contents/Resources/$ICON_NAME"
+if [[ -f "$ICNS" ]] && cmp -s "$ICNS" "$REPO_ROOT/assets/app-icon/hp-studio.icns"; then
+  ok "App icon is the HP Studio icon ($ICON_NAME)"
+else
+  bad "App icon $ICON_NAME is not assets/app-icon/hp-studio.icns (run scripts/stamp-mac-icon.sh)"
 fi
 
 # 11. Webview inline-script CSP hash (#898). `pre/index.html` carries the SHA-256

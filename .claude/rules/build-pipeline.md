@@ -69,6 +69,8 @@ Discovered during Phase 1: missing any of these causes silent or confusing failu
 
 **Current state:** the fork (`jayleekr/vscodium@hps/main`) ships **pre-generated HypeProof-branded platform icons committed under `src/stable/resources/{darwin,win32,linux,server}/`** (`code.icns`, `code.ico`, `code.png`, `favicon.ico` — the "HP" logo, committed in the brand-assets commit). So `build_icons.sh`'s existence checks short-circuit both the darwin rasterize and the Linux/Win/server download paths, and **neither `build-mac.yml` nor `build-windows.yml` runs `generate-platform-icons.sh`** — branding is already correct from the committed icons. This is why CI needs no `rsvg-convert`/ImageMagick for icons.
 
+**HP Studio app icon (2026-12-11, REQ-J6):** `stamp-mac-app.sh` calls `scripts/stamp-mac-icon.sh`, so both Mac paths (full build and repack of an older cached base) ship `assets/app-icon/hp-studio.icns`. `scripts/install-app-icon.sh` copies `assets/app-icon/` over the committed fork icons before `build_icons.sh` in `build-all.sh`; `build-windows.yml` does not call it yet, so Windows still ships the old icon. To change the app icon, replace the files in `assets/app-icon/`; do not edit the fork copies.
+
 `scripts/generate-platform-icons.sh` is now a **refresh tool**: run it (after `install-brand-assets.sh`, before `build_icons.sh`) only when the brand SVG changes and you need to regenerate + re-commit the platform rasters. It requires `rsvg-convert` (librsvg) + ImageMagick locally. It is no longer a required build step.
 
 ## Common failure modes (from real Phase 1 run)
