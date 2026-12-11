@@ -41,6 +41,7 @@
   "HPStudioUITests/StudioJourneyTests/testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords": 66.0,
   "HPStudioUITests/StudioJourneyTests/testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch": 51.5,
   "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard": 40.0,
+  "HPStudioUITests/StudioJourneyTests/testCoachReplyMarkdownInConversationAndSavedHistory": 40.0,
   "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu": 19.8,
   "HPStudioUITests/StudioJourneyTests/testMemberInboxKeepsDraftAndReconcilesUncertainChoiceWithoutResend": 72.9,
   "HPStudioUITests/StudioJourneyTests/testOrdinaryAccountDoesNotShowMemberApprovalEntry": 21.2,
