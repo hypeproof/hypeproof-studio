@@ -9,14 +9,14 @@ import { build } from 'esbuild';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
+const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';export * from './src/distribution.ts';export * from './src/passPurchase.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 
 const SERVICE = 'https://service.test/v1', SITE = 'https://site.test';
 const ID = 'ord_' + 'a'.repeat(32), SECRET = 'b'.repeat(64), KEY = 'hypeproofChat.pendingPurchase';
 const profile = { activity_kind: 'trial', profile_id: 'adult', display_name: 'Adult practice', ux: { coach: { naming_mode: 'fixed', fallback_name: 'Coach' } }, welcome: {}, series_index: 1, series_total: 5 };
 const catalogue = { products: [{ id: 'pass-30d', label: '30일 이용권', amount: 50000, currency: 'KRW', duration_hours: 720, request_limit: 600 }] };
 
-function harness({ saved, settings = {}, accounts, seat = profile, funnelEmit } = {}) {
+function harness({ saved, settings = {}, accounts, seat = profile, funnelEmit, distribution = 'direct' } = {}) {
   const world = { secrets: new Map(saved ? [[KEY, JSON.stringify(saved)]] : []), events: [], states: [], opened: [], calls: [], funnel: [], service: SERVICE, site: SITE,
     products: 200, catalogue, offer: null, checkout: `${SITE}/studio/checkout?order=${ID}`, poll: 'pending', claims: [], profileStatus: 200, timers: 0, ...settings };
   const ctx = { workspaceState: { keys: () => [], get: (_k, d) => d, update: async () => {} },
@@ -45,12 +45,13 @@ function harness({ saved, settings = {}, accounts, seat = profile, funnelEmit } 
     return json(404, {});
   };
   const module = { exports: {} };
-  vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), console, Buffer, AbortSignal, URL, process, TextEncoder, fetch, Date, JSON,
+  vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), console, Buffer, AbortSignal, URL, process, TextEncoder, fetch, Date, JSON, structuredClone,
     setTimeout: () => { world.timers++; return world.timers; }, clearTimeout: () => {} });
+  module.exports.configureDistribution(distribution);
   const page = new module.exports.StartPage(ctx, chat, async (_p, commit) => { await commit(); return false; }, undefined, accounts);
   page.panel = { webview: { postMessage: async msg => world.states.push(msg) } };
   const view = () => world.states.at(-1).state.purchase;
-  return { world, page, view };
+  return { world, page, view, api: module.exports };
 }
 const leaked = (world, ...values) => values.some(v => JSON.stringify(world.states).includes(v));
 const CODE = 'issued-code-' + 'c'.repeat(40);
@@ -215,4 +216,34 @@ const SAVED = () => ({ id: ID, secret: SECRET, productId: 'pass-30d', label: '30
   assert.equal(again.world.opened.length, 0);
   assert.equal(again.world.calls.filter(c => c.path.startsWith('/v1/purchase')).length, 0, 'no catalogue read and no order');
   console.log('PASS trial expiry on the start page: kept files, no pass named, nothing opened');
+}
+
+// Every legacy recovery entry must preserve the order without polling, claiming or opening checkout.
+for (const accountOwned of [false, true]) for (const claimed of [false, true]) {
+  let activations = 0;
+  const saved = { ...SAVED(), accountOwned, claimed };
+  const accounts = { view: () => ({ status: 'signedIn', passes: [] }), refreshView: async () => {},
+    activate: async () => { activations++; throw Error('MAS activation reached'); } };
+  const { world, page, api } = harness({ saved, accounts, distribution: 'mas' });
+  const original = world.secrets.get(KEY);
+  await page.resumePurchase();
+  assert.equal(page.order, undefined, 'startup does not restore an actionable order');
+  assert.equal(await page.purchaseReturned(ID), false, 'a checkout URI cannot resume recovery');
+  // Even a previously held order or direct host invocation must be inert.
+  page.order = saved; page.purchaseStage = 'waiting';
+  page.schedulePurchasePoll(0);
+  world.poll = 'paid';
+  await page.purchaseTick();
+  await page.claimPurchase(saved);
+  for (const type of ['purchaseRetry', 'purchaseReopen', 'purchaseCancel', 'purchaseHide']) await page.handlePurchase({ type });
+  assert.equal(await api.pollOrder(saved), null);
+  for (const reissue of [false, true]) assert.equal((await api.claimSeat(saved, reissue)).reason, 'distribution');
+  assert.equal((await api.claimWithRecovery(saved)).reason, 'distribution');
+  assert.equal(activations, 0);
+  assert.equal(world.calls.filter(c => c.path.startsWith('/v1/purchase')).length, 0);
+  assert.equal(world.opened.length, 0);
+  assert.equal(world.timers, 0);
+  assert.equal(world.secrets.get(KEY), original, 'paid order is retained byte-for-byte');
+  assert.equal(world.secrets.has('hypeproofChat.workshopToken'), false);
+  console.log(`PASS MAS recovery accountOwned=${accountOwned} claimed=${claimed}: no poll, claim, reissue or deletion`);
 }

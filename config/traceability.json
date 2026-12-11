@@ -1911,6 +1911,15 @@
       ],
       "sources": [
         {
+          "path": "extensions/hypeproof-chat/test/account-session.smoke.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/account-runtime.smoke.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/start-page-purchase.smoke.mjs"
+        },
+        {
           "path": "extensions/hypeproof-chat/test/mas-distribution.test.mjs"
         },
         {
@@ -1930,6 +1939,15 @@
         "ST-TEST-MAS-DISTRIBUTION"
       ],
       "sources": [
+        {
+          "path": "extensions/hypeproof-chat/src/accountSession.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/passPurchase.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/startPage.ts"
+        },
         {
           "path": "extensions/hypeproof-chat/src/distribution.ts"
         },

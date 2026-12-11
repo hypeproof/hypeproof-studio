@@ -65,7 +65,7 @@ export type MasSurface = "update" | "store" | "purchase" | "code" | "publish";
 export const MAS_REFUSAL: Readonly<Record<MasSurface, string>> = {
   update: "App Store에서 받은 앱은 App Store에서 업데이트해요.",
   store: "App Store 버전에서는 스킬 스토어를 쓸 수 없어요.",
-  purchase: "App Store 버전에서는 이용권을 살 수 없어요.",
+  purchase: "App Store 버전에서는 이용권을 구매하거나 활성화할 수 없어요.",
   code: "App Store 버전에서는 코드 대신 계정으로 로그인해요.",
   publish: "App Store 버전에서는 인터넷에 올리기를 쓸 수 없어요.",
 };
@@ -77,7 +77,7 @@ export function masRefusal(surface: MasSurface, d: Distribution = current): stri
 
 /**
  * Start-page webview messages a MAS build refuses. `connectCourse` is refused only from the
- * webview (a typed code); the host's own calls after a free claim or an account activation do not
+ * webview (a typed code); the host's own calls after a free claim do not
  * pass through this filter. Cancelling or hiding a legacy order stays reachable.
  */
 const START_MESSAGE_SURFACE: Readonly<Record<string, MasSurface>> = {
@@ -128,5 +128,7 @@ export const MAS_GATES = [
   "chatPanelProvider / PublishSession: curriculum publish messages, reads and writes refuse on MAS",
   "skillStorePanel commands → refused",
   "startPage: no purchase, store, GitHub, update or code entry in the state; webview messages refused",
+  "AccountSession.activate / resolvePass: no activation, renewal or cached pass credentials",
+  "startPage / passPurchase: no automatic grant entry, saved-order polling, claim or reissue; saved orders retained",
   "workPower.nativePowerCommand → none (no caffeinate child)",
 ] as const;
