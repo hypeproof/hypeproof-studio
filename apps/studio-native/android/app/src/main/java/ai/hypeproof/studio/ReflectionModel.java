@@ -53,6 +53,8 @@ final class ReflectionModel {
     ReflectionState state;
     boolean busy,signing,readOnly,brokenCredentials,guestReadOnly,stoppingResponse;
     String draft="",guestDraft="",error="",notice="";
+    /** A refused re-ask's message, kept on screen through the read that follows it. */
+    private String keptError="";
     ReflectionModel(Store store,NativeDeviceSignIn auth,NativeDeviceSignIn.Transport http,ExecutorService worker,Consumer<Runnable> ui,Runnable changed){this.store=store;this.auth=auth;this.http=http;this.worker=worker;this.ui=ui;this.changed=changed;}
     void restore(){
         try{guestDraft=store.loadGuestDraft();draft=guestDraft;}
@@ -196,6 +198,12 @@ final class ReflectionModel {
     void suspendQueuedSend(){
         if(queuedSend!=null){queuedSend=null;notice="전송을 시작하지 않았어요. 글은 기기에 남아 있어요.";changed.run();}
     }
+    /** Ask the last coach reply again: the same question goes out under a new id and its reply replaces the shown one. */
+    boolean regenerate(){
+        if(closed||busy||state==null||readOnly||!state.canRegenerate())return false;
+        if(!save(ReflectionState::regenerate)){changed.run();return false;}
+        retry();return true;
+    }
     void retry(){authorized(()->{
         if(state==null||!state.status().equals("local"))return;
         try{request("/me/reflection/turns",state.submission(),true);}catch(Exception e){error="전송할 기록을 확인하지 못했어요.";changed.run();}
@@ -281,7 +289,7 @@ final class ReflectionModel {
     });}
     private void request(String path,Map<String,String> body,boolean sending){
         if(closed||busy||credentials==null)return;
-        NativeDeviceSignIn.Credentials current=credentials;busy=true;refreshing=body==null&&path.equals("/me/reflection");long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error="";
+        NativeDeviceSignIn.Credentials current=credentials;busy=true;refreshing=body==null&&path.equals("/me/reflection");long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error=keptError;keptError="";
         final ResponseFlight flight=sending?new ResponseFlight(current,operation,state.request):null;
         responseFlight=flight;changed.run();
         worker.execute(()->{
@@ -311,9 +319,14 @@ final class ReflectionModel {
                     String code=String.valueOf(result.body().get("error"));
                     if(sending&&Set.of("reflection_changed","reflection_busy","invalid_reflection_turn").contains(code)){
                         // The server rejected this ID before dispatch. Preserve its words as a draft.
-                        save(next->{if(next.status().equals("local")){String submitted=next.request.getString("text");if(!next.draft.isEmpty()&&!next.draft.equals(submitted))throw new Exception("preserve_both");next.draft=submitted;next.request=null;}});
+                        save(next->{if(next.status().equals("local")&&next.regen!=null&&next.regen.optString("id").equals(next.request.optString("id"))){next.request=null;next.regen=null;}else if(next.status().equals("local")){String submitted=next.request.getString("text");if(!next.draft.isEmpty()&&!next.draft.equals(submitted))throw new Exception("preserve_both");next.draft=submitted;next.request=null;}});
                     }
-                    if(!sending||rememberAdmission(flight,result))error=responseError(result);
+                    boolean refusedReask=sending&&result.status()>=400&&result.status()<500&&state!=null&&state.regenerating()&&state.status().equals("local");
+                    if(refusedReask){
+                        error=responseError(result);
+                        // A refused re-ask may still be recorded by the service; read it so the next try uses its revision.
+                        if(save(ReflectionState::regenerateFailed)){keptError=error;refresh();}
+                    }else if(!sending||rememberAdmission(flight,result))error=responseError(result);
                     changed.run();return;
                 }
                 try{

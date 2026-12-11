@@ -25,6 +25,14 @@ import java.util.concurrent.*;
 public final class QuestionActivity extends Activity {
     // Instrumentation may install a fixture only inside a debug app process; no Intent override.
     static NativeDeviceSignIn.Transport testTransport;
+    static NativeTendencies.Wire testTendencies;
+    static NativeMemory.Wire testMemory;
+    private NativeMemory memory;
+    private AlertDialog memoryDialog;
+    private LinearLayout memoryContent;
+    private NativeTendencies tendencies;
+    private AlertDialog tendenciesDialog;
+    private LinearLayout tendenciesContent;
     // Fixture journeys pre-grant the AI provider consent unless a test asks for the prompt (as on iPhone).
     static boolean testRequireAIConsent;
     static ProductReport.Sender testReportSender;
@@ -60,7 +68,7 @@ public final class QuestionActivity extends Activity {
     private LinearLayout root,messages,actions,guestRestoreActions,voiceActions,body;
     private EditText composer;
     private TextView heading,hint,status,voiceStatus,voiceHint;
-    private Button send,latest,guestRestore;
+    private Button send,latest,guestRestore,regenerate;
     private ConversationScroll timeline;
     private ImageButton dictate,talk,voiceStop;
     private String shownAccount,transcriptKey="",voicePrefix="",voiceTurn;
@@ -81,6 +89,8 @@ public final class QuestionActivity extends Activity {
         model=new ReflectionModel(storage,new NativeDeviceSignIn(target,http,NativeDeviceSignIn.MONOTONIC),http,worker,r->handler.post(r),this::update);
         experience=new NativeProductExperience(()->model.credentials,http,experienceWorker,r->handler.post(r),storage,()->{renderExperience();if(team!=null)team.startAvailabilityChanged();});
         model.observed=experience::record;
+        tendencies=new NativeTendencies(()->model.credentials,BuildConfig.DEBUG&&testTendencies!=null?testTendencies:new DeviceSignInHttp(target,deadlines)::tendencies,worker,r->handler.post(r),this::renderTendencies);
+        memory=new NativeMemory(()->model.credentials,BuildConfig.DEBUG&&testMemory!=null?testMemory:new DeviceSignInHttp(target,deadlines)::memory,worker,r->handler.post(r),this::renderMemory);
         DeviceSignInHttp pushHttp=new DeviceSignInHttp(target,deadlines);
         push=new NativePush(()->model.credentials,pushHttp::push,storage,pushWorker,r->handler.post(r),()->{if(pushStatus!=null)pushStatus.setText(push.status);});
         voice=new NativeVoice(this,new NativeVoice.Host(){
@@ -114,9 +124,9 @@ public final class QuestionActivity extends Activity {
     @Override protected void onStart(){super.onStart();visible=true;handler.removeCallbacks(poll);pollDueAt=SystemClock.uptimeMillis();handler.post(poll);}
     @Override protected void onResume(){super.onResume();foreground=true;if(voice!=null)voice.resumePermission();StudioMessagingService.attach(pushListener);resumePush();consumePush(getIntent());}
     @Override protected void onPause(){foreground=false;if(model!=null)model.suspendQueuedSend();if(voice!=null&&voice.session.phase()!=VoiceSession.Phase.PERMISSION)stopVoice();super.onPause();}
-    @Override protected void onStop(){visible=false;StudioMessagingService.detach(pushListener);handler.removeCallbacks(poll);pollDueAt=0;stopVoice();if(teamDialog!=null)teamDialog.dismiss();if(experienceDialog!=null)experienceDialog.dismiss();super.onStop();}
+    @Override protected void onStop(){visible=false;StudioMessagingService.detach(pushListener);handler.removeCallbacks(poll);pollDueAt=0;stopVoice();if(teamDialog!=null)teamDialog.dismiss();if(experienceDialog!=null)experienceDialog.dismiss();if(tendenciesDialog!=null)tendenciesDialog.dismiss();if(memoryDialog!=null)memoryDialog.dismiss();super.onStop();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(model!=null){out.putString("draftAccount",model.account());out.putString("draft",model.draft);Bundle drafts=new Bundle();for(var entry:model.unsavedDrafts.entrySet())drafts.putString(entry.getKey(),entry.getValue());out.putBundle("unsavedDrafts",drafts);}}
-    @Override protected void onDestroy(){if(push!=null)push.invalidate();pushWorker.shutdown();reportWorker.shutdown();if(experience!=null)experience.invalidate();experienceWorker.shutdown();if(team!=null)team.invalidate();if(model!=null)model.close();if(voice!=null)voice.close();handler.removeCallbacks(poll);worker.shutdown();deadlines.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){if(push!=null)push.invalidate();pushWorker.shutdown();reportWorker.shutdown();if(experience!=null)experience.invalidate();if(tendencies!=null)tendencies.invalidate();if(memory!=null)memory.invalidate();experienceWorker.shutdown();if(team!=null)team.invalidate();if(model!=null)model.close();if(voice!=null)voice.close();handler.removeCallbacks(poll);worker.shutdown();deadlines.shutdown();super.onDestroy();}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==NativeVoice.PERMISSION_REQUEST)voice.permission(grants);if(request==PUSH_PERMISSION){if(push.accepts(pushPermission)){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)resumePush();else disablePush();}pushPermission=null;}}
     private LinearLayout column(){LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);return c;}
     private TextView text(String value,int size,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(ink);t.setPadding(0,dp(6),0,dp(8));if(bold)t.setTypeface(null,Typeface.BOLD);return t;}
@@ -184,6 +194,8 @@ public final class QuestionActivity extends Activity {
         if(isDestroyed()||model==null)return;
         if(team!=null&&!NativeTeamModel.same(teamIdentity,model.credentials)){
             if(push!=null)push.invalidate();
+            tendencies.invalidate();if(tendenciesDialog!=null)tendenciesDialog.dismiss();
+            memory.invalidate();if(memoryDialog!=null)memoryDialog.dismiss();
             experience.invalidate();if(experienceDialog!=null)experienceDialog.dismiss();team.invalidate();if(teamDialog!=null)teamDialog.dismiss();teamIdentity=model.credentials;
             if(teamIdentity!=null){team.profile(teamIdentity);experience.refresh(teamIdentity);}
         }
@@ -194,19 +206,23 @@ public final class QuestionActivity extends Activity {
         timeline.beforeContentChange();
         ReflectionState s=model.state;heading.setText(s==null?ReflectionState.OPENING:s.opening);hint.setText(s==null?"로그인 전에는 이 기기에만 저장돼요.":s.hint);
         body.setGravity(Gravity.TOP);heading.setVisibility(s!=null&&s.messages.length()>0?View.GONE:View.VISIBLE);hint.setVisibility(composer.hasFocus()||(s!=null&&s.messages.length()>0)?View.GONE:View.VISIBLE);
-        String key=s==null?"signed-out":s.messages.toString()+String.valueOf(s.request)+s.earlier;
+        String key=s==null?"signed-out":s.messages.toString()+String.valueOf(s.request)+s.earlier+s.hidden+s.regen+s.kept;
         if(!key.equals(transcriptKey)){
-            transcriptKey=key;messages.removeAllViews();
+            transcriptKey=key;messages.removeAllViews();regenerate=null;
             try{
                 if(s!=null){
                     if(s.earlier)messages.addView(text("최근 대화를 보여주고 있어요.",12,false));
-                    boolean requestShown=false;
-                    for(int i=0;i<s.messages.length();i++){JSONObject m=s.messages.getJSONObject(i);boolean user=m.getString("role").equals("user");addMessage(user?"나의 생각":"함께 생각하기",m.getString("content"),m.getString("id"));if(user&&s.request!=null&&m.getString("id").equals(s.request.optString("id"))&&m.getString("content").equals(s.request.optString("text")))requestShown=true;}
+                    // A re-ask repeats the question the person already sees, so it is never a second bubble.
+                    boolean requestShown=s.regen!=null&&s.request!=null&&s.regen.optString("id").equals(s.request.optString("id"));
+                    JSONArray shownMessages=s.visibleMessages();boolean canRegenerate=s.canRegenerate();
+                    for(int i=0;i<shownMessages.length();i++){JSONObject m=shownMessages.getJSONObject(i);boolean user=m.getString("role").equals("user");LinearLayout box=addMessage(user?"나의 생각":"함께 생각하기",m.getString("content"),m.getString("id"));if(user&&s.request!=null&&m.getString("id").equals(s.request.optString("id"))&&m.getString("content").equals(s.request.optString("text")))requestShown=true;
+                        if(canRegenerate&&i==shownMessages.length()-1){regenerate=button("다시 답하기",()->{stopVoice();withAIConsent(()->{if(model.regenerate())timeline.showLatest();});});regenerate.setId(R.id.regenerate);box.addView(regenerate);}}
                     if(!requestShown&&(s.status().equals("local")||s.status().equals("failed")))addMessage(s.status().equals("local")?"전송 확인이 필요한 내 생각":"나의 생각",s.request.getString("text"),s.request.getString("id"));
-                    if(s.request!=null&&!s.outstanding()&&!s.status().equals("completed"))messages.addView(text("이 답변은 완료되지 않았어요. 이전 글은 남아 있어요.",13,false));
+                    if(s.request!=null&&!s.outstanding()&&!s.status().equals("completed")&&!s.regenerating())messages.addView(text("이 답변은 완료되지 않았어요. 이전 글은 남아 있어요.",13,false));
                 }
             }catch(Exception e){model.error="대화를 표시하지 못했어요. 원본은 보존돼요.";}
         }
+        if(regenerate!=null)regenerate.setEnabled(!model.busy&&!model.readOnly&&!model.brokenCredentials&&!(model.state!=null&&model.state.outstanding()));
         if(!composer.getText().toString().equals(model.draft)){editing=true;composer.setText(model.draft);composer.setSelection(composer.length());editing=false;}
         boolean capturing=voice!=null&&(voice.session.phase()==VoiceSession.Phase.LISTENING||voice.session.phase()==VoiceSession.Phase.PERMISSION);
         composer.setEnabled(!model.readOnly&&(s!=null||!model.guestReadOnly)&&!capturing);send.setText(s==null?"로그인":"보내기");send.setEnabled(canActivatePrimary());
@@ -221,7 +237,7 @@ public final class QuestionActivity extends Activity {
         }else if(s.status().equals("local")&&!model.busy){
             LinearLayout row=new LinearLayout(this);row.addView(button("먼저 대화 확인",model::refresh),new LinearLayout.LayoutParams(0,-2,1));row.addView(button("같은 요청 다시 확인",model::retry),new LinearLayout.LayoutParams(0,-2,1));actions.addView(row);
         }
-        if(s!=null&&s.status().equals("failed")){
+        if(s!=null&&s.status().equals("failed")&&!s.regenerating()){
             Button restore=button("입력란에 가져오기",()->{stopVoice();if(model.restoreFailedDraft())composer.requestFocus();});
             restore.setEnabled(model.canRestoreFailedDraft());actions.addView(restore);
             if(!model.draft.isEmpty())actions.addView(text("작성 중인 글을 먼저 확인해 주세요. 보낸 이야기는 그대로 남아 있어요.",13,false));
@@ -302,6 +318,39 @@ public final class QuestionActivity extends Activity {
         if(model.credentials==null||model.busy)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);experienceContent=column();experienceContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(experienceContent);
         experienceDialog=new AlertDialog.Builder(this).setTitle("사용 경험 공유").setView(scroll).setNegativeButton("닫기",null).create();experienceDialog.setOnDismissListener(d->{experienceDialog=null;experienceContent=null;});experienceDialog.show();renderExperience();model.withCurrentAccount(experience::refresh);
     }
+    private void openTendencies(){
+        if(model.credentials==null||model.busy)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);tendenciesContent=column();tendenciesContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(tendenciesContent);
+        tendenciesDialog=new AlertDialog.Builder(this).setTitle("Studio가 배운 나의 대화 방식").setView(scroll).setNegativeButton("닫기",null).create();tendenciesDialog.setOnDismissListener(d->{tendenciesDialog=null;tendenciesContent=null;});tendenciesDialog.show();renderTendencies();tendencies.refresh(model.credentials);
+    }
+    private void renderTendencies(){
+        if(tendenciesDialog==null||tendenciesContent==null||!tendenciesDialog.isShowing())return;tendenciesContent.removeAllViews();
+        for(NativeTendencies.Item item:tendencies.items)tendenciesContent.addView(text(item.label()+": "+item.value(),16,false));
+        if(tendencies.loading)tendenciesContent.addView(text("불러오고 있어요.",14,false));
+        if(!tendencies.status.isEmpty())tendenciesContent.addView(text(tendencies.status,15,true));
+        boolean idle=!tendencies.loading&&!tendencies.writing;
+        Button learning=button(tendencies.learningOff?"배우기 다시 켜기":"배우기 멈추기",()->tendencies.setLearning(model.credentials,tendencies.learningOff));learning.setEnabled(idle);tendenciesContent.addView(learning);
+        Button erase=button("모두 지우기",()->new AlertDialog.Builder(this).setTitle("모두 지우기").setMessage("Studio가 배운 나의 대화 방식을 모두 지워요. 지운 뒤에는 되돌릴 수 없어요.").setNegativeButton("취소",null).setPositiveButton("지우기",(d,w)->tendencies.deleteAll(model.credentials)).show());erase.setEnabled(idle);tendenciesContent.addView(erase);
+        Button again=button("다시 확인",()->tendencies.refresh(model.credentials));again.setEnabled(idle);tendenciesContent.addView(again);
+    }
+    private void openMemory(){
+        if(model.credentials==null||model.busy)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);memoryContent=column();memoryContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(memoryContent);
+        memory.invalidate();AlertDialog shown=new AlertDialog.Builder(this).setTitle("Studio가 기억하는 나").setView(scroll).setNegativeButton("닫기",null).create();memoryDialog=shown;
+        shown.setOnDismissListener(d->{if(memoryDialog!=shown)return;memoryDialog=null;memoryContent=null;memory.invalidate();});shown.show();renderMemory();memory.refresh(model.credentials);
+    }
+    private void renderMemory(){
+        if(memoryDialog==null||memoryContent==null||!memoryDialog.isShowing())return;memoryContent.removeAllViews();
+        boolean idle=!memory.loading&&!memory.writing;
+        for(NativeMemory.Item item:memory.items){
+            memoryContent.addView(text("내가 한 말",13,true));memoryContent.addView(text(item.said(),16,false));
+            if(!item.interpretation().isEmpty()){memoryContent.addView(text("Studio의 해석",13,true));memoryContent.addView(text(item.interpretation(),16,false));}
+            Button one=button("이 항목 지우기",()->memory.deleteItem(model.credentials,item.id()));one.setContentDescription("지우기: "+item.said());one.setEnabled(idle);memoryContent.addView(one);
+        }
+        if(memory.loading)memoryContent.addView(text("불러오고 있어요.",14,false));
+        if(!memory.status.isEmpty())memoryContent.addView(text(memory.status,15,true));
+        Button pause=button(memory.enabled?"기억하기 멈추기":"기억하기 다시 켜기",()->memory.setEnabled(model.credentials,!memory.enabled));pause.setEnabled(idle);memoryContent.addView(pause);
+        Button erase=button("모두 지우기",()->new AlertDialog.Builder(this).setTitle("모두 지우기").setMessage("Studio가 기억하는 내용을 모두 지워요. 지운 뒤에는 되돌릴 수 없어요.").setNegativeButton("취소",null).setPositiveButton("지우기",(d,w)->memory.deleteAll(model.credentials)).show());erase.setEnabled(idle);memoryContent.addView(erase);
+        Button again=button("다시 확인",()->memory.refresh(model.credentials));again.setEnabled(idle);memoryContent.addView(again);
+    }
     private void renderExperience(){
         if(experienceDialog==null||experienceContent==null||!experienceDialog.isShowing())return;experienceContent.removeAllViews();
         experienceContent.addView(text(experience.granted?"사용 경험 공유 켜짐":"사용 경험을 공유하지 않아요",16,true));
@@ -361,13 +410,17 @@ public final class QuestionActivity extends Activity {
         }
         Button refresh=button("새로고침",()->model.withCurrentAccount(c->{if(approvalDialog)team.approvals(c);else team.questions(c);}));refresh.setEnabled(!team.busy&&!model.busy);teamContent.addView(refresh);
     }
-    private void addMessage(String label,String value,String id){
+    private LinearLayout addMessage(String label,String value,String id){
         boolean user=label.equals("나의 생각")||label.equals("전송 확인이 필요한 내 생각");
         LinearLayout box=column();box.setTag(java.util.Arrays.asList(user?"user":"assistant",id,user?value:""));box.setPadding(user?dp(16):0,dp(4),user?dp(16):0,dp(4));
         if(user){GradientDrawable bg=new GradientDrawable();bg.setColor(card);bg.setCornerRadius(dp(16));box.setBackground(bg);}
         TextView t=text(value,17,false);t.setLineSpacing(dp(4),1);t.setTextIsSelectable(true);t.setContentDescription(label+": "+value);box.addView(t);
-        if(!user){t.setOnLongClickListener(v->{replyActions(value);return true;});androidx.core.view.ViewCompat.addAccessibilityAction(t,"이 답변 신고",(v,args)->{openReport(ProductReport.aiReplyDraft(value));return true;});}
-        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(user?-2:-1,-2);params.gravity=user?Gravity.END:Gravity.START;params.bottomMargin=dp(20);if(user)params.leftMargin=dp(24);messages.addView(box,params);
+        if(!user){
+            // Long press selects text (Foundry); the selection toolbar also offers 이 답변 신고 next to 복사 (Play AI-content policy).
+            t.setCustomSelectionActionModeCallback(reportInSelection(value));
+            androidx.core.view.ViewCompat.addAccessibilityAction(t,"이 답변 신고",(v,args)->{openReport(ProductReport.aiReplyDraft(value));return true;});
+        }
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(user?-2:-1,-2);params.gravity=user?Gravity.END:Gravity.START;params.bottomMargin=dp(20);if(user)params.leftMargin=dp(24);messages.addView(box,params);return box;
     }
     private SharedPreferences consentPreferences(){return getSharedPreferences(AIProviderConsent.PREFERENCES,MODE_PRIVATE);}
     private boolean aiConsentGranted(){
@@ -384,11 +437,14 @@ public final class QuestionActivity extends Activity {
         else dialog.setNegativeButton("보내지 않기",null).setPositiveButton("동의하고 보내기",(d,w)->{consentPreferences().edit().putString(AIProviderConsent.KEY,AIProviderConsent.VERSION).apply();if(next!=null)next.run();else update();});
         dialog.show();
     }
-    private void replyActions(String reply){
-        new AlertDialog.Builder(this).setItems(new String[]{"이 답변 신고","답변 복사"},(d,w)->{
-            if(w==0)openReport(ProductReport.aiReplyDraft(reply));
-            else{android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);if(clipboard!=null)clipboard.setPrimaryClip(ClipData.newPlainText("HP Studio",reply));}
-        }).show();
+    /** Adds 이 답변 신고 to the platform text-selection toolbar of an AI reply; 복사 and the rest stay the platform's. */
+    private ActionMode.Callback reportInSelection(String reply){
+        return new ActionMode.Callback(){
+            public boolean onCreateActionMode(ActionMode mode,Menu menu){menu.add(Menu.NONE,R.id.report_reply,Menu.CATEGORY_SECONDARY,"이 답변 신고");return true;}
+            public boolean onPrepareActionMode(ActionMode mode,Menu menu){return false;}
+            public boolean onActionItemClicked(ActionMode mode,MenuItem item){if(item.getItemId()!=R.id.report_reply)return false;mode.finish();openReport(ProductReport.aiReplyDraft(reply));return true;}
+            public void onDestroyActionMode(ActionMode mode){}
+        };
     }
     /** One explicit send per tap. Nothing is sent until 보내기; an uncertain result is never replayed. */
     private void openReport(String draft){
@@ -438,8 +494,8 @@ public final class QuestionActivity extends Activity {
         if(!BuildConfig.DEBUG||testMenuObservation==null)return;
         try{android.graphics.Rect bounds=new android.graphics.Rect();view.getGlobalVisibleRect(bounds);testMenuObservation.accept(new JSONObject().put("phase",phase).put("elapsed_ms",SystemClock.elapsedRealtime()).put("attached",view.isAttachedToWindow()).put("focused",view.hasWindowFocus()).put("bounds",bounds.toShortString()));}catch(Exception ignored){}
     }
-    private void menu(){menuObservation("listener",getWindow().getDecorView());stopVoice();update();AlertDialog dialog=new AlertDialog.Builder(this).setTitle("나의 질문").setItems(new String[]{"대화 다시 확인","다시 저장","기록 내보내기","만들기로 이어가기","응답 확인 복구","계정 연결 해제","기기 기록","로그인","사용 경험 공유 설정","질문 알림 설정","AI 제공자와 개인정보","의견·문제 보내기","계정 삭제"},(d,w)->{
-        switch(w){case 10:showAIConsent(null);break;case 11:openReport("");break;case 12:confirmAccountDeletion();break;case 9:openPushSettings();break;case 8:openExperience();break;case 7:if(model.account()==null)signIn();break;case 6:startActivity(new Intent(this,MainActivity.class));break;case 0:model.refresh();break;case 1:model.retrySave();break;case 2:export();break;case 3:new AlertDialog.Builder(this).setTitle("생각을 만들어 보고 싶다면").setMessage("기존 HP Studio 데스크톱에 같은 계정으로 로그인하고 ‘나의 질문’을 열어 주세요. ‘만들기로 이어가기’에서 구현할 의도를 직접 확인한 뒤 MVP 작업을 시작할 수 있어요.").setPositiveButton("확인",null).show();break;case 4:new AlertDialog.Builder(this).setTitle("응답 확인 복구").setMessage("오래 끝나지 않는 요청을 확인해요. 서버에서 2분 이상 멈춘 요청만 복구하며 이미 발생한 AI 비용은 취소되지 않아요. 같은 요청으로 AI를 다시 실행하지 않아요.").setNegativeButton("취소",null).setPositiveButton("확인",(a,b)->model.abandon()).show();break;case 5:stopVoice();new AlertDialog.Builder(this).setTitle("기기에서 계정 연결 해제").setMessage("이 기기의 로그인 정보를 지우고 서버 세션 해제를 시도해요. 대화와 초안은 기기에 남으며 같은 계정으로 돌아오면 읽을 수 있어요. 서버 대화를 삭제하는 동작은 아니에요.").setNegativeButton("취소",null).setPositiveButton("연결 해제",(a,b)->{disablePush();model.logout();}).show();break;}
+    private void menu(){menuObservation("listener",getWindow().getDecorView());stopVoice();update();AlertDialog dialog=new AlertDialog.Builder(this).setTitle("나의 질문").setItems(new String[]{"대화 다시 확인","다시 저장","기록 내보내기","만들기로 이어가기","응답 확인 복구","계정 연결 해제","기기 기록","로그인","사용 경험 공유 설정","질문 알림 설정","Studio가 배운 나의 대화 방식","Studio가 기억하는 나","AI 제공자와 개인정보","의견·문제 보내기","계정 삭제"},(d,w)->{
+        switch(w){case 14:confirmAccountDeletion();break;case 13:openReport("");break;case 12:showAIConsent(null);break;case 11:openMemory();break;case 10:openTendencies();break;case 9:openPushSettings();break;case 8:openExperience();break;case 7:if(model.account()==null)signIn();break;case 6:startActivity(new Intent(this,MainActivity.class));break;case 0:model.refresh();break;case 1:model.retrySave();break;case 2:export();break;case 3:new AlertDialog.Builder(this).setTitle("생각을 만들어 보고 싶다면").setMessage("기존 HP Studio 데스크톱에 같은 계정으로 로그인하고 ‘나의 질문’을 열어 주세요. ‘만들기로 이어가기’에서 구현할 의도를 직접 확인한 뒤 MVP 작업을 시작할 수 있어요.").setPositiveButton("확인",null).show();break;case 4:new AlertDialog.Builder(this).setTitle("응답 확인 복구").setMessage("오래 끝나지 않는 요청을 확인해요. 서버에서 2분 이상 멈춘 요청만 복구하며 이미 발생한 AI 비용은 취소되지 않아요. 같은 요청으로 AI를 다시 실행하지 않아요.").setNegativeButton("취소",null).setPositiveButton("확인",(a,b)->model.abandon()).show();break;case 5:stopVoice();new AlertDialog.Builder(this).setTitle("기기에서 계정 연결 해제").setMessage("이 기기의 로그인 정보를 지우고 서버 세션 해제를 시도해요. 대화와 초안은 기기에 남으며 같은 계정으로 돌아오면 읽을 수 있어요. 서버 대화를 삭제하는 동작은 아니에요.").setNegativeButton("취소",null).setPositiveButton("연결 해제",(a,b)->{disablePush();model.logout();}).show();break;}
     }).create();dialog.show();menuObservation("shown",dialog.getWindow().getDecorView());}
     private void export(){
         if(model.state==null)return;
