@@ -1,8 +1,11 @@
 name: Studio Android Google Play bundle
-# Builds the HP Studio Android bundle for Google Play, signed with the upload key, and
-# verifies it (scripts/android-release.sh). Manual and main-only. Play App Signing holds
-# the app signing key; this key only proves the upload. The first uploads are manual in
-# Play Console from this run's artifact.
+# Builds the HP Studio Android bundle for Google Play, signed with the upload key, verifies
+# it (scripts/android-release.sh) and uploads it to a Play testing track on its own
+# (scripts/play-upload.py, internal by default). Runs on every main change to the Android app
+# and on dispatch. Play App Signing holds the app signing key; this key only proves the upload.
+# Promotion to production is a deliberate step in Play Console (or play-upload.py
+# --allow-production), never this workflow. Google requires the very first bundle of a new
+# app to be uploaded in Play Console: take it from this run's artifact.
 #
 # Version code: 1000 + 10 x run number + attempt. Every Play upload must come from this
 # workflow so the code only grows.
@@ -10,10 +13,31 @@ name: Studio Android Google Play bundle
 # Repository secrets (never in git): ANDROID_UPLOAD_KEYSTORE_BASE64 (PKCS12),
 # ANDROID_UPLOAD_KEYSTORE_PASSWORD, ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD.
 # Repository variable: ANDROID_UPLOAD_CERT_SHA256, the upload certificate the bundle must carry.
+# Upload: secret GOOGLE_PLAY_SERVICE_ACCOUNT_JSON (a service account linked in Play Console with
+# release rights for this app). Without it the bundle is built and kept, and the upload is skipped.
 on:
+  push:
+    branches: ['main']
+    paths: ['apps/studio-native/android/**', 'apps/studio-native/scripts/android-*', 'apps/studio-native/scripts/play-upload.py', '.github/workflows/studio-android-play.yml']
   workflow_dispatch:
+    inputs:
+      track:
+        description: 'Play track: internal (default), alpha, beta or a closed track. Not production.'
+        required: false
+        default: internal
+        type: string
+      status:
+        description: 'completed (default), or draft while the app is still a draft in Play Console'
+        required: false
+        default: completed
+        type: string
 permissions:
   contents: read
+env:
+  # The only app-specific inputs of the upload step.
+  PLAY_PACKAGE: ai.hypeproof.studio.mobile
+  PLAY_TRACK: ${{ inputs.track || 'internal' }}
+  PLAY_STATUS: ${{ inputs.status || 'completed' }}
 concurrency:
   group: studio-android-play
   cancel-in-progress: false
@@ -48,7 +72,17 @@ jobs:
           if (( GITHUB_RUN_ATTEMPT > 9 )); then echo 'More than 9 attempts would reuse a version code; dispatch a new run.' >&2; exit 1; fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "Version code $code"
+      - name: Signing configured?
+        id: configured
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "$KEYSTORE_BASE64" ]]; then echo "signing=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then echo 'ANDROID_UPLOAD_KEYSTORE_BASE64 is not configured.' >&2; exit 1; fi
+          echo "::notice::Upload key not configured; nothing to build for Play."
+          echo "signing=false" >> "$GITHUB_OUTPUT"
       - name: Build, sign with the upload key and verify
+        if: steps.configured.outputs.signing == 'true'
         env:
           BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
           HPS_UPLOAD_KEYSTORE: ${{ runner.temp }}/upload.p12
@@ -71,6 +105,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/upload.p12"
       - uses: actions/upload-artifact@v4
+        if: steps.configured.outputs.signing == 'true'
         with:
           name: studio-android-play-${{ steps.version.outputs.code }}
           path: |
@@ -79,3 +114,25 @@ jobs:
             apps/studio-native/evidence/android-release/verify.log
           if-no-files-found: error
           retention-days: 30
+      - name: Upload to the Google Play track
+        if: steps.configured.outputs.signing == 'true'
+        env:
+          SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          if [[ -z "$SERVICE_ACCOUNT_JSON" ]]; then
+            echo "::notice::GOOGLE_PLAY_SERVICE_ACCOUNT_JSON is not configured; bundle kept as an artifact, upload skipped."
+            exit 0
+          fi
+          umask 077
+          credentials="$RUNNER_TEMP/play-service-account.json"
+          trap 'rm -f "$credentials"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT_JSON" > "$credentials"
+          unset SERVICE_ACCOUNT_JSON
+          version_name="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version_name"])' apps/studio-native/evidence/android-release/release.json)"
+          git log -1 --format='%s' | cut -c1-450 > "$RUNNER_TEMP/release-notes.txt"
+          python3 apps/studio-native/scripts/play-upload.py --package "$PLAY_PACKAGE" --track "$PLAY_TRACK" --status "$PLAY_STATUS" \
+            --aab "apps/studio-native/evidence/android-release/hp-studio-$VERSION_CODE.aab" --credentials "$credentials" \
+            --release-name "$version_name ($VERSION_CODE)" --release-notes-file "$RUNNER_TEMP/release-notes.txt" \
+            --receipt apps/studio-native/evidence/android-release/play-upload.json
+          cat apps/studio-native/evidence/android-release/play-upload.json
