@@ -33,6 +33,8 @@ async function test_tc_0837_thinkingRowLiveTimer_completed_row_geometry() {
       .map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
     await b.load(`<html lang="ko" style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div>
 <script>
+// Model bridge connectivity explicitly; the runner keeps the real network disabled.
+window.fixtureOnline=false;Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>window.fixtureOnline});
 // about:blank lacks the secure-context UUID API that App.send uses in the real webview.
 if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=>'00000000-0000-4000-8000-'+String(++n).padStart(12,'0');}
 window.thinkingClock=0;Date.now=()=>window.thinkingClock;window.sent=[];window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>undefined,setState:()=>{}});</script>
@@ -46,6 +48,14 @@ window.thinkingClock=0;Date.now=()=>window.thinkingClock;window.sent=[];window.a
     // The learner submits through ChatPanel -> App -> host, then the real bridge delivers tool events.
     await b.evaluate('document.querySelector("textarea").focus()');
     await b.send('Input.insertText', { text: '합성 예제를 설명해 주세요' });
+    await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+    await waitFor('document.body.innerText.includes("지금은 인터넷이 끊겨서 보내지 않았어요")');
+    assert.equal(await b.evaluate('window.sent.filter(m=>m.type==="sendMessage").length'), 0, `${tag}: offline does not send`);
+    assert.equal(await b.evaluate('document.querySelector("textarea").value'), '합성 예제를 설명해 주세요', `${tag}: offline preserves draft`);
+    await b.evaluate('window.fixtureOnline=true;window.dispatchEvent(new Event("online"))');
+    await waitFor('!document.body.innerText.includes("인터넷 연결이 끊겼어요")');
+    assert.equal(await b.evaluate('window.sent.filter(m=>m.type==="sendMessage").length'), 0, `${tag}: reconnect does not auto-send`);
     await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
     await waitFor('window.sent.some(m=>m.type==="sendMessage")');
