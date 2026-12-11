@@ -256,3 +256,14 @@ test('test_tc_0067_escaped_quotes_inside_a_quoted_cell_read_as_one_quote', () =>
   assert.equal(p.valid, 1);
   assert.equal(p.rows[0].name, '김 "별"');
 });
+// TC-0066 with CGP-SHELL-D-031: a quote inside a formula cell keeps the row-level formula refusal
+test('a quote inside an unquoted formula cell marks only that row; a quote in any other unquoted cell still refuses the file', () => {
+  const p = kit.preview('handle,name\ns01,김민지\n=HYPERLINK("x"),수식\ns02,\uFF1DHYPERLINK("y")\ns03, +SUM("a")');
+  assert.equal(p.ok, true);
+  assert.equal(p.valid, 1);
+  assert.deepEqual(p.rows.map((r) => [r.line, r.ok]), [[2, true], [3, false], [4, false], [5, false]]);
+  assert.equal(p.rows[1].handle, '=HYPERLINK("x")', 'shown verbatim');
+  for (const r of p.rows.slice(1)) assert.match(r.reason, /^=, \+, -, @로 시작하는 칸/);
+  assert.match(kit.preview('handle,name\ns01,김"민지=').error, /^2번째 줄.*따옴표/, 'a formula character later in the cell does not lift the refusal');
+  assert.match(kit.preview('handle,name\ns0"1,=x').error, /^2번째 줄.*따옴표/, 'only the cell that starts as a formula keeps its quote');
+});

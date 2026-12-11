@@ -1,5 +1,6 @@
 import { sharedTexts, type MobileScope } from "./mobileConversation";
 import type { AccountSession } from './accountSession';
+import { ConversationServerCards } from './accountCards';
 import { readReflection, reflectionFailure, REFLECTION_BINDING_KEY, type ReflectionBinding, type ReflectionSnapshot } from './personalReflection';
 import {BrowserApprovalRequest} from "./browserApprovalPrompt";
 import {browserOpenUrl, BLANK_BROWSER_URL} from "./browserControlHelpers";
@@ -711,6 +712,40 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private reflectionMaking = false;
   isPersonalReflection(): boolean { return !!this.reflectionBinding(); }
   setReflectionAccount(accounts: AccountSession | undefined): void { this.reflectionAccounts = accounts; }
+  private serverCardHost?: { accounts: AccountSession; cards: ConversationServerCards };
+  /** Studio's own question as its next message in a conversation; saved in the conversation it was shown in. */
+  private serverCards(): ConversationServerCards | undefined {
+    const accounts = this.reflectionAccounts;
+    if (!accounts?.questionCardRequest) return undefined;
+    if (this.serverCardHost?.accounts !== accounts) this.serverCardHost = { accounts, cards: new ConversationServerCards({
+      identity: () => accounts.approvalIdentity(),
+      request: (identity, key, action, answer) => accounts.questionCardRequest(identity, key, action, answer),
+      append: async (task, message) => {
+        const store = this.currentTaskStore();
+        if (!store) throw new Error('작업 저장소를 찾을 수 없어요.');
+        // append() refuses a task that is no longer open; a save that finishes after a switch still belongs to its own
+        // conversation, so it goes in by id, like the other notices captured for one task (same id never lands twice).
+        if (store.getView().activeTaskId === task) await store.append(task, [message]);
+        else await (store as unknown as { appendSystemLine(task: string, message: ChatMessage): Promise<unknown> }).appendSystemLine(task, message);
+        if (store.getView().activeTaskId === task) void this.post({ type: 'history', messages: store.getHistory(task) });
+      },
+      read: key => this.context.globalState.get(key),
+      write: async (key, value) => { await this.context.globalState.update(key, value); },
+      changed: () => this.postServerCard(),
+      uuid: () => crypto.randomUUID(),
+    }) };
+    return this.serverCardHost.cards;
+  }
+  private postServerCard(): void {
+    const task = this.currentTaskStore()?.getView().activeTaskId;
+    if (task) void this.post({ type: 'serverCardState', view: this.serverCards()?.view(task) ?? null } as unknown as HostMessage);
+  }
+  private async handleServerCard(msg: { type: string; taskId?: string; binding?: unknown; key?: unknown; action?: unknown; answer?: unknown }): Promise<void> {
+    const cards = this.serverCards();
+    if (!cards || !msg.taskId) return;
+    if (msg.type === 'serverCardRequest') { await cards.refresh(msg.taskId).catch(() => this.postServerCard()); return; }
+    if (typeof msg.binding === 'string' && typeof msg.key === 'string') await cards.act(msg.taskId, msg.binding, msg.key, msg.action, msg.answer);
+  }
   /** The check-up's 「Google 로그인 다시 열기」: the start page's sign-in, which re-enters the account's grant afterwards. */
   private checkupSignIn?: () => Promise<void>;
   setCheckupSignIn(open: (() => Promise<void>) | undefined): void { this.checkupSignIn = open; }
@@ -9211,6 +9246,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
     }
+    // REQ-0713..0719 — Studio's server card in this conversation; the task gate above already tied it to the open task.
+    if ((msg.type as string) === 'serverCardRequest' || (msg.type as string) === 'serverCardAct') { await this.handleServerCard(msg as unknown as { type: string; taskId?: string; binding?: unknown; key?: unknown; action?: unknown; answer?: unknown }); return; }
     // CGP-CHAT-R-029 — every send in this task, before any refusal or hold, makes earlier removals final.
     if (msg.type === 'sendMessage' || msg.type === 'retryMessage') this.finalizeRemovals();
     if (msg.type === 'openPersonalReflection') { await vscode.commands.executeCommand('hypeproof-chat.personalReflection'); return; }

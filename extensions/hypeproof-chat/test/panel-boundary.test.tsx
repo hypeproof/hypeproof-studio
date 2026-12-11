@@ -271,6 +271,10 @@ const PANELS: Row[] = [
     await act(async () => { (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document.dispatchEvent(ev("keydown", { key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac, altKey: false, shiftKey: false, isComposing: false })); });
   } },
   { panel: "page-card", key: "PageCard.tsx:PageCard", mode: "personal", msgs: () => [{ type: "pageCardsState", cards: [{ turnId: "s1", anchorId: "a1", pages: [] }] }] },
+  // REQ-0766: Studio's server question draws below the last message of the open conversation.
+  { panel: "server-card", key: "ConversationServerCard.tsx:ConversationServerCard", mode: "personal", msgs: () => [{ type: "serverCardState", view: { binding: "b1", busy: false, card: {
+    schema: "hps-card/1", key: "qe:question:one", kind: "qe:question", attempt: 1, urgency: "normal", expires_at: null, deliver_via: ["in_app"],
+    title: null, preface: null, prompt: "요즘 어떤 걸 만들고 싶어요?", segments: [], choices: [{ id: "c1", label: "게임" }], select: "tap", text: null, actions: [], skip: "나중에", note: null } } }] },
   { panel: "project-ideas", key: "ProjectIdeas.tsx:ProjectIdeas", mode: "personal", history: [
     { id: "a0", role: "assistant", content: "어떤 걸 만들어 보고 싶어요?", createdAt: 1 },
     { id: "u1", role: "user", content: "잘 모르겠어요", createdAt: 2 },
