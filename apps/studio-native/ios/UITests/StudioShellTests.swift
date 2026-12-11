@@ -84,12 +84,33 @@ final class StudioShellTests: XCTestCase {
         reflection.tap()
         XCTAssertTrue(app.navigationBars["생각 정리"].waitForExistence(timeout: 5))
     }
+    @MainActor private func dragNotebookDown(_ app: XCUIApplication, phase: String) {
+        let header = app.navigationBars["기기 기록"]
+        guard header.isHittable else { XCTFail("The notebook header must be hittable before the single drag."); return }
+        let window = app.windows.firstMatch, windowFrame = window.frame
+        let start = header.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        let startPoint = start.screenPoint, endPoint = end.screenPoint
+        guard windowFrame.height > 0, windowFrame.contains(startPoint), windowFrame.contains(endPoint),
+              endPoint.y - startPoint.y >= windowFrame.height * 0.5 else {
+            XCTFail("The notebook drag must travel downward through at least half of the visible window without leaving it."); return
+        }
+        let geometry = XCTAttachment(string: "window=\(windowFrame); header=\(header.frame); start=\(startPoint); end=\(endPoint)")
+        geometry.name = "notebook-\(phase)-drag-geometry"; geometry.lifetime = .keepAlways; add(geometry)
+        let before = XCTAttachment(screenshot: app.screenshot())
+        before.name = "notebook-\(phase)-before-drag"; before.lifetime = .keepAlways; add(before)
+        start.press(forDuration: 0.1, thenDragTo: end)
+        let after = XCTAttachment(screenshot: app.screenshot())
+        after.name = "notebook-\(phase)-after-drag"; after.lifetime = .keepAlways; add(after)
+    }
     // TC-0361
     // TC-0362
     // TC-0363
-    @MainActor func testNativeCaptureConfirmAndRelaunch() {
+    @MainActor func testNativeCaptureConfirmAndRelaunch() throws {
         continueAfterFailure = false
-        let app = studioApp(); app.launch()
+        let app = studioApp()
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
+        app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
         openNotebook(app)
         notebookNavigationIsUsable(app)
@@ -140,6 +161,42 @@ final class StudioShellTests: XCTestCase {
         XCTAssertFalse(app.buttons["connectAI"].exists, "Account questions own the only AI entry.")
         XCTAssertTrue(app.buttons["dictateVoice"].exists)
         XCTAssertFalse(app.buttons["stopVoice"].exists)
+        // The disposable namespace still uses the real atomic writer. Preserve
+        // the last saved v1 bytes while a directory blocks the next write.
+        let evidence = app.descendants(matching: .any).matching(identifier: "notebookStorageEvidence").firstMatch
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        let beforeFailure = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((evidence.value as? String ?? "").utf8)) as? [String: Any])
+        app.buttons["localNotebookMenu"].tap(); app.buttons["blockNotebookWrites"].tap()
+        openReflection(in: app)
+        let failed = editable("reflection-audience", in: app)
+        let pendingAudience = "Keep my unsaved audience note"
+        failed.tap(); failed.typeText(pendingAudience)
+        XCTAssertEqual(failed.value as? String, pendingAudience)
+        app.buttons["닫기"].tap()
+        app.buttons["대화로 돌아가기"].tap()
+        XCTAssertTrue(app.navigationBars["기기 기록"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["retryNotebookSave"].exists)
+        // A real sheet gesture must not discard the only in-memory copy either.
+        dragNotebookDown(app, phase: "unsaved")
+        XCTAssertTrue(app.navigationBars["기기 기록"].exists)
+        app.buttons["localNotebookMenu"].tap(); app.buttons["전체 기록 내보내기"].tap()
+        let closeShare = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "닫기")).firstMatch
+        XCTAssertTrue(closeShare.waitForExistence(timeout: 5)); closeShare.tap()
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        let bytes = Data((evidence.value as? String ?? "").utf8)
+        let storage = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertEqual(storage["blocked"] as? Bool, true)
+        XCTAssertEqual(try XCTUnwrap(storage["disk_bytes"] as? String), try XCTUnwrap(beforeFailure["disk_bytes"] as? String))
+        let disk = try XCTUnwrap(storage["disk"] as? [String: Any])
+        let exported = try XCTUnwrap(storage["export"] as? [String: Any])
+        let savedProject = try XCTUnwrap((disk["projects"] as? [[String: Any]])?.first)
+        let exportedProject = try XCTUnwrap((exported["projects"] as? [[String: Any]])?.first)
+        XCTAssertEqual((savedProject["reflection"] as? [String: String])?["observation"], "Two customers waited outside")
+        XCTAssertEqual((savedProject["reflection"] as? [String: String])?["audience"] ?? "", "")
+        XCTAssertEqual((exportedProject["reflection"] as? [String: String])?["audience"], pendingAudience)
+        XCTAssertEqual(exportedProject["draft"] as? String, "Keep this unfinished thought")
+        XCTAssertEqual((exportedProject["revisions"] as? [[String: Any]])?.count, 1)
+        app.buttons["localNotebookMenu"].tap(); app.buttons["restoreNotebookWrites"].tap()
         app.buttons["대화로 돌아가기"].tap()
         XCTAssertTrue(app.staticTexts["firstQuestion"].waitForExistence(timeout: 5))
         let accountDraft = editable("sharedInput", in: app).value as? String ?? ""
@@ -148,10 +205,16 @@ final class StudioShellTests: XCTestCase {
         XCTAssertEqual(editable("thoughtInput", in: app).value as? String, "Keep this unfinished thought")
         app.terminate(); app.launch(); openNotebook(app)
         XCTAssertEqual(editable("thoughtInput", in: app).value as? String, "Keep this unfinished thought")
+        openReflection(in: app)
+        XCTAssertEqual(editable("reflection-observation", in: app).value as? String, "Two customers waited outside")
+        XCTAssertEqual(editable("reflection-audience", in: app).value as? String, pendingAudience)
+        app.buttons["닫기"].tap()
         XCTAssertEqual(app.buttons["sendThought"].label, "생각 기록하기")
         XCTAssertFalse(app.buttons["stopVoice"].exists)
         XCTAssertEqual(app.webViews.count, 0)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "native-iphone-intent"; shot.lifetime = .keepAlways; add(shot)
+        dragNotebookDown(app, phase: "saved")
+        XCTAssertTrue(app.staticTexts["firstQuestion"].waitForExistence(timeout: 5), "A saved notebook must still support ordinary sheet dismissal.")
     }
 }
 
@@ -691,6 +754,21 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["browser_callbacks"] as? Int, 1)
         XCTAssertEqual((result["paths"] as? [String] ?? []).filter { $0 == "POST /v1/auth/native/exchange" }.count, 1)
         try evidence("journey-history-cancellation-auto-recovery", app: app)
+    }
+    /// App Store 5.1.2(i): the first send names the AI providers and sends nothing until the person agrees.
+    @MainActor func testFirstSendAsksAIProviderConsentBeforeAnythingLeaves() throws {
+        let app = launch("first-answer", arguments: ["--ai-consent-prompt"]); signIn(app)
+        let input = field(app); input.tap(); input.typeText("My first thought")
+        app.buttons["sharedSend"].tap()
+        XCTAssertTrue(app.buttons["aiConsentAccept"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Anthropic (Claude)"].exists)
+        app.buttons["aiConsentDecline"].tap()
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String] ?? [], [], "Declining must send nothing.")
+        app.buttons["sharedSend"].tap()
+        XCTAssertTrue(app.buttons["aiConsentAccept"].waitForExistence(timeout: 10))
+        app.buttons["aiConsentAccept"].tap(); answer(app)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], ["My first thought"])
+        try evidence("journey-ai-provider-consent", app: app)
     }
     @MainActor func testDictationEditsDraftThenSendGetsReplyWithoutDesktop() throws {
         let app = launch("first-answer"); signIn(app)
@@ -1950,6 +2028,85 @@ final class StudioSignInBoundaryTests: XCTestCase {
     }
 }
 
+/// The authenticated half of the signed-in journey (hops browser_form_post_through_lab_proxy,
+/// callback_returns_to_app_from_lab, token_exchange_and_account_load): the real Service start, the
+/// real system browser, the live Lab sign-in with the single App Review account, the callback into
+/// the app, the token exchange and the account load. The credentials come only from the runner
+/// environment (TEST_RUNNER_HP_REVIEW_EMAIL / _PASSWORD, CI job `ios-signin`); without them the case skips.
+final class StudioReviewAccountSignInTests: XCTestCase {
+    @MainActor func testReviewAccountSignsInThroughLabAndLoadsAccount() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let email = environment["HP_REVIEW_EMAIL"], !email.isEmpty,
+              let password = environment["HP_REVIEW_PASSWORD"], !password.isEmpty else {
+            throw XCTSkip("No App Review account in this runner")
+        }
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchArguments = ["--native-journey"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "sign-in-live-boundary"
+        app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launch()
+        let start = app.buttons["linkDesktop"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15)); start.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        // The web-authentication consent can take about 95 s under load; its button is "Continue" or "계속".
+        // Plain subscripts only: a predicate query over SpringBoard timed out while being evaluated.
+        let browser = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        let consentDeadline = Date().addingTimeInterval(120)
+        // SafariViewService reports foreground while the alert still covers it, so only the tapped consent
+        // or the Lab page itself ends the wait.
+        let labPage = browser.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "심사·테스트 계정으로 로그인")).firstMatch
+        consentLoop: while Date() < consentDeadline {
+            for label in ["계속", "Continue"] {
+                let button = springboard.alerts.buttons[label]
+                if button.exists { button.tap(); break consentLoop }
+            }
+            if labPage.exists { break }
+            Thread.sleep(forTimeInterval: 2)
+        }
+        XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 60), "The system sign-in browser must open.")
+        // The Lab cookie banner can cover the form: keep essential cookies only when it shows.
+        let essentialOnly = browser.buttons.matching(NSPredicate(format: "label IN %@", ["필수만", "Essential only"])).firstMatch
+        if essentialOnly.waitForExistence(timeout: 10) { essentialOnly.tap() }
+        // A <summary> is exposed as a button (disclosure), not static text: match any element by its label.
+        let reviewEntry = browser.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "심사·테스트 계정으로 로그인")).firstMatch
+        XCTAssertTrue(reviewEntry.waitForExistence(timeout: 45), "The Lab sign-in page must offer the review sign-in.")
+        reviewEntry.tap()
+        // Keystrokes into the web view can be dropped on a loaded host: focus, wait for the keyboard, type,
+        // read the field back and retry once. Failure messages never include the typed value.
+        func fill(_ field: XCUIElement, with text: String, filled: (String) -> Bool, _ name: String) {
+            XCTAssertTrue(field.waitForExistence(timeout: 15), "The \(name) field must exist.")
+            for _ in 0..<3 {
+                field.tap()
+                _ = browser.keyboards.firstMatch.waitForExistence(timeout: 10)
+                field.typeText(text)
+                if filled((field.value as? String) ?? "") { return }
+                field.doubleTap()
+                if browser.menuItems["모두 선택"].waitForExistence(timeout: 2) { browser.menuItems["모두 선택"].tap() }
+                field.typeText(XCUIKeyboardKey.delete.rawValue)
+            }
+            XCTFail("The \(name) field stayed empty after typing.")
+        }
+        fill(browser.textFields.firstMatch, with: email, filled: { $0.contains("@") }, "email")
+        fill(browser.secureTextFields.firstMatch, with: password, filled: { $0.count >= password.count }, "password")
+        let submit = browser.buttons.matching(NSPredicate(format: "label == '로그인'")).firstMatch
+        XCTAssertTrue(submit.waitForExistence(timeout: 10)); submit.tap()
+        // Lab signs in, approves the pending native request and redirects to the app's callback. The sign-in
+        // browser is presented over the app, which stays in the foreground, so wait for the signed-in composer.
+        XCTAssertTrue(app.buttons["sharedSend"].waitForExistence(timeout: 150),
+                      "The Lab callback and token exchange must finish with the app signed in.")
+        let status = app.staticTexts["accountSignInStatus"]
+        let signedIn = NSPredicate(format: "label == '로그인됨'")
+        let settings = app.buttons["conversationSettings"]
+        if settings.waitForExistence(timeout: 30) { settings.tap() }
+        XCTAssertTrue(status.waitForExistence(timeout: 30))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: signedIn, object: status)], timeout: 60), .completed,
+                       "The token exchange and account load must finish signed in.")
+        XCTAssertTrue(app.staticTexts["currentAccountID"].exists, "The loaded account must show its ID.")
+    }
+}
+
 /// Each trace read of one request-boundary wait: start (system uptime ms, the clock of the app's stall
 /// lines), how long the `node.value` read took and the key's value (-1 when the trace could not be read).
 /// At most `capacity` reads are kept; later ones are counted as dropped. `ios-sim-observe.py
@@ -1975,5 +2132,77 @@ final class RequestBoundaryPolls: @unchecked Sendable {
         lines += rows.map { "poll \($0.start) \($0.duration) \($0.value)" }
         lines.append("dropped \(dropped)")
         return lines.joined(separator: "\n") + "\n"
+    }
+}
+
+/// "Studio가 기억하는 나" (QE1-S05) through the real settings sheet against the synthetic Service.
+final class PersonMemoryUITests: XCTestCase {
+    private let erased = "지웠어요. 이 내용은 질문에 다시 쓰지 않아요"
+    @MainActor private func openMemory(mode: String) -> XCUIApplication {
+        let app = studioApp(); app.launchArguments = ["--native-journey"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_MEMORY"] = mode
+        app.launch()
+        let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
+        XCTAssertTrue(app.staticTexts["accountGreeting"].waitForExistence(timeout: 10))
+        let settings = app.buttons["conversationSettings"]; XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        let entry = app.buttons["personMemoryEntry"]
+        for _ in 0..<6 where !(entry.exists && entry.isHittable) { app.swipeUp() }
+        XCTAssertTrue(entry.waitForExistence(timeout: 5)); entry.tap()
+        XCTAssertTrue(app.navigationBars["Studio가 기억하는 나"].waitForExistence(timeout: 5))
+        return app
+    }
+    @MainActor private func waitGone(_ element: XCUIElement) {
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)], timeout: 10), .completed)
+    }
+    @MainActor func testMemoryScreenShowsOwnWordsApartFromInterpretationAndDeletingOneShowsTheNotice() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "1")
+        let own = app.staticTexts["personMemoryOwnWords-mem-a"], reading = app.staticTexts["personMemoryInterpretation-mem-a"]
+        XCTAssertTrue(own.waitForExistence(timeout: 10)); XCTAssertTrue(reading.exists)
+        XCTAssertEqual(own.label, "저는 발표 전에 자주 떨려요"); XCTAssertEqual(reading.label, "발표 불안을 다루는 방법에 관심이 있어 보여요")
+        XCTAssertTrue(app.staticTexts["내가 한 말"].firstMatch.exists); XCTAssertTrue(app.staticTexts["Studio의 해석"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        app.buttons["personMemoryDelete-mem-a"].tap()
+        waitGone(own)
+        let status = app.staticTexts["personMemoryStatus"]; XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertEqual(status.label, erased)
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        XCTAssertFalse(app.staticTexts["personMemoryError"].exists)
+        // Reopening reads the Service again: the erased item stays gone.
+        app.buttons["personMemoryClose"].tap()
+        app.buttons["conversationSettings"].tap()
+        let entry = app.buttons["personMemoryEntry"]
+        for _ in 0..<6 where !(entry.exists && entry.isHittable) { app.swipeUp() }
+        entry.tap()
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-a"].exists)
+    }
+    @MainActor func testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "fail-once")
+        let own = app.staticTexts["personMemoryOwnWords-mem-a"]; XCTAssertTrue(own.waitForExistence(timeout: 10))
+        app.buttons["personMemoryDelete-mem-a"].tap()
+        let error = app.staticTexts["personMemoryError"]; XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertEqual(error.label, "지우지 못했어요. 항목은 그대로 남아 있어요. 다시 시도해 주세요.")
+        XCTAssertTrue(own.exists); XCTAssertFalse(app.staticTexts["personMemoryStatus"].exists)
+        let retry = app.buttons["personMemoryDelete-mem-a"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: retry)], timeout: 5), .completed)
+        retry.tap(); waitGone(own)
+        let status = app.staticTexts["personMemoryStatus"]; XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertEqual(status.label, erased)
+        XCTAssertFalse(app.staticTexts["personMemoryError"].exists)
+    }
+    @MainActor func testDeleteEverythingAndStopRememberingAreExplicitActions() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "1")
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].waitForExistence(timeout: 10))
+        app.buttons["personMemoryStop"].tap()
+        let stopped = app.staticTexts["personMemoryStopped"]; XCTAssertTrue(stopped.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].exists, "Stopping does not erase what was already remembered.")
+        app.buttons["personMemoryDeleteAll"].tap()
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].exists, "Nothing is erased before the confirmation.")
+        app.buttons["모두 지우기"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["personMemoryEmpty"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-a"].exists); XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        XCTAssertEqual(app.staticTexts["personMemoryStatus"].label, "모두 " + erased)
     }
 }

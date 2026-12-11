@@ -45,7 +45,7 @@ private struct ConversationTimelinePreference: PreferenceKey {
 
 struct SharedConversationView: View {
     private enum SettingsDestination {
-        case push, experience, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login
+        case push, experience, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError
@@ -75,7 +75,10 @@ struct SharedConversationView: View {
     @State private var showNotebook = false
     @State private var notebookAfterHistory = false
     @State private var showPrivacy = false
+    @AppStorage(AIProviderConsent.storageKey) private var aiConsentVersion = ""
+    @State private var showAIConsent = false
     @State private var showSettings = false
+    @State private var showMemory = false
     @State private var showFeedback = false
     @State private var reportedReply: String?
     @State private var showTeamRequests = false
@@ -191,7 +194,7 @@ struct SharedConversationView: View {
         .sheet(isPresented: $showPush, onDismiss: drainTeamNotifications) { AccountPushView(model: model.push) }
         .sheet(isPresented: $showExperience, onDismiss: drainTeamNotifications) { ProductExperienceView(model: model.experience) }
         .onChange(of: model.selected) { _, _ in voice.stop(reason: .scopeChanged) }
-        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showExperience = false; showPush = false } else { openPendingNotification() } }
+        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showMemory = false; showExperience = false; showPush = false } else { openPendingNotification() } }
         .onChange(of: model.cache.request) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.busy) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.syncing) { _, syncing in
@@ -214,6 +217,7 @@ struct SharedConversationView: View {
         .onChange(of: model.approvalEntryVisible) { _, visible in if !visible { showApprovals = false } }
         .sheet(isPresented: $showApprovals, onDismiss: drainTeamNotifications) { MemberApprovalView(model: model.approvals, push: model.push) }
         .sheet(isPresented: $showQuestions, onDismiss: drainTeamNotifications) { AccountQuestionView(model: model.questions) }
+        .sheet(isPresented: $showMemory, onDismiss: drainTeamNotifications) { PersonMemoryView(model: model.memory).id(model.feedbackScope) }
 #if DEBUG
         .overlay(alignment: .topLeading) { journeyDiagnostics }
 #endif
@@ -235,11 +239,13 @@ struct SharedConversationView: View {
                 List {
                     Text("보내기 전의 글은 이 기기에 보관해요. 로그인만으로 AI에 보내지 않아요.")
                     Text("직접 보낸 글과 AI 답변은 내 계정에 저장되어 같은 계정의 기기에서 이어집니다. 질문에 필요한 최근 글은 AI 제공자에게 전달돼요.")
+                    Text("AI 제공자: " + AIProviderConsent.providers.map(\.name).joined(separator: ", ") + (AIProviderConsent.granted(aiConsentVersion) ? ". 보내기에 동의했어요." : ". 처음 보낼 때 동의를 물어요."))
                     Text("질문 대화에는 컴퓨터를 켜 둘 필요가 없어요. 만들고 싶은 것이 구체화되면 기존 데스크톱 HP Studio에서 이어갈 수 있어요.")
                 }.navigationTitle("대화와 개인정보").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("닫기") { showPrivacy = false } }
             }
         }
+        .sheet(isPresented: $showAIConsent, onDismiss: drainTeamNotifications) { aiConsentSheet }
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { exportURL = nil } }), onDismiss: drainTeamNotifications) { if let exportURL { ShareSheet(url: exportURL) } }
         .onChange(of: clearCache) { _, shown in
             if !shown { Task { @MainActor in await Task.yield(); drainTeamNotifications() } }
@@ -254,6 +260,52 @@ struct SharedConversationView: View {
             Button("계정 영구 삭제", role: .destructive) { voice.stop(); voiceRequestID = nil; model.deleteAccount() }
                 .accessibilityIdentifier("confirmAccountDeletion")
         } message: { Text("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요.") }
+    }
+    /// App Store 5.1.2(i): name the AI providers and ask before the first message leaves the device.
+    private var aiConsentGranted: Bool {
+#if DEBUG
+        if NativeJourneyFixture.enabled && !ProcessInfo.processInfo.arguments.contains("--ai-consent-prompt") { return true }
+#endif
+        return AIProviderConsent.granted(aiConsentVersion)
+    }
+    private func sendWithConsent() {
+        if aiConsentGranted { model.send() } else { showAIConsent = true }
+    }
+    private var aiConsentSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("보낸 글과 답에 필요한 최근 대화를 HypeProof 서버를 거쳐 아래 AI 제공자에게 보내요. 제공자는 답을 만드는 데만 써요.")
+                }
+                Section("AI 제공자") {
+                    ForEach(AIProviderConsent.providers, id: \.name) { provider in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(provider.name).font(.body.weight(.semibold))
+                            Text(provider.use).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section {
+                    Text("말로 적은 글은 이 기기에서 글자로 바꾸고, 음성은 보내지 않아요.")
+                    Text("동의하지 않으면 글은 이 기기에만 남고 AI 답변은 받을 수 없어요. 설정의 대화와 개인정보에서 다시 볼 수 있어요.")
+                    Link("개인정보 처리방침", destination: URL(string: "https://hypeproof-ai.xyz/privacy-policy#ai-providers")!)
+                }
+            }.navigationTitle("AI에 보내기 전에").navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 8) {
+                        Button {
+                            aiConsentVersion = AIProviderConsent.version
+                            showAIConsent = false
+                            model.send()
+                        } label: {
+                            Text("동의하고 보내기").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.borderedProminent).disabled(!model.canSend).accessibilityIdentifier("aiConsentAccept")
+                        Button { showAIConsent = false } label: {
+                            Text("보내지 않기").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.bordered).accessibilityIdentifier("aiConsentDecline")
+                    }.padding(16).background(.bar)
+                }
+        }
     }
     private var settingsSheet: some View {
         NavigationStack {
@@ -281,6 +333,7 @@ struct SharedConversationView: View {
                             settingsButton("내 상황과 의도") { leaveSettings(for: .context) }.disabled(model.loggingOut)
                         }
                         settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
+                        settingsButton("Studio가 기억하는 나") { leaveSettings(for: .memory) }.disabled(model.loggingOut).accessibilityIdentifier("personMemoryEntry")
                         settingsButton("새로 고침") { showSettings = false; model.refresh() }
                         settingsButton("이 기기의 연동 기록 내보내기") { leaveSettings(for: .exportCache) }
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
@@ -357,7 +410,7 @@ struct SharedConversationView: View {
     }
     private func leaveSettings(for destination: SettingsDestination) {
         switch destination {
-        case .push, .experience, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login: voice.stop(); focused = false
+        case .push, .experience, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech,
              .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError: break
@@ -365,7 +418,7 @@ struct SharedConversationView: View {
         }
         settingsDestination = destination; showSettings = false
     }
-    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showApprovals || showExperience || showPush || showContext || showHistory || showNotebook || showPrivacy || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
+    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
     private func drainTeamNotifications() { showPendingTeamDestination(); openPendingNotification() }
     private func showPendingTeamDestination() {
         guard pendingTeamRequest != nil, model.signedIn, !model.loggingOut, !teamNotificationModalOccupied else { return }
@@ -410,6 +463,7 @@ struct SharedConversationView: View {
         case .privacy: showPrivacy = true
         case .feedback: showFeedback = true
         case .teamRequests: if model.signedIn && !model.loggingOut { showTeamRequests = true }
+        case .memory: if model.signedIn && !model.loggingOut { showMemory = true }
         case .login:
             if !model.signedIn && !model.busy && model.accountStorageReady { startLogin() }
 #if DEBUG
@@ -716,7 +770,7 @@ struct SharedConversationView: View {
                             .disabled(model.signedIn ? !model.canSend || !model.draftText.isEmpty : model.busy || !model.accountStorageReady)
                         Spacer(minLength: 0)
                         if model.signedIn {
-                            Button { journeySendAction(); focused = false; voice.stop(); model.send() } label: {
+                            Button { journeySendAction(); focused = false; voice.stop(); sendWithConsent() } label: {
                                 Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                                     .background(model.canSend && !model.draftText.isEmpty ? ConversationStyle.accent : ConversationStyle.surface, in: Circle())
@@ -896,6 +950,7 @@ struct SharedConversationView: View {
             if mode == .dictation { return true }
             model.experience.controller?.record(.voiceFinal)
             guard model.canSend else { return false }
+            guard aiConsentGranted else { showAIConsent = true; return false }
             model.send(); voiceRequestID = model.cache.request?.id; return model.cache.request?.outstanding == true
         })
     }

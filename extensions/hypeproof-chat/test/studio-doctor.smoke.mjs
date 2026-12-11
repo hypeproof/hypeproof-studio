@@ -100,6 +100,7 @@ await t("Work folder: Windows protected folders are hinted (Controlled Folder Ac
   assert.ok(!/windowsdefender:|Set-MpPreference/.test(JSON.stringify(D.DOCTOR_TEXT)), "never automates the Defender setting");
 });
 
+// TC-0655
 await t("Login: states are named; only a server-side failure offers reconnect", () => {
   const now = Date.UTC(2026, 10, 3);
   assert.equal(D.classifyLogin({ hasToken: false, now }).code, "login_missing");
@@ -113,7 +114,33 @@ await t("Login: states are named; only a server-side failure offers reconnect", 
   assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "expired", code: "trial_expired" } }).code, "seat_ended");
   assert.deepEqual(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "server" } }), { id: "login", status: "fail", code: "login_unverified", fix: "reconnect" });
   assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "network" } }).status, "skip");
-  for (const code of ["login_expired", "login_rejected", "seat_ended"]) assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: code === "login_rejected" ? "rejected" : "expired" } }).fix, undefined);
+  // An expired or rejected sign-in now carries the reopen-sign-in fix; a seat that ended carries none.
+  for (const [code, reason] of [["login_expired", "expired"], ["login_rejected", "rejected"]]) {
+    const c = D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason } });
+    assert.equal(c.code, code); assert.equal(c.fix, "reopen_signin", code);
+  }
+  assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "expired", code: "trial_expired" } }).fix, undefined);
+});
+
+// TC-0651
+await t("test_tc_0651_expired_or_rejected_login_returns_one_reopen_signin_fix", () => {
+  const now = Date.UTC(2026, 10, 3);
+  for (const reason of ["expired", "rejected"]) {
+    const c = D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason } });
+    assert.deepEqual(c, { id: "login", status: "fail", code: reason === "expired" ? "login_expired" : "login_rejected", fix: "reopen_signin" });
+    const row = D.doctorRows({ checks: [c], duration_ms: 1 })[0];
+    assert.equal(row.fix.id, "reopen_signin"); assert.match(row.fix.label, /Google/);
+    assert.equal(D.doctorNotice(c, "n").fix.id, "reopen_signin");
+  }
+});
+
+// TC-0654
+await t("test_tc_0654_expired_login_text_mentions_neither_class_code_nor_pass", () => {
+  for (const code of ["login_expired", "login_rejected"]) {
+    const text = D.doctorText(code);
+    assert.ok(!text.includes("참여 코드"), text); assert.ok(!text.includes("이용권"), text);
+    assert.match(text, /Google/);
+  }
 });
 
 await t("Disk: low is a warning, unknown is skipped, enough passes", () => {

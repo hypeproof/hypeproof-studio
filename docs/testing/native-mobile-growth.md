@@ -8,7 +8,7 @@ inferred from UI use or passing these tests.
 | Test ID | Targets | Scenario and oracle |
 |---|---|---|
 | MREF-T01 | MREF-01 | Native optional notebook opens from a project; edit any field/order, leave other fields blank and retain human control. Its title, return, history and menu remain visible and non-overlapping; inspect the actual screenshot and native frames, then return without sending or copying either draft. |
-| MREF-T02 | MREF-02 | Decode old v1 data; restart restores notes; failed-save edits remain in the next successful save and exported visible snapshot. |
+| MREF-T02 | MREF-02 | Decode old v1 data; restart restores notes; failed-save edits remain in the next successful save and exported visible snapshot. While the writer actually fails, attempt outer notebook return and iOS sheet dismissal / Android Back with the keyboard already closed: the notebook and exact words remain. Restore writable storage, return normally, reopen and restart to recover the saved words. |
 | MREF-T03 | MREF-03 | Capture selected-project request context and confirmed revisions; optional notes and unrelated projects must not leak into either. |
 | MREF-T04 | MREF-04 | Locate a reflection-only project by its own display title/search; export round-trips unsaved visible text. |
 | MREF-T05 | MREF-05 | Native keyboard, large text, screen reader and light/dark controls remain operable on each physical platform; successful CI alone is insufficient. |
@@ -66,6 +66,18 @@ reflection/intent/draft recovery, search/export and deliberate return without
 copying a local draft or dispatching an account question. Assertions for its
 removed anonymous AI onboarding are retired, not counted as passed voice tests.
 No native or physical pass is recorded here.
+
+#4060 extends the existing `StudioShellTests.testNativeCaptureConfirmAndRelaunch`
+and `StudioJourneyTest.failedReflectionSaveKeepsVisibleAndExportableTextUntilNextSave`
+journeys rather than replacing their previous persistence assertions. The iOS
+DEBUG fixture uses a unique disposable notebook directory and a real directory
+collision at the atomic file path, preserves original v1 bytes and reads the
+actual exported file. Android uses the existing AtomicFile failure seam. Neither
+fixture forces a persistence success. The unchanged Android local-record return
+journey separately checks the same question Activity, account draft and zero
+synthetic transport calls. Preserve the old-source failing exit observation and
+failed build attempts. These controls do not prove physical storage exhaustion,
+force-kill durability during an unwritable filesystem, or live account behavior.
 
 Implementation tests: `IntentTests.swift`, `VoiceTurnTests.swift`,
 `StudioShellTests.swift`, `StudioStateTest.java`, `VoiceSessionTest.java` and
@@ -510,6 +522,52 @@ historical tap failed for that reason; the old run had no handler-entry trace.
 
 New App journeys and changed AX diagnostics require actual hosted Xcode execution.
 Source/parser checks are not App, installed-device, live-auth or physical-ASR PASS.
+
+
+### Android Send during history refresh — Studio #4010
+
+Hold the actual history GET after a valid account opens. Type a thought and press
+the real Send button before releasing that read. The local outbox must already
+contain one ID and the exact words; a second draft stays separate. After a valid
+newer snapshot, observe exactly one POST with that ID, text and reconciled revision.
+Restart must retain the response and later draft without sending again. The old
+Activity must fail this same enabled-Send control, and the old model must reject
+the corresponding explicit send.
+
+Use the real model/cache with controlled callback order for Stop, account/session
+change, close, failed save/read, stale snapshot, remote in-flight work and uncertain
+POST. The latter must preserve its original ID/revision rather than rebase or
+replay. An actual Activity background boundary must leave the queued request on
+disk but prevent dispatch when its held read completes. Synthetic network and
+speech callbacks do not establish physical speech or live account acceptance.
+
+Record focused source, APK, emulator, command and exit identities separately.
+Preserve any failing surrounding voice-Stop control and investigate whether actual
+capture began; passing the new cases cannot erase that failure.
+
+### Android persistent admission explanation — Studio #4015
+
+Use the existing account-reflection refusal journey. After one actual enabled
+voice tap reaches capture, deliver the synthetic OS speech result and a typed
+admission refusal. Verify the explanation, submitted words and stopped voice.
+Perform the real history refresh, then close and relaunch the Activity. The same
+reason and original request must remain visible, with exactly one POST and no
+automatic voice restart. The original runtime must fail specifically after the
+successful GET removes the explanation, rather than during setup or capture.
+
+Production model/cache controls cover legacy cache-v1 loading, code allowlisting,
+same-request failed/unknown and empty reads, new intent, confirmed completion or
+cancellation, adopted different requests, stale responses, storage failure and
+account/session isolation. Reuse the real loopback Stop control for a typed body
+arriving after the failed row; separately deliver an already-arrived POST error
+callback after confirmed completion/cancellation and verify it cannot override
+that state. No raw provider text may enter the saved explanation.
+
+Record source/APK identities and native assertions separately from live Service,
+physical speech, billing and installed-device acceptance. Synthetic response
+codes/statuses must be disclosed accurately; a screenshot proves only its actual
+visible state. Preserve the original runtime's failing log.
+
 # Account question entry verification — #4111
 
 | Test ID | Targets | Required observation |

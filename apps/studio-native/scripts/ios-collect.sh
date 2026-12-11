@@ -66,7 +66,16 @@ else
   journey_status=1
 fi
 signin_status=0
-python3 ../scripts/collect-signin-journey.py --source-sha "${NATIVE_SOURCE_HEAD:-$source_sha}" --run-id "${GITHUB_RUN_ID:-1}" --run-attempt "${GITHUB_RUN_ATTEMPT:-1}" --simulator-log ../evidence/simulator-test.log --test-exit "$test_status" --output ../evidence/signin-journey.json || signin_status=$?
+# The ios-signin job's scrubbed log and exit (IOS_SIGNIN_ARTIFACT), when it ran in this attempt.
+signin_arguments=()
+if [ -n "${IOS_SIGNIN_ARTIFACT:-}" ] && [ -f "$IOS_SIGNIN_ARTIFACT/signin-test.log" ] && [ -f "$IOS_SIGNIN_ARTIFACT/signin-test-exit.txt" ]; then
+  signin_exit=$(tr -dc '0-9' < "$IOS_SIGNIN_ARTIFACT/signin-test-exit.txt")
+  if [ -n "$signin_exit" ] && [ "$signin_exit" -le 255 ]; then
+    cp "$IOS_SIGNIN_ARTIFACT/signin-test.log" ../evidence/signin-test.log
+    signin_arguments=(--signin-log ../evidence/signin-test.log --signin-exit "$signin_exit")
+  fi
+fi
+python3 ../scripts/collect-signin-journey.py --source-sha "${NATIVE_SOURCE_HEAD:-$source_sha}" --run-id "${GITHUB_RUN_ID:-1}" --run-attempt "${GITHUB_RUN_ATTEMPT:-1}" --simulator-log ../evidence/simulator-test.log --test-exit "$test_status" ${signin_arguments[@]+"${signin_arguments[@]}"} --output ../evidence/signin-journey.json || signin_status=$?
 printf 'signin_journey_collect_exit=%s\n' "$signin_status" >> ../evidence/attachment-export.log
 if [ "${IOS_BUILD_RESULT:-}" != success ]; then echo "::error::iOS build job result: ${IOS_BUILD_RESULT:-unknown}"; exit 1; fi
 if [ "${IOS_UI_RESULT:-}" != success ]; then echo "::error::iOS UI shard jobs result: ${IOS_UI_RESULT:-unknown}"; fi

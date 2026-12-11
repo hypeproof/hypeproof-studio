@@ -120,13 +120,13 @@ export class AccountSession {
     if (!record(body) || typeof body.access_token !== 'string' || typeof body.refresh_token !== 'string' || typeof body.session_id !== 'string' || !Number.isFinite(body.expires_in) || body.expires_in <= 0) throw new AccountError('invalid_response', friendly('invalid_response'));
     return { service: this.options.service, accessToken: body.access_token, refreshToken: body.refresh_token, sessionId: body.session_id, expiresAt: this.now() + body.expires_in * 1000 };
   }
-  private async call(path: string, body?: unknown, token?: string, freeCredential?: string, method?: 'GET'|'POST'|'DELETE', signal?: AbortSignal): Promise<{ status: number; body: any }> {
+  private async call(path: string, body?: unknown, token?: string, freeCredential?: string, method?: 'GET'|'POST'|'PATCH'|'DELETE', signal?: AbortSignal): Promise<{ status: number; body: any }> {
     try {
       const r = await this.request(this.options.service.replace(/\/+$/, '') + path, {
         method: method ?? (body === undefined ? 'GET' : 'POST'), headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(freeCredential ? { 'x-hps-free-credential': freeCredential } : {}) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }), redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutFor(path, body))]) : AbortSignal.timeout(timeoutFor(path, body)),
       });
-      const value: any = await r.json();
+      const value: any = r.status === 204 ? {} : await r.json();
       if (!r.ok) { const code = typeof value?.error === 'string' ? value.error : typeof value?.error?.code === 'string' ? value.error.code : `http_${r.status}`; throw new AccountError(code, friendly(code)); }
       return { status: r.status, body: value };
     } catch (error) { if (error instanceof AccountError) throw error; throw new AccountError('unavailable', friendly('unavailable')); }
@@ -245,6 +245,20 @@ export class AccountSession {
     if (!SHOW_LINK_ROUTE.test(path)) throw new Error('Invalid show-link route');
     return this.authenticated(path, body);
   }
+  /**
+   * REQ-0647 — the person's own response tendencies (/me/tendencies) with the account session: GET to read,
+   * PATCH to correct or pause, DELETE to erase. Called only after the person opened or pressed the settings view.
+   */
+  async tendenciesRequest(method: 'GET' | 'PATCH' | 'DELETE', body?: unknown): Promise<any> {
+    const token = await this.accessToken(); if (!token) throw new AccountError('unauthorized', friendly('unauthorized'));
+    try { return (await this.call('/me/tendencies', body, token, undefined, method)).body; }
+    catch (e) {
+      if (e instanceof AccountError && /^(account_(suspended|deleted|session_revoked)|session_revoked|unauthorized|invalid_token|authentication_required|http_401)$/.test(e.code)) {
+        await this.exclusive(async () => { const b = await this.read(); if (b?.accessToken === token) await this.forget(b, e.message); });
+      }
+      throw e;
+    }
+  }
   async refreshView(): Promise<void> {
     const initial = await this.read();
     if (!initial) {
@@ -261,6 +275,23 @@ export class AccountSession {
     } catch (e) { this.state = { ...this.state, message: e instanceof AccountError ? e.message : friendly('unavailable') }; }
     this.emit();
     await this.completeReturn();
+  }
+  /**
+   * The check-up's 「Google 로그인 다시 열기」: the screen may still say signedIn while the server already refuses
+   * the stored session, so ask the server first (a refused session is forgotten) and then start Google sign-in.
+   * The check-up offers this only when the activity credential was refused: a session the server still accepts
+   * then ends too (best effort on the server, with its activity connection here), so the sign-in that starts brings
+   * a fresh session and grant instead of returning at once with the refused one.
+   */
+  async reopenSignIn(): Promise<void> {
+    if (await this.read()) await this.refreshView();
+    const kept = await this.read();
+    if (kept) {
+      this.cancel(false);
+      await this.call('/auth/logout', {}, kept.accessToken).catch(() => undefined);
+      await this.exclusive(async () => { const b = await this.read(); if (b?.sessionId === kept.sessionId) await this.forget(b, '브라우저에서 Google 로그인을 다시 해 주세요.'); });
+    }
+    await this.start();
   }
   async start(): Promise<void> {
     if (await this.read()) return;

@@ -33,6 +33,9 @@ public final class QuestionActivity extends Activity {
     private NativeTendencies tendencies;
     private AlertDialog tendenciesDialog;
     private LinearLayout tendenciesContent;
+    // Fixture journeys pre-grant the AI provider consent unless a test asks for the prompt (as on iPhone).
+    static boolean testRequireAIConsent;
+    static ProductReport.Sender testReportSender;
     private final Handler handler=new Handler(Looper.getMainLooper());
     // One response and one bounded cancellation may overlap; ordinary requests stay serialized by the model.
     private final ExecutorService worker=Executors.newFixedThreadPool(2);
@@ -46,6 +49,7 @@ public final class QuestionActivity extends Activity {
     private Boolean pendingPushDestination;
     private NativeDeviceSignIn.Credentials pendingPushAccount;
     private final ExecutorService pushWorker=Executors.newSingleThreadExecutor();
+    private final ExecutorService reportWorker=Executors.newSingleThreadExecutor();
     private AlertDialog pushDialog;
     private TextView pushStatus;
     private NativePush.Permission pushPermission;
@@ -119,10 +123,10 @@ public final class QuestionActivity extends Activity {
     }
     @Override protected void onStart(){super.onStart();visible=true;handler.removeCallbacks(poll);pollDueAt=SystemClock.uptimeMillis();handler.post(poll);}
     @Override protected void onResume(){super.onResume();foreground=true;if(voice!=null)voice.resumePermission();StudioMessagingService.attach(pushListener);resumePush();consumePush(getIntent());}
-    @Override protected void onPause(){foreground=false;if(voice!=null&&voice.session.phase()!=VoiceSession.Phase.PERMISSION)stopVoice();super.onPause();}
+    @Override protected void onPause(){foreground=false;if(model!=null)model.suspendQueuedSend();if(voice!=null&&voice.session.phase()!=VoiceSession.Phase.PERMISSION)stopVoice();super.onPause();}
     @Override protected void onStop(){visible=false;StudioMessagingService.detach(pushListener);handler.removeCallbacks(poll);pollDueAt=0;stopVoice();if(teamDialog!=null)teamDialog.dismiss();if(experienceDialog!=null)experienceDialog.dismiss();if(tendenciesDialog!=null)tendenciesDialog.dismiss();if(memoryDialog!=null)memoryDialog.dismiss();super.onStop();}
     @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(model!=null){out.putString("draftAccount",model.account());out.putString("draft",model.draft);Bundle drafts=new Bundle();for(var entry:model.unsavedDrafts.entrySet())drafts.putString(entry.getKey(),entry.getValue());out.putBundle("unsavedDrafts",drafts);}}
-    @Override protected void onDestroy(){if(push!=null)push.invalidate();pushWorker.shutdown();if(experience!=null)experience.invalidate();if(tendencies!=null)tendencies.invalidate();if(memory!=null)memory.invalidate();experienceWorker.shutdown();if(team!=null)team.invalidate();if(model!=null)model.close();if(voice!=null)voice.close();handler.removeCallbacks(poll);worker.shutdown();deadlines.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){if(push!=null)push.invalidate();pushWorker.shutdown();reportWorker.shutdown();if(experience!=null)experience.invalidate();if(tendencies!=null)tendencies.invalidate();if(memory!=null)memory.invalidate();experienceWorker.shutdown();if(team!=null)team.invalidate();if(model!=null)model.close();if(voice!=null)voice.close();handler.removeCallbacks(poll);worker.shutdown();deadlines.shutdown();super.onDestroy();}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==NativeVoice.PERMISSION_REQUEST)voice.permission(grants);if(request==PUSH_PERMISSION){if(push.accepts(pushPermission)){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)resumePush();else disablePush();}pushPermission=null;}}
     private LinearLayout column(){LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);return c;}
     private TextView text(String value,int size,boolean bold){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(ink);t.setPadding(0,dp(6),0,dp(8));if(bold)t.setTypeface(null,Typeface.BOLD);return t;}
@@ -170,17 +174,17 @@ public final class QuestionActivity extends Activity {
         voiceStatus=text("",13,false);voiceStatus.setTextColor(muted);voiceStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);compose.addView(voiceStatus);
         LinearLayout tools=new LinearLayout(this);tools.setGravity(Gravity.CENTER_VERTICAL);tools.setBaselineAligned(false);
         voiceActions=new LinearLayout(this);voiceActions.setGravity(Gravity.CENTER_VERTICAL);
-        dictate=iconButton("말로 적기",R.drawable.ic_conversation_mic,()->startVoice(false));talk=iconButton("음성 대화",R.drawable.ic_conversation_wave,()->startVoice(true));
+        dictate=iconButton("말로 적기",R.drawable.ic_conversation_mic,()->startVoice(false));talk=iconButton("음성 대화",R.drawable.ic_conversation_wave,()->withAIConsent(()->startVoice(true)));
         voiceStop=iconButton("음성 멈추기",R.drawable.ic_conversation_stop,()->{stopVoice();update();});voiceStop.setImageTintList(ColorStateList.valueOf(onAccent));voiceStop.setBackground(touchSurface(accent,24));
         voiceActions.addView(dictate);voiceActions.addView(talk);voiceActions.addView(voiceStop);tools.addView(voiceActions,new LinearLayout.LayoutParams(0,-2,1));
-        send=button("보내기",()->{stopVoice();if(model.account()==null)signIn();else if(model.send())timeline.showLatest();});send.setTypeface(null,Typeface.BOLD);send.setTextColor(tones(onAccent,muted));
+        send=button("보내기",()->{stopVoice();if(model.account()==null)signIn();else withAIConsent(()->{if(model.send())timeline.showLatest();});});send.setTypeface(null,Typeface.BOLD);send.setTextColor(tones(onAccent,muted));
         StateListDrawable sendStates=new StateListDrawable();sendStates.addState(new int[]{-android.R.attr.state_enabled},rounded(paper,24));sendStates.addState(new int[]{},rounded(accent,24));send.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33000000),sendStates,rounded(Color.WHITE,24)));
         tools.addView(send);compose.addView(tools);root.addView(compose);
         voiceHint=text("음성 대화는 말이 끝나면 보내고 계속 들어요.",12,false);voiceHint.setTextColor(muted);voiceHint.setPadding(dp(4),dp(8),dp(4),0);root.addView(voiceHint);
         setContentView(root);root.requestApplyInsets();
     }
     private String voiceScope(){return model.account()==null?"guest-local-draft":model.account();}
-    private boolean canSend(){return !model.readOnly&&!model.busy&&!model.brokenCredentials&&(model.account()!=null||!model.guestReadOnly)&&(model.state==null||!model.state.outstanding())&&!model.draft.trim().isEmpty()&&voice.session.phase()!=VoiceSession.Phase.LISTENING&&voice.session.phase()!=VoiceSession.Phase.PERMISSION;}
+    private boolean canSend(){return model.canSend()&&voice.session.phase()!=VoiceSession.Phase.LISTENING&&voice.session.phase()!=VoiceSession.Phase.PERMISSION;}
     private boolean canActivatePrimary(){
         if(model.account()!=null)return canSend();
         return !model.readOnly&&!model.guestReadOnly&&!model.busy&&!model.signing&&!model.brokenCredentials
@@ -212,7 +216,7 @@ public final class QuestionActivity extends Activity {
                     boolean requestShown=s.regen!=null&&s.request!=null&&s.regen.optString("id").equals(s.request.optString("id"));
                     JSONArray shownMessages=s.visibleMessages();boolean canRegenerate=s.canRegenerate();
                     for(int i=0;i<shownMessages.length();i++){JSONObject m=shownMessages.getJSONObject(i);boolean user=m.getString("role").equals("user");LinearLayout box=addMessage(user?"나의 생각":"함께 생각하기",m.getString("content"),m.getString("id"));if(user&&s.request!=null&&m.getString("id").equals(s.request.optString("id"))&&m.getString("content").equals(s.request.optString("text")))requestShown=true;
-                        if(canRegenerate&&i==shownMessages.length()-1){regenerate=button("다시 답하기",()->{stopVoice();if(model.regenerate())timeline.showLatest();});regenerate.setId(R.id.regenerate);box.addView(regenerate);}}
+                        if(canRegenerate&&i==shownMessages.length()-1){regenerate=button("다시 답하기",()->{stopVoice();withAIConsent(()->{if(model.regenerate())timeline.showLatest();});});regenerate.setId(R.id.regenerate);box.addView(regenerate);}}
                     if(!requestShown&&(s.status().equals("local")||s.status().equals("failed")))addMessage(s.status().equals("local")?"전송 확인이 필요한 내 생각":"나의 생각",s.request.getString("text"),s.request.getString("id"));
                     if(s.request!=null&&!s.outstanding()&&!s.status().equals("completed")&&!s.regenerating())messages.addView(text("이 답변은 완료되지 않았어요. 이전 글은 남아 있어요.",13,false));
                 }
@@ -222,7 +226,8 @@ public final class QuestionActivity extends Activity {
         if(!composer.getText().toString().equals(model.draft)){editing=true;composer.setText(model.draft);composer.setSelection(composer.length());editing=false;}
         boolean capturing=voice!=null&&(voice.session.phase()==VoiceSession.Phase.LISTENING||voice.session.phase()==VoiceSession.Phase.PERMISSION);
         composer.setEnabled(!model.readOnly&&(s!=null||!model.guestReadOnly)&&!capturing);send.setText(s==null?"로그인":"보내기");send.setEnabled(canActivatePrimary());
-        status.setText(!model.error.isEmpty()?model.error:model.signing?"브라우저에서 로그인을 완료해 주세요.":model.stoppingResponse?"답변 중지를 확인하고 있어요. 보낸 글은 남아 있어요.":model.busy?"대화를 확인하고 있어요.":model.notice);status.setTextColor(muted);status.setVisibility(status.length()==0||(composer.hasFocus()&&model.error.isEmpty()&&!model.busy)?View.GONE:View.VISIBLE);
+        String visibleError=model.displayError();
+        status.setText(!visibleError.isEmpty()?visibleError:model.signing?"브라우저에서 로그인을 완료해 주세요.":model.stoppingResponse?"답변 중지를 확인하고 있어요. 보낸 글은 남아 있어요.":model.busy?"대화를 확인하고 있어요.":model.notice);status.setTextColor(muted);status.setVisibility(status.length()==0||(composer.hasFocus()&&visibleError.isEmpty()&&!model.busy)?View.GONE:View.VISIBLE);
         actions.removeAllViews();
         if(s==null){
             if(model.brokenCredentials)actions.addView(button("로그인 복구",()->new AlertDialog.Builder(this).setTitle("로그인 복구").setMessage("읽지 못한 로그인 정보는 이 기기에 보존하고 다시 로그인해요. 대화 파일은 그대로 남아요.").setNegativeButton("취소",null).setPositiveButton("보존 후 다시 로그인",(d,w)->{try{storage.preserveBrokenCredentials();model.brokenCredentials=false;model.error="";update();}catch(Exception e){model.error="연결 정보를 보존하지 못했어요.";update();}}).show()));
@@ -410,7 +415,61 @@ public final class QuestionActivity extends Activity {
         LinearLayout box=column();box.setTag(java.util.Arrays.asList(user?"user":"assistant",id,user?value:""));box.setPadding(user?dp(16):0,dp(4),user?dp(16):0,dp(4));
         if(user){GradientDrawable bg=new GradientDrawable();bg.setColor(card);bg.setCornerRadius(dp(16));box.setBackground(bg);}
         TextView t=text(value,17,false);t.setLineSpacing(dp(4),1);t.setTextIsSelectable(true);t.setContentDescription(label+": "+value);box.addView(t);
+        if(!user){
+            // Long press selects text (Foundry); the selection toolbar also offers 이 답변 신고 next to 복사 (Play AI-content policy).
+            t.setCustomSelectionActionModeCallback(reportInSelection(value));
+            androidx.core.view.ViewCompat.addAccessibilityAction(t,"이 답변 신고",(v,args)->{openReport(ProductReport.aiReplyDraft(value));return true;});
+        }
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(user?-2:-1,-2);params.gravity=user?Gravity.END:Gravity.START;params.bottomMargin=dp(20);if(user)params.leftMargin=dp(24);messages.addView(box,params);return box;
+    }
+    private SharedPreferences consentPreferences(){return getSharedPreferences(AIProviderConsent.PREFERENCES,MODE_PRIVATE);}
+    private boolean aiConsentGranted(){
+        if(BuildConfig.DEBUG&&testTransport!=null&&!testRequireAIConsent)return true;
+        return AIProviderConsent.granted(consentPreferences().getString(AIProviderConsent.KEY,null));
+    }
+    /** Nothing leaves the device for AI until the person has seen the provider list and agreed. */
+    private void withAIConsent(Runnable next){if(aiConsentGranted())next.run();else showAIConsent(next);}
+    private void showAIConsent(Runnable next){
+        stopVoice();composer.clearFocus();boolean granted=aiConsentGranted();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(next==null?"AI 제공자와 개인정보":"AI에 보내기 전에").setMessage(AIProviderConsent.explanation()+(next==null?"\n\n현재: "+(granted?"동의함":"동의하지 않음"):""))
+            .setNeutralButton("개인정보 처리방침",(d,w)->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(AIProviderConsent.POLICY_URL)));}catch(ActivityNotFoundException ignored){}});
+        if(next==null&&granted)dialog.setNegativeButton("닫기",null).setPositiveButton("동의 철회",(d,w)->{consentPreferences().edit().remove(AIProviderConsent.KEY).apply();model.notice="AI 전송 동의를 거두었어요. 다음에 보낼 때 다시 여쭤볼게요.";update();});
+        else dialog.setNegativeButton("보내지 않기",null).setPositiveButton("동의하고 보내기",(d,w)->{consentPreferences().edit().putString(AIProviderConsent.KEY,AIProviderConsent.VERSION).apply();if(next!=null)next.run();else update();});
+        dialog.show();
+    }
+    /** Adds 이 답변 신고 to the platform text-selection toolbar of an AI reply; 복사 and the rest stay the platform's. */
+    private ActionMode.Callback reportInSelection(String reply){
+        return new ActionMode.Callback(){
+            public boolean onCreateActionMode(ActionMode mode,Menu menu){menu.add(Menu.NONE,R.id.report_reply,Menu.CATEGORY_SECONDARY,"이 답변 신고");return true;}
+            public boolean onPrepareActionMode(ActionMode mode,Menu menu){return false;}
+            public boolean onActionItemClicked(ActionMode mode,MenuItem item){if(item.getItemId()!=R.id.report_reply)return false;mode.finish();openReport(ProductReport.aiReplyDraft(reply));return true;}
+            public void onDestroyActionMode(ActionMode mode){}
+        };
+    }
+    /** One explicit send per tap. Nothing is sent until 보내기; an uncertain result is never replayed. */
+    private void openReport(String draft){
+        stopVoice();composer.clearFocus();
+        LinearLayout content=column();content.setPadding(dp(20),dp(8),dp(20),dp(8));
+        content.addView(text("문제가 있는 답변이나 의견을 HypeProof에 보내요. 보내기 전에는 아무것도 전송하지 않아요.",14,false));
+        EditText words=new EditText(this);words.setTextColor(ink);words.setHintTextColor(muted);words.setHint("무엇이 문제였나요?");words.setContentDescription("의견 내용");words.setMinHeight(dp(96));words.setGravity(Gravity.TOP|Gravity.START);words.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);words.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ProductReport.MAX_TEXT)});words.setText(draft);words.setSelection(words.length());content.addView(words);
+        EditText contact=new EditText(this);contact.setTextColor(ink);contact.setHintTextColor(muted);contact.setHint("답을 받을 연락처 (선택)");contact.setContentDescription("연락처");contact.setSingleLine(true);contact.setFilters(new InputFilter[]{new InputFilter.LengthFilter(ProductReport.MAX_CONTACT)});content.addView(contact);
+        ScrollView scroll=new ScrollView(this);scroll.addView(content);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(draft.isEmpty()?"의견·문제 보내기":"이 답변 신고").setView(scroll).setNegativeButton("취소",null).setPositiveButton("보내기",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String text=words.getText().toString(),reach=contact.getText().toString();
+            try{ProductReport.body(text,reach,BuildConfig.VERSION_NAME,"android");}catch(Exception e){words.setError(e.getMessage());return;}
+            dialog.dismiss();model.notice="보내고 있어요.";update();
+            ProductReport.Sender sender=BuildConfig.DEBUG&&testReportSender!=null?testReportSender:ProductReport.HTTP;
+            reportWorker.execute(()->{String receipt=null;try{receipt=ProductReport.send(sender,text,reach,BuildConfig.VERSION_NAME,"android "+Build.VERSION.RELEASE);}catch(Exception ignored){}
+                String id=receipt;handler.post(()->{if(isDestroyed())return;model.notice=id!=null?"보냈어요. 접수 번호 "+id:"보냈는지 확인하지 못했어요. 이미 접수됐을 수 있어요. 필요하면 다시 보내 주세요.";update();});});
+        }));
+        dialog.show();
+    }
+    private void confirmAccountDeletion(){
+        if(model.account()==null){model.notice="로그인한 계정이 없어요.";update();return;}
+        stopVoice();
+        new AlertDialog.Builder(this).setTitle("계정을 삭제할까요?").setMessage("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요. 기기 기록 메뉴의 로컬 기록은 남아요.")
+            .setNegativeButton("취소",null).setPositiveButton("계정 영구 삭제",(d,w)->model.deleteAccount(this::disablePush)).show();
     }
     private void signIn(){stopVoice();composer.clearFocus();new AlertDialog.Builder(this).setTitle("로그인하고 대화하기").setMessage("대화는 HP Studio 서버에 저장되고 같은 계정의 iPhone·Android·기존 데스크톱에서 읽을 수 있어요. 전송 시 AI가 최근 대화를 처리하며 계정의 AI 이용 권한과 비용 한도가 적용돼요. 전송 구간은 암호화되지만 종단 간 암호화는 아니에요. 기기 기록은 이 기기에 남으며 계정 대화에 자동으로 복사하거나 보내지 않아요.").setNegativeButton("나중에",null).setPositiveButton("동의하고 로그인",(d,w)->model.login(url->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(ActivityNotFoundException e){model.cancelLogin();model.error="로그인할 브라우저를 열지 못했어요.";update();}})).show();}
     private void stopVoice(){voiceTurn=null;if(voice!=null)voice.stop();}
@@ -435,8 +494,8 @@ public final class QuestionActivity extends Activity {
         if(!BuildConfig.DEBUG||testMenuObservation==null)return;
         try{android.graphics.Rect bounds=new android.graphics.Rect();view.getGlobalVisibleRect(bounds);testMenuObservation.accept(new JSONObject().put("phase",phase).put("elapsed_ms",SystemClock.elapsedRealtime()).put("attached",view.isAttachedToWindow()).put("focused",view.hasWindowFocus()).put("bounds",bounds.toShortString()));}catch(Exception ignored){}
     }
-    private void menu(){menuObservation("listener",getWindow().getDecorView());stopVoice();update();AlertDialog dialog=new AlertDialog.Builder(this).setTitle("나의 질문").setItems(new String[]{"대화 다시 확인","다시 저장","기록 내보내기","만들기로 이어가기","응답 확인 복구","계정 연결 해제","기기 기록","로그인","사용 경험 공유 설정","질문 알림 설정","Studio가 배운 나의 대화 방식","Studio가 기억하는 나"},(d,w)->{
-        switch(w){case 11:openMemory();break;case 10:openTendencies();break;case 9:openPushSettings();break;case 8:openExperience();break;case 7:if(model.account()==null)signIn();break;case 6:startActivity(new Intent(this,MainActivity.class));break;case 0:model.refresh();break;case 1:model.retrySave();break;case 2:export();break;case 3:new AlertDialog.Builder(this).setTitle("생각을 만들어 보고 싶다면").setMessage("기존 HP Studio 데스크톱에 같은 계정으로 로그인하고 ‘나의 질문’을 열어 주세요. ‘만들기로 이어가기’에서 구현할 의도를 직접 확인한 뒤 MVP 작업을 시작할 수 있어요.").setPositiveButton("확인",null).show();break;case 4:new AlertDialog.Builder(this).setTitle("응답 확인 복구").setMessage("오래 끝나지 않는 요청을 확인해요. 서버에서 2분 이상 멈춘 요청만 복구하며 이미 발생한 AI 비용은 취소되지 않아요. 같은 요청으로 AI를 다시 실행하지 않아요.").setNegativeButton("취소",null).setPositiveButton("확인",(a,b)->model.abandon()).show();break;case 5:stopVoice();new AlertDialog.Builder(this).setTitle("기기에서 계정 연결 해제").setMessage("이 기기의 로그인 정보를 지우고 서버 세션 해제를 시도해요. 대화와 초안은 기기에 남으며 같은 계정으로 돌아오면 읽을 수 있어요. 서버 대화를 삭제하는 동작은 아니에요.").setNegativeButton("취소",null).setPositiveButton("연결 해제",(a,b)->{disablePush();model.logout();}).show();break;}
+    private void menu(){menuObservation("listener",getWindow().getDecorView());stopVoice();update();AlertDialog dialog=new AlertDialog.Builder(this).setTitle("나의 질문").setItems(new String[]{"대화 다시 확인","다시 저장","기록 내보내기","만들기로 이어가기","응답 확인 복구","계정 연결 해제","기기 기록","로그인","사용 경험 공유 설정","질문 알림 설정","Studio가 배운 나의 대화 방식","Studio가 기억하는 나","AI 제공자와 개인정보","의견·문제 보내기","계정 삭제"},(d,w)->{
+        switch(w){case 14:confirmAccountDeletion();break;case 13:openReport("");break;case 12:showAIConsent(null);break;case 11:openMemory();break;case 10:openTendencies();break;case 9:openPushSettings();break;case 8:openExperience();break;case 7:if(model.account()==null)signIn();break;case 6:startActivity(new Intent(this,MainActivity.class));break;case 0:model.refresh();break;case 1:model.retrySave();break;case 2:export();break;case 3:new AlertDialog.Builder(this).setTitle("생각을 만들어 보고 싶다면").setMessage("기존 HP Studio 데스크톱에 같은 계정으로 로그인하고 ‘나의 질문’을 열어 주세요. ‘만들기로 이어가기’에서 구현할 의도를 직접 확인한 뒤 MVP 작업을 시작할 수 있어요.").setPositiveButton("확인",null).show();break;case 4:new AlertDialog.Builder(this).setTitle("응답 확인 복구").setMessage("오래 끝나지 않는 요청을 확인해요. 서버에서 2분 이상 멈춘 요청만 복구하며 이미 발생한 AI 비용은 취소되지 않아요. 같은 요청으로 AI를 다시 실행하지 않아요.").setNegativeButton("취소",null).setPositiveButton("확인",(a,b)->model.abandon()).show();break;case 5:stopVoice();new AlertDialog.Builder(this).setTitle("기기에서 계정 연결 해제").setMessage("이 기기의 로그인 정보를 지우고 서버 세션 해제를 시도해요. 대화와 초안은 기기에 남으며 같은 계정으로 돌아오면 읽을 수 있어요. 서버 대화를 삭제하는 동작은 아니에요.").setNegativeButton("취소",null).setPositiveButton("연결 해제",(a,b)->{disablePush();model.logout();}).show();break;}
     }).create();dialog.show();menuObservation("shown",dialog.getWindow().getDecorView());}
     private void export(){
         if(model.state==null)return;

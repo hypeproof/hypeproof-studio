@@ -2,4 +2,5 @@
 <resources>
     <!-- Accessibility identifier of the ask-again action on the last coach reply. -->
     <item name="regenerate" type="id" />
+    <item name="report_reply" type="id" />
 </resources>

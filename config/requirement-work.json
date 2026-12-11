@@ -1033,7 +1033,7 @@
       "inline_prefixes": [
         "MENT"
       ],
-      "sha256": "0e0a867367fa168eebf05bd3c0b20ac1d657ff8faee9da1fcd260dace6e215ac",
+      "sha256": "4cb230bb27f0da85a00199df59281a33cc4a9bcc251dd075b351834032be8713",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/mobile-growth-roadmap.md",
@@ -4845,6 +4845,38 @@
       ]
     },
     {
+      "id": "mobile-notebook-exit-4060",
+      "title": "Preserve unsaved local notes when leaving the notebook",
+      "issue": 4060,
+      "kind": "implementation",
+      "feature_ids": [],
+      "requirements": [
+        {
+          "path": "docs/requirements/mobile-growth-roadmap.md",
+          "ids": [
+            "MREF-02",
+            "MREF-04"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "next_action": "Verify failed-save return and dismissal on both native platforms, preserve the original v1 file and exported pending words, and deliver a verified candidate. Physical acceptance remains open.",
+      "design_delta": "Use the existing atomic writer and pending local edits; refuse destructive navigation on failure, retain retry/export, and return normally after recovery. No new schema, account or AI call.",
+      "positive_control": "After storage recovery, explicit return saves the pending words; reopening and restarting retain them without copying into the account conversation.",
+      "negative_control": "A real failed write followed by outer iOS return/swipe or Android Back/return cannot destroy visible edits; the original saved file remains unchanged and export includes the pending words.",
+      "evidence_required": "Exact-source existing native journeys extended at the exit boundary, meaningful old-source failure, independent review and separately recorded physical acceptance.",
+      "implementation_paths": [
+        "apps/studio-native/ios/App/HPStudioApp.swift",
+        "apps/studio-native/ios/App/StudioModel.swift",
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/MainActivity.java"
+      ],
+      "verification_inputs": [
+        "apps/studio-native/ios/UITests/StudioShellTests.swift",
+        "apps/studio-native/android/app/src/androidTest/java/ai/hypeproof/studio/StudioJourneyTest.java",
+        "docs/testing/native-mobile-growth.md"
+      ]
+    },
+    {
       "id": "mobile-voice-v1",
       "title": "Native on-device voice with continuous conversation and stop boundaries",
       "issue": 3687,
@@ -5179,6 +5211,77 @@
         "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/NativeDeviceSignInTest.java",
         "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/DeviceSignInHttpTest.java",
         "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/NativeHttpDeadlineTest.java",
+        "apps/studio-native/android/app/src/androidTest/java/ai/hypeproof/studio/QuestionJourneyTest.java",
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionSendDuringSyncTest.java",
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionAdmissionTest.java",
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionStopTest.java"
+      ]
+    },
+    {
+      "id": "android-send-during-sync",
+      "title": "Preserve explicit Android Send during personal-history refresh",
+      "issue": 4010,
+      "kind": "implementation",
+      "feature_ids": [],
+      "requirements": [
+        {
+          "path": "docs/requirements/mobile-growth-roadmap.md",
+          "ids": [
+            "MADR-02",
+            "MADR-03",
+            "MPER-03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "next_action": "Verify the held-read Send and lifecycle boundaries, resolve any failing voice regression, then obtain exact-source native CI and installed-device acceptance.",
+      "design_delta": "Keep one durable local outbox and one in-memory same-read continuation; do not change cache schema or replay uncertain requests.",
+      "positive_control": "A real Android Send during a held GET persists the exact words and sends once at the reconciled revision while preserving later draft edits.",
+      "negative_control": "Old Activity/model reject the same send; Stop, account/session/background, invalid reads, save failure and restart cannot dispatch the retained outbox.",
+      "evidence_required": "Before/after actual model and Activity evidence, original failures, APK/source hashes, independent review and exact-source native CI; physical/live acceptance separately identified.",
+      "implementation_paths": [
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/QuestionActivity.java",
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/ReflectionModel.java"
+      ],
+      "verification_inputs": [
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionSendDuringSyncTest.java",
+        "apps/studio-native/android/app/src/androidTest/java/ai/hypeproof/studio/QuestionJourneyTest.java"
+      ]
+    },
+    {
+      "id": "android-admission-persistence",
+      "title": "Retain Android request admission explanations through history reads and relaunch",
+      "issue": 4015,
+      "kind": "implementation",
+      "feature_ids": [],
+      "requirements": [
+        {
+          "path": "docs/requirements/mobile-growth-roadmap.md",
+          "ids": [
+            "MADR-02",
+            "MADR-03",
+            "MADR-05",
+            "MPER-03",
+            "MPER-04"
+          ]
+        }
+      ],
+      "depends_on": [
+        "android-send-during-sync"
+      ],
+      "next_action": "Integrate after the scoped Send-during-refresh change, obtain independent review and exact-source native CI, then verify installed-device and live account behavior separately.",
+      "design_delta": "Persist an optional request-ID and allowlisted-code marker in the existing account cache-v1; display fixed safe text in the existing status row without replay or new provider calls.",
+      "positive_control": "The actual Android refusal journey retains its explanation and original words after a successful GET and relaunch, with exactly one POST and stopped voice.",
+      "negative_control": "The original runtime loses the explanation after GET; stale/account/session responses, failed writes and late typed bodies cannot clear or misbind it, and confirmed terminal resolution wins.",
+      "evidence_required": "Exact old-runtime failure and candidate Activity/AtomicFile/Keystore evidence, source/APK hashes, focused model and real loopback Stop controls, independent review and native CI; physical/live acceptance reported separately.",
+      "implementation_paths": [
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/QuestionActivity.java",
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/ReflectionModel.java",
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/ReflectionState.java"
+      ],
+      "verification_inputs": [
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionAdmissionTest.java",
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionStopTest.java",
         "apps/studio-native/android/app/src/androidTest/java/ai/hypeproof/studio/QuestionJourneyTest.java"
       ]
     },

@@ -119,10 +119,24 @@ Foundry's active Ubuntu control plane and registered desktop runner are owned by
 | ID | Required behavior | Evidence boundary |
 |---|---|---|
 | MREF-01 | Five optional human-owned notes can be edited in any order on iOS and Android; blank/skip is valid. | Native UI journey and actual device observation.  MREF-T01. |
-| MREF-02 | v1 notes/drafts/revisions remain readable; notes persist across restart; a later successful save includes earlier visible failed-save edits. | Migration, save-candidate recovery and Android failure-injection regression.  MREF-T02. |
+| MREF-02 | v1 notes/drafts/revisions remain readable; notes persist across restart; a later successful save includes earlier visible failed-save edits. Leaving the notebook must not discard the only in-memory copy after a save failure. | Migration, save-candidate recovery and native exit failure-injection regression.  MREF-T02. |
 | MREF-03 | Notes do not become AI context or human-confirmed intention automatically; project data remains isolated. | Captured context and cross-project tests.  MREF-T03. |
 | MREF-04 | Reflection-only projects are distinguishable and searchable; visible unsaved text remains exportable. | Library journey and export round-trip regression.  MREF-T04. |
 | MREF-05 | Native controls remain usable with keyboard, system theme and accessibility; exact candidate CI is retained before a testing build. | Native iOS/Android evidence; physical-device accessibility remains a separate acceptance.  MREF-T05. |
+
+### Notebook exit recovery — #4060
+
+Under MREF-02/04 and parent #3688, returning from local records flushes pending
+visible edits through the existing atomic writer. If it still fails, the notebook
+stays open with the words and retry/export actions. Android system Back follows
+the same rule; iOS sheet dismissal is prevented while failed edits remain, with
+ordinary dismissal restored after a successful save. A successful return keeps
+the existing account draft and never copies notes into an AI request or confirms
+an intention. The v1 schema, account identity and voice contracts do not change.
+This prevents intentional navigation from discarding the only copy; it does not
+promise durability after forced process termination while all writes fail.
+No new Service or paid model call is introduced. Exact native and physical
+acceptance remain separate; this paragraph is not an execution receipt.
 
 ## Correlated native deployment — MTF-01
 
@@ -363,6 +377,36 @@ be released before claiming live Android reflection readiness. Current account
 entitlements apply; this work does not invent a free signed-in AI allowance.
 Physical Korean ASR, live account approval and iPhone/Android/desktop sync remain
 separate acceptance gates. Source/build tests are not those observations.
+
+#### Android Send during history refresh — Studio #4010
+
+MADR-02/03 and MPER-03 keep one explicit text or dictated Send available while an
+existing personal-history GET is waiting. Save the original request ID and words
+before dispatch, and retain subsequent draft edits separately. Only this never-sent
+request may adopt the successful read's revision and continue once in the same
+foreground account/session. An earlier uncertain POST keeps its original bytes.
+
+Stop, background/navigation, account/session changes, a failed or stale read,
+remote work in progress, and failed persistence prevent delayed dispatch. The
+local outbox survives interruption and restart without automatic replay. The UI
+must explain that the words are retained and leave the next choice to the person.
+This adds no timer, poll, endpoint, hosted speech call or extra AI turn.
+
+#### Android persistent admission explanation — Studio #4015
+
+MADR-02/03/05 and MPER-03/04 retain an account-reflection request's typed access,
+monthly, budget or admission explanation through successful history reads and
+relaunch. Store only its request ID and an allowed public error code in the
+existing account cache; use fixed customer-facing text, never raw provider text.
+Old cache-v1 records remain readable. Keep submitted words, later drafts and the
+original uncertain request revision intact, without replay or an extra AI call.
+
+Only a new explicit request or a validated resolved/replaced request clears the
+explanation. Failed/unknown or empty reads do not imply success. Account/session
+fences, stale responses, failed atomic writes and late Stop/error callbacks must
+not erase or attach the reason to another request. Confirmed cancellation or
+completion wins over a late failure body. Storage/auth errors take precedence in
+the existing status row; local persistence is not live-service acceptance.
 
 #### Android in-flight response Stop — Studio #3997
 

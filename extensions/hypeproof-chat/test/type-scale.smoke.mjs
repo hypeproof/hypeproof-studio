@@ -216,6 +216,7 @@ function mediaOk(list, env) {
     if (name === "min-height") return env.h >= px;
     if (name === "forced-colors") return v === "active" ? env.forced : !env.forced;
     if (name === "prefers-reduced-motion") return v === "reduce" ? env.reduce : !env.reduce;
+    if (name === "prefers-reduced-transparency") return v !== "reduce"; // the measured environment never asks for reduced transparency
     throw new Error(`media feature not modelled: ${name}`);
   })));
 }

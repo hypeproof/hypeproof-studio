@@ -23,6 +23,11 @@ final class DeviceSignInHttp implements NativeDeviceSignIn.Transport {
  public NativeDeviceSignIn.Reply call(String path,Map<String,String> body,String bearer,NativeDeviceSignIn.Cancel cancel,long timeoutMillis) throws Exception {
   return exchange(path,body,bearer,cancel,timeoutMillis,body==null?"GET":"POST",false);
  }
+ /** Google Play and the App Store ask for in-app account deletion. The Service erases the account and revokes every session. */
+ public NativeDeviceSignIn.Reply deleteAccount(String bearer,NativeDeviceSignIn.Cancel cancel)throws Exception {
+  if(bearer==null)throw new Exception("invalid_route");
+  return exchange("/me",Map.of("confirmation","DELETE"),bearer,cancel,60000,"DELETE",false);
+ }
  NativeDeviceSignIn.Reply push(String method,String id,Map<String,String> body,String bearer,NativeDeviceSignIn.Cancel cancel)throws Exception {
   if(!id.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/opened)?")||bearer==null||!Set.of("PUT","DELETE","POST").contains(method)||method.equals("POST")!=id.endsWith("/opened")||method.equals("DELETE")!=(body==null))throw new Exception("invalid_route");
   return exchange("/me/push-devices/"+id,body,bearer,cancel,12000,method,true);
@@ -39,6 +44,8 @@ final class DeviceSignInHttp implements NativeDeviceSignIn.Transport {
  }
  private NativeDeviceSignIn.Reply exchange(String path,Map<String,String> body,String bearer,NativeDeviceSignIn.Cancel cancel,long timeoutMillis,String method,boolean push)throws Exception {
   if(timeoutMillis<1)throw new Exception("native_deadline");
+  boolean deletion=method.equals("DELETE")&&path.equals("/me");
+  if(deletion&&(bearer==null||body==null||!"DELETE".equals(body.get("confirmation"))||body.size()!=1))throw new Exception("invalid_route");
   boolean experience=path.equals("/me/product-events/consent")||path.equals("/me/product-events");
   if(experience&&(bearer==null||(path.equals("/me/product-events")&&body==null)))throw new Exception("invalid_route");
   boolean tendencies=path.equals("/me/tendencies")&&Set.of("GET","PATCH","DELETE").contains(method)&&bearer!=null&&method.equals("PATCH")==(body!=null);
@@ -48,7 +55,7 @@ final class DeviceSignInHttp implements NativeDeviceSignIn.Transport {
   if((cardRead||cardWrite)&&(bearer==null||(path.contains("/../")||path.endsWith("/..")||path.contains("/./")||path.endsWith("/."))||cardRead!=(body==null)))throw new Exception("invalid_route");
   if(!Set.of("/auth/device/start","/auth/device/poll","/me","/auth/logout","/auth/refresh","/me/reflection","/me/reflection/turns").contains(path) && !path.matches("/me/reflection/turns/[A-Za-z0-9._:-]{1,120}/(?:abandon|cancel)")&&!cardRead&&!cardWrite&&!experience&&!push&&!tendencies&&!memory)throw new Exception("invalid_route");
   HttpURLConnection c=(HttpURLConnection)new URL(target.service+path).openConnection();
-  try (NativeHttpDeadline deadline=new NativeHttpDeadline(cancel,deadlines,Math.min(timeoutMillis,path.equals("/me/reflection/turns")?90000:12000))) {
+  try (NativeHttpDeadline deadline=new NativeHttpDeadline(cancel,deadlines,Math.min(timeoutMillis,path.equals("/me/reflection/turns")?90000:deletion?60000:12000))) {
    cancel.bind(c::disconnect);c.setInstanceFollowRedirects(false);c.setConnectTimeout(Math.min(10000,deadline.remaining()));c.setReadTimeout(deadline.remaining());
    c.setRequestMethod(method);c.setRequestProperty("Accept","application/json");
    if(bearer!=null)c.setRequestProperty("Authorization","Bearer "+bearer);
@@ -75,6 +82,7 @@ final class DeviceSignInHttp implements NativeDeviceSignIn.Transport {
    if(memory){for(String k:Set.of("error","ok","enabled"))if(v.has(k))fields.put(k,v.get(k));
     org.json.JSONArray rows=v.optJSONArray("items");
     if(rows!=null){java.util.List<Map<String,Object>> list=new java.util.ArrayList<>();for(int i=0;i<rows.length();i++){JSONObject o=rows.optJSONObject(i);if(o==null)continue;Map<String,Object> row=new HashMap<>();for(String k:Set.of("id","said","interpretation"))if(o.opt(k) instanceof String s)row.put(k,s);list.add(row);}fields.put("items",list);}}
+   if(deletion&&v.has("ok"))fields.put("ok",v.get("ok"));
    if(push)for(String k:Set.of("schema","id","generation","active","recorded","evidence_kind"))if(v.has(k))fields.put(k,v.get(k));
    // Keep only the current account/card protocol fields; arbitrary server fields stay out of UI.
    deadline.remaining();return new NativeDeviceSignIn.Reply(status,fields);

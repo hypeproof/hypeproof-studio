@@ -1083,3 +1083,13 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 }
 .hps-shell[data-coach-layout="compact"] .hps-next-step:hover { background-color: var(--hp-bg-control-hover); }
 .hps-shell[data-coach-layout="compact"] .hps-next-step:active { background-color: var(--hp-bg-control-pressed); }
+/* Glass redesign: assistant messages are translucent glass cards, the user's message and Send take the lime
+   gradient (--tw-lime-* in taskWorkspace.css), and the composer gets a glass sheen. Messages stay flat inline
+   content (no shadow); the composer keeps its theme input background, --hp-border-control-default boundary, raised
+   elevation and focus ring, so the audited placeholder and text contrast hold. Tokens and the switch: tokens.css. */
+@container style(--hp-glass: on) {
+  .hps-shell[data-chat-detail="personal"] .hps-msg-assistant .hps-msg-body { background: var(--hp-glass-fill); border: var(--ds-c-studio-chatdetails-size-3) solid var(--tw-glass-edge); border-radius: var(--hp-radius-16) var(--hp-radius-16) var(--hp-radius-16) var(--hp-radius-4); padding: var(--hp-space-3) var(--hp-space-5); backdrop-filter: var(--hp-glass-blur); }
+  .hps-shell[data-chat-detail="personal"] .hps-msg-user .hps-msg-body { background-color: var(--tw-lime); background-image: var(--tw-lime-fill); color: var(--tw-lime-ink); }
+  .hps-shell[data-chat-detail="personal"] .hps-input { background-image: var(--hp-glass-fill-strong); }
+  .hps-shell[data-chat-detail="personal"] .hps-input .hps-btn-send { background-color: var(--tw-lime); background-image: var(--tw-lime-fill); color: var(--tw-lime-ink); box-shadow: inset 0 var(--ds-c-studio-chatdetails-size-3) 0 var(--tw-lime-sheen); }
+}

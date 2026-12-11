@@ -19,6 +19,7 @@ public class ReflectionModelTest {
         public ReflectionState load(String a)throws Exception{return records.containsKey(a)?new ReflectionState(a,records.get(a)):new ReflectionState(a);}
         public void save(ReflectionState s)throws Exception{if(fail)throw new Exception("disk_full");records.put(s.account,s.json().toString());}
         public NativeDeviceSignIn.Credentials loadCredentials(){return token;}
+        public void forgetAccount(String a){records.remove(a);}
         public void saveCredentials(NativeDeviceSignIn.Credentials c){token=c;spent=false;}
         public void markRefreshSpent(){spent=true;token=null;}
         public void forgetCredentials(){token=null;}
