@@ -34,7 +34,7 @@ const BASE_ROSTER = ['student-a', 'student-b', 'student-c', 'legacy-test-seat'];
 // The fixture roster already holds student-a and student-b; s01 and s02 are new.
 // s02's name is markup: the page must show it as text and never parse it (names are untrusted CSV input).
 const HOSTILE_NAME = '<img src=x onerror=window.__xss=1>이서준';
-const CSV = '\uFEFFhandle,name\r\ns01,김민지\r\nstudent-a,"에이, 학생"\r\n\r\n=HYPERLINK("x"),수식\r\n김서준,한글 handle\r\ns02,' + HOSTILE_NAME + '\r\ns01,중복\r\nstudent-b,\r\n';
+const CSV = '\uFEFFhandle,name\r\ns01,김민지\r\nstudent-a,"에이, 학생"\r\n\r\n"=HYPERLINK(""x"")",수식\r\n김서준,한글 handle\r\ns02,' + HOSTILE_NAME + '\r\ns01,중복\r\nstudent-b,\r\n';
 const SENT = ['s01', 'student-a', 's02', 'student-b'];
 
 let browser;
