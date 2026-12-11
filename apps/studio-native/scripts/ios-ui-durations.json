@@ -27,6 +27,7 @@
   "HPStudioUITests/StudioJourneyTests/testCancelLoginKeepsFirstThoughtWithoutExchangeOrSend": 36.9,
   "HPStudioUITests/StudioJourneyTests/testCancelledHistoryStillAllowsTheNextOrdinaryPoll": 29.9,
   "HPStudioUITests/StudioJourneyTests/testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace": 48.5,
+  "HPStudioUITests/StudioJourneyTests/testFirstSendAsksAIProviderConsentBeforeAnythingLeaves": 49.0,
   "HPStudioUITests/StudioJourneyTests/testDictationEditsDraftThenSendGetsReplyWithoutDesktop": 68.1,
   "HPStudioUITests/StudioJourneyTests/testEightyMessageWindowFollowsNewTailWithoutInterruptingReading": 60.3,
   "HPStudioUITests/StudioJourneyTests/testEmptyRecognitionPreservesWordsRecoversWithinBudgetAndStopCancelsRetry": 30.1,
