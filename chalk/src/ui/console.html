@@ -610,6 +610,7 @@ function renderRosterImport(scope) {
   const confirmBox = q("[data-ri-confirm]"), confirmText = q("[data-ri-confirm-text]"), sendBtn = q("[data-ri-send]");
   const resultsArea = q("[data-ri-results-area]"), countLine = q("[data-ri-count]"), list = q("[data-ri-results]"), retryBtn = q("[data-ri-retry]");
   let preview = null, order = [], names = new Map(), results = new Map(), busy = false, sentText = null;
+  let inputRevision = 0;
 
   const cell = (tag, value, cls) => { const el = document.createElement(tag); el.textContent = value; if (cls) el.className = cls; return el; };
   const mark = (glyph, cls, label) => { const s = document.createElement("span"); s.className = "ri-mark " + cls; s.setAttribute("aria-hidden", "true"); s.textContent = glyph; const t = document.createElement("span"); t.className = cls; t.textContent = label; return [s, t]; };
@@ -685,15 +686,23 @@ function renderRosterImport(scope) {
 
   // A new input voids the preview but keeps the last result lines on screen; they are replaced when a new send starts.
   fileInput.onchange = async () => {
+    const revision = ++inputRevision;
     errorBox.innerHTML = ""; invalidate();
     const f = fileInput.files && fileInput.files[0];
     if (!f) return;
     if (f.size > rosterCsv.MAX_BYTES) { errorBox.innerHTML = '<div class="banner err">파일이 너무 커요. 64KB까지 받아요. 아무것도 보내지 않았어요.</div>'; return; }
-    try { text.value = rosterCsv.decode(await f.arrayBuffer()); }
-    catch { errorBox.innerHTML = '<div class="banner err">파일을 읽지 못했어요. 아무것도 보내지 않았어요.</div>'; return; }
+    try {
+      const bytes = await f.arrayBuffer();
+      // A later file selection or text edit owns the input, including its preview and errors.
+      if (revision !== inputRevision) return;
+      text.value = rosterCsv.decode(bytes);
+    } catch {
+      if (revision !== inputRevision) return;
+      errorBox.innerHTML = '<div class="banner err">파일을 읽지 못했어요. 아무것도 보내지 않았어요.</div>'; return;
+    }
     showPreview();
   };
-  text.oninput = invalidate;
+  text.oninput = () => { ++inputRevision; invalidate(); };
   previewBtn.onclick = showPreview;
   confirmBox.onchange = syncSend;
   sendBtn.onclick = () => {
