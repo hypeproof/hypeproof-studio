@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // Complete the five release-past-FAIL steps only from a recorded owner's decision.
 // Dry run is the default; existing publication/promotion gates remain authoritative.
+// Decision close_issues and trusted kit blocker_issues contain exact GitHub issue URLs.
+// Repro kit names that exact kit comment URL; every kit FAIL must have a rerun PASS.
+// Missing issue identities never fall back to SHA/title matching.
 //   node scripts/release/release-past-fail.mjs --pr <n> --decision <comment-url> --repro <evidence.json> [--apply] [--repo owner/name]
 import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
@@ -20,6 +23,8 @@ const HELP = 'Usage: node scripts/release/release-past-fail.mjs --pr <n> --decis
 const fence = value => '```json\n' + JSON.stringify(value, null, 2) + '\n```';
 const nonempty = value => typeof value === 'string' && value.trim().length > 0;
 const shaMatches = (a, b) => /^[0-9a-f]{8,40}$/.test(a ?? '') && /^[0-9a-f]{8,40}$/.test(b ?? '') && (a.startsWith(b) || b.startsWith(a));
+const issueUrl = issue => `https://github.com/${issue.repo}/issues/${issue.number}`;
+const issueLocation = url => /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/([1-9]\d*)$/.exec(url ?? '');
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 const refuse = message => { throw new Error(message); };
 
@@ -55,8 +60,27 @@ export function plan({repo = DEFAULT_REPO, pr, candidate, decisionUrl, repro, id
   if (!object(repro) || repro.schema !== 'hps-kit-repro/1' || !object(repro.scenarios) || !object(repro.not_rerun)
     || !Array.isArray(repro.logs) || !repro.logs.length || !repro.logs.every(nonempty)) refuse('malformed repro evidence');
   for (const key of ['candidate', 'service', 'lab']) if (!shaMatches(repro[key], kit[key])) refuse(`repro ${key} SHA differs from the kit record (prefixes need at least 8 characters)`);
-  for (const id of failed) if (repro.scenarios[id] !== 'PASS' && !nonempty(repro.not_rerun[id])) refuse(`FAIL scenario ${id} is not covered by the repro`);
+  if (!nonempty(kit._url) || repro.kit !== kit._url) refuse('repro must name the exact kit record URL');
+  for (const [id, result] of Object.entries(repro.scenarios)) {
+    if (!['PASS', 'FAIL', 'BLOCKED', 'NOT_RUN'].includes(result)) refuse(`invalid repro result for ${id}`);
+    if (result === 'FAIL') refuse(`repro scenario ${id} is FAIL`);
+    if (Object.hasOwn(repro.not_rerun, id)) refuse(`repro ${id} contradicts not_rerun`);
+  }
+  for (const id of failed) if (repro.scenarios[id] !== 'PASS') refuse(`FAIL scenario ${id} needs an actual repro PASS`);
   for (const [id, reason] of Object.entries(repro.not_rerun)) if (!nonempty(reason)) refuse(`not_rerun ${id} needs a non-empty reason`);
+  // The owner names exact issue URLs; the trusted kit independently binds them to its
+  // incident. A shared source SHA, version, run URL mention or title grants no closure.
+  const authorized = value.close_issues ?? [];
+  const kitIssues = kit.blocker_issues ?? [];
+  if (!Array.isArray(authorized) || !Array.isArray(kitIssues)
+    || new Set(authorized).size !== authorized.length
+    || !kitIssues.every(url => typeof url === 'string' && issueLocation(url))) refuse('malformed blocker issue identities');
+  for (const url of authorized) {
+    const location = typeof url === 'string' && issueLocation(url);
+    if (!location || ![SERVICE_REPO, repo].includes(location[1]) || !kitIssues.includes(url)) {
+      refuse('closure requires an exact owner-authorized issue in the kit blocker_issues');
+    }
+  }
   if (!Array.isArray(cases)) refuse('candidate casebook was not read');
   const p0 = p0CaseIds(cases);
   const baseline = casebookEvidence({...pr, p0, approvers});
@@ -82,20 +106,19 @@ export function plan({repo = DEFAULT_REPO, pr, candidate, decisionUrl, repro, id
   const sameIdentity = identity === decision.user;
   const lines = sameIdentity ? [] : [`approval needed by ${decision.user} at ${pr.head}`];
   const open = blockers.filter(i => i.state === 'open');
-  const referencesKit = i => {
-    const text = `${i.title ?? ''}\n${i.body ?? ''}`;
-    const shas = text.match(/\b[0-9a-f]{8,40}\b/g) ?? [];
-    // The kit's own blocker names the Service and Lab it ran, not the candidate (hypeproof-service#655, 2026-12-11).
-    const ranOn = shas.some(sha => shaMatches(sha, kit.service)) && shas.some(sha => shaMatches(sha, kit.lab));
-    return ranOn || shas.some(sha => shaMatches(sha, candidate)) || [kit._url, kit.run_url, kit.run].some(url => nonempty(url) && text.includes(url));
-  };
-  const service = open.filter(i => i.repo === SERVICE_REPO && (i.labels ?? []).some(l => (l.name ?? l) === BLOCKER_LABEL) && referencesKit(i));
-  const stop = open.filter(i => i.repo === repo && (i.title === `Auto-release stopped: ${version}` || i.title.startsWith(`Auto-release stopped: ${version} `)));
+  const selected = open.filter(i => authorized.includes(issueUrl(i)));
+  const isBlocker = i => (i.labels ?? []).some(l => (l.name ?? l) === BLOCKER_LABEL);
+  const isStop = i => i.repo === repo && (i.title === `Auto-release stopped: ${version}` || i.title.startsWith(`Auto-release stopped: ${version} `));
+  for (const issue of selected) if (!isBlocker(issue) || (issue.repo !== SERVICE_REPO && !isStop(issue))) {
+    refuse(`authorized issue ${issueUrl(issue)} is not this kit's release blocker or version stop`);
+  }
+  const service = selected.filter(i => i.repo === SERVICE_REPO);
+  const stop = selected.filter(isStop);
   const closeAction = (kind, issues) => {
     const targets = issues.map(i => {
       const reasons = kind === 'auto-stop' ? /\(([^)]+)\)$/.exec(i.title)?.[1].split(',').map(s => s.trim()) ?? [] : ['blackbox-kit'];
       const resolutions = {
-        'blackbox-kit': 'FAIL retained; owner authorizes release using the repro PASS and not_rerun evidence above.',
+        'blackbox-kit': 'Original FAIL retained; every failed kit scenario has a rerun PASS, and the owner authorizes closure of this exact kit-linked issue.',
         casebook: 'P0 FAIL absent; exact BLOCKED/NOT_RUN cases are covered by the owner override.',
         blockers: 'Matching Service blockers are closed in step 1; this auto-stop record closes in step 4. Other blockers still gate promotion.',
       };
