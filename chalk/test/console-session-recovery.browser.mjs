@@ -78,10 +78,16 @@ async function test_tc_0107_open_explicit_permission_rejection() {
 }
 async function test_tc_0108_close_success_reloads_closed_state() {
   const b = await setup(true, 'ok');
+  const stateReads = "window.__calls.filter(x => x === 'GET /admin/cohorts/synthetic-class/state').length";
   try {
+    // The page also loads once on its own when the connection is ready, so count from the click on.
+    const before = await b.evaluate(stateReads);
     await b.evaluate("document.querySelector('[data-close]').click(); 0");
     await until(b, "!!document.querySelector('[data-open]')");
-    assert.equal(await b.evaluate("window.__calls.filter(x => x === 'GET /admin/cohorts/synthetic-class/state').length"), 2);
+    await pause(300);
+    assert.equal(await b.evaluate("window.__calls.filter(x => x === 'DELETE /admin/cohorts/synthetic-class/session').length"), 1);
+    assert.equal(await b.evaluate(stateReads), before + 1);
+    assert.deepEqual(await b.evaluate('window.__alerts'), []);
     assert.equal(await b.evaluate("document.querySelector('[data-close]') === null"), true);
     assert.equal(await b.evaluate('window.__confirms.length'), 1);
   } finally { await b.close(); }
