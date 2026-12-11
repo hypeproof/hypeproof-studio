@@ -150,6 +150,20 @@ t("test_tc_0757_edit_after_a_failed_save_then_leaving_returns_the_last_value_tri
   await v.unmount();
 });
 
+t("an empty conversation asks for no server card until its first message", async () => {
+  posted().length = 0;
+  const host = mountPoint() as unknown as El;
+  const root = createRoot(host as unknown as HTMLElement);
+  mounted.push(root);
+  await act(async () => { root.render(<ChatPanel {...PROPS} config={personal} instructor={false} messages={[]} />); });
+  eq(posted().filter((m) => m.type === "serverCardRequest").length, 0, "a new, empty task makes no card request");
+  await act(async () => { root.render(<ChatPanel {...PROPS} config={personal} instructor={false} messages={CONVO} />); });
+  eq(posted().filter((m) => m.type === "serverCardRequest").length, 1, "the conversation asks once it has a last message");
+  await fromHost(state());
+  eq(host.findAll((e) => e.getAttribute("data-testid") === "conversation-server-card").length, 1, "the card is drawn below it");
+  await act(async () => root.unmount());
+});
+
 (async () => {
   for (const [label, fn] of tests) {
     try { await fn(); console.log(`  ok   ${label}`); } catch (e) { console.error(`  FAIL ${label}: ${(e as Error).message}`); if (process.env.HPS_TEST_STACK) console.error((e as Error).stack); fail++; }

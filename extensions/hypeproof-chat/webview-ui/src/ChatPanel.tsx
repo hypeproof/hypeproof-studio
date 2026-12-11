@@ -853,15 +853,17 @@ export function ChatPanel(props: Props) {
     return off;
   }, []);
   // REQ-0766 — Studio's server question for the open conversation, asked again whenever the conversation changes.
-  // Without an open task there is no conversation to hold it, so nothing is asked.
+  // Without an open task there is no conversation to hold it, and an empty conversation has no last message for
+  // Studio's next one to follow, so nothing is asked (opening a new task makes no Service request).
   const [serverCard, setServerCard] = useState<import("../../src/accountCards").ServerCardView | null>(null);
+  const conversationStarted = messages.length > 0;
   useEffect(() => {
     setServerCard(null);
-    if (!taskId) return;
+    if (!taskId || !conversationStarted) return;
     const off = onHostMessage((msg) => { const m = msg as unknown as { type: string; view?: import("../../src/accountCards").ServerCardView | null }; if (m.type === "serverCardState") setServerCard(m.view ?? null); });
     postToHost({ type: "serverCardRequest" } as never);
     return off;
-  }, [activityId, taskId]);
+  }, [activityId, taskId, conversationStarted]);
   // REQ-STUDIO-MISSING-TASK-FOLDER — the host says whether this task's folder is gone; asked again on mount,
   // when the panel comes back into view and when the window regains focus (the folder may have moved meanwhile).
   const [missingFolder, setMissingFolder] = useState<import("../../src/missingTaskFolder").MissingTaskFolderNotice | null>(null);
