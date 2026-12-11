@@ -16099,7 +16099,7 @@
       ],
       "sources": [
         {
-          "path": "assets/app-icon/hp-studio.icns"
+          "path": "assets/app-icon/hp-studio-icon-macos-1024.png"
         },
         {
           "path": "scripts/stamp-mac-icon.sh"
