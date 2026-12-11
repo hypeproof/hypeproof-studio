@@ -212,6 +212,7 @@ def release(args):
         kind, installer = check_identities(args)
         # Bundle mutations happen before the first signature, never after.
         info["ElectronTeamID"] = args.team_id
+        info["LSApplicationCategoryType"] = "public.app-category.education"
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         (app / "Contents/embedded.provisionprofile").write_bytes(Path(args.profile).read_bytes())
         objects = code_objects(app)
