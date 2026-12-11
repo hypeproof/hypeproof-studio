@@ -51,7 +51,7 @@ struct SharedConversationView: View {
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError
 #endif
     }
-    @StateObject private var model = SharedConversationModel()
+    @StateObject private var model = SharedConversationScreenModel()
     @StateObject private var voice = VoiceController()
     @State private var showQuestions = false
     @State private var showExperience = false
@@ -534,7 +534,7 @@ struct SharedConversationView: View {
                 if model.signedIn {
                     ForEach(model.conversations) { item in
                         Button { model.choose(item.id); showHistory = false } label: {
-                            Label(item.title, systemImage: item.id == SharedConversationModel.personalID ? "bubble.left.and.bubble.right" : "desktopcomputer")
+                            Label(item.title, systemImage: item.id == SharedConversationScreenModel.personalID ? "bubble.left.and.bubble.right" : "desktopcomputer")
                                 .foregroundStyle(.primary).padding(.vertical, 8)
                         }
                     }
@@ -567,6 +567,16 @@ struct SharedConversationView: View {
                                     .accessibilityIdentifier("sharedMessage")
                                     .accessibilityLabel("내 메시지. \(message.content)")
                             }
+                            if model.cache.messages.last(where: { $0.role == "user" })?.id == message.id {
+                                HStack {
+                                    Spacer()
+                                    Button("메시지 수정", systemImage: "pencil") {
+                                        voice.stop(); model.startEdit(message.id); focused = true
+                                    }
+                                    .disabled(!model.canEditMessage(message.id))
+                                    .accessibilityIdentifier("editMessage")
+                                }
+                            }
                         } else {
                             // Long press opens only this menu. textSelection on the same Text
                             // also installs the system edit menu, and that menu's "복사" exists
@@ -592,6 +602,8 @@ struct SharedConversationView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             if request.status != "completed" && (!model.isReflection || !model.cache.messages.contains(where: { $0.id == request.id && $0.role == "user" && $0.content == request.text })) {
                                 Text(request.text).textSelection(.enabled)
+                                    .accessibilityIdentifier("sharedMessage")
+                                    .accessibilityLabel("내 메시지. \(request.text)")
                             }
                             Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.caption).foregroundStyle(.secondary)
                             if request.status == "local" {
@@ -748,6 +760,14 @@ struct SharedConversationView: View {
                         }
                     }.buttonStyle(.bordered).font(.callout).controlSize(.large)
                 }.disabled(!model.canEditDraft)
+            }
+            if model.cache.messageEdit != nil {
+                HStack {
+                    Text("보낸 메시지 수정 중").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("수정 취소") { voice.stop(); model.cancelEdit(); focused = true }
+                        .disabled(model.busy || model.syncing).accessibilityIdentifier("cancelMessageEdit")
+                }
             }
             VStack(alignment: .leading, spacing: 8) {
                 TextField("메시지를 입력하세요", text: Binding(get: { model.draftText }, set: { model.editDraft($0) }), axis: .vertical)

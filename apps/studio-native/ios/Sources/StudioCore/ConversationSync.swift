@@ -87,6 +87,8 @@ public struct ConversationCache: Codable, Sendable {
     public var messages: [SharedMessage] = []
     public var cursor = 0
     public var draft = ""
+    public var messageEdit: SharedMessageEdit?
+    public var replacedMessageIDs: [String]?
     public var request: SharedRequest?
     public var requestFailure: String?
     public var context: [String: String]?
@@ -117,7 +119,7 @@ public struct ConversationCache: Codable, Sendable {
             last = event.seq
         }
         guard page.cursor == last else { throw SyncFailure.invalidResponse }
-        messages = next; cursor = page.cursor
+        messages = next.filter { !(replacedMessageIDs ?? []).contains($0.id) }; cursor = page.cursor
     }
     public mutating func applyReflection(_ value: PersonalReflection) throws {
         let state = value.state
@@ -132,9 +134,12 @@ public struct ConversationCache: Codable, Sendable {
                   ["running", "pending", "completed", "failed", "unknown", "cancelled"].contains(turn.status), turn.updated_at.isFinite
             else { throw SyncFailure.invalidResponse }
         }
-        messages = state.messages; cursor = state.revision
+        messages = state.messages.filter { !(replacedMessageIDs ?? []).contains($0.id) }; cursor = state.revision
         let acknowledged = request.map { pending in value.acknowledged_id == pending.id || state.messages.contains(where: { $0.id == pending.id && $0.role == "user" && $0.content == pending.text }) } ?? false
-        if request?.status != "local" || request?.id == state.turn?.id || acknowledged { request = state.turn }
+        // Replaced turns stay local history omissions, including their status
+        // rows. An old completed turn must not erase a new edit's rejection.
+        let visibleTurn = state.turn.flatMap { (replacedMessageIDs ?? []).contains($0.id) ? nil : $0 }
+        if request?.status != "local" || request?.id == visibleTurn?.id || acknowledged { request = visibleTurn }
         if request?.status == "completed" { requestFailure = nil }
     }
     /// A cancel endpoint can return an older/unrelated snapshot when the POST
