@@ -16,6 +16,8 @@ final class ReflectionModel {
         void saveCredentials(NativeDeviceSignIn.Credentials value) throws Exception;
         void markRefreshSpent() throws Exception;
         void forgetCredentials() throws Exception;
+        /** Removes this device's copies for an account the Service has deleted. */
+        default void forgetAccount(String account) throws Exception {}
     }
     Consumer<NativeProductExperience.Kind> observed=kind->{};
     private String observedRequest;
@@ -51,6 +53,8 @@ final class ReflectionModel {
     ReflectionState state;
     boolean busy,signing,readOnly,brokenCredentials,guestReadOnly,stoppingResponse;
     String draft="",guestDraft="",error="",notice="";
+    /** A refused re-ask's message, kept on screen through the read that follows it. */
+    private String keptError="";
     ReflectionModel(Store store,NativeDeviceSignIn auth,NativeDeviceSignIn.Transport http,ExecutorService worker,Consumer<Runnable> ui,Runnable changed){this.store=store;this.auth=auth;this.http=http;this.worker=worker;this.ui=ui;this.changed=changed;}
     void restore(){
         try{guestDraft=store.loadGuestDraft();draft=guestDraft;}
@@ -134,6 +138,29 @@ final class ReflectionModel {
         catch(Exception e){error="기기의 계정 연결을 지우지 못했어요. 다시 시도해 주세요.";}
         changed.run();
     }
+    /**
+     * Deletes the signed-in account on the Service (DELETE /me), then removes its credentials and
+     * this device's copies. A failed or uncertain deletion changes nothing on the device.
+     */
+    void deleteAccount(Runnable deleted){authorized(()->{
+        if(closed||busy||credentials==null)return;
+        NativeDeviceSignIn.Credentials current=credentials;busy=true;long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error="";notice="계정을 삭제하고 있어요.";changed.run();
+        worker.execute(()->{
+            boolean ok=false;try{NativeDeviceSignIn.Reply reply=http.deleteAccount(current.bearer(),operation);ok=reply.status()==200&&Boolean.TRUE.equals(reply.body().get("ok"));}catch(Exception ignored){}
+            boolean erased=ok;
+            ui.accept(()->{
+                if(!erased){if(live(ticket,current.account())){busy=false;notice="";error="계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요.";changed.run();}return;}
+                // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.
+                try{store.forgetAccount(current.account());}catch(Exception ignored){}
+                unsavedDrafts.remove(current.account());
+                if(Objects.equals(current.account(),account())){
+                    invalidate();try{store.forgetCredentials();}catch(Exception ignored){}
+                    credentials=null;state=null;draft=guestDraft;readOnly=false;error="";notice="계정을 삭제했어요.";
+                }
+                deleted.run();changed.run();
+            });
+        });
+    });}
     private void authorized(Runnable next){
         if(closed||busy||credentials==null||readOnly)return;
         if(credentials.expiresAt()>System.currentTimeMillis()+90000){next.run();return;}
@@ -170,6 +197,12 @@ final class ReflectionModel {
     }
     void suspendQueuedSend(){
         if(queuedSend!=null){queuedSend=null;notice="전송을 시작하지 않았어요. 글은 기기에 남아 있어요.";changed.run();}
+    }
+    /** Ask the last coach reply again: the same question goes out under a new id and its reply replaces the shown one. */
+    boolean regenerate(){
+        if(closed||busy||state==null||readOnly||!state.canRegenerate())return false;
+        if(!save(ReflectionState::regenerate)){changed.run();return false;}
+        retry();return true;
     }
     void retry(){authorized(()->{
         if(state==null||!state.status().equals("local"))return;
@@ -256,7 +289,7 @@ final class ReflectionModel {
     });}
     private void request(String path,Map<String,String> body,boolean sending){
         if(closed||busy||credentials==null)return;
-        NativeDeviceSignIn.Credentials current=credentials;busy=true;refreshing=body==null&&path.equals("/me/reflection");long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error="";
+        NativeDeviceSignIn.Credentials current=credentials;busy=true;refreshing=body==null&&path.equals("/me/reflection");long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error=keptError;keptError="";
         final ResponseFlight flight=sending?new ResponseFlight(current,operation,state.request):null;
         responseFlight=flight;changed.run();
         worker.execute(()->{
@@ -286,9 +319,14 @@ final class ReflectionModel {
                     String code=String.valueOf(result.body().get("error"));
                     if(sending&&Set.of("reflection_changed","reflection_busy","invalid_reflection_turn").contains(code)){
                         // The server rejected this ID before dispatch. Preserve its words as a draft.
-                        save(next->{if(next.status().equals("local")){String submitted=next.request.getString("text");if(!next.draft.isEmpty()&&!next.draft.equals(submitted))throw new Exception("preserve_both");next.draft=submitted;next.request=null;}});
+                        save(next->{if(next.status().equals("local")&&next.regen!=null&&next.regen.optString("id").equals(next.request.optString("id"))){next.request=null;next.regen=null;}else if(next.status().equals("local")){String submitted=next.request.getString("text");if(!next.draft.isEmpty()&&!next.draft.equals(submitted))throw new Exception("preserve_both");next.draft=submitted;next.request=null;}});
                     }
-                    if(!sending||rememberAdmission(flight,result))error=responseError(result);
+                    boolean refusedReask=sending&&result.status()>=400&&result.status()<500&&state!=null&&state.regenerating()&&state.status().equals("local");
+                    if(refusedReask){
+                        error=responseError(result);
+                        // A refused re-ask may still be recorded by the service; read it so the next try uses its revision.
+                        if(save(ReflectionState::regenerateFailed)){keptError=error;refresh();}
+                    }else if(!sending||rememberAdmission(flight,result))error=responseError(result);
                     changed.run();return;
                 }
                 try{

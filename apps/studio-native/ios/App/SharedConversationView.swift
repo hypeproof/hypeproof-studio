@@ -75,6 +75,8 @@ struct SharedConversationView: View {
     @State private var showNotebook = false
     @State private var notebookAfterHistory = false
     @State private var showPrivacy = false
+    @AppStorage(AIProviderConsent.storageKey) private var aiConsentVersion = ""
+    @State private var showAIConsent = false
     @State private var showSettings = false
     @State private var showMemory = false
     @State private var showFeedback = false
@@ -237,11 +239,13 @@ struct SharedConversationView: View {
                 List {
                     Text("보내기 전의 글은 이 기기에 보관해요. 로그인만으로 AI에 보내지 않아요.")
                     Text("직접 보낸 글과 AI 답변은 내 계정에 저장되어 같은 계정의 기기에서 이어집니다. 질문에 필요한 최근 글은 AI 제공자에게 전달돼요.")
+                    Text("AI 제공자: " + AIProviderConsent.providers.map(\.name).joined(separator: ", ") + (AIProviderConsent.granted(aiConsentVersion) ? ". 보내기에 동의했어요." : ". 처음 보낼 때 동의를 물어요."))
                     Text("질문 대화에는 컴퓨터를 켜 둘 필요가 없어요. 만들고 싶은 것이 구체화되면 기존 데스크톱 HP Studio에서 이어갈 수 있어요.")
                 }.navigationTitle("대화와 개인정보").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("닫기") { showPrivacy = false } }
             }
         }
+        .sheet(isPresented: $showAIConsent, onDismiss: drainTeamNotifications) { aiConsentSheet }
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { exportURL = nil } }), onDismiss: drainTeamNotifications) { if let exportURL { ShareSheet(url: exportURL) } }
         .onChange(of: clearCache) { _, shown in
             if !shown { Task { @MainActor in await Task.yield(); drainTeamNotifications() } }
@@ -256,6 +260,52 @@ struct SharedConversationView: View {
             Button("계정 영구 삭제", role: .destructive) { voice.stop(); voiceRequestID = nil; model.deleteAccount() }
                 .accessibilityIdentifier("confirmAccountDeletion")
         } message: { Text("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요.") }
+    }
+    /// App Store 5.1.2(i): name the AI providers and ask before the first message leaves the device.
+    private var aiConsentGranted: Bool {
+#if DEBUG
+        if NativeJourneyFixture.enabled && !ProcessInfo.processInfo.arguments.contains("--ai-consent-prompt") { return true }
+#endif
+        return AIProviderConsent.granted(aiConsentVersion)
+    }
+    private func sendWithConsent() {
+        if aiConsentGranted { model.send() } else { showAIConsent = true }
+    }
+    private var aiConsentSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("보낸 글과 답에 필요한 최근 대화를 HypeProof 서버를 거쳐 아래 AI 제공자에게 보내요. 제공자는 답을 만드는 데만 써요.")
+                }
+                Section("AI 제공자") {
+                    ForEach(AIProviderConsent.providers, id: \.name) { provider in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(provider.name).font(.body.weight(.semibold))
+                            Text(provider.use).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section {
+                    Text("말로 적은 글은 이 기기에서 글자로 바꾸고, 음성은 보내지 않아요.")
+                    Text("동의하지 않으면 글은 이 기기에만 남고 AI 답변은 받을 수 없어요. 설정의 대화와 개인정보에서 다시 볼 수 있어요.")
+                    Link("개인정보 처리방침", destination: URL(string: "https://hypeproof-ai.xyz/privacy-policy#ai-providers")!)
+                }
+            }.navigationTitle("AI에 보내기 전에").navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 8) {
+                        Button {
+                            aiConsentVersion = AIProviderConsent.version
+                            showAIConsent = false
+                            model.send()
+                        } label: {
+                            Text("동의하고 보내기").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.borderedProminent).disabled(!model.canSend).accessibilityIdentifier("aiConsentAccept")
+                        Button { showAIConsent = false } label: {
+                            Text("보내지 않기").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.bordered).accessibilityIdentifier("aiConsentDecline")
+                    }.padding(16).background(.bar)
+                }
+        }
     }
     private var settingsSheet: some View {
         NavigationStack {
@@ -368,7 +418,7 @@ struct SharedConversationView: View {
         }
         settingsDestination = destination; showSettings = false
     }
-    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showPush || showContext || showHistory || showNotebook || showPrivacy || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
+    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
     private func drainTeamNotifications() { showPendingTeamDestination(); openPendingNotification() }
     private func showPendingTeamDestination() {
         guard pendingTeamRequest != nil, model.signedIn, !model.loggingOut, !teamNotificationModalOccupied else { return }
@@ -518,10 +568,11 @@ struct SharedConversationView: View {
                             // while its activation point is still invalid (main run 48290777159
                             // and #4091 run 48299159646: isHittable stayed false). "복사" here
                             // copies the whole reply. The person's own message stays selectable.
-                            Text(message.content).lineSpacing(5)
+                            let formatted = CoachReplyFormatter.format(message.content)
+                            Text(formatted).lineSpacing(5)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                 .accessibilityIdentifier("sharedReply")
-                                .accessibilityLabel("HP Studio의 답변. \(message.content)")
+                                .accessibilityLabel("HP Studio의 답변. \(String(formatted.characters))")
                                 .contextMenu {
                                     Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
                                         .accessibilityIdentifier("copyReply")
@@ -720,7 +771,7 @@ struct SharedConversationView: View {
                             .disabled(model.signedIn ? !model.canSend || !model.draftText.isEmpty : model.busy || !model.accountStorageReady)
                         Spacer(minLength: 0)
                         if model.signedIn {
-                            Button { journeySendAction(); focused = false; voice.stop(); model.send() } label: {
+                            Button { journeySendAction(); focused = false; voice.stop(); sendWithConsent() } label: {
                                 Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 44, height: 44)
                                     .contentShape(Rectangle())
                                     .background(model.canSend && !model.draftText.isEmpty ? ConversationStyle.accent : ConversationStyle.surface, in: Circle())
@@ -900,6 +951,7 @@ struct SharedConversationView: View {
             if mode == .dictation { return true }
             model.experience.controller?.record(.voiceFinal)
             guard model.canSend else { return false }
+            guard aiConsentGranted else { showAIConsent = true; return false }
             model.send(); voiceRequestID = model.cache.request?.id; return model.cache.request?.outstanding == true
         })
     }

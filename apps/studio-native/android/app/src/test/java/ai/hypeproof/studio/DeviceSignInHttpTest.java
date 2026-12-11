@@ -3,6 +3,7 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.*;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -76,6 +77,26 @@ public class DeviceSignInHttpTest {
             var redirect=http.call("/me",null,"synthetic",new NativeDeviceSignIn.Cancel());assertEquals(302,redirect.status());assertEquals(List.of("redirect"),paths);
             assertThrows(Exception.class,()->http.call("/auth/device/start",Map.of(),null,new NativeDeviceSignIn.Cancel()));assertThrows(Exception.class,()->http.call("/../stolen",null,"synthetic",new NativeDeviceSignIn.Cancel()));
         }finally{server.close();deadlines.shutdownNow();}
+    }
+    // TC-0113
+    @Test public void tendenciesReadKeepsCodesAndNumbersAndPatchRefusesOtherFields() throws Exception {
+        ScheduledExecutorService deadlines=Executors.newSingleThreadScheduledExecutor();AtomicInteger reads=new AtomicInteger();
+        try(TestHttpServer server=new TestHttpServer(e->{
+            assertEquals("/v1/me/tendencies",e.path);assertEquals("Bearer synthetic",e.headers.get("authorization"));
+            if(reads.incrementAndGet()==1)e.respond(503,"application/json","{\"error\":\"tendencies_not_ready\"}".getBytes(StandardCharsets.UTF_8),"");
+            else e.respond(200,"application/json","{\"length\":\"short\",\"tone\":\"warm\",\"question_ratio\":0.25,\"learning\":\"on\",\"note\":\"ignored\"}".getBytes(StandardCharsets.UTF_8),"");
+        })) {
+            var target=NativeDeviceSignIn.Target.debugLoopback(true,server.url()+"/v1");var http=new DeviceSignInHttp(target,deadlines);
+            var notReady=http.tendencies("GET",null,"synthetic",new NativeDeviceSignIn.Cancel());
+            assertEquals(503,notReady.status());assertEquals("tendencies_not_ready",notReady.body().get("error"));
+            var read=http.tendencies("GET",null,"synthetic",new NativeDeviceSignIn.Cancel());
+            assertEquals(200,read.status());assertEquals("short",read.body().get("length"));assertEquals(0.25,((Number)read.body().get("question_ratio")).doubleValue(),0.0001);assertFalse(read.body().containsKey("note"));
+            assertThrows(Exception.class,()->http.tendencies("PATCH",Map.of("learning","off","text","내 말"),"synthetic",new NativeDeviceSignIn.Cancel()));
+            assertThrows(Exception.class,()->http.tendencies("PATCH",Map.of(),"synthetic",new NativeDeviceSignIn.Cancel()));
+            assertThrows(Exception.class,()->http.tendencies("DELETE",Map.of("learning","off"),"synthetic",new NativeDeviceSignIn.Cancel()));
+            assertThrows(Exception.class,()->http.call("/me/tendencies",Map.of("learning","off"),"synthetic",new NativeDeviceSignIn.Cancel()));
+            assertEquals(2,reads.get());
+        } finally {deadlines.shutdownNow();}
     }
     @Test public void rotatedSessionMustBelongToOriginalAccountAndBeRevokedOnMismatch() throws Exception {
         List<String> calls=new ArrayList<>();NativeDeviceSignIn.Transport wire=(p,b,t,c)->{calls.add(p);if(p.equals("/auth/refresh"))return new NativeDeviceSignIn.Reply(200,Map.of("access_token","rotated","refresh_token","new-refresh","session_id","new-session","expires_in",3600));if(p.equals("/me"))return new NativeDeviceSignIn.Reply(200,Map.of("account_id","wrong-account","session_id","new-session","account_status","active"));return new NativeDeviceSignIn.Reply(200,Map.of("ok",true));};

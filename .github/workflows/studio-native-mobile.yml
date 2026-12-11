@@ -299,12 +299,49 @@ jobs:
           name: studio-ios-ui-shard-3-${{ github.run_id }}-${{ github.run_attempt }}
           path: apps/studio-native/evidence/
           retention-days: 14
+  # The live sign-in cases for the TestFlight gate's signed-in journey record: the system browser
+  # case and the App Review account case (Jay 2026-12-11), with the account from repository secrets.
+  # Never fails the run: the record it feeds decides only the external TestFlight audience.
+  ios-signin:
+    name: iOS live sign-in journey
+    needs: ios-build
+    if: github.event_name != 'pull_request'
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-ios-test-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-transfer
+      - name: Unpack the build job's test products
+        run: |
+          mkdir -p apps/studio-native/ios/DerivedData/Build apps/studio-native/evidence
+          tar -C apps/studio-native/ios/DerivedData/Build -xf "$RUNNER_TEMP/ios-transfer/ios-test-products.tar"
+      - name: Run the live sign-in cases (log scrubbed of the account)
+        env:
+          TEST_RUNNER_HP_REVIEW_EMAIL: ${{ secrets.STUDIO_REVIEW_ACCOUNT_EMAIL }}
+          TEST_RUNNER_HP_REVIEW_PASSWORD: ${{ secrets.STUDIO_REVIEW_ACCOUNT_PASSWORD }}
+        run: bash apps/studio-native/scripts/ios-signin.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-ios-signin-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/studio-native/evidence/signin-test.log
+            apps/studio-native/evidence/signin-test-exit.txt
+          if-no-files-found: ignore
+          retention-days: 14
   # The trusted merge gate on base reads exactly the job results scope, contract, ios and
   # android. This job keeps the name ios and passes only when the build, every shard and the
   # real-voice job did. On a pull request the UI jobs do not run (2026-12-03), so it passes
   # when the build did.
   ios:
-    needs: [contract, ios-build, ios-ui, ios-voice]
+    needs: [contract, ios-build, ios-ui, ios-voice, ios-signin]
     if: ${{ !cancelled() && needs.contract.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -322,6 +359,12 @@ jobs:
         with:
           pattern: studio-ios-ui-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ios-shard-artifacts
+      - uses: actions/download-artifact@v4
+        if: github.event_name != 'pull_request'
+        continue-on-error: true
+        with:
+          name: studio-ios-signin-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-signin
       - name: Pull requests require the iOS build only
         if: github.event_name == 'pull_request'
         env:
@@ -337,6 +380,7 @@ jobs:
           IOS_UI_RESULT: ${{ needs.ios-ui.result }}
           IOS_VOICE_RESULT: ${{ needs.ios-voice.result }}
           IOS_SHARD_ARTIFACTS: ${{ runner.temp }}/ios-shard-artifacts
+          IOS_SIGNIN_ARTIFACT: ${{ runner.temp }}/ios-signin
         run: bash apps/studio-native/scripts/ios-collect.sh
       # Per-hop signed-in journey record for this exact run attempt. The TestFlight gate reads it;
       # a missing record means NOT_RUN, never PASS.
