@@ -244,7 +244,9 @@ test('wiring: the host reads the stamp first and every MAS gate sits in front of
   assert.ok(page.includes('{state.codeEntry !== false && <><div className="studio-choice-group">'), 'code choices hidden on mas');
   assert.ok(page.includes(': state.codeEntry === false ? <div className="studio-entry-options">'), 'code form replaced on mas');
 
-  // The manifest is unchanged (korean-shell.smoke.mjs holds it to main): the handlers refuse every caller instead.
+  // Keep the source wiring check aligned with stamp removal; the real-script
+  // regression also proves MAS-to-direct reuse through test:mas-distribution.
   const overrides = readFileSync(new URL('../../../scripts/apply-product-overrides.sh', import.meta.url), 'utf8');
-  assert.match(overrides, /case "\$\{HPS_DISTRIBUTION:-direct\}" in\n\s+direct\) ;;\n\s+mas\)\n[\s\S]*?jq '\.hpsDistribution = "mas"'/);
+  assert.match(overrides, /case "\$\{HPS_DISTRIBUTION:-direct\}" in\n\s+direct\)\n[\s\S]*?jq 'del\(\.hpsDistribution\)'[\s\S]*?;;\n\s+mas\)\n[\s\S]*?jq '\.hpsDistribution = "mas"'/);
+
 });
