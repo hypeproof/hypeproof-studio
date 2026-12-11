@@ -69,8 +69,7 @@ export class AccountCardsController {
       const result = await this.options.request(identity);
       if (!await this.current(epoch, identity)) { if (epoch === this.epoch) this.invalidate(); return; }
       if (!object(result) || !('card' in result)) throw new Error('Invalid cards response');
-      let card = result.card === null ? null : parseQuestionCard(result.card);
-      if (card && card.kind !== 'qe:question') card = null;
+      const card = result.card === null ? null : parseQuestionCard(result.card);
       if (card?.expires_at && card.expires_at <= (this.options.now?.() ?? Date.now())) throw new Error('Expired card');
       // Preserve an unsent answer through an ordinary refresh of the identical card.
       const unchanged = same(this.identity, identity) && JSON.stringify(card) === JSON.stringify(this.state.card);

@@ -36,6 +36,8 @@ const personal = {
   coach: { name: "HypeProof", personality: "", configured: true },
   profile: { profile_id: "p", activity_kind: "personal", observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: "안녕하세요" }, model_selection: null, ux: UX },
   activity: { id: "p1", name: "내 작업", kind: "personal", workspace: "/tmp/p", verified: true },
+  // The card belongs to an open conversation: the task the person has open.
+  taskWorkspace: { scope: "s", revision: 1, activeTaskId: "t1", tasks: [{ id: "t1", title: "작업", createdAt: 1, updatedAt: 1, messageCount: 2 }], sourceSelection: null },
 } as unknown as ChatConfig;
 
 const u = (id: string, content: string): ChatMessage => ({ id, role: "user", content, createdAt: 1 });

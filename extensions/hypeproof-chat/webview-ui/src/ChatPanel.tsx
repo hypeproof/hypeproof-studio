@@ -852,10 +852,12 @@ export function ChatPanel(props: Props) {
     postToHost({ type: "pageCardsRequest" });
     return off;
   }, []);
-  // REQ-0713 — Studio's server question for the open conversation, asked again whenever the conversation changes.
+  // REQ-0766 — Studio's server question for the open conversation, asked again whenever the conversation changes.
+  // Without an open task there is no conversation to hold it, so nothing is asked.
   const [serverCard, setServerCard] = useState<import("../../src/accountCards").ServerCardView | null>(null);
   useEffect(() => {
     setServerCard(null);
+    if (!taskId) return;
     const off = onHostMessage((msg) => { const m = msg as unknown as { type: string; view?: import("../../src/accountCards").ServerCardView | null }; if (m.type === "serverCardState") setServerCard(m.view ?? null); });
     postToHost({ type: "serverCardRequest" } as never);
     return off;
