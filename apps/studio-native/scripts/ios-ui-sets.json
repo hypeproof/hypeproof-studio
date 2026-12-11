@@ -17,6 +17,7 @@
   "HPStudioUITests/TeamEntryUITests/testGitHubObservationsPreserveDraftAndSeparateStaleFailure",
   "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard",
   "HPStudioUITests/StudioJourneyTests/testCoachReplyMarkdownInConversationAndSavedHistory",
-  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu"
+  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu",
+  "HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives"
  ]
 }

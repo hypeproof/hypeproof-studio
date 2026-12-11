@@ -597,6 +597,37 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["submitted_texts"] as? [String], ["I want to make time for learning"])
         try evidence("journey-first-answer", app: app)
     }
+    // TC-0490
+    @MainActor func testEditLastMessageReplacesTurnBeforeNewReplyArrives() throws {
+        let app = launch("edit-message")
+        tapComposerTargetOnce("linkDesktop", app: app)
+        XCTAssertTrue(app.staticTexts["HP Studio의 답변. 답변2"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "sharedMessage").allElementsBoundByIndex.map(\.label),
+                       ["내 메시지. 질문1", "내 메시지. 질문2"])
+        XCTAssertEqual(app.staticTexts.matching(identifier: "sharedReply").allElementsBoundByIndex.map(\.label),
+                       ["HP Studio의 답변. 답변1", "HP Studio의 답변. 답변2"])
+        let edit = app.buttons["editMessage"]
+        enabled(edit); edit.tap()
+        let input = field(app)
+        XCTAssertEqual(input.value as? String, "질문2")
+        input.tap()
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "질문2".count))
+        input.typeText("수정질문")
+        tapComposerTargetOnce("sharedSend", app: app)
+        XCTAssertTrue(waitForSnapshot(app, timeout: 10) { root in
+            let users = self.snapshotNodes(root) { $0.identifier == "sharedMessage" }.map(\.label)
+            let replies = self.snapshotNodes(root) { $0.identifier == "sharedReply" }.map(\.label)
+            return users == ["내 메시지. 질문1", "내 메시지. 수정질문"] && replies == ["HP Studio의 답변. 답변1"]
+        })
+        XCTAssertFalse(app.staticTexts["내 메시지. 질문2"].exists)
+        XCTAssertFalse(app.staticTexts["HP Studio의 답변. 답변2"].exists)
+        let observed = try trace(app)
+        XCTAssertEqual(observed["submitted_texts"] as? [String], ["수정질문"])
+        let ids = try XCTUnwrap(observed["submitted_ids"] as? [String])
+        XCTAssertEqual(ids.count, 1)
+        XCTAssertNotEqual(ids.first, "edit-question-2")
+        XCTAssertEqual(observed["edit_reply_pending"] as? Bool, true)
+    }
     @MainActor func testCoachReplyMarkdownInConversationAndSavedHistory() throws {
         let app = launch("markdown-reply"); signIn(app)
         let input = field(app); input.tap(); input.typeText("I want to learn")
