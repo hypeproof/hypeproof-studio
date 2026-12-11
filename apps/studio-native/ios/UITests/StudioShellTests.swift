@@ -2219,3 +2219,123 @@ final class PersonMemoryUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["personMemoryStatus"].label, "모두 " + erased)
     }
 }
+/// Studio가 배운 나의 대화 방식: synthetic Service fixture, real settings entry and sheet.
+final class StudioTendenciesTests: XCTestCase {
+    @MainActor private func openTendencies(_ mode: String) -> XCUIApplication {
+        let app = studioApp(); app.launchArguments = ["--native-journey"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_TENDENCIES"] = mode
+        app.launch()
+        let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
+        let settings = app.buttons["conversationSettings"]; XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        let entry = app.buttons["tendenciesSettings"]; XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !entry.isHittable { app.swipeUp() }
+        XCTAssertEqual(entry.label, "Studio가 배운 나의 대화 방식"); entry.tap()
+        return app
+    }
+    @MainActor private func rows(_ app: XCUIApplication) -> Int {
+        app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'tendencyRow.'")).count
+    }
+    @MainActor private func trace(_ app: XCUIApplication) throws -> [String: Any] {
+        let node = app.staticTexts["teamEntryTrace"]; XCTAssertTrue(node.waitForExistence(timeout: 5))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(node.value as? String).utf8)) as? [String: Any])
+    }
+    @MainActor private func wait(_ element: XCUIElement, line: UInt = #line) { XCTAssertTrue(element.waitForExistence(timeout: 10), line: line) }
+
+    @MainActor func testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation() throws {
+        continueAfterFailure = false
+        let app = openTendencies("seeded")
+        wait(app.staticTexts["tendencyRow.length"])
+        XCTAssertEqual(app.staticTexts["tendencyRow.length"].label, "답 길이: 짧게")
+        XCTAssertEqual(app.staticTexts["tendencyRow.tone"].label, "말투: 편하게")
+        XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
+        XCTAssertEqual(rows(app), 3, "A code the app does not know must stay hidden.")
+        XCTAssertFalse(app.staticTexts["배우기를 멈췄어요"].exists)
+        let stop = app.switches["tendencyStopLearning"]; wait(stop)
+        // A Form row's switch spans the whole row; the control itself sits at the trailing edge.
+        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        wait(app.staticTexts["배우기를 멈췄어요"])
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["learning:off"])
+        app.buttons["tendencyDeleteAll"].tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch)
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 0, "Nothing is deleted before the confirmation.")
+        XCTAssertEqual(rows(app), 3)
+        app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.staticTexts["아직 배운 것이 없어요"])
+        XCTAssertEqual(rows(app), 0); XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 1)
+    }
+
+    @MainActor func testTendenciesNotReadyShowsNothingLearnedYet() throws {
+        continueAfterFailure = false
+        let app = openTendencies("not_ready")
+        wait(app.staticTexts["아직 배운 것이 없어요"])
+        XCTAssertEqual(rows(app), 0); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+    }
+
+    @MainActor func testFailedDeleteKeepsItemsAndShowsErrorNotDeleted() throws {
+        continueAfterFailure = false
+        let app = openTendencies("delete_fail")
+        wait(app.staticTexts["tendencyRow.tone"]); XCTAssertEqual(rows(app), 3)
+        app.buttons["tendencyDeleteAll"].tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch); app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.staticTexts["tendencyError"])
+        XCTAssertEqual(rows(app), 3); XCTAssertFalse(app.staticTexts["모두 지웠어요"].exists)
+        XCTAssertFalse(app.staticTexts["아직 배운 것이 없어요"].exists)
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 1)
+    }
+
+    @MainActor private func waitLabel(_ element: XCUIElement, _ label: String, line: UInt = #line) {
+        let found = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [found], timeout: 10), .completed, "expected '\(label)', saw '\(element.label)'", line: line)
+    }
+
+    // REQ-0441
+    @MainActor func testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt() throws {
+        continueAfterFailure = false
+        let app = openTendencies("seeded")
+        let length = app.staticTexts["tendencyRow.length"], tone = app.staticTexts["tendencyRow.tone"]
+        wait(length); XCTAssertEqual(length.label, "답 길이: 짧게"); XCTAssertEqual(tone.label, "말투: 편하게")
+        let lengthEdit = app.segmentedControls["tendencyEdit.length"]; wait(lengthEdit)
+        lengthEdit.buttons["길게"].tap()
+        waitLabel(length, "답 길이: 길게")
+        wait(app.staticTexts["답 길이를 고쳤어요: 길게"])
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long"])
+        let toneEdit = app.segmentedControls["tendencyEdit.tone"]; wait(toneEdit)
+        for _ in 0..<3 where !toneEdit.isHittable { app.swipeUp() }
+        toneEdit.buttons["정중하게"].tap()
+        waitLabel(tone, "말투: 정중하게")
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "tone:polite"])
+        XCTAssertEqual(length.label, "답 길이: 길게"); XCTAssertEqual(rows(app), 3)
+        // A fresh read from the Service returns the corrected codes.
+        app.buttons["다시 불러오기"].tap()
+        waitLabel(tone, "말투: 정중하게"); XCTAssertEqual(length.label, "답 길이: 길게")
+    }
+
+    // TC-0482
+    @MainActor func testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage() throws {
+        continueAfterFailure = false
+        let app = openTendencies("delete_fail_second")
+        wait(app.staticTexts["tendencyRow.tone"]); XCTAssertEqual(rows(app), 3)
+        XCTAssertEqual(app.staticTexts["tendencyRow.length"].label, "답 길이: 짧게")
+        XCTAssertEqual(app.staticTexts["tendencyRow.tone"].label, "말투: 편하게")
+        XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
+        app.segmentedControls["tendencyEdit.length"].buttons["길게"].tap()
+        waitLabel(app.staticTexts["tendencyRow.length"], "답 길이: 길게")
+        let stop = app.switches["tendencyStopLearning"]; wait(stop)
+        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        wait(app.staticTexts["배우기를 멈췄어요"])
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "learning:off"])
+        app.buttons["tendencyDeleteAll"].tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch); app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.staticTexts["모두 지웠어요"]); XCTAssertEqual(rows(app), 0)
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 1)
+        app.buttons["다시 불러오기"].tap()
+        wait(app.staticTexts["tendencyRow.tone"]); XCTAssertEqual(rows(app), 3)
+        app.buttons["tendencyDeleteAll"].tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch); app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.staticTexts["tendencyError"])
+        XCTAssertEqual(rows(app), 3)
+        XCTAssertFalse(app.staticTexts["모두 지웠어요"].exists, "The earlier success must not sit beside the new failure.")
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 2)
+    }
+}
