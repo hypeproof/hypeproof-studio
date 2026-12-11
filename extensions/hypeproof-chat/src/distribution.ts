@@ -85,6 +85,7 @@ const START_MESSAGE_SURFACE: Readonly<Record<string, MasSurface>> = {
   openSkillStore: "store",
   purchaseReopen: "purchase",
   purchaseRetry: "purchase",
+  accountActivate: "purchase",
   startUpdateInstall: "update",
   githubSignIn: "publish",
   continueFromGithub: "publish",

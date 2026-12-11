@@ -161,8 +161,8 @@ test('work power: caffeinate on direct, no helper process on mas', () => {
 });
 
 test('start page messages: direct refuses nothing, mas refuses code, store, purchase, update and GitHub', () => {
-  const closed = { connectCourse: 'code', openSkillStore: 'store', purchaseReopen: 'purchase', purchaseRetry: 'purchase', startUpdateInstall: 'update', githubSignIn: 'publish', continueFromGithub: 'publish' };
-  const open = ['accountSignIn', 'accountActivate', 'purchaseCancel', 'purchaseHide', 'freeStartClaim', 'selectActivity', 'openStudioFiles', 'reportProblem', 'toString', '__proto__'];
+  const closed = { connectCourse: 'code', openSkillStore: 'store', purchaseReopen: 'purchase', purchaseRetry: 'purchase', accountActivate: 'purchase', startUpdateInstall: 'update', githubSignIn: 'publish', continueFromGithub: 'publish' };
+  const open = ['accountSignIn', 'purchaseCancel', 'purchaseHide', 'freeStartClaim', 'selectActivity', 'openStudioFiles', 'reportProblem', 'toString', '__proto__'];
   for (const type of [...Object.keys(closed), ...open]) assert.equal(masStartMessageRefusal(type, 'direct'), null, `direct ${type}`);
   for (const [type, surface] of Object.entries(closed)) assert.equal(masStartMessageRefusal(type, 'mas'), MAS_REFUSAL[surface], `mas ${type}`);
   for (const type of open) assert.equal(masStartMessageRefusal(type, 'mas'), null, `mas keeps ${type}`);
@@ -237,7 +237,7 @@ test('wiring: the host reads the stamp first and every MAS gate sits in front of
 
   const start = src('src/startPage.ts');
   assert.match(start, /const masRefused = masStartMessageRefusal\(msg\?\.type\);\n\s+if \(masRefused\) \{[^}]*return; \}\n\s+void this\.handle\(msg\);/);
-  for (const field of ['if (mas) delete state.purchase;\n    await this.panel?.webview.postMessage({ type: "startState", state });', '!childSeat && !mas ? { skillStore: true }', 'mas ? { codeEntry: false as const }', 'this.look() && !mas ? { github:', 'this.updateView() && !mas ? { update:'])
+  for (const field of ['if (mas) delete state.purchase;\n    await this.panel?.webview.postMessage({ type: "startState", state });', '!childSeat && !mas ? { skillStore: true }', 'mas ? { codeEntry: false as const, accountActivation: false as const }', 'this.look() && !mas ? { github:', 'this.updateView() && !mas ? { update:'])
     assert.ok(start.includes(field), field);
 
   const page = src('webview-ui/src/StartPage.tsx');

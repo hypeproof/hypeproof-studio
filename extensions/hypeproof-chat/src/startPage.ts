@@ -944,7 +944,7 @@ export class StartPage {
       ...(this.chat.inboxSource ? { inbox: await this.chat.inboxSource.inboxView() } : {}),
       ...(childSeat ? {} : { purchase: this.purchaseView() }),
       ...(this.storeOn && !childSeat && !mas ? { skillStore: true } : {}),
-      ...(mas ? { codeEntry: false as const } : {}),
+      ...(mas ? { codeEntry: false as const, accountActivation: false as const } : {}),
       ...(this.accounts ? {account:this.accounts.view()} : {}),
       ...(this.memberApprovals ? {memberApprovals:this.memberApprovals.view()} : {}),
       ...(this.trialOffer ? { trialOffer: this.trialOffer } : {}),

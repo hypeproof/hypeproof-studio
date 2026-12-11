@@ -23,6 +23,8 @@ export interface StartState {
   skillStore?: boolean;
   /** REQ-STUDIO-MAS-DISTRIBUTION — `false` in a Mac App Store build: no code field, sign-in only. Absent: today's page. */
   codeEntry?: false;
+  /** MAS v1 does not offer activation of externally obtained passes. */
+  accountActivation?: false;
   activities?: ActivitySummary[];
   legacyConnection?: boolean;
   legacyHistory?: boolean;
