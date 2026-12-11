@@ -19,10 +19,14 @@ const b = await launch(bin);
 const settle = (ms = 100) => new Promise(resolve => setTimeout(resolve, ms));
 async function waitFor(expression) {
   for (const deadline = Date.now() + 5000; Date.now() < deadline;) {
+    assert.deepEqual(await b.evaluate('window.errors ?? []'), [], `browser errors while waiting for ${expression}`);
     if (await b.evaluate(expression)) return;
     await settle(25);
   }
-  assert.fail(`UI did not settle: ${expression}`);
+  const state = await b.evaluate(`({online:navigator.onLine, errors:window.errors,
+    posted:window.sent?.map(m=>m.type), draft:document.querySelector('.hps-input textarea')?.value,
+    notice:document.querySelector('.hps-input-area')?.innerText})`);
+  assert.fail(`UI did not settle: ${expression}; ${JSON.stringify(state)}`);
 }
 async function send(data) {
   await b.evaluate(`window.dispatchEvent(new MessageEvent('message', {data:${JSON.stringify(data)}}))`);
@@ -61,7 +65,10 @@ async function load(dark = false, compact = false) {
     .map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
   await b.load(`<!doctype html><html style="${vars}"><head><style>${css}</style></head>
     <body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>
+    // Host replies are simulated; the gate jail's network interfaces must not decide whether the composer can send.
+    window.fixtureOnline=true;Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>window.fixtureOnline});
     window.sent=[];window.errors=[];window.addEventListener('error',e=>errors.push(e.message));
+    window.addEventListener('unhandledrejection',e=>errors.push(String(e.reason)));
     if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=>'00000000-0000-4000-8000-'+String(++n).padStart(12,'0');}
     window.acquireVsCodeApi=()=>({postMessage:m=>sent.push(m),getState:()=>undefined,setState:()=>{}});
     </script><script>${script.replaceAll('</script', '<\\/script')}</script></body></html>`,
@@ -73,11 +80,27 @@ async function load(dark = false, compact = false) {
   // Preview is a separate host panel; no preview-open action is sent in this fixture.
   assert.equal(await b.evaluate("sent.some(m=>m.type==='pageCardOpen')"), false);
 }
-async function start(turnId, answer = longAnswer) {
+async function start(turnId, answer = longAnswer, reconnect = false) {
   const before = await b.evaluate("sent.filter(m=>m.type==='sendMessage').length");
   await b.evaluate("document.querySelector('.hps-input textarea').focus()");
   await b.send('Input.insertText', { text: '연습 페이지를 만들어 줘' });
   await waitFor("!document.querySelector('.hps-btn-send').disabled");
+  assert.equal(await b.evaluate("document.querySelector('.hps-input textarea').value"), '연습 페이지를 만들어 줘');
+  if (reconnect) {
+    // Keep the real offline guard in the user path: refusal preserves the draft, and reconnect
+    // alone never sends. Only the next explicit send click may start this successful write turn.
+    await b.evaluate("window.fixtureOnline=false;window.dispatchEvent(new Event('offline'))");
+    await waitFor("!!document.querySelector('[data-testid=offline-banner]')");
+    await b.evaluate("document.querySelector('.hps-btn-send').click()");
+    await settle();
+    assert.equal(await b.evaluate("sent.filter(m=>m.type==='sendMessage').length"), before);
+    assert.equal(await b.evaluate("document.querySelector('.hps-input textarea').value"), '연습 페이지를 만들어 줘');
+    assert.ok((await b.evaluate("document.querySelector('.hps-input-area').innerText")).includes('지금은 인터넷이 끊겨서 보내지 않았어요.'));
+    await b.evaluate("window.fixtureOnline=true;window.dispatchEvent(new Event('online'))");
+    await waitFor("!document.querySelector('[data-testid=offline-banner]')");
+    assert.equal(await b.evaluate("sent.filter(m=>m.type==='sendMessage').length"), before, 'reconnecting does not send automatically');
+  }
+  assert.equal(await b.evaluate('navigator.onLine'), true, 'successful write fixture is online');
   await b.evaluate("document.querySelector('.hps-btn-send').click()");
   await waitFor(`sent.filter(m=>m.type==='sendMessage').length===${before + 1}`);
   const request = await b.evaluate("sent.filter(m=>m.type==='sendMessage').at(-1)");
@@ -165,7 +188,7 @@ try {
         await send(prior === 'failedEnd' ? { type: 'streamEnd', streamId: failed.turnId, failed: true }
           : { type: prior, streamId: failed.turnId, error: '연습 요청을 완료하지 못했어요.' });
       }
-      const turn = await start('success');
+      const turn = await start('success', longAnswer, prior === null);
       await results(turn);
       await finish(turn);
       await firstLine(turn);
