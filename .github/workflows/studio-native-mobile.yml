@@ -411,6 +411,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Reject unsigned and tampered AAB signature payloads
+        run: python3 apps/studio-native/scripts/test-android-release-signature.py
       - uses: gradle/actions/setup-gradle@v4
         with:
           # AGP 8.10 (compile and target SDK 36, required by Google Play) needs Gradle 8.11.1+.

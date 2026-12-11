@@ -56,6 +56,18 @@ def fingerprint(text, pattern=KEYTOOL_CERT):
     return values.pop()
 
 
+def verify_bundle_signature(aab, keystore, alias, password):
+    # Non-strict verification succeeds even when an unsigned payload was appended.
+    # Trust the configured upload key and require every signed entry to match it;
+    # strict mode also rejects unsigned entries and invalid signature algorithms.
+    env = {**os.environ, 'HPS_STOREPASS': password}
+    signed = run('jarsigner', '-J-Duser.language=en', '-J-Duser.country=US',
+                 '-verify', '-strict', '-keystore', str(keystore),
+                 '-storepass:env', 'HPS_STOREPASS', str(aab), alias, env=env)
+    if 'jar verified.' not in signed:
+        raise SystemExit('FAIL: jarsigner did not verify the bundle')
+
+
 def source_commit():
     explicit = os.environ.get('HPS_SOURCE_COMMIT') or os.environ.get('GITHUB_SHA')
     if explicit:
@@ -126,9 +138,7 @@ def main():
     print(f"PASS manifest: {facts['application_id']} versionCode {facts['version_code']} ({facts['version_name']}), "
           f"minSdk {facts['min_sdk']}, targetSdk {facts['target_sdk']}, not debuggable, {len(facts['permissions'])} allowed permissions")
 
-    signed = run('jarsigner', '-verify', str(aab))
-    if 'jar verified.' not in signed:
-        raise SystemExit('FAIL: jarsigner did not verify the bundle')
+    verify_bundle_signature(aab, a.keystore, alias, password)
     bundle_cert = fingerprint(run('keytool', '-printcert', '-jarfile', str(aab)))
     env = {**os.environ, 'HPS_STOREPASS': password}
     key_cert = fingerprint(run('keytool', '-list', '-v', '-keystore', a.keystore, '-alias', alias,
