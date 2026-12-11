@@ -89,9 +89,11 @@ private final class TeamEntryState: @unchecked Sendable {
     private var acceptedCapabilities: [String] = []
     private var memoryEnabled = true, memoryFailed = false
     private var memoryItems: [(String, String, String)] = [("mem-a", "저는 발표 전에 자주 떨려요", "발표 불안을 다루는 방법에 관심이 있어 보여요"), ("mem-b", "팀 프로젝트에서 일정을 맡고 있어요", "일정 관리를 맡은 역할로 이해했어요")]
+    private var tendencyPatches: [String] = [], tendencyDeletes = 0, tendencyLearning = "on", tendencyCleared = false
+    private var tendencyLength = "short", tendencyTone = "casual"
     func trace() -> String {
         lock.lock(); defer { lock.unlock() }
-        return String(data: (try? JSONSerialization.data(withJSONObject: ["triggers": triggers, "reads": reads, "shown": shown, "answers": answers, "events": events, "granted": granted, "textPosts":textPosts,"textKeys":textKeys,"requestPosts": requestPosts, "commentPosts": commentPosts, "relationPosts":relationPosts,"relationEvents":relationEvents.count,"githubPosts": githubPosts, "githubEvents": githubEvents.count, "outcomePosts": outcomePosts, "outcomeEvents": outcomeEvents.count, "subscriptionPosts":subscriptionPosts, "inboxReads":inboxReads, "readAcks":readAcks, "pushOpens":pushOpens, "capabilities":acceptedCapabilities], options: [.sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"
+        return String(data: (try? JSONSerialization.data(withJSONObject: ["triggers": triggers, "reads": reads, "shown": shown, "answers": answers, "events": events, "granted": granted, "tendencyPatches": tendencyPatches, "tendencyDeletes": tendencyDeletes, "textPosts":textPosts,"textKeys":textKeys,"requestPosts": requestPosts, "commentPosts": commentPosts, "relationPosts":relationPosts,"relationEvents":relationEvents.count,"githubPosts": githubPosts, "githubEvents": githubEvents.count, "outcomePosts": outcomePosts, "outcomeEvents": outcomeEvents.count, "subscriptionPosts":subscriptionPosts, "inboxReads":inboxReads, "readAcks":readAcks, "pushOpens":pushOpens, "capabilities":acceptedCapabilities], options: [.sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"
     }
     func response(_ request: URLRequest, _ body: [String: Any]) throws -> (Int, [String: Any]) {
         lock.lock(); defer { lock.unlock() }
@@ -358,6 +360,27 @@ private final class TeamEntryState: @unchecked Sendable {
             let data = try JSONSerialization.data(withJSONObject: rows); let checked = try JSONDecoder().decode([ProductExperienceEvent].self, from: data); try checked.forEach { try $0.validate() }
             for row in rows { guard Set(row.keys).isSubset(of: ["id", "journey_id", "journey", "type", "platform", "app_version", "failure_class"]) else { return (400, ["error": "invalid_event"]) } }
             events.append(contentsOf: checked.map(\.type)); return (200, ["schema": "hps-product-events/1", "accepted": checked.map(\.id), "deferred": [], "evidence_kind": "client_observed"])
+        case (_, "/v1/me/tendencies"):
+            // Synthetic codes and numbers only. `HP_TENDENCIES`: seeded | not_ready | delete_fail | delete_fail_second.
+            let mode = ProcessInfo.processInfo.environment["HP_TENDENCIES"] ?? "seeded"
+            switch request.httpMethod ?? "GET" {
+            case "GET":
+                if mode == "not_ready" || (tendencyCleared && mode != "delete_fail_second") { return (503, ["error": "tendencies_not_ready"]) }
+                return (200, ["schema": "hps-tendencies/1", "learning": tendencyLearning,
+                              "tendencies": ["length": tendencyLength, "tone": tendencyTone, "question_ratio": 0.3, "mystery_axis": "unknown_code"]])
+            case "PATCH":
+                guard !body.isEmpty, Set(body.keys).isSubset(of: ["length", "tone", "sharing", "learning"]) else { return (400, ["error": "invalid_tendencies"]) }
+                tendencyPatches.append(body.keys.sorted().map { "\($0):\(body[$0] as? String ?? "")" }.joined(separator: ","))
+                if let value = body["learning"] as? String { tendencyLearning = value }
+                if let value = body["length"] as? String { tendencyLength = value }
+                if let value = body["tone"] as? String { tendencyTone = value }
+                return (200, ["ok": true])
+            case "DELETE":
+                tendencyDeletes += 1
+                if mode == "delete_fail" || (mode == "delete_fail_second" && tendencyDeletes > 1) { return (500, ["error": "synthetic_delete_failed"]) }
+                tendencyCleared = true; return (200, ["ok": true])
+            default: return (405, ["error": "method_not_allowed"])
+            }
         default: return (404, ["error": "unexpected_team_route"])
         }
     }

@@ -1,0 +1,239 @@
+import XCTest
+import Darwin
+@testable import StudioCore
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+private final class TendencyProtocol: URLProtocol {
+    static var cacheable = false
+    static var respond: ((URLRequest, [String: Any]) throws -> (Int, [String: Any]))?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            var data = request.httpBody ?? Data()
+            if let stream = request.httpBodyStream { stream.open(); defer { stream.close() }; var buffer = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable { let n = stream.read(&buffer, maxLength: buffer.count); if n < 0 { throw URLError(.cannotDecodeContentData) }; if n == 0 { break }; data.append(contentsOf: buffer.prefix(n)) }
+            }
+            let body = data.isEmpty ? [:] : try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let (code, result) = try Self.respond!(request, body)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "application/json", "Cache-Control": Self.cacheable ? "public, max-age=3600" : "no-store"])!, cacheStoragePolicy: Self.cacheable ? .allowed : .notAllowed)
+            client?.urlProtocol(self, didLoad: try JSONSerialization.data(withJSONObject: result)); client?.urlProtocolDidFinishLoading(self)
+        } catch { client?.urlProtocol(self, didFailWithError: error) }
+    }
+    override func stopLoading() {}
+}
+
+final class TendenciesTests: XCTestCase {
+    private func service() -> (ConversationService, URLSession) {
+        let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [TendencyProtocol.self]
+        let session = URLSession(configuration: config)
+        return (ConversationService(session: session, base: URL(string: "https://fixture.invalid")!), session)
+    }
+    private let learned: [String: Any] = ["schema": "hps-tendencies/1", "learning": "on",
+        "tendencies": ["length": "short", "tone": "casual", "question_ratio": 0.3, "mystery_axis": "x"]]
+
+    // TC-0479
+    func test_req_0440_get_turns_codes_and_numbers_into_three_korean_items_and_hides_unknown() async throws {
+        let (service, session) = service(); defer { session.invalidateAndCancel(); TendencyProtocol.respond = nil }
+        TendencyProtocol.respond = { request, _ in
+            XCTAssertEqual(request.httpMethod, "GET"); XCTAssertEqual(request.url!.path, "/v1/me/tendencies")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer synthetic-access")
+            return (200, self.learned)
+        }
+        let profile = try await service.tendencies(token: "synthetic-access")
+        XCTAssertEqual(profile.items.map(\.title), ["답 길이", "말투", "질문 비율"])
+        XCTAssertEqual(profile.items.map(\.value), ["짧게", "편하게", "30%"])
+        XCTAssertTrue(profile.learning); XCTAssertFalse(profile.notReady)
+        // An unknown code never reaches the screen, and neither does an unknown axis.
+        TendencyProtocol.respond = { _, _ in (200, ["learning": "off", "tendencies": ["length": "short", "tone": "galactic", "question_ratio": 0.3, "mystery_axis": "x"]]) }
+        let partial = try await service.tendencies(token: "synthetic-access")
+        XCTAssertEqual(partial.items.map(\.title), ["답 길이", "질문 비율"]); XCTAssertEqual(partial.items.map(\.value), ["짧게", "30%"])
+        XCTAssertFalse(partial.learning)
+        XCTAssertFalse(partial.items.contains { $0.value.contains("galactic") || $0.value.contains("x") })
+    }
+
+    // TC-0480
+    func test_req_0440_patch_body_carries_only_length_tone_sharing_and_learning() async throws {
+        let (service, session) = service(); defer { session.invalidateAndCancel(); TendencyProtocol.respond = nil }
+        var bodies: [[String: Any]] = []
+        TendencyProtocol.respond = { request, body in
+            XCTAssertEqual(request.httpMethod, "PATCH"); XCTAssertEqual(request.url!.path, "/v1/me/tendencies")
+            bodies.append(body); return (200, ["ok": true])
+        }
+        try await service.updateTendencies(.init(learning: "off"), token: "synthetic-access")
+        XCTAssertEqual(bodies[0] as? [String: String], ["learning": "off"])
+        try await service.updateTendencies(.init(length: "long", tone: "polite", sharing: "off", learning: "on"), token: "synthetic-access")
+        XCTAssertEqual(Set(bodies[1].keys), ["length", "tone", "sharing", "learning"])
+        do { try await service.updateTendencies(.init(), token: "synthetic-access"); XCTFail("An empty patch must not be sent") } catch {}
+        XCTAssertEqual(bodies.count, 2)
+    }
+
+    // TC-0481
+    func test_req_0440_not_ready_is_shown_as_nothing_learned_yet() async throws {
+        let (service, session) = service(); defer { session.invalidateAndCancel(); TendencyProtocol.respond = nil }
+        TendencyProtocol.respond = { _, _ in (503, ["error": "tendencies_not_ready"]) }
+        let profile = try await service.tendencies(token: "synthetic-access")
+        XCTAssertTrue(profile.notReady); XCTAssertTrue(profile.items.isEmpty)
+        // Another 503 is a failure, not "nothing learned".
+        TendencyProtocol.respond = { _, _ in (503, ["error": "unavailable"]) }
+        do { _ = try await service.tendencies(token: "synthetic-access"); XCTFail("Only tendencies_not_ready means nothing learned") } catch {}
+    }
+
+    func test_req_0442_delete_sends_one_delete_and_a_failure_throws() async throws {
+        let (service, session) = service(); defer { session.invalidateAndCancel(); TendencyProtocol.respond = nil }
+        var methods: [String] = []
+        TendencyProtocol.respond = { request, _ in methods.append(request.httpMethod ?? ""); return (200, ["ok": true]) }
+        try await service.deleteTendencies(token: "synthetic-access")
+        XCTAssertEqual(methods, ["DELETE"])
+        TendencyProtocol.respond = { _, _ in (500, ["error": "synthetic"]) }
+        do { try await service.deleteTendencies(token: "synthetic-access"); XCTFail("A failed delete must throw") } catch {}
+    }
+
+    @MainActor func test_req_0441_stopping_learning_patches_off_and_says_so_only_after_success() async throws {
+        var patches: [String?] = [], shown: [TendenciesController.View] = []
+        var fail = true
+        let controller = TendenciesController(load: { .init(items: [.init(id: "length", title: "답 길이", value: "짧게")], learning: true) },
+            update: { patch in patches.append(patch.learning); if fail { throw SyncFailure.http(500, "x") } },
+            erase: {}, changed: { shown.append($0) })
+        await controller.refresh()
+        XCTAssertEqual(controller.view.items.count, 1); XCTAssertTrue(controller.view.learning)
+        await controller.setLearning(false)
+        XCTAssertEqual(patches, ["off"]); XCTAssertTrue(controller.view.learning)
+        XCTAssertNotEqual(controller.view.status, "배우기를 멈췄어요"); XCTAssertFalse(controller.view.error.isEmpty)
+        fail = false
+        await controller.setLearning(false)
+        XCTAssertEqual(patches, ["off", "off"]); XCTAssertFalse(controller.view.learning)
+        XCTAssertEqual(controller.view.status, "배우기를 멈췄어요"); XCTAssertEqual(controller.view.error, "")
+        XCTAssertEqual(controller.view.items.count, 1)
+    }
+
+    @MainActor func test_req_0442_items_empty_only_after_delete_succeeds_and_failure_shows_error() async throws {
+        var deletes = 0, fail = true
+        let controller = TendenciesController(load: { .init(items: [.init(id: "tone", title: "말투", value: "편하게")], learning: true) },
+            update: { _ in }, erase: { deletes += 1; if fail { throw SyncFailure.http(500, "x") } }, changed: { _ in })
+        await controller.refresh()
+        await controller.deleteAll()
+        XCTAssertEqual(deletes, 1); XCTAssertEqual(controller.view.items.count, 1)
+        XCTAssertFalse(controller.view.error.isEmpty); XCTAssertNotEqual(controller.view.status, "모두 지웠어요")
+        fail = false
+        await controller.deleteAll()
+        XCTAssertEqual(deletes, 2); XCTAssertTrue(controller.view.items.isEmpty)
+        XCTAssertEqual(controller.view.status, "모두 지웠어요"); XCTAssertEqual(controller.view.emptyMessage, "아직 배운 것이 없어요")
+    }
+
+    @MainActor func test_req_0441_correcting_length_and_tone_patches_the_chosen_code_and_shows_it_only_after_success() async throws {
+        var bodies: [[String: String]] = [], fail = true
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: { profile },
+            update: { patch in bodies.append(patch.body); if fail { throw SyncFailure.http(500, "x") } }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        XCTAssertEqual(controller.view.items.map(\.code), ["short", "casual", ""])
+        await controller.correct("length", to: "long")
+        XCTAssertEqual(bodies, [["length": "long"]]); XCTAssertEqual(controller.view.items[0].value, "짧게")
+        XCTAssertFalse(controller.view.error.isEmpty); XCTAssertEqual(controller.view.status, "")
+        fail = false
+        await controller.correct("length", to: "long")
+        XCTAssertEqual(controller.view.items[0].value, "길게"); XCTAssertEqual(controller.view.items[0].code, "long")
+        XCTAssertEqual(controller.view.status, "답 길이를 고쳤어요: 길게"); XCTAssertEqual(controller.view.error, "")
+        await controller.correct("tone", to: "polite")
+        XCTAssertEqual(bodies.last, ["tone": "polite"]); XCTAssertEqual(controller.view.items[1].value, "정중하게")
+        XCTAssertEqual(controller.view.items.map(\.title), ["답 길이", "말투", "질문 비율"])
+        // An unknown code, an axis that cannot be corrected, or the same code sends nothing.
+        await controller.correct("tone", to: "galactic"); await controller.correct("question_ratio", to: "long"); await controller.correct("tone", to: "polite")
+        XCTAssertEqual(bodies.count, 3)
+        XCTAssertEqual(TendencyProfile.choices(for: "length").map(\.text), ["짧게", "보통", "길게"])
+        XCTAssertEqual(TendencyProfile.choices(for: "tone").map(\.text), ["편하게", "정중하게", "따뜻하게"])
+        XCTAssertTrue(TendencyProfile.choices(for: "question_ratio").isEmpty)
+    }
+
+    @MainActor func test_req_0442_a_failed_delete_after_a_successful_one_shows_the_error_without_the_old_success() async throws {
+        var deletes = 0, fail = false
+        let controller = TendenciesController(load: { .init(items: [.init(id: "tone", title: "말투", value: "편하게", code: "casual")], learning: true) },
+            update: { _ in }, erase: { deletes += 1; if fail { throw SyncFailure.http(500, "x") } }, changed: { _ in })
+        await controller.refresh()
+        await controller.deleteAll()
+        XCTAssertEqual(controller.view.status, "모두 지웠어요"); XCTAssertTrue(controller.view.items.isEmpty)
+        fail = true
+        await controller.deleteAll()
+        XCTAssertEqual(deletes, 2); XCTAssertFalse(controller.view.error.isEmpty)
+        XCTAssertEqual(controller.view.status, "", "An earlier '모두 지웠어요' must not sit beside a new failure.")
+    }
+
+    @MainActor func test_req_0440_not_ready_read_shows_the_nothing_learned_message() async throws {
+        let controller = TendenciesController(load: { .init(items: [], learning: true, notReady: true) }, update: { _ in }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        XCTAssertTrue(controller.view.items.isEmpty); XCTAssertEqual(controller.view.emptyMessage, "아직 배운 것이 없어요")
+        XCTAssertEqual(controller.view.error, "")
+    }
+    // Reviewer (02ceebbfce3ad2513b1665718b7fe0043ecb02b9, event 23553):
+    // apps/studio-native/ios/Tests/StudioCoreTests/TendenciesTests.swift:168: 합성 대화 원문을 포함한 응답을 처리한 뒤 반환된 프로필만 검사하므로 원문이 저장소나 로그에 남는 경우를 이 테스트가 잡지 못한다.
+    // TC-0483
+    // Scenario review:23553:TC-0483:1
+    func testSyntheticConversationTextIsNotRetainedInTendencyProfile() async throws {
+        let privateText = "synthetic private conversation phrase"
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = URLCache(memoryCapacity: 1_000_000, diskCapacity: 1_000_000,
+                             diskPath: directory.appendingPathComponent("cache").path)
+        let config = URLSessionConfiguration.default
+        config.protocolClasses = [TendencyProtocol.self]; config.urlCache = cache
+        let session = URLSession(configuration: config)
+        let service = ConversationService(session: session, base: URL(string: "https://fixture.invalid")!)
+        defer { session.invalidateAndCancel(); cache.removeAllCachedResponses()
+            TendencyProtocol.respond = nil; TendencyProtocol.cacheable = false }
+        let request = URLRequest(url: URL(string: "https://fixture.invalid/v1/me/tendencies")!)
+        // Positive control: this is a working storage sink, not an always-empty spy.
+        cache.storeCachedResponse(CachedURLResponse(response: URLResponse(url: request.url!,
+            mimeType: "application/json", expectedContentLength: -1, textEncodingName: nil),
+            data: Data(privateText.utf8)), for: request)
+        XCTAssertEqual(cache.cachedResponse(for: request)?.data, Data(privateText.utf8))
+        cache.removeAllCachedResponses()
+
+        // Capture the real process descriptors so print/fputs/NSLog regressions are observable.
+        // A file avoids blocking the async GET on a full pipe and is removed after the test.
+        let logURL = directory.appendingPathComponent("output.log")
+        XCTAssertTrue(FileManager.default.createFile(atPath: logURL.path, contents: nil))
+        let log = try FileHandle(forUpdating: logURL)
+        defer { try? log.close() }
+        fflush(nil)
+        let savedOut = dup(STDOUT_FILENO), savedErr = dup(STDERR_FILENO)
+        XCTAssertGreaterThanOrEqual(savedOut, 0); XCTAssertGreaterThanOrEqual(savedErr, 0)
+        guard savedOut >= 0, savedErr >= 0 else { return XCTFail("Cannot capture process logs") }
+        defer { fflush(nil); _ = dup2(savedOut, STDOUT_FILENO); _ = dup2(savedErr, STDERR_FILENO)
+            close(savedOut); close(savedErr) }
+        XCTAssertGreaterThanOrEqual(dup2(log.fileDescriptor, STDOUT_FILENO), 0)
+        XCTAssertGreaterThanOrEqual(dup2(log.fileDescriptor, STDERR_FILENO), 0)
+        print("tendency stdout capture control")
+        fputs("tendency stderr capture control\n", stderr)
+
+        var requests = 0
+        TendencyProtocol.cacheable = true
+        TendencyProtocol.respond = { request, _ in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.url?.path, "/v1/me/tendencies")
+            requests += 1
+            return (200, ["learning": "on", "conversation": privateText,
+                "tendencies": ["length": "short", "tone": "casual", "question_ratio": 0.3, "message": privateText]])
+        }
+        let profile = try await service.tendencies(token: "synthetic-access")
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(profile.items.map(\.title), ["답 길이", "말투", "질문 비율"])
+        XCTAssertEqual(profile.items.map(\.value), ["짧게", "편하게", "30%"])
+        XCTAssertFalse(String(reflecting: profile).contains(privateText))
+        XCTAssertNil(cache.cachedResponse(for: request))
+        XCTAssertEqual(cache.currentMemoryUsage, 0)
+        XCTAssertEqual(cache.currentDiskUsage, 0)
+        XCTAssertFalse(String(reflecting: UserDefaults.standard.dictionaryRepresentation()).contains(privateText))
+        fflush(nil)
+        try log.synchronize()
+        let output = try String(contentsOf: logURL, encoding: .utf8)
+        XCTAssertTrue(output.contains("tendency stdout capture control"))
+        XCTAssertTrue(output.contains("tendency stderr capture control"))
+        XCTAssertFalse(output.contains(privateText), "GET must not log conversation text")
+
+    }
+
+}

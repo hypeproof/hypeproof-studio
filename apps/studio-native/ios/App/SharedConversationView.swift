@@ -45,7 +45,7 @@ private struct ConversationTimelinePreference: PreferenceKey {
 
 struct SharedConversationView: View {
     private enum SettingsDestination {
-        case push, experience, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
+        case push, experience, tendencies, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError
@@ -55,6 +55,7 @@ struct SharedConversationView: View {
     @StateObject private var voice = VoiceController()
     @State private var showQuestions = false
     @State private var showExperience = false
+    @State private var showTendencies = false
     @State private var showPush = false
     @ObservedObject private var pushCenter = NativePushCenter.shared
     @State private var observedVoiceEvent = ""
@@ -193,8 +194,9 @@ struct SharedConversationView: View {
         }
         .sheet(isPresented: $showPush, onDismiss: drainTeamNotifications) { AccountPushView(model: model.push) }
         .sheet(isPresented: $showExperience, onDismiss: drainTeamNotifications) { ProductExperienceView(model: model.experience) }
+        .sheet(isPresented: $showTendencies, onDismiss: drainTeamNotifications) { TendenciesView(model: model.tendencies) }
         .onChange(of: model.selected) { _, _ in voice.stop(reason: .scopeChanged) }
-        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showMemory = false; showExperience = false; showPush = false } else { openPendingNotification() } }
+        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showMemory = false; showExperience = false; showTendencies = false; showPush = false } else { openPendingNotification() } }
         .onChange(of: model.cache.request) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.busy) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.syncing) { _, syncing in
@@ -334,6 +336,7 @@ struct SharedConversationView: View {
                         }
                         settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
                         settingsButton("Studio가 기억하는 나") { leaveSettings(for: .memory) }.disabled(model.loggingOut).accessibilityIdentifier("personMemoryEntry")
+                        settingsButton("Studio가 배운 나의 대화 방식") { leaveSettings(for: .tendencies) }.disabled(model.loggingOut).accessibilityIdentifier("tendenciesSettings")
                         settingsButton("새로 고침") { showSettings = false; model.refresh() }
                         settingsButton("이 기기의 연동 기록 내보내기") { leaveSettings(for: .exportCache) }
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
@@ -410,7 +413,7 @@ struct SharedConversationView: View {
     }
     private func leaveSettings(for destination: SettingsDestination) {
         switch destination {
-        case .push, .experience, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
+        case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech,
              .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError: break
@@ -418,7 +421,7 @@ struct SharedConversationView: View {
         }
         settingsDestination = destination; showSettings = false
     }
-    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
+    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showTendencies || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
     private func drainTeamNotifications() { showPendingTeamDestination(); openPendingNotification() }
     private func showPendingTeamDestination() {
         guard pendingTeamRequest != nil, model.signedIn, !model.loggingOut, !teamNotificationModalOccupied else { return }
@@ -449,6 +452,8 @@ struct SharedConversationView: View {
             if model.signedIn && !model.loggingOut { showPush = true }
         case .experience:
             if model.signedIn && !model.loggingOut { showExperience = true }
+        case .tendencies:
+            if model.signedIn && !model.loggingOut { showTendencies = true }
         case .approvals:
             if model.signedIn && model.approvalEntryVisible && !model.loggingOut { showApprovals = true }
         case .context:

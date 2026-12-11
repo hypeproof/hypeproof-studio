@@ -78,17 +78,20 @@ def planned(doc):
 class KnownAnswer(unittest.TestCase):
     def test_gate_is_the_thirteen_known_cases_nightly_the_other_64_and_together_all_77(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
-        self.assertEqual(len(declared()), 78)
+        self.assertEqual(len(declared()), 83)
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
         self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (14, 14))
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
-        self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (64, 64))
+        self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (69, 69))
         self.assertEqual(set(planned(gate)) & set(planned(nightly)), set())
         self.assertEqual(set(planned(gate)) | set(planned(nightly)), declared())
         # Each plan excludes exactly the other set; the system browser case moved to the nightly set.
         self.assertEqual(set(gate['excluded']), set(planned(nightly)))
         self.assertEqual(set(nightly['excluded']), set(planned(gate)))
         self.assertIn(BROWSER, planned(nightly))
+        for name in ['testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation', 'testTendenciesNotReadyShowsNothingLearnedYet', 'testFailedDeleteKeepsItemsAndShowsErrorNotDeleted', 'testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt', 'testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage']:
+            with self.subTest(case=name):
+                self.assertIn("HPStudioUITests/StudioTendenciesTests/" + name, planned(nightly))
         self.assertEqual((gate['set'], nightly['set']), ('gate', 'nightly'))
 
     def test_gate_keeps_the_voice_row_after_its_shards_and_nightly_has_none(self):
