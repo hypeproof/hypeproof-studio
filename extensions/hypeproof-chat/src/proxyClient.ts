@@ -18,6 +18,7 @@ import {
 } from "./proxyClientHelpers.ts";
 import { ORCHESTRATOR_FORMAT } from "./sdkCoachHelpers.ts";
 import { applyChildPosture } from "./childProfile.ts";
+import { applyDistributionPosture } from "./distribution.ts";
 import { SdkRequiredError, trialRequiresSdkMessage } from "./sdkRequiredHelpers.ts";
 import { parseModerationBlock, ModerationBlockError } from "./safetyNotice.ts";
 import { transportFailureText, type SeatAudience } from "./seatVocabulary.ts";
@@ -475,8 +476,8 @@ export async function fetchProfileResult(args: FetchProfileArgs): Promise<Profil
   }
   try {
     // GRD-08 — every reader of the profile sees a child seat's fail-closed posture (no change while the
-    // guardian switch is off).
-    return { ok: true, profile: applyChildPosture((await res.json()) as ResolvedProfile) };
+    // guardian switch is off). REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build also sees its posture (none on direct).
+    return { ok: true, profile: applyDistributionPosture(applyChildPosture((await res.json()) as ResolvedProfile)) };
   } catch {
     // 200 with an unparseable body — a captive portal / proxy page, not a token
     // problem. Classified as server-side so the copy doesn't blame the paste.

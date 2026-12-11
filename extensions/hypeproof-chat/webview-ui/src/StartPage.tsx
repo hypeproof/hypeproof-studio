@@ -13,6 +13,7 @@ import { InstructorInbox } from "./InstructorInbox";
 import { StartSettingsSheet } from "./StartSettingsSheet";
 import { activityLabel, passSummary, trialAllowance, trialEndedFacts, trialSummary } from "./activityLabel";
 import { trialEntryNote } from "../../src/trialOffer";
+import { MAS_REFUSAL } from "../../src/distribution";
 import { FREE_START_COPY, freeCalmNotice, freeEndedBody } from "../../src/freeStart";
 import { START_UPDATE_COPY, startUpdateNotice } from "../../src/startUpdateNotice";
 import { imeComposing } from "./imeGuard";
@@ -199,14 +200,18 @@ export function StartPage() {
               screen explicitly and writes "draw it as a list of options and do not draw
               both as Primary". The "코드 확인하기" that appears after choosing is the only
               Primary in this flow. */}
-          <div className="studio-choice-group">
+          {/* REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build has no code entry: the account above is the way in. */}
+          {state.codeEntry !== false && <><div className="studio-choice-group">
             <button className="studio-choice" disabled={state.checking} onClick={() => choose("trial")} aria-describedby={trialNote.code || trialNote.allowance ? "trial-entry-note" : undefined}>AI 체험하기 <span aria-hidden="true">→</span></button>
             {(trialNote.code || trialNote.allowance) && <p id="trial-entry-note" className="studio-choice-note">{trialNote.code && <span>{trialNote.code}</span>}{trialNote.allowance && <span>{trialNote.allowance}</span>}</p>}
           </div>
-          <button className="studio-choice" disabled={state.checking} onClick={() => choose("classroom")}>수업에 참여하기 <span aria-hidden="true">→</span></button>
+          <button className="studio-choice" disabled={state.checking} onClick={() => choose("classroom")}>수업에 참여하기 <span aria-hidden="true">→</span></button></>}
           {state.profile && <button className="studio-text-button" onClick={() => { dropJoin(); setEditing(false); }}>기존 활동으로 돌아가기</button>}
           {/* REQ-L12 ⑤ — an order an older build started and the person left: they can pick its recovery up again. */}
           {purchase?.order && !purchase.stage && <button className="studio-text-button" disabled={state.checking} onClick={() => { setEntry("purchase"); setEditing(true); postToHost({ type: "purchaseRetry" }); }}>결제 중인 이용권 이어서 보기 · {purchase.order.label}</button>}
+        </div> : state.codeEntry === false ? <div className="studio-entry-options">
+          <p className="studio-help">{MAS_REFUSAL.code}</p>
+          <button className="studio-text-button" type="button" onClick={() => { dropJoin(); setEntry(null); setToken(""); }}>시작 방법 다시 선택</button>
         </div> : <form onSubmit={connect}>
           {joinClass && <div className="studio-join-link" id="join-link-note">
             <p className="studio-join-class"><span>참여 링크로 연 수업</span><strong>{joinClass}</strong></p>

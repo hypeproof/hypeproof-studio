@@ -21,6 +21,8 @@ export interface StartState {
   personalReflectionPending?: boolean;
   /** Epic #3418 — the Service answers the public store list; absent means no store entry. */
   skillStore?: boolean;
+  /** REQ-STUDIO-MAS-DISTRIBUTION — `false` in a Mac App Store build: no code field, sign-in only. Absent: today's page. */
+  codeEntry?: false;
   activities?: ActivitySummary[];
   legacyConnection?: boolean;
   legacyHistory?: boolean;

@@ -20,6 +20,7 @@ import * as os from "os";
 import * as cp from "child_process";
 import { createHash, randomUUID } from "crypto";
 import { StagedUpdate } from "./stagedUpdate";
+import { MAS_REFUSAL, masDistribution } from "./distribution.ts";
 import {
   AUTO_UPDATE_CHECK_INTERVAL_MS,
   AUTO_UPDATE_NOTICE_KEY,
@@ -115,6 +116,8 @@ export async function checkForUpdates(
   currentVersion: string,
   options: ReleaseFetchOptions = { publicUpdates: publicUpdatesEnabled() },
 ): Promise<UpdateInfo> {
+  // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build never reads the release feed.
+  if (masDistribution()) throw new Error(MAS_REFUSAL.update);
   // The updater ships per-platform paths (#447): macOS swaps the .app bundle
   // via a bash installer; Windows runs the Inno Setup .exe. Each platform
   // selects its own release asset. Any other platform (Linux) has no updater
@@ -199,6 +202,8 @@ function stagedIsNewer(version: string): boolean {
 }
 
 export async function installStagedUpdate(context: vscode.ExtensionContext, allowed: () => boolean): Promise<boolean> {
+  // REQ-STUDIO-MAS-DISTRIBUTION — the App Store updates a Mac App Store build; it never installs itself.
+  if (masDistribution()) return false;
   return stagedUpdate(context).install(allowed, stagedIsNewer, launchStagedInstaller);
 }
 
@@ -208,6 +213,7 @@ export async function installStagedUpdate(context: vscode.ExtensionContext, allo
  * keeps the update staged and Studio running.
  */
 export async function applyStagedUpdateNow(context: vscode.ExtensionContext, allowed: () => boolean): Promise<boolean> {
+  if (masDistribution()) return false;
   const started = await stagedUpdate(context).install(allowed, stagedIsNewer, launchStagedInstaller, { relaunch: true });
   if (started) setTimeout(() => { void vscode.commands.executeCommand("workbench.action.quit"); }, 400);
   return started;
@@ -221,6 +227,7 @@ export function stagedUpdateVersion(context: vscode.ExtensionContext): string | 
 
 /** Whether `hypeproofChat.autoUpdate` is on (default true). */
 export function autoUpdateEnabled(): boolean {
+  if (masDistribution()) return false;
   try {
     return vscode.workspace?.getConfiguration?.("hypeproofChat")?.get<boolean>(AUTO_UPDATE_SETTING, true) !== false;
   } catch { return true; }
@@ -234,6 +241,7 @@ const backgroundInflight = new Map<string, Promise<boolean>>();
  * verification. The prepared update is applied by the quit hook or an idle restart.
  */
 export function stageUpdateInBackground(info: UpdateInfo, context: vscode.ExtensionContext): Promise<boolean> {
+  if (masDistribution()) return Promise.resolve(false);
   if (!info.available || !assetPickerForPlatform()) return Promise.resolve(false);
   return pickInflight(backgroundInflight, info.version, async () => {
     const free = freeDiskBytes();
@@ -342,6 +350,7 @@ export function scheduleIdleApply(deps: IdleApplyDeps): vscode.Disposable & { ti
 }
 
 export function runUpdate(info: UpdateInfo, deps: UpdateRunnerDeps): Promise<void> {
+  if (masDistribution()) return Promise.reject(new Error(MAS_REFUSAL.update));
   if (!info.available) return Promise.resolve();
   if (!assetPickerForPlatform()) return Promise.reject(new Error("Unsupported update platform"));
   const impl = process.platform === "win32" ? runUpdateWindows : runUpdateMac;

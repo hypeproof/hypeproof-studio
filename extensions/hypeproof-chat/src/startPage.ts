@@ -29,6 +29,7 @@ import { MemberApprovalController, parseApprovalPending } from './memberApproval
 import { AccountCardsController } from './accountCards';
 import { TeamProductLoop } from './teamProductLoop';
 import { isChildSeat, childRefusalNow } from "./childProfile";
+import { masDistribution, masStartMessageRefusal } from "./distribution";
 
 /**
  * "GitHub에서 이어하기" for a code being confirmed (user requirement 2026-10-13): look at the
@@ -542,7 +543,12 @@ export class StartPage {
     panel.webview.html = this.chat.renderHtml(panel.webview, vscode.Uri.joinPath(this.context.extensionUri, "webview-ui", "dist"))
       .replace(/<html\b/, '<html data-surface="start"');
     panel.webview.onDidReceiveMessage((msg: StartRequest) => {
-      if (this.panel === panel && this.openingChat !== panel) void this.handle(msg);
+      if (this.panel !== panel || this.openingChat === panel) return;
+      // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build refuses a typed code, the store, a purchase, an update
+      // and GitHub from the page (null on direct: every message goes on as before).
+      const masRefused = masStartMessageRefusal(msg?.type);
+      if (masRefused) { void vscode.window.showInformationMessage(masRefused); return; }
+      void this.handle(msg);
     });
     // #747 — the naming step happens in the chat panel; this tab is retained
     // (retainContextWhenHidden), so re-read the identity whenever it comes back
@@ -918,6 +924,8 @@ export class StartPage {
     const freeStart = this.freeStartView(running);
     // GRD-10 — a child seat has no pass purchase and no skill store entry (no change with the guardian switch off).
     const childSeat = isChildSeat(p);
+    // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build shows no purchase, store, GitHub, update or code entry.
+    const mas = masDistribution();
     const state: StartState = {
       automationsEnabled: !this.candidate && p?.automations?.enabled === true,
       legacyConnection:await activityConnections(this.context)?.hasLegacyConnection(),
@@ -934,16 +942,17 @@ export class StartPage {
       version: this.context.extension.packageJSON.version,
       workspace: vscode.workspace.workspaceFolders?.[0]?.name,
       ...(this.chat.inboxSource ? { inbox: await this.chat.inboxSource.inboxView() } : {}),
-      ...(childSeat ? {} : { purchase: this.purchaseView() }),
-      ...(this.storeOn && !childSeat ? { skillStore: true } : {}),
+      ...(childSeat || mas ? {} : { purchase: this.purchaseView() }),
+      ...(this.storeOn && !childSeat && !mas ? { skillStore: true } : {}),
+      ...(mas ? { codeEntry: false as const } : {}),
       ...(this.accounts ? {account:this.accounts.view()} : {}),
       ...(this.memberApprovals ? {memberApprovals:this.memberApprovals.view()} : {}),
       ...(this.trialOffer ? { trialOffer: this.trialOffer } : {}),
       ...(freeStart ? { freeStart } : {}),
-      ...(this.look() ? { github: this.look()!.state } : {}),
+      ...(this.look() && !mas ? { github: this.look()!.state } : {}),
       ...(this.joinLink ? { joinLink: { ...this.joinLink } } : {}),
       settings: await this.settingsView(p),
-      ...(this.updateView() ? { update: this.updateView() } : {}),
+      ...(this.updateView() && !mas ? { update: this.updateView() } : {}),
       ...(p ? { coachName: this.chat.coachDisplayName(p), profile: { kind: p.activity_kind, ...(p.pass ? { pass: p.pass } : {}), ...(p.trial && !p.pass ? { trial: p.trial } : {}), ...(isFreeSeat(p) ? { free: true } : {}), id: p.profile_id, name: p.lesson?.content.title ?? p.display_name,
         // #747 — the row is labelled "AI 이름", so it shows the name the rest of
         // the card uses. A student-named cohort that has not been named yet
