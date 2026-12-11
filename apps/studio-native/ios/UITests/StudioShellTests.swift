@@ -615,9 +615,12 @@ final class StudioJourneyTests: XCTestCase {
         input.typeText("수정질문")
         tapComposerTargetOnce("sharedSend", app: app)
         XCTAssertTrue(waitForSnapshot(app, timeout: 10) { root in
-            let users = self.snapshotNodes(root) { $0.identifier == "sharedMessage" }.map(\.label)
-            let replies = self.snapshotNodes(root) { $0.identifier == "sharedReply" }.map(\.label)
-            return users == ["내 메시지. 질문1", "내 메시지. 수정질문"] && replies == ["HP Studio의 답변. 답변1"]
+            let messages = self.snapshotNodes(root) {
+                $0.elementType == .staticText && ["sharedMessage", "sharedReply"].contains($0.identifier)
+            }
+            guard let viewport = self.snapshotNodes(root, { $0.identifier == "conversationTimeline" }).first?.frame else { return false }
+            return messages.map(\.label) == ["내 메시지. 질문1", "HP Studio의 답변. 답변1", "내 메시지. 수정질문"]
+                && messages.allSatisfy { !$0.frame.isEmpty && viewport.intersects($0.frame) }
         })
         XCTAssertFalse(app.staticTexts["내 메시지. 질문2"].exists)
         XCTAssertFalse(app.staticTexts["HP Studio의 답변. 답변2"].exists)

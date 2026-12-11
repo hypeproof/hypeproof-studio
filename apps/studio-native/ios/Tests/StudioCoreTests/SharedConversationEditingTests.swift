@@ -2,7 +2,7 @@ import XCTest
 @testable import StudioCore
 
 @MainActor final class SharedConversationEditingTests: XCTestCase {
-    private final class Store {
+    @MainActor private final class Store {
         var cache: ConversationCache
         var fails = false
         var sent: [SharedRequest] = []
