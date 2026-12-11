@@ -76,7 +76,7 @@ def planned(doc):
 
 
 class KnownAnswer(unittest.TestCase):
-    def test_gate_is_the_thirteen_known_cases_nightly_the_other_64_and_together_all_77(self):
+    def test_gate_is_the_known_cases_and_nightly_is_every_other_declared_case(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
         self.assertEqual(len(declared()), 83)
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
