@@ -382,6 +382,19 @@ public final class ConversationService: @unchecked Sendable {
               Set(accepted + deferred).count == accepted.count + deferred.count, Set(accepted + deferred) == Set(events.map(\.id)) else { throw SyncFailure.invalidResponse }
         return Set(accepted)
     }
+    /// A 503 `tendencies_not_ready` means Studio has learned nothing yet; any other failure is an error.
+    public func tendencies(token: String) async throws -> TendencyProfile {
+        do {
+            let (data, _) = try await request("/v1/me/tendencies", token: token)
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SyncFailure.invalidResponse }
+            return TendencyProfile(response: object)
+        } catch SyncFailure.http(503, "tendencies_not_ready") { return TendencyProfile(items: [], learning: true, notReady: true) }
+    }
+    public func updateTendencies(_ patch: TendencyPatch, token: String) async throws {
+        let body = patch.body; guard !body.isEmpty else { throw SyncFailure.invalidResponse }
+        _ = try await request("/v1/me/tendencies", method: "PATCH", body: body, token: token)
+    }
+    public func deleteTendencies(token: String) async throws { _ = try await request("/v1/me/tendencies", method: "DELETE", token: token) }
     public func accountQuestionAction(_ key: String, action: String, body: [String: String], token: String) async throws -> String {
         guard AccountQuestion.validKey(key), ["shown", "answer", "skip"].contains(action), body["surface"] == "mobile" else { throw SyncFailure.invalidResponse }
         let (data, _) = try await request("/v1/me/cards/" + key + "/" + action, method: "POST", body: body, token: token)

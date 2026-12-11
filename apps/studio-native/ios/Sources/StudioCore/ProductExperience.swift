@@ -99,3 +99,119 @@ public struct ProductExperienceQueue: Codable, Sendable {
         if current(g, account) { sending = false }
     }
 }
+
+/// One learned response tendency, already in Korean. Only closed codes and numbers become items;
+/// the Service never sends, and the app never keeps, a person's own words here.
+public struct TendencyItem: Equatable, Identifiable, Sendable {
+    public let id, title, value: String
+    /// The closed code behind `value` for an item a person can correct (length, tone); empty otherwise.
+    public let code: String
+    public init(id: String, title: String, value: String, code: String = "") { self.id = id; self.title = title; self.value = value; self.code = code }
+}
+
+public struct TendencyProfile: Equatable, Sendable {
+    public var items: [TendencyItem], learning: Bool, notReady: Bool
+    public init(items: [TendencyItem], learning: Bool, notReady: Bool = false) { self.items = items; self.learning = learning; self.notReady = notReady }
+    private static let lengths = ["short": "짧게", "medium": "보통", "long": "길게"]
+    private static let tones = ["casual": "편하게", "polite": "정중하게", "warm": "따뜻하게"]
+    /// The codes a person may pick when correcting an item, in display order; empty for items that cannot be corrected.
+    public static func choices(for id: String) -> [(code: String, text: String)] {
+        switch id {
+        case "length": return ["short", "medium", "long"].map { ($0, lengths[$0]!) }
+        case "tone": return ["casual", "polite", "warm"].map { ($0, tones[$0]!) }
+        default: return []
+        }
+    }
+    static func item(_ id: String, code: String) -> TendencyItem? {
+        switch id {
+        case "length": return lengths[code].map { .init(id: "length", title: "답 길이", value: $0, code: code) }
+        case "tone": return tones[code].map { .init(id: "tone", title: "말투", value: $0, code: code) }
+        default: return nil
+        }
+    }
+    /// Unknown codes, unknown axes and out-of-range numbers are hidden rather than shown raw.
+    public init(response object: [String: Any]) {
+        let axes = object["tendencies"] as? [String: Any] ?? object
+        var items: [TendencyItem] = []
+        if let code = axes["length"] as? String, let item = Self.item("length", code: code) { items.append(item) }
+        if let code = axes["tone"] as? String, let item = Self.item("tone", code: code) { items.append(item) }
+        if let number = axes["question_ratio"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue.isFinite, (0...1).contains(number.doubleValue) {
+            items.append(.init(id: "question_ratio", title: "질문 비율", value: "\(Int((number.doubleValue * 100).rounded()))%"))
+        }
+        self.init(items: items, learning: (object["learning"] as? String) != "off")
+    }
+}
+
+/// PATCH /v1/me/tendencies carries only these four fields.
+public struct TendencyPatch: Sendable {
+    public var length, tone, sharing, learning: String?
+    public init(length: String? = nil, tone: String? = nil, sharing: String? = nil, learning: String? = nil) {
+        self.length = length; self.tone = tone; self.sharing = sharing; self.learning = learning
+    }
+    public var body: [String: String] {
+        var body: [String: String] = [:]
+        if let length { body["length"] = length }; if let tone { body["tone"] = tone }
+        if let sharing { body["sharing"] = sharing }; if let learning { body["learning"] = learning }
+        return body
+    }
+}
+
+@MainActor public final class TendenciesController {
+    public struct View {
+        public var items: [TendencyItem] = [], loaded = false, learning = true, busy = false
+        public var status = "", error = ""
+        public var emptyMessage: String { loaded && items.isEmpty ? "아직 배운 것이 없어요" : "" }
+        public init() {}
+    }
+    public private(set) var view = View()
+    private let load: () async throws -> TendencyProfile
+    private let update: (TendencyPatch) async throws -> Void
+    private let erase: () async throws -> Void
+    private let changed: (View) -> Void
+    private var generation = UUID()
+    public init(load: @escaping () async throws -> TendencyProfile, update: @escaping (TendencyPatch) async throws -> Void,
+                erase: @escaping () async throws -> Void, changed: @escaping (View) -> Void) {
+        self.load = load; self.update = update; self.erase = erase; self.changed = changed
+    }
+    public func invalidate() { generation = UUID(); view = View(); changed(view) }
+    public func refresh() async {
+        guard !view.busy else { return }
+        let g = generation; view.busy = true; view.error = ""; changed(view)
+        do {
+            let profile = try await load(); guard g == generation else { return }
+            view.items = profile.items; view.learning = profile.learning; view.loaded = true; view.status = ""
+        } catch { if g == generation { view.error = "배운 것을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요." } }
+        if g == generation { view.busy = false; changed(view) }
+    }
+    public func setLearning(_ on: Bool) async {
+        guard !view.busy else { return }
+        let g = generation; view.busy = true; view.error = ""; view.status = ""; changed(view)
+        do {
+            try await update(.init(learning: on ? "on" : "off")); guard g == generation else { return }
+            view.learning = on; view.status = on ? "다시 배우고 있어요" : "배우기를 멈췄어요"
+        } catch { if g == generation { view.error = "설정을 바꾸지 못했어요. 다시 시도해 주세요." } }
+        if g == generation { view.busy = false; changed(view) }
+    }
+    /// Corrects a learned length or tone. Only the chosen code is sent, and the item shows it only after the Service accepted it.
+    public func correct(_ id: String, to code: String) async {
+        guard !view.busy, let corrected = TendencyProfile.item(id, code: code), let index = view.items.firstIndex(where: { $0.id == id }) else { return }
+        guard view.items[index].code != code else { return }
+        let g = generation; view.busy = true; view.error = ""; view.status = ""; changed(view)
+        do {
+            try await update(id == "length" ? .init(length: code) : .init(tone: code)); guard g == generation else { return }
+            if let current = view.items.firstIndex(where: { $0.id == id }) { view.items[current] = corrected }
+            view.status = "\(corrected.title)를 고쳤어요: \(corrected.value)"
+        } catch { if g == generation { view.error = "고치지 못했어요. 배운 것은 그대로예요. 다시 시도해 주세요." } }
+        if g == generation { view.busy = false; changed(view) }
+    }
+    /// Items look empty only after the Service confirmed the delete; an earlier success message never outlives a new attempt.
+    public func deleteAll() async {
+        guard !view.busy else { return }
+        let g = generation; view.busy = true; view.error = ""; view.status = ""; changed(view)
+        do {
+            try await erase(); guard g == generation else { return }
+            view.items = []; view.loaded = true; view.status = "모두 지웠어요"
+        } catch { if g == generation { view.error = "지우지 못했어요. 배운 것은 그대로예요. 다시 시도해 주세요." } }
+        if g == generation { view.busy = false; changed(view) }
+    }
+}

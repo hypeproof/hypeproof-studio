@@ -2245,6 +2245,7 @@ final class StudioTendenciesTests: XCTestCase {
     @MainActor func testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation() throws {
         continueAfterFailure = false
         let app = openTendencies("seeded")
+        XCTAssertTrue(app.buttons["tendencyDeleteAll"].exists)
         wait(app.staticTexts["tendencyRow.length"])
         XCTAssertEqual(app.staticTexts["tendencyRow.length"].label, "답 길이: 짧게")
         XCTAssertEqual(app.staticTexts["tendencyRow.tone"].label, "말투: 편하게")
@@ -2268,6 +2269,7 @@ final class StudioTendenciesTests: XCTestCase {
     @MainActor func testTendenciesNotReadyShowsNothingLearnedYet() throws {
         continueAfterFailure = false
         let app = openTendencies("not_ready")
+        XCTAssertTrue(app.buttons["tendencyDeleteAll"].exists)
         wait(app.staticTexts["아직 배운 것이 없어요"])
         XCTAssertEqual(rows(app), 0); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
     }
@@ -2275,6 +2277,7 @@ final class StudioTendenciesTests: XCTestCase {
     @MainActor func testFailedDeleteKeepsItemsAndShowsErrorNotDeleted() throws {
         continueAfterFailure = false
         let app = openTendencies("delete_fail")
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 0)
         wait(app.staticTexts["tendencyRow.tone"]); XCTAssertEqual(rows(app), 3)
         app.buttons["tendencyDeleteAll"].tap()
         wait(app.buttons["tendencyConfirmDelete"].firstMatch); app.buttons["tendencyConfirmDelete"].firstMatch.tap()
@@ -2293,6 +2296,7 @@ final class StudioTendenciesTests: XCTestCase {
     @MainActor func testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt() throws {
         continueAfterFailure = false
         let app = openTendencies("seeded")
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], [])
         let length = app.staticTexts["tendencyRow.length"], tone = app.staticTexts["tendencyRow.tone"]
         wait(length); XCTAssertEqual(length.label, "답 길이: 짧게"); XCTAssertEqual(tone.label, "말투: 편하게")
         let lengthEdit = app.segmentedControls["tendencyEdit.length"]; wait(lengthEdit)
@@ -2326,7 +2330,10 @@ final class StudioTendenciesTests: XCTestCase {
         wait(app.staticTexts["배우기를 멈췄어요"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "learning:off"])
         app.buttons["tendencyDeleteAll"].tap()
-        wait(app.buttons["tendencyConfirmDelete"].firstMatch); app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch)
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 0)
+        XCTAssertEqual(rows(app), 3)
+        app.buttons["tendencyConfirmDelete"].firstMatch.tap()
         wait(app.staticTexts["모두 지웠어요"]); XCTAssertEqual(rows(app), 0)
         XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 1)
         app.buttons["다시 불러오기"].tap()
