@@ -94,15 +94,20 @@ try {
   // No student project and no active session: prepare a pair; a lost response reuses the same operation.
   await page.eval(`(async()=>{
     chalkTeamMembers.reset();connected=true;cohort='c1';board={seats:[],session:null};
-    window.__prepared=[];window.__prepareCalls=[];window.__lose=true;
+    window.__prepared=[];window.__prepareCalls=[];window.__lose=true;window.__requestProjects={};window.__prepareRoster=['학생_하나','학생_둘'];
     window.fetch=async(url,opts={})=>{
       const json=(status,body)=>({ok:status<400,status,json:async()=>body});
       if(url==='/connect/status')return json(200,{connected:true,scopes:[{cohort:'c1',profiles:['pf']}]});
       if(url==='/v1/curriculum/director/projects'&&opts.method==='POST'){
         const b=JSON.parse(opts.body);__prepareCalls.push(b);
-        if(!__prepared.length)__prepared.push({id:'prepared-pair',title:b.title,cohort_id:b.cohort_id,profile_id:b.profile_id,members:b.members});
+        const missing=b.members.filter(m=>!__prepareRoster.includes(m));
+        if(missing.length)return json(400,{error:{code:'members_not_in_roster',members:missing}});
+        if(!__requestProjects[b.request_id]){
+          const project={id:__prepared.length?'prepared-'+__prepared.length:'prepared-pair',title:b.title,cohort_id:b.cohort_id,profile_id:b.profile_id,members:b.members};
+          __requestProjects[b.request_id]=project;__prepared.push(project);
+        }
         if(__lose){__lose=false;throw Error('lost response after write');}
-        return json(200,{project:__prepared[0]});
+        return json(200,{project:__requestProjects[b.request_id]});
       }
       if(url==='/v1/curriculum/director/projects')return json(200,{projects:__prepared});
       if(String(url).endsWith('/status'))return json(404,{reason:'run_not_found',error:'class run not configured'});
@@ -120,6 +125,44 @@ try {
   assert.equal(prepared.projects.length,1);assert.equal(prepared.calls.length,2);
   assert.deepEqual(prepared.calls[0],prepared.calls[1],'retry preserves the operation and selected Korean members');
   assert.deepEqual(prepared.projects[0].members,['학생_하나','학생_둘']);assert.equal(prepared.selected,'prepared-pair');
+  // A later refusal cannot settle an earlier committed-but-unacknowledged write (G15).
+  await page.eval(`(async()=>{
+    chalkTeamMembers.reset();connected=true;cohort='c1';board={seats:[],session:null};
+    __prepared=[];__prepareCalls=[];__requestProjects={};__lose=true;
+    await chalkTeamMembers.load();
+    document.getElementById('team-prepare-title').value='응답 복구 팀';
+    document.getElementById('team-prepare-members').value='학생_하나\\n학생_둘';
+  })()`);
+  assert.match(await page.eval(prepare),/같은 요청으로 다시 확인/);
+  await page.eval(`__prepareRoster=['학생_하나']`);
+  const refusedRetry=await page.eval(prepare);
+  assert.doesNotMatch(refusedRetry,/저장하지 않았|준비하지 않았/,'refused replay cannot claim the first write was not saved');
+  assert.match(refusedRetry,/확인하지 못했|확인되지 않/,'unresolved creation stays visibly uncertain');
+  assert.equal(await page.eval(`document.getElementById('team-prepare-members').disabled`),true,'refused replay must not unlock a new operation');
+  assert.equal(await page.eval(`document.getElementById('team-prepare-title').disabled`),true);
+  assert.equal(await page.eval(`document.getElementById('team-prepare-go').textContent`),'준비 결과 다시 확인');
+  await page.eval(`__prepareRoster=['학생_하나','학생_둘']`);
+  assert.match(await page.eval(prepare),/준비했습니다/);
+  const recovered=await page.eval(`({calls:__prepareCalls,projects:__prepared})`);
+  assert.equal(recovered.calls.length,3);
+  assert.deepEqual(recovered.calls[0],recovered.calls[1]);
+  assert.deepEqual(recovered.calls[0],recovered.calls[2],'roster restoration reconciles the original operation');
+  assert.equal(recovered.projects.length,1,'lost success, refused retry and restored roster never create a duplicate');
+  assert.equal(await page.eval(`document.getElementById('team-prepare-members').disabled`),false,'confirmed success unlocks the form');
+  // A first, definite refusal still permits correcting the roster input.
+  await page.eval(`(async()=>{
+    chalkTeamMembers.reset();connected=true;cohort='c1';board={seats:[],session:null};
+    __prepared=[];__prepareCalls=[];__requestProjects={};__lose=false;__prepareRoster=['학생_하나'];
+    await chalkTeamMembers.load();
+    document.getElementById('team-prepare-title').value='명단 수정 팀';
+    document.getElementById('team-prepare-members').value='학생_하나\\n학생_둘';
+  })()`);
+  assert.match(await page.eval(prepare),/수업 명단에 없는 학생/);
+  assert.equal(await page.eval(`document.getElementById('team-prepare-members').disabled`),false,'definite first refusal permits correction');
+  assert.equal(await page.eval(`__prepared.length`),0);
+  await page.eval(`__prepareRoster=['학생_하나','학생_셋'];document.getElementById('team-prepare-members').value='학생_하나\\n학생_셋'`);
+  assert.match(await page.eval(prepare),/준비했습니다/);
+  assert.deepEqual(await page.eval(`__prepared[0].members`),['학생_하나','학생_셋']);
   // Missing run configuration opens the existing inline recovery form with Korean guidance.
   await page.eval(`(async()=>{board={session:{session_id:'run-pair'}};opsOn=true;opsBusy=false;await opsRefresh();})()`);
   assert.equal(await page.eval(`document.getElementById('ops-setup').open`),true);
@@ -127,4 +170,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log('PASS pair preparation/retry and missing-run guidance; team-members browser: existing members kept, roster refusal shown, removal confirmed, concurrent change preserved');
+console.log('PASS pair preparation, lost-response/refused-retry recovery, definite refusal and missing-run guidance; team-members browser: existing members kept, roster refusal shown, removal confirmed, concurrent change preserved');
