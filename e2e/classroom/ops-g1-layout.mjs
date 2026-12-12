@@ -56,7 +56,7 @@ try {
   const open = async (viewport) => { const p = await browser.newPage({ viewport }); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(origin + '/manage'); return p; };
   const connect = async (p) => { await signInChalk(p, teacher); await p.locator('#cohort').fill(local.cohort); await p.locator('#prefix').fill('student-'); await p.locator('#connect-go').click(); await p.locator('#status').filter({ hasText: '연결됨' }).waitFor(); await p.locator('#ops-seats .ops-seat').nth(23).waitFor(); await p.locator('#ops-help-toggle').filter({ hasText: '1건' }).waitFor(); };
   // A row is complete when all of it is inside the viewport AND inside the list's own scrolling box (a clipped row does not count).
-  const measure = (p) => p.evaluate(() => { const list = document.getElementById('ops-seats').getBoundingClientRect(), bottom = Math.min(innerHeight, list.bottom), rows = [...document.querySelectorAll('#ops-seats .ops-seat')].filter((r) => !r.hidden).map((r) => r.getBoundingClientRect());
+  const measure = (p) => p.evaluate(async () => { await document.fonts.ready; const list = document.getElementById('ops-seats').getBoundingClientRect(), bottom = Math.min(innerHeight, list.bottom), rows = [...document.querySelectorAll('#ops-seats .ops-seat')].filter((r) => !r.hidden).map((r) => r.getBoundingClientRect());
     const texts = [...document.querySelectorAll('#ops-seats td *, #ops-seats th')].filter((e) => [...e.childNodes].some((x) => x.nodeType === 3 && x.textContent.trim()) && e.checkVisibility());
     return { complete: rows.filter((b) => b.top >= list.top && b.bottom <= bottom + 0.5).length, first_row_top: Math.round(rows[0]?.top ?? -1), row_heights: rows.slice(0, 8).map((b) => Math.round(b.height)), min_font_px: Math.min(...texts.map((e) => parseFloat(getComputedStyle(e).fontSize))), overflow: document.documentElement.scrollWidth > innerWidth + 1, body_font_px: parseFloat(getComputedStyle(document.body).fontSize), zoom: devicePixelRatio }; });
   const row = (p, id) => p.locator(`#ops-seats .ops-seat[data-seat="${id}"]`);
@@ -98,7 +98,7 @@ try {
   { const mobile=await open({width:390,height:844});await connect(mobile);
     assert.equal(await mobile.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     for(const button of await mobile.locator('#ops-summary button').all()){const b=await button.boundingBox();assert.ok(b.x>=0&&b.x+b.width<=390,'every status filter fits the phone');}
-    assert.ok((await measure(mobile)).complete>=2,'at least two full learner rows on mobile');
+    const mobileRows = await measure(mobile); assert.ok(mobileRows.complete>=2,'at least two full learner rows on mobile: '+JSON.stringify(mobileRows));
     await mobile.locator('#ops-tools > summary').click();await mobile.locator('#ops-select-fault').click();assert.equal(commands(),beforeMobileCommands,'selecting a group is read-only');
     await row(mobile,'A1').locator('.seat-open').click();assert.equal(await mobile.locator('#ops-actions .primary:visible').count(),1);
     assert.equal(await mobile.locator('.detail-more').evaluate(d=>d.open),false);assert.equal(await mobile.locator('.detail-evidence').evaluate(d=>d.open),false);
