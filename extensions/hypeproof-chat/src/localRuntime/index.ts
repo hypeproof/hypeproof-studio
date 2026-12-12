@@ -12,6 +12,7 @@ import type { PlanFirstGate } from "../planFirst.ts";
 import { CodexLocalClient } from "./codexClient.mjs";
 import { runClaude } from "./claudeClient.mjs";
 import { startToolServer } from "./toolServer.mjs";
+import { masDistribution } from "../distribution.ts";
 
 export interface LocalRuntimeConfig {
   provider: "claude" | "codex";
@@ -24,6 +25,8 @@ export function localRuntimeConfig(
   proxyUrl: string,
   env: NodeJS.ProcessEnv = process.env,
 ): LocalRuntimeConfig | null {
+  // REQ-STUDIO-MAS-DISTRIBUTION — no local CLI runner in a Mac App Store build.
+  if (masDistribution()) return null;
   if (appName !== "HypeProof Studio Dev" || env.HPS_DEV_RUNTIME !== "1")
     return null;
   const provider = env.HPS_DEV_PROVIDER;

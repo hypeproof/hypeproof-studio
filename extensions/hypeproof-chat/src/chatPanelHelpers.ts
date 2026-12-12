@@ -4,6 +4,7 @@
 import { coachDegradedNotice, DEFAULT_COACH_NAME, resolveCoachIdentity } from "./coachIdentity.ts";
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers.ts";
 import { HISTORY_MAX } from "./chatTimeline.ts";
+import { masDistribution } from "./distribution.ts";
 import { BLANK_TARGET_TEXT, browserTarget, UNKNOWN_HOST_TEXT } from "./browserTargetHost.ts";
 
 /** An isolated developer app must not inherit a different app's test account. */
@@ -573,6 +574,8 @@ export function resolveCoachRuntime(args: {
   /** 워커가 내려준 minor_cohort. 모르면 undefined — 그 경우 막지 않는다(기존 동작). */
   minorCohort?: boolean;
 }): "proxy" | "agent-sdk" {
+  // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build runs the proxy coach only: no setting or profile reopens the SDK.
+  if (masDistribution()) return "proxy";
   // 2026-08-11 — 프로필이 agent-sdk 를 요청하면 미성년이어도 존중한다.
   // 워커가 이미 그 판단을 했고(routes/chat.ts), 아동 코호트가 파일 도구를
   // opt-in 할 수 있게 됐다. 여기서 한 번 더 깎으면 프로필이 연 권한이 조용히

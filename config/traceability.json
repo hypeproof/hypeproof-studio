@@ -1888,6 +1888,78 @@
       ]
     },
     {
+      "id": "ST-REQ-MAS-DISTRIBUTION",
+      "stage": "requirement",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-INT-NATIVE",
+        "ST-INT-CAPABILITY-ACCESS"
+      ],
+      "sources": [
+        {
+          "path": "docs/studio-requirements.md",
+          "section": "## J. Build / branding integrity (Phase 2-3 게이트)"
+        }
+      ]
+    },
+    {
+      "id": "ST-TEST-MAS-DISTRIBUTION",
+      "stage": "test",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-MAS-DISTRIBUTION"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/test/account-session.smoke.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/account-runtime.smoke.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/start-page-purchase.smoke.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/mas-distribution.test.mjs"
+        },
+        {
+          "path": "extensions/hypeproof-chat/test/mas-account-entry.test.tsx"
+        },
+        {
+          "path": "scripts/test-product-distribution.py"
+        }
+      ]
+    },
+    {
+      "id": "ST-IMP-MAS-DISTRIBUTION",
+      "stage": "implementation",
+      "owner": "jayleekr",
+      "depends_on": [
+        "ST-REQ-MAS-DISTRIBUTION",
+        "ST-TEST-MAS-DISTRIBUTION"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/src/accountSession.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/passPurchase.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/startPage.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/distribution.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/distributionHost.ts"
+        },
+        {
+          "path": "scripts/apply-product-overrides.sh"
+        }
+      ]
+    },
+    {
       "id": "ST-DES-UNIFIED-DELIVERY",
       "stage": "design",
       "owner": "JinyongShin",

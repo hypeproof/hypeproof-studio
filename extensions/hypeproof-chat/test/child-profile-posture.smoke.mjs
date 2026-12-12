@@ -148,9 +148,44 @@ assert.equal(child.childRefusalNow('store'), null);
   assert.equal(host.refuseOnChildSeat('purchase'), false, 'switch on, not a child seat: not refused');
 }
 
-// ── Wiring: each surface's handler checks the child seat first ───────────────────
+// Execute the real purchase handler: an independent MAS guard may precede the child guard.
+// Both restrictions must stop checkout/retry; cancel and hide keep the saved order intact.
+{
+  const effects = [];
+  const vscode = { window: { showInformationMessage: async m => effects.push(['notice', m]) },
+    Uri: { parse: s => s }, env: { openExternal: async u => { effects.push(['open', u]); return true; } } };
+  const out = await build({
+    stdin: { contents: "export { StartPage } from './startPage.ts'; export { configureDistribution } from './distribution.ts'; export { configureGuardianSwitch, configureChildSeat } from './childProfile.ts';", resolveDir: fileURLToPath(new URL('../src/', import.meta.url)), loader: 'ts' },
+    bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'],
+  });
+  const mod = { exports: {} }, req = createRequire(import.meta.url);
+  vm.runInNewContext(out.outputFiles[0].text, { module: mod, exports: mod.exports, require: id => id === 'vscode' ? vscode : req(id) });
+  const host = mod.exports;
+  for (const distribution of ['direct', 'mas']) for (const enabled of [false, true]) for (const isChild of [false, true]) {
+    host.configureDistribution(distribution);
+    host.configureGuardianSwitch(() => enabled);
+    host.configureChildSeat(() => ({ child_profile: isChild }));
+    const refused = distribution === 'mas' || (enabled && isChild);
+    for (const claimed of [false, true]) for (const type of ['purchaseReopen', 'purchaseRetry', 'purchaseCancel', 'purchaseHide']) {
+      effects.length = 0;
+      const order = { id: 'saved-order', checkoutUrl: 'https://checkout.invalid/saved', claimed };
+      const page = Object.create(host.StartPage.prototype);
+      Object.assign(page, { order, purchaseStage: 'waiting', stopPurchaseWait() {}, refresh: async () => {},
+        schedulePurchasePoll: () => effects.push(['poll']), claimPurchase: async () => effects.push(['claim']),
+        context: { secrets: { delete: async () => { throw Error('saved order deleted'); } } } });
+      await page.handlePurchase({ type });
+      const actions = effects.filter(e => e[0] !== 'notice');
+      if (refused || type === 'purchaseCancel' || type === 'purchaseHide') assert.deepEqual(actions, [], `${distribution}/${enabled}/${isChild}/${claimed}/${type}: no recovery action`);
+      else assert.equal(actions[0]?.[0], type === 'purchaseReopen' ? 'open' : claimed ? 'claim' : 'poll', 'direct adult or switch-off positive control');
+      assert.equal(page.order, order, 'every refusal, cancel and hide preserves the saved order');
+      if (distribution === 'direct' && enabled && isChild && ['purchaseReopen', 'purchaseRetry'].includes(type)) assert.equal(effects[0]?.[0], 'notice', 'child refusal remains visible');
+    }
+  }
+  console.log('PASS real purchase handler: child and MAS restrictions compose; direct/switch-off controls and saved orders retained');
+}
+
+// ── Wiring: each surface's handler checks the child seat before its action ───────────────────
 const wiring = [
-  ['startPage.ts', /private async handlePurchase\(msg: StartRequest\): Promise<void> \{\n(?:\s*\/\/.*\n)?\s+const childRefusal = msg\.type === "purchaseCancel" \|\| msg\.type === "purchaseHide" \? null : childRefusalNow\("purchase"\);/],
   ['extension.ts', /"hypeproof-chat\.publishSite".*refuseOnChildSeat\("publish"\)/],
   ['extension.ts', /"hypeproof-chat\.publishTestVersion".*refuseOnChildSeat\("publish"\)/],
   ['extension.ts', /"hypeproof-chat\.ventureMemory".*refuseOnChildSeat\("memory"\)/],

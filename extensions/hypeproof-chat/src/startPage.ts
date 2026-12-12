@@ -29,6 +29,7 @@ import { MemberApprovalController, parseApprovalPending } from './memberApproval
 import { AccountCardsController } from './accountCards';
 import { TeamProductLoop } from './teamProductLoop';
 import { isChildSeat, childRefusalNow } from "./childProfile";
+import { masDistribution, masStartMessageRefusal, MAS_REFUSAL } from "./distribution";
 
 /**
  * "GitHub에서 이어하기" for a code being confirmed (user requirement 2026-10-13): look at the
@@ -234,6 +235,7 @@ export class StartPage {
   }
 
   async finishAccountSignIn(): Promise<void> {
+    if (masDistribution()) this.useGrantAfterSignIn = false;
     if (this.reflectionEntry) { await this.continuePersonalReflection(); return; }
     if (!this.useGrantAfterSignIn) return;
     this.useGrantAfterSignIn = false;
@@ -315,6 +317,7 @@ export class StartPage {
         return;
       }
       if (current && !current.free) throw new ActivityConnectionError('현재 활동은 그대로 유지했어요. 개인 활동을 선택한 뒤 나의 질문을 시작해 주세요.');
+      if (masDistribution()) throw new AccountError('distribution', MAS_REFUSAL.purchase);
       // Keep the existing account pass chooser. A normal pass may start its paid period on
       // activation, so only its explicit button selects it; the existing super grant is immediate.
       const chosen = passId ?? account.passes?.find(pass => pass.id === 'super' && pass.status === 'active' && pass.requests_remaining > 0)?.id;
@@ -352,7 +355,7 @@ export class StartPage {
   }
 
   private async enterGrantedAccountPass(): Promise<void> {
-    if (this.enteringAccountGrant) return;
+    if (masDistribution() || this.enteringAccountGrant) return;
     this.enteringAccountGrant = true;
     const freeSeat = this.freeSeatInWindow();
     const revision = this.accountEntryRevision;
@@ -465,10 +468,12 @@ export class StartPage {
    * Returns whether a check was scheduled.
    */
   async purchaseReturned(orderId: string): Promise<boolean> {
+    if (masDistribution()) { this.stopPurchaseWait(); return false; }
     if (!isPurchaseReturnOrderId(orderId)) return false;
     const read = this.order ?? await this.savedOrder();
     // The order may have been set while SecretStorage was read (a fresh page's resumePurchase): keep
     // that object, so an in-flight check still recognises it and schedules the next one.
+    if (masDistribution()) return false;
     const held = this.order ?? read;
     // A claimed record waits for the buyer's own "다시 연결" (replacing a code rotates the credential).
     if (!held || held.id !== orderId || held.claimed || this.purchaseStage === "connecting") { await this.show(); return false; }
@@ -542,7 +547,12 @@ export class StartPage {
     panel.webview.html = this.chat.renderHtml(panel.webview, vscode.Uri.joinPath(this.context.extensionUri, "webview-ui", "dist"))
       .replace(/<html\b/, '<html data-surface="start"');
     panel.webview.onDidReceiveMessage((msg: StartRequest) => {
-      if (this.panel === panel && this.openingChat !== panel) void this.handle(msg);
+      if (this.panel !== panel || this.openingChat === panel) return;
+      // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build refuses a typed code, the store, a purchase, an update
+      // and GitHub from the page (null on direct: every message goes on as before).
+      const masRefused = masStartMessageRefusal(msg?.type);
+      if (masRefused) { void vscode.window.showInformationMessage(masRefused); return; }
+      void this.handle(msg);
     });
     // #747 — the naming step happens in the chat panel; this tab is retained
     // (retainContextWhenHidden), so re-read the identity whenever it comes back
@@ -732,10 +742,12 @@ export class StartPage {
   }
   /** A paid order must survive a closed tab or a restart: pick the wait back up where it stopped. */
   private async resumePurchase(): Promise<void> {
+    // Preserve saved purchases for direct builds; MAS never resumes or deletes them.
+    if (masDistribution()) { this.stopPurchaseWait(); return; }
     // The tab was closed and opened again: the order is still held, but its timer died with the panel.
     if (this.order) { if (this.purchaseStage === "waiting") this.schedulePurchasePoll(0); return; }
     const saved = await this.savedOrder();
-    if (!saved) return;
+    if (masDistribution() || !saved) return;
     this.order = saved;
     // A claimed record means a code was issued and the activity was never entered. Replacing that code
     // rotates the credential, so it happens only when the buyer asks, never by itself.
@@ -746,7 +758,7 @@ export class StartPage {
   }
   private schedulePurchasePoll(delay = POLL_INTERVAL_MS): void {
     this.stopPurchaseWait();
-    if (!this.panel || !this.order) return;
+    if (masDistribution() || !this.panel || !this.order) return;
     this.purchaseTimer = setTimeout(() => { void this.purchaseTick(); }, delay);
   }
   private async endPurchase(message: string): Promise<void> {
@@ -756,12 +768,13 @@ export class StartPage {
     await this.refresh();
   }
   private async purchaseTick(): Promise<void> {
+    if (masDistribution()) { this.stopPurchaseWait(); return; }
     const order = this.order;
     if (!order || !this.panel) return;
     this.purchaseTickRunning = true;
     let state: Awaited<ReturnType<typeof pollOrder>>;
     try { state = await pollOrder(order); } finally { this.purchaseTickRunning = false; }
-    if (this.order !== order) return;
+    if (masDistribution() || this.order !== order) return;
     const next = waitDecision(state, order, Date.now());
     if (next === "wait") {
       const message = state === "confirming" ? PURCHASE_COPY.confirming : PURCHASE_COPY.waiting;
@@ -774,10 +787,12 @@ export class StartPage {
   }
   private async claimPurchase(order: PendingOrder): Promise<void> {
     this.stopPurchaseWait();
+    if (masDistribution()) return;
     // CONV-PURCHASE-R-005 — read before the claim: the free seat this window runs, if any.
     const freeSeat = this.freeSeatInWindow();
     this.purchaseStage = "connecting"; this.purchaseMessage = PURCHASE_COPY.connecting;
     await this.refresh();
+    if (masDistribution()) return;
     if (order.accountOwned) {
       let activated = false;
       try {
@@ -791,7 +806,7 @@ export class StartPage {
       await this.refresh(); return;
     }
     const claim = await claimWithRecovery(order);
-    if (this.order !== order) return;
+    if (masDistribution() || this.order !== order) return;
     if (!claim.ok) {
       // The payment is confirmed and the order is kept, so "다시 연결" can try again without paying twice.
       this.purchaseStage = "stopped"; this.purchaseMessage = PURCHASE_COPY.claimFailed;
@@ -839,6 +854,7 @@ export class StartPage {
   }
   /** REQ-L12 ⑤ — the recovery intents for a legacy order. There is no way to start a new order here. */
   private async handlePurchase(msg: StartRequest): Promise<void> {
+    if (masDistribution() && msg.type !== "purchaseCancel" && msg.type !== "purchaseHide") { this.stopPurchaseWait(); return; }
     // GRD-10 — a child seat never continues a legacy purchase (reopen, retry). Cancel and hide still work; a saved order is kept.
     const childRefusal = msg.type === "purchaseCancel" || msg.type === "purchaseHide" ? null : childRefusalNow("purchase");
     if (childRefusal) {
@@ -894,11 +910,13 @@ export class StartPage {
   }
 
   private async activateAccountPass(passId: string, stillWanted?: () => boolean): Promise<void> {
+    if (masDistribution()) throw new AccountError("distribution", MAS_REFUSAL.purchase);
     if (!this.accounts) throw new Error('account disabled');
     const settings = this.settings();
     if (!this.accounts.matches(settings.proxyUrl, settings.siteBase)) throw new AccountError('settings_changed', '서버 설정이 바뀌었어요. Studio를 다시 열고 로그인해 주세요.');
     if (this.chat.hasActiveStream()) throw new AccountError('active_stream', '진행 중인 작업을 마치거나 중지한 후 이용권을 선택해 주세요.');
     const activated = await this.accounts.activate(passId);
+    if (masDistribution()) throw new AccountError("distribution", MAS_REFUSAL.purchase);
     if (stillWanted && !stillWanted()) throw new AccountError("entry_changed", "다른 활동을 선택했어요. 필요할 때 무제한으로 시작하기를 눌러 주세요.");
     await this.handle({type:"connectCourse",token:activated.token}, stillWanted);
     if (stillWanted && !stillWanted()) throw new AccountError("entry_changed", "활동 연결을 취소했어요. 선택한 활동을 계속 사용하세요.");
@@ -918,6 +936,8 @@ export class StartPage {
     const freeStart = this.freeStartView(running);
     // GRD-10 — a child seat has no pass purchase and no skill store entry (no change with the guardian switch off).
     const childSeat = isChildSeat(p);
+    // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build shows no purchase, store, GitHub, update or code entry.
+    const mas = masDistribution();
     const state: StartState = {
       automationsEnabled: !this.candidate && p?.automations?.enabled === true,
       legacyConnection:await activityConnections(this.context)?.hasLegacyConnection(),
@@ -935,15 +955,16 @@ export class StartPage {
       workspace: vscode.workspace.workspaceFolders?.[0]?.name,
       ...(this.chat.inboxSource ? { inbox: await this.chat.inboxSource.inboxView() } : {}),
       ...(childSeat ? {} : { purchase: this.purchaseView() }),
-      ...(this.storeOn && !childSeat ? { skillStore: true } : {}),
+      ...(this.storeOn && !childSeat && !mas ? { skillStore: true } : {}),
+      ...(mas ? { codeEntry: false as const, accountActivation: false as const } : {}),
       ...(this.accounts ? {account:this.accounts.view()} : {}),
       ...(this.memberApprovals ? {memberApprovals:this.memberApprovals.view()} : {}),
       ...(this.trialOffer ? { trialOffer: this.trialOffer } : {}),
       ...(freeStart ? { freeStart } : {}),
-      ...(this.look() ? { github: this.look()!.state } : {}),
+      ...(this.look() && !mas ? { github: this.look()!.state } : {}),
       ...(this.joinLink ? { joinLink: { ...this.joinLink } } : {}),
       settings: await this.settingsView(p),
-      ...(this.updateView() ? { update: this.updateView() } : {}),
+      ...(this.updateView() && !mas ? { update: this.updateView() } : {}),
       ...(p ? { coachName: this.chat.coachDisplayName(p), profile: { kind: p.activity_kind, ...(p.pass ? { pass: p.pass } : {}), ...(p.trial && !p.pass ? { trial: p.trial } : {}), ...(isFreeSeat(p) ? { free: true } : {}), id: p.profile_id, name: p.lesson?.content.title ?? p.display_name,
         // #747 — the row is labelled "AI 이름", so it shows the name the rest of
         // the card uses. A student-named cohort that has not been named yet
@@ -957,6 +978,7 @@ export class StartPage {
     if (this.questionCards) state.questionCard = this.questionCards.view();
     if (this.teamProduct) state.teamProduct = this.teamProduct.view();
     if (this.accounts) state.account = this.accounts.view();
+    if (mas) delete state.purchase;
     await this.panel?.webview.postMessage({ type: "startState", state });
     if (this.panel) this.maybeRefill(running);
   }

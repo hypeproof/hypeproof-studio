@@ -61,6 +61,7 @@ import { presetAsksBeforeChanges, type ApprovalPresetId } from "./approvalPreset
 import { destructiveStaysInFolder } from "./shellFolderScope.ts";
 import { readOutward } from "./shellOutward.ts";
 import { denialFor, denialToolText, toolFeatureName, type DenialCause, type DenialSource } from "./denialSource.ts";
+import { masDistribution } from "./distribution.ts";
 
 /**
  * The only permission mode a coach session runs in. It must be passed
@@ -757,6 +758,8 @@ export interface SdkBinaryCandidates {
  * dev machine must not disable the node_modules path.
  */
 export function resolveSdkBinary(c: SdkBinaryCandidates): SdkBinaryResolution {
+  // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build runs no agent binary from any source.
+  if (masDistribution()) return { available: false, reasons: ["Mac App Store build: no agent binary"] };
   const reasons: string[] = [];
 
   const setting = c.settingPath?.trim();

@@ -92,6 +92,27 @@ jq \
 
 mv "$tmp" "$PRODUCT_JSON"
 
+# REQ-STUDIO-MAS-DISTRIBUTION: a Mac App Store build is stamped `hpsDistribution: "mas"`; the
+# hypeproof-chat extension reads it (src/distribution.ts) and closes the surfaces MAS v1 does not
+# ship. Direct builds remove the stamp, including when reusing a prior MAS product.json.
+case "${HPS_DISTRIBUTION:-direct}" in
+  direct)
+    tmp=$(mktemp)
+    jq 'del(.hpsDistribution)' "$PRODUCT_JSON" > "$tmp"
+    mv "$tmp" "$PRODUCT_JSON"
+    ;;
+  mas)
+    tmp=$(mktemp)
+    jq '.hpsDistribution = "mas"' "$PRODUCT_JSON" > "$tmp"
+    mv "$tmp" "$PRODUCT_JSON"
+    echo "  distribution = mas"
+    ;;
+  *)
+    echo "ERROR: HPS_DISTRIBUTION must be direct or mas (got '${HPS_DISTRIBUTION}')." >&2
+    exit 1
+    ;;
+esac
+
 # NOTE (#361): We deliberately do NOT stamp vscode/package.json .version here.
 # That same field is the source of the runtime `vscode.version` API. Stamping it
 # to the product version (0.1.x) made vscode.version return 0.1.x instead of the

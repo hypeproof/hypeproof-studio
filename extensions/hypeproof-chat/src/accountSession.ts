@@ -1,3 +1,4 @@
+import { masDistribution, MAS_REFUSAL } from './distribution.ts';
 import { randomBytes } from 'node:crypto';
 import { copyableSignInLink, copySignInLink, type SignInLinkState } from './signInLink.ts';
 
@@ -121,6 +122,7 @@ export class AccountSession {
     return { service: this.options.service, accessToken: body.access_token, refreshToken: body.refresh_token, sessionId: body.session_id, expiresAt: this.now() + body.expires_in * 1000 };
   }
   private async call(path: string, body?: unknown, token?: string, freeCredential?: string, method?: 'GET'|'POST'|'PATCH'|'DELETE', signal?: AbortSignal): Promise<{ status: number; body: any }> {
+    if (masDistribution() && /^\/me\/passes\/[^/]+\/activate$/.test(path)) throw new AccountError('distribution', MAS_REFUSAL.purchase);
     try {
       const r = await this.request(this.options.service.replace(/\/+$/, '') + path, {
         method: method ?? (body === undefined ? 'GET' : 'POST'), headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(freeCredential ? { 'x-hps-free-credential': freeCredential } : {}) },
@@ -472,10 +474,12 @@ export class AccountSession {
   }
   cancel(notify = true): void { this.browserReturn = undefined; this.generation++; this.device = undefined; if (this.timer) clearTimeout(this.timer); this.timer = undefined; if (notify) { this.state = { status: 'signedOut', message: '로그인을 취소했어요.' }; this.emit(); } }
   async activate(passId: string): Promise<{ token: string; binding: AccountPassBinding }> {
+    if (masDistribution()) throw new AccountError('distribution', MAS_REFUSAL.purchase);
     if (!/^[A-Za-z0-9_-]{1,100}$/.test(passId)) throw new AccountError('invalid_pass', friendly('invalid_pass'));
     const before = await this.read(); if (!before) throw new AccountError('unauthorized', friendly('unauthorized'));
     const r = await this.authenticated(`/me/passes/${encodeURIComponent(passId)}/activate`, {});
     const current = await this.read();
+    if (masDistribution()) throw new AccountError('distribution', MAS_REFUSAL.purchase);
     if (!current || current.sessionId !== before.sessionId) throw new AccountError('unauthorized', friendly('unauthorized'));
     if (typeof r.access_token !== 'string' || !Number.isFinite(r.expires_in)) throw new AccountError('invalid_response', friendly('invalid_response'));
     this.passTokens.set(passId, { token: r.access_token, expiresAt: this.now() + r.expires_in * 1000, sessionId: current.sessionId });
@@ -483,7 +487,9 @@ export class AccountSession {
   }
   /** Invoked by ActivityConnections.token(), the credential path used by both proxy and SDK turns. */
   async resolvePass(binding: AccountPassBinding): Promise<string | undefined> {
-    const current = await this.read(); if (!current || current.sessionId !== binding.sessionId) return;
+    // Includes cached direct-distribution credentials and restored activity bindings.
+    if (masDistribution()) return;
+    const current = await this.read(); if (masDistribution() || !current || current.sessionId !== binding.sessionId) return;
     const cached = this.passTokens.get(binding.passId);
     if (cached?.sessionId === current.sessionId && cached.expiresAt > this.now() + 300_000) return cached.token;
     return (await this.activate(binding.passId)).token;

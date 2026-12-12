@@ -95,6 +95,8 @@ import { FOLDER_CONSENT_COMMAND } from "./folderConsent.ts";
 import { ASK_ABOUT_FILE_COMMAND } from "./fileAttachment";
 import { QUIT_GUARD_COMMAND, UPDATE_DURING_TURN_COPY, quitGuardPrompt } from "./quitGuardHelpers";
 import { resolvePublishEndpoints, type PublishOverrideSource } from "./publish/publishConfig";
+import { configureDistribution, masDistribution, MAS_CONTEXT_KEY, readDistribution } from "./distribution";
+import { refuseOnMas } from "./distributionHost";
 
 const TOKEN_KEY = "hypeproofChat.workshopToken";
 
@@ -181,6 +183,9 @@ let spoolRef: SessionSpool | null = null;
 let uploadInFlight = false;
 
 export async function activate(context: vscode.ExtensionContext) {
+  // REQ-STUDIO-MAS-DISTRIBUTION — first, before any gate reads it. product.json without the stamp is direct: no change.
+  configureDistribution(readDistribution(vscode.env?.appRoot, file => fs.readFileSync(file, "utf8")));
+  if (masDistribution()) void vscode.commands.executeCommand("setContext", MAS_CONTEXT_KEY, true);
   // CGP-SHELL-R-035: first, while globalState still tells a fresh install from an updated profile.
   try { await recordWhatsNewBaseline(context.globalState, learnerNotes(LEARNER_RELEASE_NOTES)); }
   catch { console.warn('HypeProof: could not record the what\'s-new baseline.'); }
@@ -864,6 +869,7 @@ export async function activate(context: vscode.ExtensionContext) {
     // here. checkForUpdates is also exposed as a command so the user can
     // manually trigger a check (Cmd+Shift+P).
     vscode.commands.registerCommand("hypeproof-chat.checkForUpdates", async () => {
+      if (refuseOnMas("update")) return;
       try {
         const current = currentBundleVersion();
         // A hand-started check tries the member mirror once even after a remembered refusal.
@@ -900,6 +906,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
 
     vscode.commands.registerCommand("hypeproof-chat.installUpdate", async () => {
+      if (refuseOnMas("update")) return;
       // CGP-SHELL-R-001: no download, install or restart while a class seat is active.
       if (provider.isClassUpdateHeld()) {
         // CGP-SHELL-R-003: inside the cohort's freeze the answer says who decided (the offer's security marker decides).
@@ -975,9 +982,9 @@ export async function activate(context: vscode.ExtensionContext) {
     // cr-verify — "Test my product" (CR-12). Gated in the manifest, re-checked in the handler.
     vscode.commands.registerCommand("hypeproof-chat.testMyProduct", () => provider.testMyProduct()),
     // cr-publish — "Publish for user test" (CR-17). Gated in the manifest, re-checked in the handler.
-    vscode.commands.registerCommand("hypeproof-chat.publishTestVersion", () => refuseOnChildSeat("publish") ? undefined : provider.publishTestVersion()),
+    vscode.commands.registerCommand("hypeproof-chat.publishTestVersion", () => refuseOnMas("publish") || refuseOnChildSeat("publish") ? undefined : provider.publishTestVersion()),
     // One-click publish to GitHub Pages. Gated in the manifest (sitePublishEnabled), re-checked in the handler.
-    vscode.commands.registerCommand("hypeproof-chat.publishSite", () => refuseOnChildSeat("publish") ? undefined : provider.publishSite()),
+    vscode.commands.registerCommand("hypeproof-chat.publishSite", () => refuseOnMas("publish") || refuseOnChildSeat("publish") ? undefined : provider.publishSite()),
     // Forget the persisted "publish without asking" registration (publishRegistry.ts).
     vscode.commands.registerCommand("hypeproof-chat.publishSiteUnregister", () => provider.unregisterSitePublish()),
     vscode.commands.registerCommand("hypeproof-chat.experimentEvidence", () => provider.experimentEvidence()),
@@ -1067,39 +1074,42 @@ export async function activate(context: vscode.ExtensionContext) {
   // #3411: Chrome-style updates. Found releases are staged silently (when the setting is
   // on and no class seat holds them), installed on the next quit or an idle restart, and
   // announced once when the new version starts.
-  void announceAutoUpdate(context, currentBundleVersion()).catch(() => {});
-  context.subscriptions.push(
-    scheduleIdleApply({
-      context,
-      autoUpdate: autoUpdateEnabled,
-      activity: () => provider.autoUpdateActivity(),
-      windowFocused: () => vscode.window.state.focused,
-      onFocusChange: listener => vscode.window.onDidChangeWindowState(state => listener(state.focused)),
-      presence: windowPresence(context),
-    }),
-  );
-  context.subscriptions.push(
-    scheduleUpdateChecks({
-      context,
-      autoUpdate: autoUpdateEnabled,
-      // CGP-SHELL-R-003 — the cohort's freeze also holds background staging, unless the release is security-critical.
-      classHeld: (info) => provider.isClassUpdateHeld() || provider.isUpdateFrozen(info ?? null),
-      currentVersion: currentBundleVersion(),
-      pushUpdateBanner: (info) => {
-        if (!info) {
-          provider.setAvailableUpdate(null);
-          return;
-        }
-        provider.setAvailableUpdate({
-          version: info.version,
-          notes: info.notes,
-          releaseUrl: info.releaseUrl,
-          sizeBytes: info.sizeBytes,
-          ...(info.securityCritical ? { securityCritical: true } : {}),
-        });
-      },
-    }),
-  );
+  // REQ-STUDIO-MAS-DISTRIBUTION — the App Store updates a Mac App Store build: no announce, staging, idle restart or checks.
+  if (!masDistribution()) {
+    void announceAutoUpdate(context, currentBundleVersion()).catch(() => {});
+    context.subscriptions.push(
+      scheduleIdleApply({
+        context,
+        autoUpdate: autoUpdateEnabled,
+        activity: () => provider.autoUpdateActivity(),
+        windowFocused: () => vscode.window.state.focused,
+        onFocusChange: listener => vscode.window.onDidChangeWindowState(state => listener(state.focused)),
+        presence: windowPresence(context),
+      }),
+    );
+    context.subscriptions.push(
+      scheduleUpdateChecks({
+        context,
+        autoUpdate: autoUpdateEnabled,
+        // CGP-SHELL-R-003 — the cohort's freeze also holds background staging, unless the release is security-critical.
+        classHeld: (info) => provider.isClassUpdateHeld() || provider.isUpdateFrozen(info ?? null),
+        currentVersion: currentBundleVersion(),
+        pushUpdateBanner: (info) => {
+          if (!info) {
+            provider.setAvailableUpdate(null);
+            return;
+          }
+          provider.setAvailableUpdate({
+            version: info.version,
+            notes: info.notes,
+            releaseUrl: info.releaseUrl,
+            sizeBytes: info.sizeBytes,
+            ...(info.securityCritical ? { securityCritical: true } : {}),
+          });
+        },
+      }),
+    );
+  }
 
   // The start surface owns connection and explicit course entry.
   // #1298 — if an issuer-shaped token is already stored, the user is likely an instructor; skip the
