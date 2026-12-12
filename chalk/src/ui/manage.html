@@ -1576,7 +1576,7 @@ $('ops-join-cancel').onclick=()=>{joinAsk=null;$('ops-join-confirm').hidden=true
 $('ops-join-go').onclick=()=>{const a=joinAsk;joinAsk=null;$('ops-join-confirm').hidden=true;if(a==='make')joinMake();else if(a==='revoke')joinRevoke();};
 async function joinMake(){const g=generation,b=$('ops-join-make');b.disabled=true;text('ops-join-state','만드는 중…');try{const r=await fetch(opsBase()+'/join-codes',{method:'POST',cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify({ttl_minutes:Number($('ops-join-ttl').value)})}),d=await r.json();if(g!==generation)return;
  if(!r.ok){text('ops-join-state',joinError(d,r.status));return;}joinHold({join_code_id:d.join_code_id,code:d.code,expires_at:d.expires_at});joinLive={join_code_id:d.join_code_id,expires_at:d.expires_at,uses:0,created_at:Date.now()};joinRender();text('ops-join-state','수업 코드를 만들었습니다. 화면에 띄워 수강생에게 보여 주세요.');}
- catch{if(g===generation)text('ops-join-state','수업 코드를 만들지 못했습니다. 다시 시도하세요.');}finally{b.disabled=false;}}
+ catch{if(g===generation)text('ops-join-state','수업 코드 발급 여부를 확인하지 못했습니다. 수업 코드 패널을 닫았다가 다시 열어 현재 상태를 확인하세요. 새 코드를 만들면 기존 코드는 폐기됩니다.');}finally{b.disabled=false;}}
 async function joinRevoke(){const live=joinLive,g=generation;if(!live)return;try{const r=await fetch(opsBase()+'/join-codes/'+encodeURIComponent(live.join_code_id),{method:'DELETE',cache:'no-store'}),d=await r.json();if(g!==generation)return;
  if(!r.ok&&d.reason!=='not_found'){text('ops-join-state',joinError(d,r.status));return;}joinHold(null);joinLive=null;joinRender();text('ops-join-state','코드를 폐기했습니다'+(r.ok?' · 이 코드로 연결 '+d.uses+'회':'')+'. 이미 연결된 좌석은 그대로입니다.');}
  catch{if(g===generation)text('ops-join-state','폐기 결과를 확인하지 못했습니다. 다시 확인하세요.');}}
