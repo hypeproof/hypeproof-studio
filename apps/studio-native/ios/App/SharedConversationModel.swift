@@ -70,7 +70,7 @@ private struct SharedCacheFile: Codable {
     var entries: [String: ConversationCache] = [:]
 }
 
-@MainActor final class SharedConversationModel: ObservableObject {
+@MainActor final class SharedConversationScreenModel: ObservableObject {
     private let intakePresentations = TeamIntakePresentations()
     private let deliveryControllers = TeamDeliveryControllers()
     private let outcomeControllers = TeamOutcomeControllers()
@@ -150,7 +150,7 @@ private struct SharedCacheFile: Codable {
     lazy var tendencies: TendenciesPresentation = makeTendencies()
     private func makeTendencies() -> TendenciesPresentation {
         let presentation = TendenciesPresentation()
-        func credential(_ self: SharedConversationModel) async throws -> String {
+        func credential(_ self: SharedConversationScreenModel) async throws -> String {
             guard let binding = try await self.approvalIdentity() else { throw CancellationError() }
             return try await self.approvalToken(binding)
         }
@@ -806,6 +806,7 @@ private struct SharedCacheFile: Codable {
             let value = try JSONDecoder().decode(SharedCacheFile.self, from: Data(contentsOf: file(id)))
             guard value.accountID == id else { throw SyncFailure.invalidResponse }
             entries = value.entries; conversations = value.conversations
+            if let selected { conversationModel(selected).restoreAccount() }
         } catch { cacheReadable = false; throw StudioError.message("이 기기의 연동 기록을 읽지 못했어요. 원본을 보존하기 위해 덮어쓰지 않아요.") }
     }
     private func persist(entries: [String: ConversationCache], conversations: [SharedConversation]? = nil) throws {
@@ -843,7 +844,7 @@ private struct SharedCacheFile: Codable {
         }
         guard let selected, let account else { return }
         editing[account.accountID, default: [:]][selected, default: [:]]["draft"] = value
-        do { try edit(selected) { $0.draft = value } } catch { self.error = error.localizedDescription }
+        conversationModel(selected).editDraft(value)
     }
     @discardableResult func restoreGuestDraft() -> Bool {
         guard canRestoreGuestDraft else { return false }
@@ -881,7 +882,11 @@ private struct SharedCacheFile: Codable {
         do { try edit(selected) { $0.draft = "내가 직접 정리한 현재 맥락이에요. 바뀌면 다시 알려드릴게요.\n" + lines.joined(separator: "\n") }; return true }
         catch { self.error = error.localizedDescription; return false }
     }
-    func choose(_ id: String?) { selected = id; error = nil; refresh() }
+    func choose(_ id: String?) {
+        selected = id; error = nil
+        if let id { conversationModel(id).choose() }
+        refresh()
+    }
     func setVisible(_ value: Bool) {
         visible = value; polling?.cancel(); polling = nil
         if value {
@@ -1132,9 +1137,36 @@ private struct SharedCacheFile: Codable {
             clearAccount()
         }
     }
+    // All edit transitions use the tested StudioCore model. Closures bind to
+    // this account/conversation and read the latest overlay after network waits.
+    private func conversationModel(_ id: String) -> SharedConversationModel {
+        let identity = account?.accountID, attempt = epoch
+        return SharedConversationModel(load: { [unowned self] in
+            guard epoch == attempt, account?.accountID == identity else { throw CancellationError() }
+            return overlay(entries[id] ?? ConversationCache(), id: id)
+        }, save: { [unowned self] value in
+            guard epoch == attempt, account?.accountID == identity else { throw CancellationError() }
+            try edit(id) { $0 = value }
+        }, reportError: { [weak self] message in
+            guard let self, self.epoch == attempt, self.account?.accountID == identity, self.selected == id else { return }
+            self.error = message
+        })
+    }
+    func canEditMessage(_ id: String) -> Bool {
+        canSend && !syncing && !loggingOut && cache.messageEdit == nil
+            && cache.messages.last(where: { $0.role == "user" })?.id == id
+    }
+    func startEdit(_ id: String) {
+        guard canEditMessage(id), let selected else { return }
+        conversationModel(selected).startEdit(id)
+    }
+    func cancelEdit() {
+        guard !busy, !syncing, !loggingOut, let selected else { return }
+        conversationModel(selected).cancelEdit()
+    }
     func send() {
         guard canSend, let id = selected else { return }
-        do { try edit(id) { try $0.enqueue(reflection: id == Self.personalID) } } catch { self.error = error.localizedDescription; return }
+        guard conversationModel(id).send(reflection: id == Self.personalID) != nil else { return }
         if syncing, let request = entries[id]?.request {
             queuedSend = (id, request.id); notice = "보낸 말을 저장했어요. 대화 확인이 끝나면 전송해요."
         } else { retry() }
@@ -1171,33 +1203,27 @@ private struct SharedCacheFile: Codable {
         reflectionCredential = id == Self.personalID ? credentialTask : nil
         operation = Task {
             do {
-                let credential = try await credentialTask.value
-                guard epoch == attempt, responseGeneration == generation else { return }
-                if id == Self.personalID {
-                    observedReflectionID = request.id; experience.controller?.record(.reflectionStarted)
+                try await conversationModel(id).retryFromUser(reflection: id == Self.personalID,
+                    isCurrent: { self.epoch == attempt && self.responseGeneration == generation }) { request in
+                    let credential = try await credentialTask.value
+                    guard self.epoch == attempt, self.responseGeneration == generation else { return }
+                    if id == Self.personalID {
+                        observedReflectionID = request.id; experience.controller?.record(.reflectionStarted)
 #if DEBUG
-                    NativeJourneyFixture.recordRetry("post")
+                        NativeJourneyFixture.recordRetry("post")
 #endif
-                    let result = try await service.reflect(request, token: credential)
-                    guard epoch == attempt, responseGeneration == generation else { return }
-                    try applyReflection(result)
-                } else {
-                let result = try await service.submit(id, request: request, token: credential)
-                guard epoch == attempt, responseGeneration == generation else { return }
-                guard result.id == request.id, result.text == request.text else { throw SyncFailure.invalidResponse }
-                try edit(id) { $0.request = result }
+                        let result = try await service.reflect(request, token: credential)
+                        guard epoch == attempt, responseGeneration == generation else { return }
+                        try applyReflection(result)
+                    } else {
+                        let result = try await service.submit(id, request: request, token: credential)
+                        guard epoch == attempt, responseGeneration == generation else { return }
+                        guard result.id == request.id, result.text == request.text else { throw SyncFailure.invalidResponse }
+                        try edit(id) { $0.request = result }
+                    }
                 }
             } catch {
                 if epoch == attempt, responseGeneration == generation {
-                    // Successful history reads cannot erase a failed send (for
-                    // example missing AI access, a budget limit or network loss).
-                    try? edit(id) { $0.requestFailure = error.localizedDescription }
-                    if case SyncFailure.http(let status, _) = error, status == 400 || (id == Self.personalID && status == 409) {
-                        try? edit(id) { value in
-                            value.draft = value.draft.isEmpty ? request.text : value.draft + "\n" + request.text
-                            value.request = nil
-                        }
-                    }
                     failure(error)
                 } else if epoch == attempt, id == Self.personalID,
                           stoppedResponse?.generation == generation,
@@ -1406,7 +1432,7 @@ private struct SharedCacheFile: Codable {
         } catch { self.error = error.localizedDescription; return nil }
     }
     func clearCache() {
-        guard !busy, !syncing, !stoppingReflection, let account, (editing[account.accountID] ?? [:]).isEmpty, !entries.values.contains(where: { $0.request?.outstanding == true || !$0.draft.isEmpty }) else {
+        guard !busy, !syncing, !stoppingReflection, let account, (editing[account.accountID] ?? [:]).isEmpty, !entries.values.contains(where: { $0.request?.outstanding == true || !$0.draft.isEmpty || $0.messageEdit != nil }) else {
             error = "작성 중인 글이나 처리 중인 요청이 있어요. 먼저 내보내고 요청 상태를 확인해 주세요."; return
         }
         do {

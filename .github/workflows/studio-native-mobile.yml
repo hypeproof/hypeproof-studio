@@ -411,9 +411,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Reject unsigned and tampered AAB signature payloads
+        run: python3 apps/studio-native/scripts/test-android-release-signature.py
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.9'
+          # AGP 8.10 (compile and target SDK 36, required by Google Play) needs Gradle 8.11.1+.
+          gradle-version: '8.11.1'
       - name: Install emulator host library on the disposable runner
         run: |
           # Headless SDK QEMU still links to the PulseAudio client library.
@@ -428,11 +431,19 @@ jobs:
           set +o pipefail
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
           set -o pipefail
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platform-tools' 'platforms;android-35' 'emulator' 'system-images;android-35;google_apis;x86_64' --channel=0
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platform-tools' 'platforms;android-35' 'platforms;android-36' 'build-tools;35.0.0' 'emulator' 'system-images;android-35;google_apis;x86_64' --channel=0
       # Build and unit-test before the emulator exists, so Gradle and the booting
       # emulator never compete for the runner's CPUs.
       - name: Build and unit-test the Android app before the emulator boots
         run: bash apps/studio-native/scripts/android-verify.sh build
+      # The store bundle path stays working: a signed release AAB, verified with bundletool,
+      # jarsigner and apksigner. A key made for this run signs it; it is never uploaded.
+      - name: Build and verify the Google Play bundle with a throwaway key
+        env:
+          BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
+        run: |
+          bash apps/studio-native/scripts/android-bundletool.sh "$BUNDLETOOL"
+          bash apps/studio-native/scripts/android-release.sh --version-code 3 --throwaway-key
       - name: Native Android record and speech handoff journeys
         run: python3 apps/studio-native/scripts/android-emulator.py --sdk-root "$ANDROID_HOME" --work-dir "$RUNNER_TEMP/studio-native-android"
       - uses: actions/upload-artifact@v4
@@ -444,6 +455,9 @@ jobs:
             apps/studio-native/android/app/build/reports/
             apps/studio-native/android/app/build/outputs/androidTest-results/
             apps/studio-native/evidence/android/
+            apps/studio-native/evidence/android-release/release.json
+            apps/studio-native/evidence/android-release/verify.log
+            apps/studio-native/evidence/android-release/build.log
           retention-days: 14
   acceptance:
     name: native / acceptance

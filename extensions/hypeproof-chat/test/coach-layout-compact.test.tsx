@@ -1,6 +1,7 @@
 // ux.coach_layout: 'compact' — the per-cohort opt-in layout. With the flag: the two rail panels are gone, "AI가 할 수 있는 일"
 // lives in the gear's settings dialog, 자료 actions live in the "+" menu with tags above the composer, a coach-written
 // 다음에 해볼 만한 것 block becomes chips. Without the flag (or with any other value): none of it, and the DOM is identical.
+// Connection/version details are collapsed in both layouts (REQ-0812), including the standard-layout fixtures.
 // Mounted with react-dom/client on the minimal DOM (fixtures/mini-dom.mjs); the host is played by window messages.
 
 import { click, document as doc, mountPoint } from "./fixtures/mini-dom.mjs";
@@ -104,7 +105,10 @@ t("flag absent: a running-process card has its heading, note and state text", ()
   const html = renderToStaticMarkup(<RunningProcessesPanel entries={entries} onStop={noop} />);
   ok(html.includes('<h2 id="hps-running-processes-title">실행 중인 것</h2>') && html.includes("보여 주는 곳: site") && html.includes("꺼도 돼요") && html.includes('<span role="status" class="hps-process-state">실행 중</span>'), html);
   ok(!html.includes("data-coach-layout") && !html.includes("hps-sr-only"), "no compact markup");
-  eq(norm(renderToStaticMarkup(<RunningProcessesPanel entries={PROCESSES as never} onStop={noop} />)) === norm(golden("running-processes")), true, "byte-identical to main for a preview and a shell card");
+  const details = '<details class="hps-shell-folder"><summary>연결 정보</summary><p style="overflow-wrap:anywhere">주소: 127.0.0.1:1</p></details>';
+  ok(html.includes(details), "connection information is retained inside a closed disclosure");
+  ok(!html.replace(details, "").includes("127.0.0.1:1"), "address never appears outside the closed disclosure, including labels");
+  eq(norm(renderToStaticMarkup(<RunningProcessesPanel entries={PROCESSES as never} onStop={noop} />)) === norm(golden("running-processes")), true, "preview and shell cards retain their controls with connection details collapsed by default");
 });
 
 // ── Compact ───────────────────────────────────────────────────────────────────────────────────
@@ -331,8 +335,11 @@ t("compact: a running-process card is one row; the heading and state stay for sc
   const entries = [{ id: "live:1", purpose: "미리보기 서버", kind: "preview", folder: "site", address: "127.0.0.1:1", state: "running" }] as never;
   const html = renderToStaticMarkup(<RunningProcessesPanel entries={entries} onStop={noop} compact />);
   ok(html.includes('data-coach-layout="compact"') && html.includes('<h2 id="hps-running-processes-title" class="hps-sr-only">실행 중인 것</h2>'), "heading is screen-reader only");
-  ok(!html.includes("보여 주는 곳") && !html.includes("꺼도 돼요"), "no served-place line or note");
-  ok(html.includes('<span class="hps-sr-only">주소: </span>127.0.0.1:1') && html.includes('class="hps-process-state hps-sr-only"'), "address inline; state kept for assistive tech");
+  ok(!html.includes('<p class="hps-shell-folder">보여 주는 곳:') && !html.includes("꺼도 돼요"), "no separate served-place line or explanatory note in the compact row");
+  ok(html.includes('<span class="hps-sr-only">보여 주는 곳: </span>site') && html.includes('class="hps-process-state hps-sr-only"'), "served folder inline; place label and state kept for assistive tech");
+  const details = '<details class="hps-shell-folder"><summary>연결 정보</summary><p style="overflow-wrap:anywhere">주소: 127.0.0.1:1</p></details>';
+  ok(html.includes(details), "compact connection details also default to closed");
+  ok(!html.replace(details, "").includes("127.0.0.1:1"), "compact address never appears outside the closed disclosure, including labels");
   ok(html.includes(">끄기</button>") && html.includes("미리보기 서버 실행 중"), "title and stop button");
 });
 
@@ -349,7 +356,17 @@ const drawn = (testid: string) => all((e) => e.getAttribute("data-testid") === t
 t("flag absent: the page card is unchanged and still drawn, byte-identical to main", () => {
   const html = renderToStaticMarkup(<PageCard view={PAGE_VIEW as never} onOpen={noop} onReveal={noop} />);
   ok(html.includes("판 690acc65") && html.includes("아직 확인 안 함") && html.includes("확인됨") && html.includes("판 확인 중"), html);
-  eq(norm(html) === norm(golden("page-card")), true, "byte-identical to the markup main draws for the same view");
+  // The historical test name is retained; the fixture now includes REQ-0812's closed version details.
+  let defaultMarkup = html;
+  for (const page of PAGE_VIEW.pages.slice(0, 2)) {
+    const version = page.presentation!.versionId;
+    const shortVersion = version.replace(/^sha256:/, "").slice(0, 8);
+    const details = `<details><summary>버전 정보</summary><span>판 ${shortVersion}</span><code>${version}</code></details>`;
+    ok(defaultMarkup.includes(details), "full and abbreviated versions are retained in a closed disclosure");
+    defaultMarkup = defaultMarkup.replace(details, "");
+    ok(!defaultMarkup.includes(version) && !defaultMarkup.includes(shortVersion), "versions never appear outside their closed disclosure, including labels");
+  }
+  eq(norm(html) === norm(golden("page-card")), true, "page titles, status and actions stay intact with version details collapsed by default");
 });
 t("flag absent: the page card and the 'AI가 한 일' panel are both drawn", async () => {
   const root = await mount(config());

@@ -37,6 +37,8 @@ export interface ChatMessage {
    * running → done update happens in place.
    */
   tool?: {
+    /** Observed thinking-row times, persisted with the timeline; absent on legacy rows. */
+    thinking?: { startedAt: number; endedAt?: number };
     shell?: import("./shellPresentation").ShellPresentation;
     icon: string; label: string; state: "running" | "done" | "error";
     /** REQ-STUDIO-LONG-STEP-HINT — a running tool step in learner words, and when it began (ms). */
