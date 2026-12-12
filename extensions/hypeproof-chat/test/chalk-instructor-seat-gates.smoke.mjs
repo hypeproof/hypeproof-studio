@@ -8,7 +8,6 @@
 //
 // Seats:
 //   chalk      instructor (issuer verified) + chalk-extension → closed (the fix)
-//   legacy     the same seat with the legacy runtime           → closed (unchanged behaviour)
 //   learner    a live learner token, no issuer token            → open
 //   rehearsal  the rehearsal window after enter, and after a restart that keeps it (rehearsalSeat.ts enterRehearsal then
 //              resumeOnActivation): issuer removed, return key kept, the seat record (phase inside, this window's
@@ -123,7 +122,7 @@ function seat({ secrets, profile, verdict = true, run = 'chalk-extension' }) {
     getCoach: () => ({ name: 'HypeProof' }), sitePublisher: () => ({ available: () => false }), servedWorkspaceRoot: work,
     preview: { setAskAboutFileEnabled: v => askAbout.push(v), setReviewBar: v => reviewBars.push(v) },
     classWindowSource: () => classConnection,
-    syncChalkContract() {}, endChalkSessionForRuntime: async () => {},
+    syncChalkContract() {},
     post: async m => { posts.push(JSON.parse(JSON.stringify(m))); return true; },
     postDenialNotice: async source => { denials.push(source); },
     resolveCoachCwd: () => work,
@@ -144,7 +143,6 @@ const rehearsalRecord = JSON.stringify({ phase: 'inside', rehearsalId: 'rehearsa
 // The instructor check says yes to any issuer token; a seat without one can only be told no.
 const SPEC = {
   chalk: { secrets: { [ISSUER_TOKEN_KEY]: 'issuer', [TOKEN_KEY]: EXPIRED } },
-  legacy: { secrets: { [ISSUER_TOKEN_KEY]: 'issuer', [TOKEN_KEY]: EXPIRED }, run: 'legacy' },
   learner: { secrets: { [TOKEN_KEY]: LIVE } },
   rehearsal: { secrets: { [REHEARSAL_RETURN_KEY]: 'issuer', [REHEARSAL_SEAT_KEY]: rehearsalRecord, [TOKEN_KEY]: LIVE } },
   rehearsalExpired: { secrets: { [REHEARSAL_RETURN_KEY]: 'issuer', [REHEARSAL_SEAT_KEY]: rehearsalRecord, [TOKEN_KEY]: EXPIRED } },
@@ -158,7 +156,7 @@ async function switchSeat(s, which) {
   runtime = SPEC[which].run ?? 'chalk-extension';
   await s.h.postConfig();
 }
-const CLOSED = ['chalk', 'legacy'], OPEN = ['learner', 'rehearsal', 'rehearsalExpired', 'both'];
+const CLOSED = ['chalk'], OPEN = ['learner', 'rehearsal', 'rehearsalExpired', 'both'];
 let passed = 0;
 const failures = [];
 /** One gate: `probe(seat)` returns true when the learner surface is open. Closed seats must say false, open seats true. */
@@ -180,8 +178,6 @@ async function gate(id, name, probe, { profile, setup } = {}) {
 {
   const s = SEATS.chalk(); await s.config();
   assert.equal(s.h.isInstructor, null, 'chalk-extension leaves isInstructor null (reset kept)');
-  const l = SEATS.legacy(); await l.config();
-  assert.equal(l.h.isInstructor, true, 'legacy keeps the instructor decision');
   const r = SEATS.rehearsal(); const rc = await r.config();
   assert.equal(rc.rehearsalSeat, true, 'rehearsal seat runs the real rehearsal postConfig path (seat band, rehearsal panel)');
   const re = SEATS.rehearsalExpired(); const rec = await re.config();
@@ -189,7 +185,7 @@ async function gate(id, name, probe, { profile, setup } = {}) {
   assert.equal(await re.store.get(ISSUER_TOKEN_KEY), undefined, 'expired rehearsal seat has no issuer token: the instructor check can only say no');
   assert.equal(await r.store.get(ISSUER_TOKEN_KEY), undefined, 'rehearsal seat has no issuer token');
   assert.equal(r.h.isInstructor, null, 'rehearsal seat: the learner slot decided (reset), no instructor verdict');
-  console.log('✓ seat facts: chalk resets the decision, legacy keeps it, rehearsal windows run the rehearsal path with no issuer');
+  console.log('✓ seat facts: chalk resets the decision, rehearsal windows run the rehearsal path with no issuer');
 }
 
 // G1–G6 — the config postConfig sends to the webview.
@@ -333,7 +329,7 @@ await gate('H11c', 'a send carries the selected 자료', async s => (await sendU
 
 /**
  * A re-check after a wait: the window starts as a learner seat, becomes seat `which` while the handler waits (the real
- * postConfig decides again), and the handler continues. The re-check must refuse on chalk and legacy only.
+ * postConfig decides again), and the handler continues. The re-check must refuse on the chalk seat only.
  */
 async function recheck(id, name, run) {
   for (const which of [...CLOSED, ...OPEN]) {
