@@ -5077,9 +5077,6 @@
       ],
       "sources": [
         {
-          "path": "extensions/hypeproof-chat/src/chalk/tools.ts"
-        },
-        {
           "path": "extensions/hypeproof-chat/src/localRuntime/index.ts"
         },
         {
@@ -5097,7 +5094,7 @@
       ],
       "sources": [
         {
-          "path": "extensions/hypeproof-chat/test/chalk-tools.test.mjs"
+          "path": "extensions/hypeproof-chat/test/instructor-tool-merge.smoke.mjs"
         }
       ]
     },
@@ -5159,7 +5156,7 @@
       ],
       "sources": [
         {
-          "path": "extensions/hypeproof-chat/src/chalk/tools.ts"
+          "path": "extensions/hypeproof-chat/src/chatPanelProvider.ts"
         }
       ]
     },
@@ -5174,7 +5171,7 @@
       ],
       "sources": [
         {
-          "path": "extensions/hypeproof-chat/test/chalk-generator.test.mjs"
+          "path": "extensions/hypeproof-chat/test/instructor-tool-merge.smoke.mjs"
         }
       ]
     },
@@ -5213,9 +5210,6 @@
           "commit": "6a2a769b7002b19799accd59ab83b8274e91884d"
         },
         {
-          "path": "extensions/hypeproof-chat/src/chalk/tools.ts"
-        },
-        {
           "path": "extensions/hypeproof-chat/src/chatPanelProvider.ts"
         }
       ]
@@ -5239,9 +5233,6 @@
           "path": "worker/test/chalk-plan-units.test.mjs",
           "repository": "hypeproof/hypeproof-service",
           "commit": "6a2a769b7002b19799accd59ab83b8274e91884d"
-        },
-        {
-          "path": "extensions/hypeproof-chat/test/chalk-generator.test.mjs"
         }
       ]
     },
@@ -5291,9 +5282,6 @@
           "path": "worker/test/chalk-judgements.test.mjs",
           "repository": "hypeproof/hypeproof-service",
           "commit": "6a2a769b7002b19799accd59ab83b8274e91884d"
-        },
-        {
-          "path": "extensions/hypeproof-chat/test/chalk-judge.test.mjs"
         }
       ]
     },

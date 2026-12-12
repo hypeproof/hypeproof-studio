@@ -139,7 +139,7 @@ function seat({ secrets, profile, verdict = true, run = 'chalk-extension' }) {
     getCoach: () => ({ name: 'HypeProof' }), sitePublisher: () => ({ available: () => false }), servedWorkspaceRoot: work,
     preview: { setAskAboutFileEnabled: () => {}, setReviewBar: () => {} },
     classWindowSource: () => null,
-    syncChalkContract() {}, endChalkSessionForRuntime: async () => {},
+    syncChalkContract() {},
     post: async m => { posts.push(JSON.parse(JSON.stringify(m))); return true; },
     postDenialNotice: async () => {},
     resolveCoachCwd: () => work,
@@ -157,14 +157,13 @@ const rehearsalRecord = (phase, folder = work) => JSON.stringify({ phase, rehear
 // The rehearsal seats hold the instructor credential under the return key only (enterRehearsal deletes ISSUER_TOKEN_KEY).
 const SPEC = {
   chalk: { secrets: { [ISSUER_TOKEN_KEY]: ISSUER_SENTINEL, [TOKEN_KEY]: EXPIRED } },
-  legacy: { secrets: { [ISSUER_TOKEN_KEY]: ISSUER_SENTINEL, [TOKEN_KEY]: EXPIRED }, run: 'legacy' },
   learner: { secrets: { [TOKEN_KEY]: LIVE } },
   rehearsal: { secrets: { [REHEARSAL_RETURN_KEY]: ISSUER_SENTINEL, [REHEARSAL_SEAT_KEY]: rehearsalRecord('inside'), [TOKEN_KEY]: LIVE } },
   rehearsalExpired: { secrets: { [REHEARSAL_RETURN_KEY]: ISSUER_SENTINEL, [REHEARSAL_SEAT_KEY]: rehearsalRecord('inside'), [TOKEN_KEY]: EXPIRED } },
   both: { secrets: { [ISSUER_TOKEN_KEY]: ISSUER_SENTINEL, [TOKEN_KEY]: LIVE } },
-  // An instructor decision (issuer verified, legacy runtime, expired learner token so the learner slot does not win)
+  // An instructor decision (issuer verified, the one Chalk runtime, expired learner token so the learner slot does not win)
   // with the rehearsal return and inside record also present. The learner gate must stay closed (N6, M4).
-  instructorInside: { secrets: { [ISSUER_TOKEN_KEY]: ISSUER_SENTINEL, [REHEARSAL_RETURN_KEY]: ISSUER_SENTINEL, [REHEARSAL_SEAT_KEY]: rehearsalRecord('inside'), [TOKEN_KEY]: EXPIRED }, run: 'legacy' },
+  instructorInside: { secrets: { [ISSUER_TOKEN_KEY]: ISSUER_SENTINEL, [REHEARSAL_RETURN_KEY]: ISSUER_SENTINEL, [REHEARSAL_SEAT_KEY]: rehearsalRecord('inside'), [TOKEN_KEY]: EXPIRED } },
   // #4659 — the same instructor-inside state on the Chalk extension path (the only instructor runtime after C-5).
   // The Chalk reset clears `_instructorMode`, so the learner rehearsal gate must read the seat decision instead.
   instructorInsideChalk: { secrets: { [ISSUER_TOKEN_KEY]: ISSUER_SENTINEL, [REHEARSAL_RETURN_KEY]: ISSUER_SENTINEL, [REHEARSAL_SEAT_KEY]: rehearsalRecord('inside'), [TOKEN_KEY]: EXPIRED } },

@@ -106,37 +106,64 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
       test/tooltips.test.mjs test/update-freeze-forward.test.mjs test/update-freeze.browser.mjs
     `.trim().split(/\s+/));
     const { scripts } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-    const testScripts = Object.fromEntries(Object.entries(scripts).filter(([name]) => /^(?:pretest|posttest|test(?::.*)?)$/.test(name)));
-    assert.equal(createHash('sha256').update(JSON.stringify(testScripts)).digest('hex'),
-      'e77435052a8cbf2551a9123c3bce10118bf413873cd384acdbc183484e351016',
-      'all original npm test commands and their order stay unchanged');
-    const files = [];
-    // Current scripts use node commands, npm run, and literal test imports.
-    // Count registrations before deduplicating so a second caller cannot hide.
-    function visit(file) {
-      files.push(file);
-      assert.equal(files.filter(value => value === file).length, 1, 'duplicate registration: ' + file);
-      const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
-      for (const match of source.matchAll(/(?:\bimport\s*\(\s*|\bfrom\s+|\bimport\s*)['"]([^'"]+\.(?:test|browser)\.mjs)['"]/g)) {
-        visit(join(dirname(file), match[1]));
-      }
-    }
-    function commands(name) {
-      for (const command of scripts[name].split(' && ')) {
-        if (command.startsWith('npm run ')) commands(command.slice(8));
-        else {
-          const match = command.match(/(?:^|\s)([^\s]+\.mjs)(?:\s|$)/);
-          assert.ok(match, 'unrecognized test command: ' + command);
-          visit(match[1]);
+    // Explicit later additions must be an append-only suffix, and each must also
+    // occur exactly once in the full command/import traversal below. Strip only
+    // that checked suffix for the frozen historical script/hash proof.
+    const laterFiles = ['test/sharing-withdraw.browser.mjs'];
+    const laterSuffix = laterFiles.map(file => ' && node --experimental-strip-types ' + file).join('');
+    function verifyRegistration(candidate) {
+      assert.ok(candidate.test.endsWith(laterSuffix), 'later test registrations must be appended in order');
+      const testScripts = Object.fromEntries(Object.entries(candidate).filter(([name]) => /^(?:pretest|posttest|test(?::.*)?)$/.test(name)));
+      testScripts.test = testScripts.test.slice(0, -laterSuffix.length);
+      assert.equal(createHash('sha256').update(JSON.stringify(testScripts)).digest('hex'),
+        'e77435052a8cbf2551a9123c3bce10118bf413873cd384acdbc183484e351016',
+        'all original npm test commands and their order stay unchanged');
+      const files = [];
+      // Current scripts use node commands, npm run, and literal test imports.
+      // Count registrations before deduplicating so a second caller cannot hide.
+      function visit(file) {
+        files.push(file);
+        assert.equal(files.filter(value => value === file).length, 1, 'duplicate registration: ' + file);
+        const source = readFileSync(new URL('../' + file, import.meta.url), 'utf8');
+        for (const match of source.matchAll(/(?:\bimport\s*\(\s*|\bfrom\s+|\bimport\s*)['"]([^'"]+\.(?:test|browser)\.mjs)['"]/g)) {
+          visit(join(dirname(file), match[1]));
         }
       }
+      function commands(name) {
+        for (const command of candidate[name].split(' && ')) {
+          if (command.startsWith('npm run ')) commands(command.slice(8));
+          else {
+            const match = command.match(/(?:^|\s)([^\s]+\.mjs)(?:\s|$)/);
+            assert.ok(match, 'unrecognized test command: ' + command);
+            visit(match[1]);
+          }
+        }
+      }
+      for (const name of ['pretest', 'test', 'posttest']) commands(name);
+      for (const file of laterFiles) {
+        assert.ok(!before.has(file), 'later registration must be a new file: ' + file);
+        assert.equal(files.filter(value => value === file).length, 1, 'later file runs exactly once: ' + file);
+      }
+      // Keep the original +1 page-overflow proof against its original inventory.
+      const after = new Set(files.filter(file => !laterFiles.includes(file)));
+      assert.deepEqual([...before].filter(file => !after.has(file)), [], 'no existing file removed');
+      assert.deepEqual([...after].filter(file => !before.has(file)), ['test/page-overflow-320.browser.mjs']);
+      assert.equal(after.size, before.size + 1);
+      return files;
     }
-    for (const name of ['pretest', 'test', 'posttest']) commands(name);
-    const after = new Set(files);
-    assert.deepEqual([...before].filter(file => !after.has(file)), [], 'no existing file removed');
-    assert.deepEqual([...after].filter(file => !before.has(file)), ['test/page-overflow-320.browser.mjs']);
-    assert.equal(after.size, before.size + 1);
-    console.log(`PASS npm test registration: ${before.size} -> ${after.size} unique files (+1, -0)`);
+    const registered = verifyRegistration(scripts);
+    const commands = scripts.test.split(' && ');
+    const invalid = {
+      'old command removal': commands.slice(1),
+      'old command reorder': [commands[1], commands[0], ...commands.slice(2)],
+      'old command duplicate': [commands[0], ...commands],
+      'new command missing': commands.slice(0, -1),
+      'new command duplicate': [...commands, commands.at(-1)],
+    };
+    for (const [name, changed] of Object.entries(invalid)) {
+      assert.throws(() => verifyRegistration({ ...scripts, test: changed.join(' && ') }), assert.AssertionError, name + ' must fail');
+    }
+    console.log(`PASS npm test registration: historical ${before.size} -> ${before.size + 1} unique files (+1, -0); ${laterFiles.length} checked later addition, ${registered.length} total; removal/reorder/duplicate negative controls`);
   });
 }
 
