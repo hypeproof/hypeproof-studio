@@ -15,7 +15,12 @@ mocked test does not establish an Apple-signed build, App Review acceptance or a
    - App: **Apple Distribution**. Installer: **3rd Party Mac Developer Installer** or
      **Mac Installer Distribution**.
    - Developer ID, self-signed, Apple Development and another team's identities fail closed.
-2. Refuses a bundle that is not mas-ready: `product.json` with `extensionsGallery`,
+2. Requires the exact `product.json` stamp `"hpsDistribution": "mas"` in both
+   development and App Store modes, before any tool call or bundle mutation. The
+   build must stamp it through `HPS_DISTRIBUTION=mas` and include the corresponding
+   extension gates; the signer never relabels a direct build. This stamp check alone
+   does not prove the packaged extension's version or runtime behavior.
+   Refuses a bundle that is not mas-ready: `product.json` with `extensionsGallery`,
    any `Squirrel.framework`, or `Resources/app/bin/*tunnel*`. The mas build removes these;
    the signer only checks.
 3. Decodes the profile (`security cms -D`) and requires the team, the

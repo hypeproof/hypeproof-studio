@@ -109,7 +109,7 @@ class MasSigningControls(unittest.TestCase):
         (self.app / "Contents/Resources/app/bin").mkdir(parents=True)
         (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "ai.hypeproof.studio", "CFBundleShortVersionString": "2026.1211.0"}))
-        self.product = {"commit": SOURCE, "nameShort": "HypeProof Studio"}
+        self.product = {"commit": SOURCE, "nameShort": "HypeProof Studio", "hpsDistribution": "mas"}
         self.write_product()
         self.native("Contents/MacOS/HypeProof Studio")
         self.native("Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework")
@@ -243,6 +243,33 @@ class MasSigningControls(unittest.TestCase):
         self.assertFalse(self.receipt().exists())
         self.assertFalse((Path(self.args.output) / mas.PACKAGE).exists())
         self.assertEqual([c for c in self.calls() if c[0] == "productbuild"], [])
+
+    def test_distribution_stamp_must_be_exactly_mas(self):
+        for value in (None, "direct", "MAS", "", True, 1, [], {"mode": "mas"}):
+            with self.subTest(value=value):
+                self.product["hpsDistribution"] = value
+                self.write_product()
+                with self.assertRaisesRegex(mas.SigningError, "hpsDistribution=mas"):
+                    mas.check_bundle(self.app, self.args)
+        del self.product["hpsDistribution"]
+        self.write_product()
+        with self.assertRaisesRegex(mas.SigningError, "hpsDistribution=mas"):
+            mas.check_bundle(self.app, self.args)
+
+    def test_direct_bundle_refused_before_tools_or_mutations_in_both_modes(self):
+        self.product["hpsDistribution"] = "direct"
+        self.write_product()
+        info = self.app / "Contents/Info.plist"
+        before = info.read_bytes()
+        for development in (False, True):
+            with self.subTest(development=development):
+                self.args.development = development
+                self.assertRefusedBeforeSigning("hpsDistribution=mas")
+                self.assertEqual(self.calls(), [])
+                self.assertEqual(info.read_bytes(), before)
+                self.assertFalse((self.app / "Contents/embedded.provisionprofile").exists())
+                self.assertFalse(Path(self.args.output).exists())
+                self.assertFalse(Path(self.args.evidence).exists())
 
     def test_squirrel_tunnel_and_marketplace_fail_before_signing(self):
         squirrel = self.app / "Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel"
