@@ -73,3 +73,23 @@ test('pair preparation accepts exact Korean IDs and rejects duplicates and malfo
   assert(kit.prepareMembers('학생_하나\n학생_하나').problem);
   assert(kit.prepareMembers('학생\u0000하나\n학생_둘').problem);
 });
+
+
+test('preparation refuses a connection identity change at the forwarding boundary', async () => {
+  const previous=globalThis.fetch,calls=[];
+  const token=Buffer.from(JSON.stringify({u:'강사_새연결',exp:Math.floor(Date.now()/1000)+600})).toString('base64url')+'.fixture';
+  globalThis.fetch=async(url,init)=>{calls.push({url,init});return Response.json({project:{id:'p'}});};
+  const body=JSON.stringify({request_id:'original-operation',cohort_id:'c1',profile_id:'pf',title:'pair',members:['학생_하나','학생_둘']});
+  const send=owner=>chalk.fetch(new Request('https://chalk.test/v1/curriculum/director/projects',{method:'POST',body,headers:{authorization:'Bearer '+token,'content-type':'application/json','x-chalk-preparation-instructor':encodeURIComponent(owner)}}),env);
+  try {
+    const refused=await send('teacher-original');
+    assert.equal(refused.status,409,'a new cookie identity must not derive a second project from the old operation');
+    assert.equal((await refused.json()).error.code,'preparation_instructor_changed');
+    assert.equal(calls.length,0,'identity mismatch cannot reach Service');
+    assert.equal((await send('강사_새연결')).status,200);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].init.headers.get('x-chalk-preparation-instructor'),null,'binding metadata is not forwarded');
+    assert.equal(calls[0].init.headers.get('authorization'),'Bearer '+token);
+    assert.equal(new TextDecoder().decode(calls[0].init.body),body);
+  } finally {globalThis.fetch=previous;}
+});

@@ -1639,7 +1639,7 @@ function renderPreparation(){const form=el('team-prepare-form'),button=el('team-
 const say=(m,alert)=>{const n=el('team-status');n.setAttribute('role',alert?'alert':'status');n.textContent=m;};
 const who=id=>{const n=typeof learnerName==='function'?learnerName(id):'';return n?n+' ('+id+')':id;};
 const dirty=()=>!kit.sameTeam(s.baseline,s.draft);
-async function call(path,options={}){const c=new AbortController();controllers.add(c);const t=setTimeout(()=>c.abort(),15000);try{const r=await fetch(path,{...options,cache:'no-store',signal:c.signal,headers:{'content-type':'application/json'}});let data=null;try{data=await r.json();}catch{}return {ok:r.ok,status:r.status,data};}finally{clearTimeout(t);controllers.delete(c);}}
+async function call(path,options={}){const c=new AbortController();controllers.add(c);const t=setTimeout(()=>c.abort(),15000);try{const r=await fetch(path,{...options,cache:'no-store',signal:c.signal,headers:{'content-type':'application/json',...options.headers}});let data=null;try{data=await r.json();}catch{}return {ok:r.ok,status:r.status,data};}finally{clearTimeout(t);controllers.delete(c);}}
 function row(id,note,label,act){const li=document.createElement('li');li.dataset.member=id;li.append(who(id));if(note){const b=element('span',' · '+note,'muted');li.append(b);}const x=element('button',label);x.type='button';x.disabled=s.busy;x.setAttribute('aria-label',who(id)+' '+label);x.onclick=act;li.append(' ',x);return li;}
 function render(){const p=kit.plan(s.baseline,s.draft),has=!!s.id;
 const rows=[...s.baseline.map(id=>s.draft.includes(id)?row(id,'','빼기',()=>{s.draft=s.draft.filter(m=>m!==id);el('team-confirm').checked=false;render();}):row(id,'저장하면 팀에서 빠짐','되돌리기',()=>{s.draft=[...s.draft,id];el('team-confirm').checked=false;render();})),...p.added.map(id=>row(id,'추가 예정','취소',()=>{s.draft=s.draft.filter(m=>m!==id);render();}))];
@@ -1679,7 +1679,7 @@ if(!pendingCreate){const parsed=kit.prepareMembers(el('team-prepare-members').va
 const title=el('team-prepare-title').value.trim(),profile=el('team-prepare-profile').value;if(!title||!profile){note.textContent='프로젝트 이름과 수업 과정을 확인하세요.';return;}
 if(!holdPreparation({request_id:crypto.randomUUID(),cohort_id:cohort,profile_id:profile,title,members:parsed.members})){render();return;}}
 s.busy=true;render();for(const field of form.elements)field.disabled=true;note.textContent='공동 프로젝트를 준비하는 중…';
-let r=null;try{r=await call(LIST,{method:'POST',body:JSON.stringify(pendingCreate)});}catch{}if(g!==generation)return;
+let r=null;try{r=await call(LIST,{method:'POST',headers:{'x-chalk-preparation-instructor':encodeURIComponent(pendingInstructor)},body:JSON.stringify(pendingCreate)});}catch{}if(g!==generation)return;
 s.busy=false;
 // A refused replay cannot prove that an earlier unacknowledged write did not commit.
 if(!r||kit.outcomeUnknown(r.status)||r.ok&&!r.data?.project?.id||wasUnresolved&&!r.ok){note.textContent=wasUnresolved&&r&&!r.ok?'이번 확인 요청이 거부됐지만 이전 준비 결과는 아직 확인되지 않았습니다. 수업 명단과 강사 권한을 확인한 뒤 같은 요청으로 다시 확인하세요.':'준비됐는지 확인하지 못했습니다. 같은 요청으로 다시 확인하세요. 새 프로젝트는 중복으로 만들지 않습니다.';button.textContent='준비 결과 다시 확인';button.disabled=false;render();return;}

@@ -31,8 +31,11 @@ instructor ID and body until confirmation. It contains no token or credential.
 A browser lock serializes tabs before reading or creating this record. A busy lock
 or unavailable storage stops before any POST. Connection reset never clears it.
 Fields stay locked after an unknown response; reconnect and reload revalidate the
-current instructor and scope before exposing the stored inputs or retrying. Other
-tabs reconcile the same operation and clear stale form inputs after confirmation.
+current instructor and scope before exposing the stored inputs or retrying.
+The forwarding boundary also compares the original instructor with the sealed
+connection used for this exact POST, refusing a cookie identity change after
+preflight before it reaches Service. This metadata grants no authority and is
+not forwarded. Other tabs reconcile the same operation and clear stale form inputs after confirmation.
 The instructor explicitly retries; navigation never sends a request automatically.
 No automatic retry, model call, new credentials, or native App change is added.
 Deploy the reviewed Service endpoint before this Chalk Surface.
@@ -40,7 +43,9 @@ Deploy the reviewed Service endpoint before this Chalk Surface.
 ## Tests
 
 `chalk/test/team-members.test.mjs` covers forwarding and exact Unicode IDs,
-invalid counts, control characters and duplicates. `team-members.browser.mjs`
+invalid counts, control characters and duplicates. A transport regression proves
+a late cookie identity change cannot reach Service, while a matching identity
+forwards the original body without the binding header. `team-members.browser.mjs`
 starts with no project and no active run, prepares Korean roster members, loses
 the first response after the server applies it, and checks identical retry input,
 one project and selected result. Separate cases cover refused replay, disconnect/
@@ -67,4 +72,4 @@ No acceptance threshold or touch target was reduced.
 
 Cost: one small pending-operation record in the browser, cleared only after a
 confirmed outcome, plus an authenticated connection-status read per explicit
-attempt. No model calls; Service retains its existing50-project cohort cap.
+attempt. No model calls; Service retains its existing 50-project cohort cap.
