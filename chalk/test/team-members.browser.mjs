@@ -15,7 +15,8 @@ if (!bin) {
 const { default: app } = await import('../src/index.ts');
 const SHIM = '<script>if (!crypto.randomUUID) crypto.randomUUID = () => "00000000-0000-4000-8000-" + String(Math.random()).slice(2, 14).padEnd(12, "0");</script>';
 const served = await (await app.fetch(new Request('https://chalk.test/manage'), { ENVIRONMENT: 'test' })).text();
-const html = served.replace('<head>', '<head>' + SHIM);
+const DELAY_STORAGE = `<script>const addEvent=window.addEventListener.bind(window);window.addEventListener=(name,fn,opts)=>addEvent(name,name==='storage'?e=>{if(!window.__delayStorage)fn.call(window,e);}:fn,opts);</script>`;
+const html = served.replace('<head>', '<head>' + SHIM + DELAY_STORAGE);
 
 // A real origin gives the page genuine persistent storage and navigation behavior.
 const recovery={projects:[],calls:[],instructor:'teacher-1',mode:'ok',held:null};
@@ -205,7 +206,7 @@ try {
     assert.match(await page.eval(prepare),/준비했습니다/);
     assert.equal(recovery.projects.length,1,'recovery must reconcile one server project');
     assert(recovery.calls.every(b=>JSON.stringify(b)===JSON.stringify(recovery.calls[0])),'every recovery path preserves the original body and key');
-    assert.equal(await page.eval(`localStorage.getItem('chalk.project-preparation.v1')`),null,'only confirmed outcome clears the durable operation');
+    assert.equal(await page.eval(`JSON.parse(localStorage.getItem('chalk.project-preparation.v1')).operation`),null,'confirmation removes pending data but retains a revision fence');
     assert.equal(await page.eval(`document.getElementById('team-prepare-go').textContent`),'공동 프로젝트 준비');
   };
   await begin('lose');
@@ -249,6 +250,25 @@ try {
     for(let i=0;i<100&&(await page.eval(`document.getElementById('team-prepare-go').textContent`))!=='공동 프로젝트 준비';i++)await new Promise(r=>setTimeout(r,10));
     assert.equal(await page.eval(`document.getElementById('team-prepare-members').value`),'','remote reconciliation clears the stale retry form');
   }finally{await browser.send('Target.closeTarget',{targetId});}
+
+  // G17: the storage notification is asynchronous. A stale retry must keep its
+  // submitted identity even when another tab settles before it acquires the lock.
+  await begin('lose');assert.match(await page.eval(prepare),/같은 요청으로 다시 확인/);
+  await page.eval(`window.__delayStorage=true`);
+  const competing=await browser.send('Target.createTarget',{url:origin+'/manage'});
+  try{
+    const {sessionId}=await browser.send('Target.attachToTarget',{targetId:competing.targetId,flatten:true});
+    const other=async expression=>{const r=await browser.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},sessionId);if(r.exceptionDetails)throw Error(r.exceptionDetails.text);return r.result.value;};
+    for(let i=0;i<100&&!(await other(`typeof chalkTeamMembers!=='undefined'`));i++)await new Promise(r=>setTimeout(r,20));
+    await other(`(async()=>{connected=true;cohort='c1';board={seats:[],session:null};await chalkTeamMembers.load();})()`);
+    assert.match(await other(prepare),/준비했습니다/);
+    assert.equal(await page.eval(`document.getElementById('team-prepare-go').textContent`),'준비 결과 다시 확인','storage delivery is deliberately delayed');
+    const sent=recovery.calls.length;
+    await page.eval(prepare);
+    assert.equal(recovery.calls.length,sent,'a competing stale retry cannot become a fresh POST');
+    assert.equal(recovery.projects.length,1,'one project per original intent despite delayed storage notification');
+    assert.equal(await page.eval(`document.getElementById('team-prepare-members').value`),'','stale retry reconciles the form without sending');
+  }finally{await browser.send('Target.closeTarget',{targetId:competing.targetId});}
 
   await begin('ok');
   await page.eval(`void (window.__lockTask=navigator.locks.request('chalk.project-preparation.v1',()=>new Promise(r=>{window.__releaseLock=r;})))`);

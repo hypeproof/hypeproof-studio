@@ -21175,6 +21175,9 @@
           "path": "chalk/src/routes/forward.ts"
         },
         {
+          "path": "chalk/src/lib/project-preparation.ts"
+        },
+        {
           "path": "chalk/src/lib/team-members.ts"
         },
         {
@@ -21191,6 +21194,9 @@
         "ST-IMP-CHALK-PAIR-PREPARATION"
       ],
       "sources": [
+        {
+          "path": "chalk/test/project-preparation.test.mjs"
+        },
         {
           "path": "chalk/test/team-members.test.mjs"
         },
