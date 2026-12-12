@@ -1373,14 +1373,17 @@ final class StudioJourneyTests: XCTestCase {
         // (canSend needs it). Typing used to cover that time; state it now.
         enabled(app.buttons["sharedSend"]); app.buttons["sharedSend"].tap()
         enabled(app.buttons["sharedRetry"])
-        XCTAssertTrue(app.scrollViews["conversationTimeline"].staticTexts["Keep my unfinished question"].exists, "An unacknowledged local request must still show its words.")
+        let pendingWords = app.scrollViews["conversationTimeline"].staticTexts.matching(NSPredicate(
+            format: "identifier == 'sharedMessage' AND label == %@", "내 메시지. Keep my unfinished question"
+        )).firstMatch
+        waitForTranscript(pendingWords, in: app)
         XCTAssertFalse(app.staticTexts["sharedReply"].exists)
         let before = try trace(app)
         let firstIDs = try XCTUnwrap(before["submitted_ids"] as? [String]); XCTAssertEqual(firstIDs.count, 1)
         XCTAssertEqual(before["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch(); _ = field(app)
         let retry = app.buttons["sharedRetry"]; enabled(retry)
-        XCTAssertTrue(app.scrollViews["conversationTimeline"].staticTexts["Keep my unfinished question"].exists)
+        waitForTranscript(pendingWords, in: app)
         XCTAssertTrue(retry.isHittable); XCTAssertGreaterThanOrEqual(retry.frame.width, 44); XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
         let target = XCTAttachment(string: "Retry before single tap: frame=\(retry.frame), enabled=\(retry.isEnabled), hittable=\(retry.isHittable)")
         target.name = "retry-single-touch-target"; target.lifetime = .keepAlways; add(target)
@@ -1527,8 +1530,27 @@ final class StudioJourneyTests: XCTestCase {
     }
     @MainActor private func advanceRemoteHistory(_ app: XCUIApplication, revision: Int) {
         // Advance only the isolated HTTP fixture; the real Refresh must apply it.
-        app.buttons["conversationSettings"].tap(); app.buttons["nativeJourneyAdvanceHistory"].tap()
-        app.buttons["conversationSettings"].tap(); app.buttons["새로 고침"].tap()
+        app.buttons["conversationSettings"].tap()
+        let close = app.buttons["closeConversationSettings"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let advance = app.buttons["nativeJourneyAdvanceHistory"]
+        let settingsList = app.collectionViews.firstMatch
+        XCTAssertTrue(settingsList.waitForExistence(timeout: 5))
+        // SwiftUI List does not expose rows below its viewport. Reveal the fixture
+        // control with real scrolling before one tap; never retry the action.
+        for _ in 0..<4 {
+            if advance.exists && advance.isHittable { break }
+            settingsList.swipeUp()
+        }
+        enabled(advance)
+        XCTAssertTrue(advance.isHittable)
+        advance.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        app.buttons["conversationSettings"].tap()
+        let refresh = app.buttons["새로 고침"]
+        enabled(refresh)
+        XCTAssertTrue(refresh.isHittable)
+        refresh.tap()
         let applied = diagnostic("nativeJourneyLoadedRevision", in: app)
         let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", String(revision)), object: applied)
         XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 10), .completed)
