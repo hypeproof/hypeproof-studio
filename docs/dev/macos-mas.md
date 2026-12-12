@@ -9,6 +9,27 @@ The direct Developer ID download and its updater are unchanged: see
 [macos-developer-id.md](./macos-developer-id.md). This page covers only the signer. A passing
 mocked test does not establish an Apple-signed build, App Review acceptance or a sandboxed launch.
 
+## Prepare the distribution gates
+
+Before packaging the MAS edition, run the existing product override step with
+`HPS_DISTRIBUTION=mas`. It writes `"hpsDistribution": "mas"` into the target
+`product.json`; the extension reads that stamp during activation. Selecting
+`direct` or leaving the variable unset removes an earlier MAS stamp when reusing
+the same build tree. Any other build value is rejected.
+
+The stamped edition uses the proxy runtime and refuses local agents, SDK seeding,
+CLI runners, self-update, purchases, unlock codes, pass activation and curriculum
+publication. Account identity, entitlement reads and sign-out remain available.
+The refusal also covers login/handoff completion, cached or restored pass tokens
+and saved-purchase recovery; saved orders remain intact. A free download does not
+create an entitlement or increase the existing Service limits.
+
+Run `npm run test:mas-distribution` in `extensions/hypeproof-chat` for the configured
+stamp and gate controls. Account/purchase smoke tests cover the host and API
+boundaries separately. These source tests do not establish the signed bundle's
+packaged extension identity, sandbox runtime behavior or App Store acceptance.
+The build must package the matching extension source before signing.
+
 ## What `scripts/release/macos-sign-mas.py release` does
 
 1. Requires explicit SHA-1s, the Team ID, an isolated keychain and a provisioning profile.
