@@ -1,0 +1,45 @@
+# Prepare a shared project before a pair class
+
+Scope: Studio #4755; instructor Surface. Domain ownership follows the existing
+classroom administration requirements (JeHyeong2). The scoped product choice was
+delegated by Jay; this document does not change upstream intent approval status.
+Service #679 / PR #680 owns the participant state and authorization contract.
+
+## Requirements
+
+- ADM-PAIR-01: An authenticated instructor can prepare a named empty project for
+  2–12 exact roster IDs, including Korean, before students have made a project or
+  an active class run exists. Both students select the same project to continue.
+- ADM-PAIR-02: Only the instructor's cohort and profile scopes appear. Service
+  revalidates scopes, current roster, revoked credentials and runtime eligibility.
+  No student impersonation or automatic merging of existing projects is allowed.
+- ADM-PAIR-03: An uncertain response keeps the same operation and input for an
+  explicit retry. It must not create a duplicate or claim success. Reloading the
+  page first requires checking the project list before preparing another project.
+- ADM-PAIR-04: Existing team members stay unless explicitly removed and confirmed.
+  Korean roster input and inline missing-run setup remain usable.
+
+## Design
+
+Reuse the sealed Lab connection and exact forwarder allowlist. Chalk stores no
+participant state. POST /v1/curriculum/director/projects carries a random request
+ID and selected cohort/profile, title and members; Service returns the current
+project on replay. Fields stay locked after an unknown response. The instructor
+explicitly retries the same request, then selects the returned shared project.
+No automatic retry, model call, new credentials, or native App change is added.
+Deploy the reviewed Service endpoint before this Chalk Surface.
+
+## Tests
+
+`chalk/test/team-members.test.mjs` covers forwarding and exact Unicode IDs,
+invalid counts, control characters and duplicates. `team-members.browser.mjs`
+starts with no project and no active run, prepares Korean roster members, loses
+the first response after the server applies it, and checks identical retry input,
+one project and selected result. It also checks inline missing-run guidance and
+preserves the existing membership-removal/concurrency scenarios.
+
+Service PR #680 tests both students listing and uploading v1/v2 to the same ID,
+nonmember refusal, atomic concurrent retries and the bounded creation quota on
+SQLite and local workerd D1. A local integrated preview exercises actual Chalk
+and Service over HTTP with a synthetic sealed-login fixture. These are local
+acceptance evidence, not production, real Lab SSO or installed-App acceptance.

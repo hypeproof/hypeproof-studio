@@ -55,6 +55,7 @@ test('Chalk forwards only the team read and write, with the connected issuer', a
     assert.equal((await send('PUT', '/v1/curriculum/projects/p-1/members', body)).status, 200);
     assert.equal(calls.at(-1).url, 'https://service.test/v1/curriculum/projects/p-1/members');
     assert.equal(new TextDecoder().decode(calls.at(-1).init.body), body);
+    assert.equal((await send('POST', '/v1/curriculum/director/projects', JSON.stringify({request_id:'synthetic-request',members:['학생_하나','학생_둘']}))).status,200);
     const forwarded = calls.length;
     for (const [method, path] of [['GET', '/v1/curriculum/projects/p-1'], ['POST', '/v1/curriculum/projects/p-1/members'], ['PUT', '/v1/curriculum/projects/p-1/problem'], ['DELETE', '/v1/curriculum/experiments/e-1']]) {
       assert.equal((await send(method, path, method === 'GET' || method === 'DELETE' ? undefined : '{}')).status, 404, `${method} ${path}`);
@@ -63,4 +64,12 @@ test('Chalk forwards only the team read and write, with the connected issuer', a
   } finally {
     globalThis.fetch = previous;
   }
+});
+
+
+test('pair preparation accepts exact Korean IDs and rejects duplicates and malformed teams', () => {
+  assert.deepEqual(kit.prepareMembers('학생_하나\n학생_둘'), { members: ['학생_하나', '학생_둘'], problem: null });
+  assert(kit.prepareMembers('학생_하나').problem);
+  assert(kit.prepareMembers('학생_하나\n학생_하나').problem);
+  assert(kit.prepareMembers('학생\u0000하나\n학생_둘').problem);
 });

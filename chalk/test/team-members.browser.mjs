@@ -23,6 +23,7 @@ const SETUP = `(async () => {
   window.fetch = async (url, opts = {}) => {
     const u = String(url), method = opts.method || 'GET';
     const json = (status, body) => ({ ok: status < 400, status, json: async () => body });
+    if (u === '/connect/status') return json(200,{connected:true,scopes:[{cohort:'c1',profiles:['pf']}]});
     if (u === '/v1/curriculum/director/projects') return json(200, { projects: [
       { id: 'p-1', title: '키오스크', cohort_id: 'c1', profile_id: 'pf', members: [...__team] },
       { id: 'p-other', title: '다른 수업', cohort_id: 'c2', profile_id: 'pf', members: ['x'] },
@@ -90,7 +91,40 @@ try {
   await page.eval(save);
   s = await page.eval(state);
   assert.deepEqual([...s.team].sort(), ['seat-a', 'seat-c', 'seat-late'], 'only the confirmed removal left');
+  // No student project and no active session: prepare a pair; a lost response reuses the same operation.
+  await page.eval(`(async()=>{
+    chalkTeamMembers.reset();connected=true;cohort='c1';board={seats:[],session:null};
+    window.__prepared=[];window.__prepareCalls=[];window.__lose=true;
+    window.fetch=async(url,opts={})=>{
+      const json=(status,body)=>({ok:status<400,status,json:async()=>body});
+      if(url==='/connect/status')return json(200,{connected:true,scopes:[{cohort:'c1',profiles:['pf']}]});
+      if(url==='/v1/curriculum/director/projects'&&opts.method==='POST'){
+        const b=JSON.parse(opts.body);__prepareCalls.push(b);
+        if(!__prepared.length)__prepared.push({id:'prepared-pair',title:b.title,cohort_id:b.cohort_id,profile_id:b.profile_id,members:b.members});
+        if(__lose){__lose=false;throw Error('lost response after write');}
+        return json(200,{project:__prepared[0]});
+      }
+      if(url==='/v1/curriculum/director/projects')return json(200,{projects:__prepared});
+      if(String(url).endsWith('/status'))return json(404,{reason:'run_not_found',error:'class run not configured'});
+      return json(404,{});
+    };
+    await chalkTeamMembers.load();
+    document.getElementById('team-prepare-title').value='별 만들기 팀';
+    document.getElementById('team-prepare-members').value='학생_하나\\n학생_둘';
+  })()`);
+  const prepare = `(async()=>{document.getElementById('team-prepare-form').requestSubmit();for(let i=0;i<100&&document.getElementById('team-prepare-go').disabled;i++)await new Promise(r=>setTimeout(r,10));return document.getElementById('team-prepare-status').textContent;})()`;
+  assert.match(await page.eval(prepare),/같은 요청으로 다시 확인/);
+  assert.equal(await page.eval(`document.getElementById('team-prepare-members').disabled`),true);
+  assert.match(await page.eval(prepare),/준비했습니다/);
+  const prepared=await page.eval(`({calls:__prepareCalls,projects:__prepared,selected:document.getElementById('team-project').value})`);
+  assert.equal(prepared.projects.length,1);assert.equal(prepared.calls.length,2);
+  assert.deepEqual(prepared.calls[0],prepared.calls[1],'retry preserves the operation and selected Korean members');
+  assert.deepEqual(prepared.projects[0].members,['학생_하나','학생_둘']);assert.equal(prepared.selected,'prepared-pair');
+  // Missing run configuration opens the existing inline recovery form with Korean guidance.
+  await page.eval(`(async()=>{board={session:{session_id:'run-pair'}};opsOn=true;opsBusy=false;await opsRefresh();})()`);
+  assert.equal(await page.eval(`document.getElementById('ops-setup').open`),true);
+  assert.match(await page.eval(`document.getElementById('ops-state').textContent`),/명단.*저장/);
 } finally {
   await browser.close();
 }
-console.log('PASS team-members browser: existing members kept, roster refusal shown, removal confirmed, concurrent change preserved');
+console.log('PASS pair preparation/retry and missing-run guidance; team-members browser: existing members kept, roster refusal shown, removal confirmed, concurrent change preserved');

@@ -88,7 +88,15 @@ export function teamMembersKit() {
     return `저장하지 않았습니다. 요청이 거절됐습니다 (${status}).`;
   }
 
-  return { MAX_MEMBERS, MAX_ID, ofCohort, plan, sameTeam, addSeat, rebase, blocked, outcomeUnknown, refusal };
+  function prepareMembers(raw: string): { members: string[]; problem: string | null } {
+    const members = raw.split('\n').map(s => s.trim()).filter(Boolean);
+    if (members.length < 2 || members.length > MAX_MEMBERS) return { members, problem: `함께 작업할 학생 ID를 2명 이상 ${MAX_MEMBERS}명 이하로 한 줄에 하나씩 입력하세요.` };
+    if (members.some(id => id.length > MAX_ID || /[\u0000-\u001f\u007f]/.test(id))) return { members, problem: '학생 ID의 길이와 줄바꿈을 확인하세요.' };
+    if (new Set(members).size !== members.length) return { members, problem: '같은 학생 ID를 두 번 넣을 수 없습니다.' };
+    return { members, problem: null };
+  }
+
+  return { prepareMembers, MAX_MEMBERS, MAX_ID, ofCohort, plan, sameTeam, addSeat, rebase, blocked, outcomeUnknown, refusal };
 }
 
 export const TEAM_MEMBERS_SCRIPT =

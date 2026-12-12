@@ -109,6 +109,7 @@ app.post('/workshop/boa-tokens', forwardInstructorWrite);
 app.get('/workshop/boa-tokens', forwardInstructorWrite);
 app.all("/v1/classroom/*", forwardInstructorWrite);
 app.get("/v1/curriculum/director/projects", forwardInstructorWrite);
+app.post("/v1/curriculum/director/projects", forwardInstructorWrite);
 app.put("/v1/curriculum/projects/:id/members", forwardInstructorWrite);
 
 app.route("/admin", state);
