@@ -1080,6 +1080,23 @@
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/design/member-approval-inbox.md",
       "test": "docs/testing/member-approval-inbox.md"
+    },
+    {
+      "path": "docs/requirements/chalk-pair-preparation.md",
+      "ids": [
+        "ADM-PAIR-01",
+        "ADM-PAIR-02",
+        "ADM-PAIR-03",
+        "ADM-PAIR-04"
+      ],
+      "inline_prefixes": [
+        "ADM-PAIR"
+      ],
+      "sha256": "79d10a45a49ac50a0d635284715a655082e85e1ead604a927c1a14cdd49ec5be",
+      "owner": "JeHyeong2",
+      "intent": "docs/PRODUCT-INTENT.md",
+      "design": "docs/requirements/chalk-pair-preparation.md",
+      "test": "docs/requirements/chalk-pair-preparation.md"
     }
   ],
   "work_items": [
@@ -5895,6 +5912,38 @@
         "apps/studio-native/ios/Tests/StudioCoreTests/IntakeCoreTests.swift",
         "apps/studio-native/ios/UITests/TeamEntryUITests.swift",
         "apps/studio-native/ios/App/TeamIntakeFixture.swift"
+      ]
+    },
+    {
+      "id": "chalk-pair-preparation",
+      "title": "Prepare a shared project before a pair class",
+      "issue": 4755,
+      "kind": "implementation",
+      "requirements": [
+        {
+          "path": "docs/requirements/chalk-pair-preparation.md",
+          "ids": [
+            "ADM-PAIR-01",
+            "ADM-PAIR-02",
+            "ADM-PAIR-03",
+            "ADM-PAIR-04"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "next_action": "Complete independent review of Studio4757 and Service680, integrate through the control session, and execute deployed smoke4756.",
+      "design_delta": "Explicit empty-project preparation with exact roster IDs and a stable retry operation; existing Service state and sealed Chalk authentication.",
+      "positive_control": "Two Korean-ID learners list one prepared project and upload distinct v1/v2; an applied request whose response is lost replays as one project.",
+      "negative_control": "Nonmember and unrelated instructor denied; duplicate IDs and uncertain outcomes never become false success; existing private projects stay unchanged.",
+      "evidence_required": "Exact source revisions, typecheck/unit/browser logs, Service SQLite and workerd D1, integrated preview scope, separate deployed smoke versions.",
+      "implementation_paths": [
+        "chalk/src/lib/team-members.ts",
+        "chalk/src/routes/forward.ts",
+        "chalk/src/ui/manage.html"
+      ],
+      "validation_paths": [
+        "chalk/test/team-members.test.mjs",
+        "chalk/test/team-members.browser.mjs"
       ]
     }
   ]
