@@ -41,7 +41,7 @@
    column so the task list keeps its own scroll; the 자료 panel scrolls as a whole. */
 /* CGP-KNOW-D-002 — the activity title the segmented control sits under: one line at body size, a long name
    ellipsizes (its full text is the accessible name and the tooltip); bidi-isolated so a name cannot reorder the rail. */
-.tw-workspace .tw-activity-title { margin: 0 var(--ds-c-studio-taskworkspace-space-2) var(--ds-c-studio-taskworkspace-space-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; font-size: var(--hp-font-body); color: inherit; }
+.tw-workspace .tw-activity-title { margin: 0 var(--ds-c-studio-taskworkspace-space-2) var(--ds-c-studio-taskworkspace-space-12); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; word-break: keep-all; unicode-bidi: isolate; font-size: var(--hp-font-body); color: inherit; }
 .tw-home-tabs { display: flex; gap: var(--ds-c-studio-taskworkspace-space-12); margin: 0 0 var(--ds-c-studio-taskworkspace-space-18); border-bottom: var(--ds-c-studio-taskworkspace-size-3) solid var(--tw-line); }
 .tw-workspace .tw-home-tab { flex: 1 1 0; min-width: var(--hp-control-min); min-height: var(--hp-control-min); padding: 0 var(--ds-c-studio-taskworkspace-space-2); color: inherit; background: transparent; border: 0; border-bottom: var(--ds-c-studio-taskworkspace-size-7) solid transparent; border-radius: 0; font-size: var(--hp-font-caption); }
 .tw-workspace .tw-home-tab[aria-selected="true"] { font-weight: var(--hp-weight-strong); border-bottom-color: currentColor; }
@@ -58,10 +58,11 @@
 .tw-search { display: flex; flex-direction: column; gap: var(--ds-c-studio-taskworkspace-space-12); margin: var(--ds-c-studio-taskworkspace-space-34) var(--ds-c-studio-taskworkspace-space-13) var(--ds-c-studio-taskworkspace-space-18); color: var(--tw-muted); font-size: var(--hp-font-caption); }
 /* CGP-KNOW-D-001: the folded field on windows under 360px is one 44px icon button in the field's place. */
 .tw-workspace .tw-search-toggle { align-self: flex-start; display: inline-flex; align-items: center; justify-content: center; width: var(--hp-control-min); padding: 0; margin: var(--ds-c-studio-taskworkspace-space-34) var(--ds-c-studio-taskworkspace-space-13) var(--ds-c-studio-taskworkspace-space-18); color: var(--tw-muted); }
-.tw-search input { width: 100%; box-sizing: border-box; min-height: var(--hp-control-min); padding: var(--ds-c-studio-taskworkspace-space-2); font-size: var(--hp-font-caption); }
+.tw-search input { width: 100%; box-sizing: border-box; text-overflow: ellipsis; min-height: var(--hp-control-min); padding: var(--ds-c-studio-taskworkspace-space-2); font-size: var(--hp-font-caption); }
 .tw-rail-heading { color: var(--tw-muted); display: flex; justify-content: space-between; margin: 0 var(--ds-c-studio-taskworkspace-space-2) var(--ds-c-studio-taskworkspace-space-12); font-size: var(--hp-font-caption); }
 .tw-task-list, .tw-source-list { list-style: none; padding: 0; margin: 0; overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .tw-task-list { flex: 1; }
+.tw-task-meta > * { white-space: nowrap; word-break: keep-all; }
 .tw-task-list li, .tw-source-list li { content-visibility: auto; contain-intrinsic-size: auto var(--ds-c-studio-taskworkspace-size-71); }
 /* D019: one column. The badge sits on its own right-aligned line so the title keeps the whole row width. */
 .tw-task { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; width: 100%; border: var(--ds-c-studio-taskworkspace-size-3) solid transparent; border-radius: var(--ds-c-studio-taskworkspace-radius-10); padding: var(--ds-c-studio-taskworkspace-space-53) var(--ds-c-studio-taskworkspace-space-24); color: inherit; text-align: left; background: transparent; margin: var(--ds-c-studio-taskworkspace-space-14) 0; }
@@ -74,7 +75,7 @@
    (measured, icon included, in voice-live-task-marker-computed). */
 .tw-task-voice { display: inline-flex; align-items: center; gap: var(--ds-c-studio-taskworkspace-space-14); min-width: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: inherit; }
 .tw-task-voice > svg { flex: none; color: var(--hp-text-accent-default); }
-.tw-task-meta { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: var(--ds-c-studio-taskworkspace-space-2); font-size: var(--hp-font-caption); margin-top: var(--ds-c-studio-taskworkspace-space-12); color: var(--tw-muted); font-variant-numeric: tabular-nums; }
+.tw-task-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--ds-c-studio-taskworkspace-space-2); font-size: var(--hp-font-caption); margin-top: var(--ds-c-studio-taskworkspace-space-12); color: var(--tw-muted); font-variant-numeric: tabular-nums; }
 .tw-local-note { color: var(--tw-muted); margin: var(--ds-c-studio-taskworkspace-space-18) var(--ds-c-studio-taskworkspace-space-2) var(--ds-c-studio-taskworkspace-space-13); font-size: var(--hp-font-caption); }
 /* CGP-CHAT-R-025 — 보관함: same quiet rail rows, no destructive colour (nothing is deleted). */
 .tw-archive-heading h2 { font: inherit; color: inherit; margin: 0; }
@@ -370,8 +371,10 @@ body.vscode-light .tw-workspace, body.vscode-high-contrast-light .tw-workspace {
 @media (forced-colors: active) { .tw-provenance-chip { color: CanvasText; background: Canvas; border-color: CanvasText; } }
 /* CGP-KNOW-R-009 / DES-KNOW-14 — a 44px task-menu toggle beside each rail row. The menu opens in
    flow under its row, because the task list scrolls and would clip a popover. */
-.tw-task-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--ds-c-studio-taskworkspace-space-2); }
-.tw-task-menu-toggle { display: inline-flex; align-items: center; justify-content: center; width: var(--hp-control-min); min-width: var(--hp-control-min); min-height: var(--hp-control-min); padding: 0; margin: 0; border-radius: var(--ds-c-studio-taskworkspace-radius-1); }
+/* The task card takes the whole row; the menu button sits inside it, top right. The 44px target stays (hp-control-min) but draws as a bare icon until hovered. */
+.tw-task-row { position: relative; }
+.tw-task-row .tw-task-title { padding-inline-end: var(--hp-control-min); min-height: calc(var(--hp-control-min) - var(--ds-c-studio-taskworkspace-space-53)); }
+.tw-task-menu-toggle { position: absolute; top: var(--ds-c-studio-taskworkspace-space-14); inset-inline-end: 0; display: inline-flex; align-items: center; justify-content: center; width: var(--hp-control-min); min-width: var(--hp-control-min); min-height: var(--hp-control-min); padding: 0; margin: 0; border-color: transparent; background-color: transparent; border-radius: var(--ds-c-studio-taskworkspace-radius-1); }
 /* CGP-DS-R-022: the shared learner-menu token set (gutter, item height and padding, nested radius), as in chatDetails.css. */
 .tw-task-menu-panel { grid-column: 1 / -1; margin: 0 0 var(--ds-c-studio-taskworkspace-space-14); padding: var(--ds-c-menu-gutter); border: var(--ds-c-studio-taskworkspace-size-3) solid var(--tw-line); border-radius: var(--hp-radius-menu); background: var(--tw-panel); }
 .tw-task-menu-heading, .tw-task-menu-reason { margin: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--tw-muted); overflow-wrap: anywhere; }

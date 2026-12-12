@@ -61,6 +61,9 @@ elif tool == 'file':
 elif tool == 'codesign':
     p = a[-1]
     if '--sign' in a:
+        main_info = pathlib.Path(os.environ['MOCK_MAIN_APP']) / 'Contents/Info.plist'
+        if plistlib.loads(main_info.read_bytes()).get('LSApplicationCategoryType') != 'public.app-category.education':
+            fail('Education category must be stamped before the first signature')
         search = json.loads(pathlib.Path(os.environ['MOCK_SEARCH_LIST']).read_text())
         if a[a.index('--keychain')+1] not in search: fail('The specified item could not be found in the keychain.')
         policy = None
@@ -125,7 +128,8 @@ class MasSigningControls(unittest.TestCase):
             output=str(self.root / "dist"), evidence=str(self.root / "evidence"))
         environment = {k: v for k, v in os.environ.items() if not k.startswith(("MOCK_", "GITHUB_"))}
         environment.update(PATH=str(self.bin) + os.pathsep + os.environ["PATH"], MOCK_LOG=str(self.log),
-                           MOCK_SEARCH_LIST=str(self.search), MOCK_STATE=str(self.root / "signed.json"))
+                           MOCK_SEARCH_LIST=str(self.search), MOCK_STATE=str(self.root / "signed.json"),
+                           MOCK_MAIN_APP=str(self.app))
         self.env = patch.dict(os.environ, environment, clear=True)
         self.env.start(); self.addCleanup(self.env.stop)
         self.platform = patch.object(mas.sys, "platform", "darwin")

@@ -45,16 +45,17 @@ private struct ConversationTimelinePreference: PreferenceKey {
 
 struct SharedConversationView: View {
     private enum SettingsDestination {
-        case push, experience, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
+        case push, experience, tendencies, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError
 #endif
     }
-    @StateObject private var model = SharedConversationModel()
+    @StateObject private var model = SharedConversationScreenModel()
     @StateObject private var voice = VoiceController()
     @State private var showQuestions = false
     @State private var showExperience = false
+    @State private var showTendencies = false
     @State private var showPush = false
     @ObservedObject private var pushCenter = NativePushCenter.shared
     @State private var observedVoiceEvent = ""
@@ -193,8 +194,9 @@ struct SharedConversationView: View {
         }
         .sheet(isPresented: $showPush, onDismiss: drainTeamNotifications) { AccountPushView(model: model.push) }
         .sheet(isPresented: $showExperience, onDismiss: drainTeamNotifications) { ProductExperienceView(model: model.experience) }
+        .sheet(isPresented: $showTendencies, onDismiss: drainTeamNotifications) { TendenciesView(model: model.tendencies) }
         .onChange(of: model.selected) { _, _ in voice.stop(reason: .scopeChanged) }
-        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showMemory = false; showExperience = false; showPush = false } else { openPendingNotification() } }
+        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showMemory = false; showExperience = false; showTendencies = false; showPush = false } else { openPendingNotification() } }
         .onChange(of: model.cache.request) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.busy) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.syncing) { _, syncing in
@@ -334,6 +336,7 @@ struct SharedConversationView: View {
                         }
                         settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
                         settingsButton("Studio가 기억하는 나") { leaveSettings(for: .memory) }.disabled(model.loggingOut).accessibilityIdentifier("personMemoryEntry")
+                        settingsButton("Studio가 배운 나의 대화 방식") { leaveSettings(for: .tendencies) }.disabled(model.loggingOut).accessibilityIdentifier("tendenciesSettings")
                         settingsButton("새로 고침") { showSettings = false; model.refresh() }
                         settingsButton("이 기기의 연동 기록 내보내기") { leaveSettings(for: .exportCache) }
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
@@ -410,7 +413,7 @@ struct SharedConversationView: View {
     }
     private func leaveSettings(for destination: SettingsDestination) {
         switch destination {
-        case .push, .experience, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
+        case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech,
              .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError: break
@@ -418,7 +421,7 @@ struct SharedConversationView: View {
         }
         settingsDestination = destination; showSettings = false
     }
-    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
+    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showTendencies || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
     private func drainTeamNotifications() { showPendingTeamDestination(); openPendingNotification() }
     private func showPendingTeamDestination() {
         guard pendingTeamRequest != nil, model.signedIn, !model.loggingOut, !teamNotificationModalOccupied else { return }
@@ -449,6 +452,8 @@ struct SharedConversationView: View {
             if model.signedIn && !model.loggingOut { showPush = true }
         case .experience:
             if model.signedIn && !model.loggingOut { showExperience = true }
+        case .tendencies:
+            if model.signedIn && !model.loggingOut { showTendencies = true }
         case .approvals:
             if model.signedIn && model.approvalEntryVisible && !model.loggingOut { showApprovals = true }
         case .context:
@@ -529,7 +534,7 @@ struct SharedConversationView: View {
                 if model.signedIn {
                     ForEach(model.conversations) { item in
                         Button { model.choose(item.id); showHistory = false } label: {
-                            Label(item.title, systemImage: item.id == SharedConversationModel.personalID ? "bubble.left.and.bubble.right" : "desktopcomputer")
+                            Label(item.title, systemImage: item.id == SharedConversationScreenModel.personalID ? "bubble.left.and.bubble.right" : "desktopcomputer")
                                 .foregroundStyle(.primary).padding(.vertical, 8)
                         }
                     }
@@ -562,6 +567,21 @@ struct SharedConversationView: View {
                                     .accessibilityIdentifier("sharedMessage")
                                     .accessibilityLabel("내 메시지. \(message.content)")
                             }
+                            if model.cache.messages.last(where: { $0.role == "user" })?.id == message.id {
+                                HStack {
+                                    Spacer()
+                                    Button {
+                                        voice.stop(); model.startEdit(message.id); focused = true
+                                    } label: {
+                                        Label("메시지 수정", systemImage: "pencil")
+                                            .padding(.horizontal, 12).frame(minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(!model.canEditMessage(message.id))
+                                    .accessibilityIdentifier("editMessage")
+                                }
+                            }
                         } else {
                             // Long press opens only this menu. textSelection on the same Text
                             // also installs the system edit menu, and that menu's "복사" exists
@@ -587,6 +607,8 @@ struct SharedConversationView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             if request.status != "completed" && (!model.isReflection || !model.cache.messages.contains(where: { $0.id == request.id && $0.role == "user" && $0.content == request.text })) {
                                 Text(request.text).textSelection(.enabled)
+                                    .accessibilityIdentifier("sharedMessage")
+                                    .accessibilityLabel("내 메시지. \(request.text)")
                             }
                             Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.caption).foregroundStyle(.secondary)
                             if request.status == "local" {
@@ -743,6 +765,14 @@ struct SharedConversationView: View {
                         }
                     }.buttonStyle(.bordered).font(.callout).controlSize(.large)
                 }.disabled(!model.canEditDraft)
+            }
+            if model.cache.messageEdit != nil {
+                HStack {
+                    Text("보낸 메시지 수정 중").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("수정 취소") { voice.stop(); model.cancelEdit(); focused = true }
+                        .disabled(model.busy || model.syncing).accessibilityIdentifier("cancelMessageEdit")
+                }
             }
             VStack(alignment: .leading, spacing: 8) {
                 TextField("메시지를 입력하세요", text: Binding(get: { model.draftText }, set: { model.editDraft($0) }), axis: .vertical)

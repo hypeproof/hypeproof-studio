@@ -6293,6 +6293,9 @@
         {
           "path": "scripts/release/macos-sign.py"
         },
+      {
+        "path": "scripts/release/macos-sign-mas.py"
+      },
         {
           "path": "scripts/release/import-macos-signing.sh"
         },
@@ -6346,6 +6349,9 @@
         {
           "path": "scripts/release/test/test_macos_sign.py"
         },
+      {
+        "path": "scripts/release/test/test_macos_sign_mas.py"
+      },
         {
           "path": "docs/dev/macos-developer-id.md",
           "section": "## Acceptance and current evidence boundary"

@@ -91,6 +91,11 @@ export function CheckpointSection({ checkpoint, busy, onSave }: { checkpoint: Ch
     if (!open) return;
     const field = fieldRef.current;
     if (!field) return;
+    // Opening the form is an explicit action. Reveal enclosing result disclosures before
+    // focusing, including when the action arrived while a restored result was collapsed.
+    for (let parent = field.parentElement; parent; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') (parent as HTMLDetailsElement).open = true;
+    }
     field.focus();
     field.setSelectionRange(0, field.value.length);
   }, [open]);

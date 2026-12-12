@@ -288,7 +288,7 @@ private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["first-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply"].contains(scenario)
+        && ["first-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
@@ -517,6 +517,7 @@ private final class JourneyStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var trace: [String: Any] = ["schema": "hps-native-journey-trace/1", "scenario": JourneyConfiguration.scenario,
             "paths": value.paths, "submitted_ids": value.submittedIDs, "submitted_texts": value.submittedTexts,
+            "edit_reply_pending": JourneyConfiguration.scenario == "edit-message" && value.heldTurn != nil,
             "cancelled_requests": value.cancelledRequests ?? [], "held_response_returns": value.heldResponseReturns ?? 0,
             "accepted_turns": value.accepted.count, "failed_turns": failedTurns.count, "browser_callbacks": value.callbacks,
             "speech_captures": value.speechCaptures,
@@ -743,6 +744,22 @@ private final class JourneyStore: @unchecked Sendable {
         return result
     }
     private func reflection(acknowledged: String? = nil) -> [String: Any] {
+        if JourneyConfiguration.scenario == "edit-message" {
+            // The simulated Service retains old turns; local replacement belongs to the app.
+            var messages: [[String: Any]] = [
+                ["id": "edit-question-1", "role": "user", "content": "질문1", "created_at": 1],
+                ["id": "edit-answer-1", "role": "assistant", "content": "답변1", "created_at": 2],
+                ["id": "edit-question-2", "role": "user", "content": "질문2", "created_at": 3],
+                ["id": "edit-answer-2", "role": "assistant", "content": "답변2", "created_at": 4]
+            ]
+            var turn: Any = NSNull()
+            if let held = value.heldTurn {
+                messages.append(["id": held.id, "role": "user", "content": held.text, "created_at": 5])
+                turn = ["id": held.id, "text": held.text, "status": "running", "created_at": 5, "updated_at": 5]
+            }
+            return ["state": ["id": "personal-reflection", "revision": messages.count, "messages": messages,
+                               "has_earlier": false, "turn": turn], "opening": "질문", "hint": "힌트"]
+        }
         if JourneyConfiguration.scenario == "pending-text-mismatch", let id = value.submittedIDs.first {
             // An unacknowledged send followed by an inconsistent history read.
             // Keep the real decoder/outbox responsible for retaining local words.
@@ -927,6 +944,11 @@ private final class JourneyStore: @unchecked Sendable {
             guard let id = body["id"] as? String, let text = body["text"] as? String,
                   let revision = body["revision"] as? Int else { return (400, ["error": "invalid_request"]) }
             value.submittedIDs.append(id); value.submittedTexts.append(text)
+            if JourneyConfiguration.scenario == "edit-message" {
+                guard revision == 4, value.heldTurn == nil else { return (409, ["error": "reflection_changed"]) }
+                value.heldTurn = JourneyAcceptedTurn(id: id, text: text)
+                return (202, reflection())
+            }
             if !activeDesktopLists.isEmpty { value.submittedWhileDesktopListHeld = (value.submittedWhileDesktopListHeld ?? 0) + 1 }
             if JourneyConfiguration.scenario.hasPrefix("response-stop") {
                 guard revision == 0, value.heldTurn == nil else { return (409, ["error": "reflection_changed"]) }

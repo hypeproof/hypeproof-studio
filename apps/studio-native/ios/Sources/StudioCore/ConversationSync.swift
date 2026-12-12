@@ -87,6 +87,8 @@ public struct ConversationCache: Codable, Sendable {
     public var messages: [SharedMessage] = []
     public var cursor = 0
     public var draft = ""
+    public var messageEdit: SharedMessageEdit?
+    public var replacedMessageIDs: [String]?
     public var request: SharedRequest?
     public var requestFailure: String?
     public var context: [String: String]?
@@ -117,7 +119,7 @@ public struct ConversationCache: Codable, Sendable {
             last = event.seq
         }
         guard page.cursor == last else { throw SyncFailure.invalidResponse }
-        messages = next; cursor = page.cursor
+        messages = next.filter { !(replacedMessageIDs ?? []).contains($0.id) }; cursor = page.cursor
     }
     public mutating func applyReflection(_ value: PersonalReflection) throws {
         let state = value.state
@@ -132,9 +134,12 @@ public struct ConversationCache: Codable, Sendable {
                   ["running", "pending", "completed", "failed", "unknown", "cancelled"].contains(turn.status), turn.updated_at.isFinite
             else { throw SyncFailure.invalidResponse }
         }
-        messages = state.messages; cursor = state.revision
+        messages = state.messages.filter { !(replacedMessageIDs ?? []).contains($0.id) }; cursor = state.revision
         let acknowledged = request.map { pending in value.acknowledged_id == pending.id || state.messages.contains(where: { $0.id == pending.id && $0.role == "user" && $0.content == pending.text }) } ?? false
-        if request?.status != "local" || request?.id == state.turn?.id || acknowledged { request = state.turn }
+        // Replaced turns stay local history omissions, including their status
+        // rows. An old completed turn must not erase a new edit's rejection.
+        let visibleTurn = state.turn.flatMap { (replacedMessageIDs ?? []).contains($0.id) ? nil : $0 }
+        if request?.status != "local" || request?.id == visibleTurn?.id || acknowledged { request = visibleTurn }
         if request?.status == "completed" { requestFailure = nil }
     }
     /// A cancel endpoint can return an older/unrelated snapshot when the POST
@@ -382,6 +387,19 @@ public final class ConversationService: @unchecked Sendable {
               Set(accepted + deferred).count == accepted.count + deferred.count, Set(accepted + deferred) == Set(events.map(\.id)) else { throw SyncFailure.invalidResponse }
         return Set(accepted)
     }
+    /// A 503 `tendencies_not_ready` means Studio has learned nothing yet; any other failure is an error.
+    public func tendencies(token: String) async throws -> TendencyProfile {
+        do {
+            let (data, _) = try await request("/v1/me/tendencies", token: token, noStore: true)
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SyncFailure.invalidResponse }
+            return TendencyProfile(response: object)
+        } catch SyncFailure.http(503, "tendencies_not_ready") { return TendencyProfile(items: [], learning: true, notReady: true) }
+    }
+    public func updateTendencies(_ patch: TendencyPatch, token: String) async throws {
+        let body = patch.body; guard !body.isEmpty else { throw SyncFailure.invalidResponse }
+        _ = try await request("/v1/me/tendencies", method: "PATCH", body: body, token: token)
+    }
+    public func deleteTendencies(token: String) async throws { _ = try await request("/v1/me/tendencies", method: "DELETE", token: token) }
     public func accountQuestionAction(_ key: String, action: String, body: [String: String], token: String) async throws -> String {
         guard AccountQuestion.validKey(key), ["shown", "answer", "skip"].contains(action), body["surface"] == "mobile" else { throw SyncFailure.invalidResponse }
         let (data, _) = try await request("/v1/me/cards/" + key + "/" + action, method: "POST", body: body, token: token)

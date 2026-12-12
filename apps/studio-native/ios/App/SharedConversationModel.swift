@@ -70,7 +70,7 @@ private struct SharedCacheFile: Codable {
     var entries: [String: ConversationCache] = [:]
 }
 
-@MainActor final class SharedConversationModel: ObservableObject {
+@MainActor final class SharedConversationScreenModel: ObservableObject {
     private let intakePresentations = TeamIntakePresentations()
     private let deliveryControllers = TeamDeliveryControllers()
     private let outcomeControllers = TeamOutcomeControllers()
@@ -145,6 +145,22 @@ private struct SharedCacheFile: Codable {
             var folder = file.deletingLastPathComponent(); var flags = URLResourceValues(); flags.isExcludedFromBackup = true; try folder.setResourceValues(flags)
             try JSONEncoder().encode(queue).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }, changed: { [weak self, weak presentation] in presentation?.state = $0; self?.questions.controller?.startAvailabilityChanged() })
+        return presentation
+    }
+    lazy var tendencies: TendenciesPresentation = makeTendencies()
+    private func makeTendencies() -> TendenciesPresentation {
+        let presentation = TendenciesPresentation()
+        func credential(_ self: SharedConversationScreenModel) async throws -> String {
+            guard let binding = try await self.approvalIdentity() else { throw CancellationError() }
+            return try await self.approvalToken(binding)
+        }
+        presentation.controller = TendenciesController(load: { [weak self] in
+            guard let self else { throw CancellationError() }; return try await self.teamService.tendencies(token: try await credential(self))
+        }, update: { [weak self] patch in
+            guard let self else { throw CancellationError() }; try await self.teamService.updateTendencies(patch, token: try await credential(self))
+        }, erase: { [weak self] in
+            guard let self else { throw CancellationError() }; try await self.teamService.deleteTendencies(token: try await credential(self))
+        }, changed: { [weak presentation] in presentation?.state = $0 })
         return presentation
     }
     lazy var push: AccountPushPresentation = makePush()
@@ -790,6 +806,7 @@ private struct SharedCacheFile: Codable {
             let value = try JSONDecoder().decode(SharedCacheFile.self, from: Data(contentsOf: file(id)))
             guard value.accountID == id else { throw SyncFailure.invalidResponse }
             entries = value.entries; conversations = value.conversations
+            if let selected { conversationModel(selected).restoreAccount() }
         } catch { cacheReadable = false; throw StudioError.message("이 기기의 연동 기록을 읽지 못했어요. 원본을 보존하기 위해 덮어쓰지 않아요.") }
     }
     private func persist(entries: [String: ConversationCache], conversations: [SharedConversation]? = nil) throws {
@@ -827,7 +844,7 @@ private struct SharedCacheFile: Codable {
         }
         guard let selected, let account else { return }
         editing[account.accountID, default: [:]][selected, default: [:]]["draft"] = value
-        do { try edit(selected) { $0.draft = value } } catch { self.error = error.localizedDescription }
+        conversationModel(selected).editDraft(value)
     }
     @discardableResult func restoreGuestDraft() -> Bool {
         guard canRestoreGuestDraft else { return false }
@@ -865,7 +882,11 @@ private struct SharedCacheFile: Codable {
         do { try edit(selected) { $0.draft = "내가 직접 정리한 현재 맥락이에요. 바뀌면 다시 알려드릴게요.\n" + lines.joined(separator: "\n") }; return true }
         catch { self.error = error.localizedDescription; return false }
     }
-    func choose(_ id: String?) { selected = id; error = nil; refresh() }
+    func choose(_ id: String?) {
+        selected = id; error = nil
+        if let id { conversationModel(id).choose() }
+        refresh()
+    }
     func setVisible(_ value: Bool) {
         visible = value; polling?.cancel(); polling = nil
         if value {
@@ -924,7 +945,7 @@ private struct SharedCacheFile: Codable {
                     try AccountKeychain.save(value)
                 }
                 catch { accountStorageReady = false; throw error }
-                tokenFlight.invalidate(); approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
+                tokenFlight.invalidate(); approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
                 account = value; signedIn = true; acquired = nil
 #if DEBUG
                 NativeJourneyFixture.signInFinished("signedIn")
@@ -982,7 +1003,7 @@ private struct SharedCacheFile: Codable {
     }
     private func clearAccount() {
         displayName = nil
-        questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
+        questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
         conversationListFlight?.task.cancel(); conversationListFlight = nil; conversationListError = nil
         tokenFlight.invalidate(); approvals.invalidate()
         do { try AccountKeychain.remove() } catch { accountStorageReady = false }
@@ -1116,9 +1137,36 @@ private struct SharedCacheFile: Codable {
             clearAccount()
         }
     }
+    // All edit transitions use the tested StudioCore model. Closures bind to
+    // this account/conversation and read the latest overlay after network waits.
+    private func conversationModel(_ id: String) -> SharedConversationModel {
+        let identity = account?.accountID, attempt = epoch
+        return SharedConversationModel(load: { [unowned self] in
+            guard epoch == attempt, account?.accountID == identity else { throw CancellationError() }
+            return overlay(entries[id] ?? ConversationCache(), id: id)
+        }, save: { [unowned self] value in
+            guard epoch == attempt, account?.accountID == identity else { throw CancellationError() }
+            try edit(id) { $0 = value }
+        }, reportError: { [weak self] message in
+            guard let self, self.epoch == attempt, self.account?.accountID == identity, self.selected == id else { return }
+            self.error = message
+        })
+    }
+    func canEditMessage(_ id: String) -> Bool {
+        canSend && !syncing && !loggingOut && cache.messageEdit == nil
+            && cache.messages.last(where: { $0.role == "user" })?.id == id
+    }
+    func startEdit(_ id: String) {
+        guard canEditMessage(id), let selected else { return }
+        conversationModel(selected).startEdit(id)
+    }
+    func cancelEdit() {
+        guard !busy, !syncing, !loggingOut, let selected else { return }
+        conversationModel(selected).cancelEdit()
+    }
     func send() {
         guard canSend, let id = selected else { return }
-        do { try edit(id) { try $0.enqueue(reflection: id == Self.personalID) } } catch { self.error = error.localizedDescription; return }
+        guard conversationModel(id).send(reflection: id == Self.personalID) != nil else { return }
         if syncing, let request = entries[id]?.request {
             queuedSend = (id, request.id); notice = "보낸 말을 저장했어요. 대화 확인이 끝나면 전송해요."
         } else { retry() }
@@ -1155,33 +1203,27 @@ private struct SharedCacheFile: Codable {
         reflectionCredential = id == Self.personalID ? credentialTask : nil
         operation = Task {
             do {
-                let credential = try await credentialTask.value
-                guard epoch == attempt, responseGeneration == generation else { return }
-                if id == Self.personalID {
-                    observedReflectionID = request.id; experience.controller?.record(.reflectionStarted)
+                try await conversationModel(id).retryFromUser(reflection: id == Self.personalID,
+                    isCurrent: { self.epoch == attempt && self.responseGeneration == generation }) { request in
+                    let credential = try await credentialTask.value
+                    guard self.epoch == attempt, self.responseGeneration == generation else { return }
+                    if id == Self.personalID {
+                        observedReflectionID = request.id; experience.controller?.record(.reflectionStarted)
 #if DEBUG
-                    NativeJourneyFixture.recordRetry("post")
+                        NativeJourneyFixture.recordRetry("post")
 #endif
-                    let result = try await service.reflect(request, token: credential)
-                    guard epoch == attempt, responseGeneration == generation else { return }
-                    try applyReflection(result)
-                } else {
-                let result = try await service.submit(id, request: request, token: credential)
-                guard epoch == attempt, responseGeneration == generation else { return }
-                guard result.id == request.id, result.text == request.text else { throw SyncFailure.invalidResponse }
-                try edit(id) { $0.request = result }
+                        let result = try await service.reflect(request, token: credential)
+                        guard epoch == attempt, responseGeneration == generation else { return }
+                        try applyReflection(result)
+                    } else {
+                        let result = try await service.submit(id, request: request, token: credential)
+                        guard epoch == attempt, responseGeneration == generation else { return }
+                        guard result.id == request.id, result.text == request.text else { throw SyncFailure.invalidResponse }
+                        try edit(id) { $0.request = result }
+                    }
                 }
             } catch {
                 if epoch == attempt, responseGeneration == generation {
-                    // Successful history reads cannot erase a failed send (for
-                    // example missing AI access, a budget limit or network loss).
-                    try? edit(id) { $0.requestFailure = error.localizedDescription }
-                    if case SyncFailure.http(let status, _) = error, status == 400 || (id == Self.personalID && status == 409) {
-                        try? edit(id) { value in
-                            value.draft = value.draft.isEmpty ? request.text : value.draft + "\n" + request.text
-                            value.request = nil
-                        }
-                    }
                     failure(error)
                 } else if epoch == attempt, id == Self.personalID,
                           stoppedResponse?.generation == generation,
@@ -1296,7 +1338,7 @@ private struct SharedCacheFile: Codable {
         }
         do { try clearIntakeCredentials(accountID: account.accountID) }
         catch { self.error = "Lab 연결 정보를 지우지 못했어요. 저장소를 확인한 뒤 로그아웃을 다시 눌러 주세요."; return }
-        approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
+        approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
         let intent = LogoutIntent(epoch: epoch, accountID: account.accountID, sessionID: account.tokens.session_id)
         // Consume only the in-memory scheduling intent, never durable words or
         // request identity. Reopening must not replay an uncertain request.
@@ -1334,7 +1376,7 @@ private struct SharedCacheFile: Codable {
                 try await service.logout(current.tokens.access_token)
                 guard matches(execution) else { return }
                 try AccountKeychain.remove()
-                questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
+                questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
                 account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil
                 notice = "로그아웃했어요. 이 기기의 기록 사본은 보존했어요."
             } catch {
@@ -1374,7 +1416,7 @@ private struct SharedCacheFile: Codable {
             try? clearIntakeCredentials(accountID: current.accountID)
             try? AccountKeychain.remove()
             try? FileManager.default.removeItem(at: file(current.accountID))
-            approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
+            approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
             account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil
             busy = false; loggingOut = false
             notice = "계정을 삭제했어요. 서버의 계정 정보와 대화, 이 기기의 사본을 지웠어요."
@@ -1390,7 +1432,7 @@ private struct SharedCacheFile: Codable {
         } catch { self.error = error.localizedDescription; return nil }
     }
     func clearCache() {
-        guard !busy, !syncing, !stoppingReflection, let account, (editing[account.accountID] ?? [:]).isEmpty, !entries.values.contains(where: { $0.request?.outstanding == true || !$0.draft.isEmpty }) else {
+        guard !busy, !syncing, !stoppingReflection, let account, (editing[account.accountID] ?? [:]).isEmpty, !entries.values.contains(where: { $0.request?.outstanding == true || !$0.draft.isEmpty || $0.messageEdit != nil }) else {
             error = "작성 중인 글이나 처리 중인 요청이 있어요. 먼저 내보내고 요청 상태를 확인해 주세요."; return
         }
         do {
