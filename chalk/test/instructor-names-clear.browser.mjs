@@ -43,7 +43,9 @@ const shim = String.raw`<script>(() => {
     if (match) {
       const suffix = match[1], run = 'synthetic-run-' + suffix;
       if (path.includes('/board?')) return json({ now: Date.now(), session: { session_id: run },
-        roster: { rendered: 1 }, seats: [] });
+        roster: { rendered: 1 }, seats: [{ user_id: 'synthetic-student-' + suffix,
+          state: 'ok', idle_ms: 60000, calls_in_session: 3, failures_in_session: 0,
+          heartbeat: 'alive', client_version: '2026.1111.0-rc.1' }] });
       if (path.endsWith('/classroom/runs/' + run + '/status')) return json({
         now: Date.now(), viewer: 'synthetic-instructor',
         run: { class_run_id: run, roster_revision: 1, lesson: null, flags: { ops_observe: true } },
@@ -154,6 +156,45 @@ async function failClear(b) {
   assert.deepEqual(await b.evaluate('window.__removeCalls'), [keyA]);
   assert.deepEqual(await b.evaluate('window.__errors'), []);
 }
+// After the real delete action, identifiers and a long version must coexist on
+// phone cards without clipping, overlapping cells, or increasing the card height.
+async function assertPhoneCard(b) {
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
+  await until(b, `innerWidth === 390 && getComputedStyle(document.querySelector('#ops-rows .ops-seat')).display === 'grid'`);
+  await visible(b, '#ops-rows .c-seat .who');
+  await visible(b, '#ops-rows .c-ver');
+  assert.equal(await words(b, '#ops-rows .c-seat .who'), 'synthetic-student-a');
+  assert.equal(await words(b, '#ops-rows .ver-num'), '2026.1111.0-rc.1');
+  const layout = await b.evaluate(`(() => {
+    const row = document.querySelector('#ops-rows .ops-seat'), rect = row.getBoundingClientRect();
+    const version = row.querySelector('.c-ver'), seat = row.querySelector('.c-seat');
+    const vr = version.getBoundingClientRect(), sr = seat.getBoundingClientRect();
+    const cells = [...row.children].map(e => e.getBoundingClientRect()).filter(r => r.width > 0 && r.height > 0);
+    const inside = (r, bounds) => r.left >= bounds.left - 1 && r.right <= bounds.right + 1
+      && r.top >= bounds.top - 1 && r.bottom <= bounds.bottom + 1;
+    const overlap = cells.some((a, i) => cells.slice(i + 1).some(b =>
+      Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1));
+    const textFits = [seat.querySelector('.who'), version.querySelector('.ver-num')].every(e => {
+      const range = document.createRange(); range.selectNodeContents(e);
+      return [...range.getClientRects()].every(r => inside(r, e.closest('td').getBoundingClientRect()));
+    });
+    version.style.display = 'none';
+    const withoutVersion = row.getBoundingClientRect().height;
+    version.style.display = '';
+    return { height: rect.height, withoutVersion, overlap, textFits,
+      contained: cells.every(r => inside(r, rect)), sameLine: Math.abs(vr.top - sr.top) <= 2 && vr.left >= sr.right,
+      label: getComputedStyle(version, '::before').content,
+      overflow: document.documentElement.scrollWidth > innerWidth + 1 };
+  })()`);
+  assert.ok(layout.label.includes('버전'), 'phone version has its visible label');
+  assert.ok(layout.sameLine && layout.contained && layout.textFits && !layout.overlap && !layout.overflow,
+    'phone identifier and version remain readable: ' + JSON.stringify(layout));
+  assert.ok(layout.height <= layout.withoutVersion + 0.5,
+    'version must not grow the phone card: ' + JSON.stringify(layout));
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 1420, height: 900, deviceScaleFactor: 1, mobile: false });
+  await until(b, 'innerWidth === 1420');
+}
 async function assertCleared(b, attempts) {
   await visible(b, '#ops-names-state');
   assert.equal(await words(b, '#ops-names-state'), success);
@@ -166,6 +207,7 @@ async function assertCleared(b, attempts) {
   assert.equal(await words(b, '#ops-names-sum'), '수강생 이름 (이 기기에만 저장)');
   assert.deepEqual(await b.evaluate('window.__removeCalls'), Array(attempts).fill(keyA));
   assert.deepEqual(await b.evaluate('window.__errors'), []);
+  await assertPhoneCard(b);
   // Reconnecting also proves the other cohort's existing data is still usable.
   await connect(b, 'b');
   await visible(b, '#ops-rows .who-name');
