@@ -32,7 +32,12 @@ const teacher=await browser.newPage();const errors=[];for(const p of [student,te
  for(const p of [student,teacher])for(const width of [375,390,768,1280,1440]){await p.setViewportSize({width,height:900});assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.screenshot({path:out+'/'+(p===student?'student':'teacher')+'-'+width+'.png',fullPage:true});}
  await student.locator('#refresh').click();await student.getByRole('button',{name:'내가 확인했고 해결됐어요'}).waitFor();await student.getByRole('button',{name:'누가 열람했는지 확인'}).click();await student.locator('#records').getByText(/teacher-a ·/).waitFor();
  await student.getByRole('button',{name:'내가 확인했고 해결됐어요'}).focus();await student.keyboard.press('Enter');await student.locator('#records').getByText(/상태 해결 확인/).waitFor();
- await student.getByRole('button',{name:'공유 철회·삭제'}).click();await student.getByText('공유 중인 기록이 없습니다.').waitFor();assert.equal(local.db.prepare('SELECT count(*) n FROM classroom_share_audit').get().n,0);
+ await student.getByRole('button',{name:'공유 철회·삭제'}).click();await student.locator('#withdrawal').waitFor();
+ assert.equal(local.db.prepare('SELECT count(*) n FROM classroom_shares').get().n,1,'opening confirmation must not delete');
+ await student.locator('#withdrawal-cancel').click();assert.equal(await student.locator('#withdrawal').isVisible(),false);
+ assert.equal(local.db.prepare('SELECT count(*) n FROM classroom_shares').get().n,1,'cancelling withdrawal preserves the share');
+ await student.getByRole('button',{name:'공유 철회·삭제'}).click();await student.locator('#withdrawal-confirm').click();
+ await student.getByText('공유 중인 기록이 없습니다.').waitFor();assert.equal(local.db.prepare('SELECT count(*) n FROM classroom_share_audit').get().n,0);
  await teacher.locator('#refresh').click();await teacher.locator('#shares').getByText(/공유된 기록이 없습니다/).waitFor();assert.equal(await teacher.locator('#detail').isHidden(),true);
  await teacher.locator('#disconnect').click();await signInChalk(teacher, 'invalid');await teacher.locator('#connect button').first().click();await teacher.locator('#status').filter({hasText:'인증이 거부됐습니다'}).waitFor();
  for(const p of [student,teacher])assert.equal(await p.evaluate(()=>localStorage.length+sessionStorage.length),0);
