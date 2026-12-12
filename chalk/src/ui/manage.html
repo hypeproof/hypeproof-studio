@@ -1618,7 +1618,24 @@ button.onclick=()=>{const link=window.chalkJoinLink(button.dataset.cohort||'');i
 // Team members of a curriculum project (PUT replaces the list). Reads and saves only when the instructor acts: nothing
 // here runs on the board's refresh. The rules that protect an existing member are in teamMembersKit.
 (()=>{const kit=teamMembersKit,LIST='/v1/curriculum/director/projects',el=id=>document.getElementById(id);
-const blank=()=>({projects:[],id:'',baseline:[],draft:[],unknown:false,busy:false});let s=blank(),pendingCreate=null;
+const blank=()=>({projects:[],id:'',baseline:[],draft:[],unknown:false,busy:false});
+const pendingKey='chalk.project-preparation.v1';let s=blank(),pendingCreate=null,pendingInstructor='',prepareInstructor='',prepareProfiles=[],prepareStorageFault=false;
+// Persist before any write; serialize tabs with a browser lock. Reset/pagehide never settles an operation.
+function readPreparation(){pendingCreate=null;pendingInstructor='';prepareStorageFault=false;try{const raw=localStorage.getItem(pendingKey);if(raw){const held=JSON.parse(raw),b=held?.body;
+ if(held.version!==1||typeof held.instructor!=='string'||!held.instructor||!b||typeof b.request_id!=='string'||!/^[A-Za-z0-9_-]{16,64}$/.test(b.request_id)||typeof b.cohort_id!=='string'||typeof b.profile_id!=='string'||typeof b.title!=='string'||!Array.isArray(b.members)||b.members.some(x=>typeof x!=='string')||kit.prepareMembers(b.members.join('\n')).problem)throw Error('invalid pending preparation');
+ pendingCreate=b;pendingInstructor=held.instructor;}}catch{prepareStorageFault=true;}}
+readPreparation();
+function holdPreparation(body){try{const raw=JSON.stringify({version:1,instructor:prepareInstructor,body});localStorage.setItem(pendingKey,raw);if(localStorage.getItem(pendingKey)!==raw)throw Error('not retained');pendingCreate=body;pendingInstructor=prepareInstructor;return true;}catch{prepareStorageFault=true;return false;}}
+function settlePreparation(){try{localStorage.removeItem(pendingKey);if(localStorage.getItem(pendingKey)!==null)throw Error('not cleared');pendingCreate=null;pendingInstructor='';return true;}catch{prepareStorageFault=true;return false;}}
+function prepareMatches(){return !!prepareInstructor&&(!pendingCreate||pendingInstructor===prepareInstructor&&pendingCreate.cohort_id===cohort&&prepareProfiles.includes(pendingCreate.profile_id));}
+function renderPreparation(){const form=el('team-prepare-form'),button=el('team-prepare-go'),matches=prepareMatches();
+ for(const field of form.elements)field.disabled=s.busy||!!pendingCreate||prepareStorageFault;
+ button.textContent=pendingCreate?'준비 결과 다시 확인':'공동 프로젝트 준비';button.disabled=s.busy||!connected||!matches||!prepareProfiles.length||prepareStorageFault;
+ if(pendingCreate&&matches){el('team-prepare-title').value=pendingCreate.title;el('team-prepare-members').value=pendingCreate.members.join('\n');el('team-prepare-profile').value=pendingCreate.profile_id;}
+ if(prepareStorageFault)el('team-prepare-status').textContent='이 브라우저의 준비 기록을 안전하게 보관하거나 읽지 못해 요청을 보내지 않습니다. 브라우저 저장소 설정과 기존 프로젝트를 확인하세요.';
+ else if(pendingCreate&&!matches){el('team-prepare-title').value='';el('team-prepare-members').value='';el('team-prepare-profile').value='';el('team-prepare-status').textContent='이 브라우저에 결과가 확인되지 않은 준비 요청이 있습니다. 원래 강사와 수업으로 다시 연결해 같은 요청을 확인하세요.';}
+}
+
 const say=(m,alert)=>{const n=el('team-status');n.setAttribute('role',alert?'alert':'status');n.textContent=m;};
 const who=id=>{const n=typeof learnerName==='function'?learnerName(id):'';return n?n+' ('+id+')':id;};
 const dirty=()=>!kit.sameTeam(s.baseline,s.draft);
@@ -1631,7 +1648,7 @@ const seen=[...(opsData?.seats||[]).map(x=>x.student_id),...(board?.seats||[]).m
 el('team-project').disabled=s.busy||dirty()||!s.projects.length;el('team-seat').disabled=s.busy||!has;el('team-add-go').disabled=s.busy||!has;el('team-reload').disabled=s.busy;el('team-discard').hidden=!dirty();el('team-discard').disabled=s.busy;
 el('team-summary').textContent=has?'저장 후 '+s.draft.length+'명 · 유지 '+p.kept.length+' · 추가 '+p.added.length+' · 빠짐 '+p.removed.length:'';
 el('team-confirm-wrap').hidden=!p.removed.length;el('team-confirm-text').textContent=p.removed.length?p.removed.map(who).join(', ')+' 학생을 이 팀에서 빼는 것을 확인했습니다.':'';
-el('team-save').disabled=s.busy||s.unknown||!has||kit.blocked(s.baseline,s.draft,el('team-confirm').checked)!==null;}
+el('team-save').disabled=s.busy||s.unknown||!has||kit.blocked(s.baseline,s.draft,el('team-confirm').checked)!==null;renderPreparation();}
 function pick(id){const p=s.projects.find(x=>x.id===id);s.id=p?p.id:'';s.baseline=p?[...p.members]:[];s.draft=[...s.baseline];el('team-confirm').checked=false;}
 function options(){el('team-project').replaceChildren(...s.projects.map(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=p.title+' · '+p.members.length+'명';return o;}));el('team-project').value=s.id;}
 async function load(){if(s.busy)return;if(!connected||!cohort){say('먼저 수업에 연결하세요.');return;}const g=generation;s.busy=true;render();say('팀 정보를 불러오는 중…');let r=null;try{r=await call(LIST);}catch{}if(g!==generation)return;s.busy=false;
@@ -1642,24 +1659,33 @@ s.unknown=false;options();await prepareOptions(g);if(g!==generation)return;say(s
 async function prepareOptions(g){
 let r=null;try{r=await call('/connect/status');}catch{}if(g!==generation)return;
 const select=el('team-prepare-profile'),old=select.value;
-const profiles=r?.ok&&r.data?.connected?[...new Set((r.data.scopes||[]).filter(x=>x.cohort===cohort).flatMap(x=>x.profiles||[]))]:[];
+prepareInstructor=r?.ok&&r.data?.connected&&typeof r.data.instructor_id==='string'?r.data.instructor_id:'';
+const profiles=prepareProfiles=r?.ok&&r.data?.connected?[...new Set((r.data.scopes||[]).filter(x=>x.cohort===cohort).flatMap(x=>x.profiles||[]))]:[];
 select.replaceChildren(...profiles.map(id=>{const o=document.createElement('option');o.value=id;o.textContent=profiles.length===1?'이 수업의 과정':id;return o;}));
-if(profiles.includes(old))select.value=old;el('team-prepare-go').disabled=!profiles.length||s.busy;
+if(profiles.includes(old))select.value=old;renderPreparation();
+if(pendingCreate&&prepareMatches())el('team-prepare-status').textContent='이전 준비 결과가 아직 확인되지 않았습니다. 같은 요청으로 다시 확인하세요.';
 if(!profiles.length)el('team-prepare-status').textContent='연결된 수업 과정 정보를 확인하지 못했습니다. 강사 연결을 확인하고 다시 불러오세요.';
 }
-el('team-prepare-form').onsubmit=async e=>{e.preventDefault();if(s.busy||!connected||!cohort)return;
-const note=el('team-prepare-status'),form=el('team-prepare-form'),button=el('team-prepare-go'),wasUnresolved=!!pendingCreate;
+window.addEventListener('storage',e=>{if(e.key!==pendingKey&&e.key!==null)return;const wasPending=!!pendingCreate;readPreparation();if(wasPending&&!pendingCreate){el('team-prepare-form').reset();el('team-prepare-status').textContent='다른 화면에서 준비 결과를 확인했습니다. 팀 목록을 다시 불러오세요.';}render();});
+el('team-prepare-form').onsubmit=e=>{e.preventDefault();if(s.busy||!connected||!cohort)return;
+if(!navigator.locks?.request){prepareStorageFault=true;render();return;}
+const requestGeneration=generation;s.busy=true;render();
+navigator.locks.request(pendingKey,{ifAvailable:true},async lock=>{if(requestGeneration!==generation)return;readPreparation();s.busy=false;render();if(!lock){el('team-prepare-status').textContent='다른 화면에서 준비 결과를 확인 중입니다. 끝난 뒤 같은 요청을 다시 확인하세요.';return;}await submitPreparation();}).catch(()=>{if(requestGeneration!==generation)return;s.busy=false;prepareStorageFault=true;render();});};
+async function submitPreparation(){if(s.busy||!connected||!cohort)return;
+const note=el('team-prepare-status'),form=el('team-prepare-form'),button=el('team-prepare-go'),wasUnresolved=!!pendingCreate,g=generation;
+s.busy=true;render();await prepareOptions(g);if(g!==generation)return;s.busy=false;render();
+if(prepareStorageFault||!prepareMatches()||!prepareProfiles.length)return;
 if(!pendingCreate){const parsed=kit.prepareMembers(el('team-prepare-members').value);if(parsed.problem){note.textContent=parsed.problem;return;}
 const title=el('team-prepare-title').value.trim(),profile=el('team-prepare-profile').value;if(!title||!profile){note.textContent='프로젝트 이름과 수업 과정을 확인하세요.';return;}
-pendingCreate={request_id:crypto.randomUUID(),cohort_id:cohort,profile_id:profile,title,members:parsed.members};}
-const g=generation;s.busy=true;render();for(const field of form.elements)field.disabled=true;note.textContent='공동 프로젝트를 준비하는 중…';
+if(!holdPreparation({request_id:crypto.randomUUID(),cohort_id:cohort,profile_id:profile,title,members:parsed.members})){render();return;}}
+s.busy=true;render();for(const field of form.elements)field.disabled=true;note.textContent='공동 프로젝트를 준비하는 중…';
 let r=null;try{r=await call(LIST,{method:'POST',body:JSON.stringify(pendingCreate)});}catch{}if(g!==generation)return;
 s.busy=false;
 // A refused replay cannot prove that an earlier unacknowledged write did not commit.
 if(!r||kit.outcomeUnknown(r.status)||r.ok&&!r.data?.project?.id||wasUnresolved&&!r.ok){note.textContent=wasUnresolved&&r&&!r.ok?'이번 확인 요청이 거부됐지만 이전 준비 결과는 아직 확인되지 않았습니다. 수업 명단과 강사 권한을 확인한 뒤 같은 요청으로 다시 확인하세요.':'준비됐는지 확인하지 못했습니다. 같은 요청으로 다시 확인하세요. 새 프로젝트는 중복으로 만들지 않습니다.';button.textContent='준비 결과 다시 확인';button.disabled=false;render();return;}
 for(const field of form.elements)field.disabled=false;button.textContent='공동 프로젝트 준비';
-if(!r.ok){note.textContent=r.status===404?'이 서버가 팀 사전 준비를 지원하지 않거나 수업 권한이 없습니다. 강사 연결과 서버 반영 상태를 확인하세요.':r.data?.error?.code==='idempotency_conflict'?'같은 요청 번호의 내용이 달라 준비하지 않았습니다. 기존 프로젝트를 다시 불러와 확인하세요.':kit.refusal(r.status,r.data,[]);pendingCreate=null;render();return;}
-const project=r.data.project;pendingCreate=null;s.projects=[...s.projects.filter(p=>p.id!==project.id),project];pick(project.id);options();render();form.reset();
+if(!r.ok){note.textContent=r.status===404?'이 서버가 팀 사전 준비를 지원하지 않거나 수업 권한이 없습니다. 강사 연결과 서버 반영 상태를 확인하세요.':r.data?.error?.code==='idempotency_conflict'?'같은 요청 번호의 내용이 달라 준비하지 않았습니다. 기존 프로젝트를 다시 불러와 확인하세요.':kit.refusal(r.status,r.data,[]);settlePreparation();render();return;}
+const project=r.data.project;if(!settlePreparation()){render();return;}s.projects=[...s.projects.filter(p=>p.id!==project.id),project];pick(project.id);options();render();form.reset();
 note.textContent='준비했습니다. 두 학생 모두 Studio의 프로젝트 목록에서 «'+project.title+'»를 선택하세요.';say('공동 프로젝트에 '+project.members.length+'명이 등록됐습니다.');
 };
 async function save(){if(s.busy||s.unknown)return;const stop=kit.blocked(s.baseline,s.draft,el('team-confirm').checked);if(stop){say(stop,true);return;}const g=generation,id=s.id;s.busy=true;render();say('현재 팀을 확인하는 중…');
@@ -1676,6 +1702,6 @@ el('team-reload').onclick=load;el('team-save').onclick=save;el('team-confirm').o
 el('team-discard').onclick=()=>{s.draft=[...s.baseline];el('team-confirm').checked=false;say('변경을 취소했습니다.');render();};
 el('team-project').onchange=e=>{pick(e.target.value);say('');render();};
 el('team-add').onsubmit=e=>{e.preventDefault();if(s.busy||!s.id)return;const r=kit.addSeat(s.draft,el('team-seat').value);if(r.problem){say(r.problem,true);return;}s.draft=r.draft;el('team-seat').value='';say('');render();};
-window.chalkTeamMembers={reset(){s=blank();pendingCreate=null;el('team-prepare-form').reset();for(const f of el('team-prepare-form').elements)f.disabled=false;el('team-prepare-status').textContent='';el('team-members').open=false;el('team-project').replaceChildren();el('team-seat').value='';el('team-confirm').checked=false;say('');render();},load};render();})();
+window.chalkTeamMembers={reset(){s=blank();prepareInstructor='';prepareProfiles=[];el('team-prepare-form').reset();for(const f of el('team-prepare-form').elements)f.disabled=false;el('team-prepare-status').textContent='';el('team-members').open=false;el('team-project').replaceChildren();el('team-seat').value='';el('team-confirm').checked=false;say('');render();},load};render();})();
 </script>
 </body></html>

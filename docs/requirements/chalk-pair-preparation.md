@@ -14,8 +14,10 @@ Service #679 / PR #680 owns the participant state and authorization contract.
   revalidates scopes, current roster, revoked credentials and runtime eligibility.
   No student impersonation or automatic merging of existing projects is allowed.
 - ADM-PAIR-03: An uncertain response keeps the same operation and input for an
-  explicit retry. It must not create a duplicate or claim success. Reloading the
-  page first requires checking the project list before preparing another project.
+  explicit retry across refusal, reconnect, authentication loss, navigation and
+  reload. Persist the operation before sending it; do not replace its key until a
+  confirmed outcome. A different instructor or class cannot replay it or view its
+  retained student IDs. Unavailable persistence must prevent the first write.
 - ADM-PAIR-04: Existing team members stay unless explicitly removed and confirmed.
   Korean roster input and inline missing-run setup remain usable.
 
@@ -24,8 +26,14 @@ Service #679 / PR #680 owns the participant state and authorization contract.
 Reuse the sealed Lab connection and exact forwarder allowlist. Chalk stores no
 participant state. POST /v1/curriculum/director/projects carries a random request
 ID and selected cohort/profile, title and members; Service returns the current
-project on replay. Fields stay locked after an unknown response. The instructor
-explicitly retries the same request, then selects the returned shared project.
+project on replay. One browser-local pending-operation record retains the original
+instructor ID and body until confirmation. It contains no token or credential.
+A browser lock serializes tabs before reading or creating this record. A busy lock
+or unavailable storage stops before any POST. Connection reset never clears it.
+Fields stay locked after an unknown response; reconnect and reload revalidate the
+current instructor and scope before exposing the stored inputs or retrying. Other
+tabs reconcile the same operation and clear stale form inputs after confirmation.
+The instructor explicitly retries; navigation never sends a request automatically.
 No automatic retry, model call, new credentials, or native App change is added.
 Deploy the reviewed Service endpoint before this Chalk Surface.
 
@@ -35,7 +43,11 @@ Deploy the reviewed Service endpoint before this Chalk Surface.
 invalid counts, control characters and duplicates. `team-members.browser.mjs`
 starts with no project and no active run, prepares Korean roster members, loses
 the first response after the server applies it, and checks identical retry input,
-one project and selected result. It also checks inline missing-run guidance and
+one project and selected result. Separate cases cover refused replay, disconnect/
+reconnect, actual page reload, an in-flight write interrupted by reset, another
+tab, lock contention, unavailable storage and instructor/cohort isolation. The
+server fixture keys projects by instructor and request ID, so a new key creates
+a second row and cannot silently pass. It also checks inline missing-run guidance and
 preserves the existing membership-removal/concurrency scenarios.
 
 Service PR #680 tests both students listing and uploading v1/v2 to the same ID,
@@ -52,3 +64,7 @@ one complete learner visible. The phone grid now uses three columns; existing
 G1 controls still require two complete learners, 14px text and no overflow.
 The same pinned Linux Chromium image passes all seven G1 layout/behavior checks.
 No acceptance threshold or touch target was reduced.
+
+Cost: one small pending-operation record in the browser, cleared only after a
+confirmed outcome, plus an authenticated connection-status read per explicit
+attempt. No model calls; Service retains its existing50-project cohort cap.
