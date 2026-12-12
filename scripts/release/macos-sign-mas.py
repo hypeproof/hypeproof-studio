@@ -107,6 +107,10 @@ def check_bundle(app, args):
         raise SigningError("existing Studio bundle ID/source stamp mismatch")
     if not isinstance(info.get("CFBundleShortVersionString"), str) or not info["CFBundleShortVersionString"]:
         raise SigningError("product version stamp required before signing")
+    # A sandbox signature does not activate the extension's MAS feature gates.
+    # Never relabel a direct build here: its packaged source must already be MAS-ready.
+    if product.get("hpsDistribution") != "mas":
+        raise SigningError("product.json requires hpsDistribution=mas before MAS signing")
     # App Review rejects these; the mas build must have removed them already.
     if "extensionsGallery" in product:
         raise SigningError("product.json still has extensionsGallery (no marketplace in the App Store build)")

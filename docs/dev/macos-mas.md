@@ -36,7 +36,12 @@ The build must package the matching extension source before signing.
    - App: **Apple Distribution**. Installer: **3rd Party Mac Developer Installer** or
      **Mac Installer Distribution**.
    - Developer ID, self-signed, Apple Development and another team's identities fail closed.
-2. Refuses a bundle that is not mas-ready: `product.json` with `extensionsGallery`,
+2. Requires the exact `product.json` stamp `"hpsDistribution": "mas"` in both
+   development and App Store modes, before any tool call or bundle mutation. The
+   build must stamp it through `HPS_DISTRIBUTION=mas` and include the corresponding
+   extension gates; the signer never relabels a direct build. This stamp check alone
+   does not prove the packaged extension's version or runtime behavior.
+   Refuses a bundle that is not mas-ready: `product.json` with `extensionsGallery`,
    any `Squirrel.framework`, or `Resources/app/bin/*tunnel*`. The mas build removes these;
    the signer only checks.
 3. Decodes the profile (`security cms -D`) and requires the team, the
@@ -102,3 +107,25 @@ A passing input receipt proves only CI access and consistency of these inputs.
 MAS package signing, sandbox runtime acceptance and store upload remain separate
 gates. Run the workflow once after its independently reviewed main merge, then
 inspect the actual receipt and both cleanup booleans before marking inputs ready.
+
+
+## Initial store listing settings (2026-12-12)
+
+Under Jay's G5 delegation, the store owner selected the following settings for
+HP Studio Desktop (`ai.hypeproof.studio`, App Store Connect app `6845836417`):
+
+- Free download, with South Korea (`KOR`) as the pricing base territory.
+- Initial availability in South Korea only; do not automatically add new territories.
+- Keep `AFTER_APPROVAL`, the existing release policy selected by Jay.
+- Keep the existing proxy-only, no-purchases/no-unlock-code MAS scope. A free
+  download does not promise unlimited AI use; existing Service access limits apply.
+
+This supports the Korean-first initial offering without adding a payment flow.
+These settings configure the draft store record. They do not submit the app,
+prove signed sandbox runtime acceptance, or publish a release. Expanding territory
+availability is a separate future product choice.
+
+Content-rights ownership, the correct copyright holder and the accuracy/publication
+of privacy declarations require factual evidence. Product-choice delegation does
+not establish those facts. Actual signing-input verification, signed-app acceptance
+and the App Store review gates remain required. Tracked by #4744.
