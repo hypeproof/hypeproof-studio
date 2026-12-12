@@ -197,8 +197,11 @@ try {
     // the main side of the comparison; anything else main has must still match.
     const DECIDED_REMOVALS={commands:['hypeproof-chat.chalk.checkPlan','hypeproof-chat.chalk.openCourse','hypeproof-chat.chalk.savePlan'],setting:'hypeproofChat.instructorRuntime',paletteWhen:"config.hypeproofChat.instructorRuntime != 'chalk-extension'"};
     const baseManifest=structuredClone(mainManifest);
-    for(const id of DECIDED_REMOVALS.commands)assert.ok(mainManifest.contributes.commands.some(c=>c.command===id),`${id}: on main`);
-    assert.ok(mainManifest.contributes.configuration.properties[DECIDED_REMOVALS.setting],'the removed setting is on main');
+    // The merge base may already include C-5. Normalize either base, but never allow the current manifest to restore it.
+    for(const id of DECIDED_REMOVALS.commands)assert.ok(!manifest.contributes.commands.some(c=>c.command===id),`${id}: remains removed`);
+    assert.ok(!Object.hasOwn(manifest.contributes.configuration.properties,DECIDED_REMOVALS.setting),'the retired instructor runtime setting remains removed');
+    for(const [menu,list] of Object.entries(manifest.contributes.menus??{}))if(Array.isArray(list))
+      assert.ok(!list.some(x=>DECIDED_REMOVALS.commands.includes(x.command)||DECIDED_REMOVALS.commands.includes(x.alt)),`${menu}: retired Chalk menu entries remain removed`);
     baseManifest.contributes.commands=baseManifest.contributes.commands.filter(c=>!DECIDED_REMOVALS.commands.includes(c.command));
     delete baseManifest.contributes.configuration.properties[DECIDED_REMOVALS.setting];
     for(const [menu,list] of Object.entries(baseManifest.contributes.menus??{}))if(Array.isArray(list))
