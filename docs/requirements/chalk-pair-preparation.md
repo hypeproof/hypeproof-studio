@@ -43,3 +43,12 @@ nonmember refusal, atomic concurrent retries and the bounded creation quota on
 SQLite and local workerd D1. A local integrated preview exercises actual Chalk
 and Service over HTTP with a synthetic sealed-login fixture. These are local
 acceptance evidence, not production, real Lab SSO or installed-App acceptance.
+
+
+The full classroom browser suite exposed an existing mobile card regression on
+both the base and candidate: the 390px layout retained a fourth action column
+after that action moved to its own row, narrowing learner names and leaving only
+one complete learner visible. The phone grid now uses three columns; existing
+G1 controls still require two complete learners, 14px text and no overflow.
+The same pinned Linux Chromium image passes all seven G1 layout/behavior checks.
+No acceptance threshold or touch target was reduced.

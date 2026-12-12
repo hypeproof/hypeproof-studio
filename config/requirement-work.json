@@ -1092,7 +1092,7 @@
       "inline_prefixes": [
         "ADM-PAIR"
       ],
-      "sha256": "79d10a45a49ac50a0d635284715a655082e85e1ead604a927c1a14cdd49ec5be",
+      "sha256": "53ba0a5db205d5e536199a040e8f448b19ce13981ef79749c03390955cf5b146",
       "owner": "JeHyeong2",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/chalk-pair-preparation.md",
