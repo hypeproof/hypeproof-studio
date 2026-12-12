@@ -79,17 +79,26 @@ def planned(doc):
 class KnownAnswer(unittest.TestCase):
     def test_gate_is_the_known_cases_and_nightly_is_every_other_declared_case(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
-        self.assertEqual(len(declared()), 84)
+        self.assertEqual(len(declared()), 85)
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
         self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (15, 15))
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
-        self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (69, 69))
+        self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (70, 70))
         self.assertEqual(set(planned(gate)) & set(planned(nightly)), set())
         self.assertEqual(set(planned(gate)) | set(planned(nightly)), declared())
         # Each plan excludes exactly the other set; the system browser case moved to the nightly set.
         self.assertEqual(set(gate['excluded']), set(planned(nightly)))
         self.assertEqual(set(nightly['excluded']), set(planned(gate)))
         self.assertIn(BROWSER, planned(nightly))
+        durations = shards.load_durations(NATIVE / 'scripts/ios-ui-durations.json')
+        for name in ('testSendShowsAnimatedProgressUntilReplyWithoutRetry',
+                     'testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID',
+                     'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch'):
+            with self.subTest(journey=name):
+                case = 'HPStudioUITests/StudioJourneyTests/' + name
+                self.assertIn(case, planned(nightly))
+                self.assertIn(case, durations)
+                self.assertGreater(durations[case], 0)
         for name in ['testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation', 'testTendenciesNotReadyShowsNothingLearnedYet', 'testFailedDeleteKeepsItemsAndShowsErrorNotDeleted', 'testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt', 'testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage']:
             with self.subTest(case=name):
                 self.assertIn("HPStudioUITests/StudioTendenciesTests/" + name, planned(nightly))
@@ -135,6 +144,9 @@ class KnownAnswer(unittest.TestCase):
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
     MARKED = {'TC-0490': 'testEditLastMessageReplacesTurnBeforeNewReplyArrives',
+              'TC-0526': 'testSendShowsAnimatedProgressUntilReplyWithoutRetry',
+              'TC-0527': 'testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID',
+              'TC-0528': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',
               'TC-0106': 'testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
               'TC-0107': 'testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable',
               'TC-0108': 'testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace',
@@ -148,8 +160,15 @@ class JourneyNames(unittest.TestCase):
         self.assertEqual([line for line in lines if re.search(r'func\s+test_', line)], [])
         for case, name in self.MARKED.items():
             with self.subTest(case=case):
-                above = [lines[i - 1].strip() for i, line in enumerate(lines) if re.search(rf'func\s+{name}\(', line)]
-                self.assertEqual(above, [f'// {case}'])
+                declarations = [i for i, line in enumerate(lines) if re.search(rf'func\s+{name}\(', line)]
+                self.assertEqual(len(declarations), 1)
+                markers = []
+                cursor = declarations[0] - 1
+                while cursor >= 0 and re.fullmatch(r'// TC-\d{4}', lines[cursor].strip()):
+                    markers.append(lines[cursor].strip())
+                    cursor -= 1
+                self.assertEqual(markers.count(f'// {case}'), 1)
+                self.assertEqual(sum(line.strip() == f'// {case}' for line in lines), 1)
                 self.assertTrue(any(c.endswith('/' + name) for c in declared()))
 
 

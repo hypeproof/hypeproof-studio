@@ -1734,6 +1734,100 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(question.count, 1, "The recorded user bubble and request status must not repeat the question.")
     }
+    @MainActor private func revealJourneySettingsControl(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        XCTAssertTrue(app.buttons["closeConversationSettings"].waitForExistence(timeout: 5))
+        let control = app.buttons[id]
+        // Settings uses a lazy list. Materialize offscreen fixture rows with
+        // bounded real swipes before checking or tapping the requested control.
+        for _ in 0..<4 where !(control.exists && control.isHittable) {
+            app.windows.firstMatch.swipeUp()
+        }
+        return control
+    }
+    // TC-0526
+    @MainActor func testSendShowsAnimatedProgressUntilReplyWithoutRetry() throws {
+        let app = launch("pending-answer"); signIn(app)
+        // This isolated journey has AI provider consent, as in the other signed-in
+        // journeys. Only HTTP is held; typing, Send, queuing and rendering are real.
+        let words = "분수를 설명해 줘"
+        let input = field(app); input.tap(); input.typeText(words)
+        XCTAssertEqual(input.value as? String, words)
+        app.buttons["conversationSettings"].tap()
+        let hold = revealJourneySettingsControl("nativeJourneyHoldHistory", in: app)
+        enabled(hold); XCTAssertTrue(hold.isHittable); hold.tap()
+        let held = try waitForTraceCount("active_history_reads", atLeast: 1, in: app)
+        XCTAssertEqual(held["active_history_reads"] as? Int, 1)
+        enabled(app.buttons["sharedSend"])
+        app.buttons["sharedSend"].tap()
+
+        func assertWaiting(_ phase: String) throws {
+            // No wait-for-progress: the very first snapshot after Send must
+            // already expose the indicator, including while POST is queued.
+            let root = try app.snapshot()
+            let indicators = snapshotNodes(root) { $0.identifier == "sharedResponseProgress" }
+            XCTAssertEqual(indicators.count, 1, phase)
+            let indicator = try XCTUnwrap(indicators.first)
+            XCTAssertFalse(indicator.frame.isEmpty, phase)
+            XCTAssertTrue(app.frame.contains(indicator.frame), phase)
+            XCTAssertTrue(snapshotNodes(root) { $0.identifier == "sharedRetry" }.isEmpty, phase)
+            XCTAssertTrue(snapshotNodes(root) { $0.identifier == "sharedReply" }.isEmpty, phase)
+        }
+        try assertWaiting("first update while queued behind history")
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
+        app.buttons["conversationSettings"].tap()
+        let releaseHistory = revealJourneySettingsControl("nativeJourneyReleaseHistory", in: app)
+        enabled(releaseHistory); XCTAssertTrue(releaseHistory.isHittable); releaseHistory.tap()
+        _ = try waitForTraceCount("pending_answer_posts", atLeast: 1, in: app)
+        try assertWaiting("POST response is held")
+        // Compare pixels of the visible spinner alone, not the keyboard, text,
+        // a clock or a fixture counter. A static progress label cannot pass.
+        let progress = app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch
+        func pixels(_ screenshot: XCUIScreenshot) throws -> Data {
+            let image = try XCTUnwrap(screenshot.image.cgImage)
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+        let first = progress.screenshot()
+        let initialPixels = try pixels(first)
+        let initialFrame = progress.frame
+        let initialAttachment = XCTAttachment(screenshot: first)
+        initialAttachment.name = "simulator-pending-spinner-first-frame"; initialAttachment.lifetime = .keepAlways; add(initialAttachment)
+        var moved = false
+        for _ in 0..<4 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.17))
+            try assertWaiting("still waiting for the same reply")
+            let next = progress.screenshot()
+            XCTAssertEqual(progress.frame, initialFrame, "Layout movement must not masquerade as spinner animation.")
+            let nextPixels = try pixels(next)
+            XCTAssertEqual(nextPixels.count, initialPixels.count)
+            moved = moved || nextPixels != initialPixels
+            let frame = XCTAttachment(screenshot: next)
+            frame.name = "simulator-pending-spinner-frame"; frame.lifetime = .keepAlways; add(frame)
+        }
+        XCTAssertTrue(moved, "The rendered progress indicator must animate while the reply is held.")
+        let before = try trace(app)
+        XCTAssertEqual(before["submitted_texts"] as? [String], [words])
+        XCTAssertEqual(before["accepted_turns"] as? Int, 0)
+        XCTAssertEqual(before["history_barrier_completions"] as? Int, 1)
+        XCTAssertEqual(before["history_barrier_timeouts"] as? Int, 0)
+        XCTAssertEqual(before["history_barrier_cancellations"] as? Int, 0)
+        app.buttons["conversationSettings"].tap()
+        let releaseResponse = revealJourneySettingsControl("nativeJourneyReleaseResponse", in: app)
+        enabled(releaseResponse); XCTAssertTrue(releaseResponse.isHittable); releaseResponse.tap()
+        XCTAssertTrue(waitForSnapshot(app, timeout: 10) { root in
+            guard !self.snapshotNodes(root, { $0.identifier == "sharedReply" }).isEmpty else { return false }
+            XCTAssertTrue(self.snapshotNodes(root) { $0.identifier == "sharedResponseProgress" }.isEmpty,
+                          "The first snapshot showing the answer must already remove progress.")
+            XCTAssertTrue(self.snapshotNodes(root) { $0.identifier == "sharedRetry" }.isEmpty)
+            return true
+        })
+        let after = try trace(app)
+        XCTAssertEqual(after["submitted_texts"] as? [String], [words])
+        XCTAssertEqual((after["submitted_ids"] as? [String])?.count, 1)
+        XCTAssertEqual(after["accepted_turns"] as? Int, 1)
+        XCTAssertEqual(after["pending_answer_releases"] as? Int, 1)
+        try evidence("simulator-send-progress-to-reply", app: app)
+    }
+    // TC-0527
     @MainActor func testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID() throws {
         let app = launch("recorded-failure"); signIn(app)
         let words = "Keep this recorded failed question"
@@ -1742,12 +1836,19 @@ final class StudioJourneyTests: XCTestCase {
         assertSingleRecordedQuestion(words, in: app)
         XCTAssertGreaterThanOrEqual(app.buttons["restoreFailedReflectionDraft"].frame.height, 44)
         XCTAssertTrue(app.buttons["restoreFailedReflectionDraft"].isHittable)
-        XCTAssertFalse(app.buttons["sharedRetry"].exists, "A recorded terminal failure is not an uncertain transport retry.")
+        enabled(app.buttons["sharedRetry"])
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
+        let error = app.staticTexts["sharedError"]
+        XCTAssertTrue(error.exists)
+        XCTAssertEqual(error.label, "연결하지 못했어요. 인터넷 상태를 확인하고 다시 시도해 주세요. 작성한 글은 남아 있어요.")
         let before = try trace(app), ids = try XCTUnwrap(before["submitted_ids"] as? [String])
         XCTAssertEqual(ids.count, 1); XCTAssertEqual(before["failed_turns"] as? Int, 1)
         XCTAssertEqual(before["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch(); _ = field(app)
         let restore = app.buttons["restoreFailedReflectionDraft"]; enabled(restore)
+        enabled(app.buttons["sharedRetry"])
+        XCTAssertTrue(error.exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
         assertSingleRecordedQuestion(words, in: app)
         restore.tap()
         XCTAssertEqual(field(app).value as? String, words)
@@ -1781,6 +1882,7 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-recorded-failure-collision", app: app)
     }
     // TC-0109
+    // TC-0528
     @MainActor func testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch() throws {
         let app = launch("access-denied"); signIn(app)
         let words = "Do not lose the reason this cannot send"
@@ -1798,7 +1900,8 @@ final class StudioJourneyTests: XCTestCase {
         }
         XCTAssertTrue(shown); enabled(app.buttons["restoreFailedReflectionDraft"])
         XCTAssertTrue(error.label.contains("AI 이용 권한"))
-        XCTAssertFalse(app.buttons["sharedRetry"].exists, "Service records admission denial as a failed turn, not an unacknowledged local send.")
+        enabled(app.buttons["sharedRetry"])
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
         assertSingleRecordedQuestion(words, in: app)
         XCTAssertFalse(app.staticTexts["sharedReply"].exists)
         let before = try trace(app)
@@ -1809,11 +1912,13 @@ final class StudioJourneyTests: XCTestCase {
         app.terminate(); app.launch(); _ = field(app)
         enabled(app.buttons["restoreFailedReflectionDraft"])
         XCTAssertTrue(error.waitForExistence(timeout: 10)); XCTAssertTrue(error.label.contains("AI 이용 권한"))
+        enabled(app.buttons["sharedRetry"])
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
         assertSingleRecordedQuestion(words, in: app)
         // Hold an actual ordinary periodic GET. The existing failed request is
         // local recovery data: reading history must not disable its restore.
         app.buttons["conversationSettings"].tap()
-        let hold = app.buttons["nativeJourneyHoldHistory"]
+        let hold = revealJourneySettingsControl("nativeJourneyHoldHistory", in: app)
         XCTAssertTrue(hold.waitForExistence(timeout: 5)); XCTAssertTrue(hold.isHittable)
         hold.tap()
         let held = try waitForTraceCount("active_history_reads", atLeast: 1, in: app)
@@ -1845,6 +1950,10 @@ final class StudioJourneyTests: XCTestCase {
         app.terminate(); app.launch(); _ = field(app)
         XCTAssertEqual(field(app).value as? String, words)
         XCTAssertFalse(app.buttons["restoreFailedReflectionDraft"].isEnabled)
+        XCTAssertTrue(app.buttons["sharedRetry"].exists)
+        XCTAssertFalse(app.buttons["sharedRetry"].isEnabled, "Retry must preserve the already restored draft.")
+        XCTAssertTrue(error.label.contains("AI 이용 권한"))
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
         let after = try trace(app)
         XCTAssertEqual(after["accepted_turns"] as? Int, 0); XCTAssertEqual(after["failed_turns"] as? Int, 1)
         XCTAssertEqual(after["submitted_ids"] as? [String], ids, "Restore/relaunch cannot resend, replay or invent free access.")
