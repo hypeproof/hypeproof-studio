@@ -21131,6 +21131,83 @@
           "path": "apps/studio-native/ios/UITests/TeamEntryUITests.swift"
         }
       ]
+    },
+    {
+      "id": "ST-REQ-CHALK-PAIR-PREPARATION",
+      "stage": "requirement",
+      "owner": "JeHyeong2",
+      "depends_on": [
+        "ST-REQ-CLASSROOM-ADMIN"
+      ],
+      "sources": [
+        {
+          "path": "docs/requirements/chalk-pair-preparation.md",
+          "section": "## Requirements"
+        }
+      ]
+    },
+    {
+      "id": "ST-DES-CHALK-PAIR-PREPARATION",
+      "stage": "design",
+      "owner": "JeHyeong2",
+      "depends_on": [
+        "ST-REQ-CHALK-PAIR-PREPARATION"
+      ],
+      "sources": [
+        {
+          "path": "docs/requirements/chalk-pair-preparation.md",
+          "section": "## Design"
+        }
+      ]
+    },
+    {
+      "id": "ST-IMP-CHALK-PAIR-PREPARATION",
+      "stage": "implementation",
+      "owner": "JeHyeong2",
+      "depends_on": [
+        "ST-DES-CHALK-PAIR-PREPARATION"
+      ],
+      "sources": [
+        {
+          "path": "chalk/src/index.ts"
+        },
+        {
+          "path": "chalk/src/routes/forward.ts"
+        },
+        {
+          "path": "chalk/src/lib/project-preparation.ts"
+        },
+        {
+          "path": "chalk/src/lib/team-members.ts"
+        },
+        {
+          "path": "chalk/src/ui/manage.html"
+        }
+      ]
+    },
+    {
+      "id": "ST-TEST-CHALK-PAIR-PREPARATION",
+      "stage": "test",
+      "owner": "JeHyeong2",
+      "depends_on": [
+        "ST-REQ-CHALK-PAIR-PREPARATION",
+        "ST-IMP-CHALK-PAIR-PREPARATION"
+      ],
+      "sources": [
+        {
+          "path": "chalk/test/project-preparation.test.mjs"
+        },
+        {
+          "path": "chalk/test/team-members.test.mjs"
+        },
+        {
+          "path": "chalk/test/team-members.browser.mjs"
+        },
+        {
+          "path": "docs/requirements/chalk-pair-preparation.md",
+          "section": "## Tests"
+        }
+      ]
     }
   ]
 }
