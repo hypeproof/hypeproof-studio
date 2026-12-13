@@ -7,6 +7,7 @@ import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, va
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
 import { mustStayLocal } from "./rehearsalRoute";
 import { sanitizeWorkshopToken, looksLikeIssuerTokenUnverified, reentryWorkspace } from "./chatPanelHelpers";
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ResolvedProfile } from "./protocol";
@@ -17,6 +18,7 @@ import type { ClassReposOutcome } from "./publish/publishHost";
 import { fetchTrialOffer, freeStartAdvertised, type TrialOffer } from "./trialOffer";
 import { AGE_KEY, FREE_CLAIM_REFUSALS, FREE_START_COPY, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, masClaimRefusal, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
 import type { FreeStartView } from "./startPageProtocol";
+import { rememberPickedFolder } from "./folderConsentHost";
 import { isFreeSeat } from "./seatVocabulary";
 import { mayBeAccountSeatRecord, reflectionProfileAccepted, reflectionRecordAccepted, seatOwnership } from "./reflectionSeat";
 import { randomUUID } from "node:crypto";
@@ -73,7 +75,12 @@ const isLegacyHistoryKey = (key: string): boolean =>
   key === 'hypeproofChat.history' || (key.startsWith('hypeproofChat.history:') && !/:[a-f0-9]{64}$/.test(key));
 
 /** `replacesFree` (CONV-PURCHASE-R-005): the free seat's binding id this paid pass replaces in place. */
-type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; accountPass?: AccountPassBinding; replacesFree?: string };
+type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; accountPass?: AccountPassBinding; replacesFree?: string; pickedEmpty?: boolean };
+
+/** Nothing in it but what Finder leaves there. An unreadable folder is not called empty. */
+const emptyFolder = (folder: string): boolean => {
+  try { return fs.readdirSync(folder).every(name => name === ".DS_Store" || name === ".localized"); } catch { return false; }
+};
 /** What a candidate's GitHub holds. Bound to one candidate: another code or a cancel retires it. */
 type GithubLook = { candidate: Candidate; classRoot: string; state: NonNullable<StartState["github"]>; login?: string; repos?: ClassRepo[] };
 type ReflectionEntry = { accountId?: string; sessionId?: string; activity?: string; workspace?: string; service: string; opening: boolean; waiting?: boolean; task?: string };
@@ -740,7 +747,7 @@ export class StartPage {
       // the served profile names the workspace (~/HypeProofTrial), created if missing.
       await this.handle({ type: "connectCourse", token: result.code });
       if (this.candidate?.token !== result.code || this.error) return;
-      if (picked) { this.candidate.workspace = picked; await this.handle({ type: "beginCourse" }); return; }
+      if (picked) { this.candidate.workspace = picked; this.candidate.pickedEmpty = emptyFolder(picked); await this.handle({ type: "beginCourse" }); return; }
       // REQ-STUDIO-FREE-START (Jay 2026-10-20: "자동으로 돼야지") — a free start never stops on a
       // folder and never asks. The home is reused when the machine owner's earlier trial or free use
       // holds it; when a class or a pass holds it, the next numbered folder (~/HypeProofTrial-2, …)
@@ -1328,6 +1335,8 @@ export class StartPage {
             const previousHolder = carryoverAdvertised(profile) ? await connections.forWorkspace(root).catch(() => undefined) : undefined;
             rollback = await connections.commit(candidate.token,profile!,root,candidate.accountPass,candidate.replacesFree ? { replacesFree: candidate.replacesFree } : undefined);
             if (reflection && this.reflectionEntry === reflection) { reflection.activity = connections.current?.id; reflection.workspace = connections.current?.workspace; }
+            // REQ-STUDIO-MAS-FREE-START — an empty folder picked for this start is the activity's own. A failed write only asks.
+            if (candidate.pickedEmpty && connections.current) await rememberPickedFolder(this.context, connections.current.id, root).catch(() => {});
             await this.recordCarryoverOffer(profile!, root, previousHolder, !!candidate.replacesFree && previousHolder?.id === candidate.replacesFree);
           } else await this.context.secrets.store(TOKEN_KEY, candidate.token);
           committed = true;

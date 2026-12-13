@@ -19,6 +19,8 @@ import { MAS_SEAT_REFUSED_NOTICE, profileRequiresSdk, SDK_MISSING_NOTICE, trialR
 import { configureAiConsent, AI_CONSENT_VERSION } from '../src/aiConsent.ts';
 import { FREE_CLAIM_REFUSALS, masClaimRefusal } from '../src/freeStart.ts';
 import { runDoctor } from '../src/studioDoctor.ts';
+import { folderConsentDetail } from '../src/folderConsent.ts';
+import { FolderConsentRequest } from '../src/folderConsentPrompt.ts';
 import { errorBannerPresentation } from '../webview-ui/src/errorBannerPresentation.ts';
 
 const require = createRequire(import.meta.url);
@@ -177,14 +179,14 @@ for (;; port++) { try { await new Promise((ok, fail) => { server.once('error', f
 const SERVICE = `http://127.0.0.1:${port}/v1`;
 after(() => { server.close(); server.closeAllConnections?.(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
-const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';export {configureDistribution} from './src/distribution.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'], logLevel: 'silent' });
+const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';export * from './src/folderConsentHost.ts';export {configureDistribution} from './src/distribution.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'], logLevel: 'silent' });
 const module = { exports: {} };
 const ui = { answer: undefined, panels: [], folders: [] };
 const vscode = { workspace: { get workspaceFolders() { return ui.folders; }, getConfiguration: () => ({ get: (key, fallback) => key === 'proxyUrl' ? SERVICE : key === 'siteBase' ? 'https://site.test' : key === 'freeStart' ? 'service' : fallback, inspect: () => undefined }) },
   window: { showOpenDialog: async options => { ui.panels.push(options); return ui.answer ? [{ fsPath: ui.answer }] : undefined; } },
   commands: { executeCommand: async () => {} }, Uri: { parse: s => s, file: fsPath => ({ fsPath }) }, env: { openExternal: async () => true } };
 vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), console, Buffer, AbortSignal, URL, process, TextEncoder, fetch, Response, Headers, Date, JSON, setTimeout, clearTimeout });
-const { StartPage, ActivityConnections, FOLDER_TAKEN_MESSAGE, configureDistribution: configureHost } = module.exports;
+const { StartPage, ActivityConnections, folderConsentTag, FOLDER_TAKEN_MESSAGE, configureDistribution: configureHost } = module.exports;
 
 const machineSecrets = new Map();
 const secrets = { keys: async () => [...machineSecrets.keys()], get: async k => machineSecrets.get(k), store: async (k, v) => { machineSecrets.set(k, v); }, delete: async k => { machineSecrets.delete(k); }, onDidChange: () => ({ dispose() {} }) };
@@ -214,7 +216,8 @@ async function start(distribution, { open, answer } = {}) {
   });
   const show = () => { page.panel = { webview: { postMessage: async msg => world.states.push(msg) } }; };
   show();
-  return { world, page, show, connections, state: () => world.states.at(-1).state };
+  const context = page.context;
+  return { world, page, show, connections, context, state: () => world.states.at(-1).state };
 }
 
 test('the store build asks for the folder before it claims a seat; closing the panel claims nothing', async () => {
@@ -241,6 +244,33 @@ test('the store build asks for the folder before it claims a seat; closing the p
   await h.page.handle({ type: 'freeStartClaim' });
   assert.equal(ui.panels.length, 2, 'no third panel'); assert.deepEqual(h.world.entered, [picked, picked]);
   assert.equal(h.state().freeStart?.pickFolder, undefined);
+});
+
+test('an empty folder picked to start in is the seat\'s own; one with files, or another folder, still asks', async () => {
+  const says = (h, at) => { ui.folders = [{ uri: { fsPath: at }, name: 'open' }]; return folderConsentTag(h.context, tokens.get(svc.claimToken), { servedRoot: CONTAINER }); };
+  const empty = folder('empty'), used = folder('used'), other = folder('other');
+  fs.writeFileSync(path.join(empty, '.DS_Store'), ''); fs.writeFileSync(path.join(used, 'diary.txt'), 'mine');
+  const locked = process.getuid?.() ? folder('locked') : null; // root and Windows read it anyway
+  if (locked) fs.chmodSync(locked, 0o000);
+  for (const [picked, want] of [[empty, 'full'], [used, 'ask'], ...(locked ? [[locked, 'ask']] : [])]) {
+    svc.claimToken = seat();
+    const h = await start('mas', { answer: picked });
+    await h.page.handle({ type: 'startReady' }); await h.page.handle({ type: 'freeStartClaim' });
+    assert.deepEqual(h.world.entered, [picked]);
+    assert.equal(says(h, picked), want, picked); assert.equal(says(h, other), 'ask', 'the answer is for the picked folder only');
+  }
+  if (locked) fs.chmodSync(locked, 0o700);
+});
+
+test('the folder question in the store build names no programs and does not call the picked folder foreign', async () => {
+  const shown = [];
+  for (const d of ['direct', 'mas']) await under(d, async () => {
+    const request = new FolderConsentRequest({ id: () => 'q', scope: () => 's', present: async p => { if (p) shown.push(p); return true; } });
+    const answer = request.ask('/work'); request.respond('q', 'read'); assert.equal(await answer, 'read');
+  });
+  assert.deepEqual(shown, [{ id: 'q', folder: '/work' }, { id: 'q', folder: '/work', storeEdition: true }]);
+  const FOREIGN = /작업 폴더가 아니에요|실행/;
+  assert.match(folderConsentDetail('/work'), FOREIGN, 'control'); assert.doesNotMatch(folderConsentDetail('/work', true), FOREIGN);
 });
 
 test('control: the direct build never asks and uses the served folder', async () => {
