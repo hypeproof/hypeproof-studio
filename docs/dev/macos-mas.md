@@ -129,3 +129,29 @@ Content-rights ownership, the correct copyright holder and the accuracy/publicat
 of privacy declarations require factual evidence. Product-choice delegation does
 not establish those facts. Actual signing-input verification, signed-app acceptance
 and the App Store review gates remain required. Tracked by #4744.
+
+
+## Korean draft listing text (2026-12-13)
+
+Under G5-STORE-2 (#4760), complete the previously empty Korean description,
+keywords and subtitle in the editable Desktop store record. The copy describes
+the existing goal/request/result workflow, asking questions, inspecting files
+and reviewing the result. It states the internet requirement, existing
+account/class Service limits, and the absence of pass purchases or code
+activation in the MAS edition. It makes no unlimited-use, local-agent,
+learning-effectiveness or current-availability claim.
+
+The subtitle describes an AI-assisted space for making and checking work;
+keywords cover goals, questions, projects, drafts, files, review, learning and
+work records. This is draft listing preparation, not publication or signed
+MAS acceptance. Verify these descriptions against the actual signed package
+before submission. The price, territories and release policy remain as above.
+
+The read-only submission check still separately requires a build, screenshots,
+an accurate age-rating questionnaire, content-rights and copyright facts, and
+privacy publication evidence. These listing fields do not satisfy those gates.
+
+API readback on 2026-12-13 matched all three fields exactly; the missing-copy
+checks cleared. The draft still has five blocking readiness findings: content
+rights, build, screenshots, age-rating answers and copyright. No submission or
+release was performed. Retained copy SHA256: `f859d212d0e5428a0851179bb4b56a147de08d4ec3716ea9e804ddf5b8a8a8a7`.
