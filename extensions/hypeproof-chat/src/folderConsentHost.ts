@@ -8,6 +8,7 @@ import * as vscode from "vscode";
 import { activityConnections } from "./activityConnections";
 import {
   canonicalFolder,
+  emptyFolderIdentity,
   FOLDER_CONSENT_COMMAND_TITLE,
   FOLDER_CONSENT_KEY,
   FOLDER_CONSENT_LABEL,
@@ -17,9 +18,11 @@ import {
   folderConsentApplies,
   folderConsentDecision,
   folderConsentDetail,
+  folderConsentEntry,
   folderNoAiCopy,
   folderReadOnlyNotice,
   folderWriteAllowed,
+  forgetFolderConsent,
   isInsideFolder,
   narrowForFolder,
   readFolderConsent,
@@ -94,18 +97,29 @@ async function ask(folder: string): Promise<FolderConsentLevel | undefined> {
   return FOLDER_CONSENT_ORDER.find((level) => FOLDER_CONSENT_LABEL[level] === picked);
 }
 
-async function remember(context: vscode.ExtensionContext, activityId: string, folder: string, level: FolderConsentLevel): Promise<void> {
-  await context.globalState.update(FOLDER_CONSENT_KEY, writeFolderConsent(context.globalState.get(FOLDER_CONSENT_KEY), activityId, folder, level));
+const remember = (context: vscode.ExtensionContext, activityId: string, folder: string, level: FolderConsentLevel): Promise<void> =>
+  save(context, writeFolderConsent(context.globalState.get(FOLDER_CONSENT_KEY), activityId, folder, level));
+async function save(context: vscode.ExtensionContext, next: unknown): Promise<void> {
+  await context.globalState.update(FOLDER_CONSENT_KEY, next);
   for (const listener of changed) { try { listener(); } catch { /* notification cannot alter a stored decision */ } }
 }
 
 /**
- * REQ-STUDIO-MAS-FREE-START — an empty folder the person picked to start in is the activity's own
- * folder: there is nothing in it to read or change, so the pick is the answer and no question
- * follows. Written as the ordinary remembered choice, so "이 폴더의 AI 권한 바꾸기" still changes it.
+ * REQ-STUDIO-MAS-FREE-START — the empty folder the person has just picked to start in: there is nothing
+ * in it to read or change, so the pick is the answer and no question follows. `picked` is its
+ * `emptyFolderIdentity` from the moment of the pick; the folder must still be that one and still be
+ * empty. Whatever is already stored for it stays, also "AI 안 씀". Written as the ordinary remembered
+ * choice, so "이 폴더의 AI 권한 바꾸기" changes it. Returns how to take it back when the entry fails later.
  */
-export const rememberPickedFolder = (context: vscode.ExtensionContext, activityId: string, folder: string): Promise<void> =>
-  remember(context, activityId, tryCanon(folder) ?? path.resolve(folder), "full");
+export async function rememberPickedFolder(context: vscode.ExtensionContext, activityId: string, root: string, picked: string): Promise<(() => Promise<void>) | undefined> {
+  const folder = tryCanon(root), stored = () => folderConsentEntry(context.globalState.get(FOLDER_CONSENT_KEY), activityId, folder!);
+  if (!folder || emptyFolderIdentity(folder) !== picked || stored() !== undefined) return undefined;
+  await remember(context, activityId, folder, "full");
+  const written = JSON.stringify(stored());
+  return async () => {
+    if (JSON.stringify(stored()) === written) await save(context, forgetFolderConsent(context.globalState.get(FOLDER_CONSENT_KEY), activityId, folder));
+  };
+}
 
 function decide(context: vscode.ExtensionContext, profile: ResolvedProfile | null | undefined, opts: FolderConsentOpts, target?: string) {
   const applies = !!profile && folderConsentApplies(profile, opts.instructor === true);

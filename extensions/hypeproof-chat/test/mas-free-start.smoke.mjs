@@ -161,14 +161,14 @@ test('a free day that is used up reads as that, not as a short limit or an outag
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hps-mas-free-')));
 const tokens = new Map(); // token → profile
-const svc = { claimToken: null, claims: 0, refuse: null };
+const svc = { claimToken: null, claims: 0, refuse: null, onClaim: null };
 const server = http.createServer((req, res) => {
   req.resume();
   req.on('end', () => {
     const send = (status, payload) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(payload)); };
     const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '');
     if (req.url === '/v1/trial/offer') return send(200, { entry: 'open', duration_hours: 24, request_limit: 10, unit: 'turn', claim: '/v1/free/claim', min_app_version: '0.1.58', available: true });
-    if (req.url === '/v1/free/claim') { svc.claims++; return svc.refuse ? send(svc.refuse.status, svc.refuse.body) : send(200, { outcome: 'granted', code: svc.claimToken, profile: 'studio-open-trial', expires_at: Date.now() + 3600e3 }); }
+    if (req.url === '/v1/free/claim') { svc.claims++; svc.onClaim?.(); return svc.refuse ? send(svc.refuse.status, svc.refuse.body) : send(200, { outcome: 'granted', code: svc.claimToken, profile: 'studio-open-trial', expires_at: Date.now() + 3600e3 }); }
     if (req.url === '/v1/profile') return tokens.has(bearer) ? send(200, tokens.get(bearer)) : send(401, { error: { code: 'signature' } });
     if (req.url === '/v1/activity') return tokens.has(bearer) ? send(200, { activity_id: tokens.get(bearer).activity_id }) : send(401, { error: { code: 'signature' } });
     send(404, { error: { message: 'not found', type: 'not_found' } });
@@ -179,14 +179,14 @@ for (;; port++) { try { await new Promise((ok, fail) => { server.once('error', f
 const SERVICE = `http://127.0.0.1:${port}/v1`;
 after(() => { server.close(); server.closeAllConnections?.(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
-const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';export * from './src/folderConsentHost.ts';export {configureDistribution} from './src/distribution.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'], logLevel: 'silent' });
+const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';export * from './src/folderConsentHost.ts';export * from './src/folderConsent.ts';export {configureDistribution} from './src/distribution.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'], logLevel: 'silent' });
 const module = { exports: {} };
 const ui = { answer: undefined, panels: [], folders: [] };
 const vscode = { workspace: { get workspaceFolders() { return ui.folders; }, getConfiguration: () => ({ get: (key, fallback) => key === 'proxyUrl' ? SERVICE : key === 'siteBase' ? 'https://site.test' : key === 'freeStart' ? 'service' : fallback, inspect: () => undefined }) },
   window: { showOpenDialog: async options => { ui.panels.push(options); return ui.answer ? [{ fsPath: ui.answer }] : undefined; } },
   commands: { executeCommand: async () => {} }, Uri: { parse: s => s, file: fsPath => ({ fsPath }) }, env: { openExternal: async () => true } };
 vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), console, Buffer, AbortSignal, URL, process, TextEncoder, fetch, Response, Headers, Date, JSON, setTimeout, clearTimeout });
-const { StartPage, ActivityConnections, folderConsentTag, FOLDER_TAKEN_MESSAGE, configureDistribution: configureHost } = module.exports;
+const { StartPage, ActivityConnections, folderConsentTag, FOLDER_CONSENT_KEY, writeFolderConsent, FOLDER_TAKEN_MESSAGE, configureDistribution: configureHost } = module.exports;
 
 const machineSecrets = new Map();
 const secrets = { keys: async () => [...machineSecrets.keys()], get: async k => machineSecrets.get(k), store: async (k, v) => { machineSecrets.set(k, v); }, delete: async k => { machineSecrets.delete(k); }, onDidChange: () => ({ dispose() {} }) };
@@ -204,7 +204,7 @@ async function earlier(token, root) { await new ActivityConnections(raw(), () =>
 async function start(distribution, { open, answer } = {}) {
   configureHost(distribution);
   Object.assign(ui, { answer, panels: [], folders: open ? [{ uri: { fsPath: open }, name: path.basename(open) }] : [] });
-  svc.claims = 0; svc.refuse = null;
+  svc.claims = 0; svc.refuse = null; svc.onClaim = null;
   const world = { states: [], entered: [], chat: 0 };
   const connections = new ActivityConnections(raw(), () => SERVICE, () => open, async t => tokens.get(t));
   const chat = { openInEditor: async () => { world.chat++; }, ensureProfile: async () => connections.current ? tokens.get(connections.current.token) ?? null : null, profileFailure: () => null, invalidateProfile() {}, refreshConfig() {},
@@ -246,20 +246,92 @@ test('the store build asks for the folder before it claims a seat; closing the p
   assert.equal(h.state().freeStart?.pickFolder, undefined);
 });
 
+// What the next message meets in `at`: 'full' (no question), the stored choice, or 'ask'.
+const says = (h, at) => { ui.folders = [{ uri: { fsPath: at }, name: 'open' }]; return folderConsentTag(h.context, tokens.get(svc.claimToken), { servedRoot: CONTAINER }); };
+const pickAndStart = async (answer, before) => {
+  svc.claimToken = seat();
+  const h = await start('mas', { answer });
+  await h.page.handle({ type: 'startReady' }); before?.(h); await h.page.handle({ type: 'freeStartClaim' });
+  return h;
+};
+
 test('an empty folder picked to start in is the seat\'s own; one with files, or another folder, still asks', async () => {
-  const says = (h, at) => { ui.folders = [{ uri: { fsPath: at }, name: 'open' }]; return folderConsentTag(h.context, tokens.get(svc.claimToken), { servedRoot: CONTAINER }); };
   const empty = folder('empty'), used = folder('used'), other = folder('other');
   fs.writeFileSync(path.join(empty, '.DS_Store'), ''); fs.writeFileSync(path.join(used, 'diary.txt'), 'mine');
   const locked = process.getuid?.() ? folder('locked') : null; // root and Windows read it anyway
   if (locked) fs.chmodSync(locked, 0o000);
   for (const [picked, want] of [[empty, 'full'], [used, 'ask'], ...(locked ? [[locked, 'ask']] : [])]) {
-    svc.claimToken = seat();
-    const h = await start('mas', { answer: picked });
-    await h.page.handle({ type: 'startReady' }); await h.page.handle({ type: 'freeStartClaim' });
+    const h = await pickAndStart(picked);
     assert.deepEqual(h.world.entered, [picked]);
     assert.equal(says(h, picked), want, picked); assert.equal(says(h, other), 'ask', 'the answer is for the picked folder only');
   }
   if (locked) fs.chmodSync(locked, 0o700);
+});
+
+// The next day's seat is the same activity. `auto` is the daily refill, which opens no panel.
+const nextDay = async (h, auto) => { const next = seat(); tokens.get(next).activity_id = tokens.get(svc.claimToken).activity_id; svc.claimToken = next; h.show(); await h.page.freeStartClaim(auto); };
+
+test('a choice already stored for the folder stays: at the next press, at the daily refill, and when the folder is picked again', async () => {
+  for (const level of ['none', 'read']) {
+    const mine = folder(`kept-${level}`), h = await pickAndStart(mine), id = h.connections.current.id;
+    assert.equal(says(h, mine), 'full', 'control: the start stored the pick');
+    await h.context.globalState.update(FOLDER_CONSENT_KEY, writeFolderConsent(h.context.globalState.get(FOLDER_CONSENT_KEY), id, mine, level));
+    for (const auto of [false, true]) { await nextDay(h, auto); assert.equal(h.connections.current.id, id); assert.equal(says(h, mine), level, `auto ${auto}`); }
+    assert.equal(ui.panels.length, 1, 'the folder in use is not picked again'); assert.deepEqual(h.world.entered, [mine, mine, mine]);
+    // Picked again in the panel, as after a disconnect.
+    h.page.heldFreeFolder = () => undefined;
+    await nextDay(h, false);
+    assert.equal(ui.panels.length, 2); assert.equal(says(h, mine), level, 'picked again');
+  }
+  // A folder in use is not a pick: emptied later, with the question never answered, it still asks.
+  const emptied = folder('emptied'), note = path.join(emptied, 'diary.txt'); fs.writeFileSync(note, 'mine');
+  const h = await pickAndStart(emptied); fs.rmSync(note);
+  for (const auto of [false, true]) { await nextDay(h, auto); assert.equal(says(h, emptied), 'ask', `auto ${auto}`); }
+  assert.deepEqual(h.world.entered, [emptied, emptied, emptied]);
+});
+
+test('the pick counts only for the same folder while it is still empty', async () => {
+  const changes = {
+    filled: at => fs.writeFileSync(path.join(at, 'diary.txt'), 'mine'),
+    replaced: at => { fs.renameSync(at, `${at}-old`); fs.mkdirSync(at); },
+    'linked elsewhere': at => { fs.rmdirSync(at); fs.symlinkSync(folder('another-empty'), at); },
+    'moved, with a link left behind': at => { fs.renameSync(at, `${at}-moved`); fs.symlinkSync(`${at}-moved`, at); },
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    const at = folder('changes'), h = await pickAndStart(at, () => { svc.onClaim = () => change(at); });
+    assert.deepEqual(h.world.entered, [at], what); assert.equal(says(h, at), 'ask', what);
+  }
+  // Control: a link that does not change is the folder it names.
+  const real = folder('link-target'), link = `${real}-link`; fs.symlinkSync(real, link);
+  assert.equal(says(await pickAndStart(link), link), 'full');
+});
+
+test('a start that fails stores nothing, and a retry or another folder asks', async () => {
+  const first = folder('first'), other = folder('other-empty'), used = folder('other-used'); fs.writeFileSync(path.join(used, 'diary.txt'), 'mine');
+  for (const next of [first, other, used]) {
+    // Refused before the folder is stored: the candidate stays on the page.
+    let h = await pickAndStart(first, h => { h.page.begin = async () => { throw new Error('not now'); }; });
+    assert.ok(h.state().error); assert.equal(says(h, first), 'ask');
+    h.page.begin = async (profile, commit, selected) => { h.connections.prepare(selected, profile, () => {}, await h.connections.folderOwners(selected)); await commit(selected); h.world.entered.push(selected); return false; };
+    if (next !== first) { ui.answer = next; await h.page.handle({ type: 'chooseActivityFolder' }); }
+    await h.page.handle({ type: 'beginCourse' });
+    assert.deepEqual(h.world.entered, [next]); assert.equal(says(h, next), 'ask', path.basename(next));
+  }
+  // The folder could not be opened after the choice was stored: the choice goes with the entry.
+  let stored;
+  const late = folder('late'), h = await pickAndStart(late, h => { const begin = h.page.begin; h.page.begin = async (...args) => { await begin(...args); stored = says(h, late); throw new Error('the window did not open'); }; });
+  assert.equal(stored, 'full', 'control: it was stored'); assert.ok(h.state().error); assert.equal(says(h, late), 'ask');
+  assert.equal(JSON.stringify(h.context.globalState.get(FOLDER_CONSENT_KEY)).includes(late), false, 'nothing is left of it');
+});
+
+test('only the file Finder writes may lie in an empty folder', async () => {
+  const things = {
+    'a folder named .DS_Store': at => { fs.mkdirSync(path.join(at, '.DS_Store')); fs.writeFileSync(path.join(at, '.DS_Store', 'private.txt'), 'mine'); },
+    'a link named .DS_Store': at => fs.symlinkSync(folder('elsewhere'), path.join(at, '.DS_Store')),
+    '.localized, as in Documents': at => fs.writeFileSync(path.join(at, '.localized'), ''),
+    'a hidden file': at => fs.writeFileSync(path.join(at, '.env'), ''),
+  };
+  for (const [what, put] of Object.entries(things)) { const at = folder('holds'); put(at); assert.equal(says(await pickAndStart(at), at), 'ask', what); }
 });
 
 test('the folder question in the store build names no programs and does not call the picked folder foreign', async () => {
