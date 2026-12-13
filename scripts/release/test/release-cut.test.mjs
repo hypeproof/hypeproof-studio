@@ -326,11 +326,11 @@ test('managerCheckOf: parses yes, no and absent', () => {
   assert.equal(managerCheckOf(''), null);
 });
 
-test('classify: Release manager check no forces automatic regardless of title type or paths', () => {
+test('classify: Release manager check no makes a feature automatic but never hides a deploy change', () => {
   // fix(release) would normally be a feature; no overrides it
   const fixRelease = {number: 1, title: 'fix(release): adjust smoke order', body: MANAGER_NO,
     author: {login: 'dev'}, files: {nodes: []}, closingIssuesReferences: {nodes: []}};
-  // workflow path would normally be dependency; no overrides it
+  // a workflow path stays a dependency: no removes the check, not the fact
   const workflowPath = {number: 2, title: 'ci(release): update yml', body: MANAGER_NO,
     author: {login: 'dev'}, files: {nodes: [{path: '.github/workflows/release-cut.yml'}]}, closingIssuesReferences: {nodes: []}};
   // yes keeps today's grouping for a feature PR
@@ -341,9 +341,29 @@ test('classify: Release manager check no forces automatic regardless of title ty
     author: {login: 'dev'}, files: {nodes: []}, closingIssuesReferences: {nodes: []}};
 
   const {groups} = classify([fixRelease, workflowPath, featureYes, missingFix]);
-  assert.deepEqual(groups.automatic.map(p => p.number).sort(), [1, 2]);
+  assert.deepEqual(groups.automatic.map(p => p.number).sort(), [1]);
   assert.deepEqual(groups.features.map(p => p.number).sort(), [3, 4]);
-  assert.deepEqual(groups.dependency, []);
+  assert.deepEqual(groups.dependency.map(p => p.number), [2]);
+  const {dependency, automatic} = render({groups});
+  // listed with the author's reason, without a box the release manager would have to tick
+  assert.match(dependency, /^- #2 ci\(release\): update yml/m);
+  assert.match(dependency, /files: `\.github\/workflows\/release-cut\.yml`/);
+  assert.match(dependency, /no release manager check needed — release tooling only/);
+  assert.doesNotMatch(dependency, /\[ \]/);
+  assert.doesNotMatch(automatic, /#2 /);
+});
+
+// v2026.1213.0 said "None" although #4711 had turned on the automatic Play upload (2026-12-13).
+test('classify: native and store workflows are deploy changes; a PR check workflow is not', () => {
+  const store = ['studio-android-play', 'studio-apple-testflight', 'studio-mas-inputs', 'studio-native-mobile'];
+  const {groups} = classify([
+    ...store.map((name, i) => pr(i + 1, 'feat(android): publish', [`.github/workflows/${name}.yml`], {body: MANAGER_NO})),
+    pr(9, 'feat(android): new icon', ['apps/studio-native/android/app/build.gradle']),
+    pr(10, 'ci: split a job', ['.github/workflows/pr-ci.yml']),
+  ]);
+  assert.deepEqual(groups.dependency.map(p => p.number), [1, 2, 3, 4]);
+  assert.deepEqual(groups.features.map(p => p.number), [9]);
+  assert.deepEqual(groups.automatic.map(p => p.number), [10]);
 });
 
 test('render: no-check PRs appear in automatic with reason; rest stay in summary', () => {

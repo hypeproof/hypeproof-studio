@@ -1,15 +1,16 @@
 // Release checklist builder (#1608).
 // PR numbers → GitHub GraphQL (title, author, body, files, closing issues) → three groups:
-//   dependency/deploy — touched Service pins, build/deploy/release workflows, migrations or wrangler config
+//   dependency/deploy — touched Service pins, build/deploy/release/store workflows, migrations or wrangler config
 //   feature           — feat / fix / perf / revert, except ci/build/deps/test/docs scopes
 //   automatic         — everything else, including any PR with an explicit "Release manager check: no"
 // A dependency/deploy PR that is also a feature is listed under dependency/deploy only.
-// "Release manager check: no" overrides title type and paths and forces the PR into automatic (#1869).
+// "Release manager check: no" overrides the title type and moves a feature to automatic (#1869). It never
+// hides a dependency/deploy change: that PR stays listed, with the author's reason instead of a box.
 import {execFileSync} from 'node:child_process';
 
 export const DEPENDENCY_PATHS = [
   /^config\/service-packages\.json$/,
-  /^\.github\/workflows\/(build-|deploy-|verify-unified|release|mirror-release)/,
+  /^\.github\/workflows\/(build-|deploy-|verify-unified|release|mirror-release|studio-)/,
   /(^|\/)migrations?\//,
   /wrangler(\.[a-z]+)?\.toml$/,
 ];
@@ -92,14 +93,10 @@ export function classify(prs) {
     const issues = (pr.closingIssuesReferences?.nodes ?? []).map(i => `#${i.number}`).join(', ');
     const managerCheck = managerCheckOf(pr.body ?? '');
     const item = {...t, number: pr.number, title: pr.title, login, issues, check: howToCheck(pr.body ?? ''), smoke: smokeOf(pr.body ?? ''), managerCheck};
-    if (managerCheck?.answer === 'no') {
-      groups.automatic.push(item);
-    } else {
-      const depFiles = files.filter(f => DEPENDENCY_PATHS.some(re => re.test(f)));
-      if (depFiles.length) groups.dependency.push({...item, depFiles});
-      else if (FEATURE_TYPES.has(t.type) && !AUTOMATIC_SCOPES.has(t.scope)) groups.features.push(item);
-      else groups.automatic.push(item);
-    }
+    const depFiles = files.filter(f => DEPENDENCY_PATHS.some(re => re.test(f)));
+    if (depFiles.length) groups.dependency.push({...item, depFiles});
+    else if (managerCheck?.answer !== 'no' && FEATURE_TYPES.has(t.type) && !AUTOMATIC_SCOPES.has(t.scope)) groups.features.push(item);
+    else groups.automatic.push(item);
   }
   return {groups, authors: [...authors].sort()};
 }
@@ -107,9 +104,11 @@ export function classify(prs) {
 export function render({groups}) {
   const dependency = groups.dependency.length
     ? groups.dependency.map(d => [
-      `- [ ] #${d.number} ${d.title} — @${d.login}${linked(d)}`,
+      `- ${d.managerCheck?.answer === 'no' ? '' : '[ ] '}#${d.number} ${d.title} — @${d.login}${linked(d)}`,
       `  - files: ${d.depFiles.map(f => `\`${f}\``).join(', ')}`,
-      `  - how to check: ${d.check ?? '_not given by the author_'}`,
+      d.managerCheck?.answer === 'no'
+        ? `  - no release manager check needed${d.managerCheck.reason ? ` — ${d.managerCheck.reason}` : ''}`
+        : `  - how to check: ${d.check ?? '_not given by the author_'}`,
       `  - smoke: ${smokeLine(d.smoke)}`,
     ].join('\n')).join('\n')
     : 'None.';

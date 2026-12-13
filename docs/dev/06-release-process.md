@@ -169,7 +169,9 @@ Smoke check: <scripts/release/smoke/checks/sN-*.mjs or #issue, only for yes>
 - Write `Release manager check` on the first line.
 - Answer `yes` when a user can see or meet the changed behavior in the rc App.
 - Answer `no` when the PR changes release tooling, CI, vendored tooling, or docs only.
-  A `no` answer puts the PR in the automatic group regardless of its title type or files.
+  A `no` answer puts the PR in the automatic group regardless of its title type. A PR that
+  changes a Service pin, a migration, wrangler config or a build, deploy, release or store
+  workflow is still listed under "Dependency and deploy changes", without a box to tick.
   The reason is shown in the release PR to explain why no check is needed.
 - `How to verify` is required only when the answer is `yes`. The release manager reads it.
 - Write all three parts of `How to verify`. The release manager must be able to do it
