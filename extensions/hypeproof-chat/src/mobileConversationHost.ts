@@ -4,6 +4,8 @@ import type { AccountSession } from './accountSession';
 import { accountLock } from './accountLock';
 import { MobileConversation, type MobileBinding, type MobileScope } from './mobileConversation';
 import { ensureAiConsent } from './aiConsent.ts';
+import { masDistribution } from './distribution';
+import { refuseOnMas } from './distributionHost';
 import { refuseOnChildSeat } from "./childProfileHost";
 
 const KEY='hps.mobileConversation.v1';
@@ -15,7 +17,7 @@ interface DesktopConversation {
 }
 export function registerMobileConversation(context:vscode.ExtensionContext,provider:DesktopConversation,accounts:AccountSession|undefined):MobileConversation {
   const status=vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left,65);
-  status.command=MOBILE_CONVERSATION_COMMAND;status.text='$(device-mobile) iPhone 연결';status.tooltip='선택한 개인 대화의 글을 iPhone에서 이어가기';status.show();
+  status.command=MOBILE_CONVERSATION_COMMAND;status.text='$(device-mobile) iPhone 연결';status.tooltip='선택한 개인 대화의 글을 iPhone에서 이어가기';if(!masDistribution())status.show();
   const sync=new MobileConversation({
     read:()=>context.globalState.get<MobileBinding>(KEY),save:value=>context.globalState.update(KEY,value),
     scope:()=>provider.mobileConversationScope(),session:async()=>accounts?.conversationSession(),
@@ -26,6 +28,7 @@ export function registerMobileConversation(context:vscode.ExtensionContext,provi
   });
   const command=vscode.commands.registerCommand(MOBILE_CONVERSATION_COMMAND,async()=>{
     if(refuseOnChildSeat('connections'))return;
+    if(refuseOnMas('accountSeat'))return;
     try {
       const binding=context.globalState.get<MobileBinding>(KEY);
       if(binding){

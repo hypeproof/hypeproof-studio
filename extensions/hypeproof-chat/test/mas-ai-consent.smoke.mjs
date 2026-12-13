@@ -1,4 +1,4 @@
-// REQ-STUDIO-MAS-AI-CONSENT, REQ-STUDIO-MAS-ACCOUNT-DELETION — App Store Guidelines 5.1.2(i) and 5.1.1(v).
+// REQ-STUDIO-MAS-AI-CONSENT, REQ-STUDIO-MAS-ACCOUNT-DELETION (and the entries that need an account seat) — App Store Guidelines 5.1.2(i) and 5.1.1(v).
 // The real senders run against a counting fetch under both distributions: `direct` is the positive control.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -6,7 +6,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import { build } from 'esbuild';
-import { configureDistribution } from '../src/distribution.ts';
+import { configureDistribution, masStartMessageRefusal, MAS_REFUSAL } from '../src/distribution.ts';
+import { reportRecipient } from '../src/reportProblemHelpers.ts';
 import {
   AI_CONSENT_MISSING, AI_CONSENT_POLICY_URL, AI_CONSENT_VERSION, AI_PROVIDERS, aiConsentDetail, aiConsentGranted,
   aiConsentRequired, assertAiConsent, configureAiConsent, ensureAiConsent, withdrawAiConsent,
@@ -168,11 +169,11 @@ test('the chat send asks first, keeps the words on a refusal, and goes on after 
   w.configureDistribution('mas'); w.registerAiConsent(w.context);
   const host = () => {
     const posts = [];
-    // verifySession running is the send's own next check: reaching its sentence proves the send went past the consent.
-    return Object.assign(Object.create(w.ChatPanelProvider.prototype), { posts, pendingSends: 0, verifySession: { running: true }, imageStaging: { name: () => 'cat.png' }, post: async (m) => { posts.push(m); }, postHistory: async () => { posts.push({ type: 'history' }); } });
+    // beginPlanTurn is the send's next step: reaching it proves that the send went past the consent.
+    return Object.assign(Object.create(w.ChatPanelProvider.prototype), { posts, pendingSends: 0, beginPlanTurn() { posts.push({ type: 'went on', held: this.pendingSends }); throw new Error('went on'); }, imageStaging: { name: () => 'cat.png' }, post: async (m) => { posts.push(m); }, postHistory: async () => { posts.push({ type: 'history' }); } });
   };
-  const send = (h) => w.ChatPanelProvider.prototype.handleSend.call(h, '홈페이지 만들어 줘', [], ['data:image/png;base64,AAAA'], undefined, ['photo-1']);
-  const NEXT = '제품 테스트가 끝난 뒤에 보내 주세요.';
+  const send = async (h, world = w) => { try { await world.ChatPanelProvider.prototype.handleSend.call(h, '홈페이지 만들어 줘', [], ['data:image/png;base64,AAAA'], undefined, ['photo-1']); } catch (e) { assert.equal(e.message, 'went on'); } };
+  const went = (h) => h.posts.some(m => m.type === 'went on' && m.held === 1);
 
   w.answers = [DECLINE];
   let h = host(); await send(h);
@@ -180,13 +181,13 @@ test('the chat send asks first, keeps the words on a refusal, and goes on after 
   assert.equal(h.posts[0].type, 'inputRejected'); assert.equal(h.posts[0].text, '홈페이지 만들어 줘');
   assert.deepEqual([...h.posts[0].images], ['data:image/png;base64,AAAA']); assert.match(h.posts[0].notice, /동의하지 않아/);
   assert.deepEqual(JSON.parse(JSON.stringify(h.posts[0].photos)), [{ id: 'photo-1', name: 'cat.png' }], 'the attached photo goes back too');
-  assert.equal(h.posts.some(m => m.error === NEXT), false); assert.equal(h.pendingSends, 0);
+  assert.equal(went(h), false); assert.equal(h.pendingSends, 0, 'the refused send gives its slot back');
 
   w.answers = [POLICY, AGREE];
   h = host(); await send(h);
   assert.deepEqual(w.opened, [AI_CONSENT_POLICY_URL]);
   assert.equal(w.dialogs.length, 3, 'reading the policy brings the question back');
-  assert.ok(h.posts.some(m => m.error === NEXT), 'the same send continues');
+  assert.ok(went(h), 'the same send continues');
   assert.equal(w.memory.get('hps.aiProviderConsentVersion'), AI_CONSENT_VERSION);
 
   h = host(); await send(h);
@@ -197,8 +198,8 @@ test('the chat send asks first, keeps the words on a refusal, and goes on after 
 
   const d = hostWorld(); d.registerAiConsent(d.context);
   h = Object.assign(Object.create(d.ChatPanelProvider.prototype), host()); h.posts.length = 0;
-  await d.ChatPanelProvider.prototype.handleSend.call(h, 'x', []);
-  assert.equal(d.dialogs.length, 0); assert.ok(h.posts.some(m => m.error === NEXT), 'direct: no question');
+  await send(h, d);
+  assert.equal(d.dialogs.length, 0); assert.ok(went(h), 'direct: no question');
 });
 
 function accountWorld(answer) {
@@ -258,6 +259,26 @@ test('the start page deletes only after the explicit button, and only in a Mac A
   assert.deepEqual(busy.did, ['refresh']); assert.equal(busy.dialogs.length, 0); assert.match(busy.error, /진행 중인 작업/);
   const direct = await run('direct', ACCOUNT_DELETE_COPY.confirm);
   assert.deepEqual(direct.did, ['refresh']); assert.equal(direct.dialogs.length, 0);
+});
+
+test('a problem report names the provider that sorts it in the store build', () => {
+  configureDistribution('mas');
+  try { assert.equal(reportRecipient('https://api.invalid/v1'), 'Studio 운영팀 (문제 신고 채널, AI 제공자 TypeSafe(Jev)가 설명을 읽고 분류) · api.invalid'); }
+  finally { configureDistribution('direct'); }
+  assert.equal(reportRecipient('https://api.invalid/v1'), 'Studio 운영팀 (문제 신고 채널) · api.invalid');
+});
+
+test('the entries that need an account seat are hidden and refused in the store build', () => {
+  const ext = code(read('extension.ts')), phone = code(read('mobileConversationHost.ts'));
+  assert.match(ext, /if\(accounts&&!masDistribution\(\)\)reflectionStatus\.show\(\);/);
+  assert.match(ext, /registerCommand\('hypeproof-chat\.personalReflection',async\(\)=>\{\s*if\(refuseOnMas\('accountSeat'\)\)return;/);
+  assert.match(phone, /if\(!masDistribution\(\)\)status\.show\(\);/);
+  assert.match(phone, /registerCommand\(MOBILE_CONVERSATION_COMMAND,async\(\)=>\{\s*if\(refuseOnChildSeat\('connections'\)\)return;\s*if\(refuseOnMas\('accountSeat'\)\)return;/);
+  const palette = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).contributes.menus.commandPalette;
+  for (const command of ['hypeproof-chat.personalReflection', 'hypeproof-chat.shareConversationWithPhone'])
+    assert.deepEqual(palette.filter(m => m.command === command), [{ command, when: '!hypeproof-chat.masDistribution' }]);
+  assert.equal(masStartMessageRefusal('openPersonalReflection', 'mas'), MAS_REFUSAL.accountSeat);
+  assert.equal(masStartMessageRefusal('openPersonalReflection', 'direct'), null);
 });
 
 test('signing out or deleting the account clears this Mac\'s answer, in the store build only', () => {

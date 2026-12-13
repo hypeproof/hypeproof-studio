@@ -155,11 +155,12 @@ export function StartPage() {
         </section>}
         {!(greeting && state.questionCard?.card) && <><h1 id="start-title">{greeting ? <>오늘 어떤 일을<br/><span>먼저 풀어볼까요?</span></> : state.automationsEnabled ? <>어떤 업무를<br/><span>자동화할까요?</span></> : <>생각을 현실로.<br/><span>완성은 내 손으로.</span></>}</h1>
         <p className="studio-lead">{greeting ? <>마음에 남은 생각이나 맡은 일부터 이야기해요.<br className="studio-wide"/> 질문을 나누며 다음 행동을 함께 정해요.</> : state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>목표를 정하고, AI와 함께 만들고,<br className="studio-wide"/> 결과를 검토하는 나만의 작업 공간.</>}</p></>}
-        <div className="studio-entry-options" aria-label="나를 알아가는 대화">
-          <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-choice" disabled={state.checking || purchaseHeld || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>
+        {(allowActivation || (greeting && state.memberApprovals?.entryVisible)) && <div className="studio-entry-options" aria-label="나를 알아가는 대화">
+          {/* REQ-STUDIO-MAS-DISTRIBUTION: it needs an account seat, which a Mac App Store build never has. */}
+          {allowActivation && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-choice" disabled={state.checking || purchaseHeld || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>}
           {greeting && state.memberApprovals?.entryVisible && <button data-testid="member-approval-entry" className="studio-choice" disabled={state.checking || purchaseHeld} onClick={() => { setApprovalsOpen(true); postToHost({ type: "memberApprovalRefresh" }); }}>내 검토가 필요한 요청 <span aria-hidden="true">→</span></button>}
-          <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>
-        </div>
+          {allowActivation && <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>}
+        </div>}
         <div className="studio-process" aria-label="목표 정하기, 함께 만들기, 직접 검토하기">
           <div><span>01</span><strong>{state.automationsEnabled ? "업무 설명하기" : "목표 정하기"}</strong><p>{state.automationsEnabled ? "매번 어떤 일을 반복하나요?" : "무엇을 바꾸고 싶은가요?"}</p></div>
           <div><span>02</span><strong>{state.automationsEnabled ? "AI와 스킬 만들기" : "함께 만들기"}</strong><p>{state.automationsEnabled ? "필요한 것만 하나씩 물어봐요." : copy.stepTwo}</p></div>

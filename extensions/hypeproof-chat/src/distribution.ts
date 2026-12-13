@@ -59,7 +59,7 @@ export function masDistribution(): boolean {
 }
 
 /** Surfaces a MAS build refuses when they are reached anyway (palette, executeCommand, webview message). */
-export type MasSurface = "update" | "store" | "purchase" | "code" | "publish";
+export type MasSurface = "update" | "store" | "purchase" | "code" | "publish" | "accountSeat";
 
 /** Learner-facing copy (해요체). */
 export const MAS_REFUSAL: Readonly<Record<MasSurface, string>> = {
@@ -68,6 +68,7 @@ export const MAS_REFUSAL: Readonly<Record<MasSurface, string>> = {
   purchase: "App Store 버전에서는 이용권을 구매하거나 활성화할 수 없어요.",
   code: "App Store 버전에서는 코드 대신 계정으로 로그인해요.",
   publish: "App Store 버전에서는 인터넷에 올리기를 쓸 수 없어요.",
+  accountSeat: "App Store 버전에서는 나의 질문과 iPhone 연결을 쓸 수 없어요.",
 };
 
 /** The refusal for `surface`, or null where the surface keeps today's behaviour (`direct`). */
@@ -89,6 +90,7 @@ const START_MESSAGE_SURFACE: Readonly<Record<string, MasSurface>> = {
   startUpdateInstall: "update",
   githubSignIn: "publish",
   continueFromGithub: "publish",
+  openPersonalReflection: "accountSeat",
 };
 
 export function masStartMessageRefusal(type: unknown, d: Distribution = current): string | null {
@@ -131,6 +133,8 @@ export const MAS_GATES = [
   "AccountSession.activate / resolvePass: no activation, renewal or cached pass credentials",
   "startPage / passPurchase: no automatic grant entry, saved-order polling, claim or reissue; saved orders retained",
   "workPower.nativePowerCommand → none (no caffeinate child)",
+  "나의 질문 and iPhone 연결 (they need an account seat): no start page or status bar entry, hidden in the palette, commands refuse",
+  "startPage: no code link on the free start card",
   "aiConsent: every AI route refuses until the person agrees to the named providers",
   "startPage: accountDelete and aiConsentReview are answered; the direct build ignores them",
 ] as const;

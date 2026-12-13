@@ -10276,14 +10276,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     conversationOnly = false,
   ): Promise<void> {
     const mode = turnToolMode(requestedMode);
-    // REQ-STUDIO-MAS-AI-CONSENT — nothing of this turn has started yet, so a refusal hands the words back. A build
-    // that does not ask (the direct download) reaches its first await exactly as before.
-    if (aiConsentRequired() && !await ensureAiConsent()) {
-      const photos = (attachments ?? []).map(id => ({ id, name: this.imageStaging?.name(id) ?? "사진" }));
-      await this.post({ type: "inputRejected", text, images, toolMode: mode, notice: AI_CONSENT_REFUSED, ...(photos.length ? { photos } : {}) });
-      await this.postHistory();
-      return;
-    }
     // cr-verify — a re-test is driving the tab and writing the record: the turn waits for it.
     if (this.verifySession?.running) {
       await this.post({type:"inputRejected",text,images,toolMode:mode});
@@ -10291,6 +10283,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.pendingSends++;
+    // REQ-STUDIO-MAS-AI-CONSENT — the send holds its slot while the dialog is open, and a refusal hands the words back.
+    // A build that does not ask (the direct download) reaches its first await exactly as before.
+    if (aiConsentRequired() && !await ensureAiConsent()) {
+      this.pendingSends--;
+      const photos = (attachments ?? []).map(id => ({ id, name: this.imageStaging?.name(id) ?? "사진" }));
+      await this.post({ type: "inputRejected", text, images, toolMode: mode, notice: AI_CONSENT_REFUSED, ...(photos.length ? { photos } : {}) });
+      await this.postHistory();
+      return;
+    }
     // CGP-CHAT-R-004 — decided before the first await so an approval binds to exactly this send. A planning turn
     // runs no tool, no app shortcut and no file write on any runtime; an approved turn is an ordinary turn.
     const plan = conversationOnly ? {planning:true,gate:PLANNING_GATE,ready:(_answer:string):PlanFirstView|null=>null} : this.beginPlanTurn(text);

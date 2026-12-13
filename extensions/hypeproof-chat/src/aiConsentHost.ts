@@ -21,7 +21,6 @@ export function registerAiConsent(context: vscode.ExtensionContext): void {
       }
     },
   });
-  context.subscriptions.push({ dispose: () => configureAiConsent(undefined) });
 }
 
 const WITHDRAW = "동의 거두기";
@@ -33,6 +32,6 @@ export async function reviewAiConsent(): Promise<void> {
   if (picked?.title === AI_CONSENT_POLICY) await openPolicy();
   if (picked?.title === WITHDRAW) {
     await withdrawAiConsent();
-    void vscode.window.showInformationMessage("동의를 거뒀어요. 다시 동의할 때까지 AI에 아무것도 보내지 않아요.");
+    void vscode.window.showInformationMessage("동의를 거뒀어요. 다시 동의할 때까지 글·사진·음성을 AI에 보내지 않아요. 문제 신고는 보낼 때마다 따로 물어봐요.");
   }
 }

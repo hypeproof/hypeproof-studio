@@ -5,7 +5,7 @@
  * Two layers, both no-ops on `direct`:
  *   `ensureAiConsent()`  an action the person took asks here first, so a refusal can keep what they typed.
  *   `assertAiConsent()`  the last door, in the function that sends. It never asks; it refuses.
- * `test/mas-ai-consent.test.mjs` scans the source for AI routes and fails when one has no last door.
+ * `test/mas-ai-consent.smoke.mjs` scans the source for AI routes and fails when one has no last door.
  */
 import { masDistribution } from "./distribution.ts";
 
@@ -17,8 +17,8 @@ export const AI_CONSENT_POLICY_URL = "https://hypeproof-ai.xyz/privacy-policy#ai
 
 /** The published privacy policy's list for Studio on a computer. Say only what that page says. */
 export const AI_PROVIDERS: ReadonlyArray<{ name: string; use: string }> = [
-  { name: "Anthropic (Claude)", use: "모든 AI 답변을 만들어요." },
-  { name: "TypeSafe (Jev)", use: "어떤 모델과 질문을 쓸지 고를 때 최근 메시지 일부를 봐요." },
+  { name: "Anthropic (Claude)", use: "AI 답변을 만들 때 항상 써요." },
+  { name: "TypeSafe (Jev)", use: "어떤 모델과 질문을 쓸지 고를 때 최근 메시지 일부를, 문제 신고를 분류할 때 신고 설명을 봐요." },
   { name: "OpenAI", use: "일부 답변 모델, 음성 받아쓰기, 이미지 편집을 쓸 때 보낸 글·음성·이미지를 받아요." },
   { name: "Google (Gemini), Z.ai (GLM)", use: "여러 모델을 비교하는 연습에서 직접 골랐을 때만 받아요." },
 ];
@@ -36,7 +36,7 @@ export function aiConsentDetail(): string {
   return [
     "보낸 글과 답에 필요한 최근 대화, 붙인 파일과 이미지, 받아쓰기 음성을 HypeProof 서버를 거쳐 아래 AI 제공자에게 보내요. 제공자는 답을 만드는 데만 써요.",
     "", providerLines(), "",
-    "동의하지 않으면 아무것도 보내지 않고 AI 답변은 받을 수 없어요. 시작 화면의 ‘AI 제공자와 동의 보기’에서 다시 보거나 동의를 거둘 수 있어요.",
+    "동의하지 않으면 위 내용을 보내지 않고, AI 답변은 받을 수 없어요. 문제 신고는 보낼 때마다 따로 물어봐요. 시작 화면의 ‘AI 제공자와 동의 보기’에서 다시 보거나 동의를 거둘 수 있어요.",
   ].join("\n");
 }
 
