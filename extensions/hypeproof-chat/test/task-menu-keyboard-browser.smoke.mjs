@@ -120,7 +120,8 @@ async function personal() {
   f = await focused();
   expect(f.open && f.item === 0, `ArrowDown on the toggle did not open the menu on its first item (${JSON.stringify(f)})`);
   expect(f.ax.role === 'menuitem' && f.ax.name === '옮기기: 그림 연습' && !f.ax.disabled, `the first item announces ${JSON.stringify(f.ax)}`);
-  for (const [key, want] of [['ArrowDown', 1], ['ArrowDown', 2], ['ArrowDown', 0], ['ArrowUp', 2], ['Home', 0], ['End', 2], ['ArrowUp', 1]]) {
+  // Three destinations and the delete item: four stops.
+  for (const [key, want] of [['ArrowDown', 1], ['ArrowDown', 2], ['ArrowDown', 3], ['ArrowDown', 0], ['ArrowUp', 3], ['Home', 0], ['End', 3], ['ArrowUp', 2]]) {
     await press(key);
     f = await focused();
     expect(f.open && f.item === want, `${key} put focus on item ${f.item}, want ${want}`);
@@ -137,9 +138,16 @@ async function personal() {
   await b.evaluate(`document.querySelector('.tw-task-menu-toggle').focus()`);
   await press('ArrowDown'); await press('End');
   expect((await focused()).sent.length === 0, 'a taskMove was posted before any item was chosen');
+  // The last stop is 삭제: t1 has messages, so Enter asks first and posts no taskDelete.
+  f = await focused();
+  expect(f.ax.role === 'menuitem' && f.ax.name === '삭제', `the last item announces ${JSON.stringify(f.ax)}, want 삭제`);
+  await press('Enter');
+  expect(await b.evaluate(`window.sent.filter((m) => m.type === 'taskDelete').length === 0 && [...document.querySelectorAll('.tw-task-menu-panel [role="menuitem"]')].some((e) => e.textContent === '삭제 확인')`), 'Enter on 삭제 did not stop at a confirmation step');
+  await press('Escape');
+  await press('ArrowDown'); await press('End'); await press('ArrowUp');
   await press('Enter');
   f = await focused();
-  expect(JSON.stringify(f.sent) === JSON.stringify([{ id: 't1', destination: 'ref-d' }]), `Enter on the last item posted ${JSON.stringify(f.sent)}, want one taskMove of t1 to ref-d`);
+  expect(JSON.stringify(f.sent) === JSON.stringify([{ id: 't1', destination: 'ref-d' }]), `Enter on the third destination posted ${JSON.stringify(f.sent)}, want one taskMove of t1 to ref-d`);
   expect(!f.open, 'the menu stayed open after a move was chosen');
   return failures;
 }
@@ -158,10 +166,11 @@ async function classTask(breakDom = '') {
   expect(f.ax.disabled, 'the browser does not report the move item as disabled');
   expect(f.ax.description === CLASS_REASON, `the move item's accessible description is "${f.ax.description}", want the reason`);
   expect(f.reasonShown, 'the reason is not drawn while the move item has focus');
-  for (const key of ['ArrowDown', 'ArrowUp', 'Home', 'End']) {
+  // The disabled move item and 삭제: two stops, wrapping.
+  for (const [key, want] of [['ArrowDown', 1], ['ArrowDown', 0], ['ArrowUp', 1], ['Home', 0], ['End', 1], ['Home', 0]]) {
     await press(key);
     f = await focused();
-    expect(f.open && f.item === 0, `${key} moved focus off the only item (${JSON.stringify(f)})`);
+    expect(f.open && f.item === want, `${key} put focus on item ${f.item}, want ${want} (${JSON.stringify(f)})`);
   }
   await press('Enter'); await press(' ');
   f = await focused();

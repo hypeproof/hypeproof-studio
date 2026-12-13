@@ -152,7 +152,7 @@ function check(results) {
     expect(r.toggles === 2, `${r.where}: ${r.toggles} task menu toggles, want one per task`);
     expect(r.docScroll <= r.vw + 0.5, `${r.where}: the page scrolls horizontally (${r.docScroll} > clientWidth ${r.vw})`);
     for (const o of r.overflow ?? []) expect(false, `${r.where}: ${o}`);
-    const want = r.seat === 'personal' ? 4 : 3; // two toggles + destinations, or + the one disabled item
+    const want = r.seat === 'personal' ? 5 : 4; // two toggles + destinations + 삭제, or + the one disabled item + 삭제
     expect((r.controls ?? []).length === want, `${r.where}: ${(r.controls ?? []).length} buttons measured, want ${want}`);
     for (const c of r.controls ?? []) expect(c.w >= 43.5 && c.h >= 43.5, `${r.where}: ${c.name} target is ${Math.round(c.w)}x${Math.round(c.h)}px, under 44`);
     expect((r.texts ?? []).length >= 2, `${r.where}: only ${(r.texts ?? []).length} text elements measured`);
