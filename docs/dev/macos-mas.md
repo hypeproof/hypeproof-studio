@@ -57,15 +57,24 @@ entitlement or increase the existing Service limits. `npm run test:mas-distribut
 A full source build can stamp the same key with `HPS_DISTRIBUTION=mas` in
 `scripts/apply-product-overrides.sh`; `direct` or unset removes it, any other value is rejected.
 
-### Known gaps
+### VS Code core under App Sandbox
 
-All of these are in VS Code core and need a core patch. The first one blocks `upload`.
+`scripts/patches/core/hps-mas-sandbox.patch` (REQ-STUDIO-MAS-CORE) changes the store edition
+only. The direct download runs the same code and keeps VS Code's behavior.
 
-- Every start shows "Unable to resolve your shell environment": VS Code starts the login shell
-  to read its variables, and the app cannot start itself again that way under App Sandbox.
-- A folder the learner picked is not readable after a relaunch: that needs security-scoped
-  bookmarks in VS Code core.
-- The terminal panel and "Install from VSIX" are still in VS Code core.
+- The login shell is not started to read its variables. Before the patch every start showed
+  "Unable to resolve your shell environment".
+- A folder picked in the open panel stays usable after a relaunch. The main process keeps the
+  panel's security-scoped bookmark in `hpsFolderAccess.json` in the user data folder and starts
+  access before the first window opens. The extension host and its child processes get the same
+  access.
+- No terminal and no extension install. An extension that did not come with the app stays off.
+
+The patch is part of the Mac base key, so it ships with the next full base build. A release made
+before that still shows the notification, and `upload` refuses it.
+
+Known limits: a folder opened by drag and drop or from Finder, and a file saved outside an opened
+folder, must be opened again after a relaunch.
 
 ## What `scripts/release/macos-sign-mas.py release` does
 
