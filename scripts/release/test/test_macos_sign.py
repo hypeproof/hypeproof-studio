@@ -480,4 +480,5 @@ if __name__ == "__main__":
         return getattr(_module, name)
     MasSigningControls = _controls("test_macos_sign_mas", "MasSigningControls")
     MasPrepareControls = _controls("test_mas_prepare", "MasPrepareControls")
+    MasStoreLaneControls = _controls("test_mas_store_lane", "MasStoreLaneControls")
     unittest.main(verbosity=2)

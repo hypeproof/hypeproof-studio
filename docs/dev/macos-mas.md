@@ -121,8 +121,8 @@ signer does not read `mas/`.
 ## Tests
 
 `python3 scripts/release/test/test_macos_sign.py` runs both signers' controls with mocked
-Apple tools and the `mas-prepare.py` controls (the pr-ci step runs this file).
-`test_macos_sign_mas.py` and `test_mas_prepare.py` can also run alone.
+Apple tools, plus the `mas-prepare.py` and `mas-store-lane.py` controls (the pr-ci step
+runs this file). The three `test_mas*`/`test_macos_sign_mas.py` files can also run alone.
 
 ## Verify protected CI inputs
 
