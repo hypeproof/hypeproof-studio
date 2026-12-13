@@ -85,6 +85,7 @@ import { ModelControl } from './ModelControl';
 import { ChatPreferences } from './ChatPreferences';
 import { MemorySettingsList } from './MemorySettingsList';
 import { TendenciesSettings } from './TendenciesSettings';
+import { MemoryRecallSettings } from './MemoryRecallSettings';
 import { ShortcutSheet, useShortcutSheetKey } from './ShortcutSheet';
 import { useChatKeys } from './chatKeys';
 import { NicknameSetting } from './NicknameSetting';
@@ -3018,6 +3019,8 @@ export function ChatPanel(props: Props) {
         {preferencesOpen && <MemorySettingsList onOpenTask={taskId => { setPreferencesOpen(false); setPreferencesUsage(false); postToHost({ type: 'taskSelect', id: taskId }); }} />}
         {/* REQ-0647 — 'Studio가 배운 나의 대화 방식': see, correct, pause and erase response tendencies; nothing without an account. */}
         {preferencesOpen && <TendenciesSettings />}
+        {/* REQ-0721..0727 — 'Studio가 기억하는 나': see what Studio remembers, delete one or all, pause; nothing without an account. */}
+        {preferencesOpen && <MemoryRecallSettings />}
         {/* CGP-KNOW-R-028 — the open task's two memory switches (host-computed; absent without the store or in a temporary task). */}
         {config.taskMemory && <TaskMemorySwitches view={config.taskMemory} post={postToHost} />}
         {config.learnerNickname && <NicknameSetting key={config.activity?.id ?? ''} saved={config.learnerNickname.value} post={postToHost} />}

@@ -133,7 +133,7 @@ export class AccountSession {
     if (!record(body) || typeof body.access_token !== 'string' || typeof body.refresh_token !== 'string' || typeof body.session_id !== 'string' || !Number.isFinite(body.expires_in) || body.expires_in <= 0) throw new AccountError('invalid_response', friendly('invalid_response'));
     return { service: this.options.service, accessToken: body.access_token, refreshToken: body.refresh_token, sessionId: body.session_id, expiresAt: this.now() + body.expires_in * 1000 };
   }
-  private async call(path: string, body?: unknown, token?: string, freeCredential?: string, method?: 'GET'|'POST'|'PATCH'|'DELETE', signal?: AbortSignal): Promise<{ status: number; body: any }> {
+  private async call(path: string, body?: unknown, token?: string, freeCredential?: string, method?: 'GET'|'POST'|'PATCH'|'PUT'|'DELETE', signal?: AbortSignal): Promise<{ status: number; body: any }> {
     if (masDistribution() && /^\/me\/passes\/[^/]+\/activate$/.test(path)) throw new AccountError('distribution', MAS_REFUSAL.purchase);
     try {
       const r = await this.request(this.options.service.replace(/\/+$/, '') + path, {
@@ -267,6 +267,21 @@ export class AccountSession {
   async tendenciesRequest(method: 'GET' | 'PATCH' | 'DELETE', body?: unknown): Promise<any> {
     const token = await this.accessToken(); if (!token) throw new AccountError('unauthorized', friendly('unauthorized'));
     try { return (await this.call('/me/tendencies', body, token, undefined, method)).body; }
+    catch (e) {
+      if (e instanceof AccountError && /^(account_(suspended|deleted|session_revoked)|session_revoked|unauthorized|invalid_token|authentication_required|http_401)$/.test(e.code)) {
+        await this.exclusive(async () => { const b = await this.read(); if (b?.accessToken === token) await this.forget(b, e.message); });
+      }
+      throw e;
+    }
+  }
+  /**
+   * REQ-0721..0726 — what Studio remembers (/me/memory) with the account session: GET to list, DELETE to erase one item
+   * or all, PUT /settings to pause. Called only after the person opened or pressed the settings view.
+   */
+  async memoryRequest(method: 'GET' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<any> {
+    if (!/^(|\/|\/settings|\/items\/[A-Za-z0-9%._~-]+)$/.test(path)) throw new Error('Invalid memory route');
+    const token = await this.accessToken(); if (!token) throw new AccountError('unauthorized', friendly('unauthorized'));
+    try { return (await this.call(`/me/memory${path === '/' ? '' : path}`, body, token, undefined, method)).body; }
     catch (e) {
       if (e instanceof AccountError && /^(account_(suspended|deleted|session_revoked)|session_revoked|unauthorized|invalid_token|authentication_required|http_401)$/.test(e.code)) {
         await this.exclusive(async () => { const b = await this.read(); if (b?.accessToken === token) await this.forget(b, e.message); });

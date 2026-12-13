@@ -28,6 +28,7 @@ import { captureShowPage } from "./showWhatIMade";
 import { runWorkExport } from "./workExportHost";
 import { heldSecretValues } from "./workExport";
 import { runTendencies } from "./tendenciesClient";
+import { runMemory } from "./memoryClient";
 import { DATA_DELETION_COPY,dataDeletionOffered, readDeletionRequest, sendDeletionRequest } from "./dataDeletionRequest";
 import { ACCOUNT_SECRET_KEY } from "./accountSession";
 import { CREDENTIAL_KEY as CLASSROOM_OPS_CREDENTIAL_KEY } from "./classroomOpsHost";
@@ -9468,6 +9469,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "activityTrashRequest": await this.postActivityTrash(); return;
       case "activityTrashAction": await this.runActivityTrashAction(msg); return;
       case "activityMemoryRequest": await this.postActivityMemory(); return;
+      case "memory": void this.handleMemory(msg.requestId, msg.action, msg.itemId); return;
       case "tendencies": void this.handleTendencies(msg.requestId, msg.action, msg.patch); return;
       case "memoryWriteUndo": await this.runMemoryWriteUndo(msg); return;
       case "taskMemorySet": await this.setTaskMemory(msg); return;
@@ -12034,6 +12036,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       ? await runTendencies((method, body) => accounts.tendenciesRequest(method, body), action, patch)
       : { state: "unavailable" };
     void this.post({ type: "tendenciesState", requestId, action, reply });
+  }
+
+  /**
+   * REQ-0721..0727 — list, delete one, delete all or pause what Studio remembers, with the account session. The
+   * answer is drawn and dropped: nothing from it or the request is stored on disk or logged. A seat without an
+   * account gets `unavailable`, and the webview draws nothing.
+   */
+  private async handleMemory(requestId: string, action: import("./memoryClient").MemoryAction, itemId: unknown): Promise<void> {
+    const accounts = this.reflectionAccounts;
+    const reply: import("./memoryClient").MemoryReply = accounts && typeof requestId === "string" && ["load", "deleteItem", "deleteAll", "pause", "resume"].includes(action)
+      ? await runMemory((method, path, body) => accounts.memoryRequest(method, path, body), action, typeof itemId === "string" ? itemId : undefined)
+      : { state: "unavailable" };
+    void this.post({ type: "memoryRecallState", requestId, action, reply });
   }
 
   private dataDeletionSending = false;
