@@ -576,9 +576,12 @@ for (const [phase, step] of MOVE_FAULTS) {
 test('actual host deletes a listed task, answers the request, and opens another when the open one goes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'task-delete-'));
   try {
-    const f = await createTaskHarness(root);
+    let f;
+    f = await createTaskHarness(root, message => {
+      if (message.type === 'activityFreeze' && message.nonce) void f.handle(f.scoped({ type: 'saveActivityDraft', nonce: message.nonce, draft: { text: '', images: [], queued: null } }));
+    });
     const first = f.store.getView().activeTaskId;
-    const other = (await f.store.create('둘째 작업', { taskId: first, revision: f.store.getView().revision })).activeTaskId;
+    const other =(await f.store.create('둘째 작업', { taskId: first, revision: f.store.getView().revision })).activeTaskId;
     await f.store.select(first, { taskId: other, revision: f.store.getView().revision });
     const answered = requestId => f.posts.findLast(message => message.type === 'taskDeleteResult' && message.requestId === requestId);
     // A listed task other than the open one goes; the open one stays open.
