@@ -1,0 +1,88 @@
+# Throwaway proof run of the secret-free `prepare` job; this branch is never merged.
+name: tmp-mas-flow-probe
+on:
+  push:
+    branches: [tmp/mas-flow-probe-20261214]
+permissions:
+  contents: write # read the draft rc asset
+  actions: read
+jobs:
+  prepare:
+    if: github.repository == 'hypeproof/hypeproof-studio'
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0 # the release tag's commit, for the receipt check
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.1"
+
+      - name: Resolve the release
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v2026.1213.0-rc.1
+          UPLOAD: false
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::not a Studio release tag"; exit 1; }
+          if [[ "$UPLOAD" == true && "$TAG" == *-rc.* ]]; then echo "::error::only a stable release is uploaded"; exit 1; fi
+          version="${TAG#v}"
+          { echo "sha=$(git rev-parse "refs/tags/$TAG^{commit}")"; echo "version=${version%-rc.*}"; } >> "$GITHUB_OUTPUT"
+
+      - name: Download the release app and check its signing receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v2026.1213.0-rc.1
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/release" "$RUNNER_TEMP/mas"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/release" \
+            -p HypeProof-Studio-darwin-arm64.zip -p HypeProof-Studio-darwin-arm64.signing.json
+          ditto -xk "$RUNNER_TEMP/release/HypeProof-Studio-darwin-arm64.zip" "$RUNNER_TEMP/mas"
+          node scripts/release/macos-signing-receipt.mjs "$RUNNER_TEMP/release" \
+            "${{ steps.source.outputs.sha }}" "${{ steps.source.outputs.version }}" "$RUNNER_TEMP/mas/HypeProof Studio.app"
+
+      - name: Put this branch's extension into the release app
+        env:
+          GH_TOKEN: ${{ secrets.HYPEPROOF_READ_TOKEN }}
+          HPS_VERSION: ${{ steps.source.outputs.version }}
+        run: bash scripts/repack-mac.sh --base "$RUNNER_TEMP/mas/HypeProof Studio.app" --out "$RUNNER_TEMP/mas"
+
+      - name: Prepare the MAS app
+        run: |
+          set -euo pipefail
+          url="$(jq -r '"https://github.com/\(.repository)/releases/download/\(.tag)/\(.asset)"' config/mas-runtime.json)"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/electron-mas.zip" "$url"
+          python3 scripts/release/mas-prepare.py --app "$RUNNER_TEMP/mas/HypeProof Studio.app" \
+            --runtime-zip "$RUNNER_TEMP/electron-mas.zip" --source-sha "$GITHUB_SHA" \
+            --build-number "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --receipt "$RUNNER_TEMP/mas/mas-prepare.json"
+          node scripts/check-mac-checksums.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app"
+          # tar keeps the framework symlinks and modes that the artifact zip drops.
+
+      - name: Start it under App Sandbox
+        env:
+          UPLOAD: false
+        run: |
+          set -euo pipefail
+          args=()
+          # A package that will be uploaded must also start without an error notification.
+          if [[ "$UPLOAD" == true ]]; then args+=(--require-clean); fi
+          node scripts/release/mas-flow-probe.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app" "$RUNNER_TEMP/mas-smoke" ${args[@]+"${args[@]}"}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-mas-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mas-smoke/
+            ${{ runner.temp }}/mas/mas-prepare.json
+          if-no-files-found: warn
+          retention-days: 14
