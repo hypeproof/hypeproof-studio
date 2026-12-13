@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Controls for mas-prepare.py on a small fixture bundle and runtime archive.
+
+The fixture is not an Electron app: this proves the preparation rules and refusals,
+not a sandboxed launch. Run directly, or through test_macos_sign.py (the pr-ci step).
+"""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import plistlib
+import stat
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("mas_prepare", HERE.parent / "mas-prepare.py")
+prepare = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(prepare)
+SOURCE = "1" * 40
+ELECTRON = "39.8.7"
+PATCHED = 'x:v8(process.platform,process.mas)?a=N(b8(),y8(r,n,o)):a=N(t,"s")'
+
+
+def snapshot(root):
+    """Every path with its type, mode and content, to prove a refusal changed nothing."""
+    found = {}
+    for path in sorted(root.rglob("*")):
+        key = str(path.relative_to(root))
+        if path.is_symlink():
+            found[key] = "link " + os.readlink(path)
+        else:
+            found[key] = (path.stat().st_mode, None if path.is_dir() else path.read_bytes())
+    return found
+
+
+class MasPrepareControls(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.app = self.root / "HypeProof Studio.app"
+        self.info = {"CFBundleIdentifier": "ai.hypeproof.studio", "CFBundleShortVersionString": "2026.1213.0",
+                     "CFBundleVersion": "1.116.08327", "CFBundleHelpBookName": "VS Code HelpBook",
+                     "NSCameraUsageDescription": "This app needs access to the camera"}
+        self.product = {"commit": SOURCE, "nameShort": "HypeProof Studio", "checksums": {"a": "b"},
+                        "extensionsGallery": {"serviceUrl": "https://open-vsx.org"},
+                        "tunnelApplicationName": "hypeproof-studio-tunnel", "tunnelApplicationConfig": {}}
+        self.put("Contents/Info.plist", plistlib.dumps(self.info))
+        self.put("Contents/Resources/app/product.json", json.dumps(self.product).encode())
+        self.put("Contents/Resources/app/out/main.js", PATCHED.encode())
+        self.framework(self.app / "Contents/Frameworks", b"darwin")
+        self.put("Contents/MacOS/HypeProof Studio", b"darwin", 0o755)
+        for helper in prepare.HELPERS:
+            self.put(f"Contents/Frameworks/HypeProof Studio Helper{helper}.app/Contents/MacOS/HypeProof Studio Helper{helper}", b"darwin", 0o755)
+        for name in prepare.DARWIN_ONLY_FRAMEWORKS:
+            self.put(f"Contents/Frameworks/{name}/Versions/A/code", b"darwin")
+        for name in ("hypeproof-studio", "hypeproof-studio-tunnel"):
+            self.put(f"Contents/Resources/app/bin/{name}", b"cli", 0o755)
+        for name in (*prepare.REMOVED_EXTENSIONS, "markdown-basics"):
+            self.extension(name)
+        self.extension("hypeproof-chat")
+        self.put("Contents/Resources/app/extensions/hypeproof-chat/dist/extension.js", b'k="hpsDistribution"')
+        self.put("Contents/Resources/app/extensions/hypeproof-chat/dist/vendor/node_modules/sdk.mjs", b"sdk")
+        self.put("Contents/_CodeSignature/CodeResources", b"old seal")
+        self.archive = self.root / "electron-mas.zip"
+        self.write_runtime()
+        self.receipt = self.root / "mas-prepare.json"
+
+    def put(self, relative, data, mode=0o644):
+        path = self.app / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(mode)
+
+    def extension(self, name, **extra):
+        self.put(f"Contents/Resources/app/extensions/{name}/package.json", json.dumps({"name": name, **extra}).encode())
+
+    def framework(self, frameworks, body, version=ELECTRON):
+        base = frameworks / "Electron Framework.framework"
+        (base / "Versions/A/Resources").mkdir(parents=True)
+        (base / "Versions/A/Electron Framework").write_bytes(body)
+        (base / "Versions/A/Resources/Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion": version}))
+        (base / "Versions/Current").symlink_to("A")
+        for name in ("Electron Framework", "Resources"):
+            (base / name).symlink_to(f"Versions/Current/{name}")
+
+    def write_runtime(self, version=ELECTRON, extra=()):
+        source = self.root / f"runtime-{len(list(self.root.glob('runtime-*')))}"
+        frameworks = source / "Electron.app/Contents/Frameworks"
+        self.framework(frameworks, b"mas", version)
+        executables = [source / "Electron.app/Contents/MacOS/Electron"] + [
+            frameworks / f"Electron Helper{h}.app/Contents/MacOS/Electron Helper{h}" for h in prepare.HELPERS]
+        for path in executables:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"mas")
+            path.chmod(0o755)
+        with zipfile.ZipFile(self.archive, "w") as out:
+            for path in sorted(source.rglob("*")):
+                if path.is_dir() and not path.is_symlink():
+                    continue
+                entry = zipfile.ZipInfo(str(path.relative_to(source)))
+                entry.external_attr = path.lstat().st_mode << 16
+                out.writestr(entry, os.readlink(path) if path.is_symlink() else path.read_bytes())
+            for name, mode, data in extra:
+                entry = zipfile.ZipInfo(name)
+                entry.external_attr = mode << 16
+                out.writestr(entry, data)
+        self.pin = self.root / "pin.json"
+        self.pin.write_text(json.dumps({"electron": ELECTRON, "asset": "electron-mas.zip",
+                                        "sha256": hashlib.sha256(self.archive.read_bytes()).hexdigest()}))
+
+    def run_prepare(self, **change):
+        values = {"app": self.app, "runtime-zip": self.archive, "runtime-pin": self.pin, "source-sha": SOURCE,
+                  "build-number": "12.1", "receipt": self.receipt, **{k.replace("_", "-"): v for k, v in change.items()}}
+        argv = ["mas-prepare.py"] + [str(part) for key, value in values.items() for part in (f"--{key}", value)]
+        errors = io.StringIO()
+        with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+            return prepare.main(), errors.getvalue()
+
+    def refused(self, reason, **change):
+        before = snapshot(self.app)
+        code, message = self.run_prepare(**change)
+        self.assertEqual(code, 1)
+        self.assertIn(reason, message)
+        self.assertEqual(snapshot(self.app), before, "a refusal must not change the app")
+        self.assertFalse(self.receipt.exists())
+
+    def test_prepares_the_mas_scope(self):
+        self.assertEqual(self.run_prepare(), (0, ""))
+        frameworks = self.app / "Contents/Frameworks"
+        runtime = frameworks / "Electron Framework.framework"
+        self.assertEqual((runtime / "Electron Framework").read_bytes(), b"mas")
+        self.assertEqual(os.readlink(runtime / "Versions/Current"), "A")
+        for path in [self.app / "Contents/MacOS/HypeProof Studio"] + [
+                frameworks / f"HypeProof Studio Helper{h}.app/Contents/MacOS/HypeProof Studio Helper{h}" for h in prepare.HELPERS]:
+            self.assertEqual(path.read_bytes(), b"mas")
+            self.assertTrue(path.stat().st_mode & stat.S_IXUSR)
+        for name in prepare.DARWIN_ONLY_FRAMEWORKS:
+            self.assertFalse((frameworks / name).exists())
+        resources = self.app / "Contents/Resources/app"
+        self.assertEqual({p.name for p in (resources / "extensions").iterdir()}, {"hypeproof-chat", "markdown-basics"})
+        self.assertFalse((resources / "bin").exists())
+        self.assertFalse((resources / "extensions/hypeproof-chat/dist/vendor").exists())
+        self.assertFalse((self.app / "Contents/_CodeSignature").exists())
+        product = json.loads((resources / "product.json").read_text())
+        self.assertEqual(product, {"commit": SOURCE, "nameShort": "HypeProof Studio", "checksums": {"a": "b"},
+                                   "hpsDistribution": "mas"})
+        info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
+        self.assertEqual((info["CFBundleShortVersionString"], info["CFBundleVersion"]), ("2026.1213.0", "12.1"))
+        self.assertIs(info["ITSAppUsesNonExemptEncryption"], False)
+        self.assertNotIn("CFBundleHelpBookName", info)
+        self.assertFalse([k for k, v in info.items() if k.endswith("UsageDescription") and "This app needs" in v])
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual((receipt["source_sha"], receipt["build_number"], receipt["signed"]), (SOURCE, "12.1", False))
+
+    def test_refuses_an_app_it_cannot_vouch_for(self):
+        self.refused("source stamp mismatch", source_sha="2" * 40)
+        self.refused("build number", build_number="0.1")
+        self.refused("build number", build_number="1.2.3.4")
+        for version in ("2026.1213.0-rc.1", "1.2.3.4"):
+            self.put("Contents/Info.plist", plistlib.dumps({**self.info, "CFBundleShortVersionString": version}))
+            self.refused("three integers")
+        self.put("Contents/Info.plist", plistlib.dumps(self.info))
+        self.put("Contents/Resources/app/out/main.js", b"a=N(t,`${n}-${o}.sock`)")
+        self.refused("#4704")
+        self.put("Contents/Resources/app/out/main.js", PATCHED.encode())
+        self.put("Contents/Resources/app/extensions/hypeproof-chat/dist/extension.js", b"older extension")
+        self.refused("#4712")
+
+    def test_refuses_the_wrong_runtime(self):
+        self.archive.write_bytes(self.archive.read_bytes() + b"tampered")
+        self.refused("does not match the pinned")
+        self.write_runtime(version="40.0.0")
+        self.refused("different Electron version")
+        for name, mode, data in [("../outside", 0o100644, b"x"), ("Electron.app/link", 0o120777, b"../../outside")]:
+            self.write_runtime(extra=[(name, mode, data)])
+            self.refused("escapes")
+        self.write_runtime()
+        plist = self.app / "Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/Info.plist"
+        plist.write_bytes(plistlib.dumps({"CFBundleVersion": "40.0.0"}))
+        self.refused("not built on Electron")
+
+    def test_refuses_a_kept_extension_that_needs_a_removed_one(self):
+        self.extension("new-feature", extensionDependencies=["vscode.git"])
+        self.refused("new-feature depends on removed vscode.git")
+
+    def test_matches_the_signer_preflight(self):
+        signer_spec = importlib.util.spec_from_file_location("macos_sign_mas", HERE.parent / "macos-sign-mas.py")
+        signer = importlib.util.module_from_spec(signer_spec)
+        signer_spec.loader.exec_module(signer)
+        wanted = type("Args", (), {"source_sha": SOURCE})
+        with self.assertRaises(signer.SigningError):
+            signer.check_bundle(self.app, wanted)
+        self.assertEqual(self.run_prepare(), (0, ""))
+        signer.check_bundle(self.app, wanted)
+
+
+if __name__ == "__main__":
+    unittest.main()

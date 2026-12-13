@@ -472,9 +472,13 @@ class SigningControls(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    # pr-ci runs only this file, so it also runs the Mac App Store signer controls.
-    _mas = importlib.util.spec_from_file_location("test_macos_sign_mas", Path(__file__).with_name("test_macos_sign_mas.py"))
-    _mas_module = importlib.util.module_from_spec(_mas)
-    _mas.loader.exec_module(_mas_module)
-    MasSigningControls = _mas_module.MasSigningControls
+    # pr-ci runs only this file, so it also runs the Mac App Store controls.
+    def _controls(module, name):
+        _spec = importlib.util.spec_from_file_location(module, Path(__file__).with_name(f"{module}.py"))
+        _module = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_module)
+        return getattr(_module, name)
+    MasSigningControls = _controls("test_macos_sign_mas", "MasSigningControls")
+    MasPrepareControls = _controls("test_mas_prepare", "MasPrepareControls")
+    MasStoreLaneControls = _controls("test_mas_store_lane", "MasStoreLaneControls")
     unittest.main(verbosity=2)
