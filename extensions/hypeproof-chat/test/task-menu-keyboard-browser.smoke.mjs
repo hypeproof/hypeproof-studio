@@ -9,6 +9,8 @@
 //   - class: the one move item is reached by ArrowDown, keeps focus under every arrow key, and the browser's own
 //     accessibility tree reports it as a focusable, disabled menuitem whose description is the reason; the reason
 //     is drawn on screen while the item has focus; Enter and Space post nothing; Escape returns to the toggle.
+//   - TC-0865: with three sessions, 삭제 by mouse on the empty one (no confirmation) or on one with messages
+//     (after 삭제 확인, sent once) and the host's answer leave two in 최근 작업; 취소 sends nothing and keeps three.
 // task-menu-computed.smoke.mjs measures the same menu's 44px rows, 14px text and focus ring.
 // Self-test: the class checks are rerun after the DOM is broken three ways (no aria-describedby, `disabled`
 // instead of aria-disabled, the reason hidden); each must be caught. Without a headless Chromium this prints
@@ -54,11 +56,18 @@ const MOVES = {
   personal: { allowed: true, destinations: [{ ref: 'ref-b', name: '그림 연습' }, { ref: 'ref-c', name: '홈페이지' }, { ref: 'ref-d', name: '발표 준비' }] },
   class: { allowed: false, reason: CLASS_REASON },
 };
+MOVES.delete = MOVES.personal;
+// TC-0865: three sessions in 최근 작업; one has two messages, one three, one is an empty 새 작업.
+const DELETE_TASKS = [
+  { id: 't1', title: '반 소개 페이지', createdAt: 1, updatedAt: 3, messageCount: 2 },
+  { id: 't2', title: '그림 연습 기록', createdAt: 1, updatedAt: 2, messageCount: 3 },
+  { id: 't3', title: '빈 새 작업', createdAt: 1, updatedAt: 1, messageCount: 0 },
+];
 const config = (seat) => ({
   proxyUrl: 'http://controlled.invalid/v1', model: 'sonnet', hasToken: true, coach: { name: '코치', personality: '', configured: true },
   profile: { profile_id: 'synthetic', display_name: '확인', activity_kind: 'personal', observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: '안녕하세요' }, model_selection: null, ux: UX },
   activity: { id: 'a-' + seat, name: '내 작업', kind: 'personal', workspace: '/synthetic', verified: true },
-  taskWorkspace: { scope: 's-' + seat, revision: 1, activeTaskId: 't1', sourceSelection: null, tasks: [
+  taskWorkspace: { scope: 's-' + seat, revision: 1, activeTaskId: 't1', sourceSelection: null, tasks: seat === 'delete' ? DELETE_TASKS : [
     { id: 't1', title: '반 소개 페이지', createdAt: 1, updatedAt: 2, messageCount: 2 },
     { id: 't2', title: '둘째 작업', createdAt: 1, updatedAt: 1, messageCount: 0 },
   ] },
@@ -181,6 +190,90 @@ async function classTask(breakDom = '') {
   return failures;
 }
 
+// TC-0865 — deleting from 최근 작업 in the real webview, by mouse. The host is played by the test: it answers a
+// taskDelete the way chatPanelProvider does (taskWorkspaceState without the task, then taskDeleteResult).
+async function click(selector, text) {
+  const rect = await b.evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((n) => ${JSON.stringify(text ?? null)} === null || n.textContent === ${JSON.stringify(text ?? null)});
+    if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height }; })()`);
+  if (!rect || !rect.w || !rect.h) return false;
+  for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await b.send('Input.dispatchMouseEvent', { type, x: rect.x, y: rect.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 });
+  await pause(120);
+  return true;
+}
+const rail = () => b.evaluate(`({ count: document.querySelectorAll('.tw-task').length,
+  titles: [...document.querySelectorAll('.tw-task .tw-task-title')].map((e) => e.textContent),
+  deletes: window.sent.filter((m) => m.type === 'taskDelete'),
+  confirming: [...document.querySelectorAll('.tw-task-menu-panel [role="menuitem"]')].some((e) => e.textContent === '삭제 확인'),
+  status: document.body.textContent.includes('작업을 삭제했어요.') })`);
+async function openMenuOf(title) { return click(`[aria-label="작업 메뉴: ${title}"]`); }
+async function hostDeletes(request, id) {
+  const view = { scope: 's-delete', revision: 2, activeTaskId: 't1', sourceSelection: null, tasks: DELETE_TASKS.filter((t) => t.id !== id) };
+  await b.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'taskWorkspaceState', view: ${JSON.stringify(view)} } }))`);
+  await b.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'taskDeleteResult', requestId: ${JSON.stringify(request.requestId)}, deleted: true } }))`);
+  await pause(200);
+}
+
+// Scenario review:29054:TC-0865:1
+// TC-0865
+async function tc_0865_empty_task_deleted_without_confirm_leaves_two_sessions() {
+  const failures = [];
+  const expect = (ok, msg) => { if (!ok) failures.push('tc_0865 empty: ' + msg); };
+  await openPage('delete');
+  let r = await rail();
+  expect(r.count === 3, `최근 작업 shows ${r.count} sessions before deleting, want 3`);
+  expect(await openMenuOf('빈 새 작업'), 'the ⋯ menu of 빈 새 작업 could not be clicked');
+  expect(await click('.tw-task-menu-panel [role="menuitem"]', '삭제'), '삭제 is not in the open ⋯ menu');
+  r = await rail();
+  expect(!r.confirming, 'an empty 새 작업 asked for confirmation');
+  expect(r.deletes.length === 1 && r.deletes[0].id === 't3', `삭제 posted ${JSON.stringify(r.deletes)}, want one taskDelete of t3`);
+  if (r.deletes.length) await hostDeletes(r.deletes[0], 't3');
+  r = await rail();
+  expect(r.count === 2, `최근 작업 shows ${r.count} sessions after deleting, want 2`);
+  expect(!r.titles.some((t) => t.includes('빈 새 작업')), `the deleted session is still listed: ${JSON.stringify(r.titles)}`);
+  expect(r.status, '작업을 삭제했어요. is not shown');
+  return failures;
+}
+
+// Scenario review:29054:TC-0865:2
+// TC-0865
+async function tc_0865_task_with_messages_deleted_after_confirm_leaves_two_sessions() {
+  const failures = [];
+  const expect = (ok, msg) => { if (!ok) failures.push('tc_0865 confirm: ' + msg); };
+  await openPage('delete');
+  expect((await rail()).count === 3, '최근 작업 does not start with 3 sessions');
+  expect(await openMenuOf('그림 연습 기록'), 'the ⋯ menu of 그림 연습 기록 could not be clicked');
+  expect(await click('.tw-task-menu-panel [role="menuitem"]', '삭제'), '삭제 is not in the open ⋯ menu');
+  let r = await rail();
+  expect(r.confirming && r.deletes.length === 0, `삭제 on a session with messages did not stop at 삭제 확인 (${JSON.stringify(r)})`);
+  expect(await click('.tw-task-menu-panel [role="menuitem"]', '삭제 확인'), '삭제 확인 could not be clicked');
+  // A second press while the host has not answered yet sends nothing more.
+  if (await openMenuOf('그림 연습 기록') && await click('.tw-task-menu-panel [role="menuitem"]', '삭제')) await click('.tw-task-menu-panel [role="menuitem"]', '삭제 확인');
+  r = await rail();
+  expect(r.deletes.length === 1 && r.deletes[0].id === 't2', `삭제 확인 posted ${JSON.stringify(r.deletes)}, want exactly one taskDelete of t2`);
+  if (r.deletes.length) await hostDeletes(r.deletes[0], 't2');
+  r = await rail();
+  expect(r.count === 2, `최근 작업 shows ${r.count} sessions after deleting, want 2`);
+  expect(!r.titles.some((t) => t.includes('그림 연습 기록')), `the deleted session is still listed: ${JSON.stringify(r.titles)}`);
+  return failures;
+}
+
+// Scenario review:29054:TC-0865:3
+// TC-0865
+async function tc_0865_cancel_keeps_three_sessions() {
+  const failures = [];
+  const expect = (ok, msg) => { if (!ok) failures.push('tc_0865 cancel: ' + msg); };
+  await openPage('delete');
+  expect(await openMenuOf('그림 연습 기록'), 'the ⋯ menu of 그림 연습 기록 could not be clicked');
+  expect(await click('.tw-task-menu-panel [role="menuitem"]', '삭제'), '삭제 is not in the open ⋯ menu');
+  expect((await rail()).confirming, '삭제 on a session with messages did not ask first');
+  expect(await click('.tw-task-menu-panel [role="menuitem"]', '취소'), '취소 could not be clicked');
+  await pause(200);
+  const r = await rail();
+  expect(r.deletes.length === 0, `취소 posted ${JSON.stringify(r.deletes)}, want no taskDelete`);
+  expect(r.count === 3 && r.titles.some((t) => t.includes('그림 연습 기록')), `최근 작업 shows ${r.count} sessions after 취소 (${JSON.stringify(r.titles)}), want 3`);
+  return failures;
+}
+
 const MUTANTS = {
   'the reason is not the description': `document.querySelector('.tw-task-menu-panel [aria-disabled]').removeAttribute('aria-describedby')`,
   'disabled instead of aria-disabled': `(() => { const e = document.querySelector('.tw-task-menu-panel [aria-disabled]'); e.removeAttribute('aria-disabled'); e.disabled = true; })()`,
@@ -196,6 +289,11 @@ try {
     if (caught.length === 0) failures.push(`self-test: "${label}" was not caught`);
     else console.log(`  self-test caught: ${label} (${caught.length}: ${caught[0]})`);
   }
+  for (const test of [tc_0865_empty_task_deleted_without_confirm_leaves_two_sessions, tc_0865_task_with_messages_deleted_after_confirm_leaves_two_sessions, tc_0865_cancel_keeps_three_sessions]) {
+    const caught = await test();
+    if (caught.length === 0) console.log(`  PASS ${test.name}`);
+    failures.push(...caught);
+  }
 } finally { await b.close(); server.close(); rmSync(temp, { recursive: true, force: true }); }
 if (failures.length) { console.error(failures.map((f) => '  FAIL ' + f).join('\n')); console.error(`task-menu-keyboard: ${failures.length} failed`); process.exit(1); }
-console.log('PASS task menu keyboard: arrows wrap, Home/End, Escape returns to the toggle, Tab closes, Enter moves once; the class item is a focusable, disabled menuitem described by its shown reason; Enter/Space send nothing; three broken DOMs caught');
+console.log('PASS task menu keyboard: arrows wrap, Home/End, Escape returns to the toggle, Tab closes, Enter moves once; the class item is a focusable, disabled menuitem described by its shown reason; Enter/Space send nothing; three broken DOMs caught; deleting one of three sessions leaves two in 최근 작업, 취소 keeps three');
