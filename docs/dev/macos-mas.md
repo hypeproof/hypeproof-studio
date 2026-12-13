@@ -97,8 +97,9 @@ into AI use (REQ-STUDIO-MAS-FREE-START).
    folder. Closing the panel claims nothing.
 3. The free seat is claimed and the chat opens in that folder. A folder picked while it is empty,
    and still the same and empty when the entry ends, is the seat's own, so Studio does not ask again
-   what the AI may do there. A choice already stored for the folder is never replaced. A folder that
-   has files asks once, without the sentences about programs and about another activity's folder.
+   what the AI may do there. This counts only once it is stored; a refused save asks. A choice
+   already stored for the folder is never replaced. A folder that has files asks once, without the
+   sentences about programs and about another activity's folder.
    The folder is used again every day without asking. The daily refill never opens the panel by itself.
 4. Every coach request goes to `POST /v1/chat/completions` with `x-hps-distribution: mas`. The
    Service answers a free seat on that route only with this header. Every other seat that needs the
