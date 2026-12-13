@@ -131,4 +131,6 @@ export const MAS_GATES = [
   "AccountSession.activate / resolvePass: no activation, renewal or cached pass credentials",
   "startPage / passPurchase: no automatic grant entry, saved-order polling, claim or reissue; saved orders retained",
   "workPower.nativePowerCommand → none (no caffeinate child)",
+  "aiConsent: every AI route refuses until the person agrees to the named providers",
+  "startPage: accountDelete and aiConsentReview are answered; the direct build ignores them",
 ] as const;

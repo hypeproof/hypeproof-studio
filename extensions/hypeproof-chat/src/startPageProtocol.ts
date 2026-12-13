@@ -25,6 +25,8 @@ export interface StartState {
   codeEntry?: false;
   /** MAS v1 does not offer activation of externally obtained passes. */
   accountActivation?: false;
+  /** REQ-STUDIO-MAS-AI-CONSENT, REQ-STUDIO-MAS-ACCOUNT-DELETION: present only in a Mac App Store build. */
+  aiConsent?: "agreed" | "needed";
   activities?: ActivitySummary[];
   legacyConnection?: boolean;
   legacyHistory?: boolean;
@@ -126,6 +128,8 @@ export type StartRequest =
   | { type: "startUpdateDismiss"; version: string }
   | { type: "accountSignIn" }
   | { type: "accountCancel" | "accountReopen" | "accountCopyLink" | "accountRefresh" | "accountSignOut" | "accountManage" }
+  /** Mac App Store build only; the host confirms in a native dialog before either one changes anything. */
+  | { type: "accountDelete" | "aiConsentReview" }
   | { type: "accountActivate"; passId: string }
   | { type: "exportLegacyHistory" }
   | { type: "selectActivity"; ref: string }

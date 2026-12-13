@@ -7,6 +7,8 @@ import { workPower } from "./workPower";
 import { registerActivityTrash } from "./activityTrashCommands";
 import { registerActivityMemory } from "./activityMemoryHost";
 import { confirmOutbound } from "./outboundConsentHost.ts";
+import { registerAiConsent } from "./aiConsentHost.ts";
+import { withdrawAiConsent } from "./aiConsent.ts";
 import { restoreInitialSurface } from "./initialSurface";
 export { resolveActivateBranch } from "./initialSurface";
 import { registerExternalSkillCommands } from './externalSkillCommands';
@@ -186,6 +188,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // REQ-STUDIO-MAS-DISTRIBUTION — first, before any gate reads it. product.json without the stamp is direct: no change.
   configureDistribution(readDistribution(vscode.env?.appRoot, file => fs.readFileSync(file, "utf8")));
   if (masDistribution()) void vscode.commands.executeCommand("setContext", MAS_CONTEXT_KEY, true);
+  registerAiConsent(context);
   // CGP-SHELL-R-035: first, while globalState still tells a fresh install from an updated profile.
   try { await recordWhatsNewBaseline(context.globalState, learnerNotes(LEARNER_RELEASE_NOTES)); }
   catch { console.warn('HypeProof: could not record the what\'s-new baseline.'); }
@@ -398,6 +401,8 @@ export async function activate(context: vscode.ExtensionContext) {
     lock: accountLock(context.globalStorageUri.fsPath),
     freeCredential: (): Promise<string | undefined> => startPage.freeSignInCredential(),
     invalidated: async sessionId => {
+      // The next person to sign in on this Mac answers for themselves.
+      if (masDistribution()) await withdrawAiConsent();
       mobileConversations?.invalidate();
       if (connections.current?.accountPass?.sessionId === sessionId) provider.opsRequestStop();
       if (await connections.forgetAccount(sessionId)) { provider.invalidateProfile(); void provider.refreshConfig(); }

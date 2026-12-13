@@ -1,4 +1,5 @@
 import { masDistribution, MAS_REFUSAL } from './distribution.ts';
+import { assertAiConsent } from './aiConsent.ts';
 import { randomBytes } from 'node:crypto';
 import { copyableSignInLink, copySignInLink, type SignInLinkState } from './signInLink.ts';
 
@@ -42,8 +43,8 @@ interface Options {
   freeCredential?(): PromiseLike<string | undefined>;
   fetch?: typeof fetch; now?: () => number;
 }
-/** A reflection turn waits on a model; a show-link upload carries about 2 MB plus the picture. */
-const timeoutFor = (path: string, body: unknown) => path === '/me/reflection/turns' ? 120_000 : path === '/me/show-links' && body !== undefined ? 60_000 : 12_000;
+/** A reflection turn waits on a model; a show-link upload carries about 2 MB plus the picture; an account deletion erases stored files first. */
+const timeoutFor = (path: string, body: unknown) => path === '/me/reflection/turns' ? 120_000 : (path === '/me/show-links' || path === '/me') && body !== undefined ? 60_000 : 12_000;
 /** REQ-STUDIO-SHOW-LINK: the only show-link routes this client calls (hypeproof-service routes/show-links.ts). */
 export const SHOW_LINK_ROUTE = /^\/me\/(?:show-links(?:\/[0-9a-f]{16}\/revoke)?|consents\/show-share)$/;
 const record = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -80,6 +81,15 @@ export const HANDOFF_SAME_ACCOUNT_MESSAGE = '이미 이 계정으로 로그인�
 export const HANDOFF_KEPT_MESSAGE = '지금 로그인한 계정을 그대로 쓸게요.';
 /** Asked once when the handoff names another account than the one signed in. True switches. */
 export type HandoffConfirm = (target: AccountIdentity, current: AccountIdentity | undefined) => PromiseLike<boolean>;
+export const ACCOUNT_DELETED = '계정을 삭제했어요. 이 Mac에 만든 파일과 대화 기록은 그대로 있어요.';
+export const ACCOUNT_DELETE_FAILED = '계정을 삭제하지 못했어요. 계정은 그대로 있어요. 잠시 뒤 다시 시도해 주세요.';
+export const ACCOUNT_DELETE_UNKNOWN = '계정이 삭제됐는지 확인하지 못했어요. 인터넷 연결을 확인하고 이용권 새로고침을 눌러 주세요. 로그인이 끝났다고 나오면 삭제된 거예요.';
+export const ACCOUNT_DELETE_SESSION_OVER = '이 Mac의 로그인이 이미 끝나 있어요. 앞에서 계정 삭제를 눌렀다면 삭제가 끝난 거예요. 아니라면 다시 로그인한 뒤 삭제해 주세요.';
+export const ACCOUNT_DELETE_COPY = {
+  title: '계정을 삭제할까요?',
+  detail: '계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 Mac에 만든 파일과 대화 기록은 지우지 않아요. 주문과 결제 기록은 법에 정해진 기간 동안 따로 보관해요.',
+  export: '내 정보 먼저 내려받기', confirm: '계정 영구 삭제', cancel: '취소',
+} as const;
 export type HandoffOutcome = 'signedIn' | 'kept' | 'refused';
 const friendly = (code: string): string => {
   if (/handoff/.test(code)) return HANDOFF_REFUSED_MESSAGE;
@@ -201,6 +211,7 @@ export class AccountSession {
   }
   async reflectionRequest(sessionId: string, suffix = '', body?: unknown, signal?: AbortSignal): Promise<unknown> {
     if (suffix !== '' && suffix !== '/turns' && !/^\/turns\/[A-Za-z0-9._:-]{1,128}\/(?:abandon|cancel)$/.test(suffix)) throw new Error('Invalid reflection route');
+    if (suffix === '/turns') assertAiConsent();
     const token = await this.accessToken();
     if (!token || (await this.read())?.sessionId !== sessionId) throw new AccountError('unauthorized', friendly('unauthorized'));
     try {
@@ -507,6 +518,30 @@ export class AccountSession {
         await this.call('/auth/logout', {}, token);
       } catch { revoked = false; }
       await this.forget(b, revoked ? '이 기기에서 로그아웃했어요.' : '이 기기의 로그인 정보를 지웠어요. 서버에 연결하지 못해 원격 로그아웃은 확인하지 못했어요. 계정 페이지에서 기기 로그아웃을 확인해 주세요.');
+    });
+  }
+  /**
+   * REQ-STUDIO-MAS-ACCOUNT-DELETION: the Service erases the account (`DELETE /me`), and only its `ok` removes this
+   * Mac's sign-in. Any other answer keeps the sign-in, so the person can look again instead of guessing.
+   */
+  async deleteAccount(): Promise<void> {
+    this.cancel(false);
+    await this.accessToken();
+    await this.exclusive(async () => {
+      const b = await this.read();
+      if (!b) throw new AccountError('unauthorized', friendly('unauthorized'));
+      let body: any;
+      try { body = (await this.call('/me', { confirmation: 'DELETE' }, b.accessToken, undefined, 'DELETE')).body; }
+      catch (e) {
+        const refused = e instanceof AccountError ? e.code : 'unavailable';
+        // An earlier deletion whose answer was lost also ends here: the session is over either way.
+        if (/^(account_(suspended|deleted|session_revoked)|session_revoked|unauthorized|invalid_token|authentication_required|http_401)$/.test(refused)) { await this.forget(b, ACCOUNT_DELETE_SESSION_OVER); return; }
+        // Only a refusal the Service gives before it erases anything proves that the account is still there.
+        if (/^(confirmation_required|rate_limited|not_found|http_4\d\d)$/.test(refused)) throw new AccountError(refused, ACCOUNT_DELETE_FAILED);
+        throw new AccountError('unavailable', ACCOUNT_DELETE_UNKNOWN);
+      }
+      if (body?.ok !== true) throw new AccountError('unavailable', ACCOUNT_DELETE_UNKNOWN);
+      await this.forget(b, ACCOUNT_DELETED);
     });
   }
   async openAccount(): Promise<void> { await this.options.openBrowser(new URL('/account', this.options.site).href); }

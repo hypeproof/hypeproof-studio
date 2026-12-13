@@ -26,4 +26,13 @@ for (const text of ["learner@example.test", "Fixture pass", "로그아웃"])
 assert.match(render(false, { status: "signedOut" }), /Google 로그인/, "MAS retains sign-in");
 assert.match(render(false, { status: "waiting", userCode: "TEST-1234" }), /로그인 취소/,
   "MAS retains cancel while sign-in waits");
+// REQ-STUDIO-MAS-AI-CONSENT, REQ-STUDIO-MAS-ACCOUNT-DELETION: the store build adds two entries, the direct build none.
+const store = (aiConsent?: "agreed" | "needed", value: AccountView = account) => renderToStaticMarkup(
+  <AccountEntry account={value} checking={false} allowActivation={false} aiConsent={aiConsent} post={() => {}} />,
+);
+assert.match(store("agreed"), /AI 제공자와 동의 보기 · 동의함/);
+assert.match(store("agreed"), /계정 삭제/);
+assert.match(store("needed", { status: "signedOut" }), /AI 제공자와 동의 보기</, "reachable before sign-in");
+assert.doesNotMatch(store("needed", { status: "signedOut" }), /계정 삭제/, "no account, nothing to delete");
+assert.doesNotMatch(direct, /AI 제공자와 동의 보기|계정 삭제/, "the direct build is unchanged");
 console.log("PASS MAS account view: no activation; account identity, entitlement, sign-in and cancellation preserved; direct unchanged");

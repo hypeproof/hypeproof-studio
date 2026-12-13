@@ -25,6 +25,7 @@
 // 6. One timeline event per consult (running → done | error), and the cap is counted.
 
 import { denialTag } from "./denialSource.ts";
+import { aiConsentRequired, AI_CONSENT_MISSING } from "./aiConsent.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -833,6 +834,7 @@ export function agentRunHeaders(req: Pick<AgentRunRequest, "token" | "roster" | 
 /** One agent run. Never throws. */
 export async function postAgentRun(req: AgentRunRequest): Promise<AgentRunAnswer> {
   if (req.signal?.aborted) return { kind: "aborted" };
+  if (aiConsentRequired()) return { kind: "error", status: 0, code: "ai_consent_required", message: AI_CONSENT_MISSING };
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {

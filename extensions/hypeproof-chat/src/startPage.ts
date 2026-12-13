@@ -1,6 +1,6 @@
 import { StoreClient } from "./skillStore";
 import * as vscode from "vscode";
-import { AccountError, accountProductionEnabled, ACCOUNTS_ENABLED_DEFAULT, type AccountSession, type AccountPassBinding } from "./accountSession";
+import { AccountError, accountProductionEnabled, ACCOUNT_DELETE_COPY, ACCOUNTS_ENABLED_DEFAULT, type AccountSession, type AccountPassBinding } from "./accountSession";
 import { ChatPanelProvider } from "./chatPanelProvider";
 import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, passTakesOver } from "./activityConnections";
 import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, validOffer } from "./trialCarryoverHelpers";
@@ -30,6 +30,8 @@ import { AccountCardsController } from './accountCards';
 import { TeamProductLoop } from './teamProductLoop';
 import { isChildSeat, childRefusalNow } from "./childProfile";
 import { masDistribution, masStartMessageRefusal, MAS_REFUSAL } from "./distribution";
+import { aiConsentRequired } from "./aiConsent";
+import { reviewAiConsent } from "./aiConsentHost";
 
 /**
  * "GitHub에서 이어하기" for a code being confirmed (user requirement 2026-10-13): look at the
@@ -371,6 +373,19 @@ export class StartPage {
       this.enteringAccountGrant = false;
       await this.refresh();
     }
+  }
+
+  /** REQ-STUDIO-MAS-ACCOUNT-DELETION — one native confirmation, then the Service erases the account. */
+  private async deleteAccount(): Promise<void> {
+    if (!masDistribution() || this.accounts?.view().status !== "signedIn") return;
+    if (this.chat.hasActiveStream()) { this.error = "진행 중인 작업을 마치거나 중지한 뒤 계정을 삭제해 주세요."; return; }
+    // The first button is the one Enter presses, so it is the harmless one.
+    const picked = await vscode.window.showWarningMessage(ACCOUNT_DELETE_COPY.title, { modal: true, detail: ACCOUNT_DELETE_COPY.detail },
+      { title: ACCOUNT_DELETE_COPY.export }, { title: ACCOUNT_DELETE_COPY.confirm }, { title: ACCOUNT_DELETE_COPY.cancel, isCloseAffordance: true });
+    if (picked?.title === ACCOUNT_DELETE_COPY.export) { await this.accounts.openAccount(); return; }
+    if (picked?.title !== ACCOUNT_DELETE_COPY.confirm) return;
+    this.useGrantAfterSignIn = false; this.candidate = undefined;
+    await this.accounts.deleteAccount();
   }
 
   /** The look that belongs to the candidate on screen, if any. */
@@ -956,7 +971,7 @@ export class StartPage {
       ...(this.chat.inboxSource ? { inbox: await this.chat.inboxSource.inboxView() } : {}),
       ...(childSeat ? {} : { purchase: this.purchaseView() }),
       ...(this.storeOn && !childSeat && !mas ? { skillStore: true } : {}),
-      ...(mas ? { codeEntry: false as const, accountActivation: false as const } : {}),
+      ...(mas ? { codeEntry: false as const, accountActivation: false as const, aiConsent: aiConsentRequired() ? "needed" as const : "agreed" as const } : {}),
       ...(this.accounts ? {account:this.accounts.view()} : {}),
       ...(this.memberApprovals ? {memberApprovals:this.memberApprovals.view()} : {}),
       ...(this.trialOffer ? { trialOffer: this.trialOffer } : {}),
@@ -1027,6 +1042,7 @@ export class StartPage {
     if(msg.type==='memberApprovalDecision') { await this.memberApprovals?.decide(msg.id,msg.requestDigest,msg.choice); return; }
     if (!continuation && !["startReady", "accountRefresh", "accountReopen", "accountCopyLink"].includes(msg.type)) this.accountEntryRevision++;
     if (!["startReady", "accountSignIn", "accountReopen", "accountCopyLink", "accountRefresh"].includes(msg.type)) this.useGrantAfterSignIn = false;
+    if (msg.type === "aiConsentReview") { if (masDistribution()) { await reviewAiConsent(); await this.refresh(); } return; }
     if (msg.type.startsWith("account")) {
       if (!this.accounts) {
         if (msg.type !== "accountSignIn") return;
@@ -1079,6 +1095,7 @@ export class StartPage {
         else if (msg.type === "accountRefresh") await this.accounts.refreshView();
         else if (msg.type === "accountManage") await this.accounts.openAccount();
         else if (msg.type === "accountSignOut") { this.useGrantAfterSignIn = false; this.candidate = undefined; await this.accounts.signOut(); }
+        else if (msg.type === "accountDelete") await this.deleteAccount();
         else if (msg.type === "accountActivate") {
           if (msg.passId === "super") await this.enterGrantedAccountPass();
           else await this.activateAccountPass(msg.passId);

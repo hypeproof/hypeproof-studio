@@ -16,6 +16,7 @@ import { lessonFeatureOff } from "./denialSource.ts";
 import type { SeatAudience } from "./seatVocabulary.ts";
 import { curriculumRequest } from "./galleryPublish.ts";
 import type { MemoryAnswer } from "./memoryView.ts";
+import { aiConsentRequired } from "./aiConsent.ts";
 import { SKILL_MESSAGES, extractJsonObject, resultSections, skillFormProblems, skillInput, writtenLines, type SkillForm, type SkillListing, type SkillResult, type SkillsView, type SkillWeek } from "./skillView.ts";
 
 export interface SkillCompletion {
@@ -36,6 +37,7 @@ export async function completeSkillRequest(
   fetchImpl: typeof fetch,
   args: { proxyUrl: string; baseHeaders: Record<string, string>; binding: Record<string, string>; prompt: string; headers: Record<string, string> },
 ): Promise<SkillCompletion> {
+  if (aiConsentRequired()) return { ok: false };
   const meta: Record<string, string> = {};
   for (const k of ["x-hps-skill", "x-hps-capability"]) if (typeof args.headers[k] === "string") meta[k] = args.headers[k]!;
   try {
