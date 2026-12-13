@@ -5,9 +5,10 @@ import { createRoot } from 'react-dom/client';
 import { createRequire } from 'node:module';
 const { JSDOM } = createRequire(process.cwd() + '/package.json')('jsdom');
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://studio.invalid', pretendToBeVisual: true });
-Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
+Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, requestAnimationFrame: dom.window.requestAnimationFrame, cancelAnimationFrame: dom.window.cancelAnimationFrame, IS_REACT_ACT_ENVIRONMENT: true });
 Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, configurable: true });
 dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
 const posts: any[] = [];
 (window as any).acquireVsCodeApi = () => ({ postMessage: (m: any) => posts.push(m), getState: () => undefined, setState: () => {} });
 
@@ -48,6 +49,13 @@ async function main() {
     await update({ ...store, started: true, account: { status: 'signedIn', account: { id: 'a', display_name: '테스트', email: 'fixture@example.test' }, passes: [] }, profile: { kind: 'trial', free: true, id: 'p', name: '무료 체험', coach: '코치', series: '1', workspace: '/w' } });
     if (!button(DELETE)) await act(async () => button(/내 계정 · 이용권/)!.click());
     assert.ok(button(DELETE), 'reachable from the header');
+
+    // The folder question: the store edition runs no programs, and the folder is one the person picked.
+    const { FolderConsentDialog } = await import('../webview-ui/src/FolderConsentDialog');
+    const question = async (prompt: any) => { await act(async () => root.render(<FolderConsentDialog key={prompt.id} prompt={prompt} onAnswer={() => {}} />)); return document.body.textContent!; };
+    const FOREIGN = /작업 폴더가 아니에요/, PROGRAMS = /실행/;
+    const asked = await question({ id: 'direct', folder: '/w' }); assert.match(asked, FOREIGN); assert.match(asked, PROGRAMS);
+    const inStore = await question({ id: 'store', folder: '/w', storeEdition: true }); assert.doesNotMatch(inStore, FOREIGN); assert.doesNotMatch(inStore, PROGRAMS); assert.match(inStore, /고치기: 파일을 만들고 바꿔요/);
     console.log('PASS store start page: no dead entries, consent and deletion reachable; direct page unchanged');
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 }
