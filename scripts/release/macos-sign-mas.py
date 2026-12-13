@@ -117,9 +117,14 @@ def check_bundle(app, args):
     squirrel = [p for p in app.rglob("Squirrel.framework")]
     if squirrel:
         raise SigningError(f"Squirrel updater present: {squirrel[0].relative_to(app)}")
-    tunnels = sorted((app / "Contents/Resources/app/bin").glob("*tunnel*"))
-    if tunnels:
-        raise SigningError(f"tunnel binary present: {tunnels[0].relative_to(app)}")
+    # MAS v1 ships no command-line entry points, including shell launchers.
+    # Do not follow a symlinked directory or silently remove packaged content.
+    cli_dir = app / "Contents/Resources/app/bin"
+    if cli_dir.is_symlink() or (cli_dir.exists() and not cli_dir.is_dir()):
+        raise SigningError("command-line entry directory must be absent or empty")
+    entries = sorted(cli_dir.iterdir()) if cli_dir.exists() else []
+    if entries:
+        raise SigningError(f"command-line entry present: {entries[0].relative_to(app)}")
     return info
 
 

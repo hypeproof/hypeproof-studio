@@ -42,7 +42,10 @@ The build must package the matching extension source before signing.
    extension gates; the signer never relabels a direct build. This stamp check alone
    does not prove the packaged extension's version or runtime behavior.
    Refuses a bundle that is not mas-ready: `product.json` with `extensionsGallery`,
-   any `Squirrel.framework`, or `Resources/app/bin/*tunnel*`. The mas build removes these;
+   any `Squirrel.framework`, or any entry in `Resources/app/bin` (ordinary CLI,
+   tunnel, hidden/renamed launcher or symlink). That directory must be absent or
+   empty and must not itself be a symlink. Both signing modes refuse these before
+   any tool call or bundle mutation. The mas build removes these;
    the signer only checks.
 3. Decodes the profile (`security cms -D`) and requires the team, the
    `<team>.ai.hypeproof.studio` application identifier, a future expiry and an App Store
