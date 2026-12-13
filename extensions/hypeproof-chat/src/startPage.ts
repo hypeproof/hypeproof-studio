@@ -7,6 +7,7 @@ import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, va
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
 import { mustStayLocal } from "./rehearsalRoute";
 import { sanitizeWorkshopToken, looksLikeIssuerTokenUnverified, reentryWorkspace } from "./chatPanelHelpers";
+import * as os from "node:os";
 import * as path from "node:path";
 import type { ResolvedProfile } from "./protocol";
 import type { StartRequest, StartState } from "./startPageProtocol";
@@ -14,7 +15,7 @@ import { PENDING_PURCHASE_KEY, PURCHASE_COPY, POLL_INTERVAL_MS, claimWithRecover
 import { isPurchaseReturnOrderId } from "./purchaseReturnHelpers";
 import type { ClassReposOutcome } from "./publish/publishHost";
 import { fetchTrialOffer, freeStartAdvertised, type TrialOffer } from "./trialOffer";
-import { AGE_KEY, FREE_CLAIM_REFUSALS, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
+import { AGE_KEY, FREE_CLAIM_REFUSALS, FREE_START_COPY, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, masClaimRefusal, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
 import type { FreeStartView } from "./startPageProtocol";
 import { isFreeSeat } from "./seatVocabulary";
 import { mayBeAccountSeatRecord, reflectionProfileAccepted, reflectionRecordAccepted, seatOwnership } from "./reflectionSeat";
@@ -647,6 +648,7 @@ export class StartPage {
     return {
       ...(age ? { age } : {}),
       ...(this.freeClaiming ? { claiming: true } : {}),
+      ...(masDistribution() && !this.heldFreeFolder() ? { pickFolder: true as const } : {}),
       ...(this.freeRefusal ? { refusal: this.freeRefusal } : {}),
       ...(offer.available === false ? { unavailable: offer.reason ?? "paused" } : {}),
       ...(tooOld ? { tooOld: true } : {}),
@@ -667,7 +669,27 @@ export class StartPage {
     const refill = freeSeatRefill(running ? { seat: running.pass ? undefined : running.trial } : { failure: this.chat.profileFailure() });
     if (refill?.state !== "due" || this.refillsClaimed.has(refill.refillsAt) || this.chat.hasActiveStream()) return;
     this.refillsClaimed.add(refill.refillsAt);
-    void this.freeStartClaim();
+    void this.freeStartClaim(true);
+  }
+  /** The folder this window's free seat already works in. */
+  private heldFreeFolder(): string | undefined {
+    const connections = activityConnections(this.context);
+    return connections?.matchesService && connections.current?.free ? connections.current.workspace : undefined;
+  }
+  /**
+   * REQ-STUDIO-MAS-FREE-START — where a free seat works in the Mac App Store build. Under App Sandbox
+   * the served `~/HypeProofTrial` is a hidden folder inside the app's container, so the person picks
+   * the folder in the open panel, which also gives the app access to it. The folder this seat already
+   * works in is used again without asking. Undefined: nothing picked, so nothing is claimed.
+   */
+  private async masFreeFolder(ask: boolean): Promise<string | undefined> {
+    const held = this.heldFreeFolder();
+    if (held || !ask) return held;
+    const open = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    // os.homedir() is the container here; the user record still names the real home.
+    const start = open ?? path.join(os.userInfo().homedir, "Documents");
+    const picked = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, defaultUri: vscode.Uri.file(start), openLabel: FREE_START_COPY.pickFolderLabel });
+    return picked?.[0]?.fsPath;
   }
   /**
    * The per-install id (UUID v4), created at the first claim. SecretStorage first; if it cannot be
@@ -693,7 +715,8 @@ export class StartPage {
     try { await claimFreeStart({ proxyUrl: this.settings().proxyUrl, installId: await this.installId(), appVersion: this.appVersion(), ageOk: false }); }
     catch { /* counted or not, the block stands */ }
   }
-  private async freeStartClaim(): Promise<void> {
+  /** `auto` — the daily refill, not a press: it never opens a panel. */
+  private async freeStartClaim(auto = false): Promise<void> {
     if (!this.freeStartOn() || this.busy || this.freeClaiming || this.ageAnswer() !== "14+") return;
     if (this.chat.hasActiveStream()) { this.error = "진행 중인 작업을 마치거나 중지한 후 활동을 변경하세요."; await this.refresh(); return; }
     if (belowFloor(this.appVersion(), this.trialOffer?.minAppVersion)) {
@@ -702,18 +725,22 @@ export class StartPage {
     this.freeClaiming = true; this.freeRefusal = undefined; this.error = undefined;
     await this.refresh();
     try {
+      const mas = masDistribution();
+      const picked = mas ? await this.masFreeFolder(!auto) : undefined;
+      if (mas && !picked) return;
       const proxyUrl = this.settings().proxyUrl;
       const installId = await this.installId();
       const claim = (): Promise<FreeClaimResult> => claimFreeStart({ proxyUrl, installId, appVersion: this.appVersion(), ageOk: true });
       let result = await claim();
       // A request in flight holds the seat's lease: one automatic retry, then the busy sentence.
       if (!result.ok && result.code === "claim_busy") { await new Promise(r => setTimeout(r, 3000)); result = await claim(); }
-      if (!result.ok) { this.freeRefusal = { code: result.code, message: result.message, ...(result.resumesAt ? { resumesAt: result.resumesAt } : {}) }; return; }
+      if (!result.ok) { this.freeRefusal = { code: result.code, message: mas ? masClaimRefusal(result.code, result.message) : result.message, ...(result.resumesAt ? { resumesAt: result.resumesAt } : {}) }; return; }
       this.chat.noteFreeClaim?.(result.code, result.outcome);
       // From here the issued token takes the ordinary entry path, without a preview or a folder choice:
       // the served profile names the workspace (~/HypeProofTrial), created if missing.
       await this.handle({ type: "connectCourse", token: result.code });
       if (this.candidate?.token !== result.code || this.error) return;
+      if (picked) { this.candidate.workspace = picked; await this.handle({ type: "beginCourse" }); return; }
       // REQ-STUDIO-FREE-START (Jay 2026-10-20: "자동으로 돼야지") — a free start never stops on a
       // folder and never asks. The home is reused when the machine owner's earlier trial or free use
       // holds it; when a class or a pass holds it, the next numbered folder (~/HypeProofTrial-2, …)
@@ -1315,6 +1342,8 @@ export class StartPage {
           this.candidate = undefined;
         };
         const selectedWorkspace = candidate?.workspace ?? (connections?.matchesService && connections.current?.serverId === profile.activity_id ? connections.current?.workspace : undefined);
+        // REQ-STUDIO-MAS-FREE-START — never the served `~/` folder, which is inside the app's container.
+        if (masDistribution() && !selectedWorkspace) throw new ActivityConnectionError('작업 폴더를 선택해 주세요.');
         if (reflection) await this.assertReflectionEntry(reflection);
         if (await this.begin(profile, commit, selectedWorkspace, reflection?.accountId && reflection.sessionId ? { accountId: reflection.accountId, sessionId: reflection.sessionId } : undefined, reflection ? () => this.assertReflectionEntry(reflection) : undefined)) {
           // The validated activity-resume marker now owns this one explicit navigation.

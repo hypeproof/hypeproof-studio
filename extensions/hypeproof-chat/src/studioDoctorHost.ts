@@ -17,6 +17,7 @@ import { autoProblemReportEnabled } from "./problemReportHost";
 import { fetchProfileResult } from "./proxyClient";
 import { resolveSdkBinaryForHost } from "./sdkCoach";
 import { SDK_INSTALL_PAGE } from "./sdkRequiredHelpers";
+import { masDistribution } from "./distribution";
 import {
   doctorNotice, doctorRows, doctorSignalFacts, doctorSummary, dueChecks, isProtectedWindowsFolder, markShown,
   probeService, probeWorkFolder, runBinaryVersion, runDoctor, DOCTOR_COMMAND_TITLE,
@@ -75,7 +76,7 @@ export class StudioDoctorHost implements vscode.Disposable {
     if (this.running) return this.running;
     const proxy = this.proxyUrl();
     const run = runDoctor({
-      sdk: async () => {
+      ...(masDistribution() ? {} : { sdk: async () => {
         const resolution = resolveSdkBinaryForHost({ settingPath: vscode.workspace.getConfiguration("hypeproofChat").get<string>("sdkBinaryPath") });
         const required = this.panel.sdkRequired();
         if (!resolution.available) return { available: false, run: "skipped", required };
@@ -84,7 +85,7 @@ export class StudioDoctorHost implements vscode.Disposable {
         let ran = this.sdkRunCache.get(resolution.path);
         if (ran !== "ok") { ran = await runBinaryVersion(resolution.path); this.sdkRunCache.set(resolution.path, ran); }
         return { available: true, source: resolution.source, run: ran, required };
-      },
+      } }),
       service: () => probeService(proxy),
       login: async (reachable) => {
         const token = await this.panel.token();
@@ -159,6 +160,7 @@ export class StudioDoctorHost implements vscode.Disposable {
   async fix(id: DoctorFixId): Promise<void> {
     switch (id) {
       case "reseed_sdk":
+        if (masDistribution()) return;
         // A fixed Studio page (the SDK_MISSING_NOTICE address), never a URL from the webview.
         if (!(await this.panel.reseedSdk())) await vscode.env.openExternal(vscode.Uri.parse(`https://${SDK_INSTALL_PAGE}`));
         this.sdkRunCache.clear();

@@ -65,7 +65,7 @@ import { learnerRehearsalRuntime, instructorLocalRuntime, releaseGateNotice, rel
 import { decideBrowserOpen } from './browserOpenDecision';
 import { CHALK_EXTENSION_ID, ChalkContractHost, NO_LOCAL_RUNTIME_MESSAGE, connectionFor, contractModels, needsChalkPrompt, syncInstructorSession, type ContractOps, type ContractView, type LocalRunner, type RunTurnInput, type TurnEvent } from './chalkContract';
 import { CHALK_INSTRUCTOR_TAB_COMMAND, chalkInstructorTabField } from "./chalkInstructorTab";
-import { FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
+import { FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeProxyEnding, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
 import { endCardAdvertised, notifyOptinOffered } from "./trialEndCard";
 import { openPersonalContinuation } from "./personalContinuationHost";
 import { masDistribution, masRefusal } from "./distribution";
@@ -4074,7 +4074,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** REQ-STUDIO-PROBLEM-REPORT — the facts of a failed turn: codes and numbers only, never the error's text. */
   private noteSendFailure(err: unknown, current?: { profile: ResolvedProfile | null }): void {
     // A trial, free allowance or pass that ended is an account state the person was told about, not a fault.
-    if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err)) return;
+    if (trialEnding(err, !!current?.profile?.pass) || freeDailyCapReached(err) || passSpentNotice(err) || (isFreeSeat(current?.profile) && freeProxyEnding(err))) return;
     if (moderationBlockOf(err)) {
       this.noteProblem({ step: "safety", code: "safety_blocked", requestId: err instanceof ModerationBlockError ? err.requestId : undefined });
       return;
@@ -12127,6 +12127,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const evidence = err instanceof ProxyAuthError || err instanceof ProxyTransportError
       ? { ...err.evidence, ...(err instanceof ProxyAuthError ? { kind: err.kind } : {}) }
       : err && typeof err === 'object' ? {status:(err as FailureEvidence).status,...(err as {evidence?:FailureEvidence}).evidence} : {};
+    // REQ-STUDIO-MAS-FREE-START — a free seat that ended over the proxy reads the same calm notices as on the agent SDK path below.
+    const freeOver = isFreeSeat(statusProfile) ? freeProxyEnding(err) : null;
+    if (freeOver) {
+      const requestId = (err as { requestId?: string }).requestId;
+      if (requestId) this.lastRequestId = requestId;
+      await this.post({ type: "streamError", streamId, error: freeOver === "daily_cap" ? FREE_DAILY_CAP_NOTICE : trialEndNotice(freeOver, true, freeRefillPending(statusProfile?.trial?.refills_at)),
+        activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience }, requestId, retry: false });
+      return;
+    }
     const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : activityFailure(evidence, audience);
     // UX W4 — an overloaded (529), timed-out or stalled turn may be sent again; account and pass errors may not.
     const retryable = !(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable);

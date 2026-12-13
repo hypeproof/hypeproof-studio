@@ -92,6 +92,8 @@ export interface FreeStartView {
   age?: "14+" | "under14";
   /** A claim is running. */
   claiming?: boolean;
+  /** REQ-STUDIO-MAS-FREE-START — Mac App Store build: starting opens the folder panel first. */
+  pickFolder?: true;
   /** The last claim's refusal (the Service's sentence, shown as given; `code` steers layout only). */
   refusal?: { code: string; message: string; resumesAt?: string };
   /** The Service said today's free start is not available (offer `available:false`). */

@@ -241,7 +241,7 @@ export function StartPage() {
         {state.legacyHistory && <button className="studio-text-button" disabled={state.checking} onClick={()=>postToHost({type:'exportLegacyHistory'})}>이전 기록 내보내기</button>}
         <div aria-live="polite" role="status" className="studio-status">{status}</div>
         {state.error && !fieldError && errorLine("studio-error")}
-        <div className="studio-card-footer">{freeCard ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : free && entry === "classroom" && !showProfile ? FREE_START_COPY.codeFooter : buying ? "쓰기 전이면 전액 환불해요. 쓰기 시작한 뒤에는 쓰지 않은 만큼 환불해요." : showProfile && freeSeat ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : entry === "trial" && !showProfile ? "체험 코드가 없다면 코드 발급 담당자에게 요청해 주세요. 수업 참여는 기존 코드를 사용합니다." : "참여 코드에 연결된 활동과 이용 조건이 적용됩니다."}</div>
+        <div className="studio-card-footer">{freeCard ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : free && entry === "classroom" && !showProfile ? FREE_START_COPY.codeFooter : buying ? "쓰기 전이면 전액 환불해요. 쓰기 시작한 뒤에는 쓰지 않은 만큼 환불해요." : showProfile && freeSeat ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : entry === "trial" && !showProfile ? "체험 코드가 없다면 코드 발급 담당자에게 요청해 주세요. 수업 참여는 기존 코드를 사용합니다." : "참여 코드에 연결된 활동과 이용 조건이 적용됩니다."}</div>
       </section>
     </div>
     <footer className="studio-bottom"><button onClick={() => postToHost({ type: "openLocalFolder" })}>작업 폴더 열기 <ChatIcon kind="external" size={16} /></button><span>{state.workspace ? `현재 폴더 · ${state.workspace}` : "내 파일은 내 작업 폴더에 남습니다."}</span><span className="studio-build">만들기 · 검토하기 · 내 것으로</span></footer>
@@ -276,6 +276,7 @@ function FreeStartCard({ accountAvailable, free, checking, calm, error, onCode, 
       <button className={accountAvailable ? "studio-choice" : "studio-primary"} disabled={busy || tooOld} onClick={() => postToHost({ type: "freeStartAge", answer: "14+" })}>{FREE_START_COPY.ageYes} <span aria-hidden="true">→</span></button>
       <button className="studio-choice" disabled={busy} onClick={() => postToHost({ type: "freeStartAge", answer: "under14" })}>{FREE_START_COPY.ageNo} <span aria-hidden="true">→</span></button>
     </div> : !tooOld && <button className={accountAvailable ? "studio-choice" : "studio-primary"} disabled={busy} onClick={() => postToHost({ type: "freeStartClaim" })}>{free.claiming ? "준비하는 중…" : "로그인 없이 무료로 시작하기"} <span aria-hidden="true">→</span></button>}
+    {free.pickFolder && !calm && !tooOld && <p className="studio-help">{FREE_START_COPY.pickFolder}</p>}
     {calm && <p className="studio-notice" role="status">{calm}</p>}
     {tooOld && <div className="studio-error" role="alert">{free.refusal?.code === "app_too_old" ? free.refusal.message : "이 Studio는 바로 시작하기를 지원하지 않는 버전입니다. 최신 Studio로 업데이트한 뒤 다시 열어 주세요."}<p><button className="studio-text-button" onClick={() => postToHost({ type: "freeStartUpdate" })}>{FREE_START_COPY.update}</button></p></div>}
     {error && !tooOld && <div className="studio-error" role="alert">{error}</div>}

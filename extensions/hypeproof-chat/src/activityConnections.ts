@@ -7,6 +7,7 @@ import type { AccountPassBinding } from './accountSession';
 import type { ResolvedProfile } from './protocol';
 import type { ActivitySummary } from './startPageProtocol';
 import { FREE_FOLDER_COUNT, isFreeSeat } from './seatVocabulary';
+import { masDistribution } from './distribution';
 export type { ActivitySummary } from './startPageProtocol';
 
 export class ActivityConnectionError extends Error {}
@@ -113,9 +114,14 @@ export const bindingOwnerKey = (bound: { id?: unknown; ref?: unknown }) => JSON.
  *
  * A folder held by a class, a lesson or a pass stays held. Files are never moved or deleted; the
  * earlier activity keeps its saved record and, selected later, reports the folder as taken.
+ *
+ * REQ-STUDIO-MAS-FREE-START — the store build has no free folder of its own: the person picks one in
+ * the open panel. Picked again after a reinstall (a new install id, so another activity), a folder an
+ * earlier free seat holds is taken over there too. Any other holder keeps it.
  */
 export function freeTakesOver(p: Parameters<typeof isFreeSeat>[0] & Pick<ResolvedProfile, 'workspace_root'>, root: string, bound: { free?: unknown } | undefined, owner?: FolderOwner): boolean {
-  if (!isFreeSeat(p) || !isFreeFolder(p, root)) return false;
+  if (!isFreeSeat(p)) return false;
+  if (!isFreeFolder(p, root)) return masDistribution() && (bound?.free === true || owner === 'free');
   return bound?.free === true || owner === 'free' || owner === 'trial' || owner === 'unknown';
 }
 const contexts = new WeakMap<vscode.ExtensionContext, ActivityConnections>();

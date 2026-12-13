@@ -71,6 +71,15 @@ export const MAS_REFUSAL: Readonly<Record<MasSurface, string>> = {
   accountSeat: "App Store 버전에서는 나의 질문과 iPhone 연결을 쓸 수 없어요.",
 };
 
+/**
+ * REQ-STUDIO-MAS-FREE-START — the store build names itself on every coach request. The Service
+ * answers a free seat on the chat route only with this header: the direct build runs that seat on
+ * the agent SDK. It is a statement, not a credential; the seat's own limits apply either way.
+ */
+export function distributionHeader(d: Distribution = current): Record<string, string> {
+  return d === "mas" ? { "x-hps-distribution": "mas" } : {};
+}
+
 /** The refusal for `surface`, or null where the surface keeps today's behaviour (`direct`). */
 export function masRefusal(surface: MasSurface, d: Distribution = current): string | null {
   return d === "mas" ? MAS_REFUSAL[surface] : null;
@@ -137,4 +146,8 @@ export const MAS_GATES = [
   "startPage: no code link on the free start card",
   "aiConsent: every AI route refuses until the person agrees to the named providers",
   "startPage: accountDelete and aiConsentReview are answered; the direct build ignores them",
+  "proxyClientHelpers.buildProxyHeaders → x-hps-distribution: mas on every coach request",
+  "startPage.freeStartClaim: the person picks the work folder; no folder is made in the app container",
+  "sdkRequiredHelpers: no seat requires the SDK; no sentence points at an installer outside the App Store",
+  "studioDoctorHost: the agent SDK is not checked",
 ] as const;
