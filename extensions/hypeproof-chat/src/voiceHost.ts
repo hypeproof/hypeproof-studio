@@ -4,6 +4,7 @@
 // The audio lives in this function's arguments and nowhere else: it is not written to disk, not put in
 // a log line, not kept after the answer. What this file reports onward is metadata only (a result kind
 // and an HTTP status), never audio, never transcript. Pure of vscode so the tests can run it.
+import { aiConsentRequired, AI_CONSENT_MISSING } from "./aiConsent.ts";
 import { SERVICE_MAX_BYTES, SERVICE_MAX_SECONDS } from "./voiceDictation.ts";
 import { CLASS_OFF, GENERIC_UNAVAILABLE, NETWORK, SOFT_UNREADABLE, TOO_LARGE, UNSUPPORTED } from "./voiceCopy.ts";
 
@@ -46,6 +47,7 @@ function refusalOf(body: unknown): { code: string; message: string; retry: boole
 export async function transcribeClip(
   args: { proxyUrl: string; token: string; request: TranscribeRequest; fetchImpl?: typeof fetch },
 ): Promise<TranscribeResult> {
+  if (aiConsentRequired()) return fail("other", AI_CONSENT_MISSING);
   const { mime, seconds, audio } = args.request;
   if (typeof mime !== "string" || !MIMES[mime]) return fail("unsupported", UNSUPPORTED);
   if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1 || seconds > SERVICE_MAX_SECONDS) return fail("too_long", "한 번에 1분까지만 말할 수 있어요.");

@@ -19,6 +19,7 @@ import {
 import { ORCHESTRATOR_FORMAT } from "./sdkCoachHelpers.ts";
 import { applyChildPosture } from "./childProfile.ts";
 import { applyDistributionPosture } from "./distribution.ts";
+import { assertAiConsent } from "./aiConsent.ts";
 import { SdkRequiredError, trialRequiresSdkMessage } from "./sdkRequiredHelpers.ts";
 import { parseModerationBlock, ModerationBlockError } from "./safetyNotice.ts";
 import { transportFailureText, type SeatAudience } from "./seatVocabulary.ts";
@@ -214,6 +215,7 @@ interface ProxyChatArgs {
 // Streaming OpenAI-compatible chat completion call against the HypeProof Proxy.
 // Expects SSE-style `data: {json}\n\n` chunks.
 export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
+  assertAiConsent();
   const {
     proxyUrl,
     model,

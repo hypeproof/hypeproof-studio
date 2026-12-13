@@ -5,6 +5,7 @@
 import type { ChatMessage } from "./protocol";
 import { contentBytes, type OutboundConfirmation, type OutboundItem } from "./outboundConsent.ts";
 import { COACH_LOG_HEADER } from "./reportLogs.ts";
+import { masDistribution } from "./distribution.ts";
 
 /**
  * Hash a JWT-ish identifier with SHA-256, return the first 16 hex chars.
@@ -90,7 +91,8 @@ export function reportManifestItems(body: { description?: unknown; contact?: unk
   if (typeof logs?.exthost_log === "string") items.push({ name: logs.exthost_log.includes(COACH_LOG_HEADER) ? "확장 로그 (exthost.log·코치 기록 마지막 부분)" : "확장 로그 (exthost.log 마지막 부분)", bytes: size(logs.exthost_log) });
   return items;
 }
-export const reportRecipient = (proxyBase: string): string => { let host = "알 수 없는 주소"; try { host = new URL(proxyBase).host; } catch { /* shown as unknown */ } return `Studio 운영팀 (문제 신고 채널) · ${host}`; };
+/** A Mac App Store build also names the AI provider that sorts reports (REQ-STUDIO-MAS-AI-CONSENT): a report can be sent without the chat consent. */
+export const reportRecipient = (proxyBase: string): string => { let host = "알 수 없는 주소"; try { host = new URL(proxyBase).host; } catch { /* shown as unknown */ } return `Studio 운영팀 (문제 신고 채널${masDistribution() ? ", AI 제공자 TypeSafe(Jev)가 설명을 읽고 분류" : ""}) · ${host}`; };
 
 /**
  * Freeze the body and ask. Returns the exact JSON to send, or null: Cancel, a closed dialog, an invalid manifest or no

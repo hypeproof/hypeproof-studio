@@ -45,6 +45,7 @@ import { activityFailure, type FailureEvidence } from "./activityAvailability.ts
 import { isRetryableStreamError } from "./streamErrorRetry.ts";
 import { activityLocalFile } from "./activityLocalFiles.ts";
 import { confirmOutbound, setOutboundPresenter } from "./outboundConsentHost";
+import { AI_CONSENT_REFUSED, aiConsentRequired, assertAiConsent, ensureAiConsent } from "./aiConsent";
 import { OutboundApproval, type AnyOutboundPrompt } from "./outboundApproval";
 import { contentBytes, observationOutboundItems } from "./outboundConsent";
 import { ATTACHMENT_FAILURE_COPY, attachmentDisplayName, attachmentReadFailure, withAttachmentDeadline } from "./attachmentFailure";
@@ -805,6 +806,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if(!stillWanted())return;
     if(!accounts||!session)throw Error('기존 Studio의 개인 계정으로 로그인해 주세요.');
     if(!this.focusEditor())await vscode.commands.executeCommand('hypeproof-chat.focus');
+    if(aiConsentRequired()&&!await ensureAiConsent())return;
     const scope=this.mobileConversationScope(true);
     if(!scope?.ready)throw Error('개인 작업을 열고 작성 중인 글과 실행 중인 작업을 먼저 마쳐 주세요.');
     const store=this.currentTaskStore()!;
@@ -888,6 +890,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private async sendPersonalReflection(msg: Extract<WebviewMessage,{type:'sendMessage'}>): Promise<boolean> {
     const b=this.reflectionBinding();if(!b)return false;
     const accounts=this.reflectionAccounts;
+    if(aiConsentRequired()&&!await ensureAiConsent()){await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:AI_CONSENT_REFUSED});return true;}
     if(!accounts||this.hasActiveStream()||msg.images?.length||msg.attachments?.length||msg.imports?.length||msg.editOf){
       await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:'이 질문 대화는 글과 음성으로 이어가요. 파일을 만들거나 수정하려면 새 작업에서 시작해 주세요.'});return true;
     }
@@ -949,7 +952,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if(!activity||!personal||this._instructorMode.isInstructor||!store||!task||view?.error||store.isTemporary(task.id))return;
     if(!includeReflection&&this.reflectionBindings().some(b=>b.activity===activity.id&&b.workspace===store.scope&&b.task===task.id))return;
     return {activity:activity.id,workspace:store.scope,task:task.id,title:task.title,
-      ready:!this.hasActiveStream()&&!this.taskChanging&&!this.connectionChanging&&!this.turnRestoreBusy&&!this.clearingHistory&&!this.verifySession?.running&&!this.opsHold&&!this.interruptedHistory
+      ready:!aiConsentRequired()&&!this.hasActiveStream()&&!this.taskChanging&&!this.connectionChanging&&!this.turnRestoreBusy&&!this.clearingHistory&&!this.verifySession?.running&&!this.opsHold&&!this.interruptedHistory
         &&!task.draft.text.trim()&&!task.draft.images?.length&&!task.draft.queued&&!task.draft.inlineEdit&&!task.draft.recovered?.length&&!task.draft.imports?.length&&!this.annotationBatch.size&&!this.draftSources?.size&&!this.queuedSources?.size,
       messages:sharedTexts(store.getHistory())};
   }
@@ -3588,6 +3591,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * (#751 U3), so a switched lesson version admits the request instead of refusing it.
    */
   private async completeSkill(prompt: string, headers: Record<string, string>): Promise<SkillCompletion> {
+    if (aiConsentRequired() && !await ensureAiConsent()) { this.postPageNotice(AI_CONSENT_REFUSED); return { ok: false }; }
     const folderRefusal = await this.folderAiRefusal();
     if (folderRefusal) { this.postPageNotice(folderRefusal, "folder"); return { ok: false }; }
     const token = await this.crProjectMemory.refresh();
@@ -4548,6 +4552,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
     this.voiceInFlight = true;
     try {
+      // The clip stays in the panel's memory (retry), so agreeing later sends the same words.
+      if (aiConsentRequired() && !await ensureAiConsent()) { await reply({ ok: false, kind: "other", message: AI_CONSENT_REFUSED, retry: true }); return; }
       await reply(await transcribeClip({ proxyUrl, token, request: { mime: msg.mime, seconds: msg.seconds, audio: msg.audio } }));
     } finally { this.voiceInFlight = false; }
   }
@@ -9350,6 +9356,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if(snapshot.incomplete||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
         if(this.observationAssessment){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'이미 관찰 중입니다. 완료하거나 취소한 뒤 다시 요청하세요.'});return;}
         if(JSON.stringify(msg.eventIds)!==JSON.stringify(snapshot.events.map(e=>e.id))){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'새 작업 기록이 추가됐습니다. 보낼 내용을 다시 확인해 주세요.'});return;}
+        if(aiConsentRequired()&&!await ensureAiConsent()){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:AI_CONSENT_REFUSED});return;}
         const controller=new AbortController();this.observationAssessment=controller;
         try{
           const scope = this.writeApprovalScope();
@@ -9365,6 +9372,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
               error: '보내지 않았습니다. 현재 작업의 기록과 연결을 다시 확인해 주세요.' });
             return;
           }
+          assertAiConsent();
           const response=await fetch(proxy.replace(/\/$/,'')+'/observations/assess',{method:'POST',headers:{...observationHeaders(token),'content-type':'application/json'},body:JSON.stringify(assessmentBatch(snapshot)),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(65000)])});
           if(!response.ok){const failure=await response.json() as {error?:{code?:string}};throw Error(/^[a-z_0-9]{1,80}$/.test(failure.error?.code??'')?failure.error!.code:'assessment_failed');}
           const result=await response.json() as {findings:unknown;capability_model?:unknown};
@@ -10275,6 +10283,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.pendingSends++;
+    // REQ-STUDIO-MAS-AI-CONSENT — the send holds its slot while the dialog is open, and a refusal hands the words back.
+    // A build that does not ask (the direct download) reaches its first await exactly as before.
+    if (aiConsentRequired() && !await ensureAiConsent()) {
+      this.pendingSends--;
+      const photos = (attachments ?? []).map(id => ({ id, name: this.imageStaging?.name(id) ?? "사진" }));
+      await this.post({ type: "inputRejected", text, images, toolMode: mode, notice: AI_CONSENT_REFUSED, ...(photos.length ? { photos } : {}) });
+      await this.postHistory();
+      return;
+    }
     // CGP-CHAT-R-004 — decided before the first await so an approval binds to exactly this send. A planning turn
     // runs no tool, no app shortcut and no file write on any runtime; an approved turn is an ordinary turn.
     const plan = conversationOnly ? {planning:true,gate:PLANNING_GATE,ready:(_answer:string):PlanFirstView|null=>null} : this.beginPlanTurn(text);

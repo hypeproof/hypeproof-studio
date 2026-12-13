@@ -155,11 +155,12 @@ export function StartPage() {
         </section>}
         {!(greeting && state.questionCard?.card) && <><h1 id="start-title">{greeting ? <>오늘 어떤 일을<br/><span>먼저 풀어볼까요?</span></> : state.automationsEnabled ? <>어떤 업무를<br/><span>자동화할까요?</span></> : <>생각을 현실로.<br/><span>완성은 내 손으로.</span></>}</h1>
         <p className="studio-lead">{greeting ? <>마음에 남은 생각이나 맡은 일부터 이야기해요.<br className="studio-wide"/> 질문을 나누며 다음 행동을 함께 정해요.</> : state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>목표를 정하고, AI와 함께 만들고,<br className="studio-wide"/> 결과를 검토하는 나만의 작업 공간.</>}</p></>}
-        <div className="studio-entry-options" aria-label="나를 알아가는 대화">
-          <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-choice" disabled={state.checking || purchaseHeld || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>
+        {(allowActivation || (greeting && state.memberApprovals?.entryVisible)) && <div className="studio-entry-options" aria-label="나를 알아가는 대화">
+          {/* REQ-STUDIO-MAS-DISTRIBUTION: it needs an account seat, which a Mac App Store build never has. */}
+          {allowActivation && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-choice" disabled={state.checking || purchaseHeld || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>}
           {greeting && state.memberApprovals?.entryVisible && <button data-testid="member-approval-entry" className="studio-choice" disabled={state.checking || purchaseHeld} onClick={() => { setApprovalsOpen(true); postToHost({ type: "memberApprovalRefresh" }); }}>내 검토가 필요한 요청 <span aria-hidden="true">→</span></button>}
-          <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>
-        </div>
+          {allowActivation && <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>}
+        </div>}
         <div className="studio-process" aria-label="목표 정하기, 함께 만들기, 직접 검토하기">
           <div><span>01</span><strong>{state.automationsEnabled ? "업무 설명하기" : "목표 정하기"}</strong><p>{state.automationsEnabled ? "매번 어떤 일을 반복하나요?" : "무엇을 바꾸고 싶은가요?"}</p></div>
           <div><span>02</span><strong>{state.automationsEnabled ? "AI와 스킬 만들기" : "함께 만들기"}</strong><p>{state.automationsEnabled ? "필요한 것만 하나씩 물어봐요." : copy.stepTwo}</p></div>
@@ -170,7 +171,7 @@ export function StartPage() {
         <div className="studio-card-top"><span className="studio-step">시작하기</span><span className="studio-dot"/></div>
         <h2 id="connect-title">{accountEntry ? "내 계정으로 시작하기" : freeCard ? (state.account ? "내 계정 또는 무료로 시작하기" : freeTitle) : showProfile && ended ? ended.title : showProfile ? (state.started ? copy.startedTitle : state.candidate ? "이 활동으로 시작할까요?" : "이어서 시작할까요?") : buying ? purchaseTitle : entry === "trial" ? "내 삶에 AI 더하기" : entry === "classroom" ? (free ? "참여 코드로 시작하기" : "수업에 참여하기") : "어떻게 시작할까요?"}</h2>
         <p className="studio-card-description">{accountEntry ? accountDescription : freeCard ? (freeBlocked ? FREE_START_COPY.under14Body : freeEnded ? freeEndedBody(free?.refillsAt) : freeCalm ? "" : (state.account ? (allowActivation ? "받은 이용권이 있다면 Google로 로그인하세요." : accountDescription) : FREE_START_COPY.readyBody)) : showProfile && ended ? ended.description : showProfile ? (state.started ? copy.startedDescription : state.candidate ? (state.previousConnected ? "작업 폴더를 준비한 뒤 연결합니다. 시작 전에는 기존 활동이 유지됩니다." : "사용할 작업 폴더를 확인한 뒤 시작하세요.") : "연결된 활동을 확인한 뒤 이어서 시작하세요.") : buying ? "" : entry === "trial" ? "일상의 고민부터 만들고 싶은 것까지, AI와 함께 시작해보세요. 지금은 발급받은 체험 코드가 필요합니다." : entry === "classroom" ? (free ? "받은 참여 코드를 입력하세요." : "발급받은 참여 코드로 수업을 확인하세요.") : "혼자 AI를 체험하거나, 참여한 수업을 이어갈 수 있습니다."}</p>
-        {accountEntry && state.account ? <><div data-personal-question-flow><AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} post={postToHost} /></div><button className="studio-text-button" onClick={() => { setEntry(null); setEditing(false); }}>돌아가기</button></> : freeCard ? <>{state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} post={postToHost} />}<FreeStartCard accountAvailable={!!state.account} free={free!} checking={state.checking} calm={freeCalm} error={freeError} onCode={openCode} onBack={state.profile && !freeEntering ? () => setEditing(false) : undefined} /></>
+        {accountEntry && state.account ? <><div data-personal-question-flow><AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} /></div><button className="studio-text-button" onClick={() => { setEntry(null); setEditing(false); }}>돌아가기</button></> : freeCard ? <>{state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}<FreeStartCard accountAvailable={!!state.account} free={free!} checking={state.checking} calm={freeCalm} error={freeError} onCode={state.codeEntry === false ? undefined : openCode} onBack={state.profile && !freeEntering ? () => setEditing(false) : undefined} /></>
         : state.profile && !editing ? <>
           <div className="studio-course"><span className="studio-verified">{activity}</span><h3>{state.profile.name}</h3><dl><div><dt>{copy.coachRowLabel}</dt><dd>{state.profile.coach}</dd></div>{state.profile.kind !== "trial" && state.profile.kind !== "personal" && <div><dt>회차</dt><dd>{state.profile.series}</dd></div>}{passLeft && <div><dt>남은 이용</dt><dd>{passLeft}</dd></div>}{ended ? <div><dt>{freeSeat ? "무료 사용" : "체험"}</dt><dd>{ended.row}</dd></div> : trialLeft && <div><dt>{state.candidate ? (freeSeat ? "무료 사용량" : "체험 한도") : (freeSeat ? "남은 무료 사용" : "남은 체험")}</dt><dd>{trialLeft}</dd></div>}<div><dt>작업 폴더</dt><dd>{state.profile.workspace}</dd></div></dl></div>
           {/* TUX-SP-13 — an ended trial has no "이어서 하기": peer choices only (SX-04). No pass is offered (2026-11-13). */}
@@ -198,7 +199,7 @@ export function StartPage() {
             <button className="studio-text-button" onClick={leavePurchase}>{free ? "돌아가기" : "시작 방법 다시 선택"}</button>
           </>}
         </div> : entry === null ? <div className="studio-entry-options" role="group" aria-label="시작 방법 고르기">
-          {state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} post={postToHost} />}
+          {state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}
           {/* SX-04 — these two are **peer choices**. They both used to be Lime Primary,
               which puts two emphasized buttons on one screen. The requirement names this
               screen explicitly and writes "draw it as a list of options and do not draw
@@ -252,10 +253,10 @@ export function StartPage() {
  * Primary. No 체험/수업 choice: a code is a small secondary link. No pass is offered (2026-11-13). The host
  * owns the claim; this view sends intents only and never sees the install id or the issued token.
  */
-function FreeStartCard({ accountAvailable, free, checking, calm, error, onCode, onBack }: { accountAvailable?: boolean; free: NonNullable<StartState["freeStart"]>; checking: boolean; calm: string | null; error: string | null; onCode: () => void; onBack?: () => void }) {
+function FreeStartCard({ accountAvailable, free, checking, calm, error, onCode, onBack }: { accountAvailable?: boolean; free: NonNullable<StartState["freeStart"]>; checking: boolean; calm: string | null; error: string | null; /** Absent in a Mac App Store build: no code entry. */ onCode?: () => void; onBack?: () => void }) {
   const busy = checking || !!free.claiming;
   const links = <div className="studio-free-links">
-    <button className="studio-text-button" disabled={busy} onClick={onCode}>{FREE_START_COPY.codeLink}</button>
+    {onCode && <button className="studio-text-button" disabled={busy} onClick={onCode}>{FREE_START_COPY.codeLink}</button>}
     {onBack && <button className="studio-text-button" disabled={busy} onClick={onBack}>기존 활동으로 돌아가기</button>}
   </div>;
   if (free.age === "under14") return <div className="studio-free" role="group" aria-labelledby="connect-title">
@@ -264,7 +265,7 @@ function FreeStartCard({ accountAvailable, free, checking, calm, error, onCode, 
   </div>;
   // An ended free seat: what can follow (SX-04). No pass is offered (2026-11-13).
   if (free.ended) return <div className="studio-free" role="group" aria-label="무료 사용 이후 고르기">
-    <div className="studio-free-links"><button className="studio-text-button" disabled={busy} onClick={onCode}>{FREE_START_COPY.codeLink}</button>{onBack && <button className="studio-text-button" disabled={busy} onClick={onBack}>기존 활동으로 돌아가기</button>}</div>
+    <div className="studio-free-links">{onCode && <button className="studio-text-button" disabled={busy} onClick={onCode}>{FREE_START_COPY.codeLink}</button>}{onBack && <button className="studio-text-button" disabled={busy} onClick={onBack}>기존 활동으로 돌아가기</button>}</div>
   </div>;
   const tooOld = free.tooOld && !free.claiming;
   return <div className="studio-free" aria-busy={busy}>
