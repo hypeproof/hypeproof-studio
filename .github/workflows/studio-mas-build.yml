@@ -87,7 +87,14 @@ jobs:
           tar -C "$RUNNER_TEMP/mas" -czf "$RUNNER_TEMP/mas-app.tgz" "HypeProof Studio.app" mas-prepare.json
 
       - name: Start it under App Sandbox
-        run: node scripts/release/mas-sandbox-smoke.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app" "$RUNNER_TEMP/mas-smoke"
+        env:
+          UPLOAD: ${{ inputs.upload }}
+        run: |
+          set -euo pipefail
+          args=()
+          # A package that will be uploaded must also start without an error notification.
+          if [[ "$UPLOAD" == true ]]; then args+=(--require-clean); fi
+          node scripts/release/mas-sandbox-smoke.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app" "$RUNNER_TEMP/mas-smoke" ${args[@]+"${args[@]}"}
 
       - uses: actions/upload-artifact@v4
         if: always()

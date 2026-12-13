@@ -3,14 +3,17 @@
 //
 // Signs the app ad hoc with the MAS entitlements, starts it with its default user data path, and
 // requires over CDP that the workbench and the hypeproof-chat webview render and that the main
-// process stays up. Writes a screenshot, the sandbox denials and smoke.json. This shows the
-// prepared bytes start inside a container; it is not evidence for the Apple-signed package,
-// sign-in or an AI turn.
+// process stays up. Writes a screenshot, the error notifications on screen, the sandbox denials
+// and smoke.json. This shows the prepared bytes start inside a container; it is not evidence for
+// the Apple-signed package, sign-in or an AI turn.
+//
+// --require-clean also fails on an error notification: an upload must not greet a learner or an
+// App Review tester with one.
 //
 // Run it only on a CI runner: the bundle id is the real one, so a Mac with another HP Studio
 // install would share its container, URL scheme and keychain item.
 //
-// Usage: node scripts/release/mas-sandbox-smoke.mjs <App.app> <new evidence dir>
+// Usage: node scripts/release/mas-sandbox-smoke.mjs <App.app> <new evidence dir> [--require-clean]
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -79,8 +82,8 @@ async function cdp(target, calls) {
 }
 
 async function main() {
-  const [appArg, evidence] = process.argv.slice(2);
-  if (!appArg || !evidence) throw Error('usage: mas-sandbox-smoke.mjs <App.app> <new evidence dir>');
+  const [appArg, evidence, flag] = process.argv.slice(2);
+  if (!appArg || !evidence || flag && flag !== '--require-clean') throw Error('usage: mas-sandbox-smoke.mjs <App.app> <new evidence dir> [--require-clean]');
   if (process.env.GITHUB_ACTIONS !== 'true') throw Error('run only on a disposable CI runner');
   const app = path.resolve(appArg);
   if (fs.existsSync(CONTAINER)) throw Error('this Mac already has an HP Studio container; use a clean runner');
@@ -111,8 +114,13 @@ async function main() {
     result.checks.workbench = !!workbench;
     result.checks.chat_webview = !!chat;
     if (workbench && !exit) {
-      const shot = await cdp(workbench, send => send('Page.captureScreenshot', {format: 'png'}));
+      const [shot, errors] = await cdp(workbench, async send => [
+        await send('Page.captureScreenshot', {format: 'png'}),
+        await send('Runtime.evaluate', {returnByValue: true, expression:
+          "[...document.querySelectorAll('.notification-list-item')].filter(n => n.querySelector('.codicon-error')).map(n => n.querySelector('.notification-list-item-message')?.textContent ?? '')"})]);
       fs.writeFileSync(path.join(evidence, 'workbench.png'), Buffer.from(shot.result.data, 'base64'));
+      result.error_notifications = errors.result.result.value;
+      result.checks.no_error_notification = result.error_notifications?.length === 0;
     }
   } finally {
     if (child?.exitCode === null) {
@@ -131,7 +139,8 @@ async function main() {
     spawnSync(LSREGISTER, ['-u', app]);
     fs.rmSync(app, {recursive: true, force: true});
     result.cleanup = {app_absent: !fs.existsSync(app)};
-    const names = ['ad_hoc_signature', 'main_process_alive', 'container_created', 'workbench', 'chat_webview'];
+    const names = ['ad_hoc_signature', 'main_process_alive', 'container_created', 'workbench', 'chat_webview',
+      ...(flag ? ['no_error_notification'] : [])];
     result.status = names.every(n => result.checks[n] === true) ? 'PASS' : 'FAIL';
     fs.writeFileSync(path.join(evidence, 'smoke.json'), JSON.stringify(result, null, 2) + '\n');
     console.log(JSON.stringify(result, null, 2));

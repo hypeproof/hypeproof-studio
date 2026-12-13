@@ -19,7 +19,7 @@ come from the same source commit.
 |---|---|---|
 | 1. Source | Download the release's notarized app and check it against its signing receipt (`macos-signing-receipt.mjs`). | `prepare` job |
 | 2. Prepare | `mas-prepare.py` swaps in Electron's mas runtime and removes what MAS v1 does not ship. | `prepare` job |
-| 3. Sandbox start | `mas-sandbox-smoke.mjs` signs ad hoc with the MAS entitlements, starts the app on the clean runner and requires the workbench and the chat panel. Keeps a screenshot and the sandbox denials. | `prepare` job |
+| 3. Sandbox start | `mas-sandbox-smoke.mjs` signs ad hoc with the MAS entitlements, starts the app on the clean runner and requires the workbench and the chat panel. Keeps a screenshot, the error notifications and the sandbox denials. With `upload` set, an error notification fails the step. | `prepare` job |
 | 4. Sign | `macos-sign-mas.py` with Apple Distribution, from the bytes of step 2. | `store` job, main only, `apple-native-preview` |
 | 5. Apple | `altool --validate-app`; then `--upload-app` only when `upload` is set. An rc can be validated, never uploaded. | `store` job |
 
@@ -59,6 +59,10 @@ A full source build can stamp the same key with `HPS_DISTRIBUTION=mas` in
 
 ### Known gaps
 
+All of these are in VS Code core and need a core patch. The first one blocks `upload`.
+
+- Every start shows "Unable to resolve your shell environment": VS Code starts the login shell
+  to read its variables, and the app cannot start itself again that way under App Sandbox.
 - A folder the learner picked is not readable after a relaunch: that needs security-scoped
   bookmarks in VS Code core.
 - The terminal panel and "Install from VSIX" are still in VS Code core.
