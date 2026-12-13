@@ -1,0 +1,319 @@
+// REQ-STUDIO-MAS-FREE-START — the Mac App Store build's only way into AI use. `direct` is the positive control everywhere.
+// The start-page host runs with a real ActivityConnections against a stub Service over HTTP on 127.0.0.1 (ports 18950–18989);
+// folders live under a temporary directory.
+//
+// Run: node --experimental-strip-types test/mas-free-start.smoke.mjs
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { build } from 'esbuild';
+import { configureDistribution, distributionHeader } from '../src/distribution.ts';
+import { buildProxyHeaders, friendlyTransportMessage, IMAGE_TOO_LARGE_FRIENDLY, TEXT_TOO_LONG_FRIENDLY } from '../src/proxyClientHelpers.ts';
+import { proxyChat } from '../src/proxyClient.ts';
+import { MAS_SEAT_REFUSED_NOTICE, profileRequiresSdk, SDK_MISSING_NOTICE, trialRequiresSdkMessage } from '../src/sdkRequiredHelpers.ts';
+import { configureAiConsent, AI_CONSENT_VERSION } from '../src/aiConsent.ts';
+import { FREE_CLAIM_REFUSALS, masClaimRefusal } from '../src/freeStart.ts';
+import { runDoctor } from '../src/studioDoctor.ts';
+import { errorBannerPresentation } from '../webview-ui/src/errorBannerPresentation.ts';
+
+const require = createRequire(import.meta.url);
+const HEADER = 'x-hps-distribution';
+/** A sentence of the store build never sends the person to an installer, a code, a pass or a web page. */
+const OUTSIDE = /설치 도구|내려받|hypeproof-ai\.xyz|참여 코드|이용권|초대 링크/;
+
+async function under(distribution, work) {
+  configureDistribution(distribution);
+  configureAiConsent({ stored: () => AI_CONSENT_VERSION, save: async () => {}, ask: async () => true });
+  try { return await work(); } finally { configureDistribution('direct'); configureAiConsent(undefined); }
+}
+
+// ── What the coach request says, and what a refusal says ─────────────────────────────────────
+
+test('every coach request of the store build names itself; the direct build sends nothing new', async (t) => {
+  const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  for (const [d, want] of [['direct', undefined], ['mas', 'mas']]) await under(d, async () => {
+    assert.equal(distributionHeader()[HEADER], want);
+    assert.equal(buildProxyHeaders({ token: 't' })[HEADER], want, `${d}: header builder (chat, skills, quest cards)`);
+    let sent;
+    globalThis.fetch = async (_url, init) => { sent = init.headers; return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } }); };
+    await proxyChat({ proxyUrl: 'http://127.0.0.1:1/v1', model: 'm', token: 't', history: [], userText: 'hi', onDelta() {} });
+    assert.equal(sent[HEADER], want, `${d}: the real chat request`);
+  });
+});
+
+test('the store build needs no agent SDK, and the Service refusal names no installer', async (t) => {
+  const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  const body = JSON.stringify({ error: { code: 'trial_requires_sdk', message: '이 체험은 최신 Studio에서 실행해 주세요.' } });
+  await under('direct', () => {
+    assert.equal(profileRequiresSdk({ activity_kind: 'trial' }), true);
+    assert.ok(trialRequiresSdkMessage(409, body).endsWith(SDK_MISSING_NOTICE));
+    assert.match(SDK_MISSING_NOTICE, OUTSIDE, 'control: the pattern finds the installer sentence');
+  });
+  await under('mas', async () => {
+    assert.equal(profileRequiresSdk({ activity_kind: 'trial' }), false);
+    assert.equal(trialRequiresSdkMessage(409, body), MAS_SEAT_REFUSED_NOTICE);
+    assert.equal(trialRequiresSdkMessage(409, '{}'), null, 'any other 409 is left to its own handling');
+    assert.doesNotMatch(MAS_SEAT_REFUSED_NOTICE, OUTSIDE);
+    assert.notEqual(errorBannerPresentation(MAS_SEAT_REFUSED_NOTICE).title, '설치를 마무리해야 해요');
+    globalThis.fetch = async () => new Response(body, { status: 409 });
+    const err = await proxyChat({ proxyUrl: 'http://127.0.0.1:1/v1', model: 'm', token: 't', history: [], userText: 'hi', onDelta() {} }).then(() => null, e => e);
+    assert.equal(err.name, 'SdkRequiredError'); assert.equal(err.message, MAS_SEAT_REFUSED_NOTICE);
+  });
+});
+
+test('413: a message with no picture is called too long, not a picture that is too big', async (t) => {
+  const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  assert.equal(friendlyTransportMessage(413), IMAGE_TOO_LARGE_FRIENDLY, 'unchanged default');
+  globalThis.fetch = async () => new Response('{}', { status: 413 });
+  const send = (extra) => proxyChat({ proxyUrl: 'http://127.0.0.1:1/v1', model: 'm', token: 't', history: [], userText: 'hi', onDelta() {}, ...extra }).then(() => null, e => e.message);
+  assert.equal(await send({}), TEXT_TOO_LONG_FRIENDLY);
+  assert.equal(await send({ images: ['data:image/png;base64,AAAA'] }), IMAGE_TOO_LARGE_FRIENDLY);
+  assert.equal(await send({ toolTurns: [{ role: 'user', content: 'page picture' }] }), IMAGE_TOO_LARGE_FRIENDLY);
+});
+
+test('a refused start names no code, pass or invitation in the store build', () => {
+  for (const code of ['daily_cap_reached', 'allowance_revoked', 'network_limit', 'invite_required']) {
+    const served = '참여 코드가 있거나 이용권이 있다면 시작할 수 있습니다.';
+    assert.match(served, OUTSIDE); assert.doesNotMatch(masClaimRefusal(code, served), OUTSIDE, code);
+  }
+  for (const code of ['rate_limited', 'claim_busy', 'paused', 'toString']) assert.equal(masClaimRefusal(code, 'as served'), 'as served', code);
+  for (const [code, message] of Object.entries(FREE_CLAIM_REFUSALS)) assert.doesNotMatch(masClaimRefusal(code, message), OUTSIDE, code);
+});
+
+test('the check-up leaves the agent SDK out when there is none to check', async () => {
+  const rest = { service: async () => ({ status: 200 }), login: async () => ({ hasToken: false, now: 0 }), workFolder: async () => ({ folder: false, platform: 'darwin', probe: 'ok' }), disk: async () => ({ free: 1e12, threshold: 1 }) };
+  const missing = { available: false, run: 'skipped', required: false };
+  assert.deepEqual((await runDoctor({ ...rest, sdk: async () => missing })).checks.map(c => c.id), ['sdk', 'service', 'login', 'workfolder', 'disk'], 'control');
+  assert.deepEqual((await runDoctor(rest)).checks.map(c => c.id), ['service', 'login', 'workfolder', 'disk']);
+
+  // The host decides it, and its repair never opens the installer page.
+  const out = await build({ entryPoints: [new URL('../src/studioDoctorHost.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'],
+    logLevel: 'silent' });
+  for (const d of ['direct', 'mas']) {
+    const opened = [];
+    const vscode = { workspace: { getConfiguration: () => ({ get: (_k, f) => _k === 'proxyUrl' ? `${SERVICE}` : f }) }, window: {}, env: { openExternal: async u => { opened.push(u); } }, Uri: { parse: s => s }, commands: {} };
+    const module = { exports: {} };
+    // `configureDistribution` is inlined in the bundle; its source default is direct, so the store build is set through the same module text.
+    const code = d === 'mas' ? out.outputFiles[0].text.replace(/var current = "direct";/, 'var current = "mas";') : out.outputFiles[0].text;
+    if (d === 'mas') assert.notEqual(code, out.outputFiles[0].text, 'the bundle carries the distribution');
+    vm.runInNewContext(code, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), console, Buffer, URL, process, fetch, AbortSignal, AbortController, Response, Headers, setTimeout, clearTimeout });
+    const host = new module.exports.StudioDoctorHost({ globalState: { get: () => undefined, update: async () => {} }, extension: { packageJSON: { version: '1.0.0' } } },
+      { workFolder: () => undefined, sdkRequired: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => false, token: async () => undefined });
+    assert.equal((await host.run()).checks.some(c => c.id === 'sdk'), d === 'direct', d);
+    await host.fix('reseed_sdk');
+    assert.equal(opened.length, d === 'direct' ? 1 : 0, `${d}: installer page`);
+  }
+});
+
+// ── How a free seat's turn ends over the proxy ───────────────────────────────────────────────
+
+test('a free day that is used up reads as that, not as a short limit or an outage, and reports no fault', async (t) => {
+  const real = globalThis.fetch; t.after(() => { globalThis.fetch = real; });
+  const stub = { name: 'stubs', setup(b) {
+    b.onResolve({ filter: /^@hypeproof\/measurement\/adapters$|^qrcode-generator$/ }, a => ({ path: a.path, namespace: 'stub' }));
+    b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ loader: 'js', contents: a.path === 'qrcode-generator' ? 'export default function(){}'
+      : 'export class FileRecordStorage{} export const LOCAL_RECORD_DIR="x";export const recentLocalSessions=()=>[];export const parseLocalTranscriptFile=()=>null;export const parseLocalTranscript=()=>null;export const manualInterpretation=()=>null;' }));
+  } };
+  const out = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider';export {proxyChat} from './src/proxyClient';export * as P from './src/passPurchase';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' },
+    bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode', '@anthropic-ai/claude-agent-sdk', 'zod'], logLevel: 'silent', plugins: [stub] });
+  const m = { exports: {} };
+  const host = { commands: { executeCommand: async () => {} }, workspace: { getConfiguration: () => ({ get: (_k, f) => f }) }, window: {}, Uri: { file: p => ({ fsPath: p }) } };
+  let answer;
+  vm.runInNewContext(out.outputFiles[0].text, { module: m, exports: m.exports, require: id => id === 'vscode' ? host : require(id), Error, process, console, URL, Buffer, crypto: globalThis.crypto, fetch: async () => new Response(answer.body, { status: answer.status }),
+    AbortController, AbortSignal, DOMException, TextEncoder, TextDecoder, setTimeout, clearTimeout });
+  const { ChatPanelProvider, proxyChat: chat, P } = m.exports;
+  const free = { activity_kind: 'trial', profile_id: 'studio-open-trial', trial: { state: 'active', refills_at: Date.now() + 3600e3 } };
+  const ends = async (status, error, profile) => {
+    answer = { status, body: JSON.stringify({ error }) };
+    const err = await chat({ proxyUrl: 'http://127.0.0.1:1/v1', model: 'm', token: 't', history: [], userText: 'hi', onDelta() {} }).then(() => null, e => e);
+    const posts = [], problems = [];
+    const self = { context: { secrets: { get: async () => 't', delete: async () => assert.fail('the saved seat is kept') } }, post: async x => { posts.push(x); }, lastRequestId: null, noteProblem: f => problems.push(f), noteSendFailure: ChatPanelProvider.prototype.noteSendFailure };
+    await ChatPanelProvider.prototype.handleSendError.call(self, err, 's', { profile, proxyUrl: 'http://127.0.0.1:1/v1', token: 't' });
+    assert.equal(posts.length, 1);
+    return { ...structuredClone(posts[0]), problems: problems.length };
+  };
+  // The Service's bodies as native-trial-budget.ts, chat-gate.ts and free-seat-copy.ts write them.
+  const spent = { code: 'trial_cost_exhausted', message: '무료로 쓸 수 있는 AI 요청을 모두 썼습니다. 만든 파일과 대화는 그대로 남아 있습니다.' };
+  const expired = { code: 'trial_expired', type: 'session_window', message: '무료 사용 시간이 끝났습니다. 만든 파일과 대화는 그대로 남아 있습니다.' };
+  const drained = { type: 'cohort_paused', message: '오늘 준비한 무료 사용량이 모두 소진되었습니다.', reason: 'open_trial_daily_cap:2026-12-14' };
+  for (const [status, error, cause, text] of [[429, spent, 'exhausted', P.trialEndNotice('exhausted', true, true)], [403, expired, 'expired', P.trialEndNotice('expired', true, true)], [503, drained, 'exhausted', P.FREE_DAILY_CAP_NOTICE]]) {
+    const end = await ends(status, error, free);
+    assert.equal(end.error, text, error.code ?? error.type); assert.match(end.error, /밤 12시/); assert.doesNotMatch(end.error, OUTSIDE);
+    assert.deepEqual(end.activityUnavailable, { cause, audience: 'solo' }); assert.equal(end.retry, false); assert.equal(end.problems, 0, 'an ended day is not a fault report');
+  }
+  const gone = { ...free, trial: { state: 'active' } };
+  assert.equal((await ends(429, spent, gone)).error, P.FREE_EXHAUSTED_FRIENDLY, 'without a refill time no hour is promised');
+  // Controls: a real short limit, an operator's pause and a seat that is not free keep their own handling.
+  assert.match((await ends(429, { type: 'rate_limited' }, free)).error, /잠시 제한/);
+  const paused = await ends(503, { type: 'cohort_paused', message: 'x' }, free);
+  assert.equal(paused.activityUnavailable.cause, 'paused'); assert.equal(paused.problems, 1);
+  assert.match((await ends(429, spent, { activity_kind: 'classroom', profile_id: 'dental-seminar' })).error, /잠시 제한/);
+});
+
+// ── The start page: the person picks the folder ──────────────────────────────────────────────
+
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hps-mas-free-')));
+const tokens = new Map(); // token → profile
+const svc = { claimToken: null, claims: 0, refuse: null };
+const server = http.createServer((req, res) => {
+  req.resume();
+  req.on('end', () => {
+    const send = (status, payload) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(payload)); };
+    const bearer = (req.headers.authorization ?? '').replace(/^Bearer /, '');
+    if (req.url === '/v1/trial/offer') return send(200, { entry: 'open', duration_hours: 24, request_limit: 10, unit: 'turn', claim: '/v1/free/claim', min_app_version: '0.1.58', available: true });
+    if (req.url === '/v1/free/claim') { svc.claims++; return svc.refuse ? send(svc.refuse.status, svc.refuse.body) : send(200, { outcome: 'granted', code: svc.claimToken, profile: 'studio-open-trial', expires_at: Date.now() + 3600e3 }); }
+    if (req.url === '/v1/profile') return tokens.has(bearer) ? send(200, tokens.get(bearer)) : send(401, { error: { code: 'signature' } });
+    if (req.url === '/v1/activity') return tokens.has(bearer) ? send(200, { activity_id: tokens.get(bearer).activity_id }) : send(401, { error: { code: 'signature' } });
+    send(404, { error: { message: 'not found', type: 'not_found' } });
+  });
+});
+let port = 18950;
+for (;; port++) { try { await new Promise((ok, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', ok); }); break; } catch (e) { if (port >= 18989) throw e; } }
+const SERVICE = `http://127.0.0.1:${port}/v1`;
+after(() => { server.close(); server.closeAllConnections?.(); fs.rmSync(tmp, { recursive: true, force: true }); });
+
+const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';export {configureDistribution} from './src/distribution.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', write: false, external: ['vscode'], logLevel: 'silent' });
+const module = { exports: {} };
+const ui = { answer: undefined, panels: [], folders: [] };
+const vscode = { workspace: { get workspaceFolders() { return ui.folders; }, getConfiguration: () => ({ get: (key, fallback) => key === 'proxyUrl' ? SERVICE : key === 'siteBase' ? 'https://site.test' : key === 'freeStart' ? 'service' : fallback, inspect: () => undefined }) },
+  window: { showOpenDialog: async options => { ui.panels.push(options); return ui.answer ? [{ fsPath: ui.answer }] : undefined; } },
+  commands: { executeCommand: async () => {} }, Uri: { parse: s => s, file: fsPath => ({ fsPath }) }, env: { openExternal: async () => true } };
+vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), console, Buffer, AbortSignal, URL, process, TextEncoder, fetch, Response, Headers, Date, JSON, setTimeout, clearTimeout });
+const { StartPage, ActivityConnections, FOLDER_TAKEN_MESSAGE, configureDistribution: configureHost } = module.exports;
+
+const machineSecrets = new Map();
+const secrets = { keys: async () => [...machineSecrets.keys()], get: async k => machineSecrets.get(k), store: async (k, v) => { machineSecrets.set(k, v); }, delete: async k => { machineSecrets.delete(k); }, onDidChange: () => ({ dispose() {} }) };
+const raw = () => { const ws = new Map(), gs = new Map([['hypeproofChat.freeStart.age.v1', '14+']]);
+  return { globalStorageUri: { fsPath: path.join(tmp, 'storage') }, workspaceState: { keys: () => [], get: (k, d) => ws.has(k) ? ws.get(k) : d, update: async (k, v) => { ws.set(k, v); } },
+    globalState: { get: (k, d) => gs.has(k) ? gs.get(k) : d, update: async (k, v) => { gs.set(k, v); } }, secrets, extension: { packageJSON: { version: '0.1.58' } }, subscriptions: [] }; };
+const CONTAINER = path.join(tmp, 'container', 'HypeProofTrial');
+const profileOf = (activity_id, extra) => ({ activity_id, display_name: '무료 작업', ux: { coach: { naming_mode: 'fixed', fallback_name: '코치' } }, welcome: {}, series_index: 1, series_total: 1, activity_kind: 'trial', profile_id: 'studio-open-trial', workspace_root: CONTAINER, ...extra });
+let seq = 0;
+const folder = (name) => { const f = path.join(tmp, `${name}-${++seq}`); fs.mkdirSync(f); return f; };
+const seat = (extra) => { const token = `free-token-${++seq}-synthetic-seat`; tokens.set(token, profileOf(String(seq).padStart(64, 'a').replace(/[^a-f0-9]/g, 'a'), extra)); return token; };
+async function earlier(token, root) { await new ActivityConnections(raw(), () => SERVICE, () => root, async () => tokens.get(token)).commit(token, tokens.get(token), root); }
+
+/** A start page whose `begin` does what extension.ts openWorkspaceFolder does: owners → prepare → commit. `open` is this window's folder. */
+async function start(distribution, { open, answer } = {}) {
+  configureHost(distribution);
+  Object.assign(ui, { answer, panels: [], folders: open ? [{ uri: { fsPath: open }, name: path.basename(open) }] : [] });
+  svc.claims = 0; svc.refuse = null;
+  const world = { states: [], entered: [], chat: 0 };
+  const connections = new ActivityConnections(raw(), () => SERVICE, () => open, async t => tokens.get(t));
+  const chat = { openInEditor: async () => { world.chat++; }, ensureProfile: async () => connections.current ? tokens.get(connections.current.token) ?? null : null, profileFailure: () => null, invalidateProfile() {}, refreshConfig() {},
+    hasActiveStream: () => false, setConnectionChanging() {}, coachDisplayName: () => '코치', coachNameIsChosen: () => true, noteFreeClaim() {}, funnelEmit() {} };
+  const page = new StartPage(connections.wrap(), chat, async (profile, commit, selected) => {
+    const dir = selected ?? profile.workspace_root;
+    connections.prepare(dir, profile, () => fs.mkdirSync(dir, { recursive: true }), await connections.folderOwners(dir));
+    await commit(dir); world.entered.push(dir); return false;
+  });
+  const show = () => { page.panel = { webview: { postMessage: async msg => world.states.push(msg) } }; };
+  show();
+  return { world, page, show, connections, state: () => world.states.at(-1).state };
+}
+
+test('the store build asks for the folder before it claims a seat; closing the panel claims nothing', async () => {
+  const picked = folder('my-project');
+  svc.claimToken = seat();
+  let h = await start('mas');
+  await h.page.handle({ type: 'startReady' });
+  assert.equal(h.state().freeStart.pickFolder, true, 'the card says a folder comes first');
+  await h.page.handle({ type: 'freeStartClaim' });
+  assert.equal(ui.panels.length, 1); assert.equal(svc.claims, 0, 'nothing picked, nothing claimed');
+  assert.deepEqual(h.world.entered, []); assert.equal(h.state().error, undefined); assert.ok(!h.state().freeStart.claiming, 'the button is back');
+  const asked = ui.panels[0];
+  assert.equal(asked.canSelectFolders, true); assert.equal(asked.canSelectFiles, false); assert.equal(asked.canSelectMany, false);
+  assert.equal(asked.defaultUri.fsPath, path.join(os.userInfo().homedir, 'Documents'), 'opens at the real home, not the container');
+
+  ui.answer = picked;
+  await h.page.handle({ type: 'freeStartClaim' });
+  assert.equal(svc.claims, 1); assert.deepEqual(h.world.entered, [picked]); assert.equal(h.world.chat, 1, 'straight into the chat');
+  assert.equal(h.connections.current.workspace, picked); assert.equal(h.state().error, undefined);
+  assert.equal(fs.existsSync(CONTAINER), false, 'no folder is made inside the container');
+
+  // The folder this seat works in is used again: the next day's seat asks nothing.
+  h.show(); // the chat replaced the start page; the person opens it again
+  await h.page.handle({ type: 'freeStartClaim' });
+  assert.equal(ui.panels.length, 2, 'no third panel'); assert.deepEqual(h.world.entered, [picked, picked]);
+  assert.equal(h.state().freeStart?.pickFolder, undefined);
+});
+
+test('control: the direct build never asks and uses the served folder', async () => {
+  svc.claimToken = seat();
+  const h = await start('direct', { answer: folder('not-used') });
+  await h.page.handle({ type: 'startReady' });
+  assert.equal(h.state().freeStart.pickFolder, undefined);
+  await h.page.handle({ type: 'freeStartClaim' });
+  assert.equal(ui.panels.length, 0); assert.deepEqual(h.world.entered, [CONTAINER]);
+  fs.rmSync(CONTAINER, { recursive: true, force: true });
+});
+
+test('an open folder is where the panel starts', async () => {
+  const open = folder('already-open'); svc.claimToken = seat();
+  const h = await start('mas', { open });
+  await h.page.handle({ type: 'startReady' }); await h.page.handle({ type: 'freeStartClaim' });
+  assert.equal(ui.panels[0].defaultUri.fsPath, open);
+});
+
+test('the daily refill uses the seat\'s own folder and never opens a panel by itself', async () => {
+  const over = { trial: { state: 'expired', refills_at: Date.now() - 1000, request_limit: 10, requests_used: 10 } };
+  const root = folder('refill'), old = seat(over);
+  // A window with the seat's folder open: refilled in place.
+  let h = await start('mas', { open: root });
+  await h.connections.commit(old, tokens.get(old), root);
+  svc.claimToken = seat(); tokens.get(svc.claimToken).activity_id = tokens.get(old).activity_id;
+  await h.page.handle({ type: 'startReady' });
+  for (let i = 0; i < 100 && !h.world.entered.length; i++) await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(h.world.entered, [root]); assert.equal(ui.panels.length, 0); assert.equal(svc.claims, 1);
+
+  // An ended seat with no folder of its own in this window: no panel and no claim until the person presses.
+  h = await start('mas', { answer: root });
+  h.page.chat.ensureProfile = async () => tokens.get(old);
+  await h.page.handle({ type: 'startReady' });
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal(ui.panels.length, 0); assert.equal(svc.claims, 0);
+});
+
+test('a folder an earlier free seat held is taken over after a reinstall; a class folder is not', async () => {
+  const mine = folder('kept-after-reinstall');
+  await earlier(seat(), mine); fs.writeFileSync(path.join(mine, 'index.html'), '<h1>earlier work</h1>');
+  svc.claimToken = seat();
+  let h = await start('mas', { answer: mine });
+  await h.page.handle({ type: 'startReady' }); await h.page.handle({ type: 'freeStartClaim' });
+  assert.deepEqual(h.world.entered, [mine]); assert.equal(fs.readFileSync(path.join(mine, 'index.html'), 'utf8'), '<h1>earlier work</h1>', 'files stay');
+
+  const classroom = folder('class');
+  await earlier(seat({ activity_kind: 'classroom', profile_id: 'dental-seminar', workspace_root: classroom }), classroom);
+  svc.claimToken = seat();
+  h = await start('mas', { answer: classroom });
+  await h.page.handle({ type: 'startReady' }); await h.page.handle({ type: 'freeStartClaim' });
+  assert.deepEqual(h.world.entered, []); assert.equal(h.state().error, FOLDER_TAKEN_MESSAGE, 'the person can pick another folder');
+
+  // Control: on the direct build a folder outside the free home stays with the seat that holds it.
+  const direct = folder('direct-held'); await earlier(seat(), direct);
+  const next = seat();
+  h = await start('direct');
+  assert.throws(() => h.connections.prepare(direct, tokens.get(next), () => {}, undefined), e => e.message === FOLDER_TAKEN_MESSAGE);
+});
+
+test('entry without a chosen folder is refused in the store build, and a refused start keeps the folder unused', async () => {
+  svc.claimToken = seat();
+  let h = await start('mas');
+  await h.page.handle({ type: 'startReady' });
+  await h.page.handle({ type: 'connectCourse', token: svc.claimToken });
+  await h.page.handle({ type: 'beginCourse' });
+  assert.deepEqual(h.world.entered, []); assert.equal(h.state().error, '작업 폴더를 선택해 주세요.');
+
+  const picked = folder('refused');
+  h = await start('mas', { answer: picked });
+  await h.page.handle({ type: 'startReady' });
+  svc.refuse = { status: 503, body: { error: { code: 'daily_cap_reached', message: FREE_CLAIM_REFUSALS.daily_cap_reached } } };
+  await h.page.handle({ type: 'freeStartClaim' });
+  assert.equal(svc.claims, 1); assert.deepEqual(h.world.entered, []); assert.deepEqual(fs.readdirSync(picked), []);
+  assert.equal(h.state().freeStart.refusal.code, 'daily_cap_reached'); assert.doesNotMatch(h.state().freeStart.refusal.message, OUTSIDE);
+});

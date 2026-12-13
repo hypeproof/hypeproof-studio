@@ -46,6 +46,9 @@ export const FREE_START_COPY = {
   under14Body: "만 14세 미만은 보호자의 동의가 있어야 사용할 수 있습니다. 지금은 앱에서 보호자 동의를 받을 수 없어 여기서 시작할 수 없습니다.",
   // REQ-STUDIO-STROKE-ICONS: the "opens elsewhere" arrow is the start page's external icon, not a ↗ in the copy.
   guardianLink: "보호자 안내 보기",
+  // REQ-STUDIO-MAS-FREE-START — the store build asks for the folder first (App Sandbox).
+  pickFolder: "시작하면 작업을 저장할 폴더를 먼저 골라요.",
+  pickFolderLabel: "이 폴더에서 시작",
   endedTitle: "무료 사용이 끝났습니다",
   endedExpired: "무료 사용 시간이 끝났습니다. 만든 파일은 작업 폴더에 그대로 있습니다.",
 } as const;
@@ -64,6 +67,19 @@ export const FREE_CLAIM_REFUSALS: Record<string, string> = {
   free_start_unavailable: "지금은 바로 시작하기를 쓸 수 없습니다. 잠시 뒤 다시 시도해 주세요.",
 };
 const UNKNOWN_REFUSAL = FREE_CLAIM_REFUSALS.free_start_unavailable!;
+
+/**
+ * REQ-STUDIO-MAS-FREE-START — the store build takes no code, pass or invitation, so a refusal there
+ * never sends the person to one. Every other refusal keeps the Service's sentence.
+ */
+const MAS_CLAIM_REFUSALS: Record<string, string> = {
+  daily_cap_reached: FREE_START_COPY.dailyCapStart,
+  allowance_revoked: "이 컴퓨터의 무료 사용량은 더 이상 쓸 수 없습니다.",
+  network_limit: "이 네트워크에서 오늘 시작할 수 있는 횟수를 모두 사용했습니다. 내일 다시 시도해 주세요.",
+  invite_required: "지금은 새로 시작할 수 없습니다. 앱은 그대로 두고, 나중에 다시 열어 주세요.",
+};
+export const masClaimRefusal = (code: string, message: string): string =>
+  Object.prototype.hasOwnProperty.call(MAS_CLAIM_REFUSALS, code) ? MAS_CLAIM_REFUSALS[code]! : message;
 
 /**
  * TUX-SP-16 — the calm notice the first-run card draws instead of the age question or the Primary,

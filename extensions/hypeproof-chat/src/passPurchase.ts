@@ -214,6 +214,18 @@ export function passFacts(product: PassProduct): string {
 export const defaultProduct = (products: PassProduct[]) => products.find(p => p.recommended) ?? products[0];
 
 /**
+ * REQ-STUDIO-MAS-FREE-START — how a free seat's turn ended when it ran over the proxy (the Mac App Store
+ * build's only path). The agent SDK surfaces the Service's sentence (`trialEnding`); a proxy error carries the
+ * Service's code instead, and its own message is written for a request limit or an outage. Ask only for a free seat.
+ */
+export function freeProxyEnding(err: unknown): TrialEnding | "daily_cap" | null {
+  const code = (err as { evidence?: { code?: unknown } } | null)?.evidence?.code;
+  return code === "trial_exhausted" || code === "trial_cost_exhausted" ? "exhausted"
+    : code === "trial_expired" ? "expired"
+    : code === "open_trial_daily_cap" ? "daily_cap" : null;
+}
+
+/**
  * What a person reads when a bought pass has no requests left. 해요체 like the rest of the purchase
  * copy. No way to buy again is named: passes are not sold (2026-11-11).
  */

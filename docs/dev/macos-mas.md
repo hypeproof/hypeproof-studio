@@ -85,6 +85,29 @@ Known limits: a folder opened by drag and drop or from Finder, and a file saved 
 folder, must be opened again after a relaunch. Task commands stay in the command palette, and
 running a shell task ends in an error.
 
+### How a person gets AI answers in the store edition
+
+The store edition takes no participation code, pass or purchase, so the free start is its only way
+into AI use (REQ-STUDIO-MAS-FREE-START).
+
+1. The person answers the age question and presses the free start button.
+2. The open panel asks for the work folder. Under App Sandbox the served `~/HypeProofTrial` is a
+   hidden folder inside the app's container, and the panel also gives the app its access to the
+   folder. Closing the panel claims nothing.
+3. The free seat is claimed and the chat opens in that folder. The folder is used again every day
+   without asking. The daily refill never opens the panel by itself.
+4. Every coach request goes to `POST /v1/chat/completions` with `x-hps-distribution: mas`. The
+   Service answers a free seat on that route only with this header. Every other seat that needs the
+   agent SDK is still refused there.
+
+**Before the app is submitted**, the Service that reads this header (hypeproof-service#683) must be
+deployed. Without it every message of the store edition ends in "지금은 이 앱에서 AI 답변을 받을 수 없어요".
+Check it with one real message from the packaged app, not with the header alone.
+
+Known limits: the Service accepts at most 200,000 bytes in one request of a free seat, so a pasted
+picture of more than about 140 KB is refused with "붙여넣은 이미지가 너무 커요". When the Service closes
+the free start (`invite_required`), the store edition has no way into AI use.
+
 ## What `scripts/release/macos-sign-mas.py release` does
 
 1. Requires explicit SHA-1s, the Team ID, an isolated keychain and a provisioning profile.

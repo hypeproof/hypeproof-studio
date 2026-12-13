@@ -24,10 +24,20 @@ async function main() {
     await update(direct);
     assert.ok(document.querySelector(SEAT_ENTRY)); assert.ok(button(CODE)); assert.ok(button(FREE));
     assert.equal(button(CONSENT), undefined); assert.equal(button(DELETE), undefined);
+    assert.match(document.body.textContent!, /받은 이용권/, 'control: the direct page explains passes');
 
     await update(store);
     assert.equal(document.querySelector(SEAT_ENTRY), null, 'needs an account seat'); assert.equal(button(CODE), undefined, 'no code entry');
+    assert.doesNotMatch(document.body.textContent!, /받은 이용권/, 'no pass to connect');
     assert.ok(button(FREE), 'the way in stays'); assert.ok(button(CONSENT)); assert.equal(button(DELETE), undefined, 'signed out');
+    // REQ-STUDIO-MAS-FREE-START: the card says a folder comes first only while none is held.
+    const FOLDER_FIRST = /시작하면 작업을 저장할 폴더를 먼저 골라요\./;
+    assert.doesNotMatch(document.body.textContent!, FOLDER_FIRST);
+    await update({ ...store, freeStart: { age: '14+', pickFolder: true } });
+    assert.match(document.body.textContent!, FOLDER_FIRST); assert.ok(button(FREE));
+    await act(async () => button(FREE)!.click());
+    assert.deepEqual(posts.at(-1), { type: 'freeStartClaim' }, 'the same message; the host opens the panel');
+    await update(store);
     await act(async () => button(CONSENT)!.click());
     assert.deepEqual(posts.at(-1), { type: 'aiConsentReview' });
 

@@ -325,7 +325,8 @@ export async function probeWorkFolder(folder: string, platform: string = process
 }
 
 export interface DoctorProbes {
-  sdk(): Promise<SdkFacts>;
+  /** Absent in the Mac App Store build: it has no agent SDK, so there is nothing to check or fix. */
+  sdk?(): Promise<SdkFacts>;
   service(): Promise<ServiceFacts>;
   login(serviceReachable: boolean): Promise<LoginFacts>;
   workFolder(): Promise<WorkFolderFacts>;
@@ -337,12 +338,12 @@ export interface DoctorProbes {
 export async function runDoctor(p: DoctorProbes): Promise<DoctorResult> {
   const now = p.now ?? Date.now, started = now();
   const safe = async <T>(f: () => Promise<T>): Promise<T | null> => { try { return await f(); } catch { return null; } };
-  const [sdk, service, folder, disk] = await Promise.all([safe(p.sdk), safe(p.service), safe(p.workFolder), safe(p.disk)]);
+  const [sdk, service, folder, disk] = await Promise.all([p.sdk ? safe(p.sdk) : null, safe(p.service), safe(p.workFolder), safe(p.disk)]);
   const serviceCheck = service ? classifyService(service) : { id: "service" as const, status: "skip" as const, code: "service_unreachable" };
   const login = await safe(() => p.login(serviceCheck.status === "ok"));
   return {
     checks: [
-      sdk ? classifySdk(sdk) : { id: "sdk", status: "skip", code: "sdk_missing" },
+      ...(p.sdk ? [sdk ? classifySdk(sdk) : { id: "sdk" as const, status: "skip" as const, code: "sdk_missing" }] : []),
       serviceCheck,
       login ? classifyLogin(login) : { id: "login", status: "skip", code: "login_unknown" },
       folder ? classifyWorkFolder(folder) : { id: "workfolder", status: "skip", code: "folder_none" },

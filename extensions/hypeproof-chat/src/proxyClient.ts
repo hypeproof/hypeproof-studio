@@ -272,10 +272,13 @@ export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => "");
     const rid = res.headers.get("x-request-id") ?? undefined;
+    const evidence = responseEvidence(res.status, text);
+    // The daily free budget is a `cohort_paused` whose reason is `open_trial_daily_cap:<day>`; its body has no code.
+    if (!evidence.code && /"reason"\s*:\s*"open_trial_daily_cap:/.test(text)) evidence.code = "open_trial_daily_cap";
     const authErr = classifyError(res.status, text);
     if (authErr) {
       authErr.requestId = rid;
-      authErr.evidence = responseEvidence(res.status, text);
+      authErr.evidence = evidence;
       throw authErr;
     }
     // REQ-CGP-LEARN-13 — a minor-cohort moderation block is not a crash: the turn handler draws
@@ -291,9 +294,9 @@ export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
     // generic copy otherwise. Never dump raw JSON at a 9-10 year old; the
     // request_id is appended so the operator can DM a single string.
     throw new ProxyTransportError(
-      friendlyTransportMessage(res.status, res.headers.get("retry-after")) ?? transportFailureText(args.audience ?? "classroom"),
+      friendlyTransportMessage(res.status, res.headers.get("retry-after"), Date.now(), !!images?.length || !!toolTurns?.length) ?? transportFailureText(args.audience ?? "classroom"),
       rid,
-      responseEvidence(res.status, text),
+      evidence,
     );
   }
 

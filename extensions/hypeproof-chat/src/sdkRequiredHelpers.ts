@@ -13,6 +13,7 @@
 // who installed from the website sees.
 
 import type { ResolvedProfile } from "./protocol";
+import { masDistribution } from "./distribution.ts";
 
 /** Where a non-member gets the installer that also seeds the SDK binary (Lab `/studio/install`). */
 export const SDK_INSTALL_PAGE = "hypeproof-ai.xyz/studio/install";
@@ -28,10 +29,20 @@ export const SDK_MISSING_NOTICE =
   "대화와 작업은 그대로 남아 있어요.";
 
 /**
+ * REQ-STUDIO-MAS-FREE-START — the store build's sentence for the same refusal. It has no SDK to
+ * install, and App Store Guideline 2.4.5 allows no installer from elsewhere, so it names no page.
+ */
+export const MAS_SEAT_REFUSED_NOTICE =
+  "지금은 이 앱에서 AI 답변을 받을 수 없어요. App Store에서 새 버전이 있는지 확인한 뒤 다시 열어 주세요. " +
+  "대화와 작업은 그대로 남아 있어요.";
+
+/**
  * The seat runs only on the Agent SDK route: the Service refuses the proxy route for
  * native-trial grants (`activity_kind: "trial"`), and a bought pass is such a grant.
+ * Never in the Mac App Store build: it has no SDK, and its free seat runs on the proxy route.
  */
 export function profileRequiresSdk(profile: Pick<ResolvedProfile, "activity_kind" | "pass"> | null | undefined): boolean {
+  if (masDistribution()) return false;
   return !!profile && (profile.activity_kind === "trial" || !!profile.pass);
 }
 
@@ -100,6 +111,7 @@ export function trialRequiresSdkMessage(status: number, bodyText: string): strin
     return null;
   }
   if (parsed?.error?.code !== "trial_requires_sdk") return null;
+  if (masDistribution()) return MAS_SEAT_REFUSED_NOTICE;
   const serverMsg = typeof parsed.error.message === "string" ? parsed.error.message.trim() : "";
   return serverMsg ? `${serverMsg} ${SDK_MISSING_NOTICE}` : SDK_MISSING_NOTICE;
 }

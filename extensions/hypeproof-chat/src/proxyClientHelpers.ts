@@ -1,6 +1,7 @@
 import { responseEvidence } from "./activityAvailability.ts";
 import { OBSERVATION_FORMAT_V2, CAPABILITY_MODEL_HEADER } from "./nativeObservationContract.ts";
 import type { PassStatus } from "./protocol.ts";
+import { distributionHeader } from "./distribution.ts";
 import { FREE_EXPIRED_FRIENDLY, FREE_EXPIRED_SERVICE, TRIAL_EXPIRED_FRIENDLY } from "./passPurchase.ts";
 // Pure helpers for proxyClient.ts. Kept vscode-free + fetch-free so they can
 // be unit-tested under plain Node — mirrors mintStudentTokenHelpers.ts.
@@ -43,13 +44,17 @@ export const GATEWAY_BAD_REQUEST_FRIENDLY =
 export const IMAGE_TOO_LARGE_FRIENDLY =
   "붙여넣은 이미지가 너무 커요. 더 작은 화면을 캡처하거나 이미지 크기를 줄여서 다시 보내주세요. 🖼️";
 
+/** The same 413 for a message with no picture: the text itself is over the limit. */
+export const TEXT_TOO_LONG_FRIENDLY =
+  "한 번에 보낸 내용이 너무 길어요. 나눠서 보내거나 짧게 줄여서 다시 보내 주세요.";
+
 /**
  * Map a non-auth upstream status to a specific, kid-friendly message, or null
  * when there's nothing better than the generic card. Kept pure for unit tests;
  * auth statuses (401/403) are handled separately in classifyError.
  */
-export function friendlyTransportMessage(status: number, retryAfter?: string | null, now = Date.now()): string | null {
-  if (status === 413) return IMAGE_TOO_LARGE_FRIENDLY;
+export function friendlyTransportMessage(status: number, retryAfter?: string | null, now = Date.now(), withImage = true): string | null {
+  if (status === 413) return withImage ? IMAGE_TOO_LARGE_FRIENDLY : TEXT_TOO_LONG_FRIENDLY;
   if (status === 429) {
     const value = retryAfter?.trim() ?? "";
     let seconds = NaN;
@@ -238,6 +243,7 @@ export function buildProxyHeaders(args: BuildHeadersArgs): Record<string, string
   const headers: Record<string, string> = {
     "content-type": "application/json",
     accept: "text/event-stream",
+    ...distributionHeader(),
   };
   if (token) {
     headers.authorization = `Bearer ${token}`;
