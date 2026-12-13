@@ -1,0 +1,154 @@
+# Mac App Store edition of a published Studio release (docs/dev/macos-mas.md).
+#
+#   prepare  take the release's own notarized app, check its signing receipt, swap in
+#            Electron's mas runtime, remove what MAS v1 does not ship, and start the
+#            result under App Sandbox on this runner (ad-hoc signature, no secrets).
+#   store    sign with Apple Distribution, have Apple validate the package, and upload
+#            it when `upload` is set. Main only, apple-native-preview environment.
+#
+# Nothing here rebuilds VS Code or the extension, changes the direct download, submits
+# for App Review or assigns testers.
+name: Desktop Mac App Store build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published Studio release to package, for example v2026.1213.0"
+        required: true
+      upload:
+        description: "Upload to App Store Connect after Apple validates the package (stable releases only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read # macos-signing-receipt.mjs reads the release build's immutable receipt
+
+concurrency:
+  group: studio-mas-build
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'hypeproof/hypeproof-studio'
+    runs-on: macos-15
+    timeout-minutes: 30
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0 # the release tag's commit, for the receipt check
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.1"
+
+      - name: Resolve the release
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          UPLOAD: ${{ inputs.upload }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] || { echo "::error::not a Studio release tag"; exit 1; }
+          if [[ "$UPLOAD" == true && "$TAG" == *-rc.* ]]; then echo "::error::only a stable release is uploaded"; exit 1; fi
+          [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" == false ]] || { echo "::error::$TAG is not published"; exit 1; }
+          version="${TAG#v}"
+          { echo "sha=$(git rev-parse "refs/tags/$TAG^{commit}")"; echo "version=${version%-rc.*}"; } >> "$GITHUB_OUTPUT"
+
+      - name: Download the release app and check its signing receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/release" "$RUNNER_TEMP/mas"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/release" \
+            -p HypeProof-Studio-darwin-arm64.zip -p HypeProof-Studio-darwin-arm64.signing.json
+          ditto -xk "$RUNNER_TEMP/release/HypeProof-Studio-darwin-arm64.zip" "$RUNNER_TEMP/mas"
+          node scripts/release/macos-signing-receipt.mjs "$RUNNER_TEMP/release" \
+            "${{ steps.source.outputs.sha }}" "${{ steps.source.outputs.version }}" "$RUNNER_TEMP/mas/HypeProof Studio.app"
+
+      - name: Prepare the MAS app
+        run: |
+          set -euo pipefail
+          url="$(jq -r '"https://github.com/\(.repository)/releases/download/\(.tag)/\(.asset)"' config/mas-runtime.json)"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/electron-mas.zip" "$url"
+          python3 scripts/release/mas-prepare.py --app "$RUNNER_TEMP/mas/HypeProof Studio.app" \
+            --runtime-zip "$RUNNER_TEMP/electron-mas.zip" --source-sha "${{ steps.source.outputs.sha }}" \
+            --build-number "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --receipt "$RUNNER_TEMP/mas/mas-prepare.json"
+          node scripts/check-mac-checksums.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app"
+          # tar keeps the framework symlinks and modes that the artifact zip drops.
+          tar -C "$RUNNER_TEMP/mas" -czf "$RUNNER_TEMP/mas-app.tgz" "HypeProof Studio.app" mas-prepare.json
+
+      - name: Start it under App Sandbox
+        run: node scripts/release/mas-sandbox-smoke.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app" "$RUNNER_TEMP/mas-smoke"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-mas-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/mas-smoke/
+            ${{ runner.temp }}/mas/mas-prepare.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-mas-app-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mas-app.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  store:
+    needs: prepare
+    if: github.ref == 'refs/heads/main'
+    environment: apple-native-preview
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-mas-app-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mas-download
+
+      - name: Sign, validate with Apple, and upload if asked
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+          UPLOAD: ${{ inputs.upload }}
+          APP_STORE_CONNECT_KEY_ID: ${{ vars.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_DEVELOPER_TEAM_ID: ${{ vars.APPLE_DEVELOPER_TEAM_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
+          APPLE_DISTRIBUTION_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_PASSWORD }}
+          APPLE_MAC_INSTALLER_P12: ${{ secrets.APPLE_MAC_INSTALLER_P12 }}
+          APPLE_MAC_INSTALLER_PASSWORD: ${{ secrets.APPLE_MAC_INSTALLER_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/mas"
+          tar -C "$RUNNER_TEMP/mas" -xzf "$RUNNER_TEMP/mas-download/mas-app.tgz"
+          args=()
+          if [[ "$UPLOAD" == true ]]; then args+=(--upload); fi
+          python3 scripts/release/mas-store-lane.py --app "$RUNNER_TEMP/mas/HypeProof Studio.app" \
+            --prepare-receipt "$RUNNER_TEMP/mas/mas-prepare.json" --output "$RUNNER_TEMP/mas-store" ${args[@]+"${args[@]}"}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-mas-store-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mas-store/
+          if-no-files-found: warn
+          retention-days: 30
