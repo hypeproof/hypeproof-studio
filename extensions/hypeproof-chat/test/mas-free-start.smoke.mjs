@@ -186,13 +186,27 @@ const vscode = { workspace: { get workspaceFolders() { return ui.folders; }, get
   window: { showOpenDialog: async options => { ui.panels.push(options); return ui.answer ? [{ fsPath: ui.answer }] : undefined; } },
   commands: { executeCommand: async () => {} }, Uri: { parse: s => s, file: fsPath => ({ fsPath }) }, env: { openExternal: async () => true } };
 vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), console, Buffer, AbortSignal, URL, process, TextEncoder, fetch, Response, Headers, Date, JSON, setTimeout, clearTimeout });
-const { StartPage, ActivityConnections, folderConsentTag, FOLDER_CONSENT_KEY, writeFolderConsent, FOLDER_TAKEN_MESSAGE, configureDistribution: configureHost } = module.exports;
+const { StartPage, ActivityConnections, folderConsentTag, folderConsentProfile, setFolderConsentPresenter, onFolderConsentChanged, FOLDER_CONSENT_KEY, writeFolderConsent, FOLDER_TAKEN_MESSAGE, configureDistribution: configureHost } = module.exports;
 
 const machineSecrets = new Map();
 const secrets = { keys: async () => [...machineSecrets.keys()], get: async k => machineSecrets.get(k), store: async (k, v) => { machineSecrets.set(k, v); }, delete: async k => { machineSecrets.delete(k); }, onDidChange: () => ({ dispose() {} }) };
-const raw = () => { const ws = new Map(), gs = new Map([['hypeproofChat.freeStart.age.v1', '14+']]);
+/**
+ * VS Code's Memento (extHostMemento.ts): `update` changes the readable value at once and stores the whole state later; a
+ * refused save rejects and leaves the readable value. `disk` is what the next start of the app reads.
+ */
+const memento = (first) => {
+  const m = { values: new Map(first), disk: new Map(first), refuse: () => false, onStore: undefined };
+  m.state = { get: (k, d) => m.values.get(k) ?? d, update: async (k, v) => {
+    m.values.set(k, v === undefined ? v : JSON.parse(JSON.stringify(v)));
+    await new Promise(setImmediate); m.onStore?.(k);
+    if (m.refuse(k)) throw new Error('disk full');
+    m.disk = new Map(m.values);
+  } };
+  return m;
+};
+const raw = () => { const ws = new Map(), memory = memento([['hypeproofChat.freeStart.age.v1', '14+']]);
   return { globalStorageUri: { fsPath: path.join(tmp, 'storage') }, workspaceState: { keys: () => [], get: (k, d) => ws.has(k) ? ws.get(k) : d, update: async (k, v) => { ws.set(k, v); } },
-    globalState: { get: (k, d) => gs.has(k) ? gs.get(k) : d, update: async (k, v) => { gs.set(k, v); } }, secrets, extension: { packageJSON: { version: '0.1.58' } }, subscriptions: [] }; };
+    globalState: memory.state, memory, secrets, extension: { packageJSON: { version: '0.1.58' } }, subscriptions: [] }; };
 const CONTAINER = path.join(tmp, 'container', 'HypeProofTrial');
 const profileOf = (activity_id, extra) => ({ activity_id, display_name: '무료 작업', ux: { coach: { naming_mode: 'fixed', fallback_name: '코치' } }, welcome: {}, series_index: 1, series_total: 1, activity_kind: 'trial', profile_id: 'studio-open-trial', workspace_root: CONTAINER, ...extra });
 let seq = 0;
@@ -206,7 +220,8 @@ async function start(distribution, { open, answer } = {}) {
   Object.assign(ui, { answer, panels: [], folders: open ? [{ uri: { fsPath: open }, name: path.basename(open) }] : [] });
   svc.claims = 0; svc.refuse = null; svc.onClaim = null;
   const world = { states: [], entered: [], chat: 0 };
-  const connections = new ActivityConnections(raw(), () => SERVICE, () => open, async t => tokens.get(t));
+  const machine = raw(), { memory } = machine;
+  const connections = new ActivityConnections(machine, () => SERVICE, () => open, async t => tokens.get(t));
   const chat = { openInEditor: async () => { world.chat++; }, ensureProfile: async () => connections.current ? tokens.get(connections.current.token) ?? null : null, profileFailure: () => null, invalidateProfile() {}, refreshConfig() {},
     hasActiveStream: () => false, setConnectionChanging() {}, coachDisplayName: () => '코치', coachNameIsChosen: () => true, noteFreeClaim() {}, funnelEmit() {} };
   const page = new StartPage(connections.wrap(), chat, async (profile, commit, selected) => {
@@ -217,7 +232,7 @@ async function start(distribution, { open, answer } = {}) {
   const show = () => { page.panel = { webview: { postMessage: async msg => world.states.push(msg) } }; };
   show();
   const context = page.context;
-  return { world, page, show, connections, context, state: () => world.states.at(-1).state };
+  return { memory, world, page, show, connections, context, state: () => world.states.at(-1).state };
 }
 
 test('the store build asks for the folder before it claims a seat; closing the panel claims nothing', async () => {
@@ -253,6 +268,18 @@ const pickAndStart = async (answer, before) => {
   const h = await start('mas', { answer });
   await h.page.handle({ type: 'startReady' }); before?.(h); await h.page.handle({ type: 'freeStartClaim' });
   return h;
+};
+
+/**
+ * A failed entry leaves no activity, so the question is only real after the next entry. `lateFailure` fails it after the
+ * choice was stored; `retry` enters the same folder again and says what the next message meets there.
+ */
+const lateFailure = (h, seen) => { const begin = h.page.begin; h.page.begin = async (...args) => { await begin(...args); h.failed = h.connections.current.id; h.begin = begin; await seen?.(); throw new Error('the window did not open'); }; };
+const retry = async (h, at) => {
+  assert.ok(h.state().error); assert.equal(h.connections.current, undefined, 'the failed entry left no activity'); h.page.begin = h.begin;
+  await h.page.handle({ type: 'beginCourse' });
+  assert.equal(h.state().error, undefined); assert.equal(h.connections.current.id, h.failed, 'the same activity'); assert.equal(h.connections.current.workspace, at);
+  return says(h, at);
 };
 
 test('an empty folder picked to start in is the seat\'s own; one with files, or another folder, still asks', async () => {
@@ -319,9 +346,65 @@ test('a start that fails stores nothing, and a retry or another folder asks', as
   }
   // The folder could not be opened after the choice was stored: the choice goes with the entry.
   let stored;
-  const late = folder('late'), h = await pickAndStart(late, h => { const begin = h.page.begin; h.page.begin = async (...args) => { await begin(...args); stored = says(h, late); throw new Error('the window did not open'); }; });
-  assert.equal(stored, 'full', 'control: it was stored'); assert.ok(h.state().error); assert.equal(says(h, late), 'ask');
-  assert.equal(JSON.stringify(h.context.globalState.get(FOLDER_CONSENT_KEY)).includes(late), false, 'nothing is left of it');
+  const late = folder('late'), h = await pickAndStart(late, h => lateFailure(h, () => { stored = says(h, late); }));
+  assert.equal(stored, 'full', 'control: it was stored'); assert.equal(JSON.stringify(h.context.globalState.get(FOLDER_CONSENT_KEY)).includes(late), false, 'nothing is left of it');
+  assert.equal(await retry(h, late), 'ask');
+});
+
+test('a grant counts only once it is stored: a refused save leaves nothing, in memory or on disk', async () => {
+  const held = (m, at) => ['values', 'disk'].filter(where => JSON.stringify(m[where].get(FOLDER_CONSENT_KEY) ?? {}).includes(at));
+  // The folder question's own save works again: the person's answer counts and is stored.
+  const answers = async (h, at) => {
+    const told = []; const off = onFolderConsentChanged(() => told.push(says(h, at)));
+    setFolderConsentPresenter(async () => 'full');
+    await folderConsentProfile(h.context, tokens.get(svc.claimToken), { servedRoot: CONTAINER });
+    off.dispose(); assert.equal(says(h, at), 'full'); assert.deepEqual(told, ['full']); assert.deepEqual(held(h.memory, at), ['values', 'disk']);
+  };
+  // `only`: the grant's save is refused and the removal is stored. `all`: the removal is refused too.
+  for (const which of ['only', 'all']) for (const fails of [true, false]) {
+    const at = folder(`refused-${which}`), what = `${which}, entry ${fails ? 'fails' : 'holds'}`;
+    let during, saves = 0, after;
+    const h = await pickAndStart(at, h => {
+      h.memory.refuse = k => k === FOLDER_CONSENT_KEY && (++saves === 1 || which === 'all');
+      h.memory.onStore = k => { if (k === FOLDER_CONSENT_KEY) during ??= [held(h.memory, at), says(h, at)]; };
+      if (fails) lateFailure(h, () => { after = says(h, at); });
+    });
+    assert.deepEqual(during, [['values'], 'ask'], `${what}: readable while it is being stored, and does not count`);
+    assert.equal(saves, 2, what); assert.deepEqual(h.world.entered, [at]); assert.equal(!!h.state().error, fails, what);
+    assert.equal(fails ? after : says(h, at), 'ask', what); assert.deepEqual(held(h.memory, at), [], what);
+    // A save of another setting stores the whole state: the grant is not in it.
+    await h.context.globalState.update('another.setting', 1); assert.equal(h.memory.disk.get('another.setting'), 1); assert.deepEqual(held(h.memory, at), [], what);
+    if (fails) { // The retry, with a file in the folder by now.
+      fs.writeFileSync(path.join(at, 'diary.txt'), 'mine');
+      assert.equal(await retry(h, at), 'ask', `${what}: the retry asks`);
+    }
+    h.memory.refuse = () => false; await answers(h, at);
+  }
+
+  // Stored, then the entry fails and the removal is refused: closed at once, and gone from disk at the next save of anything.
+  const at = folder('removal-refused'); let stored;
+  const h = await pickAndStart(at, h => lateFailure(h, () => { stored = [says(h, at), held(h.memory, at)]; h.memory.refuse = k => k === FOLDER_CONSENT_KEY; }));
+  assert.deepEqual(stored, ['full', ['values', 'disk']], 'control: it was stored'); assert.deepEqual(held(h.memory, at), ['disk'], 'control: the removal was refused');
+  await h.context.globalState.update('another.setting', 1); assert.deepEqual(held(h.memory, at), []);
+  assert.equal(await retry(h, at), 'ask'); h.memory.refuse = () => false; await answers(h, at);
+});
+
+test('a removal that does not even reach the memory still does not count, and a choice the person made meanwhile stays', async () => {
+  const at = folder('stuck'), h = await pickAndStart(at, h => {
+    const real = h.memory.state.update; let n = 0;
+    h.memory.state.update = async (k, v) => { if (k !== FOLDER_CONSENT_KEY) return real(k, v); if (++n === 1) h.memory.values.set(k, v); throw new Error('closed'); };
+    lateFailure(h);
+  });
+  assert.match(JSON.stringify(h.memory.values.get(FOLDER_CONSENT_KEY)), /"full"/, 'control: the grant is still readable');
+  assert.equal(await retry(h, at), 'ask');
+
+  const mine = folder('changed-meanwhile'); let seen;
+  const k = await pickAndStart(mine, k => lateFailure(k, async () => {
+    const id = k.connections.current.id;
+    await k.context.globalState.update(FOLDER_CONSENT_KEY, writeFolderConsent(k.context.globalState.get(FOLDER_CONSENT_KEY), id, mine, 'none'));
+    seen = says(k, mine);
+  }));
+  assert.equal(seen, 'none'); assert.equal(await retry(k, mine), 'none');
 });
 
 test('only the file Finder writes may lie in an empty folder', async () => {

@@ -1350,8 +1350,8 @@ export class StartPage {
           // REQ-L12 ⑦ — the purchased activity is entered and verified; the order record has done its job.
           // Retired only now: a check above that fails rolls the entry back and must leave 다시 연결 possible.
           if (this.purchaseToken === candidate.token) { this.purchaseToken = undefined; await this.context.secrets.delete(PENDING_PURCHASE_KEY); }
-          // REQ-STUDIO-MAS-FREE-START — last, when the entry holds. A failed write does not stop the start.
-          if (picked && connections?.current) forgetPicked = await rememberPickedFolder(this.context, connections.current.id, connections.current.workspace, picked).catch(() => undefined);
+          // REQ-STUDIO-MAS-FREE-START — last, when the entry holds. A refused save does not stop the start: it only asks.
+          if (picked && connections?.current) forgetPicked = await rememberPickedFolder(this.context, connections.current.id, connections.current.workspace, picked);
           this.candidate = undefined;
         };
         const selectedWorkspace = candidate?.workspace ?? (connections?.matchesService && connections.current?.serverId === profile.activity_id ? connections.current?.workspace : undefined);
@@ -1385,7 +1385,7 @@ export class StartPage {
             else if (previous) await this.context.secrets.store(TOKEN_KEY, previous);
             else await this.context.secrets.delete(TOKEN_KEY);
           } catch { restoreFailed = true; }
-          await forgetPicked?.().catch(() => {});
+          await forgetPicked?.();
           this.chat.invalidateProfile();
         }
         this.candidate = !restoreFailed && this.panel ? candidate : undefined;
