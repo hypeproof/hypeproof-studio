@@ -2,7 +2,9 @@
 //   node --test scripts/release/test/promote.test.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {execFileSync} from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {acceptanceSource, branchVersion, completionMatches, promotionDecision, recordedRcTag, uploadPlan} from '../promote.mjs';
@@ -195,19 +197,81 @@ test('verify-unified-release: a promoted release skips acceptance only on reusab
     'Publish gate — approved release PR or hotfix']) assert.ok(names.includes(name), name);
 });
 
-test('REQ-STUDIO-MAS-PACKAGE: a published stable release starts its Mac App Store build, and a failed start does not fail the release', () => {
-  const steps = workflow('verify-unified-release.yml').jobs.publish.steps;
-  const at = steps.findIndex(s => /gh workflow run studio-mas-build\.yml/.test(s.run ?? ''));
+test('REQ-STUDIO-MAS-PACKAGE: only a published stable release starts its Mac App Store build, from main with the clean-start gate', () => {
+  const verify = workflow('verify-unified-release.yml');
+  const steps = verify.jobs.publish.steps;
   assert.equal(steps.filter(s => /studio-mas-build\.yml --repo/.test(s.run ?? '')).length, 1, 'one start per release');
-  assert.ok(at > steps.findIndex(s => /gh release edit "\$TAG" --draft=false/.test(s.run ?? '')), 'only a published release can be packaged');
-  const step = steps[at];
-  assert.equal(step.if, "${{ !contains(inputs.tag, '-') }}", 'never an rc');
+  const step = steps.find(s => /studio-mas-build\.yml --repo/.test(s.run ?? ''));
+  assert.equal(step.if, "${{ !cancelled() && steps.publish.outputs.public == 'true' && !contains(inputs.tag, '-') }}");
   assert.equal(step['continue-on-error'], true, 'the release is already public');
-  assert.match(step.run, /--ref main -f tag="\$TAG" -f upload=true/, 'signing runs from main only');
   // What the start hands over must be what the store workflow takes, and an upload needs a clean sandbox start.
   const mas = workflow('studio-mas-build.yml');
   assert.deepEqual(Object.keys((mas.on ?? mas.true).workflow_dispatch.inputs), ['tag', 'upload']);
   assert.match(mas.jobs.prepare.steps.find(s => s.name === 'Start it under App Sandbox').run, /"\$UPLOAD" == true \]\]; then args\+=\(--require-clean\)/);
+  // A push or a merge starts neither the publication nor the store upload.
+  for (const w of [verify, mas]) assert.deepEqual(Object.keys(w.on ?? w.true), ['workflow_dispatch']);
+});
+
+// Runs the publish step and the Mac App Store step the way the job does, with a stand-in `gh` that
+// records each call and fails the one that matches `fail`.
+function publishTail({tag = 'v2026.1214.0', fail = '', macPackage = true} = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-publish-tail-'));
+  try {
+    const at = name => path.join(dir, name);
+    fs.mkdirSync(at('bin')); fs.mkdirSync(at('dist'));
+    if (macPackage) fs.writeFileSync(at('dist/HypeProof-Studio-darwin-arm64.zip'), '');
+    fs.writeFileSync(at('bin/gh'), `#!/bin/bash
+echo "$*" >> "${at('calls')}"
+if [[ -n "$FAIL" && "$*" == *"$FAIL"* ]]; then exit 1; fi
+if [[ "$*" == *isDraft* ]]; then echo true; fi
+`, {mode: 0o755});
+    fs.writeFileSync(at('bin/node'), '#!/bin/bash\nexit 0\n', {mode: 0o755});
+    fs.writeFileSync(at('output'), ''); fs.writeFileSync(at('calls'), '');
+    const run = step => spawnSync('bash', ['-e', '-c', step.run], {cwd: dir, encoding: 'utf8', env: {
+      PATH: `${at('bin')}:/usr/bin:/bin`, FAIL: fail, TAG: tag, SOURCE_SHA: 'a'.repeat(40), GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio', GITHUB_OUTPUT: at('output')}});
+    const steps = workflow('verify-unified-release.yml').jobs.publish.steps;
+    const publish = steps.findIndex(s => s.id === 'publish');
+    const store = steps.findIndex(s => /studio-mas-build\.yml --repo/.test(s.run ?? ''));
+    assert.equal(store, publish + 1);
+    const published = run(steps[publish]);
+    // GitHub keeps what a failed step wrote to GITHUB_OUTPUT, and adds success() to a condition that has no status function.
+    const condition = steps[store].if;
+    const status = /\b(always|cancelled|failure|success)\(\)/.test(condition) || published.status === 0;
+    const isPublic = /^public=true$/m.test(fs.readFileSync(at('output'), 'utf8'));
+    const starts = status && (!condition.includes('steps.publish.outputs.public') || isPublic) && !tag.includes('-');
+    const started = starts ? run(steps[store]) : null;
+    const calls = fs.readFileSync(at('calls'), 'utf8').split('\n');
+    return {published: published.status, started: started?.status, output: started?.stdout ?? '',
+      store: calls.filter(c => c.includes('studio-mas-build.yml')), public: calls.some(c => c.includes('--draft=false'))};
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+}
+
+test('REQ-STUDIO-MAS-PACKAGE: the store build starts once the release is public, whatever later dispatch fails', () => {
+  const start = 'workflow run studio-mas-build.yml --repo hypeproof/hypeproof-studio --ref main -f tag=v2026.1214.0 -f upload=true';
+  const good = publishTail();
+  assert.deepEqual([good.published, good.started, good.store], [0, 0, [start]]);
+  // #4771 review: the step above fails after the release is public, and the job cannot be rerun for a public release.
+  for (const fail of ['mirror-release.yml', 'notify-release-published.yml']) {
+    const tail = publishTail({fail});
+    assert.notEqual(tail.published, 0, fail);
+    assert.equal(tail.public, true, fail);
+    assert.deepEqual([tail.started, tail.store], [0, [start]], fail);
+  }
+});
+
+test('REQ-STUDIO-MAS-PACKAGE: no store build for a refused publication, an rc or a release without a Mac package', () => {
+  for (const fail of ['isDraft', 'release upload', '--draft=false']) {
+    const tail = publishTail({fail});
+    assert.notEqual(tail.published, 0, fail);
+    assert.deepEqual(tail.store, [], fail);
+  }
+  assert.deepEqual(publishTail({tag: 'v2026.1214.0-rc.1'}).store, []);
+  const noMac = publishTail({macPackage: false});
+  assert.deepEqual([noMac.started, noMac.store], [0, []]);
+  assert.match(noMac.output, /no Mac package/);
+  const refused = publishTail({fail: 'studio-mas-build.yml'});
+  assert.notEqual(refused.started, 0);
+  assert.match(refused.output, /::warning::.*run studio-mas-build\.yml with tag v2026\.1214\.0/);
 });
 
 test('#3513: studio-pr-ci runs every release control, so a change that breaks one fails its PR', () => {
