@@ -316,6 +316,11 @@ async function main() {
     }
   } catch (error) {
     result.error = String(error?.stack ?? error);
+    spawnSync('screencapture', ['-x', path.join(evidence, 'failure.png')]);
+    // What the chat offered at that moment: controls and their state, no typed text.
+    result.controls_at_failure = await inPage(5, `const c = [...d.querySelectorAll('textarea, button, dialog[open]')].map(e =>
+      [e.tagName, (e.getAttribute('aria-label') ?? e.getAttribute('placeholder') ?? e.innerText ?? '').slice(0, 60), e.disabled === true, e.value?.length ?? 0]);
+      return c.some(e => e[0] === 'TEXTAREA') && c;`).catch(() => null);
   } finally {
     if (child) await stop(child);
     service.close();
