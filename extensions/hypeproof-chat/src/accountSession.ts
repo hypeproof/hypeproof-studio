@@ -83,10 +83,12 @@ export const HANDOFF_KEPT_MESSAGE = '지금 로그인한 계정을 그대로 쓸
 export type HandoffConfirm = (target: AccountIdentity, current: AccountIdentity | undefined) => PromiseLike<boolean>;
 export const ACCOUNT_DELETED = '계정을 삭제했어요. 이 Mac에 만든 파일과 대화 기록은 그대로 있어요.';
 export const ACCOUNT_DELETE_FAILED = '계정을 삭제하지 못했어요. 계정은 그대로 있어요. 잠시 뒤 다시 시도해 주세요.';
-export const ACCOUNT_DELETE_UNKNOWN = '계정이 삭제됐는지 확인하지 못했어요. 인터넷 연결을 확인하고 이용권 새로고침을 눌러 주세요. 로그인이 끝났다고 나오면 삭제된 거예요.';
-export const ACCOUNT_DELETE_SESSION_OVER = '이 Mac의 로그인이 이미 끝나 있어요. 앞에서 계정 삭제를 눌렀다면 삭제가 끝난 거예요. 아니라면 다시 로그인한 뒤 삭제해 주세요.';
+export const ACCOUNT_DELETE_UNKNOWN = '계정이 삭제됐는지 확인하지 못했어요. 인터넷 연결을 확인하고 계정 삭제를 다시 눌러 주세요.';
+export const ACCOUNT_DELETE_SESSION_OVER = '로그인이 끝나 있어서 계정이 삭제됐는지 확인하지 못했어요. 다시 로그인한 뒤 계정 삭제를 한 번 더 눌러 주세요.';
+export const ACCOUNT_DELETE_NOT_SENT = '지금 로그인한 계정을 확인하지 못해서 삭제 요청을 보내지 않았어요. 인터넷 연결을 확인하고 다시 눌러 주세요.';
+export const ACCOUNT_DELETE_CHANGED = '다른 창에서 로그인한 계정이 바뀌어서 삭제하지 않았어요. 지금 보이는 계정을 확인하고 다시 눌러 주세요.';
 export const ACCOUNT_DELETE_COPY = {
-  title: '계정을 삭제할까요?',
+  title: '계정을 삭제할까요?', who: '삭제할 계정: ',
   detail: '계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 Mac에 만든 파일과 대화 기록은 지우지 않아요. 주문과 결제 기록은 법에 정해진 기간 동안 따로 보관해요.',
   export: '내 정보 먼저 내려받기', confirm: '계정 영구 삭제', cancel: '취소',
 } as const;
@@ -521,28 +523,41 @@ export class AccountSession {
     });
   }
   /**
-   * REQ-STUDIO-MAS-ACCOUNT-DELETION: the Service erases the account (`DELETE /me`), and only its `ok` removes this
-   * Mac's sign-in. Any other answer keeps the sign-in, so the person can look again instead of guessing.
+   * REQ-STUDIO-MAS-ACCOUNT-DELETION: the Service erases the account (`DELETE /me`), and only its `ok` is called a
+   * deletion. `accountId` is the account the person saw and confirmed. SecretStorage is shared by every window, so the
+   * sign-in can belong to someone else by now: inside the lock, the same credential that will delete first says whose it is.
    */
-  async deleteAccount(): Promise<void> {
+  async deleteAccount(accountId: string): Promise<void> {
     this.cancel(false);
     await this.accessToken();
-    await this.exclusive(async () => {
-      const b = await this.read();
-      if (!b) throw new AccountError('unauthorized', friendly('unauthorized'));
-      let body: any;
-      try { body = (await this.call('/me', { confirmation: 'DELETE' }, b.accessToken, undefined, 'DELETE')).body; }
-      catch (e) {
-        const refused = e instanceof AccountError ? e.code : 'unavailable';
-        // An earlier deletion whose answer was lost also ends here: the session is over either way.
-        if (/^(account_(suspended|deleted|session_revoked)|session_revoked|unauthorized|invalid_token|authentication_required|http_401)$/.test(refused)) { await this.forget(b, ACCOUNT_DELETE_SESSION_OVER); return; }
-        // Only a refusal the Service gives before it erases anything proves that the account is still there.
-        if (/^(confirmation_required|rate_limited|not_found|http_4\d\d)$/.test(refused)) throw new AccountError(refused, ACCOUNT_DELETE_FAILED);
-        throw new AccountError('unavailable', ACCOUNT_DELETE_UNKNOWN);
-      }
-      if (body?.ok !== true) throw new AccountError('unavailable', ACCOUNT_DELETE_UNKNOWN);
-      await this.forget(b, ACCOUNT_DELETED);
-    });
+    try {
+      await this.exclusive(async () => {
+        const b = await this.read();
+        if (!b) throw new AccountError('unauthorized', friendly('unauthorized'));
+        // A refused sign-in is refused before anything is erased (a suspended account, a session ended elsewhere), and it
+        // also looks like this after an earlier deletion whose answer was lost. So it never says that the account is gone.
+        const over = (e: unknown) => e instanceof AccountError && /^(account_(suspended|deleted|session_revoked)|session_revoked|unauthorized|invalid_token|authentication_required|http_401)$/.test(e.code);
+        let current: AccountIdentity | undefined;
+        try { current = identity((await this.call('/me', undefined, b.accessToken)).body?.account); }
+        catch (e) { if (over(e)) { await this.forget(b, ACCOUNT_DELETE_SESSION_OVER); return; } }
+        if (!current) throw new AccountError('unavailable', ACCOUNT_DELETE_NOT_SENT);
+        if (current.id !== accountId) throw new AccountError('account_changed', ACCOUNT_DELETE_CHANGED);
+        let body: any;
+        try { body = (await this.call('/me', { confirmation: 'DELETE' }, b.accessToken, undefined, 'DELETE')).body; }
+        catch (e) {
+          if (over(e)) { await this.forget(b, ACCOUNT_DELETE_SESSION_OVER); return; }
+          // Only a refusal the Service gives before it erases anything proves that the account is still there.
+          if (e instanceof AccountError && /^(confirmation_required|rate_limited|not_found|http_(400|403|404|429))$/.test(e.code)) throw new AccountError(e.code, ACCOUNT_DELETE_FAILED);
+          throw new AccountError('unavailable', ACCOUNT_DELETE_UNKNOWN);
+        }
+        if (body?.ok !== true) throw new AccountError('unavailable', ACCOUNT_DELETE_UNKNOWN);
+        await this.forget(b, ACCOUNT_DELETED);
+      });
+    } catch (e) {
+      // Show the account that is signed in now, so the next press is about what is on screen.
+      if (e instanceof AccountError && e.code === 'account_changed') await this.refreshView().catch(() => undefined);
+      throw e;
+    }
   }
   async openAccount(): Promise<void> { await this.options.openBrowser(new URL('/account', this.options.site).href); }
   dispose(): void { this.cancel(false); }

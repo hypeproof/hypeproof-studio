@@ -51,11 +51,23 @@ export interface AiConsentPort {
 }
 let port: AiConsentPort | undefined;
 let asking: Promise<boolean> | undefined;
-export function configureAiConsent(next: AiConsentPort | undefined): void { port = next; asking = undefined; }
+/**
+ * False from the moment a save starts until it is stored. VS Code's Memento shows a new value before it is stored and
+ * keeps showing it when the save fails, so a readable value alone is not an answer. The newest save decides.
+ */
+let stored = true;
+let saves = 0;
+async function save(version: string | undefined): Promise<void> {
+  const mine = ++saves;
+  stored = false;
+  await port?.save(version);
+  if (mine === saves) stored = true;
+}
+export function configureAiConsent(next: AiConsentPort | undefined): void { port = next; asking = undefined; saves++; stored = true; }
 
-/** True when this build has to ask and has no current answer. Always false on `direct`. */
+/** True when this build has to ask and has no current answer that was stored. Always false on `direct`. */
 export function aiConsentRequired(): boolean {
-  return masDistribution() && !aiConsentGranted(port?.stored());
+  return masDistribution() && (!stored || !aiConsentGranted(port?.stored()));
 }
 
 /** Asks once for every caller that is waiting. A failed dialog or a failed save is a refusal. */
@@ -65,10 +77,11 @@ export async function ensureAiConsent(): Promise<boolean> {
   if (!current) return false;
   asking ??= (async () => {
     try {
-      if (!await current.ask()) return false;
-      await current.save(AI_CONSENT_VERSION);
-      return !aiConsentRequired();
-    } catch { return false; }
+      if (await current.ask()) { await save(AI_CONSENT_VERSION); return !aiConsentRequired(); }
+    } catch { /* a refusal */ }
+    // Take an answer that was not stored out of the Memento too: a later save of any other setting would store it.
+    if (!stored) await withdrawAiConsent();
+    return false;
   })();
   const mine = asking;
   try { return await mine; } finally { if (asking === mine) asking = undefined; }
@@ -80,4 +93,7 @@ export class AiConsentError extends Error {
 /** The last door. Call it in the function that sends, before the request is built. */
 export function assertAiConsent(): void { if (aiConsentRequired()) throw new AiConsentError(); }
 
-export async function withdrawAiConsent(): Promise<void> { await port?.save(undefined); }
+/** Nothing is sent from here on, also when the save fails. False: the earlier answer may come back at the next start. */
+export async function withdrawAiConsent(): Promise<boolean> {
+  try { await save(undefined); return true; } catch { return false; }
+}

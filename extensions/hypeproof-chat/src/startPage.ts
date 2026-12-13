@@ -377,15 +377,18 @@ export class StartPage {
 
   /** REQ-STUDIO-MAS-ACCOUNT-DELETION — one native confirmation, then the Service erases the account. */
   private async deleteAccount(): Promise<void> {
-    if (!masDistribution() || this.accounts?.view().status !== "signedIn") return;
+    // The account on screen is the one the person confirms; accountSession refuses when another one is signed in by then.
+    const shown = this.accounts?.view();
+    if (!masDistribution() || !this.accounts || shown?.status !== "signedIn" || !shown.account) return;
     if (this.chat.hasActiveStream()) { this.error = "진행 중인 작업을 마치거나 중지한 뒤 계정을 삭제해 주세요."; return; }
     // The first button is the one Enter presses, so it is the harmless one.
-    const picked = await vscode.window.showWarningMessage(ACCOUNT_DELETE_COPY.title, { modal: true, detail: ACCOUNT_DELETE_COPY.detail },
+    const picked = await vscode.window.showWarningMessage(ACCOUNT_DELETE_COPY.title, { modal: true, detail: `${ACCOUNT_DELETE_COPY.who}${shown.account.display_name} (${shown.account.email})\n\n${ACCOUNT_DELETE_COPY.detail}` },
       { title: ACCOUNT_DELETE_COPY.export }, { title: ACCOUNT_DELETE_COPY.confirm }, { title: ACCOUNT_DELETE_COPY.cancel, isCloseAffordance: true });
     if (picked?.title === ACCOUNT_DELETE_COPY.export) { await this.accounts.openAccount(); return; }
     if (picked?.title !== ACCOUNT_DELETE_COPY.confirm) return;
-    this.useGrantAfterSignIn = false; this.candidate = undefined;
-    await this.accounts.deleteAccount();
+    this.useGrantAfterSignIn = false;
+    await this.accounts.deleteAccount(shown.account.id);
+    this.candidate = undefined;
   }
 
   /** The look that belongs to the candidate on screen, if any. */

@@ -10,7 +10,13 @@ const openPolicy = () => vscode.env.openExternal(vscode.Uri.parse(AI_CONSENT_POL
 export function registerAiConsent(context: vscode.ExtensionContext): void {
   configureAiConsent({
     stored: () => context.globalState.get(AI_CONSENT_KEY),
-    save: version => context.globalState.update(AI_CONSENT_KEY, version),
+    save: async version => {
+      try { await context.globalState.update(AI_CONSENT_KEY, version); }
+      catch (error) {
+        if (version) void vscode.window.showWarningMessage("동의한 내용을 이 Mac에 저장하지 못해서 AI에 보내지 않았어요. 저장 공간을 확인하고 다시 보내 주세요.");
+        throw error;
+      }
+    },
     ask: async () => {
       // Reading the policy is not an answer: the question comes back.
       for (;;) {
@@ -31,7 +37,10 @@ export async function reviewAiConsent(): Promise<void> {
     { title: AI_CONSENT_POLICY }, { title: WITHDRAW }, { title: "닫기", isCloseAffordance: true });
   if (picked?.title === AI_CONSENT_POLICY) await openPolicy();
   if (picked?.title === WITHDRAW) {
-    await withdrawAiConsent();
+    if (!await withdrawAiConsent()) {
+      void vscode.window.showWarningMessage("동의를 거둔 것을 이 Mac에 저장하지 못했어요. 지금은 AI에 보내지 않아요. 앱을 닫기 전에 ‘AI 제공자와 동의 보기’에서 ‘보내지 않기’를 눌러 다시 저장해 주세요.");
+      return;
+    }
     void vscode.window.showInformationMessage("동의를 거뒀어요. 다시 동의할 때까지 글·사진·음성을 AI에 보내지 않아요. 문제 신고는 보낼 때마다 따로 물어봐요.");
   }
 }
