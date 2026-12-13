@@ -37,7 +37,9 @@ export function TaskMenu({ title, move, messageCount, open, disabled, onOpenChan
   // Swapping the menu for its confirmation (or back) removes the focused item; that blur must not close the menu.
   const swapping = useRef(false);
   const swap = (next: boolean) => { swapping.current = true; setConfirming(next); };
-  useLayoutEffect(() => { swapping.current = false; if (open) items()[0]?.focus({ preventScroll: true }); else setConfirming(false); }, [open, confirming]);
+  // A closed menu forgets its confirmation, so reopening shows the plain menu (reset during render, not in a layout effect).
+  if (!open && confirming) setConfirming(false);
+  useLayoutEffect(() => { swapping.current = false; if (open) items()[0]?.focus({ preventScroll: true }); }, [open, confirming]);
   const destinations = move.allowed ? move.destinations : [];
   const reason = move.allowed ? (destinations.length ? null : TASK_MOVE_NONE_REASON) : move.reason;
   return <>
