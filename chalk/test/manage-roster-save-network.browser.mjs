@@ -59,7 +59,7 @@ async function saveRoster(b, mode) {
   await b.load(html, { width: 1420, height: 900 });
   await until(b, `!!(window.chalkConnection && window.chalkConnection.current)`, 'the connect panel status');
   await b.evaluate(`document.getElementById('cohort').value = 'c1'; document.getElementById('connect').requestSubmit(); 0`);
-  await until(b, `document.getElementById('status').textContent.includes('연결됨')`, 'the first successful refresh');
+  await until(b, `document.getElementById('ops-state').textContent.includes('운영 명단이 아직 없습니다')`, 'the first board and run status');
   await b.evaluate(`(() => { const s = document.getElementById('ops-setup'); s.hidden = false; s.open = true; })(); 0`);
   await b.evaluate(`window.__putMode = ${JSON.stringify(mode)}; document.getElementById('ops-roster').value = 'S01,학생A'; ${saveButton}.click(); 0`);
   await until(b, `window.__puts.length === 1 && !${saveButton}.disabled`, 'the save result and enabled button');
