@@ -45,6 +45,8 @@ const ALLOWED = "src/vs/platform/extensionManagement/common/allowedExtensionsSer
 const TERMINAL = "src/vs/workbench/contrib/terminal/browser/terminalService.ts";
 const TERMINAL_VIEW = "src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts";
 const MENUBAR = "src/vs/workbench/browser/parts/titlebar/menubarControl.ts";
+const SYSTEM_TERMINAL_MENU = "src/vs/workbench/contrib/externalTerminal/browser/externalTerminal.contribution.ts";
+const SYSTEM_TERMINAL_KEY = "src/vs/workbench/contrib/externalTerminal/electron-browser/externalTerminal.contribution.ts";
 const EXTENSIONS = "src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts";
 const FOLDERS = "src/vs/platform/dialogs/electron-main/hpsMasFolderAccess.ts";
 const FLAGS = "src/vs/platform/product/common/hpsMas.ts";
@@ -52,7 +54,7 @@ const FLAGS = "src/vs/platform/product/common/hpsMas.ts";
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "hps-mas-sandbox-"));
 try {
   // 1. Apply to the pristine copies.
-  for (const rel of [DIALOG, SHELL, PROFILES, ALLOWED, TERMINAL, TERMINAL_VIEW, MENUBAR, EXTENSIONS]) {
+  for (const rel of [DIALOG, SHELL, PROFILES, ALLOWED, TERMINAL, TERMINAL_VIEW, MENUBAR, EXTENSIONS, SYSTEM_TERMINAL_MENU, SYSTEM_TERMINAL_KEY]) {
     fs.mkdirSync(path.join(tmp, path.dirname(rel)), { recursive: true });
     fs.copyFileSync(path.join(upstream, rel), path.join(tmp, rel));
   }
@@ -206,14 +208,67 @@ try {
   assert.deepEqual(added, ["hps mas extension not allowed"]);
   assert.match(korean["vs/platform/extensionManagement/common/allowedExtensionsService"][added[0]], /[가-힣]기$/);
 
-  // 8. What the workbench shows: evaluate each patched expression under both flags.
+  // 8. The terminal service, in the order of a real start: the constructor sets the context key, then
+  // the extension host reports process support (ExtHostTerminalService always sends true on the
+  // desktop), then something asks for a terminal. Checking only the constructor is not enough.
+  const terminalService = (text) => {
+    const first = /\t\tthis\._processSupportContextKey\.set\(.+\);\n/.exec(text)[0];
+    const getter = /\tget isProcessSupportRegistered\(\).+\n/.exec(text)[0];
+    const register = between(text, "\tregisterProcessSupport(", "\t// TODO: Remove this", "registerProcessSupport");
+    const create = between(text, "\tasync createTerminal(", "\tasync createAndFocusTerminal(", "createTerminal");
+    return `class T {\n[key: string]: any;\nconstructor(parts: any) {\nObject.assign(this, parts);\n${first}}\n${getter}${register}${create}}`;
+  };
+  const startTerminal = async (text, hpsDistribution) => {
+    const seen = { registered: 0, commands: [], created: [] };
+    const key = (name) => ({ value: undefined, set(v) { this.value = v; if (name) seen.commands.push([name, v]); }, get() { return this.value; } });
+    const { T } = load(terminalService(text), ["T"], {
+      hpsIsMasProduct, product: { hpsDistribution }, isWeb: false, URI: { isUri: () => false }, Schemas: { file: "file" },
+      hasKey: (o, keys) => Object.keys(keys).some((k) => o[k] !== undefined), TerminalConnectionState: { Connecting: 0 }, TerminalLocation: { Panel: 1, Editor: 2 }, mark() {},
+    });
+    const add = (kind) => (config) => { seen.created.push([kind, config.name]); return { instanceId: 1, focusWhenReady: async () => {} }; };
+    const service = new T({
+      _processSupportContextKey: key(), _terminalHasBeenCreated: key("terminalHasBeenCreated"), _onDidRegisterProcessSupport: { fire: () => { seen.registered++; } },
+      _remoteAgentService: { getConnection: () => null }, _extensionService: { activateByEvent() {} }, _terminalConfigurationService: { defaultLocation: 1 },
+      _terminalProfileService: { availableProfiles: [{}], getDefaultProfile: () => ({ name: "default" }) },
+      _terminalInstanceService: { convertProfileToShellLaunchConfig: (c) => c, createInstance: add("background") },
+      _backgroundedTerminalInstances: [], _backgroundedTerminalDisposables: new Map(), _onDidChangeInstances: { fire() {} },
+      _terminalGroupService: { instances: [{ focusWhenReady: async () => {} }] }, _terminalEditorService: { instances: [] },
+      _getContributedProfile: async (config) => config.contributed, createContributedTerminalProfile: async (id) => { seen.created.push(["contributed", id]); },
+      _resolveCwd: async () => {}, _evaluateLocalCwd() {}, resolveLocation: async () => 1, _getSplitParent: async () => undefined, _createTerminal: add("panel"),
+    });
+    seen.atStart = service.isProcessSupportRegistered;
+    service.registerProcessSupport(false); // a web extension host
+    service.registerProcessSupport(true);
+    seen.afterExtensionHost = service.isProcessSupportRegistered;
+    seen.refused = [];
+    for (const config of [
+      undefined, // "Create New Terminal"
+      { name: "shell", executable: "/bin/zsh" }, // vscode.window.createTerminal, and every shell task
+      { name: "pseudo", customPtyImplementation: () => {} }, // an extension's own terminal
+      { name: "profile", contributed: { extensionIdentifier: "someone.profile", id: "p" } },
+      { name: "attach", attachPersistentProcess: { id: 1 } },
+    ]) {
+      try { await service.createTerminal(config && { config }); } catch (error) { seen.refused.push(error.message); }
+    }
+    return plain(seen);
+  };
+  {
+    const mas = await startTerminal(after(TERMINAL), "mas");
+    assert.equal(mas.atStart, false);
+    assert.equal(mas.afterExtensionHost, false, "the extension host must not turn the terminal back on");
+    assert.equal(mas.registered, 0, "nothing is told that a terminal became available");
+    assert.deepEqual([mas.created, mas.commands], [[], []], "no terminal of any kind, and no command that waits for a first terminal");
+    assert.deepEqual([...new Set(mas.refused)], ["The Mac App Store edition has no terminal"]);
+    assert.equal(mas.refused.length, 5);
+    const pristine = await startTerminal(before(TERMINAL), undefined);
+    assert.deepEqual(await startTerminal(after(TERMINAL), undefined), pristine, "the direct build starts and creates terminals as upstream");
+    assert.deepEqual([pristine.afterExtensionHost, pristine.created.length, pristine.refused], [true, 5, []], "the stand-ins reach every creation path");
+  }
+
+  // 9. What the workbench shows: evaluate each patched expression under both flags.
   const evaluate = (expression, hpsDistribution, extra = {}) => plain(vm.runInNewContext(`(${js(`x = ${expression}`).trim().replace(/;$/, "")})`, {
     x: undefined, hpsIsMasProduct, product: { hpsDistribution }, ContextKeyExpr: { false: () => "never" }, ...extra,
   }) ?? null);
-  const support = /_processSupportContextKey\.set\((.+)\);/;
-  const desktop = { isWeb: false };
-  assert.equal(evaluate(support.exec(after(TERMINAL))[1], "mas", desktop), false, "terminal commands are off on MAS");
-  assert.equal(evaluate(support.exec(after(TERMINAL))[1], undefined, desktop), evaluate(support.exec(before(TERMINAL))[1], undefined, desktop));
   const when = /\.\.\.\((hpsIsMasProduct\(product\) \? .+)\),$/m;
   for (const [rel, anchor] of [[TERMINAL_VIEW, "ctorDescriptor: new SyncDescriptor(TerminalViewPane)"], [MENUBAR, "order: 7"]]) {
     const text = after(rel), hit = when.exec(text);
@@ -221,6 +276,36 @@ try {
     assert.deepEqual(evaluate(hit[1], "mas"), { when: "never" });
     assert.equal(evaluate(hit[1], undefined), null, "the direct build adds no condition");
   }
+  // The items that open a terminal from the file list, by key and from the command palette.
+  const explorerItems = (text, hpsDistribution) => {
+    const items = [];
+    const body = between(text, "\tconstructor(", "\tprivate isWindows(", "ExternalTerminalContribution constructor").replace(/@I\w+ private readonly (\w+): \w+/g, "readonly $1: any").replace("super();", "");
+    const { C } = load(`class C { [key: string]: any;\n${body}\n_register() {} _refreshOpenInTerminalMenuItemTitle() {} }`, ["C"], {
+      hpsIsMasProduct, product: { hpsDistribution }, OPEN_IN_TERMINAL_COMMAND_ID: "openInTerminal", OPEN_IN_INTEGRATED_TERMINAL_COMMAND_ID: "openInIntegratedTerminal",
+      nls: { localize: (_key, message) => message }, Schemas: {}, ResourceContextKey: { Scheme: { isEqualTo: () => "scheme" } }, ContextKeyExpr: { and: (...a) => a, or: (...a) => a, equals: (...a) => a },
+      MenuId: { ExplorerContext: "explorer" }, MenuRegistry: { appendMenuItem: (menu, item) => items.push([menu, item.command.id]) },
+    });
+    new C({ onDidChangeConfiguration() {} });
+    return plain(items);
+  };
+  assert.deepEqual(explorerItems(after(SYSTEM_TERMINAL_MENU), "mas"), []);
+  assert.deepEqual(explorerItems(after(SYSTEM_TERMINAL_MENU), undefined), explorerItems(before(SYSTEM_TERMINAL_MENU), undefined));
+  assert.equal(explorerItems(before(SYSTEM_TERMINAL_MENU), "mas").length, 2, "negative control: upstream adds both items");
+  const nativeConsole = (text, hpsDistribution) => {
+    const source = between(text, "KeybindingsRegistry.registerCommandAndKeybindingRule({", "export class ExternalTerminalContribution", "native console command");
+    const seen = {};
+    vm.runInNewContext(js(source), {
+      hpsIsMasProduct, product: { hpsDistribution }, OPEN_NATIVE_CONSOLE_COMMAND_ID: "openNativeConsole", KeyMod: {}, KeyCode: {}, KeybindingWeight: {}, MenuId: {},
+      TerminalContextKeys: { notFocus: "notFocus" }, IsSessionsWindowContext: { negate: () => "notSessions" }, ContextKeyExpr: { false: () => "never", and: (...a) => a },
+      nls: { localize2: (_key, message) => message },
+      KeybindingsRegistry: { registerCommandAndKeybindingRule: (rule) => { seen.key = rule.when; } }, MenuRegistry: { appendMenuItem: (_menu, item) => { seen.palette = item.when ?? "always"; } },
+    });
+    return plain(seen);
+  };
+  assert.deepEqual(nativeConsole(after(SYSTEM_TERMINAL_KEY), "mas"), { key: "never", palette: "never" });
+  assert.deepEqual(nativeConsole(after(SYSTEM_TERMINAL_KEY), undefined), nativeConsole(before(SYSTEM_TERMINAL_KEY), undefined));
+  assert.deepEqual(nativeConsole(before(SYSTEM_TERMINAL_KEY), "mas"), { key: ["notFocus", "notSessions"], palette: "always" }, "negative control");
+
   const local = /if \((this\.extensionManagementServerService\.localExtensionManagementServer.*)\) \{\n\t\t\thasLocalServerContext/;
   const server = (text, flag) => {
     const expression = local.exec(text)[1].replace("this.extensionManagementServerService.localExtensionManagementServer", "server");

@@ -68,13 +68,17 @@ only. The direct download runs the same code and keeps VS Code's behavior.
   panel's security-scoped bookmark in `hpsFolderAccess.json` in the user data folder and starts
   access before the first window opens. The extension host and its child processes get the same
   access.
-- No terminal and no extension install. An extension that did not come with the app stays off.
+- No terminal. Its view, menu and commands are off, and so are "Open in Integrated Terminal" in the
+  file list and Cmd+Shift+C. The extension host reports at every start that it can run processes;
+  the patch ignores that report, and refuses to create a terminal.
+- No extension install. An extension that did not come with the app stays off.
 
 The patch is part of the Mac base key, so it ships with the next full base build. A release made
 before that still shows the notification, and `upload` refuses it.
 
 Known limits: a folder opened by drag and drop or from Finder, and a file saved outside an opened
-folder, must be opened again after a relaunch.
+folder, must be opened again after a relaunch. Task commands stay in the command palette, and
+running a shell task ends in an error.
 
 ## What `scripts/release/macos-sign-mas.py release` does
 
