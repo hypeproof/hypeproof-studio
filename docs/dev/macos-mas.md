@@ -90,11 +90,14 @@ running a shell task ends in an error.
 The store edition takes no participation code, pass or purchase, so the free start is its only way
 into AI use (REQ-STUDIO-MAS-FREE-START).
 
-1. The person answers the age question and presses the free start button.
+1. The person answers the age question, which starts the free use. Later starts use the free start
+   button.
 2. The open panel asks for the work folder. Under App Sandbox the served `~/HypeProofTrial` is a
    hidden folder inside the app's container, and the panel also gives the app its access to the
    folder. Closing the panel claims nothing.
-3. The free seat is claimed and the chat opens in that folder. The folder is used again every day
+3. The free seat is claimed and the chat opens in that folder. An empty folder is the seat's own, so
+   Studio does not ask again what the AI may do there. A folder that already has files asks once,
+   without the sentences about programs and about another activity's folder. The folder is used again every day
    without asking. The daily refill never opens the panel by itself.
 4. Every coach request goes to `POST /v1/chat/completions` with `x-hps-distribution: mas`. The
    Service answers a free seat on that route only with this header. Every other seat that needs the

@@ -28,6 +28,7 @@ import {
   writeFolderConsent,
   type FolderConsentLevel,
 } from "./folderConsent.ts";
+import { masDistribution } from "./distribution.ts";
 import type { ResolvedProfile } from "./protocol";
 import { isFreeSeat } from "./seatVocabulary";
 import { TurnToolModeError } from "./turnTools";
@@ -87,7 +88,7 @@ async function ask(folder: string): Promise<FolderConsentLevel | undefined> {
   if (presenter) return presenter(folder);
   const picked = await vscode.window.showWarningMessage(
     FOLDER_CONSENT_TITLE,
-    { modal: true, detail: folderConsentDetail(folder) },
+    { modal: true, detail: folderConsentDetail(folder, masDistribution()) },
     ...FOLDER_CONSENT_ORDER.map((level) => FOLDER_CONSENT_LABEL[level]),
   );
   return FOLDER_CONSENT_ORDER.find((level) => FOLDER_CONSENT_LABEL[level] === picked);
@@ -97,6 +98,14 @@ async function remember(context: vscode.ExtensionContext, activityId: string, fo
   await context.globalState.update(FOLDER_CONSENT_KEY, writeFolderConsent(context.globalState.get(FOLDER_CONSENT_KEY), activityId, folder, level));
   for (const listener of changed) { try { listener(); } catch { /* notification cannot alter a stored decision */ } }
 }
+
+/**
+ * REQ-STUDIO-MAS-FREE-START — an empty folder the person picked to start in is the activity's own
+ * folder: there is nothing in it to read or change, so the pick is the answer and no question
+ * follows. Written as the ordinary remembered choice, so "이 폴더의 AI 권한 바꾸기" still changes it.
+ */
+export const rememberPickedFolder = (context: vscode.ExtensionContext, activityId: string, folder: string): Promise<void> =>
+  remember(context, activityId, tryCanon(folder) ?? path.resolve(folder), "full");
 
 function decide(context: vscode.ExtensionContext, profile: ResolvedProfile | null | undefined, opts: FolderConsentOpts, target?: string) {
   const applies = !!profile && folderConsentApplies(profile, opts.instructor === true);

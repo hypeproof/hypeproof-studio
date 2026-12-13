@@ -42,14 +42,15 @@ export const FOLDER_CONSENT_COMMAND = "hypeproof-chat.changeFolderAiPermission";
 export const FOLDER_CONSENT_COMMAND_TITLE = "이 폴더의 AI 권한 바꾸기";
 
 export const FOLDER_CONSENT_TITLE = "이 폴더에서 작업할까요?";
-export function folderConsentDetail(folder: string): string {
+/** `storeEdition` — the Mac App Store build runs no programs, and the folder is one the person picked. */
+export function folderConsentDetail(folder: string, storeEdition = false): string {
   return [
     folder,
     "",
-    "이 폴더는 이 활동의 작업 폴더가 아니에요. Studio의 AI가 여기서 무엇을 해도 되는지 골라 주세요.",
+    `${storeEdition ? "" : "이 폴더는 이 활동의 작업 폴더가 아니에요. "}Studio의 AI가 여기서 무엇을 해도 되는지 골라 주세요.`,
     "• 읽기: 파일 내용을 봐요",
     "• 고치기: 파일을 만들고 바꿔요",
-    "• 명령 실행: 프로그램을 실행해요",
+    ...(storeEdition ? [] : ["• 명령 실행: 프로그램을 실행해요"]),
     `나중에 ‘${FOLDER_CONSENT_COMMAND_TITLE}’로 바꿀 수 있어요.`,
   ].join("\n");
 }
