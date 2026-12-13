@@ -11,7 +11,12 @@ mocked test does not establish an Apple-signed build, App Review acceptance or a
 
 ## How the store package is made
 
-`studio-mas-build.yml` (manual, `tag` + `upload`) packages one **published** release.
+`studio-mas-build.yml` (`tag` + `upload`) packages one **published** release.
+`verify-unified-release.yml` starts it with `upload=true` right after it publishes a stable
+release that has a Mac package, also when the mirror or the announcement could not be started.
+An rc never starts it. If the start itself fails, the release stays published and the job shows a
+warning: run the workflow by hand with that tag. A manual run also repeats a build, or checks a
+release with `upload` off.
 It does not rebuild VS Code or the extension: the direct download and the store edition
 come from the same source commit.
 

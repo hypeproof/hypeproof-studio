@@ -543,6 +543,7 @@ jobs:
           gh release edit "$TAG" --notes-file "$RUNNER_TEMP/process-notes.md"
           sed -n '/hps-process:v1/,/\/hps-process:v1/p' "$RUNNER_TEMP/process-notes.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish and dispatch the public mirror
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -555,7 +556,25 @@ jobs:
             --platforms "$(node scripts/release/platforms.mjs list "$SOURCE_SHA")"
           gh release upload "$TAG" dist/unified-acceptance.json --clobber
           gh release edit "$TAG" --draft=false
+          # Public from here on, also when a dispatch below fails. The Mac App Store start reads this.
+          echo 'public=true' >> "$GITHUB_OUTPUT"
           gh workflow run mirror-release.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG" -f dry_run=false
           # A release published with the workflow token fires no `release: published` event, so the
           # Discord announcement is dispatched here (v2026.1103.0 went out silent until dispatched by hand).
           gh workflow run notify-release-published.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG" -f dry_run=false
+      # REQ-STUDIO-MAS-PACKAGE: the Mac App Store edition of the release that just went public.
+      # It runs from main and uploads only after its own sandbox start and Apple's validation pass.
+      # It depends on the publication alone: a failed mirror or announcement dispatch fails the step
+      # above, and this job cannot be rerun for a public release, so waiting for success() would lose
+      # the build. A failed dispatch here is a warning, never a failed release.
+      - name: Start the Mac App Store build of a stable release
+        if: ${{ !cancelled() && steps.publish.outputs.public == 'true' && !contains(inputs.tag, '-') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ -f dist/HypeProof-Studio-darwin-arm64.zip ]] || { echo "no Mac package in $TAG; no Mac App Store build"; exit 0; }
+          gh workflow run studio-mas-build.yml --repo "$GITHUB_REPOSITORY" --ref main -f tag="$TAG" -f upload=true \
+            || { echo "::warning::the Mac App Store build did not start; run studio-mas-build.yml with tag $TAG"; exit 1; }
