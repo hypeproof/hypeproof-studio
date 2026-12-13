@@ -106,7 +106,7 @@ class MasSigningControls(unittest.TestCase):
         self.original_search = ["/fixture/login.keychain-db"]
         self.search.write_text(json.dumps(self.original_search))
         self.app = self.root / "HypeProof Studio.app"
-        (self.app / "Contents/Resources/app/bin").mkdir(parents=True)
+        (self.app / "Contents/Resources/app/bin").mkdir(parents=True, exist_ok=True)
         (self.app / "Contents/Info.plist").write_bytes(plistlib.dumps({
             "CFBundleIdentifier": "ai.hypeproof.studio", "CFBundleShortVersionString": "2026.1211.0"}))
         self.product = {"commit": SOURCE, "nameShort": "HypeProof Studio", "hpsDistribution": "mas"}
@@ -119,7 +119,6 @@ class MasSigningControls(unittest.TestCase):
             self.native(f"Contents/Frameworks/HypeProof Studio Helper{helper}.app/Contents/MacOS/HypeProof Studio Helper{helper}")
         self.native("Contents/Resources/app/extensions/chat/dist/vendor/runtime")
         self.native("Contents/Resources/app/extensions/chat/dist/vendor/addon.node")
-        self.native("Contents/Resources/app/bin/hypeproof-studio-cli-helper", magic=b"#!/bin/sh\n")
         self.profile = self.root / "fixture.provisionprofile"
         self.write_profile()
         self.args = argparse.Namespace(
@@ -194,7 +193,6 @@ class MasSigningControls(unittest.TestCase):
                 self.assertEqual(Path(policy), mas.ENTITLEMENTS / "inherit.plist")
             else:
                 self.assertIsNone(policy, path)
-        self.assertNotIn(self.app / "Contents/Resources/app/bin/hypeproof-studio-cli-helper", by_path)
         info = plistlib.loads((self.app / "Contents/Info.plist").read_bytes())
         self.assertEqual(info["ElectronTeamID"], TEAM)
         self.assertEqual((self.app / "Contents/embedded.provisionprofile").read_bytes(), self.profile.read_bytes())
@@ -271,6 +269,40 @@ class MasSigningControls(unittest.TestCase):
                 self.assertFalse(Path(self.args.output).exists())
                 self.assertFalse(Path(self.args.evidence).exists())
 
+    def test_cli_entries_refused_before_tools_or_mutation_in_both_modes(self):
+        cli_dir = self.app / "Contents/Resources/app/bin"
+        info = self.app / "Contents/Info.plist"
+        before = info.read_bytes()
+        for development in (False, True):
+            self.args.development = development
+            for kind in ("shell", "native", "renamed", "dangling-link", "directory-link"):
+                with self.subTest(development=development, kind=kind):
+                    entry = cli_dir / (".launcher" if kind == "renamed" else "hypeproof-studio")
+                    if kind == "directory-link":
+                        cli_dir.rmdir()
+                        cli_dir.symlink_to(self.root / "missing-bin", target_is_directory=True)
+                    elif kind == "dangling-link":
+                        entry.symlink_to("missing-cli")
+                    else:
+                        entry.write_bytes(b"\xcf\xfa\xed\xfe" if kind == "native" else b"#!/bin/sh\nexit 0\n")
+                    try:
+                        with self.assertRaisesRegex(mas.SigningError, "command-line entry"):
+                            mas.check_bundle(self.app, self.args)
+                        self.assertRefusedBeforeSigning("command-line entry")
+                        self.assertEqual(self.calls(), [])
+                        self.assertEqual(info.read_bytes(), before)
+                        self.assertFalse((self.app / "Contents/embedded.provisionprofile").exists())
+                        self.assertFalse(Path(self.args.output).exists())
+                        self.assertFalse(Path(self.args.evidence).exists())
+                        self.assertTrue(cli_dir.is_symlink() if kind == "directory-link"
+                                        else entry.exists() or entry.is_symlink())
+                    finally:
+                        if kind == "directory-link":
+                            cli_dir.unlink()
+                            cli_dir.mkdir()
+                        else:
+                            entry.unlink()
+
     def test_squirrel_tunnel_and_marketplace_fail_before_signing(self):
         squirrel = self.app / "Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel"
         squirrel.parent.mkdir(parents=True)
@@ -280,7 +312,7 @@ class MasSigningControls(unittest.TestCase):
         squirrel.parent.parent.parent.rename(self.root / "Squirrel.framework.removed")
         tunnel = self.app / "Contents/Resources/app/bin/hypeproof-studio-tunnel"
         tunnel.write_bytes(b"\xcf\xfa\xed\xfefixture")
-        self.assertRefusedBeforeSigning("tunnel binary present")
+        self.assertRefusedBeforeSigning("command-line entry present")
         tunnel.unlink()
         self.product["extensionsGallery"] = {"serviceUrl": "https://open-vsx.org/vscode/gallery"}
         self.write_product()
