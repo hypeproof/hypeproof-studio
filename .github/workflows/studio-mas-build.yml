@@ -6,6 +6,9 @@
 #   store    sign with Apple Distribution, have Apple validate the package, and upload
 #            it when `upload` is set. Main only, apple-native-preview environment.
 #
+# verify-unified-release.yml starts this with upload=true after it publishes a stable release.
+# A manual run can repeat one, or check a release without uploading it.
+#
 # Nothing here rebuilds VS Code or the extension, changes the direct download, submits
 # for App Review or assigns testers.
 name: Desktop Mac App Store build

@@ -195,6 +195,21 @@ test('verify-unified-release: a promoted release skips acceptance only on reusab
     'Publish gate — approved release PR or hotfix']) assert.ok(names.includes(name), name);
 });
 
+test('REQ-STUDIO-MAS-PACKAGE: a published stable release starts its Mac App Store build, and a failed start does not fail the release', () => {
+  const steps = workflow('verify-unified-release.yml').jobs.publish.steps;
+  const at = steps.findIndex(s => /gh workflow run studio-mas-build\.yml/.test(s.run ?? ''));
+  assert.equal(steps.filter(s => /studio-mas-build\.yml --repo/.test(s.run ?? '')).length, 1, 'one start per release');
+  assert.ok(at > steps.findIndex(s => /gh release edit "\$TAG" --draft=false/.test(s.run ?? '')), 'only a published release can be packaged');
+  const step = steps[at];
+  assert.equal(step.if, "${{ !contains(inputs.tag, '-') }}", 'never an rc');
+  assert.equal(step['continue-on-error'], true, 'the release is already public');
+  assert.match(step.run, /--ref main -f tag="\$TAG" -f upload=true/, 'signing runs from main only');
+  // What the start hands over must be what the store workflow takes, and an upload needs a clean sandbox start.
+  const mas = workflow('studio-mas-build.yml');
+  assert.deepEqual(Object.keys((mas.on ?? mas.true).workflow_dispatch.inputs), ['tag', 'upload']);
+  assert.match(mas.jobs.prepare.steps.find(s => s.name === 'Start it under App Sandbox').run, /"\$UPLOAD" == true \]\]; then args\+=\(--require-clean\)/);
+});
+
 test('#3513: studio-pr-ci runs every release control, so a change that breaks one fails its PR', () => {
   const text = fs.readFileSync(`${root}.github/workflows/pr-ci.yml`, 'utf8');
   const files = fs.readdirSync(`${root}scripts/release/test`).filter(f => f.endsWith('.test.mjs'));
