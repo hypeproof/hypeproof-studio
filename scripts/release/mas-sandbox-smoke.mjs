@@ -192,9 +192,19 @@ const pageSaved = (folder, answer) => until(60, () => {
   try { return fs.readFileSync(path.join(folder, 'index.html'), 'utf8').includes(pageTitle(answer)); } catch { return false; }
 });
 
+const storePicture = (evidence, name) => inWorkbench(async send => {
+  await send('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 2, mobile: false});
+  await sleep(5000);
+  const shot = await send('Page.captureScreenshot', {format: 'png'});
+  fs.writeFileSync(path.join(evidence, name), Buffer.from(shot.result.data, 'base64'));
+  await send('Emulation.clearDeviceMetricsOverride');
+});
+
 // From the start page to a saved page, the way a new person goes.
 async function freeStart(child, folder, evidence, seen) {
   const screen = name => spawnSync('screencapture', ['-x', path.join(evidence, name)]);
+  await inPage(60, "return [...d.querySelectorAll('button')].some(b => b.innerText.includes('네, 만 14세 이상입니다'))");
+  await storePicture(evidence, 'store-1-start.png');
   need(await clickButton(60, '네, 만 14세 이상입니다'), 'no age question');
   await sleep(6000);
   screen('folder-panel.png');
@@ -214,6 +224,11 @@ async function freeStart(child, folder, evidence, seen) {
   const saved = await pageSaved(folder, 1);
   await sleep(3000);
   screen('first-page.png');
+  await storePicture(evidence, 'store-2-answer.png');
+  const opened = await clickButton(20, '미리보기');
+  await sleep(10_000);
+  console.log('preview opened', opened, JSON.stringify((await targets()).map(t => [t.type, t.url.slice(0, 120)])));
+  await storePicture(evidence, 'store-3-preview.png');
   return {claims_before_pick: claimsBeforePick, claims: seen.claims, chats_before_consent: chatsBeforeConsent, page_saved: saved};
 }
 
