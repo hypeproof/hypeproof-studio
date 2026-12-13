@@ -87,7 +87,9 @@ const snapshot = (b) => b.evaluate(`({ status: document.getElementById('status')
   overview: document.getElementById('overview').textContent })`);
 const settled = async (b) => { await sleep(400); return snapshot(b); };
 
-const UNKNOWN = /저장 여부를 확인할 수 없/;
+// A page is loaded once per browser: scenarios that run several saves start a new browser for each.
+const fresh = async (fn) => { const b = await launch(bin); try { return await fn(b); } finally { await b.close(); } };
+const UNKNOWN =/저장 여부를 확인할 수 없/;
 const CONFLICT = /다른 변경이 저장됐습니다/;
 // Presses 저장 after `button` and `save` ends the write; returns the settled page once the Korean notice `notice` shows.
 async function saveOnce(b, { save, button, limit, slots, notice }) {
@@ -112,7 +114,7 @@ function assertKept(s, { limit, slots, method, notice }) {
 // TC-0175
 async function test_tc_0175_student_allocation_network_error_and_timeout_keep_input_and_send_once(b) {
   for (const save of ['network', 'timeout', 'body-network', 'body-timeout']) {
-    const s = await saveOnce(b, { save, button: '학생 배분 추가', limit: '42', slots: '3', notice: UNKNOWN.toString() });
+    const s = await fresh((fb) => saveOnce(fb, { save, button: '학생 배분 추가', limit: '42', slots: '3', notice: UNKNOWN.toString() }));
     assertKept(s, { limit: '42', slots: '3', method: 'POST', notice: UNKNOWN });
     assert.match(s.status, /새로고침/);
     assert.equal(s.reads, 1, 'no automatic refresh after an unknown save result');
@@ -123,7 +125,7 @@ async function test_tc_0175_student_allocation_network_error_and_timeout_keep_in
 // TC-0176
 async function test_tc_0176_existing_allocation_network_error_and_timeout_keep_input_and_send_once(b) {
   for (const save of ['network', 'timeout', 'body-network', 'body-timeout']) {
-    const s = await saveOnce(b, { save, button: '조절', limit: '77', slots: '5', notice: UNKNOWN.toString() });
+    const s = await fresh((fb) => saveOnce(fb, { save, button: '조절', limit: '77', slots: '5', notice: UNKNOWN.toString() }));
     assertKept(s, { limit: '77', slots: '5', method: 'PUT', notice: UNKNOWN });
     assert.match(s.status, /새로고침/);
     assert.equal(s.reads, 1, 'no automatic refresh after an unknown save result');
@@ -151,7 +153,7 @@ async function saveWhileEarlierReadHeld(b, { save, button, limit, slots, read = 
 // TC-0177
 async function test_tc_0177_earlier_read_succeeding_after_failed_save_keeps_notice_and_input(b) {
   for (const [save, button, limit, slots, method] of [['network', '학생 배분 추가', '42', '3', 'POST'], ['timeout', '조절', '77', '5', 'PUT'], ['body-network', '학생 배분 추가', '42', '3', 'POST']]) {
-    const { before, after: s } = await saveWhileEarlierReadHeld(b, { save, button, limit, slots });
+    const { before, after: s } = await fresh((fb) => saveWhileEarlierReadHeld(fb, { save, button, limit, slots }));
     assert.match(before.status, UNKNOWN);
     assertKept(s, { limit, slots, method, notice: UNKNOWN });
     assert.match(s.status, /새로고침/);
@@ -164,9 +166,9 @@ async function test_tc_0177_earlier_read_succeeding_after_failed_save_keeps_noti
 // TC-0178
 async function test_tc_0178_conflict_with_json_and_non_json_body_shows_guidance_and_keeps_input(b) {
   for (const [save, button, limit, slots, method] of [['conflict-json', '학생 배분 추가', '42', '3', 'POST'], ['conflict-html', '조절', '55', '6', 'PUT'], ['conflict-text', '조절', '56', '7', 'PUT']]) {
-    const s = await saveOnce(b, { save, button, limit, slots, notice: CONFLICT.toString() });
+    const s = await fresh((fb) => saveOnce(fb, { save, button, limit, slots, notice: CONFLICT.toString() }));
     assertKept(s, { limit, slots, method, notice: CONFLICT });
-    const { after } = await saveWhileEarlierReadHeld(b, { save, button, limit, slots });
+    const { after } = await fresh((fb) => saveWhileEarlierReadHeld(fb, { save, button, limit, slots }));
     assertKept(after, { limit, slots, method, notice: CONFLICT });
     assert.doesNotMatch(after.status, /확인 시각/);
   }
@@ -210,17 +212,19 @@ async function test_tc_0180_saved_but_status_reload_fails_says_saved_and_suggest
   assert.match(s.status, /새로고침/);
   assert.equal(s.writes.length, 1);
 
-  await openPage(b, { save: 'held-ok', reads: ['ok', 'held-fail', 'fail'] });
-  await click(b, '학생 배분 추가');
-  await fill(b, '42', '3');
-  await click(b, '저장');
-  await waitFor(b, `typeof window.__heldSave === 'function'`, '저장 요청이 전송되지 않음');
-  await click(b, '새로고침');
-  await waitFor(b, `window.__heldReads.length === 1`, '새로고침 조회가 시작되지 않음');
-  await b.evaluate(`window.__heldSave()`);
-  await waitFor(b, `document.getElementById('editor').hidden === true && window.__calls.filter((c) => c.startsWith('GET')).length === 3`, '저장 후 현황을 다시 조회하지 않음');
-  await b.evaluate(`window.__heldReads.shift()()`);
-  s = await settled(b);
+  s = await fresh(async (fb) => {
+    await openPage(fb, { save: 'held-ok', reads: ['ok', 'held-fail', 'fail'] });
+    await click(fb, '학생 배분 추가');
+    await fill(fb, '42', '3');
+    await click(fb, '저장');
+    await waitFor(fb, `typeof window.__heldSave === 'function'`, '저장 요청이 전송되지 않음');
+    await click(fb, '새로고침');
+    await waitFor(fb, `window.__heldReads.length === 1`, '새로고침 조회가 시작되지 않음');
+    await fb.evaluate(`window.__heldSave()`);
+    await waitFor(fb, `document.getElementById('editor').hidden === true && window.__calls.filter((c) => c.startsWith('GET')).length === 3`, '저장 후 현황을 다시 조회하지 않음');
+    await fb.evaluate(`window.__heldReads.shift()()`);
+    return settled(fb);
+  });
   assert.equal(s.editorHidden, true);
   assert.match(s.status, /저장은 완료/);
   assert.match(s.status, /현황을 불러오지 못했습니다/);
