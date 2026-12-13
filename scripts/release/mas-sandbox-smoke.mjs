@@ -192,19 +192,9 @@ const pageSaved = (folder, answer) => until(60, () => {
   try { return fs.readFileSync(path.join(folder, 'index.html'), 'utf8').includes(pageTitle(answer)); } catch { return false; }
 });
 
-const storePicture = (evidence, name) => inWorkbench(async send => {
-  await send('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 2, mobile: false});
-  await sleep(5000);
-  const shot = await send('Page.captureScreenshot', {format: 'png'});
-  fs.writeFileSync(path.join(evidence, name), Buffer.from(shot.result.data, 'base64'));
-  await send('Emulation.clearDeviceMetricsOverride');
-});
-
 // From the start page to a saved page, the way a new person goes.
 async function freeStart(child, folder, evidence, seen) {
   const screen = name => spawnSync('screencapture', ['-x', path.join(evidence, name)]);
-  await inPage(60, "return [...d.querySelectorAll('button')].some(b => b.innerText.includes('네, 만 14세 이상입니다'))");
-  await storePicture(evidence, 'store-1-start.png');
   need(await clickButton(60, '네, 만 14세 이상입니다'), 'no age question');
   await sleep(6000);
   screen('folder-panel.png');
@@ -220,16 +210,12 @@ async function freeStart(child, folder, evidence, seen) {
   screen('ai-consent.png');
   const chatsBeforeConsent = seen.chats.length;
   press(child, 'key code 36'); // 동의하고 보내기
-  need(await inPage(30, "const b = d.querySelector('[data-folder-full]'); if (!b) return false; b.click(); return true;"), 'no question about the folder');
+  // The picked folder is empty, so Studio must not ask what its AI may do there. Answered if it does, to see the rest.
+  const askedAboutFolder = await inPage(30, "const b = d.querySelector('[data-folder-full]'); if (!b) return false; b.click(); return true;");
   const saved = await pageSaved(folder, 1);
   await sleep(3000);
   screen('first-page.png');
-  await storePicture(evidence, 'store-2-answer.png');
-  const opened = await clickButton(20, '미리보기');
-  await sleep(10_000);
-  console.log('preview opened', opened, JSON.stringify((await targets()).map(t => [t.type, t.url.slice(0, 120)])));
-  await storePicture(evidence, 'store-3-preview.png');
-  return {claims_before_pick: claimsBeforePick, claims: seen.claims, chats_before_consent: chatsBeforeConsent, page_saved: saved};
+  return {claims_before_pick: claimsBeforePick, claims: seen.claims, chats_before_consent: chatsBeforeConsent, asked_about_folder: askedAboutFolder === true, page_saved: saved};
 }
 
 const errorNotifications = () => inWorkbench(async send => (await send('Runtime.evaluate', {returnByValue: true, expression:
@@ -308,9 +294,10 @@ async function main() {
       result.checks.folder_remembered = result.folder.remembered === true;
       result.checks.folder_after_relaunch = usable(result.folder.after_relaunch);
       result.checks.no_terminal = result.terminal_opens === false;
-      const {claims_before_pick, claims, chats_before_consent, page_saved, page_saved_after_relaunch, editions} = result.free_start;
+      const {claims_before_pick, claims, chats_before_consent, asked_about_folder, page_saved, page_saved_after_relaunch, editions} = result.free_start;
       result.checks.free_start = claims_before_pick === 0 && claims === 1 && page_saved === true;
       result.checks.consent_before_sending = chats_before_consent === 0;
+      result.checks.no_folder_question = asked_about_folder === false;
       result.checks.names_store_edition = editions.length > 0 && editions.every(edition => edition === 'mas');
       result.checks.page_after_relaunch = page_saved_after_relaunch === true;
     }
@@ -342,7 +329,7 @@ async function main() {
     result.cleanup = {app_absent: !fs.existsSync(app)};
     const names = ['ad_hoc_signature', 'main_process_alive', 'container_created', 'workbench', 'chat_webview', 'folder_needs_pick', 'folder_picked',
       'free_start', 'consent_before_sending', 'names_store_edition',
-      ...(flag ? ['no_error_notification', 'no_crash_report', 'folder_remembered', 'folder_after_relaunch', 'page_after_relaunch', 'no_terminal'] : [])];
+      ...(flag ? ['no_error_notification', 'no_crash_report', 'no_folder_question', 'folder_remembered', 'folder_after_relaunch', 'page_after_relaunch', 'no_terminal'] : [])];
     result.status = !result.error && names.every(n => result.checks[n] === true) ? 'PASS' : 'FAIL';
     fs.writeFileSync(path.join(evidence, 'smoke.json'), JSON.stringify(result, null, 2) + '\n');
     console.log(JSON.stringify(result, null, 2));
