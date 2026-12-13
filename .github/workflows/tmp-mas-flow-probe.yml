@@ -75,7 +75,7 @@ jobs:
           args=()
           # A package that will be uploaded must also start without an error notification.
           if [[ "$UPLOAD" == true ]]; then args+=(--require-clean); fi
-          node scripts/release/mas-flow-probe.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app" "$RUNNER_TEMP/mas-smoke" ${args[@]+"${args[@]}"}
+          node scripts/release/mas-sandbox-smoke.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app" "$RUNNER_TEMP/mas-smoke" ${args[@]+"${args[@]}"}
 
       - uses: actions/upload-artifact@v4
         if: always()
