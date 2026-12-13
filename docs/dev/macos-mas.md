@@ -6,29 +6,62 @@ The signer stamps `LSApplicationCategoryType=public.app-category.education` in t
 main bundle before the first signature, in both development and App Store modes,
 to match the Education category selected for the store record.
 The direct Developer ID download and its updater are unchanged: see
-[macos-developer-id.md](./macos-developer-id.md). This page covers only the signer. A passing
+[macos-developer-id.md](./macos-developer-id.md). A passing
 mocked test does not establish an Apple-signed build, App Review acceptance or a sandboxed launch.
 
-## Prepare the distribution gates
+## How the store package is made
 
-Before packaging the MAS edition, run the existing product override step with
-`HPS_DISTRIBUTION=mas`. It writes `"hpsDistribution": "mas"` into the target
-`product.json`; the extension reads that stamp during activation. Selecting
-`direct` or leaving the variable unset removes an earlier MAS stamp when reusing
-the same build tree. Any other build value is rejected.
+`studio-mas-build.yml` (manual, `tag` + `upload`) packages one **published** release.
+It does not rebuild VS Code or the extension: the direct download and the store edition
+come from the same source commit.
 
-The stamped edition uses the proxy runtime and refuses local agents, SDK seeding,
-CLI runners, self-update, purchases, unlock codes, pass activation and curriculum
-publication. Account identity, entitlement reads and sign-out remain available.
-The refusal also covers login/handoff completion, cached or restored pass tokens
-and saved-purchase recovery; saved orders remain intact. A free download does not
-create an entitlement or increase the existing Service limits.
+| Step | What | Where |
+|---|---|---|
+| 1. Source | Download the release's notarized app and check it against its signing receipt (`macos-signing-receipt.mjs`). | `prepare` job |
+| 2. Prepare | `mas-prepare.py` swaps in Electron's mas runtime and removes what MAS v1 does not ship. | `prepare` job |
+| 3. Sandbox start | `mas-sandbox-smoke.mjs` signs ad hoc with the MAS entitlements, starts the app on the clean runner and requires the workbench and the chat panel. Keeps a screenshot and the sandbox denials. | `prepare` job |
+| 4. Sign | `macos-sign-mas.py` with Apple Distribution, from the bytes of step 2. | `store` job, main only, `apple-native-preview` |
+| 5. Apple | `altool --validate-app`; then `--upload-app` only when `upload` is set. An rc can be validated, never uploaded. | `store` job |
 
-Run `npm run test:mas-distribution` in `extensions/hypeproof-chat` for the configured
-stamp and gate controls. Account/purchase smoke tests cover the host and API
-boundaries separately. These source tests do not establish the signed bundle's
-packaged extension identity, sandbox runtime behavior or App Store acceptance.
-The build must package the matching extension source before signing.
+A release must be newer than #4704 (IPC socket patch) and #4712 (MAS feature gates); the
+first one is v2026.1213.0. `mas-prepare.py` refuses an older app.
+
+None of these steps is App Review acceptance. After an upload, Apple's processing, the
+TestFlight acceptance on a Mac (sign-in, one AI turn that writes to a chosen folder) and the
+submission are still separate.
+
+### What `mas-prepare.py` changes
+
+- Electron Framework, the main executable and the four helpers become the mas runtime pinned
+  in `config/mas-runtime.json` (same Electron version as the app, checked by SHA-256). Bump the
+  pin together with the VS Code base; a version mismatch stops the step.
+- Removed: `Squirrel`, `ReactiveObjC` and `Mantle` (self-updater), `Resources/app/bin`, the
+  Agent SDK under `hypeproof-chat/dist/vendor`, and the built-in extensions that start a
+  user-installed program, open a tunnel or sign in elsewhere (`REMOVED_EXTENSIONS`: Git and
+  GitHub, npm/gulp/grunt/jake, the debuggers, tunnel forwarding, Microsoft sign-in, terminal
+  suggestions). Chalk is left out too: class authoring runs a local agent, and stays in the
+  direct download.
+- `product.json`: no `extensionsGallery`, no tunnel keys, and `"hpsDistribution": "mas"`.
+- `Info.plist`: `CFBundleVersion` is the workflow run number and attempt, so each upload is
+  higher. Korean purpose strings replace Electron's generic ones. `ITSAppUsesNonExemptEncryption`
+  is false, the same answer as the iOS app: HTTPS and system cryptography only.
+
+The extension reads the stamp during activation. The stamped edition uses the proxy runtime and
+refuses local agents, SDK seeding, CLI runners, self-update, purchases, unlock codes, pass
+activation and curriculum publication. Account identity, entitlement reads and sign-out remain
+available. The refusal also covers login/handoff completion, cached or restored pass tokens and
+saved-purchase recovery; saved orders remain intact. A free download does not create an
+entitlement or increase the existing Service limits. `npm run test:mas-distribution` in
+`extensions/hypeproof-chat` covers these gates.
+
+A full source build can stamp the same key with `HPS_DISTRIBUTION=mas` in
+`scripts/apply-product-overrides.sh`; `direct` or unset removes it, any other value is rejected.
+
+### Known gaps
+
+- A folder the learner picked is not readable after a relaunch: that needs security-scoped
+  bookmarks in VS Code core.
+- The terminal panel and "Install from VSIX" are still in VS Code core.
 
 ## What `scripts/release/macos-sign-mas.py release` does
 
@@ -38,14 +71,14 @@ The build must package the matching extension source before signing.
    - Developer ID, self-signed, Apple Development and another team's identities fail closed.
 2. Requires the exact `product.json` stamp `"hpsDistribution": "mas"` in both
    development and App Store modes, before any tool call or bundle mutation. The
-   build must stamp it through `HPS_DISTRIBUTION=mas` and include the corresponding
-   extension gates; the signer never relabels a direct build. This stamp check alone
+   app must already carry it together with the matching extension gates; the signer
+   never relabels a direct build. This stamp check alone
    does not prove the packaged extension's version or runtime behavior.
    Refuses a bundle that is not mas-ready: `product.json` with `extensionsGallery`,
    any `Squirrel.framework`, or any entry in `Resources/app/bin` (ordinary CLI,
    tunnel, hidden/renamed launcher or symlink). That directory must be absent or
    empty and must not itself be a symlink. Both signing modes refuse these before
-   any tool call or bundle mutation. The mas build removes these;
+   any tool call or bundle mutation. `mas-prepare.py` removes these;
    the signer only checks.
 3. Decodes the profile (`security cms -D`) and requires the team, the
    `<team>.ai.hypeproof.studio` application identifier, a future expiry and an App Store
@@ -84,7 +117,8 @@ signer does not read `mas/`.
 ## Tests
 
 `python3 scripts/release/test/test_macos_sign.py` runs both signers' controls with mocked
-Apple tools (the pr-ci step runs this file). `test_macos_sign_mas.py` can also run alone.
+Apple tools and the `mas-prepare.py` controls (the pr-ci step runs this file).
+`test_macos_sign_mas.py` and `test_mas_prepare.py` can also run alone.
 
 ## Verify protected CI inputs
 

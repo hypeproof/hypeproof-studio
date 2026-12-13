@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Launch a prepared MAS app under App Sandbox on a disposable Mac and look at it.
 //
-// Signs the app ad hoc with the MAS entitlements (without the team-bound keys, which need an
-// Apple profile), starts it with its default user data path, and requires over CDP that the
-// workbench and the hypeproof-chat webview render and that the main process stays up. Writes a
-// screenshot, the sandbox denials and smoke.json. This shows the prepared bytes start inside a
-// container; it is not evidence for the Apple-signed package, sign-in or an AI turn.
+// Signs the app ad hoc with the MAS entitlements, starts it with its default user data path, and
+// requires over CDP that the workbench and the hypeproof-chat webview render and that the main
+// process stays up. Writes a screenshot, the sandbox denials and smoke.json. This shows the
+// prepared bytes start inside a container; it is not evidence for the Apple-signed package,
+// sign-in or an AI turn.
 //
 // Run it only on a CI runner: the bundle id is the real one, so a Mac with another HP Studio
 // install would share its container, URL scheme and keychain item.
@@ -18,7 +18,8 @@ import path from 'node:path';
 
 const ENT = path.join(import.meta.dirname, 'macos-entitlements/mas');
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
-const CONTAINER = path.join(os.homedir(), 'Library/Containers/ai.hypeproof.studio');
+const TEAM = 'RZBNT9ZB67', BUNDLE_ID = 'ai.hypeproof.studio';
+const CONTAINER = path.join(os.homedir(), 'Library/Containers', BUNDLE_ID);
 const PORT = 9339;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -40,9 +41,18 @@ function head(file) {
   try { const b = Buffer.alloc(4); fs.readSync(fd, b, 0, 4, 0); return b.toString('hex'); } finally { fs.closeSync(fd); }
 }
 
-function sign(app) {
+function sign(app, scratch) {
+  // The mas runtime registers its Mach ports under "<team>.<bundle id>", which the sandbox allows
+  // only with ElectronTeamID and the matching app group. macos-sign-mas.py adds both, so do the
+  // same here. The other team-bound keys need an Apple profile and stay out.
+  const buddy = (file, ...commands) => execFileSync('/usr/libexec/PlistBuddy', [...commands.flatMap(c => ['-c', c]), file], {stdio: 'pipe'});
+  buddy(path.join(app, 'Contents/Info.plist'), `Add :ElectronTeamID string ${TEAM}`);
+  const main = path.join(scratch, 'app.entitlements.plist');
+  fs.copyFileSync(path.join(ENT, 'app.plist'), main);
+  buddy(main, 'Add :com.apple.security.application-groups array',
+    `Add :com.apple.security.application-groups:0 string ${TEAM}.${BUNDLE_ID}`);
   const codesign = (target, plist) => execFileSync('codesign',
-    ['--force', '--timestamp=none', '--sign', '-', ...(plist ? ['--entitlements', path.join(ENT, plist)] : []), target], {stdio: 'pipe'});
+    ['--force', '--timestamp=none', '--sign', '-', ...(plist ? ['--entitlements', path.resolve(ENT, plist)] : []), target], {stdio: 'pipe'});
   // Bundle executables are signed with their bundle; everything else first, deepest code first.
   for (const file of machObjects(app).filter(f => !f.includes('/MacOS/'))) {
     codesign(file, /\.(dylib|node|so)$/.test(file) || file.includes('.framework/Versions/') && !file.includes('/Helpers/') ? null : 'inherit.plist');
@@ -50,7 +60,7 @@ function sign(app) {
   const frameworks = path.join(app, 'Contents/Frameworks');
   for (const name of fs.readdirSync(frameworks).filter(n => n.endsWith('.framework'))) codesign(path.join(frameworks, name));
   for (const name of fs.readdirSync(frameworks).filter(n => n.endsWith('.app'))) codesign(path.join(frameworks, name), 'inherit.plist');
-  codesign(app, 'app.plist');
+  codesign(app, main);
   execFileSync('codesign', ['--verify', '--deep', '--strict', app], {stdio: 'pipe'});
 }
 
@@ -79,7 +89,7 @@ async function main() {
   const main = path.join(app, 'Contents/MacOS/HypeProof Studio');
   let child;
   try {
-    sign(app);
+    sign(app, evidence);
     result.checks.ad_hoc_signature = true;
     const out = fs.openSync(path.join(evidence, 'app.log'), 'w');
     const started = Date.now();
