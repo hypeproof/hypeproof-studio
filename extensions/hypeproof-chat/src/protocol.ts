@@ -681,6 +681,8 @@ export type WebviewMessage = (
   | { type: 'taskAppearance'; appearance: import('./taskAppearance').TaskAppearance | null; requestId: string }
   /** CGP-KNOW-R-009 — move task `id` to the personal activity `destination` (an activity ref the host re-checks). */
   | { type: 'taskMove'; id: string; destination: string; requestId?: string }
+  /** Delete task `id` from the list for good; the webview asks the learner first when it has messages. */
+  | { type: 'taskDelete'; id: string; requestId?: string }
   | { type: 'taskSourceSelection'; selection: import('./taskWorkspaceContract').TaskSurfaceSelection }
   | { type: 'taskOpenSource'; url: string; requestId?: string }
   | { type: 'taskReturnFromSource'; requestId: string; url: string }
@@ -1072,6 +1074,7 @@ export type HostMessage = (
   | { type: 'taskSearchResult'; requestId: string; scope: string; results: import('./taskSearch').TaskSearchResult[] | null }
   | { type: 'taskAppearanceResult'; requestId: string; taskId: string; saved: boolean }
   | { type: 'taskMoveResult'; requestId: string; moved: boolean; title?: string; destination?: string }
+  | { type: 'taskDeleteResult'; requestId: string; deleted: boolean; title?: string }
   | { type: 'taskWorkspaceState'; view: import('./taskWorkspaceContract').TaskWorkspaceView }
   | { type: 'taskWorkspaceError'; verdictRequestId?: string; verdictMessageId?: string; error: string | null; draftSaveFailed?: boolean; historySaveFailed?: boolean }
   /** Explicit Focus command targets the existing editor composer, not background restore. */
