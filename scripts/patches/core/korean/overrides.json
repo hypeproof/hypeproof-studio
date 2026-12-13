@@ -2,6 +2,9 @@
   "vs/platform/update/common/update.config.contribution": {
     "update.cooldown": "업데이트가 출시된 뒤 설치하기까지 기다릴 날짜 수를 정합니다."
   },
+  "vs/platform/extensionManagement/common/allowedExtensionsService": {
+    "hps mas extension not allowed": "Mac App Store 버전은 기본으로 들어 있는 확장만 실행하기"
+  },
   "vs/workbench/browser/parts/titlebar/menubarControl": {
     "mFile": "파일(&&F)",
     "mEdit": "편집(&&E)",
