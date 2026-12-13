@@ -8,6 +8,7 @@ import * as vscode from "vscode";
 import { activityConnections } from "./activityConnections";
 import {
   canonicalFolder,
+  emptyFolderIdentity,
   FOLDER_CONSENT_COMMAND_TITLE,
   FOLDER_CONSENT_KEY,
   FOLDER_CONSENT_LABEL,
@@ -17,9 +18,11 @@ import {
   folderConsentApplies,
   folderConsentDecision,
   folderConsentDetail,
+  folderConsentEntry,
   folderNoAiCopy,
   folderReadOnlyNotice,
   folderWriteAllowed,
+  forgetFolderConsent,
   isInsideFolder,
   narrowForFolder,
   readFolderConsent,
@@ -94,25 +97,67 @@ async function ask(folder: string): Promise<FolderConsentLevel | undefined> {
   return FOLDER_CONSENT_ORDER.find((level) => FOLDER_CONSENT_LABEL[level] === picked);
 }
 
-async function remember(context: vscode.ExtensionContext, activityId: string, folder: string, level: FolderConsentLevel): Promise<void> {
-  await context.globalState.update(FOLDER_CONSENT_KEY, writeFolderConsent(context.globalState.get(FOLDER_CONSENT_KEY), activityId, folder, level));
+/**
+ * REQ-STUDIO-MAS-FREE-START — grants written for a picked folder that do not count: not stored yet, or
+ * taken back. VS Code's Memento shows a new value before it is stored and keeps showing it when the save
+ * is refused, so a readable grant alone is not an answer. `written` is the exact entry: a choice the
+ * person makes later is another entry and counts.
+ */
+interface PickedGrant { activityId: string; folder: string; written: string }
+const withheld = new Set<PickedGrant>();
+
+/** Every read of the remembered choices, and the base of every write, so a withheld grant is never stored again. */
+function consentStore(context: vscode.ExtensionContext): unknown {
+  let store: unknown = context.globalState.get(FOLDER_CONSENT_KEY);
+  for (const { activityId, folder, written } of withheld) {
+    if (JSON.stringify(folderConsentEntry(store, activityId, folder)) === written) store = forgetFolderConsent(store, activityId, folder);
+  }
+  return store;
+}
+
+function notifyChanged(): void {
   for (const listener of changed) { try { listener(); } catch { /* notification cannot alter a stored decision */ } }
 }
 
+async function remember(context: vscode.ExtensionContext, activityId: string, folder: string, level: FolderConsentLevel): Promise<void> {
+  await context.globalState.update(FOLDER_CONSENT_KEY, writeFolderConsent(consentStore(context), activityId, folder, level));
+  notifyChanged();
+}
+
 /**
- * REQ-STUDIO-MAS-FREE-START — an empty folder the person picked to start in is the activity's own
- * folder: there is nothing in it to read or change, so the pick is the answer and no question
- * follows. Written as the ordinary remembered choice, so "이 폴더의 AI 권한 바꾸기" still changes it.
+ * REQ-STUDIO-MAS-FREE-START — the empty folder the person has just picked to start in: there is nothing
+ * in it to read or change, so the pick is the answer and no question follows. `picked` is its
+ * `emptyFolderIdentity` from the moment of the pick; the folder must still be that one and still be
+ * empty. Whatever is already stored for it stays, also "AI 안 씀". Written as the ordinary remembered
+ * choice, so "이 폴더의 AI 권한 바꾸기" changes it.
+ *
+ * The grant counts only once it is stored. A refused save takes it back at once and only asks.
+ * Returns how to take it back when the entry fails later; neither call rejects.
  */
-export const rememberPickedFolder = (context: vscode.ExtensionContext, activityId: string, folder: string): Promise<void> =>
-  remember(context, activityId, tryCanon(folder) ?? path.resolve(folder), "full");
+export async function rememberPickedFolder(context: vscode.ExtensionContext, activityId: string, root: string, picked: string): Promise<(() => Promise<void>) | undefined> {
+  const folder = tryCanon(root), before = consentStore(context);
+  if (!folder || emptyFolderIdentity(folder) !== picked || folderConsentEntry(before, activityId, folder) !== undefined) return undefined;
+  const next = writeFolderConsent(before, activityId, folder, "full");
+  const grant: PickedGrant = { activityId, folder, written: JSON.stringify(folderConsentEntry(next, activityId, folder)) };
+  const takeBack = async (): Promise<void> => {
+    withheld.add(grant);
+    // Out of the Memento too: a later save of any other setting stores its whole state.
+    try { await context.globalState.update(FOLDER_CONSENT_KEY, consentStore(context)); } catch { /* withheld: it does not count */ }
+    notifyChanged();
+  };
+  withheld.add(grant);
+  try { await context.globalState.update(FOLDER_CONSENT_KEY, next); } catch { await takeBack(); return undefined; }
+  withheld.delete(grant);
+  notifyChanged();
+  return takeBack;
+}
 
 function decide(context: vscode.ExtensionContext, profile: ResolvedProfile | null | undefined, opts: FolderConsentOpts, target?: string) {
   const applies = !!profile && folderConsentApplies(profile, opts.instructor === true);
   const scope = applies && profile ? scopeFor(context, profile, opts.servedRoot, target) : undefined;
   // The store is read only for a seat and folder that can ask.
   if (!scope) return { scope, decision: { kind: "skip" } as const };
-  return { scope, decision: folderConsentDecision({ applies, freeSeat: isFreeSeat(profile), activityId: scope.activityId, folder: scope.folder, home: scope.home, store: context.globalState.get(FOLDER_CONSENT_KEY) }) };
+  return { scope, decision: folderConsentDecision({ applies, freeSeat: isFreeSeat(profile), activityId: scope.activityId, folder: scope.folder, home: scope.home, store: consentStore(context) }) };
 }
 
 /**
@@ -202,7 +247,7 @@ export function folderConsentState(context: vscode.ExtensionContext, profile: Re
   const { scope, decision } = decide(context, profile, opts);
   if (!scope || decision.kind === "skip") return { tag: "skip", at: null };
   if (decision.kind !== "apply") return { tag: decision.kind, at: null };
-  const at = scope.activityId ? readFolderConsentAt(context.globalState.get(FOLDER_CONSENT_KEY), scope.activityId, scope.folder) : undefined;
+  const at = scope.activityId ? readFolderConsentAt(consentStore(context), scope.activityId, scope.folder) : undefined;
   return { tag: decision.level, at: at ?? null };
 }
 
@@ -226,7 +271,7 @@ export async function changeFolderConsent(
     void vscode.window.showWarningMessage(decision.kind === "refuse" ? decision.message : FOLDER_CONSENT_UNDECIDED);
     return undefined;
   }
-  const current = readFolderConsent(context.globalState.get(FOLDER_CONSENT_KEY), scope.activityId, scope.folder);
+  const current = readFolderConsent(consentStore(context), scope.activityId, scope.folder);
   const items = FOLDER_CONSENT_ORDER.map((level) => ({
     level,
     label: FOLDER_CONSENT_LABEL[level],

@@ -7,7 +7,6 @@ import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, va
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
 import { mustStayLocal } from "./rehearsalRoute";
 import { sanitizeWorkshopToken, looksLikeIssuerTokenUnverified, reentryWorkspace } from "./chatPanelHelpers";
-import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ResolvedProfile } from "./protocol";
@@ -18,6 +17,7 @@ import type { ClassReposOutcome } from "./publish/publishHost";
 import { fetchTrialOffer, freeStartAdvertised, type TrialOffer } from "./trialOffer";
 import { AGE_KEY, FREE_CLAIM_REFUSALS, FREE_START_COPY, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, masClaimRefusal, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
 import type { FreeStartView } from "./startPageProtocol";
+import { emptyFolderIdentity } from "./folderConsent";
 import { rememberPickedFolder } from "./folderConsentHost";
 import { isFreeSeat } from "./seatVocabulary";
 import { mayBeAccountSeatRecord, reflectionProfileAccepted, reflectionRecordAccepted, seatOwnership } from "./reflectionSeat";
@@ -74,13 +74,11 @@ const DEFAULT_SITE_BASE = "https://hypeproof-ai.xyz";
 const isLegacyHistoryKey = (key: string): boolean =>
   key === 'hypeproofChat.history' || (key.startsWith('hypeproofChat.history:') && !/:[a-f0-9]{64}$/.test(key));
 
-/** `replacesFree` (CONV-PURCHASE-R-005): the free seat's binding id this paid pass replaces in place. */
-type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; accountPass?: AccountPassBinding; replacesFree?: string; pickedEmpty?: boolean };
-
-/** Nothing in it but what Finder leaves there. An unreadable folder is not called empty. */
-const emptyFolder = (folder: string): boolean => {
-  try { return fs.readdirSync(folder).every(name => name === ".DS_Store" || name === ".localized"); } catch { return false; }
-};
+/**
+ * `replacesFree` (CONV-PURCHASE-R-005): the free seat's binding id this paid pass replaces in place.
+ * `picked` (REQ-STUDIO-MAS-FREE-START): the empty folder just chosen in the open panel, for one entry.
+ */
+type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; accountPass?: AccountPassBinding; replacesFree?: string; picked?: string };
 /** What a candidate's GitHub holds. Bound to one candidate: another code or a cancel retires it. */
 type GithubLook = { candidate: Candidate; classRoot: string; state: NonNullable<StartState["github"]>; login?: string; repos?: ClassRepo[] };
 type ReflectionEntry = { accountId?: string; sessionId?: string; activity?: string; workspace?: string; service: string; opening: boolean; waiting?: boolean; task?: string };
@@ -688,15 +686,17 @@ export class StartPage {
    * the served `~/HypeProofTrial` is a hidden folder inside the app's container, so the person picks
    * the folder in the open panel, which also gives the app access to it. The folder this seat already
    * works in is used again without asking. Undefined: nothing picked, so nothing is claimed.
+   * `picked` is set only for an empty folder chosen in the panel now, never for a folder in use.
    */
-  private async masFreeFolder(ask: boolean): Promise<string | undefined> {
+  private async masFreeFolder(ask: boolean): Promise<{ folder: string; picked?: string } | undefined> {
     const held = this.heldFreeFolder();
-    if (held || !ask) return held;
+    if (held || !ask) return held ? { folder: held } : undefined;
     const open = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
     // os.homedir() is the container here; the user record still names the real home.
     const start = open ?? path.join(os.userInfo().homedir, "Documents");
-    const picked = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, defaultUri: vscode.Uri.file(start), openLabel: FREE_START_COPY.pickFolderLabel });
-    return picked?.[0]?.fsPath;
+    const chosen = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, defaultUri: vscode.Uri.file(start), openLabel: FREE_START_COPY.pickFolderLabel });
+    const folder = chosen?.[0]?.fsPath;
+    return folder ? { folder, picked: emptyFolderIdentity(folder) } : undefined;
   }
   /**
    * The per-install id (UUID v4), created at the first claim. SecretStorage first; if it cannot be
@@ -733,8 +733,8 @@ export class StartPage {
     await this.refresh();
     try {
       const mas = masDistribution();
-      const picked = mas ? await this.masFreeFolder(!auto) : undefined;
-      if (mas && !picked) return;
+      const own = mas ? await this.masFreeFolder(!auto) : undefined;
+      if (mas && !own) return;
       const proxyUrl = this.settings().proxyUrl;
       const installId = await this.installId();
       const claim = (): Promise<FreeClaimResult> => claimFreeStart({ proxyUrl, installId, appVersion: this.appVersion(), ageOk: true });
@@ -747,7 +747,7 @@ export class StartPage {
       // the served profile names the workspace (~/HypeProofTrial), created if missing.
       await this.handle({ type: "connectCourse", token: result.code });
       if (this.candidate?.token !== result.code || this.error) return;
-      if (picked) { this.candidate.workspace = picked; this.candidate.pickedEmpty = emptyFolder(picked); await this.handle({ type: "beginCourse" }); return; }
+      if (own) { this.candidate.workspace = own.folder; this.candidate.picked = own.picked; await this.handle({ type: "beginCourse" }); return; }
       // REQ-STUDIO-FREE-START (Jay 2026-10-20: "자동으로 돼야지") — a free start never stops on a
       // folder and never asks. The home is reused when the machine owner's earlier trial or free use
       // holds it; when a class or a pass holds it, the next numbered folder (~/HypeProofTrial-2, …)
@@ -1287,6 +1287,10 @@ export class StartPage {
       let previous: string | undefined;
       let committed = false;
       let rollback: (() => Promise<void>) | undefined;
+      let forgetPicked: (() => Promise<void>) | undefined;
+      // A pick counts for this one entry: a retry, or another folder chosen after a failure, asks.
+      const picked = candidate?.picked;
+      if (candidate) candidate.picked = undefined;
       this.busy = true; this.error = undefined;
       let profile: ResolvedProfile | null = null;
       try {
@@ -1335,8 +1339,6 @@ export class StartPage {
             const previousHolder = carryoverAdvertised(profile) ? await connections.forWorkspace(root).catch(() => undefined) : undefined;
             rollback = await connections.commit(candidate.token,profile!,root,candidate.accountPass,candidate.replacesFree ? { replacesFree: candidate.replacesFree } : undefined);
             if (reflection && this.reflectionEntry === reflection) { reflection.activity = connections.current?.id; reflection.workspace = connections.current?.workspace; }
-            // REQ-STUDIO-MAS-FREE-START — an empty folder picked for this start is the activity's own. A failed write only asks.
-            if (candidate.pickedEmpty && connections.current) await rememberPickedFolder(this.context, connections.current.id, root).catch(() => {});
             await this.recordCarryoverOffer(profile!, root, previousHolder, !!candidate.replacesFree && previousHolder?.id === candidate.replacesFree);
           } else await this.context.secrets.store(TOKEN_KEY, candidate.token);
           committed = true;
@@ -1348,6 +1350,8 @@ export class StartPage {
           // REQ-L12 ⑦ — the purchased activity is entered and verified; the order record has done its job.
           // Retired only now: a check above that fails rolls the entry back and must leave 다시 연결 possible.
           if (this.purchaseToken === candidate.token) { this.purchaseToken = undefined; await this.context.secrets.delete(PENDING_PURCHASE_KEY); }
+          // REQ-STUDIO-MAS-FREE-START — last, when the entry holds. A refused save does not stop the start: it only asks.
+          if (picked && connections?.current) forgetPicked = await rememberPickedFolder(this.context, connections.current.id, connections.current.workspace, picked);
           this.candidate = undefined;
         };
         const selectedWorkspace = candidate?.workspace ?? (connections?.matchesService && connections.current?.serverId === profile.activity_id ? connections.current?.workspace : undefined);
@@ -1381,6 +1385,7 @@ export class StartPage {
             else if (previous) await this.context.secrets.store(TOKEN_KEY, previous);
             else await this.context.secrets.delete(TOKEN_KEY);
           } catch { restoreFailed = true; }
+          await forgetPicked?.();
           this.chat.invalidateProfile();
         }
         this.candidate = !restoreFailed && this.panel ? candidate : undefined;

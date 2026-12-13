@@ -133,14 +133,39 @@ export type FolderConsentStore = Record<string, Record<string, { level: FolderCo
 
 const isLevel = (v: unknown): v is FolderConsentLevel => v === "full" || v === "read" || v === "none";
 
-/** The remembered level, or undefined (a malformed entry is undecided: ask again, never widen). */
-export function readFolderConsent(store: unknown, activityId: string, folder: string): FolderConsentLevel | undefined {
+/** What is stored for one folder, well formed or not. */
+export function folderConsentEntry(store: unknown, activityId: string, folder: string): unknown {
   if (!store || typeof store !== "object") return undefined;
   const perActivity = Object.prototype.hasOwnProperty.call(store, activityId) ? (store as Record<string, unknown>)[activityId] : undefined;
   if (!perActivity || typeof perActivity !== "object") return undefined;
-  const entry = Object.prototype.hasOwnProperty.call(perActivity, folder) ? (perActivity as Record<string, unknown>)[folder] : undefined;
+  return Object.prototype.hasOwnProperty.call(perActivity, folder) ? (perActivity as Record<string, unknown>)[folder] : undefined;
+}
+
+/** The remembered level, or undefined (a malformed entry is undecided: ask again, never widen). */
+export function readFolderConsent(store: unknown, activityId: string, folder: string): FolderConsentLevel | undefined {
+  const entry = folderConsentEntry(store, activityId, folder);
   const level = entry && typeof entry === "object" ? (entry as { level?: unknown }).level : undefined;
   return isLevel(level) ? level : undefined;
+}
+
+/** A new store without one decision; other activities and folders are untouched. */
+export function forgetFolderConsent(store: unknown, activityId: string, folder: string): FolderConsentStore {
+  const base: FolderConsentStore = store && typeof store === "object" ? { ...(store as FolderConsentStore) } : {};
+  if (base[activityId] && typeof base[activityId] === "object") { base[activityId] = { ...base[activityId] }; delete base[activityId][folder]; }
+  return base;
+}
+
+/**
+ * REQ-STUDIO-MAS-FREE-START — which folder this is, while it is empty: its real path and file identity.
+ * Undefined when it holds anything but the `.DS_Store` file Finder writes, or cannot be read. Compared
+ * again when the choice is stored, so a folder that was filled, replaced or re-linked since then asks.
+ */
+export function emptyFolderIdentity(folder: string): string | undefined {
+  try {
+    const real = canonicalFolder(folder), stat = fs.statSync(real, { bigint: true });
+    if (!fs.readdirSync(real, { withFileTypes: true }).every((entry) => entry.name === ".DS_Store" && entry.isFile())) return undefined;
+    return JSON.stringify([real, String(stat.dev), String(stat.ino), String(stat.birthtimeNs)]);
+  } catch { return undefined; }
 }
 
 /** A new store with one decision set; other activities and folders are untouched. */
