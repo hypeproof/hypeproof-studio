@@ -126,6 +126,55 @@ try {
   }
   console.log('PASS normal issuance/reload without a token field, refusal when disconnected, current HTTP/network failure');
 
+  // TC-0170
+  {
+    await reconnect();
+    const lost = await mint('tc-0050-lost'); await finish(lost, 'network');
+    const s = await state();
+    assert.match(s.text, /발급 결과를 확인할 수 없/); assert.match(s.text, /재발급/); assert.match(s.text, /운영 담당자/);
+    assert.doesNotMatch(s.text, /Failed to fetch|TypeError|NetworkError|network error/i, 'no raw browser error');
+    assert.equal(s.token, null); assert.equal(s.busy, false); assert.equal(s.label, '발급 →');
+    const kept = await browser.evaluate(`['u','c','p','hours'].map(id => document.getElementById(id).value)`);
+    assert.deepEqual(kept, ['tc-0050-lost', 'synthetic-class', 'synthetic-profile', '1']);
+    console.log('PASS test_tc_0170_network_failure_shows_unconfirmed_guidance_and_keeps_input');
+  }
+
+  // TC-0171
+  // Scenario review:19705:REQ-0071:1 — a connected instructor's issuance gets success
+  // headers and part of the body, then the connection drops: the page shows the
+  // unconfirmed-issuance guidance, never the 발급 완료 screen, and the button works again.
+  {
+    const cut = await mint('req-0071-cut');
+    const headers = browser.waitForEvent(e => e.method === 'Network.responseReceived' && e.params.requestId === cut.requestId, 'success headers before cut');
+    const chunk = browser.waitForEvent(e => e.method === 'Network.dataReceived' && e.params.requestId === cut.requestId, 'partial success body before cut');
+    cut.res.writeHead(200, { 'content-type': 'application/json' });
+    cut.res.write('{"token":"student-req-0071-cut","exp":2000000000');
+    assert.equal((await headers).params.response.status, 200, 'the browser received success headers');
+    await chunk;
+    assert.equal((await state()).busy, true, 'still waiting for the rest of the body');
+    await finish(cut, 'network');
+    const c = await state();
+    assert.match(c.text, /발급 결과를 확인할 수 없/); assert.match(c.text, /재발급/); assert.match(c.text, /운영 담당자/);
+    assert.doesNotMatch(c.text, /발급 완료/, 'no issued screen for a cut-off body');
+    assert.doesNotMatch(c.text, /undefined|student-req-0071-cut|Failed to fetch|TypeError|NetworkError|network error|JSON/i, 'no partial token or raw browser error');
+    assert.equal(c.token, null); assert.equal(c.busy, false); assert.equal(c.label, '발급 →');
+    const keptCut = await browser.evaluate(`['u','c','p','hours'].map(id => document.getElementById(id).value)`);
+    assert.deepEqual(keptCut, ['req-0071-cut', 'synthetic-class', 'synthetic-profile', '1']);
+    // After checking with the operator, the same button issues again.
+    const retry = await mint('req-0071-retry'); await finish(retry);
+    assert.equal((await state()).token, 'student-req-0071-retry'); assert.equal((await state()).busy, false);
+    console.log('PASS test_tc_0171_cut_off_success_body_shows_unconfirmed_guidance');
+  }
+
+  // TC-0172
+  {
+    const old = await mint('tc-0051-old'); await disconnect();
+    await finish(old, 'network');
+    await forgotten();
+    await reconnect();
+    console.log('PASS test_tc_0172_network_failure_after_disconnect_shows_nothing');
+  }
+
   // Headers arrive first: disconnecting must also invalidate a response awaiting JSON.
   const staleBody = await mint('forgotten');
   const headers = browser.waitForEvent(e => e.method === 'Network.responseReceived' && e.params.requestId === staleBody.requestId, 'headers before body');
