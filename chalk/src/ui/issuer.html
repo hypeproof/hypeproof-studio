@@ -198,7 +198,9 @@ $("mint").onclick = async () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ u, c, p, hours }),
     });
-    const body = await res.json().catch(() => ({}));
+    // A success body cut off mid-transfer throws into the catch below: the token
+    // may have been issued, so it gets the "check before reissuing" guidance.
+    const body = res.ok ? await res.json() : await res.json().catch(() => ({}));
     if (generation !== mintGeneration) return;
     if (!res.ok) {
       const e = body.error;
@@ -221,7 +223,7 @@ $("mint").onclick = async () => {
     $('copy-token').onclick=()=>window.chalkCopyFeedback($('copy-token'),()=>document.getElementById('tok')?.textContent??'');
   } catch (err) {
     if (generation === mintGeneration) {
-      result.innerHTML = '<div class="err">네트워크 오류: ' + esc(String(err)) + '</div>';
+      result.innerHTML = '<div class="err">네트워크 오류로 응답을 받지 못해 발급 결과를 확인할 수 없어요. 서버에서 발급이 끝났을 수 있으니, 재발급하기 전에 운영 담당자에게 발급 여부를 확인해주세요.</div>';
     }
   } finally {
     if (generation === mintGeneration) {
