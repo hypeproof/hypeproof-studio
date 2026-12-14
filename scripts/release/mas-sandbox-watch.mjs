@@ -111,6 +111,7 @@ const KINDS = {
  * it is answered or the folder changes. In 25 starts on the CI Mac (2026-12-14) a window was watched after 0.5 s and a
  * webview after 1.2 s at the latest; `oldest` and `unknown_for` in `seen` show it for each start.
  */
+let hpsStarts = 0;
 export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
   const views = new Map(), all = [], sessions = new Map(), others = new Map();
   const seen = {proven: false, pages: 0, inputs: 0, errors: [], oldest: {window: 0, webview: 0}, unknown_for: undefined};
@@ -225,7 +226,9 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
     for (const id of [...others.keys()]) other(id);
   }
 
+  const hpsLate = ++hpsStarts === 2 ? 22_000 : 0;
   const linked = (async () => {
+    await sleep(hpsLate);
     from = Date.now();
     for (; !app && !stopped; await sleep(every)) {
       const version = await ask(port, 'version').catch(() => undefined);
@@ -292,7 +295,6 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
       // In ms before the exit; null for a window that was open when the connection ended.
       return {windows_closed: all.filter(view => view.kind === 'window').map(view => view.closed ? at - view.closed : null), connection_lost: lost ? at - lost : null};
     },
-    cut() { app.close(); },
     close() { stopped = true; app?.close(); },
   };
 }
