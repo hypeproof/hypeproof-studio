@@ -106,7 +106,7 @@ const screenshot = (evidence, name) => inWorkbench(async send => {
 });
 
 function start(main, log) {
-  const child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
+  const child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`, '--force-device-scale-factor=2'], {stdio: ['ignore', log, log]});
   child.gone = () => child.exitCode !== null || child.signalCode !== null;
   return child;
 }
@@ -192,13 +192,17 @@ const pageSaved = (folder, answer) => until(60, () => {
   try { return fs.readFileSync(path.join(folder, 'index.html'), 'utf8').includes(pageTitle(answer)); } catch { return false; }
 });
 
-const storePicture = (evidence, name) => inWorkbench(async send => {
+const storePicture = (evidence, name, prepare = null) => inWorkbench(async send => {
   await send('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 2, mobile: false});
   await sleep(5000);
+  if (prepare) { console.log(name, 'prepared', await prepare()); await sleep(1500); }
   const shot = await send('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(evidence, name), Buffer.from(shot.result.data, 'base64'));
   await send('Emulation.clearDeviceMetricsOverride');
 });
+
+// The question a person typed, in view below the sticky line.
+const showQuestion = () => inPage(5, "const e = [...d.querySelectorAll('main *, body *')].filter(e => e.children.length === 0 && e.textContent.trim() === '내 소개 홈페이지 만들어 줘').pop(); if (!e) return false; e.scrollIntoView({block: 'center'}); let s = e; while ((s = s.parentElement)) if (s.scrollHeight > s.clientHeight + 20 && /auto|scroll/.test(d.defaultView.getComputedStyle(s).overflowY)) { s.scrollTop += 170; break; } return e.tagName + ' ' + (e.className || '');");
 
 // From the start page to a saved page, the way a new person goes.
 async function freeStart(child, folder, evidence, seen) {
@@ -225,11 +229,11 @@ async function freeStart(child, folder, evidence, seen) {
   const saved = await pageSaved(folder, 1);
   await sleep(3000);
   screen('first-page.png');
-  await storePicture(evidence, 'store-2-answer.png');
+  await storePicture(evidence, 'store-2-answer.png', showQuestion);
   const opened = await clickButton(20, '미리보기');
   await sleep(10_000);
   console.log('preview opened', opened, JSON.stringify((await targets()).map(t => [t.type, t.url.slice(0, 120)])));
-  await storePicture(evidence, 'store-3-preview.png');
+  await storePicture(evidence, 'store-3-preview.png', showQuestion);
   return {claims_before_pick: claimsBeforePick, claims: seen.claims, chats_before_consent: chatsBeforeConsent, asked_about_folder: askedAboutFolder === true, page_saved: saved};
 }
 
@@ -254,7 +258,7 @@ async function main() {
   const result = {schema: 'hps-macos-mas-sandbox-smoke/v1', signature: 'ad-hoc', app, checks: {}};
   const main = path.join(app, 'Contents/MacOS/HypeProof Studio');
   // Outside the container: the app may touch it only after the learner picks it.
-  const folder = path.join(os.homedir(), 'hp-mas-folder');
+  const folder = path.join(os.homedir(), 'my-homepage');
   const service = await standInService();
   let child;
   try {

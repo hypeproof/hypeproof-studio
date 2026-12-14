@@ -53,7 +53,7 @@ export async function standInService(port = 0) {
       response.writeHead(200, {'content-type': 'text/event-stream'});
       for (const content of answer.match(/[\s\S]{1,60}/g)) chunk({content});
       chunk({}, 'stop');
-      response.end('data: [DONE]\n\n');
+      setTimeout(() => response.end('data: [DONE]\n\n'), 6000);
     });
   });
   await new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', resolve));
