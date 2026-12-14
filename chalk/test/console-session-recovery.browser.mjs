@@ -29,6 +29,10 @@ function sessionOf(path) {
 }
 window.fetch = async (url, opts = {}) => {
   const path = String(url), method = opts.method || 'GET'; window.__calls.push(method + ' ' + path);
+  if (path === '/connect/disconnect') { window.__connected = false; return json({ ok: true }); }
+  if (path.endsWith('/roster/append')) return json({ ok: true });
+  if (path === '/admin/tokens/issue') return json({ token: 'synthetic-token-' + JSON.parse(opts.body).u });
+  if (path.startsWith('/connect/status') && window.__connected === false) return json({ connected: false, configured: true });
   if (path.startsWith('/connect/status')) return json({ connected: true, configured: true, member: { name: '강사' }, expires_at: new Date(Date.now() + 3600000).toISOString(), scopes });
   if (path === '/workshop/boa-tokens') return json({ targets: [] });
   if (path.endsWith('/state')) return json({ session: sessionOf(path), paused: false, roster_size: 0, scope, profiles });
@@ -50,7 +54,8 @@ const html = served.replace('<head>', '<head>' + shim);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(b, expression) {
   for (let i = 0; i < 160; i++) { if (await b.evaluate(expression)) return; await pause(50); }
-  throw new Error('Timed out: ' + expression);
+  const seen = await b.evaluate("JSON.stringify({ calls: window.__calls.slice(-6), connected: window.__connected, panel: document.querySelector('[data-chalk-connect]')?.textContent, buttons: [...document.querySelectorAll('button')].map(x => x.textContent).slice(0, 8), cohorts: document.querySelector('#cohorts')?.children.length, minter: document.querySelector('#minter')?.children.length })").catch(() => '');
+  throw new Error('Timed out: ' + expression + ' ' + seen);
 }
 async function setup(live, mode) {
   const b = await launch(bin);
@@ -126,7 +131,7 @@ async function clickOpen(b, cohort, profile, hours) {
   await b.evaluate(`(() => {
     window.__postBodies = [];
     const orig = window.fetch;
-    window.fetch = (url, opts = {}) => { if ((opts.method || 'GET') === 'POST') window.__postBodies.push(JSON.parse(opts.body)); return orig(url, opts); };
+    window.fetch = (url, opts = {}) => { if ((opts.method || 'GET') === 'POST' && opts.body) window.__postBodies.push(JSON.parse(opts.body)); return orig(url, opts); };
     const btn = document.querySelector('[data-open="${cohort}"][data-profile="${profile}"]');
     ${hours ? `btn.closest('.row').querySelector('[data-hours]').value = '${hours}';` : ''}
     btn.click();
@@ -222,8 +227,114 @@ async function test_confirmed_switch_response_lost_is_not_retried() {
   } finally { await b.close(); }
 }
 
+// What the instructor keeps typing and holding while a session opens or closes.
+const HANDLES = 'syn-one\nsyn-two';
+const CSV = 'handle,name\ns01,합성하나\ns02,합성둘';
+async function fill(b, cohort) {
+  await b.evaluate(`(() => {
+    document.querySelector('#mu-${cohort}').value = ${JSON.stringify(HANDLES)};
+    document.querySelector('#ri-${cohort}-text').value = ${JSON.stringify(CSV)};
+  })(); 0`);
+}
+async function issue(b, cohort) {
+  await fill(b, cohort);
+  await b.evaluate(`document.querySelector('#mb-${cohort}').click(); 0`);
+  await until(b, `document.querySelectorAll('#mr-${cohort} .tok-copy').length === 2`);
+}
+const sections = (b, cohort) => b.evaluate(`({
+  second: [...document.querySelectorAll('#cohorts legend')].filter(l => l.textContent.includes('② 세션 — ${cohort}')).length,
+  roster: document.querySelectorAll('#minter .roster-import legend').length && [...document.querySelectorAll('#minter .roster-import legend')].filter(l => l.textContent.includes('— ${cohort}')).length,
+  minter: document.querySelectorAll('#mint-${cohort}').length,
+  lab: document.querySelectorAll('[data-lab-tokens="${cohort}"]').length,
+})`);
+async function assertKept(b, cohort) {
+  assert.deepEqual(await sections(b, cohort), { second: 1, roster: 1, minter: 1, lab: 1 });
+  assert.equal(await b.evaluate(`document.querySelector('#mu-${cohort}').value`), HANDLES);
+  assert.equal(await b.evaluate(`document.querySelector('#ri-${cohort}-text').value`), CSV);
+  assert.equal(await b.evaluate(`document.querySelectorAll('#mr-${cohort} .tok-copy').length`), 2);
+  const text = await b.evaluate(`document.querySelector('#mr-${cohort}').textContent`);
+  assert.match(text, /synthetic-token-syn-one/);
+  assert.match(text, /synthetic-token-syn-two/);
+  assert.match(text, /이 토큰만 복사/);
+}
+
+// TC-0237
+async function test_tc_0237_issued_tokens_stay_after_opening_session() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: {}, opens: 2 });
+  try {
+    await issue(b, 'synthetic-class');
+    await clickOpen(b, 'synthetic-class', 'track-b');
+    await until(b, "!!document.querySelector('#trk-track-b.live')");
+    await pause(300);
+    assert.equal(await b.evaluate("!!document.querySelector('#cohorts [data-close]')"), true);
+    await assertKept(b, 'synthetic-class');
+  } finally { await b.close(); }
+}
+
+// TC-0238
+async function test_tc_0238_inputs_stay_after_closing_session() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: { 'synthetic-class': { profile_id: 'track-a', ends_in_ms: HOUR } }, opens: 1 });
+  try {
+    await fill(b, 'synthetic-class');
+    await b.evaluate("document.querySelector('[data-close]').click(); 0");
+    await until(b, "!document.querySelector('[data-close]') && document.querySelectorAll('[data-open]').length === 2");
+    await pause(300);
+    assert.deepEqual(await sections(b, 'synthetic-class'), { second: 1, roster: 1, minter: 1, lab: 1 });
+    assert.equal(await b.evaluate("document.querySelector('#mu-synthetic-class').value"), HANDLES);
+    assert.equal(await b.evaluate("document.querySelector('#ri-synthetic-class-text').value"), CSV);
+  } finally { await b.close(); }
+}
+
+// TC-0239
+async function test_tc_0239_disconnect_clears_everything_and_reconnect_is_empty() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: {}, opens: 2 });
+  try {
+    await issue(b, 'synthetic-class');
+    await clickOpen(b, 'synthetic-class', 'track-b');
+    await until(b, "!!document.querySelector('#trk-track-b.live')");
+    await pause(300);
+    await b.evaluate("[...document.querySelectorAll('button')].find(x => x.textContent === '연결 해제').click(); 0");
+    await until(b, "document.querySelector('#cohorts').children.length === 0 && document.querySelector('#minter').children.length === 0");
+    await b.evaluate("window.__connected = true; document.querySelector('#load').click(); 0");
+    await until(b, "!!document.querySelector('#mu-synthetic-class')");
+    await pause(300);
+    assert.deepEqual(await sections(b, 'synthetic-class'), { second: 1, roster: 1, minter: 1, lab: 1 });
+    assert.equal(await b.evaluate("document.querySelector('#mu-synthetic-class').value"), '');
+    assert.equal(await b.evaluate("document.querySelector('#ri-synthetic-class-text').value"), '');
+    assert.equal(await b.evaluate("document.querySelectorAll('.tok-line').length"), 0);
+  } finally { await b.close(); }
+}
+
+async function test_rejected_open_keeps_tokens_inputs_and_adds_no_sections() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: {}, mode: 'reject', opens: 2 });
+  try {
+    await issue(b, 'synthetic-class');
+    await clickOpen(b, 'synthetic-class', 'track-b');
+    await until(b, 'window.__alerts.length > 0');
+    await pause(300);
+    await assertKept(b, 'synthetic-class');
+  } finally { await b.close(); }
+}
+
+async function test_opening_one_class_keeps_the_other_class_untouched() {
+  const b = await setupSwitch({ cohorts: ['class-one', 'class-two'], sessions: {}, opens: 4 });
+  try {
+    await issue(b, 'class-one');
+    await fill(b, 'class-two');
+    await clickOpen(b, 'class-two', 'track-b');
+    await until(b, "!!document.querySelector('#cohorts [data-close]')");
+    await pause(300);
+    await assertKept(b, 'class-one');
+    assert.deepEqual(await sections(b, 'class-two'), { second: 1, roster: 1, minter: 1, lab: 1 });
+    assert.equal(await b.evaluate("document.querySelector('#mu-class-two').value"), HANDLES);
+    assert.equal(await b.evaluate("document.querySelector('#ri-class-two-text').value"), CSV);
+  } finally { await b.close(); }
+}
+
 for (const test of [test_tc_0104_open_response_lost, test_tc_0105_close_success_body_unreadable, test_tc_0106_close_response_lost_is_not_retried, test_tc_0107_open_explicit_permission_rejection, test_tc_0108_close_success_reloads_closed_state,
   test_tc_0233_switching_track_asks_first_and_cancel_sends_nothing, test_tc_0234_confirmed_switch_posts_once_with_chosen_track_and_hours, test_tc_0235_no_open_session_opens_without_asking, test_tc_0236_session_outside_track_scope_still_asks,
-  test_other_cohort_without_session_opens_without_asking, test_confirmed_switch_response_lost_is_not_retried]) {
+  test_other_cohort_without_session_opens_without_asking, test_confirmed_switch_response_lost_is_not_retried,
+  test_tc_0237_issued_tokens_stay_after_opening_session, test_tc_0238_inputs_stay_after_closing_session, test_tc_0239_disconnect_clears_everything_and_reconnect_is_empty,
+  test_rejected_open_keeps_tokens_inputs_and_adds_no_sections, test_opening_one_class_keeps_the_other_class_untouched]) {
   await test(); console.log('ok ' + test.name);
 }
