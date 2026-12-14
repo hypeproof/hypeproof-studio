@@ -296,7 +296,7 @@ function packagedApp({bundle, evidence, folder, service}) {
     },
     // The names of the buttons of the question about the AI providers.
     consent: () => sheet(child, 'name of every button', names => names.includes('동의하고 보내기')),
-    agree: async () => { const at = await press(child, 'key code 36'); hpsFault('toast', 4000, hpsWorkbench, "(() => { const i = document.createElement('div'); i.className = 'notification-list-item'; const c = document.createElement('div'); c.className = 'notification-list-item-icon codicon codicon-error'; const m = document.createElement('div'); m.className = 'notification-list-item-message'; m.textContent = 'INJECTED ERROR'; i.append(c, m); document.body.append(i); setTimeout(() => i.remove(), 300); return 'shown'; })()"); return at; }, // 동의하고 보내기
+    agree: () => press(child, 'key code 36'), // 동의하고 보내기
     pageShows(answer) {
       const page = path.join(folder, 'index.html');
       return exists(page) && fs.readFileSync(page, 'utf8').includes(pageTitle(answer));
@@ -366,10 +366,4 @@ async function main() {
   if (result.status !== 'PASS') process.exitCode = 1;
 }
 
-async function hpsFault(name, wait, matches, expression) {
-  await sleep(wait);
-  let hit; for (let i = 0; i < 60 && !hit; i++) { hit = (await maybeTargets(PORT).catch(() => [])).filter(matches); if (!hit.length) { hit = undefined; await sleep(500); } }
-  for (const t of hit ?? []) console.log('fault:', name, t.url.slice(0, 60), JSON.stringify(await cdp(t, send => send('Runtime.evaluate', {expression, returnByValue: true}))));
-}
-const hpsWorkbench = t => t.url.includes('workbench.html'), hpsChat = t => t.url.startsWith('vscode-webview://') && t.type === 'iframe';
 if (process.argv[1] && import.meta.filename === fs.realpathSync(process.argv[1])) await main();
