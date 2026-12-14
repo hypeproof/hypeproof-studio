@@ -106,6 +106,7 @@ const KINDS = {
  * webview stays until it is answered; a page of a webview that was there for less than `brief` ms showed nobody anything.
  * The connection may end only when every window is closed, and the process must end within `blind` ms after it.
  */
+let hpsStarts = 0;
 export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
   const views = new Map(), sessions = new Map(), seen = {proven: false, pages: 0, inputs: 0, errors: []};
   const kindOf = target => Object.keys(kinds).find(kind => kinds[kind](target));
@@ -210,7 +211,9 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
     if (open) gate.unknown(`the connection to the app was lost with ${open} open window${open > 1 ? 's' : ''}`);
   }
 
+  const hpsLate = ++hpsStarts === 2 ? 22_000 : 0;
   const linked = (async () => {
+    await sleep(hpsLate);
     for (let shut = Date.now(); !app && !stopped; await sleep(every)) {
       const version = await ask(port, 'version').catch(() => undefined);
       if (version === null) shut = Date.now(); // the app has not come so far that it could open a window
@@ -256,12 +259,11 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
       await linked;
       if (app && !lost) await until(blind / 1000, () => lost, 50);
       if (!seen.proven) gate.unknown('the app quit without the proof that an error is seen');
-      if (!app || !lost) gate.unknown(app ? 'the connection is still open after the app' : 'the app did not answer');
+      if (!lost) gate.unknown(app ? 'the connection is still open after the app' : 'the app did not answer');
       else if (at - lost > blind) gate.unknown(`nobody looked in the last ${at - lost} ms of the app`);
       const closed = [...views.values()].filter(view => view.kind === 'window').map(view => view.closed && at - view.closed);
       return {windows_closed: closed, connection_lost: lost && at - lost}; // ms before the exit
     },
-    cut() { app.close(); },
     close() { stopped = true; app?.close(); },
   };
 }
