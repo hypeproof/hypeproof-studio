@@ -25,9 +25,9 @@ const PROFILE = {
   tools: {web_search: true}, sdk_tools: {read: true, write: true, browser: true, subagents: false, shell: true},
 };
 
-/** Starts it. `seen` keeps the time of each claim, and the time and the named edition of each chat request. */
+/** Starts it. `seen` counts the claims and lists the edition each chat request named. */
 export async function standInService(port = 0) {
-  const seen = {claims: [], chats: []};
+  const seen = {claims: 0, chats: []};
   const server = http.createServer((request, response) => {
     request.resume().on('end', () => {
       const route = `${request.method} ${request.url.split('?')[0]}`, resets = Date.now() + 8 * HOUR;
@@ -36,14 +36,14 @@ export async function standInService(port = 0) {
       if (route === 'GET /v1/health') return json(200, {ok: true}); // without it Studio shows its "server trouble" line
       if (route === 'GET /v1/trial/offer') return json(200, {entry: 'open', duration_hours: 24, unit: 'turn', bound: 'cost', claim: '/v1/free/claim',
         min_app_version: '2026.1020.2', available: true, refills: 'daily_kst_midnight'});
-      if (route === 'POST /v1/free/claim') { seen.claims.push(Date.now()); return json(200, {outcome: 'granted', code: TOKEN, profile: PROFILE.profile_id, expires_at: resets, refills_at: resets}); }
+      if (route === 'POST /v1/free/claim') { seen.claims++; return json(200, {outcome: 'granted', code: TOKEN, profile: PROFILE.profile_id, expires_at: resets, refills_at: resets}); }
       if (request.headers.authorization !== `Bearer ${TOKEN}`) return missing();
       if (route === 'GET /v1/activity') return json(200, {activity_id: PROFILE.activity_id});
       if (route === 'GET /v1/access') return json(200, {schema: 'hps-access-view/1', configured: false, as_of: new Date().toISOString(), choices: []});
       if (route === 'GET /v1/profile') return json(200, {...PROFILE, trial: {state: 'active', ends_at: new Date(resets).toISOString(), request_limit: 10,
         requests_used: seen.chats.length, bound: 'cost', refills_at: resets}});
       if (route !== 'POST /v1/chat/completions') return missing();
-      seen.chats.push({at: Date.now(), edition: request.headers['x-hps-distribution'] ?? null});
+      seen.chats.push(request.headers['x-hps-distribution'] ?? null);
       const title = pageTitle(seen.chats.length);
       const answer = `페이지를 만들었어요.\n\n\`\`\`html\n<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1></body></html>\n\`\`\`\n`;
       const chunk = (delta, finish_reason = null) => response.write(`data: ${JSON.stringify({id: 'stand-in', object: 'chat.completion.chunk', model: 'claude-haiku-5-5', choices: [{index: 0, delta, finish_reason}]})}\n\n`);

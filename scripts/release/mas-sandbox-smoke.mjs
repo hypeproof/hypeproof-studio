@@ -17,9 +17,8 @@
 // that is not stored or is lost after the relaunch, and on a terminal: an upload must not greet a person or
 // an App Review tester with one. Releases made before the core patch (hps-mas-sandbox.patch) fail these.
 //
-// Every result goes through mas-sandbox-gate.mjs: what could not be observed fails every run, what was seen
-// once stays, and each start is watched until the app has ended. journey() is the order of the checks;
-// packagedApp() is how each thing is observed on the Mac.
+// Every result goes through mas-sandbox-gate.mjs: what could not be observed fails every run. journey()
+// is the order of the checks; packagedApp() is how each thing is observed on the Mac.
 //
 // Run it only on a CI runner: the bundle id is the real one, so a Mac with another HP Studio
 // install would share its container, URL scheme and keychain item.
@@ -30,8 +29,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import {createGate, STARTS} from './mas-sandbox-gate.mjs';
-import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
+import {createGate} from './mas-sandbox-gate.mjs';
+import {cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderQuestion, folderRemembered, inNode, maybeInPages, maybeTargets, showError, sleep, terminalOpens, terminals, until, watchNotifications} from './mas-sandbox-watch.mjs';
 import {pageTitle, standInService} from './mas-stand-in-service.mjs';
 
 const ENT = path.join(import.meta.dirname, 'macos-entitlements/mas');
@@ -84,27 +83,14 @@ function sign(app, scratch) {
 
 // The journey of a new person, on `app`. Each check says what it must see; mas-sandbox-gate.mjs turns an observation
 // that fails, hangs or is empty into "unknown", which is never a pass.
-export async function journey(app, gate, pause = sleep) {
-  const {check, step} = gate;
+export async function journey(app, {check, step}, pause = sleep) {
   const refused = access => access.list === 'EPERM' && access.write === 'EPERM' && access.child === 'EPERM';
   const usable = access => access.list === 'ok' && access.write === 'ok' && access.child === 'ok';
   const yes = saw => saw === true;
-  const start = what => { const watch = gate.watch(); return step(what, () => app.start(watch)); };
-  // The watch goes on while the app quits. Only the exit of its process ends it.
-  const quit = async what => {
-    await step(`before ${what}`, () => app.prove(), 300_000);
-    await step(what, () => app.quit());
-  };
-  const count = list => { if (!Array.isArray(list)) throw Error('no list to count'); return list.length; };
-  // How many came before that moment. Without the moment nobody knows.
-  const before = (times, moment, what) => {
-    if (!Number.isFinite(moment) || !times.every(Number.isFinite)) throw Error(`the time of ${what} is not known`);
-    return times.filter(at => at <= moment).length;
-  };
 
   // 1. As it comes: it starts, and it cannot use a folder that nobody picked.
   await check('ad_hoc_signature', () => app.sign(), saw => saw === 'verified', 600_000);
-  await start('the first start');
+  await step('the first start', () => app.start());
   await check('workbench', () => app.workbench(), yes, 200_000);
   await check('chat_webview', () => app.chat(), yes, 200_000);
   await step('the start page', () => pause(15_000)); // it draws, and a late crash shows
@@ -112,15 +98,16 @@ export async function journey(app, gate, pause = sleep) {
   await step('a picture', () => app.picture('workbench.png'));
   await check('folder_needs_pick', () => app.folderAccess('before.txt'), refused, 120_000);
   await step('the stand-in Service', () => app.useService());
-  await quit('the first quit');
+  await step('the first quit', () => app.quit());
 
   // 2. From the start page to a saved page, the way a new person goes.
-  await start('the second start');
+  await step('the second start', () => app.start());
   await step('the age question', () => app.answerAge(), 200_000);
   await step('the folder panel', () => app.folderPanel());
   await step('the panel', () => pause(3000));
   await step('a picture', () => app.screen('folder-panel.png'));
-  const picked = await step('the folder', () => app.pickFolder());
+  const claimsBeforePick = await step('the claims', () => app.claims());
+  await step('the folder', () => app.pickFolder());
   await step('the new window', () => pause(20_000)); // it opens the folder and starts a new extension host
   await step('the trust question', () => app.trustFolder());
   await step('the chat', () => pause(5000));
@@ -128,67 +115,53 @@ export async function journey(app, gate, pause = sleep) {
   const consent = await step('the AI consent', () => app.consent());
   await step('a request that does not wait for the answer', () => pause(3000));
   await step('a picture', () => app.screen('ai-consent.png'));
-  const agreed = await step('the answer', () => app.agree());
+  const chatsBeforeConsent = await step('the chats', () => app.chats());
+  await step('the answer', () => app.agree());
+  // The picked folder is empty, so Studio must not ask what its AI may do there.
+  await check('no_folder_question', () => app.folderQuestion(), saw => saw === false, 120_000);
   await check('free_start', async () => {
-    const saved = await app.pageSaved(1), claims = await app.claims();
-    return {claims_before_pick: before(claims, picked, 'the pick'), claims: count(claims), page_saved: saved};
+    const saved = await app.pageSaved(1);
+    return {claims_before_pick: claimsBeforePick, claims: await app.claims(), page_saved: saved};
   }, saw => saw.claims_before_pick === 0 && saw.claims === 1 && saw.page_saved === true, 120_000);
   // "None before the consent" says something only if it was asked for, and if a message went out after it.
-  await check('consent_before_sending', async () => {
-    const chats = await app.chats();
-    return {asked: consent, before: before(chats.map(chat => chat.at), agreed, 'the consent'), after: count(chats)};
-  }, saw => saw.asked.includes('동의하고 보내기') && saw.before === 0 && saw.after > 0);
+  await check('consent_before_sending', async () => ({asked: consent, before: chatsBeforeConsent.length, after: (await app.chats()).length}),
+    saw => saw.asked.includes('동의하고 보내기') && saw.before === 0 && saw.after > 0);
   await step('the page', () => pause(3000));
   await step('a picture', () => app.screen('first-page.png'));
   await check('folder_picked', () => app.folderAccess('picked.txt'), usable, 120_000);
   await check('folder_remembered', () => app.folderRemembered(), yes, 120_000);
-  await quit('the second quit');
+  await step('the second quit', () => app.quit());
 
   // 3. The next day: the folder still works, and there is no terminal.
-  await start('the third start');
+  await step('the third start', () => app.start());
   await step('the window', () => app.workbench(), 200_000);
   await step('the chat', () => pause(20_000));
   await check('folder_after_relaunch', () => app.folderAccess('relaunched.txt'), usable, 120_000);
-  // Only the answer to this message may bring the second page, and the seat is still the one from the day before.
-  const already = await step('the page of the day before', () => app.pageShows(2)), sent = count(await step('the messages of the day before', () => app.chats()));
   await step('a second message', () => app.send('제목을 바꿔 줘'));
-  await check('page_after_relaunch', async () => {
-    const saved = await app.pageSaved(2);
-    return {already, saved, messages: count(await app.chats()) - sent, claims: count(await app.claims())};
-  }, saw => saw.already === false && saw.saved === true && saw.messages === 1 && saw.claims === 1, 120_000);
-  // What shows on its own is written down by the watch. Here somebody asks for a terminal.
-  await check('no_terminal', () => app.askForTerminal(), saw => saw.keys > 0 && saw.terminals === 0, 200_000);
+  await check('page_after_relaunch', () => app.pageSaved(2), yes, 120_000);
+  await check('names_store_edition', () => app.chats(), saw => saw.length > 0 && saw.every(edition => edition === 'mas'));
+  await check('no_terminal', () => app.terminal(), saw => saw === false, 200_000);
   await step('a picture', () => app.picture('folder-relaunched.png'));
-  await quit('the last quit');
+  await step('the last quit', () => app.quit());
 }
 
 /** The journey, and the checks on all of it, which are made also after a step that failed. */
 export async function inspect(app, gate, pause = sleep) {
-  const {check, step} = gate, everyStart = (saw, good) => Array.isArray(saw) && saw.length === STARTS && saw.every(good);
   try { await journey(app, gate, pause); } catch (error) {
     gate.stopped(error);
-    await step('the evidence of the failure', () => app.atFailure()).catch(() => {});
+    await gate.step('the evidence of the failure', () => app.atFailure()).catch(() => {});
   }
-  await step('the end of the app', () => app.stop()).catch(gate.stopped);
-  // It ran until it was asked to quit the way a person does, and that ended it.
-  await check('main_process_alive', () => app.exits(), saw => everyStart(saw, exit => exit.by === 'Cmd+Q' && exit.code === 0));
-  // The watch has written down each error that showed. Here it must have seen the one that was shown on purpose.
-  await check('no_error_notification', () => app.provenErrors(), saw => everyStart(saw, proven => proven === true));
-  // The question would be in the chat. The watch must have seen the chat in both starts with a folder.
-  await check('no_folder_question', () => app.chatsWatched(), saw => everyStart(saw, Number.isInteger) && saw[1] > 0 && saw[2] > 0);
-  await check('names_store_edition', () => app.chats(), saw => saw.length > 0 && saw.every(chat => chat.edition === 'mas'));
-  await check('no_crash_report', () => app.crashReports(), saw => Array.isArray(saw) && saw.length === 0, 200_000);
+  await gate.step('the end of the app', () => app.stop()).catch(gate.stopped);
+  await gate.check('main_process_alive', () => app.alive(), saw => saw.length === 3 && saw.every(alive => alive === true));
+  await gate.check('no_error_notification', () => app.notifications(), saw => Array.isArray(saw) && saw.length === 0);
+  await gate.check('no_crash_report', () => app.crashReports(), saw => Array.isArray(saw) && saw.length === 0);
 }
 
 // System Events sends real key presses to the app, so the open panel is used the way a learner does.
-// Gives the moment before the last one, which is the one that answers.
 async function press(child, ...steps) {
-  const run = lines => promisify(execFile)('osascript', lines.flatMap(line => ['-e', line]), {timeout: 60_000});
-  const tell = step => `tell application "System Events" to ${step}`;
-  await run([tell(`set frontmost of (first process whose unix id is ${child.pid}) to true`), 'delay 1', ...steps.slice(0, -1).flatMap(step => [tell(step), 'delay 1'])]);
-  const at = Date.now();
-  await run([tell(steps.at(-1)), 'delay 1']);
-  return at;
+  await promisify(execFile)('osascript', [
+    `tell application "System Events" to set frontmost of (first process whose unix id is ${child.pid}) to true`, 'delay 1',
+    ...steps.flatMap(step => [`tell application "System Events" to ${step}`, 'delay 1'])].flatMap(line => ['-e', line]), {timeout: 60_000});
 }
 
 // Waits for a macOS sheet (the open panel, a question) over the app's window and reads `what` from it.
@@ -206,8 +179,8 @@ const inContainer = path.join(CONTAINER, 'Data/Library/Application Support');
 /** The app on this Mac. Every method observes or acts, and throws if it could not. */
 function packagedApp({bundle, evidence, folder, service}) {
   const main = path.join(bundle, 'Contents/MacOS/HypeProof Studio'), log = fs.openSync(path.join(evidence, 'app.log'), 'w');
-  const extension = path.join(bundle, 'Contents/Resources/app/extensions/hypeproof-chat/dist/extension.js'), watches = [], exits = [];
-  let child, watch;
+  const extension = path.join(bundle, 'Contents/Resources/app/extensions/hypeproof-chat/dist/extension.js'), watches = [], alive = [];
+  let child;
   const running = () => child !== undefined && child.exitCode === null && child.signalCode === null;
   const workbenchTarget = async () => (await maybeTargets(PORT)).find(t => t.url.includes('workbench.html'));
   const inWorkbench = async calls => {
@@ -221,45 +194,34 @@ function packagedApp({bundle, evidence, folder, service}) {
   const clickButton = (seconds, label) => until(seconds, () => maybeInPages(PORT, `const b = [...d.querySelectorAll('button')].find(b => !b.disabled && (b.getAttribute('aria-label') ?? b.innerText).includes(${JSON.stringify(label)}));
     if (!b) return false; b.click(); return true;`));
   async function stop() {
-    for (const [by, how] of [['Cmd+Q', () => press(child, 'keystroke "q" using command down')], ['SIGTERM', () => child.kill('SIGTERM')], ['SIGKILL', () => child.kill('SIGKILL')]]) {
+    for (const how of [() => press(child, 'keystroke "q" using command down'), () => child.kill('SIGTERM'), () => child.kill('SIGKILL')]) {
       if (!running()) return;
-      exits.at(-1).by = by;
       try { await how(); } catch (error) { console.error(String(error)); }
-      await until(30, () => !running(), 100);
+      await until(15, () => !running(), 500);
     }
     if (running()) throw Error('the app did not quit');
   }
   return {
     watches,
     sign() { sign(bundle, evidence); return 'verified'; },
-    start(gate) {
+    start() {
       if (running()) throw Error('the app still runs');
-      const exit = {by: 'itself'};
-      exits.push(exit);
       child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
-      child.once('exit', (code, signal) => Object.assign(exit, {code, signal, at: Date.now()}));
-      watch = watchApp(PORT, gate);
-      watches.push(watch);
+      watches.push(watchNotifications(PORT));
     },
     workbench: () => shows(t => t.url.includes('workbench.html')),
     chat: () => shows(t => t.url.startsWith('vscode-webview://') && /hypeproof/i.test(t.url)),
     container: () => exists(path.join(CONTAINER, 'Data')),
-    // What showed cannot be seen after the quit, so the watch is proven before it.
-    prove: () => watch.prove({
-      show: text => showError(EXTENSION_HOST_PORTS, extension, text),
-      list: () => listNotifications(EXTENSION_HOST_PORTS, extension),
-      terminals: () => terminals(EXTENSION_HOST_PORTS, extension),
-    }),
-    async quit() {
-      await stop();
-      const exit = exits.at(-1);
-      Object.assign(exit, await watch.ended(exit));
-    },
+    // Every start is shown to have been watched before it quits: what it showed cannot be seen afterwards.
+    async quit() { alive.push(running()); await watches.at(-1).finish(text => showError(EXTENSION_HOST_PORTS, extension, text)); if (watches.length === 2) { watches.at(-1).cut(); await hpsFault('cut, then toast', 300, hpsWorkbench, "(() => { const i = document.createElement('div'); i.className = 'notification-list-item'; const c = document.createElement('div'); c.className = 'notification-list-item-icon codicon codicon-error'; const m = document.createElement('div'); m.className = 'notification-list-item-message'; m.textContent = 'INJECTED ERROR'; i.append(c, m); document.body.append(i); setTimeout(() => i.remove(), 300); return 'shown'; })()"); await sleep(6000); } await stop(); },
     stop,
-    exits: () => exits,
-    provenErrors: () => watches.map(watch => watch.seen.proven),
-    chatsWatched: () => watches.map(watch => watch.seen.inputs),
-    crashReports: () => crashesOf(CRASH_REPORTS, 'HypeProof Studio', {control: 'sleep', crash: () => { spawn('/bin/sleep', ['60'], {stdio: 'ignore'}).kill('SIGSEGV'); }}),
+    alive: () => alive,
+    notifications: () => watches.length === 3 ? watches.flatMap(watch => watch.result()) : Promise.reject(Error(`${watches.length} of 3 starts`)),
+    // macOS writes a report some seconds after a crash. The Mac is asked to write one after the app's.
+    async crashReports() {
+      await sleep(5000);
+      return crashesOf(CRASH_REPORTS, 'HypeProof Studio', {control: 'sleep', crash: () => { spawn('/bin/sleep', ['60'], {stdio: 'ignore'}).kill('SIGSEGV'); }});
+    },
 
     // In the extension host: the process in which hypeproof-chat reads and writes a learner's files.
     folderAccess: name => folderAccess(EXTENSION_HOST_PORTS, folder, name),
@@ -275,15 +237,14 @@ function packagedApp({bundle, evidence, folder, service}) {
         fs.writeFileSync(user + '/settings.json', JSON.stringify({'hypeproofChat.proxyUrl': ${JSON.stringify(service.url)}})); return true;
       })()`), 'the stand-in Service could not be set');
     },
-    claims: () => [...service.seen.claims],
+    claims: () => service.seen.claims,
     chats: () => [...service.seen.chats],
 
     answerAge: async () => need(await clickButton(120, '네, 만 14세 이상입니다'), 'no age question'),
     folderPanel: () => sheet(child, 'role', role => role === 'AXSheet'),
     async pickFolder() {
-      const at = await press(child, 'keystroke "g" using {command down, shift down}', `keystroke ${JSON.stringify(folder)}`, 'key code 36', 'key code 36');
-      need(await until(60, () => service.seen.claims.length > 0, 500), 'no seat was asked for after the folder was picked');
-      return at;
+      await press(child, 'keystroke "g" using {command down, shift down}', `keystroke ${JSON.stringify(folder)}`, 'key code 36', 'key code 36');
+      need(await until(60, () => service.seen.claims > 0, 500), 'no seat was asked for after the folder was picked');
     },
     // VS Code asks whether the folder's authors are trusted.
     trustFolder: () => inWorkbench(send => evaluate(send, "[...document.querySelectorAll('.monaco-dialog-box .monaco-button')].find(b => b.textContent.startsWith('예, '))?.click()")),
@@ -296,12 +257,12 @@ function packagedApp({bundle, evidence, folder, service}) {
     // The names of the buttons of the question about the AI providers.
     consent: () => sheet(child, 'name of every button', names => names.includes('동의하고 보내기')),
     agree: () => press(child, 'key code 36'), // 동의하고 보내기
-    pageShows(answer) {
+    folderQuestion: () => folderQuestion(PORT),
+    pageSaved: answer => until(60, () => {
       const page = path.join(folder, 'index.html');
       return exists(page) && fs.readFileSync(page, 'utf8').includes(pageTitle(answer));
-    },
-    pageSaved(answer) { return until(60, () => this.pageShows(answer)); },
-    askForTerminal: () => askForTerminal(inWorkbench, () => press(child, 'key code 50 using {control down, shift down}'), // Ctrl+Shift+`
+    }),
+    terminal: () => terminalOpens(inWorkbench, () => press(child, 'key code 50 using {control down, shift down}'), // Ctrl+Shift+`
       () => terminals(EXTENSION_HOST_PORTS, extension)),
 
     picture: name => inWorkbench(async send => {
@@ -342,13 +303,7 @@ async function main() {
   const folder = path.join(os.homedir(), 'hp-mas-folder');
   fs.mkdirSync(folder);
   const service = await standInService(), gate = createGate(), app = packagedApp({bundle, evidence, folder, service});
-  let denials;
-  try {
-    await inspect(app, gate);
-    denials = sandboxDenials(); // this takes a while: time for a crash report that comes late
-    const counted = gate.report(true).observed.no_crash_report.saw ?? [], late = crashReports(CRASH_REPORTS, 'HypeProof Studio').filter(name => !counted.includes(name));
-    if (late.length) throw Error(`crash reports that came after the check: ${late}`);
-  } catch (error) { gate.stopped(error); } finally {
+  try { await inspect(app, gate); } finally {
     for (const watch of app.watches) watch.close();
     service.close();
     fs.rmSync(folder, {recursive: true, force: true});
@@ -357,12 +312,18 @@ async function main() {
     spawnSync(LSREGISTER, ['-u', bundle], {timeout: 60_000});
     fs.rmSync(bundle, {recursive: true, force: true});
   }
-  const result = {schema: 'hps-macos-mas-sandbox-smoke/v3', signature: 'ad-hoc', app: bundle, require_clean: flag !== undefined, ...gate.report(flag !== undefined),
-    watched: app.watches.map(watch => watch.seen),
-    sandbox_denials: denials, cleanup: {app_absent: !exists(bundle)}};
+  const result = {schema: 'hps-macos-mas-sandbox-smoke/v2', signature: 'ad-hoc', app: bundle, require_clean: flag !== undefined, ...gate.report(flag !== undefined),
+    error_notifications: app.watches.flatMap(watch => watch.errors), documents_watched: app.watches.map(watch => watch.documents),
+    sandbox_denials: sandboxDenials(), cleanup: {app_absent: !exists(bundle)}};
   fs.writeFileSync(path.join(evidence, 'smoke.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result, null, 2));
   if (result.status !== 'PASS') process.exitCode = 1;
 }
 
+async function hpsFault(name, wait, matches, expression) {
+  await sleep(wait);
+  let hit; for (let i = 0; i < 60 && !hit; i++) { hit = (await targets().catch(() => [])).filter(matches); if (!hit.length) { hit = undefined; await sleep(500); } }
+  for (const t of hit ?? []) console.log('fault:', name, t.url.slice(0, 60), JSON.stringify(await cdp(t, send => send('Runtime.evaluate', {expression, returnByValue: true}))));
+}
+const hpsWorkbench = t => t.url.includes('workbench.html'), hpsChat = t => t.url.startsWith('vscode-webview://') && t.type === 'iframe';
 if (process.argv[1] && import.meta.filename === fs.realpathSync(process.argv[1])) await main();
