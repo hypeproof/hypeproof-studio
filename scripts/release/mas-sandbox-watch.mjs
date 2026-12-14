@@ -126,7 +126,6 @@ const isEmpty = url => ['', ':', 'about:blank'].includes(url);
  * something or went away before it was watched, a window that is still open when it is not reported any more, and a
  * connection that ends before all windows have closed, or while the process still runs (`hasEnded` says whether it does).
  */
-let hpsStarts = 0;
 export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof = 20, kinds = KINDS}) {
   const views = new Map(), all = [], asked = new Set(); // a view is a window, or a webview with a process of its own; by its session
   const seen = {proven: false, windows: 0, pages: 0, inputs: 0, errors: []}; // windows: how many the app says it has made
@@ -226,9 +225,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     if (ended !== true) gate.unknown(`the connection to the app was lost while its process still ran${ended ? ` (${ended})` : ''}`);
   }
 
-  const hpsLate = ++hpsStarts === 2 ? 22_000 : 0;
   const linked = (async () => {
-    await sleep(hpsLate);
     for (; !app && !stopped; await sleep(every)) {
       const version = await ask(port, 'version').catch(() => undefined);
       const link = version && await connect(version, onEvent, onClose).catch(() => null);
@@ -278,6 +275,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       // In ms before the exit; null for a window that did not close.
       return {windows_closed: windows().map(view => view.closed ? at - view.closed : null), connection_lost: lost ? at - lost : null};
     },
+    cut() { app.close(); },
     close() { stopped = true; app?.close(); },
   };
 
