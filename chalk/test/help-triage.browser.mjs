@@ -233,4 +233,243 @@ for (const [width, forcedColors, dark] of [[1420, false, true], [800, false, tru
     check(st.put.length === 1 && st.put[0].id === 'r2' && st.put[0].status === 'answered' && st.title.includes('학생-r3'), 'a tap on 답변 완료로 저장하고 다음 요청 saves and opens the next request: ' + JSON.stringify(st));
   } finally { await b.close(); }
 }
+// Feedback drafts survive opening another shared record (REQ-0240..0243). The page's own openShare, the 피드백 저장 form, the
+// 답변 완료 button and 연결 해제 are driven; the mocked Service keeps one revision per request.
+const FIELDS = `({ title: document.getElementById('detail-title').textContent, feedback: document.getElementById('feedback-text').value, next: document.getElementById('next-action').value, state: document.getElementById('review-state').value, kept: document.getElementById('draft-kept').hidden ? '' : document.getElementById('draft-kept').textContent })`;
+async function withPage(name, body) {
+  console.log(`  run  chalk/test/help-triage.browser.mjs#${name}`);
+  const b = await launch(bin);
+  try {
+    await b.load(html, { width: 1420, height: 900 });
+    assert.equal(await b.evaluate(SETUP), 3);
+    const open = async (id) => { await b.evaluate(`openShare(${JSON.stringify(id)})`); await settle(); };
+    const type = (feedback, next, state) => b.evaluate(`(() => { document.getElementById('feedback-text').value = ${JSON.stringify(feedback)}; document.getElementById('next-action').value = ${JSON.stringify(next)}; document.getElementById('review-state').value = ${JSON.stringify(state)}; })()`);
+    const save = async () => { await b.evaluate(`document.getElementById('feedback').requestSubmit(document.querySelector('#feedback > button:not([id])'))`); await settle(); };
+    await body({ b, open, type, save, fields: () => b.evaluate(FIELDS) });
+  } finally { await b.close(); }
+  console.log(`  ok  ${name}`);
+}
+
+await withPage('test_req_0240_unsaved_draft_returns_when_revision_is_unchanged', async ({ b, open, type, fields }) => {
+  await open('r1'); await type('A 피드백', 'A 다음 조치', 'answered');
+  await open('r2');
+  let f = await fields();
+  check(f.title.includes('학생-r2') && f.feedback === '' && f.next === '' && f.state === 'reviewing' && f.kept === '', 'B shows only its own server values: ' + JSON.stringify(f));
+  await open('r1');
+  f = await fields();
+  check(f.title.includes('학생-r1') && f.feedback === 'A 피드백' && f.next === 'A 다음 조치' && f.state === 'answered' && f.kept === '', 'A gets its draft back: ' + JSON.stringify(f));
+  check((await b.evaluate(`__calls.filter((c) => c.method === 'PUT').length`)) === 0, 'returning to A saves nothing');
+  await open('r2');
+  check((await fields()).feedback === '', 'B still does not show A text after the round trip');
+});
+
+await withPage('test_req_0240_late_reopen_answer_does_not_reach_the_record_opened_meanwhile', async ({ b, open, type, fields }) => {
+  await open('r1'); await type('A 피드백', 'A 다음 조치', 'answered');
+  await open('r2');
+  await b.evaluate(`window.__release = null; window.__gate = new Promise((r) => { window.__release = r; }); openShare('r1')`);
+  await b.evaluate(`window.__gate = null; openShare('r2')`); await settle();
+  await b.evaluate(`__release()`); await settle();
+  let f = await fields();
+  check(f.title.includes('학생-r2') && f.feedback === '' && f.next === '' && f.state === 'reviewing' && f.kept === '', 'the late answer for A leaves B untouched: ' + JSON.stringify(f));
+  await open('r1');
+  f = await fields();
+  check(f.feedback === 'A 피드백' && f.next === 'A 다음 조치' && f.state === 'answered', 'A\'s kept draft was not consumed by the late answer: ' + JSON.stringify(f));
+});
+
+await withPage('test_req_0241_saved_value_wins_over_the_old_draft', async ({ b, open, type, save, fields }) => {
+  await open('r1'); await type('초안 하나', '조치 하나', 'reviewing');
+  await open('r2'); await open('r1');
+  await type('저장한 글', '저장한 조치', 'reviewing'); await save();
+  check((await b.evaluate(`__calls.filter((c) => c.method === 'PUT').length`)) === 1, 'the save form sent one PUT');
+  await open('r2'); await open('r1');
+  let f = await fields();
+  check(f.feedback === '저장한 글' && f.next === '저장한 조치' && f.kept === '', 'after save A shows the server value and no draft: ' + JSON.stringify(f));
+  // 답변 완료로 저장하고 다음 요청 (E) for A, then back to A.
+  await type('', '답변 조치', 'reviewing');
+  await b.evaluate(`document.getElementById('answer-next').click()`); await settle();
+  check((await fields()).title.includes('학생-r2'), 'E opened the next request');
+  await open('r1');
+  f = await fields();
+  check(f.next === '답변 조치' && f.state === 'answered' && f.kept === '', 'after E, A shows the saved values and no revived draft: ' + JSON.stringify(f));
+});
+
+await withPage('test_req_0242_changed_revision_shows_server_value_and_keeps_the_draft_readable', async ({ b, open, type, fields }) => {
+  await open('r1'); await type('쓰던 피드백', '쓰던 조치', 'answered');
+  await open('r2');
+  await b.evaluate(`Object.assign(__shares.r1, { revision: 2, feedback: '다른 강사 피드백', next_action: '다른 강사 조치', status: 'reviewing' })`);
+  await open('r1');
+  let f = await fields();
+  check(f.feedback === '다른 강사 피드백' && f.next === '다른 강사 조치' && f.state === 'reviewing', 'the fields show the server value: ' + JSON.stringify(f));
+  check(f.kept.includes('쓰던 피드백') && f.kept.includes('쓰던 조치'), 'the unsaved draft stays readable: ' + JSON.stringify(f));
+  await open('r2'); await open('r1');
+  f = await fields();
+  check(f.feedback === '다른 강사 피드백' && f.kept.includes('쓰던 피드백') && f.kept.includes('쓰던 조치'), 'it is still there after another round trip: ' + JSON.stringify(f));
+  check(!f.kept.includes('다른 강사'), 'the kept text is the draft, not the server value');
+});
+
+await withPage('test_req_0242_unknown_save_result_keeps_the_draft_readable', async ({ b, open, type, save, fields }) => {
+  await open('r1'); await type('보내던 피드백', '보내던 조치', 'answered');
+  await b.evaluate(`(() => { const f = window.fetch; window.fetch = (u, o = {}) => (o.method === 'PUT' ? Promise.reject(new TypeError('offline')) : f(u, o)); })()`);
+  await save();
+  check((await b.evaluate(`document.getElementById('detail-status').textContent`)).includes('저장 결과를 확인하지 못했습니다'), 'the lost answer is reported');
+  await open('r2');
+  // The Service did apply the save before the answer was lost.
+  await b.evaluate(`Object.assign(__shares.r1, { revision: 2, feedback: '보내던 피드백', next_action: '보내던 조치', status: 'answered' })`);
+  await open('r1');
+  const f = await fields();
+  check(f.feedback === '보내던 피드백' && f.kept.includes('보내던 피드백') && f.kept.includes('보내던 조치'), 'server value in the fields, draft still readable: ' + JSON.stringify(f));
+});
+
+await withPage('test_req_0240_late_save_answer_changes_neither_the_open_record_nor_the_draft', async ({ b, open, type, save, fields }) => {
+  await open('r1'); await type('저장 중 글', '저장 중 조치', 'answered');
+  await b.evaluate(`window.__release = null; window.__gate = new Promise((r) => { window.__release = r; })`);
+  await save();
+  await b.evaluate(`window.__gate = null; openShare('r2')`); await settle();
+  await type('B 글', 'B 조치', 'reviewing');
+  await b.evaluate(`__release()`); await settle();
+  let f = await fields();
+  check(f.title.includes('학생-r2') && f.feedback === 'B 글' && f.next === 'B 조치' && f.state === 'reviewing' && f.kept === '', 'the late save answer leaves B alone: ' + JSON.stringify(f));
+  await open('r1');
+  f = await fields();
+  check(f.feedback === '저장 중 글' && f.next === '저장 중 조치', 'the server holds the saved text for A: ' + JSON.stringify(f));
+});
+
+await withPage('test_req_0243_disconnect_clears_every_kept_draft', async ({ b, open, type, fields }) => {
+  await open('r1'); await type('지울 글 A', '지울 조치 A', 'answered');
+  await open('r2'); await type('지울 글 B', '지울 조치 B', 'answered');
+  await open('r1');
+  await b.evaluate(`document.getElementById('disconnect').click()`); await settle();
+  assert.equal(await b.evaluate(SETUP), 3);
+  for (const id of ['r1', 'r2']) {
+    await open(id);
+    const f = await fields();
+    check(f.feedback === '' && f.next === '' && f.state === 'reviewing' && f.kept === '', `${id} shows no old draft after 연결 해제: ` + JSON.stringify(f));
+  }
+});
+
+// The Service applies a PUT at once and its success answer is held until __release(): the save is on the server while the
+// instructor keeps working on the page.
+const holdPutAnswer = (b) => b.evaluate(`(() => { const f = window.fetch; window.__release = null; const gate = new Promise((r) => { window.__release = r; }); window.fetch = async (u, o = {}) => { const res = await f(u, o); if (o.method === 'PUT') await gate; return res; }; })()`);
+const putCount = (b) => b.evaluate(`__calls.filter((c) => c.method === 'PUT').length`);
+
+// Scenario review:32022:REQ-0241:1
+await withPage('test_req_0241_save_answered_after_opening_b_does_not_revive_the_draft', async ({ b, open, type, save, fields }) => {
+  await open('r1'); await type('저장할 피드백', '저장할 조치', 'answered');
+  await holdPutAnswer(b); await save();
+  check((await putCount(b)) === 1, 'the save form sent one PUT');
+  await open('r2');
+  check((await fields()).title.includes('학생-r2'), 'B is open while the save answer is pending');
+  await b.evaluate(`__release()`); await settle();
+  await open('r1');
+  const f = await fields();
+  check(f.feedback === '저장할 피드백' && f.next === '저장할 조치' && f.state === 'answered' && f.kept === '', 'A shows the saved value and no kept draft: ' + JSON.stringify(f));
+});
+
+// Scenario review:32022:REQ-0241:2
+await withPage('test_req_0241_answer_next_answered_after_opening_b_does_not_revive_the_draft', async ({ b, open, type, fields }) => {
+  await open('r1'); await type('답변 피드백', '답변 조치', 'reviewing');
+  await holdPutAnswer(b);
+  await b.evaluate(`document.getElementById('answer-next').click()`); await settle();
+  check((await putCount(b)) === 1, '답변 완료로 저장하고 다음 요청 sent one PUT');
+  await open('r2');
+  await b.evaluate(`__release()`); await settle();
+  check((await fields()).title.includes('학생-r2'), 'the late answer leaves B open');
+  await open('r1');
+  const f = await fields();
+  check(f.feedback === '답변 피드백' && f.next === '답변 조치' && f.state === 'answered' && f.kept === '', 'A shows the saved value as answered and no kept draft: ' + JSON.stringify(f));
+});
+
+// Scenario review:32022:REQ-0241:3
+await withPage('test_req_0241_save_answered_after_closing_the_record_does_not_revive_the_draft', async ({ b, open, type, save, fields }) => {
+  await open('r1'); await type('닫기 전 피드백', '닫기 전 조치', 'answered');
+  await holdPutAnswer(b); await save();
+  await b.evaluate(`document.getElementById('close-detail').click()`); await settle();
+  check(await b.evaluate(`document.getElementById('detail').hidden`), 'the record is closed while the save answer is pending');
+  await b.evaluate(`__release()`); await settle();
+  await open('r1');
+  const f = await fields();
+  check(f.feedback === '닫기 전 피드백' && f.next === '닫기 전 조치' && f.kept === '', 'A shows the saved value and no kept draft: ' + JSON.stringify(f));
+});
+
+// Scenario review:32022:REQ-0241:4
+await withPage('test_req_0241_answer_next_answered_after_closing_the_record_does_not_revive_the_draft', async ({ b, open, type, fields }) => {
+  await open('r1'); await type('닫기 전 답변', '닫기 전 답변 조치', 'reviewing');
+  await holdPutAnswer(b);
+  await b.evaluate(`document.getElementById('answer-next').click()`); await settle();
+  await b.evaluate(`document.getElementById('close-detail').click()`); await settle();
+  await b.evaluate(`__release()`); await settle();
+  check(await b.evaluate(`document.getElementById('detail').hidden`), 'the late answer opens nothing after 기록 닫기');
+  await open('r1');
+  const f = await fields();
+  check(f.feedback === '닫기 전 답변' && f.next === '닫기 전 답변 조치' && f.state === 'answered' && f.kept === '', 'A shows only the saved values: ' + JSON.stringify(f));
+});
+
+// Scenario review:32022:REQ-0242:1
+await withPage('test_req_0242_second_revision_conflict_keeps_both_drafts', async ({ b, open, type, fields }) => {
+  await open('r1'); await type('첫 초안 피드백', '첫 초안 조치', 'answered');
+  await open('r2');
+  await b.evaluate(`Object.assign(__shares.r1, { revision: 2, feedback: '서버 2 피드백', next_action: '서버 2 조치' })`);
+  await open('r1');
+  let f = await fields();
+  check(f.feedback === '서버 2 피드백' && f.kept.includes('첫 초안 피드백') && f.kept.includes('첫 초안 조치'), 'the first draft is kept beside revision 2: ' + JSON.stringify(f));
+  await type('둘째 초안 피드백', '둘째 초안 조치', 'reviewing');
+  await open('r2');
+  await b.evaluate(`Object.assign(__shares.r1, { revision: 3, feedback: '서버 3 피드백', next_action: '서버 3 조치' })`);
+  await open('r1');
+  f = await fields();
+  check(f.feedback === '서버 3 피드백' && f.next === '서버 3 조치', 'the fields show revision 3: ' + JSON.stringify(f));
+  check(f.kept.includes('첫 초안 피드백') && f.kept.includes('첫 초안 조치') && f.kept.includes('둘째 초안 피드백') && f.kept.includes('둘째 초안 조치'), 'both drafts stay readable: ' + JSON.stringify(f));
+});
+
+// Scenario review:32022:REQ-0242:2
+await withPage('test_req_0242_text_written_while_saving_survives_the_late_save_answer', async ({ b, open, type, save, fields }) => {
+  await open('r1'); await type('보낸 피드백', '보낸 조치', 'reviewing');
+  await holdPutAnswer(b); await save();
+  await type('추가 피드백', '추가 조치', 'reviewing');
+  await open('r2'); await open('r1');
+  let f = await fields();
+  check(f.feedback === '보낸 피드백' && f.kept.includes('추가 피드백') && f.kept.includes('추가 조치'), 'the server value is in the fields, the later text is kept: ' + JSON.stringify(f));
+  await b.evaluate(`__release()`); await settle();
+  f = await fields();
+  check(f.feedback === '보낸 피드백' && f.kept.includes('추가 피드백') && f.kept.includes('추가 조치'), 'the late save answer does not delete the later text: ' + JSON.stringify(f));
+  await open('r2'); await open('r1');
+  f = await fields();
+  check(f.feedback === '보낸 피드백' && f.next === '보낸 조치' && f.kept.includes('추가 피드백') && f.kept.includes('추가 조치') && !f.kept.includes('보낸'), 'after reopening, the later text is still readable: ' + JSON.stringify(f));
+});
+
+// Scenario review:32022:REQ-0242:3
+await withPage('test_req_0242_text_written_while_answering_survives_the_late_answer', async ({ b, open, type, fields }) => {
+  await open('r1'); await type('답변 보낸 피드백', '답변 보낸 조치', 'reviewing');
+  await holdPutAnswer(b);
+  await b.evaluate(`document.getElementById('answer-next').click()`); await settle();
+  await type('답변 후 추가 피드백', '답변 후 추가 조치', 'answered');
+  await open('r2'); await open('r1');
+  let f = await fields();
+  check(f.feedback === '답변 보낸 피드백' && f.state === 'answered' && f.kept.includes('답변 후 추가 피드백') && f.kept.includes('답변 후 추가 조치'), 'the later text is kept beside the server value: ' + JSON.stringify(f));
+  await b.evaluate(`__release()`); await settle();
+  f = await fields();
+  check(f.title.includes('학생-r1') && f.kept.includes('답변 후 추가 피드백'), 'the late answer neither moves the instructor nor deletes the later text: ' + JSON.stringify(f));
+  await open('r2'); await open('r1');
+  f = await fields();
+  check(f.feedback === '답변 보낸 피드백' && f.next === '답변 보낸 조치' && f.kept.includes('답변 후 추가 피드백') && f.kept.includes('답변 후 추가 조치'), 'after reopening, the later text is still readable: ' + JSON.stringify(f));
+});
+
+await withPage('test_req_0243_disconnect_during_a_save_clears_kept_drafts_and_the_late_answer_revives_none', async ({ b, open, type, save, fields }) => {
+  await open('r1'); await type('해제 전 초안', '해제 전 조치', 'answered');
+  await open('r2');
+  await b.evaluate(`Object.assign(__shares.r1, { revision: 2, feedback: '서버 피드백', next_action: '서버 조치' })`);
+  await open('r1');
+  check((await fields()).kept.includes('해제 전 초안'), 'a draft is kept before 연결 해제');
+  await type('저장 중 초안', '저장 중 조치', 'reviewing');
+  await holdPutAnswer(b); await save();
+  await b.evaluate(`document.getElementById('disconnect').click()`); await settle();
+  await b.evaluate(`__release()`); await settle();
+  assert.equal(await b.evaluate(SETUP), 3);
+  for (const id of ['r1', 'r2']) {
+    await open(id);
+    const f = await fields();
+    check(f.feedback === '' && f.next === '' && f.kept === '', `${id} shows no kept draft after 연결 해제 and the late answer: ` + JSON.stringify(f));
+  }
+});
+
 console.log(`help-triage.browser: J/K/arrows, Enter, E answer-and-advance, ? sheet, text-field and IME guards, 2px ring dark/light, 44x44 targets, touch taps (${checks} checks) PASS`);
