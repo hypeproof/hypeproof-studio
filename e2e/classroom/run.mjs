@@ -30,7 +30,7 @@ const teacher=await browser.newPage();const errors=[];for(const p of [student,te
  for(const p of [student,teacher]){const colors=await p.locator('input').first().evaluate(e=>{const s=getComputedStyle(e);return {border:s.borderTopColor,background:s.backgroundColor};});const a=luminance(colors.border),b=luminance(colors.background);assert.ok((Math.max(a,b)+.05)/(Math.min(a,b)+.05)>=3,'DT-02 control boundary contrast >=3:1');}
  const out=process.env.HPS_CLASSROOM_OUT||'test-results/classroom';mkdirSync(out,{recursive:true});
  for(const p of [student,teacher])for(const width of [375,390,768,1280,1440]){await p.setViewportSize({width,height:900});assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await p.screenshot({path:out+'/'+(p===student?'student':'teacher')+'-'+width+'.png',fullPage:true});}
- await student.locator('#refresh').click();await student.getByRole('button',{name:'내가 확인했고 해결됐어요'}).waitFor();await student.getByRole('button',{name:'누가 열람했는지 확인'}).click();await student.locator('#records').getByText(/teacher-a ·/).waitFor();
+ await student.locator('#refresh').click();await student.getByRole('button',{name:'내가 확인했고 해결됐어요'}).waitFor();await student.getByRole('button',{name:'누가 열람했는지 확인'}).click();await student.locator('#records').getByText(/^teacher-a · \d/).waitFor();
  await student.getByRole('button',{name:'내가 확인했고 해결됐어요'}).focus();await student.keyboard.press('Enter');await student.locator('#records').getByText(/상태 해결 확인/).waitFor();
  await student.getByRole('button',{name:'공유 철회·삭제'}).click();await student.locator('#withdrawal').waitFor();
  assert.equal(local.db.prepare('SELECT count(*) n FROM classroom_shares').get().n,1,'opening confirmation must not delete');
