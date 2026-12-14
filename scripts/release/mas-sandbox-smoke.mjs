@@ -13,22 +13,24 @@
 // package, sign-in or an AI turn.
 //
 // --require-clean also fails on an error notification, on a crash report (macOS says the app "quit
-// unexpectedly", also for a child process), on a folder that is not stored or is lost after the
-// relaunch, and on a terminal: an upload must not greet a person or an App Review tester with one. Releases
-// made before the core patch (hps-mas-sandbox.patch) fail these.
+// unexpectedly", also for a child process), on a question about the empty folder just picked, on a folder
+// that is not stored or is lost after the relaunch, and on a terminal: an upload must not greet a person or
+// an App Review tester with one. Releases made before the core patch (hps-mas-sandbox.patch) fail these.
 //
-// "Not there" is a result only if something was looking (mas-sandbox-watch.mjs). A window that was not
-// watched, a page that did not answer or a key that did not arrive fails every run.
+// Every result goes through mas-sandbox-gate.mjs: what could not be observed fails every run. journey()
+// is the order of the checks; packagedApp() is how each thing is observed on the Mac.
 //
 // Run it only on a CI runner: the bundle id is the real one, so a Mac with another HP Studio
 // install would share its container, URL scheme and keychain item.
 //
 // Usage: node scripts/release/mas-sandbox-smoke.mjs <App.app> <new evidence dir> [--require-clean]
-import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {execFile, execFileSync, spawn, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {cdp, evaluate, sleep, targets as targetsOn, until, watchFor, watchNotifications} from './mas-sandbox-watch.mjs';
+import {promisify} from 'node:util';
+import {createGate} from './mas-sandbox-gate.mjs';
+import {cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderQuestion, folderRemembered, inNode, maybeInPages, maybeTargets, sleep, terminalOpens, until, watchNotifications} from './mas-sandbox-watch.mjs';
 import {pageTitle, standInService} from './mas-stand-in-service.mjs';
 
 const ENT = path.join(import.meta.dirname, 'macos-entitlements/mas');
@@ -36,8 +38,7 @@ const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks
 const TEAM = 'RZBNT9ZB67', BUNDLE_ID = 'ai.hypeproof.studio';
 const CONTAINER = path.join(os.homedir(), 'Library/Containers', BUNDLE_ID);
 const CRASH_REPORTS = path.join(os.homedir(), 'Library/Logs/DiagnosticReports');
-const PORT = 9339, EXTENSION_HOST_PORT = 9340;
-const targets = (port = PORT) => targetsOn(port);
+const PORT = 9339, EXTENSION_HOST_PORT = 9340, EXTENSION_HOST_PORTS = Array.from({length: 10}, (_, i) => EXTENSION_HOST_PORT + i);
 
 export function machObjects(app, isMachO = file => execFileSync('file', ['-b', file], {encoding: 'utf8'}).startsWith('Mach-O')) {
   const found = [];
@@ -80,255 +81,241 @@ function sign(app, scratch) {
   execFileSync('codesign', ['--verify', '--deep', '--strict', app], {stdio: 'pipe'});
 }
 
-const workbenchTarget = async () => (await targets()).find(t => t.url.includes('workbench.html'));
-const inWorkbench = async calls => cdp(await until(60, workbenchTarget), calls);
-const screenshot = (evidence, name) => inWorkbench(async send => {
-  const {data} = await send('Page.captureScreenshot', {format: 'png'});
-  fs.writeFileSync(path.join(evidence, name), Buffer.from(data, 'base64'));
-});
+// The journey of a new person, on `app`. Each check says what it must see; mas-sandbox-gate.mjs turns an observation
+// that fails, hangs or is empty into "unknown", which is never a pass.
+export async function journey(app, {check, step}, pause = sleep) {
+  const refused = access => access.list === 'EPERM' && access.write === 'EPERM' && access.child === 'EPERM';
+  const usable = access => access.list === 'ok' && access.write === 'ok' && access.child === 'ok';
+  const yes = saw => saw === true;
 
-function start(main, log) {
-  const child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
-  child.gone = () => child.exitCode !== null || child.signalCode !== null;
-  return child;
+  // 1. As it comes: it starts, and it cannot use a folder that nobody picked.
+  await check('ad_hoc_signature', () => app.sign(), saw => saw === 'verified', 600_000);
+  await step('the first start', () => app.start());
+  await check('workbench', () => app.workbench(), yes, 200_000);
+  await check('chat_webview', () => app.chat(), yes, 200_000);
+  await step('the start page', () => pause(15_000)); // it draws, and a late crash shows
+  await check('container_created', () => app.container(), yes);
+  await step('a picture', () => app.picture('workbench.png'));
+  await check('folder_needs_pick', () => app.folderAccess('before.txt'), refused, 120_000);
+  await step('the stand-in Service', () => app.useService());
+  await step('the first quit', () => app.quit());
+
+  // 2. From the start page to a saved page, the way a new person goes.
+  await step('the second start', () => app.start());
+  await step('the age question', () => app.answerAge(), 200_000);
+  await step('the folder panel', () => app.folderPanel());
+  await step('the panel', () => pause(3000));
+  await step('a picture', () => app.screen('folder-panel.png'));
+  const claimsBeforePick = await step('the claims', () => app.claims());
+  await step('the folder', () => app.pickFolder());
+  await step('the new window', () => pause(20_000)); // it opens the folder and starts a new extension host
+  await step('the trust question', () => app.trustFolder());
+  await step('the chat', () => pause(5000));
+  await step('a message', () => app.send('내 소개 홈페이지 만들어 줘'));
+  const consent = await step('the AI consent', () => app.consent());
+  await step('a request that does not wait for the answer', () => pause(3000));
+  await step('a picture', () => app.screen('ai-consent.png'));
+  const chatsBeforeConsent = await step('the chats', () => app.chats());
+  await step('the answer', () => app.agree());
+  // The picked folder is empty, so Studio must not ask what its AI may do there.
+  await check('no_folder_question', () => app.folderQuestion(), saw => saw === false, 120_000);
+  await check('free_start', async () => {
+    const saved = await app.pageSaved(1);
+    return {claims_before_pick: claimsBeforePick, claims: await app.claims(), page_saved: saved};
+  }, saw => saw.claims_before_pick === 0 && saw.claims === 1 && saw.page_saved === true, 120_000);
+  // "None before the consent" says something only if it was asked for, and if a message went out after it.
+  await check('consent_before_sending', async () => ({asked: consent, before: chatsBeforeConsent.length, after: (await app.chats()).length}),
+    saw => saw.asked.includes('동의하고 보내기') && saw.before === 0 && saw.after > 0);
+  await step('the page', () => pause(3000));
+  await step('a picture', () => app.screen('first-page.png'));
+  await check('folder_picked', () => app.folderAccess('picked.txt'), usable, 120_000);
+  await check('folder_remembered', () => app.folderRemembered(), yes, 120_000);
+  await step('the second quit', () => app.quit());
+
+  // 3. The next day: the folder still works, and there is no terminal.
+  await step('the third start', () => app.start());
+  await step('the window', () => app.workbench(), 200_000);
+  await step('the chat', () => pause(20_000));
+  await check('folder_after_relaunch', () => app.folderAccess('relaunched.txt'), usable, 120_000);
+  await step('a second message', () => app.send('제목을 바꿔 줘'));
+  await check('page_after_relaunch', () => app.pageSaved(2), yes, 120_000);
+  await check('names_store_edition', () => app.chats(), saw => saw.length > 0 && saw.every(edition => edition === 'mas'));
+  await check('no_terminal', () => app.terminal(), saw => saw === false, 200_000);
+  await step('a picture', () => app.picture('folder-relaunched.png'));
+  await step('the last quit', () => app.quit());
+}
+
+/** The journey, and the checks on all of it, which are made also after a step that failed. */
+export async function inspect(app, gate, pause = sleep) {
+  try { await journey(app, gate, pause); } catch (error) {
+    gate.stopped(error);
+    await gate.step('the evidence of the failure', () => app.atFailure()).catch(() => {});
+  }
+  await gate.step('the end of the app', () => app.stop()).catch(gate.stopped);
+  await gate.check('main_process_alive', () => app.alive(), saw => saw.length === 3 && saw.every(alive => alive === true));
+  await gate.check('no_error_notification', () => app.notifications(), saw => Array.isArray(saw) && saw.length === 0);
+  await gate.check('no_crash_report', () => app.crashReports(), saw => Array.isArray(saw) && saw.length === 0);
 }
 
 // System Events sends real key presses to the app, so the open panel is used the way a learner does.
-function press(child, ...steps) {
-  const run = spawnSync('osascript', [
+async function press(child, ...steps) {
+  await promisify(execFile)('osascript', [
     `tell application "System Events" to set frontmost of (first process whose unix id is ${child.pid}) to true`, 'delay 1',
-    ...steps.flatMap(step => [`tell application "System Events" to ${step}`, 'delay 1'])].flatMap(line => ['-e', line]), {encoding: 'utf8', timeout: 60_000});
-  if (run.status !== 0) throw Error(`key press failed: ${(run.stderr || String(run.error ?? run.signal)).trim()}`);
+    ...steps.flatMap(step => [`tell application "System Events" to ${step}`, 'delay 1'])].flatMap(line => ['-e', line]), {timeout: 60_000});
 }
 
-async function stop(child) {
-  for (const how of [() => press(child, 'keystroke "q" using command down'), () => child.kill('SIGTERM'), () => child.kill('SIGKILL')]) {
-    if (child.gone()) return;
-    try { how(); } catch (error) { console.error(String(error)); }
-    await until(15, () => child.gone(), 500);
-  }
+// Waits for a macOS sheet (the open panel, a question) over the app's window and reads `what` from it.
+async function sheet(child, what, shows) {
+  let last = 'no sheet';
+  const read = async () => (await promisify(execFile)('osascript', ['-e',
+    `tell application "System Events" to get ${what} of sheet 1 of window 1 of (first process whose unix id is ${child.pid})`], {timeout: 30_000})).stdout.trim();
+  const found = await until(60, async () => { try { last = await read(); return shows(last) && last; } catch (error) { last = String(error.stderr ?? error); } });
+  if (!found) throw Error(`the sheet did not show: ${last}`);
+  return found;
 }
 
-async function inExtensionHost(expression) {
-  const host = await until(60, async () => {
-    for (let port = EXTENSION_HOST_PORT; port < EXTENSION_HOST_PORT + 10; port++) {
-      const [found] = await targets(port);
-      if (found) return found;
+const inContainer = path.join(CONTAINER, 'Data/Library/Application Support');
+
+/** The app on this Mac. Every method observes or acts, and throws if it could not. */
+function packagedApp({bundle, evidence, folder, service}) {
+  const main = path.join(bundle, 'Contents/MacOS/HypeProof Studio'), log = fs.openSync(path.join(evidence, 'app.log'), 'w');
+  const watches = [], alive = [];
+  let child;
+  const running = () => child !== undefined && child.exitCode === null && child.signalCode === null;
+  const workbenchTarget = async () => (await maybeTargets(PORT)).find(t => t.url.includes('workbench.html'));
+  const inWorkbench = async calls => {
+    const target = await until(60, workbenchTarget);
+    if (!target) throw Error('no window of the app');
+    return cdp(target, calls);
+  };
+  // A page of the app that can be debugged, or false if the app quit or did not show it.
+  const shows = matches => until(180, async () => !running() || (await maybeTargets(PORT)).some(matches), 2000).then(found => found === true && running());
+  const need = (done, what) => { if (done !== true) throw Error(what); };
+  const clickButton = (seconds, label) => until(seconds, () => maybeInPages(PORT, `const b = [...d.querySelectorAll('button')].find(b => !b.disabled && (b.getAttribute('aria-label') ?? b.innerText).includes(${JSON.stringify(label)}));
+    if (!b) return false; b.click(); return true;`));
+  async function stop() {
+    for (const how of [() => press(child, 'keystroke "q" using command down'), () => child.kill('SIGTERM'), () => child.kill('SIGKILL')]) {
+      if (!running()) return;
+      try { await how(); } catch (error) { console.error(String(error)); }
+      await until(15, () => !running(), 500);
     }
-  });
-  if (!host) throw Error('no extension host to ask');
-  return cdp(host, send => evaluate(send, expression));
-}
-
-// Runs in the extension host: the process in which hypeproof-chat reads and writes a learner's files.
-const folderAccess = (folder, name) => inExtensionHost(`(() => {
-    const fs = process.getBuiltinModule('fs'), {spawnSync} = process.getBuiltinModule('child_process');
-    const attempt = work => { try { return work(); } catch (error) { return error.code ?? String(error); } };
-    const file = ${JSON.stringify(path.join(folder, name))};
-    return {
-      list: attempt(() => fs.readdirSync(${JSON.stringify(folder)}).length >= 0 && 'ok'),
-      write: attempt(() => { fs.writeFileSync(file, 'written'); return fs.readFileSync(file, 'utf8') === 'written' && 'ok'; }),
-      child: attempt(() => spawnSync('/bin/ls', [${JSON.stringify(folder)}]).status === 0 ? 'ok' : 'refused'),
-    };
-  })()`);
-
-// Whether the app stored its access. A readable folder after the relaunch does not show that: in one
-// of four runs of a release without the core patch it was readable too (2026-12-13, cause unknown).
-// Asked from inside the app, because macOS guards its container from other processes.
-const folderRemembered = folder => inExtensionHost(`(() => {
-  const fs = process.getBuiltinModule('fs'), root = ${JSON.stringify(path.join(CONTAINER, 'Data/Library/Application Support'))};
-  const files = fs.readdirSync(root).map(name => root + '/' + name + '/hpsFolderAccess.json').filter(file => fs.existsSync(file));
-  return files.some(file => JSON.parse(fs.readFileSync(file, 'utf8')).some(f => f.path === ${JSON.stringify(folder)} && !!f.bookmark));
-})()`);
-const usable = access => access?.list === 'ok' && access.write === 'ok' && access.child === 'ok';
-const refused = access => access?.list === 'EPERM' && access.write === 'EPERM' && access.child === 'refused';
-
-// Evaluates `expression` (with `d`, the page's document) in the app's own pages. The first value that counts, or null.
-async function readPages(expression, counts = Boolean) {
-  for (const target of (await targets()).filter(t => t.url.startsWith('vscode-webview://'))) {
-    const value = await cdp(target, send => evaluate(send,
-      `(d => { ${expression} })(document.querySelector('iframe#active-frame')?.contentDocument ?? document)`, {userGesture: true, ms: 5000})).catch(() => null);
-    if (counts(value)) return value;
+    if (running()) throw Error('the app did not quit');
   }
-  return null;
+  return {
+    watches,
+    sign() { sign(bundle, evidence); return 'verified'; },
+    start() {
+      if (running()) throw Error('the app still runs');
+      child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
+      watches.push(watchNotifications(PORT));
+    },
+    workbench: () => shows(t => t.url.includes('workbench.html')),
+    chat: () => shows(t => t.url.startsWith('vscode-webview://') && /hypeproof/i.test(t.url)),
+    container: () => exists(path.join(CONTAINER, 'Data')),
+    // Every start is shown to have been watched before it quits: what it showed cannot be seen afterwards.
+    async quit() { alive.push(running()); await watches.at(-1).finish(); await stop(); },
+    stop,
+    alive: () => alive,
+    notifications: () => watches.length === 3 ? watches.flatMap(watch => watch.result()) : Promise.reject(Error(`${watches.length} of 3 starts`)),
+    // macOS writes a report some seconds after a crash. The Mac is asked to write one after the app's.
+    async crashReports() {
+      await sleep(5000);
+      return crashesOf(CRASH_REPORTS, 'HypeProof Studio', {control: 'sleep', crash: () => { spawn('/bin/sleep', ['60'], {stdio: 'ignore'}).kill('SIGSEGV'); }});
+    },
+
+    // In the extension host: the process in which hypeproof-chat reads and writes a learner's files.
+    folderAccess: name => folderAccess(EXTENSION_HOST_PORTS, folder, name),
+    // A readable folder after the relaunch does not show that the app stored its access: in one of four runs
+    // of a release without the core patch it was readable too (2026-12-13, cause unknown).
+    folderRemembered: () => folderRemembered(EXTENSION_HOST_PORTS, inContainer, folder),
+    // The settings file is inside the container, so the app writes it itself.
+    async useService() {
+      need(await inNode(EXTENSION_HOST_PORTS, `(() => {
+        const fs = process.getBuiltinModule('fs'), root = ${JSON.stringify(inContainer)};
+        const user = fs.readdirSync(root).map(name => root + '/' + name + '/User').find(dir => fs.statSync(dir, {throwIfNoEntry: false})?.isDirectory());
+        if (!user) return false;
+        fs.writeFileSync(user + '/settings.json', JSON.stringify({'hypeproofChat.proxyUrl': ${JSON.stringify(service.url)}})); return true;
+      })()`), 'the stand-in Service could not be set');
+    },
+    claims: () => service.seen.claims,
+    chats: () => [...service.seen.chats],
+
+    answerAge: async () => need(await clickButton(120, '네, 만 14세 이상입니다'), 'no age question'),
+    folderPanel: () => sheet(child, 'role', role => role === 'AXSheet'),
+    async pickFolder() {
+      await press(child, 'keystroke "g" using {command down, shift down}', `keystroke ${JSON.stringify(folder)}`, 'key code 36', 'key code 36');
+      need(await until(60, () => service.seen.claims > 0, 500), 'no seat was asked for after the folder was picked');
+    },
+    // VS Code asks whether the folder's authors are trusted.
+    trustFolder: () => inWorkbench(send => evaluate(send, "[...document.querySelectorAll('.monaco-dialog-box .monaco-button')].find(b => b.textContent.startsWith('예, '))?.click()")),
+    async send(text) {
+      need(await until(60, () => maybeInPages(PORT, `const t = d.querySelector('textarea:not([disabled])'); if (!t) return false; t.focus();
+        Object.getOwnPropertyDescriptor(d.defaultView.HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(text)});
+        t.dispatchEvent(new d.defaultView.Event('input', {bubbles: true})); return true;`)), 'no message box');
+      need(await clickButton(20, '메시지 보내기'), 'the message cannot be sent');
+    },
+    // The names of the buttons of the question about the AI providers.
+    consent: () => sheet(child, 'name of every button', names => names.includes('동의하고 보내기')),
+    agree: () => press(child, 'key code 36'), // 동의하고 보내기
+    folderQuestion: () => folderQuestion(PORT),
+    pageSaved: answer => until(60, () => {
+      const page = path.join(folder, 'index.html');
+      return exists(page) && fs.readFileSync(page, 'utf8').includes(pageTitle(answer));
+    }),
+    terminal: () => terminalOpens(inWorkbench, () => press(child, 'key code 50 using {control down, shift down}')), // Ctrl+Shift+`
+
+    picture: name => inWorkbench(async send => {
+      const {data} = await send('Page.captureScreenshot', {format: 'png'});
+      fs.writeFileSync(path.join(evidence, name), Buffer.from(data, 'base64'));
+    }),
+    screen: name => { spawnSync('screencapture', ['-x', path.join(evidence, name)], {timeout: 30_000}); },
+    async atFailure() {
+      this.screen('failure.png');
+      // What the chat offered at that moment: controls and their state, no typed text.
+      const controls = await maybeInPages(PORT, `const c = [...d.querySelectorAll('textarea, button, dialog[open]')].map(e =>
+        [e.tagName, (e.getAttribute('aria-label') ?? e.getAttribute('placeholder') ?? e.innerText ?? '').slice(0, 60), e.disabled === true, e.value?.length ?? 0]);
+        return c.some(e => e[0] === 'TEXTAREA') && c;`);
+      fs.writeFileSync(path.join(evidence, 'controls-at-failure.json'), JSON.stringify(controls, null, 2) + '\n');
+    },
+  };
 }
-// Only for what must show up. It gives false both for "not there" and for a page that did not answer.
-const inPage = (seconds, expression) => until(seconds, async () => await readPages(expression) ?? false);
-const clickButton = (seconds, label) => inPage(seconds, `const b = [...d.querySelectorAll('button')].find(b => !b.disabled && (b.getAttribute('aria-label') ?? b.innerText).includes(${JSON.stringify(label)}));
-  if (!b) return false; b.click(); return true;`);
-const need = (done, what) => { if (!done) throw Error(`free start: ${what}`); };
 
-// The settings file is inside the container, so the app writes it itself.
-const useService = url => inExtensionHost(`(() => {
-  const fs = process.getBuiltinModule('fs'), root = ${JSON.stringify(path.join(CONTAINER, 'Data/Library/Application Support'))};
-  const user = fs.readdirSync(root).map(name => root + '/' + name + '/User').find(dir => fs.existsSync(dir));
-  if (!user) return false;
-  fs.writeFileSync(user + '/settings.json', JSON.stringify({'hypeproofChat.proxyUrl': ${JSON.stringify(url)}})); return true;
-})()`);
-
-async function typeAndSend(text) {
-  need(await inPage(60, `const t = d.querySelector('textarea:not([disabled])'); if (!t) return false; t.focus();
-    Object.getOwnPropertyDescriptor(d.defaultView.HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(text)});
-    t.dispatchEvent(new d.defaultView.Event('input', {bubbles: true})); return true;`), 'no message box');
-  need(await clickButton(20, '메시지 보내기'), 'the message cannot be sent');
-}
-const pageSaved = (folder, answer) => until(60, () => {
-  try { return fs.readFileSync(path.join(folder, 'index.html'), 'utf8').includes(pageTitle(answer)); } catch { return false; }
-});
-
-// From the start page to a saved page, the way a new person goes.
-async function freeStart(child, folder, evidence, seen) {
-  const screen = name => spawnSync('screencapture', ['-x', path.join(evidence, name)]);
-  need(await clickButton(60, '네, 만 14세 이상입니다'), 'no age question');
-  await sleep(6000);
-  screen('folder-panel.png');
-  const claimsBeforePick = seen.claims;
-  press(child, 'keystroke "g" using {command down, shift down}', `keystroke ${JSON.stringify(folder)}`, 'key code 36', 'key code 36');
-  need(await until(60, () => seen.claims > 0, 500), 'no seat was asked for after the folder was picked');
-  await sleep(20_000); // the window opens the folder and starts a new extension host
-  // VS Code asks whether the folder's authors are trusted.
-  await inWorkbench(send => evaluate(send, "[...document.querySelectorAll('.monaco-dialog-box .monaco-button')].find(b => b.textContent.startsWith('예, '))?.click()"));
-  await sleep(5000);
-  await typeAndSend('내 소개 홈페이지 만들어 줘');
-  await sleep(6000);
-  screen('ai-consent.png');
-  const chatsBeforeConsent = seen.chats.length;
-  press(child, 'key code 36'); // 동의하고 보내기
-  // The picked folder is empty, so Studio must not ask what its AI may do there. Answered if it does, to see the rest.
-  const askedAboutFolder = await watchFor(() => readPages("const b = d.querySelector('[data-folder-full]'); b?.click(); return {ready: !!d.querySelector('textarea'), found: !!b};",
-    look => look?.ready || look?.found), {seconds: 30, what: 'the question about the folder'});
-  const saved = await pageSaved(folder, 1);
-  await sleep(3000);
-  screen('first-page.png');
-  return {claims_before_pick: claimsBeforePick, claims: seen.claims, chats_before_consent: chatsBeforeConsent, asked_about_folder: askedAboutFolder, page_saved: saved};
-}
-
-// Ctrl+Shift+` is New Terminal. The direct download opens one. The window also gets the keys that are pressed in the chat.
-async function terminalOpens(child) {
-  await inWorkbench(send => evaluate(send, `window.__hpsKeys = 0;
-    addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && !['Control', 'Shift'].includes(e.key)) window.__hpsKeys++; }, true)`));
-  press(child, 'key code 50 using {control down, shift down}');
-  await sleep(5000);
-  const [opens, keys] = await inWorkbench(send => evaluate(send,
-    "[document.querySelector('.terminal-outer-container, .integrated-terminal, .terminal-wrapper') !== null, window.__hpsKeys]"));
-  if (!opens && !(keys > 0)) throw Error('terminal: the keys of New Terminal did not reach the app, so it is not known');
-  return opens;
-}
-
-/** PASS only if nothing went wrong and every check that this run needs was made and is true. */
-export function verdict({error, checks}, requireClean) {
-  const names = ['ad_hoc_signature', 'main_process_alive', 'container_created', 'workbench', 'chat_webview', 'folder_needs_pick', 'folder_picked',
-    'free_start', 'consent_before_sending', 'names_store_edition',
-    ...(requireClean ? ['no_error_notification', 'no_crash_report', 'no_folder_question', 'folder_remembered', 'folder_after_relaunch', 'page_after_relaunch', 'no_terminal'] : [])];
-  return !error && names.every(name => checks[name] === true) ? 'PASS' : 'FAIL';
+function sandboxDenials() {
+  const log = spawnSync('log', ['show', '--last', '15m', '--style', 'compact', '--predicate',
+    'sender == "Sandbox" AND eventMessage CONTAINS "HypeProof"'], {encoding: 'utf8', maxBuffer: 64 << 20, timeout: 300_000});
+  const denials = {};
+  for (const line of (log.stdout ?? '').split('\n')) {
+    const hit = /deny\(\d+\) (.+)$/.exec(line);
+    if (hit) denials[hit[1]] = (denials[hit[1]] ?? 0) + 1;
+  }
+  return denials;
 }
 
 async function main() {
   const [appArg, evidence, flag] = process.argv.slice(2);
   if (!appArg || !evidence || flag && flag !== '--require-clean') throw Error('usage: mas-sandbox-smoke.mjs <App.app> <new evidence dir> [--require-clean]');
   if (process.env.GITHUB_ACTIONS !== 'true') throw Error('run only on a disposable CI runner');
-  const app = path.resolve(appArg);
-  if (fs.existsSync(CONTAINER)) throw Error('this Mac already has an HP Studio container; use a clean runner');
+  const bundle = path.resolve(appArg);
+  if (exists(CONTAINER)) throw Error('this Mac already has an HP Studio container; use a clean runner');
   fs.mkdirSync(evidence, {recursive: false});
-  const result = {schema: 'hps-macos-mas-sandbox-smoke/v1', signature: 'ad-hoc', app, checks: {}};
-  const main = path.join(app, 'Contents/MacOS/HypeProof Studio');
   // Outside the container: the app may touch it only after the learner picks it.
   const folder = path.join(os.homedir(), 'hp-mas-folder');
-  const service = await standInService();
-  const out = fs.openSync(path.join(evidence, 'app.log'), 'w'), watches = [];
-  let child, watched = 0;
-  const launch = () => { child = start(main, out); watches.push(watchNotifications(PORT)); };
-  // Every start is shown to have been watched before it quits: what it showed cannot be seen afterwards.
-  const quit = async () => { await watches.at(-1).finish(); watched++; await stop(child); };
-  try {
-    sign(app, evidence);
-    result.checks.ad_hoc_signature = true;
-    const started = Date.now();
-    launch();
-    result.pid = child.pid;
-    let exit = null;
-    child.on('exit', (code, signal) => { exit = {code, signal}; });
-    let workbench, chat;
-    for (; Date.now() - started < 180_000 && !exit && !(workbench && chat); await sleep(2000)) {
-      const list = await targets();
-      workbench ??= list.find(t => t.url.includes('workbench.html'));
-      chat ??= list.find(t => t.url.startsWith('vscode-webview://') && /hypeproof/i.test(t.url));
-    }
-    await sleep(15_000); // let the start page draw, and catch a late crash
-    result.targets = (await targets()).map(t => ({type: t.type, url: t.url.slice(0, 160)}));
-    result.exit = exit;
-    result.checks.main_process_alive = exit === null;
-    result.checks.container_created = fs.existsSync(path.join(CONTAINER, 'Data'));
-    result.checks.workbench = !!workbench;
-    result.checks.chat_webview = !!chat;
-    if (workbench && !exit) {
-      await screenshot(evidence, 'workbench.png');
-      fs.mkdirSync(folder);
-      result.folder = {before_pick: await folderAccess(folder, 'before.txt')};
-      if (await useService(service.url) !== true) throw Error('the stand-in Service could not be set');
-      await quit();
-      launch();
-      await until(120, workbenchTarget);
-      result.free_start = await freeStart(child, folder, evidence, service.seen);
-      result.folder.after_pick = await folderAccess(folder, 'picked.txt');
-      result.folder.remembered = await folderRemembered(folder);
-      await quit();
-      launch();
-      await until(120, workbenchTarget);
-      await sleep(20_000);
-      result.folder.after_relaunch = await folderAccess(folder, 'relaunched.txt');
-      await typeAndSend('제목을 바꿔 줘');
-      result.free_start.page_saved_after_relaunch = await pageSaved(folder, 2);
-      result.free_start.editions = service.seen.chats;
-      result.terminal_opens = await terminalOpens(child);
-      await screenshot(evidence, 'folder-relaunched.png');
-      await quit();
-      result.checks.folder_needs_pick = refused(result.folder.before_pick);
-      result.checks.folder_picked = usable(result.folder.after_pick);
-      result.checks.folder_remembered = result.folder.remembered === true;
-      result.checks.folder_after_relaunch = usable(result.folder.after_relaunch);
-      result.checks.no_terminal = result.terminal_opens === false;
-      const {claims_before_pick, claims, chats_before_consent, asked_about_folder, page_saved, page_saved_after_relaunch, editions} = result.free_start;
-      result.checks.free_start = claims_before_pick === 0 && claims === 1 && page_saved === true;
-      result.checks.consent_before_sending = chats_before_consent === 0;
-      result.checks.no_folder_question = asked_about_folder === false;
-      result.checks.names_store_edition = editions.length > 0 && editions.every(edition => edition === 'mas');
-      result.checks.page_after_relaunch = page_saved_after_relaunch === true;
-    }
-  } catch (error) {
-    result.error = String(error?.stack ?? error);
-    spawnSync('screencapture', ['-x', path.join(evidence, 'failure.png')]);
-    // What the chat offered at that moment: controls and their state, no typed text.
-    result.controls_at_failure = await inPage(5, `const c = [...d.querySelectorAll('textarea, button, dialog[open]')].map(e =>
-      [e.tagName, (e.getAttribute('aria-label') ?? e.getAttribute('placeholder') ?? e.innerText ?? '').slice(0, 60), e.disabled === true, e.value?.length ?? 0]);
-      return c.some(e => e[0] === 'TEXTAREA') && c;`).catch(() => null);
-  } finally {
-    if (child) await stop(child);
-    for (const watch of watches) watch.close();
-    result.error_notifications = watches.flatMap(watch => watch.errors);
-    result.watched = {starts: watched, documents: watches.map(watch => watch.documents)};
-    result.checks.no_error_notification = watched === 3 && result.error_notifications.length === 0;
+  fs.mkdirSync(folder);
+  const service = await standInService(), gate = createGate(), app = packagedApp({bundle, evidence, folder, service});
+  try { await inspect(app, gate); } finally {
+    for (const watch of app.watches) watch.close();
     service.close();
     fs.rmSync(folder, {recursive: true, force: true});
     // A child that crashes does not stop the app, but macOS shows its crash window over it.
-    result.crash_reports = fs.existsSync(CRASH_REPORTS) ? fs.readdirSync(CRASH_REPORTS).filter(n => n.startsWith('HypeProof Studio')) : [];
-    result.checks.no_crash_report = result.crash_reports.length === 0;
-    for (const name of result.crash_reports) fs.copyFileSync(path.join(CRASH_REPORTS, name), path.join(evidence, name));
-    const log = spawnSync('log', ['show', '--last', '15m', '--style', 'compact', '--predicate',
-      'sender == "Sandbox" AND eventMessage CONTAINS "HypeProof"'], {encoding: 'utf8', maxBuffer: 64 << 20});
-    const denials = {};
-    for (const line of (log.stdout ?? '').split('\n')) {
-      const hit = /deny\(\d+\) (.+)$/.exec(line);
-      if (hit) denials[hit[1]] = (denials[hit[1]] ?? 0) + 1;
-    }
-    result.sandbox_denials = denials;
-    spawnSync(LSREGISTER, ['-u', app]);
-    fs.rmSync(app, {recursive: true, force: true});
-    result.cleanup = {app_absent: !fs.existsSync(app)};
-    result.status = verdict(result, flag !== undefined);
-    fs.writeFileSync(path.join(evidence, 'smoke.json'), JSON.stringify(result, null, 2) + '\n');
-    console.log(JSON.stringify(result, null, 2));
+    for (const name of await Promise.resolve().then(() => crashReports(CRASH_REPORTS, 'HypeProof Studio')).catch(() => [])) fs.copyFileSync(path.join(CRASH_REPORTS, name), path.join(evidence, name));
+    spawnSync(LSREGISTER, ['-u', bundle], {timeout: 60_000});
+    fs.rmSync(bundle, {recursive: true, force: true});
   }
+  const result = {schema: 'hps-macos-mas-sandbox-smoke/v2', signature: 'ad-hoc', app: bundle, require_clean: flag !== undefined, ...gate.report(flag !== undefined),
+    error_notifications: app.watches.flatMap(watch => watch.errors), documents_watched: app.watches.map(watch => watch.documents),
+    sandbox_denials: sandboxDenials(), cleanup: {app_absent: !exists(bundle)}};
+  fs.writeFileSync(path.join(evidence, 'smoke.json'), JSON.stringify(result, null, 2) + '\n');
+  console.log(JSON.stringify(result, null, 2));
   if (result.status !== 'PASS') process.exitCode = 1;
 }
 
