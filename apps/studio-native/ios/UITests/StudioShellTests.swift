@@ -181,7 +181,13 @@ final class StudioShellTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["기기 기록"].exists)
         app.buttons["localNotebookMenu"].tap(); app.buttons["전체 기록 내보내기"].tap()
         let closeShare = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "닫기")).firstMatch
-        XCTAssertTrue(closeShare.waitForExistence(timeout: 5)); closeShare.tap()
+        XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
+        // One tap can leave the system share sheet open; tap again until it is really gone.
+        for _ in 0..<3 where closeShare.exists {
+            if closeShare.isHittable { closeShare.tap() }
+            if closeShare.waitForNonExistence(timeout: 3) { break }
+        }
+        XCTAssertFalse(closeShare.exists, "The share sheet must be closed before the storage evidence is read.")
         XCTAssertTrue(evidence.waitForExistence(timeout: 5))
         let bytes = Data((evidence.value as? String ?? "").utf8)
         let storage = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
@@ -196,7 +202,9 @@ final class StudioShellTests: XCTestCase {
         XCTAssertEqual((exportedProject["reflection"] as? [String: String])?["audience"], pendingAudience)
         XCTAssertEqual(exportedProject["draft"] as? String, "Keep this unfinished thought")
         XCTAssertEqual((exportedProject["revisions"] as? [[String: Any]])?.count, 1)
-        app.buttons["localNotebookMenu"].tap(); app.buttons["restoreNotebookWrites"].tap()
+        app.buttons["localNotebookMenu"].tap()
+        let restoreWrites = app.buttons["restoreNotebookWrites"]
+        XCTAssertTrue(restoreWrites.waitForExistence(timeout: 5)); restoreWrites.tap()
         app.buttons["대화로 돌아가기"].tap()
         XCTAssertTrue(app.staticTexts["firstQuestion"].waitForExistence(timeout: 5))
         let accountDraft = editable("sharedInput", in: app).value as? String ?? ""
@@ -1396,6 +1404,7 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-retry-outbox", app: app)
     }
     @MainActor func testSingleExplicitRetryQueuesBehindHeldPeriodicHistoryWithoutAutomaticReplay() throws {
+        // The history fixture buttons sit in the first settings Section, so they stay on screen.
         let app = launch("retry-once", arguments: ["--hold-retry-history"]); signIn(app)
         let words = "Keep my unfinished question"
         field(app).tap(); field(app).typeText(words); app.buttons["sharedSend"].tap()
@@ -1558,6 +1567,7 @@ final class StudioJourneyTests: XCTestCase {
     @MainActor func testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords() throws {
         // Hosted accessibility traversal exceeded the 180s default; keep the existing 240s hard cap.
         executionTimeAllowance = 240
+        // The history fixture buttons sit in the first settings Section, so they stay on screen.
         let app = launch("logout-sync"); signIn(app)
         let words = "Keep my queued thought"
         field(app).tap(); field(app).typeText(words)
@@ -1590,8 +1600,10 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(holdResult, .completed, "Logout must overlap one genuinely held history response.")
         // Ordinary Send creates the durable local request during the held GET.
         // Logout must consume its scheduler intent without erasing those words.
-        app.buttons["sharedSend"].tap()
-        XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 5))
+        // The button is enabled only once the draft is registered and the conversation is ready.
+        enabled(app.buttons["sharedSend"]); app.buttons["sharedSend"].tap()
+        // The sent bubble is read aloud as "내 메시지. <words>".
+        XCTAssertTrue(app.staticTexts["내 메시지. " + words].waitForExistence(timeout: 5))
         let requestID = try XCTUnwrap(diagnostic("nativeJourneyPendingRequestID", in: app).value as? String)
         XCTAssertFalse(requestID.isEmpty)
         app.buttons["conversationSettings"].tap()
@@ -1627,13 +1639,13 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(loggedOut["submitted_ids"] as? [String], [])
         app.terminate(); app.launch(); signIn(app)
         XCTAssertEqual(try trace(app)["history_account"] as? Int, 2)
-        XCTAssertFalse(app.staticTexts[words].exists)
+        XCTAssertFalse(app.staticTexts["내 메시지. " + words].exists)
         XCTAssertFalse((field(app).value as? String ?? "").contains(words))
         // A second explicit logout returns the fixture to account 1. Its actual
         // disk cache must retain the same local ID without sending it on login.
         app.buttons["conversationSettings"].tap(); enabled(app.buttons["로그아웃"]); app.buttons["로그아웃"].tap()
         signIn(app)
-        XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["내 메시지. " + words].waitForExistence(timeout: 5))
         XCTAssertEqual(diagnostic("nativeJourneyPendingRequestID", in: app).value as? String, requestID)
         let restored = try trace(app)
         XCTAssertEqual(restored["history_account"] as? Int, 1)
@@ -2061,6 +2073,7 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-cancel-first-thought", app: app)
     }
     @MainActor func testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice() throws {
+        // The history fixture buttons sit in the first settings Section, so they stay on screen.
         let app = launch("draft-collision", arguments: ["--hold-guest-history"])
         let input = field(app); input.tap(); input.typeText("My thought before login")
         signIn(app)
