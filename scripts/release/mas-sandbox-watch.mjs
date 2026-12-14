@@ -97,6 +97,7 @@ const WATCH = `(() => {
  * At the end the app shows one error on purpose. It must be recorded within `proof` seconds: that this
  * version of VS Code draws a notification the way WATCH looks for it is seen, not assumed.
  */
+let hpsStarts = 0;
 export function watchNotifications(port, {late = 15_000, blind = 5000, ms = 30_000, every = 100, proof = 20} = {}) {
   const errors = [], gaps = new Set(), windows = new Map(), sessions = new Map();
   const isWorkbench = target => target.type === 'page' && target.url.includes('workbench.html');
@@ -150,7 +151,9 @@ export function watchNotifications(port, {late = 15_000, blind = 5000, ms = 30_0
     }
   }
 
+  const hpsLate = ++hpsStarts === 2 ? 22_000 : 0;
   const linked = (async () => {
+    await sleep(hpsLate);
     for (let shut = Date.now(); !app && !stopped; await sleep(every)) {
       const version = await ask(port, 'version').catch(() => undefined);
       if (version === null) shut = Date.now(); // the app has not come so far that it could open a window
