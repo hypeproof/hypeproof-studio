@@ -47,7 +47,7 @@ struct SharedConversationView: View {
     private enum SettingsDestination {
         case push, experience, tendencies, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
 #if DEBUG
-        case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
+        case finishPlayback, advanceHistory, holdHistory, releaseHistory, releaseResponse, finishSecondSpeech
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError
 #endif
     }
@@ -372,9 +372,12 @@ struct SharedConversationView: View {
                 if NativeJourneyFixture.longHistory {
                     settingsButton("Simulate remote reply") { leaveSettings(for: .advanceHistory) }.accessibilityIdentifier("nativeJourneyAdvanceHistory")
                 }
-                if NativeJourneyFixture.logoutSync || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory {
+                if NativeJourneyFixture.pendingAnswer {
+                    settingsButton("Finish held answer") { leaveSettings(for: .releaseResponse) }.accessibilityIdentifier("nativeJourneyReleaseResponse")
+                }
+                if NativeJourneyFixture.logoutSync || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
                     settingsButton("Hold next history read") { leaveSettings(for: .holdHistory) }.accessibilityIdentifier("nativeJourneyHoldHistory")
-                    if NativeJourneyFixture.logoutSync || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory {
+                    if NativeJourneyFixture.logoutSync || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
                         settingsButton("Finish held history read") { leaveSettings(for: .releaseHistory) }.accessibilityIdentifier("nativeJourneyReleaseHistory")
                     }
                 }
@@ -415,7 +418,7 @@ struct SharedConversationView: View {
         switch destination {
         case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
-        case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech,
+        case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .releaseResponse, .finishSecondSpeech,
              .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError: break
 #endif
         }
@@ -485,6 +488,7 @@ struct SharedConversationView: View {
             // The failed-draft journey observes the ordinary periodic GET.
             if !NativeJourneyFixture.accessDenied && !NativeJourneyFixture.retryHistory && !NativeJourneyFixture.guestHistory { model.refresh() }
         case .releaseHistory: NativeJourneyFixture.releaseHistory()
+        case .releaseResponse: NativeJourneyFixture.releaseResponse()
         case .finishSecondSpeech: NativeJourneyFixture.finishSecondSpeech()
 #endif
         }
@@ -610,8 +614,23 @@ struct SharedConversationView: View {
                                     .accessibilityIdentifier("sharedMessage")
                                     .accessibilityLabel("내 메시지. \(request.text)")
                             }
-                            Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.caption).foregroundStyle(.secondary)
-                            if request.status == "local" {
+                            // A locally queued Send is already in progress. Terminal
+                            // status wins over busy so the answer and spinner never overlap.
+                            let awaitingReply = model.isReflection && (
+                                (request.status == "local" && model.sendingCurrentRequest)
+                                || request.status == "pending" || request.status == "running")
+                            if awaitingReply {
+                                HStack(spacing: 10) {
+                                    ProgressView().progressViewStyle(.circular)
+                                        .frame(width: 24, height: 24)
+                                        .accessibilityLabel("답변을 기다리는 중")
+                                        .accessibilityIdentifier("sharedResponseProgress")
+                                    Text("답변을 준비하고 있어요").font(.callout).foregroundStyle(.secondary)
+                                }
+                            } else {
+                                Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if request.status == "local" && (!model.isReflection || !model.sendingCurrentRequest) {
                                 Button {
 #if DEBUG
                                     NativeJourneyFixture.recordRetry("touch")
@@ -621,6 +640,15 @@ struct SharedConversationView: View {
                                 .buttonStyle(.bordered).disabled(!model.canRetryLocalRequest).accessibilityIdentifier("sharedRetry")
                             }
                             if model.isReflection && request.status == "failed" {
+                                // A recorded failure needs a fresh explicit Send, never
+                                // replay of its terminal ID. Retry prepares the saved text.
+                                Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
+                                    Text("다시 보내기").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(!model.canRestoreFailedReflectionDraft)
+                                .accessibilityHint("입력란에 가져온 뒤 내용을 확인하고 보내 주세요.")
+                                .accessibilityIdentifier("sharedRetry")
                                 Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
                                     Text("입력란에 가져오기").frame(minHeight: 44)
                                 }
@@ -904,7 +932,7 @@ struct SharedConversationView: View {
         if NativeJourneyFixture.enabled && !ProcessInfo.processInfo.arguments.contains("--journey-no-diagnostics") {
             VStack(spacing: 0) {
                 if model.signedIn && TeamEntryFixture.pushEnabled { Button("검증 알림") { TeamEntryFixture.deliverPush() }.font(.caption2).accessibilityIdentifier("teamPushFixtureOpen") }
-                if NativeJourneyFixture.responseStop || NativeJourneyFixture.logoutSync || NativeJourneyFixture.syncRecovery || NativeJourneyFixture.periodicVoice || NativeJourneyFixture.queuedVoice || NativeJourneyFixture.pendingPush || NativeJourneyFixture.approvalPushEnabled || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory {
+                if NativeJourneyFixture.responseStop || NativeJourneyFixture.logoutSync || NativeJourneyFixture.syncRecovery || NativeJourneyFixture.periodicVoice || NativeJourneyFixture.queuedVoice || NativeJourneyFixture.pendingPush || NativeJourneyFixture.approvalPushEnabled || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
                     // Observe a genuinely in-flight transport without changing
                     // production state or occupying transcript layout.
                     TimelineView(.periodic(from: .now, by: 0.1)) { _ in

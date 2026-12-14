@@ -117,6 +117,7 @@ import UserNotifications
         if pendingPush { JourneyTransport.store.observePendingPush(busy: busy) }
     }
     static var longHistory: Bool { enabled && JourneyConfiguration.scenario == "long-history" }
+    static var pendingAnswer: Bool { enabled && JourneyConfiguration.scenario == "pending-answer" }
     static var accessDenied: Bool { enabled && JourneyConfiguration.scenario == "access-denied" }
     static var retryHistory: Bool { enabled && JourneyConfiguration.scenario == "retry-once" && ProcessInfo.processInfo.arguments.contains("--hold-retry-history") }
     static var guestHistory: Bool { enabled && JourneyConfiguration.scenario == "draft-collision" && ProcessInfo.processInfo.arguments.contains("--hold-guest-history") }
@@ -131,8 +132,9 @@ import UserNotifications
         emptyStopBoundary = ["active": active, "phase": phase]
     }
     static func advanceHistory() { if longHistory { JourneyTransport.store.advanceHistory() } }
-    static func holdNextHistory() { if logoutSync || accessDenied || retryHistory || guestHistory { JourneyTransport.store.armHistory() } }
-    static func releaseHistory() { if logoutSync || retryHistory || guestHistory { JourneyTransport.store.releaseHistory() } }
+    static func holdNextHistory() { if logoutSync || accessDenied || retryHistory || guestHistory || pendingAnswer { JourneyTransport.store.armHistory() } }
+    static func releaseHistory() { if logoutSync || retryHistory || guestHistory || pendingAnswer { JourneyTransport.store.releaseHistory() } }
+    static func releaseResponse() { if pendingAnswer { JourneyTransport.store.releasePendingAnswer() } }
     static func failedDraftRestoreAttempt(eligible: Bool) { if accessDenied { JourneyTransport.store.failedDraftRestoreAttempt(eligible: eligible) } }
     static func failedDraftHistoryApplied() { if accessDenied { JourneyTransport.store.failedDraftHistoryApplied() } }
     static func failedDraftRestored() { if accessDenied { JourneyTransport.store.failedDraftRestored() } }
@@ -288,7 +290,7 @@ private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["first-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message"].contains(scenario)
+        && ["first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
@@ -323,7 +325,7 @@ private final class JourneyTransport: URLProtocol, @unchecked Sendable {
             if try holdDesktopListIfNeeded() { return }
             if try Self.store.beginHeldResponse(request) {
                 heldResponse = true
-                waitForResponse(deadline: ProcessInfo.processInfo.systemUptime + 20)
+                waitForResponse(deadline: ProcessInfo.processInfo.systemUptime + (JourneyConfiguration.scenario == "pending-answer" ? 90 : 20))
                 return
             }
             if JourneyConfiguration.scenario == "response-stop", request.url?.path.hasSuffix("/cancel") == true {
@@ -339,8 +341,9 @@ private final class JourneyTransport: URLProtocol, @unchecked Sendable {
         // A 60s fixture clock expired on hosted runners (10-14s per AX query)
         // and let logout proceed (#4432). Hold until the explicit release; the
         // app's DEBUG-only 90s read budget, stopLoading or app teardown still
-        // end it. All other scenarios keep the 20s fixture clock.
-        let fixtureBudget: TimeInterval = JourneyConfiguration.scenario == "logout-sync" ? .infinity : 20
+        // end it. The progress journey also needs deliberate UI release (90s);
+        // all other scenarios keep the 20s fixture clock.
+        let fixtureBudget: TimeInterval = JourneyConfiguration.scenario == "logout-sync" ? .infinity : (JourneyConfiguration.scenario == "pending-answer" ? 90 : 20)
         waitForSpeech(deadline: ProcessInfo.processInfo.systemUptime + fixtureBudget)
     }
     private func holdDesktopListIfNeeded() throws -> Bool {
@@ -384,7 +387,7 @@ private final class JourneyTransport: URLProtocol, @unchecked Sendable {
     private func waitForSpeech(deadline: TimeInterval) {
         stopLock.lock(); let cancelled = stopped; stopLock.unlock()
         guard !cancelled else { Self.store.cancelHistory(historyID); return }
-        if Self.store.historyMayFinish() { complete(historyOutcome: ["logout-sync", "access-denied", "draft-collision"].contains(JourneyConfiguration.scenario) ? .explicitRelease : .speech); return }
+        if Self.store.historyMayFinish() { complete(historyOutcome: ["logout-sync", "access-denied", "draft-collision", "pending-answer"].contains(JourneyConfiguration.scenario) ? .explicitRelease : .speech); return }
         if ProcessInfo.processInfo.systemUptime >= deadline {
             complete(historyOutcome: .timeout); return
         }
@@ -470,6 +473,7 @@ private final class JourneyStore: @unchecked Sendable {
     private var desktopListStarts = 0
     private var desktopListCancellations = 0
     private var speechDelivered = false
+    private var pendingAnswerReleases = 0
     private var historyArmed = false
     private var historyReleased = false
     private var logoutDuringHistory = 0
@@ -533,6 +537,8 @@ private final class JourneyStore: @unchecked Sendable {
             "desktop_list_cancellations": desktopListCancellations,
             "submitted_while_desktop_list_held": value.submittedWhileDesktopListHeld ?? 0,
             "speech_ended_during_history": value.speechEndedDuringHistory,
+            "pending_answer_posts": JourneyConfiguration.scenario == "pending-answer" ? value.submittedIDs.count : 0,
+            "pending_answer_releases": pendingAnswerReleases,
             "history_barrier_timeouts": historyBarrierTimeouts,
             "history_barrier_completions": historyBarrierCompletions,
             "history_barrier_cancellations": historyBarrierCancellations,
@@ -575,7 +581,7 @@ private final class JourneyStore: @unchecked Sendable {
         return true
     }
     func beginHeldResponse(_ request: URLRequest) throws -> Bool {
-        guard JourneyConfiguration.scenario.hasPrefix("response-stop"), request.httpMethod == "POST",
+        guard (JourneyConfiguration.scenario.hasPrefix("response-stop") || JourneyConfiguration.scenario == "pending-answer"), request.httpMethod == "POST",
               request.url?.path == "/v1/me/reflection/turns" else { return false }
         let (status, _) = try respond(request)
         guard status == 202 else { throw URLError(.badServerResponse) }
@@ -596,7 +602,13 @@ private final class JourneyStore: @unchecked Sendable {
     }
     func responseMayFinish() -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return value.responseCancelled == true || (JourneyConfiguration.scenario == "response-stop-denied" && value.stopHistoryRead == true)
+        return (JourneyConfiguration.scenario == "pending-answer" && pendingAnswerReleases == 1) || value.responseCancelled == true || (JourneyConfiguration.scenario == "response-stop-denied" && value.stopHistoryRead == true)
+    }
+    func releasePendingAnswer() {
+        lock.lock(); defer { lock.unlock() }
+        guard JourneyConfiguration.scenario == "pending-answer", value.heldTurn != nil,
+              pendingAnswerReleases == 0 else { return }
+        pendingAnswerReleases = 1
     }
     func originalResponseReturned() -> Bool {
         lock.lock(); defer { lock.unlock() }; return (value.heldResponseReturns ?? 0) > 0
@@ -607,6 +619,14 @@ private final class JourneyStore: @unchecked Sendable {
     }
     func finishHeldResponse() -> (Int, [String: Any]) {
         lock.lock(); defer { save(); lock.unlock() }
+        if JourneyConfiguration.scenario == "pending-answer" {
+            // A timeout must fail, never manufacture the successful release.
+            guard pendingAnswerReleases == 1, let turn = value.heldTurn else {
+                return (599, ["error": "fixture_response_barrier_timeout"])
+            }
+            value.accepted.append(turn); value.heldTurn = nil
+            return (200, reflection(acknowledged: turn.id))
+        }
         if JourneyConfiguration.scenario == "response-stop-denied" { return (403, ["error": "reflection_access_required"]) }
         // Service refuses the late answer because the row is no longer running.
         return (404, ["error": "reflection_unavailable"])
@@ -619,6 +639,7 @@ private final class JourneyStore: @unchecked Sendable {
         // periodic read may arrive first, but must not consume its held request.
         let queuedVoice = JourneyConfiguration.scenario == "queued-voice"
             && !automaticSynchronization && value.historyReads >= 2 && value.delayedHistoryReads == 0
+        let pendingAnswer = JourneyConfiguration.scenario == "pending-answer" && historyArmed
         let logout = JourneyConfiguration.scenario == "logout-sync" && historyArmed
         let failedDraft = JourneyConfiguration.scenario == "access-denied" && historyArmed && automaticSynchronization
         let periodicVoice = JourneyConfiguration.scenario == "voice-periodic-poll"
@@ -630,8 +651,8 @@ private final class JourneyStore: @unchecked Sendable {
         let guestRestore = JourneyConfiguration.scenario == "draft-collision"
             && ProcessInfo.processInfo.arguments.contains("--hold-guest-history")
             && historyArmed && automaticSynchronization
-        guard queuedVoice || logout || periodicVoice || failedDraft || retry || guestRestore else { return false }
-        if logout || failedDraft || retry || guestRestore { historyArmed = false; historyReleased = false }
+        guard queuedVoice || logout || periodicVoice || failedDraft || retry || guestRestore || pendingAnswer else { return false }
+        if logout || failedDraft || retry || guestRestore || pendingAnswer { historyArmed = false; historyReleased = false }
         if periodicVoice { periodicHistoryHolds += 1 }
         activeHistoryReads.insert(id); value.delayedHistoryReads += 1
         return true
@@ -639,7 +660,7 @@ private final class JourneyStore: @unchecked Sendable {
     func historyMayFinish() -> Bool {
         lock.lock(); defer { lock.unlock() }
         if JourneyConfiguration.scenario == "voice-periodic-poll" { return secondSpeechDelivered }
-        return ["logout-sync", "access-denied", "retry-once", "draft-collision"].contains(JourneyConfiguration.scenario) ? historyReleased : speechDelivered
+        return ["logout-sync", "access-denied", "retry-once", "draft-collision", "pending-answer"].contains(JourneyConfiguration.scenario) ? historyReleased : speechDelivered
     }
     func failedDraftRestoreAttempt(eligible: Bool) {
         lock.lock(); defer { lock.unlock() }
@@ -950,7 +971,7 @@ private final class JourneyStore: @unchecked Sendable {
                 return (202, reflection())
             }
             if !activeDesktopLists.isEmpty { value.submittedWhileDesktopListHeld = (value.submittedWhileDesktopListHeld ?? 0) + 1 }
-            if JourneyConfiguration.scenario.hasPrefix("response-stop") {
+            if JourneyConfiguration.scenario.hasPrefix("response-stop") || JourneyConfiguration.scenario == "pending-answer" {
                 guard revision == 0, value.heldTurn == nil else { return (409, ["error": "reflection_changed"]) }
                 value.heldTurn = JourneyAcceptedTurn(id: id, text: text)
                 return (202, reflection())

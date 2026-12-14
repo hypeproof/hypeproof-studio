@@ -1041,9 +1041,9 @@ private struct SharedCacheFile: Codable {
         do {
             let credential = try await token()
 #if DEBUG
-            // Only the isolated logout journey holds HTTP for deliberate UI
+            // Isolated logout/progress journeys hold HTTP for deliberate UI
             // actions. Release and every other scenario retain the 25s limit.
-            let personal = try await service.reflection(credential, timeout: NativeJourneyFixture.logoutSync ? 90 : 25)
+            let personal = try await service.reflection(credential, timeout: (NativeJourneyFixture.logoutSync || NativeJourneyFixture.pendingAnswer) ? 90 : 25)
 #else
             let personal = try await service.reflection(credential)
 #endif
