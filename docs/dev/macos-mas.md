@@ -46,17 +46,19 @@ submission are still separate.
    The gate has no function that takes it back, and a later good look does not count against it.
 3. **Watched until the exit.** What must not show (`WATCHED`) is watched in each of the three starts until the
    process of the app has ended. Only its exit code or signal ends a watch. `FINAL` checks are made after the last exit.
-   Nothing can be on screen for more than four seconds and be missed without a gap: each page of each window and webview
-   must be watched within that time after it began, the app must say at least that often what is open, the connection to
-   it may end only that much before its process, and any other window of the app that stays open longer is a gap,
-   because nobody looks into it.
+   There is no time in which something may be missed. The app stops each new window and webview before its first line,
+   and it goes on when the watch is in it. The connection to the app may end only when all its windows have closed and
+   its process has ended, or is being ended by macOS. Everything else is a gap, however short: a window that was open
+   before the watch, a page that was not watched from its first line, any other window of the app, because nobody knows
+   what an error looks like in it, and a connection that ends earlier. A page of the web (`http:`) is not a window of the
+   app: Studio opens each saved page for a moment in VS Code's browser, for its small picture.
 
 "There is none" needs a proof that the look was possible:
 
 | Check | Proof |
 |---|---|
-| No error notification | The app reports every window and webview, and is also asked for them ten times a second, because a busy Chromium leaves out some webviews until it is asked. Each page reports what it shows. Before each quit the check makes the app show one error, and the watch must see it. Then it opens VS Code's list of notifications, where an error is also when several came at once. The watch goes on while the app quits. |
-| No question about the folder | The same watch runs in every chat page. It writes the question down first and then answers it, to see the rest. It must have seen the message box of the chat in both starts with a folder. The app can take the question away by itself, so a chat page that was watched late is a gap too. |
+| No error notification | Each page reports what it shows, from its first line. VS Code numbers its windows from 1 on, so the number of the last one says whether a window came and went before the watch. Before each quit the check makes the app show one error, and the watch must see it. Then it opens VS Code's list of notifications, where an error is also when several came at once. The watch goes on while the app quits. |
+| No question about the folder | The same watch runs in every chat page. It writes the question down first and then answers it, to see the rest. It must have seen the message box of the chat in both starts with a folder. The app can take the question away by itself, so a chat page that was not watched from its first line is a gap too. |
 | No terminal | The watch looks for one all the time. In the third start the keys of New Terminal must reach the window, and VS Code's own list of terminals is read then and before each quit. |
 | The app ended by itself | `Cmd+Q` ended it in each start, with exit code 0. An app that had to be stopped with a signal fails. |
 | The page after the relaunch | The second page was not there before the second message, and exactly one message and no second seat were asked for. |

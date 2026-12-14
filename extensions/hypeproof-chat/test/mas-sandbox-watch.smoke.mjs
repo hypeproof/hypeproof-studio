@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import {
-  askForTerminal, cdp, connect, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, sleep, targets, until, watchApp,
+  askForTerminal, cdp, connect, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, KINDS, processEnded, sleep, targets, until, watchApp,
 } from '../../../scripts/release/mas-sandbox-watch.mjs';
 import { createGate, WATCHED } from '../../../scripts/release/mas-sandbox-gate.mjs';
 import { AI_CONSENT_AGREE } from '../src/aiConsent.ts';
@@ -51,6 +51,30 @@ test('crash reports: "none" needs a Mac that writes reports', async (t) => {
   // The report of the app may come after the one of the small program.
   setTimeout(() => writeFileSync(join(dir, 'HypeProof Studio-2026.ips'), ''), 250);
   assert.deepEqual(await crashesOf(dir, 'HypeProof Studio', { ...options, crash }), ['HypeProof Studio-2026.ips']);
+});
+
+test('which pages are Studio\'s, by the addresses of the packaged app', () => {
+  const kindOf = (url) => Object.keys(KINDS).filter((kind) => KINDS[kind](url));
+  const files = 'vscode-file://vscode-app/Applications/HypeProof%20Studio.app/Contents/Resources/app/out/vs';
+  assert.deepEqual(kindOf(`${files}/code/electron-browser/workbench/workbench.html`), ['window']);
+  assert.deepEqual(kindOf('vscode-webview://0k34/index.html?id=1&parentId=1'), ['webview']);
+  assert.deepEqual(kindOf('http://127.0.0.1:49254/index.html'), ['web']);
+  assert.deepEqual(kindOf('https://example.test/'), ['web']);
+  for (const url of [`${files}/sessions/electron-browser/sessions.html`, `${files}/workbench/contrib/processes/electron-browser/processExplorer.html`, 'file:///tmp/a.html', 'data:text/html,a', 'about:blank', '']) assert.deepEqual(kindOf(url), [], url);
+});
+
+test('a process has ended when it is gone, or when only its entry is left; a question without an answer is not an end', async (t) => {
+  // The shell becomes `sleep`, which never asks how its child has ended.
+  const parent = spawn('/bin/sh', ['-c', 'sleep 0.2 & echo $!; exec sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => parent.kill());
+  const child = Number(await new Promise((r) => parent.stdout.once('data', r)));
+  assert.equal(processEnded(child), false); assert.equal(processEnded(parent.pid), false);
+  await sleep(500);
+  process.kill(child, 0); // control: the system still has an entry for it
+  assert.equal(processEnded(child), true);
+  parent.kill(); await new Promise((r) => parent.once('exit', r));
+  assert.equal(processEnded(parent.pid), true);
+  assert.throws(() => processEnded('nobody'), /ps did not answer/);
 });
 
 test('the folder, asked in a Node process: an answer, the code of a refusal, or an error', { skip: isRoot && 'root' }, async (t) => {
@@ -120,37 +144,62 @@ if (!bin) {
     const terminal = (ms) => { const x = document.createElement('div'); x.className = 'terminal-wrapper'; document.body.append(x); setTimeout(() => x.remove(), ms); };`;
   const chat = `<textarea></textarea><script>const ask = (ms) => { const b = document.createElement('button'); b.dataset.folderFull = '';
       b.onclick = () => { top.answered = true; b.remove(); }; document.body.append(b); if (ms) setTimeout(() => b.remove(), ms); };</` + 'script>';
+  let made = 0; // the app numbers its windows
   const pages = await listen(async (request, response) => {
     const { pathname: path, searchParams } = new URL(request.url, 'http://x');
     response.setHeader('content-type', 'text/html');
-    if (path === '/fake.html') await sleep(200); // the frame is empty for a moment, and then keeps its window for this page
+    // The frame is empty for a moment, and then keeps its window for this page. Electron serves it with other bytes before it.
+    if (path === '/fake.html') { await sleep(200); return response.end('{"of": "another page"}<!doctype html><body></body>'); }
     if (path === '/webview.html') {
       return response.end(`<!doctype html><meta charset="utf-8"><body><script>
         const frame = document.createElement('iframe'); frame.id = 'pending-frame'; frame.src = '/fake.html';
-        frame.onload = () => { frame.onload = null; const d = frame.contentDocument; d.open(); d.write(${JSON.stringify(searchParams.has('empty') ? '<p>' : chat).replace('</script>', '<\\/script>')}); d.close(); frame.id = 'active-frame'; window.ready = true; };
-        document.body.append(frame); const ask = (ms) => frame.contentWindow.eval('ask')(ms);</script>`);
+        document.body.append(frame);
+        frame.contentWindow.addEventListener('DOMContentLoaded', (e) => setTimeout(() => {
+          const d = e.target; d.open(); d.write(${JSON.stringify(searchParams.has('empty') ? '<p>' : chat).replace('</script>', '<\\/script>')}); d.close(); frame.id = 'active-frame'; window.ready = true;
+        }, 0));
+        const ask = (ms) => frame.contentWindow.eval('ask')(ms);</script>`);
     }
     const inside = searchParams.get('webview'); // a webview is on another site than its window, so it has a process of its own
-    response.end(`<!doctype html><meta charset="utf-8"><body><script>${draw} window.ready = true; if (${searchParams.has('flash')}) { toast('error', 'at once', 0); Promise.resolve().then(() => { document.querySelector('.notification-list-item').remove(); unread.length = 0; }); }</script>${inside ? `<iframe src="http://localhost:${request.socket.localPort}/webview.html?${inside}"></iframe>` : ''}`);
+    response.end(`<!doctype html><meta charset="utf-8"><body><script>${draw} window.vscodeWindowId = Number(sessionStorage.number ??= ${made}); window.ready = true; if (${searchParams.has('flash')}) { toast('error', 'at once', 0); Promise.resolve().then(() => { document.querySelector('.notification-list-item').remove(); unread.length = 0; }); }</script>${inside ? `<iframe src="http://localhost:${request.socket.localPort}/webview.html?${inside}"></iframe>` : ''}`);
   });
-  const base = `http://127.0.0.1:${pages.port}`, browser = await launch(bin, 1, { args: ['--site-per-process'] }), port = browser.port;
+  const args = ['--site-per-process', '--disable-popup-blocking'];
+  const base = `http://127.0.0.1:${pages.port}`, browser = await launch(bin, 1, { args }), port = browser.port;
   after(async () => { await browser.close(); pages.close(); });
+  /** A connection to a browser without a window, as the app is before it starts. The browser stays. */
+  async function emptyOne(port) {
+    const link = await connect(await (await fetch(`http://127.0.0.1:${port}/json/version`)).json());
+    const pages = async () => (await link.send('Target.getTargets')).targetInfos.filter(({ type, url }) => type === 'page' && !url.startsWith('chrome'));
+    for (const { targetId } of await pages()) await link.send('Target.closeTarget', { targetId });
+    await sleep(500); // Chrome has pages of its own, which are empty at first
+    assert.ok(await until(10, async () => !(await pages()).length, 50));
+    return link;
+  }
+  const root = await emptyOne(port);
   const kinds = {
-    window: (target) => target.type === 'page' && target.url.includes('workbench.html'),
-    webview: (target) => target.url.includes('/webview.html'),
-    other: (target) => target.type === 'page' && target.url.startsWith(base), // the browser has an empty page of its own
+    window: (url) => url.includes('/workbench.html'),
+    webview: (url) => url.includes('/webview.html') || url.includes('/fake.html'),
+    web: (url) => url.includes('/plain.html') || url.startsWith('chrome'), // Chrome has pages of its own, the app has not
   };
 
   async function close({ target }) {
-    await browser.send('Target.closeTarget', { targetId: target.id }).catch(() => {});
+    await root.send('Target.closeTarget', { targetId: target.id }).catch(() => {});
     await until(10, async () => !(await targets(port)).some((x) => x.id === target.id), 50);
   }
+  /** Opens a window as the app does it: an empty one, which then goes to its page. `early`: nobody watches yet. */
+  async function windowOf(link, port, path, early = false) {
+    if (kinds.window(path)) made++;
+    const { targetId } = await link.send('Target.createTarget', { url: 'about:blank' });
+    const target = await until(10, async () => (await targets(port)).find((x) => x.id === targetId), 10);
+    await cdp(target, async (send) => {
+      // The app stops here until the watch is in the window. The binding is the sign of it.
+      if (!early) assert.ok(await until(10, () => evaluate(send, 'typeof hpsSmokeReport').then((type) => type === 'function', () => false), 10), 'a new window is watched');
+      await send('Page.navigate', { url: base + path });
+    });
+    return { ...target, url: base + path };
+  }
   // Each case gets its own windows, closed at the end.
-  async function open(t, path = '/workbench.html') {
-    const before = new Set((await targets(port)).map((target) => target.id));
-    await browser.send('Target.createTarget', { url: base + path });
-    const target = await until(10, async () => (await targets(port)).find((x) => !before.has(x.id) && x.url === base + path), 50);
-    const page = { target, run: (expression) => cdp(target, (send) => evaluate(send, expression, { ms: 3000 })) };
+  async function open(t, path = '/workbench.html', early) {
+    const target = await windowOf(root, port, path, early), page = { target, run: (expression) => cdp(target, (send) => evaluate(send, expression, { ms: 3000 })) };
     t.after(() => close(page));
     await until(10, () => page.run('window.ready === true').catch(() => false), 50);
     return page;
@@ -172,37 +221,40 @@ if (!bin) {
   /** One start of the app, watched as the packaged check does it. `quit` is its end, with what happens in it. */
   async function start(t, { way, ...options } = {}) {
     way ??= await wayTo(t);
-    const gate = createGate(), w = watchApp(way.port, gate.watch(), { proof: 1, brief: 2000, kinds, ...options });
+    made = (await targets(port)).filter((target) => kinds.window(target.url)).length;
+    let ended = false;
+    const gate = createGate(), w = watchApp(way.port, gate.watch(), { proof: 1, kinds, hasEnded: () => ended, ...options });
     t.after(() => w.close());
+    await sleep(200); // the app takes longer than this until its first window
     const inWindow = async (expression) => {
-      const window = (await targets(port)).find(kinds.window);
+      const window = (await targets(port)).find((target) => kinds.window(target.url));
       if (window) await cdp(window, (send) => evaluate(send, expression, { ms: 500 }));
     };
     // What the app can be asked for.
     const app = { show: (text) => inWindow(`toast('error', ${JSON.stringify(text)}, 0)`), list: () => inWindow('list()'), terminals: async () => 0 };
     const noted = (list) => { const { observed } = gate.report(true); return Object.fromEntries(WATCHED.filter((name) => observed[name][list]).map((name) => [name, observed[name][list].map((x) => x.replace('start 1: ', ''))])); };
-    const ended = () => w.ended({ code: 0, signal: null, at: Date.now() });
     return {
-      w, way, ...app, ended, against: () => noted('against'), unknown: () => noted('unknown'), prove: (odd = {}) => w.prove({ ...app, ...odd }),
+      w, way, ...app, against: () => noted('against'), unknown: () => noted('unknown'), prove: (odd = {}) => w.prove({ ...app, ...odd }),
       over: () => gate.report(true).starts.watched_until_the_exit === 1,
       watched: (n) => until(10, () => w.seen.pages >= n, 20).then((ok) => assert.ok(ok, `${w.seen.pages} of ${n} pages`)),
+      // The process ends, and the connection with it.
+      exits: async () => { ended = true; await sleep(50); way.cut(); await sleep(50); return w.ended({ code: 0, signal: null, at: Date.now() }); },
+      async closes() { for (const target of (await targets(port)).filter((x) => x.type === 'page' && x.url.startsWith(base))) await close({ target }); await sleep(50); },
       async quit({ prove = {}, meanwhile } = {}) {
         if (prove) await w.prove({ ...app, ...prove });
         await meanwhile?.();
-        for (const target of (await targets(port)).filter(kinds.window)) await close({ target });
-        await sleep(50);
-        way.cut();
-        await sleep(50);
-        return ended();
+        await this.closes();
+        return this.exits();
       },
     };
   }
   const clean = (app) => { assert.deepEqual(app.unknown(), {}); assert.deepEqual(app.against(), {}); };
   const gap = (app, why, names = WATCHED) => {
-    assert.deepEqual(Object.keys(app.unknown()), names);
+    assert.deepEqual(Object.keys(app.unknown()), names, JSON.stringify(app.unknown()));
     for (const name of names) { const noted = app.unknown()[name].join('; '); assert.match(noted, why, `${name}: ${noted}`); }
   };
   const chatOnly = ['no_folder_question'];
+  const reload = async (page) => { await page.run('window.ready = false; location.reload()'); await until(10, () => page.run('window.ready === true').catch(() => false), 20); };
 
   test('a clean start is clean, and it is watched until the app has ended', async (t) => {
     const app = await start(t), { run } = await open(t, '/workbench.html?webview=1');
@@ -214,11 +266,11 @@ if (!bin) {
     clean(app);
     assert.equal(app.over(), true, 'the watch in the gate is ended by who watched');
     assert.equal(app.w.seen.proven, true); assert.equal(app.w.seen.inputs, 1, 'the chat is in a frame of a webview, which has a process of its own');
-    assert.equal(end.windows_closed.length, 1); assert.ok(end.windows_closed[0] >= end.connection_lost && end.connection_lost >= 0);
-    for (const kind of ['window', 'webview']) assert.ok(app.w.seen.oldest[kind] > 0 && app.w.seen.oldest[kind] < 2000, `${kind}: ${app.w.seen.oldest[kind]}`);
+    const closed = end.windows_closed.filter((ms) => ms !== null);
+    assert.equal(closed.length, 1); assert.ok(closed[0] >= end.connection_lost && end.connection_lost >= 0);
   });
 
-  test('an error is kept after it is closed and after the window reloads', async (t) => {
+  test('every page is watched from its first line, and an error is kept after it is closed and after the window reloads', async (t) => {
     const app = await start(t), { run } = await open(t, '/workbench.html?flash'), shown = "[...document.querySelectorAll('.notification-list-item')].filter(n => n.querySelector('.codicon-error')).length";
     await app.watched(1);
     await run("toast('info', 'just so you know', 0); toast('error', 'could not save the page', 150)");
@@ -230,108 +282,72 @@ if (!bin) {
     await sleep(400);
     assert.equal(await run(shown), 0);
     await app.quit();
-    // The page that was open first may have shown its error before anybody looked. The next one is watched from its first line.
-    const errors = app.against().no_error_notification;
-    assert.deepEqual(errors.slice(errors.indexOf('could not save the page')), ['could not save the page', 'at once', 'after the folder opened']);
-    assert.deepEqual(Object.keys(app.against()), ['no_error_notification']);
+    // 'at once' is gone again before the page has loaded.
+    assert.deepEqual(app.against(), { no_error_notification: ['at once', 'could not save the page', 'at once', 'after the folder opened'] });
     assert.deepEqual(app.unknown(), {});
   });
 
-  test('an error from before the watch, errors in two windows, one that is only in the list, and a terminal that shows for a moment are kept', async (t) => {
-    const first = await open(t, '/workbench.html?first');
-    await first.run("toast('error', 'early', 0)");
-    const app = await start(t), second = await open(t, '/workbench.html?second');
+  test('errors in two windows, one that is only in the list, and a terminal that shows for a moment are kept', async (t) => {
+    const app = await start(t), first = await open(t, '/workbench.html?first'), second = await open(t, '/workbench.html?second');
     await app.watched(2);
+    await first.run("toast('error', 'in the first', 0)");
     await second.run("toast('error', 'in the second', 0); terminal(30)");
     await sleep(200);
     await close(first); // by the person
     await second.run("unread.push(['error', 'too many at once'])"); // VS Code shows only the list then
     await app.quit();
-    assert.deepEqual(app.against(), { no_error_notification: ['early', 'in the second', 'too many at once'], no_terminal: ['a terminal is in the window'] });
+    assert.deepEqual(app.against(), { no_error_notification: ['in the first', 'in the second', 'too many at once'], no_terminal: ['a terminal is in the window'] });
     assert.deepEqual(app.unknown(), {});
   });
 
-  // ---- A watch that began too late, or not at all, stays known whatever happens to the window afterwards ----
+  // ---- A window that was there before the watch: that stays known whatever happens to it afterwards ----
 
-  async function late(t) {
-    const page = await open(t, '/workbench.html?late');
-    await page.run("toast('error', 'nobody saw this', 600); terminal(600)");
-    await sleep(800);
-    const app = await start(t, { brief: 500 });
-    await app.watched(1);
-    return { ...page, app };
-  }
-  const tooLate = /^the watch of a window began \d+ ms after its page/;
-  test('a late watch is a gap', async (t) => { const { app } = await late(t); await app.quit(); assert.deepEqual(app.against(), {}, 'control: nobody saw it'); gap(app, tooLate); });
-  test('a late watch is a gap also after the window reloaded', async (t) => {
-    const { app, run } = await late(t);
-    await run('location.reload()');
-    await app.watched(2);
-    await app.quit(); gap(app, tooLate);
-  });
-  test('a late watch is a gap also after another window took its place', async (t) => {
-    const { app, target } = await late(t);
-    await open(t, '/workbench.html?second');
-    await close({ target });
-    await app.watched(2);
-    await app.quit(); gap(app, tooLate);
-  });
-
-  test('a page that reloaded or closed before it could be watched is a gap', async (t) => {
-    const reloading = await open(t, '/workbench.html?reloading');
-    await reloading.run(`toast('error', 'nobody saw this', 0); ${busy(1500, 'location.reload();')}`);
-    await sleep(100);
-    const app = await start(t, { brief: 1000 });
-    await app.watched(1);
-    await app.quit(); gap(app, /before it was watched/);
-
-    const closing = await open(t, '/workbench.html?closing');
-    await closing.run(`toast('error', 'nobody saw this', 0); ${busy(2500)}`);
-    await sleep(100);
-    const app2 = await start(t, { ms: 300 });
-    await sleep(700);
-    await close(closing);
-    await open(t);
-    await app2.watched(1);
-    await app2.quit(); gap(app2, /a window was gone before it was watched/);
-  });
-
-  // Its script runs first and takes away what the watch reports with, in the next page.
-  async function keepOut(target) {
-    const other = await connect(target);
-    await other.send('Page.enable');
-    await other.send('Page.addScriptToEvaluateOnNewDocument', { source: "Object.defineProperty(window, 'hpsSmokeReport', { value: undefined })" });
-    return other;
-  }
-  const reload = async (page) => { await page.run('window.ready = false; location.reload()'); await until(10, () => page.run('window.ready === true').catch(() => false), 20); };
-  test('a page in the middle that was not watched is a gap, although the first and the last one were', async (t) => {
-    const page = await open(t), other = await keepOut(page.target), app = await start(t);
-    await app.watched(1);
-    await reload(page);
-    await page.run("toast('error', 'nobody saw this', 100)");
-    await sleep(200);
-    assert.equal(app.w.seen.pages, 1, 'control: this page has not reported in');
-    other.close();
-    await sleep(100);
-    await page.run('location.reload()');
-    await app.watched(2);
-    await app.quit(); gap(app, /^a page of a window was gone before it was watched$/);
-  });
-
-  test('a window of another kind that stays open is a gap: nobody looks into it', async (t) => {
-    for (const [stays, why] of [[0, null], [700, /^another window was open: .*\/sessions\.html$/]]) {
-      const app = await start(t, { brief: stays ? 500 : 5000 });
-      await open(t); await app.watched(1);
-      const other = await open(t, '/sessions.html');
-      await other.run("toast('error', 'in another window', 0)");
-      await sleep(stays);
-      await close(other);
+  test('a window that was open before the watch is a gap, also after it reloaded or another one took its place', async (t) => {
+    for (const then of [async () => {}, reload, async (page) => { await open(t, '/workbench.html?second'); await close(page); }]) {
+      const page = await open(t, '/workbench.html?early', true);
+      await page.run("toast('error', 'nobody saw this', 100); terminal(100)");
+      await sleep(200);
+      const app = await start(t);
+      await then(page);
       await app.quit();
-      if (why) assert.match(app.unknown().no_error_notification?.join('; '), why); else clean(app);
+      gap(app, /a window was open before it was watched/); assert.deepEqual(app.against(), {}, 'control: nobody saw it');
     }
-    const app = await start(t, { brief: 500 });
-    await open(t); await app.watched(1); await open(t, '/sessions.html'); await sleep(700);
-    await app.quit(); assert.match(app.unknown().no_error_notification?.join('; '), /another window was open/, 'also when it is open to the end');
+    const chat = await open(t, '/webview.html?early', true);
+    await chat.run('ask(100)');
+    await sleep(200);
+    const app = await start(t);
+    await reload(chat); await open(t); await app.watched(3);
+    await app.quit(); gap(app, /^a webview was open before it was watched$/, chatOnly); assert.deepEqual(app.against(), {}, 'control: nobody saw the question');
+  });
+
+  test('a window of another kind is a gap, however short: nobody knows what an error looks like in it', async (t) => {
+    const app = await start(t);
+    await open(t); await app.watched(1);
+    await close(await open(t, '/sessions.html'));
+    await app.quit(); gap(app, /^another window was open: .*\/sessions\.html$/);
+    const app2 = await start(t), page = await open(t);
+    await app2.watched(1);
+    // An empty one shows what the page that opened it draws in it.
+    await page.run("{ const empty = window.open('about:blank'); empty.document.body.append('could not save'); setTimeout(() => empty.close(), 100); }");
+    assert.ok(await until(10, async () => !(await targets(port)).some((target) => target.url === 'about:blank'), 50));
+    await app2.quit(); gap(app2, /^a window without a page$/);
+  });
+
+  test('a page from elsewhere in a window is not looked at', async (t) => {
+    const app = await start(t), page = await open(t);
+    await app.watched(1);
+    await page.run(`document.body.insertAdjacentHTML('beforeend', '<iframe src="http://localhost:${pages.port}/plain.html?flash"></iframe>')`);
+    await until(10, async () => (await targets(port)).some((target) => target.url.includes('/plain.html')), 50); await sleep(300);
+    // The app's browser opens each saved page for a moment. Nothing that a page draws is a message of the app.
+    await close(await open(t, '/plain.html?flash'));
+    await app.quit(); clean(app);
+  });
+
+  test('a chat that is not written into the empty page is a gap: it began before the page around it could look after it', async (t) => {
+    const app = await start(t), page = await open(t);
+    await page.run("{ const frame = document.createElement('iframe'); frame.src = '/webview.html?itself'; document.body.append(frame); }");
+    await app.watched(3);
+    await app.quit(); gap(app, /^a page of a webview showed something before it was watched: <html>/, chatOnly);
   });
 
   // ---- The proof before the quit ----
@@ -343,8 +359,8 @@ if (!bin) {
       // Another version of VS Code that draws it in another way.
       [{ show: (text) => page.run(`document.body.insertAdjacentHTML('beforeend', '<div class="notification-row"><div class="codicon-error"></div>${text}</div>')`) }, unseen],
       [{ show: async (text) => { await app.show(text); await sleep(200); await close(page); } }, /^there is no window to look at/],
-      [{ show: async (text) => { await app.show(text); await sleep(200); await page.run(busy(4000)); await sleep(100); } }, /^a page has lost its watch \(window: Runtime.evaluate: no answer in 500 ms\)/],
-      [{ show: async (text) => { await app.show(text); await page.run('window.__hpsSmokeWatch = false; 0'); } }, /^a page has lost its watch/],
+      [{ show: async (text) => { await app.show(text); await sleep(200); await page.run(busy(4000)); await sleep(100); } }, /^a page of a window has no watch \(Runtime.evaluate: no answer in 500 ms\)/],
+      [{ show: async (text) => { await app.show(text); await page.run('window.__hpsSmokeWatch = false; 0'); } }, /^a page of a window has no watch/],
       [{ list: async () => {} }, /^the list of notifications did not open/], [{ list: async () => { throw Error('INJECTED'); } }, /^INJECTED/],
     ]) {
       var app = await start(t, { ms: 500 }), page = await open(t);
@@ -353,7 +369,6 @@ if (!bin) {
       await close(page);
     }
     const nothing = await start(t);
-    await sleep(200);
     await nothing.quit(); gap(nothing, unseen);
   });
 
@@ -370,29 +385,31 @@ if (!bin) {
     }
   });
 
-  test('an app that does not answer, or that answers too late, is a gap', async (t) => {
+  test('an app that does not answer, or only after a window has opened, is a gap', async (t) => {
+    const answersLate = async (ms) => {
+      const way = await wayTo(t), opens = Date.now() + ms;
+      const slow = await listen(async (request, response) => {
+        if (Date.now() < opens) { response.statusCode = 500; return response.end(); }
+        response.end((await (await fetch(`http://127.0.0.1:${way.port}${request.url}`)).text()));
+      });
+      t.after(slow.close);
+      return { port: slow.port, cut: way.cut };
+    };
     const nobody = await wayTo(t); nobody.cut(); await sleep(50);
     const app = await start(t, { way: nobody });
-    await sleep(300);
     await app.quit({ prove: null }); gap(app, /; the app did not answer$/);
     await app.prove(); gap(app, /the app did not answer; the app did not answer$/);
 
-    let opens;
-    const slow = await listen(async (request, response) => {
-      if (Date.now() < opens) { response.statusCode = 500; return response.end(); }
-      response.end((await (await fetch(`http://127.0.0.1:${way.port}${request.url}`)).text()));
-    });
-    t.after(slow.close);
-    for (const [brief, why] of [[1000, /a window changed its page before it was watched/], [8000, null]]) {
-      var way = await wayTo(t);
-      opens = Date.now() + 2200;
-      const app2 = await start(t, { way: { port: slow.port, cut: way.cut }, brief }), page = await open(t);
-      await sleep(1600);
-      await reload(page); // the page that is watched is young, and what the one before it showed is not known
-      await app2.watched(1);
-      await app2.quit(); if (why) gap(app2, why); else clean(app2);
-      assert.ok(app2.w.seen.unknown_for >= 2000, 'and it is in the evidence');
-    }
+    const app2 = await start(t, { way: await answersLate(1500) });
+    await open(t, '/workbench.html', true); await sleep(1500);
+    await app2.quit(); gap(app2, /^a window was open before it was watched/);
+
+    const app3 = await start(t, { way: await answersLate(2500) });
+    const { run, target } = await open(t, '/workbench.html', true);
+    await run("toast('error', 'nobody saw this', 0)"); await close({ target });
+    await sleep(2500);
+    await open(t); await app3.watched(1);
+    await app3.quit(); gap(app3, /^the app has made 2 windows, and 1 were watched$/); assert.deepEqual(app3.against(), {}, 'control: nobody saw it');
   });
 
   // ---- After the proof, until the process has ended ----
@@ -400,65 +417,84 @@ if (!bin) {
   test('what shows while the app quits counts', async (t) => {
     const app = await start(t), page = await open(t, '/workbench.html?webview=1');
     await app.watched(3);
-    const webview = await until(10, async () => (await targets(port)).find(kinds.webview), 50);
+    const webview = await until(10, async () => (await targets(port)).find((x) => kinds.webview(x.url)), 50);
     await until(10, () => cdp(webview, (send) => evaluate(send, 'window.ready === true')).catch(() => false), 50);
     await app.quit({ async meanwhile() {
       await page.run("toast('error', 'could not save at the quit', 50); { const x = document.createElement('div'); x.className = 'integrated-terminal'; document.body.append(x); }");
       await cdp(webview, (send) => evaluate(send, 'ask(50)'));
       await sleep(150);
     } });
-    assert.deepEqual(app.against(), { no_error_notification: ['could not save at the quit'], no_folder_question: ['Studio asks what its AI may do in the folder'], no_terminal: ['a terminal is in the window'] });
+    assert.deepEqual(app.against(), { no_error_notification: ['could not save at the quit'], ...question, no_terminal: ['a terminal is in the window'] });
     assert.deepEqual(app.unknown(), {});
   });
 
-  test('a connection that is lost after the proof, while the app still runs, is a gap', async (t) => {
-    const app = await start(t, { brief: 500 }), { run } = await open(t);
-    await app.watched(1);
-    await app.prove();
-    clean(app);
-    app.way.cut();
-    await sleep(100);
-    await run("toast('error', 'nobody saw this', 100)"); // the app is alive
-    await sleep(500);
-    await app.quit({ prove: null });
-    gap(app, /^the connection to the app was lost \d+ ms before its exit$/);
-    assert.deepEqual(app.against(), {});
-  });
-
-  test('a page that comes after the proof and is not watched is a gap', async (t) => {
-    const { target, run } = await open(t), other = await keepOut(target), app = await start(t);
-    await app.watched(1);
-    await app.prove();
-    clean(app);
-    await app.quit({ prove: null, async meanwhile() { await run('location.reload()'); await sleep(300); } });
-    gap(app, /^a page of a window was gone before it was watched$/);
-    other.close();
+  // Review g64: the connection ends while the window is still there, an error shows, and the app ends right after it.
+  test('a connection that is lost after the proof is a gap, however soon the app ends after it', async (t) => {
+    const still = /the connection to the app was lost while its process still ran/;
+    for (const after of [0, 100, 2000]) {
+      const app = await start(t), { run } = await open(t);
+      await app.watched(1); await app.prove(); clean(app);
+      app.way.cut();
+      await run("toast('error', 'nobody saw this', 0)"); // the app is alive
+      await sleep(after);
+      await app.closes(); await app.exits();
+      gap(app, /^the connection to the app was lost while a window was open; the connection to the app was lost while its process still ran$/);
+      assert.deepEqual(app.against(), {}, 'control: nobody saw it');
+    }
+    // All windows have closed, but the process can still open another one.
+    const app = await start(t);
+    await open(t); await app.watched(1); await app.prove(); await app.closes();
+    app.way.cut(); await sleep(50);
+    await app.exits(); gap(app, /^the connection to the app was lost while its process still ran$/);
+    // The system ended the process while a window was open.
+    const app2 = await start(t), page = await open(t);
+    await app2.watched(1); await app2.prove();
+    await app2.exits(); gap(app2, /^the connection to the app was lost while a window was open$/);
+    await close(page);
+    // Nobody knows whether the process has ended.
+    const app3 = await start(t, { hasEnded() { throw Error('ps did not answer'); } });
+    await open(t); await app3.watched(1);
+    await app3.quit(); gap(app3, still); gap(app3, /\(ps did not answer\)/);
+    const app4 = await start(t, { hasEnded: () => undefined });
+    await open(t); await app4.watched(1);
+    await app4.quit(); gap(app4, still);
   });
 
   test('the connection ends with the process, and an exit without its time does not end the watch', async (t) => {
-    const app = await start(t, { brief: 1000 });
-    await open(t); await app.watched(1);
-    await app.prove();
+    const app = await start(t);
+    await open(t); await app.watched(1); await app.prove(); await app.closes();
     await assert.rejects(app.w.ended({ code: 0, signal: null }), /the time of the exit is not known/);
-    await assert.rejects(app.w.ended({ at: Date.now() }), /only the exit of the app ends a watch/);
     await assert.rejects(app.w.ended());
     assert.equal(app.over(), false);
-    await app.ended(); gap(app, /the connection is still open after the app/);
+    clean(app);
+    const open2 = await start(t);
+    await open(t); await open2.watched(1); await open2.prove(); await open2.closes();
+    await assert.rejects(open2.w.ended({ at: Date.now() }), /only the exit of the app ends a watch/);
+    gap(open2, /^the connection is still open after the app$/);
   });
 
   test('a real process that quits, and one that crashes: the connection ends with it', async (t) => {
     for (const end of ['Browser.close', 'Browser.crash']) {
-      const own = await launch(bin), app = await start(t, { way: { port: own.port, cut() {} } });
+      const own = await launch(bin, 1, { args });
       t.after(() => own.close());
-      await own.send('Target.createTarget', { url: `${base}/workbench.html` });
+      const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${own.port}/json/version`)).json();
+      const { processInfo } = await cdp({ webSocketDebuggerUrl }, (send) => send('SystemInfo.getProcessInfo')), pid = processInfo.find((process) => process.type === 'browser').id;
+      const link = await emptyOne(own.port);
+      const app = await start(t, { way: { port: own.port, cut() {} }, hasEnded: () => processEnded(pid) });
+      assert.equal(processEnded(pid), false);
+      made = 0;
+      const { id: targetId } = await windowOf(link, own.port, '/workbench.html');
       await app.watched(1);
-      const window = (await targets(own.port)).find(kinds.window), inWindow = (expression) => cdp(window, (send) => evaluate(send, expression));
+      const window = (await targets(own.port)).find((x) => kinds.window(x.url)), inWindow = (expression) => cdp(window, (send) => evaluate(send, expression));
+      await until(10, () => inWindow('window.ready === true').catch(() => false), 50);
       await app.prove({ show: (text) => inWindow(`toast('error', ${JSON.stringify(text)}, 0)`), list: () => inWindow('list()') });
       clean(app);
-      const { webSocketDebuggerUrl } = await (await fetch(`http://127.0.0.1:${own.port}/json/version`)).json();
+      if (end === 'Browser.close') { await link.send('Target.closeTarget', { targetId }); await sleep(100); }
       await cdp({ webSocketDebuggerUrl }, (send) => send(end, {}, 500)).catch(() => {}); // it may be gone before it answers
-      await until(10, async () => !(await targets(own.port).catch(() => [1])).length, 50);
-      await app.ended(); clean(app);
+      await until(10, () => processEnded(pid), 20);
+      await app.exits();
+      assert.equal(processEnded(pid), true);
+      if (end === 'Browser.crash') gap(app, /the connection to the app was lost while a window was open/); else assert.deepEqual(app.against(), {});
     }
   });
 
@@ -481,65 +517,19 @@ if (!bin) {
   });
 
   test('a question that shows for a moment, or just before the connection is lost, is kept', async (t) => {
-    const app = await start(t, { brief: 500 }), page = await open(t, '/webview.html?a');
+    const app = await start(t), page = await open(t, '/webview.html?a');
     await open(t); await app.watched(3);
     await page.run('ask(20)');
     await sleep(200);
     app.way.cut();
-    await sleep(600);
+    await sleep(100);
     assert.deepEqual(app.against(), question);
-    await app.quit({ prove: null });
+    await app.closes(); await app.exits();
     assert.deepEqual(app.against(), question); gap(app, /the connection to the app was lost/);
   });
 
-  test('a chat page that was watched late, or that took the place of another one, is a gap for the question', async (t) => {
-    const page = await open(t, '/webview.html?a'); await open(t);
-    await page.run('ask(600)'); // the app can take it away by itself
-    await sleep(800);
-    const app = await start(t, { brief: 500 });
-    await app.watched(3);
-    await app.quit();
-    assert.deepEqual(app.against(), {}, 'control: nobody saw the question');
-    assert.match(app.unknown().no_folder_question.join('; '), /the watch of a webview began \d+ ms after its page/);
-
-    await open(t);
-    await page.run(`ask(0); ${busy(3500, 'location.reload();')}`);
-    await sleep(100);
-    const app2 = await start(t, { brief: 1000 });
-    await app2.watched(3);
-    await app2.quit();
-    assert.deepEqual(app2.against(), {}, 'control: nobody saw the question');
-    assert.match(app2.unknown().no_folder_question?.join('; '), /a (page of a )?webview (was gone|changed its page) before it was watched/);
-  });
-
-  test('a chat page that was not watched is a gap for the question only; one that was there for a moment is not', async (t) => {
-    for (const [brief, stays, expected] of [[5000, 0, {}], [2000, 2500, { no_folder_question: ['a page of a webview was gone before it was watched'] }]]) {
-      const page = await open(t, '/webview.html?a'), other = await keepOut(page.target), app = await start(t, { brief });
-      await open(t); await app.watched(3);
-      await reload(page);
-      await page.run('ask(20)');
-      await sleep(stays);
-      await close(page); other.close();
-      await app.quit();
-      assert.deepEqual(app.against(), {}, 'control: nobody saw the question');
-      assert.deepEqual(Object.fromEntries(Object.entries(app.unknown()).map(([name, why]) => [name, [...new Set(why)]])), expected);
-    }
-  });
-
-  test('a webview that could not be watched and was closed again is a gap for the question only', async (t) => {
-    const page = await open(t, '/webview.html?a');
-    await page.run(busy(4000));
-    await sleep(100);
-    const app = await start(t, { ms: 300, brief: 2000 });
-    await open(t); await app.watched(1);
-    await sleep(2500);
-    await close(page);
-    await app.quit();
-    gap(app, /^a webview was gone before it was watched$/, chatOnly);
-  });
-
   test('a webview that comes back under the same id is watched again', async (t) => {
-    const app = await start(t), page = await open(t, '/workbench.html?webview=1'), webview = async () => (await targets(port)).find(kinds.webview);
+    const app = await start(t), page = await open(t, '/workbench.html?webview=1'), webview = async () => (await targets(port)).find((x) => kinds.webview(x.url));
     await app.watched(3);
     const { id } = await webview();
     await page.run("document.querySelector('iframe').src = '/plain.html'; 0"); // the site of the window
@@ -555,35 +545,43 @@ if (!bin) {
     assert.deepEqual(app.against(), question); assert.deepEqual(app.unknown(), {});
   });
 
-  test('a chat page that has not reported in at the proof is a gap, and one without a message box is not counted as the chat', async (t) => {
-    const page = await open(t, '/webview.html?empty'), other = await keepOut(page.target), app = await start(t, { brief: 5000 });
-    await open(t); await app.watched(3);
+  test('a chat without a message box is not counted as the chat, and one in a window is not either', async (t) => {
+    const app = await start(t), window = await open(t);
+    await open(t, '/webview.html?empty'); await app.watched(3);
+    await window.run("document.body.append(document.createElement('textarea'))"); await sleep(100);
     assert.equal(app.w.seen.inputs, 0);
-    await page.run('location.reload()');
-    await sleep(300);
-    await app.quit(); gap(app, /^a page has not reported in \(webview/);
-    other.close();
+    await app.quit(); clean(app);
   });
 
   // ---- What a browser does not do by itself ----
 
-  // A DevTools endpoint with one window, whose page is watched. The test says what it reports. `hidden` is open too, but
-  // only in the list. `trouble.silent`: it does not answer what is open. `trouble.slow`: each answer takes so many ms.
-  async function scripted(t, { refuse = {}, hidden = [], trouble = {} } = {}) {
-    const sockets = new Set(), window = { targetId: 'W', type: 'page', url: `${base}/workbench.html` };
-    let socket;
+  // A DevTools endpoint with one window W, whose page is watched. The test says what it reports. `listed` is open.
+  async function scripted(t, { refuse = {}, silent = [], waiting = true, drawn = '', number = 1, same = true } = {}) {
+    const sockets = new Set(), window = { targetId: 'W', type: 'page', url: `${base}/workbench.html` }, listed = [window], resumed = [];
+    let socket, contexts = 0;
     const frame = (body) => Buffer.concat([body.length < 126 ? Buffer.from([0x81, body.length]) : Buffer.from([0x81, 126, body.length >> 8, body.length & 255]), body]);
     const send = (message) => socket.write(frame(Buffer.from(JSON.stringify(message))));
     const event = (method, params, sessionId) => send({ method, params, sessionId });
-    const report = (kind, value, session = 'S-W') => event('Runtime.bindingCalled', { name: 'hpsSmokeReport', executionContextId: 1, payload: JSON.stringify({ kind, value }) }, session);
-    const on = async ({ id, method, params, sessionId }) => {
-      if (method === 'Target.getTargets' && trouble.slow) await sleep(trouble.slow);
-      while (method === 'Target.getTargets' && trouble.silent && !socket.destroyed) await sleep(10); // it answers later
+    const report = (kind, value, session = 'S-W', context = contexts) => event('Runtime.bindingCalled', { name: 'hpsSmokeReport', executionContextId: context, payload: JSON.stringify({ kind, value }) }, session);
+    const attach = (target, waitingForDebugger = true) => event('Target.attachedToTarget', { sessionId: `S-${target.targetId}`, targetInfo: target, waitingForDebugger });
+    // The next page of a frame. `before`: whether something showed before it was watched, or null: it is not watched.
+    const navigate = (id, url, { session = 'S-W', parentId, before = '' } = {}) => {
+      event('Page.frameNavigated', { frame: { id, parentId, url } }, session);
+      event('Runtime.executionContextCreated', { context: { id: ++contexts, auxData: { isDefault: true, frameId: id } } }, session);
+      if (before !== null) report('page', before, session);
+    };
+    const on = ({ id, method, params, sessionId }) => {
+      if (silent.includes(method)) return;
       if (refuse[method]) return send({ id, sessionId, error: { message: refuse[method] } });
-      if (method === 'Target.setDiscoverTargets') event('Target.targetCreated', { targetInfo: window });
-      if (method === 'Runtime.enable') event('Runtime.executionContextCreated', { context: { id: 1, origin: base, auxData: { isDefault: true, frameId: sessionId.slice(2) } } }, sessionId);
-      if (method === 'Runtime.evaluate' && params.expression.includes('MutationObserver')) report('page', 10, sessionId);
-      send({ id, sessionId, result: { 'Target.attachToTarget': { sessionId: `S-${params.targetId}` }, 'Target.getTargets': { targetInfos: [window, ...hidden] }, 'Runtime.evaluate': { result: { value: true } } }[method] ?? {} });
+      if (method === 'Target.attachToTarget') {
+        const targetInfo = listed.find((target) => target.targetId === params.targetId);
+        if (!targetInfo) return send({ id, error: { message: 'No target with given id found' } });
+        event('Target.attachedToTarget', { sessionId: 'S-again', targetInfo, waitingForDebugger: false });
+        return send({ id, result: { sessionId: 'S-again' } });
+      }
+      if (method === 'Target.setAutoAttach' && !sessionId) attach(waiting ? { ...window, url: '' } : window, waiting);
+      send({ id, sessionId, result: { 'Target.getTargets': { targetInfos: listed }, 'Runtime.evaluate': { result: { value: params.expression === 'window.vscodeWindowId' ? number : sessionId !== 'S-again' || same } } }[method] ?? {} });
+      if (method === 'Runtime.runIfWaitingForDebugger') { resumed.push(sessionId); if (sessionId === 'S-W') navigate('W', window.url, { before: drawn }); }
     };
     const server = createServer((request, response) => response.end(JSON.stringify({ webSocketDebuggerUrl: `ws://127.0.0.1:${server.address().port}/browser` })));
     server.on('connection', (s) => { sockets.add(s); s.on('error', () => {}); });
@@ -604,72 +602,123 @@ if (!bin) {
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
     const cut = () => { for (const s of sockets) s.destroy(); server.close(); };
     t.after(cut);
-    const app = await start(t, { way: { port: server.address().port, cut }, brief: 500 });
-    return { ...app, event, report, prove: (odd = {}) => app.prove({ show: (text) => report('error', text), list() {}, ...odd }), async end() { await sleep(50); cut(); await app.ended(); } };
+    const app = await start(t, { way: { port: server.address().port, cut }, ms: 500 });
+    const goes = (id = 'W') => { // the window closes
+      event('Target.detachedFromTarget', { sessionId: `S-${id}`, targetId: id });
+      listed.splice(listed.findIndex((target) => target.targetId === id), 1);
+      event('Target.targetDestroyed', { targetId: id });
+    };
+    return { ...app, event, report, attach, navigate, listed, resumed, goes, prove: (odd = {}) => app.prove({ show: (text) => report('error', text, 'S-W', 1), list() {}, ...odd }),
+      async end() { await sleep(50); goes(); await sleep(50); await app.exits(); } };
   }
+  const inside = { targetId: 'C', type: 'iframe', url: '' };
 
-  test('a window that the app stops reporting is a gap, and one that it never reported is found and watched', async (t) => {
+  test('a page that was not watched from its first line is a gap: gone, changed, closed, or still there at the end', async (t) => {
     const good = await scripted(t);
-    await good.watched(1); await good.prove();
-    good.event('Target.targetDestroyed', { targetId: 'W' });
-    await good.end(); clean(good);
+    await good.watched(1); await good.prove(); await good.end(); clean(good);
 
-    for (const closes of [true, false]) {
+    const gone = /^a page of a window was gone before it was watched$/, closes = () => {};
+    for (const then of [(app) => app.navigate('W', `${base}/workbench.html?next`), (app) => app.event('Page.frameDetached', { frameId: 'W' }, 'S-W'), closes]) {
       const app = await scripted(t);
       await app.watched(1); await app.prove();
-      app.event('Target.detachedFromTarget', { sessionId: 'S-W', targetId: 'W' });
-      await sleep(700);
-      if (closes) app.event('Target.targetDestroyed', { targetId: 'W' });
-      await app.end(); gap(app, /^the app stopped reporting a window that was open$/);
+      app.navigate('W', `${base}/workbench.html?unwatched`, { before: null });
+      then(app);
+      if (then !== closes) { await sleep(50); gap(app, gone); } // at once
+      await app.end(); gap(app, gone);
     }
-    // A browser that is busy does this: about one time in ten, Chromium reports the webview only when it is asked for the list.
-    const hidden = await scripted(t, { hidden: [{ targetId: 'X', type: 'iframe', url: `${base}/webview.html?hidden` }] });
-    await hidden.watched(2);
-    hidden.report('question', question.no_folder_question[0], 'S-X');
-    await hidden.prove();
-    await hidden.end(); assert.deepEqual(hidden.against(), question); assert.deepEqual(hidden.unknown(), {});
+    const stays = await scripted(t);
+    await stays.watched(1);
+    stays.navigate('W', `${base}/workbench.html?unwatched`, { before: null });
+    await stays.prove(); gap(stays, /^a page of a window has no watch/);
 
-    const refused = await scripted(t, { refuse: { 'Target.setDiscoverTargets': 'not allowed' } });
-    await sleep(200);
-    refused.event('Target.targetCreated', { targetInfo: { targetId: 'W', type: 'page', url: `${base}/workbench.html` } });
-    await refused.watched(1); await refused.prove();
-    await refused.end(); gap(refused, /^the windows are not known \(not allowed\)$/);
+    const drawn = await scripted(t, { drawn: 'an error' });
+    await drawn.watched(1); await drawn.prove(); await drawn.end(); gap(drawn, /^a page of a window showed something before it was watched: an error$/);
+    const unnumbered = await scripted(t, { number: null });
+    await unnumbered.watched(1); await unnumbered.prove(); await unnumbered.end(); gap(unnumbered, /^the number of a window is not known \(null\)$/);
+    const early = await scripted(t, { waiting: false });
+    await early.watched(1); await early.prove(); await early.end(); gap(early, /^a window was open before it was watched$/);
   });
 
-  test('an app that does not say for a while what is open is a gap, also just before its end', async (t) => {
-    for (const [silent, why] of [[200, null], [800, /^what was open is not known for \d{3,4} ms(; what was open is not known for \d{3,4} ms)*$/]]) for (const atTheEnd of [false, true]) {
-      const trouble = {}, app = await scripted(t, { trouble });
-      await app.watched(1); await app.prove(); await sleep(150);
-      trouble.silent = true;
-      await sleep(silent);
-      trouble.silent = atTheEnd;
-      if (!atTheEnd) await sleep(150);
-      await app.end(); if (why) gap(app, why); else clean(app);
-      if (why) assert.ok(app.w.seen.unknown_for >= 800, 'and it is in the evidence');
+  test('a chat page that was not watched from its first line is a gap for the question only', async (t) => {
+    const url = 'http://localhost/webview.html', session = 'S-C';
+    for (const [page, why] of [[{ before: null }, /^a page of a webview was gone before it was watched$/], [{ before: 'a question' }, /^a page of a webview showed something before it was watched: a question$/], [{}, null]]) {
+      const app = await scripted(t);
+      await app.watched(1);
+      app.listed.push({ ...inside, url }); app.attach(inside); app.navigate('C', url, { session, ...page });
+      await sleep(50); app.goes('C');
+      await app.prove(); await app.end();
+      if (why) gap(app, why, chatOnly); else clean(app);
     }
-    // An answer may be as old as its question: what opens just after one, and closes just before the next, is in neither.
-    const trouble = {}, slow = await scripted(t, { trouble });
-    await slow.watched(1); await slow.prove(); clean(slow);
-    trouble.slow = 350;
-    await sleep(1000);
-    trouble.slow = 0;
-    await slow.end(); gap(slow, /^what was open is not known for \d{3} ms/);
   });
 
-  test('a page that was not watched when the connection ended is a gap', async (t) => {
-    const app = await scripted(t);
-    await app.watched(1); await app.prove();
-    app.event('Runtime.executionContextsCleared', {}, 'S-W');
-    app.event('Runtime.executionContextCreated', { context: { id: 2, origin: base, auxData: { isDefault: true, frameId: 'W' } } }, 'S-W'); // it never reports in
-    await sleep(50);
-    clean(app);
-    await app.end(); gap(app, /^a page of a window was gone before it was watched$/);
+  test('a window that the app stops reporting, one that it never reported, and one that cannot be watched are gaps', async (t) => {
+    const detached = await scripted(t);
+    await detached.watched(1); await detached.prove();
+    detached.event('Target.detachedFromTarget', { sessionId: 'S-W', targetId: 'W' });
+    await detached.end(); gap(detached, /^the app stopped reporting a window that was open$/);
+
+    // The frame of a webview has another page. For a moment that page answers under the id of the webview.
+    for (const [same, names] of [[false, null], [true, /^the app stopped reporting a webview that was open$/]]) {
+      const app = await scripted(t, { same });
+      await app.watched(1); app.listed.push({ ...inside, url: 'http://localhost/webview.html' }); app.attach(inside); app.navigate('C', 'http://localhost/webview.html', { session: 'S-C' });
+      await app.watched(2); app.event('Target.detachedFromTarget', { sessionId: 'S-C', targetId: 'C' });
+      await sleep(200); app.listed.pop(); app.event('Target.targetDestroyed', { targetId: 'C' });
+      await app.prove(); await app.end();
+      if (names) gap(app, names, chatOnly); else clean(app);
+    }
+
+    const lost = await scripted(t); // it says that it stops, and not that the window has closed
+    await lost.watched(1); await lost.prove();
+    lost.listed.length = 0; lost.event('Target.detachedFromTarget', { sessionId: 'S-W', targetId: 'W' });
+    await sleep(50); await lost.exits(); gap(lost, /^the app stopped reporting a window that was open; the connection to the app was lost while a window was open$/);
+
+    for (const [target, names] of [[{ targetId: 'X', type: 'page', url: `${base}/sessions.html` }, /^a window that nobody looks into$/], [{ ...inside, url: 'http://localhost/webview.html' }, /^a webview that nobody looks into$/]]) {
+      const hidden = await scripted(t);
+      await hidden.watched(1); hidden.listed.push(target);
+      await hidden.prove(); gap(hidden, names);
+    }
+    for (const method of ['Target.setDiscoverTargets', 'Target.setAutoAttach']) {
+      const refused = await scripted(t, { refuse: { [method]: 'not allowed' } });
+      await refused.prove(); gap(refused, /^the windows are not known \(not allowed\)/);
+    }
+    for (const method of ['Page.enable', 'Runtime.enable', 'Runtime.addBinding', 'Page.addScriptToEvaluateOnNewDocument', 'Target.setAutoAttach', 'Runtime.runIfWaitingForDebugger']) {
+      const quiet = await scripted(t, { silent: [method] });
+      await sleep(600); gap(quiet, method === 'Target.setAutoAttach' ? /^the windows are not known \(Target.setAutoAttach: no answer in 500 ms\)/ : new RegExp(`^a window could not be watched \\(${method}: no answer in 500 ms\\)$`));
+    }
+  });
+
+  test('a page is not left standing: a worker goes on too, and a page from elsewhere is not looked at', async (t) => {
+    const app = await scripted(t), elsewhere = { targetId: 'E', type: 'iframe', url: '' };
+    await app.watched(1);
+    app.attach({ targetId: 'K', type: 'worker', url: 'blob:' }); app.listed.push(elsewhere); app.attach(elsewhere);
+    app.navigate('E', 'http://example.test/', { session: 'S-E' });
+    app.report('error', 'of a page that a learner made', 'S-E'); app.report('question', 'x', 'S-E'); app.report('terminal', 'x', 'S-E');
+    await sleep(100);
+    assert.deepEqual(app.resumed, ['S-W', 'S-K', 'S-E']);
+    app.goes('E');
+    // The app's browser, as the real app reports it: a page that never says that it has come. And then one under the same
+    // id that closes at once.
+    for (const url of ['http://example.test/plain.html', '']) {
+      const browser = { targetId: 'B', type: 'page', url: '', canAccessOpener: false };
+      app.listed.push(browser); app.attach(browser);
+      app.event('Target.targetInfoChanged', { targetInfo: { ...browser, url } });
+      if (url) app.report('error', 'of a page that a learner made', 'S-B');
+      await sleep(50); app.goes('B');
+    }
+    await app.prove(); await app.end(); clean(app);
+    for (const opener of [{ canAccessOpener: true }, {}]) { // or the app does not say
+      const drawn = await scripted(t);
+      await drawn.watched(1);
+      const empty = { targetId: 'N', type: 'page', url: '', ...opener };
+      drawn.listed.push(empty); drawn.attach(empty); await sleep(50); drawn.goes('N');
+      await drawn.prove(); await drawn.end(); gap(drawn, /^a window without a page$/);
+    }
   });
 
   // ---- The terminal ----
 
   test('asking for a terminal: the presses and the terminals, or not known because the keys or the window did not answer', async (t) => {
-    const page = await open(t), inWorkbench = (calls) => cdp(page.target, calls), none = async () => 0;
+    const page = await open(t, '/workbench.html', true), inWorkbench = (calls) => cdp(page.target, calls), none = async () => 0;
     const press = (init = "key: '~'", more = '') => () => page.run(`dispatchEvent(new KeyboardEvent('keydown', { ${init}, ctrlKey: true, shiftKey: true })); ${more}`);
     assert.deepEqual(await askForTerminal(inWorkbench, press(), none, 100), { keys: 1, terminals: 0 });
     assert.equal((await askForTerminal(inWorkbench, press(), async () => 1, 100)).terminals, 1);
