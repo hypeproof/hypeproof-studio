@@ -282,6 +282,32 @@ export async function inNode(ports, expression, {seconds = 60, ms} = {}) {
   return cdp(host, send => evaluate(send, expression, {ms}));
 }
 
+/**
+ * What a Node process of the app, and a program that it starts, can do in a folder: 'ok', or the error code of a
+ * refusal. 'EPERM' is the sandbox. A program that did not run, or failed for another reason, throws.
+ */
+export const folderAccess = (ports, folder, name, options) => inNode(ports, `(() => {
+  const fs = process.getBuiltinModule('fs'), {spawnSync} = process.getBuiltinModule('child_process');
+  const folder = ${JSON.stringify(folder)}, file = folder + '/' + ${JSON.stringify(name)};
+  const attempt = work => { try { return work(); } catch (error) { if (error.code && error.syscall) return error.code; throw error; } };
+  const list = attempt(() => { fs.readdirSync(folder); return 'ok'; });
+  const write = attempt(() => { fs.writeFileSync(file, 'written'); return fs.readFileSync(file, 'utf8') === 'written' ? 'ok' : 'lost'; });
+  const ls = spawnSync('/bin/ls', [folder], {encoding: 'utf8', env: {LC_ALL: 'C'}, timeout: 20000});
+  const child = ls.status === 0 ? 'ok' : ls.status > 0 && ls.stderr.includes('Operation not permitted') ? 'EPERM' : undefined;
+  if (!child) throw Error('ls did not answer: ' + (ls.error ?? ls.signal ?? ls.stderr));
+  return {list, write, child};
+})()`, options);
+
+/** Whether the app stored its access to a folder below its own data folder `root`. macOS lets only the app look there. */
+export const folderRemembered = (ports, root, folder, options) => inNode(ports, `(() => {
+  const fs = process.getBuiltinModule('fs'), root = ${JSON.stringify(root)};
+  return fs.readdirSync(root).some(name => {
+    let stored;
+    try { stored = fs.readFileSync(root + '/' + name + '/hpsFolderAccess.json', 'utf8'); } catch (error) { if (['ENOENT', 'ENOTDIR'].includes(error.code)) return false; throw error; }
+    return JSON.parse(stored).some(f => f.path === ${JSON.stringify(folder)} && !!f.bookmark);
+  });
+})()`, options);
+
 // VS Code's API, as the extension in this file gets it.
 const API = extension => `process.getBuiltinModule('module')._load('vscode', {filename: ${JSON.stringify(extension)}}, false)`;
 
