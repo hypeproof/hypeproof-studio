@@ -311,6 +311,7 @@ async function renderCohort(scope) {
   wrap.querySelectorAll("[data-open]").forEach((btn) => {
     btn.onclick = async () => {
       const hours = parseInt(btn.closest(".row").querySelector("[data-hours]").value, 10);
+      if (live && !confirm("지금 열려 있는 세션(" + state.session.profile_id + ")이 닫히고 이 트랙의 새 세션이 열려요. 계속할까요? 학생들의 코치 대화가 잠시 중단될 수 있어요.")) return;
       btn.disabled = true; btn.textContent = "여는 중…";
       try {
         const now = new Date();
