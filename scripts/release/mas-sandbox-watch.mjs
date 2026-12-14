@@ -157,6 +157,17 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
     page.reported = true;
   }
 
+  // What is missing for every open page of it to be watched now.
+  async function unwatched(view) {
+    for (const contextId of [undefined, ...view.pages.keys()]) {
+      if (view.closed) return;
+      if (!view.pages.size || waiting(view)) return `a page has not reported in (${view.kind}${view.trouble ? `: ${view.trouble}` : ''})`;
+      if (contextId === undefined) continue;
+      const watched = await evaluate(view.send, WATCHED, {contextId}).catch(error => error.message);
+      if (watched !== true && view.pages.has(contextId) && !view.closed) return `a page has lost its watch (${view.kind}${watched ? `: ${watched}` : ''})`;
+    }
+  }
+
   function onReport(view, contextId, {kind, value}) {
     if (kind === 'error') {
       seen.errors.push(value);
@@ -262,13 +273,9 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
         for (const view of open) {
           if (!view) throw Error('a window that the app did not report');
           await view.installed;
-          if (view.closed) continue;
-          await until(proof, () => view.closed || view.pages.size && !waiting(view), 100);
-          if (!view.closed && (!view.pages.size || waiting(view))) throw Error(`a page has not reported in (${view.kind}${view.trouble ? `: ${view.trouble}` : ''})`);
-          for (const contextId of [...view.pages.keys()]) {
-            const watched = await evaluate(view.send, WATCHED, {contextId}).catch(error => { if (view.pages.has(contextId) && !view.closed) throw error; return true; });
-            if (watched !== true) throw Error(`a page has lost its watch (${view.kind})`);
-          }
+          let missing;
+          await until(proof, async () => !(missing = await unwatched(view)), 100); // a page may be changing just now
+          if (missing) throw Error(missing);
         }
         await list();
         const listed = async () => {
