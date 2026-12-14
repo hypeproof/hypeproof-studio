@@ -293,6 +293,7 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
       // In ms before the exit; null for a window that was open when the connection ended.
       return {windows_closed: all.filter(view => view.kind === 'window').map(view => view.closed ? at - view.closed : null), connection_lost: lost ? at - lost : null};
     },
+    cut() { app.close(); },
     close() { stopped = true; app?.close(); },
   };
 }
