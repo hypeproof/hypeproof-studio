@@ -54,7 +54,8 @@ const html = served.replace('<head>', '<head>' + shim);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(b, expression) {
   for (let i = 0; i < 160; i++) { if (await b.evaluate(expression)) return; await pause(50); }
-  throw new Error('Timed out: ' + expression);
+  const seen = await b.evaluate("JSON.stringify({ calls: window.__calls.slice(-6), connected: window.__connected, panel: document.querySelector('[data-chalk-connect]')?.textContent, buttons: [...document.querySelectorAll('button')].map(x => x.textContent).slice(0, 8), cohorts: document.querySelector('#cohorts')?.children.length, minter: document.querySelector('#minter')?.children.length })").catch(() => '');
+  throw new Error('Timed out: ' + expression + ' ' + seen);
 }
 async function setup(live, mode) {
   const b = await launch(bin);
@@ -130,7 +131,7 @@ async function clickOpen(b, cohort, profile, hours) {
   await b.evaluate(`(() => {
     window.__postBodies = [];
     const orig = window.fetch;
-    window.fetch = (url, opts = {}) => { if ((opts.method || 'GET') === 'POST') window.__postBodies.push(JSON.parse(opts.body)); return orig(url, opts); };
+    window.fetch = (url, opts = {}) => { if ((opts.method || 'GET') === 'POST' && opts.body) window.__postBodies.push(JSON.parse(opts.body)); return orig(url, opts); };
     const btn = document.querySelector('[data-open="${cohort}"][data-profile="${profile}"]');
     ${hours ? `btn.closest('.row').querySelector('[data-hours]').value = '${hours}';` : ''}
     btn.click();

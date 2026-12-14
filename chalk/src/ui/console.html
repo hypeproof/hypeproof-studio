@@ -223,16 +223,19 @@ async function api(path, opts, sessionChange = false) {
   return body;
 }
 
-$("load").onclick = load;
-async function load() {
+$("load").onclick = () => load();
+// keepWork: after opening or closing a session only ② is rebuilt; ③ (typed handles, CSV, issued tokens) and ④ stay.
+async function load(keepWork = false) {
   const banner = $("tokenBanner");
-  banner.innerHTML = ""; $("cohorts").innerHTML = ""; $("minter").innerHTML = "";
+  banner.innerHTML = ""; $("cohorts").innerHTML = "";
+  if (!keepWork) $("minter").innerHTML = "";
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
 
   // The connection status carries what the page used to decode from a pasted token:
   // the handle, the expiry and the scope list. The Service still checks every call.
   const conn = await (globalThis.chalkConnection?.refresh() ?? { connected: false });
   if (!conn.connected) {
+    $("minter").innerHTML = "";
     return (banner.innerHTML = '<div class="banner err">' + (conn.expired
       ? '강사 연결이 만료됐어요. 위의 ‘다시 연결’을 눌러주세요.'
       : '위의 ‘Lab 로그인으로 연결’을 눌러 강사 권한을 먼저 연결해주세요.') + '</div>');
@@ -323,7 +326,7 @@ async function renderCohort(scope) {
             ends_at: new Date(now.getTime() + hours * 3600000).toISOString(),
           }),
         }, true);
-        load();
+        load(true);
       } catch (err) {
         btn.disabled = false; btn.textContent = "이 트랙으로 세션 열기";
         alert(mapServerError(err.message));
@@ -334,7 +337,7 @@ async function renderCohort(scope) {
     btn.onclick = async () => {
       if (!confirm("지금 세션을 닫을까요? 학생들의 코치 대화가 즉시 중단됩니다.")) return;
       btn.disabled = true;
-      try { await api("/admin/cohorts/" + encodeURIComponent(btn.dataset.close) + "/session", { method: "DELETE" }, true); load(); }
+      try { await api("/admin/cohorts/" + encodeURIComponent(btn.dataset.close) + "/session", { method: "DELETE" }, true); load(true); }
       catch (err) { btn.disabled = false; alert(mapServerError(err.message)); }
     };
   });
@@ -718,6 +721,7 @@ function renderRosterImport(scope) {
 // Lab keeps the short-lived distribution credentials; Service authorizes the read.
 // This explicit lookup never reissues a token or persists student credentials in the browser.
 function renderLabTokens(scope) {
+  if ([...document.querySelectorAll('[data-lab-tokens]')].some((el) => el.dataset.labTokens === scope.cohort)) return;
   const wrap = document.createElement('fieldset');
   wrap.dataset.labTokens = scope.cohort;
   wrap.innerHTML = '<legend>④ Lab에서 발급한 학생 토큰 — ' + esc(scope.cohort) + '</legend>' +
