@@ -128,7 +128,7 @@ const isEmpty = url => ['', ':', 'about:blank'].includes(url);
  */
 export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof = 20, kinds = KINDS}) {
   const views = new Map(), all = [], asked = new Set(); // a view is a window, or a webview with a process of its own; by its session
-  const seen = {proven: false, pages: 0, inputs: 0, errors: []};
+  const seen = {proven: false, windows: 0, pages: 0, inputs: 0, errors: []}; // windows: how many the app says it has made
   const kindOf = url => Object.keys(kinds).find(kind => kinds[kind](url));
   const open = () => all.filter(view => view.closed === undefined && (view.type !== 'iframe' || kindOf(view.url)));
   const windows = () => all.filter(view => view.type !== 'iframe');
@@ -161,7 +161,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
 
   function detached(view) {
     for (const frame of [...view.pages.keys()]) left(view, frame);
-    if (view.type !== 'iframe' && isEmpty(view.url)) gate.unknown('another window was open: an empty one'); // the page that opened it can draw in it
+    if (!view.paged && (view.type !== 'iframe' || kindOf(view.url))) gap(nameOf(view), `a ${nameOf(view)} without a page`); // the page that opened an empty window can draw in it
     view.detached = true;
     // It has closed, and soon the app says so. Or it is still open, and nobody looks any more: then it still answers.
     const open = () => { if (!lost) gap(nameOf(view), `the app stopped reporting a ${nameOf(view)} that was open`); }; // lost: see onClose
@@ -211,7 +211,9 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
         view.url = url;
         if (!kind && !isEmpty(url)) gate.unknown(`another window was open: ${url}`);
       }
-      if (!isEmpty(url)) view.pages.set(id, {kind, url, watched: false});
+      if (isEmpty(url)) return;
+      view.pages.set(id, {kind, watched: false});
+      if (id === view.id) view.paged = true;
     }
   }
 
@@ -274,7 +276,6 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       // In ms before the exit; null for a window that did not close.
       return {windows_closed: windows().map(view => view.closed ? at - view.closed : null), connection_lost: lost ? at - lost : null};
     },
-    cut() { app.close(); },
     close() { stopped = true; app?.close(); },
   };
 
@@ -297,6 +298,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
         // The app numbers its windows from 1 on. So one that came and went before the app was connected is known too.
         const number = await evaluate(view.send, 'window.vscodeWindowId').catch(error => error.message);
         if (!Number.isInteger(number)) return `the number of a window is not known (${number})`;
+        seen.windows = Math.max(seen.windows, number);
         if (number > windows().length) return `the app has made ${number} windows, and ${windows().length} were watched`;
       }
     }
