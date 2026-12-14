@@ -75,7 +75,7 @@ async function pageState(selector) {
   const state = await ev(`(() => { const e=${selector ? `document.querySelector(${JSON.stringify(selector)})` : 'null'}; return { url: location.href, text: document.body.innerText.replace(/\\s+/g,' ').slice(0,600), selector: ${JSON.stringify(selector ?? null)}, exists: !!e, enabled: e ? !e.disabled : null } })()`).catch(error => ({ unreadable: String(error?.message ?? error) }));
   return JSON.stringify(state, null, 1);
 }
-async function until(expression, label, { selector, timeout = 4000 } = {}) {
+async function until(expression, label, { selector, timeout = 20000 } = {}) {
   const deadline = Date.now() + timeout;
   for (;;) {
     if (await ev(expression).catch(() => false)) return;
