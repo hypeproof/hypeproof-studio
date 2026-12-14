@@ -258,7 +258,115 @@ async function test_tc_0132_feedback_conflict_preserves_inputs_and_offers_compar
   } finally { await b.close(); }
 }
 
-for (const t of [test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison]) {
+// The pause confirmation: a synthetic Service that owns one control state, read through /status and written through PUT /control.
+const CONTROL_FAKE = `(() => {
+  const inner = window.fetch;
+  window.__ctl = { paused: false, control_revision: 4 };
+  window.__statusReads = 0; window.__ctlPuts = []; window.__ctlHold = null;
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  window.fetch = async (url, opts = {}) => {
+    const u = String(url), method = opts.method || 'GET';
+    if (u.includes('/board')) return reply({ now: Date.now(), session: { session_id: 'session-demo' }, roster: { rendered: 0 }, seats: [] });
+    if (u.endsWith('/control') && method === 'PUT') {
+      const body = JSON.parse(opts.body); window.__ctlPuts.push({ url: u, body });
+      if (window.__ctlHold) await new Promise((r) => { window.__ctlHold = r; });
+      if (body.expected_control_revision !== window.__ctl.control_revision) return reply({ reason: 'revision_conflict' }, 409);
+      window.__ctl = { paused: body.paused, control_revision: window.__ctl.control_revision + 1 };
+      return reply({ control: window.__ctl });
+    }
+    if (u.endsWith('/status') && u.includes('/classroom/runs/')) {
+      window.__statusReads++;
+      return reply({
+        now: Date.now(), viewer: 'coach-demo',
+        run: { class_run_id: 'run-demo', roster_revision: 1, lesson: null, flags: { ops_observe: true, ops_distribute: false, ops_questions: false, ops_commands: true, ops_collect: false, ops_reports: false, ops_delivery: false } },
+        counts: { total: 0, runtime_ready: 0 }, seats: [], incidents: [], actions: [],
+        control: { ...window.__ctl, devices: { applied: 0, pending: 0, unknown: 0 } },
+        instructors: { viewer_role: 'owner', list: [{ instructor_id: 'coach-demo', role: 'owner' }] },
+      });
+    }
+    return inner(url, opts);
+  };
+})(); 0`;
+const CHANGED_NOTICE = '다른 강사가 먼저 바꿨습니다';
+// The notice lives in the still-open confirmation: the board redraws the side state line on every poll.
+async function assertChangedNotice(b) {
+  await until(b, `!document.getElementById('ops-pause-confirm').hidden && document.getElementById('ops-pause-impact').textContent.includes(${JSON.stringify(CHANGED_NOTICE)})`, 'the changed-first notice');
+  assert.deepEqual(await b.evaluate('window.__ctlPuts'), [], 'no request in either direction is sent');
+}
+async function readStatusOnce(b) {
+  const before = await b.evaluate('window.__statusReads');
+  await tick(b);
+  await until(b, `window.__statusReads > ${before}`, 'one more status read');
+  await sleep(150);
+}
+async function openPauseBoard(b, paused) {
+  await b.load(html, { width: 1420, height: 900 });
+  await b.evaluate(CONTROL_FAKE);
+  await b.evaluate(`window.__ctl.paused = ${paused}; 0`);
+  await until(b, `!!(window.chalkConnection && window.chalkConnection.current)`, 'the connect panel status');
+  await b.evaluate(`document.getElementById('cohort').value = 'c1'; document.getElementById('connect').requestSubmit(); 0`);
+  await until(b, `document.getElementById('status').textContent === ${JSON.stringify(OK_TEXT)}`, 'the first successful refresh');
+  for (let i = 0; i < 3 && !(await b.evaluate(`document.getElementById('ops-state').textContent.includes('run-demo')`)); i++) { await tick(b); await sleep(300); }
+  try { await until(b, `window.__statusReads > 0 && document.getElementById('ops-state').textContent.includes('run-demo')`, 'the ops board'); } catch (e) {
+    throw new Error(e.message + ' ops-state=' + await b.evaluate(`document.getElementById('ops-state').textContent + ' reads=' + window.__statusReads + ' calls=' + window.__calls.join(',')`));
+  }
+  await b.evaluate(`document.getElementById('ops-pause').click(); 0`);
+  await until(b, `!document.getElementById('ops-pause-confirm').hidden`, 'the open confirmation');
+}
+const confirmPause = (b) => b.evaluate(`document.getElementById('ops-pause-go').click(); 0`);
+
+// REQ-0227
+async function test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first() {
+  const b = await launch(bin);
+  try {
+    await openPauseBoard(b, false);
+    await b.evaluate(`window.__ctl = { paused: true, control_revision: 5 }; 0`);
+    await readStatusOnce(b);
+    await confirmPause(b);
+    await assertChangedNotice(b);
+  } finally { await b.close(); }
+}
+
+// REQ-0228
+async function test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first() {
+  const b = await launch(bin);
+  try {
+    await openPauseBoard(b, true);
+    await b.evaluate(`window.__ctl = { paused: false, control_revision: 5 }; 0`);
+    await readStatusOnce(b);
+    await confirmPause(b);
+    await assertChangedNotice(b);
+  } finally { await b.close(); }
+}
+
+// REQ-0229
+async function test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision() {
+  for (const paused of [false, true]) {
+    const b = await launch(bin);
+    try {
+      await openPauseBoard(b, paused);
+      await readStatusOnce(b);
+      await b.evaluate(`document.getElementById('ops-pause-go').click(); document.getElementById('ops-pause-go').click(); 0`);
+      await until(b, `window.__ctlPuts.length >= 1 && window.__ctl.control_revision === 5`, 'the applied write');
+      await sleep(300);
+      assert.deepEqual(await b.evaluate('window.__ctlPuts.map((p) => p.body)'), [{ paused: !paused, expected_control_revision: 4 }]);
+    } finally { await b.close(); }
+  }
+}
+
+// A poll that moves only the revision still must not send the opposite direction, and must not resend with the new revision.
+async function test_req_0227_revision_only_change_sends_no_request() {
+  const b = await launch(bin);
+  try {
+    await openPauseBoard(b, false);
+    await b.evaluate(`window.__ctl = { paused: false, control_revision: 5 }; 0`);
+    await readStatusOnce(b);
+    await confirmPause(b);
+    await assertChangedNotice(b);
+  } finally { await b.close(); }
+}
+
+for (const t of [test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison]) {
   await t();
   console.log('  ok  ' + t.name);
 }
