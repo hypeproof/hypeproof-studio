@@ -21,7 +21,7 @@ const served = async () => {
 };
 
 const VIEW = (granted) => ({
-  as_of: Date.now(), truncated: false, forecast: { reason: '예상 소진 3일' }, seats: [{ user_id: '학생-10', subject_key: 'k10' }],
+  as_of: window.__asOf ? window.__asOf() : Date.now(), truncated: false, forecast: { reason: '예상 소진 3일' }, seats: [{ user_id: '학생-10', subject_key: 'k10' }],
   budgets: [{
     account: { id: 'b1', kind: 'cap', scope_id: 's', paused: false, revision: 1, max_concurrent: 4 }, can_edit: true, requests: [],
     balances: [{ meter: 'requests:count', available: 90, spent: 10, held: 0, allocated: 0, overrun: 0, unresolved: 0, granted: 100 }],
@@ -35,8 +35,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // repeats). 'held-ok' / 'held-fail' reads and a 'held-ok' save wait until the test releases them (window.__heldReads /
 // window.__heldSave). 'body-network' sends the response headers and then drops the connection mid-body; 'body-timeout' sends
 // the headers and then stalls the body until the page's own 15 s timer aborts the request (shortened here to 100 ms).
-async function openPage(b, { save, reads }) {
+async function openPage(b, { save, reads, pre = '' }) {
   await b.load(await served(), { width: 1000, height: 900 });
+  if (pre) await b.evaluate(pre);
   await b.evaluate(`(() => {
     window.__calls = []; window.__heldReads = []; window.__heldSave = null;
     const reads = ${JSON.stringify(reads)}; let n = 0;
@@ -303,7 +304,110 @@ async function test_refresh_failing_after_network_error_keeps_notice_and_input(b
   assert.equal(s.reads, 2);
 }
 
+// A changed clock: Date.now moves by window.__skew; the page's stale-check timers (not the 15 s request timer) fire after 50 ms.
+const CLOCK = `(() => {
+  window.__skew = 0; const real = Date.now.bind(Date); Date.now = () => real() + window.__skew;
+  const st = window.setTimeout; window.setTimeout = (f, ms, ...a) => st(f, ms === 15000 || !(ms >= 1000) ? ms : 50, ...a);
+  window.__asOfAge = 0; window.__asOf = () => Date.now() - window.__asOfAge;
+})()`;
+const MIN = 60000;
+const STALE_TEXT = '오래된 값이에요. 새로고침해 주세요.';
+const asOfState = (b) => b.evaluate(`({ text: document.body.innerText, stale: document.body.innerText.includes(${JSON.stringify(STALE_TEXT)}),
+  asof: document.getElementById('asof-time')?.textContent ?? '', reads: window.__calls.filter((c) => c.startsWith('GET')).length })`);
+const advance = async (b, ms) => { await b.evaluate(`window.__skew += ${ms}`); await sleep(300); };
+
+// Scenario: TC-0217 the 기준 시각 shows after loading and stays when a failed save puts another notice in the status
+// TC-0217
+async function test_tc_0217_as_of_shown_and_kept_when_save_fails(b) {
+  await openPage(b, { save: 'network', reads: ['ok'], pre: CLOCK });
+  let s = await asOfState(b);
+  assert.match(s.asof, /기준 시각/);
+  const shown = s.asof;
+  await click(b, '학생 배분 추가');
+  await fill(b, '42', '3');
+  await click(b, '저장');
+  await waitFor(b, `/저장 여부를 확인할 수 없/.test(document.getElementById('status').textContent)`, '확인 불가 안내가 표시되지 않음');
+  s = await asOfState(b);
+  assert.equal(s.asof, shown, '기준 시각 stays next to the save notice');
+}
+
+// Scenario: TC-0218 the stale notice appears as text at 30 minutes without a reload, not before, and at once for an old as_of
+// TC-0218
+async function test_tc_0218_stale_notice_after_30_minutes_not_before(b) {
+  await openPage(b, { save: 'ok', reads: ['ok'], pre: CLOCK });
+  await advance(b, 29 * MIN + 59000);
+  let s = await asOfState(b);
+  assert.equal(s.stale, false, 'not before 30 minutes');
+  await advance(b, 2000);
+  s = await asOfState(b);
+  assert.equal(s.stale, true);
+  assert.match(await b.evaluate(`document.getElementById('asof').textContent`), /기준 시각.*오래된 값이에요/s, 'next to the 기준 시각');
+  assert.equal(s.reads, 1, 'no automatic reload');
+  const old = await fresh(async (fb) => {
+    await openPage(fb, { save: 'ok', reads: ['ok'], pre: CLOCK + `;window.__asOfAge = 31 * 60000` });
+    return asOfState(fb);
+  });
+  assert.equal(old.stale, true, 'an as_of already past 30 minutes warns right after loading');
+  const edge = await fresh(async (fb) => {
+    await openPage(fb, { save: 'ok', reads: ['ok'], pre: CLOCK + `;window.__asOfAge = 30 * 60000 - 5000` });
+    return asOfState(fb);
+  });
+  assert.equal(edge.stale, false, 'just under 30 minutes does not warn');
+}
+
+// Scenario: TC-0219 a successful refresh renews the time and clears the notice; a failed read, disconnect or lost connection clears both; an older late read does not revert
+// TC-0219
+async function test_tc_0219_refresh_renews_and_failed_load_or_disconnect_clears(b) {
+  await openPage(b, { save: 'ok', reads: ['ok', 'new', 'fail'], pre: CLOCK });
+  await advance(b, 31 * MIN);
+  let s = await asOfState(b);
+  assert.equal(s.stale, true);
+  const before = s.asof;
+  await click(b, '새로고침');
+  await waitFor(b, `/295/.test(document.getElementById('overview').textContent)`, '새 현황이 표시되지 않음');
+  s = await asOfState(b);
+  assert.equal(s.stale, false, 'the notice is gone after a successful refresh');
+  assert.notEqual(s.asof, before, '기준 시각 changed');
+  await advance(b, 31 * MIN);
+  assert.equal((await asOfState(b)).stale, true, 'timer counts from the new 기준 시각');
+  await click(b, '새로고침');
+  await waitFor(b, `document.getElementById('overview').textContent === ''`, '금액이 사라지지 않음');
+  s = await asOfState(b);
+  assert.equal(s.stale, false);
+  assert.doesNotMatch(s.text, /기준 시각/);
+  await advance(b, 31 * MIN);
+  assert.equal((await asOfState(b)).stale, false, 'no notice after the amounts are gone');
+
+  await fresh(async (fb) => {
+    await openPage(fb, { save: 'ok', reads: ['ok'], pre: CLOCK });
+    await advance(fb, 31 * MIN);
+    await click(fb, '연결 해제');
+    await advance(fb, 31 * MIN);
+    const d = await asOfState(fb);
+    assert.equal(d.stale, false);
+    assert.doesNotMatch(d.text, /기준 시각/);
+  });
+
+  await fresh(async (fb) => {
+    await openPage(fb, { save: 'ok', reads: ['ok', 'held-ok', 'new'], pre: CLOCK });
+    await click(fb, '새로고침');
+    await waitFor(fb, `window.__heldReads.length === 1`, '새로고침 조회가 시작되지 않음');
+    await click(fb, '새로고침');
+    await waitFor(fb, `/295/.test(document.getElementById('overview').textContent)`, '새 현황이 표시되지 않음');
+    const fresh1 = (await asOfState(fb)).asof;
+    await advance(fb, 3000);
+    await fb.evaluate(`window.__asOfAge = 40 * 60000; window.__heldReads.shift()()`);
+    await sleep(300);
+    const late = await asOfState(fb);
+    assert.equal(late.asof, fresh1, 'a late older read does not revert 기준 시각');
+    assert.equal(late.stale, false);
+  });
+}
+
 const tests = [
+  test_tc_0217_as_of_shown_and_kept_when_save_fails,
+  test_tc_0218_stale_notice_after_30_minutes_not_before,
+  test_tc_0219_refresh_renews_and_failed_load_or_disconnect_clears,
   test_tc_0175_student_allocation_network_error_and_timeout_keep_input_and_send_once,
   test_tc_0176_existing_allocation_network_error_and_timeout_keep_input_and_send_once,
   test_tc_0177_earlier_read_succeeding_after_failed_save_keeps_notice_and_input,
