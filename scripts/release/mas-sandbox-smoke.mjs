@@ -116,7 +116,6 @@ export async function journey(app, gate, pause = sleep) {
 
   // 2. From the start page to a saved page, the way a new person goes.
   await start('the second start');
-  await step('fault: the watch is late', () => { hpsFault('early toast', 8000, hpsWorkbench, "(() => { const i = document.createElement('div'); i.className = 'notification-list-item'; const c = document.createElement('div'); c.className = 'notification-list-item-icon codicon codicon-error'; const m = document.createElement('div'); m.className = 'notification-list-item-message'; m.textContent = 'INJECTED ERROR'; i.append(c, m); document.body.append(i); setTimeout(() => i.remove(), 300); return 'shown'; })()"); return pause(32_000); });
   await step('the age question', () => app.answerAge(), 200_000);
   await step('the folder panel', () => app.folderPanel());
   await step('the panel', () => pause(3000));
@@ -261,7 +260,7 @@ function packagedApp({bundle, evidence, folder, service}) {
     exits: () => exits,
     provenErrors: () => watches.map(watch => watch.seen.proven),
     chatsWatched: () => watches.map(watch => watch.seen.inputs),
-    crashReports: () => hpsHide() || crashesOf(CRASH_REPORTS, 'HypeProof Studio', {control: 'sleep', crash: () => { spawn('/bin/sleep', ['60'], {stdio: 'ignore'}).kill('SIGSEGV'); }}),
+    crashReports: () => crashesOf(CRASH_REPORTS, 'HypeProof Studio', {control: 'sleep', crash: () => { spawn('/bin/sleep', ['60'], {stdio: 'ignore'}).kill('SIGSEGV'); }}),
 
     // In the extension host: the process in which hypeproof-chat reads and writes a learner's files.
     folderAccess: name => folderAccess(EXTENSION_HOST_PORTS, folder, name),
@@ -297,7 +296,7 @@ function packagedApp({bundle, evidence, folder, service}) {
     },
     // The names of the buttons of the question about the AI providers.
     consent: () => sheet(child, 'name of every button', names => names.includes('동의하고 보내기')),
-    agree: () => press(child, 'key code 36'), // 동의하고 보내기
+    agree: async () => { const at = await press(child, 'key code 36'); hpsFault('toast', 4000, hpsWorkbench, "(() => { const i = document.createElement('div'); i.className = 'notification-list-item'; const c = document.createElement('div'); c.className = 'notification-list-item-icon codicon codicon-error'; const m = document.createElement('div'); m.className = 'notification-list-item-message'; m.textContent = 'INJECTED ERROR'; i.append(c, m); document.body.append(i); setTimeout(() => i.remove(), 300); return 'shown'; })()"); return at; }, // 동의하고 보내기
     pageShows(answer) {
       const page = path.join(folder, 'index.html');
       return exists(page) && fs.readFileSync(page, 'utf8').includes(pageTitle(answer));
@@ -367,7 +366,6 @@ async function main() {
   if (result.status !== 'PASS') process.exitCode = 1;
 }
 
-function hpsHide() { const logs = path.join(os.homedir(), 'Library/Logs'); fs.mkdirSync(CRASH_REPORTS, {recursive: true}); fs.writeFileSync(path.join(CRASH_REPORTS, 'HypeProof Studio-INJECTED.ips'), 'injected'); fs.chmodSync(logs, 0o000); console.log('fault: a crash report is there,', logs, 'is closed');  return false; }
 async function hpsFault(name, wait, matches, expression) {
   await sleep(wait);
   let hit; for (let i = 0; i < 60 && !hit; i++) { hit = (await maybeTargets(PORT).catch(() => [])).filter(matches); if (!hit.length) { hit = undefined; await sleep(500); } }
