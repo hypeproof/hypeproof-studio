@@ -108,10 +108,12 @@ const WATCH = `(() => {
 })()`;
 
 // The pages that are Studio's: its windows, and the webviews in them, in which it draws the chat. Nobody knows what an
-// error looks like in any other window of VS Code. A page from elsewhere in a webview, as in the preview, is not Studio's.
-const KINDS = {
+// error looks like in any other window of VS Code. A page of the web is not Studio's: it is what somebody made, in the
+// preview or in the app's browser. That browser also opens each saved page for a moment, for its small picture.
+export const KINDS = {
   window: url => url.includes('workbench.html'),
   webview: url => url.startsWith('vscode-webview://'),
+  web: url => /^https?:/.test(url),
 };
 // Every new window, webview and worker is stopped before its first line, until it is told to go on.
 const STOP = {autoAttach: true, waitForDebuggerOnStart: true, flatten: true};
@@ -127,11 +129,14 @@ const isEmpty = url => ['', ':', 'about:blank'].includes(url);
  * connection that ends before all windows have closed, or while the process still runs (`hasEnded` says whether it does).
  */
 export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof = 20, kinds = KINDS}) {
-  const views = new Map(), all = [], asked = new Set(); // a view is a window, or a webview with a process of its own; by its session
+  // A view is a window, or a webview with a process of its own. It has its pages by their frame, and the frames by their
+  // script context. `opened`: another page opened it.
+  const views = new Map(), all = [], asked = new Set(); // by their session; all of them; the ids that detached() asks
   const seen = {proven: false, windows: 0, pages: 0, inputs: 0, errors: []}; // windows: how many the app says it has made
-  const kindOf = url => Object.keys(kinds).find(kind => kinds[kind](url));
-  const open = () => all.filter(view => view.closed === undefined && (view.type !== 'iframe' || kindOf(view.url)));
-  const windows = () => all.filter(view => view.type !== 'iframe');
+  const kindOf = url => ['window', 'webview'].find(kind => kinds[kind](url));
+  const isStudio = view => kindOf(view.url) || view.type !== 'iframe' && !kinds.web(view.url); // or nobody knows what it is
+  const open = () => all.filter(view => view.closed === undefined && isStudio(view));
+  const windows = () => all.filter(view => kindOf(view.url) === 'window');
   const nameOf = view => kindOf(view.url) ?? (view.type === 'iframe' ? 'webview' : 'window');
   const gap = (kind, why) => kind === 'webview' ? gate.unknown(why, ['no_folder_question']) : gate.unknown(why); // a webview can show only the question
   let app, stopped = false, lost;
@@ -143,9 +148,9 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
   };
   const contextOf = (view, frame) => [...view.contexts].findLast(([, its]) => its === frame)?.[0];
 
-  function attached({sessionId, targetInfo: {targetId: id, type, url}, waitingForDebugger}) {
+  function attached({sessionId, targetInfo: {targetId: id, type, url, canAccessOpener}, waitingForDebugger}) {
     if (asked.has(id) && !waitingForDebugger) return; // by detached()
-    const view = {id, type, url, pages: new Map(), contexts: new Map()}; // the pages by their frame, the frames by their script context
+    const view = {id, type, url, opened: canAccessOpener !== false, pages: new Map(), contexts: new Map()};
     view.send = (method, params) => app.send(method, params, ms, sessionId);
     const go = () => view.send('Runtime.runIfWaitingForDebugger');
     if (/work(er|let)$/.test(type)) return void go().catch(() => {}); // it shows nothing
@@ -161,10 +166,11 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
 
   function detached(view) {
     for (const frame of [...view.pages.keys()]) left(view, frame);
-    if (!view.paged && (view.type !== 'iframe' || kindOf(view.url))) gap(nameOf(view), `a ${nameOf(view)} without a page`); // the page that opened an empty window can draw in it
+    // An empty window shows only what the page that opened it draws in it.
+    if (!view.paged && isStudio(view) && !(isEmpty(view.url) && !view.opened)) gap(nameOf(view), `a ${nameOf(view)} without a page`);
     view.detached = true;
     // It has closed, and soon the app says so. Or it is still open, and nobody looks any more: then it still answers.
-    const open = () => { if (!lost) gap(nameOf(view), `the app stopped reporting a ${nameOf(view)} that was open`); }; // lost: see onClose
+    const open = () => { if (!lost && !all.some(other => other.id === view.id && !other.detached)) gap(nameOf(view), `the app stopped reporting a ${nameOf(view)} that was open`); }; // lost: see onClose. A webview can come back under its id.
     asked.add(view.id);
     app.send('Target.attachToTarget', {targetId: view.id, flatten: true}, ms)
       .then(({sessionId}) => app.send('Runtime.evaluate', {expression: '1'}, ms, sessionId))
@@ -180,7 +186,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       if (value !== '') gap(page.kind, `a page of a ${page.kind} showed something before it was watched: ${value}`);
       return;
     }
-    if (page && !page.kind) return; // not Studio's
+    if (page ? !page.kind : kinds.web(view.url)) return; // not Studio's
     if (kind === 'error') {
       seen.errors.push(value);
       if (value.includes(CONTROL)) seen.proven = true; else gate.against('no_error_notification', value);
@@ -192,7 +198,9 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     } else if (kind === 'input' && page?.kind === 'webview') seen.inputs++;
   }
 
+  const t0 = Date.now();
   function onEvent({method, params, sessionId}) {
+    if (/^(Target|Page.frame|Page.documentOpened|Runtime.(binding|execution)|Inspector)/.test(method)) console.log('measure', Date.now() - t0, sessionId?.slice(0, 4) ?? '----', method, JSON.stringify(params).replace(/"(uniqueId|title|browserContextId|loaderId|stack)":("[^"]*"|true|false),?/g, '').slice(0, 260));
     if (method === 'Target.attachedToTarget') return attached(params);
     if (method === 'Target.detachedFromTarget') { const view = views.get(params.sessionId); if (view) detached(view); return; }
     if (method === 'Target.targetDestroyed') { for (const view of all) if (view.id === params.targetId) view.closed ??= Date.now(); return; }
@@ -209,7 +217,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       left(view, id);
       if (view.type !== 'iframe' && !parentId) {
         view.url = url;
-        if (!kind && !isEmpty(url)) gate.unknown(`another window was open: ${url}`);
+        if (!kind && !isEmpty(url) && !kinds.web(url)) gate.unknown(`another window was open: ${url}`);
       }
       if (isEmpty(url)) return;
       view.pages.set(id, {kind, watched: false});
@@ -221,7 +229,8 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     lost = Date.now();
     for (const view of open()) gap(nameOf(view), `the connection to the app was lost while a ${nameOf(view)} was open`);
     let ended;
-    try { ended = hasEnded(); } catch (error) { ended = error.message; }
+    const t = process.hrtime.bigint(); try { console.log('measure ps', spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,stat=,lstart=,comm='], {encoding: 'utf8', maxBuffer: 1 << 26}).stdout.split('\n').filter(l => l.includes('HypeProof Studio')).map(l => l.trim().replace(/\S*Contents/, '')).join(' | '), 'took', Number(process.hrtime.bigint() - t) / 1e6); } catch (e) { console.log('measure', e.message); }
+    try { ended = hasEnded(); console.log('measure hasEnded', ended, Number(process.hrtime.bigint() - t) / 1e6); } catch (error) { ended = error.message; }
     if (ended !== true) gate.unknown(`the connection to the app was lost while its process still ran${ended ? ` (${ended})` : ''}`);
   }
 
@@ -257,7 +266,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
         if (missing) throw Error(missing);
         await list();
         const listed = async () => {
-          for (const view of open()) if (nameOf(view) === 'window' && await evaluate(view.send, LISTED).catch(() => false) === true) return true;
+          for (const view of open()) if (kindOf(view.url) === 'window' && await evaluate(view.send, LISTED).catch(() => false) === true) return true;
         };
         if (!await until(proof, listed, 100)) throw Error('the list of notifications did not open');
       } catch (error) { gate.unknown(error.message); }
@@ -285,7 +294,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       if (!/work(er|let)$/.test(type) && (type !== 'iframe' || kindOf(url)) && !all.some(view => view.id === targetId && !view.detached)) return `a ${kindOf(url) ?? 'window'} that nobody looks into`;
     }
     const views = open().filter(view => !view.detached);
-    if (!views.some(view => nameOf(view) === 'window')) return 'there is no window to look at';
+    if (!views.some(view => kindOf(view.url) === 'window')) return 'there is no window to look at';
     for (const view of views) {
       await view.installed;
       for (const [frame, page] of view.pages) {
