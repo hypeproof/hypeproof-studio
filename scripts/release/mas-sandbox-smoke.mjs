@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {createGate, STARTS} from './mas-sandbox-gate.mjs';
-import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
+import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, processEnded, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
 import {pageTitle, standInService} from './mas-stand-in-service.mjs';
 
 const ENT = path.join(import.meta.dirname, 'macos-entitlements/mas');
@@ -238,7 +238,8 @@ function packagedApp({bundle, evidence, folder, service}) {
       exits.push(exit);
       child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
       child.once('exit', (code, signal) => Object.assign(exit, {code, signal, at: Date.now()}));
-      watch = watchApp(PORT, gate);
+      const {pid} = child;
+      watch = watchApp(PORT, gate, {hasEnded: () => processEnded(pid)});
       watches.push(watch);
     },
     workbench: () => shows(t => t.url.includes('workbench.html')),
