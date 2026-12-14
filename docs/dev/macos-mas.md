@@ -24,7 +24,7 @@ come from the same source commit.
 |---|---|---|
 | 1. Source | Download the release's notarized app and check it against its signing receipt (`macos-signing-receipt.mjs`). | `prepare` job |
 | 2. Prepare | `mas-prepare.py` swaps in Electron's mas runtime and removes what MAS v1 does not ship. | `prepare` job |
-| 3. Sandbox start | `mas-sandbox-smoke.mjs` signs ad hoc with the MAS entitlements, starts the app on the clean runner and requires the workbench and the chat panel. Against a stand-in Service on the runner (`mas-stand-in-service.mjs`, no production seat, no AI cost) it then starts free the way a new person does: the age question, a folder in the real open panel, a message, the AI consent, and a page saved in that folder. It quits, starts the app again, reads and writes the folder from the extension host, gets a second page, and asks for a terminal. Keeps screenshots, the error notifications, the crash reports and the sandbox denials. `mas-sandbox-watch.mjs` records the error notifications of all three starts while they run, so one that closes again, or that a reload or a quit takes away, counts too. Every result goes through `mas-sandbox-gate.mjs`: see [What could not be checked](#what-could-not-be-checked). With `upload` set, an error notification, a crash report, a question about the empty folder just picked, a folder that is not stored or is lost after the relaunch, or a terminal fails the step; a free start that does not end in a saved page always fails it. | `prepare` job |
+| 3. Sandbox start | `mas-sandbox-smoke.mjs` signs ad hoc with the MAS entitlements, starts the app on the clean runner and requires the workbench and the chat panel. Against a stand-in Service on the runner (`mas-stand-in-service.mjs`, no production seat, no AI cost) it then starts free the way a new person does: the age question, a folder in the real open panel, a message, the AI consent, and a page saved in that folder. It quits, starts the app again, reads and writes the folder from the extension host, gets a second page, and asks for a terminal. Keeps screenshots, the error notifications, the crash reports and the sandbox denials. `mas-sandbox-watch.mjs` watches all three starts until the process of the app has ended, so an error, a question or a terminal that closes again, or that a reload or a quit takes away, counts too. Every result goes through `mas-sandbox-gate.mjs`: see [What could not be checked](#what-could-not-be-checked). With `upload` set, an error notification, a crash report, a question about the empty folder just picked, a folder that is not stored or is lost after the relaunch, or a terminal fails the step; a free start that does not end in a saved page always fails it. | `prepare` job |
 | 4. Sign | `macos-sign-mas.py` with Apple Distribution, from the bytes of step 2. | `store` job, main only, `apple-native-preview` |
 | 5. Apple | `altool --validate-app`; then `--upload-app` only when `upload` is set. An rc can be validated, never uploaded. | `store` job |
 
@@ -37,23 +37,35 @@ submission are still separate.
 
 ### What could not be checked
 
-`mas-sandbox-gate.mjs` lists the checks and is the only code that gives a result. A check passes only when the
-thing was observed in time and the observation says so. An error, no answer in time, an empty answer and a check
-that was not made show as `unknown` or `not made` in `smoke.json`, and fail the step with and without `upload`.
+`mas-sandbox-gate.mjs` lists the checks and is the only code that gives a result. Three rules:
+
+1. **Could not look = fail.** A check passes only when the thing was observed in time and the observation says so.
+   An error, no answer in time, an empty answer and a check that was not made show as `unknown` or `not made` in
+   `smoke.json`, and fail the step with and without `upload`.
+2. **Seen once = stays.** What speaks against a check, and every gap in the watch, is written down at that moment.
+   The gate has no function that takes it back, and a later good look does not count against it.
+3. **Watched until the exit.** What must not show (`WATCHED`) is watched in each of the three starts until the
+   process of the app has ended. Only its exit code or signal ends a watch. `FINAL` checks are made after the last exit.
+   Nothing can be on screen for more than four seconds and be missed without a gap: each page of each window and webview
+   must be watched within that time after it began, the app must say at least that often what is open, the connection to
+   it may end only that much before its process, and any other window of the app that stays open longer is a gap,
+   because nobody looks into it.
 
 "There is none" needs a proof that the look was possible:
 
 | Check | Proof |
 |---|---|
-| No error notification | Before each quit the check makes the app show one error, and the watch must record it. The app reports every window and page itself, and each page was watched within 15 seconds, the time VS Code keeps an error on screen. A gap stays known after a reload, a closed window or a quit. |
-| No crash report | The check crashes a `sleep` after the app has ended, and macOS must write a report for that one. |
-| No question about the folder | All chat pages could be read until the end of the wait. |
-| No terminal | The keys of New Terminal reached the window, and VS Code's own list of terminals was read. |
-| No folder before the pick | macOS refused with `EPERM`. Another error is not the sandbox. |
-| No message before the consent | The question with its agree button was on screen, and a message went out after it. |
+| No error notification | The app reports every window and webview, and is also asked for them ten times a second, because a busy Chromium leaves out some webviews until it is asked. Each page reports what it shows. Before each quit the check makes the app show one error, and the watch must see it. Then it opens VS Code's list of notifications, where an error is also when several came at once. The watch goes on while the app quits. |
+| No question about the folder | The same watch runs in every chat page. It writes the question down first and then answers it, to see the rest. It must have seen the message box of the chat in both starts with a folder. The app can take the question away by itself, so a chat page that was watched late is a gap too. |
+| No terminal | The watch looks for one all the time. In the third start the keys of New Terminal must reach the window, and VS Code's own list of terminals is read then and before each quit. |
+| The app ended by itself | `Cmd+Q` ended it in each start, with exit code 0. An app that had to be stopped with a signal fails. |
+| The page after the relaunch | The second page was not there before the second message, and exactly one message and no second seat were asked for. |
+| No crash report | The check crashes a `sleep` after the app has ended, and macOS must write a report for that one. It looks 60 seconds after the last exit, because the first report of the app took 24 seconds, and once more at the end. |
+| No folder before the pick | macOS refused with `EPERM`. Another error is not the sandbox. No seat was asked for before the key that picks the folder. |
+| No message before the consent | The question with its agree button was on screen, no message came before the key that agrees, and one came after it. |
 
 To add a check, put its name into `CHECKS` and its faults into `mas-sandbox-gate.smoke.mjs`; that test fails
-without them.
+without them. A check for something that must not be there also goes into `WATCHED` or `FINAL`.
 
 ### What `mas-prepare.py` changes
 

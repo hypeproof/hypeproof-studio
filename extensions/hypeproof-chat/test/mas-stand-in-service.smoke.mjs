@@ -34,6 +34,7 @@ test('the store app can start free, read its seat and get a page from the stand-
     await proxyChat({ proxyUrl, model: profile.model_selection.default, token, history: [], userText: 'hi', onDelta(d) { text += d; } });
     assert.match(text, /```html\n<!doctype html>/); assert.ok(text.includes(pageTitle(answer)));
   }
-  assert.equal(service.seen.claims, 1); assert.deepEqual(service.seen.chats, ['mas', 'mas'], 'each request names the store edition');
+  assert.equal(service.seen.claims.length, 1); assert.deepEqual(service.seen.chats.map((chat) => chat.edition), ['mas', 'mas'], 'each request names the store edition');
+  for (const at of [...service.seen.claims, ...service.seen.chats.map((chat) => chat.at)]) assert.ok(Math.abs(Date.now() - at) < 60_000, 'with the time it came');
   assert.equal((await fetchProfileResult({ proxyUrl, token: 'another' })).ok, false, 'control: a request without the seat is refused');
 });
