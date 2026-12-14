@@ -108,8 +108,8 @@ const KINDS = {
  * The rule: nothing can be on screen for longer than `brief` ms and be missed without a gap. So every page is watched
  * within that time after it began, every window and webview is known from the moment it is opened, and the connection to
  * the app ends at most that time before its process. VS Code shows an error for 15 seconds, and the question stays until
- * it is answered or the folder changes. In 12 starts on the CI Mac (2026-12-14) a window was watched after 0.5 s and a
- * webview after 1.1 s at the latest; `oldest` and `unknown_for` in `seen` show it for each start.
+ * it is answered or the folder changes. In 25 starts on the CI Mac (2026-12-14) a window was watched after 0.5 s and a
+ * webview after 1.2 s at the latest; `oldest` and `unknown_for` in `seen` show it for each start.
  */
 export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
   const views = new Map(), all = [], sessions = new Map(), others = new Map();
@@ -151,8 +151,7 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
   // A frame with another document in the same window: it has reported in when the watch is on that document.
   async function again(view, contextId, page) {
     gone(view, page, 'a page of a webview'); // the document before this one
-    const now = Date.now();
-    Object.assign(page, {seen: now, reported: false});
+    Object.assign(page, {seen: Date.now(), reported: false});
     if (await evaluate(view.send, `${WATCH}; ${WATCHED}`, {contextId}).catch(() => false) !== true) return;
     gone(view, page, 'a page of a webview'); // it took longer than it may
     page.reported = true;
