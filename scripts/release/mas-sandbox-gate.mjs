@@ -5,7 +5,7 @@
 // 2. What speaks against a check is written down here the moment it is seen, and nothing can take it
 //    back: there is no function for that, and a later good look does not count against it.
 // 3. What must not show (WATCHED) is watched in every start until the app has ended. Only the exit of
-//    its process ends a watch. FINAL checks are looked at after the last exit.
+//    its process ends a watch, and whoever watches must hand it in. FINAL checks are looked at after the last exit.
 //
 // No other code can set a result, so a new check cannot read "I could not look" as "nothing is there".
 // extensions/hypeproof-chat/test/mas-sandbox-gate.smoke.mjs holds each check to these rules.

@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {createGate, STARTS} from './mas-sandbox-gate.mjs';
-import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, maybeInPages, maybeTargets, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
+import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
 import {pageTitle, standInService} from './mas-stand-in-service.mjs';
 
 const ENT = path.join(import.meta.dirname, 'macos-entitlements/mas');
@@ -89,12 +89,11 @@ export async function journey(app, gate, pause = sleep) {
   const refused = access => access.list === 'EPERM' && access.write === 'EPERM' && access.child === 'EPERM';
   const usable = access => access.list === 'ok' && access.write === 'ok' && access.child === 'ok';
   const yes = saw => saw === true;
-  let watch;
-  const start = what => { watch = gate.watch(); return step(what, () => app.start(watch)); };
+  const start = what => { const watch = gate.watch(); return step(what, () => app.start(watch)); };
   // The watch goes on while the app quits. Only the exit of its process ends it.
   const quit = async what => {
-    await step(`before ${what}`, () => app.prove());
-    watch.ended(await step(what, () => app.quit()));
+    await step(`before ${what}`, () => app.prove(), 300_000);
+    await step(what, () => app.quit());
   };
   // How many came before that moment. Without the moment nobody knows.
   const before = (times, moment, what) => {
@@ -149,8 +148,13 @@ export async function journey(app, gate, pause = sleep) {
   await step('the window', () => app.workbench(), 200_000);
   await step('the chat', () => pause(20_000));
   await check('folder_after_relaunch', () => app.folderAccess('relaunched.txt'), usable, 120_000);
+  // Only the answer to this message may bring the second page, and the seat is still the one from the day before.
+  const already = await step('the page of the day before', () => app.pageShows(2)), chats = (await step('the chats', () => app.chats())).length;
   await step('a second message', () => app.send('제목을 바꿔 줘'));
-  await check('page_after_relaunch', () => app.pageSaved(2), yes, 120_000);
+  await check('page_after_relaunch', async () => {
+    const saved = await app.pageSaved(2);
+    return {already, saved, messages: (await app.chats()).length - chats, claims: (await app.claims()).length};
+  }, saw => saw.already === false && saw.saved === true && saw.messages > 0 && saw.claims === 1, 120_000);
   // What shows on its own is written down by the watch. Here somebody asks for a terminal.
   await check('no_terminal', () => app.askForTerminal(), saw => saw.keys > 0 && saw.terminals === 0, 200_000);
   await step('a picture', () => app.picture('folder-relaunched.png'));
@@ -165,14 +169,14 @@ export async function inspect(app, gate, pause = sleep) {
     await step('the evidence of the failure', () => app.atFailure()).catch(() => {});
   }
   await step('the end of the app', () => app.stop()).catch(gate.stopped);
-  // It ran until it was asked to quit, and then it quit by itself.
-  await check('main_process_alive', () => app.exits(), saw => everyStart(saw, exit => exit.asked === true && exit.code === 0));
+  // It ran until it was asked to quit the way a person does, and that ended it.
+  await check('main_process_alive', () => app.exits(), saw => everyStart(saw, exit => exit.by === 'Cmd+Q' && exit.code === 0));
   // The watch has written down each error that showed. Here it must have seen the one that was shown on purpose.
   await check('no_error_notification', () => app.provenErrors(), saw => everyStart(saw, proven => proven === true));
   // The question would be in the chat. The watch must have seen the chat in both starts with a folder.
   await check('no_folder_question', () => app.chatsWatched(), saw => everyStart(saw, Number.isInteger) && saw[1] > 0 && saw[2] > 0);
   await check('names_store_edition', () => app.chats(), saw => saw.length > 0 && saw.every(chat => chat.edition === 'mas'));
-  await check('no_crash_report', () => app.crashReports(), saw => Array.isArray(saw) && saw.length === 0);
+  await check('no_crash_report', () => app.crashReports(), saw => Array.isArray(saw) && saw.length === 0, 200_000);
 }
 
 // System Events sends real key presses to the app, so the open panel is used the way a learner does.
@@ -202,7 +206,7 @@ const inContainer = path.join(CONTAINER, 'Data/Library/Application Support');
 function packagedApp({bundle, evidence, folder, service}) {
   const main = path.join(bundle, 'Contents/MacOS/HypeProof Studio'), log = fs.openSync(path.join(evidence, 'app.log'), 'w');
   const extension = path.join(bundle, 'Contents/Resources/app/extensions/hypeproof-chat/dist/extension.js'), watches = [], exits = [];
-  let child, watch, asked;
+  let child, watch;
   const running = () => child !== undefined && child.exitCode === null && child.signalCode === null;
   const workbenchTarget = async () => (await maybeTargets(PORT)).find(t => t.url.includes('workbench.html'));
   const inWorkbench = async calls => {
@@ -216,10 +220,11 @@ function packagedApp({bundle, evidence, folder, service}) {
   const clickButton = (seconds, label) => until(seconds, () => maybeInPages(PORT, `const b = [...d.querySelectorAll('button')].find(b => !b.disabled && (b.getAttribute('aria-label') ?? b.innerText).includes(${JSON.stringify(label)}));
     if (!b) return false; b.click(); return true;`));
   async function stop() {
-    for (const how of [() => press(child, 'keystroke "q" using command down'), () => child.kill('SIGTERM'), () => child.kill('SIGKILL')]) {
+    for (const [by, how] of [['Cmd+Q', () => press(child, 'keystroke "q" using command down')], ['SIGTERM', () => child.kill('SIGTERM')], ['SIGKILL', () => child.kill('SIGKILL')]]) {
       if (!running()) return;
+      exits.at(-1).by = by;
       try { await how(); } catch (error) { console.error(String(error)); }
-      await until(15, () => !running(), 100);
+      await until(30, () => !running(), 100);
     }
     if (running()) throw Error('the app did not quit');
   }
@@ -228,41 +233,32 @@ function packagedApp({bundle, evidence, folder, service}) {
     sign() { sign(bundle, evidence); return 'verified'; },
     start(gate) {
       if (running()) throw Error('the app still runs');
-      const exit = {asked: false};
-      asked = () => { exit.asked = running(); };
+      const exit = {by: 'itself'};
       exits.push(exit);
       child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
       child.once('exit', (code, signal) => Object.assign(exit, {code, signal, at: Date.now()}));
       watch = watchApp(PORT, gate);
-      watch.gate = gate;
       watches.push(watch);
     },
     workbench: () => shows(t => t.url.includes('workbench.html')),
     chat: () => shows(t => t.url.startsWith('vscode-webview://') && /hypeproof/i.test(t.url)),
     container: () => exists(path.join(CONTAINER, 'Data')),
     // What showed cannot be seen after the quit, so the watch is proven before it.
-    async prove() {
-      const open = await terminals(EXTENSION_HOST_PORTS, extension).catch(error => error.message);
-      if (!Number.isInteger(open)) watch.gate.unknown(`the number of terminals at the quit: ${open}`, ['no_terminal']);
-      else if (open > 0) watch.gate.against('no_terminal', `${open} at the quit`);
-      await watch.prove(text => showError(EXTENSION_HOST_PORTS, extension, text));
-    },
+    prove: () => watch.prove({
+      show: text => showError(EXTENSION_HOST_PORTS, extension, text),
+      list: () => listNotifications(EXTENSION_HOST_PORTS, extension),
+      terminals: () => terminals(EXTENSION_HOST_PORTS, extension),
+    }),
     async quit() {
-      asked();
       await stop();
       const exit = exits.at(-1);
-      Object.assign(exit, await watch.ended(exit.at));
-      return exit;
+      Object.assign(exit, await watch.ended(exit));
     },
     stop,
     exits: () => exits,
     provenErrors: () => watches.map(watch => watch.seen.proven),
     chatsWatched: () => watches.map(watch => watch.seen.inputs),
-    // macOS writes a report some seconds after a crash. The Mac is asked to write one after the app's.
-    async crashReports() {
-      await sleep(5000);
-      return crashesOf(CRASH_REPORTS, 'HypeProof Studio', {control: 'sleep', crash: () => { spawn('/bin/sleep', ['60'], {stdio: 'ignore'}).kill('SIGSEGV'); }});
-    },
+    crashReports: () => crashesOf(CRASH_REPORTS, 'HypeProof Studio', {control: 'sleep', crash: () => { spawn('/bin/sleep', ['60'], {stdio: 'ignore'}).kill('SIGSEGV'); }}),
 
     // In the extension host: the process in which hypeproof-chat reads and writes a learner's files.
     folderAccess: name => folderAccess(EXTENSION_HOST_PORTS, folder, name),
@@ -299,10 +295,11 @@ function packagedApp({bundle, evidence, folder, service}) {
     // The names of the buttons of the question about the AI providers.
     consent: () => sheet(child, 'name of every button', names => names.includes('동의하고 보내기')),
     agree: () => press(child, 'key code 36'), // 동의하고 보내기
-    pageSaved: answer => until(60, () => {
+    pageShows(answer) {
       const page = path.join(folder, 'index.html');
       return exists(page) && fs.readFileSync(page, 'utf8').includes(pageTitle(answer));
-    }),
+    },
+    pageSaved(answer) { return until(60, () => this.pageShows(answer)); },
     askForTerminal: () => askForTerminal(inWorkbench, () => press(child, 'key code 50 using {control down, shift down}'), // Ctrl+Shift+`
       () => terminals(EXTENSION_HOST_PORTS, extension)),
 
@@ -344,7 +341,13 @@ async function main() {
   const folder = path.join(os.homedir(), 'hp-mas-folder');
   fs.mkdirSync(folder);
   const service = await standInService(), gate = createGate(), app = packagedApp({bundle, evidence, folder, service});
-  try { await inspect(app, gate); } finally {
+  let denials;
+  try {
+    await inspect(app, gate);
+    denials = sandboxDenials(); // this takes a while: time for a crash report that comes late
+    const counted = gate.report(true).observed.no_crash_report.saw ?? [], late = crashReports(CRASH_REPORTS, 'HypeProof Studio').filter(name => !counted.includes(name));
+    if (late.length) throw Error(`crash reports that came after the check: ${late}`);
+  } catch (error) { gate.stopped(error); } finally {
     for (const watch of app.watches) watch.close();
     service.close();
     fs.rmSync(folder, {recursive: true, force: true});
@@ -355,7 +358,7 @@ async function main() {
   }
   const result = {schema: 'hps-macos-mas-sandbox-smoke/v3', signature: 'ad-hoc', app: bundle, require_clean: flag !== undefined, ...gate.report(flag !== undefined),
     watched: app.watches.map(watch => watch.seen),
-    sandbox_denials: sandboxDenials(), cleanup: {app_absent: !exists(bundle)}};
+    sandbox_denials: denials, cleanup: {app_absent: !exists(bundle)}};
   fs.writeFileSync(path.join(evidence, 'smoke.json'), JSON.stringify(result, null, 2) + '\n');
   console.log(JSON.stringify(result, null, 2));
   if (result.status !== 'PASS') process.exitCode = 1;
