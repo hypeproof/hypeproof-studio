@@ -218,6 +218,7 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
     async prove(show) {
       try {
         if (!app) throw Error('the app did not answer');
+        for (const v of views.values()) if (!v.closed) for (const [contextId, page] of v.pages) console.log('fault: debug', v.kind, v.url.slice(0, 60), contextId, JSON.stringify(page), await evaluate(v.send, `JSON.stringify({href: location.href.slice(0, 110), flag: window.__hpsSmokeWatch, binding: typeof window.hpsSmokeReport, inputs: document.querySelectorAll('textarea').length, length: document.documentElement?.outerHTML.length, frames: [...document.querySelectorAll('iframe')].map(f => [f.id, f.getAttribute('sandbox'), f.src.slice(0, 60), f.contentDocument?.querySelectorAll('textarea').length, f.contentWindow?.__hpsSmokeWatch])})`, {contextId}).catch(String));
         await show(CONTROL);
         if (!await until(proof, () => seen.proven, 100)) throw Error('an error that was shown on purpose was not seen');
         const open = (await app.send('Target.getTargets', {}, ms)).targetInfos.filter(kindOf).map(target => views.get(target.targetId));
