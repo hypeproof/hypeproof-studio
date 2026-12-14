@@ -487,10 +487,11 @@ async function test_req_0232_pause_put_conflict_keeps_its_reason_text() {
     await b.evaluate(`document.getElementById('ops-pause').click(); 0`);
     await until(b, `!document.getElementById('ops-pause-confirm').hidden`, 'the open confirmation');
     // Another instructor moved the revision after the page's last read, so the Service answers 409.
-    await b.evaluate(`window.__ctl.control_revision = 9; document.getElementById('ops-pause-go').click(); 0`);
+    // The page re-reads the state right after the answer and redraws the line, so record every text the line shows.
+    await b.evaluate(`window.__seen = []; new MutationObserver(() => window.__seen.push(document.getElementById('ops-control-state').textContent)).observe(document.getElementById('ops-control-state'), { childList: true, characterData: true, subtree: true }); window.__ctl.control_revision = 9; document.getElementById('ops-pause-go').click(); 0`);
     await until(b, `window.__ctlPuts.length === 1`, 'the PUT');
-    await sleep(200);
-    assert.ok((await b.evaluate(`document.getElementById('ops-control-state').textContent`)).includes('다른 강사가 먼저 바꿨습니다'));
+    await sleep(300);
+    assert.ok((await b.evaluate('window.__seen')).some((t) => t.includes('다른 강사가 먼저 바꿨습니다')));
   } finally { await b.close(); }
 }
 
