@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {createGate, STARTS} from './mas-sandbox-gate.mjs';
-import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, processEnded, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
+import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
 import {pageTitle, standInService} from './mas-stand-in-service.mjs';
 
 const ENT = path.join(import.meta.dirname, 'macos-entitlements/mas');
@@ -238,8 +238,7 @@ function packagedApp({bundle, evidence, folder, service}) {
       exits.push(exit);
       child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
       child.once('exit', (code, signal) => Object.assign(exit, {code, signal, at: Date.now()}));
-      const {pid} = child;
-      watch = watchApp(PORT, gate, {hasEnded: () => processEnded(pid)});
+      watch = watchApp(PORT, gate);
       watches.push(watch);
     },
     workbench: () => shows(t => t.url.includes('workbench.html')),
@@ -252,6 +251,7 @@ function packagedApp({bundle, evidence, folder, service}) {
       terminals: () => terminals(EXTENSION_HOST_PORTS, extension),
     }),
     async quit() {
+      if (watches.length === 2) { watches.at(-1).cut(); await hpsFault('cut, then toast', 300, hpsWorkbench, "(() => { const i = document.createElement('div'); i.className = 'notification-list-item'; const c = document.createElement('div'); c.className = 'notification-list-item-icon codicon codicon-error'; const m = document.createElement('div'); m.className = 'notification-list-item-message'; m.textContent = 'INJECTED ERROR'; i.append(c, m); document.body.append(i); setTimeout(() => i.remove(), 300); return 'shown'; })()"); await sleep(300); } 
       await stop();
       const exit = exits.at(-1);
       Object.assign(exit, await watch.ended(exit));

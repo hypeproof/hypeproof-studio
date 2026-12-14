@@ -6,7 +6,6 @@
 // shows up that must be there.
 // extensions/hypeproof-chat/test/mas-sandbox-watch.smoke.mjs runs this against a real browser and a
 // real Node inspector, over the same DevTools protocol as the packaged app.
-import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import {within} from './mas-sandbox-gate.mjs';
 
@@ -72,115 +71,118 @@ export async function evaluate(send, expression, {ms, ...options} = {}) {
 
 const REPORT = 'hpsSmokeReport', CONTROL = 'HPS smoke control', WATCHED = 'window.__hpsSmokeWatch === document';
 const LISTED = `[...document.querySelectorAll('.notifications-center .notification-list-item-message')].some(message => message.textContent.includes(${JSON.stringify(CONTROL)}))`;
-// Runs before the first line of every page of a window and of a webview, and reports what shows in it when it is drawn.
-// It first says that the page is watched, and what was there before that: nothing, at the first line of a page. The frame
-// in which VS Code writes the chat keeps its script context for its first page, the empty fake.html, so nothing runs by
-// itself there. The page around it puts the watch in, after that page has come and before VS Code writes into it. Text
-// in fake.html is not from Studio: Electron can serve it with other bytes around it.
+// Runs first in every page of a window and of a webview, and reports what shows in it when it is drawn. It first
+// reports the age of the page, so that a page without a watch, or with a late one, is known. The frame of the chat is
+// empty for a moment and keeps its window for the next document, so the watch belongs to the document.
 const WATCH = `(() => {
-  const watch = view => {
-    const page = view.document;
-    if (view.__hpsSmokeWatch === page) return;
-    const seen = new Set(), report = (kind, value) => view.${REPORT}(JSON.stringify({kind, value}));
-    const once = (kind, value) => { if (!seen.has(kind + value)) { seen.add(kind + value); report(kind, value); } };
-    const look = () => {
-      for (const item of page.querySelectorAll('.notification-list-item')) {
-        if (item.querySelector('.codicon-error')) once('error', item.querySelector('.notification-list-item-message')?.textContent ?? '');
-      }
-      if (page.querySelector('.terminal-outer-container, .integrated-terminal, .terminal-wrapper')) once('terminal', 'a terminal is in the window');
-      if (page.querySelector('[data-folder-full]')) once('question', 'Studio asks what its AI may do in the folder');
-      if (page.querySelector('textarea')) once('input', 'a message box');
-      for (const frame of page.querySelectorAll('iframe')) inner(frame);
-    };
-    report('page', !page.documentElement || /\\/fake\\.html(\\?|$)/.test(page.URL) ? '' : page.documentElement.outerHTML.slice(0, 200));
-    new view.MutationObserver(look).observe(page, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class']});
-    view.__hpsSmokeWatch = page; // the watch is on
-    look();
+  if (window.__hpsSmokeWatch === document) return;
+  const replaced = !!window.__hpsSmokeWatch; // the document before it was watched; the age of the window says nothing then
+  const seen = new Set(), report = (kind, value) => window.${REPORT}(JSON.stringify({kind, value}));
+  const once = (kind, value) => { if (!seen.has(kind + value)) { seen.add(kind + value); report(kind, value); } };
+  const look = () => {
+    for (const item of document.querySelectorAll('.notification-list-item')) {
+      if (item.querySelector('.codicon-error')) once('error', item.querySelector('.notification-list-item-message')?.textContent ?? '');
+    }
+    if (document.querySelector('.terminal-outer-container, .integrated-terminal, .terminal-wrapper')) once('terminal', 'a terminal is in the window');
+    if (document.querySelector('[data-folder-full]')) once('question', 'Studio asks what its AI may do in the folder');
+    if (document.querySelector('textarea')) once('input', 'a message box');
   };
-  const inner = frame => {
-    const view = frame.contentWindow;
-    try { if (!view?.document || view.__hpsSmokeFrame) return; } catch { return; } // from another site: it is watched on its own
-    view.__hpsSmokeFrame = true;
-    view.addEventListener('DOMContentLoaded', () => watch(view)); // VS Code writes after this event
-    watch(view);
-  };
-  watch(window);
+  report('page', replaced ? 0 : performance.now());
+  new MutationObserver(look).observe(document, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class']});
+  look();
+  window.__hpsSmokeWatch = document; // the last step: the watch is on
 })()`;
 
-// The pages that are Studio's: its windows, and the webviews in them, in which it draws the chat. Nobody knows what an
-// error looks like in any other window of VS Code. A page from elsewhere in a webview, as in the preview, is not Studio's.
+// What is watched in the app: its windows, and the webviews in them, in which Studio draws the chat. Nobody looks into
+// any other window that VS Code has.
 const KINDS = {
-  window: url => url.includes('workbench.html'),
-  webview: url => url.startsWith('vscode-webview://'),
+  window: target => target.type === 'page' && target.url.includes('workbench.html'),
+  webview: target => target.url.startsWith('vscode-webview://') && !target.type.includes('worker'),
+  other: target => target.type === 'page',
 };
-// Every new window, webview and worker is stopped before its first line, until it is told to go on.
-const STOP = {autoAttach: true, waitForDebuggerOnStart: true, flatten: true};
-const isEmpty = url => ['', ':', 'about:blank'].includes(url);
 
 /**
  * Watches one start of the app, from its first window until its process has ended. `gate` is that start's watch in
  * mas-sandbox-gate.mjs: everything that must not show, and everything that was not covered, is written there at once.
  *
- * There is no time in which something may be missed. The browser stops every new window and webview before its first
- * line, and it goes on when the watch is in it. These are gaps: a window that was open before, a page that showed
- * something or went away before it was watched, a window that is still open when it is not reported any more, and a
- * connection that ends before all windows have closed, or while the process still runs (`hasEnded` says whether it does).
+ * The rule: nothing can be on screen for longer than `brief` ms and be missed without a gap. So every page is watched
+ * within that time after it began, the app is asked all the time what is open (when it is busy it does not report every
+ * webview by itself), and the connection to the app ends at most that time before its process. VS Code shows an error for
+ * 15 seconds, and the question stays until it is answered or the folder changes. `brief` is twice the longest time that
+ * was measured: in 57 starts on the CI Mac (2026-12-14) a window was watched after 0.8 s and a webview after 1.7 s at the
+ * latest, and for 2.0 s at most the app did not say what is open. `oldest` and `unknown_for` in `seen` show it for each start.
  */
-export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof = 20, kinds = KINDS}) {
-  const views = new Map(), all = [], asked = new Set(); // a view is a window, or a webview with a process of its own; by its session
-  const seen = {proven: false, pages: 0, inputs: 0, errors: []};
-  const kindOf = url => Object.keys(kinds).find(kind => kinds[kind](url));
-  const open = () => all.filter(view => view.closed === undefined && (view.type !== 'iframe' || kindOf(view.url)));
-  const windows = () => all.filter(view => view.type !== 'iframe');
-  const nameOf = view => kindOf(view.url) ?? (view.type === 'iframe' ? 'webview' : 'window');
+export function watchApp(port, gate, {brief = 4000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
+  const views = new Map(), all = [], sessions = new Map(), others = new Map();
+  const seen = {proven: false, pages: 0, inputs: 0, errors: [], oldest: {window: 0, webview: 0}, unknown_for: 0};
+  const kindOf = target => Object.keys(kinds).find(kind => kinds[kind](target));
+  const waiting = view => [...view.pages.values()].some(page => !page.reported);
   const gap = (kind, why) => kind === 'webview' ? gate.unknown(why, ['no_folder_question']) : gate.unknown(why); // a webview can show only the question
-  let app, stopped = false, lost;
+  let app, stopped = false, lost, from; // `from`: the last time when nothing was open that is not known
 
-  const left = (view, frame) => {
-    const page = view.pages.get(frame);
-    if (page?.kind && !page.watched) gap(page.kind, `a page of a ${page.kind} was gone before it was watched`);
-    view.pages.delete(frame);
+  // `it` is a page, or the window or webview itself. VS Code makes webview pages that are gone again at once.
+  const gone = (view, it, what) => {
+    if (!it.reported && (view.kind === 'window' || Date.now() - it.seen > brief)) gap(view.kind, `${what} was gone before it was watched`);
   };
-  const contextOf = (view, frame) => [...view.contexts].findLast(([, its]) => its === frame)?.[0];
-
-  function attached({sessionId, targetInfo: {targetId: id, type, url}, waitingForDebugger}) {
-    if (asked.has(id) && !waitingForDebugger) return; // by detached()
-    const view = {id, type, url, pages: new Map(), contexts: new Map()}; // the pages by their frame, the frames by their script context
-    view.send = (method, params) => app.send(method, params, ms, sessionId);
-    const go = () => view.send('Runtime.runIfWaitingForDebugger');
-    if (/work(er|let)$/.test(type)) return void go().catch(() => {}); // it shows nothing
-    views.set(sessionId, view);
-    all.push(view);
-    if (!waitingForDebugger) gap(nameOf(view), `a ${nameOf(view)} was open before it was watched`);
-    // All at once; they are done in this order, so the first line of the page comes after the watch.
-    view.installed = Promise.all([
-      view.send('Page.enable'), view.send('Runtime.enable'), view.send('Runtime.addBinding', {name: REPORT}),
-      view.send('Page.addScriptToEvaluateOnNewDocument', {source: WATCH}), view.send('Target.setAutoAttach', STOP), go(),
-    ]).catch(error => { if (!view.closed && !lost) gap(nameOf(view), `a ${nameOf(view)} could not be watched (${error.message})`); });
+  const left = (view, id) => { const page = view.pages.get(id); if (page) gone(view, page, `a page of a ${view.kind}`); view.pages.delete(id); };
+  const ends = view => {
+    gone(view, view, `a ${view.kind}`);
+    for (const id of [...view.pages.keys()]) left(view, id);
+  };
+  const other = (id, url) => {
+    const page = others.get(id);
+    if (page && !page.said && Date.now() - page.seen > brief) { page.said = true; gate.unknown(`another window was open: ${page.url}`); }
+    if (url === undefined) others.delete(id); else others.set(id, {seen: from, ...page, url});
+  };
+  // Every window and webview that was open for longer than `brief` is in one of two answers that are not further apart.
+  const known = (until, next) => {
+    const ms = until - from;
+    seen.unknown_for = Math.max(seen.unknown_for, ms);
+    if (ms > brief) gate.unknown(`what was open is not known for ${ms} ms`);
+    from = next;
+  };
+  async function list() {
+    const asked = Date.now(), {targetInfos} = await app.send('Target.getTargets', {}, ms);
+    for (const targetInfo of targetInfos) onEvent({method: 'Target.targetCreated', params: {targetInfo}});
+    known(Date.now(), Math.max(from, asked));
+    return targetInfos;
   }
 
-  function detached(view) {
-    for (const frame of [...view.pages.keys()]) left(view, frame);
-    if (view.type !== 'iframe' && isEmpty(view.url)) gate.unknown('another window was open: an empty one'); // the page that opened it can draw in it
-    view.detached = true;
-    // It has closed, and soon the app says so. Or it is still open, and nobody looks any more: then it still answers.
-    const open = () => { if (!lost) gap(nameOf(view), `the app stopped reporting a ${nameOf(view)} that was open`); }; // lost: see onClose
-    asked.add(view.id);
-    app.send('Target.attachToTarget', {targetId: view.id, flatten: true}, ms)
-      .then(({sessionId}) => app.send('Runtime.evaluate', {expression: '1'}, ms, sessionId))
-      .then(open, () => { if (!view.closed) open(); });
+  async function install(view) {
+    try {
+      const {sessionId} = await app.send('Target.attachToTarget', {targetId: view.id, flatten: true}, ms);
+      sessions.set(sessionId, view);
+      view.send = (method, params) => app.send(method, params, ms, sessionId);
+      await Promise.all([ // at once, because the page is already running; they are done in this order
+        view.send('Page.enable'), view.send('Runtime.enable'), view.send('Runtime.addBinding', {name: REPORT}),
+        view.send('Page.addScriptToEvaluateOnNewDocument', {source: WATCH}), // the window reloads when it opens a folder
+      ]);
+      view.armed = true;
+      await Promise.all([...view.pages.keys()].map(contextId => evaluate(view.send, WATCH, {contextId}).catch(error => { view.trouble = error.message; })));
+    } catch (error) { view.trouble = error.message; } // its pages have then not reported in
   }
 
-  function onReport(view, context, {kind, value}) {
-    const frame = view.contexts.get(context), page = view.pages.get(frame);
-    if (kind === 'page') {
-      if (!page?.kind) return; // an empty page, or not Studio's
-      page.watched = true;
-      seen.pages++;
-      if (value !== '') gap(page.kind, `a page of a ${page.kind} showed something before it was watched: ${value}`);
-      return;
+  // A frame with another document in the same window: it has reported in when the watch is on that document.
+  async function again(view, contextId, page) {
+    gone(view, page, 'a page of a webview'); // the document before this one
+    Object.assign(page, {seen: Date.now(), reported: false});
+    if (await evaluate(view.send, `${WATCH}; ${WATCHED}`, {contextId}).catch(() => false) !== true) return;
+    gone(view, page, 'a page of a webview'); // it took longer than it may
+    page.reported = true;
+  }
+
+  // What is missing for every open page of it to be watched now.
+  async function unwatched(view) {
+    for (const contextId of [undefined, ...view.pages.keys()]) {
+      if (view.closed) return;
+      if (!view.pages.size || waiting(view)) return `a page has not reported in (${view.kind}${view.trouble ? `: ${view.trouble}` : ''})`;
+      if (contextId === undefined) continue;
+      const watched = await evaluate(view.send, WATCHED, {contextId}).catch(error => error.message);
+      if (watched !== true && view.pages.has(contextId) && !view.closed) return `a page has lost its watch (${view.kind}${watched ? `: ${watched}` : ''})`;
     }
-    if (page && !page.kind) return; // not Studio's
+  }
+
+  function onReport(view, contextId, {kind, value}) {
     if (kind === 'error') {
       seen.errors.push(value);
       if (value.includes(CONTROL)) seen.proven = true; else gate.against('no_error_notification', value);
@@ -188,53 +190,79 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     else if (kind === 'question') {
       gate.against('no_folder_question', value);
       // It is written down. Now it is answered, to see the rest.
-      evaluate(view.send, "document.querySelector('[data-folder-full]')?.click()", {contextId: context, userGesture: true}).catch(() => {});
-    } else if (kind === 'input' && page?.kind === 'webview') seen.inputs++;
+      evaluate(view.send, "document.querySelector('[data-folder-full]')?.click()", {contextId, userGesture: true}).catch(() => {});
+    } else if (kind === 'input') { if (view.kind === 'webview') seen.inputs++; } else {
+      const page = view.pages.get(contextId), began = Date.now() - value;
+      seen.pages++;
+      seen.oldest[view.kind] = Math.max(seen.oldest[view.kind], Math.round(value));
+      view.pages.set(contextId, {...page, seen: began, reported: true});
+      if (!(value <= brief)) gap(view.kind, `the watch of a ${view.kind} began ${Math.round(value)} ms after its page`);
+      // The first page that is watched must be the one that was open when the window or webview was first there.
+      if (!view.first && page?.frame === view.id) {
+        view.first = true;
+        if (!(began - view.seen <= brief)) gap(view.kind, `a ${view.kind} changed its page before it was watched`);
+      }
+      view.reported = true;
+    }
   }
 
-  const t0 = Date.now();
   function onEvent({method, params, sessionId}) {
-    if (/^(Target|Page.frame|Page.documentOpened|Runtime.(binding|execution)|Inspector)/.test(method)) console.log('measure', Date.now() - t0, sessionId?.slice(0, 4) ?? '----', method, JSON.stringify(params).replace(/"(uniqueId|title|browserContextId|loaderId|canAccessOpener|stack)":("[^"]*"|true|false),?/g, '').slice(0, 260));
-    if (method === 'Target.attachedToTarget') return attached(params);
-    if (method === 'Target.detachedFromTarget') { const view = views.get(params.sessionId); if (view) detached(view); return; }
-    if (method === 'Target.targetDestroyed') { for (const view of all) if (view.id === params.targetId) view.closed ??= Date.now(); return; }
-    if (method === 'Target.targetInfoChanged') { for (const view of all) if (view.id === params.targetInfo.targetId && !view.detached) view.url = params.targetInfo.url; return; }
-    const view = views.get(sessionId);
-    if (!view) return;
-    if (method === 'Runtime.executionContextCreated') { if (params.context.auxData?.isDefault) view.contexts.set(params.context.id, params.context.auxData.frameId); }
-    else if (method === 'Runtime.executionContextDestroyed') view.contexts.delete(params.executionContextId);
-    else if (method === 'Runtime.executionContextsCleared') view.contexts.clear();
-    else if (method === 'Runtime.bindingCalled') { if (params.name === REPORT) onReport(view, params.executionContextId, JSON.parse(params.payload)); }
-    else if (method === 'Page.frameDetached') left(view, params.frameId);
-    else if (method === 'Page.frameNavigated') {
-      const {id, parentId, url} = params.frame, kind = kindOf(url);
-      left(view, id);
-      if (view.type !== 'iframe' && !parentId) {
-        view.url = url;
-        if (!kind && !isEmpty(url)) gate.unknown(`another window was open: ${url}`);
-      }
-      if (!isEmpty(url)) view.pages.set(id, {kind, url, watched: false});
+    if (method === 'Target.targetCreated' || method === 'Target.targetInfoChanged') {
+      const {targetId: id, url} = params.targetInfo, kind = kindOf(params.targetInfo);
+      if (!kind || views.has(id) && !views.get(id).closed) return;
+      if (kind === 'other') return other(id, url);
+      other(id); // it was one until now
+      const view = {id, kind, url, seen: from, pages: new Map()}; // the pages by their script context
+      views.set(id, view);
+      all.push(view);
+      view.installed = install(view);
+      return;
     }
+    if (method === 'Target.targetDestroyed') {
+      const view = views.get(params.targetId);
+      other(params.targetId);
+      if (!view || view.closed) return;
+      view.closed = Date.now();
+      ends(view);
+      return;
+    }
+    if (method === 'Target.detachedFromTarget') { const view = sessions.get(params.sessionId); if (view) view.detached ??= Date.now(); return; }
+    const view = sessions.get(sessionId);
+    if (!view) return;
+    if (method === 'Runtime.bindingCalled') { if (params.name === REPORT) onReport(view, params.executionContextId, JSON.parse(params.payload)); } // also when it has closed since
+    else if (view.closed) return;
+    else if (method === 'Runtime.executionContextCreated') {
+      const {id, origin, auxData} = params.context;
+      // '://' is the empty page before the first one. A page from elsewhere, as in the preview, is not Studio's.
+      if (auxData?.isDefault && origin !== '://' && view.url.startsWith(origin) && (view.kind === 'webview' || auxData.frameId === view.id)) {
+        view.pages.set(id, {seen: view.armed ? Date.now() : view.seen, reported: false, frame: auxData.frameId});
+        if (view.armed) evaluate(view.send, WATCH, {contextId: id}).catch(() => {}); // an empty frame does not run the script by itself
+      }
+    } else if (view.kind === 'webview' && view.armed && (method === 'Page.frameNavigated' || method === 'Page.documentOpened')) {
+      for (const [id, page] of view.pages) if (page.frame === params.frame.id) again(view, id, page);
+    } else if (method === 'Runtime.executionContextDestroyed') left(view, params.executionContextId);
+    else if (method === 'Runtime.executionContextsCleared') for (const id of [...view.pages.keys()]) left(view, id);
   }
 
   function onClose() {
     lost = Date.now();
-    for (const view of open()) gap(nameOf(view), `the connection to the app was lost while a ${nameOf(view)} was open`);
-    let ended;
-    const t = process.hrtime.bigint(); try { console.log('measure ps', spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,stat=,lstart=,comm='], {encoding: 'utf8', maxBuffer: 1 << 26}).stdout.split('\n').filter(l => l.includes('HypeProof Studio')).map(l => l.trim().replace(/\S*Contents/, '')).join(' | '), 'took', Number(process.hrtime.bigint() - t) / 1e6); } catch (e) { console.log('measure', e.message); }
-    try { ended = hasEnded(); console.log('measure hasEnded', ended, Number(process.hrtime.bigint() - t) / 1e6); } catch (error) { ended = error.message; }
-    if (ended !== true) gate.unknown(`the connection to the app was lost while its process still ran${ended ? ` (${ended})` : ''}`);
+    known(lost, lost);
+    for (const view of all) if (!view.closed) ends(view);
+    for (const id of [...others.keys()]) other(id);
   }
 
   const linked = (async () => {
+    from = Date.now();
     for (; !app && !stopped; await sleep(every)) {
       const version = await ask(port, 'version').catch(() => undefined);
-      const link = version && await connect(version, onEvent, onClose).catch(() => null);
+      if (version === null) from = Date.now(); // the app has not come so far that it could open a window
+      if (!version) continue;
+      const link = await connect(version, onEvent, onClose).catch(() => null);
       if (!link) continue;
       app = link;
-      await Promise.all([app.send('Target.setDiscoverTargets', {discover: true}, ms), app.send('Target.setAutoAttach', STOP, ms)])
-        .catch(error => gate.unknown(`the windows are not known (${error.message})`));
+      await app.send('Target.setDiscoverTargets', {discover: true}, ms).catch(error => gate.unknown(`the windows are not known (${error.message})`));
     }
+    (async () => { for (; app && !lost; await sleep(every)) await list().catch(() => {}); })(); // without an answer, the time goes on
   })();
 
   return {
@@ -245,21 +273,26 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
      * assumed. `list` opens the list of notifications: VS Code puts an error only there when several come at once.
      * `terminals` gives their number, also of those that are not on screen. The watch goes on.
      */
-    async prove({show, list, terminals}) {
-      const count = await Promise.resolve().then(terminals).catch(error => error.message);
-      if (!Number.isInteger(count)) gate.unknown(`the number of terminals at the quit: ${count}`, ['no_terminal']);
-      else if (count > 0) gate.against('no_terminal', `${count} at the quit`);
+    async prove({show, list: showList, terminals}) {
+      const open = await Promise.resolve().then(terminals).catch(error => error.message);
+      if (!Number.isInteger(open)) gate.unknown(`the number of terminals at the quit: ${open}`, ['no_terminal']);
+      else if (open > 0) gate.against('no_terminal', `${open} at the quit`);
       try {
         if (!app) throw Error('the app did not answer');
         await show(CONTROL);
         if (!await until(proof, () => seen.proven, 100)) throw Error('an error that was shown on purpose was not seen');
-        if (!open().some(view => nameOf(view) === 'window')) throw Error('there is no window to look at');
-        let missing;
-        await until(proof, async () => !(missing = await unwatched()), 100); // a page may be changing just now
-        if (missing) throw Error(missing);
         await list();
+        const open = all.filter(view => !view.closed);
+        if (!open.some(view => view.kind === 'window')) throw Error('there is no window to look at');
+        for (const view of open) {
+          await view.installed;
+          let missing;
+          await until(proof, async () => !(missing = await unwatched(view)), 100); // a page may be changing just now
+          if (missing) throw Error(missing);
+        }
+        await showList();
         const listed = async () => {
-          for (const view of open()) if (nameOf(view) === 'window' && await evaluate(view.send, LISTED).catch(() => false) === true) return true;
+          for (const view of open) if (view.kind === 'window' && await evaluate(view.send, LISTED).catch(() => false) === true) return true;
         };
         if (!await until(proof, listed, 100)) throw Error('the list of notifications did not open');
       } catch (error) { gate.unknown(error.message); }
@@ -268,48 +301,27 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     async ended(exit) {
       stopped = true;
       await linked;
+      if (app && !lost) await until(brief / 1000, () => lost, 50);
       const {at} = exit;
       if (!Number.isFinite(at)) throw Error('the time of the exit is not known');
       if (!seen.proven) gate.unknown('the app quit without the proof that an error is seen');
-      if (!app) gate.unknown('the app did not answer');
-      else if (!await until(5, () => lost, 50)) gate.unknown('the connection is still open after the app');
+      if (!lost) gate.unknown(app ? 'the connection is still open after the app' : 'the app did not answer');
+      else if (at - lost > brief) gate.unknown(`the connection to the app was lost ${at - lost} ms before its exit`);
+      for (const view of all) if (view.detached && (view.closed ?? at) - view.detached > brief) gap(view.kind, `the app stopped reporting a ${view.kind} that was open`);
       gate.ended(exit);
-      // In ms before the exit; null for a window that did not close.
-      return {windows_closed: windows().map(view => view.closed ? at - view.closed : null), connection_lost: lost ? at - lost : null};
+      // In ms before the exit; null for a window that was open when the connection ended.
+      return {windows_closed: all.filter(view => view.kind === 'window').map(view => view.closed ? at - view.closed : null), connection_lost: lost ? at - lost : null};
     },
+    cut() { app.close(); },
     close() { stopped = true; app?.close(); },
   };
-
-  // What is missing for every page that is open now to be watched.
-  async function unwatched() {
-    const {targetInfos} = await app.send('Target.getTargets', {}, ms);
-    for (const {targetId, type, url} of targetInfos) {
-      if (!/work(er|let)$/.test(type) && (type !== 'iframe' || kindOf(url)) && !all.some(view => view.id === targetId && !view.detached)) return `a ${kindOf(url) ?? 'window'} that nobody looks into`;
-    }
-    for (const view of open()) {
-      if (view.detached) continue;
-      await view.installed;
-      if (![...view.pages.values()].some(page => page.kind)) return `a ${nameOf(view)} without a page`;
-      for (const [frame, page] of view.pages) {
-        if (!page.kind) continue;
-        const watched = await evaluate(view.send, WATCHED, {contextId: contextOf(view, frame)}).catch(error => error.message);
-        if (view.pages.get(frame) === page && (!page.watched || watched !== true)) return `a page of a ${page.kind} has no watch${watched ? ` (${watched})` : ''}`;
-      }
-      if (kindOf(view.url) === 'window') {
-        // The app numbers its windows from 1 on. So one that came and went before the app was connected is known too.
-        const number = await evaluate(view.send, 'window.vscodeWindowId').catch(error => error.message);
-        if (!Number.isInteger(number)) return `the number of a window is not known (${number})`;
-        if (number > windows().length) return `the app has made ${number} windows, and ${windows().length} were watched`;
-      }
-    }
-  }
 }
 
 const inPage = expression => `(d => { ${expression} })(document.querySelector('iframe#active-frame')?.contentDocument ?? document)`;
 
 /** Evaluates `expression` (with `d`, the page's document) in the app's own pages. The first true value, or false: not there, or not readable. */
 export async function maybeInPages(port, expression) {
-  for (const target of (await maybeTargets(port)).filter(target => KINDS.webview(target.url) && !target.type.includes('worker'))) {
+  for (const target of (await maybeTargets(port)).filter(KINDS.webview)) {
     const value = await cdp(target, send => evaluate(send, inPage(expression), {userGesture: true, ms: 5000})).catch(() => null);
     if (value) return value;
   }
@@ -377,13 +389,6 @@ export const listNotifications = (ports, extension) => inNode(ports, `void ${API
 
 /** How many terminals the app has, also those that are not on screen. */
 export const terminals = (ports, extension) => inNode(ports, `${API(extension)}.window.terminals.length`);
-
-/** Whether a process has ended or is being ended by the system (Z, or E on a Mac): it runs no line of its own any more. */
-export function processEnded(pid) {
-  const {status, stdout, stderr, error} = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {encoding: 'utf8', timeout: 10_000});
-  if (error || stderr || ![0, 1].includes(status)) throw Error(`ps did not answer: ${error?.message ?? stderr}`);
-  return stdout.trim() === '' || /^Z|E/.test(stdout.trim());
-}
 
 /** Whether a path is there. Only ENOENT says no: a path that cannot be looked at throws. */
 export function exists(file) {
