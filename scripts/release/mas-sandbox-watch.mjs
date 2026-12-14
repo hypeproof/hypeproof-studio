@@ -76,6 +76,7 @@ const LISTED = `[...document.querySelectorAll('.notifications-center .notificati
 // empty for a moment and keeps its window for the next document, so the watch belongs to the document.
 const WATCH = `(() => {
   if (window.__hpsSmokeWatch === document) return;
+  const replaced = !!window.__hpsSmokeWatch; // the document before it was watched; the age of the window says nothing then
   const seen = new Set(), report = (kind, value) => window.${REPORT}(JSON.stringify({kind, value}));
   const once = (kind, value) => { if (!seen.has(kind + value)) { seen.add(kind + value); report(kind, value); } };
   const look = () => {
@@ -86,16 +87,18 @@ const WATCH = `(() => {
     if (document.querySelector('[data-folder-full]')) once('question', 'Studio asks what its AI may do in the folder');
     if (document.querySelector('textarea')) once('input', 'a message box');
   };
-  report('page', performance.now());
+  report('page', replaced ? 0 : performance.now());
   new MutationObserver(look).observe(document, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class']});
   look();
   window.__hpsSmokeWatch = document; // the last step: the watch is on
 })()`;
 
-// What is watched in the app: its windows, and the webviews in them, in which Studio draws the chat.
+// What is watched in the app: its windows, and the webviews in them, in which Studio draws the chat. Nobody looks into
+// any other window that VS Code has.
 const KINDS = {
   window: target => target.type === 'page' && target.url.includes('workbench.html'),
   webview: target => target.url.startsWith('vscode-webview://') && !target.type.includes('worker'),
+  other: target => target.type === 'page',
 };
 
 /**
@@ -109,7 +112,7 @@ const KINDS = {
 export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
   const views = new Map(), all = [], sessions = new Map(), others = new Map();
   const seen = {proven: false, pages: 0, inputs: 0, errors: [], oldest: {window: 0, webview: 0}, unknown_for: undefined};
-  const kindOf = target => Object.keys(kinds).find(kind => kinds[kind](target));
+  const kindOf = target => Object.keys(kinds).find(kind => kinds[kind](target)), isWatched = target => ['window', 'webview'].includes(kindOf(target));
   const waiting = view => [...view.pages.values()].some(page => !page.reported);
   const gap = (kind, why) => kind === 'webview' ? gate.unknown(why, ['no_folder_question']) : gate.unknown(why); // a webview can show only the question
   let app, stopped = false, lost, from; // `from`: the last time when nothing can have been open
@@ -123,7 +126,6 @@ export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, pr
     gone(view, view, `a ${view.kind}`);
     for (const id of [...view.pages.keys()]) left(view, id);
   };
-  // A page of the app that is neither: VS Code has other windows, and nobody looks into them here.
   const other = (id, url) => {
     const page = others.get(id);
     if (page && Date.now() - page.seen > brief) gate.unknown(`another window was open: ${page.url}`);
@@ -135,10 +137,10 @@ export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, pr
       const {sessionId} = await app.send('Target.attachToTarget', {targetId: view.id, flatten: true}, ms);
       sessions.set(sessionId, view);
       view.send = (method, params) => app.send(method, params, ms, sessionId);
-      await view.send('Page.enable');
-      await view.send('Runtime.enable');
-      await view.send('Runtime.addBinding', {name: REPORT});
-      await view.send('Page.addScriptToEvaluateOnNewDocument', {source: WATCH}); // the window reloads when it opens a folder
+      await Promise.all([ // at once, because the page is already running; they are done in this order
+        view.send('Page.enable'), view.send('Runtime.enable'), view.send('Runtime.addBinding', {name: REPORT}),
+        view.send('Page.addScriptToEvaluateOnNewDocument', {source: WATCH}), // the window reloads when it opens a folder
+      ]);
       view.armed = true;
       await Promise.all([...view.pages.keys()].map(contextId => evaluate(view.send, WATCH, {contextId}).catch(error => { view.trouble = error.message; })));
     } catch (error) { view.trouble = error.message; } // its pages have then not reported in
@@ -147,8 +149,11 @@ export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, pr
   // A frame with another document in the same window: it has reported in when the watch is on that document.
   async function again(view, contextId, page) {
     gone(view, page, 'a page of a webview'); // the document before this one
-    Object.assign(page, {seen: Date.now(), reported: false});
-    if (await evaluate(view.send, `${WATCH}; ${WATCHED}`, {contextId}).catch(() => false) === true) page.reported = true;
+    const now = Date.now();
+    Object.assign(page, {seen: now, reported: false});
+    if (await evaluate(view.send, `${WATCH}; ${WATCHED}`, {contextId}).catch(() => false) !== true) return;
+    gone(view, page, 'a page of a webview'); // it took longer than it may
+    page.reported = true;
   }
 
   function onReport(view, contextId, {kind, value}) {
@@ -174,10 +179,10 @@ export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, pr
 
   function onEvent({method, params, sessionId}) {
     if (method === 'Target.targetCreated' || method === 'Target.targetInfoChanged') {
-      const {targetId: id, type, url} = params.targetInfo, kind = kindOf(params.targetInfo);
-      if (views.has(id) && !views.get(id).closed) return;
-      if (!kind) { if (type === 'page') other(id, url); return; }
-      other(id);
+      const {targetId: id, url} = params.targetInfo, kind = kindOf(params.targetInfo);
+      if (!kind || views.has(id) && !views.get(id).closed) return;
+      if (kind === 'other') return other(id, url);
+      other(id); // it was one until now
       const view = {id, kind, url, seen: from ?? Date.now(), pages: new Map()}; // the pages by their script context
       views.set(id, view);
       all.push(view);
@@ -248,7 +253,7 @@ export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, pr
         if (!app) throw Error('the app did not answer');
         await show(CONTROL);
         if (!await until(proof, () => seen.proven, 100)) throw Error('an error that was shown on purpose was not seen');
-        const open = (await app.send('Target.getTargets', {}, ms)).targetInfos.filter(kindOf).map(target => views.get(target.targetId));
+        const open = (await app.send('Target.getTargets', {}, ms)).targetInfos.filter(isWatched).map(target => views.get(target.targetId));
         if (!open.some(view => view?.kind === 'window')) throw Error('there is no window to look at');
         for (const view of open) {
           if (!view) throw Error('a window that the app did not report');
