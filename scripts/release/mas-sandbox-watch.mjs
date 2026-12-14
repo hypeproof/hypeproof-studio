@@ -69,12 +69,12 @@ export async function evaluate(send, expression, {ms, ...options} = {}) {
   return result.value;
 }
 
-const REPORT = 'hpsSmokeReport', CONTROL = 'HPS smoke control';
+const REPORT = 'hpsSmokeReport', CONTROL = 'HPS smoke control', WATCHED = 'window.__hpsSmokeWatch === document';
 // Runs first in every page of a window and of a webview, and reports what shows in it when it is drawn. It first
-// reports the age of the page, so that a page without a watch, or with a late one, is known.
+// reports the age of the page, so that a page without a watch, or with a late one, is known. The frame of the chat is
+// empty for a moment and keeps its window for the next document, so the watch belongs to the document.
 const WATCH = `(() => {
-  if (window.__hpsSmokeWatch) return;
-  window.__hpsSmokeWatch = true;
+  if (window.__hpsSmokeWatch === document) return;
   const seen = new Set(), report = (kind, value) => window.${REPORT}(JSON.stringify({kind, value}));
   const once = (kind, value) => { if (!seen.has(kind + value)) { seen.add(kind + value); report(kind, value); } };
   const look = () => {
@@ -88,6 +88,7 @@ const WATCH = `(() => {
   report('page', performance.now());
   new MutationObserver(look).observe(document, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class']});
   look();
+  window.__hpsSmokeWatch = document; // the last step: the watch is on
 })()`;
 
 // What is watched in the app: its windows, and the webviews in them, in which Studio draws the chat.
@@ -111,12 +112,17 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
   const waiting = view => [...view.pages.values()].some(page => !page.reported);
   let app, stopped = false, lost;
 
-  const gone = (view, page) => {
-    if (page.reported) return;
-    if (view.kind === 'window') gate.unknown('a page was gone before it was watched');
-    else if (Date.now() - page.seen > brief) gate.unknown('a page of a webview was gone before it was watched', ['no_folder_question']);
+  // `it` is a page or the window or webview itself. A webview can show only the question.
+  const gone = (view, it, what) => {
+    if (it.reported) return;
+    if (view.kind === 'window') gate.unknown(`${what} was gone before it was watched`);
+    else if (Date.now() - it.seen > brief) gate.unknown(`${what} was gone before it was watched`, ['no_folder_question']);
   };
-  const left = (view, id) => { const page = view.pages.get(id); if (page) gone(view, page); view.pages.delete(id); };
+  const left = (view, id) => { const page = view.pages.get(id); if (page) gone(view, page, `a page of a ${view.kind}`); view.pages.delete(id); };
+  const ends = view => {
+    gone(view, view, `a ${view.kind}`);
+    for (const id of [...view.pages.keys()]) left(view, id);
+  };
 
   async function install(view) {
     try {
@@ -132,6 +138,13 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
     } catch (error) { view.trouble = error.message; } // its pages have then not reported in
   }
 
+  // A frame with another document in the same window: it has reported in when the watch is on that document.
+  async function again(view, contextId, page) {
+    gone(view, page, 'a page of a webview'); // the document before this one
+    Object.assign(page, {seen: Date.now(), reported: false});
+    if (await evaluate(view.send, `${WATCH}; ${WATCHED}`, {contextId}).catch(() => false) === true) page.reported = true;
+  }
+
   function onReport(view, contextId, {kind, value}) {
     if (kind === 'error') {
       seen.errors.push(value);
@@ -143,8 +156,8 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
       evaluate(view.send, "document.querySelector('[data-folder-full]')?.click()", {contextId, userGesture: true}).catch(() => {});
     } else if (kind === 'input') { if (view.kind === 'webview') seen.inputs++; } else {
       seen.pages++;
-      view.pages.set(contextId, {seen: Date.now() - value, reported: true});
-      if (view.kind !== 'window') return;
+      view.pages.set(contextId, {...view.pages.get(contextId), seen: Date.now() - value, reported: true});
+      if (view.kind !== 'window') { view.reported = true; return; }
       if (!(value <= late)) gate.unknown(`the watch began ${Math.round(value)} ms after the page`);
       // The first page that is watched must be the one that was open when the window was first seen.
       if (!view.reported && Date.now() - value > view.seen + 250) gate.unknown('a window changed its page before it was watched');
@@ -165,8 +178,7 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
       const view = views.get(params.targetId);
       if (!view || view.closed) return;
       view.closed = Date.now();
-      if (view.kind === 'window' && !view.reported) gate.unknown('a window was gone before it was watched');
-      for (const id of [...view.pages.keys()]) left(view, id);
+      ends(view);
       return;
     }
     if (method === 'Target.detachedFromTarget') {
@@ -182,16 +194,19 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
       const {id, origin, auxData} = params.context;
       // '://' is the empty page before the first one. A page from elsewhere, as in the preview, is not Studio's.
       if (auxData?.isDefault && origin !== '://' && view.url.startsWith(origin) && (view.kind === 'webview' || auxData.frameId === view.id)) {
-        view.pages.set(id, {seen: Date.now(), reported: false});
+        view.pages.set(id, {seen: Date.now(), reported: false, frame: auxData.frameId});
         if (view.armed) evaluate(view.send, WATCH, {contextId: id}).catch(() => {}); // an empty frame does not run the script by itself
       }
+    } else if (view.kind === 'webview' && view.armed && (method === 'Page.frameNavigated' || method === 'Page.documentOpened')) {
+      for (const [id, page] of view.pages) if (page.frame === params.frame.id) again(view, id, page);
     } else if (method === 'Runtime.executionContextDestroyed') left(view, params.executionContextId);
     else if (method === 'Runtime.executionContextsCleared') for (const id of [...view.pages.keys()]) left(view, id);
   }
 
   function onClose() {
     lost = Date.now();
-    const open = [...views.values()].filter(view => view.kind === 'window' && !view.closed).length;
+    const left = [...views.values()].filter(view => !view.closed), open = left.filter(view => view.kind === 'window').length;
+    for (const view of left) ends(view);
     if (open) gate.unknown(`the connection to the app was lost with ${open} open window${open > 1 ? 's' : ''}`);
   }
 
@@ -218,7 +233,6 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
     async prove(show) {
       try {
         if (!app) throw Error('the app did not answer');
-        for (const v of views.values()) if (!v.closed) for (const [contextId, page] of v.pages) console.log('fault: debug', v.kind, v.url.slice(0, 60), contextId, JSON.stringify(page), await evaluate(v.send, `JSON.stringify({href: location.href.slice(0, 110), flag: window.__hpsSmokeWatch, binding: typeof window.hpsSmokeReport, inputs: document.querySelectorAll('textarea').length, length: document.documentElement?.outerHTML.length, frames: [...document.querySelectorAll('iframe')].map(f => [f.id, f.getAttribute('sandbox'), f.src.slice(0, 60), f.contentDocument?.querySelectorAll('textarea').length, f.contentWindow?.__hpsSmokeWatch])})`, {contextId}).catch(String));
         await show(CONTROL);
         if (!await until(proof, () => seen.proven, 100)) throw Error('an error that was shown on purpose was not seen');
         const open = (await app.send('Target.getTargets', {}, ms)).targetInfos.filter(kindOf).map(target => views.get(target.targetId));
@@ -229,7 +243,10 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
           if (view.closed) continue;
           await until(proof, () => view.closed || view.pages.size && !waiting(view), 100);
           if (!view.closed && (!view.pages.size || waiting(view))) throw Error(`a page has not reported in (${view.kind}${view.trouble ? `: ${view.trouble}` : ''})`);
-          if (view.kind === 'window' && await evaluate(view.send, 'window.__hpsSmokeWatch === true') !== true) throw Error('a page has lost its watch');
+          for (const contextId of [...view.pages.keys()]) {
+            const watched = await evaluate(view.send, WATCHED, {contextId}).catch(error => { if (view.pages.has(contextId) && !view.closed) throw error; return true; });
+            if (watched !== true) throw Error(`a page has lost its watch (${view.kind})`);
+          }
         }
       } catch (error) { gate.unknown(error.message); }
     },
