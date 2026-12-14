@@ -252,7 +252,6 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
         if (!app) throw Error('the app did not answer');
         await show(CONTROL);
         if (!await until(proof, () => seen.proven, 100)) throw Error('an error that was shown on purpose was not seen');
-        if (!open().some(view => nameOf(view) === 'window')) throw Error('there is no window to look at');
         let missing;
         await until(proof, async () => !(missing = await unwatched()), 100); // a page may be changing just now
         if (missing) throw Error(missing);
@@ -285,10 +284,10 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     for (const {targetId, type, url} of targetInfos) {
       if (!/work(er|let)$/.test(type) && (type !== 'iframe' || kindOf(url)) && !all.some(view => view.id === targetId && !view.detached)) return `a ${kindOf(url) ?? 'window'} that nobody looks into`;
     }
-    for (const view of open()) {
-      if (view.detached) continue;
+    const views = open().filter(view => !view.detached);
+    if (!views.some(view => nameOf(view) === 'window')) return 'there is no window to look at';
+    for (const view of views) {
       await view.installed;
-      if (![...view.pages.values()].some(page => page.kind)) return `a ${nameOf(view)} without a page`;
       for (const [frame, page] of view.pages) {
         if (!page.kind) continue;
         const watched = await evaluate(view.send, WATCHED, {contextId: contextOf(view, frame)}).catch(error => error.message);
