@@ -35,6 +35,14 @@ window.fetch = async (url, opts = {}) => {
   if (path.startsWith('/connect/status') && window.__connected === false) return json({ connected: false, configured: true });
   if (path.startsWith('/connect/status')) return json({ connected: true, configured: true, member: { name: '강사' }, expires_at: new Date(Date.now() + 3600000).toISOString(), scopes });
   if (path === '/workshop/boa-tokens') return json({ targets: [] });
+  if (path.endsWith('/lab-tokens')) {
+    if (window.__labMode === 'drop') throw new TypeError('Failed to fetch');
+    return json({ board: { students: [{ handle: 'syn-lab-one', token: 'synthetic-lab-token-one', claimedBy: null }] } });
+  }
+  if (path.endsWith('/state') && window.__stateMode === 'drop') throw new TypeError('Failed to fetch');
+  if (path.endsWith('/state') && window.__stateMode === 'json502') return json({ error: 'service read unavailable' }, 502);
+  if (path.endsWith('/state') && window.__stateMode === 'html502') return new Response('<html>Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } });
+  if (path.endsWith('/state') && window.__stateMode === 'expired') return json({ error: 'token expired' }, 403);
   if (path.endsWith('/state')) return json({ session: sessionOf(path), paused: false, roster_size: 0, scope, profiles });
   if (path.endsWith('/session')) {
     if (window.__mode === 'drop') throw new TypeError('Failed to fetch');
@@ -331,7 +339,61 @@ async function test_opening_one_class_keeps_the_other_class_untouched() {
   } finally { await b.close(); }
 }
 
-for (const test of [test_tc_0104_open_response_lost, test_tc_0105_close_success_body_unreadable, test_tc_0106_close_response_lost_is_not_retried, test_tc_0107_open_explicit_permission_rejection, test_tc_0108_close_success_reloads_closed_state,
+const ENGLISH = /Failed to fetch|service read unavailable|HTTP 502|Bad Gateway/;
+async function readFailure(mode) {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: {}, opens: 2 });
+  await b.evaluate(`window.__stateMode = '${mode}'; document.querySelector('#load').click(); 0`);
+  await until(b, "!!document.querySelector('#cohorts .banner.err')");
+  return b;
+}
+
+// TC-0248
+async function test_tc_0248_state_read_failures_show_korean_guidance_and_retry_works() {
+  for (const mode of ['drop', 'json502', 'html502']) {
+    const b = await readFailure(mode);
+    try {
+      const text = await b.evaluate("document.querySelector('#cohorts').textContent");
+      assert.match(text, /네트워크.*서버/);
+      assert.match(text, /‘담당 수업 불러오기’.*다시/);
+      assert.doesNotMatch(text, ENGLISH);
+      assert.doesNotMatch(await b.evaluate('document.body.innerText'), ENGLISH);
+      await b.evaluate("window.__stateMode = 'ok'; document.querySelector('#load').click(); 0");
+      await until(b, "document.querySelectorAll('[data-open]').length === 2");
+      assert.equal(await b.evaluate("document.querySelector('#cohorts .banner.err') === null"), true);
+    } finally { await b.close(); }
+  }
+}
+
+// TC-0249
+async function test_tc_0249_lab_token_read_drop_shows_korean_guidance_and_same_button_retries() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: {}, opens: 2 });
+  try {
+    await issue(b, 'synthetic-class');
+    await b.evaluate("window.__labMode = 'drop'; document.querySelector('[data-load-lab-tokens]').click(); 0");
+    await until(b, "!!document.querySelector('[data-lab-token-results] .banner.err')");
+    const text = await b.evaluate("document.querySelector('[data-lab-token-results]').textContent");
+    assert.match(text, /네트워크.*서버/);
+    assert.match(text, /‘Lab 학생 토큰 불러오기’.*다시/);
+    assert.doesNotMatch(text, ENGLISH);
+    assert.equal(await b.evaluate("document.querySelector('[data-load-lab-tokens]').disabled"), false);
+    await b.evaluate("window.__labMode = 'ok'; document.querySelector('[data-load-lab-tokens]').click(); 0");
+    await until(b, "document.querySelector('[data-lab-token-results]').textContent.includes('synthetic-lab-token-one')");
+    assert.equal(await b.evaluate("document.querySelector('[data-lab-token-results] .banner.err') === null"), true);
+    await assertKept(b, 'synthetic-class');
+  } finally { await b.close(); }
+}
+
+// TC-0250
+async function test_tc_0250_server_refusal_keeps_its_existing_guidance() {
+  const b = await readFailure('expired');
+  try {
+    const text = await b.evaluate("document.querySelector('#cohorts').textContent");
+    assert.match(text, /강사 연결이 만료됐어요\. 위의 ‘다시 연결’을 눌러주세요\./);
+    assert.doesNotMatch(text, /네트워크/);
+  } finally { await b.close(); }
+}
+
+for (const test of [test_tc_0248_state_read_failures_show_korean_guidance_and_retry_works, test_tc_0249_lab_token_read_drop_shows_korean_guidance_and_same_button_retries, test_tc_0250_server_refusal_keeps_its_existing_guidance, test_tc_0104_open_response_lost, test_tc_0105_close_success_body_unreadable, test_tc_0106_close_response_lost_is_not_retried, test_tc_0107_open_explicit_permission_rejection, test_tc_0108_close_success_reloads_closed_state,
   test_tc_0233_switching_track_asks_first_and_cancel_sends_nothing, test_tc_0234_confirmed_switch_posts_once_with_chosen_track_and_hours, test_tc_0235_no_open_session_opens_without_asking, test_tc_0236_session_outside_track_scope_still_asks,
   test_other_cohort_without_session_opens_without_asking, test_confirmed_switch_response_lost_is_not_retried,
   test_tc_0237_issued_tokens_stay_after_opening_session, test_tc_0238_inputs_stay_after_closing_session, test_tc_0239_disconnect_clears_everything_and_reconnect_is_empty,
