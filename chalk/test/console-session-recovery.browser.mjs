@@ -14,18 +14,34 @@ const shim = `<script>
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 window.__calls = []; window.__alerts = []; window.__confirms = []; window.__mode = 'ok'; window.__live = false;
 window.alert = message => window.__alerts.push(message);
-window.confirm = message => (window.__confirms.push(message), true);
+window.__confirmAnswer = true;
+window.confirm = message => (window.__confirms.push(message), window.__confirmAnswer);
+const init = window.__init || {};
+window.__sessions = init.sessions;
 const scope = { cohort: 'synthetic-class', profiles: ['track'], can_start_session: true, max_session_hours: 4 };
+const scopes = init.cohorts ? init.cohorts.map(cohort => ({ ...scope, cohort, profiles: init.profiles })) : [scope];
+const profiles = init.profiles ? init.profiles.map(id => ({ id, display_name: '합성 ' + id })) : [{ id: 'track', display_name: '합성 수업' }];
+const cohortOf = path => decodeURIComponent(path.split('/')[3] || '');
+function sessionOf(path) {
+  if (!window.__sessions) return window.__live ? { profile_id: 'track', ends_at: new Date(Date.now() + 3600000).toISOString() } : null;
+  const s = window.__sessions[cohortOf(path)];
+  return s ? { profile_id: s.profile_id, ends_at: new Date(Date.now() + s.ends_in_ms).toISOString() } : null;
+}
 window.fetch = async (url, opts = {}) => {
   const path = String(url), method = opts.method || 'GET'; window.__calls.push(method + ' ' + path);
-  if (path.startsWith('/connect/status')) return json({ connected: true, configured: true, member: { name: '강사' }, expires_at: new Date(Date.now() + 3600000).toISOString(), scopes: [scope] });
+  if (path.startsWith('/connect/status')) return json({ connected: true, configured: true, member: { name: '강사' }, expires_at: new Date(Date.now() + 3600000).toISOString(), scopes });
   if (path === '/workshop/boa-tokens') return json({ targets: [] });
-  if (path.endsWith('/state')) return json({ session: window.__live ? { profile_id: 'track', ends_at: new Date(Date.now() + 3600000).toISOString() } : null, paused: false, roster_size: 0, scope, profiles: [{ id: 'track', display_name: '합성 수업' }] });
+  if (path.endsWith('/state')) return json({ session: sessionOf(path), paused: false, roster_size: 0, scope, profiles });
   if (path.endsWith('/session')) {
     if (window.__mode === 'drop') throw new TypeError('Failed to fetch');
     if (window.__mode === 'reject') return json({ error: 'can_start_session' }, 403);
     if (window.__mode === 'body') return new Response(new ReadableStream({ start(controller) { controller.error(new Error('connection lost')); } }), { status: 200 });
-    window.__live = method === 'POST'; return json({ ok: true });
+    window.__live = method === 'POST';
+    if (window.__sessions) {
+      const body = method === 'POST' ? JSON.parse(opts.body) : null;
+      window.__sessions[cohortOf(path)] = body ? { profile_id: body.profile_id, ends_in_ms: Date.parse(body.ends_at) - Date.now() } : null;
+    }
+    return json({ ok: true });
   }
   return json({}, 404);
 };
@@ -92,6 +108,122 @@ async function test_tc_0108_close_success_reloads_closed_state() {
     assert.equal(await b.evaluate('window.__confirms.length'), 1);
   } finally { await b.close(); }
 }
-for (const test of [test_tc_0104_open_response_lost, test_tc_0105_close_success_body_unreadable, test_tc_0106_close_response_lost_is_not_retried, test_tc_0107_open_explicit_permission_rejection, test_tc_0108_close_success_reloads_closed_state]) {
+const OPEN = '이 트랙으로 세션 열기';
+const HOUR = 3600000;
+async function setupSwitch({ cohorts, sessions, mode = 'ok', confirmAnswer = true, opens }) {
+  const b = await launch(bin);
+  const init = JSON.stringify({ cohorts, profiles: ['track-a', 'track-b'], sessions });
+  await b.load(html.replace('<head>', '<head><script>window.__init = ' + init + '</script>'), { width: 1280, height: 900 });
+  await b.evaluate(`window.__mode = '${mode}'; window.__confirmAnswer = ${confirmAnswer}; 0`);
+  await until(b, 'window.chalkConnection?.current?.connected === true');
+  await b.evaluate("document.querySelector('#load').click(); 0");
+  await until(b, `document.querySelectorAll('[data-open]').length >= ${opens}`);
+  return b;
+}
+const posts = b => b.evaluate("window.__calls.filter(x => x.startsWith('POST ') && x.endsWith('/session')).length");
+const postBodies = b => b.evaluate('window.__postBodies');
+async function clickOpen(b, cohort, profile, hours) {
+  await b.evaluate(`(() => {
+    window.__postBodies = [];
+    const orig = window.fetch;
+    window.fetch = (url, opts = {}) => { if ((opts.method || 'GET') === 'POST') window.__postBodies.push(JSON.parse(opts.body)); return orig(url, opts); };
+    const btn = document.querySelector('[data-open="${cohort}"][data-profile="${profile}"]');
+    ${hours ? `btn.closest('.row').querySelector('[data-hours]').value = '${hours}';` : ''}
+    btn.click();
+  })(); 0`);
+}
+
+// TC-0233
+async function test_tc_0233_switching_track_asks_first_and_cancel_sends_nothing() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: { 'synthetic-class': { profile_id: 'track-a', ends_in_ms: HOUR } }, confirmAnswer: false, opens: 1 });
+  try {
+    await clickOpen(b, 'synthetic-class', 'track-b', 2);
+    await until(b, 'window.__confirms.length === 1');
+    const message = await b.evaluate('window.__confirms[0]');
+    assert.match(message, /지금.*세션.*닫/);
+    await pause(300);
+    assert.equal(await posts(b), 0);
+    const btn = "document.querySelector('[data-open][data-profile=\"track-b\"]')";
+    assert.equal(await b.evaluate(`${btn}.disabled`), false);
+    assert.equal(await b.evaluate(`${btn}.textContent`), OPEN);
+    // The button works again: confirming now sends the request.
+    await b.evaluate('window.__confirmAnswer = true; 0');
+    await clickOpen(b, 'synthetic-class', 'track-b', 2);
+    await until(b, "!!document.querySelector('#trk-track-b.live')");
+    assert.equal(await b.evaluate('window.__confirms.length'), 2);
+  } finally { await b.close(); }
+}
+
+// TC-0234
+async function test_tc_0234_confirmed_switch_posts_once_with_chosen_track_and_hours() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: { 'synthetic-class': { profile_id: 'track-a', ends_in_ms: HOUR } }, opens: 1 });
+  try {
+    await clickOpen(b, 'synthetic-class', 'track-b', 2);
+    await until(b, "!!document.querySelector('#trk-track-b.live')");
+    await pause(300);
+    assert.equal(await posts(b), 1);
+    const [body] = await postBodies(b);
+    assert.equal(body.profile_id, 'track-b');
+    assert.equal(Date.parse(body.ends_at) - Date.parse(body.starts_at), 2 * HOUR);
+    assert.equal(await b.evaluate("document.querySelector('#trk-track-a.live') === null"), true);
+    assert.deepEqual(await b.evaluate('window.__alerts'), []);
+  } finally { await b.close(); }
+}
+
+// TC-0235
+async function test_tc_0235_no_open_session_opens_without_asking() {
+  for (const sessions of [{ 'synthetic-class': null }, { 'synthetic-class': { profile_id: 'track-a', ends_in_ms: -60000 } }]) {
+    const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions, opens: 2 });
+    try {
+      await clickOpen(b, 'synthetic-class', 'track-b');
+      await until(b, "!!document.querySelector('#trk-track-b.live')");
+      assert.equal(await b.evaluate('window.__confirms.length'), 0);
+      assert.equal(await posts(b), 1);
+    } finally { await b.close(); }
+  }
+}
+
+// TC-0236
+async function test_tc_0236_session_outside_track_scope_still_asks() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: { 'synthetic-class': { profile_id: 'track-outside', ends_in_ms: HOUR } }, confirmAnswer: false, opens: 2 });
+  try {
+    await clickOpen(b, 'synthetic-class', 'track-b');
+    await until(b, 'window.__confirms.length === 1');
+    assert.match(await b.evaluate('window.__confirms[0]'), /지금.*세션.*닫/);
+    await pause(300);
+    assert.equal(await posts(b), 0);
+  } finally { await b.close(); }
+}
+
+async function test_other_cohort_without_session_opens_without_asking() {
+  const b = await setupSwitch({ cohorts: ['class-one', 'class-two'], sessions: { 'class-one': { profile_id: 'track-a', ends_in_ms: HOUR }, 'class-two': null }, opens: 3 });
+  try {
+    await clickOpen(b, 'class-two', 'track-b');
+    await until(b, 'window.__calls.some(x => x.startsWith("POST "))');
+    await pause(300);
+    assert.equal(await b.evaluate('window.__confirms.length'), 0);
+    assert.equal(await posts(b), 1);
+    assert.equal(await b.evaluate('window.__calls.some(x => x === "POST /admin/cohorts/class-two/session")'), true);
+  } finally { await b.close(); }
+}
+
+async function test_confirmed_switch_response_lost_is_not_retried() {
+  const b = await setupSwitch({ cohorts: ['synthetic-class'], sessions: { 'synthetic-class': { profile_id: 'track-a', ends_in_ms: HOUR } }, mode: 'drop', opens: 1 });
+  try {
+    await clickOpen(b, 'synthetic-class', 'track-b');
+    await until(b, 'window.__alerts.length > 0');
+    uncertain(await b.evaluate('window.__alerts[0]'));
+    await pause(300);
+    assert.equal(await b.evaluate('window.__confirms.length'), 1);
+    assert.equal(await posts(b), 1);
+    const btn = "document.querySelector('[data-open][data-profile=\"track-b\"]')";
+    assert.equal(await b.evaluate(`${btn}.disabled`), false);
+    assert.equal(await b.evaluate(`${btn}.textContent`), OPEN);
+  } finally { await b.close(); }
+}
+
+for (const test of [test_tc_0104_open_response_lost, test_tc_0105_close_success_body_unreadable, test_tc_0106_close_response_lost_is_not_retried, test_tc_0107_open_explicit_permission_rejection, test_tc_0108_close_success_reloads_closed_state,
+  test_tc_0233_switching_track_asks_first_and_cancel_sends_nothing, test_tc_0234_confirmed_switch_posts_once_with_chosen_track_and_hours, test_tc_0235_no_open_session_opens_without_asking, test_tc_0236_session_outside_track_scope_still_asks,
+  test_other_cohort_without_session_opens_without_asking, test_confirmed_switch_response_lost_is_not_retried]) {
   await test(); console.log('ok ' + test.name);
 }
