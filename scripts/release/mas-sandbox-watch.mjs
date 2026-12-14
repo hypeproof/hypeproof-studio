@@ -156,7 +156,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     if (/work(er|let)$/.test(type)) return void go().catch(() => {}); // it shows nothing
     views.set(sessionId, view);
     all.push(view);
-    if (!waitingForDebugger) gap(nameOf(view), `a ${nameOf(view)} was open before it was watched`);
+    if (!waitingForDebugger && isStudio(view)) gap(nameOf(view), `a ${nameOf(view)} was open before it was watched`);
     // All at once; they are done in this order, so the first line of the page comes after the watch.
     view.installed = Promise.all([
       view.send('Page.enable'), view.send('Runtime.enable'), view.send('Runtime.addBinding', {name: REPORT}),
@@ -169,12 +169,21 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     // An empty window shows only what the page that opened it draws in it.
     if (!view.paged && isStudio(view) && !(isEmpty(view.url) && !view.opened)) gap(nameOf(view), `a ${nameOf(view)} without a page`);
     view.detached = true;
-    // It has closed, and soon the app says so. Or it is still open, and nobody looks any more: then it still answers.
-    const open = () => { if (!lost && !all.some(other => other.id === view.id && !other.detached)) gap(nameOf(view), `the app stopped reporting a ${nameOf(view)} that was open`); }; // lost: see onClose. A webview can come back under its id.
     asked.add(view.id);
-    app.send('Target.attachToTarget', {targetId: view.id, flatten: true}, ms)
-      .then(({sessionId}) => app.send('Runtime.evaluate', {expression: '1'}, ms, sessionId))
-      .then(open, () => { if (!view.closed) open(); });
+    stillOpen(view).then(open => { if (open) gap(nameOf(view), `the app stopped reporting a ${nameOf(view)} that was open`); });
+  }
+
+  // Nobody looks at this view any more. It has closed, and soon the app says so. Or it is still open: then its page still
+  // answers. A webview goes away when its frame gets another page, and it can come back under its id: both are watched.
+  async function stillOpen(view) {
+    const settled = () => view.closed || lost || all.some(other => other.id === view.id && !other.detached); // lost: see onClose
+    for (; !settled(); await sleep(every)) {
+      try {
+        const {sessionId} = await app.send('Target.attachToTarget', {targetId: view.id, flatten: true}, ms);
+        if (await evaluate((method, params) => app.send(method, params, ms, sessionId), WATCHED)) return !settled();
+      } catch { return !settled(); }
+    }
+    return false;
   }
 
   function onReport(view, context, {kind, value}) {
