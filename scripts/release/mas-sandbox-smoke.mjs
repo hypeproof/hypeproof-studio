@@ -252,7 +252,6 @@ function packagedApp({bundle, evidence, folder, service}) {
       terminals: () => terminals(EXTENSION_HOST_PORTS, extension),
     }),
     async quit() {
-      if (watches.length === 2) { watches.at(-1).cut(); await hpsFault('cut, then toast', 300, hpsWorkbench, "(() => { const i = document.createElement('div'); i.className = 'notification-list-item'; const c = document.createElement('div'); c.className = 'notification-list-item-icon codicon codicon-error'; const m = document.createElement('div'); m.className = 'notification-list-item-message'; m.textContent = 'INJECTED ERROR'; i.append(c, m); document.body.append(i); setTimeout(() => i.remove(), 300); return 'shown'; })()"); await sleep(300); } 
       await stop();
       const exit = exits.at(-1);
       Object.assign(exit, await watch.ended(exit));
@@ -297,7 +296,7 @@ function packagedApp({bundle, evidence, folder, service}) {
     },
     // The names of the buttons of the question about the AI providers.
     consent: () => sheet(child, 'name of every button', names => names.includes('동의하고 보내기')),
-    agree: () => press(child, 'key code 36'), // 동의하고 보내기
+    agree: async () => { const at = await press(child, 'key code 36'); hpsFault('question', 1500, hpsChat, "(() => { const t = setInterval(() => { const d = document.querySelector('iframe#active-frame')?.contentDocument; if (!d?.querySelector('textarea')) return; clearInterval(t); const b = d.createElement('button'); b.dataset.folderFull = ''; b.textContent = 'INJECTED QUESTION'; b.onclick = () => { b.remove(); for (const end = Date.now() + 8000; Date.now() < end;); }; d.body.append(b); }, 200); return 'waits for the chat'; })()"); return at; }, // 동의하고 보내기
     pageShows(answer) {
       const page = path.join(folder, 'index.html');
       return exists(page) && fs.readFileSync(page, 'utf8').includes(pageTitle(answer));
