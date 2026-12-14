@@ -66,14 +66,16 @@ await new Promise(done => server.listen(0, '127.0.0.1', done));
 
 let browser;
 const wait = ms => new Promise(done => setTimeout(done, ms));
-const ev = (expr) => browser.evaluate(expr);
+// evalDelayMs makes every evaluation slow, like a busy machine; a test turns it on and must turn it off in finally.
+let evalDelayMs = 0;
+const ev = async (expr) => { const result = await browser.evaluate(expr); if (evalDelayMs) await wait(evalDelayMs); return result; };
 // The page state a failure should leave behind: URL, body text, and whether the target exists and is enabled.
 // The target is looked up again by selector, so a block replaced meanwhile is still reported.
 async function pageState(selector) {
   const state = await ev(`(() => { const e=${selector ? `document.querySelector(${JSON.stringify(selector)})` : 'null'}; return { url: location.href, text: document.body.innerText.replace(/\\s+/g,' ').slice(0,600), selector: ${JSON.stringify(selector ?? null)}, exists: !!e, enabled: e ? !e.disabled : null } })()`).catch(error => ({ unreadable: String(error?.message ?? error) }));
   return JSON.stringify(state, null, 1);
 }
-async function until(expression, label, { selector, timeout = 4000 } = {}) {
+async function until(expression, label, { selector, timeout = 20000 } = {}) {
   const deadline = Date.now() + timeout;
   for (;;) {
     if (await ev(expression).catch(() => false)) return;
@@ -251,6 +253,45 @@ try {
       assert.match(error.message, /업데이트 고정/, 'body text in the dump');
       const thrown = await until("document.querySelector('#no-such-element').click()", 'throwing expression', { selector: '#no-such-element', timeout: 200 }).then(() => null, e => e);
       assert.ok(thrown instanceof Error && thrown.message.startsWith('Timed out: throwing expression'), String(thrown?.message));
+    },
+    // TC-0220
+    async test_tc_0220_until_default_timeout_outlasts_a_condition_that_turns_true_after_five_seconds() {
+      await reload();
+      evalDelayMs = 100;
+      try {
+        const start = Date.now();
+        await ev('window.__ready=Date.now()+5000');
+        await until('Date.now()>=window.__ready', 'ready after five seconds');
+        assert.ok(Date.now() - start >= 5000, 'waited for the condition');
+      } finally { evalDelayMs = 0; }
+    },
+    // TC-0221
+    async test_tc_0221_saved_message_wait_passes_when_answers_are_slow_and_evaluations_take_100ms() {
+      await reload();
+      await setUntil(kst(8));
+      world.stateFail = true; world.delayMs = 5000;
+      evalDelayMs = 100;
+      try {
+        await click('[data-freeze-save]');
+        await until("/저장했어요/.test(document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent)", 'saved message');
+      } finally { evalDelayMs = 0; world.delayMs = 0; }
+      assert.equal((await badge('frozen-class'))?.text, '업데이트 고정 ~' + md(kst(8)));
+    },
+    // TC-0222
+    async test_tc_0222_until_with_explicit_timeout_fails_fast_with_label_url_and_target_state() {
+      await reload();
+      evalDelayMs = 100;
+      try {
+        const start = Date.now();
+        const error = await until("!!document.querySelector('#no-such-element')", 'never there', { selector: '#no-such-element', timeout: 200 }).then(() => null, e => e);
+        const elapsed = Date.now() - start;
+        assert.ok(error, 'until must throw');
+        assert.ok(elapsed < 1500, 'failed within the timeout plus a few evaluations: ' + elapsed + 'ms');
+        assert.ok(error.message.startsWith('Timed out: never there'), error.message);
+        assert.match(error.message, /http:\/\/127\.0\.0\.1:\d+\/console/, 'URL in the dump');
+        assert.match(error.message, /"exists": false/, 'existence in the dump');
+        assert.match(error.message, /"enabled": null/, 'enabled in the dump');
+      } finally { evalDelayMs = 0; }
     },
     // TC-0216
     async test_tc_0216_click_waits_for_disabled_button_then_clicks_once() {
