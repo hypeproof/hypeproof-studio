@@ -37,6 +37,8 @@ const server = createServer(async (req, res) => {
   world.requests.push({ method: req.method, path: req.url, body });
   try {
     let response;
+    // world.delayMs holds back the clear (DELETE) and the state re-read, like a slow Service.
+    if (world.delayMs && (req.method === 'DELETE' || (req.method === 'GET' && req.url.endsWith('/state')))) await new Promise(done => setTimeout(done, world.delayMs));
     const m = /^\/admin\/cohorts\/([^/]+)\/(state|update-freeze)$/.exec(req.url);
     if (req.url === '/console') response = await app.fetch(new Request('http://127.0.0.1/console'), { ENVIRONMENT: 'test' });
     else if (req.url === '/connect/status') response = Response.json(status);
@@ -65,13 +67,44 @@ await new Promise(done => server.listen(0, '127.0.0.1', done));
 let browser;
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const ev = (expr) => browser.evaluate(expr);
-async function until(expression, label) {
-  for (let i = 0; i < 160; i++) { if (await ev(expression).catch(() => false)) return; await wait(25); }
-  throw new Error('Timed out: ' + label);
+// The page state a failure should leave behind: URL, body text, and whether the target exists and is enabled.
+// The target is looked up again by selector, so a block replaced meanwhile is still reported.
+async function pageState(selector) {
+  const state = await ev(`(() => { const e=${selector ? `document.querySelector(${JSON.stringify(selector)})` : 'null'}; return { url: location.href, text: document.body.innerText.replace(/\\s+/g,' ').slice(0,600), selector: ${JSON.stringify(selector ?? null)}, exists: !!e, enabled: e ? !e.disabled : null } })()`).catch(error => ({ unreadable: String(error?.message ?? error) }));
+  return JSON.stringify(state, null, 1);
 }
-async function click(selector) {
-  const p = await ev(`(() => {const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
-  for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, ...p, button: 'left', clickCount: 1 });
+async function until(expression, label, { selector, timeout = 4000 } = {}) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    if (await ev(expression).catch(() => false)) return;
+    if (Date.now() >= deadline) break;
+    await wait(25);
+  }
+  throw new Error('Timed out: ' + label + '\n' + await pageState(selector));
+}
+// Sends the mouse only when the target exists, is enabled and is the topmost element at the click point,
+// read twice in a row so a layout shift between reading and sending is noticed.
+async function click(selector, { timeout = 4000 } = {}) {
+  const probe = () => ev(`(() => { const e=document.querySelector(${JSON.stringify(selector)}); if(!e) return {ok:false,why:'missing'}; if(e.disabled) return {ok:false,why:'disabled'};
+    e.scrollIntoView({block:'center'}); const r=e.getBoundingClientRect(), x=r.x+r.width/2, y=r.y+r.height/2, t=document.elementFromPoint(x,y);
+    return t && (t===e||e.contains(t)) ? {ok:true,x,y} : {ok:false,why:'covered by '+(t?t.tagName+(t.id?'#'+t.id:''):'nothing')}; })()`);
+  const deadline = Date.now() + timeout;
+  let seen;
+  for (;;) {
+    const a = await probe();
+    if (a.ok) {
+      await wait(40);
+      const b = await probe();
+      if (b.ok && b.x === a.x && b.y === a.y) {
+        for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: b.x, y: b.y, button: 'left', clickCount: 1 });
+        return;
+      }
+      seen = b.ok ? { ok: false, why: 'moved' } : b;
+    } else seen = a;
+    if (Date.now() >= deadline) break;
+    await wait(25);
+  }
+  throw new Error('click failed: ' + selector + ' (' + seen.why + ')\n' + await pageState(selector));
 }
 async function press(key, code) {
   for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code });
@@ -175,7 +208,7 @@ try {
   }
   // Re-read failures and dropped connections after a save (REQ-0025..0028).
   const reload = async () => {
-    world.stateFail = false; world.drop = false;
+    world.stateFail = false; world.drop = false; world.delayMs = 0;
     world.freeze['frozen-class'] = view(kst(0), kst(5));
     const loaded = browser.waitForEvent(e => e.method === 'Page.loadEventFired', 'console navigation');
     await browser.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/console` });
@@ -202,7 +235,59 @@ try {
       await reload();
       world.stateFail = true;
       await click('[data-freeze="frozen-class"] [data-freeze-clear]');
-      await until("/고정을 풀었어요/.test(document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent)", 'cleared message');
+      await until("/고정을 풀었어요/.test(document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent)", 'cleared message', { selector: '[data-freeze="frozen-class"] [data-freeze-msg]', timeout: 30000 });
+      assert.equal(await badge('frozen-class'), null);
+    },
+    // TC-0215
+    async test_tc_0215_until_timeout_carries_url_text_and_target_state() {
+      await reload();
+      const error = await until("!!document.querySelector('#no-such-element')", 'never there', { selector: '#no-such-element', timeout: 200 }).then(() => null, e => e);
+      assert.ok(error, 'until must throw');
+      assert.ok(error.message.startsWith('Timed out: never there'), error.message);
+      assert.match(error.message, /http:\/\/127\.0\.0\.1:\d+\/console/, 'URL in the dump');
+      assert.match(error.message, /#no-such-element/, 'selector in the dump');
+      assert.match(error.message, /"exists": false/, 'existence in the dump');
+      assert.match(error.message, /"enabled": null/, 'enabled in the dump');
+      assert.match(error.message, /업데이트 고정/, 'body text in the dump');
+      const thrown = await until("document.querySelector('#no-such-element').click()", 'throwing expression', { selector: '#no-such-element', timeout: 200 }).then(() => null, e => e);
+      assert.ok(thrown instanceof Error && thrown.message.startsWith('Timed out: throwing expression'), String(thrown?.message));
+    },
+    // TC-0216
+    async test_tc_0216_click_waits_for_disabled_button_then_clicks_once() {
+      await reload();
+      await ev("(()=>{window.__hits=0;const b=document.createElement('button');b.id='tc0216';b.textContent='x';b.disabled=true;b.style.cssText='position:fixed;top:4px;left:4px;z-index:99999;width:120px;height:48px';b.addEventListener('click',()=>window.__hits++);document.body.append(b)})()");
+      try {
+        const pending = click('#tc0216', { timeout: 10000 });
+        await wait(400);
+        assert.equal(await ev('window.__hits'), 0, 'no click while disabled');
+        await ev("document.getElementById('tc0216').disabled=false");
+        await pending;
+        await wait(100);
+        assert.equal(await ev('window.__hits'), 1, 'exactly one click once enabled');
+      } finally { await ev("document.getElementById('tc0216')?.remove()"); }
+    },
+    // TC-0217
+    async test_tc_0217_click_waits_while_overlay_covers_button() {
+      await reload();
+      await ev("(()=>{window.__hits=0;const b=document.createElement('button');b.id='tc0217';b.textContent='x';b.style.cssText='position:fixed;top:4px;left:4px;z-index:99998;width:120px;height:48px';b.addEventListener('click',()=>window.__hits++);const o=document.createElement('div');o.id='tc0217-cover';o.style.cssText='position:fixed;top:0;left:0;width:400px;height:200px;z-index:99999';document.body.append(b,o)})()");
+      try {
+        const pending = click('#tc0217', { timeout: 10000 });
+        await wait(400);
+        assert.equal(await ev('window.__hits'), 0, 'no click while covered');
+        await ev("document.getElementById('tc0217-cover').remove()");
+        await pending;
+        await wait(100);
+        assert.equal(await ev('window.__hits'), 1, 'one click after the overlay is gone');
+      } finally { await ev("document.getElementById('tc0217')?.remove();document.getElementById('tc0217-cover')?.remove()"); }
+    },
+    // TC-0218
+    async test_tc_0218_clear_with_responses_delayed_five_seconds_shows_message_and_no_badge() {
+      await reload();
+      world.stateFail = true; world.delayMs = 5000;
+      try {
+        await click('[data-freeze="frozen-class"] [data-freeze-clear]');
+        await until("/고정을 풀었어요/.test(document.querySelector('[data-freeze=\"frozen-class\"] [data-freeze-msg]').textContent)", 'cleared message after delayed responses', { selector: '[data-freeze="frozen-class"] [data-freeze-msg]', timeout: 30000 });
+      } finally { world.delayMs = 0; }
       assert.equal(await badge('frozen-class'), null);
     },
     async test_req_0028_dropped_put_shows_korean_retry_and_reenables_save() {
