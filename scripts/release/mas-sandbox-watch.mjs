@@ -190,6 +190,7 @@ export function watchNotifications(port, {late = 15_000, blind = 5000, ms = 30_0
       if (missing.length) throw Error(`error notifications: ${missing.join('; ')}`);
       return errors.filter(text => !isControl(text));
     },
+    cut() { app.close(); },
     close() { stopped = closed = true; app?.close(); },
   };
 }
