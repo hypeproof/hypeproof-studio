@@ -174,9 +174,9 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
   }
 
   // Nobody looks at this view any more. It has closed, and soon the app says so. Or it is still open: then its page still
-  // answers. A webview goes away when its frame gets another page, and it can come back under its id: both are watched.
+  // answers. The webview of a frame goes away when the frame gets another page. For a moment that page answers for it.
   async function stillOpen(view) {
-    const settled = () => view.closed || lost || all.some(other => other.id === view.id && !other.detached); // lost: see onClose
+    const settled = () => view.closed || lost; // lost: see onClose
     for (; !settled(); await sleep(every)) {
       try {
         const {sessionId} = await app.send('Target.attachToTarget', {targetId: view.id, flatten: true}, ms);
