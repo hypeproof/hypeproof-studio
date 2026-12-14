@@ -281,7 +281,6 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       // In ms before the exit; null for a window that did not close.
       return {windows_closed: windows().map(view => view.closed ? at - view.closed : null), connection_lost: lost ? at - lost : null};
     },
-    cut() { app.close(); },
     close() { stopped = true; app?.close(); },
   };
 
