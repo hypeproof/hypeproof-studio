@@ -90,7 +90,7 @@ const WATCH = `(() => {
       if (page.querySelector('textarea')) once('input', 'a message box');
       for (const frame of page.querySelectorAll('iframe')) inner(frame);
     };
-    report('page', !!page.body && (page.body.innerText.trim() !== '' || !!page.querySelector('button, textarea, .notification-list-item, .terminal-wrapper')));
+    report('page', [page.body?.innerText.trim(), ...[...page.querySelectorAll('button, textarea, dialog, .notification-list-item, .terminal-wrapper')].map(item => item.outerHTML)].filter(Boolean).join(' ').slice(0, 200));
     new view.MutationObserver(look).observe(page, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class']});
     view.__hpsSmokeWatch = page; // the watch is on
     look();
@@ -170,7 +170,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       if (!page?.kind) return; // an empty page, or not Studio's
       page.watched = true;
       seen.pages++;
-      if (value !== false) gap(page.kind, `a page of a ${page.kind} showed something before it was watched`);
+      if (value !== '') gap(page.kind, `a page of a ${page.kind} showed something before it was watched: ${value}`);
       return;
     }
     if (page && !page.kind) return; // not Studio's
@@ -185,7 +185,9 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     } else if (kind === 'input' && page?.kind === 'webview') seen.inputs++;
   }
 
+  const t0 = Date.now();
   function onEvent({method, params, sessionId}) {
+    if (/^(Target|Page.frame|Page.documentOpened|Runtime.(binding|execution)|Inspector)/.test(method)) console.log('measure', Date.now() - t0, sessionId?.slice(0, 4) ?? '----', method, JSON.stringify(params).replace(/"(uniqueId|title|browserContextId|loaderId|canAccessOpener|stack)":("[^"]*"|true|false),?/g, '').slice(0, 260));
     if (method === 'Target.attachedToTarget') return attached(params);
     if (method === 'Target.detachedFromTarget') { const view = views.get(params.sessionId); if (view) detached(view); return; }
     if (method === 'Target.targetDestroyed') { for (const view of all) if (view.id === params.targetId) view.closed ??= Date.now(); return; }
@@ -210,7 +212,8 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
     lost = Date.now();
     for (const view of open()) gap(nameOf(view), `the connection to the app was lost while a ${nameOf(view)} was open`);
     let ended;
-    try { ended = hasEnded(); } catch (error) { ended = error.message; }
+    const t = process.hrtime.bigint(); try { console.log('measure ps', spawnSync('/bin/ps', ['-axo', 'pid=,ppid=,stat=,lstart=,comm='], {encoding: 'utf8', maxBuffer: 1 << 26}).stdout.split('\n').filter(l => l.includes('HypeProof Studio')).map(l => l.trim().replace(/\S*Contents/, '')).join(' | '), 'took', Number(process.hrtime.bigint() - t) / 1e6); } catch (e) { console.log('measure', e.message); }
+    try { ended = hasEnded(); console.log('measure hasEnded', ended, Number(process.hrtime.bigint() - t) / 1e6); } catch (error) { ended = error.message; }
     if (ended !== true) gate.unknown(`the connection to the app was lost while its process still ran${ended ? ` (${ended})` : ''}`);
   }
 
@@ -272,7 +275,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
   async function unwatched() {
     const {targetInfos} = await app.send('Target.getTargets', {}, ms);
     for (const {targetId, type, url} of targetInfos) {
-      if ((type === 'page' || kindOf(url)) && !all.some(view => view.id === targetId && !view.detached)) return `a ${kindOf(url) ?? 'window'} that nobody looks into`;
+      if ((type === 'page' || type === 'iframe' && kindOf(url)) && !all.some(view => view.id === targetId && !view.detached)) return `a ${kindOf(url) ?? 'window'} that nobody looks into`;
     }
     for (const view of open()) {
       if (view.detached) continue;
