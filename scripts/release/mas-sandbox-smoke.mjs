@@ -194,7 +194,7 @@ async function freeStart(child, folder, evidence, seen) {
   screen('ai-consent.png');
   const chatsBeforeConsent = seen.chats.length;
   press(child, 'key code 36'); // 동의하고 보내기
-  setTimeout(async () => console.log('fault: toast', JSON.stringify(await cdp(await workbenchTarget(), send => send('Runtime.evaluate', {expression: `(() => { const i = document.createElement('div'); i.className = 'notification-list-item'; i.innerText = ''; const c = document.createElement('div'); c.className = 'notification-list-item-icon codicon codicon-error'; const m = document.createElement('div'); m.className = 'notification-list-item-message'; m.textContent = 'INJECTED ERROR'; i.append(c, m); document.body.append(i); setTimeout(() => i.remove(), 300); return 'shown'; })()`, returnByValue: true})))), 4000);
+  setTimeout(async () => { for (const t of (await targets()).filter(t => t.url.startsWith('vscode-webview://') && t.type === 'iframe')) console.log('fault: blind', t.url.slice(0, 60), JSON.stringify(await cdp(t, send => send('Runtime.evaluate', {expression: `setTimeout(() => { for (const end = Date.now() + 40000; Date.now() < end;); }, 0)`, returnByValue: true})))); }, 2500);
   // The picked folder is empty, so Studio must not ask what its AI may do there. Answered if it does, to see the rest.
   const askedAboutFolder = await watchFor(() => readPages("const b = d.querySelector('[data-folder-full]'); b?.click(); return {ready: !!d.querySelector('textarea'), found: !!b};",
     look => look?.ready || look?.found), {seconds: 30, what: 'the question about the folder'});
