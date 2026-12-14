@@ -261,6 +261,7 @@ export function watchApp(port, gate, {late = 15_000, brief = 1000, blind = 5000,
       const closed = [...views.values()].filter(view => view.kind === 'window').map(view => view.closed && at - view.closed);
       return {windows_closed: closed, connection_lost: lost && at - lost}; // ms before the exit
     },
+    cut() { app.close(); },
     close() { stopped = true; app?.close(); },
   };
 }
