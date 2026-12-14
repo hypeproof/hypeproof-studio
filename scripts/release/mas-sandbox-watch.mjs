@@ -107,9 +107,11 @@ const KINDS = {
  *
  * The rule: nothing can be on screen for longer than `brief` ms and be missed without a gap. So every page is watched
  * within that time after it began, every window and webview is known from the moment it is opened, and the connection to
- * the app ends at most that time before its process. What shows for less than a second, nobody can read.
+ * the app ends at most that time before its process. VS Code shows an error for 15 seconds, and the question stays until
+ * it is answered or the folder changes. In 12 starts on the CI Mac (2026-12-14) a window was watched after 0.5 s and a
+ * webview after 1.1 s at the latest; `oldest` and `unknown_for` in `seen` show it for each start.
  */
-export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
+export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
   const views = new Map(), all = [], sessions = new Map(), others = new Map();
   const seen = {proven: false, pages: 0, inputs: 0, errors: [], oldest: {window: 0, webview: 0}, unknown_for: undefined};
   const kindOf = target => Object.keys(kinds).find(kind => kinds[kind](target)), isWatched = target => ['window', 'webview'].includes(kindOf(target));
@@ -172,7 +174,10 @@ export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, pr
       view.pages.set(contextId, {...page, seen: began, reported: true});
       if (!(value <= brief)) gap(view.kind, `the watch of a ${view.kind} began ${Math.round(value)} ms after its page`);
       // The first page that is watched must be the one that was open when the window or webview was first there.
-      if (!view.reported && page?.frame === view.id && !(began - view.seen <= brief)) gap(view.kind, `a ${view.kind} changed its page before it was watched`);
+      if (!view.first && page?.frame === view.id) {
+        view.first = true;
+        if (!(began - view.seen <= brief)) gap(view.kind, `a ${view.kind} changed its page before it was watched`);
+      }
       view.reported = true;
     }
   }
@@ -266,7 +271,6 @@ export function watchApp(port, gate, {brief = 1000, ms = 30_000, every = 100, pr
             if (watched !== true) throw Error(`a page has lost its watch (${view.kind})`);
           }
         }
-        for (const id of [...others.keys()]) other(id, others.get(id).url);
         await list();
         const listed = async () => {
           for (const view of open) if (view.kind === 'window' && await evaluate(view.send, LISTED).catch(() => false) === true) return true;

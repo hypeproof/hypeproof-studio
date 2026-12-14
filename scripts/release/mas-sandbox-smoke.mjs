@@ -95,6 +95,7 @@ export async function journey(app, gate, pause = sleep) {
     await step(`before ${what}`, () => app.prove(), 300_000);
     await step(what, () => app.quit());
   };
+  const count = list => { if (!Array.isArray(list)) throw Error('no list to count'); return list.length; };
   // How many came before that moment. Without the moment nobody knows.
   const before = (times, moment, what) => {
     if (!Number.isFinite(moment) || !times.every(Number.isFinite)) throw Error(`the time of ${what} is not known`);
@@ -130,12 +131,12 @@ export async function journey(app, gate, pause = sleep) {
   const agreed = await step('the answer', () => app.agree());
   await check('free_start', async () => {
     const saved = await app.pageSaved(1), claims = await app.claims();
-    return {claims_before_pick: before(claims, picked, 'the pick'), claims: claims.length, page_saved: saved};
+    return {claims_before_pick: before(claims, picked, 'the pick'), claims: count(claims), page_saved: saved};
   }, saw => saw.claims_before_pick === 0 && saw.claims === 1 && saw.page_saved === true, 120_000);
   // "None before the consent" says something only if it was asked for, and if a message went out after it.
   await check('consent_before_sending', async () => {
     const chats = await app.chats();
-    return {asked: consent, before: before(chats.map(chat => chat.at), agreed, 'the consent'), after: chats.length};
+    return {asked: consent, before: before(chats.map(chat => chat.at), agreed, 'the consent'), after: count(chats)};
   }, saw => saw.asked.includes('동의하고 보내기') && saw.before === 0 && saw.after > 0);
   await step('the page', () => pause(3000));
   await step('a picture', () => app.screen('first-page.png'));
@@ -149,12 +150,12 @@ export async function journey(app, gate, pause = sleep) {
   await step('the chat', () => pause(20_000));
   await check('folder_after_relaunch', () => app.folderAccess('relaunched.txt'), usable, 120_000);
   // Only the answer to this message may bring the second page, and the seat is still the one from the day before.
-  const already = await step('the page of the day before', () => app.pageShows(2)), chats = (await step('the chats', () => app.chats())).length;
+  const already = await step('the page of the day before', () => app.pageShows(2)), sent = count(await step('the messages of the day before', () => app.chats()));
   await step('a second message', () => app.send('제목을 바꿔 줘'));
   await check('page_after_relaunch', async () => {
     const saved = await app.pageSaved(2);
-    return {already, saved, messages: (await app.chats()).length - chats, claims: (await app.claims()).length};
-  }, saw => saw.already === false && saw.saved === true && saw.messages > 0 && saw.claims === 1, 120_000);
+    return {already, saved, messages: count(await app.chats()) - sent, claims: count(await app.claims())};
+  }, saw => saw.already === false && saw.saved === true && saw.messages === 1 && saw.claims === 1, 120_000);
   // What shows on its own is written down by the watch. Here somebody asks for a terminal.
   await check('no_terminal', () => app.askForTerminal(), saw => saw.keys > 0 && saw.terminals === 0, 200_000);
   await step('a picture', () => app.picture('folder-relaunched.png'));
@@ -294,7 +295,7 @@ function packagedApp({bundle, evidence, folder, service}) {
     },
     // The names of the buttons of the question about the AI providers.
     consent: () => sheet(child, 'name of every button', names => names.includes('동의하고 보내기')),
-    agree: () => press(child, 'key code 36'), // 동의하고 보내기
+    agree: async () => { const at = await press(child, 'key code 36'); hpsFault('question', 1500, hpsChat, "(() => { const t = setInterval(() => { const d = document.querySelector('iframe#active-frame')?.contentDocument; if (!d?.querySelector('textarea')) return; clearInterval(t); const b = d.createElement('button'); b.dataset.folderFull = ''; b.textContent = 'INJECTED QUESTION'; b.onclick = () => { b.remove(); for (const end = Date.now() + 8000; Date.now() < end;); }; d.body.append(b); }, 200); return 'waits for the chat'; })()"); return at; }, // 동의하고 보내기
     pageShows(answer) {
       const page = path.join(folder, 'index.html');
       return exists(page) && fs.readFileSync(page, 'utf8').includes(pageTitle(answer));
@@ -364,4 +365,10 @@ async function main() {
   if (result.status !== 'PASS') process.exitCode = 1;
 }
 
+async function hpsFault(name, wait, matches, expression) {
+  await sleep(wait);
+  let hit; for (let i = 0; i < 60 && !hit; i++) { hit = (await maybeTargets(PORT).catch(() => [])).filter(matches); if (!hit.length) { hit = undefined; await sleep(500); } }
+  for (const t of hit ?? []) console.log('fault:', name, t.url.slice(0, 60), JSON.stringify(await cdp(t, send => send('Runtime.evaluate', {expression, returnByValue: true}))));
+}
+const hpsWorkbench = t => t.url.includes('workbench.html'), hpsChat = t => t.url.startsWith('vscode-webview://') && t.type === 'iframe';
 if (process.argv[1] && import.meta.filename === fs.realpathSync(process.argv[1])) await main();
