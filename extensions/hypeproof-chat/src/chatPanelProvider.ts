@@ -1077,27 +1077,29 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   /** CGP-KNOW-R-009 — a move request always gets an answer, so the task menu never waits out its guard. */
   private async refuseTaskMove(msg: WebviewMessage, error?: string): Promise<void> {
-    if (msg.type !== 'taskMove') return;
+    if (msg.type !== 'taskMove' && msg.type !== 'taskDelete') return;
     if (error) await this.post({ type: 'taskWorkspaceError', error });
-    if (typeof msg.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) await this.post({ type: 'taskMoveResult', requestId: msg.requestId, moved: false });
+    if (typeof msg.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) await this.post(msg.type === 'taskMove' ? { type: 'taskMoveResult', requestId: msg.requestId, moved: false } : { type: 'taskDeleteResult', requestId: msg.requestId, deleted: false });
   }
 
   private async handleTaskMessage(msg: WebviewMessage, source?: vscode.Webview, initial?: {draft:ActivityDraft;allowed:()=>Promise<boolean>}): Promise<string|void> {
     const store = this.currentTaskStore?.();
     if (!store) {
       if (msg.type === 'taskMove') await this.refuseTaskMove(msg, '작업 목록을 열지 못해 옮기지 않았어요.');
+      if (msg.type === 'taskDelete') await this.refuseTaskMove(msg, '작업 목록을 열지 못해 삭제하지 않았어요.');
       return;
     }
     const before = store.getView();
     if (!msg.taskId || msg.taskId !== before.activeTaskId || this.taskChanging) {
       // CGP-KNOW-R-008 — the picker waits for its own answer; a dropped request says so at once.
       if (msg.type === 'taskAppearance' && msg.taskId && typeof msg.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) await this.post({ type: 'taskAppearanceResult', requestId: msg.requestId, taskId: msg.taskId, saved: false });
-      if (msg.type === 'taskMove') await this.refuseTaskMove(msg, this.taskChanging ? '다른 작업 변경이 끝난 뒤 다시 시도해 주세요.' : '열린 작업이 바뀌었습니다. 현재 작업에서 다시 시도해 주세요.');
+      if (msg.type === 'taskMove' || msg.type === 'taskDelete') await this.refuseTaskMove(msg, this.taskChanging ? '다른 작업 변경이 끝난 뒤 다시 시도해 주세요.' : '열린 작업이 바뀌었습니다. 현재 작업에서 다시 시도해 주세요.');
       return;
     }
     let renameUndoId: string | undefined, renameUndone = false;
     let createdTaskId: string | undefined;
     let moved: { title: string; destination: string } | undefined;
+    let deleted = false;
     const knownSource = (value: string) => {
       try {
         const url = new URL(value);
@@ -1165,7 +1167,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // CGP-CHAT-R-025 — archive and 다시 열기 leave the open task like a switch does: its draft is flushed first.
           const leaving = msg.type === 'taskCreate' || msg.type === 'taskCreateTemporary' || msg.type === 'taskSelect' || msg.type === 'taskArchive' || msg.type === 'taskRestore';
           // CGP-KNOW-R-009 — moving the open task away leaves it like a switch does.
-          const leftTask = leaving || (msg.type === 'taskMove' && msg.id === msg.taskId);
+          const leftTask = leaving || ((msg.type === 'taskMove' || msg.type === 'taskDelete') && msg.id === msg.taskId);
           await this.setConnectionChanging(true, msg.type === 'taskRecoverDraft' ? draft => { recoveryDraft = draft; } : undefined, leftTask);
           if (this.currentTaskStore?.() !== store || store.getView().activeTaskId !== msg.taskId) throw new Error('열린 작업이 바뀌었습니다. 현재 작업에서 다시 시도해 주세요.');
           await this.retryInterruptedHistory();
@@ -1201,6 +1203,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           else if (msg.type === 'taskArchive') { await store.archiveTask(msg.taskId, expected); void this.purgeTaskMemoryQuarantine(msg.taskId); }
           else if (msg.type === 'taskRestore') await store.restoreTask(msg.id, expected);
           else if (msg.type === 'taskMove') { moved = await this.moveTask(store, msg.id, msg.destination, expected); void this.purgeTaskMemoryQuarantine(msg.id); }
+          // The store drops the task file entry first (the commit point), then its versions and verdicts;
+          // the open task going opens the most recently changed one, or an empty 새 작업 if none is left.
+          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); }
           this.orchestratorState = undefined;
           // CGP-AGENT-R-004 — "이번 작업 동안" ends with the task.
           if (leaving) this.endTaskCommandAllows();
@@ -1223,6 +1228,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (msg.type === 'taskRenameUndo') await this.post({ type: 'removalUndoResult', undoId: String(msg.undoId), restored: renameUndone });
       if (msg.type === 'taskAppearance') await this.post({ type: 'taskAppearanceResult', requestId: msg.requestId, taskId: msg.taskId, saved: true });
       if (msg.type === 'taskMove' && typeof msg.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) await this.post({ type: 'taskMoveResult', requestId: msg.requestId, moved: !!moved, ...(moved ? { title: moved.title, destination: moved.destination } : {}) });
+      if (msg.type === 'taskDelete' && typeof msg.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) await this.post({ type: 'taskDeleteResult', requestId: msg.requestId, deleted });
       return createdTaskId;
     } catch (error) {
       let message = error instanceof Error ? error.message : '작업 기록을 저장하지 못했습니다. 다시 시도해 주세요.';
@@ -1244,6 +1250,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (msg.type === 'taskRenameUndo') await this.post({ type: 'removalUndoResult', undoId: String(msg.undoId), restored: false });
       if (msg.type === 'taskAppearance' && typeof msg.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) await this.post({ type: 'taskAppearanceResult', requestId: msg.requestId, taskId: msg.taskId, saved: false });
       if (msg.type === 'taskMove' && typeof msg.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) await this.post({ type: 'taskMoveResult', requestId: msg.requestId, moved: false });
+      if (msg.type === 'taskDelete' && typeof msg.requestId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) await this.post({ type: 'taskDeleteResult', requestId: msg.requestId, deleted: false });
     }
   }
   private accessState:AccessState|undefined;
@@ -9227,7 +9234,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if(this.accessState)this.accessState={...this.accessState,notice:'이전 활동 화면에서 선택했어요. 현재 활동의 이용권을 다시 선택해 주세요.'};
         await this.postConfig();
       }
-      if (msg.type === 'taskMove') await this.refuseTaskMove(msg);
+      if (msg.type === 'taskMove' || msg.type === 'taskDelete') await this.refuseTaskMove(msg);
       return;
     }
     // CGP-CHAT-R-026 — read-only local search: answered to the asking view only, before the task gate
@@ -9244,7 +9251,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const task = taskStore.getView();
       if (task.error || !msg.taskId || msg.taskId !== task.activeTaskId) {
         await this.post({ type: 'taskWorkspaceError', error: task.error?.message ?? '작업이 바뀌었습니다. 현재 작업에서 다시 시도해 주세요.' });
-        if (msg.type === 'taskMove') await this.refuseTaskMove(msg);
+        if (msg.type === 'taskMove' || msg.type === 'taskDelete') await this.refuseTaskMove(msg);
         return;
       }
     }
@@ -9258,7 +9265,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       catch (error) { await this.post({ type: 'taskWorkspaceError', error: error instanceof Error ? error.message : '제작 초안을 열지 못했어요.' }); }
       return;
     }
-    if (['taskCreate', 'taskCreateTemporary', 'taskRecoverDraft', 'taskSelect', 'taskRename', 'taskRenameUndo', 'taskAppearance', 'taskArchive', 'taskRestore', 'taskMove', 'taskSourceSelection', 'taskOpenSource', 'taskReturnFromSource'].includes(msg.type)) {
+    if (['taskCreate', 'taskCreateTemporary', 'taskRecoverDraft', 'taskSelect', 'taskRename', 'taskRenameUndo', 'taskAppearance', 'taskArchive', 'taskRestore', 'taskMove', 'taskDelete', 'taskSourceSelection', 'taskOpenSource', 'taskReturnFromSource'].includes(msg.type)) {
       await this.handleTaskMessage(msg, source); return;
     }
     if (msg.type==='saveActivityDraft') {

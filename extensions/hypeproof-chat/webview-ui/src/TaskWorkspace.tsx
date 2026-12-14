@@ -139,6 +139,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [moveStatus, setMoveStatus] = useState('');
   const moveRequest = useRef<string | null>(null);
+  const deleteRequest = useRef<string | null>(null);
   // CGP-SHELL-R-012: a size is the user's own choice, remembered per seat; until then the design-token width applies.
   const workspaceEl = useRef<HTMLDivElement>(null);
   const [panelSizes, setPanelSizes] = useState(() => ({ scope: view.scope, sizes: loadPanelSizes(view.scope) }));
@@ -535,7 +536,25 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
     const target = rail.current?.querySelector<HTMLElement>('.tw-task[aria-current="page"]') ?? rail.current;
     requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) target?.focus({ preventScroll: true }); });
   }), []);
+  useEffect(() => onHostMessage(message => {
+    if (message.type !== 'taskDeleteResult' || message.requestId !== deleteRequest.current) return;
+    deleteRequest.current = null;
+    // A failed delete leaves the session listed (the host's error banner says why); the learner can retry.
+    setMoveStatus(message.deleted ? '작업을 삭제했어요.' : '');
+    const target = rail.current?.querySelector<HTMLElement>('.tw-task[aria-current="page"]') ?? rail.current;
+    requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) target?.focus({ preventScroll: true }); });
+  }), []);
   useEffect(() => { if (blocked) setMenuFor(null); }, [blocked]);
+  // One request at a time: pressing 삭제 again before the host answers sends nothing more.
+  const deleteTask = (taskId: string) => {
+    if (blocked || deleteRequest.current) return;
+    const requestId = sourceRequestId();
+    deleteRequest.current = requestId;
+    setMoveStatus('');
+    postToHost({ type: 'taskDelete', id: taskId, requestId });
+    // A lost reply must not block later deletes; the host answers well within this.
+    setTimeout(() => { if (deleteRequest.current === requestId) deleteRequest.current = null; }, 20000);
+  };
   const moveTask = (taskId: string, destination: string) => {
     if (blocked || moveRequest.current) return;
     const requestId = sourceRequestId();
@@ -682,7 +701,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
             {state && <IntentChip chip={TASK_RUN_CHIPS[state]} status={state} className="tw-task-state" attrs={{ 'data-run-state': state }} />}
             <span id={metaId} className="tw-task-meta"><span>{taskCountLine(task.messageCount, state)}</span><time dateTime={new Date(task.updatedAt).toISOString()}>{date.format(task.updatedAt)}</time></span>
           </button>
-          {taskMove && <TaskMenu title={task.title} move={taskMove} open={menuFor === task.id} disabled={blocked} onOpenChange={open => setMenuFor(open ? task.id : null)} onMove={destination => moveTask(task.id, destination)} />}
+          {taskMove && <TaskMenu title={task.title} move={taskMove} messageCount={Math.max(task.messageCount, task.id === view.activeTaskId ? messages.length : 0)} open={menuFor === task.id} disabled={blocked} onOpenChange={open => setMenuFor(open ? task.id : null)} onMove={destination => moveTask(task.id, destination)} onDelete={() => deleteTask(task.id)} />}
         </li>;
         })}
       </ul>

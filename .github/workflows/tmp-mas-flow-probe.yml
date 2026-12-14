@@ -50,19 +50,13 @@ jobs:
           node scripts/release/macos-signing-receipt.mjs "$RUNNER_TEMP/release" \
             "${{ steps.source.outputs.sha }}" "${{ steps.source.outputs.version }}" "$RUNNER_TEMP/mas/HypeProof Studio.app"
 
-      - name: Put this branch's extension into the release app
-        env:
-          GH_TOKEN: ${{ secrets.HYPEPROOF_READ_TOKEN }}
-          HPS_VERSION: ${{ steps.source.outputs.version }}
-        run: bash scripts/repack-mac.sh --base "$RUNNER_TEMP/mas/HypeProof Studio.app" --out "$RUNNER_TEMP/mas"
-
       - name: Prepare the MAS app
         run: |
           set -euo pipefail
           url="$(jq -r '"https://github.com/\(.repository)/releases/download/\(.tag)/\(.asset)"' config/mas-runtime.json)"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/electron-mas.zip" "$url"
           python3 scripts/release/mas-prepare.py --app "$RUNNER_TEMP/mas/HypeProof Studio.app" \
-            --runtime-zip "$RUNNER_TEMP/electron-mas.zip" --source-sha "$GITHUB_SHA" \
+            --runtime-zip "$RUNNER_TEMP/electron-mas.zip" --source-sha "${{ steps.source.outputs.sha }}" \
             --build-number "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" --receipt "$RUNNER_TEMP/mas/mas-prepare.json"
           node scripts/check-mac-checksums.mjs "$RUNNER_TEMP/mas/HypeProof Studio.app"
           # tar keeps the framework symlinks and modes that the artifact zip drops.
