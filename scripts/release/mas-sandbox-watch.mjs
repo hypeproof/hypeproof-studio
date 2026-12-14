@@ -107,11 +107,12 @@ const KINDS = {
  *
  * The rule: nothing can be on screen for longer than `brief` ms and be missed without a gap. So every page is watched
  * within that time after it began, the app is asked all the time what is open (when it is busy it does not report every
- * webview by itself), and the connection to the app ends at most that time before its process. VS Code shows an error for 15 seconds, and the question stays until
- * it is answered or the folder changes. In 25 starts on the CI Mac (2026-12-14) a window was watched after 0.5 s and a
- * webview after 1.2 s at the latest; `oldest` and `unknown_for` in `seen` show it for each start.
+ * webview by itself), and the connection to the app ends at most that time before its process. VS Code shows an error for
+ * 15 seconds, and the question stays until it is answered or the folder changes. `brief` is twice the longest time that
+ * was measured: in 40 starts on the CI Mac (2026-12-14) a window was watched after 0.5 s and a webview after 1.7 s at the
+ * latest, and for 2.0 s at most the app did not say what is open. `oldest` and `unknown_for` in `seen` show it for each start.
  */
-export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
+export function watchApp(port, gate, {brief = 4000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
   const views = new Map(), all = [], sessions = new Map(), others = new Map();
   const seen = {proven: false, pages: 0, inputs: 0, errors: [], oldest: {window: 0, webview: 0}, unknown_for: 0};
   const kindOf = target => Object.keys(kinds).find(kind => kinds[kind](target));
