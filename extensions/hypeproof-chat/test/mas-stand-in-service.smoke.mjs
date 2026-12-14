@@ -12,6 +12,7 @@ import { configureDistribution } from '../src/distribution.ts';
 import { claimFreeStart } from '../src/freeStart.ts';
 import { fetchProfileResult, proxyChat, verifyActivity } from '../src/proxyClient.ts';
 import { isFreeSeat } from '../src/seatVocabulary.ts';
+import { classifyService, probeService } from '../src/studioDoctor.ts';
 import { fetchTrialOffer, freeStartAdvertised } from '../src/trialOffer.ts';
 
 test('the store app can start free, read its seat and get a page from the stand-in Service', async (t) => {
@@ -20,6 +21,7 @@ test('the store app can start free, read its seat and get a page from the stand-
   configureAiConsent({ stored: () => AI_CONSENT_VERSION, save: async () => {}, ask: async () => true });
   t.after(() => { service.close(); configureDistribution('direct'); configureAiConsent(undefined); });
 
+  assert.equal(classifyService(await probeService(proxyUrl)).code, 'service_ok', 'Studio shows no server trouble line over the first page');
   assert.equal(freeStartAdvertised(await fetchTrialOffer(proxyUrl)), true, 'the free start is offered');
   const claim = await claimFreeStart({ proxyUrl, installId: '00000000-0000-4000-8000-000000000000', appVersion: '2026.1213.0', ageOk: true });
   assert.equal(claim.ok, true);

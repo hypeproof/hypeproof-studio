@@ -33,6 +33,7 @@ export async function standInService(port = 0) {
       const route = `${request.method} ${request.url.split('?')[0]}`, resets = Date.now() + 8 * HOUR;
       const json = (status, value) => { response.writeHead(status, {'content-type': 'application/json'}); response.end(JSON.stringify(value)); };
       const missing = () => json(404, {error: {type: 'not_found', message: 'not found'}});
+      if (route === 'GET /v1/health') return json(200, {ok: true}); // without it Studio shows its "server trouble" line
       if (route === 'GET /v1/trial/offer') return json(200, {entry: 'open', duration_hours: 24, unit: 'turn', bound: 'cost', claim: '/v1/free/claim',
         min_app_version: '2026.1020.2', available: true, refills: 'daily_kst_midnight'});
       if (route === 'POST /v1/free/claim') { seen.claims++; return json(200, {outcome: 'granted', code: TOKEN, profile: PROFILE.profile_id, expires_at: resets, refills_at: resets}); }
