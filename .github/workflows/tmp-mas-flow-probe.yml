@@ -28,7 +28,7 @@ jobs:
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2026.1214.0-rc.1
+          TAG: v2026.1213.0-rc.1
           UPLOAD: false
         run: |
           set -euo pipefail
@@ -40,7 +40,7 @@ jobs:
       - name: Download the release app and check its signing receipt
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2026.1214.0-rc.1
+          TAG: v2026.1213.0-rc.1
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/release" "$RUNNER_TEMP/mas"
