@@ -736,7 +736,11 @@ function sortHead(){const h=$('ops-ver-head');if(opsSort==='none')h.removeAttrib
 // no remote action has no such row, and so room to spare: the control takes its own row above the table there.
 function placeSort(){const l=$('ops-sort-label'),bar=!$('ops-bulk').hidden,home=bar?$('ops-bulk-row'):$('ops-order');if(l.parentNode!==home)home.insertBefore(l,bar?$('ops-dist'):null);$('ops-order').hidden=bar||!opsData?.seats?.length;}
 $('ops-sort').onchange=()=>{const v=$('ops-sort').value;opsSort=v==='asc'||v==='desc'?v:'none';sortHead();if(opsData)renderSeats(opsData);};
-function seatsEmpty(msg){$('ops-rows').replaceChildren();$('ops-table').hidden=true;text('ops-empty',msg);text('ops-shown','');}
+// A redraw replaces the rows, so keyboard focus inside them would fall to body: note it before, put it back after (same seat by
+// data-seat, same control; focus() fires no change). A seat that is gone or hidden hands focus to a shown seat, else the title.
+function seatFocusNow(){const a=document.activeElement,r=a?.closest?.('#ops-rows>tr');return r?{id:r.dataset.seat,pick:a.matches('input')}:null;}
+function seatFocusBack(f){if(!f)return;const rows=[...$('ops-rows').children].filter(r=>!r.hidden),r=rows.find(x=>x.dataset.seat===f.id)||rows[0];(r?(f.pick&&r.dataset.seat===f.id?r.querySelector('input'):r.querySelector('.seat-open')):$('ops-title')).focus();}
+function seatsEmpty(msg){const f=seatFocusNow();$('ops-rows').replaceChildren();if(f)$('ops-title').focus();$('ops-table').hidden=true;text('ops-empty',msg);text('ops-shown','');}
 // #1363 progressive disclosure: one-line rows — seat/name + attention tag + short plain-language stage. Everything else (token
 // verification, lesson version, runtime/upload/evidence detail, last command outcome) is rendered in #ops-detail by openSeat().
 // This drops per-row paragraphs from the first viewport without hiding any state — unknown stays unknown, and clicking the row
@@ -764,7 +768,7 @@ function seatStatus(s){const why=reasonLabels[s.reason],ask=seatHelp(s),wait=app
   else stage='확인 불가';
   if(stage.includes('확인 불가')&&tagCls==='ok'){attLabel='확인 불가';tagCls='unknown';}
   return {attLabel,stage,tagCls};}
-function renderSeats(d){const body=$('ops-rows');body.replaceChildren();$('ops-table').hidden=!d.seats.length;text('ops-empty','');
+function renderSeats(d){const body=$('ops-rows'),had=seatFocusNow();body.replaceChildren();$('ops-table').hidden=!d.seats.length;text('ops-empty','');
  for(const s of opsSort==='none'?d.seats:verOrder(d.seats,opsSort)){const row=document.createElement('tr');row.className='ops-seat att-'+s.attention;row.dataset.seat=s.seat_id;row.setAttribute('aria-current',String(opsSeat===s.seat_id&&!$('ops-detail').hidden));row.tabIndex=-1;
   const cell=(cls)=>{const td=document.createElement('td');td.className=cls;row.append(td);return td;};
   // Bulk-selection checkbox stays separate from the row-open action, so ticking a row never sends a command.
@@ -780,7 +784,7 @@ function renderSeats(d){const body=$('ops-rows');body.replaceChildren();$('ops-t
   row.onclick=e=>{if(!e.target.closest('input,button,a,label,summary'))openSeat(s.seat_id);};
   row.onkeydown=e=>{if((e.key==='Enter'||e.key===' ')&&!e.target.closest('input,button,a,label,summary')){e.preventDefault();openSeat(s.seat_id);}};
   body.append(row);}
- applySeatFilter();}
+ applySeatFilter();seatFocusBack(had);}
 const filterDefs={all:['명단',()=>true],blocked:['기술 장애 확인',s=>s.attention==='blocked'],caution:['주의',s=>s.attention==='caution'],help:['도움 요청',s=>seatHelp(s)>0],approval:['승인 대기',approvalWait],unknown:['확인 불가',s=>seatStatus(s).tagCls==='unknown'],ok:['정상',s=>seatStatus(s).tagCls==='ok']};
 function seatVisible(s){const q=opsQuery.trim().toLowerCase();return (opsStateFilter==='all'||boardStatus.ops(s,seatHelp(s)>0)===opsStateFilter)&&filterDefs[opsFilter][1](s)&&(!q||s.seat_id.toLowerCase().includes(q)||s.student_id.toLowerCase().includes(q)||(learnerName(s.student_id)||'').toLowerCase().includes(q));}
 function applySeatFilter(){if(!opsData||!opsData.seats.length)return;let shown=0,hiddenPicked=0;for(const r of $('ops-rows').children){const s=opsData.seats.find(x=>x.seat_id===r.dataset.seat),v=!!s&&seatVisible(s);r.hidden=!v;if(v)shown++;else if(picked.has(r.dataset.seat))hiddenPicked++;}
