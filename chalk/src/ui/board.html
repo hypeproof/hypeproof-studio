@@ -112,6 +112,7 @@
 
   <div id="banners"></div>
   <div id="summary" class="cgp-filters"></div>
+  <div class="sub" id="asof"></div>
   <div class="scroll"><table id="tbl"></table></div>
   <div class="foot" id="foot"></div>
 </div>
@@ -149,13 +150,13 @@ const PKEY = "hps_board_prefix";
 })();
 globalThis.chalkConnection?.onChange((c) => {
   if (c.connected) return;
-  stop(); $("banners").innerHTML = $("summary").innerHTML = $("tbl").innerHTML = $("foot").innerHTML = "";
+  stop(); $("banners").innerHTML = $("summary").innerHTML = $("tbl").innerHTML = $("foot").innerHTML = $("asof").innerHTML = "";
 });
 
 let timer = null, readGeneration = 0;
 function clearBoard() {
   statusBoard=null;statusFilter="all";
-  $("summary").replaceChildren();$("tbl").replaceChildren();$("foot").replaceChildren();
+  $("asof").replaceChildren();$("summary").replaceChildren();$("tbl").replaceChildren();$("foot").replaceChildren();
 }
 function stop() {
   readGeneration++;
@@ -221,6 +222,9 @@ function render(b) {
   $("banners").innerHTML = (b.degraded || [])
     .map((d) => '<div class="banner warn"><b>' + esc(d.column) + "</b> — " + esc(d.reason) + "</div>")
     .join("");
+
+  const asOf = new Date(b.now), p2 = (n) => String(n).padStart(2, "0");
+  $("asof").textContent = isNaN(asOf) ? "" : "기준 시각 " + p2(asOf.getHours()) + ":" + p2(asOf.getMinutes()) + ":" + p2(asOf.getSeconds());
 
   const seats = b.seats || [];
   boardStatus.filters($("summary"),seats.map(boardStatus.legacy),statusFilter,key=>{if(!statusBoard)return;statusFilter=key;render(statusBoard);});
