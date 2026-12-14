@@ -366,7 +366,136 @@ async function test_req_0227_revision_only_change_sends_no_request() {
   } finally { await b.close(); }
 }
 
-for (const t of [test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison]) {
+// ── Lost answers: the instructor must never be told "nothing was delivered" or "state unchanged" when the Service may have acted. ──
+const SEAT_FAKE = `(() => {
+  const inner = window.fetch;
+  window.__cmdMode = 'ok'; window.__cmdPosts = []; window.__putMode2 = 'ok';
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  window.fetch = async (url, opts = {}) => {
+    const u = String(url), method = opts.method || 'GET';
+    if (u.endsWith('/commands') && method === 'POST') {
+      window.__cmdPosts.push(JSON.parse(opts.body));
+      const m = window.__cmdMode;
+      if (m === 'drop') throw new TypeError('Failed to fetch');
+      if (m === 'html502') return new Response('<html><body>Bad Gateway</body></html>', { status: 502, headers: { 'content-type': 'text/html' } });
+      if (m === 'json504') return reply({ error: 'upstream timeout' }, 504);
+      if (m === 'truncated') return new Response('{"command":{"id":', { status: 200, headers: { 'content-type': 'application/json' } });
+      if (m === 'nocommand') return reply({ ok: true });
+      if (m === 'conflict') return reply({ reason: 'revision_conflict' }, 409);
+      if (m === 'args_invalid') return reply({ reason: 'args_invalid' }, 400);
+    }
+    if (u.endsWith('/control') && method === 'PUT' && window.__putMode2 !== 'ok') {
+      const body = JSON.parse(opts.body); window.__ctlPuts.push({ url: u, body });
+      if (window.__putMode2 === 'drop') { window.__ctl = { paused: body.paused, control_revision: window.__ctl.control_revision + 1 }; throw new TypeError('Failed to fetch'); }
+      if (window.__putMode2 === 'html502') return new Response('<html>Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } });
+    }
+    const r = await inner(url, opts);
+    if (u.endsWith('/status') && u.includes('/classroom/runs/')) {
+      const d = await r.json();
+      d.seats = [{ seat_id: 'A1', student_id: 'learner-01', seat_revision: 1, attention: 'ok', connection: { state: 'active' } }];
+      d.counts = { total: 1, runtime_ready: 1 };
+      d.actions = [{ action: 'retry_diagnostics', enabled: true, held: true }];
+      return reply(d);
+    }
+    return r;
+  };
+})(); 0`;
+async function openSeatBoard(b) {
+  await b.load(html, { width: 1420, height: 900 });
+  await b.evaluate(CONTROL_FAKE);
+  await b.evaluate(SEAT_FAKE);
+  await until(b, `!!(window.chalkConnection && window.chalkConnection.current)`, 'the connect panel status');
+  await b.evaluate(`document.getElementById('cohort').value = 'c1'; document.getElementById('connect').requestSubmit(); 0`);
+  await until(b, `document.getElementById('status').textContent === ${JSON.stringify(OK_TEXT)}`, 'the first successful refresh');
+  for (let i = 0; i < 3 && !(await b.evaluate(`document.querySelectorAll('#ops-rows tr.ops-seat').length === 1`)); i++) { await tick(b); await sleep(300); }
+  await until(b, `document.querySelectorAll('#ops-rows tr.ops-seat').length === 1`, 'the seat row');
+}
+// The instructor ticks the seat and presses 진단 for the selection; the result lands in #ops-bulk-result.
+async function sendBulk(b, mode) {
+  await b.evaluate(`window.__cmdMode = ${JSON.stringify(mode)}; document.querySelector('#ops-rows tr.ops-seat input[type=checkbox]').click(); 0`);
+  await until(b, `!document.getElementById('ops-bulk-diagnose').disabled`, 'the enabled bulk diagnose button');
+  await b.evaluate(`document.getElementById('ops-bulk-diagnose').click(); 0`);
+  await until(b, `document.getElementById('ops-bulk-result').textContent !== '' && !document.getElementById('ops-bulk-result').textContent.includes('기록하는 중')`, 'the command result');
+  await sleep(300);
+}
+const bulkText = (b) => b.evaluate(`document.getElementById('ops-bulk-result').innerText`);
+function assertUnknownDelivery(said) {
+  assert.ok(said.includes('전달 여부를 확인하지 못했습니다'), said);
+  assert.match(said, /확인/);
+  for (const wrong of ['아무것도 전달되지 않았습니다', '전달되지 않았습니다', '자동으로 다시', '다시 눌러도 안전']) assert.ok(!said.includes(wrong), `no false outcome in: ${said}`);
+}
+
+// REQ-0230
+async function test_req_0230_command_post_that_loses_its_answer_is_reported_unknown_and_not_resent() {
+  for (const mode of ['drop', 'html502', 'json504', 'truncated', 'nocommand']) {
+    const b = await launch(bin);
+    try {
+      await openSeatBoard(b);
+      await sendBulk(b, mode);
+      assertUnknownDelivery(await bulkText(b));
+      await tick(b); await sleep(300);
+      assert.equal(await b.evaluate('window.__cmdPosts.length'), 1, `${mode}: exactly one POST, never resent`);
+    } finally { await b.close(); }
+  }
+}
+
+// REQ-0232
+async function test_req_0232_rejected_command_keeps_its_reason_text() {
+  const expected = { conflict: '명단이 바뀌었습니다', args_invalid: '입력은 그대로 두었습니다' };
+  for (const mode of Object.keys(expected)) {
+    const b = await launch(bin);
+    try {
+      await openSeatBoard(b);
+      await sendBulk(b, mode);
+      assert.ok((await bulkText(b)).includes(expected[mode]), mode);
+    } finally { await b.close(); }
+  }
+}
+
+async function pressPause(b, mode) {
+  await b.evaluate(`window.__putMode2 = ${JSON.stringify(mode)}; 0`);
+  await b.evaluate(`document.getElementById('ops-pause').click(); 0`);
+  await until(b, `!document.getElementById('ops-pause-confirm').hidden`, 'the open confirmation');
+  const before = await b.evaluate('window.__statusReads');
+  await b.evaluate(`document.getElementById('ops-pause-go').click(); 0`);
+  await until(b, `window.__ctlPuts.length === 1`, 'the PUT');
+  return before;
+}
+
+// REQ-0231
+async function test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_rereads_status() {
+  for (const mode of ['drop', 'html502']) {
+    const b = await launch(bin);
+    try {
+      await openSeatBoard(b);
+      const before = await pressPause(b, mode);
+      await until(b, `window.__statusReads > ${before}`, 'the status read again');
+      await sleep(300);
+      const said = await b.evaluate(`document.getElementById('ops-control-state').textContent`);
+      assert.ok(said.includes('적용 여부를 확인하지 못했습니다'), said);
+      assert.ok(!said.includes('현재 상태는 바뀌지 않았습니다'), said);
+      assert.equal(await b.evaluate('window.__ctlPuts.length'), 1, 'never resent');
+    } finally { await b.close(); }
+  }
+}
+
+// REQ-0232
+async function test_req_0232_pause_put_conflict_keeps_its_reason_text() {
+  const b = await launch(bin);
+  try {
+    await openSeatBoard(b);
+    await b.evaluate(`document.getElementById('ops-pause').click(); 0`);
+    await until(b, `!document.getElementById('ops-pause-confirm').hidden`, 'the open confirmation');
+    // Another instructor moved the revision after the page's last read, so the Service answers 409.
+    // The page re-reads the state right after the answer and redraws the line, so record every text the line shows.
+    await b.evaluate(`window.__seen = []; new MutationObserver(() => window.__seen.push(document.getElementById('ops-control-state').textContent)).observe(document.getElementById('ops-control-state'), { childList: true, characterData: true, subtree: true }); window.__ctl.control_revision = 9; document.getElementById('ops-pause-go').click(); 0`);
+    await until(b, `window.__ctlPuts.length === 1`, 'the PUT');
+    await sleep(300);
+    assert.ok((await b.evaluate('window.__seen')).some((t) => t.includes('다른 강사가 먼저 바꿨습니다')));
+  } finally { await b.close(); }
+}
+
+for (const t of [test_req_0230_command_post_that_loses_its_answer_is_reported_unknown_and_not_resent, test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_rereads_status, test_req_0232_rejected_command_keeps_its_reason_text, test_req_0232_pause_put_conflict_keeps_its_reason_text, test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison]) {
   await t();
   console.log('  ok  ' + t.name);
 }
