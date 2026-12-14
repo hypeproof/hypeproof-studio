@@ -106,18 +106,18 @@ const KINDS = {
  * mas-sandbox-gate.mjs: everything that must not show, and everything that was not covered, is written there at once.
  *
  * The rule: nothing can be on screen for longer than `brief` ms and be missed without a gap. So every page is watched
- * within that time after it began, every window and webview is known from the moment it is opened, and the connection to
- * the app ends at most that time before its process. VS Code shows an error for 15 seconds, and the question stays until
+ * within that time after it began, the app is asked all the time what is open (when it is busy it does not report every
+ * webview by itself), and the connection to the app ends at most that time before its process. VS Code shows an error for 15 seconds, and the question stays until
  * it is answered or the folder changes. In 25 starts on the CI Mac (2026-12-14) a window was watched after 0.5 s and a
  * webview after 1.2 s at the latest; `oldest` and `unknown_for` in `seen` show it for each start.
  */
 export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, proof = 20, kinds = KINDS} = {}) {
   const views = new Map(), all = [], sessions = new Map(), others = new Map();
-  const seen = {proven: false, pages: 0, inputs: 0, errors: [], oldest: {window: 0, webview: 0}, unknown_for: undefined};
-  const kindOf = target => Object.keys(kinds).find(kind => kinds[kind](target)), isWatched = target => ['window', 'webview'].includes(kindOf(target));
+  const seen = {proven: false, pages: 0, inputs: 0, errors: [], oldest: {window: 0, webview: 0}, unknown_for: 0};
+  const kindOf = target => Object.keys(kinds).find(kind => kinds[kind](target));
   const waiting = view => [...view.pages.values()].some(page => !page.reported);
   const gap = (kind, why) => kind === 'webview' ? gate.unknown(why, ['no_folder_question']) : gate.unknown(why); // a webview can show only the question
-  let app, stopped = false, lost, from; // `from`: the last time when nothing can have been open
+  let app, stopped = false, lost, from; // `from`: the last time when nothing was open that is not known
 
   // `it` is a page, or the window or webview itself. VS Code makes webview pages that are gone again at once.
   const gone = (view, it, what) => {
@@ -130,9 +130,22 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
   };
   const other = (id, url) => {
     const page = others.get(id);
-    if (page && Date.now() - page.seen > brief) gate.unknown(`another window was open: ${page.url}`);
-    if (url === undefined) others.delete(id); else others.set(id, {seen: page?.seen ?? Date.now(), url});
+    if (page && !page.said && Date.now() - page.seen > brief) { page.said = true; gate.unknown(`another window was open: ${page.url}`); }
+    if (url === undefined) others.delete(id); else others.set(id, {seen: from, ...page, url});
   };
+  // Every window and webview that was open for longer than `brief` is in one of two answers that are not further apart.
+  const known = (until, next) => {
+    const ms = until - from;
+    seen.unknown_for = Math.max(seen.unknown_for, ms);
+    if (ms > brief) gate.unknown(`what was open is not known for ${ms} ms`);
+    from = next;
+  };
+  async function list() {
+    const asked = Date.now(), {targetInfos} = await app.send('Target.getTargets', {}, ms);
+    for (const targetInfo of targetInfos) onEvent({method: 'Target.targetCreated', params: {targetInfo}});
+    known(Date.now(), Math.max(from, asked));
+    return targetInfos;
+  }
 
   async function install(view) {
     try {
@@ -198,7 +211,7 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
       if (!kind || views.has(id) && !views.get(id).closed) return;
       if (kind === 'other') return other(id, url);
       other(id); // it was one until now
-      const view = {id, kind, url, seen: from ?? Date.now(), pages: new Map()}; // the pages by their script context
+      const view = {id, kind, url, seen: from, pages: new Map()}; // the pages by their script context
       views.set(id, view);
       all.push(view);
       view.installed = install(view);
@@ -232,6 +245,7 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
 
   function onClose() {
     lost = Date.now();
+    known(lost, lost);
     for (const view of all) if (!view.closed) ends(view);
     for (const id of [...others.keys()]) other(id);
   }
@@ -245,11 +259,9 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
       const link = await connect(version, onEvent, onClose).catch(() => null);
       if (!link) continue;
       app = link;
-      seen.unknown_for = Date.now() - from;
-      // It first reports what is open already, since when is not known, and then what opens.
       await app.send('Target.setDiscoverTargets', {discover: true}, ms).catch(error => gate.unknown(`the windows are not known (${error.message})`));
-      from = undefined;
     }
+    (async () => { for (; app && !lost; await sleep(every)) await list().catch(() => {}); })(); // without an answer, the time goes on
   })();
 
   return {
@@ -260,7 +272,7 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
      * assumed. `list` opens the list of notifications: VS Code puts an error only there when several come at once.
      * `terminals` gives their number, also of those that are not on screen. The watch goes on.
      */
-    async prove({show, list, terminals}) {
+    async prove({show, list: showList, terminals}) {
       const open = await Promise.resolve().then(terminals).catch(error => error.message);
       if (!Number.isInteger(open)) gate.unknown(`the number of terminals at the quit: ${open}`, ['no_terminal']);
       else if (open > 0) gate.against('no_terminal', `${open} at the quit`);
@@ -268,16 +280,16 @@ export function watchApp(port, gate, {brief = 2000, ms = 30_000, every = 100, pr
         if (!app) throw Error('the app did not answer');
         await show(CONTROL);
         if (!await until(proof, () => seen.proven, 100)) throw Error('an error that was shown on purpose was not seen');
-        const open = (await app.send('Target.getTargets', {}, ms)).targetInfos.filter(isWatched).map(target => views.get(target.targetId));
-        if (!open.some(view => view?.kind === 'window')) throw Error('there is no window to look at');
+        await list();
+        const open = all.filter(view => !view.closed);
+        if (!open.some(view => view.kind === 'window')) throw Error('there is no window to look at');
         for (const view of open) {
-          if (!view) throw Error('a window that the app did not report');
           await view.installed;
           let missing;
           await until(proof, async () => !(missing = await unwatched(view)), 100); // a page may be changing just now
           if (missing) throw Error(missing);
         }
-        await list();
+        await showList();
         const listed = async () => {
           for (const view of open) if (view.kind === 'window' && await evaluate(view.send, LISTED).catch(() => false) === true) return true;
         };
