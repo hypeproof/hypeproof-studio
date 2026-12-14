@@ -312,6 +312,17 @@ struct SharedConversationView: View {
     private var settingsSheet: some View {
         NavigationStack {
             List {
+#if DEBUG
+                // A List renders only visible rows; keep the history fixture buttons above the growing account rows.
+                if NativeJourneyFixture.logoutSync || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
+                    Section {
+                        settingsButton("Hold next history read") { leaveSettings(for: .holdHistory) }.accessibilityIdentifier("nativeJourneyHoldHistory")
+                        if NativeJourneyFixture.logoutSync || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
+                            settingsButton("Finish held history read") { leaveSettings(for: .releaseHistory) }.accessibilityIdentifier("nativeJourneyReleaseHistory")
+                        }
+                    }
+                }
+#endif
                 Section("계정") {
                     Text(model.signedIn ? "로그인됨" : "로그인하지 않음")
                         .accessibilityIdentifier("accountSignInStatus")
@@ -374,12 +385,6 @@ struct SharedConversationView: View {
                 }
                 if NativeJourneyFixture.pendingAnswer {
                     settingsButton("Finish held answer") { leaveSettings(for: .releaseResponse) }.accessibilityIdentifier("nativeJourneyReleaseResponse")
-                }
-                if NativeJourneyFixture.logoutSync || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
-                    settingsButton("Hold next history read") { leaveSettings(for: .holdHistory) }.accessibilityIdentifier("nativeJourneyHoldHistory")
-                    if NativeJourneyFixture.logoutSync || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
-                        settingsButton("Finish held history read") { leaveSettings(for: .releaseHistory) }.accessibilityIdentifier("nativeJourneyReleaseHistory")
-                    }
                 }
 #endif
                 Section("음성") {
