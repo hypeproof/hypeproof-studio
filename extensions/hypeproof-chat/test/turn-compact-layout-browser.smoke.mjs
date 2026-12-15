@@ -77,7 +77,7 @@ try {
     const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
     await b.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>window.acquireVsCodeApi=()=>({postMessage:()=>{},getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height: 720, dark, appReady: true });
     const workspace = { scope: 'turn-test', revision: 1, activeTaskId: 'task', tasks: [{ id: 'task', title: '치과 가격', createdAt: 1, updatedAt: 1, messageCount: history.length }], sourceSelection: null };
-    const base = chatConfig(3, { activity: { ...chatConfig().activity, kind: seat }, profile: { ...chatConfig().profile, lesson: null }, taskWorkspace: seat === 'personal' ? workspace : undefined,
+    const base = chatConfig(3, { activity: { ...chatConfig().activity, kind: seat, free: seat === 'personal' },profile: { ...chatConfig().profile, lesson: null }, taskWorkspace: seat === 'personal' ? workspace : undefined,
       // The persistent pass-status strip (personal only): an access state the host could not confirm.
       access: seat === 'personal' ? { status: 'unknown' } : undefined });
     await send({ type: 'config', config: base });
@@ -101,7 +101,7 @@ try {
     assert.ok(end.last.bottom <= end.list.bottom + 0.5, `${tag}: last line inside the list viewport (${end.last.bottom} > ${end.list.bottom})`);
     for (const [name, box] of [['strip', end.strip], ['composer', end.input], ['pill', end.pill]]) if (box) assert.ok(end.last.bottom <= box.top + 0.5, `${tag}: last line above the ${name} (${end.last.bottom} > ${box.top})`);
     if (seat === 'personal') {
-      assert.ok(end.strip, `${tag}: the pass-status strip is shown (message kept)`);
+      assert.equal(end.strip, null, `${tag}: no pass-status strip for a free trial whose access is unknown`);
       assert.equal(end.pill, null, `${tag}: no pill at the end`);
       // 3. Scrolled away (just past the follow threshold, and far up): the pill never covers text.
       for (const back of [80, 400]) {
