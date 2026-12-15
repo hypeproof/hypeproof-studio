@@ -591,7 +591,23 @@ final class TeamEntryUITests: XCTestCase {
     }
     @MainActor private func relatedTrace(_ app:XCUIApplication)->String{
         let trace=app.staticTexts["teamRelatedTrace"]
-        readReveal(app, trace); return trace.value as? String ?? ""
+        readReveal(app, trace)
+        // The row is redrawn four times a second. One read in nightly run 49611595532 gave a value without the
+        // counters while the app showed no save at all. Wait until the value is a whole trace (a JSON object with
+        // the relation counters), never for a particular count, and keep every read that was not.
+        var value = "", misses: [String] = []
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            value = trace.value as? String ?? ""
+            if (try? JSONSerialization.jsonObject(with: Data(value.utf8))) is [String: Any] && value.contains("\"relationPosts\":") { break }
+            misses.append(String(value.prefix(200)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        if !misses.isEmpty {
+            let note = XCTAttachment(string: misses.joined(separator: "\n---\n")); note.name = "related-trace-unreadable"; note.lifetime = .keepAlways; add(note)
+        }
+        XCTAssertTrue(value.contains("\"relationPosts\":"), "The related trace was not readable: \(value.prefix(200))")
+        return value
     }
     @MainActor private func textTrace(_ app: XCUIApplication) -> [String:Any] {
         let trace=app.staticTexts["teamTextTrace"]
