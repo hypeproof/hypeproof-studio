@@ -430,7 +430,7 @@ export function servesPage(folder, page, url) {
   } catch { return false; }
   const {status, stdout: served} = spawnSync('/usr/bin/curl', ['-sS', '--max-time', '5', '--', url], {encoding: 'utf8', maxBuffer: 1 << 26, timeout: 10_000});
   const lead = LEAD.exec(saved)?.[0] ?? '', rest = saved.slice(lead.length);
-  if (status !== 0 || served.length <= saved.length || !served.startsWith(lead) || !served.endsWith(rest)) return false;
+  if (status !== 0 || served.length < saved.length || !served.startsWith(lead) || !served.endsWith(rest)) return false;
   return LIVE_RELOAD.test(served.slice(lead.length, served.length - rest.length));
 }
 
