@@ -108,7 +108,7 @@ import { collapseSeat } from '../../src/lessonFocus';
 import { acceptGoalView, goalNoteFor, goalOfLesson, type GoalNote, type GoalSaveRequest, type StudentGoalView } from '../../src/studentGoal';
 import { InstructorInbox } from './InstructorInbox';
 import { MaterialsChips, MaterialsPanel, MaterialsScope, MaterialsTags } from './MaterialsPanel';
-import { NextStepChips } from './NextStepChips';
+import { NextStepChips, nextStepsCapped } from './NextStepChips';
 import { nextSteps, nextStepsBody } from './nextStepsParser';
 import { ActivityHomeContext } from './activityHome';
 import { HelpRequest } from './HelpRequest';
@@ -1926,8 +1926,11 @@ export function ChatPanel(props: Props) {
   // one, loses the block from its bubble (`nextStepsMode` below): coach text never disappears without a chip for it.
   const lastSpokenAt = lastSpoken ? messages.lastIndexOf(lastSpoken) : -1;
   const turnStopped = lastSpokenAt >= 0 && messages.slice(lastSpokenAt).some((m) => m.elapsedTurn?.outcome === "stopped");
-  const nextStepChips = compactLayout && !streaming && !error && !turnStopped && !showIdeas && lastSpoken?.role === "assistant" && lastSpoken.id === latestAssistantId
-    ? nextSteps(lastSpoken.content) : null;
+  // The default layout does the same for the latest reply only, with at most three buttons (the first three steps); a reply
+  // other than the latest keeps its block as plain text, and a streaming, failed or stopped one keeps it too.
+  const defaultLayout = !compactLayout && !props.instructor;
+  const nextStepChips = (compactLayout || defaultLayout) && !streaming && !error && !turnStopped && !showIdeas && lastSpoken?.role === "assistant" && lastSpoken.id === latestAssistantId
+    ? (compactLayout ? nextSteps(lastSpoken.content) : nextStepsCapped(lastSpoken.content)) : null;
   // Compact layout: the "이용권 · 사용량" panel is not drawn in the footer on any activity (the settings dialog still
   // has it). The one exception is a funding choice the learner must make before sending: that is a blocking action,
   // not routine usage. Limit errors and notices are separate messages and are untouched.
@@ -2344,7 +2347,7 @@ export function ChatPanel(props: Props) {
               onRunCode={props.onRunCode}
               onRetry={(prompt, source) => { sendWhenOnline(() => props.onRetry(prompt, source), 'press'); }}
               personal={personalWorkspace}
-              nextStepsMode={compactLayout && m.role === "assistant" ? (streaming && m.id === streamingId ? "streaming" : nextStepChips && m.id === lastSpoken?.id ? "strip" : undefined) : undefined}
+              nextStepsMode={m.role === "assistant" ? (compactLayout ? (streaming && m.id === streamingId ? "streaming" : nextStepChips && m.id === lastSpoken?.id ? "strip" : undefined) : nextStepChips && m.id === lastSpoken?.id ? "chips" : undefined) : undefined}
               isLatest={m.id === latestAssistantId}
               freeSeat={!!config?.activity?.free}
               onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer) : undefined}
@@ -3738,7 +3741,7 @@ function MessageItem({
   onRetry: (prompt: string, source?: ChatMessage) => void;
   personal?: boolean;
   /** Compact layout: "strip" cuts the trailing 다음에 해볼 만한 것 block from this answer (its steps are drawn as chips); "streaming" hides a block that is still arriving. */
-  nextStepsMode?: "strip" | "streaming";
+  nextStepsMode?: "strip" | "streaming" | "chips";
   /** Personal chat: retry is offered on the latest coach answer only (the ChatGPT/Claude pattern). */
   isLatest?: boolean;
   /**
@@ -3832,7 +3835,7 @@ function MessageItem({
         {!personal && message.role === "assistant" && (isLatest ? headerActions : <div className="hps-msg-role-actions hps-answer-actions-quiet">{headerActions}</div>)}
       </div>
       {personal && message.role === 'user' && message.toolMode === 'web-search' && <span className="hps-user-tool"><ChatIcon kind="globe" /> 웹 검색 요청</span>}
-      {message.role === 'user' && editing && onCancelEdit && onSaveEdit ? <EditPrompt
+      {message.role === "assistant" && nextStepsMode === "chips" && !question && !(nextStepsCapped(message.content)?.body ?? message.content).trim() ? null : message.role === 'user' && editing && onCancelEdit && onSaveEdit ? <EditPrompt
         text={editDraft?.text ?? message.content}
         images={editDraft?.images ?? message.images ?? []}
         onChange={onEditChange}
@@ -3984,11 +3987,13 @@ function AssistantContent({
   /** CGP-CHAT-R-008: scopes this answer's code-block wrap choices. */
   messageId?: string;
   /** Compact layout: cut a trailing next-steps block out of what is drawn ("strip": finished, drawn as chips; "streaming": still arriving). */
-  nextStepsMode?: "strip" | "streaming";
+  nextStepsMode?: "strip" | "streaming" | "chips";
 }) {
   const shown = useMemo(() => {
     if (!nextStepsMode) return content;
     if (nextStepsMode === "streaming") return nextStepsBody(content, true);
+    // Default layout: the steps are the buttons below, never prose; the body may be empty (the caller draws no bubble then).
+    if (nextStepsMode === "chips") return nextStepsCapped(content)?.body ?? content;
     // A reply that is nothing but the block keeps it: an empty bubble would hide what the coach said.
     const block = nextSteps(content);
     return block && block.body.trim() ? block.body : content;
