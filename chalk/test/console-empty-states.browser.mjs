@@ -49,9 +49,11 @@ export async function runConsoleEmptyStatesBrowser() {
     await browser.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/console` });
     await loaded;
     await until("document.readyState==='complete'&&window.chalkConnection?.current?.connected===true", 'console page');
+    // Let any load the page starts by itself finish before the instructor's own click.
+    await wait(600);
     await browser.evaluate("document.querySelector('#load').click()");
     await until("document.querySelector('#tokenBanner').textContent.includes('연결 유효')", 'banner');
-    await wait(300);
+    await wait(400);
   }
   const text = sel => browser.evaluate(`[...document.querySelectorAll(${JSON.stringify(sel)})].map(e=>e.textContent).join('|')`);
   const count = (sel) => browser.evaluate(`document.querySelectorAll(${JSON.stringify(sel)}).length`);
