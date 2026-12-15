@@ -3088,9 +3088,12 @@ function AiCanDo({ items, solo, expanded, onNext }: { items: NonNullable<ChatCon
   // #2107: collapsed by default; the summary is the toggle, so it states its own expanded state.
   const [open, setOpen] = useState(false);
   const shown = !!expanded || open;
+  // The state is announced once mounted, so the server-rendered summary markup stays unchanged.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   // Trial diagnosis D3: a solo seat (trial, pass, personal) has no lesson and no teacher.
   return <details className="hp-rail-lesson hp-ai-can-do" open={shown} onToggle={expanded ? undefined : event => setOpen(event.currentTarget.open)}>
-    <summary aria-expanded={shown} onClick={expanded ? event => event.preventDefault() : undefined}>
+    <summary aria-expanded={mounted ? shown : undefined} onClick={expanded ? event => event.preventDefault() : undefined}>
       <span className="hp-ai-can-do-title">{solo ? '여기서 AI가 할 수 있는 일' : '이 수업에서 AI가 할 수 있는 일'}</span>
       <span className="hp-ai-can-do-count">{onCount ? `${items.length}가지 중 ${onCount}가지` : '지금은 없음'}<span className="hp-ai-can-do-more"> · 자세히</span></span>
     </summary>
