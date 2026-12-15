@@ -226,8 +226,12 @@ try {
   assert.ok(none.includes('<span class="hp-ai-can-do-count">지금은 없음'), "a seat with nothing on says so instead of 0가지");
   });
 
-  await check("render 2: the access line carries the notice class; none outside the personal chat or without a problem (negative controls)", () => {
-  assert.ok(personal.includes('<div class="hps-notice-caution hps-access-attention" role="status"><span>이용권 상태를 확인해 주세요.</span><button type="button">이용권 확인</button></div>'), "access line is not a notice");
+  await check("render 2: the access line carries the notice class only for an actual access failure; none for a free trial whose access is unknown, outside the personal chat or without a problem (negative controls)", () => {
+  assert.ok(!personal.includes("hps-access-attention"), "a free trial with access unknown drew the recovery line");
+  assert.ok(!panel({ taskWorkspace: view, access: { status: "unknown", notice: "사용량 미확인 · 새로고침해 주세요." } }).includes("hps-access-attention"), "the host's unknown notice drew the recovery line on a free trial");
+  const required = { status: "ready", view: { configured: true, required: true, as_of: 0, choices: [{ id: "c", label: "시험 수업", active: true, available: true, state: "ready", source_kind: "cohort", resources: [], allowed: { models: [] }, ends_at: 1900000000000 }] } };
+  const failing = panel({ taskWorkspace: view, access: required, activity: { ...config().activity, free: false } });
+  assert.ok(failing.includes('<div class="hps-notice-caution hps-access-attention" role="status"><span>이용권 상태를 확인해 주세요.</span><button type="button">이용권 확인</button></div>'), "access line is not a notice");
   assert.ok(!panel({ access: { status: "unknown" } }).includes("hps-access-attention"), "classroom shell drew the personal access line");
   assert.ok(!panel({ taskWorkspace: view }).includes("hps-access-attention"), "access line without an access problem");
   });
