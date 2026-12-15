@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {createGate, STARTS} from './mas-sandbox-gate.mjs';
-import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, processEnded, servesFolder, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
+import {askForTerminal, cdp, crashesOf, crashReports, crashReportsIn, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, previewOf, processEnded, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
 import {pageTitle, standInService} from './mas-stand-in-service.mjs';
 
 const ENT = path.join(import.meta.dirname, 'macos-entitlements/mas');
@@ -239,7 +239,7 @@ function packagedApp({bundle, evidence, folder, service}) {
       child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
       child.once('exit', (code, signal) => Object.assign(exit, {code, signal, at: Date.now()}));
       const {pid} = child;
-      watch = watchApp(PORT, gate, {hasEnded: () => processEnded(pid), isPreview: url => servesFolder(folder, url)});
+      watch = watchApp(PORT, gate, {hasEnded: () => processEnded(pid), isPreview: previewOf(folder)});
       watches.push(watch);
     },
     workbench: () => shows(t => t.url.includes('workbench.html')),
@@ -353,8 +353,9 @@ async function main() {
   try {
     await inspect(app, gate);
     denials = sandboxDenials(); // this takes a while: time for a crash report that comes late
-    // The last list decides, and the same list is kept. A list that cannot be made stops the check.
-    reports = crashReports(CRASH_REPORTS, 'HypeProof Studio');
+    // The last list decides, and the same list is kept. A list that cannot be made stops the check. The report on purpose
+    // showed that macOS has made the folder, so now a folder that is not there stops the check too.
+    reports = crashReportsIn(CRASH_REPORTS, 'HypeProof Studio');
     const counted = gate.report(true).observed.no_crash_report.saw ?? [], late = reports.filter(name => !counted.includes(name));
     if (late.length) throw Error(`crash reports that came after the check: ${late}`);
   } catch (error) { gate.stopped(error); } finally {

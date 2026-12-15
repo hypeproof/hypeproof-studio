@@ -110,7 +110,7 @@ const WATCH = `(() => {
 
 // The pages that are Studio's: its windows, and the webviews in them, in which it draws the chat. Nobody knows what an
 // error looks like in any other window of VS Code. A page from elsewhere inside a webview, as in the preview, is not
-// Studio's. A window of the web is not one only when `isPreview` says that it is a page that Studio made (servesFolder()).
+// Studio's. A window of the web is not one only when `isPreview` says that it is the saved page (previewOf()).
 export const KINDS = {
   window: url => url.includes('workbench.html'),
   webview: url => url.startsWith('vscode-webview://'),
@@ -123,7 +123,7 @@ const isEmpty = url => ['', ':', 'about:blank'].includes(url);
  * Watches one start of the app, from its first window until its process has ended. `gate` is that start's watch in
  * mas-sandbox-gate.mjs: everything that must not show, and everything that was not covered, is written there at once.
  *
- * There is no time in which something may be missed. The browser stops every new window and webview before its first
+ * No time is allowed in which nobody looks (the limits that remain are in docs/dev/macos-mas.md). The browser stops every new window and webview before its first
  * line, and it goes on when the watch is in it. These are gaps: a window that was open before, a page that showed
  * something or went away before it was watched, a window that is still open when it is not reported any more, and a
  * connection that ends before all windows have closed, or while the process still runs (`hasEnded` says whether it does).
@@ -332,12 +332,12 @@ export async function maybeInPages(port, expression) {
 }
 
 /**
- * Presses the keys of New Terminal (Ctrl+Shift+`). Gives the number of these presses that reached the window, and of
+ * Presses the keys of New Terminal: Ctrl+Shift+`, and no other key with them. Gives the number of these presses that reached the window, and of
  * terminals after them. The window also gets the keys that are pressed in the chat.
  */
 export async function askForTerminal(inWorkbench, pressKeys, count, wait = 5000) {
   await inWorkbench(send => evaluate(send, `window.__hpsKeys = 0;
-    addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'Backquote') window.__hpsKeys++; }, true)`));
+    addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.code === 'Backquote') window.__hpsKeys++; }, true)`));
   await pressKeys();
   await sleep(wait);
   const keys = await inWorkbench(send => evaluate(send, 'window.__hpsKeys')), terminals = await count();
@@ -400,25 +400,38 @@ export function processEnded(pid) {
   return stdout.trim() === '' || /^Z|E/.test(stdout.trim());
 }
 
+// Where Studio's server puts its live-reload script into a page: after the doctype and the comments before it.
+const LEAD = /^﻿?\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i;
+const LIVE_RELOAD = /^<script>\((?:(?!<\/script)[\s\S])*\)\("\/__hp_livereload",(?:(?!<\/script)[\s\S])*\);<\/script>$/;
+
 /**
- * Whether `url` is a page that Studio saved in `folder`, as Studio's own server on this Mac serves it. Only such a window
- * of the web is not a window of the app: Studio opens it for a moment, to take its small picture. The server puts one
- * short script into a page, so the answer must be the file with at most one piece put in. Anything else says no.
+ * The small picture of the saved page: Studio opens `page` for a moment in VS Code's browser. Such a window of the web
+ * is not a window that nobody looks into, but only at one address: where Studio's server on this Mac gives that page from
+ * the picked folder, with nothing changed but its live-reload script at its place. The first address that does so is the
+ * only one for the rest of the start.
  */
-export function servesFolder(folder, url) {
-  let address, file, saved;
+export function previewOf(folder, page = 'index.html') {
+  let address;
+  return url => {
+    if (address !== undefined) return url === address;
+    if (!servesPage(folder, page, url)) return false;
+    address = url;
+    return true;
+  };
+}
+
+/** Whether `url` gives `page` of `folder` as Studio's server does it. Anything else says no. */
+export function servesPage(folder, page, url) {
+  let saved;
   try {
-    address = new URL(url);
-    if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port || address.search || address.hash || address.username) return false;
-    file = path.join(folder, decodeURIComponent(address.pathname));
-    if (!file.startsWith(folder + path.sep)) return false;
-    saved = fs.readFileSync(file);
+    const address = new URL(url);
+    if (address.href !== url || address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port || address.pathname !== `/${page}` || address.search || address.hash || address.username) return false;
+    saved = fs.readFileSync(path.join(folder, page), 'utf8');
   } catch { return false; }
-  const {status, stdout: served} = spawnSync('/usr/bin/curl', ['-sS', '--max-time', '5', '--', url], {maxBuffer: 1 << 26, timeout: 10_000});
-  if (status !== 0 || served.length < saved.length) return false;
-  let same = 0;
-  while (same < saved.length && saved[same] === served[same]) same++;
-  return served.subarray(served.length - (saved.length - same)).equals(saved.subarray(same));
+  const {status, stdout: served} = spawnSync('/usr/bin/curl', ['-sS', '--max-time', '5', '--', url], {encoding: 'utf8', maxBuffer: 1 << 26, timeout: 10_000});
+  const lead = LEAD.exec(saved)?.[0] ?? '', rest = saved.slice(lead.length);
+  if (status !== 0 || served.length <= saved.length || !served.startsWith(lead) || !served.endsWith(rest)) return false;
+  return LIVE_RELOAD.test(served.slice(lead.length, served.length - rest.length));
 }
 
 /** Whether a path is there. Only ENOENT says no: a path that cannot be looked at throws. */
@@ -429,6 +442,11 @@ export function exists(file) {
 /** The names of the crash reports for `prefix`. macOS makes the folder with the first report; a folder that cannot be read throws. */
 export function crashReports(dir, prefix) {
   return exists(dir) ? fs.readdirSync(dir).filter(name => name.startsWith(prefix)) : [];
+}
+
+/** The same, once macOS has made the folder: now a folder that is not there throws too. */
+export function crashReportsIn(dir, prefix) {
+  return fs.readdirSync(dir).filter(name => name.startsWith(prefix));
 }
 
 /**
