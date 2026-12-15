@@ -73,7 +73,8 @@ t("busy line: approval says 승인 기다리는 중, otherwise the existing 작�
   ok(!render("done", false).includes("tw-run-help"), "busy line shown while idle");
 });
 // TC-0882
-t("task switching stays blocked during a run, exactly as before", () => {
+// TC-0911
+t("tc_0911 other tasks stay selectable during a run and approval wait; only new work is disabled", () => {
   const html = render("approval", true);
   ok(!taskButton(html, "t2").includes("disabled"), "another task must remain readable while approval is pending");
   ok(!taskButton(render("running", true), "t2").includes("disabled"), "another task must remain readable while streaming");

@@ -128,10 +128,11 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
   }, [reading, view.scope, view.activeTaskId]);
   useEffect(() => {
     if (!readTask) { selectingReadTask.current = null; return; }
-    if (busy || runState === 'preparing' || selectingReadTask.current === readTask.id) return;
+    // A's unread failure notice stays until dismissed; the switch to B follows the dismissal.
+    if (busy || runState === 'preparing' || error || selectingReadTask.current === readTask.id) return;
     selectingReadTask.current = readTask.id;
     postToHost({ type: 'taskSelect', id: readTask.id });
-  }, [busy, runState, readTask]);
+  }, [busy, runState, readTask, error]);
   // REQ-STUDIO-TASK-RAIL-SEARCH: `text` is what the field shows, `applied` the committed query the list
   // filters by. An open IME composition (a half-built Hangul syllable) never filters; the commit does.
   // Both belong to one activity: a different scope starts with an empty search.
