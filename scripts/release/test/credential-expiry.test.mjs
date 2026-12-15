@@ -32,8 +32,9 @@ test('reads the exp claim without checking the signature, and nothing else', () 
 test('only a whole token with a sane integer expiry date is read; anything else is a state, never an exception', () => {
   for (const t of [undefined, null, '', '   ']) assert.equal(expiryOf(t).state, 'missing');
   const unreadable = {
-    'one part': 'abc', 'three parts': `${issuer(NOW + 40 * DAY)}.x`, 'no signature': token({exp: NOW + 40 * DAY}, ''),
-    'trailing dot': `${issuer(NOW + 40 * DAY)}.`, 'no payload': `.${SIG}`, 'not base64url': `!!!.${SIG}`,
+    'one part': 'abc', 'three parts': `${issuer(NOW + 40 * DAY)}.${SIG}`, 'no signature': token({exp: NOW + 40 * DAY}, ''),
+    'trailing dot': `${issuer(NOW + 40 * DAY)}.`, 'one-character signature': token({exp: NOW + 40 * DAY}, 'A'),
+    'five-character signature': token({exp: NOW + 40 * DAY}, 'AAAAA'), 'payload of length 1 mod 4': `${Buffer.from(JSON.stringify({exp: NOW + 40 * DAY})).toString('base64url')}A.${SIG}`, 'no payload': `.${SIG}`, 'not base64url': `!!!.${SIG}`,
     'not JSON': `${Buffer.from('not json').toString('base64url')}.${SIG}`, 'JSON null': `${Buffer.from('null').toString('base64url')}.${SIG}`,
     'an array': token([1, 2]), 'no exp': token({u: 'x'}), 'exp text': token({exp: 'soon'}), 'exp text number': token({exp: String(NOW)}),
     'exp fraction': token({exp: NOW + 0.5}), 'exp 1e20': token({exp: 1e20}), 'exp negative': token({exp: -1}),
@@ -99,8 +100,13 @@ test('the checker warns and stays green, and prints names and dates only', () =>
   const fine = check({HPS_CANARY_ISSUER: issuer(NOW + 40 * DAY), HPS_ACCEPTANCE_ISSUER: issuer(NOW + 40 * DAY)});
   assert.match(fine.output, /^status=ok$/m);
   assert.doesNotMatch(fine.stdout, /WARN|Renew/);
-  // A clock that is not a number would make every date look far away: the run must fail instead of saying ok.
-  assert.throws(() => check({CREDENTIAL_EXPIRY_NOW: 'soon', HPS_CANARY_ISSUER: issuer(NOW - DAY), HPS_ACCEPTANCE_ISSUER: issuer(NOW - DAY)}));
+  // A clock that is not a number, or is set but blank, would date every token wrongly: the run must fail instead.
+  for (const clock of ['soon', '', '   ']) assert.throws(() => check({CREDENTIAL_EXPIRY_NOW: clock, HPS_CANARY_ISSUER: issuer(NOW - DAY), HPS_ACCEPTANCE_ISSUER: issuer(NOW - DAY)}), clock);
+  // Not set: the real clock. A token that expired a day before now is expired, one 40 days ahead is ok.
+  const real = Math.floor(Date.now() / 1000);
+  const live = (env) => execFileSync(process.execPath, [CHECKER], {encoding: 'utf8', env: {PATH: process.env.PATH, ...env}});
+  assert.match(live({HPS_CANARY_ISSUER: issuer(real - DAY), HPS_ACCEPTANCE_ISSUER: issuer(real + 40 * DAY)}), /^WARN HPS_CANARY_ISSUER \(S4\): expired on /m);
+  assert.doesNotMatch(live({HPS_CANARY_ISSUER: issuer(real + 40 * DAY), HPS_ACCEPTANCE_ISSUER: issuer(real + 40 * DAY)}), /WARN/);
 });
 
 // ---- #alerts ----
@@ -143,7 +149,7 @@ test('a missing or wrong webhook is a warning on the run, never a failure, and t
     const dir = tmp(), summary = path.join(dir, 'summary');
     const out = execFileSync(process.execPath, [ALERT], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
       env: {PATH: process.env.PATH, WEBHOOK: webhook, REPORT: '- a', RUN_URL: 'run', GITHUB_STEP_SUMMARY: summary}});
-    assert.match(out, /^::warning::#alerts post failed: DISCORD_WEBHOOK_ALERTS is /m);
+    assert.match(out, /^::warning::#alerts post failed: DISCORD_WEBHOOK_ALERTS is [^\n]*\. The run summary has the report\.$/m);
     assert.match(fs.readFileSync(summary, 'utf8'), /\*\*Warning:\*\* the #alerts post failed/);
     assert.ok(!out.includes('secret-webhook-token-value') && !fs.readFileSync(summary, 'utf8').includes('secret-webhook-token-value'));
   }
@@ -203,6 +209,10 @@ test('the workflow: default branch only, no checkout credential, secrets and out
   assert.match(text, /cron: "41 0 \* \* \*"/);
   assert.match(text, /^ {4}if: github\.ref == format\('refs\/heads\/\{0\}', github\.event\.repository\.default_branch\)$/m);
   assert.match(text, /persist-credentials: false/);
+  // The exact branch check is the first step, so no step with a secret runs before it.
+  const steps = text.split('\n      - ').slice(1);
+  assert.match(steps[0], /^name: Run only on main\n\s+run: \|\n\s+if \[ "\$GITHUB_REF" != "refs\/heads\/main" \]; then [^\n]*exit 1; fi/);
+  assert.doesNotMatch(steps[0], /secrets\./);
   assert.match(text, /permissions:\n {2}contents: read\n {2}issues: write\n/);
   assert.doesNotMatch(text, /\bcurl\b/);
   // A secret or the report reaches a command only through an environment variable of its own step.

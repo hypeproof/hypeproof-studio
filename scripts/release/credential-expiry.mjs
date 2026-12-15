@@ -35,7 +35,8 @@ export function expiryOf(token) {
   if (typeof token !== 'string' || token.trim() === '') return {state: 'missing'};
   // Service's form: base64url(payload) "." base64url(signature). Both parts must be there; the signature is not checked.
   const parts = token.trim().split('.');
-  if (parts.length !== 2 || !parts.every((x) => B64URL.test(x))) return {state: 'unreadable', why: 'it is not a payload and a signature'};
+  // A base64url part of length 1 mod 4 cannot encode any bytes.
+  if (parts.length !== 2 || !parts.every((x) => B64URL.test(x) && x.length % 4 !== 1)) return {state: 'unreadable', why: 'it is not a payload and a signature'};
   let payload;
   try {
     payload = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
@@ -78,7 +79,9 @@ export function report(env, now, warnDays = WARN_DAYS) {
 }
 
 function main() {
-  const now = Number(process.env.CREDENTIAL_EXPIRY_NOW ?? Math.floor(Date.now() / 1000));
+  // The real clock, unless a test sets CREDENTIAL_EXPIRY_NOW. A set but blank value is an error, not the year 1970.
+  const raw = process.env.CREDENTIAL_EXPIRY_NOW;
+  const now = raw === undefined ? Math.floor(Date.now() / 1000) : raw.trim() === '' ? NaN : Number(raw);
   if (!Number.isFinite(now)) throw new Error('CREDENTIAL_EXPIRY_NOW is not a number of seconds');
   const r = report(process.env, now);
   for (const x of r.results) console.log(`${x.status === 'ok' ? 'OK  ' : 'WARN'} ${x.line}`);

@@ -53,8 +53,8 @@ async function main() {
     console.log(`#alerts: posted (${r.note})`);
     return;
   }
-  console.log(`::warning::#alerts post failed: ${r.note}. The renewal issue has the report.`);
-  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n**Warning:** the #alerts post failed (${r.note}). The renewal issue has the report.\n`);
+  console.log(`::warning::#alerts post failed: ${r.note}. The run summary has the report.`);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n**Warning:** the #alerts post failed (${r.note}). The report is above in this summary.\n`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) await main();
