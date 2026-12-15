@@ -52,7 +52,11 @@ async function main(){
    for (const gone of ['브라우저에서 결제를 기다리고 있어요','결제 창 다시 열기','결제했는데 그대로예요','그만두기','결제 중인 이용권 이어서 보기','결제 기다리는 중','결제할 금액','결제 대기 메시지']) assert(!shown.includes(gone),`${stage}: ${gone}`);
    assert.equal(document.querySelector('.studio-purchase'),null,String(stage));
    assert.equal(button('내 계정 · 이용권').disabled,false,`${stage}: account entry stays usable`);
+   // The same saved order on the signed-out start card: the start choices, nothing else.
+   await update({...base,purchase:{available:true,...(stage?{stage}:{}),message:'결제 대기 메시지',order:{id:'order-test',label:'Pass',amount:1000}}});
    assert(button('로그인 없이 무료로 시작하기'),`${stage}: start choices are shown`);
+   assert.equal(button('Google 로그인').disabled,false,`${stage}: sign-in stays usable`);
+   assert(!(document.body.textContent??'').includes('결제'),`${stage}: no payment wording`);
   }
   await update({...base,purchase:{available:true,stage:'waiting',order:{id:'order-test',label:'Pass',amount:1000}}});
   assert(button('Google 로그인')); assert.equal(button('Google 로그인').disabled,false);

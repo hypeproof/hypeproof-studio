@@ -929,8 +929,7 @@ export class StartPage {
       await this.refresh(); return;
     }
     if (msg.type === "purchaseReopen") {
-      // An order an older build started may still be unpaid: the person can reopen its own checkout page.
-      if (this.order) await vscode.env.openExternal(vscode.Uri.parse(this.order.checkoutUrl));
+      // No payment window opens any more, not even for an order an older build started; the saved order stays.
       return;
     }
     if (msg.type === "purchaseRetry") {

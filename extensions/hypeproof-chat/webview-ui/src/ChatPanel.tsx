@@ -289,7 +289,7 @@ interface Props {
   errorRequestId: string | null;
   errorRunbookUrl: string | null;  // #165 — render as clickable runbook link
   /** TUX-COND-07 (retired 2026-11-13) — an end-of-trial card from an older host. Never drawn; it only marks a trial ending. */
-  trialEndCard?: import("../../src/protocol").TrialEndCardView | null;
+  trialEndCard?: import("../../src/protocol").TrialEndCardView | import("../../src/protocol").AllowanceEndCardView | null;
   /** REQ-CGP-LEARN-13 — a moderation block for this turn ending; drawn instead of every other ending card. */
   safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView | null;
   canRetryLast: boolean;
@@ -1021,7 +1021,9 @@ export function ChatPanel(props: Props) {
   // the card is for account or pass reasons only (an outage, a temporary limit or an unknown cause is not one).
   const retryInline = !!error && !!props.errorRetryInline && !props.safetyNotice;
   const accountOrPass = !!activityStatus && ACCOUNT_OR_PASS_CAUSES.includes(activityStatus.cause);
-  const supportStatus = accountOrPass && !retryInline ? activityStatus : null;
+  // The invited seat's end-of-allowance card (no pass, price or buy) takes the place of the support screen.
+  const allowanceCard = error && props.trialEndCard && "kind" in props.trialEndCard && props.trialEndCard.kind === "allowance" ? props.trialEndCard : null;
+  const supportStatus = accountOrPass && !retryInline && !allowanceCard ? activityStatus : null;
   const outageNotice = !error && !!activityStatus && !accountOrPass;
   // CGP-KNOW-D-036: a safety notice keeps the message-area slot; otherwise the status screen replaces the composer.
   const statusScreen = supportStatus && !(error && props.safetyNotice) ? supportStatus : null;
@@ -2536,6 +2538,14 @@ export function ChatPanel(props: Props) {
 
         {error && props.safetyNotice ? (
           <SafetyNotice view={props.safetyNotice} onDismiss={() => recoverToComposer(props.onDismissError)} />
+        ) : allowanceCard ? (
+          <div className="hps-trial-end-card" role="status" aria-live="polite" aria-label={allowanceCard.text}>
+            <h3 className="hps-trial-end-card-title">{allowanceCard.title}</h3>
+            {allowanceCard.facts.map((fact, i) => <p className="hps-trial-end-card-fact" key={i}>{fact}</p>)}
+            <div className="hps-trial-end-card-actions">
+              <button type="button" className="hps-trial-end-card-escape" onClick={() => recoverToComposer(props.onDismissError)}>{allowanceCard.escape}</button>
+            </div>
+          </div>
         ) : statusScreen ? null : outageNotice ? (
           <div className="hps-outage-line" role="status" data-testid="activity-outage-line">서비스가 바쁘거나 연결되지 않아요. 보내면 다시 시도해요.</div>
         ) : error && (
