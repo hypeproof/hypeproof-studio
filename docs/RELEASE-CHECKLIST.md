@@ -70,7 +70,7 @@ A failed check opens a `release-blocker` issue and posts to #alerts.
 1. Open the Actions tab of `hypeproof/hypeproof-studio`.
 2. Select the `release-cut` workflow.
 3. Click **Run workflow**. Set `mode` to `create`.
-4. Check scoped credentials before the cut. S3 requires `HPS_ACCEPTANCE_ISSUER` (missing as of 2026-10-16); S4 requires `HPS_CANARY_ISSUER`. Provision missing credentials and rerun. Only an explicitly approved exception may set `accept_not_run`. The release PR then shows
+4. Check scoped credentials before the cut. S3 requires `HPS_ACCEPTANCE_ISSUER` (missing as of 2026-10-16); S4 requires `HPS_CANARY_ISSUER`. Both are issuer tokens that live 60 days unless minted with another `--days`; `release-credential-expiry.yml` reads their expiry dates every morning and, from 7 days before, comments on one renewal issue and posts to #alerts each day until they are renewed. Provision missing credentials and rerun. Only an explicitly approved exception may set `accept_not_run`. The release PR then shows
    the `NOT_RUN` checks.
 5. Wait for the run to finish. Read the job summary.
 
