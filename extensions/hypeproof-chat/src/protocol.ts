@@ -1076,6 +1076,8 @@ export type HostMessage = (
   | { type: 'taskMoveResult'; requestId: string; moved: boolean; title?: string; destination?: string }
   | { type: 'taskDeleteResult'; requestId: string; deleted: boolean; title?: string }
   | { type: 'taskWorkspaceState'; view: import('./taskWorkspaceContract').TaskWorkspaceView }
+  /** A saved conversation to read while the active task continues owning its stream and writes. */
+  | { type: 'taskReadOnly'; scope: string; ownerTaskId: string; task: Pick<import('./taskWorkspaceContract').TaskDocument, 'id' | 'title' | 'messages' | 'draft'> | null }
   | { type: 'taskWorkspaceError'; verdictRequestId?: string; verdictMessageId?: string; error: string | null; draftSaveFailed?: boolean; historySaveFailed?: boolean }
   /** Explicit Focus command targets the existing editor composer, not background restore. */
   | {type:'focusInput'}
