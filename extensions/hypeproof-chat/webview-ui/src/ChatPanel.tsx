@@ -1161,7 +1161,9 @@ export function ChatPanel(props: Props) {
   const audience: SeatAudience = config?.activity ? seatAudience(config.activity) : profileAudience(config?.profile);
   const funding = config?.access;
   const fundingChoice = funding?.view?.choices.find(choice => choice.id === funding.selected);
-  const accessNeedsAttention = !!funding && (funding.status === 'unknown' || !!funding.notice ||
+  // #2107: a free trial whose usage merely could not be confirmed (status unknown, with the host's refresh notice) is not an access failure.
+  const usageUnconfirmed = funding?.status === 'unknown' && !!config?.activity?.free;
+  const accessNeedsAttention = !!funding && ((funding.status === 'unknown' && !usageUnconfirmed) || (!!funding.notice && !usageUnconfirmed) ||
     (!!funding.view?.required && !funding.selected) || (!!fundingChoice && (!fundingChoice.available ||
       !!config?.profile?.model_selection?.choices.some(model => model.alias === config.model && !fundingChoice.allowed.models.includes(model.id)))));
   const viewport = useChatViewport(scrollRef, personalWorkspace, messages, normalizeTextSize(config?.textSize));
@@ -3083,9 +3085,12 @@ function LessonCapabilitySheet({ items, solo, onAcknowledge }: { items: NonNulla
 
 function AiCanDo({ items, solo, expanded, onNext }: { items: NonNullable<ChatConfig['aiCapabilities']>; solo: boolean; expanded?: boolean; onNext?: () => void }) {
   const onCount = items.filter(item => item.on).length;
+  // #2107: collapsed by default; the summary is the toggle, so it states its own expanded state.
+  const [open, setOpen] = useState(false);
+  const shown = !!expanded || open;
   // Trial diagnosis D3: a solo seat (trial, pass, personal) has no lesson and no teacher.
-  return <details className="hp-rail-lesson hp-ai-can-do" open={expanded}>
-    <summary onClick={expanded ? event => event.preventDefault() : undefined}>
+  return <details className="hp-rail-lesson hp-ai-can-do" open={shown} onToggle={expanded ? undefined : event => setOpen(event.currentTarget.open)}>
+    <summary aria-expanded={shown} onClick={expanded ? event => event.preventDefault() : undefined}>
       <span className="hp-ai-can-do-title">{solo ? '여기서 AI가 할 수 있는 일' : '이 수업에서 AI가 할 수 있는 일'}</span>
       <span className="hp-ai-can-do-count">{onCount ? `${items.length}가지 중 ${onCount}가지` : '지금은 없음'}<span className="hp-ai-can-do-more"> · 자세히</span></span>
     </summary>
