@@ -318,6 +318,7 @@ import type { StudentGoalView } from "./studentGoal";
 import { CdpSession, type CdpTab } from "./cdpSession";
 import { BrowserDownloadWatcher } from "./browserDownloadWatcher";
 import { DOWNLOAD_ACTION_COPY, downloadPolicy, resolveDownloadedFile, type DownloadNotice } from "./browserDownloads";
+import { cohortOfProfile, SAFE_PARTITION, sessionForCohort } from "./safeSessionPolicy";
 import { LiveServer } from "./liveServer";
 import { PreviewSurfaceRequests } from "./previewSurfaceRequests";
 import { recoverLearnerPreview, isLoopbackPreview, previewPagePath, previewPageUrl, type ArtifactState, type PreviewTabsState } from "./previewRecovery";
@@ -4999,7 +5000,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * applyBrowserSafety(null) writes `false` to it when a profile fetch fails.
    */
   private browserDownloadPolicy() {
-    return downloadPolicy({ profileKnown: !!this.cachedProfile, safeSession: resolveBrowserSafety(this.cachedProfile).safeSession, workspaceRoot: this.resolveCoachCwd() });
+    const safeSession = sessionForCohort(cohortOfProfile(this.cachedProfile)) === SAFE_PARTITION;
+    return downloadPolicy({ profileKnown: !!this.cachedProfile, safeSession, workspaceRoot: this.resolveCoachCwd() });
   }
 
   private downloadDestination(): DownloadDestination {

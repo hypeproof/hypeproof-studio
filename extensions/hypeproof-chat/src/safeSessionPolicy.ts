@@ -4,7 +4,7 @@
 // `persist:hp-safe` Electron session; this module is the vscode-free decision
 // logic that session must follow, so it can be unit-tested without Electron.
 
-import { hostAllowed } from "./browserSafetyHelpers.ts";
+import { hostAllowed, resolveBrowserSafety, type BrowserSafetyProfileLike } from "./browserSafetyHelpers.ts";
 
 export const SAFE_PARTITION = "persist:hp-safe";
 /** The adult cohort keeps the browser's default session. */
@@ -46,4 +46,10 @@ export function minorUrlAllowed(raw: unknown, allowlist: unknown): boolean {
 /** Which session a cohort browses in. `adult` is the only value that gets the default; unknown fails closed. */
 export function sessionForCohort(cohort: unknown): string {
   return cohort === "adult" ? DEFAULT_SESSION : SAFE_PARTITION;
+}
+
+/** The cohort a loaded profile serves: `minor` for a safe session, `adult` otherwise, unknown (undefined) without a profile. */
+export function cohortOfProfile(profile: BrowserSafetyProfileLike | null | undefined): "minor" | "adult" | undefined {
+  if (!profile) return undefined;
+  return resolveBrowserSafety(profile).safeSession ? "minor" : "adult";
 }

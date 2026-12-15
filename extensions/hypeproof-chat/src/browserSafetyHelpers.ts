@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { middleEllipsis } from "./taskActivity.ts";
+import { minorUrlAllowed } from "./safeSessionPolicy.ts";
 
 /** Minimal shape of the fields we read off a resolved profile. Kept structural
  *  so tests don't need the full ResolvedProfile type. */
@@ -351,7 +352,9 @@ export function routeExternalLink(raw: unknown, safety: BrowserSafetyConfig, opt
   if (isLoopbackHost(host)) return { kind: "integrated", url };
   const preview = opts.source === "preview";
   if (safety.safeSession) {
-    if (!preview && opts.enforceAllowlist && hostAllowed(parsed, safety.safeAllowlist)) return { kind: "integrated", url };
+    // #306: bare host entries go through the minor URL verdict; scheme entries keep their origin + path-prefix match.
+    const admitted = minorUrlAllowed(url, safety.safeAllowlist) || hostAllowed(parsed, safety.safeAllowlist.filter((e) => e.includes("://")));
+    if (!preview && opts.enforceAllowlist && admitted) return { kind: "integrated", url };
     return { kind: "confirm", url, host, where: "integrated" };
   }
   if (preview || opts.confirmAdult) return { kind: "confirm", url, host, where: "system" };
