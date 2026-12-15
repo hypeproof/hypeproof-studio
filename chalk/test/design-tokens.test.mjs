@@ -109,7 +109,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     // Explicit later additions must be an append-only suffix, and each must also
     // occur exactly once in the full command/import traversal below. Strip only
     // that checked suffix for the frozen historical script/hash proof.
-    const laterFiles = ['test/sharing-withdraw.browser.mjs', 'test/project-preparation.test.mjs', 'test/budgets-add-allocation.browser.mjs', 'test/console-empty-states.browser.mjs'];
+    const laterFiles = ['test/sharing-withdraw.browser.mjs', 'test/project-preparation.test.mjs', 'test/budgets-add-allocation.browser.mjs', 'test/console-empty-states.browser.mjs', 'test/issuer-form.browser.mjs'];
     const laterSuffix = laterFiles.map(file => ' && node --experimental-strip-types ' + file).join('');
     function verifyRegistration(candidate) {
       assert.ok(candidate.test.endsWith(laterSuffix), 'later test registrations must be appended in order');
