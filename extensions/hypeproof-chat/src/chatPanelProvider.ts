@@ -637,6 +637,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private attemptWrite?: Promise<void>;
   private nativeObservation: NativeObservationRecorder | null = null;
   private nativeHistoryScope: string | null = null;
+  private readingTask?: { store: TaskWorkspaceStore; ownerTaskId: string; id: string };
   private taskWorkspace?: { activityId: string; store: TaskWorkspaceStore; ready?: Promise<void> };
   /** Failed turns are not in durable history yet; keep only bounded, task-bound retry metadata. */
   private turnRequests = new Map<string, { scope: string; message: ChatMessage }>();
@@ -1107,6 +1108,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       } catch { return false; }
     };
     try {
+      // Reading does not select a new execution scope. In particular, do not freeze/flush
+      // the running composer, reset its approvals, or let appendHistory follow the reader.
+      if (msg.type === 'taskSelect' && (this.pendingSends > 0 || this.activeStreams.size > 0)
+        && !this.connectionChanging && !this.clearingHistory) {
+        if (!before.tasks.some(task => task.id === msg.id)) throw new Error('이 작업을 찾을 수 없습니다. 작업 목록을 다시 확인해 주세요.');
+        const task = store.getTask(msg.id);
+        if (!task) throw new Error('작업 기록을 읽지 못했습니다. 다시 선택해 주세요.');
+        this.readingTask = msg.id === msg.taskId ? undefined : { store, ownerTaskId: msg.taskId, id: msg.id };
+        await this.post({ type: 'taskReadOnly', scope: store.scope, ownerTaskId: msg.taskId,
+          task: this.readingTask ? { id: task.id, title: task.title, messages: task.messages, draft: task.draft } : null });
+        return;
+      }
       if (msg.type === 'taskOpenSource') {
         if (!knownSource(msg.url)) throw new Error('이 작업에서 확인한 출처를 선택해 주세요.');
         if (msg.requestId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) throw new Error('출처 요청을 확인할 수 없습니다. 다시 선택해 주세요.');
@@ -1206,6 +1219,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // The store drops the task file entry first (the commit point), then its versions and verdicts;
           // the open task going opens the most recently changed one, or an empty 새 작업 if none is left.
           else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); }
+          this.readingTask = undefined;
           this.orchestratorState = undefined;
           // CGP-AGENT-R-004 — "이번 작업 동안" ends with the task.
           if (leaving) this.endTaskCommandAllows();
@@ -9257,6 +9271,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     // REQ-0713..0719 — Studio's server card in this conversation; the task gate above already tied it to the open task.
     if ((msg.type as string) === 'serverCardRequest' || (msg.type as string) === 'serverCardAct') { await this.handleServerCard(msg as unknown as { type: string; taskId?: string; binding?: unknown; key?: unknown; action?: unknown; answer?: unknown }); return; }
+    if ((msg.type === 'sendMessage' || msg.type === 'retryMessage') && this.readingTask && this.readingTask.store === taskStore
+      && this.readingTask?.ownerTaskId === taskStore?.getView().activeTaskId && this.hasActiveStream()) {
+      await this.post({ type: 'taskWorkspaceError', error: '다른 작업의 응답이 끝난 뒤 보내 주세요. 입력은 그대로 유지됩니다.' });
+      return;
+    }
     // CGP-CHAT-R-029 — every send in this task, before any refusal or hold, makes earlier removals final.
     if (msg.type === 'sendMessage' || msg.type === 'retryMessage') this.finalizeRemovals();
     if (msg.type === 'openPersonalReflection') { await vscode.commands.executeCommand('hypeproof-chat.personalReflection'); return; }

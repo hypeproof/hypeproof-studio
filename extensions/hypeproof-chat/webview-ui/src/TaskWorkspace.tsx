@@ -1,6 +1,6 @@
 import { citationKindLabel } from './citationKind';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type CSSProperties } from 'react';
-import type { ChatMessage, Citation } from '../../src/protocol';
+import type { ChatMessage, Citation, HostMessage } from '../../src/protocol';
 import type { TaskWorkspaceView } from '../../src/taskWorkspaceContract';
 import type { TaskSearchPart, TaskSearchResult } from '../../src/taskSearch';
 import { taskCountLine, taskRunAccessibleName, type TaskRunState } from '../../src/taskRunState';
@@ -31,6 +31,8 @@ import { ActivityHomeContext, activityTitleText, HOME_VIEW_LABEL, HOME_VIEWS, lo
 import { TaskAppearanceContext, TaskAppearanceDialog, TaskMark } from './TaskAppearance';
 import { TaskMenu } from './TaskMenu';
 import type { TaskMoveView } from '../../src/taskMove';
+import { MarkdownText } from './MarkdownText';
+import { motionReduced } from './motion';
 
 interface Props {
   view: TaskWorkspaceView;
@@ -39,7 +41,7 @@ interface Props {
   error: string | null;
   unsavedDraft?: boolean;
   unsavedHistory?: boolean;
-  /** REQ-STUDIO-TASK-RUN-STATE — the active task's run state; inactive tasks never get one. */
+  /** Run state of the execution owner, even while another task is being read. */
   runState?: TaskRunState | null;
   onDismissError: () => void;
   /** CGP-KNOW-R-015 — set only where the seat may attach work-folder files: 이 파일에 대해 묻기 per listed file. */
@@ -107,6 +109,29 @@ interface ReadingPosition {
 
 /** The host owns persistence; this surface never treats browser storage as a transcript. */
 export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = false, unsavedHistory = false, runState = null, onDismissError, onAskAboutFile, materials = false, activityTitle, personalReflection = false, personalMaking, taskMove, children }: Props) {
+  // The App and its composer keep the execution scope mounted, including all late chunks.
+  // A read-only snapshot changes only what is visible; a normal selection follows after settlement.
+  const [reading, setReading] = useState<Extract<HostMessage, { type: 'taskReadOnly' }> | null>(null);
+  const readTask = reading?.scope === view.scope && reading.ownerTaskId === view.activeTaskId ? reading.task : null;
+  const displayedTaskId = readTask?.id ?? view.activeTaskId;
+  const selectingReadTask = useRef<string | null>(null);
+  const execution = useRef({ scope: view.scope, taskId: view.activeTaskId });
+  execution.current = { scope: view.scope, taskId: view.activeTaskId };
+  useEffect(() => onHostMessage(message => {
+    if (message.type !== 'taskReadOnly' || message.scope !== execution.current.scope || message.ownerTaskId !== execution.current.taskId) return;
+    selectingReadTask.current = null;
+    setReading(message);
+    setSourcesOpen(false); setWorksOpen(false); setRenaming(false);
+  }), []);
+  useEffect(() => {
+    if (reading && (reading.scope !== view.scope || reading.ownerTaskId !== view.activeTaskId)) setReading(null);
+  }, [reading, view.scope, view.activeTaskId]);
+  useEffect(() => {
+    if (!readTask) { selectingReadTask.current = null; return; }
+    if (busy || runState === 'preparing' || selectingReadTask.current === readTask.id) return;
+    selectingReadTask.current = readTask.id;
+    postToHost({ type: 'taskSelect', id: readTask.id });
+  }, [busy, runState, readTask]);
   // REQ-STUDIO-TASK-RAIL-SEARCH: `text` is what the field shows, `applied` the committed query the list
   // filters by. An open IME composition (a half-built Hangul syllable) never filters; the commit does.
   // Both belong to one activity: a different scope starts with an empty search.
@@ -184,6 +209,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
   const currentTitle = useRef<string | undefined>(undefined);
   const main = useRef<HTMLElement>(null);
   const conversation = useRef<HTMLDivElement>(null);
+  const readView = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLElement>(null);
   const sourcePanel = useRef<HTMLElement>(null);
   const sourceToggle = useRef<HTMLButtonElement>(null);
@@ -202,7 +228,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
   useEffect(() => { if (!railOpen) setSearchOpenScope(null); }, [railOpen]);
   useEffect(() => { if (!searchFolded && focusSearch.current) { focusSearch.current = false; searchInput.current?.focus(); } }, [searchFolded]);
   const scopeKey = JSON.stringify([view.scope, view.activeTaskId]);
-  const active = view.tasks.find(task => task.id === view.activeTaskId);
+  const active = view.tasks.find(task => task.id === displayedTaskId);
   currentTitle.current = active?.title;
   const sources = useMemo(() => {
     const byUrl = new Map<string, Citation>();
@@ -226,7 +252,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
   const selectedRequest = request?.url === selected?.url ? request : null;
   const sourceDisplay = useRef({ open: sourcesOpen, url: selected?.url });
   sourceDisplay.current = { open: sourcesOpen, url: selected?.url };
-  const blocked = busy || !!view.error;
+  const blocked = busy || runState === 'preparing' || !!readTask || !!view.error;
   const visibleTasks = useMemo(() => filterTasksByTitle(view.tasks, railSearch.applied), [view.tasks, railSearch.applied]);
   const searching = railSearch.applied.trim() !== '';
   const archivedTasks = view.archived ?? [];
@@ -629,7 +655,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
     // D019: a local current-conversation shortcut, never a claim to navigate native approvals.
     if (event.code === 'KeyJ' && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.repeat && !event.defaultPrevented && !imeComposing(event) && !(event.target as HTMLElement).closest?.('dialog[open], [aria-modal="true"]')) {
       event.preventDefault();
-      conversation.current?.focus();
+      (readView.current ?? conversation.current)?.focus();
       return;
     }
     // Escape must work even in the frame before focus reaches the newly opened panel.
@@ -642,7 +668,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       closeSources(undefined, panelOwnsFocus);
     }
   }}>
-    <a className="tw-skip" href="#task-conversation" data-hp-tooltip="대화로 바로 가기 (Alt+Shift+J 또는 Enter)" aria-keyshortcuts="Alt+Shift+J" onClick={event => { event.preventDefault(); conversation.current?.focus(); }}>대화로 바로 가기</a>
+    <a className="tw-skip" href="#task-conversation" data-hp-tooltip="대화로 바로 가기 (Alt+Shift+J 또는 Enter)" aria-keyshortcuts="Alt+Shift+J" onClick={event => { event.preventDefault(); (readView.current ?? conversation.current)?.focus(); }}>대화로 바로 가기</a>
     <nav id="task-rail" ref={rail} className="tw-rail" aria-label="내 작업" role={railDialog ? 'dialog' : undefined} aria-modal={railDialog || undefined} tabIndex={-1}>
       {railDialog && <button className="tw-quiet tw-rail-close" onClick={() => setRailOpen(false)}>작업 목록 닫기</button>}
       <div className="tw-brand"><span aria-hidden="true" className="tw-mark">h</span><span>HypeProof</span></div>
@@ -689,14 +715,18 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       <div role="status" aria-live="polite">{searching && !visibleTasks.length && <p className="tw-empty-search">찾는 이름이 없습니다. 다른 이름으로 찾아보세요.</p>}</div>
       <ul className="tw-task-list">
         {visibleTasks.map(task => {
-          // Only the active task has a run state: tasks never run concurrently, and a stored transcript cannot tell how it ended.
+          // Run state belongs to the execution owner, independently of the conversation being read.
           const state = task.id === view.activeTaskId ? runState : null;
           const metaId = `tw-task-meta-${task.id}`;
           // CGP-VOICE-R-030 — the conversation with a live voice session (only ever the active task).
           const voiceLive = voiceLiveTaskId !== null && voiceLiveTaskId === task.id && task.id === view.activeTaskId;
           return <li key={task.id} className={taskMove ? 'tw-task-row' : undefined}>
-          <button className="tw-task" aria-current={task.id === view.activeTaskId ? 'page' : undefined} aria-label={voiceTaskAccessibleName(taskRunAccessibleName(task.title, state), task.title, voiceLive)} aria-describedby={state ? metaId : undefined} disabled={blocked} onClick={() => { setRailOpen(false); if (task.id !== view.activeTaskId || error) postToHost({ type: 'taskSelect', id: task.id }); }}>
-            <span className="tw-task-title"><TaskMark appearance={task.appearance} />{searching ? <SearchParts parts={markTitleMatches(task.title, railSearch.applied)} /> : task.title}</span>
+          <button className="tw-task" aria-current={task.id === displayedTaskId ? 'page' : undefined} aria-label={voiceTaskAccessibleName(taskRunAccessibleName(task.title, state), task.title, voiceLive)} aria-describedby={state ? metaId : undefined} disabled={!!view.error} onClick={() => { setRailOpen(false); if (task.id !== displayedTaskId || readTask || error) postToHost({ type: 'taskSelect', id: task.id }); }}>
+            <span className="tw-task-title">{busy && task.id === view.activeTaskId && <svg data-running-task={task.id} width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="2" strokeDasharray="24 14">
+                {(typeof document === 'undefined' || !motionReduced()) && <animateTransform attributeName="transform" type="rotate" from="0 8 8" to="360 8 8" dur="1s" repeatCount="indefinite" />}
+              </circle>
+            </svg>}<TaskMark appearance={task.appearance} />{searching ? <SearchParts parts={markTitleMatches(task.title, railSearch.applied)} /> : task.title}</span>
             {voiceLive && <span className="tw-task-voice" data-voice-live=""><ChatIcon kind="level" size={16} />{VOICE_LIVE_TASK_TEXT}</span>}
             {state && <IntentChip chip={TASK_RUN_CHIPS[state]} status={state} className="tw-task-state" attrs={{ 'data-run-state': state }} />}
             <span id={metaId} className="tw-task-meta"><span>{taskCountLine(task.messageCount, state)}</span><time dateTime={new Date(task.updatedAt).toISOString()}>{date.format(task.updatedAt)}</time></span>
@@ -712,12 +742,12 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       {answered.results === null && <p className="tw-empty-search" role="status">작업 기록을 읽지 못해 지금은 찾을 수 없어요</p>}
       {messageResults.length > 0 && <ul className="tw-task-list tw-search-results" aria-label="찾은 대화">
         {messageResults.map(result => <li key={result.taskId}>
-          <button className="tw-task tw-search-result" aria-current={result.taskId === view.activeTaskId ? 'page' : undefined}
-            disabled={blocked && result.taskId !== view.activeTaskId} data-task-id={result.taskId}
+          <button className="tw-task tw-search-result" aria-current={result.taskId === displayedTaskId ? 'page' : undefined}
+            disabled={!!view.error} data-task-id={result.taskId}
             onClick={() => {
               setRailOpen(false);
               pendingReveal.current = { taskId: result.taskId, messageId: result.messageId, from: view.activeTaskId };
-              if (result.taskId !== view.activeTaskId || error) postToHost({ type: 'taskSelect', id: result.taskId });
+              if (result.taskId !== displayedTaskId || readTask || error) postToHost({ type: 'taskSelect', id: result.taskId });
               setRevealTick(tick => tick + 1);
             }}>
             <span className="tw-task-title"><SearchParts parts={result.title} /></span>
@@ -761,14 +791,14 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
           }} />
           <button className="tw-quiet" disabled={!title.trim() || blocked || !!renamePending} aria-busy={!!renamePending}>{renamePending ? '저장 중…' : '저장'}</button><button type="button" className="tw-quiet" onClick={finishRename}>취소</button>
         </form> : <h1><button ref={renameButton} className="tw-title-button" data-hp-tooltip={`작업 이름 바꾸기: ${active?.title ?? '작업 기록'}`} disabled={blocked} onClick={() => { setTitle(active?.title ?? '새 작업'); setRenaming(true); }}>{active?.title ?? '작업 기록'}<span aria-hidden="true">⌄</span></button></h1>}
-        <div ref={setHeadingSlot} className="tw-heading-slot" />
-        <span className="tw-run-note" role="status" aria-live="polite" data-hp-tooltip={busy ? (runState === 'approval' ? '화면에 뜬 확인 창에서 골라 주세요.' : '멈춘 뒤 다른 작업으로 이동할 수 있습니다.') : undefined}>
+        <div ref={setHeadingSlot} className="tw-heading-slot" hidden={!!readTask} style={{ display: readTask ? 'none' : undefined }} />
+        <span className="tw-run-note" role="status" aria-live="polite" data-hp-tooltip={busy ? (runState === 'approval' ? '화면에 뜬 확인 창에서 골라 주세요.' : '다른 작업의 대화를 읽을 수 있습니다.') : undefined}>
           {/* CGP-DS-R-006: the heading's run state is the same intent chip as the rail's; the help sentence stays for screen readers. */}
           {busy && (runState === 'approval'
             ? <><IntentChip chip={TASK_RUN_CHIPS.approval} status="approval" className="tw-run-chip" /><span className="tw-run-help">입니다. 화면에 뜬 확인 창에서 골라 주세요.</span></>
-            : <><IntentChip chip={TASK_RUN_CHIPS.running} status="running" className="tw-run-chip" /><span className="tw-run-help">입니다. 멈춘 뒤 다른 작업으로 이동할 수 있습니다.</span></>)}
+            : <><IntentChip chip={TASK_RUN_CHIPS.running} status="running" className="tw-run-chip" /><span className="tw-run-help">입니다. 다른 작업의 대화를 읽을 수 있습니다.</span></>)}
         </span>
-        <button ref={sourceToggle} className="tw-quiet tw-sources-toggle" aria-expanded={sourcesOpen} aria-controls="task-sources" onClick={toggleSources}>자료{sources.length ? ` ${sources.length}` : ''}</button>
+        <button ref={sourceToggle} className="tw-quiet tw-sources-toggle" disabled={!!readTask} aria-expanded={sourcesOpen} aria-controls="task-sources" onClick={toggleSources}>자료{sources.length ? ` ${sources.length}` : ''}</button>
       </header>
       {personalMaking?.scope === view.scope && personalMaking.taskId === view.activeTaskId && <div className="tw-making-entry">
         <button type="button" className="tw-quiet" disabled={blocked} data-testid="personal-making-entry" onClick={() => postToHost({ type: 'beginPersonalMaking' })}>만들기로 이어가기</button>
@@ -781,7 +811,23 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
         : <button className="tw-quiet" onClick={onDismissError}>알림 닫기</button>)}</div>}
       {archiveNote?.scopeKey === scopeKey && <p className="tw-archive-note" role="status">‘{archiveNote.title}’ 작업을 보관함에 넣었어요. 대화는 그대로 있고, 작업 목록의 보관함에서 다시 열 수 있어요.</p>}
       {request?.error && !sourcesOpen && <div className="cp-source-open-error" role="alert"><span>{request.error}</span><button type="button" className="tw-quiet" onClick={revealRequestError}>출처 확인</button></div>}
-      <div ref={conversation} id="task-conversation" className="tw-conversation" tabIndex={-1}><HeadingSlotContext.Provider value={headingSlot}><ActivityHomeContext.Provider value={materials ? HOME_WITH_MATERIALS : HOME_WITHOUT_MATERIALS}><TaskAppearanceContext.Provider value={{ open: active && !view.error ? () => setAppearanceScope(scopeKey) : null }}>{children}</TaskAppearanceContext.Provider></ActivityHomeContext.Provider></HeadingSlotContext.Provider></div>
+      {/* The running conversation stays mounted in place, only hidden, so its stream and layout are untouched;
+          the id follows the conversation on screen. */}
+      <div ref={conversation} id={readTask ? undefined : 'task-conversation'} className="tw-conversation" tabIndex={-1} hidden={!!readTask} style={{ display: readTask ? 'none' : undefined }}><HeadingSlotContext.Provider value={headingSlot}><ActivityHomeContext.Provider value={materials ? HOME_WITH_MATERIALS : HOME_WITHOUT_MATERIALS}><TaskAppearanceContext.Provider value={{ open: active && !view.error && !readTask ? () => setAppearanceScope(scopeKey) : null }}>{children}</TaskAppearanceContext.Provider></ActivityHomeContext.Provider></HeadingSlotContext.Provider></div>
+      {readTask && <div ref={readView} id="task-conversation" className="tw-conversation" tabIndex={-1}>
+        <section className="hps-shell" aria-label="읽기 전용 대화">
+          <p role="status">다른 작업이 진행 중이라 이 대화는 읽기만 할 수 있어요.</p>
+          <div className="hps-messages">
+            {readTask.messages.map(message => <article key={message.id} className={`hps-msg hps-msg-${message.role}`} data-message-id={message.id}>
+              <div className="hps-msg-body"><MarkdownText text={message.content || message.tool?.label || ''} /></div>
+            </article>)}
+          </div>
+          <div className="hps-input-area"><div className="hps-input">
+            <textarea aria-label="메시지 입력" value={readTask.draft.text} readOnly aria-readonly="true" />
+            <button type="button" className="hps-btn-send" aria-label="메시지 보내기" disabled>보내기</button>
+          </div></div>
+        </section>
+      </div>}
     </section>
     {sourcesOpen && !sourceDialog && <KeyboardSplitter panel="sources" label="자료 패널 너비 조절" controls="task-sources" value={sizes.sources ?? tokenWidths.sources ?? PANEL_LIMITS.sources.min} onChange={value => resizePanel('sources', value)} />}
     {sourceDialog && <div className="tw-source-backdrop" aria-hidden="true" onMouseDown={event => event.preventDefault()} onClick={() => closeSources()} />}
