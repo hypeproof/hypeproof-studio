@@ -425,7 +425,7 @@ export function servesPage(folder, page, url) {
   let saved;
   try {
     const address = new URL(url);
-    if (address.href !== url || address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port || address.pathname !== `/${page}` || address.search || address.hash || address.username) return false;
+    if (!address.port || url !== `http://127.0.0.1:${address.port}/${page}`) return false; // the one way to write it
     saved = fs.readFileSync(path.join(folder, page), 'utf8');
   } catch { return false; }
   const {status, stdout: served} = spawnSync('/usr/bin/curl', ['-sS', '--max-time', '5', '--', url], {encoding: 'utf8', maxBuffer: 1 << 26, timeout: 10_000});
@@ -459,5 +459,5 @@ export async function crashesOf(dir, prefix, {control, crash, seconds = 90, quie
   await crash();
   if (!await until(seconds, () => crashReports(dir, control).length > 0)) throw Error(`macOS wrote no crash report for ${control}, so it is not known whether ${prefix} crashed`);
   await wait;
-  return crashReports(dir, prefix);
+  return crashReportsIn(dir, prefix); // the report on purpose showed that macOS made the folder
 }
