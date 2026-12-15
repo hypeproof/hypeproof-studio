@@ -946,8 +946,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result, .completed, "The requested real controller boundary must complete; no timed substitute is acceptance.")
     }
     @MainActor private func deliverPlaybackCompletion(_ app: XCUIApplication) {
-        app.buttons["conversationSettings"].tap()
-        let finish = app.buttons["nativePlaybackFinish"]; enabled(finish); finish.tap()
+        settingsFixture(app, "nativePlaybackFinish").tap()
     }
     // TC-0255
     @MainActor func testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop() throws {
@@ -1076,12 +1075,18 @@ final class StudioJourneyTests: XCTestCase {
     }
     /// Delivers one external voice event to the real controller through its DEBUG settings entry.
     @MainActor private func deliverVoiceFixture(_ app: XCUIApplication, _ id: String) {
+        settingsFixture(app, id).tap()
+    }
+    /// Opens the settings sheet and returns one DEBUG fixture row, enabled and on screen. The DEBUG voice rows sit
+    /// below the account rows; since #4686 and #4728 (12-11) those fill the first screen, and a List does not
+    /// create rows that are off screen. Bring the row on screen with real swipes, bounded.
+    @MainActor private func settingsFixture(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.buttons["conversationSettings"].tap()
         let button = app.buttons[id]
-        // The settings list is lazy: bring the row on screen with real swipes, bounded.
         var swipes = 0
         while !(button.exists && button.isHittable) && swipes < 4 { app.windows.firstMatch.swipeUp(); swipes += 1 }
-        enabled(button); button.tap()
+        enabled(button, app: app)
+        return button
     }
     @MainActor private func timelineLines(_ app: XCUIApplication, _ event: String) -> Int {
         ((diagnostic("nativeVoiceTimeline", in: app).value as? String) ?? "").split(separator: "\n")
@@ -1312,8 +1317,7 @@ final class StudioJourneyTests: XCTestCase {
 
         // Deliver only the external recognizer event after observing the held
         // read. This control never calls model.send or starts another capture.
-        app.buttons["conversationSettings"].tap()
-        let finish = app.buttons["nativeSecondSpeechFinish"]; enabled(finish)
+        let finish = settingsFixture(app, "nativeSecondSpeechFinish")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "settingsSyncing").firstMatch.exists)
         finish.tap()
         XCTAssertTrue(finish.waitForNonExistence(timeout: 5))
@@ -1465,18 +1469,20 @@ final class StudioJourneyTests: XCTestCase {
         field(app).tap(); field(app).typeText(words); app.buttons["sharedSend"].tap()
         enabled(app.buttons["sharedRetry"])
         let timeline = app.scrollViews["conversationTimeline"]
+        // The retained words are a sent message of this person, labelled as such since #4737 (12-11).
+        let retained = timeline.staticTexts["내 메시지. " + words]
         let otherWords = timeline.staticTexts["내 메시지. Different words from history"]
         XCTAssertTrue(otherWords.waitForExistence(timeout: 5), "The mismatched snapshot must reach the real conversation view.")
-        XCTAssertTrue(timeline.staticTexts[words].exists, "A matching ID alone must not hide the retained original words.")
-        waitForTranscript(otherWords, in: app); waitForTranscript(timeline.staticTexts[words], in: app)
+        XCTAssertTrue(retained.exists, "A matching ID alone must not hide the retained original words.")
+        waitForTranscript(otherWords, in: app); waitForTranscript(retained, in: app)
         let before = try trace(app), ids = try XCTUnwrap(before["submitted_ids"] as? [String])
         XCTAssertEqual(ids.count, 1); XCTAssertEqual(before["submitted_texts"] as? [String], [words])
         XCTAssertEqual(before["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch(); _ = field(app)
         enabled(app.buttons["sharedRetry"])
         XCTAssertTrue(otherWords.waitForExistence(timeout: 5))
-        XCTAssertTrue(timeline.staticTexts[words].exists, "Relaunch must retain both the local request and its visible words.")
-        waitForTranscript(otherWords, in: app); waitForTranscript(timeline.staticTexts[words], in: app)
+        XCTAssertTrue(retained.exists, "Relaunch must retain both the local request and its visible words.")
+        waitForTranscript(otherWords, in: app); waitForTranscript(retained, in: app)
         let after = try trace(app)
         XCTAssertEqual(after["submitted_ids"] as? [String], ids, "Refreshing or reopening must not send another request.")
         XCTAssertEqual(after["accepted_turns"] as? Int, 0); XCTAssertEqual(after["speech_captures"] as? Int, 0)
@@ -2427,6 +2433,12 @@ final class StudioTendenciesTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(node.value as? String).utf8)) as? [String: Any])
     }
     @MainActor private func wait(_ element: XCUIElement, line: UInt = #line) { XCTAssertTrue(element.waitForExistence(timeout: 10), line: line) }
+    /// The switch is disabled while the screen is busy, and a tap then changes nothing: wait until it can be used.
+    @MainActor private func waitEnabled(_ element: XCUIElement, line: UInt = #line) {
+        wait(element, line: line)
+        let usable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [usable], timeout: 10), .completed, "The control stayed disabled.", line: line)
+    }
 
     @MainActor func testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation() throws {
         continueAfterFailure = false
@@ -2439,7 +2451,7 @@ final class StudioTendenciesTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
         XCTAssertEqual(rows(app), 3, "A code the app does not know must stay hidden.")
         XCTAssertFalse(app.staticTexts["배우기를 멈췄어요"].exists)
-        let stop = app.switches["tendencyStopLearning"]; wait(stop)
+        let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
         // A Form row's switch spans the whole row; the control itself sits at the trailing edge.
         stop.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         wait(app.staticTexts["배우기를 멈췄어요"])
@@ -2512,7 +2524,7 @@ final class StudioTendenciesTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
         app.segmentedControls["tendencyEdit.length"].buttons["길게"].tap()
         waitLabel(app.staticTexts["tendencyRow.length"], "답 길이: 길게")
-        let stop = app.switches["tendencyStopLearning"]; wait(stop)
+        let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
         stop.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         wait(app.staticTexts["배우기를 멈췄어요"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "learning:off"])
