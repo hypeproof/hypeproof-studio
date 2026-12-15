@@ -252,7 +252,6 @@ function packagedApp({bundle, evidence, folder, service}) {
       terminals: () => terminals(EXTENSION_HOST_PORTS, extension),
     }),
     async quit() {
-      if (watches.length === 2) { watches.at(-1).cut(); await hpsFault('cut, then toast', 300, hpsWorkbench, "(() => { const i = document.createElement('div'); i.className = 'notification-list-item'; const c = document.createElement('div'); c.className = 'notification-list-item-icon codicon codicon-error'; const m = document.createElement('div'); m.className = 'notification-list-item-message'; m.textContent = 'INJECTED ERROR'; i.append(c, m); document.body.append(i); setTimeout(() => i.remove(), 300); return 'shown'; })()"); await sleep(300); } 
       await stop();
       const exit = exits.at(-1);
       Object.assign(exit, await watch.ended(exit));
@@ -380,10 +379,4 @@ async function main() {
   if (result.status !== 'PASS') process.exitCode = 1;
 }
 
-async function hpsFault(name, wait, matches, expression) {
-  await sleep(wait);
-  let hit; for (let i = 0; i < 60 && !hit; i++) { hit = (await maybeTargets(PORT).catch(() => [])).filter(matches); if (!hit.length) { hit = undefined; await sleep(500); } }
-  for (const t of hit ?? []) console.log('fault:', name, t.url.slice(0, 60), JSON.stringify(await cdp(t, send => send('Runtime.evaluate', {expression, returnByValue: true}))));
-}
-const hpsWorkbench = t => t.url.includes('workbench.html'), hpsChat = t => t.url.startsWith('vscode-webview://') && t.type === 'iframe';
 if (process.argv[1] && import.meta.filename === fs.realpathSync(process.argv[1])) await main();
