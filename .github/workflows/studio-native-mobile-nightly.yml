@@ -173,7 +173,8 @@ jobs:
       - name: Comment on the open nightly failure issue, or open it; a scheduled run also tells #alerts
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          ALERTS_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
+          # Only a scheduled run on main gets the webhook (review g148); a dispatched run writes the issue only.
+          ALERTS_WEBHOOK: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.DISCORD_WEBHOOK_ALERTS || '' }}
           NIGHTLY_RESULTS: '{"ios-build":"${{ needs.ios-build.result }}","ios-ui":"${{ needs.ios-ui.result }}","ios":"${{ needs.ios.result }}"}'
           NIGHTLY_INFRA_RETRIES: ${{ needs.ios.outputs.infra_retries }}
         run: python3 apps/studio-native/scripts/nightly-failure-issue.py --results "$NIGHTLY_RESULTS"

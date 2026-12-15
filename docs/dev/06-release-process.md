@@ -521,9 +521,15 @@ scheduled or dispatched, whatever commit it ran on (#4838). The iOS nightly set 
 nightly's verdict joins the candidate's: a red nightly, or none completed on `main` within
 36 h, is a FAIL, even while the candidate's own CI is still running. The cut then stops and
 files its smoke-failure issue, which names the nightly run. A green nightly never turns a
-running candidate into a PASS. The read is one GitHub call per cut process. A red scheduled
-nightly also posts once to #alerts and comments on (or opens) its one failure issue
-(`apps/studio-native/scripts/nightly-failure-issue.py`). The post counts only when Discord
-returns a message id; otherwise the nightly's `report` job fails after the issue is written.
+running candidate into a PASS. S5 lists the last 50 completed runs on `main` and takes the one
+that finished last (`updated_at`), because the list is ordered by creation and a rerun of an
+older run can finish after a newer one. It reads them fresh on every check, so the settle step
+and the final smoke run each see the current state: one GitHub call per check, at most 9 per
+cut. A red scheduled nightly also posts once to #alerts and comments on (or opens) its one
+failure issue (`apps/studio-native/scripts/nightly-failure-issue.py`). The post counts only
+when Discord returns a message id; otherwise the nightly's `report` job fails after the issue
+is written. One post per run ID: a confirmed post records its message id on the issue in a
+hidden marker, and a rerun that finds it does not post again. A post that may have arrived
+(no answer) is recorded as uncertain and fails the job; a rerun posts again and says so.
 After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
 the cut does not wait for the next night; a dispatched run never posts to #alerts.

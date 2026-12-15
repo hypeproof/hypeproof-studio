@@ -10,7 +10,7 @@ import {classify, howToCheck, managerCheckOf, parseTitle, render, smokeOf} from 
 import s1 from '../smoke/checks/s1-service-health.mjs';
 import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
-import s5, {combine, judge, judgeNightly, NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS, readNightly} from '../smoke/checks/s5-candidate-ci.mjs';
+import s5, {combine, judge, judgeNightly, latestNightly, NIGHTLY_LIST, NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS, readNightly} from '../smoke/checks/s5-candidate-ci.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
 import {commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
@@ -247,6 +247,28 @@ test('S5 nightly: green within 36 h passes; red, stale, missing or unreadable fa
   assert.equal(judgeNightly(w, {...nightlyRun('success', 1), updatedAt: undefined}, NOW).result, 'FAIL');
 });
 
+test('S5 nightly: the run that finished last decides, not the first listed (review g148)', () => {
+  const w = 'studio-native-mobile-nightly.yml';
+  // A rerun of an older scheduled run finished red after a newer dispatched run finished green; the list puts the newer
+  // run first because it was created later.
+  const greenNewer = {...nightlyRun('success', 5), url: 'https://x/runs/20', headSha: 'b'.repeat(40)};
+  const redRerun = {...nightlyRun('failure', 1), url: 'https://x/runs/10', headSha: 'a'.repeat(40)};
+  assert.equal(latestNightly([greenNewer, redRerun]), redRerun);
+  assert.equal(judgeNightly(w, latestNightly([greenNewer, redRerun]), NOW).result, 'FAIL');
+  assert.match(judgeNightly(w, latestNightly([greenNewer, redRerun]), NOW).detail, /runs\/10/);
+  // positive control: the green rerun is the last to finish
+  const greenRerun = {...redRerun, conclusion: 'success'};
+  const redOlder = {...nightlyRun('failure', 9), url: 'https://x/runs/30'};
+  assert.equal(judgeNightly(w, latestNightly([redOlder, greenRerun]), NOW).result, 'PASS');
+  // nothing to choose from, or a row whose end time cannot be read: the last run cannot be established
+  assert.equal(latestNightly([]), null);
+  assert.equal(latestNightly(undefined), null);
+  const unknown = judgeNightly(w, latestNightly([greenNewer, {...redRerun, updatedAt: null}]), NOW);
+  assert.equal(unknown.result, 'FAIL');
+  assert.match(unknown.detail, /cannot tell which run on main finished last; no readable end time: https:\/\/x\/runs\/10/);
+  assert.equal(NIGHTLY_LIST, 50);
+});
+
 test('S5 nightly: a red nightly fails a candidate whose own CI passed, and one whose CI still runs', () => {
   const passed = {result: 'PASS', detail: '12 check-runs passed (3 macOS)'};
   const running = {result: 'NOT_RUN', detail: '2 running'};
@@ -291,29 +313,33 @@ process.stdout.write(answers[key]);
   return () => fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
 }
 
-test('S5 run: the candidate CI and the nightly on main are one verdict; the nightly is read once, on main', async t => {
+test('S5 run: the candidate CI and the nightly on main are one verdict; the nightly is read fresh every time (g148)', async t => {
   const sha = 'f'.repeat(40);
   const calls = fakeGh(t, {
     [`commits/${sha}/check-runs`]: `1\tbuild\tcompleted\tsuccess\thttps://github.com/r/r/actions/runs/111/job/1\n`,
     'actions/runs/111': JSON.stringify({head_sha: sha, workflow_id: 5, run_number: 9, run_attempt: 1, event: 'push', path: '.github/workflows/studio-pr-ci.yml'}),
-    'actions/workflows/s5-test-red.yml/runs': JSON.stringify({url: 'https://x/runs/2', conclusion: 'failure', updatedAt: new Date(NOW - 3600e3).toISOString(), headSha: 'a'.repeat(40)}),
+    'actions/workflows/s5-test-red.yml/runs': JSON.stringify([
+      {url: 'https://x/runs/3', conclusion: 'success', updatedAt: new Date(NOW - 5 * 3600e3).toISOString(), headSha: 'c'.repeat(40)},
+      {url: 'https://x/runs/2', conclusion: 'failure', updatedAt: new Date(NOW - 3600e3).toISOString(), headSha: 'a'.repeat(40)},
+    ]),
   });
   const reads = [];
-  const fail = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: (repo, workflow) => { reads.push(workflow); return nightlyRun('failure', 2); }});
+  const fail = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: (repo, workflow) => { reads.push(workflow); return [nightlyRun('failure', 2)]; }});
   assert.equal(fail.result, 'FAIL');
   assert.match(fail.detail, /studio-native-mobile-nightly\.yml is red on main/);
   assert.deepEqual(reads, NIGHTLY_WORKFLOWS);
-  const pass = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: () => nightlyRun('success', 2)});
+  const pass = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: () => [nightlyRun('success', 2)]});
   assert.equal(pass.result, 'PASS', 'positive control: the same candidate with a green nightly');
-  const missing = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: () => null});
+  const missing = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: () => []});
   assert.equal(missing.result, 'FAIL');
-  // readNightly: the newest completed run on main (scheduled or dispatched), one read per workflow per process
+  // readNightly: every completed run listed on main, read again on every call (no process cache)
   const first = readNightly('r/r', 's5-test-red.yml');
-  assert.equal(readNightly('r/r', 's5-test-red.yml'), first);
-  assert.equal(first.conclusion, 'failure');
+  assert.equal(first.length, 2);
+  assert.equal(latestNightly(first).url, 'https://x/runs/2', 'the run listed second finished last');
+  readNightly('r/r', 's5-test-red.yml');
   const nightlyReads = calls().filter(args => args.some(a => a.includes('actions/workflows/')));
-  assert.equal(nightlyReads.length, 1);
-  assert.match(nightlyReads[0][1], /^repos\/r\/r\/actions\/workflows\/s5-test-red\.yml\/runs\?branch=main&status=completed&per_page=1$/);
+  assert.equal(nightlyReads.length, 2);
+  assert.match(nightlyReads[0][1], /^repos\/r\/r\/actions\/workflows\/s5-test-red\.yml\/runs\?branch=main&status=completed&per_page=50$/);
 });
 
 test('S5 leaves out earlier runs of the release-cut workflow itself (#1845)', () => {

@@ -45,11 +45,26 @@ export function judge(all, runId, ownWorkflowId) {
 // the candidate.
 export const NIGHTLY_WORKFLOWS = ['studio-native-mobile-nightly.yml'];
 export const NIGHTLY_MAX_AGE_H = 36;
+// How many completed runs on main S5 lists to find the one that finished last (review g148): the list is ordered by
+// creation, not completion, and a rerun of an older run finishes after newer ones.
+export const NIGHTLY_LIST = 50;
 const HOUR = 3600 * 1000;
 
-// Pure. latest: the newest completed run of `workflow` on main, or null; now: ms.
+// Pure. rows: completed runs of `workflow` on main, in any order. The one that finished last (updated_at), or
+// {unreadable} when some row's end time cannot be read (then the last one cannot be established), or null when none.
+export function latestNightly(rows) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const unreadable = rows.filter(r => !Number.isFinite(Date.parse(r?.updatedAt)));
+  if (unreadable.length) return {unreadable: unreadable.map(r => r?.url ?? 'a run without a URL')};
+  return rows.reduce((a, b) => (Date.parse(b.updatedAt) > Date.parse(a.updatedAt) ? b : a));
+}
+
+// Pure. latest: what latestNightly chose; now: ms.
 export function judgeNightly(workflow, latest, now) {
   if (!latest) return {result: 'FAIL', detail: `${workflow}: no completed run on main`};
+  if (latest.unreadable) {
+    return {result: 'FAIL', detail: `${workflow}: cannot tell which run on main finished last; no readable end time: ${latest.unreadable.slice(0, 3).join(', ')}`};
+  }
   const ended = Date.parse(latest.updatedAt);
   const where = `${latest.url} (${String(latest.headSha).slice(0, 8)})`;
   if (!Number.isFinite(ended)) return {result: 'FAIL', detail: `${workflow}: the latest run on main has no readable end time: ${where}`};
@@ -69,17 +84,13 @@ export function combine(candidate, nightlies) {
   return {result: 'PASS', detail: [candidate.detail, ...nightlies.map(v => v.detail)].join('; ')};
 }
 
-// The newest completed run of a workflow on main, or null. One read per workflow per process: the cut's
-// settle step judges up to eight commits, and the nightly's answer is the same for each.
-const nightlyCache = new Map();
+// The completed runs of a workflow on main, newest created first (scheduled or dispatched, with reruns), read fresh on
+// every call (review g148): the cut's settle step and its smoke run both ask, and a nightly can finish in between.
+// One GitHub read per S5 run; the settle step judges at most SETTLE_MAX (8) commits, so at most 9 reads per cut.
 export function readNightly(repo, workflow) {
-  const key = `${repo}:${workflow}`;
-  if (!nightlyCache.has(key)) {
-    const raw = execFileSync('gh', ['api', `repos/${repo}/actions/workflows/${workflow}/runs?branch=main&status=completed&per_page=1`,
-      '--jq', '.workflow_runs[0] // empty | {url: .html_url, conclusion, updatedAt: .updated_at, headSha: .head_sha}'], {encoding: 'utf8'}).trim();
-    nightlyCache.set(key, raw ? JSON.parse(raw) : null);
-  }
-  return nightlyCache.get(key);
+  const raw = execFileSync('gh', ['api', `repos/${repo}/actions/workflows/${workflow}/runs?branch=main&status=completed&per_page=${NIGHTLY_LIST}`,
+    '--jq', '[.workflow_runs[] | {url: .html_url, conclusion, updatedAt: .updated_at, headSha: .head_sha}]'], {encoding: 'utf8'}).trim();
+  return raw ? JSON.parse(raw) : [];
 }
 
 export default {
@@ -107,6 +118,6 @@ export default {
       return {id: Number(id), name, status, conclusion, url, ...info};
     });
     return combine(judge(runs, env.GITHUB_RUN_ID, ownWorkflowId),
-      NIGHTLY_WORKFLOWS.map(workflow => judgeNightly(workflow, nightly(repo, workflow), now)));
+      NIGHTLY_WORKFLOWS.map(workflow => judgeNightly(workflow, latestNightly(nightly(repo, workflow)), now)));
   },
 };
