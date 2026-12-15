@@ -24,7 +24,7 @@ come from the same source commit.
 |---|---|---|
 | 1. Source | Download the release's notarized app and check it against its signing receipt (`macos-signing-receipt.mjs`). | `prepare` job |
 | 2. Prepare | `mas-prepare.py` swaps in Electron's mas runtime and removes what MAS v1 does not ship. | `prepare` job |
-| 3. Sandbox start | `mas-sandbox-smoke.mjs` signs ad hoc with the MAS entitlements, starts the app on the clean runner and requires the workbench and the chat panel. Keeps a screenshot, the error notifications and the sandbox denials. With `upload` set, an error notification fails the step. | `prepare` job |
+| 3. Sandbox start | `mas-sandbox-smoke.mjs` signs ad hoc with the MAS entitlements, starts the app on the clean runner and requires the workbench and the chat panel. Against a stand-in Service on the runner (`mas-stand-in-service.mjs`, no production seat, no AI cost) it then starts free the way a new person does: the age question, a folder in the real open panel, a message, the AI consent, and a page saved in that folder. It quits, starts the app again, reads and writes the folder from the extension host, gets a second page, and asks for a terminal. Keeps screenshots, the error notifications, the crash reports and the sandbox denials. `mas-sandbox-watch.mjs` watches all three starts until the process of the app has ended, so an error, a question or a terminal that closes again, or that a reload or a quit takes away, counts too. Every result goes through `mas-sandbox-gate.mjs`: see [What could not be checked](#what-could-not-be-checked). With `upload` set, an error notification, a crash report, a question about the empty folder just picked, a folder that is not stored or is lost after the relaunch, or a terminal fails the step; a free start that does not end in a saved page always fails it. | `prepare` job |
 | 4. Sign | `macos-sign-mas.py` with Apple Distribution, from the bytes of step 2. | `store` job, main only, `apple-native-preview` |
 | 5. Apple | `altool --validate-app`; then `--upload-app` only when `upload` is set. An rc can be validated, never uploaded. | `store` job |
 
@@ -34,6 +34,54 @@ first one is v2026.1213.0. `mas-prepare.py` refuses an older app.
 None of these steps is App Review acceptance. After an upload, Apple's processing, the
 TestFlight acceptance on a Mac (sign-in, one AI turn that writes to a chosen folder) and the
 submission are still separate.
+
+### What could not be checked
+
+`mas-sandbox-gate.mjs` lists the checks and is the only code that gives a result. Three rules:
+
+1. **Could not look = fail.** A check passes only when the thing was observed in time and the observation says so.
+   An error, no answer in time, an empty answer and a check that was not made show as `unknown` or `not made` in
+   `smoke.json`, and fail the step with and without `upload`.
+2. **Seen once = stays.** What speaks against a check, and every gap in the watch, is written down at that moment.
+   The gate has no function that takes it back, and a later good look does not count against it.
+3. **Watched until the exit.** What must not show (`WATCHED`) is watched in each of the three starts until the
+   process of the app has ended. Only its exit code or signal ends a watch. `FINAL` checks are made after the last exit.
+   No time is allowed in which nobody looks, apart from the known limits below. The app stops each new window and
+   webview before its first line, and it goes on when the watch is in it. The connection to the app may end only when all its windows have closed and
+   its process has ended, or is being ended by macOS. Everything else is a gap, however short: a window that was open
+   before the watch, a page that was not watched from its first line, any other window of the app, because nobody knows
+   what an error looks like in it, and a connection that ends earlier. One window of the web is not a window of the app:
+   Studio opens the saved page for a moment in VS Code's browser, for its small picture. It counts as that only at one
+   address per start, where Studio's server on this Mac gives `index.html` from the picked folder with nothing changed
+   but its live-reload script, at the place where the server puts it.
+
+"There is none" needs a proof that the look was possible:
+
+| Check | Proof |
+|---|---|
+| No error notification | Each page reports what it shows, from its first line. VS Code numbers its windows from 1 on, so the number of the last one says whether a window came and went before the watch. Before each quit the check makes the app show one error, and the watch must see it. Then it opens VS Code's list of notifications, where an error is also when several came at once. The watch goes on while the app quits. |
+| No question about the folder | The same watch runs in every chat page. It writes the question down first and then answers it, to see the rest. It must have seen the message box of the chat in both starts with a folder. The app can take the question away by itself, so a chat page that was not watched from its first line is a gap too. |
+| No terminal | The watch looks for one all the time. In the third start the keys of New Terminal (Ctrl+Shift+\`, and no other key with them) must reach the window, and VS Code's own list of terminals is read then and before each quit. |
+| The app ended by itself | `Cmd+Q` ended it in each start, with exit code 0. An app that had to be stopped with a signal fails. |
+| The page after the relaunch | The second page was not there before the second message, and exactly one message and no second seat were asked for. |
+| No crash report | The check crashes a `sleep` after the app has ended, and macOS must write a report for that one. It looks 60 seconds after the last exit, because the first report of the app took 24 seconds, and once more at the end. That last list decides, and the reports in it are kept; a list that cannot be made, also because the folder is gone again, fails. |
+| No folder before the pick | macOS refused with `EPERM`. Another error is not the sandbox. No seat was asked for before the key that picks the folder. |
+| No message before the consent | The question with its agree button was on screen, no message came before the key that agrees, and one came after it. |
+
+Known limits, accepted on 2026-12-15 because a false pass here only uploads a build and App Review submission stays
+manual (follow-up #4816):
+
+- A window that the app stops reporting, and that closes before it answers the check once more, is not a gap.
+- A window or webview that opens and closes before the app reports it, and that has no window number, leaves no trace.
+- An error that VS Code puts only into the list of notifications of a window that reloads or closes before the quit is
+  missed. The list is read only in the windows that are open at the quit.
+- A short page whose watch was not acknowledged before it closed is not a gap.
+- The picture of the saved page is accepted at its one address even when DevTools reports a fragment (`#…`) apart from it.
+- A live-reload script of another shape, at the place where Studio's server puts it, is accepted in that page.
+- The app's own code could report what the check looks for. The check is for an honest app, not one that forges.
+
+To add a check, put its name into `CHECKS` and its faults into `mas-sandbox-gate.smoke.mjs`; that test fails
+without them. A check for something that must not be there also goes into `WATCHED` or `FINAL`.
 
 ### What `mas-prepare.py` changes
 
