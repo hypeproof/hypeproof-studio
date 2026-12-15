@@ -107,6 +107,9 @@ final class StudioShellTests: XCTestCase {
     // TC-0362
     // TC-0363
     @MainActor func testNativeCaptureConfirmAndRelaunch() throws {
+        // The journey takes about 210 s on a hosted runner, the system share sheet included (run 49571295752):
+        // keep the 240 s hard cap that other long journeys use.
+        executionTimeAllowance = 240
         continueAfterFailure = false
         let app = studioApp()
         app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
@@ -181,7 +184,9 @@ final class StudioShellTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["기기 기록"].exists)
         app.buttons["localNotebookMenu"].tap(); app.buttons["전체 기록 내보내기"].tap()
         let closeShare = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "닫기")).firstMatch
-        XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
+        // The share sheet is drawn by a system service: on a hosted simulator its content and close button
+        // came 4-8 s after the sheet (run 49571295752).
+        XCTAssertTrue(closeShare.waitForExistence(timeout: 30))
         // One tap can leave the system share sheet open; tap again until it is really gone.
         for _ in 0..<3 where closeShare.exists {
             if closeShare.isHittable { closeShare.tap() }
@@ -946,8 +951,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result, .completed, "The requested real controller boundary must complete; no timed substitute is acceptance.")
     }
     @MainActor private func deliverPlaybackCompletion(_ app: XCUIApplication) {
-        app.buttons["conversationSettings"].tap()
-        let finish = app.buttons["nativePlaybackFinish"]; enabled(finish); finish.tap()
+        settingsFixture(app, "nativePlaybackFinish").tap()
     }
     // TC-0255
     @MainActor func testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop() throws {
@@ -1076,12 +1080,18 @@ final class StudioJourneyTests: XCTestCase {
     }
     /// Delivers one external voice event to the real controller through its DEBUG settings entry.
     @MainActor private func deliverVoiceFixture(_ app: XCUIApplication, _ id: String) {
+        settingsFixture(app, id).tap()
+    }
+    /// Opens the settings sheet and returns one DEBUG fixture row, enabled and on screen. The DEBUG voice rows sit
+    /// below the account rows; since #4686 and #4728 (12-11) those fill the first screen, and a List does not
+    /// create rows that are off screen. Bring the row on screen with real swipes, bounded.
+    @MainActor private func settingsFixture(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.buttons["conversationSettings"].tap()
         let button = app.buttons[id]
-        // The settings list is lazy: bring the row on screen with real swipes, bounded.
         var swipes = 0
         while !(button.exists && button.isHittable) && swipes < 4 { app.windows.firstMatch.swipeUp(); swipes += 1 }
-        enabled(button); button.tap()
+        enabled(button, app: app)
+        return button
     }
     @MainActor private func timelineLines(_ app: XCUIApplication, _ event: String) -> Int {
         ((diagnostic("nativeVoiceTimeline", in: app).value as? String) ?? "").split(separator: "\n")
@@ -1312,8 +1322,7 @@ final class StudioJourneyTests: XCTestCase {
 
         // Deliver only the external recognizer event after observing the held
         // read. This control never calls model.send or starts another capture.
-        app.buttons["conversationSettings"].tap()
-        let finish = app.buttons["nativeSecondSpeechFinish"]; enabled(finish)
+        let finish = settingsFixture(app, "nativeSecondSpeechFinish")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "settingsSyncing").firstMatch.exists)
         finish.tap()
         XCTAssertTrue(finish.waitForNonExistence(timeout: 5))
@@ -1448,7 +1457,32 @@ final class StudioJourneyTests: XCTestCase {
         }, object: node)
         XCTAssertEqual(XCTWaiter.wait(for: [touched], timeout: 5), .completed)
         XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], ids)
-        XCTAssertFalse(retry.isEnabled, "One queued intent must prevent a second retry tap.")
+        // While the queued retry waits, the request is in flight and "다시 보내기" is hidden (#4799, 12-14:
+        // SharedConversationView shows sharedRetry only while no send is in flight), so it cannot be tapped twice.
+        // One snapshot shows the whole queued state (review g140): the person's exact words stay in the
+        // conversation, the progress shows, and no retry is left. The trace read just before and just after that
+        // snapshot shows the held read still holding the request back, so the snapshot is of the queued state.
+        func stillHeld(_ phase: String) throws {
+            let now = try trace(app)
+            XCTAssertEqual(now["active_history_reads"] as? Int, 1, phase)
+            XCTAssertEqual(now["retry_stages"] as? [String], ["touch"], phase)
+            XCTAssertEqual(now["submitted_ids"] as? [String], ids, phase)
+        }
+        try stillHeld("before the queued snapshot")
+        let window = app.frame
+        var seen = "no snapshot"
+        let queued = waitForSnapshot(app, timeout: 5) { root in
+            let timelines = snapshotNodes(root) { $0.identifier == "conversationTimeline" }
+            let lines = timelines.flatMap { timeline in snapshotNodes(timeline) { $0.elementType == .staticText && $0.label == "내 메시지. " + words } }
+            let progress = snapshotNodes(root) { $0.identifier == "sharedResponseProgress" }
+            let retries = snapshotNodes(root) { $0.identifier == "sharedRetry" }
+            seen = "timelines=\(timelines.map(\.frame)) words=\(lines.map(\.frame)) progress=\(progress.map(\.frame)) retries=\(retries.count)"
+            guard timelines.count == 1, progress.count == 1, retries.isEmpty else { return false }
+            let visible = lines.contains { !$0.frame.isEmpty && timelines[0].frame.contains($0.frame) }
+            return visible && !progress[0].frame.isEmpty && window.contains(progress[0].frame)
+        }
+        XCTAssertTrue(queued, "One queued intent must prevent a second retry tap, with the words and the progress in view: \(seen)")
+        try stillHeld("after the queued snapshot")
         releaseRead(); answer(app)
         let after = try trace(app)
         XCTAssertEqual(after["retry_stages"] as? [String], ["touch", "attempt", "admitted", "post"])
@@ -1465,18 +1499,20 @@ final class StudioJourneyTests: XCTestCase {
         field(app).tap(); field(app).typeText(words); app.buttons["sharedSend"].tap()
         enabled(app.buttons["sharedRetry"])
         let timeline = app.scrollViews["conversationTimeline"]
+        // The retained words are a sent message of this person, labelled as such since #4737 (12-11).
+        let retained = timeline.staticTexts["내 메시지. " + words]
         let otherWords = timeline.staticTexts["내 메시지. Different words from history"]
         XCTAssertTrue(otherWords.waitForExistence(timeout: 5), "The mismatched snapshot must reach the real conversation view.")
-        XCTAssertTrue(timeline.staticTexts[words].exists, "A matching ID alone must not hide the retained original words.")
-        waitForTranscript(otherWords, in: app); waitForTranscript(timeline.staticTexts[words], in: app)
+        XCTAssertTrue(retained.exists, "A matching ID alone must not hide the retained original words.")
+        waitForTranscript(otherWords, in: app); waitForTranscript(retained, in: app)
         let before = try trace(app), ids = try XCTUnwrap(before["submitted_ids"] as? [String])
         XCTAssertEqual(ids.count, 1); XCTAssertEqual(before["submitted_texts"] as? [String], [words])
         XCTAssertEqual(before["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch(); _ = field(app)
         enabled(app.buttons["sharedRetry"])
         XCTAssertTrue(otherWords.waitForExistence(timeout: 5))
-        XCTAssertTrue(timeline.staticTexts[words].exists, "Relaunch must retain both the local request and its visible words.")
-        waitForTranscript(otherWords, in: app); waitForTranscript(timeline.staticTexts[words], in: app)
+        XCTAssertTrue(retained.exists, "Relaunch must retain both the local request and its visible words.")
+        waitForTranscript(otherWords, in: app); waitForTranscript(retained, in: app)
         let after = try trace(app)
         XCTAssertEqual(after["submitted_ids"] as? [String], ids, "Refreshing or reopening must not send another request.")
         XCTAssertEqual(after["accepted_turns"] as? Int, 0); XCTAssertEqual(after["speech_captures"] as? Int, 0)
@@ -2427,6 +2463,12 @@ final class StudioTendenciesTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(node.value as? String).utf8)) as? [String: Any])
     }
     @MainActor private func wait(_ element: XCUIElement, line: UInt = #line) { XCTAssertTrue(element.waitForExistence(timeout: 10), line: line) }
+    /// The switch is disabled while the screen is busy, and a tap then changes nothing: wait until it can be used.
+    @MainActor private func waitEnabled(_ element: XCUIElement, line: UInt = #line) {
+        wait(element, line: line)
+        let usable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [usable], timeout: 10), .completed, "The control stayed disabled.", line: line)
+    }
 
     @MainActor func testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation() throws {
         continueAfterFailure = false
@@ -2439,7 +2481,7 @@ final class StudioTendenciesTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
         XCTAssertEqual(rows(app), 3, "A code the app does not know must stay hidden.")
         XCTAssertFalse(app.staticTexts["배우기를 멈췄어요"].exists)
-        let stop = app.switches["tendencyStopLearning"]; wait(stop)
+        let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
         // A Form row's switch spans the whole row; the control itself sits at the trailing edge.
         stop.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         wait(app.staticTexts["배우기를 멈췄어요"])
@@ -2512,7 +2554,7 @@ final class StudioTendenciesTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
         app.segmentedControls["tendencyEdit.length"].buttons["길게"].tap()
         waitLabel(app.staticTexts["tendencyRow.length"], "답 길이: 길게")
-        let stop = app.switches["tendencyStopLearning"]; wait(stop)
+        let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
         stop.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
         wait(app.staticTexts["배우기를 멈췄어요"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "learning:off"])
