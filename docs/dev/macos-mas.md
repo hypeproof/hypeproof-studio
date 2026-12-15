@@ -46,13 +46,14 @@ submission are still separate.
    The gate has no function that takes it back, and a later good look does not count against it.
 3. **Watched until the exit.** What must not show (`WATCHED`) is watched in each of the three starts until the
    process of the app has ended. Only its exit code or signal ends a watch. `FINAL` checks are made after the last exit.
-   There is no time in which something may be missed. The app stops each new window and webview before its first line,
-   and it goes on when the watch is in it. The connection to the app may end only when all its windows have closed and
+   No time is allowed in which nobody looks, apart from the known limits below. The app stops each new window and
+   webview before its first line, and it goes on when the watch is in it. The connection to the app may end only when all its windows have closed and
    its process has ended, or is being ended by macOS. Everything else is a gap, however short: a window that was open
    before the watch, a page that was not watched from its first line, any other window of the app, because nobody knows
    what an error looks like in it, and a connection that ends earlier. One window of the web is not a window of the app:
-   Studio opens each saved page for a moment in VS Code's browser, for its small picture. It counts as that only when
-   Studio's own server on this Mac answers with the file from the picked folder.
+   Studio opens the saved page for a moment in VS Code's browser, for its small picture. It counts as that only at one
+   address per start, where Studio's server on this Mac gives `index.html` from the picked folder with nothing changed
+   but its live-reload script, at the place where the server puts it.
 
 "There is none" needs a proof that the look was possible:
 
@@ -60,10 +61,10 @@ submission are still separate.
 |---|---|
 | No error notification | Each page reports what it shows, from its first line. VS Code numbers its windows from 1 on, so the number of the last one says whether a window came and went before the watch. Before each quit the check makes the app show one error, and the watch must see it. Then it opens VS Code's list of notifications, where an error is also when several came at once. The watch goes on while the app quits. |
 | No question about the folder | The same watch runs in every chat page. It writes the question down first and then answers it, to see the rest. It must have seen the message box of the chat in both starts with a folder. The app can take the question away by itself, so a chat page that was not watched from its first line is a gap too. |
-| No terminal | The watch looks for one all the time. In the third start the keys of New Terminal (Ctrl+Shift+\`) must reach the window, and VS Code's own list of terminals is read then and before each quit. |
+| No terminal | The watch looks for one all the time. In the third start the keys of New Terminal (Ctrl+Shift+\`, and no other key with them) must reach the window, and VS Code's own list of terminals is read then and before each quit. |
 | The app ended by itself | `Cmd+Q` ended it in each start, with exit code 0. An app that had to be stopped with a signal fails. |
 | The page after the relaunch | The second page was not there before the second message, and exactly one message and no second seat were asked for. |
-| No crash report | The check crashes a `sleep` after the app has ended, and macOS must write a report for that one. It looks 60 seconds after the last exit, because the first report of the app took 24 seconds, and once more at the end. That last list decides, and the reports in it are kept; a list that cannot be made fails. |
+| No crash report | The check crashes a `sleep` after the app has ended, and macOS must write a report for that one. It looks 60 seconds after the last exit, because the first report of the app took 24 seconds, and once more at the end. That last list decides, and the reports in it are kept; a list that cannot be made, also because the folder is gone again, fails. |
 | No folder before the pick | macOS refused with `EPERM`. Another error is not the sandbox. No seat was asked for before the key that picks the folder. |
 | No message before the consent | The question with its agree button was on screen, no message came before the key that agrees, and one came after it. |
 

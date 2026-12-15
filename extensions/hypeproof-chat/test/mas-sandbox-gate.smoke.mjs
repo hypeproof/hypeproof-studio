@@ -251,8 +251,8 @@ test('the script has no other way to a verdict', () => {
   // How the Mac is asked runs only there. These two would be silent if they were left out.
   assert.match(read('smoke'), /crashReports: \(\) => crashesOf\(CRASH_REPORTS, 'HypeProof Studio', \{control: 'sleep'/);
   assert.match(read('smoke'), /if \(late\.length\) throw Error/);
-  assert.match(read('smoke'), /isPreview: url => servesFolder\(folder, url\)/, 'only a page of the picked folder is a picture');
+  assert.match(read('smoke'), /isPreview: previewOf\(folder\)\}/, 'only the saved page is a picture, and in each start anew');
   assert.match(read('smoke'), /reports \?\?= crashReports\(CRASH_REPORTS, 'HypeProof Studio'\);\n      for \(const name of reports\) fs\.copyFileSync/);
-  assert.match(read('smoke'), /reports = crashReports\(CRASH_REPORTS, 'HypeProof Studio'\);\n    const counted = .*late = reports\.filter/, 'the list that decides is the list that is kept');
+  assert.match(read('smoke'), /reports = crashReportsIn\(CRASH_REPORTS, 'HypeProof Studio'\);\n    const counted = .*late = reports\.filter/, 'the list that decides is the list that is kept');
   for (const name of ['smoke', 'watch']) assert.doesNotMatch(read(name), /existsSync/, 'it says "not there" also when it could not look');
 });

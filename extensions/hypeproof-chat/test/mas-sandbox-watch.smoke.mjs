@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import {
-  askForTerminal, cdp, connect, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, KINDS, processEnded, servesFolder, sleep, targets, until, watchApp,
+  askForTerminal, cdp, connect, crashesOf, crashReports, crashReportsIn, evaluate, exists, folderAccess, folderRemembered, inNode, KINDS, previewOf, processEnded, servesPage, sleep, targets, until, watchApp,
 } from '../../../scripts/release/mas-sandbox-watch.mjs';
 import { createGate, WATCHED } from '../../../scripts/release/mas-sandbox-gate.mjs';
 import { AI_CONSENT_AGREE } from '../src/aiConsent.ts';
@@ -61,30 +61,56 @@ test('which pages are Studio\'s, by the addresses of the packaged app', () => {
   for (const url of ['http://127.0.0.1:49254/index.html', 'https://example.test/', `${files}/sessions/electron-browser/sessions.html`, `${files}/workbench/contrib/processes/electron-browser/processExplorer.html`, 'file:///tmp/a.html', 'data:text/html,a', 'about:blank', '']) assert.deepEqual(kindOf(url), [], url);
 });
 
-test('a window of the web counts as a picture of a saved page only when it is that page, as served on this Mac', async (t) => {
-  const folder = scratch(t), page = '<!doctype html><title>Me</title><p>hello';
-  writeFileSync(join(folder, 'index.html'), page); writeFileSync(join(folder, 'other.html'), '<p>other');
-  mkdirSync(join(folder, 'dir'));
-  // Studio's server puts a short script after the doctype. It runs in another process, as in the app: the check waits for it.
-  const server = spawn(process.execPath, ['-e', `require('http').createServer((request, response) => {
-    const name = decodeURIComponent(new URL(request.url, 'http://x').pathname).slice(1);
-    if (name === 'changed.html') return response.end('<!doctype html><p>another page');
-    try { const body = require('fs').readFileSync(require('path').join(${JSON.stringify(folder)}, name), 'utf8'); response.end(body.replace('<!doctype html>', '<!doctype html><script>reload()</script>')); } catch { response.statusCode = 404; response.end(); }
-  }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`], { stdio: ['ignore', 'pipe', 'inherit'] });
+test('a window of the web is the picture of the saved page only at its one address, with only the live-reload script put in', async (t) => {
+  const folder = scratch(t), page = '<!-- made by Studio -->\n<!doctype html><title>Me</title><p>hello, and welcome to the first page that I made';
+  writeFileSync(join(folder, 'index.html'), page); writeFileSync(join(folder, 'other.html'), page); writeFileSync(join(folder, 'picked.txt'), 'written');
+  // Studio's server, in another process as in the app: the check waits for it. `?put=` says what it puts into the page, and where.
+  const script = '<script>(function f(endpoint, i) { if (i < 1) new EventSource(endpoint); })("/__hp_livereload","",{"on":true},{"max":3});</script>';
+  const server = spawn(process.execPath, ['-e', `const scripts = ${JSON.stringify({ reload: script, other: '<script>alert(1)</script>', twice: script + script, none: '' })};
+    let put = 'reload', at = 'lead', odd = '';
+    require('http').createServer((request, response) => {
+      const url = new URL(request.url, 'http://x');
+      if (url.pathname === '/set') { put = url.searchParams.get('put'); at = url.searchParams.get('at'); odd = url.searchParams.get('odd'); return response.end(); }
+      let body; try { body = require('fs').readFileSync(require('path').join(${JSON.stringify(folder)}, decodeURIComponent(url.pathname)), 'utf8'); } catch { response.statusCode = 404; return response.end(); }
+      if (url.pathname.endsWith('.html')) { const lead = new RegExp(${JSON.stringify(String.raw`^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>`)}, 'i').exec(body)?.[0] ?? '', where = at === 'lead' ? lead.length : at === 'end' ? body.length : 0; body = body.slice(0, where) + scripts[put] + body.slice(where); }
+      if (odd === 'changed') body = body.replace('Me', 'Us'); // as long as before
+      if (odd === 'cut') { response.writeHead(200, { 'content-length': Buffer.byteLength(body) + 10 }); response.write(body); return setTimeout(() => response.destroy(), 50); }
+      response.end(body);
+    }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => server.kill());
-  const port = Number(await new Promise((r) => server.stdout.once('data', r))), at = `http://127.0.0.1:${port}`;
-  assert.equal(servesFolder(folder, `${at}/index.html`), true);
-  assert.equal(servesFolder(folder, `${at}/other.html`), true, 'no doctype: the script comes first');
-  writeFileSync(join(folder, 'changed.html'), '<!doctype html><p>the file');
+  const port = Number(await new Promise((r) => server.stdout.once('data', r))), at = `http://127.0.0.1:${port}`, index = `${at}/index.html`;
+  const serving = async (put, where = 'lead', odd = '') => { await fetch(`${at}/set?put=${put}&at=${where}&odd=${odd}`); };
+  assert.equal(servesPage(folder, 'index.html', index), true);
+  for (const [put, where] of [['other', 'lead'], ['twice', 'lead'], ['none', 'lead'], ['reload', 'end'], ['reload', 'start']]) {
+    await serving(put, where); assert.equal(servesPage(folder, 'index.html', index), false, `${put} at ${where}`);
+  }
+  for (const odd of ['changed', 'cut']) { await serving('reload', 'lead', odd); assert.equal(servesPage(folder, 'index.html', index), false, odd); }
+  await serving('reload');
   // The same page in another folder, which the server would give too.
   const elsewhere = scratch(t), outside = `${at}/%2E%2E%2F${elsewhere.split('/').at(-1)}%2Findex.html`;
   writeFileSync(join(elsewhere, 'index.html'), page);
-  for (const url of [`${at}/changed.html`, `${at}/missing.html`, `${at}/dir`, `${at}/`, outside, `${at}/index.html?x=1`, `${at}/index.html#x`,
+  for (const url of [`${at}/other.html`, `${at}/picked.txt`, `${at}/missing.html`, `${at}/`, outside, `${at}/./index.html`, `${index}?x=1`, `${index}#x`,
     `http://localhost:${port}/index.html`, `https://127.0.0.1:${port}/index.html`, 'http://127.0.0.1/index.html', `http://u@127.0.0.1:${port}/index.html`, 'not a url', '']) {
-    assert.equal(servesFolder(folder, url), false, url);
+    assert.equal(servesPage(folder, 'index.html', url), false, url);
   }
+  // In a start, the first address that is the saved page is the only one.
+  const isPreview = previewOf(folder);
+  assert.equal(isPreview(`${at}/picked.txt`), false); assert.equal(isPreview(index), true); assert.equal(isPreview(index), true);
+  const second = spawn(process.execPath, ['-e', `require('http').createServer((q, r) => r.end(require('fs').readFileSync(${JSON.stringify(join(folder, 'index.html'))}, 'utf8').replace('<!doctype html>', '<!doctype html>' + ${JSON.stringify(script)}))).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => second.kill());
+  const other = `http://127.0.0.1:${Number(await new Promise((r) => second.stdout.once('data', r)))}/index.html`;
+  assert.equal(servesPage(folder, 'index.html', other), true, 'control: it is the saved page too');
+  assert.equal(isPreview(other), false);
   server.kill(); await new Promise((r) => server.once('exit', r));
-  assert.equal(servesFolder(folder, `${at}/index.html`), false, 'nobody answers');
+  assert.equal(servesPage(folder, 'index.html', index), false, 'nobody answers');
+});
+
+test('the last list of crash reports needs the folder: macOS has made it', (t) => {
+  const dir = join(scratch(t), 'DiagnosticReports');
+  assert.deepEqual(crashReports(dir, 'HypeProof Studio'), [], 'while macOS has not made it');
+  assert.throws(() => crashReportsIn(dir, 'HypeProof Studio'), /ENOENT/);
+  mkdirSync(dir); writeFileSync(join(dir, 'HypeProof Studio-1.ips'), ''); writeFileSync(join(dir, 'sleep-1.ips'), '');
+  assert.deepEqual(crashReportsIn(dir, 'HypeProof Studio'), ['HypeProof Studio-1.ips']);
 });
 
 test('a process has ended when it is gone, or when only its entry is left; a question without an answer is not an end', async (t) => {
@@ -755,6 +781,7 @@ if (!bin) {
     await assert.rejects(askForTerminal(inWorkbench, async () => {}, none, 100), /did not reach the app/);
     await assert.rejects(askForTerminal(inWorkbench, press("key: 'Shift'"), none, 100), /did not reach the app/);
     await assert.rejects(askForTerminal(inWorkbench, press("key: 'P', code: 'KeyP'"), none, 100), /did not reach the app/, 'another shortcut');
+    for (const more of ['altKey', 'metaKey']) await assert.rejects(askForTerminal(inWorkbench, press(`key: '~', code: 'Backquote', ${more}: true`), none, 100), /did not reach the app/, `with ${more}`);
     await assert.rejects(askForTerminal(inWorkbench, async () => { throw Error('osascript failed'); }, none, 100), /osascript failed/);
     await assert.rejects(askForTerminal(inWorkbench, press(), async () => undefined, 100), /the number of terminals is not known/);
     await assert.rejects(askForTerminal(inWorkbench, press(), async () => { throw Error('no extension host to ask'); }, 100), /no extension host/);
