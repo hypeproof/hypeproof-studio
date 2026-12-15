@@ -131,13 +131,40 @@ async function render({ surface, theme, pane, zoom, size, inject }) {
       await ev(`document.querySelector('details.hp-help').open=true`);
     }
     if (surface.endsWith('shortcuts')) {
+      // A learner presses ? on a chat that has finished drawing. The open sheet is a child of the shell
+      // whose height the composer fit counts as chrome, so a fit still running when the sheet opens caps
+      // the composer at 24px (seen on the verify host, 2026-12-14): open it only once the composer holds still.
+      await settleComposer({ surface, theme, pane, zoom, size }, 'before opening the shortcut sheet');
       await ev(`document.activeElement?.blur?.();document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true}))`);
       await waitFor(`!!document.querySelector('.hps-shortcut-list')`, 'the shortcut sheet');
     }
   }
   if (inject) await ev(`document.head.appendChild(Object.assign(document.createElement('style'),{textContent:${JSON.stringify(inject)}}))`);
-  await sleep(60);
+  await settleComposer({ surface, theme, pane, zoom, size });
   return ev(MEASURE);
+}
+
+// Wait until the composer height holds still for two reads in a row (no composer: null twice, so it ends at once).
+// The composer is fitted from a ResizeObserver, which only runs on a rendered frame: each read first lets two
+// frames pass (and a task for React's follow-up render), so a busy host that draws no frame between two reads
+// cannot pass off the pre-fit height as settled. A page that draws no frame at all falls back to 1s.
+async function settleComposer(state, stage = 'before measuring') {
+  const readHeight = async () => {
+    const r = await b.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `new Promise(done=>{
+      const read=()=>{const e=document.querySelector('.hps-input textarea');done(e?e.getBoundingClientRect().height:null);};
+      const late=setTimeout(read,1000);
+      requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{clearTimeout(late);read();},0)));})` });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'composer height read failed');
+    return r.result.value;
+  };
+  const deadline = Date.now() + 5000;
+  let last = await readHeight();
+  for (;;) {
+    const now = await readHeight();
+    if (now === last) return now;
+    last = now;
+    if (Date.now() > deadline) throw new Error(`composer height did not settle within 5000ms ${stage} (last ${last}) on ${JSON.stringify(state)}`);
+  }
 }
 
 // Problems of one state against its base twin (same surface, theme, pane and zoom).

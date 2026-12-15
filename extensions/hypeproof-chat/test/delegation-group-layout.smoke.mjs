@@ -60,7 +60,8 @@ try{
    await browser.send('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});
    const fc=await browser.focusVisibleStyle('[data-delegation-close]');assert.equal(fc['outline-width'],'2px');
   }
-  await browser.evaluate("document.querySelector('.hps-delegation-panel').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");await new Promise(r=>setTimeout(r,220));
+  await browser.evaluate("document.querySelector('.hps-delegation-panel').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+  await waitFor("document.querySelectorAll('.hps-delegation-panel').length===0",'helper panel closing after Escape',context);
   assert.equal(await browser.evaluate("document.querySelectorAll('.hps-delegation-panel').length"),0);
   assert.equal(await browser.evaluate("document.activeElement?.className"),'hps-delegation-toggle');
   const moved={...config,activity:{...config.activity,id:'other'}};
