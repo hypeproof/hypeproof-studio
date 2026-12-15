@@ -107,6 +107,9 @@ final class StudioShellTests: XCTestCase {
     // TC-0362
     // TC-0363
     @MainActor func testNativeCaptureConfirmAndRelaunch() throws {
+        // The journey takes about 210 s on a hosted runner, the system share sheet included (run 49571295752):
+        // keep the 240 s hard cap that other long journeys use.
+        executionTimeAllowance = 240
         continueAfterFailure = false
         let app = studioApp()
         app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
@@ -181,7 +184,9 @@ final class StudioShellTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["기기 기록"].exists)
         app.buttons["localNotebookMenu"].tap(); app.buttons["전체 기록 내보내기"].tap()
         let closeShare = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "닫기")).firstMatch
-        XCTAssertTrue(closeShare.waitForExistence(timeout: 5))
+        // The share sheet is drawn by a system service: on a hosted simulator its content and close button
+        // came 4-8 s after the sheet (run 49571295752).
+        XCTAssertTrue(closeShare.waitForExistence(timeout: 30))
         // One tap can leave the system share sheet open; tap again until it is really gone.
         for _ in 0..<3 where closeShare.exists {
             if closeShare.isHittable { closeShare.tap() }
@@ -1452,7 +1457,9 @@ final class StudioJourneyTests: XCTestCase {
         }, object: node)
         XCTAssertEqual(XCTWaiter.wait(for: [touched], timeout: 5), .completed)
         XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], ids)
-        XCTAssertFalse(retry.isEnabled, "One queued intent must prevent a second retry tap.")
+        // While the queued retry waits, the request is in flight and "다시 보내기" is hidden (#4799, 12-14:
+        // SharedConversationView shows sharedRetry only while no send is in flight), so it cannot be tapped twice.
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5), "One queued intent must prevent a second retry tap.")
         releaseRead(); answer(app)
         let after = try trace(app)
         XCTAssertEqual(after["retry_stages"] as? [String], ["touch", "attempt", "admitted", "post"])
