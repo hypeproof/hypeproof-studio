@@ -26,7 +26,7 @@ const b = await launch(bin);
 const settle = (ms = 100) => new Promise(r => setTimeout(r, ms));
 const send = async (data) => { await b.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}))`); await settle(); };
 const key = async (k, vk, text) => {
-  await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: vk, ...(text ? { text } : {}) });
+  await b.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k, code: k, windowsVirtualKeyCode: vk, ...(text ? { text, unmodifiedText: text } : {}) });
   await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: vk });
   await settle();
 };
@@ -57,7 +57,7 @@ const probe = `(()=>{
 })()`;
 
 async function open(access, { width = 1418, height = 875, withHistory = false, over } = {}) {
-  await b.load(`<html><style>${css}</style><body class="vscode-dark"><div id="root"></div><script>window.__sent=[];window.acquireVsCodeApi=()=>({postMessage:(m)=>{window.__sent.push(m)},getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height, dark: true, appReady: true });
+  await b.load(`<html><style>${css}</style><body class="vscode-dark"><div id="root"></div><script>window.__sent=[];if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=>'00000000-0000-4000-8000-'+String(++n).padStart(12,'0');}window.acquireVsCodeApi=()=>({postMessage:(m)=>{window.__sent.push(m)},getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height, dark: true, appReady: true });
   await send({ type: 'config', config: personal(access, over) });
   // The App accepts a send only once the host has answered with the conversation history (empty or not).
   await send({ type: 'history', messages: withHistory ? history : [] });
