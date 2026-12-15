@@ -79,6 +79,8 @@ export async function launch(bin, attempt = 1, { args = [] } = {}) {
     listeners.add(fn);
   });
   await send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+  // A host with no network leaves navigator.onLine false; latency 0 does not change that, latency 1 does.
+  await send('Network.emulateNetworkConditions', { offline: false, latency: 1, downloadThroughput: -1, uploadThroughput: -1 });
   await send('Page.enable'); await send('DOM.enable'); await send('CSS.enable'); await send('Runtime.enable');
   const evaluate = async (expression) => {
     const r = await send('Runtime.evaluate', { expression, returnByValue: true });
