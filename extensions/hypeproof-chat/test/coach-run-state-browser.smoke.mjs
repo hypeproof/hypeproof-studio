@@ -98,7 +98,7 @@ try {
       assert.equal(m.moving, false, `${t}: no animation or transition`);
       assert.ok(m.controlRows && m.controlRows.spread <= 4 && m.controlRows.below === 0, `${t}: the header controls stay on one row above or beside the run state ${JSON.stringify(m.controlRows)}`);
       assert.deepEqual(m.otherStates, [], `${t}: no second run state is visible in the heading`);
-      assert.equal(m.pageScroll, false, `${t}: no horizontal page scroll`);
+      assert.equal(m.pageScroll, false, `${t}: no horizontal page scroll ${await browser.evaluate(`JSON.stringify([...document.querySelectorAll('.tw-heading, .tw-heading *')].map(n=>{const q=n.getBoundingClientRect();return [n.className&&n.className.baseVal===undefined?n.className:n.localName,Math.round(q.left),Math.round(q.right)]}).filter(a=>a[2]>0))`)}`);
       if (evidence && (width === 800 || key === 'approval' || key === 'searching')) {
         const shot = await browser.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height: 140, scale: 1 } });
         writeFileSync(`${evidence}/${seat}-${dark ? 'dark' : 'light'}-${width}-${key}.png`, Buffer.from(shot.data, 'base64'));

@@ -43,9 +43,9 @@ const PERSONAL = {
 } as unknown as ChatConfig;
 
 const hasClass = (e: Shown, c: string) => (e.getAttribute("class") ?? "").split(/\s+/).includes(c);
-const css = (f: string) => readFileSync(new URL(`../webview-ui/src/${f}`, import.meta.url), "utf8");
+const css = (f: string) => readFileSync(`${process.cwd()}/webview-ui/src/${f}`, "utf8");
 const rule = (sheet: string, selector: string) => {
-  const m = sheet.split("\n").find((l) => l.trimStart().startsWith(`${selector} {`));
+  const m = sheet.split("\n").filter((l) => l.trimStart().startsWith(`${selector} {`)).join(" ");
   ok(m, `a rule for ${selector}`);
   return m as string;
 };
@@ -70,9 +70,9 @@ async function test_tc_0928_long_title_sits_in_the_shrinking_part_and_the_chip_d
     const sheet = css("taskWorkspace.css");
     ok(/flex:\s*1 1 0/.test(rule(sheet, ".tw-heading h1")) && /min-width/.test(rule(sheet, ".tw-heading h1")), "the title's part may shrink");
     ok(/overflow:\s*hidden/.test(rule(sheet, ".tw-title-button")) && /text-overflow:\s*ellipsis/.test(rule(sheet, ".tw-title-button")), "the title ends in an ellipsis");
-    ok(/flex:\s*0 0 auto/.test(rule(css("coachRunState.css"), ".hps-run-state")), "the chip may not shrink");
-    const narrow = css("coachRunState.css").slice(css("coachRunState.css").indexOf("@media (max-width: 480px)"));
-    ok(!/position:\s*absolute/.test(narrow), "at 480px and below the chip stays in the row instead of stretching across a band");
+    ok(/^\.hps-run-state \{[^}]*flex:\s*0 0 auto/m.test(css("coachRunState.css")), "the chip may not shrink");
+    const stretched = css("coachRunState.css").split("\n").filter((l) => /\.hps-run-state\s*\{/.test(l) && /position:\s*absolute/.test(l) && !l.includes(":not(.tw-heading"));
+    ok(stretched.length === 0, "in the task heading the chip stays in the row instead of stretching across a band");
   } finally { await act(async () => root.unmount()); }
 }
 
