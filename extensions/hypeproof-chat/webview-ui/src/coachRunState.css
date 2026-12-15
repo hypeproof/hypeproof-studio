@@ -24,5 +24,5 @@
   .tw-heading:has(.hps-run-state) h1 { min-width: 0; overflow: hidden; }
   .tw-workspace .tw-heading:has(.hps-run-state) .tw-title-button { min-width: 0; }
   /* The activity kind gives its room to the chip and the title; screen readers keep it. */
-  .tw-heading:has(.hps-run-state) .hps-activity-now { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tw-heading:has(.hps-run-state) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
