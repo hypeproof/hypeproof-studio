@@ -51,6 +51,10 @@ test('crash reports: "none" needs a Mac that writes reports', async (t) => {
   // The report of the app may come after the one of the small program.
   setTimeout(() => writeFileSync(join(dir, 'HypeProof Studio-2026.ips'), ''), 250);
   assert.deepEqual(await crashesOf(dir, 'HypeProof Studio', { ...options, crash }), ['HypeProof Studio-2026.ips']);
+  // After the report on purpose the folder is there. A folder that is gone again is not "no report".
+  const gone = join(scratch(t), 'DiagnosticReports');
+  setTimeout(() => rmSync(gone, { recursive: true }), 250);
+  await assert.rejects(crashesOf(gone, 'HypeProof Studio', { ...options, crash: () => { mkdirSync(gone); writeFileSync(join(gone, 'sleep-2026.ips'), ''); } }), /ENOENT/);
 });
 
 test('which pages are Studio\'s, by the addresses of the packaged app', () => {
@@ -89,7 +93,7 @@ test('a window of the web is the picture of the saved page only at its one addre
   // The same page in another folder, which the server would give too.
   const elsewhere = scratch(t), outside = `${at}/%2E%2E%2F${elsewhere.split('/').at(-1)}%2Findex.html`;
   writeFileSync(join(elsewhere, 'index.html'), page);
-  for (const url of [`${at}/other.html`, `${at}/picked.txt`, `${at}/missing.html`, `${at}/`, outside, `${at}/./index.html`, `${index}?x=1`, `${index}#x`,
+  for (const url of [`${at}/other.html`, `${at}/picked.txt`, `${at}/missing.html`, `${at}/`, outside, `${at}/./index.html`, `${index}?x=1`, `${index}?`, `${index}#x`, `${index}#`, `http://:secret@127.0.0.1:${port}/index.html`, `http://127.0.0.1:${port}/INDEX.html`,
     `http://localhost:${port}/index.html`, `https://127.0.0.1:${port}/index.html`, 'http://127.0.0.1/index.html', `http://u@127.0.0.1:${port}/index.html`, 'not a url', '']) {
     assert.equal(servesPage(folder, 'index.html', url), false, url);
   }

@@ -76,6 +76,8 @@ manual (follow-up #4816):
 - An error that VS Code puts only into the list of notifications of a window that reloads or closes before the quit is
   missed. The list is read only in the windows that are open at the quit.
 - A short page whose watch was not acknowledged before it closed is not a gap.
+- The picture of the saved page is accepted at its one address even when DevTools reports a fragment (`#…`) apart from it.
+- A live-reload script of another shape, at the place where Studio's server puts it, is accepted in that page.
 - The app's own code could report what the check looks for. The check is for an honest app, not one that forges.
 
 To add a check, put its name into `CHECKS` and its faults into `mas-sandbox-gate.smoke.mjs`; that test fails
