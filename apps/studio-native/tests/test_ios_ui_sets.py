@@ -1,10 +1,13 @@
 """iOS UI gate and nightly sets (#4432 stage 3): every declared case is in exactly one set, each
-workflow plans only its own set, and a nightly failure lands on one open issue.
+workflow plans only its own set, and a nightly failure lands on one open issue; a scheduled one
+also posts once to #alerts (#4838).
 
 Runs the real plan/merge code on the real suite and the shipped ios-ui-sets.json, the real
 ios-collect.sh with the real journey collectors, and the real issue script against a fake API.
 """
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+import urllib.error
 
 NATIVE = Path(__file__).resolve().parents[1]
 ROOT = NATIVE.parents[1]
@@ -375,7 +380,9 @@ class Workflows(unittest.TestCase):
         self.assertIn("    if: ${{ !cancelled() && needs.ios.result != 'success' }}", report.splitlines())
         self.assertIn('GITHUB_TOKEN: ${{ github.token }}', report)
         self.assertIn('run: python3 apps/studio-native/scripts/nightly-failure-issue.py', report)
-        self.assertNotIn('secrets.', text)
+        # The only secret is the #alerts webhook, and only the report job's step reads it (#4838).
+        self.assertEqual(re.findall(r'secrets\.[A-Z_]+', text), ['secrets.DISCORD_WEBHOOK_ALERTS'])
+        self.assertIn('          ALERTS_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}', report.splitlines())
         self.assertNotIn('continue-on-error: true\n        with:\n          name: studio-ios-test-products', text)
         self.assertNotIn('ios-voice', text)
         for job in ('ios-build', 'ios-ui'):
@@ -406,7 +413,7 @@ class FakeIssues:
 
 
 def open_issue(number, *, user=issue.BOT, body=issue.MARKER, pull=False):
-    row = {'number': number, 'user': {'login': user}, 'body': body}
+    row = {'number': number, 'user': {'login': user}, 'body': body, 'created_at': f'2026-12-{number % 28 + 1:02d}T18:40:00Z'}
     if pull:
         row['pull_request'] = {}
     return row
@@ -422,7 +429,7 @@ class NightlyIssue(unittest.TestCase):
 
     def test_first_failure_opens_one_issue_with_the_marker(self):
         outcome, fake = self.record([[]])
-        self.assertEqual(outcome, {'action': 'opened', 'number': 900})
+        self.assertEqual(outcome, {'action': 'opened', 'number': 900, 'since': ''})
         posts = [call for call in fake.calls if call[0] == 'POST']
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0][1], '/repos/hypeproof/hypeproof-studio/issues')
@@ -433,7 +440,7 @@ class NightlyIssue(unittest.TestCase):
 
     def test_a_later_failure_comments_on_the_open_issue_and_opens_none(self):
         outcome, fake = self.record([[open_issue(12, body='other'), open_issue(41), open_issue(30)]])
-        self.assertEqual(outcome, {'action': 'commented', 'number': 30})
+        self.assertEqual(outcome, {'action': 'commented', 'number': 30, 'since': '2026-12-03'})
         posts = [call for call in fake.calls if call[0] == 'POST']
         self.assertEqual([call[1] for call in posts], ['/repos/hypeproof/hypeproof-studio/issues/30/comments'])
         self.assertIn(base.SHA, posts[0][2]['body'])
@@ -444,7 +451,7 @@ class NightlyIssue(unittest.TestCase):
 
     def test_the_open_issue_is_found_on_a_later_page(self):
         outcome, _ = self.record([[open_issue(n, body='other') for n in range(100)], [open_issue(500)]])
-        self.assertEqual(outcome, {'action': 'commented', 'number': 500})
+        self.assertEqual(outcome, {'action': 'commented', 'number': 500, 'since': '2026-12-25'})
 
     def test_malformed_input_is_refused_before_any_call(self):
         fake = FakeIssues([[]])
@@ -453,6 +460,110 @@ class NightlyIssue(unittest.TestCase):
         with self.assertRaises(ValueError):
             issue.record(fake, 'hypeproof/hypeproof-studio', 'u', base.SHA, {'ios': 1})
         self.assertEqual(fake.calls, [])
+
+
+HOOK = 'https://discord.com/api/webhooks/1/secret-token-value'
+
+
+class FakeResponse:
+    def __init__(self, status, body):
+        self.status, self.body = status, body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self):
+        return self.body
+
+
+class FakeOpener:
+    def __init__(self, answer):
+        self.answer, self.requests = answer, []
+
+    def open(self, request, timeout):
+        self.requests.append(request)
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        return self.answer
+
+
+class NightlyAlert(unittest.TestCase):
+    """#4838: a red scheduled nightly on main posts once to #alerts; the webhook never shows."""
+    RESULTS = NightlyIssue.RESULTS
+
+    def test_the_post_counts_only_with_a_message_id(self):
+        opener = FakeOpener(FakeResponse(200, b'{"id": "1234"}'))
+        self.assertEqual(issue.post_alert(HOOK, 'red', opener), (True, 'HTTP 200, message id present'))
+        request = opener.requests[0]
+        self.assertTrue(request.full_url.endswith('/api/webhooks/1/secret-token-value?wait=true'))
+        self.assertEqual(json.loads(request.data), {'content': 'red', 'allowed_mentions': {'parse': []}})
+        self.assertEqual(request.get_header('User-agent'), issue.USER_AGENT)
+        for answer, note in ((FakeResponse(204, b''), 'HTTP 204, no message id'), (FakeResponse(200, b'not json'), 'HTTP 200, no message id'),
+                             (urllib.error.HTTPError(HOOK, 401, 'Unauthorized ' + HOOK, {}, None), 'HTTP 401'),
+                             (OSError('connect to ' + HOOK), 'the request to Discord did not complete')):
+            with self.subTest(note=note):
+                self.assertEqual(issue.post_alert(HOOK, 'red', FakeOpener(answer)), (False, note))
+
+    def test_only_a_discord_webhook_is_used_and_nothing_of_it_is_printed(self):
+        for hook in ('', 'http://discord.com/api/webhooks/1/x', 'https://discord.com.evil.test/api/webhooks/1/x',
+                     'https://user:pw@discord.com/api/webhooks/1/x', 'https://discord.com:8443/api/webhooks/1/x',
+                     'https://discord.com/api/other', 'not a url'):
+            with self.subTest(hook=hook):
+                opener = FakeOpener(FakeResponse(200, b'{"id": "1"}'))
+                ok, note = issue.post_alert(hook, 'red', opener)
+                self.assertFalse(ok)
+                self.assertEqual(opener.requests, [])
+                self.assertNotIn('discord', note.replace('Discord', ''))
+
+    def test_a_redirect_is_refused(self):
+        self.assertIsNone(issue.NoRedirect().redirect_request(None, None, 302, 'Found', {}, 'https://elsewhere.test/'))
+
+    def test_the_message_names_the_red_jobs_the_issue_and_the_cut_stop(self):
+        text = issue.alert_text('hypeproof/hypeproof-studio', {'action': 'commented', 'number': 30, 'since': '2026-12-09'},
+                                'https://example.test/run/1', self.RESULTS)
+        self.assertIn('red on main (ios: failure, ios-ui: failure)', text)
+        self.assertNotIn('ios-build', text)
+        self.assertIn('failed again; the issue has been open since 2026-12-09', text)
+        self.assertIn('https://github.com/hypeproof/hypeproof-studio/issues/30 Run: https://example.test/run/1', text)
+        self.assertIn('(S5)', text)
+        opened = issue.alert_text('r/r', {'action': 'opened', 'number': 900, 'since': ''}, 'u', self.RESULTS)
+        self.assertIn('failed; issue opened', opened)
+
+    def run_main(self, event, ref, opener_answer, webhook=HOOK):
+        env = {'GITHUB_REPOSITORY': 'hypeproof/hypeproof-studio', 'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '7',
+               'GITHUB_SHA': base.SHA, 'GITHUB_TOKEN': 't', 'GITHUB_EVENT_NAME': event, 'GITHUB_REF': ref, 'ALERTS_WEBHOOK': webhook}
+        fake = FakeIssues([[open_issue(30)]])
+        posted = []
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(issue, 'api', lambda token: fake), \
+                mock.patch.object(issue, 'post_alert', lambda hook, text: posted.append((hook, text)) or opener_answer), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = issue.main(['--results', json.dumps(self.RESULTS)])
+        return rc, posted, fake, out.getvalue() + err.getvalue()
+
+    def test_a_scheduled_run_on_main_writes_the_issue_then_posts_once(self):
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', (True, 'HTTP 200, message id present'))
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(posted), 1)
+        self.assertEqual([c[1] for c in fake.calls if c[0] == 'POST'], ['/repos/hypeproof/hypeproof-studio/issues/30/comments'])
+        self.assertIn('#alerts: posted', out)
+
+    def test_a_failed_post_fails_the_job_after_the_issue_and_never_prints_the_webhook(self):
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', (False, 'HTTP 401'))
+        self.assertEqual(rc, 1)
+        self.assertEqual(len([c for c in fake.calls if c[0] == 'POST']), 1)
+        self.assertIn('#alerts was not told that the nightly is red: HTTP 401', out)
+        self.assertNotIn('secret-token-value', out)
+
+    def test_a_dispatched_run_or_another_branch_writes_the_issue_only(self):
+        for event, ref in (('workflow_dispatch', 'refs/heads/main'), ('schedule', 'refs/heads/other')):
+            with self.subTest(event=event, ref=ref):
+                rc, posted, fake, out = self.run_main(event, ref, (False, 'never asked'))
+                self.assertEqual((rc, posted), (0, []))
+                self.assertEqual(len([c for c in fake.calls if c[0] == 'POST']), 1)
 
 
 if __name__ == '__main__':

@@ -1,13 +1,16 @@
 // Controls for the release-cut dry-run (#1608). No GitHub or production calls.
 //   node --test scripts/release/test/release-cut.test.mjs
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import {classify, howToCheck, managerCheckOf, parseTitle, render, smokeOf} from '../checklist.mjs';
 import s1 from '../smoke/checks/s1-service-health.mjs';
 import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
-import {judge} from '../smoke/checks/s5-candidate-ci.mjs';
+import s5, {combine, judge, judgeNightly, NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS, readNightly} from '../smoke/checks/s5-candidate-ci.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
 import {commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
@@ -210,6 +213,107 @@ test('S5 supersedes only the same workflow/job, using run order, not completion 
   assert.equal(judge([current, {...current, id: 12, runAttempt: 2, conclusion: 'failure'}]).result, 'FAIL');
   // without the workflow id, leaving out only the current run keeps the older run of that job
   assert.equal(judge([old, current], '11').result, 'FAIL');
+});
+
+// #4838: the iOS nightly set was red every day from 12-09 and nobody saw it, because a candidate the nightly never ran
+// on had nothing red on it. S5 also reads the latest completed nightly run on main, whatever commit it ran on.
+const NOW = Date.parse('2026-12-16T00:00:00Z');
+const nightlyRun = (conclusion, hoursAgo, headSha = 'abcdef1234567890') => ({
+  url: 'https://github.com/hypeproof/hypeproof-studio/actions/runs/77', conclusion, headSha,
+  updatedAt: new Date(NOW - hoursAgo * 3600 * 1000).toISOString(),
+});
+
+test('S5 nightly: green within 36 h passes; red, stale, missing or unreadable fails', () => {
+  assert.deepEqual(NIGHTLY_WORKFLOWS, ['studio-native-mobile-nightly.yml']);
+  assert.equal(NIGHTLY_MAX_AGE_H, 36);
+  const w = 'studio-native-mobile-nightly.yml';
+  // positive controls
+  assert.equal(judgeNightly(w, nightlyRun('success', 3), NOW).result, 'PASS');
+  assert.equal(judgeNightly(w, nightlyRun('success', 36), NOW).result, 'PASS', 'exactly 36 h is still within');
+  assert.equal(judgeNightly(w, nightlyRun('success', -0.1), NOW).detail, `${w} green on main 0 h ago`);
+  // negative controls
+  const red = judgeNightly(w, nightlyRun('failure', 3), NOW);
+  assert.equal(red.result, 'FAIL');
+  assert.match(red.detail, /red on main \(failure\).*actions\/runs\/77 \(abcdef12\)/);
+  for (const c of ['cancelled', 'timed_out', 'startup_failure', 'skipped', null]) {
+    assert.equal(judgeNightly(w, nightlyRun(c, 3), NOW).result, 'FAIL', String(c));
+  }
+  const stale = judgeNightly(w, nightlyRun('success', 36.5), NOW);
+  assert.equal(stale.result, 'FAIL', 'a green run older than 36 h is a stale nightly');
+  assert.match(stale.detail, /no run on main completed within 36 h; the latest ended 37 h ago/);
+  assert.match(judgeNightly(w, null, NOW).detail, /no completed run on main/);
+  assert.equal(judgeNightly(w, null, NOW).result, 'FAIL');
+  assert.equal(judgeNightly(w, {...nightlyRun('success', 1), updatedAt: 'yesterday'}, NOW).result, 'FAIL');
+  assert.equal(judgeNightly(w, {...nightlyRun('success', 1), updatedAt: undefined}, NOW).result, 'FAIL');
+});
+
+test('S5 nightly: a red nightly fails a candidate whose own CI passed, and one whose CI still runs', () => {
+  const passed = {result: 'PASS', detail: '12 check-runs passed (3 macOS)'};
+  const running = {result: 'NOT_RUN', detail: '2 running'};
+  const failed = {result: 'FAIL', detail: 'lint: failure'};
+  const green = {result: 'PASS', detail: 'nightly green on main 3 h ago'};
+  const red = {result: 'FAIL', detail: 'nightly is red on main'};
+  assert.deepEqual(combine(passed, [green]), {result: 'PASS', detail: '12 check-runs passed (3 macOS); nightly green on main 3 h ago'});
+  assert.deepEqual(combine(passed, [red]), red);
+  assert.deepEqual(combine(running, [red]), red);
+  assert.deepEqual(combine(failed, [red]), {result: 'FAIL', detail: 'lint: failure; nightly is red on main'});
+  assert.deepEqual(combine(running, [green]), running, 'a green nightly does not turn a running candidate into a PASS');
+  assert.deepEqual(combine(failed, [green]), {result: 'FAIL', detail: 'lint: failure'});
+});
+
+test('S5 nightly: the settled candidate stops at the head when the nightly is red, and is not walked past', async () => {
+  const commits = ['c3', 'c2', 'c1'];
+  const own = {c3: {result: 'NOT_RUN', detail: '1 running'}, c2: {result: 'PASS', detail: 'ok'}, c1: {result: 'PASS', detail: 'ok'}};
+  const red = {result: 'FAIL', detail: 'nightly is red on main'};
+  const r = await settleCandidate({commits, judge: async sha => combine(own[sha], [red])});
+  assert.equal(r.sha, 'c3');
+  assert.deepEqual(r.verdict, red);
+  const green = await settleCandidate({commits, judge: async sha => combine(own[sha], [{result: 'PASS', detail: 'g'}])});
+  assert.equal(green.sha, 'c2', 'positive control: a green nightly leaves the settling as before');
+});
+
+function fakeGh(t, answers) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's5-gh-'));
+  const log = path.join(dir, 'calls');
+  fs.writeFileSync(path.join(dir, 'answers.json'), JSON.stringify(answers));
+  fs.writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+const answers = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(dir, 'answers.json'))}, 'utf8'));
+const key = Object.keys(answers).find(k => args.some(a => a.includes(k)));
+if (key === undefined) { process.stderr.write('no answer'); process.exit(1); }
+process.stdout.write(answers[key]);
+`, {mode: 0o755});
+  const before = process.env.PATH;
+  process.env.PATH = `${dir}${path.delimiter}${before}`;
+  t.after(() => { process.env.PATH = before; fs.rmSync(dir, {recursive: true, force: true}); });
+  return () => fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+}
+
+test('S5 run: the candidate CI and the nightly on main are one verdict; the nightly is read once, on main', async t => {
+  const sha = 'f'.repeat(40);
+  const calls = fakeGh(t, {
+    [`commits/${sha}/check-runs`]: `1\tbuild\tcompleted\tsuccess\thttps://github.com/r/r/actions/runs/111/job/1\n`,
+    'actions/runs/111': JSON.stringify({head_sha: sha, workflow_id: 5, run_number: 9, run_attempt: 1, event: 'push', path: '.github/workflows/studio-pr-ci.yml'}),
+    'actions/workflows/s5-test-red.yml/runs': JSON.stringify({url: 'https://x/runs/2', conclusion: 'failure', updatedAt: new Date(NOW - 3600e3).toISOString(), headSha: 'a'.repeat(40)}),
+  });
+  const reads = [];
+  const fail = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: (repo, workflow) => { reads.push(workflow); return nightlyRun('failure', 2); }});
+  assert.equal(fail.result, 'FAIL');
+  assert.match(fail.detail, /studio-native-mobile-nightly\.yml is red on main/);
+  assert.deepEqual(reads, NIGHTLY_WORKFLOWS);
+  const pass = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: () => nightlyRun('success', 2)});
+  assert.equal(pass.result, 'PASS', 'positive control: the same candidate with a green nightly');
+  const missing = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: () => null});
+  assert.equal(missing.result, 'FAIL');
+  // readNightly: the newest completed run on main (scheduled or dispatched), one read per workflow per process
+  const first = readNightly('r/r', 's5-test-red.yml');
+  assert.equal(readNightly('r/r', 's5-test-red.yml'), first);
+  assert.equal(first.conclusion, 'failure');
+  const nightlyReads = calls().filter(args => args.some(a => a.includes('actions/workflows/')));
+  assert.equal(nightlyReads.length, 1);
+  assert.match(nightlyReads[0][1], /^repos\/r\/r\/actions\/workflows\/s5-test-red\.yml\/runs\?branch=main&status=completed&per_page=1$/);
 });
 
 test('S5 leaves out earlier runs of the release-cut workflow itself (#1845)', () => {

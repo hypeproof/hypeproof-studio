@@ -7,6 +7,9 @@
 // The release machinery's own workflows judge or ship a candidate; they do not test its code. The scheduled
 // release-auto run attaches to main's head, and its stop on an older release PR turned the next candidate
 // red (v2026.1116.0-rc.4, #4315), so they are left out by workflow file.
+// S5 also reads the latest completed nightly run on main, whatever commit it ran on (#4838): the iOS nightly set
+// was red every day from 12-09 and nobody saw it, because a candidate the nightly never ran on had nothing red on it.
+// A red nightly, or none completed on main within NIGHTLY_MAX_AGE_H, is a FAIL of the candidate's CI.
 import {execFileSync} from 'node:child_process';
 
 const BAD = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure']);
@@ -37,10 +40,52 @@ export function judge(all, runId, ownWorkflowId) {
   return {result: 'PASS', detail: `${runs.length} check-runs passed (${macos} macOS)`};
 }
 
+// The nightly workflows whose latest run on main S5 reads (#4838), scheduled or dispatched on main: both run the same
+// set. Their own check-runs on a candidate are read as before; this is the other half: a nightly that did not run on
+// the candidate.
+export const NIGHTLY_WORKFLOWS = ['studio-native-mobile-nightly.yml'];
+export const NIGHTLY_MAX_AGE_H = 36;
+const HOUR = 3600 * 1000;
+
+// Pure. latest: the newest completed run of `workflow` on main, or null; now: ms.
+export function judgeNightly(workflow, latest, now) {
+  if (!latest) return {result: 'FAIL', detail: `${workflow}: no completed run on main`};
+  const ended = Date.parse(latest.updatedAt);
+  const where = `${latest.url} (${String(latest.headSha).slice(0, 8)})`;
+  if (!Number.isFinite(ended)) return {result: 'FAIL', detail: `${workflow}: the latest run on main has no readable end time: ${where}`};
+  const hours = (now - ended) / HOUR;
+  if (hours > NIGHTLY_MAX_AGE_H) {
+    return {result: 'FAIL', detail: `${workflow}: no run on main completed within ${NIGHTLY_MAX_AGE_H} h; the latest ended ${Math.round(hours)} h ago: ${where}`};
+  }
+  if (latest.conclusion !== 'success') return {result: 'FAIL', detail: `${workflow} is red on main (${latest.conclusion || 'no conclusion'}): ${where}`};
+  return {result: 'PASS', detail: `${workflow} green on main ${Math.max(0, Math.round(hours))} h ago`};
+}
+
+// Pure. The candidate's own CI and the nightlies, one verdict: any FAIL fails; then the candidate's NOT_RUN.
+export function combine(candidate, nightlies) {
+  const failed = [candidate, ...nightlies].filter(v => v.result === 'FAIL');
+  if (failed.length) return {result: 'FAIL', detail: failed.map(v => v.detail).join('; ')};
+  if (candidate.result !== 'PASS') return candidate;
+  return {result: 'PASS', detail: [candidate.detail, ...nightlies.map(v => v.detail)].join('; ')};
+}
+
+// The newest completed run of a workflow on main, or null. One read per workflow per process: the cut's
+// settle step judges up to eight commits, and the nightly's answer is the same for each.
+const nightlyCache = new Map();
+export function readNightly(repo, workflow) {
+  const key = `${repo}:${workflow}`;
+  if (!nightlyCache.has(key)) {
+    const raw = execFileSync('gh', ['api', `repos/${repo}/actions/workflows/${workflow}/runs?branch=main&status=completed&per_page=1`,
+      '--jq', '.workflow_runs[0] // empty | {url: .html_url, conclusion, updatedAt: .updated_at, headSha: .head_sha}'], {encoding: 'utf8'}).trim();
+    nightlyCache.set(key, raw ? JSON.parse(raw) : null);
+  }
+  return nightlyCache.get(key);
+}
+
 export default {
   id: 'S5',
   name: 'Candidate CI',
-  async run({repo, sha, env = process.env}) {
+  async run({repo, sha, env = process.env, nightly = readNightly, now = Date.now()}) {
     const raw = execFileSync('gh', ['api', '--paginate', `repos/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`,
       '--jq', '.check_runs[] | [.id, .name, .status, (.conclusion // ""), (.details_url // "")] | @tsv'], {encoding: 'utf8'});
     const metadata = new Map();
@@ -61,6 +106,7 @@ export default {
       }
       return {id: Number(id), name, status, conclusion, url, ...info};
     });
-    return judge(runs, env.GITHUB_RUN_ID, ownWorkflowId);
+    return combine(judge(runs, env.GITHUB_RUN_ID, ownWorkflowId),
+      NIGHTLY_WORKFLOWS.map(workflow => judgeNightly(workflow, nightly(repo, workflow), now)));
   },
 };

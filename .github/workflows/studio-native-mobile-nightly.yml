@@ -1,7 +1,9 @@
 name: Studio native mobile nightly
 # The iOS UI cases outside the PR and main gate (ios-ui-sets.json, #4432 stage 3). This is not a
 # required check. native / acceptance and the TestFlight gate read only studio-native-mobile.yml
-# runs, so this workflow can neither pass nor block them. A failed run is recorded on one open issue.
+# runs, so this workflow can neither pass nor block them. A failed run is recorded on one open issue,
+# and a failed scheduled run also posts once to #alerts (#4838). The release cut's S5 reads the latest
+# completed run on main, scheduled or dispatched: red, or none within 36 h, stops the cut (#4838).
 # A shard that failed on the simulator host, not on a test, runs once more on a fresh simulator
 # (ios-infra-retry.py). Jobs read the build's artifacts by the attempt that built them, so "Re-run
 # failed jobs" can rerun only the failed shards; each shard artifact names that build attempt, and the
@@ -168,9 +170,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Comment on the open nightly failure issue, or open it
+      - name: Comment on the open nightly failure issue, or open it; a scheduled run also tells #alerts
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          ALERTS_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_ALERTS }}
           NIGHTLY_RESULTS: '{"ios-build":"${{ needs.ios-build.result }}","ios-ui":"${{ needs.ios-ui.result }}","ios":"${{ needs.ios.result }}"}'
           NIGHTLY_INFRA_RETRIES: ${{ needs.ios.outputs.infra_retries }}
         run: python3 apps/studio-native/scripts/nightly-failure-issue.py --results "$NIGHTLY_RESULTS"
