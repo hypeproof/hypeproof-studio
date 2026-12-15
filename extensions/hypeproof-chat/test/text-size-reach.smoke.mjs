@@ -137,11 +137,20 @@ async function render({ surface, theme, pane, zoom, size, inject }) {
   }
   if (inject) await ev(`document.head.appendChild(Object.assign(document.createElement('style'),{textContent:${JSON.stringify(inject)}}))`);
   // Measure once the composer height holds still for two reads in a row (no composer: null twice, so it ends at once).
-  const readHeight = () => ev(`(e=>e?e.getBoundingClientRect().height:null)(document.querySelector('.hps-input textarea'))`);
+  // The composer is fitted from a ResizeObserver, which only runs on a rendered frame: each read first lets two
+  // frames pass (and a task for React's follow-up render), so a busy host that draws no frame between two reads
+  // cannot pass off the pre-fit height as settled. A page that draws no frame at all falls back to 1s.
+  const readHeight = async () => {
+    const r = await b.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `new Promise(done=>{
+      const read=()=>{const e=document.querySelector('.hps-input textarea');done(e?e.getBoundingClientRect().height:null);};
+      const late=setTimeout(read,1000);
+      requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{clearTimeout(late);read();},0)));})` });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'composer height read failed');
+    return r.result.value;
+  };
   const deadline = Date.now() + 5000;
   let last = await readHeight();
   for (;;) {
-    await sleep(30);
     const now = await readHeight();
     if (now === last) break;
     last = now;
