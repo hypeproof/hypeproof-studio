@@ -539,5 +539,10 @@ as "no runner (capacity)": it opens no issue, posts nothing to #alerts, and comm
 failure issue if there is one. S5 counts such a run neither red nor green: it leaves the run out
 and judges the one that finished before it, so a run of capacity misses ends as a stale nightly
 after 36 h. S5 reads the jobs (every attempt) only of runs that are not green, at most 3 per check.
+A no-runner run that follows another, with no run that ran tests in between, is a streak: the
+2026-12-09 to 12-15 gap went unnoticed for six days. A scheduled run on `main` then posts once per
+streak to #alerts, "iOS nightly has not run since <start of the last run that ran tests>", and
+records it on one issue per streak (marker `hps-native-nightly-norunner:v1`), with the same
+pending-marker rule as the failure post. Finding the streak reads back at most 14 runs' jobs.
 After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
 the cut does not wait for the next night; a dispatched run never posts to #alerts.

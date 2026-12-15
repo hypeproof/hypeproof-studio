@@ -410,15 +410,23 @@ class Workflows(unittest.TestCase):
 
 class FakeIssues:
     """GitHub issues. `pages` is what state=open lists; state=all also lists `closed` on its first page. A PATCH fails
-    when patch_fails is True, or when it is a string found in the new body. `jobs` is this run's job list, or an
-    exception its read raises."""
-    def __init__(self, pages, comments=None, patch_fails=False, closed=(), jobs=()):
+    when patch_fails is True, or when it is a string found in the new body. `jobs` is this attempt's job list, or an
+    exception its read raises; `runs` the completed nightly runs on main (or an exception); `every` maps a run ID to
+    the jobs of all its attempts."""
+    def __init__(self, pages, comments=None, patch_fails=False, closed=(), jobs=(), runs=(), every=None):
         self.pages, self.comments, self.patch_fails, self.calls = pages, comments or {}, patch_fails, []
         self.all_pages = [list(pages[0] if pages else []) + list(closed)] + list(pages[1:])
-        self.jobs = jobs
+        self.jobs, self.runs, self.every = jobs, runs, every or {}
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, body))
+        if method == 'GET' and '/actions/workflows/' in path:
+            if isinstance(self.runs, Exception):
+                raise self.runs
+            return {'total_count': len(self.runs), 'workflow_runs': list(self.runs)}
+        if method == 'GET' and '/jobs?filter=all' in path:
+            jobs = self.every.get(int(re.search(r'/runs/([0-9]+)/jobs', path)[1]), [])
+            return {'total_count': len(jobs), 'jobs': list(jobs)}
         if method == 'GET' and '/actions/runs/' in path:
             if isinstance(self.jobs, Exception):
                 raise self.jobs
@@ -757,13 +765,13 @@ class NightlyNoRunner(unittest.TestCase):
             with self.subTest(why=why):
                 self.assertFalse(issue.no_runner(jobs))
 
-    def run_main(self, fake, event='schedule', ref='refs/heads/main'):
+    def run_main(self, fake, event='schedule', ref='refs/heads/main', run_id='49659202758', answer=('posted', 'HTTP 200', '1')):
         env = {'GITHUB_REPOSITORY': 'hypeproof/hypeproof-studio', 'GITHUB_SERVER_URL': 'https://github.com',
-               'GITHUB_RUN_ID': '49659202758', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': base.SHA, 'GITHUB_TOKEN': 't',
+               'GITHUB_RUN_ID': run_id, 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': base.SHA, 'GITHUB_TOKEN': 't',
                'GITHUB_EVENT_NAME': event, 'GITHUB_REF': ref, 'ALERTS_WEBHOOK': HOOK}
         posted, out = [], io.StringIO()
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(issue, 'api', lambda token: fake), \
-                mock.patch.object(issue, 'post_alert', lambda hook, text: posted.append(text) or ('posted', 'HTTP 200', '1')), \
+                mock.patch.object(issue, 'post_alert', lambda hook, text: posted.append(text) or answer), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
             rc = issue.main(['--results', json.dumps(NO_RUNNER_RESULTS)])
         return rc, posted, out.getvalue()
@@ -810,6 +818,102 @@ class NightlyNoRunner(unittest.TestCase):
         with self.assertRaises(ValueError):
             issue.run_jobs(lambda m, p: [], 'r/r', 5, '1')
         self.assertEqual(calls, ['/repos/r/r/actions/runs/5/attempts/2/jobs?per_page=100'])
+
+
+# The streak case: the 12-15 run above got no runner, and so does the next scheduled run. The last run that ran tests
+# before them was red (a shard failed with a runner), as the nightly was from 12-09.
+RUN_URL = 'https://github.com/hypeproof/hypeproof-studio/actions/runs/'
+TESTED = {'id': 49500000001, 'html_url': RUN_URL + '49500000001', 'conclusion': 'failure',
+          'created_at': '2026-12-14T18:17:05Z', 'updated_at': '2026-12-14T19:30:00Z'}
+NO_RUNNER_RUN = {'id': 49659202758, 'html_url': RUN_URL + '49659202758', 'conclusion': 'failure',
+                 'created_at': '2026-12-15T22:06:07Z', 'updated_at': '2026-12-15T22:21:37Z'}
+SHARD_FAILED = {'name': 'iOS UI nightly shard 4', 'status': 'completed', 'conclusion': 'failure', 'labels': ['xcode-27'],
+                'runner_name': 'mac-1', 'steps': [{}] * 9}
+EVERY = {49659202758: NO_RUNNER_JOBS, 49500000001: [SHARD_FAILED]}
+NEXT_RUN = '49700000001'
+STREAK = issue.STREAK_MARKER.format(since=49500000001)
+
+
+class NightlyNoRunnerStreak(unittest.TestCase):
+    """#4844: a no-runner run after another posts once per streak that the nightly has not run (the 12-09 to 12-15 gap
+    went unnoticed for six days)."""
+    run_main = NightlyNoRunner.run_main
+
+    def test_a_second_no_runner_run_in_a_row_posts_once_that_the_nightly_has_not_run(self):
+        fake = FakeIssues([[]], jobs=NO_RUNNER_JOBS, runs=[TESTED, NO_RUNNER_RUN], every=EVERY)
+        rc, posted, out = self.run_main(fake, run_id=NEXT_RUN, answer=('posted', 'HTTP 200, message id present', '77'))
+        self.assertEqual((rc, len(posted)), (0, 1))
+        self.assertTrue(posted[0].startswith(
+            'iOS nightly has not run since 2026-12-14 18:17 UTC (the last run that ran tests: ' + RUN_URL + '49500000001). '
+            '2 runs in a row on main got no macOS runner (no runner (capacity)).'), posted[0])
+        self.assertIn('https://github.com/hypeproof/hypeproof-studio/issues/900 Run: ' + RUN_URL + NEXT_RUN, posted[0])
+        self.assertEqual([c[1] for c in fake.calls if '/jobs?filter=all' in c[1]],
+                         ['/repos/hypeproof/hypeproof-studio/actions/runs/49659202758/jobs?filter=all&per_page=100',
+                          '/repos/hypeproof/hypeproof-studio/actions/runs/49500000001/jobs?filter=all&per_page=100'])
+        [opened] = [c for c in fake.calls if c[0] == 'POST']
+        self.assertEqual((opened[1], opened[2]['title']), ('/repos/hypeproof/hypeproof-studio/issues', issue.STREAK_TITLE))
+        self.assertTrue(opened[2]['body'].startswith(STREAK + '\nThe iOS nightly has not run since 2026-12-14 18:17 UTC'))
+        self.assertNotIn(issue.MARKER, opened[2]['body'])
+        pending, final = [c for c in fake.calls if c[0] == 'PATCH']
+        self.assertEqual(pending[1], '/repos/hypeproof/hypeproof-studio/issues/900')
+        self.assertTrue(pending[2]['body'].endswith('<!-- hps-native-nightly-norunner-alert:v1 since=49500000001 pending -->'))
+        self.assertTrue(final[2]['body'].endswith('<!-- hps-native-nightly-norunner-alert:v1 since=49500000001 message=77 -->'))
+
+    def streak_issue(self, receipt, user=issue.BOT):
+        later = {'id': 49800000001, 'html_url': RUN_URL + '49800000001', 'conclusion': 'failure',
+                 'created_at': '2026-12-16T18:17:00Z', 'updated_at': '2026-12-16T18:40:00Z'}
+        comments = {950: [[bot_comment(f'The nightly still got no macOS runner.\n\n{receipt}', user=user)]]}
+        return FakeIssues([[open_issue(950, body=STREAK + '\nThe iOS nightly has not run')]], comments=comments,
+                          jobs=NO_RUNNER_JOBS, runs=[later, NO_RUNNER_RUN, TESTED], every={**EVERY, 49800000001: NO_RUNNER_JOBS})
+
+    def test_a_streak_already_told_is_not_told_again_and_an_unconfirmed_one_is_told_saying_it_may_repeat(self):
+        told = '<!-- hps-native-nightly-norunner-alert:v1 since=49500000001 message=77 -->'
+        fake = self.streak_issue(told)
+        rc, posted, out = self.run_main(fake, run_id='49900000001')
+        self.assertEqual((rc, posted), (0, []))
+        [comment] = [c for c in fake.calls if c[0] == 'POST']
+        self.assertEqual(comment[1], '/repos/hypeproof/hypeproof-studio/issues/950/comments')
+        self.assertIn('already told about this streak (issue #950)', out)
+        for receipt, user, may_repeat in (('since=49500000001 pending', issue.BOT, True), ('since=49500000001 uncertain', issue.BOT, True),
+                                          ('since=49500000001 message=77', 'someone', False), ('since=49400000001 message=5', issue.BOT, False)):
+            with self.subTest(receipt=receipt, user=user):
+                fake = self.streak_issue(f'<!-- hps-native-nightly-norunner-alert:v1 {receipt} -->', user=user)
+                rc, posted, out = self.run_main(fake, run_id='49900000001')
+                self.assertEqual((rc, len(posted)), (0, 1))
+                self.assertEqual(posted[0].startswith('This may repeat an earlier post for this streak'), may_repeat)
+                self.assertIn('3 runs in a row on main got no macOS runner', posted[0])
+                self.assertTrue([c for c in fake.calls if c[0] == 'PATCH'][-1][2]['body'].endswith('since=49500000001 message=1 -->'))
+
+    def test_one_no_runner_run_a_dispatched_run_or_an_unreadable_listing_posts_nothing(self):
+        # a dispatched run that went green after the no-runner run: the run before this one ran tests
+        green = {**TESTED, 'id': 49500000002, 'conclusion': 'success', 'updated_at': '2026-12-16T05:00:00Z'}
+        for runs, event, rc_expected in (([TESTED], 'schedule', 0), ([green, NO_RUNNER_RUN], 'schedule', 0),
+                                         ([], 'schedule', 0), ([TESTED, NO_RUNNER_RUN], 'workflow_dispatch', 0),
+                                         (OSError('HTTP 502'), 'schedule', 1)):
+            with self.subTest(runs=runs if isinstance(runs, Exception) else [r['id'] for r in runs], event=event):
+                fake = FakeIssues([[]], jobs=NO_RUNNER_JOBS, runs=runs, every=EVERY)
+                rc, posted, out = self.run_main(fake, event=event, run_id=NEXT_RUN)
+                self.assertEqual((rc, posted), (rc_expected, []))
+                self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
+                if rc_expected:
+                    self.assertIn('::error::Could not tell whether this no-runner run follows another (OSError)', out)
+        # a green run is never read back: it ran tests
+        fake = FakeIssues([[]], jobs=NO_RUNNER_JOBS, runs=[green], every=EVERY)
+        self.run_main(fake, run_id=NEXT_RUN)
+        self.assertEqual([c for c in fake.calls if '/jobs?filter=all' in c[1]], [])
+
+    def test_a_streak_longer_than_the_reads_is_dated_by_the_oldest_run_read(self):
+        rows = [{'id': 49600000000 + n, 'html_url': RUN_URL + str(49600000000 + n), 'conclusion': 'failure',
+                 'created_at': f'2026-11-{n:02d}T18:17:00Z', 'updated_at': f'2026-11-{n:02d}T18:40:00Z'} for n in range(1, 16)]
+        tested = {**TESTED, 'created_at': '2026-10-30T18:17:05Z', 'updated_at': '2026-10-30T19:30:00Z'}
+        fake = FakeIssues([[]], jobs=NO_RUNNER_JOBS, runs=rows + [tested], every={r['id']: NO_RUNNER_JOBS for r in rows})
+        rc, posted, out = self.run_main(fake, run_id=NEXT_RUN)
+        self.assertEqual((rc, len(posted)), (0, 1))
+        self.assertEqual(issue.STREAK_READS, 14)
+        self.assertEqual(len([c for c in fake.calls if '/jobs?filter=all' in c[1]]), 14)
+        self.assertTrue(posted[0].startswith('iOS nightly has not run since before 2026-11-02 18:17 UTC (none of the 14 runs '
+                                             'read before this one ran tests). 15 runs in a row'), posted[0])
+        self.assertIn(issue.STREAK_MARKER.format(since='none'), [c for c in fake.calls if c[0] == 'POST'][0][2]['body'])
 
 
 if __name__ == '__main__':
