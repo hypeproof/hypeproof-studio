@@ -148,6 +148,58 @@ final class TendenciesTests: XCTestCase {
         XCTAssertTrue(TendencyProfile.choices(for: "question_ratio").isEmpty)
     }
 
+    /// Nightly run 49659202758: a tap on an enabled picker ended with nothing saved and no message, because a reload
+    /// started between the tap and `correct()`. A correction that arrives while a request is in flight waits for it.
+    @MainActor func test_req_0441_a_correction_made_while_a_reload_is_in_flight_is_applied_after_it() async throws {
+        var bodies: [[String: String]] = [], hold = false
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in bodies.append(patch.body) }, erase: {}, changed: { _ in })
+        func heldReload() async -> Task<Void, Never> {
+            hold = true; held = nil
+            let reload = Task { await controller.refresh() }
+            while held == nil { await Task.yield() }
+            return reload
+        }
+        await controller.refresh()
+        let reload = await heldReload()
+        XCTAssertTrue(controller.view.busy)
+        // Both items are corrected while the reload is in flight; the second length choice replaces the first,
+        // and the tone choice is kept beside it.
+        await controller.correct("length", to: "medium")
+        await controller.correct("tone", to: "polite")
+        await controller.correct("length", to: "long")
+        XCTAssertEqual(bodies, [], "Nothing is sent while the reload is in flight.")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["length": "long"], ["tone": "polite"]])
+        XCTAssertEqual(controller.view.items.map(\.code), ["long", "polite", ""])
+        XCTAssertEqual(controller.view.status, "말투를 고쳤어요: 정중하게"); XCTAssertEqual(controller.view.error, "")
+        XCTAssertFalse(controller.view.busy)
+        // A held choice that equals the reloaded value sends nothing and does not hold back the next item's choice.
+        let again = await heldReload()
+        await controller.correct("length", to: "short"); await controller.correct("tone", to: "warm")
+        held?.resume(); await again.value
+        XCTAssertEqual(bodies.count, 3); XCTAssertEqual(bodies.last, ["tone": "warm"])
+        XCTAssertEqual(controller.view.items.map(\.code), ["short", "warm", ""]); XCTAssertFalse(controller.view.busy)
+    }
+
+    @MainActor func test_req_0441_a_correction_made_while_everything_is_being_deleted_says_so_and_sends_nothing() async throws {
+        var bodies: [[String: String]] = []
+        var held: CheckedContinuation<Void, Never>?
+        let controller = TendenciesController(load: { TendencyProfile(response: learned) },
+            update: { patch in bodies.append(patch.body) }, erase: { await withCheckedContinuation { held = $0 } }, changed: { _ in })
+        await controller.refresh()
+        let delete = Task { await controller.deleteAll() }
+        while held == nil { await Task.yield() }
+        await controller.correct("length", to: "long")
+        held?.resume(); await delete.value
+        XCTAssertEqual(bodies, []); XCTAssertTrue(controller.view.items.isEmpty)
+        XCTAssertEqual(controller.view.error, "고칠 항목이 없어요. 다시 불러온 뒤 골라 주세요.")
+    }
+
     @MainActor func test_req_0442_a_failed_delete_after_a_successful_one_shows_the_error_without_the_old_success() async throws {
         var deletes = 0, fail = false
         let controller = TendenciesController(load: { .init(items: [.init(id: "tone", title: "말투", value: "편하게", code: "casual")], learning: true) },

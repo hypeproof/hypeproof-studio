@@ -173,7 +173,20 @@ public struct TendencyPatch: Sendable {
                 erase: @escaping () async throws -> Void, changed: @escaping (View) -> Void) {
         self.load = load; self.update = update; self.erase = erase; self.changed = changed
     }
-    public func invalidate() { generation = UUID(); view = View(); changed(view) }
+    /// Corrections chosen while another request is in flight, one per item, oldest item first. The picker is disabled
+    /// while busy, but a tap can be accepted just before a reload starts and reach `correct()` after it did. Each is
+    /// applied when that request ends, never dropped without a word. Per item, the newest choice wins.
+    private var pendingCorrections: [(id: String, code: String)] = []
+    public func invalidate() { generation = UUID(); pendingCorrections = []; view = View(); changed(view) }
+    /// Ends a request of generation `g`, then applies the corrections that arrived while it was in flight. A correction
+    /// that completes drains the rest itself; one that sends nothing (same code, missing item) leaves them to this loop.
+    private func finish(_ g: UUID) async {
+        guard g == generation else { return }
+        view.busy = false; changed(view)
+        while !view.busy, !pendingCorrections.isEmpty {
+            let next = pendingCorrections.removeFirst(); await correct(next.id, to: next.code)
+        }
+    }
     public func refresh() async {
         guard !view.busy else { return }
         let g = generation; view.busy = true; view.error = ""; changed(view)
@@ -181,7 +194,7 @@ public struct TendencyPatch: Sendable {
             let profile = try await load(); guard g == generation else { return }
             view.items = profile.items; view.learning = profile.learning; view.loaded = true; view.status = ""
         } catch { if g == generation { view.error = "배운 것을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요." } }
-        if g == generation { view.busy = false; changed(view) }
+        await finish(g)
     }
     public func setLearning(_ on: Bool) async {
         guard !view.busy else { return }
@@ -190,11 +203,20 @@ public struct TendencyPatch: Sendable {
             try await update(.init(learning: on ? "on" : "off")); guard g == generation else { return }
             view.learning = on; view.status = on ? "다시 배우고 있어요" : "배우기를 멈췄어요"
         } catch { if g == generation { view.error = "설정을 바꾸지 못했어요. 다시 시도해 주세요." } }
-        if g == generation { view.busy = false; changed(view) }
+        await finish(g)
     }
     /// Corrects a learned length or tone. Only the chosen code is sent, and the item shows it only after the Service accepted it.
+    /// While another request is in flight the choice waits for it to end; it is never dropped silently.
     public func correct(_ id: String, to code: String) async {
-        guard !view.busy, let corrected = TendencyProfile.item(id, code: code), let index = view.items.firstIndex(where: { $0.id == id }) else { return }
+        guard let corrected = TendencyProfile.item(id, code: code) else { return }
+        if view.busy {
+            if let held = pendingCorrections.firstIndex(where: { $0.id == id }) { pendingCorrections[held].code = code }
+            else { pendingCorrections.append((id, code)) }
+            return
+        }
+        guard let index = view.items.firstIndex(where: { $0.id == id }) else {
+            view.error = "고칠 항목이 없어요. 다시 불러온 뒤 골라 주세요."; changed(view); return
+        }
         guard view.items[index].code != code else { return }
         let g = generation; view.busy = true; view.error = ""; view.status = ""; changed(view)
         do {
@@ -202,7 +224,7 @@ public struct TendencyPatch: Sendable {
             if let current = view.items.firstIndex(where: { $0.id == id }) { view.items[current] = corrected }
             view.status = "\(corrected.title)를 고쳤어요: \(corrected.value)"
         } catch { if g == generation { view.error = "고치지 못했어요. 배운 것은 그대로예요. 다시 시도해 주세요." } }
-        if g == generation { view.busy = false; changed(view) }
+        await finish(g)
     }
     /// Items look empty only after the Service confirmed the delete; an earlier success message never outlives a new attempt.
     public func deleteAll() async {
@@ -212,6 +234,6 @@ public struct TendencyPatch: Sendable {
             try await erase(); guard g == generation else { return }
             view.items = []; view.loaded = true; view.status = "모두 지웠어요"
         } catch { if g == generation { view.error = "지우지 못했어요. 배운 것은 그대로예요. 다시 시도해 주세요." } }
-        if g == generation { view.busy = false; changed(view) }
+        await finish(g)
     }
 }
