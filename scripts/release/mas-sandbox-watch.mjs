@@ -8,6 +8,7 @@
 // real Node inspector, over the same DevTools protocol as the packaged app.
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import {within} from './mas-sandbox-gate.mjs';
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -108,12 +109,11 @@ const WATCH = `(() => {
 })()`;
 
 // The pages that are Studio's: its windows, and the webviews in them, in which it draws the chat. Nobody knows what an
-// error looks like in any other window of VS Code. A page of the web is not Studio's: it is what somebody made, in the
-// preview or in the app's browser. That browser also opens each saved page for a moment, for its small picture.
+// error looks like in any other window of VS Code. A page from elsewhere inside a webview, as in the preview, is not
+// Studio's. A window of the web is not one only when `isPreview` says that it is a page that Studio made (servesFolder()).
 export const KINDS = {
   window: url => url.includes('workbench.html'),
   webview: url => url.startsWith('vscode-webview://'),
-  web: url => /^https?:/.test(url),
 };
 // Every new window, webview and worker is stopped before its first line, until it is told to go on.
 const STOP = {autoAttach: true, waitForDebuggerOnStart: true, flatten: true};
@@ -128,13 +128,14 @@ const isEmpty = url => ['', ':', 'about:blank'].includes(url);
  * something or went away before it was watched, a window that is still open when it is not reported any more, and a
  * connection that ends before all windows have closed, or while the process still runs (`hasEnded` says whether it does).
  */
-export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof = 20, kinds = KINDS}) {
+export function watchApp(port, gate, {hasEnded, isPreview = () => false, ms = 30_000, every = 50, proof = 20, kinds = KINDS}) {
   // A view is a window, or a webview with a process of its own. It has its pages by their frame, and the frames by their
   // script context. `opened`: another page opened it.
   const views = new Map(), all = [], asked = new Set(); // by their session; all of them; the ids that detached() asks
   const seen = {proven: false, windows: 0, pages: 0, inputs: 0, errors: []}; // windows: how many the app says it has made
-  const kindOf = url => ['window', 'webview'].find(kind => kinds[kind](url));
-  const isStudio = view => kindOf(view.url) || view.type !== 'iframe' && !kinds.web(view.url); // or nobody knows what it is
+  const kindOf = url => Object.keys(kinds).find(kind => kinds[kind](url));
+  const previews = new Map(), preview = url => { if (!previews.has(url)) previews.set(url, isPreview(url) === true); return previews.get(url); };
+  const isStudio = view => kindOf(view.url) || view.type !== 'iframe' && !preview(view.url); // or nobody knows what it is
   const open = () => all.filter(view => view.closed === undefined && isStudio(view));
   const windows = () => all.filter(view => kindOf(view.url) === 'window');
   const nameOf = view => kindOf(view.url) ?? (view.type === 'iframe' ? 'webview' : 'window');
@@ -195,7 +196,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       if (value !== '') gap(page.kind, `a page of a ${page.kind} showed something before it was watched: ${value}`);
       return;
     }
-    if (page ? !page.kind : kinds.web(view.url)) return; // not Studio's
+    if (page ? !page.kind : preview(view.url)) return; // not Studio's
     if (kind === 'error') {
       seen.errors.push(value);
       if (value.includes(CONTROL)) seen.proven = true; else gate.against('no_error_notification', value);
@@ -224,7 +225,7 @@ export function watchApp(port, gate, {hasEnded, ms = 30_000, every = 50, proof =
       left(view, id);
       if (view.type !== 'iframe' && !parentId) {
         view.url = url;
-        if (!kind && !isEmpty(url) && !kinds.web(url)) gate.unknown(`another window was open: ${url}`);
+        if (!kind && !isEmpty(url) && !preview(url)) gate.unknown(`another window was open: ${url}`);
       }
       if (isEmpty(url)) return;
       view.pages.set(id, {kind, watched: false});
@@ -331,12 +332,12 @@ export async function maybeInPages(port, expression) {
 }
 
 /**
- * Presses the keys of New Terminal. Gives the number of presses that reached the window, and of terminals after them.
- * The window also gets the keys that are pressed in the chat.
+ * Presses the keys of New Terminal (Ctrl+Shift+`). Gives the number of these presses that reached the window, and of
+ * terminals after them. The window also gets the keys that are pressed in the chat.
  */
 export async function askForTerminal(inWorkbench, pressKeys, count, wait = 5000) {
   await inWorkbench(send => evaluate(send, `window.__hpsKeys = 0;
-    addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && !['Control', 'Shift'].includes(e.key)) window.__hpsKeys++; }, true)`));
+    addEventListener('keydown', e => { if (e.ctrlKey && e.shiftKey && e.code === 'Backquote') window.__hpsKeys++; }, true)`));
   await pressKeys();
   await sleep(wait);
   const keys = await inWorkbench(send => evaluate(send, 'window.__hpsKeys')), terminals = await count();
@@ -397,6 +398,27 @@ export function processEnded(pid) {
   const {status, stdout, stderr, error} = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {encoding: 'utf8', timeout: 10_000});
   if (error || stderr || ![0, 1].includes(status)) throw Error(`ps did not answer: ${error?.message ?? stderr}`);
   return stdout.trim() === '' || /^Z|E/.test(stdout.trim());
+}
+
+/**
+ * Whether `url` is a page that Studio saved in `folder`, as Studio's own server on this Mac serves it. Only such a window
+ * of the web is not a window of the app: Studio opens it for a moment, to take its small picture. The server puts one
+ * short script into a page, so the answer must be the file with at most one piece put in. Anything else says no.
+ */
+export function servesFolder(folder, url) {
+  let address, file, saved;
+  try {
+    address = new URL(url);
+    if (address.protocol !== 'http:' || address.hostname !== '127.0.0.1' || !address.port || address.search || address.hash || address.username) return false;
+    file = path.join(folder, decodeURIComponent(address.pathname));
+    if (!file.startsWith(folder + path.sep)) return false;
+    saved = fs.readFileSync(file);
+  } catch { return false; }
+  const {status, stdout: served} = spawnSync('/usr/bin/curl', ['-sS', '--max-time', '5', '--', url], {maxBuffer: 1 << 26, timeout: 10_000});
+  if (status !== 0 || served.length < saved.length) return false;
+  let same = 0;
+  while (same < saved.length && saved[same] === served[same]) same++;
+  return served.subarray(served.length - (saved.length - same)).equals(saved.subarray(same));
 }
 
 /** Whether a path is there. Only ENOENT says no: a path that cannot be looked at throws. */

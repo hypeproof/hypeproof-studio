@@ -50,8 +50,9 @@ submission are still separate.
    and it goes on when the watch is in it. The connection to the app may end only when all its windows have closed and
    its process has ended, or is being ended by macOS. Everything else is a gap, however short: a window that was open
    before the watch, a page that was not watched from its first line, any other window of the app, because nobody knows
-   what an error looks like in it, and a connection that ends earlier. A page of the web (`http:`) is not a window of the
-   app: Studio opens each saved page for a moment in VS Code's browser, for its small picture.
+   what an error looks like in it, and a connection that ends earlier. One window of the web is not a window of the app:
+   Studio opens each saved page for a moment in VS Code's browser, for its small picture. It counts as that only when
+   Studio's own server on this Mac answers with the file from the picked folder.
 
 "There is none" needs a proof that the look was possible:
 
@@ -59,12 +60,22 @@ submission are still separate.
 |---|---|
 | No error notification | Each page reports what it shows, from its first line. VS Code numbers its windows from 1 on, so the number of the last one says whether a window came and went before the watch. Before each quit the check makes the app show one error, and the watch must see it. Then it opens VS Code's list of notifications, where an error is also when several came at once. The watch goes on while the app quits. |
 | No question about the folder | The same watch runs in every chat page. It writes the question down first and then answers it, to see the rest. It must have seen the message box of the chat in both starts with a folder. The app can take the question away by itself, so a chat page that was not watched from its first line is a gap too. |
-| No terminal | The watch looks for one all the time. In the third start the keys of New Terminal must reach the window, and VS Code's own list of terminals is read then and before each quit. |
+| No terminal | The watch looks for one all the time. In the third start the keys of New Terminal (Ctrl+Shift+\`) must reach the window, and VS Code's own list of terminals is read then and before each quit. |
 | The app ended by itself | `Cmd+Q` ended it in each start, with exit code 0. An app that had to be stopped with a signal fails. |
 | The page after the relaunch | The second page was not there before the second message, and exactly one message and no second seat were asked for. |
-| No crash report | The check crashes a `sleep` after the app has ended, and macOS must write a report for that one. It looks 60 seconds after the last exit, because the first report of the app took 24 seconds, and once more at the end. |
+| No crash report | The check crashes a `sleep` after the app has ended, and macOS must write a report for that one. It looks 60 seconds after the last exit, because the first report of the app took 24 seconds, and once more at the end. That last list decides, and the reports in it are kept; a list that cannot be made fails. |
 | No folder before the pick | macOS refused with `EPERM`. Another error is not the sandbox. No seat was asked for before the key that picks the folder. |
 | No message before the consent | The question with its agree button was on screen, no message came before the key that agrees, and one came after it. |
+
+Known limits, accepted on 2026-12-15 because a false pass here only uploads a build and App Review submission stays
+manual (follow-up #4816):
+
+- A window that the app stops reporting, and that closes before it answers the check once more, is not a gap.
+- A window or webview that opens and closes before the app reports it, and that has no window number, leaves no trace.
+- An error that VS Code puts only into the list of notifications of a window that reloads or closes before the quit is
+  missed. The list is read only in the windows that are open at the quit.
+- A short page whose watch was not acknowledged before it closed is not a gap.
+- The app's own code could report what the check looks for. The check is for an honest app, not one that forges.
 
 To add a check, put its name into `CHECKS` and its faults into `mas-sandbox-gate.smoke.mjs`; that test fails
 without them. A check for something that must not be there also goes into `WATCHED` or `FINAL`.

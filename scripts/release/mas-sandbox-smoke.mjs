@@ -31,7 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {createGate, STARTS} from './mas-sandbox-gate.mjs';
-import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, processEnded, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
+import {askForTerminal, cdp, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, listNotifications, maybeInPages, maybeTargets, processEnded, servesFolder, showError, sleep, terminals, until, watchApp} from './mas-sandbox-watch.mjs';
 import {pageTitle, standInService} from './mas-stand-in-service.mjs';
 
 const ENT = path.join(import.meta.dirname, 'macos-entitlements/mas');
@@ -146,7 +146,7 @@ export async function journey(app, gate, pause = sleep) {
 
   // 3. The next day: the folder still works, and there is no terminal.
   await start('the third start');
-  await step('the window', () => app.workbench(), 200_000);
+  await step('the window', async () => { if (await app.workbench() !== true) throw Error('no window after the third start'); }, 200_000);
   await step('the chat', () => pause(20_000));
   await check('folder_after_relaunch', () => app.folderAccess('relaunched.txt'), usable, 120_000);
   // Only the answer to this message may bring the second page, and the seat is still the one from the day before.
@@ -239,7 +239,7 @@ function packagedApp({bundle, evidence, folder, service}) {
       child = spawn(main, [`--remote-debugging-port=${PORT}`, `--inspect-extensions=${EXTENSION_HOST_PORT}`], {stdio: ['ignore', log, log]});
       child.once('exit', (code, signal) => Object.assign(exit, {code, signal, at: Date.now()}));
       const {pid} = child;
-      watch = watchApp(PORT, gate, {hasEnded: () => processEnded(pid)});
+      watch = watchApp(PORT, gate, {hasEnded: () => processEnded(pid), isPreview: url => servesFolder(folder, url)});
       watches.push(watch);
     },
     workbench: () => shows(t => t.url.includes('workbench.html')),
@@ -309,7 +309,7 @@ function packagedApp({bundle, evidence, folder, service}) {
       const {data} = await send('Page.captureScreenshot', {format: 'png'});
       fs.writeFileSync(path.join(evidence, name), Buffer.from(data, 'base64'));
     }),
-    screen: name => { spawnSync('screencapture', ['-x', path.join(evidence, name)], {timeout: 30_000}); },
+    screen: name => screenshot(path.join(evidence, name)),
     async atFailure() {
       this.screen('failure.png');
       // What the chat offered at that moment: controls and their state, no typed text.
@@ -319,6 +319,12 @@ function packagedApp({bundle, evidence, folder, service}) {
       fs.writeFileSync(path.join(evidence, 'controls-at-failure.json'), JSON.stringify(controls, null, 2) + '\n');
     },
   };
+}
+
+/** A picture of the whole screen. A picture that macOS did not take stops the step. */
+export function screenshot(file) {
+  const {status, signal, error, stderr} = spawnSync('screencapture', ['-x', file], {timeout: 30_000, encoding: 'utf8'});
+  if (error || status !== 0 || !(fs.statSync(file, {throwIfNoEntry: false})?.size > 0)) throw Error(`the screen could not be taken: ${error?.message ?? signal ?? stderr ?? status}`);
 }
 
 function sandboxDenials() {
@@ -343,18 +349,24 @@ async function main() {
   const folder = path.join(os.homedir(), 'hp-mas-folder');
   fs.mkdirSync(folder);
   const service = await standInService(), gate = createGate(), app = packagedApp({bundle, evidence, folder, service});
-  let denials;
+  let denials, reports;
   try {
     await inspect(app, gate);
     denials = sandboxDenials(); // this takes a while: time for a crash report that comes late
-    const counted = gate.report(true).observed.no_crash_report.saw ?? [], late = crashReports(CRASH_REPORTS, 'HypeProof Studio').filter(name => !counted.includes(name));
+    // The last list decides, and the same list is kept. A list that cannot be made stops the check.
+    reports = crashReports(CRASH_REPORTS, 'HypeProof Studio');
+    const counted = gate.report(true).observed.no_crash_report.saw ?? [], late = reports.filter(name => !counted.includes(name));
     if (late.length) throw Error(`crash reports that came after the check: ${late}`);
   } catch (error) { gate.stopped(error); } finally {
     for (const watch of app.watches) watch.close();
     service.close();
     fs.rmSync(folder, {recursive: true, force: true});
-    // A child that crashes does not stop the app, but macOS shows its crash window over it.
-    for (const name of await Promise.resolve().then(() => crashReports(CRASH_REPORTS, 'HypeProof Studio')).catch(() => [])) fs.copyFileSync(path.join(CRASH_REPORTS, name), path.join(evidence, name));
+    // A child that crashes does not stop the app, but macOS shows its crash window over it. When the check stopped
+    // before its last list, it has failed already, and a list is made here only for the evidence.
+    try {
+      reports ??= crashReports(CRASH_REPORTS, 'HypeProof Studio');
+      for (const name of reports) fs.copyFileSync(path.join(CRASH_REPORTS, name), path.join(evidence, name));
+    } catch (error) { gate.stopped(error); }
     spawnSync(LSREGISTER, ['-u', bundle], {timeout: 60_000});
     fs.rmSync(bundle, {recursive: true, force: true});
   }

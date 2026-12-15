@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { CHECKS, createGate, FINAL, STARTS, WATCHED } from '../../../scripts/release/mas-sandbox-gate.mjs';
-import { inspect } from '../../../scripts/release/mas-sandbox-smoke.mjs';
+import { inspect, screenshot } from '../../../scripts/release/mas-sandbox-smoke.mjs';
 
 const LIMIT = 40; // every time limit, in ms
 const names = Object.keys(CHECKS);
@@ -237,11 +237,22 @@ test('a check cannot pass without its observation', async () => {
   }
 });
 
+test('a step that answers "no", or a picture that was not taken, stops the run', async () => {
+  for (const value of [false, undefined, 'yes']) {
+    const { report } = await run(only('workbench#2', () => value));
+    assert.equal(report.status, 'FAIL', `the window after the third start: ${value}`); assert.match(report.errors.join(), /no window after the third start/);
+  }
+  assert.throws(() => screenshot('/nonexistent/folder/x.png'), /the screen could not be taken/);
+});
+
 test('the script has no other way to a verdict', () => {
   const read = (name) => readFileSync(new URL(`../../../scripts/release/mas-sandbox-${name}.mjs`, import.meta.url), 'utf8');
   assert.deepEqual(read('smoke').match(/.*PASS.*/g), ["  if (result.status !== 'PASS') process.exitCode = 1;"]);
   // How the Mac is asked runs only there. These two would be silent if they were left out.
   assert.match(read('smoke'), /crashReports: \(\) => crashesOf\(CRASH_REPORTS, 'HypeProof Studio', \{control: 'sleep'/);
   assert.match(read('smoke'), /if \(late\.length\) throw Error/);
+  assert.match(read('smoke'), /isPreview: url => servesFolder\(folder, url\)/, 'only a page of the picked folder is a picture');
+  assert.match(read('smoke'), /reports \?\?= crashReports\(CRASH_REPORTS, 'HypeProof Studio'\);\n      for \(const name of reports\) fs\.copyFileSync/);
+  assert.match(read('smoke'), /reports = crashReports\(CRASH_REPORTS, 'HypeProof Studio'\);\n    const counted = .*late = reports\.filter/, 'the list that decides is the list that is kept');
   for (const name of ['smoke', 'watch']) assert.doesNotMatch(read(name), /existsSync/, 'it says "not there" also when it could not look');
 });

@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import {
-  askForTerminal, cdp, connect, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, KINDS, processEnded, sleep, targets, until, watchApp,
+  askForTerminal, cdp, connect, crashesOf, crashReports, evaluate, exists, folderAccess, folderRemembered, inNode, KINDS, processEnded, servesFolder, sleep, targets, until, watchApp,
 } from '../../../scripts/release/mas-sandbox-watch.mjs';
 import { createGate, WATCHED } from '../../../scripts/release/mas-sandbox-gate.mjs';
 import { AI_CONSENT_AGREE } from '../src/aiConsent.ts';
@@ -58,9 +58,33 @@ test('which pages are Studio\'s, by the addresses of the packaged app', () => {
   const files = 'vscode-file://vscode-app/Applications/HypeProof%20Studio.app/Contents/Resources/app/out/vs';
   assert.deepEqual(kindOf(`${files}/code/electron-browser/workbench/workbench.html`), ['window']);
   assert.deepEqual(kindOf('vscode-webview://0k34/index.html?id=1&parentId=1'), ['webview']);
-  assert.deepEqual(kindOf('http://127.0.0.1:49254/index.html'), ['web']);
-  assert.deepEqual(kindOf('https://example.test/'), ['web']);
-  for (const url of [`${files}/sessions/electron-browser/sessions.html`, `${files}/workbench/contrib/processes/electron-browser/processExplorer.html`, 'file:///tmp/a.html', 'data:text/html,a', 'about:blank', '']) assert.deepEqual(kindOf(url), [], url);
+  for (const url of ['http://127.0.0.1:49254/index.html', 'https://example.test/', `${files}/sessions/electron-browser/sessions.html`, `${files}/workbench/contrib/processes/electron-browser/processExplorer.html`, 'file:///tmp/a.html', 'data:text/html,a', 'about:blank', '']) assert.deepEqual(kindOf(url), [], url);
+});
+
+test('a window of the web counts as a picture of a saved page only when it is that page, as served on this Mac', async (t) => {
+  const folder = scratch(t), page = '<!doctype html><title>Me</title><p>hello';
+  writeFileSync(join(folder, 'index.html'), page); writeFileSync(join(folder, 'other.html'), '<p>other');
+  mkdirSync(join(folder, 'dir'));
+  // Studio's server puts a short script after the doctype. It runs in another process, as in the app: the check waits for it.
+  const server = spawn(process.execPath, ['-e', `require('http').createServer((request, response) => {
+    const name = decodeURIComponent(new URL(request.url, 'http://x').pathname).slice(1);
+    if (name === 'changed.html') return response.end('<!doctype html><p>another page');
+    try { const body = require('fs').readFileSync(require('path').join(${JSON.stringify(folder)}, name), 'utf8'); response.end(body.replace('<!doctype html>', '<!doctype html><script>reload()</script>')); } catch { response.statusCode = 404; response.end(); }
+  }).listen(0, '127.0.0.1', function () { console.log(this.address().port); });`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => server.kill());
+  const port = Number(await new Promise((r) => server.stdout.once('data', r))), at = `http://127.0.0.1:${port}`;
+  assert.equal(servesFolder(folder, `${at}/index.html`), true);
+  assert.equal(servesFolder(folder, `${at}/other.html`), true, 'no doctype: the script comes first');
+  writeFileSync(join(folder, 'changed.html'), '<!doctype html><p>the file');
+  // The same page in another folder, which the server would give too.
+  const elsewhere = scratch(t), outside = `${at}/%2E%2E%2F${elsewhere.split('/').at(-1)}%2Findex.html`;
+  writeFileSync(join(elsewhere, 'index.html'), page);
+  for (const url of [`${at}/changed.html`, `${at}/missing.html`, `${at}/dir`, `${at}/`, outside, `${at}/index.html?x=1`, `${at}/index.html#x`,
+    `http://localhost:${port}/index.html`, `https://127.0.0.1:${port}/index.html`, 'http://127.0.0.1/index.html', `http://u@127.0.0.1:${port}/index.html`, 'not a url', '']) {
+    assert.equal(servesFolder(folder, url), false, url);
+  }
+  server.kill(); await new Promise((r) => server.once('exit', r));
+  assert.equal(servesFolder(folder, `${at}/index.html`), false, 'nobody answers');
 });
 
 test('a process has ended when it is gone, or when only its entry is left; a question without an answer is not an end', async (t) => {
@@ -145,6 +169,8 @@ if (!bin) {
   const chat = `<textarea></textarea><script>const ask = (ms) => { const b = document.createElement('button'); b.dataset.folderFull = '';
       b.onclick = () => { top.answered = true; b.remove(); }; document.body.append(b); if (ms) setTimeout(() => b.remove(), ms); };</` + 'script>';
   let made = 0; // the app numbers its windows
+  // Chrome has pages of its own, the app has not. In the tests the saved page of the app is plain.html.
+  const isPreview = (url) => url.includes('/plain.html') || url.startsWith('chrome');
   const pages = await listen(async (request, response) => {
     const { pathname: path, searchParams } = new URL(request.url, 'http://x');
     response.setHeader('content-type', 'text/html');
@@ -178,7 +204,6 @@ if (!bin) {
   const kinds = {
     window: (url) => url.includes('/workbench.html'),
     webview: (url) => url.includes('/webview.html') || url.includes('/fake.html'),
-    web: (url) => url.includes('/plain.html') || url.startsWith('chrome'), // Chrome has pages of its own, the app has not
   };
 
   async function close({ target }) {
@@ -223,7 +248,7 @@ if (!bin) {
     way ??= await wayTo(t);
     made = (await targets(port)).filter((target) => kinds.window(target.url)).length;
     let ended = false;
-    const gate = createGate(), w = watchApp(way.port, gate.watch(), { proof: 1, kinds, hasEnded: () => ended, ...options });
+    const gate = createGate(), w = watchApp(way.port, gate.watch(), { proof: 1, kinds, isPreview, hasEnded: () => ended, ...options });
     t.after(() => w.close());
     await sleep(200); // the app takes longer than this until its first window
     const inWindow = async (expression) => {
@@ -331,6 +356,11 @@ if (!bin) {
     await page.run("{ const empty = window.open('about:blank'); empty.document.body.append('could not save'); setTimeout(() => empty.close(), 100); }");
     assert.ok(await until(10, async () => !(await targets(port)).some((target) => target.url === 'about:blank'), 50));
     await app2.quit(); gap(app2, /^a window without a page$/);
+    // Only a plain yes makes a window of the web a picture of a saved page.
+    const app3 = await start(t, { isPreview: (url) => isPreview(url) && (url.startsWith('chrome') || 'yes') });
+    await open(t); await app3.watched(1);
+    await close(await open(t, '/plain.html'));
+    await app3.quit(); gap(app3, /^another window was open: .*\/plain\.html$/);
   });
 
   test('a page from elsewhere in a window is not looked at', async (t) => {
@@ -719,11 +749,12 @@ if (!bin) {
 
   test('asking for a terminal: the presses and the terminals, or not known because the keys or the window did not answer', async (t) => {
     const page = await open(t, '/workbench.html', true), inWorkbench = (calls) => cdp(page.target, calls), none = async () => 0;
-    const press = (init = "key: '~'", more = '') => () => page.run(`dispatchEvent(new KeyboardEvent('keydown', { ${init}, ctrlKey: true, shiftKey: true })); ${more}`);
+    const press = (init = "key: '~', code: 'Backquote'", more = '') => () => page.run(`dispatchEvent(new KeyboardEvent('keydown', { ${init}, ctrlKey: true, shiftKey: true })); ${more}`);
     assert.deepEqual(await askForTerminal(inWorkbench, press(), none, 100), { keys: 1, terminals: 0 });
     assert.equal((await askForTerminal(inWorkbench, press(), async () => 1, 100)).terminals, 1);
     await assert.rejects(askForTerminal(inWorkbench, async () => {}, none, 100), /did not reach the app/);
     await assert.rejects(askForTerminal(inWorkbench, press("key: 'Shift'"), none, 100), /did not reach the app/);
+    await assert.rejects(askForTerminal(inWorkbench, press("key: 'P', code: 'KeyP'"), none, 100), /did not reach the app/, 'another shortcut');
     await assert.rejects(askForTerminal(inWorkbench, async () => { throw Error('osascript failed'); }, none, 100), /osascript failed/);
     await assert.rejects(askForTerminal(inWorkbench, press(), async () => undefined, 100), /the number of terminals is not known/);
     await assert.rejects(askForTerminal(inWorkbench, press(), async () => { throw Error('no extension host to ask'); }, 100), /no extension host/);
