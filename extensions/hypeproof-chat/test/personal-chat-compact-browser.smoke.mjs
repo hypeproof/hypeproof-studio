@@ -117,9 +117,13 @@ try {
     assert.equal(s.accessLine, false, 'no hps-access-attention for a free trial with unknown access');
     await b.evaluate(`document.querySelector('.hps-input textarea').focus()`);
     await b.send('Input.insertText', { text: '안녕' });
+    await settle(150);
+    const typed = await b.evaluate(`document.querySelector('.hps-input textarea').value`);
     await key('Enter', 13, '\r');
+    for (let i = 0; i < 20 && (await b.evaluate(probe)).sent < 1; i++) await settle(100);
     s = await b.evaluate(probe);
-    assert.equal(s.sent, 1, 'the message was sent to the host');
+    const posted = await b.evaluate(`JSON.stringify((window.__sent||[]).map(m=>m.type))`);
+    assert.equal(s.sent, 1, `the message was sent to the host (typed ${JSON.stringify(typed)}, posted ${posted})`);
     await open({ status: 'unknown' });
     assert.equal((await b.evaluate(probe)).accessLine, false, 'also without the host notice');
   });

@@ -226,6 +226,7 @@ try {
   assert.ok(none.includes('<span class="hp-ai-can-do-count">지금은 없음'), "a seat with nothing on says so instead of 0가지");
   });
 
+  // TC-0966
   await check("render 2: the access line carries the notice class only for an actual access failure; none for a free trial whose access is unknown, outside the personal chat or without a problem (negative controls)", () => {
   assert.ok(!personal.includes("hps-access-attention"), "a free trial with access unknown drew the recovery line");
   assert.ok(!panel({ taskWorkspace: view, access: { status: "unknown", notice: "사용량 미확인 · 새로고침해 주세요." } }).includes("hps-access-attention"), "the host's unknown notice drew the recovery line on a free trial");
