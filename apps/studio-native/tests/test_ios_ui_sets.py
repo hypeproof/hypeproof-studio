@@ -403,17 +403,22 @@ class Workflows(unittest.TestCase):
 
 
 class FakeIssues:
-    def __init__(self, pages, comments=None, patch_fails=False):
+    """GitHub issues. `pages` is what state=open lists; state=all also lists `closed` on its first page. A PATCH fails
+    when patch_fails is True, or when it is a string found in the new body."""
+    def __init__(self, pages, comments=None, patch_fails=False, closed=()):
         self.pages, self.comments, self.patch_fails, self.calls = pages, comments or {}, patch_fails, []
+        self.all_pages = [list(pages[0] if pages else []) + list(closed)] + list(pages[1:])
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, body))
         if method == 'GET':
             page = int(re.search(r'&page=([0-9]+)', path)[1])
             found = re.search(r'/issues/([0-9]+)/comments\?', path)
-            pages = self.comments.get(int(found[1]), []) if found else self.pages
+            pages = (self.comments.get(int(found[1]), []) if found
+                     else self.all_pages if 'state=all' in path else self.pages)
             return pages[page - 1] if page <= len(pages) else []
-        if method == 'PATCH' and self.patch_fails:
+        if method == 'PATCH' and (self.patch_fails is True
+                                  or isinstance(self.patch_fails, str) and self.patch_fails in body['body']):
             raise OSError('HTTP 502')
         return {'number': 900, 'id': 7001}
 
@@ -518,6 +523,11 @@ class NightlyAlert(unittest.TestCase):
                 (FakeResponse(200, b'not json'), 'uncertain', 'HTTP 200, no message id'),
                 (FakeResponse(200, b'{"id": "12; rm"}'), 'uncertain', 'HTTP 200, no message id'),
                 (urllib.error.HTTPError(HOOK, 401, 'Unauthorized ' + HOOK, {}, None), 'failed', 'HTTP 401'),
+                (urllib.error.HTTPError(HOOK, 429, 'Too Many ' + HOOK, {}, None), 'failed', 'HTTP 429'),
+                # #4844: a gateway 5xx can come after Discord accepted the post
+                (urllib.error.HTTPError(HOOK, 500, 'Server ' + HOOK, {}, None), 'uncertain', 'HTTP 500; the post may have arrived'),
+                (urllib.error.HTTPError(HOOK, 504, 'Gateway ' + HOOK, {}, None), 'uncertain', 'HTTP 504; the post may have arrived'),
+                (FakeResponse(502, b''), 'uncertain', 'HTTP 502; the post may have arrived'),
                 (urllib.error.URLError(ConnectionRefusedError(111, 'refused ' + HOOK)), 'failed', 'the request to Discord could not be sent'),
                 (urllib.error.URLError(TimeoutError('timed out ' + HOOK)), 'uncertain', maybe),
                 (TimeoutError('read ' + HOOK), 'uncertain', maybe),
@@ -550,11 +560,11 @@ class NightlyAlert(unittest.TestCase):
         opened = issue.alert_text('r/r', {'action': 'opened', 'number': 900, 'since': ''}, 'u', self.RESULTS)
         self.assertIn('failed; issue opened', opened)
 
-    def run_main(self, event, ref, answer, webhook=HOOK, comments=None, patch_fails=False, attempt='1'):
+    def run_main(self, event, ref, answer, webhook=HOOK, comments=None, patch_fails=False, attempt='1', fake=None):
         env = {'GITHUB_REPOSITORY': 'hypeproof/hypeproof-studio', 'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '7',
                'GITHUB_RUN_ATTEMPT': attempt, 'GITHUB_SHA': base.SHA, 'GITHUB_TOKEN': 't', 'GITHUB_EVENT_NAME': event,
                'GITHUB_REF': ref, 'ALERTS_WEBHOOK': webhook}
-        fake = FakeIssues([[open_issue(30)]], comments={30: [comments or []]}, patch_fails=patch_fails)
+        fake = fake or FakeIssues([[open_issue(30)]], comments={30: [comments or []]}, patch_fails=patch_fails)
         posted = []
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(issue, 'api', lambda token: fake), \
@@ -573,8 +583,11 @@ class NightlyAlert(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertEqual([c[1] for c in self.writes(fake, 'POST')], ['/repos/hypeproof/hypeproof-studio/issues/30/comments'])
         self.assertIn('(attempt 1)', self.writes(fake, 'POST')[0][2]['body'])
-        [patch] = self.writes(fake, 'PATCH')
+        pending, patch = self.writes(fake, 'PATCH')
+        self.assertEqual(pending[2]['body'], self.writes(fake, 'POST')[0][2]['body']
+                         + '\n\n<!-- hps-native-nightly-alert:v1 run=7 pending -->')
         self.assertEqual(patch[1], '/repos/hypeproof/hypeproof-studio/issues/comments/7001')
+        self.assertNotIn('pending', patch[2]['body'])
         self.assertTrue(patch[2]['body'].startswith(self.writes(fake, 'POST')[0][2]['body']))
         self.assertTrue(patch[2]['body'].endswith('<!-- hps-native-nightly-alert:v1 run=7 message=1234 -->'))
         self.assertIn('#alerts: posted', out)
@@ -601,29 +614,77 @@ class NightlyAlert(unittest.TestCase):
     def test_an_uncertain_post_is_recorded_fails_the_job_and_a_rerun_posts_again_saying_so(self):
         rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('uncertain', 'no answer from Discord; the post may have arrived', None))
         self.assertEqual((rc, len(posted)), (1, 1))
-        [patch] = self.writes(fake, 'PATCH')
+        _, patch = self.writes(fake, 'PATCH')
         self.assertTrue(patch[2]['body'].endswith('<!-- hps-native-nightly-alert:v1 run=7 uncertain -->'))
         self.assertIn('#alerts delivery is uncertain', out)
         rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '55'),
                                               comments=[bot_comment(patch[2]['body'])], attempt='2')
         self.assertEqual((rc, len(posted)), (0, 1))
         self.assertTrue(posted[0][1].startswith('This may repeat an earlier post for this run'))
-        self.assertTrue(self.writes(fake, 'PATCH')[0][2]['body'].endswith('run=7 message=55 -->'))
+        self.assertTrue(self.writes(fake, 'PATCH')[-1][2]['body'].endswith('run=7 message=55 -->'))
 
     def test_a_failed_post_records_nothing_so_a_rerun_tries_again_and_never_prints_the_webhook(self):
         rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('failed', 'HTTP 401', None))
         self.assertEqual(rc, 1)
-        self.assertEqual(len(self.writes(fake, 'POST')), 1)
-        self.assertEqual(self.writes(fake, 'PATCH'), [])
+        [post] = self.writes(fake, 'POST')
+        pending, removed = self.writes(fake, 'PATCH')
+        self.assertTrue(pending[2]['body'].endswith('run=7 pending -->'))
+        self.assertEqual(removed[2]['body'], post[2]['body'])  # #4844: the pending receipt is taken back
         self.assertIn('#alerts was not told that the nightly is red: HTTP 401', out)
         self.assertNotIn('secret-token-value', out)
 
-    def test_a_receipt_that_cannot_be_recorded_fails_the_job(self):
+    def test_a_receipt_that_cannot_be_recorded_leaves_the_pending_one_and_the_rerun_says_it_may_repeat(self):
+        """#4844 gap 2: Discord confirmed the post and the PATCH recording it failed."""
         rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '1234'),
-                                              patch_fails=True)
+                                              patch_fails='message=')
         self.assertEqual((rc, len(posted)), (1, 1))
         self.assertIn('the receipt could not be recorded on issue #30', out)
-        self.assertIn('a rerun may post again', out)
+        self.assertIn('the pending receipt stays, so a rerun posts again and says it may repeat', out)
+        pending = self.writes(fake, 'PATCH')[0][2]['body']
+        self.assertTrue(pending.endswith('run=7 pending -->'))
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '56'),
+                                              comments=[bot_comment(pending)], attempt='2')
+        self.assertEqual((rc, len(posted)), (0, 1))
+        self.assertTrue(posted[0][1].startswith('This may repeat an earlier post for this run'))
+
+    def test_a_pending_receipt_that_cannot_be_written_stops_the_post(self):
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), patch_fails=True)
+        self.assertEqual((rc, posted), (1, []))
+        self.assertEqual(len(self.writes(fake, 'POST')), 1)
+        self.assertIn('the pending receipt could not be written on issue #30', out)
+
+    def test_a_confirmed_receipt_on_a_closed_issue_stops_a_rerun_from_posting(self):
+        """#4844 gap 1: the issue was closed after the post; the rerun opens a new issue but does not post again."""
+        told = [bot_comment('The nightly set failed again.\n\n<!-- hps-native-nightly-alert:v1 run=7 message=1234 -->')]
+        fake = FakeIssues([[]], comments={20: [told]}, closed=[open_issue(20)])
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), fake=fake, attempt='2')
+        self.assertEqual((rc, posted), (0, []))
+        self.assertEqual([c[1] for c in self.writes(fake, 'POST')], ['/repos/hypeproof/hypeproof-studio/issues'])
+        self.assertEqual(self.writes(fake, 'PATCH'), [])
+        self.assertIn('already told about run 7', out)
+
+    def test_markers_on_closed_issues_count_only_for_this_run_and_only_from_the_bot(self):
+        for marker, user, may_repeat in (('run=7 uncertain', issue.BOT, True), ('run=7 pending', issue.BOT, True),
+                                         ('run=7 message=1', 'someone', False), ('run=7 pending', 'someone', False),
+                                         ('run=77 pending', issue.BOT, False), ('run=6 message=1', issue.BOT, False)):
+            with self.subTest(marker=marker, user=user):
+                body = f'<!-- hps-native-nightly-alert:v1 {marker} -->'
+                fake = FakeIssues([[]], comments={20: [[bot_comment(body, user=user)]]}, closed=[open_issue(20)])
+                rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '9'),
+                                                      fake=fake)
+                self.assertEqual((rc, len(posted)), (0, 1))
+                self.assertEqual(posted[0][1].startswith('This may repeat'), may_repeat)
+        fake = FakeIssues([[]], closed=[open_issue(21, user='someone', body=issue.MARKER + ' run=7 message=1')])
+        rc, posted, _, _ = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '9'), fake=fake)
+        self.assertEqual((rc, len(posted)), (0, 1))
+
+    def test_receipts_are_read_from_issues_of_the_last_31_days_open_or_closed(self):
+        fake = FakeIssues([[]], closed=[open_issue(20)])
+        now = issue.datetime(2026, 12, 16, 3, 0, tzinfo=issue.timezone.utc)
+        self.assertIsNone(issue.alert_receipt(fake, 'r/r', 7, now=now))
+        listing, comments = (c[1] for c in fake.calls)
+        self.assertIn('/repos/r/r/issues?state=all&creator=github-actions%5Bbot%5D&since=2026-11-15T03:00:00Z', listing)
+        self.assertIn('/repos/r/r/issues/20/comments?since=2026-11-15T03:00:00Z', comments)
 
     def test_a_first_failure_records_the_receipt_on_the_new_issue(self):
         env = {'GITHUB_REPOSITORY': 'r/r', 'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '8', 'GITHUB_SHA': base.SHA,
@@ -633,7 +694,8 @@ class NightlyAlert(unittest.TestCase):
                 mock.patch.object(issue, 'post_alert', lambda hook, text: ('posted', 'HTTP 200, message id present', '42')), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(issue.main(['--results', json.dumps(self.RESULTS)]), 0)
-        [patch] = self.writes(fake, 'PATCH')
+        pending, patch = self.writes(fake, 'PATCH')
+        self.assertTrue(pending[2]['body'].endswith('run=8 pending -->'))
         self.assertEqual(patch[1], '/repos/r/r/issues/900')
         self.assertTrue(patch[2]['body'].startswith(issue.MARKER))
         self.assertTrue(patch[2]['body'].endswith('<!-- hps-native-nightly-alert:v1 run=8 message=42 -->'))

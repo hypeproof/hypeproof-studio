@@ -528,8 +528,10 @@ and the final smoke run each see the current state: one GitHub call per check, a
 cut. A red scheduled nightly also posts once to #alerts and comments on (or opens) its one
 failure issue (`apps/studio-native/scripts/nightly-failure-issue.py`). The post counts only
 when Discord returns a message id; otherwise the nightly's `report` job fails after the issue
-is written. One post per run ID: a confirmed post records its message id on the issue in a
-hidden marker, and a rerun that finds it does not post again. A post that may have arrived
-(no answer) is recorded as uncertain and fails the job; a rerun posts again and says so.
+is written. One post per run ID: a pending marker is written on the issue before the post, and
+a confirmed post replaces it with its message id. A rerun reads the markers on every failure
+issue, open or closed, and does not post again when one confirms the run. A post that may have
+arrived (no answer, or an HTTP 5xx), or a pending marker left behind, fails the job; a rerun
+posts again and says it may repeat.
 After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
 the cut does not wait for the next night; a dispatched run never posts to #alerts.
