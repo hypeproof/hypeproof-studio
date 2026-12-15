@@ -2463,6 +2463,15 @@ final class StudioTendenciesTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(node.value as? String).utf8)) as? [String: Any])
     }
     @MainActor private func wait(_ element: XCUIElement, line: UInt = #line) { XCTAssertTrue(element.waitForExistence(timeout: 10), line: line) }
+    /// A Form row's switch spans the whole row; the UISwitch itself is the row's one inner Switch, at the trailing
+    /// edge. A tap at a fixed fraction of the row (0.92) reached the row but not the UISwitch in nightly run
+    /// 49611595532: the recording shows the switch never moving. Tap the inner switch itself, at its centre.
+    @MainActor private func stopSwitch(_ row: XCUIElement, line: UInt = #line) -> XCUIElement {
+        let control = row.switches.firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout: 5), "The row has no inner switch.", line: line)
+        XCTAssertTrue(control.isHittable, line: line)
+        return control
+    }
     /// The switch is disabled while the screen is busy, and a tap then changes nothing: wait until it can be used.
     @MainActor private func waitEnabled(_ element: XCUIElement, line: UInt = #line) {
         wait(element, line: line)
@@ -2482,8 +2491,7 @@ final class StudioTendenciesTests: XCTestCase {
         XCTAssertEqual(rows(app), 3, "A code the app does not know must stay hidden.")
         XCTAssertFalse(app.staticTexts["배우기를 멈췄어요"].exists)
         let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
-        // A Form row's switch spans the whole row; the control itself sits at the trailing edge.
-        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        stopSwitch(stop).tap()
         wait(app.staticTexts["배우기를 멈췄어요"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["learning:off"])
         app.buttons["tendencyDeleteAll"].tap()
@@ -2555,7 +2563,7 @@ final class StudioTendenciesTests: XCTestCase {
         app.segmentedControls["tendencyEdit.length"].buttons["길게"].tap()
         waitLabel(app.staticTexts["tendencyRow.length"], "답 길이: 길게")
         let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
-        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        stopSwitch(stop).tap()
         wait(app.staticTexts["배우기를 멈췄어요"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "learning:off"])
         app.buttons["tendencyDeleteAll"].tap()

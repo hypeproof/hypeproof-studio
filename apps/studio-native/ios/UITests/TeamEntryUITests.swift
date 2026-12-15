@@ -589,9 +589,42 @@ final class TeamEntryUITests: XCTestCase {
         readReveal(app, trace)
         return trace.value as? String ?? ""
     }
-    @MainActor private func relatedTrace(_ app:XCUIApplication)->String{
+    /// The related trace's counters. JSONDecoder refuses a JSON boolean where an Int is declared, which
+    /// JSONSerialization would bridge to 0 or 1 through NSNumber.
+    struct RelatedCounters: Decodable { let relationPosts: Int; let relationEvents: Int?; let render: [String: Int]? }
+    /// The related trace, only when it is whole: it decodes, with an integer `relationPosts` at its top level.
+    /// A cut read such as `{"relationPosts":0`, or a boolean in place of a count, is nil.
+    nonisolated static func relatedCounters(_ value: String) -> RelatedCounters? {
+        try? JSONDecoder().decode(RelatedCounters.self, from: Data(value.utf8))
+    }
+    struct UnreadableTrace: Error {}
+    /// The row is redrawn four times a second. One read in nightly run 49611595532 gave a value without the counters
+    /// while the app showed no save at all. Read until the trace is whole (10 s at most), never for a particular count.
+    /// A trace that never becomes whole fails here, with the last read attached; nothing unparsed is returned.
+    @MainActor private func relatedTrace(_ app:XCUIApplication) throws -> RelatedCounters {
+        XCTAssertNil(Self.relatedCounters("{\"relationPosts\":0"), "Self-check: a cut trace must not count as read.")
+        XCTAssertNil(Self.relatedCounters("{\"relationEvents\":1}"), "Self-check: a trace without relationPosts must not count as read.")
+        XCTAssertNil(Self.relatedCounters("{\"relationPosts\":false}"), "Self-check: a boolean is not a count of 0.")
+        XCTAssertNil(Self.relatedCounters("{\"relationPosts\":0,\"relationEvents\":true}"), "Self-check: a boolean is not a count of 1.")
+        XCTAssertEqual(Self.relatedCounters("{\"relationPosts\":0,\"relationEvents\":1}")?.relationEvents, 1, "Self-check: a whole trace is read.")
         let trace=app.staticTexts["teamRelatedTrace"]
-        readReveal(app, trace); return trace.value as? String ?? ""
+        readReveal(app, trace)
+        var value = "", misses: [String] = []
+        let deadline = Date().addingTimeInterval(10)
+        repeat {
+            value = trace.value as? String ?? ""
+            if let counters = Self.relatedCounters(value) {
+                if !misses.isEmpty {
+                    let note = XCTAttachment(string: misses.joined(separator: "\n---\n")); note.name = "related-trace-incomplete-reads"; note.lifetime = .keepAlways; add(note)
+                }
+                return counters
+            }
+            misses.append(String(value.prefix(300)))
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        } while Date() < deadline
+        let last = XCTAttachment(string: value); last.name = "related-trace-last-read"; last.lifetime = .keepAlways; add(last)
+        XCTFail("The related trace never became a whole JSON object with relationPosts in 10 s (\(misses.count) reads).")
+        throw UnreadableTrace()
     }
     @MainActor private func textTrace(_ app: XCUIApplication) -> [String:Any] {
         let trace=app.staticTexts["teamTextTrace"]
@@ -749,20 +782,20 @@ final class TeamEntryUITests: XCTestCase {
         let choose=app.buttons["teamRelatedSelect-"+target];XCTAssertTrue(choose.waitForExistence(timeout:10));githubReveal(app,choose);choose.tap()
         let reason=app.textViews["teamRelatedReason"];githubReveal(app,reason);reason.tap();reason.typeText("Same symptom, separate original")
         let send=app.buttons["teamRelatedSend"];githubReveal(app,send);send.tap();app.alerts.buttons["취소"].tap()
-        XCTAssertTrue(relatedTrace(app).contains("\"relationPosts\":0"))
+        XCTAssertEqual(try relatedTrace(app).relationPosts, 0)
         githubReveal(app,send);send.tap();app.alerts.buttons["저장"].tap()
         XCTAssertTrue(app.staticTexts["teamRelatedMessage"].waitForExistence(timeout:10));app.buttons["teamRelatedRefresh"].tap()
         githubReveal(app,send);XCTAssertEqual(send.label,"같은 내용으로 결과 다시 확인");XCTAssertEqual(reason.value as? String,"Same symptom, separate original")
         send.tap();app.alerts.buttons["저장"].tap();githubReveal(app,app.staticTexts["teamRelatedReceipt"])
-        XCTAssertTrue(relatedTrace(app).contains("\"relationEvents\":1"))
+        XCTAssertEqual(try relatedTrace(app).relationEvents, 1)
         let original=app.buttons["teamRelatedOriginal-"+target];githubReveal(app,original);original.tap()
         XCTAssertTrue(app.staticTexts["Related original request"].waitForExistence(timeout:10));app.navigationBars["요청과 논의"].buttons.element(boundBy:0).tap()
         XCTAssertTrue(app.navigationBars["관련 요청"].waitForExistence(timeout:10))
         let next=app.buttons["teamRelatedNewChoice"];githubReveal(app,next);next.tap()
-        _ = relatedTrace(app);let action=app.staticTexts["teamRelatedAction"];githubReveal(app,action);XCTAssertEqual(action.label,"관련 요청 연결 해제")
+        _ = try relatedTrace(app);let action=app.staticTexts["teamRelatedAction"];githubReveal(app,action);XCTAssertEqual(action.label,"관련 요청 연결 해제")
         githubReveal(app,reason);reason.tap();reason.typeText("No longer related")
         githubReveal(app,send);send.tap();app.alerts.buttons["저장"].tap()
-        githubReveal(app,app.staticTexts["teamRelatedReceipt"]);let trace=relatedTrace(app);XCTAssertTrue(trace.contains("\"relationEvents\":2"));XCTAssertTrue(trace.contains("\"relationPosts\":3"));XCTAssertTrue(app.staticTexts["teamRelatedEmpty"].exists)
+        githubReveal(app,app.staticTexts["teamRelatedReceipt"]);let trace=try relatedTrace(app);XCTAssertEqual(trace.relationEvents, 2);XCTAssertEqual(trace.relationPosts, 3);XCTAssertTrue(app.staticTexts["teamRelatedEmpty"].exists)
         let shot=XCTAttachment(screenshot:app.screenshot());shot.name="Related withdrawal retains history";shot.lifetime = .keepAlways;add(shot)
     }
     @MainActor func testRelatedStorageFailureBlocksOriginalNavigationAndPreservesExport() throws{
@@ -773,7 +806,7 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertEqual(reason.value as? String,"X");XCTAssertFalse(app.buttons["teamRelatedSend"].isEnabled)
         let selected=app.buttons["teamRelatedSelectedOriginal"];githubReveal(app,selected);XCTAssertFalse(selected.isEnabled)
         githubReveal(app,app.buttons["연결 초안 내보내기"]);XCTAssertTrue(app.buttons["연결 초안 내보내기"].isEnabled)
-        XCTAssertTrue(relatedTrace(app).contains("\"relationPosts\":0"));XCTAssertFalse(app.buttons["teamRelatedOriginal-"+target].isEnabled)
+        XCTAssertEqual(try relatedTrace(app).relationPosts, 0);XCTAssertFalse(app.buttons["teamRelatedOriginal-"+target].isEnabled)
     }
     @MainActor func testRelatedReadOnlyHistoryPreservesCommentDraft() throws{
         let app=githubApp(["HP_TEAM_RELATED":"1","HP_TEAM_RELATED_READONLY":"1"])
@@ -782,7 +815,7 @@ final class TeamEntryUITests: XCTestCase {
         listReveal(app, entry, toward: .towardStart);entry.tap()
         XCTAssertTrue(app.staticTexts["teamRelatedReadOnly"].waitForExistence(timeout:10));XCTAssertFalse(app.buttons["teamRelatedSend"].exists)
         let inspect=app.buttons["연결 이력 보기"];githubReveal(app,inspect);inspect.tap();githubReveal(app,app.staticTexts["Existing related reason"])
-        XCTAssertTrue(relatedTrace(app).contains("\"relationPosts\":0"))
+        XCTAssertEqual(try relatedTrace(app).relationPosts, 0)
         app.navigationBars["관련 요청"].buttons.element(boundBy:0).tap();XCTAssertTrue(app.navigationBars["요청과 논의"].waitForExistence(timeout:10))
         let keyboardTip=app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@","Speed up your typing")).firstMatch
         if keyboardTip.exists {let proceed=app.buttons["Continue"];XCTAssertTrue(proceed.isHittable);proceed.tap()}
@@ -1058,11 +1091,6 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app, app.buttons["요청과 논의 보기"]); app.buttons["요청과 논의 보기"].tap()
         return app
     }
-    private func renderKeys(_ trace: String) throws -> [String:Any] {
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(trace.utf8)) as? [String:Any])
-        return try XCTUnwrap(object["render"] as? [String:Any], "The DEBUG trace must carry render counters.")
-    }
-
     @MainActor func testNonStudioRequestPassesItsProductToIntakeAndRelatedScreens() throws {
         let intake = labRequestDetail(["HP_TEAM_INTAKE":"normal","HP_TEAM_TEXT":"1","HP_TEAM_RELATED":"1"])
         let intakeEntry = intake.buttons["teamIntakeEntry"]; XCTAssertTrue(intakeEntry.waitForExistence(timeout: 10)); detailReveal(intake, intakeEntry); intakeEntry.tap()
@@ -1074,7 +1102,7 @@ final class TeamEntryUITests: XCTestCase {
         let related = labRequestDetail(["HP_TEAM_RELATED":"1"])
         let relatedEntry = related.buttons["teamRelationsEntry"]; XCTAssertTrue(relatedEntry.waitForExistence(timeout: 10)); detailReveal(related, relatedEntry); relatedEntry.tap()
         XCTAssertTrue(related.staticTexts["teamRelatedTrace"].waitForExistence(timeout: 10))
-        let relatedRender = try renderKeys(relatedTrace(related))
+        let relatedRender = try XCTUnwrap(try relatedTrace(related).render, "The DEBUG trace must carry render counters.")
         XCTAssertNotNil(relatedRender["arg.relations.lab"], "Related requests must be built for the request's product.")
         XCTAssertNil(relatedRender["arg.relations.studio"], "Related requests must not be built with the Studio default.")
     }
