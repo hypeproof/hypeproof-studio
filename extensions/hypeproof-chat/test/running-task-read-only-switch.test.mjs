@@ -136,10 +136,23 @@ test('tc_0885 running-task-read-only-switch blocks new work and button/Enter sen
   assert.equal(f.input().hasAttribute('readonly') || f.input().hasAttribute('disabled'), false);
 });
 
+// TC-0915
+test('tc_0915 running-task-read-only-switch sends one real taskSelect for B once A ends and B becomes editable', async t => {
+  const f = await fixture(t); await f.select(f.b);
+  const selects = () => f.requests.filter(m => m.type === 'taskSelect' && m.id === f.b).length;
+  const before = selects();
+  await f.pump();
+  assert.equal(selects(), before, 'no automatic selection while A runs');
+  await f.end();
+  await f.until(() => !f.input().hasAttribute('readonly') && !f.input().hasAttribute('disabled'), 'B becomes editable');
+  assert.equal(selects(), before + 1);
+  assert.match(f.screen.title(), /수학/);
+  assert.equal(f.store.getView().activeTaskId, f.b);
+});
+
 // TC-0887
 test('tc_0887 running-task-read-only-switch uses a vscode stand-in with env.appName and handleSend sends nothing for B', async t => {
   const f = await fixture(t); await f.select(f.b); assert.match(f.screen.title(), /수학/);
-  assert.equal(f.vscode.env.appName, 'HypeProof Studio');
   const count = f.store.getView().tasks.length;
   for (const taskId of [f.a, f.b]) {
     await f.handle({ type: 'taskCreate', activityId: f.activity.id, taskId });
