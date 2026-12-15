@@ -175,8 +175,9 @@ assert.equal(child.childRefusalNow('store'), null);
         context: { secrets: { delete: async () => { throw Error('saved order deleted'); } } } });
       await page.handlePurchase({ type });
       const actions = effects.filter(e => e[0] !== 'notice');
-      if (refused || type === 'purchaseCancel' || type === 'purchaseHide') assert.deepEqual(actions, [], `${distribution}/${enabled}/${isChild}/${claimed}/${type}: no recovery action`);
-      else assert.equal(actions[0]?.[0], type === 'purchaseReopen' ? 'open' : claimed ? 'claim' : 'poll', 'direct adult or switch-off positive control');
+      // No payment window opens any more: purchaseReopen is inert on every seat, even for a saved order of an older build.
+      if (refused || type === 'purchaseCancel' || type === 'purchaseHide' || type === 'purchaseReopen') assert.deepEqual(actions, [], `${distribution}/${enabled}/${isChild}/${claimed}/${type}: no recovery action`);
+      else assert.equal(actions[0]?.[0], claimed ? 'claim' : 'poll', 'direct adult or switch-off positive control');
       assert.equal(page.order, order, 'every refusal, cancel and hide preserves the saved order');
       if (distribution === 'direct' && enabled && isChild && ['purchaseReopen', 'purchaseRetry'].includes(type)) assert.equal(effects[0]?.[0], 'notice', 'child refusal remains visible');
     }
