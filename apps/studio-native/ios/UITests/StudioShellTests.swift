@@ -1459,7 +1459,30 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], ids)
         // While the queued retry waits, the request is in flight and "다시 보내기" is hidden (#4799, 12-14:
         // SharedConversationView shows sharedRetry only while no send is in flight), so it cannot be tapped twice.
-        XCTAssertTrue(retry.waitForNonExistence(timeout: 5), "One queued intent must prevent a second retry tap.")
+        // One snapshot shows the whole queued state (review g140): the person's exact words stay in the
+        // conversation, the progress shows, and no retry is left. The trace read just before and just after that
+        // snapshot shows the held read still holding the request back, so the snapshot is of the queued state.
+        func stillHeld(_ phase: String) throws {
+            let now = try trace(app)
+            XCTAssertEqual(now["active_history_reads"] as? Int, 1, phase)
+            XCTAssertEqual(now["retry_stages"] as? [String], ["touch"], phase)
+            XCTAssertEqual(now["submitted_ids"] as? [String], ids, phase)
+        }
+        try stillHeld("before the queued snapshot")
+        let window = app.frame
+        var seen = "no snapshot"
+        let queued = waitForSnapshot(app, timeout: 5) { root in
+            let timelines = snapshotNodes(root) { $0.identifier == "conversationTimeline" }
+            let lines = timelines.flatMap { timeline in snapshotNodes(timeline) { $0.elementType == .staticText && $0.label == "내 메시지. " + words } }
+            let progress = snapshotNodes(root) { $0.identifier == "sharedResponseProgress" }
+            let retries = snapshotNodes(root) { $0.identifier == "sharedRetry" }
+            seen = "timelines=\(timelines.map(\.frame)) words=\(lines.map(\.frame)) progress=\(progress.map(\.frame)) retries=\(retries.count)"
+            guard timelines.count == 1, progress.count == 1, retries.isEmpty else { return false }
+            let visible = lines.contains { !$0.frame.isEmpty && timelines[0].frame.contains($0.frame) }
+            return visible && !progress[0].frame.isEmpty && window.contains(progress[0].frame)
+        }
+        XCTAssertTrue(queued, "One queued intent must prevent a second retry tap, with the words and the progress in view: \(seen)")
+        try stillHeld("after the queued snapshot")
         releaseRead(); answer(app)
         let after = try trace(app)
         XCTAssertEqual(after["retry_stages"] as? [String], ["touch", "attempt", "admitted", "post"])
