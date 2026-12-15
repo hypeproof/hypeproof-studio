@@ -213,12 +213,14 @@ class PlanByDurations(unittest.TestCase):
 
 class WorkflowShardCount(unittest.TestCase):
     def test_planned_shard_count_equals_the_ui_matrix(self):
-        workflow = (ROOT / '.github/workflows/studio-native-mobile.yml').read_text()
-        planned = re.findall(r"^\s*IOS_UI_SHARDS: '([0-9]+)'$", workflow, re.M)
-        matrix = re.findall(r'^\s*shard: \[([0-9, ]+)\]$', workflow, re.M)
-        self.assertEqual(len(planned), 1)
-        self.assertEqual(len(matrix), 1)
-        self.assertEqual([int(x) for x in matrix[0].split(',')], list(range(1, int(planned[0]) + 1)))
+        for name in ('studio-native-mobile.yml', 'studio-native-mobile-nightly.yml'):
+            with self.subTest(workflow=name):
+                workflow = (ROOT / '.github/workflows' / name).read_text()
+                planned = re.findall(r"^\s*IOS_UI_SHARDS: '([0-9]+)'$", workflow, re.M)
+                matrix = re.findall(r'^\s*shard: \[([0-9, ]+)\]$', workflow, re.M)
+                self.assertEqual(len(planned), 1)
+                self.assertEqual(len(matrix), 1)
+                self.assertEqual([int(x) for x in matrix[0].split(',')], list(range(1, int(planned[0]) + 1)))
 
     def test_voice_job_runs_the_row_after_the_shards_and_both_gates_require_it(self):
         text = (ROOT / '.github/workflows/studio-native-mobile.yml').read_text()
