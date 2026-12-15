@@ -10,6 +10,8 @@
 // S5 also reads the latest completed nightly run on main, whatever commit it ran on (#4838): the iOS nightly set
 // was red every day from 12-09 and nobody saw it, because a candidate the nightly never ran on had nothing red on it.
 // A red nightly, or none completed on main within NIGHTLY_MAX_AGE_H, is a FAIL of the candidate's CI.
+// A nightly whose macOS jobs never got a runner tested nothing (#4844, run 49659202758): it counts neither red nor
+// green, and the run that finished before it decides.
 import {execFileSync} from 'node:child_process';
 
 const BAD = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure']);
@@ -59,21 +61,68 @@ export function latestNightly(rows) {
   return rows.reduce((a, b) => (Date.parse(b.updatedAt) > Date.parse(a.updatedAt) ? b : a));
 }
 
-// Pure. latest: what latestNightly chose; now: ms.
+// The runner label of the nightly's macOS jobs (runs-on); release-cut.test.mjs checks it against the workflow.
+export const NIGHTLY_MAC_LABEL = 'xcode-27';
+// Jobs are read only for a run that is not green, newest first, at most this many runs per S5 run: at most 27 more
+// GitHub reads per cut (the settle step judges at most 8 commits, plus the smoke run).
+export const NIGHTLY_JOB_READS = 3;
+const PASSED_OR_SKIPPED = new Set(['success', 'skipped', 'neutral']);
+
+// Pure. jobs: one run's jobs, every attempt ({labels, status, conclusion, runner_name, steps: count}). True when every
+// macOS job that neither passed nor was skipped was cancelled before a runner took it (no runner name, no steps), and at
+// least one was. The Linux jobs only merge and record the macOS jobs' results; their failure follows from it. Every
+// attempt counts, so a rerun that got no runner does not hide an earlier attempt's red test. The recorder
+// (nightly-failure-issue.py, no_runner) applies the same rule to one attempt.
+export function noRunner(jobs) {
+  if (!Array.isArray(jobs)) return false;
+  const mac = jobs.filter(j => Array.isArray(j?.labels) && j.labels.includes(NIGHTLY_MAC_LABEL));
+  const red = mac.filter(j => !PASSED_OR_SKIPPED.has(j.conclusion));
+  return red.length > 0 && red.every(j => j.conclusion === 'cancelled' && !j.runner_name && j.steps === 0);
+}
+
+// rows: as latestNightly; jobsOf(run): that run's jobs, or null when they cannot be read. The run that finished last
+// among those that got a runner, with `noRunner`: the URLs of the later runs left out. A run whose jobs cannot be read
+// counts as it concluded. {noRunnerOnly} when no listed run got a runner; {tooMany} when NIGHTLY_JOB_READS runs in a
+// row got none.
+export function latestNightlyWithRunner(rows, jobsOf, reads = NIGHTLY_JOB_READS) {
+  const latest = latestNightly(rows);
+  if (!latest || latest.unreadable) return latest;
+  const left = [];
+  for (const run of [...rows].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))) {
+    if (run.conclusion === 'success') return {...run, noRunner: left};
+    if (left.length >= reads) return {tooMany: left};
+    let jobs = null;
+    try { jobs = jobsOf(run); } catch { jobs = null; }
+    if (!noRunner(jobs)) return {...run, noRunner: left};
+    left.push(run.url);
+  }
+  return {noRunnerOnly: left};
+}
+
+// Pure. latest: what latestNightly or latestNightlyWithRunner chose; now: ms.
 export function judgeNightly(workflow, latest, now) {
   if (!latest) return {result: 'FAIL', detail: `${workflow}: no completed run on main`};
   if (latest.unreadable) {
     return {result: 'FAIL', detail: `${workflow}: cannot tell which run on main finished last; no readable end time: ${latest.unreadable.slice(0, 3).join(', ')}`};
   }
+  if (latest.noRunnerOnly) {
+    return {result: 'FAIL', detail: `${workflow}: no completed run on main got a runner; ${latest.noRunnerOnly.length} had none (capacity): ${latest.noRunnerOnly.slice(0, 3).join(', ')}`};
+  }
+  if (latest.tooMany) {
+    return {result: 'FAIL', detail: `${workflow}: the latest ${latest.tooMany.length} completed runs on main that were not green got no runner (capacity); S5 reads no further: ${latest.tooMany.join(', ')}`};
+  }
+  const skipped = latest.noRunner?.length
+    ? `; ${latest.noRunner.length} later run${latest.noRunner.length === 1 ? '' : 's'} got no runner (capacity) and count neither way: ${latest.noRunner.join(', ')}`
+    : '';
   const ended = Date.parse(latest.updatedAt);
   const where = `${latest.url} (${String(latest.headSha).slice(0, 8)})`;
-  if (!Number.isFinite(ended)) return {result: 'FAIL', detail: `${workflow}: the latest run on main has no readable end time: ${where}`};
+  if (!Number.isFinite(ended)) return {result: 'FAIL', detail: `${workflow}: the latest run on main has no readable end time: ${where}${skipped}`};
   const hours = (now - ended) / HOUR;
   if (hours > NIGHTLY_MAX_AGE_H) {
-    return {result: 'FAIL', detail: `${workflow}: no run on main completed within ${NIGHTLY_MAX_AGE_H} h; the latest ended ${Math.round(hours)} h ago: ${where}`};
+    return {result: 'FAIL', detail: `${workflow}: no run on main completed within ${NIGHTLY_MAX_AGE_H} h; the latest ended ${Math.round(hours)} h ago: ${where}${skipped}`};
   }
-  if (latest.conclusion !== 'success') return {result: 'FAIL', detail: `${workflow} is red on main (${latest.conclusion || 'no conclusion'}): ${where}`};
-  return {result: 'PASS', detail: `${workflow} green on main ${Math.max(0, Math.round(hours))} h ago`};
+  if (latest.conclusion !== 'success') return {result: 'FAIL', detail: `${workflow} is red on main (${latest.conclusion || 'no conclusion'}): ${where}${skipped}`};
+  return {result: 'PASS', detail: `${workflow} green on main ${Math.max(0, Math.round(hours))} h ago${skipped}`};
 }
 
 // Pure. The candidate's own CI and the nightlies, one verdict: any FAIL fails; then the candidate's NOT_RUN.
@@ -89,14 +138,23 @@ export function combine(candidate, nightlies) {
 // One GitHub read per S5 run; the settle step judges at most SETTLE_MAX (8) commits, so at most 9 reads per cut.
 export function readNightly(repo, workflow) {
   const raw = execFileSync('gh', ['api', `repos/${repo}/actions/workflows/${workflow}/runs?branch=main&status=completed&per_page=${NIGHTLY_LIST}`,
-    '--jq', '[.workflow_runs[] | {url: .html_url, conclusion, updatedAt: .updated_at, headSha: .head_sha}]'], {encoding: 'utf8'}).trim();
+    '--jq', '[.workflow_runs[] | {id, url: .html_url, conclusion, updatedAt: .updated_at, headSha: .head_sha}]'], {encoding: 'utf8'}).trim();
   return raw ? JSON.parse(raw) : [];
+}
+
+// The jobs of every attempt of one nightly run, or null when the run has no ID or they are not all on one page.
+export function readNightlyJobs(repo, run) {
+  const id = String(run?.id ?? '');
+  if (!/^[0-9]+$/.test(id)) return null;
+  const read = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/actions/runs/${id}/jobs?filter=all&per_page=100`,
+    '--jq', '{total: .total_count, jobs: [.jobs[] | {labels, status, conclusion, runner_name, steps: (.steps | length)}]}'], {encoding: 'utf8'}));
+  return Array.isArray(read?.jobs) && read.jobs.length === read.total ? read.jobs : null;
 }
 
 export default {
   id: 'S5',
   name: 'Candidate CI',
-  async run({repo, sha, env = process.env, nightly = readNightly, now = Date.now()}) {
+  async run({repo, sha, env = process.env, nightly = readNightly, nightlyJobs = readNightlyJobs, now = Date.now()}) {
     const raw = execFileSync('gh', ['api', '--paginate', `repos/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`,
       '--jq', '.check_runs[] | [.id, .name, .status, (.conclusion // ""), (.details_url // "")] | @tsv'], {encoding: 'utf8'});
     const metadata = new Map();
@@ -118,6 +176,6 @@ export default {
       return {id: Number(id), name, status, conclusion, url, ...info};
     });
     return combine(judge(runs, env.GITHUB_RUN_ID, ownWorkflowId),
-      NIGHTLY_WORKFLOWS.map(workflow => judgeNightly(workflow, latestNightly(nightly(repo, workflow)), now)));
+      NIGHTLY_WORKFLOWS.map(workflow => judgeNightly(workflow, latestNightlyWithRunner(nightly(repo, workflow), run => nightlyJobs(repo, run)), now)));
   },
 };

@@ -533,5 +533,11 @@ a confirmed post replaces it with its message id. A rerun reads the markers on e
 issue, open or closed, and does not post again when one confirms the run. A post that may have
 arrived (no answer, or an HTTP 5xx), or a pending marker left behind, fails the job; a rerun
 posts again and says it may repeat.
+A run whose macOS jobs never got a runner tested nothing (#4844): every macOS job that neither
+passed nor was skipped was cancelled with no runner name and no steps. The `report` job records it
+as "no runner (capacity)": it opens no issue, posts nothing to #alerts, and comments on an open
+failure issue if there is one. S5 counts such a run neither red nor green: it leaves the run out
+and judges the one that finished before it, so a run of capacity misses ends as a stale nightly
+after 36 h. S5 reads the jobs (every attempt) only of runs that are not green, at most 3 per check.
 After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
 the cut does not wait for the next night; a dispatched run never posts to #alerts.

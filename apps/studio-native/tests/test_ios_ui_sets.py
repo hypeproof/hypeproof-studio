@@ -377,6 +377,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual(text.count('issues: write'), 1)
         report = base.PrebootCache.job_block(text, 'report')
         self.assertIn('      issues: write', report.splitlines())
+        # #4844: it lists this run's jobs to tell a run that never got a macOS runner from a test failure
+        self.assertIn('      actions: read', report.splitlines())
+        self.assertEqual(text.count('actions: read'), 1)
         self.assertIn("    if: ${{ !cancelled() && needs.ios.result != 'success' }}", report.splitlines())
         self.assertIn('GITHUB_TOKEN: ${{ github.token }}', report)
         self.assertIn('run: python3 apps/studio-native/scripts/nightly-failure-issue.py', report)
@@ -387,9 +390,12 @@ class Workflows(unittest.TestCase):
                       "&& secrets.DISCORD_WEBHOOK_ALERTS || '' }}", report.splitlines())
         self.assertNotIn('continue-on-error: true\n        with:\n          name: studio-ios-test-products', text)
         self.assertNotIn('ios-voice', text)
+        # #4844: the recorder's macOS label is the one the macOS jobs run on; the other jobs run on Linux
+        self.assertEqual(sorted(set(re.findall(r'^    runs-on: (\S+)$', text, re.M))), sorted({issue.MAC_LABEL, 'ubuntu-24.04'}))
         for job in ('ios-build', 'ios-ui'):
             with self.subTest(job=job):
                 block = base.PrebootCache.job_block(text, job)
+                self.assertIn(f'    runs-on: {issue.MAC_LABEL}', block.splitlines())
                 self.assertIn('    runs-on: xcode-27', block.splitlines())
                 self.assertIn('      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer', block.splitlines())
         # A shard's run keeps the 35-minute budget (JOB_LIMIT_MIN); the job adds room for one infra retry.
@@ -404,13 +410,19 @@ class Workflows(unittest.TestCase):
 
 class FakeIssues:
     """GitHub issues. `pages` is what state=open lists; state=all also lists `closed` on its first page. A PATCH fails
-    when patch_fails is True, or when it is a string found in the new body."""
-    def __init__(self, pages, comments=None, patch_fails=False, closed=()):
+    when patch_fails is True, or when it is a string found in the new body. `jobs` is this run's job list, or an
+    exception its read raises."""
+    def __init__(self, pages, comments=None, patch_fails=False, closed=(), jobs=()):
         self.pages, self.comments, self.patch_fails, self.calls = pages, comments or {}, patch_fails, []
         self.all_pages = [list(pages[0] if pages else []) + list(closed)] + list(pages[1:])
+        self.jobs = jobs
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, body))
+        if method == 'GET' and '/actions/runs/' in path:
+            if isinstance(self.jobs, Exception):
+                raise self.jobs
+            return {'total_count': len(self.jobs), 'jobs': list(self.jobs)}
         if method == 'GET':
             page = int(re.search(r'&page=([0-9]+)', path)[1])
             found = re.search(r'/issues/([0-9]+)/comments\?', path)
@@ -707,6 +719,98 @@ class NightlyAlert(unittest.TestCase):
                 self.assertEqual((rc, posted), (0, []))
                 self.assertEqual(len(self.writes(fake, 'POST')), 1)
                 self.assertEqual(self.writes(fake, 'PATCH'), [])
+
+
+# #4844: run 49659202758, attempt 1, never got a macOS runner. Its jobs as GitHub listed them (steps shortened to counts
+# of empty objects; the recorder reads only whether there are any).
+NO_RUNNER_JOBS = [
+    {'name': 'iOS build (nightly set)', 'status': 'completed', 'conclusion': 'cancelled', 'labels': ['xcode-27'],
+     'runner_id': 0, 'runner_name': '', 'steps': []},
+    {'name': 'iOS nightly set', 'status': 'completed', 'conclusion': 'failure', 'labels': ['ubuntu-24.04'],
+     'runner_id': 1000093502, 'runner_name': 'GitHub Actions 1000093502', 'steps': [{}] * 8},
+    {'name': 'iOS UI nightly shard ${{ matrix.shard }}', 'status': 'completed', 'conclusion': 'skipped', 'labels': ['xcode-27'],
+     'runner_id': None, 'runner_name': None, 'steps': []},
+    {'name': 'Record a nightly failure', 'status': 'in_progress', 'conclusion': None, 'labels': ['ubuntu-24.04'],
+     'runner_id': 1000093503, 'runner_name': 'GitHub Actions 1000093503', 'steps': [{}] * 3},
+]
+NO_RUNNER_RESULTS = {'ios-build': 'cancelled', 'ios-ui': 'skipped', 'ios': 'failure'}
+
+
+class NightlyNoRunner(unittest.TestCase):
+    """#4844: a run that never got a macOS runner tested nothing; it is not recorded as a test failure."""
+
+    def test_the_rule_on_the_real_run_and_its_controls(self):
+        self.assertTrue(issue.no_runner(NO_RUNNER_JOBS))
+        build = NO_RUNNER_JOBS[0]
+        shard_failed = {'name': 'iOS UI nightly shard 4', 'status': 'completed', 'conclusion': 'failure', 'labels': ['xcode-27'],
+                        'runner_name': 'mac-1', 'steps': [{}] * 9}
+        for jobs, why in (
+                (NO_RUNNER_JOBS + [shard_failed], 'a red test next to a job without a runner is red'),
+                ([{**build, 'runner_name': 'mac-1', 'steps': [{}] * 4}], 'cancelled after it started (a timeout) is red'),
+                ([{**build, 'steps': [{}]}], 'a step ran'),
+                ([{**build, 'runner_name': 'mac-1'}], 'a runner took it'),
+                ([{k: v for k, v in build.items() if k != 'steps'}], 'no step list: not known to be empty'),
+                ([{**build, 'status': 'queued', 'conclusion': None}], 'still waiting'),
+                ([{**build, 'conclusion': 'success', 'runner_name': 'mac-1', 'steps': [{}]}], 'green'),
+                ([NO_RUNNER_JOBS[1]], 'a red Linux job alone is not a missing macOS runner'),
+                ([], 'nothing listed')):
+            with self.subTest(why=why):
+                self.assertFalse(issue.no_runner(jobs))
+
+    def run_main(self, fake, event='schedule', ref='refs/heads/main'):
+        env = {'GITHUB_REPOSITORY': 'hypeproof/hypeproof-studio', 'GITHUB_SERVER_URL': 'https://github.com',
+               'GITHUB_RUN_ID': '49659202758', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': base.SHA, 'GITHUB_TOKEN': 't',
+               'GITHUB_EVENT_NAME': event, 'GITHUB_REF': ref, 'ALERTS_WEBHOOK': HOOK}
+        posted, out = [], io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(issue, 'api', lambda token: fake), \
+                mock.patch.object(issue, 'post_alert', lambda hook, text: posted.append(text) or ('posted', 'HTTP 200', '1')), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = issue.main(['--results', json.dumps(NO_RUNNER_RESULTS)])
+        return rc, posted, out.getvalue()
+
+    def test_without_an_open_issue_it_opens_none_and_posts_nothing(self):
+        fake = FakeIssues([[]], jobs=NO_RUNNER_JOBS)
+        rc, posted, out = self.run_main(fake)
+        self.assertEqual((rc, posted), (0, []))
+        self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
+        self.assertEqual(fake.calls[0][1], '/repos/hypeproof/hypeproof-studio/actions/runs/49659202758/attempts/1/jobs?per_page=100')
+        self.assertIn('The nightly did not run: no runner (capacity); never started: iOS build (nightly set).', out)
+        self.assertIn('no issue opened, no #alerts post. S5 counts this run neither red nor green.', out)
+
+    def test_an_open_issue_gets_a_comment_that_the_nightly_did_not_run(self):
+        fake = FakeIssues([[open_issue(30)]], jobs=NO_RUNNER_JOBS)
+        rc, posted, out = self.run_main(fake)
+        self.assertEqual((rc, posted), (0, []))
+        [post] = [c for c in fake.calls if c[0] != 'GET']
+        self.assertEqual(post[:2], ('POST', '/repos/hypeproof/hypeproof-studio/issues/30/comments'))
+        self.assertTrue(post[2]['body'].startswith('The nightly did not run: no runner (capacity). Never started: iOS build (nightly set).'))
+        self.assertIn('`ios-build`: cancelled', post[2]['body'])
+        self.assertNotIn('hps-native-nightly-alert', post[2]['body'])
+        self.assertIn('noted on open issue #30', out)
+
+    def test_a_red_test_or_unreadable_jobs_are_recorded_and_told_as_before(self):
+        shard_failed = {'name': 'iOS UI nightly shard 4', 'status': 'completed', 'conclusion': 'failure', 'labels': ['xcode-27'],
+                        'runner_name': 'mac-1', 'steps': [{}] * 9}
+        for jobs in (NO_RUNNER_JOBS + [shard_failed], OSError('HTTP 403'), ()):
+            with self.subTest(jobs=type(jobs).__name__):
+                fake = FakeIssues([[]], jobs=jobs)
+                rc, posted, out = self.run_main(fake)
+                self.assertEqual((rc, len(posted)), (0, 1))
+                self.assertEqual([c[1] for c in fake.calls if c[0] == 'POST'], ['/repos/hypeproof/hypeproof-studio/issues'])
+                self.assertEqual(isinstance(jobs, OSError), 'could not be read (OSError); it is recorded as a test failure' in out)
+
+    def test_the_jobs_of_this_attempt_are_read_and_an_incomplete_list_is_refused(self):
+        calls = []
+        def call(method, path):
+            calls.append(path)
+            return {'total_count': 101, 'jobs': NO_RUNNER_JOBS}
+        with self.assertRaises(ValueError):
+            issue.run_jobs(call, 'r/r', 5, '2')
+        self.assertEqual(issue.run_jobs(lambda m, p: {'total_count': 4, 'jobs': NO_RUNNER_JOBS}, 'r/r', 5, None), NO_RUNNER_JOBS)
+        with self.assertRaises(ValueError):
+            issue.run_jobs(lambda m, p: [], 'r/r', 5, '1')
+        self.assertEqual(calls, ['/repos/r/r/actions/runs/5/attempts/2/jobs?per_page=100'])
+
 
 if __name__ == '__main__':
     unittest.main()

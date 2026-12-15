@@ -19,6 +19,11 @@ or closed, and does not post again when one confirms the run. A post that may ha
 answer, an HTTP 5xx, or no message id), or a pending marker that was never replaced, makes the
 rerun post again with a note that it may repeat, and fails the job. A post that surely failed
 (nothing sent, or an HTTP 4xx) removes the pending marker, so a rerun simply tries again.
+
+A run that never got a macOS runner tested nothing (run 49659202758: the build job was cancelled after 15 minutes with
+no runner and no steps, the shards were skipped, and the merge job failed on that). It is recorded as "no runner
+(capacity)", not as a test failure: no issue is opened and #alerts is not told; an open failure issue gets a comment so
+its history shows the nightly that did not run. S5 counts such a run neither red nor green (s5-candidate-ci.mjs).
 """
 from __future__ import annotations
 import argparse
@@ -40,6 +45,9 @@ MAX_PAGES = 10
 ALERT = '<!-- hps-native-nightly-alert:v1 run={run} {state} -->'
 ALERT_SEEN = re.compile(r'<!-- hps-native-nightly-alert:v1 run=([0-9]+) (message=[0-9]+|uncertain|pending) -->')
 RERUN_DAYS = 31  # GitHub re-runs a workflow run only within 30 days of it, so every receipt for a run is newer
+# The runner label of the nightly's macOS jobs (runs-on); test_ios_ui_sets checks it against the workflow.
+MAC_LABEL = 'xcode-27'
+NO_RUNNER = 'no runner (capacity)'
 WEBHOOK_HOSTS = {'discord.com', 'discordapp.com'}
 USER_AGENT = 'hypeproof-studio-nightly/1 (+https://github.com/hypeproof/hypeproof-studio)'
 
@@ -75,6 +83,51 @@ def find_open(call, repository):
     """The oldest open issue this workflow opened, or None."""
     found = failure_issues(call, repository)
     return min(found, key=lambda row: row['number']) if found else None
+
+
+def run_jobs(call, repository, run_id, attempt=None):
+    """The jobs of this attempt of the run, as GitHub lists them; ValueError when they are not all on one page."""
+    path = (f'/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100'
+            if re.fullmatch(r'[0-9]+', str(attempt or '')) else f'/repos/{repository}/actions/runs/{run_id}/jobs?filter=latest&per_page=100')
+    data = call('GET', path)
+    jobs = data.get('jobs') if isinstance(data, dict) else None
+    if not isinstance(jobs, list) or data.get('total_count') != len(jobs):
+        raise ValueError('Malformed or incomplete job list')
+    return jobs
+
+
+def never_started(job):
+    """Cancelled before any runner took it: no runner name and no steps."""
+    return job.get('conclusion') == 'cancelled' and not job.get('runner_name') and job.get('steps') == []
+
+
+def no_runner(jobs):
+    """True when the run tested nothing for want of a macOS runner: every macOS job that neither passed nor was skipped
+    never started, and there is at least one such job. A job still waiting has no conclusion, so it never counts as
+    never started. The Linux jobs only merge and record the macOS jobs' results, so their
+    failure follows from it and is not counted. A macOS job that got a runner and failed or was cancelled makes the run
+    a test failure as before. s5-candidate-ci.mjs (noRunner) applies the same rule."""
+    mac = [job for job in jobs if isinstance(job, dict) and MAC_LABEL in (job.get('labels') or [])]
+    red = [job for job in mac if job.get('conclusion') not in ('success', 'skipped', 'neutral')]
+    return bool(red) and all(never_started(job) for job in red)
+
+
+def record_no_runner(call, repository, run_url, sha, results, attempt, jobs):
+    """A run that tested nothing: no issue is opened and #alerts is not told. An open failure issue gets a comment."""
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        raise ValueError('A full source SHA is required')
+    names = ', '.join(sorted({str(job.get('name') or 'a job') for job in jobs
+                              if isinstance(job, dict) and MAC_LABEL in (job.get('labels') or []) and never_started(job)}))
+    found = find_open(call, repository)
+    if found is None:
+        print(f'::warning::The nightly did not run: {NO_RUNNER}; never started: {names}. No test ran, so this is not '
+              'recorded as a test failure: no issue opened, no #alerts post. S5 counts this run neither red nor green.')
+        return 0
+    body = (f'The nightly did not run: {NO_RUNNER}. Never started: {names}. No test ran; this run is not a test failure, '
+            'and S5 counts it neither red nor green.\n\n' + report(run_url, sha, results, attempt))
+    call('POST', f'/repos/{repository}/issues/{found["number"]}/comments', {'body': body})
+    print(f'::warning::The nightly did not run: {NO_RUNNER}; noted on open issue #{found["number"]}. No #alerts post.')
+    return 0
 
 
 def report(run_url, sha, results, attempt=None):
@@ -232,7 +285,15 @@ def main(argv=None):
     results = json.loads(args.results)
     run_id = os.environ['GITHUB_RUN_ID']
     call = api(os.environ['GITHUB_TOKEN'])
-    outcome = record(call, repository, run_url, os.environ['GITHUB_SHA'], results, run_id, os.environ.get('GITHUB_RUN_ATTEMPT'))
+    attempt = os.environ.get('GITHUB_RUN_ATTEMPT')
+    try:
+        jobs = run_jobs(call, repository, run_id, attempt)
+    except Exception as e:  # noqa: BLE001  (unreadable jobs: record a test failure, as before this check existed)
+        print(f'::warning::The jobs of this run could not be read ({type(e).__name__}); it is recorded as a test failure.')
+        jobs = []
+    if no_runner(jobs):
+        return record_no_runner(call, repository, run_url, os.environ['GITHUB_SHA'], results, attempt, jobs)
+    outcome = record(call, repository, run_url, os.environ['GITHUB_SHA'], results, run_id, attempt)
     print(f'Nightly failure {outcome["action"]} issue #{outcome["number"]}')
     if (os.environ.get('GITHUB_EVENT_NAME'), os.environ.get('GITHUB_REF')) != ('schedule', 'refs/heads/main'):
         print('Not a scheduled run on main: no #alerts post')
