@@ -59,7 +59,8 @@ const probe = `(()=>{
 async function open(access, { width = 1418, height = 875, withHistory = false, over } = {}) {
   await b.load(`<html><style>${css}</style><body class="vscode-dark"><div id="root"></div><script>window.__sent=[];window.acquireVsCodeApi=()=>({postMessage:(m)=>{window.__sent.push(m)},getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height, dark: true, appReady: true });
   await send({ type: 'config', config: personal(access, over) });
-  if (withHistory) await send({ type: 'history', messages: history });
+  // The App accepts a send only once the host has answered with the conversation history (empty or not).
+  await send({ type: 'history', messages: withHistory ? history : [] });
   assert.equal(await b.evaluate(`!!document.querySelector('.hps-shell[data-chat-detail=personal]')`), true, 'personal chat shell');
   await settle(150);
 }
