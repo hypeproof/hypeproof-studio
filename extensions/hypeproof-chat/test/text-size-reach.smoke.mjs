@@ -136,7 +136,17 @@ async function render({ surface, theme, pane, zoom, size, inject }) {
     }
   }
   if (inject) await ev(`document.head.appendChild(Object.assign(document.createElement('style'),{textContent:${JSON.stringify(inject)}}))`);
-  await sleep(60);
+  // Measure once the composer height holds still for two reads in a row (no composer: null twice, so it ends at once).
+  const readHeight = () => ev(`(e=>e?e.getBoundingClientRect().height:null)(document.querySelector('.hps-input textarea'))`);
+  const deadline = Date.now() + 5000;
+  let last = await readHeight();
+  for (;;) {
+    await sleep(30);
+    const now = await readHeight();
+    if (now === last) break;
+    last = now;
+    if (Date.now() > deadline) throw new Error(`composer height did not settle within 5000ms (last ${last}) on ${JSON.stringify({ surface, theme, pane, zoom, size })}`);
+  }
   return ev(MEASURE);
 }
 
