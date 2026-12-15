@@ -189,7 +189,8 @@ final class TendenciesTests: XCTestCase {
     @MainActor func test_req_0441_a_correction_made_while_everything_is_being_deleted_says_so_and_sends_nothing() async throws {
         var bodies: [[String: String]] = []
         var held: CheckedContinuation<Void, Never>?
-        let controller = TendenciesController(load: { TendencyProfile(response: learned) },
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: { profile },
             update: { patch in bodies.append(patch.body) }, erase: { await withCheckedContinuation { held = $0 } }, changed: { _ in })
         await controller.refresh()
         let delete = Task { await controller.deleteAll() }
