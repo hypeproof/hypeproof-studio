@@ -53,6 +53,9 @@ KNOWN_GATE = {
 # Shard budget: the 35-min job limit, at least 6 min left, and the slowest observed time before the
 # first test (10.6-15.6 min, #4432 F21, the ios-ui matrix comment).
 JOB_LIMIT_MIN, MARGIN_MIN, BEFORE_FIRST_TEST_MIN = 35, 6, 15.6
+# The nightly set grows with every new UI case, so its slowest shard keeps this much of the budget
+# free (about two average cases). The PR gate keeps no such room: its time is paid on every PR.
+NIGHTLY_ROOM_MIN = 2
 
 
 def shard_count(workflow):
@@ -134,11 +137,16 @@ class KnownAnswer(unittest.TestCase):
                     self.assertEqual(row['unmeasured_cases'], 1 if PUSH in row['cases'] else 0)
                     self.assertLessEqual(BEFORE_FIRST_TEST_MIN + row['estimated_seconds'] / 60, JOB_LIMIT_MIN - MARGIN_MIN)
 
-    def test_fewer_nightly_shards_would_not_keep_six_minutes(self):
-        # Why the nightly matrix has 5 shards and not 4.
-        doc = real_plan('nightly', shard_count(NIGHTLY_WORKFLOW) - 1)
-        self.assertGreater(max(BEFORE_FIRST_TEST_MIN + row['estimated_seconds'] / 60 for row in doc['shards']),
-                           JOB_LIMIT_MIN - MARGIN_MIN)
+    def test_nightly_shards_keep_room_for_new_cases_and_one_fewer_would_not(self):
+        # Why the nightly matrix has the shards it has: with one fewer, the slowest shard would keep
+        # less than NIGHTLY_ROOM_MIN of the budget free (12-15: 6 shards keep 2.7 min, 5 keep 0.7).
+        def room(total):
+            doc = real_plan('nightly', total)
+            slowest = max(BEFORE_FIRST_TEST_MIN + row['estimated_seconds'] / 60 for row in doc['shards'])
+            return JOB_LIMIT_MIN - MARGIN_MIN - slowest
+        planned = shard_count(NIGHTLY_WORKFLOW)
+        self.assertGreaterEqual(room(planned), NIGHTLY_ROOM_MIN)
+        self.assertLess(room(planned - 1), NIGHTLY_ROOM_MIN)
 
 
 class JourneyNames(unittest.TestCase):

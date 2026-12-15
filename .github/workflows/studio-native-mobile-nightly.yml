@@ -27,7 +27,7 @@ jobs:
         env:
           # Must equal the ios-ui matrix below; the ios job fails when a planned shard is missing.
           # The nightly set has no real-voice row: the gate's real-voice job runs that case.
-          IOS_UI_SHARDS: '5'
+          IOS_UI_SHARDS: '6'
           IOS_UI_SET: 'nightly'
         run: bash apps/studio-native/scripts/ios-verify.sh build
       - name: Pack the simulator test products
@@ -61,9 +61,11 @@ jobs:
       # Every shard finishes and keeps its evidence even when another shard fails.
       fail-fast: false
       matrix:
-        # The nightly set is 57 cases, 54.1 min by ios-ui-durations.json: about 10.8 min per shard.
-        # With 10.6-15.6 min before the first test (#4432 F21), 4 shards would leave under 6 min.
-        shard: [1, 2, 3, 4, 5]
+        # The nightly set is 70 cases, 63.0 min by ios-ui-durations.json: about 10.5 min per shard.
+        # With 10.6-15.6 min before the first test (#4432 F21) and 6 min kept free, a shard may plan
+        # 29 min. 5 shards plan up to 28.3 min, so a few more cases would break the plan; 6 plan up
+        # to 26.3 min, room for new cases (test_ios_ui_sets.py, NIGHTLY_ROOM_MIN).
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
         with:
