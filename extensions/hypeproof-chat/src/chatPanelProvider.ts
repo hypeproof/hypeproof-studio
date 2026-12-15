@@ -66,7 +66,7 @@ import { decideBrowserOpen } from './browserOpenDecision';
 import { CHALK_EXTENSION_ID, ChalkContractHost, NO_LOCAL_RUNTIME_MESSAGE, connectionFor, contractModels, needsChalkPrompt, syncInstructorSession, type ContractOps, type ContractView, type LocalRunner, type RunTurnInput, type TurnEvent } from './chalkContract';
 import { CHALK_INSTRUCTOR_TAB_COMMAND, chalkInstructorTabField } from "./chalkInstructorTab";
 import { FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeProxyEnding, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
-import { endCardAdvertised, notifyOptinOffered } from "./trialEndCard";
+import { allowanceEndCardView, endCardAdvertised, notifyOptinOffered } from "./trialEndCard";
 import { openPersonalContinuation } from "./personalContinuationHost";
 import { masDistribution, masRefusal } from "./distribution";
 import { NOTIFY_OPTIN_ERRORS, notifySubmitted, plausibleEmail, setNotifySubmitted, submitNotifyOptin, withdrawNotifyOptin } from "./notifyOptin";
@@ -12168,7 +12168,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (unavailable && (err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable });
+      // An invited seat's spent allowance (the Service's structured 429) also ends in the keep-and-reopen card.
+      const allowanceCard = unavailable.cause === 'exhausted' ? allowanceEndCardView({ profile: statusProfile, err }) : null;
+      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // TUX-COND-07 — the end-of-trial card was a pass offer. No pass is sold and the app has no purchase
@@ -12185,7 +12187,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const ending = trialEnding(err, !!current?.profile?.pass);
     if (ending) {
       if (current?.signal?.aborted) return;
-      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience}, retry: false });
+      // An invited seat that used its allowance also gets the keep-and-reopen card (no pass, price or purchase).
+      const allowanceCard = allowanceEndCardView({ profile: current?.profile, err });
+      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience}, retry: false, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // REQ-L12 — a spent pass is not a crash: say what happened (no pass is sold, so no way to buy is named).

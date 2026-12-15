@@ -24,7 +24,7 @@ import { storedDenialNotice } from "../../src/denialNotice";
 import { isDownloadNoticeLabel } from "../../src/browserDownloadNotice";
 import type { TurnToolMode } from '../../src/turnTools';
 import { useEffect, useReducer, useState, useRef } from "react";
-import type { ChatConfig, ChatMessage, Citation, ElementPreview, HostMessage, TrialEndCardView } from "../../src/protocol";
+import type { ChatConfig, ChatMessage, Citation, ElementPreview, HostMessage, TrialEndCardView, AllowanceEndCardView } from "../../src/protocol";
 import {
   emptyTimeline,
   timelineCitations,
@@ -88,7 +88,7 @@ interface State {
   activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable;
   errorRequestId: string | null;   // S-07 / #49 — surfaced in ErrorBanner
   /** TUX-COND-07 — the inline end-of-trial card the host sent with this turn's ending (drawn instead of the banner). */
-  trialEndCard: TrialEndCardView | null;
+  trialEndCard: TrialEndCardView | AllowanceEndCardView | null;
   /** REQ-CGP-LEARN-13 — a moderation block is drawn as a calm notice instead of the error card. */
   safetyNotice: import("../../src/safetyNotice").SafetyNoticeView | null;
   errorRunbookUrl: string | null;  // #165 — banner renders as clickable link
@@ -173,7 +173,7 @@ type Action =
   | { type: "worldOpened"; id: string }
   | { type: "publishStart" }
   | { type: "publishResult"; state: "uploading" | "done" | "error"; url?: string; message?: string }
-  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
   | { type: "answerAttemptSelected"; root: ChatMessage }
   | { type: "userSent"; text: string; images?: string[]; toolMode?: TurnToolMode; id?: string; editOf?: string; retryOf?: string }
   /** D-028 — the host saved this send's attached photos; append their paths to the message. */

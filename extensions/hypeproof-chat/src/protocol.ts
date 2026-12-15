@@ -326,6 +326,21 @@ export interface TrialEndCardView {
   notify?: TrialEndNotifyView;
 }
 
+/**
+ * The invited seat's end-of-allowance card (built by `allowanceEndCardView`): says the work is kept and
+ * when access reopens. No pass, price or purchase: its one button only closes the card.
+ */
+export interface AllowanceEndCardView {
+  kind: "allowance";
+  ending: "exhausted";
+  title: string;
+  facts: string[];
+  /** The one button; it closes the card. */
+  escape: string;
+  /** Title and facts as one line, for screen readers. */
+  text: string;
+}
+
 /** TUX-COND-08 — the end card's optional email section. Copy comes from the host (trialEndCard.ts). */
 export interface TrialEndNotifyView {
   /** The Service's consent version; the host sends it back with the address. */
@@ -1284,7 +1299,7 @@ export type HostMessage = (
     }
   /** `retry: false` — resending cannot help (REQ-M45 missing SDK binary); the panel hides "다시 보내기". `retryable: false` (#1819) — the answer could not be saved; same effect. */
   | { type: "streamRefusal"; streamId: string }
-  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; streamId: string; error: string; activityUnavailable?: import("./activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("./safetyNotice").SafetyNoticeView }
   | { type: "actionResult"; requestId: string; approved: boolean }
   /** TUX-COND-08 — the answer to notifyOptinSubmit / notifyOptinWithdraw. Never carries the address. */
   | { type: "notifyOptinResult"; state: "subscribed" | "withdrawn" | "error"; message?: string }

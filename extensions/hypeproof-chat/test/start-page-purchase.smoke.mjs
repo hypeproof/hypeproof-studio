@@ -152,9 +152,10 @@ const SAVED = () => ({ id: ID, secret: SECRET, productId: 'pass-30d', label: '30
   assert.equal(world.secrets.has(KEY), true);
   await page.handle({ type: 'purchaseRetry' });
   assert.equal(view().stage, 'waiting');
-  // The person can reopen the checkout page of the order they already started.
-  await page.handle({ type: 'purchaseReopen' });
-  assert.deepEqual(world.opened, [`${SITE}/studio/checkout?order=${ID}`]);
+  // No payment window opens any more, not even for the order the person already started; the order stays saved.
+  for (let i = 0; i < 3; i++) await page.handle({ type: 'purchaseReopen' });
+  assert.deepEqual(world.opened, []);
+  assert.equal(world.secrets.has(KEY), true);
   world.poll = 'failed'; await page.purchaseTick();
   assert.match(view().message, /돈이 나가지 않았어요/);
   assert.equal(world.secrets.has(KEY), false);
