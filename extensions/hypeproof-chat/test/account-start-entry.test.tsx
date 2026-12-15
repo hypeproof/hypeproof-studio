@@ -46,6 +46,9 @@ async function main(){
  // TC-0901
  async function test_tc_0901_saved_order_shows_start_choices_not_payment_wait(){
   const postedBefore=posted.length;
+  // The account view opened above is left the ordinary way; the start choices are what is on screen after.
+  await update({...base,purchase:{available:true,stage:'waiting',order:{id:'order-test',label:'Pass',amount:1000}}});
+  if (button('돌아가기')) await act(async()=>button('돌아가기').click());
   for (const stage of ['waiting','connecting','stopped',undefined] as const) {
    await update({...base,purchase:{available:true,...(stage?{stage}:{}),message:'결제 대기 메시지',order:{id:'order-test',label:'Pass',amount:1000}},account:{status:'signedIn',account:{display_name:'Member',email:'member@example.invalid'},passes:[]}});
    const shown=document.body.textContent??'';
