@@ -176,6 +176,21 @@ export function judgeNightly(workflow, latest, now) {
   return {result: 'PASS', detail: `${workflow} green on main ${Math.max(0, Math.round(hours))} h ago${skipped}`};
 }
 
+// Pure. latest: what latestNightlyWithRunner chose; now: ms. Whether a nightly on main ran tests within
+// NIGHTLY_MAX_AGE_H, read the way S5 reads it (#4868): 'fresh' when the run S5 judges ended within the window, whatever
+// its conclusion (a red one is told by the nightly's own failure report); 'stale' when it ended earlier, or when S5 found
+// no run that got a runner among the runs it reads; 'unreadable' when S5 cannot tell which run ended last. detail is
+// S5's own (judgeNightly); lastTested is the run S5 judges, or null when it found none.
+export function nightlyStale(workflow, latest, now) {
+  const {detail} = judgeNightly(workflow, latest, now);
+  if (latest?.unreadable) return {state: 'unreadable', detail, lastTested: null};
+  if (!latest || latest.noRunnerOnly || latest.tooMany) return {state: 'stale', detail, lastTested: null};
+  const ended = Date.parse(latest.updatedAt);
+  if (!Number.isFinite(ended)) return {state: 'unreadable', detail, lastTested: null};
+  const lastTested = {url: latest.url, endedAt: latest.updatedAt, conclusion: latest.conclusion ?? null};
+  return {state: (now - ended) / HOUR > NIGHTLY_MAX_AGE_H ? 'stale' : 'fresh', detail, lastTested};
+}
+
 // Pure. The candidate's own CI and the nightlies, one verdict: any FAIL fails; then the candidate's NOT_RUN.
 export function combine(candidate, nightlies) {
   const failed = [candidate, ...nightlies].filter(v => v.result === 'FAIL');

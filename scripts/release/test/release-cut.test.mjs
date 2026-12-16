@@ -12,7 +12,8 @@ import s1 from '../smoke/checks/s1-service-health.mjs';
 import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
 import s5, {candidateNoRunner, combine, judge, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_MERGE_JOB, NIGHTLY_WORKFLOWS,
-  noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
+  nightlyStale, noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
+import {run as staleRun, staleVerdicts} from '../nightly-stale.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
 import {commitChangesWorkflows, commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
@@ -875,3 +876,97 @@ test('commitChangesWorkflows: compares a commit with its first parent; an unread
     fs.rmSync(dir, {recursive: true, force: true});
   }
 });
+
+// #4868: once a day, S5's own question: did a nightly on main run tests within 36 h?
+test('nightly staleness: S5 reads it and says stale only when no run S5 judges ended within 36 h (#4868)', () => {
+  const w = 'studio-native-mobile-nightly.yml';
+  const cases = [
+    [nightlyRun('success', 5), 'fresh'],
+    [nightlyRun('failure', 5), 'fresh'], // red within 36 h: the nightly's own failure report tells #alerts
+    [nightlyRun('success', NIGHTLY_MAX_AGE_H), 'fresh'],
+    [{...nightlyRun('success', 0), updatedAt: new Date(NOW - NIGHTLY_MAX_AGE_H * 3600 * 1000 - 1).toISOString()}, 'stale'],
+    [nightlyRun('failure', 50), 'stale'],
+    [null, 'stale'],
+    [{noRunnerOnly: ['https://x/runs/1']}, 'stale'],
+    [{tooMany: ['https://x/runs/1', 'https://x/runs/2', 'https://x/runs/3']}, 'stale'],
+    [{unreadable: ['https://x/runs/1']}, 'unreadable'],
+  ];
+  for (const [latest, state] of cases) {
+    const v = nightlyStale(w, latest, NOW);
+    assert.equal(v.state, state, JSON.stringify(latest));
+    assert.equal(v.detail, judgeNightly(w, latest, NOW).detail, 'the detail is S5\'s own');
+    if (judgeNightly(w, latest, NOW).result === 'PASS') assert.equal(v.state, 'fresh', 'S5 green is never stale');
+  }
+  assert.deepEqual(nightlyStale(w, nightlyRun('failure', 50), NOW).lastTested,
+    {url: 'https://github.com/hypeproof/hypeproof-studio/actions/runs/77', endedAt: nightlyRun('failure', 50).updatedAt, conclusion: 'failure'});
+  assert.equal(nightlyStale(w, null, NOW).lastTested, null);
+  assert.equal(nightlyStale(w, {...nightlyRun('success', 1), updatedAt: 'soon'}, NOW).state, 'unreadable');
+});
+
+const STALE_ROWS = [
+  {id: 3, url: 'https://x/runs/3', conclusion: 'failure', updatedAt: new Date(NOW - 2 * 3600e3).toISOString(), headSha: 'c'},
+  {id: 2, url: 'https://x/runs/2', conclusion: 'failure', updatedAt: new Date(NOW - 26 * 3600e3).toISOString(), headSha: 'b'},
+  {id: 1, url: 'https://x/runs/1', conclusion: 'success', updatedAt: new Date(NOW - 50 * 3600e3).toISOString(), headSha: 'a'},
+];
+
+test('nightly staleness: the verdict reads the runs and jobs as S5 does, and a read it cannot make fails (#4868)', () => {
+  const reads = [];
+  const jobsOf = (repo, run) => { reads.push(run.id); return NO_RUNNER_JOBS; };
+  const env = {GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio'};
+  const stale = staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: jobsOf});
+  assert.equal(stale.code, 0);
+  assert.deepEqual(JSON.parse(stale.out), [{workflow: 'studio-native-mobile-nightly.yml', maxAgeH: 36, state: 'stale',
+    detail: judgeNightly('studio-native-mobile-nightly.yml', latestNightlyWithRunner(STALE_ROWS, () => NO_RUNNER_JOBS), NOW).detail,
+    lastTested: {url: 'https://x/runs/1', endedAt: STALE_ROWS[2].updatedAt, conclusion: 'success'}}]);
+  assert.deepEqual(reads, [3, 2], 'jobs are read only for runs that are not green, newest first');
+  // one of the two runs got a runner and failed: it ended 2 h ago, so the nightly ran tests
+  const fresh = staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: (repo, run) => run.id === 3 ? NO_RUNNER_JOBS : G170_JOBS});
+  assert.equal(JSON.parse(fresh.out)[0].state, 'fresh');
+  // the cap is S5's: after three runs in a row with no runner, S5 reads no further
+  const four = [...[7, 6, 5, 4].map(id => ({...STALE_ROWS[0], id, url: `https://x/runs/${id}`})), STALE_ROWS[2]];
+  const capped = staleRun({env, now: NOW, nightly: () => four, nightlyJobs: () => NO_RUNNER_JOBS});
+  assert.equal(JSON.parse(capped.out)[0].state, 'stale');
+  assert.equal(JSON.parse(capped.out)[0].lastTested, null);
+  assert.deepEqual(staleVerdicts({repo: 'r/r', now: NOW, nightly: () => [], nightlyJobs: () => null}).map(v => v.state), ['stale']);
+  // failures never become a verdict
+  const unreadable = staleRun({env, now: NOW, nightly: () => [{...STALE_ROWS[0], updatedAt: undefined}], nightlyJobs: jobsOf});
+  assert.deepEqual([unreadable.code, unreadable.out], [1, '']);
+  assert.match(unreadable.err, /^::error::.*cannot tell which run on main finished last.*Nothing is posted to #alerts\.$/);
+  const thrown = staleRun({env, now: NOW, nightly: () => { throw new Error('HTTP 502'); }, nightlyJobs: jobsOf});
+  assert.deepEqual([thrown.code, thrown.out, thrown.err], [1, '', '::error::The nightly runs on main could not be read (Error); nothing is posted to #alerts.']);
+  for (const repo of [undefined, '', 'hypeproof', 'a/b/c', 'a b/c']) {
+    assert.equal(staleRun({env: {GITHUB_REPOSITORY: repo}, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: jobsOf}).code, 1);
+  }
+});
+
+test('nightly staleness: the script reads the nightly through gh and prints one JSON line (#4868)', t => {
+  const calls = fakeGh(t, {
+    'actions/workflows/studio-native-mobile-nightly.yml/runs': JSON.stringify(STALE_ROWS.map(r => ({...r, updatedAt: new Date(Date.now() - (NOW - Date.parse(r.updatedAt))).toISOString()}))),
+    'actions/runs/3/jobs': JSON.stringify({total: 4, jobs: NO_RUNNER_RAW}),
+    'actions/runs/2/jobs': JSON.stringify({total: 4, jobs: NO_RUNNER_RAW}),
+  });
+  const script = new URL('../nightly-stale.mjs', import.meta.url).pathname;
+  const out = execFileSync(process.execPath, [script], {encoding: 'utf8', env: {...process.env, GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio'}});
+  const [verdict] = JSON.parse(out);
+  assert.deepEqual([verdict.state, verdict.lastTested.url, out.trim().split('\n').length], ['stale', 'https://x/runs/1', 1]);
+  assert.ok(calls().some(args => args.some(a => a.includes(`actions/workflows/studio-native-mobile-nightly.yml/runs?branch=main&status=completed&per_page=${NIGHTLY_LIST}`))));
+  assert.deepEqual(calls().filter(args => args.some(a => /actions\/runs\/[0-9]+\/jobs/.test(a))).length, 2);
+});
+
+test('nightly staleness: the workflow runs once a day, reads only, and gives the webhook only to the scheduled run on main (#4868)', () => {
+  const read = name => fs.readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), 'utf8');
+  const text = read('studio-native-nightly-stale.yml');
+  assert.deepEqual(text.match(/- cron: '([^']+)'/g), ["- cron: '47 0 * * *'"], 'one schedule, once a day');
+  assert.match(text, /\n  workflow_dispatch:\n/);
+  assert.match(text, /\npermissions:\n  contents: read\n/);
+  assert.match(text, /\n    permissions:\n      # [^\n]+\n      actions: read\n      contents: read\n    steps:/);
+  assert.doesNotMatch(text, /issues: write|write-all|pull-requests:/);
+  assert.match(text, /timeout-minutes: 5\n/);
+  assert.match(text, /run: node scripts\/release\/nightly-stale\.mjs > "\$RUNNER_TEMP\/nightly-stale\.json"\n/);
+  assert.match(text, /run: python3 apps\/studio-native\/scripts\/nightly-stale-alert\.py --verdict "\$RUNNER_TEMP\/nightly-stale\.json"\n/);
+  const hook = "ALERTS_WEBHOOK: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.DISCORD_WEBHOOK_ALERTS || '' }}";
+  assert.equal(text.split(hook).length, 2, 'the webhook only for the scheduled run on main');
+  assert.equal(text.match(/secrets\./g).length, 1);
+  assert.ok(read('studio-native-mobile-nightly.yml').includes(hook), 'the same secret as the nightly\'s failure post');
+});
+

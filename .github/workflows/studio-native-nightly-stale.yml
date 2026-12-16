@@ -1,0 +1,42 @@
+name: Studio native nightly staleness
+# Once a day, tells #alerts when no iOS nightly on main ran tests within 36 h (#4868). From 2026-12-09 to 12-15 the
+# nightly ran no tests and nobody noticed for six days; the release cut's S5 stops a cut in that state, but only when
+# someone cuts. This asks S5's own question with S5's own functions (scripts/release/nightly-stale.mjs) and keeps no
+# state: only the first attempt of the scheduled run on main posts, so #alerts hears at most once a day. A dispatched
+# run, or a rerun, prints what it would post. The post counts only with a Discord message id; a failed or uncertain post
+# fails the run and is not retried, because the next day's run asks again.
+on:
+  schedule:
+    # 09:47 KST, in working hours, after the 03:17 KST nightly has ended.
+    - cron: '47 0 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: studio-native-nightly-stale
+  cancel-in-progress: false
+jobs:
+  stale:
+    name: Tell #alerts when the iOS nightly has not run tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # Reads the nightly's runs and jobs, as S5 does.
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Ask S5 whether a nightly on main ran tests within 36 h
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/nightly-stale.mjs > "$RUNNER_TEMP/nightly-stale.json"
+      - name: Tell #alerts when it did not
+        env:
+          # Only a scheduled run on main gets the webhook; any other run prints what it would post.
+          ALERTS_WEBHOOK: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.DISCORD_WEBHOOK_ALERTS || '' }}
+        run: python3 apps/studio-native/scripts/nightly-stale-alert.py --verdict "$RUNNER_TEMP/nightly-stale.json"

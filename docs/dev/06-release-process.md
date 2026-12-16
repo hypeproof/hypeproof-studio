@@ -546,5 +546,14 @@ leaves the run out and judges the one that finished before it, so a run of capac
 as a stale nightly after 36 h. The same rule leaves a no-runner nightly run out of the
 candidate's own check-runs. S5 reads jobs (every attempt) only of runs that are not green, at
 most 3 for the nightly on `main` and 3 for nightly runs on the candidate per check.
+Once a day at 09:47 KST, `studio-native-nightly-stale.yml` asks S5's own question without a cut
+(#4868): `scripts/release/nightly-stale.mjs` reads the same runs and jobs with S5's functions,
+and when no run S5 would judge ended within 36 h, or S5 finds no run that got a runner,
+`apps/studio-native/scripts/nightly-stale-alert.py` posts that to #alerts with S5's own detail.
+A red run within 36 h is not stale: the nightly's own failure post covers it. The check keeps no
+state. Only the first attempt of the scheduled run on `main` posts, so #alerts hears at most once
+a day; a dispatched run or a rerun prints what it would post. The post counts only with a Discord
+message id. A failed or uncertain post fails the run and is not retried, because the next day's
+run asks again. A run list it cannot read fails the run before the alert step.
 After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
 the cut does not wait for the next night; a dispatched run never posts to #alerts.
