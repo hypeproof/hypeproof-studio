@@ -9,7 +9,7 @@ const posted: any[]=[];
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
 (window as any).acquireVsCodeApi=()=>({postMessage:(m:any)=>posted.push(m),getState:()=>undefined,setState:()=>{}});
 
-const ui = (file:string)=>readFileSync(new URL('../webview-ui/src/'+file,import.meta.url),'utf8');
+const ui = (file:string)=>readFileSync(process.cwd()+'/webview-ui/src/'+file,'utf8');
 /** Resolve a CSS length written with var() and calc() of px terms against the design tokens. */
 function px(value:string,vars:Map<string,string>):number {
  let text=value.trim(); let guard=0;
