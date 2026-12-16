@@ -185,7 +185,7 @@ body.vscode-high-contrast .studio-connect { border-color: currentColor; }
 .studio-primary:disabled:not([aria-busy=true]) {
   cursor:default}
 .studio-help {
-  font-size:calc(var(--ds-c-studio-start-type-3) + var(--hp-font-step));
+  font-size:calc(var(--ds-c-studio-start-type-9) + var(--hp-font-step));
   color:var(--hp-text-muted-default);
   margin:var(--ds-c-studio-start-space-24) 0 var(--ds-c-studio-start-space-37)}
 .studio-text-button {

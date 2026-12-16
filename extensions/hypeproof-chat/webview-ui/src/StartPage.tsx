@@ -1,5 +1,5 @@
 import { FEEDBACK_ENTRY_LABEL } from "../../src/problemReport";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { StartState } from "../../src/startPageProtocol";
 import { onHostMessage, postToHost } from "./vscode";
 import { startPageCopy } from "../../src/coachIdentity";
@@ -125,13 +125,31 @@ export function StartPage() {
 
   // CGP-SHELL-R-017: the saved text size (설정 → 글자 크기) applies here too; the base size adds no markup.
   const textSize = state.settings?.textSize && state.settings.textSize !== "base" ? state.settings.textSize : undefined;
-  return <main className="studio-start" data-text-size={textSize} onClickCapture={event => {
+  // The card's Google button is the one sign-in while it is on screen; the header's stands in only when the card has none
+  // (no account runtime, a saved activity on show). A signed-out header keeps 의견·문제 보내기 and 설정; the rest moves to the foot.
+  const signedIn = state.account?.status === "signedIn";
+  const cardHasAccount = !!state.account && (accountEntry || freeCard || (!(state.profile && !editing) && entry === null));
+  const cardSignIn = cardHasAccount && state.account?.status !== "signedIn" && state.account?.status !== "waiting";
+  // SX-04 — signed in, 나의 질문 is the one filled Primary on the start page; every other action
+  // (the card's 이어서 하기, a code form, GitHub 이어하기, the update offer, the question card) is a peer choice.
+  const myQuestionPrimary = !!greeting && allowActivation;
+  const primary = myQuestionPrimary ? "studio-choice" : "studio-primary";
+  const page = useRef<HTMLElement>(null);
+  // The question card (AccountQuestionCard) draws its own emphasis; it steps down beside 나의 질문 after every render.
+  useLayoutEffect(() => {
+    if (!myQuestionPrimary) return;
+    page.current?.querySelectorAll(".studio-question .studio-primary").forEach(b => b.classList.replace("studio-primary", "studio-choice"));
+  });
+  const moreButtons =<>{state.automationsEnabled && <button onClick={() => postToHost({ type: "openEmailAutomation" })}>메일 자동화 열기</button>}<button onClick={() => postToHost({ type: "openLocalReview" })}>나의 변화 기록</button>{state.skillStore && state.profile?.kind !== "classroom" && <button onClick={() => postToHost({ type: "openSkillStore" })}>스킬 스토어</button>}<button onClick={() => postToHost({ type: "openStudioFiles" })}>파일</button></>;
+  return <main ref={page} className="studio-start" data-text-size={textSize} onClickCapture={event => {
+    // The card's sign-in also opens the account view, so the wait for approval and the way back are in one place.
+    if ((event.target as Element).closest('.studio-google') && !accountEntry && state.account) { setEntry("account"); setEditing(true); }
     const choice = (event.target as Element).closest('button, a');
     if (state.personalReflectionPending && choice && !choice.closest('[data-personal-question-flow]') && !choice.hasAttribute('data-personal-question-entry')) postToHost({ type: 'cancelPersonalReflection' });
   }}>
     {approvalsOpen && state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <MemberApprovalInbox view={state.memberApprovals} post={postToHost} close={() => setApprovalsOpen(false)} />}
-    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); }}>확인 요청</button>}{state.automationsEnabled && <button onClick={() => postToHost({ type: "openEmailAutomation" })}>메일 자동화 열기</button>}<button disabled={state.checking} onClick={() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); }}>{state.account?.status === "signedIn" ? "내 계정 · 이용권" : "Google 로그인"}</button><button onClick={() => postToHost({ type: "openLocalReview" })}>나의 변화 기록</button>{state.skillStore && state.profile?.kind !== "classroom" && <button onClick={() => postToHost({ type: "openSkillStore" })}>스킬 스토어</button>}<button onClick={() => postToHost({ type: "openStudioFiles" })}>파일</button><button onClick={() => postToHost({ type: "reportProblem" })}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
-    <StartUpdateNotice update={state.update} />
+    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); }}>확인 요청</button>}{signedIn && moreButtons}{!cardSignIn && <button disabled={state.checking} onClick={() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); }}>{signedIn ? "내 계정 · 이용권" : "Google 로그인"}</button>}<button onClick={() => postToHost({ type: "reportProblem" })}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
+    <StartUpdateNotice update={state.update} primary={primary} />
     <StartSettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} opener={() => settingsOpener.current} view={state.settings} />
     <div className="studio-main">
       <section className="studio-intro" aria-labelledby="start-title">
@@ -146,7 +164,7 @@ export function StartPage() {
         <p className="studio-lead">{greeting ? <>마음에 남은 생각이나 맡은 일부터 이야기해요.<br className="studio-wide"/> 질문을 나누며 다음 행동을 함께 정해요.</> : state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>목표를 정하고, AI와 함께 만들고,<br className="studio-wide"/> 결과를 검토하는 나만의 작업 공간.</>}</p></>}
         {(allowActivation || (greeting && state.memberApprovals?.entryVisible)) && <div className="studio-entry-options" aria-label="나를 알아가는 대화">
           {/* REQ-STUDIO-MAS-DISTRIBUTION: it needs an account seat, which a Mac App Store build never has. */}
-          {allowActivation && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-choice" disabled={state.checking || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>}
+          {allowActivation && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className={greeting ? "studio-primary" : "studio-choice"} disabled={state.checking || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>}
           {greeting && state.memberApprovals?.entryVisible && <button data-testid="member-approval-entry" className="studio-choice" disabled={state.checking} onClick={() => { setApprovalsOpen(true); postToHost({ type: "memberApprovalRefresh" }); }}>내 검토가 필요한 요청 <span aria-hidden="true">→</span></button>}
           {allowActivation && <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>}
         </div>}
@@ -166,7 +184,7 @@ export function StartPage() {
           {/* TUX-SP-13 — an ended trial has no "이어서 하기": peer choices only (SX-04). No pass is offered (2026-11-13). */}
           {ended ? (ended.reason === "exhausted" && !state.candidate) && <div className="studio-entry-options" role="group" aria-label={freeSeat ? "무료 사용 이후 고르기" : "체험 이후 고르기"}>
             {ended.reason === "exhausted" && !state.candidate && <button className="studio-choice" disabled={state.checking} onClick={() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: "beginCourse" }); }}>{state.checking ? "활동 여는 중…" : "지난 대화 보기"} <span aria-hidden="true">→</span></button>}
-          </div> : ghChoice ? <GithubChoice github={gh!} checking={state.checking} /> : <button className="studio-primary" disabled={state.checking || ghBusy} onClick={() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: state.automationsEnabled ? "openEmailAutomation" : "beginCourse" }); }}>{state.checking ? (gh?.working === "signin" ? "GitHub 로그인 기다리는 중…" : "활동 여는 중…") : state.automationsEnabled ? "메일 자동화 열기" : state.started ? copy.continueButton : state.candidate ? "이 활동 시작하기" : "이어서 하기"} <ChatIcon kind="external" size={16} /></button>}
+          </div> : ghChoice ? <GithubChoice github={gh!} checking={state.checking} primary={primary} /> : <button className={primary} disabled={state.checking || ghBusy} onClick={() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: state.automationsEnabled ? "openEmailAutomation" : "beginCourse" }); }}>{state.checking ? (gh?.working === "signin" ? "GitHub 로그인 기다리는 중…" : "활동 여는 중…") : state.automationsEnabled ? "메일 자동화 열기" : state.started ? copy.continueButton : state.candidate ? "이 활동 시작하기" : "이어서 하기"} <ChatIcon kind="external" size={16} /></button>}
           {!ended && gh?.status === "signin" && !gh.working && <button className="studio-text-button" disabled={state.checking} onClick={() => postToHost({ type: "githubSignIn" })}>다른 컴퓨터에서 올린 홈페이지 불러오기 (GitHub 로그인)</button>}
           {!ended && gh?.status === "unavailable" && <p className="studio-help">GitHub에 올린 홈페이지를 확인하지 못했어요. 새로 시작해도 돼요.</p>}
           {/* #751 U2 — a quiet line under the one Primary (SX-02/04): the same list, from the same host read, as the work screen. */}
@@ -204,7 +222,7 @@ export function StartPage() {
           <input ref={input} id="course-code" type="password" value={token} onChange={e => setToken(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && imeComposing(e)) e.preventDefault(); }} placeholder="받은 코드를 여기에 붙여넣으세요" autoComplete="off" spellCheck={false} disabled={state.checking} aria-invalid={fieldError || undefined} aria-describedby={joinClass ? "join-link-note code-help connection-error" : "code-help connection-error"}/>
           {fieldError && errorLine("studio-error studio-field-error")}
           <p id="code-help" className="studio-help">코드는 이 기기에 안전하게 저장됩니다.</p>
-          <button className="studio-primary" disabled={state.checking || !token.trim()} type="submit">{state.checking ? "코드 확인 중…" : "코드 확인하기"}<span aria-hidden="true">→</span></button>
+          <button className={primary} disabled={state.checking || !token.trim()} type="submit">{state.checking ? "코드 확인 중…" : "코드 확인하기"}<span aria-hidden="true">→</span></button>
           {state.profile && <button className="studio-text-button" type="button" onClick={() => { dropJoin(); setEditing(false); }}>기존 활동으로 돌아가기</button>}
           {joinClass && <button className="studio-text-button" type="button" disabled={state.checking} onClick={() => postToHost({ type: "joinLinkDismiss" })}>링크 닫기</button>}
           <button className="studio-text-button" type="button" disabled={state.checking} onClick={() => { dropJoin(); setEntry(null); setToken(""); }}>{free ? "돌아가기" : "시작 방법 다시 선택"}</button>
@@ -217,7 +235,7 @@ export function StartPage() {
         <div className="studio-card-footer">{freeCard ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : free && entry === "classroom" && !showProfile ? FREE_START_COPY.codeFooter : showProfile && freeSeat ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : entry === "trial" && !showProfile ? "체험 코드가 없다면 코드 발급 담당자에게 요청해 주세요. 수업 참여는 기존 코드를 사용합니다." : "참여 코드에 연결된 활동과 이용 조건이 적용됩니다."}</div>
       </section>
     </div>
-    <footer className="studio-bottom"><button onClick={() => postToHost({ type: "openLocalFolder" })}>작업 폴더 열기 <ChatIcon kind="external" size={16} /></button><span>{state.workspace ? `현재 폴더 · ${state.workspace}` : "내 파일은 내 작업 폴더에 남습니다."}</span><span className="studio-build">만들기 · 검토하기 · 내 것으로</span></footer>
+    <footer className="studio-bottom">{!signedIn && moreButtons}<button onClick={() => postToHost({ type: "openLocalFolder" })}>작업 폴더 열기 <ChatIcon kind="external" size={16} /></button><span>{state.workspace ? `현재 폴더 · ${state.workspace}` : "내 파일은 내 작업 폴더에 남습니다."}</span><span className="studio-build">만들기 · 검토하기 · 내 것으로</span></footer>
   </main>;
 }
 
@@ -261,14 +279,14 @@ function FreeStartCard({ accountAvailable, free, checking, calm, error, onCode, 
  * REQ-STUDIO-START-UPDATE-NOTICE — the chat banner's update offer on the start page. The buttons run
  * the same host commands (install, 7-day dismissal); during a class it is a status line with no button.
  */
-export function StartUpdateNotice({ update }: { update: StartState["update"] }) {
+export function StartUpdateNotice({ update, primary = "studio-primary" }: { update: StartState["update"]; primary?: "studio-primary" | "studio-choice" }) {
   const notice = startUpdateNotice(update);
   if (!notice) return null;
   return <div className="studio-update" role="status" aria-label={START_UPDATE_COPY.title}>
     <ChatIcon kind="upload" size={16} />
     <p><strong>{START_UPDATE_COPY.title}</strong> <span className="studio-update-version">{notice.version}</span> {notice.held ? START_UPDATE_COPY.held : START_UPDATE_COPY.body}</p>
     {!notice.held && <div className="studio-update-actions">
-      <button className="studio-primary studio-update-install" onClick={() => postToHost({ type: "startUpdateInstall" })}>{START_UPDATE_COPY.install}</button>
+      <button className={`${primary} studio-update-install`} onClick={() => postToHost({ type: "startUpdateInstall" })}>{START_UPDATE_COPY.install}</button>
       <button className="studio-text-button" onClick={() => postToHost({ type: "startUpdateDismiss", version: update!.version })}>{START_UPDATE_COPY.later}</button>
     </div>}
   </div>;
@@ -283,7 +301,7 @@ function pushedLabel(iso: string): string {
  * The seat's GitHub already holds a class site: continue it (the one Primary) or start new (a
  * peer option, SX-04). Several sites → pick one; the most recently published is preselected.
  */
-function GithubChoice({ github, checking }: { github: NonNullable<StartState["github"]>; checking: boolean }) {
+function GithubChoice({ github, checking, primary }: { github: NonNullable<StartState["github"]>; checking: boolean; primary: "studio-primary" | "studio-choice" }) {
   const repos = github.repos ?? [];
   const names = repos.map((r) => r.name).join("\n");
   const [pick, setPick] = useState(repos[0]?.name ?? "");
@@ -297,7 +315,7 @@ function GithubChoice({ github, checking }: { github: NonNullable<StartState["gi
           {repos.map((r) => <label key={r.name}><input type="radio" name="studio-github-repo" value={r.name} checked={pick === r.name} onChange={() => setPick(r.name)} /><span>{r.name}</span><small>{pushedLabel(r.pushedAt)}</small></label>)}
         </fieldset>
       : <p className="studio-repo-one"><span>{repos[0]?.name}</span><small>{pushedLabel(repos[0]?.pushedAt ?? "")}</small></p>}
-    <button className="studio-primary" disabled={busy || !pick} aria-busy={github.working === "download"} onClick={() => postToHost({ type: "continueFromGithub", repo: pick })}>{github.working === "download" ? "내려받는 중…" : "GitHub에서 이어하기"} <ChatIcon kind="external" size={16} /></button>
+    <button className={primary} disabled={busy || !pick} aria-busy={github.working === "download"} onClick={() => postToHost({ type: "continueFromGithub", repo: pick })}>{github.working === "download" ? "내려받는 중…" : "GitHub에서 이어하기"} <ChatIcon kind="external" size={16} /></button>
     <button className="studio-choice" disabled={busy} onClick={() => postToHost({ type: "startNew" })}>새로 하기 <span aria-hidden="true">→</span></button>
     <p className="studio-help">이어하기는 고른 홈페이지를 이 컴퓨터로 내려받아 이어서 만들어요. 새로 하기는 새 폴더{github.newFolder ? `(${github.newFolder})` : ""}에서 시작하고, 올릴 때 새 저장소를 만들어요.</p>
   </div>;
