@@ -377,6 +377,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual(text.count('issues: write'), 1)
         report = base.PrebootCache.job_block(text, 'report')
         self.assertIn('      issues: write', report.splitlines())
+        # #4844: it lists this run's jobs to tell a run that never got a macOS runner from a test failure
+        self.assertIn('      actions: read', report.splitlines())
+        self.assertEqual(text.count('actions: read'), 1)
         self.assertIn("    if: ${{ !cancelled() && needs.ios.result != 'success' }}", report.splitlines())
         self.assertIn('GITHUB_TOKEN: ${{ github.token }}', report)
         self.assertIn('run: python3 apps/studio-native/scripts/nightly-failure-issue.py', report)
@@ -387,9 +390,12 @@ class Workflows(unittest.TestCase):
                       "&& secrets.DISCORD_WEBHOOK_ALERTS || '' }}", report.splitlines())
         self.assertNotIn('continue-on-error: true\n        with:\n          name: studio-ios-test-products', text)
         self.assertNotIn('ios-voice', text)
+        # #4844: the recorder's macOS label is the one the macOS jobs run on; the other jobs run on Linux
+        self.assertEqual(sorted(set(re.findall(r'^    runs-on: (\S+)$', text, re.M))), sorted({issue.MAC_LABEL, 'ubuntu-24.04'}))
         for job in ('ios-build', 'ios-ui'):
             with self.subTest(job=job):
                 block = base.PrebootCache.job_block(text, job)
+                self.assertIn(f'    runs-on: {issue.MAC_LABEL}', block.splitlines())
                 self.assertIn('    runs-on: xcode-27', block.splitlines())
                 self.assertIn('      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer', block.splitlines())
         # A shard's run keeps the 35-minute budget (JOB_LIMIT_MIN); the job adds room for one infra retry.
@@ -403,17 +409,29 @@ class Workflows(unittest.TestCase):
 
 
 class FakeIssues:
-    def __init__(self, pages, comments=None, patch_fails=False):
+    """GitHub issues. `pages` is what state=open lists; state=all also lists `closed` on its first page. A PATCH fails
+    when patch_fails is True, or when it is a string found in the new body. `jobs` is this run's job list over every
+    attempt, or an exception its read raises."""
+    def __init__(self, pages, comments=None, patch_fails=False, closed=(), jobs=()):
         self.pages, self.comments, self.patch_fails, self.calls = pages, comments or {}, patch_fails, []
+        self.all_pages = [list(pages[0] if pages else []) + list(closed)] + list(pages[1:])
+        self.jobs = jobs
 
     def __call__(self, method, path, body=None):
         self.calls.append((method, path, body))
+        if method == 'GET' and '/actions/runs/' in path:
+            jobs = self.jobs
+            if isinstance(jobs, Exception):
+                raise jobs
+            return {'total_count': len(jobs), 'jobs': list(jobs)}
         if method == 'GET':
             page = int(re.search(r'&page=([0-9]+)', path)[1])
             found = re.search(r'/issues/([0-9]+)/comments\?', path)
-            pages = self.comments.get(int(found[1]), []) if found else self.pages
+            pages = (self.comments.get(int(found[1]), []) if found
+                     else self.all_pages if 'state=all' in path else self.pages)
             return pages[page - 1] if page <= len(pages) else []
-        if method == 'PATCH' and self.patch_fails:
+        if method == 'PATCH' and (self.patch_fails is True
+                                  or isinstance(self.patch_fails, str) and self.patch_fails in body['body']):
             raise OSError('HTTP 502')
         return {'number': 900, 'id': 7001}
 
@@ -518,6 +536,11 @@ class NightlyAlert(unittest.TestCase):
                 (FakeResponse(200, b'not json'), 'uncertain', 'HTTP 200, no message id'),
                 (FakeResponse(200, b'{"id": "12; rm"}'), 'uncertain', 'HTTP 200, no message id'),
                 (urllib.error.HTTPError(HOOK, 401, 'Unauthorized ' + HOOK, {}, None), 'failed', 'HTTP 401'),
+                (urllib.error.HTTPError(HOOK, 429, 'Too Many ' + HOOK, {}, None), 'failed', 'HTTP 429'),
+                # #4844: a gateway 5xx can come after Discord accepted the post
+                (urllib.error.HTTPError(HOOK, 500, 'Server ' + HOOK, {}, None), 'uncertain', 'HTTP 500; the post may have arrived'),
+                (urllib.error.HTTPError(HOOK, 504, 'Gateway ' + HOOK, {}, None), 'uncertain', 'HTTP 504; the post may have arrived'),
+                (FakeResponse(502, b''), 'uncertain', 'HTTP 502; the post may have arrived'),
                 (urllib.error.URLError(ConnectionRefusedError(111, 'refused ' + HOOK)), 'failed', 'the request to Discord could not be sent'),
                 (urllib.error.URLError(TimeoutError('timed out ' + HOOK)), 'uncertain', maybe),
                 (TimeoutError('read ' + HOOK), 'uncertain', maybe),
@@ -550,11 +573,11 @@ class NightlyAlert(unittest.TestCase):
         opened = issue.alert_text('r/r', {'action': 'opened', 'number': 900, 'since': ''}, 'u', self.RESULTS)
         self.assertIn('failed; issue opened', opened)
 
-    def run_main(self, event, ref, answer, webhook=HOOK, comments=None, patch_fails=False, attempt='1'):
+    def run_main(self, event, ref, answer, webhook=HOOK, comments=None, patch_fails=False, attempt='1', fake=None):
         env = {'GITHUB_REPOSITORY': 'hypeproof/hypeproof-studio', 'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '7',
                'GITHUB_RUN_ATTEMPT': attempt, 'GITHUB_SHA': base.SHA, 'GITHUB_TOKEN': 't', 'GITHUB_EVENT_NAME': event,
                'GITHUB_REF': ref, 'ALERTS_WEBHOOK': webhook}
-        fake = FakeIssues([[open_issue(30)]], comments={30: [comments or []]}, patch_fails=patch_fails)
+        fake = fake or FakeIssues([[open_issue(30)]], comments={30: [comments or []]}, patch_fails=patch_fails)
         posted = []
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(issue, 'api', lambda token: fake), \
@@ -573,8 +596,11 @@ class NightlyAlert(unittest.TestCase):
         self.assertEqual(len(posted), 1)
         self.assertEqual([c[1] for c in self.writes(fake, 'POST')], ['/repos/hypeproof/hypeproof-studio/issues/30/comments'])
         self.assertIn('(attempt 1)', self.writes(fake, 'POST')[0][2]['body'])
-        [patch] = self.writes(fake, 'PATCH')
+        pending, patch = self.writes(fake, 'PATCH')
+        self.assertEqual(pending[2]['body'], self.writes(fake, 'POST')[0][2]['body']
+                         + '\n\n<!-- hps-native-nightly-alert:v1 run=7 pending -->')
         self.assertEqual(patch[1], '/repos/hypeproof/hypeproof-studio/issues/comments/7001')
+        self.assertNotIn('pending', patch[2]['body'])
         self.assertTrue(patch[2]['body'].startswith(self.writes(fake, 'POST')[0][2]['body']))
         self.assertTrue(patch[2]['body'].endswith('<!-- hps-native-nightly-alert:v1 run=7 message=1234 -->'))
         self.assertIn('#alerts: posted', out)
@@ -601,29 +627,77 @@ class NightlyAlert(unittest.TestCase):
     def test_an_uncertain_post_is_recorded_fails_the_job_and_a_rerun_posts_again_saying_so(self):
         rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('uncertain', 'no answer from Discord; the post may have arrived', None))
         self.assertEqual((rc, len(posted)), (1, 1))
-        [patch] = self.writes(fake, 'PATCH')
+        _, patch = self.writes(fake, 'PATCH')
         self.assertTrue(patch[2]['body'].endswith('<!-- hps-native-nightly-alert:v1 run=7 uncertain -->'))
         self.assertIn('#alerts delivery is uncertain', out)
         rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '55'),
                                               comments=[bot_comment(patch[2]['body'])], attempt='2')
         self.assertEqual((rc, len(posted)), (0, 1))
         self.assertTrue(posted[0][1].startswith('This may repeat an earlier post for this run'))
-        self.assertTrue(self.writes(fake, 'PATCH')[0][2]['body'].endswith('run=7 message=55 -->'))
+        self.assertTrue(self.writes(fake, 'PATCH')[-1][2]['body'].endswith('run=7 message=55 -->'))
 
     def test_a_failed_post_records_nothing_so_a_rerun_tries_again_and_never_prints_the_webhook(self):
         rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('failed', 'HTTP 401', None))
         self.assertEqual(rc, 1)
-        self.assertEqual(len(self.writes(fake, 'POST')), 1)
-        self.assertEqual(self.writes(fake, 'PATCH'), [])
+        [post] = self.writes(fake, 'POST')
+        pending, removed = self.writes(fake, 'PATCH')
+        self.assertTrue(pending[2]['body'].endswith('run=7 pending -->'))
+        self.assertEqual(removed[2]['body'], post[2]['body'])  # #4844: the pending receipt is taken back
         self.assertIn('#alerts was not told that the nightly is red: HTTP 401', out)
         self.assertNotIn('secret-token-value', out)
 
-    def test_a_receipt_that_cannot_be_recorded_fails_the_job(self):
+    def test_a_receipt_that_cannot_be_recorded_leaves_the_pending_one_and_the_rerun_says_it_may_repeat(self):
+        """#4844 gap 2: Discord confirmed the post and the PATCH recording it failed."""
         rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '1234'),
-                                              patch_fails=True)
+                                              patch_fails='message=')
         self.assertEqual((rc, len(posted)), (1, 1))
         self.assertIn('the receipt could not be recorded on issue #30', out)
-        self.assertIn('a rerun may post again', out)
+        self.assertIn('the pending receipt stays, so a rerun posts again and says it may repeat', out)
+        pending = self.writes(fake, 'PATCH')[0][2]['body']
+        self.assertTrue(pending.endswith('run=7 pending -->'))
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '56'),
+                                              comments=[bot_comment(pending)], attempt='2')
+        self.assertEqual((rc, len(posted)), (0, 1))
+        self.assertTrue(posted[0][1].startswith('This may repeat an earlier post for this run'))
+
+    def test_a_pending_receipt_that_cannot_be_written_stops_the_post(self):
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), patch_fails=True)
+        self.assertEqual((rc, posted), (1, []))
+        self.assertEqual(len(self.writes(fake, 'POST')), 1)
+        self.assertIn('the pending receipt could not be written on issue #30', out)
+
+    def test_a_confirmed_receipt_on_a_closed_issue_stops_a_rerun_from_posting(self):
+        """#4844 gap 1: the issue was closed after the post; the rerun opens a new issue but does not post again."""
+        told = [bot_comment('The nightly set failed again.\n\n<!-- hps-native-nightly-alert:v1 run=7 message=1234 -->')]
+        fake = FakeIssues([[]], comments={20: [told]}, closed=[open_issue(20)])
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), fake=fake, attempt='2')
+        self.assertEqual((rc, posted), (0, []))
+        self.assertEqual([c[1] for c in self.writes(fake, 'POST')], ['/repos/hypeproof/hypeproof-studio/issues'])
+        self.assertEqual(self.writes(fake, 'PATCH'), [])
+        self.assertIn('already told about run 7', out)
+
+    def test_markers_on_closed_issues_count_only_for_this_run_and_only_from_the_bot(self):
+        for marker, user, may_repeat in (('run=7 uncertain', issue.BOT, True), ('run=7 pending', issue.BOT, True),
+                                         ('run=7 message=1', 'someone', False), ('run=7 pending', 'someone', False),
+                                         ('run=77 pending', issue.BOT, False), ('run=6 message=1', issue.BOT, False)):
+            with self.subTest(marker=marker, user=user):
+                body = f'<!-- hps-native-nightly-alert:v1 {marker} -->'
+                fake = FakeIssues([[]], comments={20: [[bot_comment(body, user=user)]]}, closed=[open_issue(20)])
+                rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '9'),
+                                                      fake=fake)
+                self.assertEqual((rc, len(posted)), (0, 1))
+                self.assertEqual(posted[0][1].startswith('This may repeat'), may_repeat)
+        fake = FakeIssues([[]], closed=[open_issue(21, user='someone', body=issue.MARKER + ' run=7 message=1')])
+        rc, posted, _, _ = self.run_main('schedule', 'refs/heads/main', ('posted', 'HTTP 200, message id present', '9'), fake=fake)
+        self.assertEqual((rc, len(posted)), (0, 1))
+
+    def test_receipts_are_read_from_issues_of_the_last_31_days_open_or_closed(self):
+        fake = FakeIssues([[]], closed=[open_issue(20)])
+        now = issue.datetime(2026, 12, 16, 3, 0, tzinfo=issue.timezone.utc)
+        self.assertIsNone(issue.alert_receipt(fake, 'r/r', 7, now=now))
+        listing, comments = (c[1] for c in fake.calls)
+        self.assertIn('/repos/r/r/issues?state=all&creator=github-actions%5Bbot%5D&since=2026-11-15T03:00:00Z', listing)
+        self.assertIn('/repos/r/r/issues/20/comments?since=2026-11-15T03:00:00Z', comments)
 
     def test_a_first_failure_records_the_receipt_on_the_new_issue(self):
         env = {'GITHUB_REPOSITORY': 'r/r', 'GITHUB_SERVER_URL': 'https://github.com', 'GITHUB_RUN_ID': '8', 'GITHUB_SHA': base.SHA,
@@ -633,7 +707,8 @@ class NightlyAlert(unittest.TestCase):
                 mock.patch.object(issue, 'post_alert', lambda hook, text: ('posted', 'HTTP 200, message id present', '42')), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(issue.main(['--results', json.dumps(self.RESULTS)]), 0)
-        [patch] = self.writes(fake, 'PATCH')
+        pending, patch = self.writes(fake, 'PATCH')
+        self.assertTrue(pending[2]['body'].endswith('run=8 pending -->'))
         self.assertEqual(patch[1], '/repos/r/r/issues/900')
         self.assertTrue(patch[2]['body'].startswith(issue.MARKER))
         self.assertTrue(patch[2]['body'].endswith('<!-- hps-native-nightly-alert:v1 run=8 message=42 -->'))
@@ -645,6 +720,209 @@ class NightlyAlert(unittest.TestCase):
                 self.assertEqual((rc, posted), (0, []))
                 self.assertEqual(len(self.writes(fake, 'POST')), 1)
                 self.assertEqual(self.writes(fake, 'PATCH'), [])
+
+
+# #4844: run 49659202758, attempt 1, never got a macOS runner. Its jobs as GitHub listed them (steps shortened to counts
+# of empty objects; the recorder reads only whether there are any).
+NO_RUNNER_JOBS = [
+    {'name': 'iOS build (nightly set)', 'status': 'completed', 'conclusion': 'cancelled', 'labels': ['xcode-27'],
+     'runner_id': 0, 'runner_name': '', 'run_attempt': 1, 'steps': []},
+    {'name': 'iOS nightly set', 'status': 'completed', 'conclusion': 'failure', 'labels': ['ubuntu-24.04'],
+     'runner_id': 1000093502, 'runner_name': 'GitHub Actions 1000093502', 'run_attempt': 1, 'steps': [{}] * 8},
+    {'name': 'iOS UI nightly shard ${{ matrix.shard }}', 'status': 'completed', 'conclusion': 'skipped', 'labels': ['xcode-27'],
+     'runner_id': None, 'runner_name': None, 'run_attempt': 1, 'steps': []},
+    {'name': 'Record a nightly failure', 'status': 'in_progress', 'conclusion': None, 'labels': ['ubuntu-24.04'],
+     'runner_id': 1000093503, 'runner_name': 'GitHub Actions 1000093503', 'run_attempt': 1, 'steps': [{}] * 3},
+]
+NO_RUNNER_RESULTS = {'ios-build': 'cancelled', 'ios-ui': 'skipped', 'ios': 'failure'}
+
+
+def attempt(jobs, n):
+    return [{**job, 'run_attempt': n} for job in jobs]
+
+
+def mac_ok(name, n=1):
+    return {'name': name, 'status': 'completed', 'conclusion': 'success', 'labels': ['xcode-27'], 'runner_name': 'mac-1',
+            'run_attempt': n, 'steps': [{}] * 8}
+
+
+SHARD_FAILED = {'name': 'iOS UI nightly shard 4', 'status': 'completed', 'conclusion': 'failure', 'labels': ['xcode-27'],
+                'runner_name': 'mac-2', 'run_attempt': 1, 'steps': [{}] * 9}
+# Review g170: attempt 1 ran every macOS job green and only the Linux merge failed (missing evidence, ios-collect.sh);
+# attempt 2, a full rerun, got no runner.
+G170_JOBS = [mac_ok('iOS build (nightly set)'), mac_ok('iOS UI nightly shard 1'), mac_ok('iOS UI nightly shard 2'),
+             {'name': 'iOS nightly set', 'status': 'completed', 'conclusion': 'failure', 'labels': ['ubuntu-24.04'],
+              'runner_name': 'GitHub Actions 1', 'run_attempt': 1, 'steps': [{}] * 8},
+             {'name': 'Record a nightly failure', 'status': 'completed', 'conclusion': 'success', 'labels': ['ubuntu-24.04'],
+              'runner_name': 'GitHub Actions 2', 'run_attempt': 1, 'steps': [{}] * 5}] + attempt(NO_RUNNER_JOBS, 2)
+
+
+class NightlyNoRunner(unittest.TestCase):
+    """#4844: a run that never got a macOS runner tested nothing; it writes nothing and is not a test failure."""
+
+    def test_the_rule_on_the_real_run_and_its_controls(self):
+        self.assertTrue(issue.no_runner(NO_RUNNER_JOBS))
+        build = NO_RUNNER_JOBS[0]
+        for jobs, why in (
+                (NO_RUNNER_JOBS + [SHARD_FAILED], 'a red test next to a job without a runner is red'),
+                ([{**build, 'runner_name': 'mac-1', 'steps': [{}] * 4}], 'cancelled after it started (a timeout) is red'),
+                ([{**build, 'steps': [{}]}], 'a step ran'),
+                ([{**build, 'runner_name': 'mac-1'}], 'a runner took it'),
+                ([{**build, 'runner_name': None}], 'review g168: a null runner name is not an empty one'),
+                ([{k: v for k, v in build.items() if k != 'runner_name'}], 'review g168: no runner name field'),
+                ([{**build, 'steps': None}], 'review g168: a null step list is not an empty one'),
+                ([{k: v for k, v in build.items() if k != 'steps'}], 'no step list: not known to be empty'),
+                ([{**build, 'status': 'queued', 'conclusion': None}], 'still waiting'),
+                ([{**build, 'conclusion': 'success', 'runner_name': 'mac-1', 'steps': [{}]}], 'green'),
+                ([NO_RUNNER_JOBS[1]], 'a red Linux job alone is not a missing macOS runner'),
+                ([], 'nothing listed')):
+            with self.subTest(why=why):
+                self.assertFalse(issue.no_runner(jobs))
+
+    def test_each_attempt_proves_no_runner_on_its_own(self):
+        """Review g170: one attempt that does not prove it keeps the run red."""
+        build = NO_RUNNER_JOBS[0]
+        self.assertFalse(issue.no_runner(G170_JOBS), 'a red merge in attempt 1 is not hidden by a no-runner attempt 2')
+        self.assertTrue(issue.no_runner(NO_RUNNER_JOBS + attempt(NO_RUNNER_JOBS, 2)), 'two attempts, neither got a runner')
+        self.assertTrue(issue.no_runner(attempt(NO_RUNNER_JOBS, 3)), 'the attempt number itself does not matter')
+        mac_skipped = [{**job, 'conclusion': 'skipped', 'runner_name': None} if 'xcode-27' in job['labels'] else job
+                       for job in NO_RUNNER_JOBS]
+        self.assertFalse(issue.no_runner(mac_skipped + attempt(NO_RUNNER_JOBS, 2)),
+                         'an attempt with no macOS job that never started proves nothing, even when another attempt does')
+        self.assertFalse(issue.no_runner([{k: v for k, v in job.items() if k != 'run_attempt'} for job in NO_RUNNER_JOBS]),
+                         'no job carries an attempt number')
+        lint = {'name': 'lint', 'status': 'completed', 'conclusion': 'failure', 'labels': ['ubuntu-24.04'], 'runner_name': 'x',
+                'run_attempt': 1, 'steps': [{}]}
+        for jobs, why in (
+                ([mac_ok('iOS build (nightly set)'), mac_ok('iOS UI nightly shard 1'), {**build, 'name': 'iOS UI nightly shard 2'},
+                  NO_RUNNER_JOBS[1]], 'one shard never started but others ran: the merge failure is not proven a consequence'),
+                (NO_RUNNER_JOBS + [lint], 'a Linux failure other than the merge is not a consequence'),
+                (NO_RUNNER_JOBS[:3] + [{**NO_RUNNER_JOBS[3], 'status': 'completed', 'conclusion': 'failure'}], 'a failed report job'),
+                (NO_RUNNER_JOBS[1:] + [{**build, 'run_attempt': None}], 'no attempt number'),
+                (NO_RUNNER_JOBS[1:] + [{**build, 'run_attempt': '1'}], 'a text attempt number'),
+                (NO_RUNNER_JOBS[1:] + [{k: v for k, v in build.items() if k != 'run_attempt'}], 'no attempt field'),
+                (NO_RUNNER_JOBS[1:] + [{**build, 'run_attempt': True}], 'a boolean is not an attempt number')):
+            with self.subTest(why=why):
+                self.assertFalse(issue.no_runner(jobs))
+
+    def test_the_merge_job_named_in_the_rule_is_the_nightly_workflows_linux_merge_job(self):
+        text = NIGHTLY_WORKFLOW.read_text()
+        found = re.search(r'^  ios:\n    name: (.+)\n(?:    .*\n)*?    runs-on: (\S+)$', text, re.M)
+        self.assertIsNotNone(found)
+        self.assertEqual((found[1], found[2].startswith('ubuntu-')), (issue.MERGE_JOB, True))
+
+    def run_main(self, fake, event='schedule', ref='refs/heads/main', run_id='49659202758', answer=('posted', 'HTTP 200', '1')):
+        env = {'GITHUB_REPOSITORY': 'hypeproof/hypeproof-studio', 'GITHUB_SERVER_URL': 'https://github.com',
+               'GITHUB_RUN_ID': run_id, 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_SHA': base.SHA, 'GITHUB_TOKEN': 't',
+               'GITHUB_EVENT_NAME': event, 'GITHUB_REF': ref, 'ALERTS_WEBHOOK': HOOK}
+        posted, out = [], io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(issue, 'api', lambda token: fake), \
+                mock.patch.object(issue, 'post_alert', lambda hook, text: posted.append(text) or answer), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            rc = issue.main(['--results', json.dumps(NO_RUNNER_RESULTS)])
+        return rc, posted, out.getvalue()
+
+    def test_a_no_runner_run_writes_nothing_and_only_warns(self):
+        """Review g170 cut: no issue, no comment (even with a failure issue open), no post, no other GitHub read."""
+        for pages in ([[]], [[open_issue(30)]]):
+            with self.subTest(open_issue=bool(pages[0])):
+                fake = FakeIssues(pages, jobs=NO_RUNNER_JOBS)
+                rc, posted, out = self.run_main(fake)
+                self.assertEqual((rc, posted), (0, []))
+                self.assertEqual([c[1] for c in fake.calls],
+                                 ['/repos/hypeproof/hypeproof-studio/actions/runs/49659202758/jobs?filter=all&per_page=100'])
+                self.assertIn('::warning::The nightly did not run: no runner (capacity); never started: iOS build (nightly set).', out)
+                self.assertIn('no issue or comment is written and nothing is posted to #alerts. S5 counts this run neither red '
+                              'nor green.', out)
+
+    def test_a_red_test_or_unreadable_jobs_are_recorded_and_told_as_before(self):
+        for jobs in (NO_RUNNER_JOBS + [SHARD_FAILED], OSError('HTTP 403'), ()):
+            with self.subTest(jobs=type(jobs).__name__):
+                fake = FakeIssues([[]], jobs=jobs)
+                rc, posted, out = self.run_main(fake)
+                self.assertEqual((rc, len(posted)), (0, 1))
+                self.assertEqual([c[1] for c in fake.calls if c[0] == 'POST'], ['/repos/hypeproof/hypeproof-studio/issues'])
+                self.assertEqual(isinstance(jobs, OSError), 'could not be read (OSError); it is recorded as a test failure' in out)
+
+    def test_the_jobs_of_every_attempt_are_read_and_an_incomplete_list_is_refused(self):
+        calls = []
+        def call(method, path):
+            calls.append(path)
+            return {'total_count': 101, 'jobs': NO_RUNNER_JOBS}
+        with self.assertRaises(ValueError):
+            issue.run_jobs(call, 'r/r', 5)
+        self.assertEqual(issue.run_jobs(lambda m, p: {'total_count': 4, 'jobs': NO_RUNNER_JOBS}, 'r/r', 5), NO_RUNNER_JOBS)
+        with self.assertRaises(ValueError):
+            issue.run_jobs(lambda m, p: [], 'r/r', 5)
+        self.assertEqual(calls, ['/repos/r/r/actions/runs/5/jobs?filter=all&per_page=100'])
+
+    def test_a_no_runner_rerun_of_a_red_run_makes_or_retries_its_alert(self):
+        """Reviews g168 and g170: attempt 1 is red (a shard failed, or every shard passed and only the merge failed), its
+        #alerts post was refused (4xx, nothing recorded) or left pending or uncertain; attempt 2 got no runner. The run
+        is red, as S5 sees it, so the alert is made now under the same run ID, and a confirmed one is not repeated."""
+        failed_test = [mac_ok('iOS build (nightly set)'), SHARD_FAILED] + attempt(NO_RUNNER_JOBS, 2)
+        for name, every_attempt in (('failed test', failed_test), ('g170 failed merge', G170_JOBS)):
+            for receipt, posts, may_repeat in ((None, 1, False), ('pending', 1, True), ('uncertain', 1, True), ('message=55', 0, False)):
+                with self.subTest(attempt_1=name, receipt=receipt):
+                    comments = {30: [[bot_comment(f'The nightly set failed again.\n\n<!-- hps-native-nightly-alert:v1 run=49659202758 {receipt} -->')]]} if receipt else {}
+                    fake = FakeIssues([[open_issue(30)]], comments=comments, jobs=every_attempt)
+                    rc, posted, out = self.run_main(fake, answer=('posted', 'HTTP 200, message id present', '88'))
+                    self.assertEqual((rc, len(posted)), (0, posts))
+                    self.assertNotIn('The nightly did not run', out)
+                    [comment] = [c for c in fake.calls if c[0] == 'POST']
+                    self.assertEqual(comment[1], '/repos/hypeproof/hypeproof-studio/issues/30/comments')
+                    self.assertTrue(comment[2]['body'].startswith('The nightly set failed again.'))
+                    if posts:
+                        self.assertEqual(posted[0].startswith('This may repeat an earlier post for this run'), may_repeat)
+                        self.assertTrue([c for c in fake.calls if c[0] == 'PATCH'][-1][2]['body'].endswith('run=49659202758 message=88 -->'))
+                    else:
+                        self.assertIn('already told about run 49659202758', out)
+        # positive control: every attempt got no runner, so the run is still not a test failure and writes nothing
+        fake = FakeIssues([[open_issue(30)]], jobs=NO_RUNNER_JOBS + attempt(NO_RUNNER_JOBS, 2))
+        rc, posted, out = self.run_main(fake)
+        self.assertEqual((rc, posted), (0, []))
+        self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
+        self.assertIn('::warning::The nightly did not run', out)
+
+
+FULL_PAGE = [{'number': 5000 + n, 'user': {'login': 'someone'}, 'body': 'x'} for n in range(100)]
+
+
+class NightlyPagination(unittest.TestCase):
+    """Review g168: ten full pages are "not read to the end", never "no receipt there"."""
+    run_main = NightlyAlert.run_main
+    RESULTS = NightlyAlert.RESULTS
+
+    def test_ten_full_pages_of_issues_fail_the_job_and_post_nothing(self):
+        # the receipt lookup (open and closed issues), then the open-issue lookup, each filling ten pages
+        for listing in ('state=all', 'state=open'):
+            with self.subTest(listing=listing):
+                fake = FakeIssues([FULL_PAGE] * issue.MAX_PAGES)
+                fake.all_pages = [FULL_PAGE] * issue.MAX_PAGES if listing == 'state=all' else [[]]
+                rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), fake=fake)
+                self.assertEqual(sum(listing in c[1] for c in fake.calls), issue.MAX_PAGES)
+                self.assertEqual((rc, posted), (1, []))
+                self.assertIn('::error::Nothing was posted to #alerts: the issues opened by github-actions[bot] fill 10 pages', out)
+                self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
+
+    def test_ten_full_pages_of_comments_fail_the_job_and_post_nothing(self):
+        told_late = [bot_comment('<!-- hps-native-nightly-alert:v1 run=7 message=1234 -->')]
+        full = [[bot_comment('noise')] * 100] * issue.MAX_PAGES
+        fake = FakeIssues([[]], comments={20: full + [told_late]}, closed=[open_issue(20)])
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), fake=fake)
+        self.assertEqual((rc, posted), (1, []))
+        self.assertIn('::error::Nothing was posted to #alerts: the comments on issue #20 fill 10 pages', out)
+        self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
+
+    def test_nine_full_pages_and_a_short_one_are_read_to_the_end(self):
+        """Positive control: the receipt on the tenth page, which is not full, is found."""
+        told = [bot_comment('<!-- hps-native-nightly-alert:v1 run=7 message=1234 -->')]
+        full = [[bot_comment('noise')] * 100] * (issue.MAX_PAGES - 1)
+        fake = FakeIssues([[]], comments={20: full + [told]}, closed=[open_issue(20)])
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), fake=fake)
+        self.assertEqual((rc, posted), (0, []))
+        self.assertIn('already told about run 7', out)
+
 
 if __name__ == '__main__':
     unittest.main()

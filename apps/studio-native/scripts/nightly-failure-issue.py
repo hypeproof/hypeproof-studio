@@ -12,14 +12,27 @@ written. A dispatched run writes the issue only. The webhook address is a creden
 from ALERTS_WEBHOOK, only Discord's own webhook addresses are used, a redirect is refused, and
 only a fixed sentence or an HTTP status is ever printed.
 
-One post per run ID (review g148): a rerun keeps its run ID. A confirmed post records its Discord
-message id on the issue in a hidden ALERT marker, and a rerun that finds that marker on a bot
-comment does not post again. A post that may or may not have arrived (no answer, or no message
-id) is recorded as uncertain and fails the job; a rerun then posts again and says it may repeat.
-A post that surely failed records nothing, so a rerun simply tries again.
+One post per run ID (review g148, #4844): a rerun keeps its run ID. Before posting, this attempt
+writes a pending ALERT marker on its own issue comment; a confirmed post replaces it with the
+Discord message id. A rerun reads the markers on every failure issue this workflow opened, open
+or closed, and does not post again when one confirms the run. A post that may have arrived (no
+answer, an HTTP 5xx, or no message id), or a pending marker that was never replaced, makes the
+rerun post again with a note that it may repeat, and fails the job. A post that surely failed
+(nothing sent, or an HTTP 4xx) removes the pending marker, so a rerun simply tries again.
+
+A run that never got a macOS runner tested nothing (run 49659202758: the build job was cancelled after 15 minutes with
+no runner and no steps, the shards were skipped, and the merge job failed on that). It is not a test failure, and it
+writes nothing: no issue, no comment, no #alerts post, only a ::warning:: in this job's log. S5 counts such a run
+neither red nor green (s5-candidate-ci.mjs). Each attempt must prove it on its own (review g170): at least one macOS
+job never started, no macOS job got a runner, and the only other failure is the merge job, which then had nothing to
+merge. One attempt that does not prove it keeps the run red, so a no-runner rerun of a red attempt still makes or
+retries the run's #alerts post.
+An issue or comment listing that fills MAX_PAGES pages was not read to the end: the job fails with ::error:: and posts
+nothing, because a receipt beyond the last page would be missed (review g168).
 """
 from __future__ import annotations
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
@@ -35,7 +48,14 @@ BOT = 'github-actions[bot]'
 API = 'https://api.github.com'
 MAX_PAGES = 10
 ALERT = '<!-- hps-native-nightly-alert:v1 run={run} {state} -->'
-ALERT_SEEN = re.compile(r'<!-- hps-native-nightly-alert:v1 run=([0-9]+) (message=[0-9]+|uncertain) -->')
+ALERT_SEEN = re.compile(r'<!-- hps-native-nightly-alert:v1 run=([0-9]+) (message=[0-9]+|uncertain|pending) -->')
+RERUN_DAYS = 31  # GitHub re-runs a workflow run only within 30 days of it, so every receipt for a run is newer
+# The runner label of the nightly's macOS jobs (runs-on); test_ios_ui_sets checks it against the workflow.
+MAC_LABEL = 'xcode-27'
+NO_RUNNER = 'no runner (capacity)'
+# The Linux job that merges the macOS jobs' evidence (name:); test_ios_ui_sets checks it against the workflow. When no
+# macOS job got a runner, it has nothing to merge, so its failure follows from that.
+MERGE_JOB = 'iOS nightly set'
 WEBHOOK_HOSTS = {'discord.com', 'discordapp.com'}
 USER_AGENT = 'hypeproof-studio-nightly/1 (+https://github.com/hypeproof/hypeproof-studio)'
 
@@ -52,19 +72,81 @@ def api(token):
     return call
 
 
-def find_open(call, repository):
-    """The oldest open issue this workflow opened, or None. Pull requests are not issues here."""
+class Incomplete(ValueError):
+    """A listing filled MAX_PAGES pages, so it was not read to the end. Never read as "nothing more there"."""
+
+
+def failure_issues(call, repository, state='open', since=None):
+    """The issues this workflow opened (bot-authored, with MARKER). Pull requests are not issues. Incomplete when the
+    listing fills MAX_PAGES pages."""
     found = []
     for page in range(1, MAX_PAGES + 1):
-        rows = call('GET', f'/repos/{repository}/issues?state=open&creator={BOT.replace("[", "%5B").replace("]", "%5D")}'
-                           f'&per_page=100&page={page}')
+        rows = call('GET', f'/repos/{repository}/issues?state={state}&creator={BOT.replace("[", "%5B").replace("]", "%5D")}'
+                           + (f'&since={since}&sort=updated&direction=desc' if since else '') + f'&per_page=100&page={page}')
         if not isinstance(rows, list):
             raise ValueError('Malformed issue list')
         found += [row for row in rows if isinstance(row, dict) and 'pull_request' not in row
                   and (row.get('user') or {}).get('login') == BOT and MARKER in (row.get('body') or '')]
         if len(rows) < 100:
             break
+    else:
+        raise Incomplete(f'the issues opened by {BOT} fill {MAX_PAGES} pages, so the list was not read to the end')
+    return found
+
+
+def find_open(call, repository):
+    """The oldest open issue this workflow opened, or None."""
+    found = failure_issues(call, repository)
     return min(found, key=lambda row: row['number']) if found else None
+
+
+def run_jobs(call, repository, run_id):
+    """The jobs of every attempt of the run, as GitHub lists them; ValueError when they are not all on one page."""
+    data = call('GET', f'/repos/{repository}/actions/runs/{run_id}/jobs?filter=all&per_page=100')
+    jobs = data.get('jobs') if isinstance(data, dict) else None
+    if not isinstance(jobs, list) or data.get('total_count') != len(jobs):
+        raise ValueError('Malformed or incomplete job list')
+    return jobs
+
+
+def never_started(job):
+    """Cancelled before any runner took it: an empty runner name and an empty step list, both present as GitHub lists
+    them for such a job (run 49659202758). A missing or null field is not evidence that nothing ran (review g168)."""
+    return job.get('conclusion') == 'cancelled' and job.get('runner_name') == '' and job.get('steps') == []
+
+
+def no_runner_attempt(jobs):
+    """One attempt tested nothing for want of a macOS runner: at least one macOS job never started, every macOS job
+    never started or was skipped (none got a runner), and every other failure is the merge job's, which then had
+    nothing to merge. A job still running has no conclusion and is not a failure."""
+    mac = [job for job in jobs if MAC_LABEL in (job.get('labels') or [])]
+    other_red = [job for job in jobs if job not in mac and job.get('conclusion') not in (None, 'success', 'skipped', 'neutral')]
+    return (any(never_started(job) for job in mac)
+            and all(never_started(job) or job.get('conclusion') == 'skipped' for job in mac)
+            and all(job.get('name') == MERGE_JOB for job in other_red))
+
+
+def no_runner(jobs):
+    """True when every attempt of the run proves on its own that it tested nothing for want of a macOS runner (review
+    g170): a no-runner rerun never hides an earlier attempt's red, whether a test failed or only the merge did. A job
+    without a numeric run_attempt, or no job at all, proves nothing. s5-candidate-ci.mjs (noRunner) applies the same
+    rule."""
+    attempts = {}
+    for job in jobs:
+        attempt = job.get('run_attempt') if isinstance(job, dict) else None
+        if not isinstance(attempt, int) or isinstance(attempt, bool):
+            return False
+        attempts.setdefault(attempt, []).append(job)
+    return bool(attempts) and all(no_runner_attempt(group) for group in attempts.values())
+
+
+def warn_no_runner(jobs):
+    """A run that tested nothing writes nothing; the job log says why."""
+    names = ', '.join(sorted({str(job.get('name') or 'a job') for job in jobs if MAC_LABEL in (job.get('labels') or [])
+                              and never_started(job)}))
+    print(f'::warning::The nightly did not run: {NO_RUNNER}; never started: {names}. No test ran, so this is not a test '
+          'failure: no issue or comment is written and nothing is posted to #alerts. S5 counts this run neither red nor green.')
+    return 0
 
 
 def report(run_url, sha, results, attempt=None):
@@ -90,17 +172,25 @@ def infra_retries(text):
     return [f'- {row}' for row in rows]
 
 
-def alert_receipt(call, repository, issue, run_id):
-    """'posted' when the issue holds a confirmed #alerts receipt for this run ID, 'uncertain' when only an uncertain
-    one, else None. Only the bot's own issue body and comments count: anyone else could write a marker."""
-    texts = [issue.get('body') or '']
-    for page in range(1, MAX_PAGES + 1):
-        rows = call('GET', f'/repos/{repository}/issues/{issue["number"]}/comments?per_page=100&page={page}')
-        if not isinstance(rows, list):
-            raise ValueError('Malformed comment list')
-        texts += [row.get('body') or '' for row in rows if isinstance(row, dict) and (row.get('user') or {}).get('login') == BOT]
-        if len(rows) < 100:
-            break
+def alert_receipt(call, repository, run_id, now=None):
+    """'posted' when a failure issue this workflow opened, open or closed, holds a confirmed #alerts receipt for this
+    run ID; 'uncertain' when it holds only an uncertain or pending one; else None. Only the bot's own issue bodies and
+    comments count: anyone else could write a marker. Only issues and comments updated in the last RERUN_DAYS are
+    read: a receipt is written while its run can still be re-run."""
+    since = ((now or datetime.now(timezone.utc)) - timedelta(days=RERUN_DAYS)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    texts = []
+    for issue in failure_issues(call, repository, 'all', since):
+        texts.append(issue.get('body') or '')
+        for page in range(1, MAX_PAGES + 1):
+            rows = call('GET', f'/repos/{repository}/issues/{issue["number"]}/comments?since={since}&per_page=100&page={page}')
+            if not isinstance(rows, list):
+                raise ValueError('Malformed comment list')
+            texts += [row.get('body') or '' for row in rows
+                      if isinstance(row, dict) and (row.get('user') or {}).get('login') == BOT]
+            if len(rows) < 100:
+                break
+        else:
+            raise Incomplete(f'the comments on issue #{issue["number"]} fill {MAX_PAGES} pages, so they were not read to the end')
     states = {state for text in texts for run, state in ALERT_SEEN.findall(text) if run == str(run_id)}
     return 'posted' if any(state.startswith('message=') for state in states) else 'uncertain' if states else None
 
@@ -113,9 +203,9 @@ def record(call, repository, run_url, sha, results, run_id=None, attempt=None):
     if run_id is not None and not re.fullmatch(r'[0-9]+', str(run_id)):
         raise ValueError('A numeric run ID is required')
     text = report(run_url, sha, results, attempt)
+    receipt = alert_receipt(call, repository, run_id) if run_id is not None else None
     issue = find_open(call, repository)
     if issue is not None:
-        receipt = alert_receipt(call, repository, issue, run_id) if run_id is not None else None
         body = 'The nightly set failed again.\n\n' + text
         created = call('POST', f'/repos/{repository}/issues/{issue["number"]}/comments', {'body': body})
         return {'action': 'commented', 'number': issue['number'], 'since': str(issue.get('created_at') or '')[:10],
@@ -124,13 +214,14 @@ def record(call, repository, run_url, sha, results, run_id=None, attempt=None):
             'The nightly iOS UI set failed. These cases are not in the PR and main gate (ios-ui-sets.json, #4432).\n'
             'Every later failure is added here as a comment while this issue is open.\n\n' + text)
     created = call('POST', f'/repos/{repository}/issues', {'title': TITLE, 'body': body})
-    return {'action': 'opened', 'number': created['number'], 'since': '', 'receipt': None,
+    return {'action': 'opened', 'number': created['number'], 'since': '', 'receipt': receipt,
             'target': f'/repos/{repository}/issues/{created["number"]}', 'body': body}
 
 
 def mark(call, outcome, run_id, state):
-    """Append the #alerts receipt for this run to the comment (or new issue) this attempt wrote."""
-    call('PATCH', outcome['target'], {'body': outcome['body'] + '\n\n' + ALERT.format(run=run_id, state=state)})
+    """Set the #alerts receipt for this run on the comment or new issue this attempt wrote, replacing any earlier one
+    from this attempt; state None removes it."""
+    call('PATCH', outcome['target'], {'body': outcome['body'] + ('' if state is None else '\n\n' + ALERT.format(run=run_id, state=state))})
 
 
 def alert_text(repository, outcome, run_url, results):
@@ -154,6 +245,13 @@ def webhook_of(text):
     return url if ok else None
 
 
+def gave_up(status):
+    """A non-2xx answer: a 5xx may have come after Discord accepted the post; anything else was not accepted."""
+    if status >= 500:
+        return 'uncertain', f'HTTP {status}; the post may have arrived', None
+    return 'failed', f'HTTP {status}', None
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -161,8 +259,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def post_alert(webhook, text, opener=None):
     """(state, note, message_id). state is 'posted' only when Discord answers 2xx with a message id (?wait=true);
-    'uncertain' when the post may have arrived (no answer after sending, or 2xx without a readable id); 'failed' when it
-    surely did not. The note is a fixed sentence or an HTTP status, never anything from the address or the response."""
+    'uncertain' when the post may have arrived (no answer after sending, an HTTP 5xx, which a gateway can return after
+    Discord accepted the post, or 2xx without a readable id); 'failed' when it surely did not (nothing sent, or another
+    status). The note is a fixed sentence or an HTTP status, never anything from the address or the response."""
     if not webhook:
         return 'failed', 'ALERTS_WEBHOOK is not set', None
     url = webhook_of(webhook)
@@ -184,7 +283,7 @@ def post_alert(webhook, text, opener=None):
     except urllib.error.HTTPError as e:
         status = int(e.code or 0)
         e.close()
-        return 'failed', f'HTTP {status}', None
+        return gave_up(status)
     except urllib.error.URLError as e:
         if isinstance(e.reason, (ConnectionRefusedError, socket.gaierror)):  # nothing was sent
             return 'failed', 'the request to Discord could not be sent', None
@@ -192,7 +291,7 @@ def post_alert(webhook, text, opener=None):
     except Exception:  # noqa: BLE001  (a timeout or a cut connection after sending; no error text: it can carry the address)
         return 'uncertain', 'no answer from Discord; the post may have arrived', None
     if not 200 <= status < 300:
-        return 'failed', f'HTTP {status}', None
+        return gave_up(status)
     if message_id and re.fullmatch(r'[0-9]{1,25}', message_id):
         return 'posted', f'HTTP {status}, message id present', message_id
     return 'uncertain', f'HTTP {status}, no message id', None
@@ -202,12 +301,28 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--results', required=True, help='JSON object: job name to result')
     args = parser.parse_args(argv)
+    try:
+        return handle(args)
+    except Incomplete as e:
+        print(f'::error::Nothing was posted to #alerts: {e}. A receipt beyond it would be missed (review g168).', file=sys.stderr)
+        return 1
+
+
+def handle(args):
     repository = os.environ['GITHUB_REPOSITORY']
     run_url = f'{os.environ["GITHUB_SERVER_URL"]}/{repository}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
     results = json.loads(args.results)
     run_id = os.environ['GITHUB_RUN_ID']
     call = api(os.environ['GITHUB_TOKEN'])
-    outcome = record(call, repository, run_url, os.environ['GITHUB_SHA'], results, run_id, os.environ.get('GITHUB_RUN_ATTEMPT'))
+    attempt = os.environ.get('GITHUB_RUN_ATTEMPT')
+    try:  # every attempt: a no-runner rerun of a red run stays red, so its alert is made or retried (review g168)
+        jobs = run_jobs(call, repository, run_id)
+    except Exception as e:  # noqa: BLE001  (unreadable jobs: record a test failure, as before this check existed)
+        print(f'::warning::The jobs of this run could not be read ({type(e).__name__}); it is recorded as a test failure.')
+        jobs = []
+    if no_runner(jobs):
+        return warn_no_runner(jobs)
+    outcome = record(call, repository, run_url, os.environ['GITHUB_SHA'], results, run_id, attempt)
     print(f'Nightly failure {outcome["action"]} issue #{outcome["number"]}')
     if (os.environ.get('GITHUB_EVENT_NAME'), os.environ.get('GITHUB_REF')) != ('schedule', 'refs/heads/main'):
         print('Not a scheduled run on main: no #alerts post')
@@ -218,15 +333,32 @@ def main(argv=None):
     text = alert_text(repository, outcome, run_url, results)
     if outcome['receipt'] == 'uncertain':
         text = ('This may repeat an earlier post for this run, whose delivery was not confirmed. ' + text)[:1900]
+    return deliver(call, outcome, run_id, text)
+
+
+def deliver(call, outcome, run_id, text):
+    """Pending receipt, post, final receipt, on the comment or issue this attempt wrote (review g148, #4844)."""
+    what = 'that the nightly is red'
+    try:  # recorded before posting: if the final receipt cannot be written, a rerun still sees this one
+        mark(call, outcome, run_id, 'pending')
+    except Exception as e:  # noqa: BLE001
+        print(f'::error::#alerts was not told {what}: the pending receipt could not be written on issue '
+              f'#{outcome["number"]} ({type(e).__name__}). The issue was written; a rerun tries again.', file=sys.stderr)
+        return 1
     state, note, message_id = post_alert(os.environ.get('ALERTS_WEBHOOK', ''), text)
     if state == 'failed':
-        print(f'::error::#alerts was not told that the nightly is red: {note}. The issue was written.', file=sys.stderr)
+        try:  # nothing was accepted: a rerun should not say it may repeat
+            mark(call, outcome, run_id, None)
+        except Exception:  # noqa: BLE001  (a pending receipt left behind only adds a "may repeat" note to the rerun)
+            pass
+        print(f'::error::#alerts was not told {what}: {note}. The issue was written.', file=sys.stderr)
         return 1
     try:
         mark(call, outcome, run_id, f'message={message_id}' if state == 'posted' else 'uncertain')
     except Exception as e:  # noqa: BLE001
         print(f'::error::#alerts: {state} ({note}), but the receipt could not be recorded on issue #{outcome["number"]} '
-              f'({type(e).__name__}); a rerun may post again.', file=sys.stderr)
+              f'({type(e).__name__}); the pending receipt stays, so a rerun posts again and says it may repeat.',
+              file=sys.stderr)
         return 1
     if state == 'posted':
         print(f'#alerts: posted ({note}); receipt recorded on issue #{outcome["number"]}')
@@ -234,7 +366,6 @@ def main(argv=None):
     print(f'::error::#alerts delivery is uncertain: {note}. Recorded on issue #{outcome["number"]}; a rerun posts again '
           'and says it may repeat.', file=sys.stderr)
     return 1
-
 
 if __name__ == '__main__':
     raise SystemExit(main())

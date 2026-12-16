@@ -528,8 +528,23 @@ and the final smoke run each see the current state: one GitHub call per check, a
 cut. A red scheduled nightly also posts once to #alerts and comments on (or opens) its one
 failure issue (`apps/studio-native/scripts/nightly-failure-issue.py`). The post counts only
 when Discord returns a message id; otherwise the nightly's `report` job fails after the issue
-is written. One post per run ID: a confirmed post records its message id on the issue in a
-hidden marker, and a rerun that finds it does not post again. A post that may have arrived
-(no answer) is recorded as uncertain and fails the job; a rerun posts again and says so.
+is written. One post per run ID: a pending marker is written on the issue before the post, and
+a confirmed post replaces it with its message id. A rerun reads the markers on every failure
+issue, open or closed, and does not post again when one confirms the run. A post that may have
+arrived (no answer, or an HTTP 5xx), or a pending marker left behind, fails the job; a rerun
+posts again and says it may repeat. An issue or comment listing that fills ten pages was not
+read to the end: the job fails and posts nothing, because a receipt past it would be missed.
+A run whose macOS jobs never got a runner tested nothing (#4844). Each attempt must prove it on
+its own: at least one macOS job was cancelled with an empty runner name and an empty step list, as
+GitHub lists such a job (a missing or null field is not evidence), no macOS job got a runner, and
+the only other failure is the `iOS nightly set` merge job, which then had nothing to merge. One
+attempt that does not prove it keeps the whole run red: a full rerun that got no runner, after an
+attempt whose tests or merge failed, does not hide that failure, and that run's #alerts post is
+made or retried. The `report` job writes nothing for a no-runner run: no issue, no comment, no
+#alerts post, only a warning in its log. S5 counts a no-runner run neither red nor green: it
+leaves the run out and judges the one that finished before it, so a run of capacity misses ends
+as a stale nightly after 36 h. The same rule leaves a no-runner nightly run out of the
+candidate's own check-runs. S5 reads jobs (every attempt) only of runs that are not green, at
+most 3 for the nightly on `main` and 3 for nightly runs on the candidate per check.
 After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
 the cut does not wait for the next night; a dispatched run never posts to #alerts.
