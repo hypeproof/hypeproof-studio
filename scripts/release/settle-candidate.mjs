@@ -10,17 +10,34 @@
 // already offered as an rc is never cut again). S5's intent is kept: the candidate's own CI, including the post-merge
 // legs, finished. A FAIL is not skipped: it is that commit's verdict, and the cut files the smoke-failure issue for it
 // as before. When no commit in the window has finished, the head stays the candidate and smoke reports NOT_RUN, as before.
+//
+// It never walks back past a still-running commit that changes .github/workflows. A candidate behind such a commit
+// carries workflow files that differ from main's, and GitHub refused the rc tag of exactly that candidate (release-cut
+// run 49751462249, 2026-12-16): the cut started a minute after #4843 changed a workflow, walked back to 93e63dda, and
+// the tag push failed for lack of the workflows permission. The head then stays the candidate (smoke NOT_RUN) and the
+// next cut retries. See "Workflow files and the rc tag" in docs/operations/release-casebook/README.md.
 export const SETTLE_MAX = 8;
+export const WORKFLOWS = '.github/workflows';
 
-// Pure. commits: newest first; judge(sha) -> {result: 'PASS'|'FAIL'|'NOT_RUN', detail}.
-export async function settleCandidate({commits, judge, max = SETTLE_MAX}) {
+// Pure. commits: newest first; judge(sha) -> {result: 'PASS'|'FAIL'|'NOT_RUN', detail};
+// changesWorkflows(sha) -> true when that commit changes WORKFLOWS (or cannot be compared).
+export async function settleCandidate({commits, judge, changesWorkflows = () => false, max = SETTLE_MAX}) {
   const skipped = [];
   for (const sha of commits.slice(0, max)) {
     const verdict = await judge(sha);
     if (verdict.result === 'PASS' || verdict.result === 'FAIL') return {sha, verdict, skipped};
     skipped.push({sha, detail: verdict.detail});
+    if (await changesWorkflows(sha)) return {sha: commits[0], verdict: null, skipped, blocked: {sha, detail: verdict.detail}};
   }
   return {sha: commits[0] ?? null, verdict: null, skipped};
+}
+
+// git-backed changesWorkflows: the commit against its first parent. An unreadable comparison counts as a change, so
+// the walk stops there (fail closed) rather than risking a candidate GitHub will not tag.
+export function commitChangesWorkflows(git) {
+  return sha => {
+    try { return git('diff', '--name-only', `${sha}^1`, sha, '--', WORKFLOWS) !== ''; } catch { return true; }
+  };
 }
 
 // The newest rc tag's commit when it lies between the baseline and the head; otherwise the baseline.
@@ -44,12 +61,16 @@ export async function settledCandidate({git, baseline, head, judge, log = consol
   if (!commits.length) return head;
   let r;
   try {
-    r = await settleCandidate({commits, judge, max});
+    r = await settleCandidate({commits, judge, changesWorkflows: commitChangesWorkflows(git), max});
   } catch (error) {
     log(`    could not read CI to settle the candidate (${String(error.message).split('\n')[0]}); keeping the head`);
     return head;
   }
-  if (r.skipped.length && r.verdict) {
+  if (r.blocked) {
+    log(`    CI still running on ${r.blocked.sha.slice(0, 8)} (${r.blocked.detail}), which changes ${WORKFLOWS} (or could not be compared)`);
+    log(`    a candidate behind it would carry workflow files that differ from main's, and GitHub refuses that rc tag; ` +
+      `keeping the head ${commits[0].slice(0, 8)} (smoke will say NOT_RUN). The next cut retries.`);
+  } else if (r.skipped.length && r.verdict) {
     log(`    CI still running on ${r.skipped.length} newer commit(s): ${r.skipped.map(s => `${s.sha.slice(0, 8)} (${s.detail})`).join('; ')}`);
     log(`    candidate ${r.sha.slice(0, 8)}: the newest main commit whose CI finished (S5 ${r.verdict.result})`);
   } else if (!r.verdict) {
