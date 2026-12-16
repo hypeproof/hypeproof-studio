@@ -63,7 +63,13 @@ server and disposable emulator, then calls the existing verifier. Busy ports
 are refused; use `--port` and `--adb-port` for explicit free private ports. It rejects
 physical devices before instrumentation replaces local preview records.
 `emulator -version` needs `libpulse.so.0`; the hosted job installs `libpulse0`
-and this script fails closed when that probe fails. CI builds the APKs first.
+and this script fails closed when that probe fails. The hosted job installs the SDK packages
+through `scripts/ci/sdk-install-retry.sh`: when the only error sdkmanager reports is a package download it
+cannot open (`Error on ZipFile`), it removes sdkmanager's partial state (`.temp`, `.downloadIntermediates`)
+and retries once, with a `sdkmanager retry` warning in the log. Any other failure, another error next to
+that one, or a second failure stays red with sdkmanager's own exit status. The script lives in
+`scripts/ci/` because `studio-android-play.yml` uploads to Play on a push that touches `scripts/android-*`.
+CI builds the APKs first.
 This entrypoint builds only when those outputs are absent, and it builds before
 the emulator starts.
 Screenshots/logs go to `apps/studio-native/evidence/android/`. The detailed
