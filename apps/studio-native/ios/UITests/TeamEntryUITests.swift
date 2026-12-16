@@ -31,8 +31,7 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["feedbackRequestCount"].label, "Synthetic requests: 0")
         app.buttons["feedbackClose"].tap()
         let login = app.buttons["linkDesktop"]
-        XCTAssertTrue(login.waitForExistence(timeout: 5)); login.tap()
-        XCTAssertTrue(app.staticTexts["accountGreeting"].waitForExistence(timeout: 10))
+        XCTAssertTrue(login.waitForExistence(timeout: 5)); signInUntilGreeted(tapping: login, app)
         openFeedback()
         XCTAssertEqual(text.value as? String, "")
         text.tap(); text.typeText("Account draft 4337")
@@ -58,8 +57,7 @@ final class TeamEntryUITests: XCTestCase {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "native-feedback-synthetic-receipt-no-replay"; shot.lifetime = .keepAlways; add(shot)
         app.buttons["feedbackClose"].tap()
-        login.tap()
-        XCTAssertTrue(app.staticTexts["accountGreeting"].waitForExistence(timeout: 10)); openFeedback()
+        signInUntilGreeted(tapping: login, app); openFeedback()
         XCTAssertEqual(text.value as? String, "Account draft 4337")
     }
 
@@ -106,8 +104,7 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["currentAccountID"].exists)
         let login = app.buttons["settingsLogin"]
         XCTAssertTrue(login.waitForExistence(timeout: 5)); XCTAssertTrue(login.isEnabled)
-        login.tap()
-        XCTAssertTrue(app.staticTexts["accountGreeting"].waitForExistence(timeout: 10))
+        signInUntilGreeted(tapping: login, app)
         settings.tap()
         let account = app.staticTexts["currentAccountID"]
         XCTAssertTrue(account.waitForExistence(timeout: 5))
@@ -167,8 +164,7 @@ final class TeamEntryUITests: XCTestCase {
         continueAfterFailure = false
         let app = studioApp(); app.launchArguments = ["--native-journey"]
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
-        app.launch(); let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
-        XCTAssertTrue(app.staticTexts["accountGreeting"].waitForExistence(timeout: 10))
+        app.launch(); let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); signInUntilGreeted(tapping: login, app)
         let entry = app.buttons["accountApprovalsEntry"]; XCTAssertTrue(entry.waitForExistence(timeout: 10)); XCTAssertTrue(entry.isHittable)
         XCTAssertFalse(app.buttons["closeConversationSettings"].exists)
         entry.tap(); XCTAssertTrue(app.staticTexts["approvalChangeSummary-member-card"].waitForExistence(timeout: 10))
