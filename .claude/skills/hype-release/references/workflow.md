@@ -515,7 +515,7 @@ on the PR head and its rc candidate (the head's single parent):
 | acceptance | `unified-acceptance.json` has PASS at the candidate for every configured platform |
 | notarization | the Mac signing receipt says `Accepted` |
 | blockers | no open `release-blocker` issue in Studio, Service or Lab |
-| blackbox-kit | an `hps-blackbox-kit/1` record from `hypeproof-agent[bot]` for the candidate, with every scenario in Studio `config/release-auto.json` PASS |
+| blackbox-kit | an `hps-blackbox-kit/1` record from `hypeproof-agent[bot]` for the candidate, with every scenario in Studio `config/release-auto.json` PASS and no scenario outside that list |
 | casebook | the release casebook P0 run (`hps-blackbox-run/1`) at the head |
 | holds | no unhidden comment outside the release machinery, no changes-requested review |
 | release-deps | an `hps-release-deps/1` record from `hypeproof-agent[bot]` for the candidate with verdict PASS |
@@ -540,6 +540,10 @@ python3 scripts/release/evidence.py deps --pr <release PR url> --deps-json /tmp/
 
 Adding a required scenario (for example concept conformance) is a Studio
 `config/release-auto.json` change. Until the kit reports that scenario, the gate waits.
+The reverse also holds: when the kit gains a scenario, add it to that list in the same
+change. A record that reports a scenario the list lacks fails the gate ("black-box kit
+ran sN, which release-auto does not require"), so a new scenario cannot fall outside the
+gate unnoticed (#4883).
 Hide a handled warning comment as Resolved. Never edit a record by hand. Never post a
 record for a run that did not happen.
 

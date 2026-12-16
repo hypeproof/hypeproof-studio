@@ -11,7 +11,8 @@
 //   acceptance    unified-acceptance.json on the rc: PASS for every configured platform at the candidate
 //   notarization  the Mac signing receipt says notarization Accepted (when darwin-arm64 ships)
 //   blockers      no open `release-blocker` issue in Studio, Service or Lab (release-blockers.mjs)
-//   blackbox-kit  hps-blackbox-kit/1 result for the candidate, every required scenario PASS
+//   blackbox-kit  hps-blackbox-kit/1 result for the candidate: every required scenario PASS, and no scenario
+//                 reported that the policy does not require (FAIL: the policy must grow with the kit)
 //   casebook      every `gate: auto` P0 case of the casebook has its evidence (acceptance, kit or a run at the
 //                 head) and no P0 case FAILed at the head (casebook-gate.mjs). after-publish and human cases
 //                 do not hold it: after publication they are the "v<version> 출시 후 점검" issue (2026-11-18)
