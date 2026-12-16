@@ -2473,6 +2473,23 @@ final class StudioTendenciesTests: XCTestCase {
         return control
     }
     /// The switch is disabled while the screen is busy, and a tap then changes nothing: wait until it can be used.
+    /// Picks one segment of a segmented Picker by tapping the segment button itself, never a coordinate. On a loaded
+    /// simulator the system control has dropped a synthesized tap: nightly run 49659202758 and probe 49683590975 show the
+    /// thumb react, the selection not move, and no PATCH sent. If the segment is not selected 2 s after the tap, the
+    /// evidence is attached as "picker-tap-retry" and the segment is tapped once more; a second miss fails. Callers keep
+    /// asserting the exact PATCH list and the row label, so a double send or a wrong value still fails.
+    @MainActor private func pickSegment(_ picker: XCUIElement, _ label: String, _ app: XCUIApplication, line: UInt = #line) {
+        let segment = picker.buttons[label]
+        XCTAssertTrue(segment.waitForExistence(timeout: 10), "The picker has no segment '\(label)'.", line: line)
+        let selected = NSPredicate(format: "selected == true")
+        segment.tap()
+        if XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: selected, object: segment)], timeout: 2) == .completed { return }
+        let note = XCTAttachment(string: "segment=\(label)\ntrace=\(app.staticTexts["teamEntryTrace"].value as? String ?? "-")\n\(picker.debugDescription)")
+        note.name = "picker-tap-retry"; note.lifetime = .keepAlways; add(note)
+        segment.tap()
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: selected, object: segment)], timeout: 5), .completed,
+                       "The segment '\(label)' was not selected after a second tap.", line: line)
+    }
     @MainActor private func waitEnabled(_ element: XCUIElement, line: UInt = #line) {
         wait(element, line: line)
         let usable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
@@ -2537,13 +2554,13 @@ final class StudioTendenciesTests: XCTestCase {
         let length = app.staticTexts["tendencyRow.length"], tone = app.staticTexts["tendencyRow.tone"]
         wait(length); XCTAssertEqual(length.label, "답 길이: 짧게"); XCTAssertEqual(tone.label, "말투: 편하게")
         let lengthEdit = app.segmentedControls["tendencyEdit.length"]; wait(lengthEdit)
-        lengthEdit.buttons["길게"].tap()
+        pickSegment(lengthEdit, "길게", app)
         waitLabel(length, "답 길이: 길게")
         wait(app.staticTexts["답 길이를 고쳤어요: 길게"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long"])
         let toneEdit = app.segmentedControls["tendencyEdit.tone"]; wait(toneEdit)
         for _ in 0..<3 where !toneEdit.isHittable { app.swipeUp() }
-        toneEdit.buttons["정중하게"].tap()
+        pickSegment(toneEdit, "정중하게", app)
         waitLabel(tone, "말투: 정중하게")
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "tone:polite"])
         XCTAssertEqual(length.label, "답 길이: 길게"); XCTAssertEqual(rows(app), 3)
@@ -2560,7 +2577,7 @@ final class StudioTendenciesTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["tendencyRow.length"].label, "답 길이: 짧게")
         XCTAssertEqual(app.staticTexts["tendencyRow.tone"].label, "말투: 편하게")
         XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
-        app.segmentedControls["tendencyEdit.length"].buttons["길게"].tap()
+        pickSegment(app.segmentedControls["tendencyEdit.length"], "길게", app)
         waitLabel(app.staticTexts["tendencyRow.length"], "답 길이: 길게")
         let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
         stopSwitch(stop).tap()
