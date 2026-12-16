@@ -42,6 +42,9 @@ UI_TESTS = NATIVE / 'ios/UITests'
 WARM_UP_FILE = 'ShardWarmUpUITests.swift'
 PRODUCT_ALLOWANCE_LIMIT = 240
 ALLOWANCE_LINE = re.compile(r'[ \t]*executionTimeAllowance[ \t]*=[ \t]*(\d+)[ \t]*')
+# Swift continues an expression on the next line when that line starts with a binary operator or a member access
+# (StudioShellTests.swift uses a leading `+` that way). Prefix operators are refused too: the scan fails closed.
+CONTINUATION = re.compile(r'[ \t]*[-+*/%&|^?:.<>=!~]')
 
 
 def allowance_problems(sources):
@@ -49,7 +52,7 @@ def allowance_problems(sources):
 
     Strict and syntactic (#4876): each occurrence must be a whole line that assigns a bare integer literal. An expression,
     a named constant, a helper parameter, a comment or any other read or form is a problem, so a value this scan cannot
-    see never passes. Only the warm-up file may assign more than 240 s, and it may declare no other test case class and
+    see never passes. The next line that is neither blank nor a `//` comment must not continue the expression (G1 g178). Only the warm-up file may assign more than 240 s, and it may declare no other test case class and
     no extension. At least one assignment must exist, or the scan has gone blind.
     """
     literals, problems = [], []
@@ -65,6 +68,10 @@ def allowance_problems(sources):
                 continue
             value = int(literal.group(1))
             literals.append((name, number, value))
+            following = next((rest for rest in text[close:].splitlines() if rest.strip() and not rest.lstrip().startswith('//')),
+                             '') if close >= 0 else ''
+            if CONTINUATION.match(following):
+                problems.append(f'{name}:{number}: the next line continues the assignment: {following.strip()}')
             if value > PRODUCT_ALLOWANCE_LIMIT and name != WARM_UP_FILE:
                 problems.append(f'{name}:{number}: {value} s is above {PRODUCT_ALLOWANCE_LIMIT} s outside the warm-up case')
         if name == WARM_UP_FILE:
@@ -230,6 +237,14 @@ class AllowanceScan(unittest.TestCase):
             with self.subTest(line=line):
                 _, problems = self.problems(f'    func testA() {{\n        {line}\n    }}\n')
                 self.assertEqual(problems, [f'{self.PRODUCT}:3: not a bare integer literal assignment: {line}'])
+
+    def test_a_continuation_on_a_later_line_fails(self):
+        for after in ('            + 60', '\n        // slower hosts\n            * 2', '            .advanced(by: 60)',
+                      '            ?? 300', '            /* note */ + 60'):
+            with self.subTest(after=after):
+                literals, problems = self.problems(f'    func testA() {{\n        executionTimeAllowance = 240\n{after}\n    }}\n')
+                self.assertIn((self.PRODUCT, 3, 240), literals)
+                self.assertEqual(problems, [f'{self.PRODUCT}:3: the next line continues the assignment: {after.split(chr(10))[-1].strip()}'])
 
     def test_the_warm_up_file_may_hold_its_case_alone(self):
         for extra in ('final class SlowProductTests: XCTestCase {\n    func testB() {\n        executionTimeAllowance = 300\n    }\n}\n',
