@@ -35,16 +35,15 @@ final class ShardWarmUpUITests: XCTestCase {
     /// fixture off, and the app would start against the real server and the real Keychain.
     static let appScenario = "first-answer"
 
-    /// The case's execution time allowance. Environment preparation never fails, but `app.launch()` blocks: on
+    /// Its execution time allowance is 480 s. Environment preparation never fails, but `app.launch()` blocks: on
     /// 2026-12-16 three warm-up launches hung for more than 135 s on capacity-constrained hosts (mobile run
     /// 49763148853 attempts 3 and 4, nightly 49774574634 attempt 2), and the default 180 s allowance failed the case
     /// before the launch failure could surface inside its XCTExpectFailure. Every product case after the restart
     /// passed in two of the three. 480 s lets the hung launch end as the expected failure it is. ios-verify.sh raises
-    /// xcodebuild's maximum to this value; no product case sets an allowance above 240 s (test_ios_ui_shards.py).
-    static let allowance: TimeInterval = 480
-
+    /// xcodebuild's maximum to 480 s. The value stays a bare literal: test_ios_ui_shards.py reads every allowance in
+    /// the UI tests syntactically, and only this case may exceed 240 s.
     @MainActor func testWarmUpSystemKeyboardAndAccessibility() {
-        executionTimeAllowance = Self.allowance
+        executionTimeAllowance = 480
         let start = Date()
         var steps: [[String: Any]] = []
         var stoppedAt: String?
