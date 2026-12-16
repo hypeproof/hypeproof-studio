@@ -3,8 +3,10 @@
 // same runs and jobs with S5's own functions (s5-candidate-ci.mjs: readNightly, latestNightlyWithRunner, nightlyStale)
 // and prints one JSON line for apps/studio-native/scripts/nightly-stale-alert.py, which tells #alerts. It keeps no state.
 //
-// Exit 0 with the verdicts on stdout; exit 1 with ::error:: when a run list cannot be read or S5 cannot tell which run
-// ended last, so the alert step never runs on a guess.
+// Exit 0 with the verdicts on stdout; exit 1 with ::error:: when a run list cannot be read, S5 cannot tell which run
+// ended last, or a run's job list cannot be read (review g172), so the alert step never runs on a guess. S5 counts a run
+// whose jobs it cannot read as it concluded; for a cut that is fail-closed (jobs are read only for a run that is not
+// green, so it stays red), but here it would read as "ran tests recently", so it is unreadable instead.
 //
 //   GH_TOKEN=<token with actions: read> GITHUB_REPOSITORY=<owner/repo> node scripts/release/nightly-stale.mjs
 // GitHub reads per run: one run listing per nightly workflow, and job reads only for runs that are not green, at most
@@ -12,11 +14,27 @@
 import {fileURLToPath} from 'node:url';
 import {NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS, latestNightlyWithRunner, nightlyStale, readNightly, readNightlyJobs} from './smoke/checks/s5-candidate-ci.mjs';
 
+// A job list that proves something either way: jobs that each carry an integer run_attempt and a label list, as
+// readNightlyJobs gives them. null (an API error or an incomplete page), a thrown read or anything else is unreadable.
+export const jobsReadable = jobs => Array.isArray(jobs) && jobs.length > 0 &&
+  jobs.every(j => Number.isInteger(j?.run_attempt) && Array.isArray(j?.labels));
+
 export function staleVerdicts({repo, now = Date.now(), nightly = readNightly, nightlyJobs = readNightlyJobs}) {
-  return NIGHTLY_WORKFLOWS.map(workflow => ({
-    workflow, maxAgeH: NIGHTLY_MAX_AGE_H,
-    ...nightlyStale(workflow, latestNightlyWithRunner(nightly(repo, workflow), run => nightlyJobs(repo, run)), now),
-  }));
+  return NIGHTLY_WORKFLOWS.map(workflow => {
+    const unread = [];
+    const jobsOf = run => {
+      let jobs = null;
+      try { jobs = nightlyJobs(repo, run); } catch { jobs = null; }
+      if (!jobsReadable(jobs)) unread.push(run?.url ?? 'a run without a URL');
+      return jobs;
+    };
+    const verdict = nightlyStale(workflow, latestNightlyWithRunner(nightly(repo, workflow), jobsOf), now);
+    if (unread.length && verdict.state !== 'unreadable') {
+      return {workflow, maxAgeH: NIGHTLY_MAX_AGE_H, state: 'unreadable', lastTested: null,
+        detail: `${workflow}: the jobs of ${unread.join(', ')} could not be read, so whether the nightly ran tests is unknown`};
+    }
+    return {workflow, maxAgeH: NIGHTLY_MAX_AGE_H, ...verdict};
+  });
 }
 
 // {code, out, err}: out is the JSON line for the alert step; err the ::error:: line.

@@ -11,9 +11,9 @@ import {classify, howToCheck, managerCheckOf, parseTitle, render, smokeOf} from 
 import s1 from '../smoke/checks/s1-service-health.mjs';
 import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
-import s5, {candidateNoRunner, combine, judge, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_MERGE_JOB, NIGHTLY_WORKFLOWS,
+import s5, {candidateNoRunner, combine, judge, RELEASE_MACHINERY, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_MERGE_JOB, NIGHTLY_WORKFLOWS,
   nightlyStale, noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
-import {run as staleRun, staleVerdicts} from '../nightly-stale.mjs';
+import {jobsReadable, run as staleRun, staleVerdicts} from '../nightly-stale.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
 import {commitChangesWorkflows, commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
@@ -195,6 +195,23 @@ test('S5 leaves out the release machinery own workflows (release-auto stopped rc
   assert.equal(judge([ci, run(undefined, 'auto', 'failure', 405)]).result, 'FAIL');
   // only machinery left: nothing tested the candidate
   assert.equal(judge([run('.github/workflows/release-auto.yml', 'auto', 'success', 500)]).result, 'NOT_RUN');
+});
+
+test('S5 leaves out the nightly staleness alert: a failed #alerts post on main\'s head never stops a cut (review g172)', () => {
+  const run = (workflowPath, name, conclusion, id, event = 'schedule') => ({id, workflowId: id, runNumber: 1, runAttempt: 1, name,
+    status: 'completed', conclusion, event, workflowPath, url: `https://github.com/o/r/actions/runs/${id}/job/1`});
+  const ci = run('.github/workflows/studio-pr-ci.yml', 'extension / smoke', 'success', 100, 'push');
+  const alertJob = 'Tell #alerts when the iOS nightly has not run tests';
+  assert.equal(judge([ci, run('.github/workflows/studio-native-nightly-stale.yml', alertJob, 'failure', 200)]).result, 'PASS');
+  assert.equal(judge([ci, run('.github/workflows/studio-native-nightly-stale.yml', alertJob, 'failure', 201, 'workflow_dispatch')]).result, 'PASS');
+  assert.ok(RELEASE_MACHINERY.has('studio-native-nightly-stale.yml'));
+  // the job name is the workflow's own, and the workflow exists under that file name
+  const text = fs.readFileSync(new URL('../../../.github/workflows/studio-native-nightly-stale.yml', import.meta.url), 'utf8');
+  assert.ok(text.includes(`    name: ${alertJob}\n`));
+  // negative controls: the nightly itself still counts, and so does a look-alike file
+  assert.equal(judge([ci, run('.github/workflows/studio-native-mobile-nightly.yml', 'iOS nightly set', 'failure', 300)]).result, 'FAIL');
+  assert.equal(judge([ci, run('.github/workflows/studio-native-nightly-stale.yml.bak', alertJob, 'failure', 301)]).result, 'FAIL');
+  assert.equal(judge([ci, run('elsewhere/studio-native-nightly-stale.yml', alertJob, 'failure', 302)]).result, 'FAIL');
 });
 
 test('S3 and S4 are NOT_RUN without their scoped credential, even with the admin password', async () => {
@@ -968,5 +985,45 @@ test('nightly staleness: the workflow runs once a day, reads only, and gives the
   assert.equal(text.split(hook).length, 2, 'the webhook only for the scheduled run on main');
   assert.equal(text.match(/secrets\./g).length, 1);
   assert.ok(read('studio-native-mobile-nightly.yml').includes(hook), 'the same secret as the nightly\'s failure post');
+});
+
+test('nightly staleness: a job list that cannot be read is unreadable, never fresh (review g172)', t => {
+  const w = 'studio-native-mobile-nightly.yml';
+  const env = {GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio'};
+  // the g172 case: the latest run failed 2 h ago and its jobs cannot be read; the last tested run ended 50 h ago
+  for (const [why, jobsOf] of [
+    ['an API error', () => { throw new Error('HTTP 502'); }],
+    ['an incomplete page (readNightlyJobs gives null)', () => null],
+    ['no job', () => []],
+    ['a job without an attempt', () => NO_RUNNER_JOBS.map(({run_attempt, ...j}) => j)],
+    ['a job without labels', () => NO_RUNNER_JOBS.map(({labels, ...j}) => j)],
+    ['not a list', () => ({jobs: NO_RUNNER_JOBS})],
+  ]) {
+    const r = staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: jobsOf});
+    assert.deepEqual([r.code, r.out], [1, ''], why);
+    assert.equal(r.err, `::error::${w}: the jobs of https://x/runs/3 could not be read, so whether the nightly ran tests is unknown. ` +
+      'Nothing is posted to #alerts.', why);
+  }
+  // one read further back: run 3 got no runner, run 2's jobs cannot be read
+  const later = staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: (repo, run) => (run.id === 3 ? NO_RUNNER_JOBS : null)});
+  assert.equal(later.code, 1);
+  assert.match(later.err, /the jobs of https:\/\/x\/runs\/2 could not be read/);
+  // S5 itself stays fail-closed on the same reads: it counts the run as concluded, and that run is red
+  assert.equal(judgeNightly(w, latestNightlyWithRunner(STALE_ROWS, () => null), NOW).result, 'FAIL');
+  assert.equal(judgeNightly(w, latestNightlyWithRunner(STALE_ROWS, () => { throw new Error('HTTP 502'); }), NOW).result, 'FAIL');
+  // positive controls: readable lists still decide either way
+  assert.equal(JSON.parse(staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: () => NO_RUNNER_JOBS}).out)[0].state, 'stale');
+  assert.equal(JSON.parse(staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: () => G170_JOBS}).out)[0].state, 'fresh');
+  assert.equal(jobsReadable(NO_RUNNER_JOBS), true);
+  assert.equal(jobsReadable([null]), false);
+  // end to end: the fake gh gives an incomplete page for run 3
+  fakeGh(t, {
+    'actions/workflows/studio-native-mobile-nightly.yml/runs': JSON.stringify(STALE_ROWS.map(r => ({...r, updatedAt: new Date(Date.now() - (NOW - Date.parse(r.updatedAt))).toISOString()}))),
+    'actions/runs/3/jobs': JSON.stringify({total: 101, jobs: NO_RUNNER_RAW}),
+  });
+  const script = new URL('../nightly-stale.mjs', import.meta.url).pathname;
+  assert.throws(() => execFileSync(process.execPath, [script], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: {...process.env, GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio'}}),
+  e => e.status === 1 && e.stdout === '' && /^::error::.*the jobs of https:\/\/x\/runs\/3 could not be read/.test(e.stderr));
 });
 
