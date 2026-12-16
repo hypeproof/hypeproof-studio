@@ -106,6 +106,25 @@ class PlanContracts(unittest.TestCase):
         self.assertEqual(regular[-1]['xcodebuild_arguments'],
                          ['-skip-testing:' + c for row in regular[:-1] for c in row['cases']] + ['-skip-testing:' + VOICE])
 
+    def test_only_the_warm_up_case_may_exceed_a_240_s_allowance(self):
+        # ios-verify.sh's xcodebuild maximum is 480 s for the warm-up case alone (2026-12-16). A product case that
+        # sets more than 240 s would be loosened by that raise without review.
+        allowances = {}
+        for source in sorted((NATIVE / 'ios/UITests').glob('*.swift')):
+            text = source.read_text()
+            for value in re.findall(r'executionTimeAllowance\s*=\s*(\d+)', text):
+                allowances.setdefault(source.name, []).append(int(value))
+            constant = re.search(r'static let allowance: TimeInterval = (\d+)', text)
+            if constant and 'executionTimeAllowance = Self.allowance' in text:
+                allowances.setdefault(source.name, []).append(int(constant.group(1)))
+        warm_up = allowances.pop('ShardWarmUpUITests.swift', [])
+        self.assertEqual(warm_up, [480])
+        self.assertTrue(allowances, 'the scan must still see the product cases that set an allowance')
+        self.assertTrue(all(v <= 240 for values in allowances.values() for v in values), allowances)
+        verify = (NATIVE / 'scripts/ios-verify.sh').read_text()
+        self.assertIn('-maximum-test-execution-time-allowance 480)', verify)
+        self.assertIn('-default-test-execution-time-allowance 180 ', verify)
+
     def test_build_plans_the_voice_case_and_a_dedicated_case_must_be_declared(self):
         script = (NATIVE / 'scripts/ios-verify.sh').read_text()
         self.assertEqual(re.findall(r'--dedicated (\S+)', script), [VOICE])
@@ -603,7 +622,7 @@ class ShardShell(unittest.TestCase):
         args = next(c['args'] for c in commands if c['command'] == 'xcodebuild' and 'test-without-building' in c['args'])
         self.assertEqual([a for a in args if a.startswith('-only-testing:') or a.startswith('-skip-testing:')],
                          plan['shards'][0]['xcodebuild_arguments'])
-        for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '240')):
+        for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '480')):
             self.assertEqual(args[args.index(flag) + 1], value)
         spawn = [c['args'] for c in commands if c['args'][:2] == ['simctl', 'spawn']]
         self.assertEqual([a[3:5] for a in spawn], [['launchctl', 'list'], ['log', 'show']], spawn)
@@ -628,7 +647,7 @@ class ShardShell(unittest.TestCase):
         self.assertEqual([a for a in args if a.startswith('-only-testing:') or a.startswith('-skip-testing:')],
                          ['-only-testing:HPStudioUITests/AlphaTests/testD'])
         # The same per-test limits as every shard.
-        for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '240')):
+        for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '480')):
             self.assertEqual(args[args.index(flag) + 1], value)
         rows = [json.loads(line) for line in (evidence / 'simulator-steps.jsonl').read_text().splitlines()]
         order = [(r['step'], r['command']) for r in rows if r['step'] != 'test' and r['command'] != 'observe']
