@@ -2631,9 +2631,10 @@ extension XCTestCase {
     /// So one limit, `signInGreetingLimit`, serves every caller. A pass attaches "sign-in-elapsed" (milliseconds from the
     /// tap to the greeting), so a real slowdown shows as a trend before it fails (#4873). A failure attaches
     /// "sign-in-wait-failure-screen" and "sign-in-wait-failure-full-trace" (the full live `nativeJourneyTrace`, whose
-    /// `sign_in_timing` marks name the step that was slow) and names the marks in its message.
+    /// `sign_in_timing` marks name the step that was slow) and names the marks in its message, at the caller's file
+    /// and line (probe 49792708620 first reported a TeamEntryUITests line against this file).
     @MainActor
-    func signInUntilGreeted(tapping login: XCUIElement, _ app: XCUIApplication, line: UInt = #line) {
+    func signInUntilGreeted(tapping login: XCUIElement, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let start = Date()
         login.tap()
         let greeted = app.staticTexts["accountGreeting"].waitForExistence(timeout: signInGreetingLimit)
@@ -2651,7 +2652,7 @@ extension XCTestCase {
         let trace = XCTAttachment(string: "elapsed_ms=\(elapsed)\n\(text)")
         trace.name = "sign-in-wait-failure-full-trace"; trace.lifetime = .keepAlways; add(trace)
         XCTFail("accountGreeting did not appear \(elapsed) ms after the sign-in tap (limit \(Int(signInGreetingLimit)) s); " +
-                "sign-in marks: \(signInMarks(text))", line: line)
+                "sign-in marks: \(signInMarks(text))", file: file, line: line)
     }
 }
 
