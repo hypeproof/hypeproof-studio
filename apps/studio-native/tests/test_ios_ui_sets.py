@@ -805,6 +805,32 @@ class NightlyNoRunner(unittest.TestCase):
             with self.subTest(why=why):
                 self.assertFalse(issue.no_runner(jobs))
 
+    def test_a_job_list_that_is_not_readable_is_never_no_runner(self):
+        """Review g173: without its labels a macOS job cannot be told from the merge job, so the run stays red."""
+        def drop(i, key):
+            return [{k: v for k, v in job.items() if k != key} if n == i else job for n, job in enumerate(NO_RUNNER_JOBS)]
+        ran_green = [{**mac_ok('iOS build (nightly set)'), 'labels': None}, {**NO_RUNNER_JOBS[0], 'name': 'iOS UI nightly shard 1'},
+                     NO_RUNNER_JOBS[1]]
+        for jobs, why in ((drop(1, 'labels'), 'g173: the failed merge job without labels'),
+                          (drop(0, 'labels'), 'the cancelled macOS build without labels'),
+                          (drop(2, 'labels'), 'a skipped macOS shard without labels'),
+                          (ran_green, 'a macOS build that ran, with its labels missing'),
+                          ([{**NO_RUNNER_JOBS[0], 'labels': 'xcode-27'}] + NO_RUNNER_JOBS[1:], 'labels as text'),
+                          ([{**NO_RUNNER_JOBS[0], 'labels': None}] + NO_RUNNER_JOBS[1:], 'null labels'),
+                          (NO_RUNNER_JOBS + [None], 'a job that is not an object'),
+                          (tuple(NO_RUNNER_JOBS), 'not a list')):
+            with self.subTest(why=why):
+                self.assertFalse(issue.jobs_readable(jobs))
+                self.assertFalse(issue.no_runner(jobs))
+        self.assertTrue(issue.jobs_readable(NO_RUNNER_JOBS))
+        self.assertTrue(issue.no_runner(NO_RUNNER_JOBS))
+        # end to end: the g173 run is recorded as a test failure and #alerts is told
+        fake = FakeIssues([[]], jobs=drop(1, 'labels'))
+        rc, posted, out = self.run_main(fake)
+        self.assertEqual((rc, len(posted)), (0, 1))
+        self.assertEqual([c[1] for c in fake.calls if c[0] == 'POST'], ['/repos/hypeproof/hypeproof-studio/issues'])
+        self.assertNotIn('The nightly did not run', out)
+
     def test_the_merge_job_named_in_the_rule_is_the_nightly_workflows_linux_merge_job(self):
         text = NIGHTLY_WORKFLOW.read_text()
         found = re.search(r'^  ios:\n    name: (.+)\n(?:    .*\n)*?    runs-on: (\S+)$', text, re.M)

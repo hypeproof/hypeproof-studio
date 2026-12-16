@@ -119,25 +119,33 @@ def no_runner_attempt(jobs):
     """One attempt tested nothing for want of a macOS runner: at least one macOS job never started, every macOS job
     never started or was skipped (none got a runner), and every other failure is the merge job's, which then had
     nothing to merge. A job still running has no conclusion and is not a failure."""
-    mac = [job for job in jobs if MAC_LABEL in (job.get('labels') or [])]
+    mac = [job for job in jobs if MAC_LABEL in job['labels']]
     other_red = [job for job in jobs if job not in mac and job.get('conclusion') not in (None, 'success', 'skipped', 'neutral')]
     return (any(never_started(job) for job in mac)
             and all(never_started(job) or job.get('conclusion') == 'skipped' for job in mac)
             and all(job.get('name') == MERGE_JOB for job in other_red))
 
 
+def jobs_readable(jobs):
+    """A job list that proves something either way: a non-empty list of jobs that each carry an integer run_attempt and
+    a label list (reviews g172, g173). Without its labels a macOS job cannot be told from the merge job.
+    s5-candidate-ci.mjs (jobsReadable) applies the same rule."""
+    return (isinstance(jobs, list) and bool(jobs)
+            and all(isinstance(job, dict) and isinstance(job.get('run_attempt'), int)
+                    and not isinstance(job.get('run_attempt'), bool) and isinstance(job.get('labels'), list) for job in jobs))
+
+
 def no_runner(jobs):
-    """True when every attempt of the run proves on its own that it tested nothing for want of a macOS runner (review
-    g170): a no-runner rerun never hides an earlier attempt's red, whether a test failed or only the merge did. A job
-    without a numeric run_attempt, or no job at all, proves nothing. s5-candidate-ci.mjs (noRunner) applies the same
-    rule."""
+    """True when the list is readable and every attempt of the run proves on its own that it tested nothing for want of a
+    macOS runner (review g170): a no-runner rerun never hides an earlier attempt's red, whether a test failed or only the
+    merge did. A list that is not readable proves nothing, so the run is a test failure. s5-candidate-ci.mjs (noRunner)
+    applies the same rule."""
+    if not jobs_readable(jobs):
+        return False
     attempts = {}
     for job in jobs:
-        attempt = job.get('run_attempt') if isinstance(job, dict) else None
-        if not isinstance(attempt, int) or isinstance(attempt, bool):
-            return False
-        attempts.setdefault(attempt, []).append(job)
-    return bool(attempts) and all(no_runner_attempt(group) for group in attempts.values())
+        attempts.setdefault(job['run_attempt'], []).append(job)
+    return all(no_runner_attempt(group) for group in attempts.values())
 
 
 def warn_no_runner(jobs):

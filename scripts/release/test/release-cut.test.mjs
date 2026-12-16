@@ -11,8 +11,9 @@ import {classify, howToCheck, managerCheckOf, parseTitle, render, smokeOf} from 
 import s1 from '../smoke/checks/s1-service-health.mjs';
 import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
-import s5, {candidateNoRunner, combine, judge, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_MERGE_JOB, NIGHTLY_WORKFLOWS,
-  noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
+import s5, {candidateNoRunner, combine, judge, RELEASE_MACHINERY, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_MERGE_JOB, NIGHTLY_WORKFLOWS,
+  jobsReadable, nightlyStale, noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
+import {run as staleRun, staleVerdicts} from '../nightly-stale.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
 import {commitChangesWorkflows, commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
@@ -194,6 +195,23 @@ test('S5 leaves out the release machinery own workflows (release-auto stopped rc
   assert.equal(judge([ci, run(undefined, 'auto', 'failure', 405)]).result, 'FAIL');
   // only machinery left: nothing tested the candidate
   assert.equal(judge([run('.github/workflows/release-auto.yml', 'auto', 'success', 500)]).result, 'NOT_RUN');
+});
+
+test('S5 leaves out the nightly staleness alert: a failed #alerts post on main\'s head never stops a cut (review g172)', () => {
+  const run = (workflowPath, name, conclusion, id, event = 'schedule') => ({id, workflowId: id, runNumber: 1, runAttempt: 1, name,
+    status: 'completed', conclusion, event, workflowPath, url: `https://github.com/o/r/actions/runs/${id}/job/1`});
+  const ci = run('.github/workflows/studio-pr-ci.yml', 'extension / smoke', 'success', 100, 'push');
+  const alertJob = 'Tell #alerts when the iOS nightly has not run tests';
+  assert.equal(judge([ci, run('.github/workflows/studio-native-nightly-stale.yml', alertJob, 'failure', 200)]).result, 'PASS');
+  assert.equal(judge([ci, run('.github/workflows/studio-native-nightly-stale.yml', alertJob, 'failure', 201, 'workflow_dispatch')]).result, 'PASS');
+  assert.ok(RELEASE_MACHINERY.has('studio-native-nightly-stale.yml'));
+  // the job name is the workflow's own, and the workflow exists under that file name
+  const text = fs.readFileSync(new URL('../../../.github/workflows/studio-native-nightly-stale.yml', import.meta.url), 'utf8');
+  assert.ok(text.includes(`    name: ${alertJob}\n`));
+  // negative controls: the nightly itself still counts, and so does a look-alike file
+  assert.equal(judge([ci, run('.github/workflows/studio-native-mobile-nightly.yml', 'iOS nightly set', 'failure', 300)]).result, 'FAIL');
+  assert.equal(judge([ci, run('.github/workflows/studio-native-nightly-stale.yml.bak', alertJob, 'failure', 301)]).result, 'FAIL');
+  assert.equal(judge([ci, run('elsewhere/studio-native-nightly-stale.yml', alertJob, 'failure', 302)]).result, 'FAIL');
 });
 
 test('S3 and S4 are NOT_RUN without their scoped credential, even with the admin password', async () => {
@@ -559,6 +577,32 @@ test('S5 candidate: a nightly run on the candidate that never got a macOS runner
   const capped = candidateNoRunner(four, run => { counted.push(run.id); return NO_RUNNER_JOBS; });
   assert.deepEqual(counted, ['504', '503', '502']);
   assert.equal(judge(four, undefined, undefined, capped).result, 'FAIL');
+});
+
+test('S5 nightly: a job list that is not readable is never no-runner, so the run stays red (review g173)', () => {
+  const w = 'studio-native-mobile-nightly.yml';
+  const drop = (jobs, i, key) => jobs.map((j, k) => (k === i ? Object.fromEntries(Object.entries(j).filter(([f]) => f !== key)) : j));
+  // g173: the failed merge job without its labels; the cancelled build still looked like no runner, the merge passed by name
+  const g173 = drop(NO_RUNNER_JOBS, 1, 'labels');
+  assert.equal(noRunner(g173), false);
+  const green = {...nightlyRun('success', 20), id: 2, url: 'https://x/runs/2'};
+  const red = {...nightlyRun('failure', 1), id: 9, url: 'https://x/runs/9'};
+  const verdict = judgeNightly(w, latestNightlyWithRunner([green, red], () => g173), NOW);
+  assert.equal(verdict.result, 'FAIL', 'the 20 h old green run is not accepted');
+  assert.match(verdict.detail, /red on main \(failure\): https:\/\/x\/runs\/9 /);
+  assert.equal(candidateNoRunner([onCandidate('iOS nightly set', 'failure', 222)], () => g173).size, 0);
+  // a macOS job without labels: the build, or a skipped shard
+  assert.equal(noRunner(drop(NO_RUNNER_JOBS, 0, 'labels')), false);
+  assert.equal(noRunner(drop(NO_RUNNER_JOBS, 2, 'labels')), false);
+  // a build that ran green with its labels missing would otherwise not count as a macOS job at all
+  const ranGreen = [{name: 'iOS build (nightly set)', status: 'completed', conclusion: 'success', runner_name: 'mac-1', run_attempt: 1, steps: 8},
+    {...NO_RUNNER_JOBS[0], name: 'iOS UI nightly shard 1'}, NO_RUNNER_JOBS[1]];
+  assert.equal(noRunner(ranGreen), false);
+  for (const labels of [null, 'xcode-27', {0: 'xcode-27'}]) assert.equal(noRunner(NO_RUNNER_JOBS.map((j, k) => (k === 0 ? {...j, labels} : j))), false, String(labels));
+  // positive controls: the same lists with every field are read as before
+  assert.equal(jobsReadable(NO_RUNNER_JOBS), true);
+  assert.equal(noRunner(NO_RUNNER_JOBS), true);
+  assert.deepEqual([jobsReadable(null), jobsReadable([]), jobsReadable([null]), jobsReadable(g173)], [false, false, false, false]);
 });
 
 test('S5 candidate: the g170 run on the candidate stays red (review g170)', () => {
@@ -1065,3 +1109,137 @@ test('commitChangesWorkflows: compares a commit with its first parent; an unread
     fs.rmSync(dir, {recursive: true, force: true});
   }
 });
+
+// #4868: once a day, S5's own question: did a nightly on main run tests within 36 h?
+test('nightly staleness: S5 reads it and says stale only when no run S5 judges ended within 36 h (#4868)', () => {
+  const w = 'studio-native-mobile-nightly.yml';
+  const cases = [
+    [nightlyRun('success', 5), 'fresh'],
+    [nightlyRun('failure', 5), 'fresh'], // red within 36 h: the nightly's own failure report tells #alerts
+    [nightlyRun('success', NIGHTLY_MAX_AGE_H), 'fresh'],
+    [{...nightlyRun('success', 0), updatedAt: new Date(NOW - NIGHTLY_MAX_AGE_H * 3600 * 1000 - 1).toISOString()}, 'stale'],
+    [nightlyRun('failure', 50), 'stale'],
+    [null, 'stale'],
+    [{noRunnerOnly: ['https://x/runs/1']}, 'stale'],
+    [{tooMany: ['https://x/runs/1', 'https://x/runs/2', 'https://x/runs/3']}, 'stale'],
+    [{unreadable: ['https://x/runs/1']}, 'unreadable'],
+  ];
+  for (const [latest, state] of cases) {
+    const v = nightlyStale(w, latest, NOW);
+    assert.equal(v.state, state, JSON.stringify(latest));
+    assert.equal(v.detail, judgeNightly(w, latest, NOW).detail, 'the detail is S5\'s own');
+    if (judgeNightly(w, latest, NOW).result === 'PASS') assert.equal(v.state, 'fresh', 'S5 green is never stale');
+  }
+  assert.deepEqual(nightlyStale(w, nightlyRun('failure', 50), NOW).lastTested,
+    {url: 'https://github.com/hypeproof/hypeproof-studio/actions/runs/77', endedAt: nightlyRun('failure', 50).updatedAt, conclusion: 'failure'});
+  assert.equal(nightlyStale(w, null, NOW).lastTested, null);
+  assert.equal(nightlyStale(w, {...nightlyRun('success', 1), updatedAt: 'soon'}, NOW).state, 'unreadable');
+});
+
+const STALE_ROWS = [
+  {id: 3, url: 'https://x/runs/3', conclusion: 'failure', updatedAt: new Date(NOW - 2 * 3600e3).toISOString(), headSha: 'c'},
+  {id: 2, url: 'https://x/runs/2', conclusion: 'failure', updatedAt: new Date(NOW - 26 * 3600e3).toISOString(), headSha: 'b'},
+  {id: 1, url: 'https://x/runs/1', conclusion: 'success', updatedAt: new Date(NOW - 50 * 3600e3).toISOString(), headSha: 'a'},
+];
+
+test('nightly staleness: the verdict reads the runs and jobs as S5 does, and a read it cannot make fails (#4868)', () => {
+  const reads = [];
+  const jobsOf = (repo, run) => { reads.push(run.id); return NO_RUNNER_JOBS; };
+  const env = {GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio'};
+  const stale = staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: jobsOf});
+  assert.equal(stale.code, 0);
+  assert.deepEqual(JSON.parse(stale.out), [{workflow: 'studio-native-mobile-nightly.yml', maxAgeH: 36, state: 'stale',
+    detail: judgeNightly('studio-native-mobile-nightly.yml', latestNightlyWithRunner(STALE_ROWS, () => NO_RUNNER_JOBS), NOW).detail,
+    lastTested: {url: 'https://x/runs/1', endedAt: STALE_ROWS[2].updatedAt, conclusion: 'success'}}]);
+  assert.deepEqual(reads, [3, 2], 'jobs are read only for runs that are not green, newest first');
+  // one of the two runs got a runner and failed: it ended 2 h ago, so the nightly ran tests
+  const fresh = staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: (repo, run) => run.id === 3 ? NO_RUNNER_JOBS : G170_JOBS});
+  assert.equal(JSON.parse(fresh.out)[0].state, 'fresh');
+  // the cap is S5's: after three runs in a row with no runner, S5 reads no further
+  const four = [...[7, 6, 5, 4].map(id => ({...STALE_ROWS[0], id, url: `https://x/runs/${id}`})), STALE_ROWS[2]];
+  const capped = staleRun({env, now: NOW, nightly: () => four, nightlyJobs: () => NO_RUNNER_JOBS});
+  assert.equal(JSON.parse(capped.out)[0].state, 'stale');
+  assert.equal(JSON.parse(capped.out)[0].lastTested, null);
+  assert.deepEqual(staleVerdicts({repo: 'r/r', now: NOW, nightly: () => [], nightlyJobs: () => null}).map(v => v.state), ['stale']);
+  // failures never become a verdict
+  const unreadable = staleRun({env, now: NOW, nightly: () => [{...STALE_ROWS[0], updatedAt: undefined}], nightlyJobs: jobsOf});
+  assert.deepEqual([unreadable.code, unreadable.out], [1, '']);
+  assert.match(unreadable.err, /^::error::.*cannot tell which run on main finished last.*Nothing is posted to #alerts\.$/);
+  const thrown = staleRun({env, now: NOW, nightly: () => { throw new Error('HTTP 502'); }, nightlyJobs: jobsOf});
+  assert.deepEqual([thrown.code, thrown.out, thrown.err], [1, '', '::error::The nightly runs on main could not be read (Error); nothing is posted to #alerts.']);
+  for (const repo of [undefined, '', 'hypeproof', 'a/b/c', 'a b/c']) {
+    assert.equal(staleRun({env: {GITHUB_REPOSITORY: repo}, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: jobsOf}).code, 1);
+  }
+});
+
+test('nightly staleness: the script reads the nightly through gh and prints one JSON line (#4868)', t => {
+  const calls = fakeGh(t, {
+    'actions/workflows/studio-native-mobile-nightly.yml/runs': JSON.stringify(STALE_ROWS.map(r => ({...r, updatedAt: new Date(Date.now() - (NOW - Date.parse(r.updatedAt))).toISOString()}))),
+    'actions/runs/3/jobs': JSON.stringify({total: 4, jobs: NO_RUNNER_RAW}),
+    'actions/runs/2/jobs': JSON.stringify({total: 4, jobs: NO_RUNNER_RAW}),
+  });
+  const script = new URL('../nightly-stale.mjs', import.meta.url).pathname;
+  const out = execFileSync(process.execPath, [script], {encoding: 'utf8', env: {...process.env, GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio'}});
+  const [verdict] = JSON.parse(out);
+  assert.deepEqual([verdict.state, verdict.lastTested.url, out.trim().split('\n').length], ['stale', 'https://x/runs/1', 1]);
+  assert.ok(calls().some(args => args.some(a => a.includes(`actions/workflows/studio-native-mobile-nightly.yml/runs?branch=main&status=completed&per_page=${NIGHTLY_LIST}`))));
+  assert.deepEqual(calls().filter(args => args.some(a => /actions\/runs\/[0-9]+\/jobs/.test(a))).length, 2);
+});
+
+test('nightly staleness: the workflow runs once a day, reads only, and gives the webhook only to the scheduled run on main (#4868)', () => {
+  const read = name => fs.readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), 'utf8');
+  const text = read('studio-native-nightly-stale.yml');
+  assert.deepEqual(text.match(/- cron: '([^']+)'/g), ["- cron: '47 0 * * *'"], 'one schedule, once a day');
+  assert.match(text, /\n  workflow_dispatch:\n/);
+  assert.match(text, /\npermissions:\n  contents: read\n/);
+  assert.match(text, /\n    permissions:\n      # [^\n]+\n      actions: read\n      contents: read\n    steps:/);
+  assert.doesNotMatch(text, /issues: write|write-all|pull-requests:/);
+  assert.match(text, /timeout-minutes: 5\n/);
+  assert.match(text, /run: node scripts\/release\/nightly-stale\.mjs > "\$RUNNER_TEMP\/nightly-stale\.json"\n/);
+  assert.match(text, /run: python3 apps\/studio-native\/scripts\/nightly-stale-alert\.py --verdict "\$RUNNER_TEMP\/nightly-stale\.json"\n/);
+  const hook = "ALERTS_WEBHOOK: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.DISCORD_WEBHOOK_ALERTS || '' }}";
+  assert.equal(text.split(hook).length, 2, 'the webhook only for the scheduled run on main');
+  assert.equal(text.match(/secrets\./g).length, 1);
+  assert.ok(read('studio-native-mobile-nightly.yml').includes(hook), 'the same secret as the nightly\'s failure post');
+});
+
+test('nightly staleness: a job list that cannot be read is unreadable, never fresh (review g172)', t => {
+  const w = 'studio-native-mobile-nightly.yml';
+  const env = {GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio'};
+  // the g172 case: the latest run failed 2 h ago and its jobs cannot be read; the last tested run ended 50 h ago
+  for (const [why, jobsOf] of [
+    ['an API error', () => { throw new Error('HTTP 502'); }],
+    ['an incomplete page (readNightlyJobs gives null)', () => null],
+    ['no job', () => []],
+    ['a job without an attempt', () => NO_RUNNER_JOBS.map(({run_attempt, ...j}) => j)],
+    ['a job without labels', () => NO_RUNNER_JOBS.map(({labels, ...j}) => j)],
+    ['not a list', () => ({jobs: NO_RUNNER_JOBS})],
+  ]) {
+    const r = staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: jobsOf});
+    assert.deepEqual([r.code, r.out], [1, ''], why);
+    assert.equal(r.err, `::error::${w}: the jobs of https://x/runs/3 could not be read, so whether the nightly ran tests is unknown. ` +
+      'Nothing is posted to #alerts.', why);
+  }
+  // one read further back: run 3 got no runner, run 2's jobs cannot be read
+  const later = staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: (repo, run) => (run.id === 3 ? NO_RUNNER_JOBS : null)});
+  assert.equal(later.code, 1);
+  assert.match(later.err, /the jobs of https:\/\/x\/runs\/2 could not be read/);
+  // S5 itself stays fail-closed on the same reads: it counts the run as concluded, and that run is red
+  assert.equal(judgeNightly(w, latestNightlyWithRunner(STALE_ROWS, () => null), NOW).result, 'FAIL');
+  assert.equal(judgeNightly(w, latestNightlyWithRunner(STALE_ROWS, () => { throw new Error('HTTP 502'); }), NOW).result, 'FAIL');
+  // positive controls: readable lists still decide either way
+  assert.equal(JSON.parse(staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: () => NO_RUNNER_JOBS}).out)[0].state, 'stale');
+  assert.equal(JSON.parse(staleRun({env, now: NOW, nightly: () => STALE_ROWS, nightlyJobs: () => G170_JOBS}).out)[0].state, 'fresh');
+  assert.equal(jobsReadable(NO_RUNNER_JOBS), true);
+  assert.equal(jobsReadable([null]), false);
+  // end to end: the fake gh gives an incomplete page for run 3
+  fakeGh(t, {
+    'actions/workflows/studio-native-mobile-nightly.yml/runs': JSON.stringify(STALE_ROWS.map(r => ({...r, updatedAt: new Date(Date.now() - (NOW - Date.parse(r.updatedAt))).toISOString()}))),
+    'actions/runs/3/jobs': JSON.stringify({total: 101, jobs: NO_RUNNER_RAW}),
+  });
+  const script = new URL('../nightly-stale.mjs', import.meta.url).pathname;
+  assert.throws(() => execFileSync(process.execPath, [script], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: {...process.env, GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio'}}),
+  e => e.status === 1 && e.stdout === '' && /^::error::.*the jobs of https:\/\/x\/runs\/3 could not be read/.test(e.stderr));
+});
+

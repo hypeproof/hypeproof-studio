@@ -6,7 +6,9 @@
 // a failed Dependabot update stopped the 2026-10-29 cut, so they are left out by event.
 // The release machinery's own workflows judge or ship a candidate; they do not test its code. The scheduled
 // release-auto run attaches to main's head, and its stop on an older release PR turned the next candidate
-// red (v2026.1116.0-rc.4, #4315), so they are left out by workflow file.
+// red (v2026.1116.0-rc.4, #4315), so they are left out by workflow file. The daily nightly staleness alert
+// (studio-native-nightly-stale.yml, #4868) is left out the same way: it tells #alerts what S5 itself reads, and a webhook
+// failure on main's head must not stop a cut (review g172).
 // S5 also reads the latest completed nightly run on main, whatever commit it ran on (#4838): the iOS nightly set
 // was red every day from 12-09 and nobody saw it, because a candidate the nightly never ran on had nothing red on it.
 // A red nightly, or none completed on main within NIGHTLY_MAX_AGE_H, is a FAIL of the candidate's CI.
@@ -16,7 +18,8 @@
 import {execFileSync} from 'node:child_process';
 
 const BAD = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure']);
-export const RELEASE_MACHINERY = new Set(['release-auto.yml', 'release-promote.yml', 'release-cut.yml', 'verify-unified-release.yml']);
+export const RELEASE_MACHINERY = new Set(['release-auto.yml', 'release-promote.yml', 'release-cut.yml', 'verify-unified-release.yml',
+  'studio-native-nightly-stale.yml']);
 const machinery = path => typeof path === 'string' && RELEASE_MACHINERY.has(path.replace(/@.*$/, '').split('/').pop());
 
 const runIdOf = run => (typeof run?.url === 'string' && run.url.match(/\/actions\/runs\/(\d+)\//)?.[1]) || null;
@@ -147,24 +150,28 @@ const neverStarted = j => j.conclusion === 'cancelled' && j.runner_name === '' &
 // then had nothing to merge. "Never started" needs both fields as GitHub lists them for such a job: an empty runner
 // name and a step list that is present and empty (run 49659202758); a missing or null field is not evidence (g168).
 function noRunnerAttempt(jobs) {
-  const mac = jobs.filter(j => Array.isArray(j?.labels) && j.labels.includes(NIGHTLY_MAC_LABEL));
+  const mac = jobs.filter(j => j.labels.includes(NIGHTLY_MAC_LABEL));
   const otherRed = jobs.filter(j => !mac.includes(j) && j?.conclusion != null && !PASSED_OR_SKIPPED.has(j.conclusion));
   return mac.some(neverStarted) && mac.every(j => neverStarted(j) || j.conclusion === 'skipped') &&
     otherRed.every(j => j.name === NIGHTLY_MERGE_JOB);
 }
 
+// Pure. A job list that proves something either way: a non-empty list of jobs that each carry an integer run_attempt and
+// a label list, as readNightlyJobs gives them (reviews g172, g173). null (an API error or an incomplete page), a thrown
+// read, or a job without either field is not: without its labels a macOS job cannot be told from the merge job. The
+// recorder (nightly-failure-issue.py, jobs_readable) applies the same rule.
+export const jobsReadable = jobs => Array.isArray(jobs) && jobs.length > 0 &&
+  jobs.every(j => Number.isInteger(j?.run_attempt) && Array.isArray(j?.labels));
+
 // Pure. jobs: one run's jobs, every attempt ({name, labels, status, conclusion, runner_name, run_attempt, steps: count,
-// or null when GitHub gave no step list}). True only when every attempt proves on its own that it tested nothing for want
-// of a macOS runner (review g170): a no-runner rerun never hides an earlier attempt's red, whether a test failed or only
-// the merge did. A job without a numeric run_attempt, or no job at all, proves nothing. The recorder
-// (nightly-failure-issue.py, no_runner) applies the same rule.
+// or null when GitHub gave no step list}). True only when the list is readable and every attempt proves on its own that
+// it tested nothing for want of a macOS runner (review g170): a no-runner rerun never hides an earlier attempt's red,
+// whether a test failed or only the merge did. A list that is not readable proves nothing, so the run stays red. The
+// recorder (nightly-failure-issue.py, no_runner) applies the same rule.
 export function noRunner(jobs) {
-  if (!Array.isArray(jobs) || !jobs.length) return false;
+  if (!jobsReadable(jobs)) return false;
   const attempts = new Map();
-  for (const job of jobs) {
-    if (!Number.isInteger(job?.run_attempt)) return false;
-    attempts.set(job.run_attempt, [...(attempts.get(job.run_attempt) ?? []), job]);
-  }
+  for (const job of jobs) attempts.set(job.run_attempt, [...(attempts.get(job.run_attempt) ?? []), job]);
   return [...attempts.values()].every(noRunnerAttempt);
 }
 
@@ -231,6 +238,21 @@ export function judgeNightly(workflow, latest, now) {
   }
   if (latest.conclusion !== 'success') return {result: 'FAIL', detail: `${workflow} is red on main (${latest.conclusion || 'no conclusion'}): ${where}${skipped}`};
   return {result: 'PASS', detail: `${workflow} green on main ${Math.max(0, Math.round(hours))} h ago${skipped}`};
+}
+
+// Pure. latest: what latestNightlyWithRunner chose; now: ms. Whether a nightly on main ran tests within
+// NIGHTLY_MAX_AGE_H, read the way S5 reads it (#4868): 'fresh' when the run S5 judges ended within the window, whatever
+// its conclusion (a red one is told by the nightly's own failure report); 'stale' when it ended earlier, or when S5 found
+// no run that got a runner among the runs it reads; 'unreadable' when S5 cannot tell which run ended last. detail is
+// S5's own (judgeNightly); lastTested is the run S5 judges, or null when it found none.
+export function nightlyStale(workflow, latest, now) {
+  const {detail} = judgeNightly(workflow, latest, now);
+  if (latest?.unreadable) return {state: 'unreadable', detail, lastTested: null};
+  if (!latest || latest.noRunnerOnly || latest.tooMany) return {state: 'stale', detail, lastTested: null};
+  const ended = Date.parse(latest.updatedAt);
+  if (!Number.isFinite(ended)) return {state: 'unreadable', detail, lastTested: null};
+  const lastTested = {url: latest.url, endedAt: latest.updatedAt, conclusion: latest.conclusion ?? null};
+  return {state: (now - ended) / HOUR > NIGHTLY_MAX_AGE_H ? 'stale' : 'fresh', detail, lastTested};
 }
 
 // Pure. The candidate's own CI and the nightlies, one verdict: any FAIL fails; then the candidate's NOT_RUN.
