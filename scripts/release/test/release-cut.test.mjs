@@ -1,6 +1,7 @@
 // Controls for the release-cut dry-run (#1608). No GitHub or production calls.
 //   node --test scripts/release/test/release-cut.test.mjs
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -12,7 +13,7 @@ import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
 import s5, {combine, judge, judgeNightly, latestNightly, NIGHTLY_LIST, NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS, readNightly} from '../smoke/checks/s5-candidate-ci.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
-import {commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
+import {commitChangesWorkflows, commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
 const pr = (number, title, files = [], extra = {}) => ({
   number, title, body: '', author: {login: 'dev'},
@@ -548,6 +549,7 @@ test('settledCandidate: never walks past the last rc commit, and keeps the head 
     if (a[0] === 'rev-parse') return refs[a[1].replace('^{commit}', '')];
     if (a[0] === 'merge-base') { if (!ancestors[a[3]].includes(a[2])) throw new Error('no'); return ''; }
     if (a[0] === 'rev-list') { const [floor, head] = a[3].split('..'); return ancestors[head].slice(ancestors[head].indexOf(floor) + 1).reverse().join('\n'); }
+    if (a[0] === 'diff') return '';  // no commit in this history changes .github/workflows
     throw new Error(`unexpected git ${a.join(' ')}`);
   };
   assert.equal(settleFloor(git, {baseline: 'base', head: 'b'}), 'rc');
@@ -559,4 +561,69 @@ test('settledCandidate: never walks past the last rc commit, and keeps the head 
   assert.equal(await settledCandidate({git, baseline: 'base', head: 'b', log: quiet, judge: async () => { throw new Error('gh: HTTP 502'); }}), 'b');
   // no commit after the rc: nothing to settle
   assert.equal(await settledCandidate({git, baseline: 'base', head: 'rc', log: quiet, judge: async () => { throw new Error('not called'); }}), 'rc');
+});
+
+// release-cut run 49751462249 (2026-12-16): the cut walked back past #4843 (still in CI, changed a workflow) to 93e63dda,
+// whose workflows differed from main's, and GitHub refused the rc tag.
+test('settleCandidate: never walks back past a running commit that changes .github/workflows', async () => {
+  const ci = {h3: 'NOT_RUN', h2: 'NOT_RUN', h1: 'PASS'};
+  const judge = async sha => ({result: ci[sha], detail: `${sha} running`});
+  // h3 changes only app code, h2 changes a workflow: the walk stops at h2 and keeps the head
+  const r = await settleCandidate({commits: ['h3', 'h2', 'h1'], judge, changesWorkflows: sha => sha === 'h2'});
+  assert.equal(r.sha, 'h3');
+  assert.equal(r.verdict, null);
+  assert.equal(r.blocked.sha, 'h2');
+  assert.deepEqual(r.skipped.map(s => s.sha), ['h3', 'h2']);
+  // the head itself changing workflows also keeps the head
+  const head = await settleCandidate({commits: ['h3', 'h2', 'h1'], judge, changesWorkflows: sha => sha === 'h3'});
+  assert.equal(head.sha, 'h3');
+  assert.equal(head.blocked.sha, 'h3');
+  // a settled commit is taken before its workflow change is asked about: no workflow lag behind it
+  const settled = await settleCandidate({commits: ['h1'], judge, changesWorkflows: () => { throw new Error('not asked'); }});
+  assert.equal(settled.sha, 'h1');
+  // negative control: without workflow changes the old walk is unchanged
+  const plain = await settleCandidate({commits: ['h3', 'h2', 'h1'], judge, changesWorkflows: () => false});
+  assert.equal(plain.sha, 'h1');
+  assert.equal(plain.blocked, undefined);
+});
+
+test('settledCandidate: keeps the head and says why when the walk meets a workflow change', async () => {
+  const ancestors = {rc: ['rc'], a: ['rc', 'a'], b: ['rc', 'a', 'b']};
+  const git = (...a) => {
+    if (a[0] === 'for-each-ref') return 'v1-rc';
+    if (a[0] === 'rev-parse') return 'rc';
+    if (a[0] === 'merge-base') { if (!ancestors[a[3]].includes(a[2])) throw new Error('no'); return ''; }
+    if (a[0] === 'rev-list') { const [floor, head] = a[3].split('..'); return ancestors[head].slice(ancestors[head].indexOf(floor) + 1).reverse().join('\n'); }
+    if (a[0] === 'diff') return a[3] === 'b' ? '.github/workflows/nightly.yml' : '';  // diff --name-only <sha>^1 <sha>
+    throw new Error(`unexpected git ${a.join(' ')}`);
+  };
+  const lines = [];
+  const judge = async sha => ({result: sha === 'a' ? 'PASS' : 'NOT_RUN', detail: 'running'});
+  assert.equal(await settledCandidate({git, baseline: 'rc', head: 'b', judge, log: l => lines.push(l)}), 'b');
+  assert.match(lines.join('\n'), /b \(running\), which changes \.github\/workflows/);
+  assert.match(lines.join('\n'), /GitHub refuses that rc tag; keeping the head b/);
+});
+
+test('commitChangesWorkflows: compares a commit with its first parent; an unreadable diff counts as a change', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-wf-settle-'));
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    env: {...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t'}}).trim();
+  const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true}); fs.writeFileSync(path.join(dir, file), text); };
+  const commit = message => { git('add', '-A'); git('commit', '-q', '-m', message); return git('rev-parse', 'HEAD'); };
+  try {
+    git('init', '-q');
+    write('.github/workflows/nightly.yml', 'a\n'); write('src/app.ts', '1\n');
+    const root = commit('root');
+    write('src/app.ts', '2\n');
+    const app = commit('app');
+    write('.github/workflows/nightly.yml', 'b\n');
+    const wf = commit('workflow');
+    const changes = commitChangesWorkflows(git);
+    assert.equal(changes(app), false);
+    assert.equal(changes(wf), true);
+    assert.equal(changes(root), true);           // no parent: fail closed
+    assert.equal(changes('0'.repeat(40)), true); // unknown commit: fail closed
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
 });

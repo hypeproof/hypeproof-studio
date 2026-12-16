@@ -19,6 +19,7 @@ import {execFileSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import {assertManagedCandidateSupport, buildDispatches, buildTagMessage} from './build-contract.mjs';
 import {checkBlockers} from './release-blockers.mjs';
+import {WORKFLOWS} from './settle-candidate.mjs';
 
 // The title release-cut.mjs gives the smoke-failure issue. Matched exactly: other issues are not ours to close.
 const SMOKE_ISSUE_TITLE = /^Smoke failed — release (v\d{4}\.\d+\.\d+) stopped$/;
@@ -102,6 +103,26 @@ export function supersededPrComment({rcTag, candidate, version, prUrl}) {
     `Release PR: ${prUrl}. Closing this one so that a single release PR stays open; its rc tag and branch are kept.`;
 }
 
+// GitHub refuses an rc tag (and the release branch) whose commit's .github/workflows differ from main's when the pusher
+// lacks the workflows permission, which the workflow token can never have (release-cut run 49751462249, 2026-12-16:
+// "refusing to allow a GitHub App to create or update workflow … without `workflows` permission"). The rule is observed,
+// not documented. Of the 57 rc tags the workflow token pushed (2026-10-19 to 12-15), 56 carried main's workflows exactly.
+// The one exception, v2026.1113.0-rc.1, only lacked a workflow main had added minutes earlier. The refused tag carried
+// an older copy of a workflow main had changed. The cut compares the two before any write and stops on any difference,
+// the cautious reading, instead of failing at the push.
+//   steps: the planned steps; changed: workflow paths that differ between the candidate and main.
+export function workflowGuard({steps, changed}) {
+  if (!steps.includes('tag') && !steps.includes('branch')) return null;
+  if (!changed.length) return null;
+  return {stop: 'candidate workflows differ from main; GitHub refuses the tag', changed};
+}
+
+// The workflow paths that differ between `candidate` and `main` (a commit or ref present locally).
+export function candidateWorkflowDrift(run, candidate, main) {
+  const out = run('git', 'diff', '--name-only', candidate, main, '--', WORKFLOWS);
+  return out ? out.split('\n').filter(Boolean) : [];
+}
+
 // The workflow token cannot open pull requests while "Allow GitHub Actions to create and
 // approve pull requests" is off, and that switch would also let workflows approve them.
 // The PR step therefore uses a separate token (the org bot App in release-cut.yml). A PR
@@ -174,6 +195,18 @@ function main() {
     }
     say('No open release-blocker issue in Studio, Service or Lab.');
   }
+  // Main as GitHub sees it now, not as the checkout saw it: a merge during the cut moves it.
+  if (decision.steps.includes('tag') || decision.steps.includes('branch')) {
+    run('git', 'fetch', '-q', 'origin', 'refs/heads/main');
+    const guard = workflowGuard({steps: decision.steps, changed: candidateWorkflowDrift(run, plan.candidate, 'FETCH_HEAD')});
+    if (guard) {
+      say(`Nothing created: ${guard.stop}.`);
+      say(`Differing from main at ${run('git', 'rev-parse', '--short=8', 'FETCH_HEAD')}: ${guard.changed.join(', ')}.`);
+      say('Run release-cut again once CI on the newer main commits has finished, so the candidate is main\'s head.');
+      finish(summary);
+      process.exit(1);
+    }
+  }
 
   let prBodyFile = plan.prBody ? path.join(dir, plan.prBody) : null;
   if (dispatches.length && values['managed-draft']) {
@@ -227,8 +260,9 @@ function main() {
         say(`Pushed ${plan.branch} with ${record}.`);
       } catch (error) {
         if (!releasePrToken) throw error;
-        // e.g. an App without the workflows permission cannot push workflow changes. The workflow
-        // token still moves the branch; the PR's checks then wait for approval (action_required).
+        // The App push failed for another reason (a workflow mismatch with main is stopped by workflowGuard before
+        // any write; the workflow token could not push that either, it never has the workflows permission). The
+        // workflow token still moves the branch; the PR's checks then wait for approval (action_required).
         push(process.env);
         say(`Pushed ${plan.branch} with ${record} using the workflow token: the release PR token push failed, so the PR's checks need approval to run.`);
       }

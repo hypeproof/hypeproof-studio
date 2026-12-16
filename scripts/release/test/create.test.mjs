@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  actions, branchPushEnv, compareReleaseVersions, prToken, smokeFailureTarget, smokeIssueVersion,
-  smokeIssuesToClose, supersededComment, supersededPrComment, supersededReleasePrs,
+  actions, branchPushEnv, candidateWorkflowDrift, compareReleaseVersions, prToken, smokeFailureTarget, smokeIssueVersion,
+  smokeIssuesToClose, supersededComment, supersededPrComment, supersededReleasePrs, workflowGuard,
 } from '../create.mjs';
 import {nextRcTag, versionFor} from '../version.mjs';
 
@@ -216,4 +216,52 @@ test('supersededPrComment: names the new version, rc tag, candidate and PR, and 
   assert.match(text, /abcdef01/);
   assert.match(text, /https:\/\/x\/pull\/9/);
   assert.match(text, /rc tag and branch are kept/);
+});
+
+// release-cut run 49751462249 (2026-12-16): the candidate's nightly workflow differed from main's and GitHub refused
+// the rc tag pushed with the workflow token. The cut must stop before any write instead.
+test('workflowGuard: stops a tag or branch whose workflows differ from main, and only then', () => {
+  const create = ['tag', 'builds', 'branch', 'pr'];
+  const stop = workflowGuard({steps: create, changed: ['.github/workflows/studio-native-mobile-nightly.yml']});
+  assert.match(stop.stop, /candidate workflows differ from main; GitHub refuses the tag/);
+  assert.deepEqual(stop.changed, ['.github/workflows/studio-native-mobile-nightly.yml']);
+  // the branch alone is covered too: it carries the candidate's tree
+  assert.ok(workflowGuard({steps: ['branch'], changed: ['.github/workflows/a.yml']}));
+  // equal workflows, or a smoke-failure issue (no tag, no branch), pass
+  assert.equal(workflowGuard({steps: create, changed: []}), null);
+  assert.equal(workflowGuard({steps: ['issue'], changed: ['.github/workflows/a.yml']}), null);
+});
+
+test('candidateWorkflowDrift: lists only .github/workflows paths that differ between candidate and main', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-wf-drift-'));
+  const git = (...a) => execFileSync('git', ['-C', dir, ...a], {encoding: 'utf8',
+    env: {...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t'}}).trim();
+  const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true}); fs.writeFileSync(path.join(dir, file), text); };
+  const commit = message => { git('add', '-A'); git('commit', '-q', '-m', message); return git('rev-parse', 'HEAD'); };
+  const run = (cmd, ...a) => { assert.equal(cmd, 'git'); return git(...a); };
+  try {
+    git('init', '-q');
+    write('.github/workflows/nightly.yml', 'a\n'); write('src/app.ts', '1\n');
+    const candidate = commit('candidate');
+    write('src/app.ts', '2\n');
+    const appOnly = commit('app change only');
+    assert.deepEqual(candidateWorkflowDrift(run, candidate, appOnly), []);
+    write('.github/workflows/nightly.yml', 'b\n'); write('.github/workflows/new.yml', 'c\n');
+    const workflowChange = commit('workflow change (like #4843)');
+    assert.deepEqual(candidateWorkflowDrift(run, candidate, workflowChange), ['.github/workflows/new.yml', '.github/workflows/nightly.yml']);
+    assert.deepEqual(candidateWorkflowDrift(run, workflowChange, workflowChange), []);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('create.mjs checks the workflow drift after the blockers and before the rc tag and the branch push', () => {
+  const create = fs.readFileSync(new URL('../create.mjs', import.meta.url), 'utf8');
+  const guard = create.indexOf('workflowGuard({steps: decision.steps');
+  assert.ok(guard > 0);
+  assert.ok(create.indexOf('checkBlockers()') < guard);
+  assert.ok(guard < create.indexOf("run('git', 'tag', '-a', plan.rcTag"));
+  assert.ok(guard < create.indexOf("if (step === 'branch')"));
+  // the fallback comment no longer claims the workflow token can push workflow changes
+  assert.doesNotMatch(create, /The workflow\s*\n?\s*\/\/\s*token still moves the branch; the PR's checks then wait/);
 });
