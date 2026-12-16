@@ -8,9 +8,8 @@ name: Studio native mobile nightly
 # (ios-infra-retry.py). Jobs read the build's artifacts by the attempt that built them, so "Re-run
 # failed jobs" can rerun only the failed shards; each shard artifact names that build attempt, and the
 # merge takes only the shards of the build it merges.
-# A run whose macOS jobs never got a runner tested nothing: it is recorded as "no runner (capacity)",
-# not as a failure, and S5 counts it neither red nor green (#4844). A second one in a row posts once
-# per streak to #alerts that the nightly has not run.
+# A run whose macOS jobs never got a runner tested nothing: the report job writes nothing for it (a log
+# warning only), and S5 counts it neither red nor green (#4844). Every attempt must prove that on its own.
 on:
   schedule:
     # 03:17 KST, outside working hours.

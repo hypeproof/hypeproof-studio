@@ -73,26 +73,42 @@ export function latestNightly(rows) {
   return rows.reduce((a, b) => (Date.parse(b.updatedAt) > Date.parse(a.updatedAt) ? b : a));
 }
 
-// The runner label of the nightly's macOS jobs (runs-on); release-cut.test.mjs checks it against the workflow.
+// The runner label of the nightly's macOS jobs (runs-on), and the name of its Linux job that merges their evidence;
+// release-cut.test.mjs checks both against the workflow.
 export const NIGHTLY_MAC_LABEL = 'xcode-27';
+export const NIGHTLY_MERGE_JOB = 'iOS nightly set';
 // Jobs are read only for a run that is not green, newest first, at most this many runs per S5 run for the nightly on
 // main and as many for nightly runs on the candidate: at most 54 more GitHub reads per cut (the settle step judges at
 // most 8 commits, plus the smoke run).
 export const NIGHTLY_JOB_READS = 3;
 const PASSED_OR_SKIPPED = new Set(['success', 'skipped', 'neutral']);
 
-// Pure. jobs: one run's jobs, every attempt ({labels, status, conclusion, runner_name, steps: count, or null when GitHub
-// gave no step list}). True when every macOS job that neither passed nor was skipped was cancelled before a runner took
-// it, and at least one was. "Before a runner took it" needs both fields as GitHub lists them for such a job: an empty
-// runner name and a step list that is present and empty (run 49659202758); a missing or null field is not evidence
-// (review g168). The Linux jobs only merge and record the macOS jobs' results; their failure follows from it. Every
-// attempt counts, so a rerun that got no runner does not hide an earlier attempt's red test. The recorder
-// (nightly-failure-issue.py, no_runner) applies the same rule to one attempt.
-export function noRunner(jobs) {
-  if (!Array.isArray(jobs)) return false;
+const neverStarted = j => j.conclusion === 'cancelled' && j.runner_name === '' && j.steps === 0;
+
+// Pure. One attempt's jobs. It tested nothing for want of a macOS runner when at least one macOS job never started,
+// every macOS job never started or was skipped (none got a runner), and every other failure is the merge job's, which
+// then had nothing to merge. "Never started" needs both fields as GitHub lists them for such a job: an empty runner
+// name and a step list that is present and empty (run 49659202758); a missing or null field is not evidence (g168).
+function noRunnerAttempt(jobs) {
   const mac = jobs.filter(j => Array.isArray(j?.labels) && j.labels.includes(NIGHTLY_MAC_LABEL));
-  const red = mac.filter(j => !PASSED_OR_SKIPPED.has(j.conclusion));
-  return red.length > 0 && red.every(j => j.conclusion === 'cancelled' && j.runner_name === '' && j.steps === 0);
+  const otherRed = jobs.filter(j => !mac.includes(j) && j?.conclusion != null && !PASSED_OR_SKIPPED.has(j.conclusion));
+  return mac.some(neverStarted) && mac.every(j => neverStarted(j) || j.conclusion === 'skipped') &&
+    otherRed.every(j => j.name === NIGHTLY_MERGE_JOB);
+}
+
+// Pure. jobs: one run's jobs, every attempt ({name, labels, status, conclusion, runner_name, run_attempt, steps: count,
+// or null when GitHub gave no step list}). True only when every attempt proves on its own that it tested nothing for want
+// of a macOS runner (review g170): a no-runner rerun never hides an earlier attempt's red, whether a test failed or only
+// the merge did. A job without a numeric run_attempt, or no job at all, proves nothing. The recorder
+// (nightly-failure-issue.py, no_runner) applies the same rule.
+export function noRunner(jobs) {
+  if (!Array.isArray(jobs) || !jobs.length) return false;
+  const attempts = new Map();
+  for (const job of jobs) {
+    if (!Number.isInteger(job?.run_attempt)) return false;
+    attempts.set(job.run_attempt, [...(attempts.get(job.run_attempt) ?? []), job]);
+  }
+  return [...attempts.values()].every(noRunnerAttempt);
 }
 
 const nightlyPath = path => typeof path === 'string' && path.startsWith('.github/workflows/') &&
@@ -183,7 +199,7 @@ export function readNightlyJobs(repo, run) {
   const id = String(run?.id ?? '');
   if (!/^[0-9]+$/.test(id)) return null;
   const read = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/actions/runs/${id}/jobs?filter=all&per_page=100`,
-    '--jq', '{total: .total_count, jobs: [.jobs[] | {labels, status, conclusion, runner_name, steps}]}'], {encoding: 'utf8'}));
+    '--jq', '{total: .total_count, jobs: [.jobs[] | {name, labels, status, conclusion, runner_name, run_attempt, steps}]}'], {encoding: 'utf8'}));
   if (!Array.isArray(read?.jobs) || read.jobs.length !== read.total) return null;
   return read.jobs.map(j => ({...j, steps: Array.isArray(j?.steps) ? j.steps.length : null}));
 }
