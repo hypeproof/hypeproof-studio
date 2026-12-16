@@ -2378,8 +2378,7 @@ final class PersonMemoryUITests: XCTestCase {
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
         app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_MEMORY"] = mode
         app.launch()
-        let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
-        XCTAssertTrue(app.staticTexts["accountGreeting"].waitForExistence(timeout: 10))
+        let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); signInUntilGreeted(tapping: login, app)
         let settings = app.buttons["conversationSettings"]; XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
         let entry = app.buttons["personMemoryEntry"]
         for _ in 0..<6 where !(entry.exists && entry.isHittable) { app.swipeUp() }
@@ -2623,4 +2622,48 @@ extension XCTestCase {
         XCTAssertTrue(changed(within: 5), "'\(name)' did not change after a second tap.", line: line)
         return false
     }
+
+    /// Taps `login` (the sign-in start: `linkDesktop` or `settingsLogin`) and waits for the signed-in greeting.
+    /// In 17 passing nightly sign-ins the synthetic sign-in (token exchange, account read, Keychain save, load) showed
+    /// the greeting at most 7.6 s after the tap (nightlies 49696373911 to 49742292397). On a host saturated at cold start
+    /// (nightly 49755552134, shard 4: `top` and `sample` did not return, automation setup 24 s instead of 9.5 s) the app
+    /// still said "로그인을 마무리하고 있어요." 19 s after the tap, while the same path took 1-2 s later in that shard.
+    /// So one limit, `signInGreetingLimit`, serves every caller. A pass attaches "sign-in-elapsed" (milliseconds from the
+    /// tap to the greeting), so a real slowdown shows as a trend before it fails (#4873). A failure attaches
+    /// "sign-in-wait-failure-screen" and "sign-in-wait-failure-full-trace" (the full live `nativeJourneyTrace`, whose
+    /// `sign_in_timing` marks name the step that was slow) and names the marks in its message, at the caller's file
+    /// and line (probe 49792708620 first reported a TeamEntryUITests line against this file).
+    @MainActor
+    func signInUntilGreeted(tapping login: XCUIElement, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let start = Date()
+        login.tap()
+        let greeted = app.staticTexts["accountGreeting"].waitForExistence(timeout: signInGreetingLimit)
+        let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+        if greeted {
+            let note = XCTAttachment(string: "elapsed_ms=\(elapsed); limit_ms=\(Int(signInGreetingLimit * 1000))")
+            note.name = "sign-in-elapsed"; note.lifetime = .keepAlways; add(note)
+            return
+        }
+        let screen = XCTAttachment(screenshot: app.screenshot())
+        screen.name = "sign-in-wait-failure-screen"; screen.lifetime = .keepAlways; add(screen)
+        // A live read: snapshot values stop at about 512 characters (#4432).
+        let node = app.descendants(matching: .any).matching(identifier: "nativeJourneyTrace").firstMatch
+        let text = node.exists ? (node.value as? String ?? "trace value is not a string") : "trace element absent"
+        let trace = XCTAttachment(string: "elapsed_ms=\(elapsed)\n\(text)")
+        trace.name = "sign-in-wait-failure-full-trace"; trace.lifetime = .keepAlways; add(trace)
+        XCTFail("accountGreeting did not appear \(elapsed) ms after the sign-in tap (limit \(Int(signInGreetingLimit)) s); " +
+                "sign-in marks: \(signInMarks(text))", file: file, line: line)
+    }
+}
+
+/// The greeting limit of `signInUntilGreeted`, one value for every caller.
+let signInGreetingLimit: TimeInterval = 30
+
+/// The `sign_in_timing.marks` of a `nativeJourneyTrace` value ("busy+0 started+.. callback+.. signedIn+.."), or why
+/// they could not be read.
+func signInMarks(_ trace: String) -> String {
+    guard let data = trace.data(using: .utf8),
+          let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return "trace not readable" }
+    let marks = (object["sign_in_timing"] as? [String: Any])?["marks"] as? String ?? ""
+    return marks.isEmpty ? "none" : marks
 }
