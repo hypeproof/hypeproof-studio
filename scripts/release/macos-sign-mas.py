@@ -21,6 +21,7 @@ import plistlib
 import re
 import subprocess
 import sys
+from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTITLEMENTS = ROOT / "scripts/release/macos-entitlements/mas"
@@ -149,33 +150,60 @@ def app_entitlements(args, scratch):
 
 
 def sign_objects(app, objects, args, scratch):
+    """Sign every object; return the main entitlements file and, per object, the file it was signed with (or None)."""
     main = app_entitlements(args, scratch)
+    policies = {}
     for path in objects:
         command = ["codesign", "--force", "--sign", args.identity, "--keychain", args.keychain]
-        if path == app:
-            command += ["--entitlements", main]
-        elif executable(path, app):
-            command += ["--entitlements", ENTITLEMENTS / "inherit.plist"]
+        policies[path] = main if path == app else ENTITLEMENTS / "inherit.plist" if executable(path, app) else None
+        if policies[path] is not None:
+            command += ["--entitlements", policies[path]]
         # Never --deep when signing: every object is listed explicitly.
         run(*command, path)
-    return main
+    return main, policies
 
 
-def verify(app, objects, args, kind):
+def granted_entitlements(path, name):
+    """The entitlements codesign reads back from a signed object: stdout alone, parsed strictly.
+
+    codesign writes the XML plist to stdout and "Executable=<path>" to stderr; run() would join the two (studio-mas-build
+    49850054332 attempt 3). Empty stdout means no entitlements. Anything else must be exactly one XML plist holding a
+    dict: trailing data, a second document or another format is refused, never sliced away (G1 g182).
+    """
+    result = subprocess.run(["codesign", "--display", "--entitlements", "-", "--xml", str(path)],
+                            capture_output=True, timeout=180, check=False)
+    if result.returncode:
+        raise SigningError(f"codesign --display --entitlements failed ({result.returncode}): {name}")
+    if not result.stdout.strip():
+        return {}
+    try:
+        values = plistlib.loads(result.stdout, fmt=plistlib.FMT_XML)
+    except (ExpatError, ValueError) as error:
+        raise SigningError(f"entitlements read back as something other than one XML plist ({error}): {name}") from None
+    if not isinstance(values, dict):
+        raise SigningError(f"entitlements read back as a plist that is not a dictionary: {name}")
+    return values
+
+
+def verify(app, objects, args, kind, policies):
     for path in objects:
+        name = path.relative_to(app.parent)
         details = run("codesign", "--display", "--verbose=4", path)
         if (f"TeamIdentifier={args.team_id}" not in details
                 or f"Authority={kind}:" not in details):
-            raise SigningError(f"missing Team ID or {kind} authority: {path.relative_to(app.parent)}")
-        if executable(path, app):
-            # run() returns stdout + stderr, and codesign writes "Executable=<path>" to stderr after the XML on
-            # stdout: parse the plist document alone (run 49850054332 attempt 3 failed on that trailing line).
-            granted = run("codesign", "--display", "--entitlements", "-", "--xml", path)
-            start = granted.find("<?xml")
-            end = granted.find("</plist>", start) if start >= 0 else -1
-            values = plistlib.loads(granted[start:end + len("</plist>")].encode()) if end >= 0 else {}
-            if values.get(SANDBOX) is not True:
-                raise SigningError(f"Mach-O without the sandbox entitlement: {path.relative_to(app.parent)}")
+            raise SigningError(f"missing Team ID or {kind} authority: {name}")
+        granted = granted_entitlements(path, name)
+        if executable(path, app) and granted.get(SANDBOX) is not True:
+            raise SigningError(f"Mach-O without the sandbox entitlement: {name}")
+        # Exactly the file this object was signed with: no key missing, added or changed (G1 g182).
+        policy = policies[path]
+        expected = plistlib.loads(Path(policy).read_bytes()) if policy is not None else {}
+        if granted != expected:
+            missing = sorted(expected.keys() - granted.keys())
+            extra = sorted(granted.keys() - expected.keys())
+            changed = sorted(k for k in expected.keys() & granted.keys() if expected[k] != granted[k])
+            raise SigningError(f"entitlements differ from the signing file: {name}: "
+                               f"missing {missing}, extra {extra}, changed {changed}")
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
 
 
@@ -228,8 +256,8 @@ def release(args):
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         (app / "Contents/embedded.provisionprofile").write_bytes(Path(args.profile).read_bytes())
         objects = code_objects(app)
-        main = sign_objects(app, objects, args, evidence)
-        verify(app, objects, args, kind)
+        main, policies = sign_objects(app, objects, args, evidence)
+        verify(app, objects, args, kind, policies)
         pkg = None if args.development else package(app, output, args, installer)
     receipt = {
         "schema": SCHEMA, "repository": "hypeproof/hypeproof-studio", "platform": "darwin-arm64-mas",

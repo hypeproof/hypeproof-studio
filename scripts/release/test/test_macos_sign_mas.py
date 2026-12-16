@@ -71,12 +71,23 @@ elif tool == 'codesign':
             policy = plistlib.loads(pathlib.Path(a[a.index('--entitlements')+1]).read_bytes())
             drop = os.environ.get('MOCK_DROP_SANDBOX')
             if drop and drop in p: policy.pop('com.apple.security.app-sandbox', None)
+        # "<path part>|<key>": the signature drops or gains that entitlement (a signer or tool defect).
+        for variable, change in (('MOCK_DROP_KEY', 'drop'), ('MOCK_ADD_KEY', 'add')):
+            where, _, key = os.environ.get(variable, '').partition('|')
+            if where and where in p:
+                policy = dict(policy or {})
+                if change == 'drop': policy.pop(key, None)
+                else: policy[key] = True
         signed[p] = policy
         state.write_text(json.dumps(signed))
     elif '--display' in a and '--entitlements' in a:
         # As the real codesign: the XML on stdout, "Executable=<path>" on stderr. run() joins stdout + stderr, so the
         # signer sees the XML followed by that line (run 49850054332 attempt 3).
         if signed.get(p) is not None: sys.stdout.write(plistlib.dumps(signed[p]).decode())
+        # "<path part>|plist" or "<path part>|junk": more on stdout after the plist.
+        where, _, trailer = os.environ.get('MOCK_ENT_TRAILER', '').partition('|')
+        if where and where in p:
+            sys.stdout.write(plistlib.dumps({'com.apple.security.app-sandbox': True}).decode() if trailer == 'plist' else 'junk\n')
         print('Executable=' + p, file=sys.stderr)
     elif '--display' in a:
         if p not in signed: fail('code object is not signed at all')
@@ -243,6 +254,38 @@ class MasSigningControls(unittest.TestCase):
         self.assertFalse(self.receipt().exists())
         self.assertFalse((Path(self.args.output) / mas.PACKAGE).exists())
         self.assertEqual([c for c in self.calls() if c[0] == "productbuild"], [])
+
+    def assertRefusedAfterSigning(self, pattern):
+        with self.assertRaisesRegex(mas.SigningError, pattern):
+            self.release()
+        self.assertFalse(self.receipt().exists())
+        self.assertFalse((Path(self.args.output) / mas.PACKAGE).exists())
+        self.assertEqual([c for c in self.calls() if c[0] == "productbuild"], [])
+
+    # G1 g182: the read-back is exactly one XML plist (nothing after it is dropped), and it equals the file each object
+    # was signed with, every key, not only the sandbox. A library signed without entitlements must read back none.
+    def test_a_second_plist_after_the_read_back_refuses_the_package(self):
+        os.environ["MOCK_ENT_TRAILER"] = "Helper (Renderer).app/Contents/MacOS|plist"
+        self.assertRefusedAfterSigning(r"something other than one XML plist .*Helper \(Renderer\)\.app/Contents/MacOS")
+
+    def test_trailing_junk_after_the_read_back_refuses_the_package(self):
+        os.environ["MOCK_ENT_TRAILER"] = "Helper (Renderer).app/Contents/MacOS|junk"
+        self.assertRefusedAfterSigning(r"something other than one XML plist .*Helper \(Renderer\)\.app/Contents/MacOS")
+
+    def test_a_helper_without_inherit_refuses_the_package(self):
+        os.environ["MOCK_DROP_KEY"] = "Helper (GPU).app/Contents/MacOS|com.apple.security.inherit"
+        self.assertRefusedAfterSigning(r"differ from the signing file: .*Helper \(GPU\)\.app/Contents/MacOS.*: "
+                                       r"missing \['com\.apple\.security\.inherit'\], extra \[\], changed \[\]")
+
+    def test_an_extra_entitlement_on_an_executable_refuses_the_package(self):
+        os.environ["MOCK_ADD_KEY"] = "vendor/runtime|com.apple.security.network.server"
+        self.assertRefusedAfterSigning(r"differ from the signing file: .*vendor/runtime: "
+                                       r"missing \[\], extra \['com\.apple\.security\.network\.server'\], changed \[\]")
+
+    def test_entitlements_on_a_library_signed_without_them_refuse_the_package(self):
+        os.environ["MOCK_ADD_KEY"] = "libffmpeg.dylib|com.apple.security.cs.disable-library-validation"
+        self.assertRefusedAfterSigning(r"differ from the signing file: .*libffmpeg\.dylib: "
+                                       r"missing \[\], extra \['com\.apple\.security\.cs\.disable-library-validation'\]")
 
     def test_distribution_stamp_must_be_exactly_mas(self):
         for value in (None, "direct", "MAS", "", True, 1, [], {"mode": "mas"}):
