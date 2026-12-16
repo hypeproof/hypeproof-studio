@@ -168,9 +168,12 @@ def verify(app, objects, args, kind):
                 or f"Authority={kind}:" not in details):
             raise SigningError(f"missing Team ID or {kind} authority: {path.relative_to(app.parent)}")
         if executable(path, app):
+            # run() returns stdout + stderr, and codesign writes "Executable=<path>" to stderr after the XML on
+            # stdout: parse the plist document alone (run 49850054332 attempt 3 failed on that trailing line).
             granted = run("codesign", "--display", "--entitlements", "-", "--xml", path)
             start = granted.find("<?xml")
-            values = plistlib.loads(granted[start:].encode()) if start >= 0 else {}
+            end = granted.find("</plist>", start) if start >= 0 else -1
+            values = plistlib.loads(granted[start:end + len("</plist>")].encode()) if end >= 0 else {}
             if values.get(SANDBOX) is not True:
                 raise SigningError(f"Mach-O without the sandbox entitlement: {path.relative_to(app.parent)}")
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)

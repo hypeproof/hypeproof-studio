@@ -74,8 +74,10 @@ elif tool == 'codesign':
         signed[p] = policy
         state.write_text(json.dumps(signed))
     elif '--display' in a and '--entitlements' in a:
-        print('Executable=' + p)
+        # As the real codesign: the XML on stdout, "Executable=<path>" on stderr. run() joins stdout + stderr, so the
+        # signer sees the XML followed by that line (run 49850054332 attempt 3).
         if signed.get(p) is not None: sys.stdout.write(plistlib.dumps(signed[p]).decode())
+        print('Executable=' + p, file=sys.stderr)
     elif '--display' in a:
         if p not in signed: fail('code object is not signed at all')
         print('Authority=' + os.environ.get('MOCK_SIGNED_KIND', 'Apple Distribution') + ': Fixture (' + team + ')')
