@@ -180,20 +180,26 @@ public struct TendencyPatch: Sendable {
     /// The stop-learning choice made while another request was in flight (the newest wins). Learning is a privacy
     /// control, so a flip is never dropped: it is applied first when that request ends.
     private var pendingLearning: Bool?
-    /// Set when a member's change failed, or held choices were dropped: the error stays in view until the member acts
-    /// again (a reload alone does not clear it). A failed reload's own error is not kept.
-    private var keepError = false
+    /// The error of the member's last action: a failed change, a refused delete, or held choices not saved. It says
+    /// only what failed, never the current state, because the switch and the rows show the last loaded state and a
+    /// request can fail after the Service applied it. It stays until the member acts again; a reload never replaces it.
+    private var actionError = ""
+    /// The last reload's error, on its own line after `actionError`. The next reload or member action clears it.
+    private var reloadError = ""
+    private func showErrors() { view.error = [actionError, reloadError].filter { !$0.isEmpty }.joined(separator: "\n") }
     public func invalidate() {
-        generation = UUID(); pendingCorrections = []; pendingLearning = nil; keepError = false; view = View(); changed(view)
+        generation = UUID(); pendingCorrections = []; pendingLearning = nil; actionError = ""; reloadError = ""
+        view = View(); changed(view)
     }
-    /// After a failure nothing more is sent: held choices are dropped with a word, and the error stays in view.
+    /// After a failure nothing more is sent: held choices are dropped with a word, kept with the action error.
     private func stopHeld() {
         guard pendingLearning != nil || !pendingCorrections.isEmpty else { return }
-        view.error += " 나머지 변경은 저장하지 않았어요. 다시 골라 주세요."
-        pendingLearning = nil; pendingCorrections = []; keepError = true
+        let dropped = "나머지 변경은 저장하지 않았어요. 다시 골라 주세요."
+        actionError = actionError.isEmpty ? dropped : actionError + " " + dropped
+        pendingLearning = nil; pendingCorrections = []
     }
-    /// A member action starts: an error kept from an earlier failure gives way to this one's result.
-    private func memberActs() { keepError = false; view.error = "" }
+    /// A member action starts: earlier errors give way to this one's result.
+    private func memberActs() { actionError = ""; reloadError = "" }
     /// Ends a request of generation `g`. If it failed, the held choices are not applied (`stopHeld`). Otherwise what
     /// arrived while it was in flight is applied: the learning choice first, then the corrections. A request that
     /// completes drains the rest itself; one that sends nothing (same code) leaves them to this loop.
@@ -201,7 +207,7 @@ public struct TendencyPatch: Sendable {
         guard g == generation else { return }
         view.busy = false
         if failed { stopHeld() }
-        changed(view)
+        showErrors(); changed(view)
         while !view.busy {
             if let on = pendingLearning { pendingLearning = nil; await setLearning(on); continue }
             guard !pendingCorrections.isEmpty else { break }
@@ -210,27 +216,27 @@ public struct TendencyPatch: Sendable {
     }
     public func refresh() async {
         guard !view.busy else { return }
-        let g = generation; view.busy = true; if !keepError { view.error = "" }; changed(view)
+        let g = generation; view.busy = true; reloadError = ""; showErrors(); changed(view)
         var failed = false
         do {
             let profile = try await load(); guard g == generation else { return }
             view.items = profile.items; view.learning = profile.learning; view.loaded = true; view.status = ""
-        } catch { failed = true; if g == generation { view.error = "배운 것을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요." } }
+        } catch { failed = true; if g == generation { reloadError = "배운 것을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요." } }
         await finish(g, failed: failed)
     }
     public func setLearning(_ on: Bool) async {
         if view.busy { pendingLearning = on; return }
         memberActs()
-        let g = generation; view.busy = true; view.status = ""; changed(view)
+        let g = generation; view.busy = true; view.status = ""; showErrors(); changed(view)
         var failed = false
         do {
             try await update(.init(learning: on ? "on" : "off")); guard g == generation else { return }
             view.learning = on; view.status = on ? "다시 배우고 있어요" : "배우기를 멈췄어요"
         } catch {
-            failed = true; keepError = true
+            failed = true
             if g == generation {
-                view.error = on ? "배우기를 다시 켜지 못했어요. 배우기는 아직 멈춰 있어요. 다시 시도해 주세요."
-                                : "배우기를 멈추지 못했어요. 배우기는 아직 켜져 있어요. 다시 시도해 주세요."
+                actionError = on ? "배우기 다시 켜기를 저장하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요."
+                                 : "배우기 멈춤을 저장하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요."
             }
         }
         await finish(g, failed: failed)
@@ -246,31 +252,36 @@ public struct TendencyPatch: Sendable {
         }
         guard let index = view.items.firstIndex(where: { $0.id == id }) else {
             memberActs(); view.status = ""
-            view.error = "\(corrected.title) 항목이 없어요. 다시 불러온 뒤 골라 주세요."; keepError = true; stopHeld(); changed(view); return
+            actionError = "\(corrected.title) 항목이 없어요. 다시 불러온 뒤 골라 주세요."; stopHeld(); showErrors(); changed(view); return
         }
         guard view.items[index].code != code else { return }
         memberActs()
-        let g = generation; view.busy = true; view.status = ""; changed(view)
+        let g = generation; view.busy = true; view.status = ""; showErrors(); changed(view)
         var failed = false
         do {
             try await update(id == "length" ? .init(length: code) : .init(tone: code)); guard g == generation else { return }
             if let current = view.items.firstIndex(where: { $0.id == id }) { view.items[current] = corrected }
             view.status = "\(corrected.title)를 고쳤어요: \(corrected.value)"
-        } catch { failed = true; keepError = true; if g == generation { view.error = "\(corrected.title)를 고치지 못했어요. 배운 것은 그대로예요. 다시 시도해 주세요." } }
+        } catch {
+            failed = true
+            if g == generation { actionError = "\(corrected.title)를 고치지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요." }
+        }
         await finish(g, failed: failed)
     }
     /// Items look empty only after the Service confirmed the delete; an earlier success message never outlives a new attempt.
     /// Never held for later: deleting after a reload the member did not see would surprise them. While another request
     /// is in flight nothing is sent and the screen says so.
     public func deleteAll() async {
-        guard !view.busy else { view.error = "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요."; changed(view); return }
+        guard !view.busy else {
+            memberActs(); actionError = "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요."; showErrors(); changed(view); return
+        }
         memberActs()
-        let g = generation; view.busy = true; view.status = ""; changed(view)
+        let g = generation; view.busy = true; view.status = ""; showErrors(); changed(view)
         var failed = false
         do {
             try await erase(); guard g == generation else { return }
             view.items = []; view.loaded = true; view.status = "모두 지웠어요"
-        } catch { failed = true; keepError = true; if g == generation { view.error = "지우지 못했어요. 배운 것은 그대로예요. 다시 시도해 주세요." } }
+        } catch { failed = true; if g == generation { actionError = "지우지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요." } }
         await finish(g, failed: failed)
     }
 }

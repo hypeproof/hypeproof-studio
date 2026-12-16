@@ -267,7 +267,7 @@ final class TendenciesTests: XCTestCase {
         XCTAssertEqual(bodies, [["learning": "off"]], "After the failed learning change nothing more is sent.")
         XCTAssertTrue(controller.view.learning, "Learning still shows as on.")
         XCTAssertEqual(controller.view.items.first?.code, "short"); XCTAssertEqual(controller.view.status, "")
-        let kept = "배우기를 멈추지 못했어요. 배우기는 아직 켜져 있어요. 다시 시도해 주세요. 나머지 변경은 저장하지 않았어요. 다시 골라 주세요."
+        let kept = "배우기 멈춤을 저장하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요. 나머지 변경은 저장하지 않았어요. 다시 골라 주세요."
         XCTAssertEqual(controller.view.error, kept)
         // A reload the member did not ask for does not clear it; the member's next change does.
         await controller.refresh()
@@ -295,6 +295,45 @@ final class TendenciesTests: XCTestCase {
         await controller.refresh()
         XCTAssertEqual(controller.view.error, kept, "A reload alone does not clear it.")
         XCTAssertEqual(controller.view.items.count, 3)
+    }
+
+    /// Review g160: a failed reload is shown beside a kept action error, never in its place, and a later good reload
+    /// leaves the action error as it was.
+    @MainActor func test_req_0441_a_failed_reload_after_a_failed_change_shows_both_errors() async throws {
+        var failLoad = false
+        let controller = TendenciesController(load: {
+            if failLoad { throw SyncFailure.http(503, "x") }
+            return .init(items: [.init(id: "length", title: "답 길이", value: "짧게")], learning: true)
+        }, update: { _ in throw SyncFailure.http(500, "x") }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        await controller.setLearning(false)
+        let action = "배우기 멈춤을 저장하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요."
+        XCTAssertEqual(controller.view.error, action)
+        failLoad = true
+        await controller.refresh()
+        XCTAssertEqual(controller.view.error, action + "\n배운 것을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.")
+        failLoad = false
+        await controller.refresh()
+        XCTAssertEqual(controller.view.error, action)
+    }
+
+    /// Review g160: the change can reach the Service and its answer still fail. The error then names only what failed;
+    /// the next reload shows the stored state, and nothing on screen claims learning is still on.
+    @MainActor func test_req_0441_a_change_saved_despite_a_failed_answer_shows_the_reloaded_state() async throws {
+        var serverLearning = true
+        let controller = TendenciesController(load: {
+            .init(items: [.init(id: "length", title: "답 길이", value: "짧게")], learning: serverLearning)
+        }, update: { patch in
+            if patch.learning == "off" { serverLearning = false }
+            throw SyncFailure.http(504, "x")
+        }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        await controller.setLearning(false)
+        XCTAssertTrue(controller.view.learning, "Until a reload, the switch shows the last loaded state.")
+        await controller.refresh()
+        XCTAssertFalse(controller.view.learning, "The reload shows learning off, as the Service stored it.")
+        XCTAssertEqual(controller.view.error, "배우기 멈춤을 저장하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요.")
+        XCTAssertFalse(controller.view.error.contains("켜져"))
     }
 
     @MainActor func test_req_0442_a_failed_delete_after_a_successful_one_shows_the_error_without_the_old_success() async throws {
