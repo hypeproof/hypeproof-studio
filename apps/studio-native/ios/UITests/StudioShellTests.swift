@@ -2472,39 +2472,17 @@ final class StudioTendenciesTests: XCTestCase {
         XCTAssertTrue(control.isHittable, line: line)
         return control
     }
-    /// One tap on a system control that must change what `read` returns. On a loaded simulator the system control has
-    /// dropped a synthesized tap three times: the stop-learning switch tapped by coordinate (nightly 49611595532), a
-    /// segment of the length Picker (49659202758, probe 49683590975) and the switch tapped at its centre (49696373911,
-    /// shard 4). Each time the control did not change and no PATCH was sent. If `read` has not changed 2 s after the tap,
-    /// "<name>-tap-retry" (the screen hierarchy and the trace) is attached and the element is tapped once more; a second
-    /// miss fails. Callers keep asserting the exact PATCH lists and the status, so a first tap that registered late (the
-    /// retry then changes it again, or sends twice) still fails.
-    @MainActor private func tapUntilChanged(_ element: XCUIElement, read: @escaping @MainActor () -> String, name: String,
-                                            _ app: XCUIApplication, line: UInt = #line) {
-        let before = read()
-        func changed(within seconds: TimeInterval) -> Bool {
-            let end = Date().addingTimeInterval(seconds)
-            while read() == before { if Date() >= end { return false }; Thread.sleep(forTimeInterval: 0.2) }
-            return true
-        }
-        element.tap()
-        if changed(within: 2) { return }
-        let note = XCTAttachment(string: "before=\(before)\ntrace=\(app.staticTexts["teamEntryTrace"].value as? String ?? "-")\n\(app.debugDescription)")
-        note.name = "\(name)-tap-retry"; note.lifetime = .keepAlways; add(note)
-        element.tap()
-        XCTAssertTrue(changed(within: 5), "'\(name)' did not change after a second tap.", line: line)
-    }
     /// Toggles the stop-learning switch through its inner UISwitch (`stopSwitch`), retrying a dropped tap once.
     @MainActor private func toggleStop(_ row: XCUIElement, _ app: XCUIApplication, line: UInt = #line) {
         let control = stopSwitch(row, line: line)
-        tapUntilChanged(control, read: { control.value as? String ?? "" }, name: "switch", app, line: line)
+        tapUntilChanged(control, read: { control.value as? String ?? "" }, name: "switch", app, trace: "teamEntryTrace", line: line)
     }
     /// Picks one segment of a segmented Picker by tapping the segment button itself, never a coordinate, retrying a
     /// dropped tap once.
     @MainActor private func pickSegment(_ picker: XCUIElement, _ label: String, _ app: XCUIApplication, line: UInt = #line) {
         let segment = picker.buttons[label]
         XCTAssertTrue(segment.waitForExistence(timeout: 10), "The picker has no segment '\(label)'.", line: line)
-        tapUntilChanged(segment, read: { segment.isSelected ? "selected" : "not selected" }, name: "picker", app, line: line)
+        tapUntilChanged(segment, read: { segment.isSelected ? "selected" : "not selected" }, name: "picker", app, trace: "teamEntryTrace", line: line)
     }
     /// The switch is disabled while the screen is busy, and a tap then changes nothing: wait until it can be used.
     @MainActor private func waitEnabled(_ element: XCUIElement, line: UInt = #line) {
@@ -2615,5 +2593,34 @@ final class StudioTendenciesTests: XCTestCase {
         XCTAssertEqual(rows(app), 3)
         XCTAssertFalse(app.staticTexts["모두 지웠어요"].exists, "The earlier success must not sit beside the new failure.")
         XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 2)
+    }
+}
+
+extension XCTestCase {
+    /// One tap on a system control that must change what `read` returns. On a loaded simulator the system control has
+    /// dropped a synthesized tap: the stop-learning switch tapped by coordinate (nightly 49611595532), a segment of the
+    /// length Picker (49659202758, probe 49683590975), the switch tapped at its centre (49696373911, shard 4) and the
+    /// Lab segment of the team request product Picker (49724908988, shard 3). Each time the control did not change and
+    /// its binding never ran. If `read` has not changed 2 s after the tap, "<name>-tap-retry" (the screen hierarchy and
+    /// the trace in the static text `trace`) is attached and the element is tapped once more; a second miss fails.
+    /// Callers keep asserting what the tap must cause (the exact PATCH lists, the status, the chosen product), so a first
+    /// tap that registered late (the retry then changes it again, or sends twice) still fails.
+    /// Returns whether the first tap alone changed it, for callers that record that as evidence.
+    @MainActor @discardableResult
+    func tapUntilChanged(_ element: XCUIElement, read: @escaping @MainActor () -> String, name: String,
+                         _ app: XCUIApplication, trace: String, line: UInt = #line) -> Bool {
+        let before = read()
+        func changed(within seconds: TimeInterval) -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while read() == before { if Date() >= end { return false }; Thread.sleep(forTimeInterval: 0.2) }
+            return true
+        }
+        element.tap()
+        if changed(within: 2) { return true }
+        let note = XCTAttachment(string: "before=\(before)\ntrace=\(app.staticTexts[trace].value as? String ?? "-")\n\(app.debugDescription)")
+        note.name = "\(name)-tap-retry"; note.lifetime = .keepAlways; add(note)
+        element.tap()
+        XCTAssertTrue(changed(within: 5), "'\(name)' did not change after a second tap.", line: line)
+        return false
     }
 }
