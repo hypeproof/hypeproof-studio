@@ -202,7 +202,7 @@ result of the smoke.
 | S1 | Service `/v1/health` is ok and has a version | — |
 | S3 | A token reaches its cohort | `HPS_ACCEPTANCE_ISSUER`, scoped only to `synthetic-release-acceptance` |
 | S4 | Chat API through `scripts/run-sdk-contract.sh` | `HPS_CANARY_ISSUER` |
-| S5 | CI check-runs on the candidate commit | — |
+| S5 | CI check-runs on the candidate commit, and the latest completed iOS nightly run on `main` | — |
 
 S2 (Chalk `/health`) and S6 (Chalk Lab tokens) were removed: the web Chalk (`chalk.hypeproof-ai.xyz`) will be retired soon, and the `chalk/` code is planned to move to its own repository with its own release smoke. The Studio App does not call Chalk.
 
@@ -514,3 +514,22 @@ failure in the same job is retained in GitHub history but does not fail the new 
 Different workflows with the same job name, missing jobs in newer runs, and external
 checks remain independent. The selected pending run remains NOT_RUN; a selected
 failure remains FAIL. Only the current release-cut run itself is omitted.
+
+S5 also reads the latest completed run of `studio-native-mobile-nightly.yml` on `main`,
+scheduled or dispatched, whatever commit it ran on (#4838). The iOS nightly set was red every day from
+2026-12-09 and nobody saw it: the candidates it never ran on had nothing red on them. The
+nightly's verdict joins the candidate's: a red nightly, or none completed on `main` within
+36 h, is a FAIL, even while the candidate's own CI is still running. The cut then stops and
+files its smoke-failure issue, which names the nightly run. A green nightly never turns a
+running candidate into a PASS. S5 lists the last 50 completed runs on `main` and takes the one
+that finished last (`updated_at`), because the list is ordered by creation and a rerun of an
+older run can finish after a newer one. It reads them fresh on every check, so the settle step
+and the final smoke run each see the current state: one GitHub call per check, at most 9 per
+cut. A red scheduled nightly also posts once to #alerts and comments on (or opens) its one
+failure issue (`apps/studio-native/scripts/nightly-failure-issue.py`). The post counts only
+when Discord returns a message id; otherwise the nightly's `report` job fails after the issue
+is written. One post per run ID: a confirmed post records its message id on the issue in a
+hidden marker, and a rerun that finds it does not post again. A post that may have arrived
+(no answer) is recorded as uncertain and fails the job; a rerun posts again and says so.
+After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
+the cut does not wait for the next night; a dispatched run never posts to #alerts.
