@@ -383,7 +383,8 @@ class Workflows(unittest.TestCase):
                 block = base.PrebootCache.job_block(text, job)
                 self.assertIn('    runs-on: xcode-27', block.splitlines())
                 self.assertIn('      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer', block.splitlines())
-        self.assertIn('    timeout-minutes: 35', base.PrebootCache.job_block(text, 'ios-ui').splitlines())
+        # A shard's run keeps the 35-minute budget (JOB_LIMIT_MIN); the job adds room for one infra retry.
+        self.assertIn('        timeout-minutes: 35', base.PrebootCache.job_block(text, 'ios-ui').splitlines())
 
     def test_the_testflight_gate_and_acceptance_never_read_the_nightly_workflow(self):
         candidate = (NATIVE / 'scripts/verify-native-candidate.py').read_text()

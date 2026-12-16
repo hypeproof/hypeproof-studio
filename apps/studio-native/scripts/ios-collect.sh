@@ -17,14 +17,21 @@ merge_status=0
 test_status=125
 attachment_status=125
 if [ -f "$plan" ]; then
-  # Artifact folders carry run/attempt in their names; the merge reads shard-<i>.
+  # Artifact folders carry run/attempt in their names; the merge reads shard-<i>. After "Re-run
+  # failed jobs" a shard can have one folder per attempt (the nightly downloads every attempt):
+  # the newest attempt is that shard's result.
   for directory in "${IOS_SHARD_ARTIFACTS:-/nonexistent}"/studio-ios-ui-shard-*; do
     [ -d "$directory" ] || continue
     name=$(basename "$directory")
     index=${name#studio-ios-ui-shard-}
     index=${index%%-*}
-    [[ "$index" =~ ^[1-9]$ ]] || { echo "Unexpected shard artifact $name" >&2; exit 2; }
+    attempt=${name##*-}
+    [[ "$index" =~ ^[1-9]$ ]] && [[ "$attempt" =~ ^[1-9][0-9]*$ ]] || { echo "Unexpected shard artifact $name" >&2; exit 2; }
+    kept=$(cat "$shard_root/attempt-$index" 2> /dev/null || echo 0)
+    if [ "$attempt" -le "$kept" ]; then continue; fi
+    rm -rf "$shard_root/shard-$index"
     mv "$directory" "$shard_root/shard-$index"
+    printf '%s\n' "$attempt" > "$shard_root/attempt-$index"
   done
   python3 ../scripts/ios-ui-shards.py merge --plan "$plan" --shard-root "$shard_root" --evidence ../evidence || merge_status=$?
   # A merge that could not even write its record leaves both exits at 125 (did not run).
