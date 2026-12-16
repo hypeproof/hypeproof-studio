@@ -49,7 +49,24 @@ def find_open(call, repository):
 def report(run_url, sha, results):
     lines = [f'- Run: {run_url}', f'- Source: `{sha}`', '- Jobs:']
     lines += [f'  - `{name}`: {result}' for name, result in sorted(results.items())]
+    lines += infra_retries(os.environ.get('NIGHTLY_INFRA_RETRIES', ''))
     return '\n'.join(lines)
+
+
+INFRA_RETRY = re.compile(r'(Shard [1-9]: )?infra retry: [^\n]{1,300}')
+
+
+def infra_retries(text):
+    """The shards that ran once more after a simulator failure (ios-infra-retry.py collect, the ios job's output)."""
+    if not text.strip():
+        return []
+    try:
+        rows = json.loads(text)
+    except ValueError:
+        rows = None
+    if not isinstance(rows, list) or not all(isinstance(row, str) and INFRA_RETRY.fullmatch(row) for row in rows):
+        return ['- Infra retries: the record could not be read']
+    return [f'- {row}' for row in rows]
 
 
 def record(call, repository, run_url, sha, results):

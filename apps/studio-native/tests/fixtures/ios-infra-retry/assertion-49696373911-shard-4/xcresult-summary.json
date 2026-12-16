@@ -1,0 +1,231 @@
+{
+  "devicesAndConfigurations" : [
+    {
+      "device" : {
+        "architecture" : "arm64",
+        "deviceId" : "E2EF7FA5-4238-4F16-ADD0-E5A6A36BE9BA",
+        "deviceName" : "HP-Studio-49696373911",
+        "modelName" : "iPhone 18 Pro",
+        "osBuildNumber" : "24B8117",
+        "osVersion" : "27.2",
+        "platform" : "iOS Simulator"
+      },
+      "expectedFailures" : 0,
+      "failedTests" : 1,
+      "passedTests" : 12,
+      "skippedTests" : 0,
+      "testPlanConfiguration" : {
+        "configurationId" : "1",
+        "configurationName" : "Test Scheme Action"
+      }
+    }
+  ],
+  "environmentDescription" : "HPStudio · Built with macOS 27.0.1",
+  "expectedFailures" : 0,
+  "failedTests" : 1,
+  "finishTime" : 1797389946.807,
+  "passedTests" : 12,
+  "result" : "Failed",
+  "runtimeWarnings" : [
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio draft send: send at uptime 911502 ms, draft 19 chars, canSend true; 42 draft edits, text since uptime 901505 ms, last edit at 905584 ms (19 chars)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio focus: focus@900325 kb.show@900735 blur@905635"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3001 ms since uptime 1134085 ms; pid 21233; outstanding ping 0 ms; 1 slow pings answered; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3001 ms since uptime 1383268 ms; pid 31017; outstanding ping 0 ms; 4 slow pings answered; render changes: body.related+1@1384441 eq.relations.same+1@1384447 focus.related+1@1384457; why: TeamRelationScreen._reasonFocused+1 (print window 1 of 19 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3013 ms since uptime 1138997 ms; pid 21233; outstanding ping 441 ms; 2 slow pings answered; render changes: open.start+1@1141577 body.requests+2@1141587; why: TeamRequestsView._model+2 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 2 of 2 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3031 ms since uptime 1437110 ms; pid 33173; outstanding ping 0 ms; 5 slow pings answered; render changes: pub.text+9@1439539 body.text+6@1439719 eq.text.same+120@1439722 focus.text+2@1439722; why: TeamTextRevisionScreen._model+4 TeamTextRevisionScreen._focused+2 (print window 6 of 25 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3061 ms since uptime 1301558 ms; pid 27679; outstanding ping 0 ms; 4 slow pings answered; render changes: open.start+1@1301382 open.reset+1@1301702 open.draft.studio+1@1301703 body.requests+3@1301754; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3065 ms since uptime 1368202 ms; pid 31017; outstanding ping 0 ms; 2 slow pings answered; render changes: open.start+1@1369805 open.reset+1@1370225 open.draft.studio+1@1370226 body.requests+3@1370273; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3077 ms since uptime 1404323 ms; pid 32173; outstanding ping 0 ms; 3 slow pings answered; render changes: open.start+1@1405797 open.reset+1@1406133 open.draft.studio+1@1406134 body.requests+3@1406177; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3083 ms since uptime 1224903 ms; pid 24518; outstanding ping 0 ms; 3 slow pings answered; render changes: open.start+1@1227337 open.reset+1@1227634 open.draft.studio+1@1227635 body.requests+3@1227675; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3085 ms since uptime 1181076 ms; pid 22134; outstanding ping 0 ms; 3 slow pings answered; render changes: open.start+1@1181075 open.reset+1@1181470 open.draft.studio+1@1181471 body.requests+3@1181515; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3420 ms since uptime 1151576 ms; pid 21233; outstanding ping 0 ms; 4 slow pings answered; render changes: body.requests+5@1154819; why: TeamRequestsView._model+3 TeamRequestsView.__confirmSend+2 (print window 5 of 11 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3442 ms since uptime 800035 ms; pid 11080; outstanding ping 0 ms; 1 slow pings answered; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3462 ms since uptime 894700 ms; pid 12923; outstanding ping 0 ms; 2 slow pings answered; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3486 ms since uptime 1020705 ms; pid 16738; outstanding ping 0 ms; 4 slow pings answered; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3492 ms since uptime 840060 ms; pid 11080; outstanding ping 0 ms; 1 slow pings answered; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall (ongoing): 3499 ms since uptime 1144570 ms; pid 21233; outstanding ping 0 ms; 3 slow pings answered; render changes: body.requests+3@1146607; why: TeamRequestsView._model+3 (print window 3 of 6 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 2022 ms from uptime 1368202 ms; 2 slow and 2 fast pings, worst 539 ms; render changes: open.start+1@1369805 open.reset+1@1370225 open.draft.studio+1@1370226 body.requests+3@1370273; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 2062 ms from uptime 1134085 ms; 1 slow and 0 fast pings, worst 2062 ms; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 2142 ms from uptime 1144570 ms; 3 slow and 2 fast pings, worst 166 ms; render changes: body.requests+3@1146607; why: TeamRequestsView._model+3 (print window 3 of 6 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 2268 ms from uptime 1404323 ms; 3 slow and 2 fast pings, worst 233 ms; render changes: open.start+1@1405797 open.reset+1@1406133 open.draft.studio+1@1406134 body.requests+3@1406177; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 2541 ms from uptime 800035 ms; 1 slow and 0 fast pings, worst 2541 ms; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 2671 ms from uptime 1437110 ms; 5 slow and 0 fast pings, worst 728 ms; render changes: pub.text+9@1439539 body.text+6@1439719 eq.text.same+120@1439722 focus.text+2@1439722; why: TeamTextRevisionScreen._model+4 TeamTextRevisionScreen._focused+2 (print window 6 of 25 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 2725 ms from uptime 1383268 ms; 4 slow and 1 fast pings, worst 822 ms; render changes: pub.related+1@1386307 body.related+3@1386724 focus.related+2@1386727 eq.relations.same+33@1386728; why: TeamRelationScreen._reasonFocused+2 TeamRelationScreen._model+1 (print window 3 of 21 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 3047 ms from uptime 1151576 ms; 4 slow and 1 fast pings, worst 881 ms; render changes: body.requests+5@1154819; why: TeamRequestsView._model+3 TeamRequestsView.__confirmSend+2 (print window 5 of 11 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 3056 ms from uptime 840060 ms; 1 slow and 0 fast pings, worst 3056 ms; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 3073 ms from uptime 1138997 ms; 3 slow and 3 fast pings, worst 501 ms; render changes: open.start+1@1141577 open.reset+1@1142070 open.draft.none+1@1142071 body.requests+3@1142134; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 3185 ms from uptime 1224903 ms; 4 slow and 3 fast pings, worst 295 ms; render changes: open.start+1@1227337 open.reset+1@1227634 open.draft.studio+1@1227635 body.requests+3@1227675; why: TeamRequestsView._model+3 TeamRequestsView.@identity+1 TeamRequestsView.@self+1 TeamRequestsView.__confirmClose+1 TeamRequestsView.__confirmSend+1 TeamRequestsView._dismiss+1 TeamRequestsView._router+1 (print window 3 of 3 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 3679 ms from uptime 1020705 ms; 5 slow and 2 fast pings, worst 523 ms; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 4291 ms from uptime 1181076 ms; 6 slow and 3 fast pings, worst 394 ms; render changes: open.start+1@1181075 open.reset+1@1181470 open.draft.studio+1@1181471 route.push.detail+1@1184988 appear.detail+1@1185123 probe.detail.draftPhase+1@1185153 route.detail+2@1185177 closure.route+2@1185177 pub.requests.detail+1@1185378 body.requests+8@1185378 probe.detail.loaded+1@1185421 body.detail+5@1185627 probe.detail.dismiss+5@1185629 probe.detail.busy+2@1185648 probe.detail.schemas+1@1185648; why: TeamRequestsView.@self+4 TeamRequestsView._model+4 TeamRequestDetailView.__busy+3 TeamRequestDetailView.__history+3 TeamRequestDetailView.@self+2 TeamRequestDetailView.__commentSchemas+2 TeamRequestDetailView.__draft+2 TeamRequestDetailView._model+2 TeamRequestsView._router+2 TeamRouteView.@self+2 TeamRequestDetailView.@identity+1 TeamRequestDetailView.__confirmLeave+1 (print window 15 of 15 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 5205 ms from uptime 1301558 ms; 8 slow and 3 fast pings, worst 248 ms; render changes: open.start+1@1301382 open.reset+1@1301702 open.draft.studio+1@1301703 route.push.detail+1@1305847 appear.detail+1@1306043 probe.detail.draftPhase+1@1306079 route.detail+2@1306130 pub.requests.detail+1@1306374 probe.detail.loaded+1@1306411 body.detail+5@1306906 probe.detail.dismiss+5@1306908 probe.detail.busy+2@1306925 probe.detail.schemas+1@1306925 tap.related+1@1307787 async.related+1@1307791 route.push.relations+1@1307791 body.requests+6@1307793 closure.route+3@1307798 route.relations+1@1307798 make.relations+1@1307798 store.relations.new+1@1307798 arg.relations.studio+1@1307798 appear.related+1@1307838 body.related+3@1307968 pub.related+2@1307968 eq.relations.same+2@1307970; why: TeamRequestsView._model+4 TeamRelationScreen._model+3 TeamRequestDetailView.__busy+3 TeamRequestDetailView.__history+3 TeamRequestsView._router+3 TeamRouteView.@self+3 TeamRequestDetailView.@self+2 TeamRequestDetailView.__commentSchemas+2 TeamRequestDetailView.__draft+2 TeamRequestDetailView._model+2 TeamRelationScreen.@identity+1 TeamRelationScreen.@self+1 (print window 17 of 17 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio main stall: 6634 ms from uptime 894700 ms; 6 slow and 2 fast pings, worst 1705 ms; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 806442 ms; voice.stop 46 ms; audio.deactivate skipped; busy +49 ms, started +221 ms, callback +381 ms, signedIn +463 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 905317 ms; voice.stop 105 ms; audio.deactivate skipped; busy +106 ms, started +444 ms, callback +617 ms, signedIn +721 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 943735 ms; voice.stop 25 ms; audio.deactivate skipped; busy +25 ms, started +142 ms, callback +313 ms, signedIn +375 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 979608 ms; voice.stop 58 ms; audio.deactivate skipped; busy +61 ms, started +273 ms, callback +431 ms, signedIn +490 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 1060284 ms; voice.stop 1 ms; audio.deactivate skipped; busy +1 ms, started +107 ms, callback +268 ms, signedIn +323 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 1139619 ms; voice.stop 107 ms; audio.deactivate skipped; busy +109 ms, started +284 ms, callback +444 ms, signedIn +545 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 1179017 ms; voice.stop 16 ms; audio.deactivate skipped; busy +17 ms, started +132 ms, callback +284 ms, signedIn +360 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 1204119 ms; voice.stop 11 ms; audio.deactivate skipped; busy +13 ms, started +169 ms, callback +322 ms, signedIn +363 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 1249351 ms; voice.stop 13 ms; audio.deactivate skipped; busy +16 ms, started +102 ms, callback +261 ms, signedIn +324 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 1299370 ms; voice.stop 16 ms; audio.deactivate skipped; busy +19 ms, started +158 ms, callback +319 ms, signedIn +422 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 1367568 ms; voice.stop 54 ms; audio.deactivate skipped; busy +58 ms, started +262 ms, callback +416 ms, signedIn +616 ms"
+    },
+    {
+      "issueType" : "Runtime Warning",
+      "message" : "HPStudio sign-in timing: tap at uptime 1403884 ms; voice.stop 14 ms; audio.deactivate skipped; busy +17 ms, started +154 ms, callback +306 ms, signedIn +440 ms"
+    }
+  ],
+  "skippedTests" : 0,
+  "startTime" : 1797389174.187,
+  "statistics" : [
+
+  ],
+  "testFailures" : [
+    {
+      "failureText" : "XCTAssertTrue failed",
+      "targetName" : "HPStudioUITests",
+      "testIdentifier" : 5,
+      "testIdentifierString" : "StudioTendenciesTests/testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation()",
+      "testIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioTendenciesTests/testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation",
+      "testName" : "testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation()"
+    }
+  ],
+  "title" : "Test - HPStudio",
+  "topInsights" : [
+    {
+      "category" : "Longest Test Runs",
+      "impact" : "18% of duration",
+      "text" : "1 longest test run with outlier durations exceeding 119.10s (three standard deviations)"
+    }
+  ],
+  "totalTestCount" : 13
+}
