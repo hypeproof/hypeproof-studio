@@ -54,7 +54,13 @@ export function autoAuthority({pr, candidate, pipeline}) {
 }
 
 // The black-box kit result (Harness tests/blackbox/studio-continuation) for this candidate.
-//   PASS when the latest trusted record names the candidate and every required scenario is PASS.
+//   PASS when the latest trusted record names the candidate, every scenario it reports is PASS, and the
+//   scenarios it reports are exactly the required ones.
+//   - Any reported scenario that is not PASS is a FAIL, required or not.
+//   - A reported scenario that is not required is a FAIL too (#4883). The kit gained s18 on 2026-11-18 and
+//     this list did not for a month, so a run that dropped s18 would still have passed. Failing here makes
+//     the next scenario the kit adds force the config update instead of drifting out of the gate silently.
+//   - A required scenario that is not reported waits for the kit (WAIT).
 export function kitEvidence({pr, candidate, reporters, required}) {
   const r = latestRecord({comments: pr.comments, schema: KIT_SCHEMA, authors: reporters, since: pr.headDate});
   if (!r) return {status: 'WAIT', detail: `no ${KIT_SCHEMA} result from ${reporters.join(' or ')} since the head commit`};
@@ -62,6 +68,8 @@ export function kitEvidence({pr, candidate, reporters, required}) {
   const results = new Map(Object.entries(r.scenarios ?? {}));
   const failed = [...results].filter(([, v]) => v !== 'PASS').map(([k]) => k);
   if (failed.length) return {status: 'FAIL', detail: `black-box kit FAIL: ${failed.join(', ')} (${r._url})`};
+  const unrequired = [...results.keys()].filter(s => !required.includes(s));
+  if (unrequired.length) return {status: 'FAIL', detail: `black-box kit ran ${unrequired.join(', ')}, which release-auto does not require: add ${unrequired.length === 1 ? 'it' : 'them'} to config/release-auto.json (${r._url})`};
   const missing = required.filter(s => results.get(s) !== 'PASS');
   if (missing.length) return {status: 'WAIT', detail: `black-box kit result lacks ${missing.join(', ')}`};
   return {status: 'PASS', detail: `black-box kit ${required.length} scenario(s) PASS (service ${String(r.service).slice(0, 8)}, lab ${String(r.lab).slice(0, 8)})`};
