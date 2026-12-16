@@ -198,7 +198,7 @@ final class TendenciesTests: XCTestCase {
         await controller.correct("length", to: "long")
         held?.resume(); await delete.value
         XCTAssertEqual(bodies, []); XCTAssertTrue(controller.view.items.isEmpty)
-        XCTAssertEqual(controller.view.error, "고칠 항목이 없어요. 다시 불러온 뒤 골라 주세요.")
+        XCTAssertEqual(controller.view.error, "답 길이 항목이 없어요. 다시 불러온 뒤 골라 주세요.")
     }
 
     @MainActor func test_req_0441_a_learning_choice_made_during_a_reload_is_applied_after_it_and_before_held_corrections() async throws {
@@ -243,6 +243,58 @@ final class TendenciesTests: XCTestCase {
         XCTAssertEqual(deletes, 0, "A delete is never held and run later.")
         XCTAssertEqual(controller.view.items.count, 3); XCTAssertNotEqual(controller.view.status, "모두 지웠어요")
         XCTAssertEqual(controller.view.error, "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요.")
+    }
+
+    /// Review g159: a held learning-off that fails must not be hidden by the held correction after it.
+    @MainActor func test_req_0441_a_failed_held_learning_choice_stops_the_rest_and_stays_in_view() async throws {
+        var bodies: [[String: String]] = [], hold = false, failLearning = true
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in
+            bodies.append(patch.body)
+            if failLearning, patch.learning != nil { throw SyncFailure.http(500, "x") }
+        }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.setLearning(false)
+        await controller.correct("length", to: "long")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["learning": "off"]], "After the failed learning change nothing more is sent.")
+        XCTAssertTrue(controller.view.learning, "Learning still shows as on.")
+        XCTAssertEqual(controller.view.items.first?.code, "short"); XCTAssertEqual(controller.view.status, "")
+        let kept = "배우기를 멈추지 못했어요. 배우기는 아직 켜져 있어요. 다시 시도해 주세요. 나머지 변경은 저장하지 않았어요. 다시 골라 주세요."
+        XCTAssertEqual(controller.view.error, kept)
+        // A reload the member did not ask for does not clear it; the member's next change does.
+        await controller.refresh()
+        XCTAssertEqual(controller.view.error, kept)
+        failLearning = false
+        await controller.setLearning(false)
+        XCTAssertEqual(controller.view.error, ""); XCTAssertFalse(controller.view.learning)
+        XCTAssertEqual(controller.view.status, "배우기를 멈췄어요")
+    }
+
+    @MainActor func test_req_0441_a_held_correction_for_a_missing_item_stops_the_rest_and_stays_in_view() async throws {
+        var bodies: [[String: String]] = []
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: { profile },
+            update: { patch in bodies.append(patch.body) }, erase: { await withCheckedContinuation { held = $0 } }, changed: { _ in })
+        await controller.refresh()
+        let delete = Task { await controller.deleteAll() }
+        while held == nil { await Task.yield() }
+        await controller.correct("length", to: "long"); await controller.correct("tone", to: "polite")
+        held?.resume(); await delete.value
+        XCTAssertEqual(bodies, [])
+        let kept = "답 길이 항목이 없어요. 다시 불러온 뒤 골라 주세요. 나머지 변경은 저장하지 않았어요. 다시 골라 주세요."
+        XCTAssertEqual(controller.view.error, kept)
+        await controller.refresh()
+        XCTAssertEqual(controller.view.error, kept, "A reload alone does not clear it.")
+        XCTAssertEqual(controller.view.items.count, 3)
     }
 
     @MainActor func test_req_0442_a_failed_delete_after_a_successful_one_shows_the_error_without_the_old_success() async throws {
