@@ -23,14 +23,63 @@ const runIdOf = run => (typeof run?.url === 'string' && run.url.match(/\/actions
 
 // noRunnerRuns: run IDs of nightly runs on the candidate that never got a macOS runner (candidateNoRunner); their
 // check-runs are left out.
-export function judge(all, runId, ownWorkflowId, noRunnerRuns = new Set()) {
+// latestAttempts: run ID → the jobs of that run's latest attempt (latestAttemptJobs); an unexpanded matrix check-run
+// that attempt superseded is left out (supersededUnexpanded).
+export function judge(all, runId, ownWorkflowId, noRunnerRuns = new Set(), latestAttempts = new Map()) {
   const own = runId ? `/actions/runs/${runId}/` : null;
-  const eligible = all.filter(r => !(own && r.url.includes(own)) && !(ownWorkflowId && r.workflowId === ownWorkflowId) && r.event !== 'dynamic' &&
+  const kept = all.filter(r => !(own && r.url.includes(own)) && !(ownWorkflowId && r.workflowId === ownWorkflowId) && r.event !== 'dynamic' &&
     !(r.workflowPath && r.workflowPath.startsWith('.github/workflows/') && machinery(r.workflowPath)) && !noRunnerRuns.has(runIdOf(r)));
-  const verdict = judgeEligible(eligible);
-  if (!noRunnerRuns.size) return verdict;
-  const ids = [...noRunnerRuns];
-  return {...verdict, detail: `${verdict.detail}; ${ids.length} nightly run${ids.length === 1 ? '' : 's'} on this commit got no macOS runner (capacity) and count neither way: ${ids.join(', ')}`};
+  const superseded = kept.filter(r => supersededUnexpanded(r, latestAttempts.get(runIdOf(r))));
+  const verdict = judgeEligible(kept.filter(r => !superseded.includes(r)));
+  const notes = [];
+  if (noRunnerRuns.size) {
+    const ids = [...noRunnerRuns];
+    notes.push(`${ids.length} nightly run${ids.length === 1 ? '' : 's'} on this commit got no macOS runner (capacity) and count neither way: ${ids.join(', ')}`);
+  }
+  if (superseded.length) {
+    notes.push(`${superseded.length} unexpanded matrix check-run${superseded.length === 1 ? '' : 's'} from an earlier attempt left out, ` +
+      `because the run's latest attempt ran that matrix: ${superseded.map(r => `${r.name} (run ${runIdOf(r)})`).join(', ')}`);
+  }
+  return notes.length ? {...verdict, detail: [verdict.detail, ...notes].join('; ')} : verdict;
+}
+
+// GitHub lists a matrix job that was cancelled or skipped before its matrix expanded under its unexpanded name, such as
+// "iOS UI shard ${{ matrix.shard }}" (run 49763148853, attempt 2; nightly 49659202758, attempt 1), and a later attempt
+// lists the expanded jobs instead ("iOS UI shard 1", "iOS UI shard 2"). Supersede by name never retires such a
+// check-run, so the cancelled one failed release-cut 49803862029 after attempt 5 of its run had passed.
+export const unexpanded = name => typeof name === 'string' && name.includes('${{');
+const expansionOf = name => new RegExp(`^${name.split(/\$\{\{[\s\S]*?\}\}/)
+  .map(part => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.+')}$`);
+
+// Pure. run: a check-run as judge reads it; latest: the jobs ({id, name}) of its run's latest attempt, as GitHub lists
+// them, or anything else when they were not read. True only when the check-run has an unexpanded name, is not one of
+// those jobs (so an earlier attempt listed it), and the latest attempt lists expanded jobs of that matrix, which then
+// count by name as any other job. A copy with the same unexpanded name in a later attempt supersedes it by name instead.
+export function supersededUnexpanded(run, latest) {
+  if (!unexpanded(run?.name) || !Array.isArray(latest) || latest.some(job => job?.id === run.id)) return false;
+  const expanded = expansionOf(run.name);
+  return latest.some(job => typeof job?.name === 'string' && !unexpanded(job.name) && expanded.test(job.name));
+}
+
+// The runs whose latest attempt S5 reads for unexpanded check-runs, at most this many per S5 run, newest first.
+export const UNEXPANDED_READS = 3;
+
+// Pure but for jobsOf(runId, attempt): that attempt's jobs, or null. runs: as judge reads them. Run ID → the jobs of
+// the latest attempt of each run with a red unexpanded check-run and more than one attempt. A run beyond `reads`, or
+// one whose jobs cannot be read, is left out, so its unexpanded check-runs count as they concluded.
+export function latestAttemptJobs(runs, jobsOf, reads = UNEXPANDED_READS) {
+  const wanted = new Map();
+  for (const r of Array.isArray(runs) ? runs : []) {
+    const id = runIdOf(r);
+    if (id && unexpanded(r?.name) && BAD.has(r.conclusion) && Number.isInteger(r.runAttempt) && r.runAttempt > 1) wanted.set(id, r.runAttempt);
+  }
+  const latest = new Map();
+  for (const [id, attempt] of [...wanted].sort((a, b) => Number(b[0]) - Number(a[0])).slice(0, reads)) {
+    let jobs = null;
+    try { jobs = jobsOf(id, attempt); } catch { jobs = null; }
+    if (Array.isArray(jobs)) latest.set(id, jobs);
+  }
+  return latest;
 }
 
 function judgeEligible(eligible) {
@@ -204,10 +253,20 @@ export function readNightlyJobs(repo, run) {
   return read.jobs.map(j => ({...j, steps: Array.isArray(j?.steps) ? j.steps.length : null}));
 }
 
+// The jobs ({id, name, run_attempt}) of one attempt of a workflow run, or null when the run ID or the attempt is not a
+// number, or the jobs do not all fit one page or do not all belong to that attempt.
+export function readAttemptJobs(repo, runId, attempt) {
+  if (!/^[0-9]+$/.test(String(runId ?? '')) || !Number.isInteger(attempt) || attempt < 1) return null;
+  const read = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`,
+    '--jq', '{total: .total_count, jobs: [.jobs[] | {id, name, run_attempt}]}'], {encoding: 'utf8'}));
+  if (!Array.isArray(read?.jobs) || read.jobs.length !== read.total || !read.jobs.every(j => j?.run_attempt === attempt)) return null;
+  return read.jobs;
+}
+
 export default {
   id: 'S5',
   name: 'Candidate CI',
-  async run({repo, sha, env = process.env, nightly = readNightly, nightlyJobs = readNightlyJobs, now = Date.now()}) {
+  async run({repo, sha, env = process.env, nightly = readNightly, nightlyJobs = readNightlyJobs, attemptJobs = readAttemptJobs, now = Date.now()}) {
     const raw = execFileSync('gh', ['api', '--paginate', `repos/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`,
       '--jq', '.check_runs[] | [.id, .name, .status, (.conclusion // ""), (.details_url // "")] | @tsv'], {encoding: 'utf8'});
     const metadata = new Map();
@@ -229,7 +288,8 @@ export default {
       return {id: Number(id), name, status, conclusion, url, ...info};
     });
     const noRunnerRuns = candidateNoRunner(runs, run => nightlyJobs(repo, run));
-    return combine(judge(runs, env.GITHUB_RUN_ID, ownWorkflowId, noRunnerRuns),
+    const latestAttempts = latestAttemptJobs(runs, (runId, attempt) => attemptJobs(repo, runId, attempt));
+    return combine(judge(runs, env.GITHUB_RUN_ID, ownWorkflowId, noRunnerRuns, latestAttempts),
       NIGHTLY_WORKFLOWS.map(workflow => judgeNightly(workflow, latestNightlyWithRunner(nightly(repo, workflow), run => nightlyJobs(repo, run)), now)));
   },
 };

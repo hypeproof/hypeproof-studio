@@ -591,6 +591,128 @@ test('S5 run: the candidate verdict reads a nightly run on the candidate through
   assert.match(red.detail, /^2 failed: iOS build \(nightly set\), iOS nightly set/);
 });
 
+// Release-cut 49803862029 failed S5 on "iOS UI shard ${{ matrix.shard }}": GitHub lists a matrix job cancelled before
+// its matrix expanded under that name (run 49763148853, attempt 2), and attempts 3 to 5 list "iOS UI shard 1" and "2"
+// instead, so supersede by name never retired it. The fixture holds the check-runs the cut read and GitHub's answers.
+const readFixture4441 = () => JSON.parse(fs.readFileSync(new URL('./fixtures/s5-candidate-4441ca26.json', import.meta.url), 'utf8'));
+const PLACEHOLDER = 'iOS UI shard ${{ matrix.shard }}';
+function fixtureGh(t, fx, attempt5 = fx.attemptJobs['49763148853/5']) {
+  const answers = {
+    [`commits/${fx.sha}/check-runs`]: fx.checkRuns.map(row => row.join('\t')).join('\n') + '\n',
+    'actions/runs/49763148853/attempts/5/jobs': JSON.stringify(attempt5),
+    'actions/runs/49774574634/jobs': JSON.stringify(fx.nightlyJobs['49774574634']),
+  };
+  for (const [id, run] of Object.entries(fx.runs)) answers[`actions/runs/${id}`] = JSON.stringify(run);
+  return fakeGh(t, answers);
+}
+const runFixture = (fx, extra = {}) => s5.run({repo: 'hypeproof/hypeproof-studio', sha: fx.sha, env: {GITHUB_RUN_ID: fx.cutRunId}, now: NOW,
+  nightly: () => [nightlyRun('success', 2)], ...extra});
+
+test('S5 run: the real 4441ca26 check-runs pass; the shard placeholder of attempt 2 is superseded by attempt 5 (cut 49803862029)', async t => {
+  const fx = readFixture4441();
+  const placeholder = fx.checkRuns.filter(row => row[1].includes('${{'));
+  assert.deepEqual(placeholder, [[153344683762, PLACEHOLDER, 'completed', 'cancelled',
+    'https://github.com/hypeproof/hypeproof-studio/actions/runs/49763148853/job/153344683762']]);
+  const calls = fixtureGh(t, fx);
+  const pass = await runFixture(fx);
+  assert.equal(pass.result, 'PASS', pass.detail);
+  assert.match(pass.detail, /1 unexpanded matrix check-run from an earlier attempt left out, because the run's latest attempt ran that matrix: iOS UI shard \$\{\{ matrix\.shard \}\} \(run 49763148853\)/);
+  const attemptReads = calls().filter(args => args.some(a => a.includes('/attempts/')));
+  assert.deepEqual(attemptReads.map(args => args[1]), ['repos/hypeproof/hypeproof-studio/actions/runs/49763148853/attempts/5/jobs?per_page=100']);
+  // control: without the latest attempt's jobs (a read that failed) S5 gives the cut's own verdict, word for word
+  const unread = await runFixture(fx, {attemptJobs: () => null});
+  assert.equal(unread.result, 'FAIL');
+  assert.equal(unread.detail, `1 failed: ${PLACEHOLDER}`);
+  const thrown = await runFixture(fx, {attemptJobs: () => { throw Error('HTTP 502'); }});
+  assert.equal(thrown.detail, `1 failed: ${PLACEHOLDER}`);
+});
+
+test('S5 run: on the 4441ca26 check-runs a red shard in the latest attempt still fails', async t => {
+  // negative control: attempt 5's "iOS UI shard 2" red
+  const red = readFixture4441();
+  red.checkRuns = red.checkRuns.map(row => row[0] === 153421046994 ? [row[0], row[1], 'completed', 'failure', row[4]] : row);
+  fixtureGh(t, red);
+  const failed = await runFixture(red);
+  assert.equal(failed.result, 'FAIL');
+  assert.match(failed.detail, /^1 failed: iOS UI shard 2;/);
+});
+
+test('S5 run: on the 4441ca26 check-runs a matrix the latest attempt never ran still fails', async t => {
+  // negative control: attempt 5 cancelled before its matrix expanded, so it lists its own placeholder and no shard
+  const unrun = readFixture4441();
+  const shards = new Set([153421046828, 153421046994]);
+  const copy = [153421046800, PLACEHOLDER, 'completed', 'cancelled', 'https://github.com/hypeproof/hypeproof-studio/actions/runs/49763148853/job/153421046800'];
+  unrun.checkRuns = [...unrun.checkRuns.filter(row => !shards.has(row[0])), copy];
+  const attempt5 = {...unrun.attemptJobs['49763148853/5']};
+  attempt5.jobs = [...attempt5.jobs.filter(job => !shards.has(job.id)), {id: 153421046800, name: PLACEHOLDER, run_attempt: 5}];
+  attempt5.total = attempt5.jobs.length;
+  fixtureGh(t, unrun, attempt5);
+  const cancelled = await runFixture(unrun);
+  assert.equal(cancelled.result, 'FAIL');
+  // Both placeholders count, and attempt 4's red "iOS UI shard 2" is again the latest of its name.
+  assert.equal(cancelled.detail, `2 failed: iOS UI shard 2, ${PLACEHOLDER}`);
+});
+
+test('S5 supersedes an unexpanded matrix check-run only with the expanded jobs of its run\'s latest attempt', async () => {
+  const {latestAttemptJobs, supersededUnexpanded, UNEXPANDED_READS} = await import('../smoke/checks/s5-candidate-ci.mjs');
+  // A run's check-runs as run() reads them: runAttempt is the run's latest attempt for every one of them.
+  const cr = (id, name, conclusion, runAttempt = 2, runNumber = 40) => ({id, name, status: 'completed', conclusion, workflowId: 7, runNumber,
+    runAttempt, event: 'push', workflowPath: '.github/workflows/studio-native-mobile.yml', url: `https://github.com/o/r/actions/runs/900/job/${id}`});
+  const job = (id, name, run_attempt = 2) => ({id, name, run_attempt});
+  const placeholder = cr(2, PLACEHOLDER, 'cancelled');
+  const expandedLatest = [job(11, 'build'), job(12, 'iOS UI shard 1'), job(13, 'iOS UI shard 2')];
+  const ran = [cr(1, 'build', 'success'), placeholder, cr(11, 'build', 'success'), cr(12, 'iOS UI shard 1', 'success'), cr(13, 'iOS UI shard 2', 'success')];
+  assert.equal(judge(ran, undefined, undefined, new Set(), new Map([['900', expandedLatest]])).result, 'PASS');
+  assert.equal(judge(ran).result, 'FAIL', 'without the latest attempt read, the placeholder counts');
+  // negative control: a partial rerun ("Re-run this job" on test B) leaves attempt 1's red test A. GitHub lists test A
+  // again in attempt 2 with its result; were it not listed, attempt 1's red still has no later namesake. Both fail.
+  const partial = [cr(1, 'build', 'success'), cr(2, 'test A', 'failure'), cr(3, 'test B', 'failure'),
+    cr(11, 'build', 'success'), cr(12, 'test A', 'failure'), cr(13, 'test B', 'success')];
+  const latestPartial = new Map([['900', [job(11, 'build'), job(12, 'test A'), job(13, 'test B')]]]);
+  assert.equal(judge(partial, undefined, undefined, new Set(), latestPartial).detail, '1 failed: test A');
+  const notListed = partial.filter(r => r.id !== 12);
+  assert.equal(judge(notListed, undefined, undefined, new Set(), new Map([['900', [job(11, 'build'), job(13, 'test B')]]])).detail, '1 failed: test A');
+  // negative controls on the rule itself
+  assert.equal(supersededUnexpanded(placeholder, [...expandedLatest, job(2, PLACEHOLDER)]), false, 'a check-run of the latest attempt counts');
+  assert.equal(supersededUnexpanded(placeholder, [job(11, 'build'), job(14, 'iOS UI real voice'), job(15, 'iOS UI shard')]), false,
+    'jobs that do not expand that matrix do not supersede it');
+  assert.equal(supersededUnexpanded(placeholder, [job(16, 'iOS UI shard ${{ matrix.other }}')]), false, 'an unexpanded name is no expansion');
+  assert.equal(supersededUnexpanded(cr(3, 'test B', 'failure'), [job(13, 'test B ok')]), false, 'only unexpanded names');
+  assert.equal(supersededUnexpanded(placeholder, null), false);
+  assert.equal(supersededUnexpanded(cr(4, 'platform / ${{ matrix.os }} fixtures', 'cancelled'), [job(17, 'platform / macos-latest fixtures')]), true);
+  assert.equal(supersededUnexpanded(cr(5, 'extension / smoke (${{ matrix.shard }}/6)', 'cancelled'), [job(18, 'extension / smoke (3/6)')]), true);
+  assert.equal(supersededUnexpanded(cr(6, 'extension / smoke (${{ matrix.shard }}/6)', 'cancelled'), [job(19, 'extension / smoke (3/7)')]), false);
+  assert.equal(supersededUnexpanded(placeholder, [job(20, 'old iOS UI shard 1')]), false, 'the whole name, from its start');
+  assert.equal(supersededUnexpanded(cr(7, 'extension / smoke (${{ matrix.shard }}/6)', 'cancelled'), [job(21, 'extension / smoke (3/6) rerun')]), false,
+    'the whole name, to its end');
+  // latestAttemptJobs reads a run only for a red unexpanded check-run and more than one attempt, newest first, capped;
+  // the runs it must not read (907, 908, 909) are the newest, so reading any of them shows
+  const reads = [];
+  const jobsOf = (id, attempt) => { reads.push(`${id}/${attempt}`); return id === '903' ? null : id === '902' ? (() => { throw Error('x'); })() : [job(1, 'a', attempt)]; };
+  const at = (run, name, conclusion, attempt) => ({...cr(run, name, conclusion, attempt), url: `https://github.com/o/r/actions/runs/${run}/job/${run}`});
+  const read = latestAttemptJobs([at(900, PLACEHOLDER, 'cancelled', 3), at(907, PLACEHOLDER, 'skipped', 2), at(908, PLACEHOLDER, 'cancelled', 1),
+    at(909, 'iOS UI shard 1', 'failure', 2), at(902, PLACEHOLDER, 'failure', 2), at(903, PLACEHOLDER, 'cancelled', 4), at(906, PLACEHOLDER, 'cancelled', 2)], jobsOf);
+  assert.deepEqual(reads, ['906/2', '903/4', '902/2'], `at most ${UNEXPANDED_READS}, newest first`);
+  assert.equal(UNEXPANDED_READS, 3);
+  assert.deepEqual([...read.keys()], ['906'], 'a null or thrown read leaves the run out');
+});
+
+test('S5 readAttemptJobs: one attempt\'s jobs on one page, all of that attempt, or nothing', async t => {
+  const {readAttemptJobs} = await import('../smoke/checks/s5-candidate-ci.mjs');
+  const calls = fakeGh(t, {
+    'actions/runs/71/attempts/2/jobs': JSON.stringify({total: 2, jobs: [{id: 1, name: 'a', run_attempt: 2}, {id: 2, name: 'b', run_attempt: 2}]}),
+    'actions/runs/72/attempts/2/jobs': JSON.stringify({total: 101, jobs: [{id: 1, name: 'a', run_attempt: 2}]}),
+    'actions/runs/73/attempts/2/jobs': JSON.stringify({total: 1, jobs: [{id: 1, name: 'a', run_attempt: 1}]}),
+  });
+  assert.deepEqual(readAttemptJobs('r/r', '71', 2), [{id: 1, name: 'a', run_attempt: 2}, {id: 2, name: 'b', run_attempt: 2}]);
+  assert.equal(readAttemptJobs('r/r', '72', 2), null, 'more than one page');
+  assert.equal(readAttemptJobs('r/r', '73', 2), null, 'a job of another attempt');
+  assert.equal(readAttemptJobs('r/r', 'x', 2), null);
+  assert.equal(readAttemptJobs('r/r', '71', 0), null);
+  assert.deepEqual(calls().map(args => args[1]), ['repos/r/r/actions/runs/71/attempts/2/jobs?per_page=100',
+    'repos/r/r/actions/runs/72/attempts/2/jobs?per_page=100', 'repos/r/r/actions/runs/73/attempts/2/jobs?per_page=100']);
+});
+
 test('S5 leaves out earlier runs of the release-cut workflow itself (#1845)', () => {
   const run = (workflowId, runNumber, name, conclusion, status = 'completed') => ({id: runNumber, workflowId, runNumber,
     runAttempt: 1, name, status, conclusion, url: `https://github.com/o/r/actions/runs/${runNumber}/job/1`});
