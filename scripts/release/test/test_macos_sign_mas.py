@@ -72,12 +72,13 @@ elif tool == 'codesign':
             drop = os.environ.get('MOCK_DROP_SANDBOX')
             if drop and drop in p: policy.pop('com.apple.security.app-sandbox', None)
         # "<path part>|<key>": the signature drops or gains that entitlement (a signer or tool defect).
-        for variable, change in (('MOCK_DROP_KEY', 'drop'), ('MOCK_ADD_KEY', 'add')):
+        # MOCK_INT_KEY: that entitlement reads back as the integer 1 instead of <true/>.
+        for variable, change in (('MOCK_DROP_KEY', 'drop'), ('MOCK_ADD_KEY', 'add'), ('MOCK_INT_KEY', 'int')):
             where, _, key = os.environ.get(variable, '').partition('|')
             if where and where in p:
                 policy = dict(policy or {})
                 if change == 'drop': policy.pop(key, None)
-                else: policy[key] = True
+                else: policy[key] = 1 if change == 'int' else True
         signed[p] = policy
         state.write_text(json.dumps(signed))
     elif '--display' in a and '--entitlements' in a:
@@ -276,6 +277,12 @@ class MasSigningControls(unittest.TestCase):
         os.environ["MOCK_DROP_KEY"] = "Helper (GPU).app/Contents/MacOS|com.apple.security.inherit"
         self.assertRefusedAfterSigning(r"differ from the signing file: .*Helper \(GPU\)\.app/Contents/MacOS.*: "
                                        r"missing \['com\.apple\.security\.inherit'\], extra \[\], changed \[\]")
+
+    def test_an_entitlement_read_back_as_integer_1_refuses_the_package(self):
+        # G1 g183: Python has True == 1; the plist types differ, and the signer compares those.
+        os.environ["MOCK_INT_KEY"] = "Helper (GPU).app/Contents/MacOS|com.apple.security.inherit"
+        self.assertRefusedAfterSigning(r"differ from the signing file: .*Helper \(GPU\)\.app/Contents/MacOS.*: "
+                                       r"missing \[\], extra \[\], changed \['com\.apple\.security\.inherit'\]")
 
     def test_an_extra_entitlement_on_an_executable_refuses_the_package(self):
         os.environ["MOCK_ADD_KEY"] = "vendor/runtime|com.apple.security.network.server"

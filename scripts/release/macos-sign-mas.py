@@ -185,6 +185,10 @@ def granted_entitlements(path, name):
     return values
 
 
+def plist_bytes(values):
+    return plistlib.dumps(values, fmt=plistlib.FMT_XML, sort_keys=True)
+
+
 def verify(app, objects, args, kind, policies):
     for path in objects:
         name = path.relative_to(app.parent)
@@ -195,13 +199,16 @@ def verify(app, objects, args, kind, policies):
         granted = granted_entitlements(path, name)
         if executable(path, app) and granted.get(SANDBOX) is not True:
             raise SigningError(f"Mach-O without the sandbox entitlement: {name}")
-        # Exactly the file this object was signed with: no key missing, added or changed (G1 g182).
+        # Exactly the file this object was signed with: no key missing, added or changed (G1 g182). Compared as
+        # serialized plists, so a type counts too: Python has True == 1, a plist has <true/> != <integer>1</integer>
+        # (G1 g183).
         policy = policies[path]
         expected = plistlib.loads(Path(policy).read_bytes()) if policy is not None else {}
-        if granted != expected:
+        if plist_bytes(granted) != plist_bytes(expected):
             missing = sorted(expected.keys() - granted.keys())
             extra = sorted(granted.keys() - expected.keys())
-            changed = sorted(k for k in expected.keys() & granted.keys() if expected[k] != granted[k])
+            changed = sorted(k for k in expected.keys() & granted.keys()
+                             if plist_bytes({k: expected[k]}) != plist_bytes({k: granted[k]}))
             raise SigningError(f"entitlements differ from the signing file: {name}: "
                                f"missing {missing}, extra {extra}, changed {changed}")
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
