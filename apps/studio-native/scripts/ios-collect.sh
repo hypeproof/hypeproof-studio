@@ -5,7 +5,8 @@
 # Inputs: IOS_BUILD_RESULT, IOS_UI_RESULT, IOS_VOICE_RESULT (job results; the real-voice job
 # uploads the plan's dedicated row, the one after the shards, under the shard artifact name; a
 # nightly plan has no such row and no voice job, #4432 stage 3), IOS_SHARD_ARTIFACTS (one folder per
-# downloaded studio-ios-ui-shard-<i>-<run>-<attempt> artifact), and the build artifact already
+# downloaded studio-ios-ui-shard-<i>-<run>-<attempt> artifact; with IOS_SHARD_BUILD set, as the nightly
+# does, studio-ios-ui-shard-<i>-<run>-<build attempt>-<attempt>), and the build artifact already
 # unpacked into apps/studio-native.
 set -euo pipefail
 cd "$(dirname "$0")/../ios"
@@ -17,16 +18,21 @@ merge_status=0
 test_status=125
 attachment_status=125
 if [ -f "$plan" ]; then
-  # Artifact folders carry run/attempt in their names; the merge reads shard-<i>. After "Re-run
-  # failed jobs" a shard can have one folder per attempt (the nightly downloads every attempt):
-  # the newest attempt is that shard's result.
+  # Artifact folders carry run/attempt in their names; the merge reads shard-<i>. The nightly also names
+  # the build attempt whose products a shard ran (IOS_SHARD_BUILD): only that build's shards count, and
+  # a shard missing for it stays missing (red). After "Re-run failed jobs" a shard of that build can have
+  # one folder per attempt: the newest attempt is that shard's result.
   for directory in "${IOS_SHARD_ARTIFACTS:-/nonexistent}"/studio-ios-ui-shard-*; do
     [ -d "$directory" ] || continue
     name=$(basename "$directory")
-    index=${name#studio-ios-ui-shard-}
-    index=${index%%-*}
-    attempt=${name##*-}
-    [[ "$index" =~ ^[1-9]$ ]] && [[ "$attempt" =~ ^[1-9][0-9]*$ ]] || { echo "Unexpected shard artifact $name" >&2; exit 2; }
+    if [ -n "${IOS_SHARD_BUILD:-}" ]; then
+      [[ "$name" =~ ^studio-ios-ui-shard-([1-9])-[0-9]+-([1-9][0-9]*)-([1-9][0-9]*)$ ]] || { echo "Unexpected shard artifact $name" >&2; exit 2; }
+      index=${BASH_REMATCH[1]} build=${BASH_REMATCH[2]} attempt=${BASH_REMATCH[3]}
+      if [ "$build" != "$IOS_SHARD_BUILD" ]; then echo "Shard artifact $name ran build attempt $build, not $IOS_SHARD_BUILD; not merged"; continue; fi
+    else
+      [[ "$name" =~ ^studio-ios-ui-shard-([1-9])-[0-9]+-([1-9][0-9]*)$ ]] || { echo "Unexpected shard artifact $name" >&2; exit 2; }
+      index=${BASH_REMATCH[1]} attempt=${BASH_REMATCH[2]}
+    fi
     kept=$(cat "$shard_root/attempt-$index" 2> /dev/null || echo 0)
     if [ "$attempt" -le "$kept" ]; then continue; fi
     rm -rf "$shard_root/shard-$index"

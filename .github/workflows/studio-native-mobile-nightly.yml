@@ -4,7 +4,8 @@ name: Studio native mobile nightly
 # runs, so this workflow can neither pass nor block them. A failed run is recorded on one open issue.
 # A shard that failed on the simulator host, not on a test, runs once more on a fresh simulator
 # (ios-infra-retry.py). Jobs read the build's artifacts by the attempt that built them, so "Re-run
-# failed jobs" can rerun only the failed shards.
+# failed jobs" can rerun only the failed shards; each shard artifact names that build attempt, and the
+# merge takes only the shards of the build it merges.
 on:
   schedule:
     # 03:17 KST, outside working hours.
@@ -109,7 +110,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: studio-ios-ui-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: studio-ios-ui-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ needs.ios-build.outputs.attempt || github.run_attempt }}-${{ github.run_attempt }}
           path: apps/studio-native/evidence/
           retention-days: 14
   # The same merge as the gate's ios job: every nightly case must start in its own shard and pass.
@@ -130,11 +131,11 @@ jobs:
         with:
           name: studio-ios-build-${{ github.run_id }}-${{ needs.ios-build.outputs.attempt || github.run_attempt }}
           path: apps/studio-native
-      # Every attempt's shards; the merge reads each shard's newest attempt.
+      # Every attempt's shards of this build; the merge reads each shard's newest attempt.
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          pattern: studio-ios-ui-shard-*-${{ github.run_id }}-*
+          pattern: studio-ios-ui-shard-*-${{ github.run_id }}-${{ needs.ios-build.outputs.attempt || github.run_attempt }}-*
           path: ${{ runner.temp }}/ios-shard-artifacts
       - name: Merge every nightly UI shard and record the native journeys
         env:
@@ -142,6 +143,7 @@ jobs:
           IOS_BUILD_RESULT: ${{ needs.ios-build.result }}
           IOS_UI_RESULT: ${{ needs.ios-ui.result }}
           IOS_SHARD_ARTIFACTS: ${{ runner.temp }}/ios-shard-artifacts
+          IOS_SHARD_BUILD: ${{ needs.ios-build.outputs.attempt || github.run_attempt }}
         run: bash apps/studio-native/scripts/ios-collect.sh
       - name: List the shards that had an infra retry
         id: retries

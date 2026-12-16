@@ -2,11 +2,13 @@
 # The nightly UI shard job only (studio-native-mobile-nightly.yml). The PR and main gate runs
 # ios-verify.sh directly and never retries.
 #   run <shard>       run ios-verify.sh shard <shard>; its whole output goes to evidence/shard-output.log
-#                     and its exit code to evidence/shard-exit.txt.
-#   classify <shard>  after a failed first run: read that output and the result bundle
-#                     (ios-infra-retry.py). On a simulator infrastructure failure, move the first run's
-#                     evidence to evidence/infra-retry-1/ and leave evidence/infra-retry.json, so the
-#                     one retry writes a fresh result bundle and the merge reads only the retry.
+#                     and its exit code, which covers the tests, the attachment export and the signature
+#                     check, to evidence/shard-exit.txt.
+#   classify <shard>  after a failed first run: read that output, the simulator step rows and the result
+#                     bundle with the xcresulttool exit codes (ios-infra-retry.py). On a simulator
+#                     infrastructure failure, move the first run's evidence to evidence/infra-retry-1/ and
+#                     leave evidence/infra-retry.json, so the one retry writes a fresh result bundle and
+#                     the merge reads only the retry.
 set -euo pipefail
 command=${1:-}
 shard=${2:-}
@@ -28,12 +30,14 @@ case "$command" in
     if [ -e evidence/Studio.xcresult ]; then
       bundle=(--bundle --summary "$work/summary.json" --tests "$work/tests.json")
       for document in summary tests; do
-        xcrun xcresulttool get test-results "$document" --path evidence/Studio.xcresult > "$work/$document.json" 2> "$work/$document.err" \
-          || echo "::warning::xcresulttool get test-results $document failed: $(head -c 300 "$work/$document.err")"
+        code=0
+        xcrun xcresulttool get test-results "$document" --path evidence/Studio.xcresult > "$work/$document.json" 2> "$work/$document.err" || code=$?
+        if [ "$code" -ne 0 ]; then echo "::warning::xcresulttool get test-results $document failed (exit $code): $(head -c 300 "$work/$document.err")"; fi
+        bundle+=("--$document-exit" "$code")
       done
     fi
     python3 scripts/ios-infra-retry.py classify --shard "$shard" --exit "${first_exit:-125}" --log evidence/shard-output.log \
-      ${bundle[@]+"${bundle[@]}"} --record "$work/infra-retry.json"
+      --steps evidence/simulator-steps.jsonl ${bundle[@]+"${bundle[@]}"} --record "$work/infra-retry.json"
     if [ -f "$work/infra-retry.json" ]; then
       mkdir -p evidence/infra-retry-1
       for path in evidence/*; do

@@ -1,22 +1,23 @@
 #!/usr/bin/env python3
 """Tell a simulator infrastructure failure of a nightly UI shard from a test failure.
 
-The nightly shard job runs a shard once. When it fails, `classify` reads the shard's whole output
-and, when the run left one, its result bundle (`xcresulttool get test-results summary` and `tests`).
-The exit code decides nothing. A shard is run once more, on a fresh simulator, only when no test
-failed and the output carries one of these signatures, each measured on real runs:
+The nightly shard job runs a shard once. When it fails, `classify` decides whether the shard runs once
+more on a fresh simulator. The exit code decides nothing. Only two signatures qualify, each measured on
+a real run, and no test may have failed:
 
-  test-runner-launch       "Failed to install or launch the test runner" is the only failure in the
-                           result bundle and no test case ran (run 49715168513 attempt 1, shard 3:
-                           Mach error -308, (ipc/mig) server died).
-  simctl-devicepair        simctl crashed with "Invalid parameter not satisfying: devicePair"
-                           before any test ran and no result bundle exists (run 49715168513 attempt 1,
-                           shard 5, at boot; probe run 49635483285 attempt 1, at warm-up).
-  app-terminate-recovered  every error is "Failed to terminate <app>", each such test passed after
-                           xcodebuild restarted, and the result bundle has no failed test.
+  test-runner-launch  The result bundle exists and xcresulttool read both its summary and its tests
+                      tree (exit 0). Every failure is "Failed to install or launch the test runner",
+                      no test case ran, and the only Failed nodes in the tree are that runner error and
+                      the nodes that contain it (run 49715168513 attempt 1, shard 3: Mach error -308).
+  simctl-devicepair   No result bundle and no test case ran. The shard's last recorded step is the
+                      simulator boot itself (`xcrun simctl boot` or `bootstatus`, step `boot` in
+                      simulator-steps.jsonl), it exited non-zero, and its own output (`output_tail`)
+                      holds the "Invalid parameter not satisfying: devicePair" crash (run 49715168513
+                      attempt 1, shard 5).
 
-Anything else is not retried: a failed assertion, a test over its time allowance, an unknown error,
-an unreadable result bundle, or a failure of the retry itself (the workflow has one retry step).
+Anything else is not retried: a failed assertion, a test over its time allowance, a crash outside the
+boot step, a run that hung (no failed step is recorded), an unknown error, xcresulttool failing, or a
+failure of the retry itself (the workflow has one retry step).
 
 `collect` reads the record each retried shard left (infra-retry.json) for the merge job's summary
 and for the nightly failure issue.
@@ -31,17 +32,13 @@ import sys
 
 RUNNER_LAUNCH = 'Failed to install or launch the test runner'
 RUNNER_ERROR = re.compile(r'-Runner(?: \([0-9]+\))? encountered an error$')
+SYSTEM_FAILURES = 'System Failures'
+CONTAINERS = ('Test Plan', 'UI test bundle', 'Unit test bundle')
 DEVICE_PAIR = "reason: 'Invalid parameter not satisfying: devicePair'"
 UNCAUGHT = "Terminating app due to uncaught exception 'NSInternalInconsistencyException'"
-RESTART = 'Restarting after unexpected exit, crash, or test timeout'
-ALLOWANCE = 'exceeded execution time allowance'
-CASE_END = re.compile(r"^Test Case '-\[(\S+) (\S+)\]' (passed|failed|skipped) \(", re.M)
+BOOT_COMMANDS = ('xcrun simctl boot', 'xcrun simctl bootstatus')
 CASE_ANY = re.compile(r"^Test Case '-\[", re.M)
-ERROR = re.compile(r'^.*: error: .*$', re.M)
-TERMINATE = re.compile(r"^<unknown>:0: error: -\[(\S+) (\S+)\] : Failed to terminate [A-Za-z0-9.-]+:[0-9]+: "
-                       r"Failed to terminate [A-Za-z0-9.-]+:[0-9]+$")
-STEP = re.compile(r'^native verification: (.+)$', re.M)
-SIGNATURES = ('test-runner-launch', 'simctl-devicepair', 'app-terminate-recovered')
+SIGNATURES = ('test-runner-launch', 'simctl-devicepair')
 RECORD = 'infra-retry.json'
 
 
@@ -53,23 +50,21 @@ def no_retry(reason):
     return verdict(False, None, reason)
 
 
-def test_cases(tests):
-    """Test Case nodes of an `xcresulttool get test-results tests` document, with their suite names."""
+def nodes(tests):
+    """Every node of an `xcresulttool get test-results tests` document, with the suite that holds it."""
     found = []
 
     def walk(node, suite):
-        if not isinstance(node, dict):
-            raise ValueError('test node is not an object')
-        kind = node.get('nodeType')
-        if kind == 'Test Case':
-            found.append((suite, node))
+        if not isinstance(node, dict) or not isinstance(node.get('children', []), list):
+            raise ValueError('a test node is not an object')
+        found.append((suite, node))
         for child in node.get('children', []):
-            walk(child, node.get('name') if kind == 'Test Suite' else suite)
+            walk(child, node.get('name') if node.get('nodeType') == 'Test Suite' else suite)
 
-    nodes = tests.get('testNodes') if isinstance(tests, dict) else None
-    if not isinstance(nodes, list):
+    roots = tests.get('testNodes') if isinstance(tests, dict) else None
+    if not isinstance(roots, list) or not roots:
         raise ValueError('no testNodes list')
-    for node in nodes:
+    for node in roots:
         walk(node, None)
     return found
 
@@ -85,71 +80,73 @@ def counts(summary):
     return values, failures
 
 
-def without_bundle(log):
-    if CASE_ANY.search(log):
-        return no_retry('test cases ran but the shard left no result bundle')
-    if DEVICE_PAIR in log and UNCAUGHT in log:
-        crash = log.index(DEVICE_PAIR)
-        steps = STEP.findall(log[:crash])
-        where = f' during the simulator {steps[-1].removeprefix("simulator ")}' if steps else ''
-        return verdict(True, 'simctl-devicepair', f'simctl crashed (devicePair){where}; no test ran')
-    return no_retry('no result bundle and no known simulator failure in the output')
+def runner_error(suite, node):
+    """The runner launch failure as the tests tree records it."""
+    messages = [child.get('name', '') for child in node.get('children', []) if child.get('nodeType') == 'Failure Message']
+    return (node.get('nodeType') == 'Test Case' and suite == SYSTEM_FAILURES and RUNNER_ERROR.search(node.get('name', ''))
+            and messages and all(message.startswith(RUNNER_LAUNCH) for message in messages))
 
 
-def runner_launch(log, values, failures, cases):
-    if not failures or values['passedTests'] or values['skippedTests'] or values['failedTests'] != len(failures):
-        return None
-    if not all(RUNNER_ERROR.search(row['testName']) and row['failureText'].startswith(RUNNER_LAUNCH) for row in failures):
-        return None
-    if any(suite != 'System Failures' for suite, _ in cases) or CASE_ANY.search(log) or RUNNER_LAUNCH not in log:
-        return None
-    cause = re.search(r'\((Mach error [^()]*(?:\([^()]*\)[^()]*)*)\)', failures[0]['failureText'])
-    detail = f' ({cause[1].strip()})' if cause else ''
-    return verdict(True, 'test-runner-launch', f'the test runner did not launch{detail}; no test ran')
+def allowed_failed(suite, node):
+    kind = node.get('nodeType')
+    return (kind in CONTAINERS or (kind == 'Test Suite' and node.get('name') == SYSTEM_FAILURES)
+            or runner_error(suite, node))
 
 
-def terminate_recovered(log, values, failures, cases):
-    if values['failedTests'] or failures:
-        return None
-    errors = ERROR.findall(log)
-    stops = [TERMINATE.fullmatch(line) for line in errors]
-    if not errors or not all(stops) or any(result == 'failed' for _, _, result in CASE_END.findall(log)):
-        return None
-    if ALLOWANCE in log:
-        return None
-    passed = {node.get('nodeIdentifier') for _, node in cases if node.get('result') == 'Passed'}
-    for stop in stops:
-        cls, test = stop[1].split('.')[-1], stop[2]
-        after = log[log.index(stop[0]) + len(stop[0]):]
-        restart = after.find(RESTART)
-        if restart < 0 or f"Test Case '-[{stop[1]} {test}]' passed (" not in after[restart:]:
-            return None
-        if f'{cls}/{test}()' not in passed:
-            return None
-    names = sorted({f'{stop[1].split(".")[-1]}/{stop[2]}' for stop in stops})
-    return verdict(True, 'app-terminate-recovered',
-                   f'only "Failed to terminate" errors, and {", ".join(names)} passed after xcodebuild restarted; no test failed')
-
-
-def classify(log, summary=None, tests=None, bundle=False):
-    """The retry verdict for one failed shard: its output, and its result bundle documents if it left one."""
-    if not bundle:
-        return without_bundle(log)
+def with_bundle(log, summary, tests):
     try:
         values, failures = counts(summary)
-        cases = test_cases(tests)
+        tree = nodes(tests)
     except (AttributeError, ValueError) as error:
         return no_retry(f'the result bundle could not be read ({error})')
-    for rule in (runner_launch, terminate_recovered):
-        found = rule(log, values, failures, cases)
-        if found:
-            return found
+    cases = [(suite, node) for suite, node in tree if node.get('nodeType') == 'Test Case']
+    launch = (failures and not values['passedTests'] and not values['skippedTests'] and values['failedTests'] == len(failures)
+              and all(RUNNER_ERROR.search(row['testName']) and row['failureText'].startswith(RUNNER_LAUNCH) for row in failures)
+              and cases and all(runner_error(suite, node) for suite, node in cases)
+              and all(allowed_failed(suite, node) for suite, node in tree if node.get('result') == 'Failed')
+              and RUNNER_LAUNCH in log and not CASE_ANY.search(log))
+    if launch:
+        cause = re.search(r'\((Mach error [^()]*(?:\([^()]*\)[^()]*)*)\)', failures[0]['failureText'])
+        detail = f' ({cause[1].strip()})' if cause else ''
+        return verdict(True, 'test-runner-launch', f'the test runner did not launch{detail}; no test ran')
     if failures:
         first = failures[0]
         more = f' and {len(failures) - 1} more' if len(failures) > 1 else ''
         return no_retry(f'{values["failedTests"]} failed test(s) in the result bundle: '
                         f'{first["testName"]}: {first["failureText"][:200]}{more}')
-    return no_retry('no failed test in the result bundle and no known simulator failure in the output')
+    return no_retry('no failed test in the result bundle and no known simulator failure')
+
+
+def last_step(steps):
+    if not isinstance(steps, list) or not steps or not all(isinstance(row, dict) for row in steps):
+        return None
+    return steps[-1]
+
+
+def without_bundle(log, steps):
+    if CASE_ANY.search(log):
+        return no_retry('test cases ran but the shard left no result bundle')
+    row = last_step(steps)
+    if row is None:
+        return no_retry('no result bundle and no recorded simulator step')
+    status = re.fullmatch(r'exit (-?[0-9]+)', str(row.get('outcome', '')))
+    output = row.get('output_tail') if isinstance(row.get('output_tail'), str) else ''
+    if not (row.get('step') == 'boot' and row.get('command') in BOOT_COMMANDS and status and int(status[1]) != 0):
+        return no_retry(f'no result bundle, and the last recorded step ({row.get("step")}: {row.get("command")}, '
+                        f'{row.get("outcome")}) is not a failed simulator boot')
+    if DEVICE_PAIR not in output or UNCAUGHT not in output:
+        return no_retry(f'{row["command"]} failed ({row["outcome"]}) without the devicePair crash in its output')
+    return verdict(True, 'simctl-devicepair', f'{row["command"]} crashed ({row["outcome"]}, devicePair) at boot; no test ran')
+
+
+def classify(log, summary=None, tests=None, *, bundle=False, steps=None, tool_exits=(0, 0)):
+    """The retry verdict for one failed shard: its output, its result bundle documents and the exit codes of
+    the xcresulttool calls that wrote them if it left a bundle, and its simulator-steps.jsonl rows."""
+    if bundle:
+        if any(code != 0 for code in tool_exits):
+            return no_retry(f'xcresulttool did not read the result bundle (exit {" and ".join(map(str, tool_exits))})')
+        return with_bundle(log, summary, tests)
+    return without_bundle(log, steps)
 
 
 def read_json(path):
@@ -157,6 +154,15 @@ def read_json(path):
         return None
     try:
         return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def read_steps(path):
+    if path is None or not Path(path).is_file():
+        return None
+    try:
+        return [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]
     except (OSError, ValueError):
         return None
 
@@ -170,7 +176,8 @@ def append(variable, text):
 
 def command_classify(args):
     log = Path(args.log).read_text(errors='replace') if Path(args.log).is_file() else ''
-    result = classify(log, read_json(args.summary), read_json(args.tests), bundle=args.bundle)
+    result = classify(log, read_json(args.summary), read_json(args.tests), bundle=args.bundle,
+                      steps=read_steps(args.steps), tool_exits=(args.summary_exit, args.tests_exit))
     record = {'shard': args.shard, 'first_exit': args.exit, **result}
     if result['retry']:
         Path(args.record).write_text(json.dumps(record, indent=1) + '\n')
@@ -187,10 +194,14 @@ def command_classify(args):
 
 
 def retry_result(directory: Path):
-    shard = read_json(directory / 'shard-result.json')
-    if not isinstance(shard, dict) or not isinstance(shard.get('test_exit'), int):
-        return 'the retry did not reach the tests'
-    return 'the retry passed' if shard['test_exit'] == 0 else f'the retry failed (exit {shard["test_exit"]})'
+    """The whole retry step's result: ios-infra-retry.sh run writes the exit of every check in it."""
+    try:
+        text = (directory / 'shard-exit.txt').read_text().strip()
+    except OSError:
+        return 'the retry failed (no exit recorded)'
+    if text == '0':
+        return 'the retry passed'
+    return f'the retry failed (exit {text})' if re.fullmatch(r'[0-9]{1,3}', text) else 'the retry failed (unreadable exit)'
 
 
 def collect(root: Path):
@@ -228,9 +239,12 @@ def main(argv=None):
     one.add_argument('--shard', type=int, required=True)
     one.add_argument('--exit', type=int, required=True, help='exit code of the first run, recorded only')
     one.add_argument('--log', required=True, help="the shard's whole output")
+    one.add_argument('--steps', help="the shard's simulator-steps.jsonl")
     one.add_argument('--bundle', action='store_true', help='the first run left a result bundle')
     one.add_argument('--summary', help='xcresulttool get test-results summary output')
+    one.add_argument('--summary-exit', type=int, default=0, help='exit code of that xcresulttool call')
     one.add_argument('--tests', help='xcresulttool get test-results tests output')
+    one.add_argument('--tests-exit', type=int, default=0, help='exit code of that xcresulttool call')
     one.add_argument('--record', required=True, help='where a retry writes its record')
     one.set_defaults(run=command_classify)
     every = commands.add_parser('collect', help='list the infra retries of every downloaded shard artifact')
