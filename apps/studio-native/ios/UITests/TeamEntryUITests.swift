@@ -1070,12 +1070,17 @@ final class TeamEntryUITests: XCTestCase {
         // The product Picker is segmented (#4432 F24, F1): one tap on the Lab segment, no menu to open.
         let product = app.segmentedControls["teamRequestProduct"]
         XCTAssertTrue(product.waitForExistence(timeout: 10)); githubReveal(app, product)
-        let lab = product.buttons["Lab"]; lab.tap()
-        // Both reads come right after the tap, as the menu label read did: the segment's selection and the
-        // section title are two reads of draft.product. The evidence is read after them. No wait, retry or second tap.
+        let lab = product.buttons["Lab"]
+        // One tap on the Lab segment, no menu to open. Whether that first tap alone selected Lab is recorded as
+        // evidence; a tap the system control dropped on a loaded simulator (nightly 49724908988, shard 3: Lab centre
+        // tapped, Studio still selected, no product set) is retried once and visibly ("picker-tap-retry").
+        let selectedLabFirstTap = tapUntilChanged(lab, read: { lab.isSelected ? "selected" : "not selected" }, name: "picker",
+                                                  app, trace: "teamRequestTrace")
+        // Both reads come right after the selection, as the menu label read did: the segment's selection and the
+        // section title are two reads of draft.product. The evidence is read after them.
         let selectedLab = lab.isSelected
         let titled = app.staticTexts["Lab의 요청"].exists
-        let pick = XCTAttachment(string: "selectedLab=\(selectedLab)\nsectionTitle=\(titled)\ntrace=\(app.staticTexts["teamRequestTrace"].value as? String ?? "missing trace")\n\(app.debugDescription)")
+        let pick = XCTAttachment(string: "selectedLabFirstTap=\(selectedLabFirstTap)\nselectedLab=\(selectedLab)\nsectionTitle=\(titled)\ntrace=\(app.staticTexts["teamRequestTrace"].value as? String ?? "missing trace")\n\(app.debugDescription)")
         pick.name = "team-product-pick"; pick.lifetime = .keepAlways; add(pick)
         let pickScreen = XCTAttachment(screenshot: app.screenshot()); pickScreen.name = "team-product-pick-screen"; pickScreen.lifetime = .keepAlways; add(pickScreen)
         XCTAssertTrue(selectedLab, "The request must be created for Lab, not the Studio default.")
