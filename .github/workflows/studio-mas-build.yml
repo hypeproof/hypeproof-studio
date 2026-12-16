@@ -1,6 +1,7 @@
 # Mac App Store edition of a published Studio release (docs/dev/macos-mas.md).
 #
-#   prepare  take the release's own notarized app, check its signing receipt, swap in
+#   prepare  check the store signer with the real codesign (ad-hoc, tiny app), then
+#            take the release's own notarized app, check its signing receipt, swap in
 #            Electron's mas runtime, remove what MAS v1 does not ship, and start the
 #            result under App Sandbox on this runner (ad-hoc signature, no secrets).
 #   store    sign with Apple Distribution, have Apple validate the package, and upload
@@ -45,6 +46,13 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 0 # the release tag's commit, for the receipt check
+
+      # The store job's signer, run with the real codesign and an ad-hoc identity on a tiny app (no secrets). The
+      # mocked tests hid two real-signing defects (runs 49850054332, 49929560182); this fails before any store signing.
+      - name: Check the MAS signer with the real codesign (ad-hoc)
+        env:
+          HPS_REQUIRE_REAL_CODESIGN: "1"
+        run: python3 scripts/release/test/test_macos_sign_mas_codesign.py
 
       - uses: actions/setup-node@v4
         with:

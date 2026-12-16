@@ -149,17 +149,54 @@ def app_entitlements(args, scratch):
     return path
 
 
+def bundle_executables(app, objects):
+    """Map the main executable of every .app, .xpc and .appex in the object list to its bundle.
+
+    codesign stores a bundle's signature in that file, so signing the bundle replaces whatever the file was signed
+    with before (studio-mas-build 49929560182: the app's executable, signed alone with inherit.plist, read back the
+    app's entitlements). So it is never signed alone: its bundle signs it, and it carries the bundle's file. The
+    file is CFBundleExecutable or, without that key, the bundle's own name, which is what codesign uses: the
+    Electron helpers in this app have no CFBundleExecutable. A bundle whose main executable is not a Mach-O in the
+    object list is refused before anything is signed.
+    """
+    listed = set(objects)
+    owners = {}
+    for bundle in objects:
+        if bundle.suffix not in {".app", ".xpc", ".appex"} or not bundle.is_dir():
+            continue
+        name = bundle.relative_to(app.parent)
+        try:
+            info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        except (OSError, ExpatError, ValueError):
+            raise SigningError(f"bundle without a readable Contents/Info.plist: {name}") from None
+        file = info.get("CFBundleExecutable", bundle.stem) if isinstance(info, dict) else None
+        if not isinstance(file, str) or file in {"", ".", ".."} or "/" in file:
+            raise SigningError(f"bundle main executable is not a file name ({file!r}): {name}")
+        path = bundle / "Contents/MacOS" / file
+        if path not in listed:
+            raise SigningError(f"bundle main executable is not a signable Mach-O: {path.relative_to(app.parent)}")
+        owners[path] = bundle
+    return owners
+
+
 def sign_objects(app, objects, args, scratch):
-    """Sign every object; return the main entitlements file and, per object, the file it was signed with (or None)."""
+    """Sign every object but a bundle's main executable, which its bundle signs (objects come deepest first, so a
+    bundle after its contents). Return the main entitlements file and, per object, the file its signature carries
+    (or None)."""
+    owners = bundle_executables(app, objects)
     main = app_entitlements(args, scratch)
     policies = {}
     for path in objects:
+        if path in owners:
+            continue
         command = ["codesign", "--force", "--sign", args.identity, "--keychain", args.keychain]
         policies[path] = main if path == app else ENTITLEMENTS / "inherit.plist" if executable(path, app) else None
         if policies[path] is not None:
             command += ["--entitlements", policies[path]]
         # Never --deep when signing: every object is listed explicitly.
         run(*command, path)
+    for path, bundle in owners.items():
+        policies[path] = policies[bundle]
     return main, policies
 
 
@@ -199,9 +236,9 @@ def verify(app, objects, args, kind, policies):
         granted = granted_entitlements(path, name)
         if executable(path, app) and granted.get(SANDBOX) is not True:
             raise SigningError(f"Mach-O without the sandbox entitlement: {name}")
-        # Exactly the file this object was signed with: no key missing, added or changed (G1 g182). Compared as
-        # serialized plists, so a type counts too: Python has True == 1, a plist has <true/> != <integer>1</integer>
-        # (G1 g183).
+        # Exactly the file its signature carries (its own, or its bundle's for a bundle's main executable): no key
+        # missing, added or changed (G1 g182). Compared as serialized plists, so a type counts too: Python has
+        # True == 1, a plist has <true/> != <integer>1</integer> (G1 g183).
         policy = policies[path]
         expected = plistlib.loads(Path(policy).read_bytes()) if policy is not None else {}
         if plist_bytes(granted) != plist_bytes(expected):
@@ -281,6 +318,7 @@ def release(args):
                     "expires": profile["ExpirationDate"].replace(tzinfo=timezone.utc).isoformat()},
         "entitlements_sha256": {"app": sha256(main), "inherit": sha256(ENTITLEMENTS / "inherit.plist")},
         "objects": [str(p.relative_to(app)) or "." for p in objects],
+        "signed_by_their_bundle": sorted(str(p.relative_to(app)) for p in bundle_executables(app, objects)),
         "app_tree_sha256": tree_hash(app),
         "verification": {"codesign": True, "sandbox_every_executable": True,
                          "package_signature": pkg is not None},
