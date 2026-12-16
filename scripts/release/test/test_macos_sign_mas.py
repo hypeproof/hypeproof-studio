@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -338,6 +339,53 @@ class MasSigningControls(unittest.TestCase):
                     self.assertRefusedBeforeSigning(pattern)
                 finally:
                     info.write_bytes(original)
+
+    # G1 g185: bundles are found by walking the package, not from the Mach-O list, so a helper with no Mach-O left is
+    # still checked; and the main executable must be a regular Mach-O file at that exact path.
+    def test_a_helper_whose_executable_is_a_script_absent_a_symlink_or_a_directory_is_refused_before_signing(self):
+        helper = self.app / "Contents/Frameworks/HypeProof Studio Helper (GPU).app"
+        executable = helper / "Contents/MacOS/HypeProof Studio Helper (GPU)"
+        original = executable.read_bytes()
+        expected = r"not a signable Mach-O: .*Helper \(GPU\)\.app/Contents/MacOS/HypeProof Studio Helper \(GPU\)$"
+
+        def restore():
+            if executable.is_symlink() or executable.exists():
+                executable.unlink()
+            executable.write_bytes(original)
+            executable.chmod(0o755)
+
+        for kind in ("script", "absent", "symlink"):
+            with self.subTest(kind=kind):
+                if kind == "script":
+                    executable.write_bytes(b"#!/bin/sh\nexit 0\n")
+                elif kind == "absent":
+                    executable.unlink()
+                else:
+                    # A symlink to a Mach-O inside the same bundle is still not the regular file codesign signs.
+                    (helper / "Contents/MacOS/real").write_bytes(original)
+                    executable.unlink()
+                    executable.symlink_to("real")
+                self.args.evidence = str(self.root / f"evidence-{kind}")
+                try:
+                    if kind != "symlink":
+                        self.assertNotIn(helper, mas.code_objects(self.app))
+                    self.assertRefusedBeforeSigning(expected)
+                finally:
+                    restore()
+                    (helper / "Contents/MacOS/real").unlink(missing_ok=True)
+        with self.subTest(kind="directory"):
+            # Foo.bundle.app: by the name fallback its executable is Contents/MacOS/Foo.bundle, here a directory that
+            # holds a Mach-O and so is itself in the Mach-O list.
+            tool = self.app / "Contents/Frameworks/Tool.bundle.app"
+            (tool / "Contents").mkdir(parents=True)
+            (tool / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "ai.hypeproof.studio.tool"}))
+            self.native("Contents/Frameworks/Tool.bundle.app/Contents/MacOS/Tool.bundle/Contents/MacOS/Tool")
+            self.args.evidence = str(self.root / "evidence-directory")
+            try:
+                self.assertIn(tool / "Contents/MacOS/Tool.bundle", mas.code_objects(self.app))
+                self.assertRefusedBeforeSigning(r"not a signable Mach-O: .*Tool\.bundle\.app/Contents/MacOS/Tool\.bundle$")
+            finally:
+                shutil.rmtree(tool)
 
     def test_the_prepare_job_runs_the_real_codesign_check_before_the_store_job(self):
         # The mocked codesign hid two real-signing defects (runs 49850054332, 49929560182); the real-codesign check

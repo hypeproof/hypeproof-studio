@@ -150,20 +150,24 @@ def app_entitlements(args, scratch):
 
 
 def bundle_executables(app, objects):
-    """Map the main executable of every .app, .xpc and .appex in the object list to its bundle.
+    """Map the main executable of every .app, .xpc and .appex in the package to its bundle.
 
     codesign stores a bundle's signature in that file, so signing the bundle replaces whatever the file was signed
     with before (studio-mas-build 49929560182: the app's executable, signed alone with inherit.plist, read back the
     app's entitlements). So it is never signed alone: its bundle signs it, and it carries the bundle's file. The
     file is CFBundleExecutable or, without that key, the bundle's own name, which is what codesign uses: the
-    Electron helpers in this app have no CFBundleExecutable. A bundle whose main executable is not a Mach-O in the
-    object list is refused before anything is signed.
+    Electron helpers in this app have no CFBundleExecutable.
+
+    Bundles are found by walking the package, not from the Mach-O list, so a bundle whose executable is missing or is
+    a script is still found (G1 g185). Each one's main executable must be a regular file at that exact path (no
+    directory, no symlink on the way) that is itself in the Mach-O list, or the signer refuses before signing.
+    Symlinked bundle directories are not walked; code_objects already refuses one that leaves the app.
     """
     listed = set(objects)
+    bundles = [app, *sorted(p for p in app.rglob("*")
+                            if p.suffix in {".app", ".xpc", ".appex"} and not p.is_symlink() and p.is_dir())]
     owners = {}
-    for bundle in objects:
-        if bundle.suffix not in {".app", ".xpc", ".appex"} or not bundle.is_dir():
-            continue
+    for bundle in bundles:
         name = bundle.relative_to(app.parent)
         try:
             info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
@@ -173,7 +177,7 @@ def bundle_executables(app, objects):
         if not isinstance(file, str) or file in {"", ".", ".."} or "/" in file:
             raise SigningError(f"bundle main executable is not a file name ({file!r}): {name}")
         path = bundle / "Contents/MacOS" / file
-        if path not in listed:
+        if path.is_symlink() or not path.is_file() or path.resolve() != path or path not in listed:
             raise SigningError(f"bundle main executable is not a signable Mach-O: {path.relative_to(app.parent)}")
         owners[path] = bundle
     return owners

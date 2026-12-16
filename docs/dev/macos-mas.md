@@ -192,7 +192,9 @@ the free start (`invite_required`), the store edition has no way into AI use.
    - a bundle's main executable (`Contents/MacOS/<CFBundleExecutable>`, or the bundle's name
      when that key is absent, as in the Electron helpers) is never signed alone. codesign
      stores the bundle's signature in that file, so its bundle signs it and it carries the
-     bundle's file. A bundle whose main executable is not a Mach-O is refused before signing.
+     bundle's file. Every `.app`/`.xpc`/`.appex` in the package, found by walking it rather than
+     from the Mach-O list, must have a main executable that is a regular Mach-O file at that path;
+     otherwise the signer refuses before signing.
 6. Verifies each object's Team ID and authority, that **every executable** carries
    `com.apple.security.app-sandbox`, and that each object's entitlements read back exactly as
    the file its signature carries; then `codesign --verify --deep --strict`.
