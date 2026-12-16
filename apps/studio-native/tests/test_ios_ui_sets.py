@@ -410,9 +410,9 @@ class Workflows(unittest.TestCase):
 
 class FakeIssues:
     """GitHub issues. `pages` is what state=open lists; state=all also lists `closed` on its first page. A PATCH fails
-    when patch_fails is True, or when it is a string found in the new body. `jobs` is this attempt's job list, or an
-    exception its read raises; `runs` the completed nightly runs on main (or an exception); `every` maps a run ID to
-    the jobs of all its attempts."""
+    when patch_fails is True, or when it is a string found in the new body. `jobs` is this run's job list over every
+    attempt, or an exception its read raises; `runs` the completed nightly runs on main (or an exception); `every` maps
+    another run ID to the jobs of all its attempts."""
     def __init__(self, pages, comments=None, patch_fails=False, closed=(), jobs=(), runs=(), every=None):
         self.pages, self.comments, self.patch_fails, self.calls = pages, comments or {}, patch_fails, []
         self.all_pages = [list(pages[0] if pages else []) + list(closed)] + list(pages[1:])
@@ -424,13 +424,12 @@ class FakeIssues:
             if isinstance(self.runs, Exception):
                 raise self.runs
             return {'total_count': len(self.runs), 'workflow_runs': list(self.runs)}
-        if method == 'GET' and '/jobs?filter=all' in path:
-            jobs = self.every.get(int(re.search(r'/runs/([0-9]+)/jobs', path)[1]), [])
-            return {'total_count': len(jobs), 'jobs': list(jobs)}
         if method == 'GET' and '/actions/runs/' in path:
-            if isinstance(self.jobs, Exception):
-                raise self.jobs
-            return {'total_count': len(self.jobs), 'jobs': list(self.jobs)}
+            run = int(re.search(r'/runs/([0-9]+)/', path)[1])
+            jobs = self.every.get(run, self.jobs)
+            if isinstance(jobs, Exception):
+                raise jobs
+            return {'total_count': len(jobs), 'jobs': list(jobs)}
         if method == 'GET':
             page = int(re.search(r'&page=([0-9]+)', path)[1])
             found = re.search(r'/issues/([0-9]+)/comments\?', path)
@@ -757,6 +756,9 @@ class NightlyNoRunner(unittest.TestCase):
                 ([{**build, 'runner_name': 'mac-1', 'steps': [{}] * 4}], 'cancelled after it started (a timeout) is red'),
                 ([{**build, 'steps': [{}]}], 'a step ran'),
                 ([{**build, 'runner_name': 'mac-1'}], 'a runner took it'),
+                ([{**build, 'runner_name': None}], 'review g168: a null runner name is not an empty one'),
+                ([{k: v for k, v in build.items() if k != 'runner_name'}], 'review g168: no runner name field'),
+                ([{**build, 'steps': None}], 'review g168: a null step list is not an empty one'),
                 ([{k: v for k, v in build.items() if k != 'steps'}], 'no step list: not known to be empty'),
                 ([{**build, 'status': 'queued', 'conclusion': None}], 'still waiting'),
                 ([{**build, 'conclusion': 'success', 'runner_name': 'mac-1', 'steps': [{}]}], 'green'),
@@ -781,7 +783,7 @@ class NightlyNoRunner(unittest.TestCase):
         rc, posted, out = self.run_main(fake)
         self.assertEqual((rc, posted), (0, []))
         self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
-        self.assertEqual(fake.calls[0][1], '/repos/hypeproof/hypeproof-studio/actions/runs/49659202758/attempts/1/jobs?per_page=100')
+        self.assertEqual(fake.calls[0][1], '/repos/hypeproof/hypeproof-studio/actions/runs/49659202758/jobs?filter=all&per_page=100')
         self.assertIn('The nightly did not run: no runner (capacity); never started: iOS build (nightly set).', out)
         self.assertIn('no issue opened, no #alerts post. S5 counts this run neither red nor green.', out)
 
@@ -807,17 +809,47 @@ class NightlyNoRunner(unittest.TestCase):
                 self.assertEqual([c[1] for c in fake.calls if c[0] == 'POST'], ['/repos/hypeproof/hypeproof-studio/issues'])
                 self.assertEqual(isinstance(jobs, OSError), 'could not be read (OSError); it is recorded as a test failure' in out)
 
-    def test_the_jobs_of_this_attempt_are_read_and_an_incomplete_list_is_refused(self):
+    def test_the_jobs_of_every_attempt_are_read_and_an_incomplete_list_is_refused(self):
         calls = []
         def call(method, path):
             calls.append(path)
             return {'total_count': 101, 'jobs': NO_RUNNER_JOBS}
         with self.assertRaises(ValueError):
-            issue.run_jobs(call, 'r/r', 5, '2')
-        self.assertEqual(issue.run_jobs(lambda m, p: {'total_count': 4, 'jobs': NO_RUNNER_JOBS}, 'r/r', 5, None), NO_RUNNER_JOBS)
+            issue.run_jobs(call, 'r/r', 5)
+        self.assertEqual(issue.run_jobs(lambda m, p: {'total_count': 4, 'jobs': NO_RUNNER_JOBS}, 'r/r', 5), NO_RUNNER_JOBS)
         with self.assertRaises(ValueError):
-            issue.run_jobs(lambda m, p: [], 'r/r', 5, '1')
-        self.assertEqual(calls, ['/repos/r/r/actions/runs/5/attempts/2/jobs?per_page=100'])
+            issue.run_jobs(lambda m, p: [], 'r/r', 5)
+        self.assertEqual(calls, ['/repos/r/r/actions/runs/5/jobs?filter=all&per_page=100'])
+
+    def test_a_no_runner_rerun_of_a_red_run_makes_or_retries_its_alert(self):
+        """Review g168 missed red alert: attempt 1 ran tests and failed, its #alerts post was refused (4xx, nothing
+        recorded) or left pending or uncertain; attempt 2 got no runner. The run is red, as S5 sees it, so the alert is
+        made now under the same run ID, and a confirmed one is not repeated."""
+        attempt_1 = [{'name': 'iOS build (nightly set)', 'status': 'completed', 'conclusion': 'success', 'labels': ['xcode-27'],
+                      'runner_name': 'mac-1', 'steps': [{}] * 8},
+                     {'name': 'iOS UI nightly shard 4', 'status': 'completed', 'conclusion': 'failure', 'labels': ['xcode-27'],
+                      'runner_name': 'mac-2', 'steps': [{}] * 9}]
+        every_attempt = attempt_1 + NO_RUNNER_JOBS
+        for receipt, posts, may_repeat in ((None, 1, False), ('pending', 1, True), ('uncertain', 1, True), ('message=55', 0, False)):
+            with self.subTest(receipt=receipt):
+                comments = {30: [[bot_comment(f'The nightly set failed again.\n\n<!-- hps-native-nightly-alert:v1 run=49659202758 {receipt} -->')]]} if receipt else {}
+                fake = FakeIssues([[open_issue(30)]], comments=comments, jobs=every_attempt)
+                rc, posted, out = self.run_main(fake, answer=('posted', 'HTTP 200, message id present', '88'))
+                self.assertEqual((rc, len(posted)), (0, posts))
+                self.assertNotIn('The nightly did not run', out)
+                [comment] = [c for c in fake.calls if c[0] == 'POST']
+                self.assertEqual(comment[1], '/repos/hypeproof/hypeproof-studio/issues/30/comments')
+                self.assertTrue(comment[2]['body'].startswith('The nightly set failed again.'))
+                if posts:
+                    self.assertEqual(posted[0].startswith('This may repeat an earlier post for this run'), may_repeat)
+                    self.assertTrue([c for c in fake.calls if c[0] == 'PATCH'][-1][2]['body'].endswith('run=49659202758 message=88 -->'))
+                else:
+                    self.assertIn('already told about run 49659202758', out)
+        # positive control: every attempt got no runner, so the run is still not a test failure
+        fake = FakeIssues([[open_issue(30)]], jobs=NO_RUNNER_JOBS + NO_RUNNER_JOBS)
+        rc, posted, out = self.run_main(fake)
+        self.assertEqual((rc, posted), (0, []))
+        self.assertIn('noted on open issue #30', out)
 
 
 # The streak case: the 12-15 run above got no runner, and so does the next scheduled run. The last run that ran tests
@@ -848,7 +880,8 @@ class NightlyNoRunnerStreak(unittest.TestCase):
             '2 runs in a row on main got no macOS runner (no runner (capacity)).'), posted[0])
         self.assertIn('https://github.com/hypeproof/hypeproof-studio/issues/900 Run: ' + RUN_URL + NEXT_RUN, posted[0])
         self.assertEqual([c[1] for c in fake.calls if '/jobs?filter=all' in c[1]],
-                         ['/repos/hypeproof/hypeproof-studio/actions/runs/49659202758/jobs?filter=all&per_page=100',
+                         ['/repos/hypeproof/hypeproof-studio/actions/runs/49700000001/jobs?filter=all&per_page=100',
+                          '/repos/hypeproof/hypeproof-studio/actions/runs/49659202758/jobs?filter=all&per_page=100',
                           '/repos/hypeproof/hypeproof-studio/actions/runs/49500000001/jobs?filter=all&per_page=100'])
         [opened] = [c for c in fake.calls if c[0] == 'POST']
         self.assertEqual((opened[1], opened[2]['title']), ('/repos/hypeproof/hypeproof-studio/issues', issue.STREAK_TITLE))
@@ -897,24 +930,96 @@ class NightlyNoRunnerStreak(unittest.TestCase):
                 self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
                 if rc_expected:
                     self.assertIn('::error::Could not tell whether this no-runner run follows another (OSError)', out)
-        # a green run is never read back: it ran tests
+        # a green run is never read back: it ran tests (only this run's own jobs are read)
         fake = FakeIssues([[]], jobs=NO_RUNNER_JOBS, runs=[green], every=EVERY)
         self.run_main(fake, run_id=NEXT_RUN)
-        self.assertEqual([c for c in fake.calls if '/jobs?filter=all' in c[1]], [])
+        self.assertEqual([c[1] for c in fake.calls if '/jobs?filter=all' in c[1]],
+                         [f'/repos/hypeproof/hypeproof-studio/actions/runs/{NEXT_RUN}/jobs?filter=all&per_page=100'])
 
-    def test_a_streak_longer_than_the_reads_is_dated_by_the_oldest_run_read(self):
+    def misses(self, count, tested_after=True):
         rows = [{'id': 49600000000 + n, 'html_url': RUN_URL + str(49600000000 + n), 'conclusion': 'failure',
-                 'created_at': f'2026-11-{n:02d}T18:17:00Z', 'updated_at': f'2026-11-{n:02d}T18:40:00Z'} for n in range(1, 16)]
-        tested = {**TESTED, 'created_at': '2026-10-30T18:17:05Z', 'updated_at': '2026-10-30T19:30:00Z'}
-        fake = FakeIssues([[]], jobs=NO_RUNNER_JOBS, runs=rows + [tested], every={r['id']: NO_RUNNER_JOBS for r in rows})
-        rc, posted, out = self.run_main(fake, run_id=NEXT_RUN)
-        self.assertEqual((rc, len(posted)), (0, 1))
-        self.assertEqual(issue.STREAK_READS, 14)
-        self.assertEqual(len([c for c in fake.calls if '/jobs?filter=all' in c[1]]), 14)
-        self.assertTrue(posted[0].startswith('iOS nightly has not run since before 2026-11-02 18:17 UTC (none of the 14 runs '
-                                             'read before this one ran tests). 15 runs in a row'), posted[0])
-        self.assertIn(issue.STREAK_MARKER.format(since='none'), [c for c in fake.calls if c[0] == 'POST'][0][2]['body'])
+                 'created_at': f'2026-11-{n:02d}T18:17:00Z', 'updated_at': f'2026-11-{n:02d}T18:40:00Z'} for n in range(count, 0, -1)]
+        green = {**TESTED, 'id': 49500000009, 'conclusion': 'success', 'created_at': '2026-10-30T18:17:05Z',
+                 'updated_at': '2026-10-30T19:30:00Z', 'html_url': RUN_URL + '49500000009'}
+        return FakeIssues([[]], jobs=NO_RUNNER_JOBS, runs=rows + ([green] if tested_after else []),
+                          every={r['id']: NO_RUNNER_JOBS for r in rows})
 
+    def test_a_streak_beyond_the_reads_is_treated_as_already_told(self):
+        """Review g168: a green run, then 16 misses. The 16th must not switch to another key, open another issue and
+        post again; and this run's own job read is one of the 14."""
+        self.assertEqual(issue.STREAK_READS, 14)
+        for prior in (14, 15):
+            with self.subTest(prior_misses=prior):
+                fake = self.misses(prior)
+                rc, posted, out = self.run_main(fake, run_id=NEXT_RUN)
+                self.assertEqual((rc, posted), (0, []))
+                self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [], 'no issue opened, commented or marked')
+                self.assertEqual(len([c for c in fake.calls if '/jobs?' in c[1]]), 14)
+                self.assertIn('No run that ran tests was found within 14 job reads', out)
+                self.assertIn('treated as already told', out)
+        # no run that ran tests anywhere in the listing: also nothing
+        fake = self.misses(3, tested_after=False)
+        rc, posted, out = self.run_main(fake, run_id=NEXT_RUN)
+        self.assertEqual((rc, posted), (0, []))
+        self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
+
+    def test_the_longest_streak_within_the_reads_is_still_told_once(self):
+        """Positive control at the edge: 13 earlier misses take 13 reads, this run's own the 14th; the green run before
+        them needs no read, so the streak is keyed by it and told."""
+        fake = self.misses(13)
+        rc, posted, out = self.run_main(fake, run_id=NEXT_RUN, answer=('posted', 'HTTP 200, message id present', '5'))
+        self.assertEqual((rc, len(posted)), (0, 1))
+        self.assertEqual(len([c for c in fake.calls if '/jobs?' in c[1]]), 14)
+        self.assertTrue(posted[0].startswith('iOS nightly has not run since 2026-10-30 18:17 UTC (the last run that ran tests: '
+                                             + RUN_URL + '49500000009). 14 runs in a row'), posted[0])
+        self.assertIn(issue.STREAK_MARKER.format(since=49500000009), [c for c in fake.calls if c[0] == 'POST'][0][2]['body'])
+
+
+FULL_PAGE = [{'number': 5000 + n, 'user': {'login': 'someone'}, 'body': 'x'} for n in range(100)]
+
+
+class NightlyPagination(unittest.TestCase):
+    """Review g168: ten full pages are "not read to the end", never "no receipt there"."""
+    run_main = NightlyAlert.run_main
+    RESULTS = NightlyAlert.RESULTS
+
+    def test_ten_full_pages_of_issues_fail_the_job_and_post_nothing(self):
+        # the receipt lookup (open and closed issues), then the open-issue lookup, each filling ten pages
+        for listing in ('state=all', 'state=open'):
+            with self.subTest(listing=listing):
+                fake = FakeIssues([FULL_PAGE] * issue.MAX_PAGES)
+                fake.all_pages = [FULL_PAGE] * issue.MAX_PAGES if listing == 'state=all' else [[]]
+                rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), fake=fake)
+                self.assertEqual(sum(listing in c[1] for c in fake.calls), issue.MAX_PAGES)
+                self.assertEqual((rc, posted), (1, []))
+                self.assertIn('::error::Nothing was posted to #alerts: the issues opened by github-actions[bot] fill 10 pages', out)
+                self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
+
+    def test_ten_full_pages_of_comments_fail_the_job_and_post_nothing(self):
+        told_late = [bot_comment('<!-- hps-native-nightly-alert:v1 run=7 message=1234 -->')]
+        full = [[bot_comment('noise')] * 100] * issue.MAX_PAGES
+        fake = FakeIssues([[]], comments={20: full + [told_late]}, closed=[open_issue(20)])
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), fake=fake)
+        self.assertEqual((rc, posted), (1, []))
+        self.assertIn('::error::Nothing was posted to #alerts: the comments on issue #20 fill 10 pages', out)
+        self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
+
+    def test_nine_full_pages_and_a_short_one_are_read_to_the_end(self):
+        """Positive control: the receipt on the tenth page, which is not full, is found."""
+        told = [bot_comment('<!-- hps-native-nightly-alert:v1 run=7 message=1234 -->')]
+        full = [[bot_comment('noise')] * 100] * (issue.MAX_PAGES - 1)
+        fake = FakeIssues([[]], comments={20: full + [told]}, closed=[open_issue(20)])
+        rc, posted, fake, out = self.run_main('schedule', 'refs/heads/main', ('posted', 'never asked', '1'), fake=fake)
+        self.assertEqual((rc, posted), (0, []))
+        self.assertIn('already told about run 7', out)
+
+    def test_a_streak_issue_listing_that_fills_ten_pages_fails_too(self):
+        fake = FakeIssues([[]], jobs=NO_RUNNER_JOBS, runs=[TESTED, NO_RUNNER_RUN], every=EVERY)
+        fake.all_pages = [FULL_PAGE] * issue.MAX_PAGES
+        rc, posted, out = NightlyNoRunner.run_main(self, fake, run_id=NEXT_RUN)
+        self.assertEqual((rc, posted), (1, []))
+        self.assertIn('fill 10 pages', out)
+        self.assertEqual([c for c in fake.calls if c[0] != 'GET'], [])
 
 if __name__ == '__main__':
     unittest.main()

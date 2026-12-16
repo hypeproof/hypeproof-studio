@@ -11,17 +11,29 @@
 // was red every day from 12-09 and nobody saw it, because a candidate the nightly never ran on had nothing red on it.
 // A red nightly, or none completed on main within NIGHTLY_MAX_AGE_H, is a FAIL of the candidate's CI.
 // A nightly whose macOS jobs never got a runner tested nothing (#4844, run 49659202758): it counts neither red nor
-// green, and the run that finished before it decides.
+// green, and the run that finished before it decides. The same rule applies to a nightly run among the candidate's own
+// check-runs (review g168): its cancelled build and failed merge are not test results.
 import {execFileSync} from 'node:child_process';
 
 const BAD = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'startup_failure']);
 export const RELEASE_MACHINERY = new Set(['release-auto.yml', 'release-promote.yml', 'release-cut.yml', 'verify-unified-release.yml']);
 const machinery = path => typeof path === 'string' && RELEASE_MACHINERY.has(path.replace(/@.*$/, '').split('/').pop());
 
-export function judge(all, runId, ownWorkflowId) {
+const runIdOf = run => (typeof run?.url === 'string' && run.url.match(/\/actions\/runs\/(\d+)\//)?.[1]) || null;
+
+// noRunnerRuns: run IDs of nightly runs on the candidate that never got a macOS runner (candidateNoRunner); their
+// check-runs are left out.
+export function judge(all, runId, ownWorkflowId, noRunnerRuns = new Set()) {
   const own = runId ? `/actions/runs/${runId}/` : null;
   const eligible = all.filter(r => !(own && r.url.includes(own)) && !(ownWorkflowId && r.workflowId === ownWorkflowId) && r.event !== 'dynamic' &&
-    !(r.workflowPath && r.workflowPath.startsWith('.github/workflows/') && machinery(r.workflowPath)));
+    !(r.workflowPath && r.workflowPath.startsWith('.github/workflows/') && machinery(r.workflowPath)) && !noRunnerRuns.has(runIdOf(r)));
+  const verdict = judgeEligible(eligible);
+  if (!noRunnerRuns.size) return verdict;
+  const ids = [...noRunnerRuns];
+  return {...verdict, detail: `${verdict.detail}; ${ids.length} nightly run${ids.length === 1 ? '' : 's'} on this commit got no macOS runner (capacity) and count neither way: ${ids.join(', ')}`};
+}
+
+function judgeEligible(eligible) {
   const latest = new Map();
   for (const run of eligible) {
     // Only supersede with evidence of the same workflow and job. Names alone
@@ -63,21 +75,44 @@ export function latestNightly(rows) {
 
 // The runner label of the nightly's macOS jobs (runs-on); release-cut.test.mjs checks it against the workflow.
 export const NIGHTLY_MAC_LABEL = 'xcode-27';
-// Jobs are read only for a run that is not green, newest first, at most this many runs per S5 run: at most 27 more
-// GitHub reads per cut (the settle step judges at most 8 commits, plus the smoke run).
+// Jobs are read only for a run that is not green, newest first, at most this many runs per S5 run for the nightly on
+// main and as many for nightly runs on the candidate: at most 54 more GitHub reads per cut (the settle step judges at
+// most 8 commits, plus the smoke run).
 export const NIGHTLY_JOB_READS = 3;
 const PASSED_OR_SKIPPED = new Set(['success', 'skipped', 'neutral']);
 
-// Pure. jobs: one run's jobs, every attempt ({labels, status, conclusion, runner_name, steps: count}). True when every
-// macOS job that neither passed nor was skipped was cancelled before a runner took it (no runner name, no steps), and at
-// least one was. The Linux jobs only merge and record the macOS jobs' results; their failure follows from it. Every
+// Pure. jobs: one run's jobs, every attempt ({labels, status, conclusion, runner_name, steps: count, or null when GitHub
+// gave no step list}). True when every macOS job that neither passed nor was skipped was cancelled before a runner took
+// it, and at least one was. "Before a runner took it" needs both fields as GitHub lists them for such a job: an empty
+// runner name and a step list that is present and empty (run 49659202758); a missing or null field is not evidence
+// (review g168). The Linux jobs only merge and record the macOS jobs' results; their failure follows from it. Every
 // attempt counts, so a rerun that got no runner does not hide an earlier attempt's red test. The recorder
 // (nightly-failure-issue.py, no_runner) applies the same rule to one attempt.
 export function noRunner(jobs) {
   if (!Array.isArray(jobs)) return false;
   const mac = jobs.filter(j => Array.isArray(j?.labels) && j.labels.includes(NIGHTLY_MAC_LABEL));
   const red = mac.filter(j => !PASSED_OR_SKIPPED.has(j.conclusion));
-  return red.length > 0 && red.every(j => j.conclusion === 'cancelled' && !j.runner_name && j.steps === 0);
+  return red.length > 0 && red.every(j => j.conclusion === 'cancelled' && j.runner_name === '' && j.steps === 0);
+}
+
+const nightlyPath = path => typeof path === 'string' && path.startsWith('.github/workflows/') &&
+  NIGHTLY_WORKFLOWS.includes(path.replace(/@.*$/, '').split('/').pop());
+
+// Pure. runs: the candidate's check-runs with their workflow run's metadata (as judge reads them); jobsOf(run): that
+// run's jobs, or null. The IDs of the nightly runs on the candidate that never got a macOS runner (review g168). Only a
+// nightly run with a failed check-run is read, newest first, at most `reads`; one beyond that, or one whose jobs cannot
+// be read, counts as it concluded.
+export function candidateNoRunner(runs, jobsOf, reads = NIGHTLY_JOB_READS) {
+  const ids = [...new Set((Array.isArray(runs) ? runs : [])
+    .filter(r => nightlyPath(r?.workflowPath) && BAD.has(r.conclusion)).map(runIdOf).filter(Boolean))]
+    .sort((a, b) => Number(b) - Number(a));
+  const left = new Set();
+  for (const id of ids.slice(0, reads)) {
+    let jobs = null;
+    try { jobs = jobsOf({id}); } catch { jobs = null; }
+    if (noRunner(jobs)) left.add(id);
+  }
+  return left;
 }
 
 // rows: as latestNightly; jobsOf(run): that run's jobs, or null when they cannot be read. The run that finished last
@@ -142,13 +177,15 @@ export function readNightly(repo, workflow) {
   return raw ? JSON.parse(raw) : [];
 }
 
-// The jobs of every attempt of one nightly run, or null when the run has no ID or they are not all on one page.
+// The jobs of every attempt of one nightly run, or null when the run has no ID or they are not all on one page. steps
+// is the step count, or null when GitHub gave no step list (review g168: jq's length turns null into 0).
 export function readNightlyJobs(repo, run) {
   const id = String(run?.id ?? '');
   if (!/^[0-9]+$/.test(id)) return null;
   const read = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/actions/runs/${id}/jobs?filter=all&per_page=100`,
-    '--jq', '{total: .total_count, jobs: [.jobs[] | {labels, status, conclusion, runner_name, steps: (.steps | length)}]}'], {encoding: 'utf8'}));
-  return Array.isArray(read?.jobs) && read.jobs.length === read.total ? read.jobs : null;
+    '--jq', '{total: .total_count, jobs: [.jobs[] | {labels, status, conclusion, runner_name, steps}]}'], {encoding: 'utf8'}));
+  if (!Array.isArray(read?.jobs) || read.jobs.length !== read.total) return null;
+  return read.jobs.map(j => ({...j, steps: Array.isArray(j?.steps) ? j.steps.length : null}));
 }
 
 export default {
@@ -175,7 +212,8 @@ export default {
       }
       return {id: Number(id), name, status, conclusion, url, ...info};
     });
-    return combine(judge(runs, env.GITHUB_RUN_ID, ownWorkflowId),
+    const noRunnerRuns = candidateNoRunner(runs, run => nightlyJobs(repo, run));
+    return combine(judge(runs, env.GITHUB_RUN_ID, ownWorkflowId, noRunnerRuns),
       NIGHTLY_WORKFLOWS.map(workflow => judgeNightly(workflow, latestNightlyWithRunner(nightly(repo, workflow), run => nightlyJobs(repo, run)), now)));
   },
 };

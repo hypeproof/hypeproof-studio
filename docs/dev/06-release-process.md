@@ -532,17 +532,24 @@ is written. One post per run ID: a pending marker is written on the issue before
 a confirmed post replaces it with its message id. A rerun reads the markers on every failure
 issue, open or closed, and does not post again when one confirms the run. A post that may have
 arrived (no answer, or an HTTP 5xx), or a pending marker left behind, fails the job; a rerun
-posts again and says it may repeat.
-A run whose macOS jobs never got a runner tested nothing (#4844): every macOS job that neither
-passed nor was skipped was cancelled with no runner name and no steps. The `report` job records it
-as "no runner (capacity)": it opens no issue, posts nothing to #alerts, and comments on an open
-failure issue if there is one. S5 counts such a run neither red nor green: it leaves the run out
-and judges the one that finished before it, so a run of capacity misses ends as a stale nightly
-after 36 h. S5 reads the jobs (every attempt) only of runs that are not green, at most 3 per check.
+posts again and says it may repeat. An issue or comment listing that fills ten pages was not
+read to the end: the job fails and posts nothing, because a receipt past it would be missed.
+A run whose macOS jobs never got a runner tested nothing (#4844): over every attempt, every macOS
+job that neither passed nor was skipped was cancelled with an empty runner name and an empty step
+list, as GitHub lists such a job; a missing or null field is not evidence. The `report` job
+records it as "no runner (capacity)": it opens no issue, posts nothing to #alerts, and comments
+on an open failure issue if there is one. A rerun that got no runner after an attempt whose tests
+failed is still red, so that run's #alerts post is made or retried. S5 counts a no-runner run
+neither red nor green: it leaves the run out and judges the one that finished before it, so a run
+of capacity misses ends as a stale nightly after 36 h. The same rule leaves a no-runner nightly
+run out of the candidate's own check-runs. S5 reads jobs (every attempt) only of runs that are
+not green, at most 3 for the nightly on `main` and 3 for nightly runs on the candidate per check.
 A no-runner run that follows another, with no run that ran tests in between, is a streak: the
 2026-12-09 to 12-15 gap went unnoticed for six days. A scheduled run on `main` then posts once per
 streak to #alerts, "iOS nightly has not run since <start of the last run that ran tests>", and
 records it on one issue per streak (marker `hps-native-nightly-norunner:v1`), with the same
-pending-marker rule as the failure post. Finding the streak reads back at most 14 runs' jobs.
+pending-marker rule as the failure post. The `report` job reads at most 14 runs' jobs, its own
+included; when no run that ran tests is found within them, the streak counts as already told and
+nothing is posted or written.
 After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
 the cut does not wait for the next night; a dispatched run never posts to #alerts.

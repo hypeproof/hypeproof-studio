@@ -10,7 +10,7 @@ import {classify, howToCheck, managerCheckOf, parseTitle, render, smokeOf} from 
 import s1 from '../smoke/checks/s1-service-health.mjs';
 import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
-import s5, {combine, judge, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS,
+import s5, {candidateNoRunner, combine, judge, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS,
   noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
 import {commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
@@ -270,13 +270,15 @@ test('S5 nightly: the run that finished last decides, not the first listed (revi
   assert.equal(NIGHTLY_LIST, 50);
 });
 
-// #4844: run 49659202758 (attempt 1) never got a macOS runner. Its jobs as GitHub listed them, in readNightlyJobs' shape.
-const NO_RUNNER_JOBS = [
-  {labels: ['xcode-27'], status: 'completed', conclusion: 'cancelled', runner_name: '', steps: 0}, // iOS build (nightly set)
-  {labels: ['ubuntu-24.04'], status: 'completed', conclusion: 'failure', runner_name: 'GitHub Actions 1000093502', steps: 8}, // iOS nightly set
-  {labels: ['xcode-27'], status: 'completed', conclusion: 'skipped', runner_name: null, steps: 0}, // iOS UI nightly shards
-  {labels: ['ubuntu-24.04'], status: 'completed', conclusion: 'success', runner_name: 'GitHub Actions 1000093503', steps: 5}, // Record a nightly failure
+// #4844: run 49659202758 (attempt 1) never got a macOS runner. Its jobs as GitHub listed them (NO_RUNNER_RAW, the fields
+// the jq keeps), and in readNightlyJobs' shape, with the step count.
+const NO_RUNNER_RAW = [
+  {labels: ['xcode-27'], status: 'completed', conclusion: 'cancelled', runner_name: '', steps: []}, // iOS build (nightly set)
+  {labels: ['ubuntu-24.04'], status: 'completed', conclusion: 'failure', runner_name: 'GitHub Actions 1000093502', steps: Array(8).fill({})}, // iOS nightly set
+  {labels: ['xcode-27'], status: 'completed', conclusion: 'skipped', runner_name: null, steps: []}, // iOS UI nightly shards
+  {labels: ['ubuntu-24.04'], status: 'completed', conclusion: 'success', runner_name: 'GitHub Actions 1000093503', steps: Array(5).fill({})}, // Record a nightly failure
 ];
+const NO_RUNNER_JOBS = NO_RUNNER_RAW.map(j => ({...j, steps: j.steps.length}));
 
 test('S5 nightly: a run that never got a macOS runner counts neither red nor green (#4844)', () => {
   const w = 'studio-native-mobile-nightly.yml';
@@ -289,6 +291,10 @@ test('S5 nightly: a run that never got a macOS runner counts neither red nor gre
   assert.equal(noRunner([{...build, steps: 1}]), false);
   assert.equal(noRunner([{...build, runner_name: 'mac-1'}]), false, 'a runner took it');
   assert.equal(noRunner([{...build, steps: undefined}]), false);
+  // review g168: only the fields as GitHub lists them for a job no runner took count; missing or null is not evidence
+  assert.equal(noRunner([{...build, steps: null}]), false, 'no step list is not an empty one');
+  assert.equal(noRunner([{...build, runner_name: null}]), false, 'a null runner name is not an empty one');
+  assert.equal(noRunner([{...build, runner_name: undefined}]), false);
   assert.equal(noRunner([{...build, status: 'queued', conclusion: null}]), false);
   assert.equal(noRunner([{...build, conclusion: 'success', runner_name: 'mac-1', steps: 9}]), false);
   assert.equal(noRunner([NO_RUNNER_JOBS[1]]), false, 'a red Linux job alone is not a missing macOS runner');
@@ -387,8 +393,8 @@ test('S5 run: the candidate CI and the nightly on main are one verdict; the nigh
   const calls = fakeGh(t, {
     [`commits/${sha}/check-runs`]: `1\tbuild\tcompleted\tsuccess\thttps://github.com/r/r/actions/runs/111/job/1\n`,
     'actions/runs/111': JSON.stringify({head_sha: sha, workflow_id: 5, run_number: 9, run_attempt: 1, event: 'push', path: '.github/workflows/studio-pr-ci.yml'}),
-    'actions/runs/49659202758/jobs': JSON.stringify({total: 4, jobs: NO_RUNNER_JOBS}),
-    'actions/runs/5/jobs': JSON.stringify({total: 101, jobs: NO_RUNNER_JOBS}),
+    'actions/runs/49659202758/jobs': JSON.stringify({total: 4, jobs: NO_RUNNER_RAW}),
+    'actions/runs/5/jobs': JSON.stringify({total: 101, jobs: NO_RUNNER_RAW}),
     'actions/workflows/s5-test-red.yml/runs': JSON.stringify([
       {url: 'https://x/runs/3', conclusion: 'success', updatedAt: new Date(NOW - 5 * 3600e3).toISOString(), headSha: 'c'.repeat(40)},
       {url: 'https://x/runs/2', conclusion: 'failure', updatedAt: new Date(NOW - 3600e3).toISOString(), headSha: 'a'.repeat(40)},
@@ -422,6 +428,104 @@ test('S5 run: the candidate CI and the nightly on main are one verdict; the nigh
   const nightlyReads = calls().filter(args => args.some(a => a.includes('actions/workflows/')));
   assert.equal(nightlyReads.length, 2);
   assert.match(nightlyReads[0][1], /^repos\/r\/r\/actions\/workflows\/s5-test-red\.yml\/runs\?branch=main&status=completed&per_page=50$/);
+});
+
+test('S5 nightly: a step list GitHub did not give is never read as empty (review g168 false green)', async t => {
+  // The latest nightly is red, and its cancelled macOS build has no step list (or null): nothing shows that no step ran,
+  // so it is not left out for the older green run.
+  const build = NO_RUNNER_RAW[0];
+  const {steps: _gone, ...noSteps} = build;
+  fakeGh(t, {
+    'actions/runs/71/jobs': JSON.stringify({total: 1, jobs: [noSteps]}),
+    'actions/runs/72/jobs': JSON.stringify({total: 1, jobs: [{...build, steps: null}]}),
+    'actions/runs/73/jobs': JSON.stringify({total: 1, jobs: [{...build, runner_name: null}]}),
+    'actions/runs/74/jobs': JSON.stringify({total: 1, jobs: [build]}),
+  });
+  assert.deepEqual(readNightlyJobs('r/r', {id: 71}), [{...noSteps, steps: null}]);
+  assert.deepEqual(readNightlyJobs('r/r', {id: 72}), [{...build, steps: null}]);
+  const w = 'studio-native-mobile-nightly.yml';
+  const green = {...nightlyRun('success', 20), id: 2, url: 'https://x/runs/2'};
+  for (const id of [71, 72, 73]) {
+    const red = {...nightlyRun('failure', 1), id, url: `https://x/runs/${id}`};
+    const verdict = judgeNightly(w, latestNightlyWithRunner([green, red], run => readNightlyJobs('r/r', run)), NOW);
+    assert.equal(verdict.result, 'FAIL', `run ${id}`);
+    assert.match(verdict.detail, new RegExp(`red on main \\(failure\\): https://x/runs/${id} `));
+  }
+  // positive control: the same build as GitHub lists it for a job no runner took
+  const capacity = {...nightlyRun('failure', 1), id: 74, url: 'https://x/runs/74'};
+  assert.equal(judgeNightly(w, latestNightlyWithRunner([green, capacity], run => readNightlyJobs('r/r', run)), NOW).result, 'PASS');
+});
+
+// review g168 false red: a nightly run on the candidate commit itself that never got a macOS runner. Its check-runs as
+// S5 reads them (with their workflow run's metadata).
+const NIGHTLY_PATH = '.github/workflows/studio-native-mobile-nightly.yml';
+const onCandidate = (name, conclusion, run, path = NIGHTLY_PATH) => ({
+  id: run * 10 + name.length, name, status: 'completed', conclusion, url: `https://github.com/r/r/actions/runs/${run}/job/1`,
+  workflowId: path === NIGHTLY_PATH ? 77 : 5, runNumber: run, runAttempt: 1, event: 'schedule', workflowPath: path});
+const CANDIDATE_NO_RUNNER = [
+  onCandidate('build', 'success', 111, '.github/workflows/studio-pr-ci.yml'),
+  onCandidate('iOS build (nightly set)', 'cancelled', 222),
+  onCandidate('iOS UI nightly shard 1', 'skipped', 222),
+  onCandidate('iOS nightly set', 'failure', 222),
+];
+
+test('S5 candidate: a nightly run on the candidate that never got a macOS runner counts neither way (review g168)', () => {
+  const reads = [];
+  const jobsOf = run => { reads.push(run.id); return run.id === '222' ? NO_RUNNER_JOBS : null; };
+  const left = candidateNoRunner(CANDIDATE_NO_RUNNER, jobsOf);
+  assert.deepEqual([...left], ['222']);
+  assert.deepEqual(reads, ['222'], 'only the nightly run with a failed check-run is read');
+  const pass = judge(CANDIDATE_NO_RUNNER, undefined, undefined, left);
+  assert.equal(pass.result, 'PASS');
+  assert.equal(pass.detail, '1 check-runs passed (0 macOS); 1 nightly run on this commit got no macOS runner (capacity) and count neither way: 222');
+  // negative controls: without the rule it is red; unreadable jobs, a red test, or no step list keep it red
+  assert.equal(judge(CANDIDATE_NO_RUNNER, undefined, undefined).result, 'FAIL');
+  const shardFailed = {labels: ['xcode-27'], status: 'completed', conclusion: 'failure', runner_name: 'mac-1', steps: 9};
+  for (const jobs of [null, [...NO_RUNNER_JOBS, shardFailed], [{...NO_RUNNER_JOBS[0], steps: null}]]) {
+    const kept = candidateNoRunner(CANDIDATE_NO_RUNNER, () => jobs);
+    assert.equal(kept.size, 0);
+    assert.equal(judge(CANDIDATE_NO_RUNNER, undefined, undefined, kept).result, 'FAIL');
+  }
+  assert.equal(candidateNoRunner(CANDIDATE_NO_RUNNER, () => { throw Error('HTTP 502'); }).size, 0);
+  // another workflow's cancelled job is never read and stays red, whatever its jobs say
+  const other = [onCandidate('macos', 'cancelled', 333, '.github/workflows/studio-native-mobile.yml')];
+  const seen = [];
+  assert.equal(candidateNoRunner(other, run => { seen.push(run.id); return NO_RUNNER_JOBS; }).size, 0);
+  assert.deepEqual(seen, []);
+  // a green nightly run on the candidate is not read
+  const greenReads = [];
+  assert.equal(candidateNoRunner([onCandidate('iOS nightly set', 'success', 444)], run => { greenReads.push(run.id); return NO_RUNNER_JOBS; }).size, 0);
+  assert.deepEqual(greenReads, []);
+  // at most NIGHTLY_JOB_READS nightly runs are read, newest first; the one beyond counts as it concluded
+  const four = [501, 502, 503, 504].map(run => onCandidate('iOS build (nightly set)', 'cancelled', run));
+  const counted = [];
+  const capped = candidateNoRunner(four, run => { counted.push(run.id); return NO_RUNNER_JOBS; });
+  assert.deepEqual(counted, ['504', '503', '502']);
+  assert.equal(judge(four, undefined, undefined, capped).result, 'FAIL');
+});
+
+test('S5 run: the candidate verdict reads a nightly run on the candidate through gh and leaves it out (review g168)', async t => {
+  const sha = 'e'.repeat(40);
+  const calls = fakeGh(t, {
+    [`commits/${sha}/check-runs`]: [
+      `1\tbuild\tcompleted\tsuccess\thttps://github.com/r/r/actions/runs/111/job/1`,
+      `2\tiOS build (nightly set)\tcompleted\tcancelled\thttps://github.com/r/r/actions/runs/222/job/2`,
+      `3\tiOS nightly set\tcompleted\tfailure\thttps://github.com/r/r/actions/runs/222/job/3`,
+    ].join('\n') + '\n',
+    'actions/runs/222/jobs': JSON.stringify({total: 4, jobs: NO_RUNNER_RAW}),
+    'actions/runs/111': JSON.stringify({head_sha: sha, workflow_id: 5, run_number: 9, run_attempt: 1, event: 'push', path: '.github/workflows/studio-pr-ci.yml'}),
+    'actions/runs/222': JSON.stringify({head_sha: sha, workflow_id: 77, run_number: 40, run_attempt: 1, event: 'schedule', path: NIGHTLY_PATH}),
+  });
+  const pass = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: () => [nightlyRun('success', 2)]});
+  assert.equal(pass.result, 'PASS');
+  assert.match(pass.detail, /1 nightly run on this commit got no macOS runner \(capacity\) and count neither way: 222/);
+  const jobReads = calls().filter(args => args.some(a => a.includes('/jobs?')));
+  assert.deepEqual(jobReads.map(args => args[1]), ['repos/r/r/actions/runs/222/jobs?filter=all&per_page=100']);
+  // negative control: the same run with a red test in it fails the candidate
+  const red = await s5.run({repo: 'r/r', sha, env: {}, now: NOW, nightly: () => [nightlyRun('success', 2)],
+    nightlyJobs: () => [...NO_RUNNER_JOBS, {labels: ['xcode-27'], status: 'completed', conclusion: 'failure', runner_name: 'mac-1', steps: 9}]});
+  assert.equal(red.result, 'FAIL');
+  assert.match(red.detail, /^2 failed: iOS build \(nightly set\), iOS nightly set/);
 });
 
 test('S5 leaves out earlier runs of the release-cut workflow itself (#1845)', () => {
