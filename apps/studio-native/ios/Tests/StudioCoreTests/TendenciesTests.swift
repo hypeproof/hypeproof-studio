@@ -201,6 +201,50 @@ final class TendenciesTests: XCTestCase {
         XCTAssertEqual(controller.view.error, "고칠 항목이 없어요. 다시 불러온 뒤 골라 주세요.")
     }
 
+    @MainActor func test_req_0441_a_learning_choice_made_during_a_reload_is_applied_after_it_and_before_held_corrections() async throws {
+        var bodies: [[String: String]] = [], hold = false
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in bodies.append(patch.body) }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        XCTAssertTrue(controller.view.learning)
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        // The member corrects the length, then turns learning off, then off again, while the reload is in flight.
+        await controller.correct("length", to: "long")
+        await controller.setLearning(true); await controller.setLearning(false)
+        XCTAssertEqual(bodies, [], "Nothing is sent while the reload is in flight.")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["learning": "off"], ["length": "long"]], "The newest learning choice goes first, then the correction.")
+        XCTAssertFalse(controller.view.learning); XCTAssertEqual(controller.view.items.first?.code, "long")
+        XCTAssertEqual(controller.view.error, ""); XCTAssertFalse(controller.view.busy)
+    }
+
+    @MainActor func test_req_0442_delete_all_pressed_during_a_reload_sends_nothing_and_says_so() async throws {
+        var deletes = 0
+        var held: CheckedContinuation<Void, Never>?
+        var hold = false
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { _ in }, erase: { deletes += 1 }, changed: { _ in })
+        await controller.refresh()
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.deleteAll()
+        XCTAssertEqual(controller.view.error, "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요.")
+        held?.resume(); await reload.value
+        XCTAssertEqual(deletes, 0, "A delete is never held and run later.")
+        XCTAssertEqual(controller.view.items.count, 3); XCTAssertNotEqual(controller.view.status, "모두 지웠어요")
+        XCTAssertEqual(controller.view.error, "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요.")
+    }
+
     @MainActor func test_req_0442_a_failed_delete_after_a_successful_one_shows_the_error_without_the_old_success() async throws {
         var deletes = 0, fail = false
         let controller = TendenciesController(load: { .init(items: [.init(id: "tone", title: "말투", value: "편하게", code: "casual")], learning: true) },

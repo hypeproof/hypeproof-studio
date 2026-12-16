@@ -177,13 +177,19 @@ public struct TendencyPatch: Sendable {
     /// while busy, but a tap can be accepted just before a reload starts and reach `correct()` after it did. Each is
     /// applied when that request ends, never dropped without a word. Per item, the newest choice wins.
     private var pendingCorrections: [(id: String, code: String)] = []
-    public func invalidate() { generation = UUID(); pendingCorrections = []; view = View(); changed(view) }
-    /// Ends a request of generation `g`, then applies the corrections that arrived while it was in flight. A correction
-    /// that completes drains the rest itself; one that sends nothing (same code, missing item) leaves them to this loop.
+    /// The stop-learning choice made while another request was in flight (the newest wins). Learning is a privacy
+    /// control, so a flip is never dropped: it is applied first when that request ends.
+    private var pendingLearning: Bool?
+    public func invalidate() { generation = UUID(); pendingCorrections = []; pendingLearning = nil; view = View(); changed(view) }
+    /// Ends a request of generation `g`, then applies what arrived while it was in flight: the learning choice first,
+    /// then the corrections. A request that completes drains the rest itself; one that sends nothing (same code,
+    /// missing item) leaves them to this loop.
     private func finish(_ g: UUID) async {
         guard g == generation else { return }
         view.busy = false; changed(view)
-        while !view.busy, !pendingCorrections.isEmpty {
+        while !view.busy {
+            if let on = pendingLearning { pendingLearning = nil; await setLearning(on); continue }
+            guard !pendingCorrections.isEmpty else { break }
             let next = pendingCorrections.removeFirst(); await correct(next.id, to: next.code)
         }
     }
@@ -197,7 +203,7 @@ public struct TendencyPatch: Sendable {
         await finish(g)
     }
     public func setLearning(_ on: Bool) async {
-        guard !view.busy else { return }
+        if view.busy { pendingLearning = on; return }
         let g = generation; view.busy = true; view.error = ""; view.status = ""; changed(view)
         do {
             try await update(.init(learning: on ? "on" : "off")); guard g == generation else { return }
@@ -227,8 +233,10 @@ public struct TendencyPatch: Sendable {
         await finish(g)
     }
     /// Items look empty only after the Service confirmed the delete; an earlier success message never outlives a new attempt.
+    /// Never held for later: deleting after a reload the member did not see would surprise them. While another request
+    /// is in flight nothing is sent and the screen says so.
     public func deleteAll() async {
-        guard !view.busy else { return }
+        guard !view.busy else { view.error = "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요."; changed(view); return }
         let g = generation; view.busy = true; view.error = ""; view.status = ""; changed(view)
         do {
             try await erase(); guard g == generation else { return }
