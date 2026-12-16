@@ -549,6 +549,7 @@ test('settledCandidate: never walks past the last rc commit, and keeps the head 
     if (a[0] === 'rev-parse') return refs[a[1].replace('^{commit}', '')];
     if (a[0] === 'merge-base') { if (!ancestors[a[3]].includes(a[2])) throw new Error('no'); return ''; }
     if (a[0] === 'rev-list') { const [floor, head] = a[3].split('..'); return ancestors[head].slice(ancestors[head].indexOf(floor) + 1).reverse().join('\n'); }
+    if (a[0] === 'diff') return '';  // no commit in this history changes .github/workflows
     throw new Error(`unexpected git ${a.join(' ')}`);
   };
   assert.equal(settleFloor(git, {baseline: 'base', head: 'b'}), 'rc');
