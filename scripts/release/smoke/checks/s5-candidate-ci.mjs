@@ -93,24 +93,28 @@ const neverStarted = j => j.conclusion === 'cancelled' && j.runner_name === '' &
 // then had nothing to merge. "Never started" needs both fields as GitHub lists them for such a job: an empty runner
 // name and a step list that is present and empty (run 49659202758); a missing or null field is not evidence (g168).
 function noRunnerAttempt(jobs) {
-  const mac = jobs.filter(j => Array.isArray(j?.labels) && j.labels.includes(NIGHTLY_MAC_LABEL));
+  const mac = jobs.filter(j => j.labels.includes(NIGHTLY_MAC_LABEL));
   const otherRed = jobs.filter(j => !mac.includes(j) && j?.conclusion != null && !PASSED_OR_SKIPPED.has(j.conclusion));
   return mac.some(neverStarted) && mac.every(j => neverStarted(j) || j.conclusion === 'skipped') &&
     otherRed.every(j => j.name === NIGHTLY_MERGE_JOB);
 }
 
+// Pure. A job list that proves something either way: a non-empty list of jobs that each carry an integer run_attempt and
+// a label list, as readNightlyJobs gives them (reviews g172, g173). null (an API error or an incomplete page), a thrown
+// read, or a job without either field is not: without its labels a macOS job cannot be told from the merge job. The
+// recorder (nightly-failure-issue.py, jobs_readable) applies the same rule.
+export const jobsReadable = jobs => Array.isArray(jobs) && jobs.length > 0 &&
+  jobs.every(j => Number.isInteger(j?.run_attempt) && Array.isArray(j?.labels));
+
 // Pure. jobs: one run's jobs, every attempt ({name, labels, status, conclusion, runner_name, run_attempt, steps: count,
-// or null when GitHub gave no step list}). True only when every attempt proves on its own that it tested nothing for want
-// of a macOS runner (review g170): a no-runner rerun never hides an earlier attempt's red, whether a test failed or only
-// the merge did. A job without a numeric run_attempt, or no job at all, proves nothing. The recorder
-// (nightly-failure-issue.py, no_runner) applies the same rule.
+// or null when GitHub gave no step list}). True only when the list is readable and every attempt proves on its own that
+// it tested nothing for want of a macOS runner (review g170): a no-runner rerun never hides an earlier attempt's red,
+// whether a test failed or only the merge did. A list that is not readable proves nothing, so the run stays red. The
+// recorder (nightly-failure-issue.py, no_runner) applies the same rule.
 export function noRunner(jobs) {
-  if (!Array.isArray(jobs) || !jobs.length) return false;
+  if (!jobsReadable(jobs)) return false;
   const attempts = new Map();
-  for (const job of jobs) {
-    if (!Number.isInteger(job?.run_attempt)) return false;
-    attempts.set(job.run_attempt, [...(attempts.get(job.run_attempt) ?? []), job]);
-  }
+  for (const job of jobs) attempts.set(job.run_attempt, [...(attempts.get(job.run_attempt) ?? []), job]);
   return [...attempts.values()].every(noRunnerAttempt);
 }
 

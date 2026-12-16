@@ -12,12 +12,7 @@
 // GitHub reads per run: one run listing per nightly workflow, and job reads only for runs that are not green, at most
 // NIGHTLY_JOB_READS (3), as S5.
 import {fileURLToPath} from 'node:url';
-import {NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS, latestNightlyWithRunner, nightlyStale, readNightly, readNightlyJobs} from './smoke/checks/s5-candidate-ci.mjs';
-
-// A job list that proves something either way: jobs that each carry an integer run_attempt and a label list, as
-// readNightlyJobs gives them. null (an API error or an incomplete page), a thrown read or anything else is unreadable.
-export const jobsReadable = jobs => Array.isArray(jobs) && jobs.length > 0 &&
-  jobs.every(j => Number.isInteger(j?.run_attempt) && Array.isArray(j?.labels));
+import {NIGHTLY_MAX_AGE_H, NIGHTLY_WORKFLOWS, jobsReadable, latestNightlyWithRunner, nightlyStale, readNightly, readNightlyJobs} from './smoke/checks/s5-candidate-ci.mjs';
 
 export function staleVerdicts({repo, now = Date.now(), nightly = readNightly, nightlyJobs = readNightlyJobs}) {
   return NIGHTLY_WORKFLOWS.map(workflow => {

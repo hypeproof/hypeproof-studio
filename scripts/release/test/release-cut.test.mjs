@@ -12,8 +12,8 @@ import s1 from '../smoke/checks/s1-service-health.mjs';
 import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
 import s5, {candidateNoRunner, combine, judge, RELEASE_MACHINERY, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_MERGE_JOB, NIGHTLY_WORKFLOWS,
-  nightlyStale, noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
-import {jobsReadable, run as staleRun, staleVerdicts} from '../nightly-stale.mjs';
+  jobsReadable, nightlyStale, noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
+import {run as staleRun, staleVerdicts} from '../nightly-stale.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
 import {commitChangesWorkflows, commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
 
@@ -577,6 +577,32 @@ test('S5 candidate: a nightly run on the candidate that never got a macOS runner
   const capped = candidateNoRunner(four, run => { counted.push(run.id); return NO_RUNNER_JOBS; });
   assert.deepEqual(counted, ['504', '503', '502']);
   assert.equal(judge(four, undefined, undefined, capped).result, 'FAIL');
+});
+
+test('S5 nightly: a job list that is not readable is never no-runner, so the run stays red (review g173)', () => {
+  const w = 'studio-native-mobile-nightly.yml';
+  const drop = (jobs, i, key) => jobs.map((j, k) => (k === i ? Object.fromEntries(Object.entries(j).filter(([f]) => f !== key)) : j));
+  // g173: the failed merge job without its labels; the cancelled build still looked like no runner, the merge passed by name
+  const g173 = drop(NO_RUNNER_JOBS, 1, 'labels');
+  assert.equal(noRunner(g173), false);
+  const green = {...nightlyRun('success', 20), id: 2, url: 'https://x/runs/2'};
+  const red = {...nightlyRun('failure', 1), id: 9, url: 'https://x/runs/9'};
+  const verdict = judgeNightly(w, latestNightlyWithRunner([green, red], () => g173), NOW);
+  assert.equal(verdict.result, 'FAIL', 'the 20 h old green run is not accepted');
+  assert.match(verdict.detail, /red on main \(failure\): https:\/\/x\/runs\/9 /);
+  assert.equal(candidateNoRunner([onCandidate('iOS nightly set', 'failure', 222)], () => g173).size, 0);
+  // a macOS job without labels: the build, or a skipped shard
+  assert.equal(noRunner(drop(NO_RUNNER_JOBS, 0, 'labels')), false);
+  assert.equal(noRunner(drop(NO_RUNNER_JOBS, 2, 'labels')), false);
+  // a build that ran green with its labels missing would otherwise not count as a macOS job at all
+  const ranGreen = [{name: 'iOS build (nightly set)', status: 'completed', conclusion: 'success', runner_name: 'mac-1', run_attempt: 1, steps: 8},
+    {...NO_RUNNER_JOBS[0], name: 'iOS UI nightly shard 1'}, NO_RUNNER_JOBS[1]];
+  assert.equal(noRunner(ranGreen), false);
+  for (const labels of [null, 'xcode-27', {0: 'xcode-27'}]) assert.equal(noRunner(NO_RUNNER_JOBS.map((j, k) => (k === 0 ? {...j, labels} : j))), false, String(labels));
+  // positive controls: the same lists with every field are read as before
+  assert.equal(jobsReadable(NO_RUNNER_JOBS), true);
+  assert.equal(noRunner(NO_RUNNER_JOBS), true);
+  assert.deepEqual([jobsReadable(null), jobsReadable([]), jobsReadable([null]), jobsReadable(g173)], [false, false, false, false]);
 });
 
 test('S5 candidate: the g170 run on the candidate stays red (review g170)', () => {
