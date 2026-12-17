@@ -26,7 +26,7 @@ come from the same source commit.
 | 2. Prepare | `mas-prepare.py` swaps in Electron's mas runtime and removes what MAS v1 does not ship. | `prepare` job |
 | 3. Sandbox start | `mas-sandbox-smoke.mjs` signs ad hoc with the MAS entitlements, starts the app on the clean runner and requires the workbench and the chat panel. Against a stand-in Service on the runner (`mas-stand-in-service.mjs`, no production seat, no AI cost) it then starts free the way a new person does: the age question, a folder in the real open panel, a message, the AI consent, and a page saved in that folder. It quits, starts the app again, reads and writes the folder from the extension host, gets a second page, and asks for a terminal. Keeps screenshots, the error notifications, the crash reports and the sandbox denials. `mas-sandbox-watch.mjs` watches all three starts until the process of the app has ended, so an error, a question or a terminal that closes again, or that a reload or a quit takes away, counts too. Every result goes through `mas-sandbox-gate.mjs`: see [What could not be checked](#what-could-not-be-checked). With `upload` set, an error notification, a crash report, a question about the empty folder just picked, a folder that is not stored or is lost after the relaunch, or a terminal fails the step; a free start that does not end in a saved page always fails it. | `prepare` job |
 | 4. Sign | `macos-sign-mas.py` with Apple Distribution, from the bytes of step 2. | `store` job, main only, `apple-native-preview` |
-| 5. Apple | `altool --validate-app`; then `--upload-app` only when `upload` is set. An rc can be validated, never uploaded. | `store` job |
+| 5. Apple | `altool --validate-app`; then `--upload-app` only when `upload` is set. An rc can be validated, never uploaded. `mas-store-lane.py` takes Apple's banner as the verdict: exit 0, `VERIFY SUCCEEDED` or `UPLOAD SUCCEEDED`, no `FAILED` banner, and for an upload the `Delivery UUID`, which the receipt keeps (`delivery_uuid`). A stray `ERROR:` line in a run Apple accepted does not count: run 49998390680 printed one about a resume file and still delivered. | `store` job |
 
 A release must be newer than #4704 (IPC socket patch) and #4712 (MAS feature gates); the
 first one is v2026.1213.0. `mas-prepare.py` refuses an older app.
@@ -98,6 +98,16 @@ without them. A check for something that must not be there also goes into `WATCH
 - `Info.plist`: `CFBundleVersion` is the workflow run number and attempt, so each upload is
   higher. Korean purpose strings replace Electron's generic ones. `ITSAppUsesNonExemptEncryption`
   is false, the same answer as the iOS app: HTTPS and system cryptography only.
+- App icon: App Store Connect refuses a Mac app without an asset catalog that holds its icon
+  (error 90546, studio-mas-build 49998390680). Apple's `altool --validate-app` did not catch it;
+  the refusal came only while App Store Connect processed the upload. The step therefore needs
+  macOS with Xcode. It expands the release's `.icns` (`CFBundleIconFile`) with `iconutil`, draws
+  every macOS slot (16 to 512 at 1x and 2x) from the 1024 px image with `sips`, compiles them with
+  `actool` into `Contents/Resources/Assets.car`, and sets `CFBundleIconName` to `AppIcon`.
+  `CFBundleIconFile` stays, for macOS before 11. `actool` exits 0 for an incomplete set, so the
+  step reads the catalog back with `assetutil --info` and refuses one that lacks any of the ten
+  renditions, up to 1024 px (512@2x). The receipt keeps the catalog's SHA-256 and the renditions
+  (`asset_catalog`). The catalog is built before the app is touched, so a refusal leaves it unchanged.
 - Permissions: every file gets `a+r` and every directory `a+rx`, and the receipt lists each path it
   widened (`permissions_widened`). The package installs as root, so a file only its owner can
   read is unreadable to the user, and Apple refuses the package (error 90255; the extension's

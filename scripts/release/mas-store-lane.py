@@ -5,7 +5,7 @@ Runs from main in the apple-native-preview environment (studio-mas-build.yml). T
 from mas-prepare.py and has passed the ad-hoc sandbox launch. An accepted upload is not App
 Review submission: processing, TestFlight acceptance and submission are later, separate steps.
 """
-import argparse, hashlib, json, os, shutil, subprocess, sys, tempfile
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -14,6 +14,29 @@ import mas_inputs
 
 SCHEMA = "hps-macos-mas-store-lane/v1"
 PACKAGE = "HypeProof-Studio-mas-arm64.pkg"
+# altool's own summary line for each action ("VERIFY SUCCEEDED with no errors, 65 warnings").
+BANNER = {"--validate-app": "VERIFY", "--upload-app": "UPLOAD"}
+DELIVERY = re.compile(r"^\s*Delivery UUID:\s*([0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})\s*$", re.M)
+
+
+def verdict(action, returncode, text):
+    """Apple's answer: (accepted, delivery UUID or None).
+
+    altool has exited 0 after printing a rejection, so the exit code alone is not enough; its summary banner is Apple's
+    own verdict ("VERIFY FAILED with 1 error" for 90255). A stray ERROR line is not: in studio-mas-build 49998390680
+    the uploader printed "ERROR: ... Failed to create URL for 'CDUploaderStateInfoResumeFilePath'" next to
+    "UPLOAD SUCCEEDED" and a Delivery UUID, Apple had the build, and the old "no ERROR anywhere" rule called it a
+    refusal. Accepted means exit 0, the action's SUCCEEDED banner and no FAILED banner; an upload also needs the
+    Delivery UUID, which the receipt records.
+    """
+    word = BANNER[action]
+    succeeded = re.search(rf"^\s*{word} SUCCEEDED\b", text, re.M)
+    failed = re.search(rf"^\s*{word} FAILED\b", text, re.M)
+    delivery = DELIVERY.search(text)
+    accepted = returncode == 0 and bool(succeeded) and not failed
+    if action == "--upload-app":
+        accepted = accepted and bool(delivery)
+    return accepted, delivery[1].lower() if delivery else None
 
 
 def altool(action, package, private, log):
@@ -28,8 +51,7 @@ def altool(action, package, private, log):
             timeout=2400)
     text = log.read_text(errors="replace")
     print(text)
-    # altool has exited 0 after printing a rejection; require both signals.
-    return result.returncode == 0 and "ERROR" not in text.upper().replace("NO ERRORS", "")
+    return verdict(action, result.returncode, text)
 
 
 def main():
@@ -66,12 +88,13 @@ def main():
         receipt["package"] = {"name": PACKAGE, "bytes": package.stat().st_size,
                               "sha256": hashlib.sha256(package.read_bytes()).hexdigest()}
         stage[0] = "Apple validation"
-        receipt["validated"] = altool("--validate-app", package, private, output / "validation.log")
+        receipt["validated"], _ = altool("--validate-app", package, private, output / "validation.log")
         if not receipt["validated"]:
             raise RuntimeError("Apple rejected the package; see validation.log")
         if args.upload:
             stage[0] = "Apple upload"
-            receipt["uploaded"] = altool("--upload-app", package, private, output / "upload.log")
+            receipt["uploaded"], receipt["delivery_uuid"] = altool("--upload-app", package, private,
+                                                                    output / "upload.log")
             if not receipt["uploaded"]:
                 raise RuntimeError("Apple refused the upload; see upload.log")
         receipt["status"] = "PASS"

@@ -10,7 +10,8 @@ the same source.
 
 It edits --app in place, so pass a copy. Every precondition is checked before the
 first change. It does not sign, launch or upload anything, and a prepared app is
-not evidence of a sandboxed launch.
+not evidence of a sandboxed launch. It compiles the app icon into an asset catalog
+with iconutil, sips, actool and assetutil, so it runs on macOS with Xcode.
 
     python3 scripts/release/mas-prepare.py --app "<copy>/HypeProof Studio.app" \\
         --runtime-zip electron-v39.8.7-mas-arm64.zip --source-sha <40 hex> \\
@@ -25,6 +26,7 @@ import plistlib
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -37,8 +39,8 @@ NAME = "HypeProof Studio"
 FRAMEWORK = "Electron Framework.framework"
 HELPERS = ("", " (GPU)", " (Plugin)", " (Renderer)")
 # What this run overwrites in the app; none of them, nor a directory above them, may be a symlink.
-WRITTEN = ("Contents/Info.plist", "Contents/Resources/app/product.json", f"Contents/MacOS/{NAME}",
-           f"Contents/Frameworks/{FRAMEWORK}",
+WRITTEN = ("Contents/Info.plist", "Contents/Resources/app/product.json", "Contents/Resources/Assets.car",
+           f"Contents/MacOS/{NAME}", f"Contents/Frameworks/{FRAMEWORK}",
            *(f"Contents/Frameworks/{NAME} Helper{h}.app/Contents/MacOS/{NAME} Helper{h}" for h in HELPERS))
 
 # Electron's darwin flavour only: the Squirrel self-updater and its libraries.
@@ -78,6 +80,13 @@ USAGE = {
 # scripts/patches/core/hps-mas-ipc-handle.patch in the minified main bundle. Without
 # it the main socket path is over sun_path inside the container and the app quits.
 IPC_PATCH = re.compile(r"\(process\.platform,process\.mas\)")
+
+
+# App Store Connect refuses a Mac app without an asset catalog (90546, studio-mas-build 49998390680, which Apple's
+# validation had passed). The app icon set and every macOS slot it must fill, as (points, scale).
+APP_ICON = "AppIcon"
+ICON_SLOTS = tuple((size, scale) for size in (16, 32, 128, 256, 512) for scale in (1, 2))
+CATALOG_INFO = {"info": {"version": 1, "author": "xcode"}}
 
 
 class PrepareError(Exception):
@@ -257,6 +266,94 @@ def check_readable(app):
                                f"{path.relative_to(app)} ({oct(stat.S_IMODE(info.st_mode))})")
 
 
+def tool(*command):
+    result = subprocess.run([str(part) for part in command], capture_output=True, text=True, timeout=600)
+    if result.returncode:
+        raise PrepareError(f"{command[0]} {command[1]} failed ({result.returncode}): "
+                           f"{(result.stderr.strip() or result.stdout.strip())[:500]}")
+    return result.stdout
+
+
+def icon_source(app, info):
+    """The app's own .icns (CFBundleIconFile), and the deployment target actool compiles for."""
+    name = info.get("CFBundleIconFile")
+    if not isinstance(name, str) or not name or "/" in name or name.startswith("."):
+        raise PrepareError("Info.plist names no app icon file (CFBundleIconFile)")
+    icon = app / "Contents/Resources" / (name if name.endswith(".icns") else f"{name}.icns")
+    if is_linked(app, icon) or not icon.is_file():
+        raise PrepareError(f"the app icon is missing or a symlink: {icon.relative_to(app)}")
+    minimum = info.get("LSMinimumSystemVersion")
+    if not isinstance(minimum, str) or not re.fullmatch(r"\d+(\.\d+){0,2}", minimum):
+        raise PrepareError(f"Info.plist has no usable LSMinimumSystemVersion: {minimum!r}")
+    return icon, minimum
+
+
+def check_asset_catalog(car):
+    """Read the compiled catalog back: AppIcon must hold every macOS slot, up to 512@2x (1024 px).
+
+    actool exits 0 when the icon set is incomplete, and with an empty slot it still writes an Assets.car without that
+    rendition (seen on mac2, Xcode 27.3); Apple's validation passed the app without any catalog. This read-back is the
+    only gate before App Store Connect processing.
+    """
+    try:
+        entries = json.loads(tool("xcrun", "assetutil", "--info", car))
+    except json.JSONDecodeError:
+        raise PrepareError("assetutil --info printed no JSON for Assets.car") from None
+    if not isinstance(entries, list):
+        raise PrepareError("assetutil --info printed an unexpected document for Assets.car")
+    found = {(entry.get("PixelWidth"), entry.get("Scale")) for entry in entries
+             if isinstance(entry, dict) and entry.get("Name") == APP_ICON and entry.get("AssetType") == "Icon Image"
+             and entry.get("PixelWidth") == entry.get("PixelHeight")}
+    wanted = {(size * scale, scale) for size, scale in ICON_SLOTS}
+    missing = sorted(wanted - found)
+    if missing:
+        raise PrepareError(f"Assets.car lacks {APP_ICON} renditions (pixels, scale) {missing}; App Store Connect "
+                           f"refuses a Mac app without them (90546)")
+    return [f"{pixels}px@{scale}x" for pixels, scale in sorted(wanted)]
+
+
+def build_asset_catalog(icon, scratch, minimum):
+    """Compile an AppIcon asset catalog from the app's .icns; return Assets.car's bytes and its checked renditions.
+
+    Every slot is drawn from the icon's 1024 px image (icon_512x512@2x), so a release icon that lacks a small size
+    still fills every slot. Nothing here touches the app.
+    """
+    source = scratch / "source.iconset"
+    tool("iconutil", "-c", "iconset", icon, "-o", source)
+    master = source / "icon_512x512@2x.png"
+    if master.is_symlink() or not master.is_file():
+        raise PrepareError(f"the app icon has no 1024 px image (icon_512x512@2x): {icon.name}")
+    pixels = re.findall(r"pixel(?:Width|Height):\s*(\d+)", tool("sips", "-g", "pixelWidth", "-g", "pixelHeight", master))
+    if pixels != ["1024", "1024"]:
+        raise PrepareError(f"the app icon's largest image is {'x'.join(pixels) or 'unreadable'}, not 1024x1024")
+    catalog = scratch / "Assets.xcassets"
+    slots = catalog / f"{APP_ICON}.appiconset"
+    slots.mkdir(parents=True)
+    (catalog / "Contents.json").write_text(json.dumps(CATALOG_INFO))
+    images = []
+    for size, scale in ICON_SLOTS:
+        name = f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png"
+        tool("sips", "-z", size * scale, size * scale, master, "--out", slots / name)
+        images.append({"idiom": "mac", "size": f"{size}x{size}", "scale": f"{scale}x", "filename": name})
+    (slots / "Contents.json").write_text(json.dumps({"images": images, **CATALOG_INFO}))
+    compiled, partial = scratch / "compiled", scratch / "partial.plist"
+    compiled.mkdir()
+    tool("xcrun", "actool", "--compile", compiled, "--platform", "macosx", "--minimum-deployment-target", minimum,
+         "--app-icon", APP_ICON, "--output-partial-info-plist", partial, "--errors", "--warnings",
+         "--output-format", "human-readable-text", catalog)
+    car = compiled / "Assets.car"
+    if car.is_symlink() or not car.is_file():
+        raise PrepareError("actool wrote no Assets.car")
+    try:
+        named = plistlib.loads(partial.read_bytes()).get("CFBundleIconName")
+    except (OSError, plistlib.InvalidFileException, ValueError):
+        named = None
+    if named != APP_ICON:
+        raise PrepareError(f"actool did not name the app icon {APP_ICON} (CFBundleIconName {named!r})")
+    renditions = check_asset_catalog(car)
+    return car.read_bytes(), renditions
+
+
 def swap_runtime(app, runtime):
     source, target = runtime / "Contents/Frameworks", app / "Contents/Frameworks"
     shutil.rmtree(target / FRAMEWORK)
@@ -296,6 +393,10 @@ def prepare(args):
     info, product, version = check_app(app, args, pin["electron"])
     resources = app / "Contents/Resources/app"
     check_extensions(resources / "extensions")
+    icon, minimum = icon_source(app, info)
+    # Built and read back before the first change to the app, so a tool failure leaves it as it was.
+    with tempfile.TemporaryDirectory() as scratch:
+        car, renditions = build_asset_catalog(icon, Path(scratch), minimum)
 
     removed = []
     with tempfile.TemporaryDirectory() as scratch:
@@ -316,6 +417,10 @@ def prepare(args):
         product.pop(key, None)
     product["hpsDistribution"] = "mas"
     write_file(resources / "product.json", (json.dumps(product, indent="\t", ensure_ascii=False) + "\n").encode())
+    write_file(app / "Contents/Resources/Assets.car", car)
+    icon_name_before = info.get("CFBundleIconName")
+    # CFBundleIconFile stays: the .icns is still in the bundle for anything that reads it.
+    info["CFBundleIconName"] = APP_ICON
     info.update(USAGE)
     info["CFBundleVersion"] = args.build_number
     # HTTPS and the system's own cryptography only, the same declaration as the iOS app.
@@ -330,7 +435,12 @@ def prepare(args):
     receipt = {"schema": SCHEMA, "source_sha": args.source_sha, "bundle_id": BUNDLE_ID,
                "version": version, "build_number": args.build_number, "distribution": "mas",
                "runtime": {key: pin[key] for key in ("electron", "asset", "sha256")},
-               "removed": removed, "permissions_widened": widened, "signed": False,
+               "removed": removed, "permissions_widened": widened,
+               "asset_catalog": {"path": "Contents/Resources/Assets.car", "sha256": hashlib.sha256(car).hexdigest(),
+                                 "bytes": len(car), "source_icon": str(icon.relative_to(app)),
+                                 "minimum_deployment_target": minimum, "app_icon": APP_ICON,
+                                 "renditions": renditions, "icon_name_before": icon_name_before},
+               "signed": False,
                "scope": "Unsigned preparation only; no signing, launch, upload or App Review evidence"}
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
