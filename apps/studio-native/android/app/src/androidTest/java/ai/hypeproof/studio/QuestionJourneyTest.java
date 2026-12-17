@@ -297,14 +297,21 @@ public class QuestionJourneyTest {
             for(int i=0;i<250&&blocked.get()==0;i++)Thread.sleep(100);
             assertTrue("a poll ran while the app was behind the browser",blocked.get()>0);
             approved.set(true);Thread.sleep(500);
-            assertNull("no account before the app returns",store.loadCredentials());
+            // Wait on the model, not the file: login saves account.bin and only then sets credentials,
+            // both on the main thread, so a file read here could meet a half-written AtomicFile.
+            assertNull("no account before the app returns",signedIn());
             behind.set(false);long returned=android.os.SystemClock.elapsedRealtime();app.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
-            for(int i=0;i<100&&store.loadCredentials()==null;i++)Thread.sleep(100);
-            NativeDeviceSignIn.Credentials signedIn=store.loadCredentials();
-            assertNotNull("signed in after returning (sign-in ended while the app was behind the browser)",signedIn);assertEquals("test-account",signedIn.account());
+            for(int i=0;i<100&&signedIn()==null;i++)Thread.sleep(100);
+            assertNotNull("signed in after returning (sign-in ended while the app was behind the browser)",signedIn());
+            NativeDeviceSignIn.Credentials saved=store.loadCredentials();assertNotNull("saved before the model was signed in",saved);assertEquals("test-account",saved.account());
             assertTrue("polled on return, not after the 15 s interval: "+(answeredAt.get()-returned)+" ms",answeredAt.get()-returned<5000);
             drain();onView(withText("로그인을 완료하지 못했어요. 다시 연결할 수 있어요.")).check(doesNotExist());onView(withText("보내기")).check(matches(isDisplayed()));
         }finally{androidx.test.espresso.intent.Intents.release();}
+    }
+    private NativeDeviceSignIn.Credentials signedIn(){
+        java.util.concurrent.atomic.AtomicReference<NativeDeviceSignIn.Credentials> held=new java.util.concurrent.atomic.AtomicReference<>();
+        app.onActivity(a->{try{var field=QuestionActivity.class.getDeclaredField("model");field.setAccessible(true);held.set(((ReflectionModel)field.get(a)).credentials);}catch(Exception e){throw new AssertionError(e);}});
+        return held.get();
     }
     private void captureGuestRestore(String phase,android.view.View target,ReflectionStorage store)throws Exception{
         JSONObject observation=new JSONObject().put("phase",phase).put("elapsed_ms",android.os.SystemClock.elapsedRealtime());
