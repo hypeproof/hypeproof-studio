@@ -186,9 +186,10 @@ export async function renewInstructorIssuerIfDue(
     return "skipped";
   }
   const now = (deps.now ?? Date.now)();
-  // Expiry ends the timer's renewal only. A token whoami rejected is renewed once even when it has expired.
+  // The timer never asks the Lab for an expired issuer. It only skips, and keeps the records: a whoami rejection that
+  // comes later (after a sleep, the first tick is at once) can still renew it once.
   if (!whoamiRejected) {
-    if (expiresAt <= now) { await clearAccountIssuerRecord(deps.secrets); return "skipped"; }
+    if (expiresAt <= now) return "skipped";
     if (expiresAt - now >= RENEW_MIN_LEFT_MS) return "skipped";
   }
 
@@ -197,9 +198,7 @@ export async function renewInstructorIssuerIfDue(
     { kind: "background", rejectedToken: whoamiRejected ? slot : undefined },
   );
   if (outcome.kind === "issued") return "renewed";
-  if (outcome.kind === "limited") {
-    if (whoamiRejected) { await clearAccountIssuerRecord(deps.secrets); return "not_renewed"; }
-    return "skipped";
-  }
+  // The records go only when a whoami-rejected renewal fails: a refusal, an unchanged token, a limit or a lost session.
+  if (whoamiRejected) await clearAccountIssuerRecord(deps.secrets);
   return "not_renewed";
 }

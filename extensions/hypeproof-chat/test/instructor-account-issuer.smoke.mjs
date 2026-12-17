@@ -283,12 +283,41 @@ await t("#117 restart: a new session with the same secrets does not ask the Lab 
   assert.equal(afterRestart.calls.length, 0);
 });
 
-await t("#117 expired issuer on the timer: no Lab call, the records are dropped", async () => {
+await t("#117 expired issuer on the timer: no Lab call, the records are kept", async () => {
   const s = seeded(OLD, NOW - 1);
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, false), "skipped");
   assert.equal(l.calls.length, 0);
-  assert.equal(s.m.get(ACCOUNT_ISSUER_HASH_KEY), undefined);
+  assert.equal(s.m.get(ACCOUNT_ISSUER_HASH_KEY), sha(OLD), "the timer leaves the records for a later rejection");
+});
+
+await t("#117 sleep: the timer ticks first on an expired issuer, then whoami rejects it: one Lab call with the hash, renewed", async () => {
+  const s = seeded(OLD, NOW - 1000);
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  const later = NOW + 8 * 3600_000;
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: later }).deps, false), "skipped");
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: later }).deps, false), "skipped");
+  assert.equal(l.calls.length, 0, "the timer never asks the Lab for an expired issuer");
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: later }).deps, true), "renewed");
+  assert.equal(l.calls.length, 1);
+  assert.equal(l.calls[0].init.body, JSON.stringify({ rejected_sha256: sha(OLD) }));
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), ISSUER);
+});
+
+await t("#117 expired issuer, timer ticks only: many ticks, zero Lab calls", async () => {
+  const s = seeded(OLD, NOW - 1000);
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  for (let i = 1; i <= 5; i++) {
+    assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: NOW + i * 300_000 }).deps, false), "skipped");
+  }
+  assert.equal(l.calls.length, 0);
+});
+
+await t("#117 a whoami rejection whose renewal fails drops the records, so the fallback can run", async () => {
+  const s = seeded(OLD, NOW - 1000);
+  const l = lab(() => json(503, {}));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "not_renewed");
+  assert.equal(s.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined);
 });
 
 await t("#117 a background failure does not show the manual 'just tried' sentence to a later press", async () => {
