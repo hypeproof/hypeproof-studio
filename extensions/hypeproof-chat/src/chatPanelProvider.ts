@@ -12937,7 +12937,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const panelMode = outcome.panelMode;
     let isInstructor = outcome.isInstructor;
     if (panelMode === "instructor") {
-      if (!outcome.issuer) await this._instructorMode.checkInstructorMode(undefined, proxyUrl);
+      // No issuer in the slot: the instructor check still runs as before (it answers for the missing issuer itself).
+      if (!outcome.issuer) isInstructor = await this._instructorMode.checkInstructorMode(undefined, proxyUrl);
     } else {
       // Student slot active: clear any cached instructor state so that handleSend and other
       // callers checking this._instructorMode.isInstructor === true see false, not a stale true.
@@ -12954,7 +12955,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const chalkInstructorTab = chalkInstructorTabField(isInstructor);
     // C-5: the Chalk contract is the one instructor runtime. Studio keeps no legacy instructor turn.
     this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl });
-    this.decisionRecord().settle(this.decisionGeneration, outcome.whoami);
+    (this.whoamiRecord ??= new WhoamiDecisionRecord()).settle(this.decisionGeneration, outcome.whoami);
     this._instructorMode.reset();
     isInstructor = false;
     return { panelMode, issuerToken: outcome.issuer, isInstructor, instructorSeat, chalkInstructorTab };
@@ -12966,12 +12967,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    */
   async instructorOpenVerdict(): Promise<InstructorOpenVerdict> {
     await this.contractSync;
-    return instructorOpenVerdict({ whoami: this.decisionRecord().read(), chalkActive: !!this.contractView.token });
+    return instructorOpenVerdict({ whoami: (this.whoamiRecord ??= new WhoamiDecisionRecord()).read(), chalkActive: !!this.contractView.token });
   }
 
   // #4934 — the whoami verdict of the latest refresh, by generation (a refresh that returns early leaves none).
   private whoamiRecord?: WhoamiDecisionRecord;
-  private decisionRecord(): WhoamiDecisionRecord { return (this.whoamiRecord ??= new WhoamiDecisionRecord()); }
   private decisionGeneration = 0;
   // #4934 — the account id the seat choice belongs to (null when signed out); set by extension.ts.
   accountIdSource?: () => string | undefined;
@@ -12990,7 +12990,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private async postConfig(): Promise<void> {
     const seatGen = this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
-    this.decisionGeneration = this.decisionRecord().begin();
+    this.decisionGeneration = (this.whoamiRecord ??= new WhoamiDecisionRecord()).begin();
     this.currentClassNoticeId = undefined;
     // CGP-KNOW-R-021 — profile and workspace root decide where browser downloads go.
     void this.downloadWatcher?.reapply();
