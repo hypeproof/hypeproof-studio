@@ -217,16 +217,22 @@ def set_mode(path, mode):
 
 
 def needed_bits(mode):
-    return stat.S_IROTH | stat.S_IXOTH if stat.S_ISDIR(mode) else stat.S_IROTH
+    """Read for owner, group and others on a file (a+r), read and search on a directory (a+rx).
+
+    Others alone are not enough: studio-mas-build 49960051602 widened package.json from 0600 to 0604, the package
+    installed it root:wheel with no group read, and Apple still refused it (90255).
+    """
+    return 0o555 if stat.S_ISDIR(mode) else 0o444
 
 
 def widen_read_bits(app):
-    """Make every file readable and every directory listable by other users, and return what changed.
+    """Make every file readable and every directory listable by every user, and return what changed.
 
     The Mac App Store package installs as root, so a file only its owner can read is unreadable to the user who runs
     the app, and Apple refuses the package (error 90255, studio-mas-build 49939115536: the bundled extension's
-    package.json was 0600). Only o+r on files and o+rx on directories are added; no write bit is added and setuid,
-    setgid and sticky bits are left as they are. Symlinks are not followed or changed.
+    package.json was 0600; 49960051602: the same file at 0604). Only a+r on files and a+rx on directories are added;
+    no write bit is added and setuid, setgid and sticky bits are left as they are. Symlinks are not followed or
+    changed.
     """
     widened = []
     for path, info in tree(app):
@@ -247,7 +253,7 @@ def check_readable(app):
     """The last step: the whole prepared app, before the sandbox smoke signs it and before the store signer."""
     for path, info in tree(app):
         if not stat.S_ISLNK(info.st_mode) and info.st_mode & needed_bits(info.st_mode) != needed_bits(info.st_mode):
-            raise PrepareError(f"not readable by other users, so root-only once installed (Apple 90255): "
+            raise PrepareError(f"not readable by every user, so root-only once installed (Apple 90255): "
                                f"{path.relative_to(app)} ({oct(stat.S_IMODE(info.st_mode))})")
 
 

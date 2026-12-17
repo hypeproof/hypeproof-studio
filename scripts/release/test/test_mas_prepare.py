@@ -193,19 +193,26 @@ class MasPrepareControls(unittest.TestCase):
         self.refused("new-feature depends on removed vscode.git")
 
     # Apple 90255, studio-mas-build 49939115536: the bundled extension's package.json was 0600, and the package
-    # installs as root.
+    # installs as root. 49960051602: widened to 0604 (others only), the root:wheel install left the group without read,
+    # and Apple refused it again. Every class gets read: a+r on files, a+rx on directories.
     def test_widens_only_read_bits_and_lists_every_change(self):
         manifest = self.app / "Contents/Resources/app/extensions/hypeproof-chat/package.json"
         owner_only = self.app / "Contents/Resources/app/out"
         read_only = self.app / "Contents/Resources/app/extensions/markdown-basics/package.json"
         special = self.app / "Contents/Resources/app/out/tool"
+        others_only = self.app / "Contents/Resources/app/out/others-only.json"
+        self.put("Contents/Resources/app/out/others-only.json", b"{}", 0o604)
+        no_group_search = self.app / "Contents/Resources/app/extensions/markdown-basics"
         self.put("Contents/Resources/app/out/tool", b"tool", 0o2750)
         manifest.chmod(0o600)
         read_only.chmod(0o400)
         owner_only.chmod(0o700)
-        before = {p: stat.S_IMODE(p.lstat().st_mode) for p in (manifest, owner_only, read_only, special)}
+        no_group_search.chmod(0o745)
+        paths = (manifest, owner_only, read_only, special, others_only, no_group_search)
+        before = {p: stat.S_IMODE(p.lstat().st_mode) for p in paths}
         self.assertEqual(self.run_prepare(), (0, ""))
-        expected = {manifest: 0o604, owner_only: 0o705, read_only: 0o404, special: before[special] | 0o004}
+        expected = {manifest: 0o644, owner_only: 0o755, read_only: 0o444, special: before[special] | 0o444,
+                    others_only: 0o644, no_group_search: 0o755}
         for path, mode in expected.items():
             self.assertEqual(stat.S_IMODE(path.lstat().st_mode), mode, path)
         # setuid, setgid and sticky bits stay as they were; no write bit is ever added.
@@ -216,11 +223,11 @@ class MasPrepareControls(unittest.TestCase):
         for path, mode in expected.items():
             self.assertEqual(listed.get(str(path.relative_to(self.app))), (oct(before[path]), oct(mode)), path)
         for entry in widened:
-            self.assertEqual(int(entry["to"], 8) & ~int(entry["from"], 8) & ~(stat.S_IROTH | stat.S_IXOTH), 0, entry)
+            self.assertEqual(int(entry["to"], 8) & ~int(entry["from"], 8) & ~0o555, 0, entry)
         for path in [self.app, *self.app.rglob("*")]:
             if path.is_symlink():
                 continue
-            needed = stat.S_IROTH | stat.S_IXOTH if path.is_dir() else stat.S_IROTH
+            needed = 0o555 if path.is_dir() else 0o444
             self.assertEqual(path.lstat().st_mode & needed, needed, path)
 
     def test_refuses_a_symlink_that_leaves_the_app_before_changing_anything(self):
@@ -275,7 +282,7 @@ class MasPrepareControls(unittest.TestCase):
         with patch.object(prepare, "set_mode", dropped):
             code, message = self.run_prepare()
         self.assertEqual(code, 1)
-        self.assertIn("not readable by other users, so root-only once installed (Apple 90255): "
+        self.assertIn("not readable by every user, so root-only once installed (Apple 90255): "
                       "Contents/Resources/app/extensions/hypeproof-chat/package.json (0o600)", message)
         self.assertFalse(self.receipt.exists())
 
@@ -292,7 +299,7 @@ class MasPrepareControls(unittest.TestCase):
         with patch.object(prepare, "set_mode", refused):
             code, message = self.run_prepare()
         self.assertEqual(code, 1)
-        self.assertIn("cannot widen Contents/Resources/app/extensions/hypeproof-chat/package.json to 0o604", message)
+        self.assertIn("cannot widen Contents/Resources/app/extensions/hypeproof-chat/package.json to 0o644", message)
         self.assertFalse(self.receipt.exists())
 
     def test_matches_the_signer_preflight(self):
