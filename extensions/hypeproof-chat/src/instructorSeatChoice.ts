@@ -14,7 +14,8 @@ export interface ChoiceMemento {
 }
 
 /** The stored choice, or undefined when none was picked (the older decision rules then apply). Unknown values read as none. */
-export function readSeatChoice(memento: Pick<ChoiceMemento, "get">): SeatChoice | undefined {
+export function readSeatChoice(memento: Pick<ChoiceMemento, "get"> | undefined): SeatChoice | undefined {
+  if (!memento) return undefined; // a host without a memento (tests, older fixtures) has no choice
   const value = memento.get<unknown>(SEAT_CHOICE_KEY);
   return value === "instructor" || value === "learner" ? value : undefined;
 }
