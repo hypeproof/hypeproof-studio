@@ -17,10 +17,10 @@ export const ACCOUNT_ISSUER_ATTEMPT_KEY = "hypeproofChat.instructorAccountIssuer
 
 export const OPEN_SIGNED_OUT_SENTENCE = "먼저 Google 계정으로 로그인해 주세요.";
 export const OPEN_SESSION_ENDED_SENTENCE = "이 기기의 로그인이 끝났어요. Google로 다시 로그인해 주세요.";
-export const OPEN_REFUSED_SENTENCE = "이 계정으로는 강사 모드를 열 수 없어요. 강사로 등록된 계정으로 로그인했는지 확인해 주세요.";
-// Lab refusal codes (chalk-engineer, 2026-12-17). The sentences are proposed wording, pending chalk-po review.
-export const OPEN_DUPLICATE_SENTENCE = "이 계정은 이미 다른 강사 계정으로 등록되어 있어요. 운영자에게 알려 주세요.";
-export const OPEN_TOO_MANY_SENTENCE = "이 계정으로 열 수 있는 강사 템플릿 수를 넘었어요. 운영자에게 알려 주세요.";
+export const OPEN_REFUSED_SENTENCE = "이 계정으로는 강사 모드를 열 수 없어요. Lab에 쓰는 Google 계정과 같은 계정으로 로그인했는지 확인해 주세요.";
+// Lab refusal codes. The three refusal sentences are fixed by chalk-po (2026-12-17).
+export const OPEN_DUPLICATE_SENTENCE = "이 메일로 등록된 회원 정보가 둘 이상이라 강사 모드를 열 수 없어요. 운영자에게 알려 주세요.";
+export const OPEN_TOO_MANY_SENTENCE = "수업 템플릿이 너무 많아 강사 권한을 만들 수 없어요. 운영자에게 알려 주세요.";
 export const OPEN_UNAVAILABLE_SENTENCE = "강사 모드를 열지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
 export const OPEN_LIMITED_SENTENCE = "방금 강사 모드를 열려고 했어요. 10분 뒤에 다시 시도해 주세요.";
 export const OPEN_DONE_SENTENCE = "강사 모드를 열었어요.";
@@ -97,8 +97,9 @@ export async function requestInstructorIssuer(deps: InstructorIssuerDeps): Promi
   type LabBody = { token?: unknown; exp?: unknown; error?: unknown; reason?: unknown } | null;
   let body: LabBody = null;
   try { body = (await res.json()) as LabBody; } catch { body = null; }
-  // The Lab's refusal codes name the reason; a code we do not know falls back to the status rule below.
-  const code = typeof body?.error === "string" ? body.error : typeof body?.reason === "string" ? body.reason : "";
+  // The Lab's refusal body is {error: "<Korean sentence>", reason: "<code>"}. Only `reason` is a code; `error` is never read as one.
+  // The code branches run before the status rule, so a 422 too_many_templates is refused the same way as a 403.
+  const code = typeof body?.reason === "string" ? body.reason : "";
   if (code === "duplicate_member") return { kind: "refused", sentence: OPEN_DUPLICATE_SENTENCE };
   if (code === "too_many_templates") return { kind: "refused", sentence: OPEN_TOO_MANY_SENTENCE };
   if (res.status === 401) return { kind: "signedOut", sentence: OPEN_SESSION_ENDED_SENTENCE };

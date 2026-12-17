@@ -252,7 +252,7 @@ await t("#117 storage rule: every notice the flow can show is one fixed sentence
 
 await t("#117 Lab reason duplicate_member: its own sentence, issuer slot stays empty, no retry", async () => {
   const s = store();
-  const l = lab(() => json(403, { error: "duplicate_member" }));
+  const l = lab(() => json(403, { error: "이 계정은 이미 등록되어 있어요.", reason: "duplicate_member" }));
   const d = deps(s, l.fetch);
   assert.deepEqual(await requestInstructorIssuer(d.deps), { kind: "refused", sentence: OPEN_DUPLICATE_SENTENCE });
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
@@ -266,9 +266,27 @@ await t("#117 Lab reason too_many_templates: its own sentence, issuer slot stays
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
 });
 
+// Contract: the Lab's refusal body is {error: "<Korean sentence>", reason: "<code>"} (lab ff1ae534, route.ts:17).
+const LAB_DUPLICATE = { error: "이 계정은 이미 다른 강사 계정으로 등록되어 있어요.", reason: "duplicate_member" };
+const LAB_TOO_MANY = { error: "수업 템플릿이 허용 개수를 넘었어요.", reason: "too_many_templates" };
+
+await t("#117 contract: 403 {error, reason:duplicate_member} gives the duplicate sentence, slot stays empty", async () => {
+  const s = store();
+  const l = lab(() => json(403, LAB_DUPLICATE));
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_DUPLICATE_SENTENCE });
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
+await t("#117 contract: 422 {error, reason:too_many_templates} gives the too-many sentence, slot stays empty", async () => {
+  const s = store();
+  const l = lab(() => json(422, LAB_TOO_MANY));
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_TOO_MANY_SENTENCE });
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
 await t("#117 control: an unknown reason on 403 keeps the plain refusal sentence", async () => {
   const s = store();
-  const l = lab(() => json(403, { error: "something_else" }));
+  const l = lab(() => json(403, { error: "다른 사유", reason: "something_else" }));
   assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_REFUSED_SENTENCE });
 });
 
