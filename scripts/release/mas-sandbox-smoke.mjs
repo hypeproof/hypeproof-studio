@@ -39,6 +39,8 @@ const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks
 const TEAM = 'RZBNT9ZB67', BUNDLE_ID = 'ai.hypeproof.studio';
 const CONTAINER = path.join(os.homedir(), 'Library/Containers', BUNDLE_ID);
 const CRASH_REPORTS = path.join(os.homedir(), 'Library/Logs/DiagnosticReports');
+// App Store Connect takes a Mac screenshot only in a few sizes. This is 1440 x 900 points on a 2x screen.
+export const STORE_SHOT = {width: 2880, height: 1800, scale: 2, dir: 'store-screenshots'};
 const PORT = 9339, EXTENSION_HOST_PORT = 9340, EXTENSION_HOST_PORTS = Array.from({length: 10}, (_, i) => EXTENSION_HOST_PORT + i);
 
 export function machObjects(app, isMachO = file => execFileSync('file', ['-b', file], {encoding: 'utf8'}).startsWith('Mach-O')) {
@@ -52,6 +54,13 @@ export function machObjects(app, isMachO = file => execFileSync('file', ['-b', f
   };
   walk(path.join(app, 'Contents'));
   return found;
+}
+
+/** The pixel size of a PNG, from its header. Anything else is an error, not a size. */
+export function pngSize(png) {
+  const signature = '89504e470d0a1a0a';
+  if (png.length < 24 || png.subarray(0, 8).toString('hex') !== signature || png.subarray(12, 16).toString('latin1') !== 'IHDR') throw Error('not a PNG');
+  return {width: png.readUInt32BE(16), height: png.readUInt32BE(20)};
 }
 
 function head(file) {
@@ -110,6 +119,7 @@ export async function journey(app, gate, pause = sleep) {
   await step('the start page', () => pause(15_000)); // it draws, and a late crash shows
   await check('container_created', () => app.container(), yes);
   await step('a picture', () => app.picture('workbench.png'));
+  await step('a store picture', () => app.storeShot('1-start.png'));
   await check('folder_needs_pick', () => app.folderAccess('before.txt'), refused, 120_000);
   await step('the stand-in Service', () => app.useService());
   await quit('the first quit');
@@ -140,6 +150,7 @@ export async function journey(app, gate, pause = sleep) {
   }, saw => saw.asked.includes('동의하고 보내기') && saw.before === 0 && saw.after > 0);
   await step('the page', () => pause(3000));
   await step('a picture', () => app.screen('first-page.png'));
+  await step('a store picture', () => app.storeShot('2-first-page.png'));
   await check('folder_picked', () => app.folderAccess('picked.txt'), usable, 120_000);
   await check('folder_remembered', () => app.folderRemembered(), yes, 120_000);
   await quit('the second quit');
@@ -159,6 +170,7 @@ export async function journey(app, gate, pause = sleep) {
   // What shows on its own is written down by the watch. Here somebody asks for a terminal.
   await check('no_terminal', () => app.askForTerminal(), saw => saw.keys > 0 && saw.terminals === 0, 200_000);
   await step('a picture', () => app.picture('folder-relaunched.png'));
+  await step('a store picture', () => app.storeShot('3-next-day.png'));
   await quit('the last quit');
 }
 
@@ -310,6 +322,21 @@ function packagedApp({bundle, evidence, folder, service}) {
       fs.writeFileSync(path.join(evidence, name), Buffer.from(data, 'base64'));
     }),
     screen: name => screenshot(path.join(evidence, name)),
+    // The window drawn at the store size, so its layout is the one a person sees on such a screen. The window gets its
+    // own size back afterwards, also when the picture failed. A picture of another size is not kept.
+    storeShot: name => inWorkbench(async send => {
+      const {width, height, scale, dir} = STORE_SHOT;
+      await send('Emulation.setDeviceMetricsOverride', {width: width / scale, height: height / scale, deviceScaleFactor: scale, mobile: false});
+      try {
+        await sleep(2000); // it lays out again
+        const png = Buffer.from((await send('Page.captureScreenshot', {format: 'png'})).data, 'base64'), size = pngSize(png);
+        if (size.width !== width || size.height !== height) throw Error(`the store picture is ${size.width} x ${size.height}, not ${width} x ${height}`);
+        fs.mkdirSync(path.join(evidence, dir), {recursive: true});
+        fs.writeFileSync(path.join(evidence, dir, name), png);
+      } finally {
+        await send('Emulation.clearDeviceMetricsOverride', {});
+      }
+    }),
     async atFailure() {
       this.screen('failure.png');
       // What the chat offered at that moment: controls and their state, no typed text.

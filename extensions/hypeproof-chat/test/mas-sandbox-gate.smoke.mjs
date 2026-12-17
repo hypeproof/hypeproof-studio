@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { CHECKS, createGate, FINAL, STARTS, WATCHED } from '../../../scripts/release/mas-sandbox-gate.mjs';
-import { inspect, screenshot } from '../../../scripts/release/mas-sandbox-smoke.mjs';
+import { inspect, pngSize, screenshot, STORE_SHOT } from '../../../scripts/release/mas-sandbox-smoke.mjs';
 
 const LIMIT = 40; // every time limit, in ms
 const names = Object.keys(CHECKS);
@@ -24,7 +24,7 @@ function goodApp(fault = () => undefined, ends = (n, exit) => exit) {
   let watch, picked = false, clock = 1000;
   const ok = { list: 'ok', write: 'ok', child: 'ok' }, refused = { list: 'EPERM', write: 'EPERM', child: 'EPERM' };
   const answers = {
-    sign: () => 'verified', start(w) { watch = w; }, workbench: () => true, chat: () => true, container: () => true, picture() {}, screen() {},
+    sign: () => 'verified', start(w) { watch = w; }, workbench: () => true, chat: () => true, container: () => true, picture() {}, screen() {}, storeShot() {},
     folderAccess: () => (picked ? ok : refused), useService() {}, prove() { proven.push(proven.length === exits.length); }, answerAge() {}, folderPanel: () => 'AXSheet',
     quit() { const exit = { by: 'Cmd+Q', code: 0, signal: null }; exits.push(exit); watch.ended(ends(exits.length, exit)); },
     claims: () => [...claims], pickFolder() { const at = clock++; claims.push(clock++); picked = true; return at; }, trustFolder() {},
@@ -243,6 +243,22 @@ test('a step that answers "no", or a picture that was not taken, stops the run',
     assert.equal(report.status, 'FAIL', `the window after the third start: ${value}`); assert.match(report.errors.join(), /no window after the third start/);
   }
   assert.throws(() => screenshot('/nonexistent/folder/x.png'), /the screen could not be taken/);
+});
+
+test('the three store pictures are steps of the journey, at the size App Store Connect takes', () => {
+  assert.deepEqual(good.calls.filter((call) => call.startsWith('storeShot#')), ['storeShot#1', 'storeShot#2', 'storeShot#3']);
+  // 1440 x 900 points on a 2x screen: one of the four Mac sizes (1280x800, 1440x900, 2560x1600, 2880x1800).
+  assert.deepEqual([STORE_SHOT.width, STORE_SHOT.height, STORE_SHOT.scale], [2880, 1800, 2]);
+  const png = (width, height, tag = 'IHDR') => {
+    const b = Buffer.alloc(33);
+    Buffer.from('89504e470d0a1a0a', 'hex').copy(b, 0); b.writeUInt32BE(13, 8); b.write(tag, 12, 'latin1');
+    b.writeUInt32BE(width, 16); b.writeUInt32BE(height, 20); return b;
+  };
+  assert.deepEqual(pngSize(png(2880, 1800)), { width: 2880, height: 1800 });
+  assert.deepEqual(pngSize(png(1024, 684)), { width: 1024, height: 684 });
+  for (const bad of [Buffer.alloc(0), png(2880, 1800).subarray(0, 20), Buffer.from('GIF89a' + 'x'.repeat(40)), png(2880, 1800, 'IDAT')]) {
+    assert.throws(() => pngSize(bad), /not a PNG/);
+  }
 });
 
 test('the script has no other way to a verdict', () => {
