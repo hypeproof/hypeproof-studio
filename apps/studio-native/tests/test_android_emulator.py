@@ -88,6 +88,7 @@ elif tool=='adb':
   if mode=='logcat_exits':sys.exit(3)
   while not (s/'verification').exists():time.sleep(.01)
   print('11-26 11:59:02.000 552 572 V WindowManager: stream line during tests',flush=True)
+  if (s/'logcat-extra').exists():print((s/'logcat-extra').read_text(),end='',flush=True)
   while True:time.sleep(.02)
  elif args[:3]==['shell','pm','disable-user']:
   pkg=args[-1]
@@ -176,6 +177,7 @@ class AndroidEmulatorBootstrap(unittest.TestCase):
 
     def finish(self, process, timeout=10):
         stdout, stderr = process.communicate(timeout=timeout)
+        self.stdout = stdout.decode()
         path = self.native / "evidence/android/bootstrap/receipt.json"
         self.assertTrue(path.exists(), (stdout + stderr).decode())
         receipt = json.loads(path.read_text())
@@ -528,6 +530,30 @@ m.stop_owned=fail"""
         code, receipt, _ = self.finish(self.start("unstable"))
         self.assertEqual(code, 0)
         self.assertNotIn("device_compositing", receipt)
+        self.assertNotIn("tap_retries", receipt)
+        self.assertNotIn("::warning", self.stdout)
+
+    TAP_RETRY_LOGCAT = ("12-16 14:10:22.582  2881  2881 W StudioTapRetry: history-menu-tap-retry gap_ms=532 long_press_timeout_ms=400\n"
+                        "12-16 14:10:23.000  2881  2881 W StudioTapRetry: x::error::forged%0Aline\n"
+                        "12-16 14:10:23.100  2881  2881 W OtherTag: history-menu-tap-retry gap_ms=1 long_press_timeout_ms=400\n")
+    TAP_RETRIES = ["history-menu-tap-retry gap_ms=532 long_press_timeout_ms=400", "xerrorforged0Aline"]
+
+    def test_a_tap_retry_in_a_passing_run_is_a_job_log_warning_and_the_run_still_passes(self):
+        (self.state / "logcat-extra").write_text(self.TAP_RETRY_LOGCAT)
+        code, receipt, _ = self.finish(self.start("unstable"))
+        self.assertEqual((code, receipt["state"]), (0, "passed"))
+        self.assertEqual(receipt["tap_retries"], self.TAP_RETRIES)
+        warnings = [line for line in self.stdout.splitlines() if line.startswith("::")]
+        self.assertEqual(warnings, ["::warning title=android tap retry::" + line for line in self.TAP_RETRIES])
+
+    def test_a_tap_retry_in_a_failing_run_is_reported_and_the_run_still_fails(self):
+        (self.state / "logcat-extra").write_text(self.TAP_RETRY_LOGCAT)
+        (self.state / "native-ui.log").write_text("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.ConversationHistoryTest\n"
+                                                  "INSTRUMENTATION_STATUS: test=t\nINSTRUMENTATION_STATUS: stack=java.lang.AssertionError: menu\n"
+                                                  "INSTRUMENTATION_STATUS_CODE: -2\n")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure"))
+        self.assertEqual((code, receipt["state"]), (1, "native_verification_failed"))
+        self.assertEqual(receipt["tap_retries"], self.TAP_RETRIES)
 
     def test_already_exited_leader_does_not_skip_group_cleanup(self):
         code, receipt, _ = self.finish(self.start("leader_already_exited"))

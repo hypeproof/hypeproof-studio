@@ -387,6 +387,28 @@ class Bootstrap:
         stream.flush()
         record["bytes"] = (self.evidence / "logcat-stream.txt").stat().st_size
 
+    def report_tap_retries(self):
+        """Print each test tap retry (TapRetry.java, logcat tag StudioTapRetry) as a job-log warning.
+
+        A retry hides a stretched tap, so a passing run still shows it. Reporting only: the exit
+        code and state stay those of the verification.
+        """
+        path = self.evidence / "logcat-stream.txt"
+        if not path.is_file():
+            return
+        marker = " StudioTapRetry: "
+        lines = []
+        for line in path.read_text(errors="replace").splitlines():
+            at = line.find(marker)
+            if at >= 0:
+                # Workflow-command safe: no ':' or '%', ASCII letters, digits and " _=.-" only.
+                text = line[at + len(marker):]
+                lines.append("".join(c for c in text if c.isascii() and (c.isalnum() or c in " _=.-"))[:200])
+        if lines:
+            self.receipt["tap_retries"] = lines[:20]
+            for line in lines[:20]:
+                print("::warning title=android tap retry::" + line, flush=True)
+
     def classify_failures(self):
         """Group failures that share a lost-compositing snapshot in the receipt.
 
@@ -471,6 +493,10 @@ def main():
                 bootstrap.classify_failures()
             except (OSError, ValueError) as error:  # never replace the verification result
                 bootstrap.receipt["classification_error"] = str(error)
+        try:
+            bootstrap.report_tap_retries()
+        except (OSError, ValueError) as error:  # never replace the verification result
+            bootstrap.receipt["tap_retry_report_error"] = str(error)
     except Exception as error:
         native_code = bootstrap.receipt.get("verification_exit_code")
         # A verifier exit of 0 is not a result once a later owned-process check
