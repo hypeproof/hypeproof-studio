@@ -274,6 +274,52 @@ class PersistentLoss(unittest.TestCase):
         self.assertIsNone(module.persistent_loss(""))
         self.assertIsNone(module.persistent_loss(run(("a", 0, None), ("b", 0, None))))
 
+    def test_a_normal_end_still_counts_but_a_crash_or_failed_run_never_does(self):
+        log = RETRY_FIXTURE.read_text()
+        self.assertEqual(module.persistent_loss(log + NORMAL_END)["streak"], 5)
+        for name, end in ENDINGS.items():
+            with self.subTest(end=name):
+                self.assertIsNone(module.persistent_loss(log + end))
+
+    def test_a_product_failure_after_the_streak_is_never_retried(self):
+        # The complete log the runner reads after stopping the verifier (review g194).
+        self.assertIsNone(module.persistent_loss(RETRY_FIXTURE.read_text() + PRODUCT_FAILURE))
+
+
+# How AndroidJUnitRunner ends `am instrument -w -r`: a normal run, then three abnormal ends.
+NORMAL_END = ("INSTRUMENTATION_RESULT: stream=\n\nTime: 512.3\n\nFAILURES!!!\nTests run: 10,  Failures: 7\n\n\n"
+              "INSTRUMENTATION_CODE: -1\n")
+ENDINGS = {
+    "process crashed": "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n",
+    "long message": "INSTRUMENTATION_RESULT: longMsg=java.lang.RuntimeException: boom\nINSTRUMENTATION_CODE: 0\n",
+    "never started": "INSTRUMENTATION_FAILED: ai.hypeproof.studio.mobile.preview.test/androidx.test.runner.AndroidJUnitRunner\n",
+    "crash reported in a test": ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=next\n"
+                                 "INSTRUMENTATION_STATUS: stack=Test failed to run to completion. Reason: "
+                                 "'Instrumentation run failed due to 'Process crashed.''\nINSTRUMENTATION_STATUS_CODE: -2\n"),
+    "stream with another code": "INSTRUMENTATION_RESULT: stream=\nOK (10 tests)\nINSTRUMENTATION_CODE: 0\n",
+}
+PRODUCT_FAILURE = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.mobile.ConversationHistoryTest\n"
+                   "INSTRUMENTATION_STATUS: test=draftSurvivesRotation\nINSTRUMENTATION_STATUS_CODE: 1\n"
+                   "INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.mobile.ConversationHistoryTest\n"
+                   "INSTRUMENTATION_STATUS: test=draftSurvivesRotation\n"
+                   "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft changed after rotation\n"
+                   "INSTRUMENTATION_STATUS_CODE: -2\n")
+
+
+class InstrumentationEnd(unittest.TestCase):
+    def test_running_completed_and_abnormal(self):
+        log = RETRY_FIXTURE.read_text()
+        self.assertEqual(module.instrumentation_end(log), {"state": "running"})
+        self.assertEqual(module.instrumentation_end(log + NORMAL_END), {"state": "completed"})
+        self.assertEqual(module.instrumentation_end(log + "INSTRUMENTATION_RESULT: stream=\nTime: 1\n"), {"state": "running"})
+        reasons = {name: module.instrumentation_end(log + end) for name, end in ENDINGS.items()}
+        self.assertEqual({name: result["state"] for name, result in reasons.items()}, dict.fromkeys(ENDINGS, "abnormal"))
+        self.assertEqual(reasons["process crashed"]["reason"], "process_crashed")
+        self.assertEqual(reasons["long message"]["reason"], "result_longMsg")
+        self.assertEqual(reasons["never started"]["reason"], "instrumentation_failed")
+        self.assertEqual(reasons["stream with another code"]["reason"], "code_0")
+        self.assertEqual(module.instrumentation_end(log + NORMAL_END + NORMAL_END)["state"], "abnormal")
+
 
 def screencap(width, height, lit=(), level=200, header=16, pixel_format=1):
     """A raw screencap: black RGBA with alpha 255, and `lit` (x, y) pixels at `level`."""

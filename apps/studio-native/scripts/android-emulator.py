@@ -6,7 +6,9 @@ booted emulator. That needs every failure so far to carry the lost-compositing s
 last five finished tests to have failed with it, and the runner's own screencap to be black
 above the navigation bar. Reason: a lost device fails every test that needs a window to the
 end of the run (runs 45814588860 and 49941788468), which is the emulator, not the product.
-A partial loss, a failure with another cause, or a second loss is never retried.
+After it stops the instrumentation, the runner reads the complete first-attempt log again and
+retries only if that log still meets the rule. A partial loss, a failure with another cause,
+a crashed or failed instrumentation run, or a second loss is never retried.
 """
 import argparse
 import hashlib
@@ -376,6 +378,7 @@ class Bootstrap:
                                              env=self.env, stdout=log, stderr=subprocess.STDOUT,
                                              start_new_session=True)
             deadline = time.monotonic() + self.args.test_timeout
+            loss = None
             while self.verifier.poll() is None:
                 self.alive()
                 loss = self.persistent_loss() if watch else None
@@ -383,20 +386,25 @@ class Bootstrap:
                     # Stop now rather than spend the rest of the timeout on a lost device.
                     loss["stopped_running_verifier"] = True
                     self.stop_verifier()
-                    return loss
+                    break
                 if time.monotonic() >= deadline:
                     raise Stopped("native_verification_timeout", 124)
                 time.sleep(0.1)
-            if watch and self.verifier.returncode:
+            if not loss and watch and self.verifier.returncode:
                 loss = self.persistent_loss(final=True)
                 if loss:
                     loss["stopped_running_verifier"] = False
-                    return loss
-            self.receipt["verification_exit_code"] = self.verifier.returncode
+            if loss:
+                confirmed = self.confirm_loss(loss)
+                if confirmed:
+                    return confirmed
+            # A verifier this runner stopped exits by signal; the tests it ran did fail.
+            code = 1 if loss and loss["stopped_running_verifier"] else self.verifier.returncode
+            self.receipt["verification_exit_code"] = code
             # Record the verifier status before this check. A zero is not kept when
             # the owned ADB server or emulator has already exited.
             self.alive()
-            return self.verifier.returncode
+            return code
         finally:
             if logcat is not None:
                 self.stop_logcat(logcat, stream)
@@ -430,6 +438,22 @@ class Bootstrap:
         loss["screen"] = screen
         self.receipt["compositing_retry_check"] = loss
         return loss if screen["state"] == "dark" else None
+
+    def confirm_loss(self, loss):
+        """The loss, decided again on the complete attempt-1 log once the verifier has stopped.
+
+        The watch decided on a log read before a screencap that can take 10 s. A failure of
+        another cause, or a crash, written in that time must keep the run red instead of being
+        hidden by a passing retry (review g194). None when the complete log fails the rule.
+        """
+        path = NATIVE / "evidence/android/native-ui.log"
+        text = path.read_text(errors="replace") if path.is_file() else ""
+        final = ENVIRONMENT.persistent_loss(text)
+        loss["complete_log"] = {"loss": final, "end": ENVIRONMENT.instrumentation_end(text)}
+        if not final:
+            loss["declined"] = "the complete attempt-1 log does not meet the retry rule"
+            return None
+        return dict(loss, **final)
 
     def stop_verifier(self):
         """TERM first: android-verify.sh's EXIT trap keeps its failure evidence. Bounded."""

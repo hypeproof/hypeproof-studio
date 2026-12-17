@@ -17,6 +17,13 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 RETRY_FIXTURE = FIXTURES / "android-compositing-loss-49941788468.txt"
+# A product failure that finishes after the five losses of RETRY_FIXTURE.
+PRODUCT_FAILURE = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.mobile.ConversationHistoryTest\n"
+                   "INSTRUMENTATION_STATUS: test=draftSurvivesRotation\nINSTRUMENTATION_STATUS_CODE: 1\n"
+                   "INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.mobile.ConversationHistoryTest\n"
+                   "INSTRUMENTATION_STATUS: test=draftSurvivesRotation\n"
+                   "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft changed after rotation\n"
+                   "INSTRUMENTATION_STATUS_CODE: -2\n")
 SCREEN_FIXTURE = FIXTURES / "android-compositing-loss-49941788468-screen.raw.gz"
 MOCK = r'''#!/usr/bin/env python3
 import json,os,pathlib,signal,socket,subprocess,sys,time
@@ -111,7 +118,13 @@ if [ "$MOCK_MODE" = compositing ]; then
   # Attempt N reads native-ui-N.log; hold-N keeps it running so only the runner can stop it.
   attempt=$(grep -c 'started device' "$MOCK_STATE/verification")
   if [ -f "$MOCK_STATE/native-ui-$attempt.log" ]; then
-    mkdir -p "$(dirname "$0")/../evidence/android"; cp "$MOCK_STATE/native-ui-$attempt.log" "$(dirname "$0")/../evidence/android/native-ui.log"
+    log="$(dirname "$0")/../evidence/android/native-ui.log"
+    mkdir -p "$(dirname "$log")"; cp "$MOCK_STATE/native-ui-$attempt.log" "$log"
+    # on-term-N.log: lines the instrumentation wrote after the runner read the log, while it
+    # took its screencap. They reach the log as the runner stops the verifier.
+    if [ -f "$MOCK_STATE/on-term-$attempt.log" ]; then
+      trap 'cat "$MOCK_STATE/on-term-'"$attempt"'.log" >> "$log"; exit 143' TERM
+    fi
     if [ -f "$MOCK_STATE/hold-$attempt" ]; then sleep 60; fi
     exit 1
   fi
@@ -569,6 +582,8 @@ m.stop_owned=fail"""
         self.assertEqual((retry["reason"], retry["onset"], retry["streak"], retry["failed_tests"], retry["stopped_running_verifier"]),
                          ("device_compositing_lost", "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal", 5, 7, True))
         self.assertEqual(retry["screen"]["state"], "dark")
+        # Decided again on the complete log once the verifier had stopped.
+        self.assertEqual((retry["complete_log"]["loss"]["streak"], retry["complete_log"]["end"]), (5, {"state": "running"}))
         self.assertEqual(retry["first_attempt"]["verification_exit_code"], -signal.SIGTERM)
         self.assertIn("::warning title=android infra retry::Device compositing lost from "
                       "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal (5 failed tests in a row", self.output)
@@ -589,6 +604,42 @@ m.stop_owned=fail"""
         self.assertEqual(receipt["infra_retry"]["first_attempt"]["evidence"], "evidence/android/infra-retry-1")
         self.assertEqual((receipt["device_compositing"]["state"], receipt["device_compositing"]["same_cause_tests"]), ("observed", 7))
         self.assertFalse((self.native / "evidence/android/infra-retry-2").exists())
+
+    def test_a_failure_written_while_the_screen_is_read_is_not_retried(self):
+        # The watch decides on the log, then takes a screencap of up to 10 s. A product failure
+        # or a crash written in that time is in the complete log only (review g194).
+        for name, late in [("product failure", PRODUCT_FAILURE),
+                           ("crash", "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n")]:
+            with self.subTest(late=name):
+                if name != "product failure":
+                    self.tearDown(); self.setUp()
+                (self.state / "on-term-1.log").write_text(late)
+                code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text()})
+                self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 1, 1, 1))
+                self.assertNotIn("infra_retry", receipt)
+                self.assertNotIn("android infra retry", self.output)
+                check = receipt["compositing_retry_check"]
+                self.assertEqual((check["stopped_running_verifier"], check["declined"], check["complete_log"]["loss"]),
+                                 (True, "the complete attempt-1 log does not meet the retry rule", None))
+                # The runner stopped the verifier; the tests it ran failed.
+                self.assertEqual(receipt["verification_exit_code"], 1)
+                self.assertTrue((self.native / "evidence/android/native-ui.log").read_text().endswith(late))
+        self.assertEqual(check["complete_log"]["end"], {"state": "abnormal", "reason": "process_crashed"})
+
+    def test_a_product_failure_written_late_is_classified_as_another_cause(self):
+        (self.state / "on-term-1.log").write_text(PRODUCT_FAILURE)
+        code, receipt, _, _, _ = self.loss_run({1: RETRY_FIXTURE.read_text()})
+        self.assertEqual(code, 1)
+        self.assertEqual(receipt["device_compositing"]["other_failed_tests"], ["ConversationHistoryTest#draftSurvivesRotation"])
+
+    def test_a_crash_after_five_losses_is_not_retried(self):
+        crash = "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n"
+        code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text() + crash}, hold=())
+        # The verifier exits by itself; the rule fails on the crash, so not even a screencap is taken.
+        self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 1, 0, 1))
+        self.assertNotIn("infra_retry", receipt)
+        self.assertNotIn("compositing_retry_check", receipt)
+        self.assertEqual(receipt["verification_exit_code"], 1)
 
     def test_partial_loss_is_not_retried(self):
         other = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=draft\n"

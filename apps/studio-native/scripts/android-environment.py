@@ -109,13 +109,44 @@ def compositing_loss(log: str) -> dict:
 PERSISTENT_LOSS_STREAK = 5
 
 
+def instrumentation_end(log: str) -> dict:
+    """How `am instrument -w -r` ended: running (no result yet), completed, or abnormal.
+
+    AndroidJUnitRunner ends a normal run with one INSTRUMENTATION_RESULT holding only the
+    `stream` summary, then INSTRUMENTATION_CODE: -1. A crashed test process ends with
+    shortMsg/longMsg ("Process crashed.") and another code, and INSTRUMENTATION_FAILED means
+    the run never started. Anything but a normal end is abnormal.
+    """
+    keys, codes = [], []
+    for line in log.splitlines():
+        result = re.match(r"INSTRUMENTATION_RESULT: (\w+)=", line)
+        if result:
+            keys.append(result.group(1))
+        code = re.match(r"INSTRUMENTATION_CODE: (-?\d+)\s*$", line)
+        if code:
+            codes.append(int(code.group(1)))
+        if line.startswith("INSTRUMENTATION_FAILED"):
+            return {"state": "abnormal", "reason": "instrumentation_failed"}
+    if "Process crashed" in log:
+        return {"state": "abnormal", "reason": "process_crashed"}
+    if [key for key in keys if key != "stream"] or len(keys) > 1:
+        return {"state": "abnormal", "reason": "result_" + "_".join(key for key in keys if key != "stream")[:80]}
+    if [code for code in codes if code != -1] or len(codes) > 1:
+        return {"state": "abnormal", "reason": "code_" + "_".join(str(code) for code in codes)[:80]}
+    return {"state": "completed"} if codes else {"state": "running"}
+
+
 def persistent_loss(log: str, streak: int = PERSISTENT_LOSS_STREAK):
     """The only failures so far are a compositing loss that persists: the runner may retry once.
 
-    None unless every failed test carries the lost-compositing snapshot and the last `streak`
-    finished tests all failed. A single failure with another cause, or fewer losses in a row,
-    keeps the run as it is.
+    None unless every failed test carries the lost-compositing snapshot, the last `streak`
+    finished tests all failed, and the instrumentation has not ended abnormally. A single
+    failure with another cause, fewer losses in a row, or a crashed or failed instrumentation
+    run keeps the run as it is: a crash after the losses is not a device that stopped
+    compositing (review g194).
     """
+    if instrumentation_end(log)["state"] == "abnormal":
+        return None
     results = instrumentation_results(log)
     failed = [result for result in results if result["code"] in FAILED_CODES]
     if not failed or not all(lost_compositing(result["stack"]) for result in failed):
