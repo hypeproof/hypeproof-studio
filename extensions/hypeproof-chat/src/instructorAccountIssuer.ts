@@ -82,6 +82,23 @@ export async function clearAccountIssuerRecord(secrets: SeatSecrets): Promise<vo
   await secrets.delete(ACCOUNT_ISSUER_HASH_KEY);
 }
 
+/**
+ * #4934 "학생으로 돌아가기": the account-stored issuer leaves the slot (only when the slot still holds exactly that token),
+ * and the records go, so the silent renewal cannot switch the instructor seat back on. A typed issuer is left alone.
+ * Returns whether the slot was cleared.
+ */
+export async function removeAccountIssuer(secrets: SeatSecrets): Promise<boolean> {
+  const recordHash = await secrets.get(ACCOUNT_ISSUER_HASH_KEY);
+  const slot = await secrets.get(ISSUER_TOKEN_KEY);
+  let removed = false;
+  if (slot && recordHash && sha256Hex(slot) === recordHash) {
+    await secrets.delete(ISSUER_TOKEN_KEY);
+    removed = true;
+  }
+  await clearAccountIssuerRecord(secrets);
+  return removed;
+}
+
 // Single flight, keyed by request kind and by whether the call is a renewal of a rejected token: a manual press never
 // receives a background result, and a rejected renewal never joins a plain timer request.
 const flights = new Map<string, Promise<InstructorIssuerOutcome>>();

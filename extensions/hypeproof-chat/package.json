@@ -132,6 +132,10 @@
         "title": "HypeProof: 강사 모드 열기"
       },
       {
+        "command": "hypeproof-chat.returnToLearnerSeat",
+        "title": "HypeProof: 학생으로 돌아가기"
+      },
+      {
         "command": "hypeproof-chat.endRehearsalSeat",
         "title": "리허설 끝내고 강사로 돌아가기"
       },

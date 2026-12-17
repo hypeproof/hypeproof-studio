@@ -154,6 +154,10 @@ import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehear
 import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklistForReport, rehearsalRouteFor } from "./rehearsalSeat";
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
+// #4934 — the picked seat and the open verdict (pure; no secret).
+import { readSeatChoice, effectiveSeatChoice, instructorOpenVerdict, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { returnHeld } from "./rehearsalSeat";
+import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
 import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
@@ -12904,7 +12908,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       !!token,
       profileFetched,
     );
-    const panelMode = decideMode({ studentToken: token ?? undefined, studentProfileStatus });
+    // #4934 — the seat the instructor picked on this machine (plain value, no secret). Not during a held rehearsal return.
+    const rehearsalHeld = await returnHeld(this.context.secrets);
+    const seatChoice = effectiveSeatChoice(readSeatChoice(this.context.globalState), rehearsalHeld);
+    const panelMode = decideMode({ studentToken: token ?? undefined, studentProfileStatus, seatChoice });
     // Instructor auth always uses the issuer token slot, never the student token.
     let isInstructor: boolean;
     if (panelMode === "instructor") {
@@ -12925,10 +12932,23 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const chalkInstructorTab = chalkInstructorTabField(isInstructor);
     // C-5: the Chalk contract is the one instructor runtime. Studio keeps no legacy instructor turn.
     this.syncChalkContract({ isInstructor, panelMode, issuerToken: issuerToken ?? undefined, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl });
+    // #4934 — keep the whoami verdict of this decision for the "강사 모드를 열었어요." check (reset below clears it).
+    this.instructorWhoamiAtDecision = this._instructorMode.lastWhoamiStatus;
     this._instructorMode.reset();
     isInstructor = false;
     return { panelMode, issuerToken: issuerToken ?? undefined, isInstructor, instructorSeat, chalkInstructorTab };
   }
+
+  /**
+   * #4934 — the open verdict: whoami accepted the issuer and the Chalk session is active. It waits for the Chalk sync
+   * that the last refresh queued, so the answer is the state after that refresh.
+   */
+  async instructorOpenVerdict(): Promise<InstructorOpenVerdict> {
+    await this.contractSync;
+    return instructorOpenVerdict({ whoami: this.instructorWhoamiAtDecision, chalkActive: !!this.contractView.token });
+  }
+
+  private instructorWhoamiAtDecision: WhoamiStatus = null;
 
   /**
    * #4548 — after a completed rehearsal return (activateAfterReturn), the instructor decision once, with no chat view.
@@ -13110,6 +13130,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         ...(isInstructor ? { isInstructor: true } : {}),
         ...(instructorBrief ? { instructorBrief } : {}),
         ...(instructorConnection ? { instructorConnection } : {}),
+        ...(isInstructor ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR } : {}),
         ...(isInstructor && local ? { instructorModelChoices: localModelSelection(local).choices } : {}),
       },
     });

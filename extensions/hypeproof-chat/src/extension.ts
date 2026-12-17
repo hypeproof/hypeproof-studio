@@ -52,7 +52,8 @@ import { runReportProblemCommand } from "./reportProblem";
 import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
-import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
+import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, removeAccountIssuer, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
+import { RETURN_TO_LEARNER_SENTENCE, readSeatChoice, writeSeatChoice } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
@@ -516,13 +517,32 @@ export async function activate(context: vscode.ExtensionContext) {
   const openInstructorMode = async (): Promise<void> => {
     const deps = instructorIssuerDeps();
     if (!deps) { void vscode.window.showWarningMessage("계정 로그인이 꺼져 있어요."); return; }
+    const previousChoice = readSeatChoice(context.globalState);
     const outcome = await requestInstructorIssuer(deps);
-    if (outcome.kind === "issued") { await provider.refreshConfig(); void vscode.window.showInformationMessage(OPEN_DONE_SENTENCE); return; }
+    if (outcome.kind === "issued") {
+      // #4934 — the instructor seat is picked, then the notice waits for whoami and the Chalk activation.
+      await writeSeatChoice(context.globalState, "instructor");
+      await provider.refreshConfig();
+      const verdict = await provider.instructorOpenVerdict();
+      if (verdict.ok) { void vscode.window.showInformationMessage(OPEN_DONE_SENTENCE); return; }
+      await writeSeatChoice(context.globalState, previousChoice);
+      await provider.refreshConfig();
+      void vscode.window.showErrorMessage(verdict.sentence);
+      return;
+    }
     if (outcome.kind === "held") return; // the held-return notice is already shown
     if (outcome.kind === "signedOut" || outcome.kind === "limited") { void vscode.window.showWarningMessage(outcome.sentence); return; }
     void vscode.window.showErrorMessage(outcome.sentence);
   };
+  // #4934 "학생으로 돌아가기": the instructor seat goes, the learner seat comes back; the account issuer and its record go.
+  const returnToLearnerSeat = async (): Promise<void> => {
+    await writeSeatChoice(context.globalState, "learner");
+    await removeAccountIssuer(context.secrets);
+    await provider.refreshConfig();
+    void vscode.window.showInformationMessage(RETURN_TO_LEARNER_SENTENCE);
+  };
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.openInstructorMode", () => openInstructorMode()));
+  context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.returnToLearnerSeat", () => returnToLearnerSeat()));
   startPage.instructorModeOpener = openInstructorMode;
   // The silent renewal also runs when less than an hour is left; the Lab is asked at most once per 10 minutes.
   const issuerRenewWatch = setInterval(() => {
