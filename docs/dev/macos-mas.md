@@ -98,6 +98,12 @@ without them. A check for something that must not be there also goes into `WATCH
 - `Info.plist`: `CFBundleVersion` is the workflow run number and attempt, so each upload is
   higher. Korean purpose strings replace Electron's generic ones. `ITSAppUsesNonExemptEncryption`
   is false, the same answer as the iOS app: HTTPS and system cryptography only.
+- Permissions: every file gets `o+r` and every directory `o+rx`, and the receipt lists each path it
+  widened (`permissions_widened`). The package installs as root, so a file only its owner can
+  read is unreadable to the user, and Apple refuses the package (error 90255; the extension's
+  `package.json` was 0600 because `inject-builtin-extensions.sh` stamped it through `mktemp`).
+  No write bit is added, and setuid, setgid and sticky bits are left alone. A symlink that
+  leaves the app is refused before anything changes.
 
 The extension reads the stamp during activation. The stamped edition uses the proxy runtime and
 refuses local agents, SDK seeding, CLI runners, self-update, purchases, unlock codes, pass
@@ -177,12 +183,14 @@ the free start (`invite_required`), the store edition has no way into AI use.
    tunnel, hidden/renamed launcher or symlink). That directory must be absent or
    empty and must not itself be a symlink. Both signing modes refuse these before
    any tool call or bundle mutation. `mas-prepare.py` removes these;
-   the signer only checks.
+   the signer only checks. It also refuses a file other users cannot read, or a
+   directory they cannot list (Apple 90255), and checks that again after signing,
+   before `productbuild`.
 3. Decodes the profile (`security cms -D`) and requires the team, the
    `<team>.ai.hypeproof.studio` application identifier, a future expiry and an App Store
    profile (no device list).
 4. Stamps `ElectronTeamID` into `Info.plist` and embeds the profile as
-   `Contents/embedded.provisionprofile`, both before the first signature.
+   `Contents/embedded.provisionprofile` (mode 0644), both before the first signature.
 5. Signs every Mach-O inside-out with the macos-sign.py object list (never `--deep`):
    - main app: `macos-entitlements/mas/app.plist` plus the team-bound
      `com.apple.application-identifier`, `com.apple.developer.team-identifier` and

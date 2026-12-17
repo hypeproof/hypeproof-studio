@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import stat
 import subprocess
 import sys
 from xml.parsers.expat import ExpatError
@@ -126,7 +127,25 @@ def check_bundle(app, args):
     entries = sorted(cli_dir.iterdir()) if cli_dir.exists() else []
     if entries:
         raise SigningError(f"command-line entry present: {entries[0].relative_to(app)}")
+    check_readable(app)
     return info
+
+
+def check_readable(app):
+    """Refuse a file other users cannot read, or a directory they cannot list.
+
+    The package installs as root, so such a path is unreadable to the user who runs the app, and Apple refuses the
+    package (error 90255, studio-mas-build 49939115536). mas-prepare.py widens the read bits; this only checks, before
+    the first signature and again before packaging. Symlinks are not followed.
+    """
+    for path in [app, *sorted(app.rglob("*"))]:
+        if path.is_symlink():
+            continue
+        mode = path.lstat().st_mode
+        needed = stat.S_IROTH | stat.S_IXOTH if stat.S_ISDIR(mode) else stat.S_IROTH
+        if mode & needed != needed:
+            raise SigningError(f"not readable by other users, so root-only once installed (Apple 90255): "
+                               f"{path.relative_to(app.parent)} ({oct(stat.S_IMODE(mode))})")
 
 
 def executable(path, app):
@@ -303,9 +322,13 @@ def release(args):
         info["LSApplicationCategoryType"] = "public.app-category.education"
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
         (app / "Contents/embedded.provisionprofile").write_bytes(Path(args.profile).read_bytes())
+        # Not the umask's mode: the root-owned install must stay readable by every user (Apple 90255).
+        (app / "Contents/embedded.provisionprofile").chmod(0o644)
         objects = code_objects(app)
         main, policies = sign_objects(app, objects, args, evidence)
         verify(app, objects, args, kind, policies)
+        # codesign writes files too (_CodeSignature); check again what productbuild will package.
+        check_readable(app)
         pkg = None if args.development else package(app, output, args, installer)
     receipt = {
         "schema": SCHEMA, "repository": "hypeproof/hypeproof-studio", "platform": "darwin-arm64-mas",

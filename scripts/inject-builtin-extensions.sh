@@ -138,6 +138,9 @@ RESOLVED_VERSION="$(bash "$REPO_ROOT/scripts/resolve-version.sh")"
 for pkg in "$EXT_SRC/package.json" "$EXT_DST/package.json"; do
   tmp_pkg=$(mktemp)
   jq --arg v "$RESOLVED_VERSION" '.version = $v' "$pkg" > "$tmp_pkg"
+  # mktemp creates 0600. A root-owned install (the Mac App Store package) must stay readable by every user:
+  # Apple refused the package for this one file (error 90255, studio-mas-build 49939115536).
+  chmod 644 "$tmp_pkg"
   mv "$tmp_pkg" "$pkg"
 done
 echo "Stamped extension version (source + bundled copy) → $RESOLVED_VERSION"

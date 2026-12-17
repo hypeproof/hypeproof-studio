@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import stat
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -84,6 +85,12 @@ elif tool == 'codesign':
         # As the real codesign: a bundle's signature is stored in its main executable (CFBundleExecutable, or the
         # bundle's name without that key), replacing what that file was signed with (run 49929560182).
         bundle = pathlib.Path(p)
+        # MOCK_SEAL_MODE: the app's seal is written with that mode (codesign creating an unreadable file).
+        if os.environ.get('MOCK_SEAL_MODE') and p == os.environ['MOCK_MAIN_APP']:
+            seal = bundle / 'Contents/_CodeSignature/CodeResources'
+            seal.parent.mkdir(exist_ok=True)
+            seal.write_bytes(b'seal')
+            seal.chmod(int(os.environ['MOCK_SEAL_MODE'], 8))
         if bundle.suffix in ('.app', '.xpc', '.appex') and bundle.is_dir():
             info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
             signed[str(bundle / 'Contents/MacOS' / info.get('CFBundleExecutable', bundle.stem))] = policy
@@ -386,6 +393,34 @@ class MasSigningControls(unittest.TestCase):
                 self.assertRefusedBeforeSigning(r"not a signable Mach-O: .*Tool\.bundle\.app/Contents/MacOS/Tool\.bundle$")
             finally:
                 shutil.rmtree(tool)
+
+    # Apple 90255, studio-mas-build 49939115536: the package installs as root, so everything must be readable by
+    # other users. mas-prepare.py widens the bits; the signer refuses before signing and again before packaging.
+    def test_a_path_other_users_cannot_read_is_refused_before_signing(self):
+        manifest = self.app / "Contents/Resources/app/extensions/chat/package.json"
+        manifest.write_bytes(b"{}")
+        folder = self.app / "Contents/Resources/app/extensions/chat/dist"
+        for kind, path, mode in (("file", manifest, 0o600), ("directory", folder, 0o700)):
+            with self.subTest(kind=kind):
+                path.chmod(mode)
+                self.args.evidence = str(self.root / f"evidence-{kind}")
+                try:
+                    self.assertRefusedBeforeSigning(
+                        rf"Apple 90255\): HypeProof Studio\.app/{path.relative_to(self.app)} \({oct(mode)}\)")
+                finally:
+                    path.chmod(0o755 if path.is_dir() else 0o644)
+
+    def test_an_unreadable_file_written_by_signing_is_refused_before_packaging(self):
+        os.environ["MOCK_SEAL_MODE"] = "600"
+        self.assertRefusedAfterSigning(r"Apple 90255\): HypeProof Studio\.app/Contents/_CodeSignature/CodeResources \(0o600\)")
+
+    def test_the_embedded_profile_is_readable_whatever_the_umask(self):
+        previous = os.umask(0o077)
+        try:
+            self.release()
+        finally:
+            os.umask(previous)
+        self.assertEqual(stat.S_IMODE((self.app / "Contents/embedded.provisionprofile").stat().st_mode), 0o644)
 
     def test_the_prepare_job_runs_the_real_codesign_check_before_the_store_job(self):
         # The mocked codesign hid two real-signing defects (runs 49850054332, 49929560182); the real-codesign check

@@ -158,6 +158,36 @@ def check_extensions(extensions):
             raise PrepareError(f"{manifest.parent.name} depends on removed {broken[0]}")
 
 
+def check_links(app):
+    """Refuse a symlink anywhere in the app that leaves it; nothing here follows one."""
+    root = app.resolve()
+    for folder, dirs, files in os.walk(app):
+        for name in dirs + files:
+            path = Path(folder) / name
+            if path.is_symlink() and not (path.parent / os.readlink(path)).resolve().is_relative_to(root):
+                raise PrepareError(f"symlink leaves the app: {path.relative_to(app)}")
+
+
+def widen_read_bits(app):
+    """Make every file readable and every directory listable by other users, and return what changed.
+
+    The Mac App Store package installs as root, so a file only its owner can read is unreadable to the user who runs
+    the app, and Apple refuses the package (error 90255, studio-mas-build 49939115536: the bundled extension's
+    package.json was 0600). Only o+r on files and o+rx on directories are added; no write bit is added and setuid,
+    setgid and sticky bits are left as they are. Symlinks are not followed or changed.
+    """
+    widened = []
+    for path in [app, *sorted(app.rglob("*"))]:
+        if path.is_symlink():
+            continue
+        mode = stat.S_IMODE(path.lstat().st_mode)
+        wanted = mode | (stat.S_IROTH | stat.S_IXOTH if path.is_dir() else stat.S_IROTH)
+        if wanted != mode:
+            path.chmod(wanted)
+            widened.append({"path": str(path.relative_to(app)) or ".", "from": oct(mode), "to": oct(wanted)})
+    return widened
+
+
 def swap_runtime(app, runtime):
     source, target = runtime / "Contents/Frameworks", app / "Contents/Frameworks"
     shutil.rmtree(target / FRAMEWORK)
@@ -195,6 +225,7 @@ def prepare(args):
     info, product, version = check_app(app, args, pin["electron"])
     resources = app / "Contents/Resources/app"
     check_extensions(resources / "extensions")
+    check_links(app)
 
     removed = []
     with tempfile.TemporaryDirectory() as scratch:
@@ -223,11 +254,12 @@ def prepare(args):
     for key in ("CFBundleHelpBookFolder", "CFBundleHelpBookName"):
         info.pop(key, None)
     (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    widened = widen_read_bits(app)
 
     receipt = {"schema": SCHEMA, "source_sha": args.source_sha, "bundle_id": BUNDLE_ID,
                "version": version, "build_number": args.build_number, "distribution": "mas",
                "runtime": {key: pin[key] for key in ("electron", "asset", "sha256")},
-               "removed": removed, "signed": False,
+               "removed": removed, "permissions_widened": widened, "signed": False,
                "scope": "Unsigned preparation only; no signing, launch, upload or App Review evidence"}
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
