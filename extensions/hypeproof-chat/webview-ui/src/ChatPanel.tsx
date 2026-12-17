@@ -2030,6 +2030,8 @@ export function ChatPanel(props: Props) {
           // label that names nothing the learner can act on. It stays readable to screen readers.
           ? <strong data-hp-tooltip={`이 수업의 AI 이름: ${coachName}`} className={personalWorkspace ? "hps-coach-name hps-sr-only" : "hps-coach-name"}>{coachName}</strong>
           : <button data-hp-tooltip="코치 이름 바꾸기" onClick={() => setForceNaming(true)} className="hps-coach-name">{coachName}</button>}
+        {/* #4936 — which mode this learner seat is in (only for an account that used the instructor flow here). */}
+        {config?.learnerSeatLabel && <span className="hps-learner-seat" data-testid="learner-seat">{config.learnerSeatLabel}</span>}
         {/* CGP-LEARN-R-016: the one coach run state, derived from the timeline and the approval prompts. */}
         <CoachRunState preparing={!!props.sendPending} running={streaming || !!props.verifyRunning} approvalPending={!!props.progressApprovalPending}
           error={!!error} unavailable={unavailable || !connectivity.online} lastOutcome={props.lastOutcome ?? null} messages={messages} />

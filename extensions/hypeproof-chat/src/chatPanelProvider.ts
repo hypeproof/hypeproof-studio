@@ -155,7 +155,7 @@ import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklis
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
-import { readSeatChoice, effectiveSeatChoice, instructorOpenVerdict, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { readSeatChoice, effectiveSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
@@ -13017,6 +13017,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         : local?.provider === "codex" ? "내 Codex 구독"
         : "서버")
       : undefined;
+    // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
+    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState) });
     await this.prepareTaskWorkspace?.(isInstructor);
     if (scope !== activityConnections(this.context)?.scope) return;
     const taskStore = this.currentTaskStore?.();
@@ -13134,6 +13136,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         ...(instructorBrief ? { instructorBrief } : {}),
         ...(instructorConnection ? { instructorConnection } : {}),
         ...(isInstructor ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR } : {}),
+        ...(learnerSeatLabel ? { learnerSeatLabel } : {}),
         ...(isInstructor && local ? { instructorModelChoices: localModelSelection(local).choices } : {}),
       },
     });

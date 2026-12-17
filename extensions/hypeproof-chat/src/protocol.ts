@@ -272,6 +272,8 @@ export interface ChatConfig {
   instructorConnection?: string;
   // #4934 — the seat this band is in. Shown only in the instructor seat. Copy is proposed for chalk-po review.
   instructorSeatLabel?: string;
+  // #4936 — the learner-mode header label; set only for a learner seat the instructor flow used here.
+  learnerSeatLabel?: string;
   // #1298 — model choices for the instructor band dropdown. Set from localModelSelection
   // when instructor mode is active; profile is null so cannot use profile.model_selection.
   instructorModelChoices?: Array<{ id: string; alias: string; label: string }>;

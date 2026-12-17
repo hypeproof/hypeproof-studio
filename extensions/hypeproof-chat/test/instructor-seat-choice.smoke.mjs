@@ -13,7 +13,12 @@ import {
   writeSeatChoice,
   OPEN_WHOAMI_REJECTED_SENTENCE,
   OPEN_WHOAMI_UNREACHABLE_SENTENCE,
+  OPEN_WHOAMI_UNKNOWN_SENTENCE,
   OPEN_CHALK_SENTENCE,
+  SEAT_HEADER_INSTRUCTOR,
+  SEAT_HEADER_LEARNER,
+  RETURN_TO_LEARNER_SENTENCE,
+  learnerSeatLabelFor,
 } from "../src/instructorSeatChoice.ts";
 import {
   ACCOUNT_ISSUER_EXP_KEY,
@@ -166,6 +171,52 @@ await t("S7 wiring: the band shows the seat and a 학생으로 돌아가기 butt
   const ext = readFileSync(`${process.cwd()}/src/extension.ts`, "utf8");
   assert.match(ext, /registerCommand\("hypeproof-chat\.returnToLearnerSeat"/);
   assert.match(ext, /provider\.returnToLearnerSource = returnToLearnerSeat/);
+});
+
+await t("S8 copy (chalk-po, #4936): the seat names and the sentences are the approved text", () => {
+  assert.equal(SEAT_HEADER_INSTRUCTOR, "강사 모드");
+  assert.equal(SEAT_HEADER_LEARNER, "학생 모드 · 이용권");
+  assert.equal(RETURN_TO_LEARNER_SENTENCE, "학생 모드로 돌아왔어요.");
+  assert.equal(OPEN_WHOAMI_REJECTED_SENTENCE, "강사 권한을 받지 못했어요. Lab에 쓰는 Google 계정으로 로그인했는지 확인해 주세요.");
+  assert.equal(OPEN_WHOAMI_UNREACHABLE_SENTENCE, "서버에 연결하지 못해 강사 모드를 열지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.");
+  assert.equal(OPEN_WHOAMI_UNKNOWN_SENTENCE, "강사 모드를 열지 못했어요. 다시 시도해 주세요.");
+  assert.equal(OPEN_CHALK_SENTENCE, "강사 화면을 켜지 못했어요. 다시 시도해 주세요.");
+});
+
+await t("S9 learner header: an ordinary learner sees nothing; an account that went back to the learner seat sees 학생 모드 · 이용권", async () => {
+  const ordinary = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  assert.equal(learnerSeatLabelFor({ studentSeat: true, storedChoice: readSeatChoice(ordinary.memento) }), undefined, "no stored choice: no header");
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer(issuerDeps(w, l.fetch).deps);
+  await writeSeatChoice(w.memento, "instructor");
+  assert.equal(learnerSeatLabelFor({ studentSeat: false, storedChoice: readSeatChoice(w.memento) }), undefined, "instructor seat: no learner header");
+  await writeSeatChoice(w.memento, "instructor");
+  await removeAccountIssuer(w.secrets);
+  await writeSeatChoice(w.memento, "learner");
+  assert.equal(learnerSeatLabelFor({ studentSeat: true, storedChoice: readSeatChoice(w.memento) }), SEAT_HEADER_LEARNER);
+  assert.equal(learnerSeatLabelFor({ studentSeat: false, storedChoice: "learner" }), undefined, "not on the learner seat: no header");
+  assert.equal(l.calls.length, 1, "deciding the header made no Lab call");
+});
+
+await t("S10 the header decision makes zero fetch calls (it reads local state only)", () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response("{}"); };
+  try {
+    for (let i = 0; i < 1000; i++) learnerSeatLabelFor({ studentSeat: true, storedChoice: "learner" });
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.equal(calls, 0);
+});
+
+await t("S11 wiring: the provider sends learnerSeatLabel from local state; the student header renders it", () => {
+  const provider = readFileSync(`${process.cwd()}/src/chatPanelProvider.ts`, "utf8");
+  assert.match(provider, /learnerSeatLabelFor\(\{ studentSeat: panelMode === "student"/);
+  assert.match(provider, /\.\.\.\(learnerSeatLabel \? \{ learnerSeatLabel \} : \{\}\)/);
+  const chat = readFileSync(`${process.cwd()}/webview-ui/src/ChatPanel.tsx`, "utf8");
+  assert.match(chat, /data-testid="learner-seat"/);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
