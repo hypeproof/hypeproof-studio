@@ -5600,6 +5600,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // #1298 — called when the auto-read whoami path gets a rejected result (401/403).
   // Extension sets this to delete the issuer token and show the student start page once.
   onIssuerAutoRejected?: () => void;
+  // #117 — the silent renewal for an issuer the app stored from the account. True when a new issuer was stored;
+  // the fallback (onIssuerAutoRejected) runs only when it is false.
+  issuerRenewal?: () => Promise<boolean>;
   postHelp(help: import("./classroomHelp").HelpView): void {
     // #1298 — instructor has no student help-request surface; suppress even if ClassroomHelpHost pushes.
     if (this._instructorMode.isInstructor) return;
@@ -12910,7 +12913,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (issuerToken) {
       const action = this._instructorMode.handleAutoReadResult();
       if (action === "rejected_delete_and_show") {
-        this.onIssuerAutoRejected?.();
+        if (await this.issuerRenewal?.()) void this.refreshConfig();
+        else this.onIssuerAutoRejected?.();
       }
     }
     const instructorBrief = (isInstructor && issuerToken)

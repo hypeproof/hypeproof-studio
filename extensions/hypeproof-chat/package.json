@@ -128,6 +128,10 @@
         "title": "Chalk: 강사 토큰 입력"
       },
       {
+        "command": "hypeproof-chat.openInstructorMode",
+        "title": "HypeProof: 강사 모드 열기"
+      },
+      {
         "command": "hypeproof-chat.endRehearsalSeat",
         "title": "리허설 끝내고 강사로 돌아가기"
       },

@@ -50,6 +50,7 @@ import { runReportProblemCommand } from "./reportProblem";
 import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
+import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
@@ -494,6 +495,31 @@ export async function activate(context: vscode.ExtensionContext) {
       if (/^[a-f0-9]{64}$/.test(state)) await accounts.browserReturned(state);
     },
   }));
+  // #117 — 강사 모드 열기 (command and start page): the account asks the Lab once; the issuer goes to SecretStorage only.
+  const instructorIssuerDeps = (): InstructorIssuerDeps | undefined => accounts ? {
+    secrets: context.secrets,
+    accountToken: () => accounts.accessToken(),
+    labSite: accountSite,
+    notify: (message) => { void vscode.window.showErrorMessage(message); },
+  } : undefined;
+  const openInstructorMode = async (): Promise<void> => {
+    const deps = instructorIssuerDeps();
+    if (!deps) { void vscode.window.showWarningMessage("계정 로그인이 꺼져 있어요."); return; }
+    const outcome = await requestInstructorIssuer(deps);
+    if (outcome.kind === "issued") { await provider.refreshConfig(); void vscode.window.showInformationMessage(OPEN_DONE_SENTENCE); return; }
+    if (outcome.kind === "held") return; // the held-return notice is already shown
+    if (outcome.kind === "signedOut" || outcome.kind === "limited") { void vscode.window.showWarningMessage(outcome.sentence); return; }
+    void vscode.window.showErrorMessage(outcome.sentence);
+  };
+  context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.openInstructorMode", () => openInstructorMode()));
+  startPage.instructorModeOpener = openInstructorMode;
+  // The silent renewal also runs when less than an hour is left; the Lab is asked at most once per 10 minutes.
+  const issuerRenewWatch = setInterval(() => {
+    const deps = instructorIssuerDeps();
+    if (!deps) return;
+    void renewInstructorIssuerIfDue(deps, false).then((r) => { if (r === "renewed") void provider.refreshConfig(); }).catch(() => undefined);
+  }, 5 * 60_000);
+  context.subscriptions.push({ dispose: () => clearInterval(issuerRenewWatch) });
   if (accounts) {
     const accountWatch = setInterval(() => { void accounts.refreshView(); }, 15_000);
     context.subscriptions.push({dispose: () => { clearInterval(accountWatch); accounts.dispose(); }});
@@ -582,6 +608,16 @@ export async function activate(context: vscode.ExtensionContext) {
   // #1298 — when the background refresh path sees a rejected issuer token, delete it and surface the student start page.
   provider.onIssuerAutoRejected = () => {
     void forgetIssuer(getRehearsalSeatHost()!).then(() => startPage.show());
+  };
+  // #117 — an issuer this app stored from the account gets one silent renewal before the fallback above.
+  // "not renewed" with a stored account record: the record is dropped, so the fallback sees a plain rejected issuer.
+  provider.issuerRenewal = async () => {
+    const deps = instructorIssuerDeps();
+    if (!deps) return false;
+    const r = await renewInstructorIssuerIfDue(deps, true);
+    if (r === "renewed") return true;
+    if (r === "not_renewed") await clearAccountIssuerRecord(context.secrets);
+    return false;
   };
   // #751 native help: the learner's help requests to the instructor of their live class connection (ADM-03/05, AT-47).
   // Drafts and requests live one file family per record under globalStorageUri (shared by every window; globalState is one
@@ -826,6 +862,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand("hypeproof-chat.forgetIssuerToken", async () => {
       await forgetIssuer(getRehearsalSeatHost()!);
+      await clearAccountIssuerRecord(context.secrets);
       await provider.refreshConfig();
       vscode.window.showInformationMessage("issuer 토큰이 지워졌어요. 다음 발급 시 다시 물어봅니다.");
     }),
@@ -845,6 +882,8 @@ export async function activate(context: vscode.ExtensionContext) {
       }
       // #4048 — during a rehearsal the held credential is the instructor's; a new one must not be stored over it.
       if (!(await storeIssuerUnlessHeld(context.secrets, trimmed, (m) => { void vscode.window.showErrorMessage(m); }))) return;
+      // A typed token is not account-sourced: the silent renewal must not replace it.
+      await clearAccountIssuerRecord(context.secrets);
       await provider.refreshConfig();
       const whoamiStatus = provider.lastWhoamiStatus;
       if (whoamiStatus === "rejected") {
