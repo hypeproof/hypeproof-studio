@@ -5,6 +5,7 @@ The fixture is not an Electron app: this proves the preparation rules and refusa
 not a sandboxed launch. Run directly, or through test_macos_sign.py (the pr-ci step).
 """
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import io
@@ -191,6 +192,109 @@ class MasPrepareControls(unittest.TestCase):
         self.extension("new-feature", extensionDependencies=["vscode.git"])
         self.refused("new-feature depends on removed vscode.git")
 
+    # Apple 90255, studio-mas-build 49939115536: the bundled extension's package.json was 0600, and the package
+    # installs as root.
+    def test_widens_only_read_bits_and_lists_every_change(self):
+        manifest = self.app / "Contents/Resources/app/extensions/hypeproof-chat/package.json"
+        owner_only = self.app / "Contents/Resources/app/out"
+        read_only = self.app / "Contents/Resources/app/extensions/markdown-basics/package.json"
+        special = self.app / "Contents/Resources/app/out/tool"
+        self.put("Contents/Resources/app/out/tool", b"tool", 0o2750)
+        manifest.chmod(0o600)
+        read_only.chmod(0o400)
+        owner_only.chmod(0o700)
+        before = {p: stat.S_IMODE(p.lstat().st_mode) for p in (manifest, owner_only, read_only, special)}
+        self.assertEqual(self.run_prepare(), (0, ""))
+        expected = {manifest: 0o604, owner_only: 0o705, read_only: 0o404, special: before[special] | 0o004}
+        for path, mode in expected.items():
+            self.assertEqual(stat.S_IMODE(path.lstat().st_mode), mode, path)
+        # setuid, setgid and sticky bits stay as they were; no write bit is ever added.
+        self.assertEqual(stat.S_IMODE(special.lstat().st_mode) & 0o7000, before[special] & 0o7000)
+        widened = json.loads(self.receipt.read_text())["permissions_widened"]
+        listed = {w["path"]: (w["from"], w["to"]) for w in widened}
+        self.assertEqual(len(listed), len(widened))
+        for path, mode in expected.items():
+            self.assertEqual(listed.get(str(path.relative_to(self.app))), (oct(before[path]), oct(mode)), path)
+        for entry in widened:
+            self.assertEqual(int(entry["to"], 8) & ~int(entry["from"], 8) & ~(stat.S_IROTH | stat.S_IXOTH), 0, entry)
+        for path in [self.app, *self.app.rglob("*")]:
+            if path.is_symlink():
+                continue
+            needed = stat.S_IROTH | stat.S_IXOTH if path.is_dir() else stat.S_IROTH
+            self.assertEqual(path.lstat().st_mode & needed, needed, path)
+
+    def test_refuses_a_symlink_that_leaves_the_app_before_changing_anything(self):
+        link = self.app / "Contents/Resources/app/extensions/hypeproof-chat/escape"
+        for target in ("/etc", "../../../../../../outside", str(self.root)):
+            with self.subTest(target=target):
+                link.symlink_to(target)
+                try:
+                    self.refused("symlink leaves the app: Contents/Resources/app/extensions/hypeproof-chat/escape")
+                finally:
+                    link.unlink()
+        # A link that stays inside is kept, as the framework's own links are.
+        link.symlink_to("package.json")
+        self.assertEqual(self.run_prepare(), (0, ""))
+        self.assertEqual(os.readlink(link), "package.json")
+
+    # G1 g189: containment comes before anything in the app is read or written, and a walk error is a refusal.
+    def test_refuses_a_link_before_reading_through_it(self):
+        outside = self.root / "outside.json"
+        outside.write_text("not json")
+        product = self.app / "Contents/Resources/app/product.json"
+        product.unlink()
+        product.symlink_to(outside)
+        self.refused("symlink leaves the app: Contents/Resources/app/product.json")
+        self.assertEqual(outside.read_text(), "not json")
+
+    def test_refuses_a_link_at_a_path_it_writes(self):
+        info = self.app / "Contents/Info.plist"
+        (self.app / "Contents/Resources/Info.plist").write_bytes(info.read_bytes())
+        info.unlink()
+        info.symlink_to("Resources/Info.plist")
+        self.refused("a path this run writes is, or is under, a symlink: Contents/Info.plist")
+
+    def test_refuses_a_directory_it_cannot_list(self):
+        # Others may list it (0105), so a check that skips what it cannot read would pass it and miss the 0600 child.
+        locked = self.app / "Contents/Resources/app/extensions/hypeproof-chat/locked"
+        self.put("Contents/Resources/app/extensions/hypeproof-chat/locked/secret.json", b"{}", 0o600)
+        locked.chmod(0o105)
+        self.addCleanup(locked.chmod, 0o755)
+        self.refused(f"cannot list {locked}")
+
+    def test_fails_on_a_file_it_could_not_widen(self):
+        manifest = self.app / "Contents/Resources/app/extensions/hypeproof-chat/package.json"
+        manifest.chmod(0o600)
+        real = prepare.set_mode
+
+        def dropped(path, mode):
+            # A file system that accepts the call and keeps the old mode.
+            if path != manifest:
+                real(path, mode)
+
+        with patch.object(prepare, "set_mode", dropped):
+            code, message = self.run_prepare()
+        self.assertEqual(code, 1)
+        self.assertIn("not readable by other users, so root-only once installed (Apple 90255): "
+                      "Contents/Resources/app/extensions/hypeproof-chat/package.json (0o600)", message)
+        self.assertFalse(self.receipt.exists())
+
+    def test_fails_when_a_file_refuses_the_mode_change(self):
+        manifest = self.app / "Contents/Resources/app/extensions/hypeproof-chat/package.json"
+        manifest.chmod(0o600)
+        real = prepare.set_mode
+
+        def refused(path, mode):
+            if path == manifest:
+                raise PermissionError(errno.EPERM, "Operation not permitted", str(path))
+            real(path, mode)
+
+        with patch.object(prepare, "set_mode", refused):
+            code, message = self.run_prepare()
+        self.assertEqual(code, 1)
+        self.assertIn("cannot widen Contents/Resources/app/extensions/hypeproof-chat/package.json to 0o604", message)
+        self.assertFalse(self.receipt.exists())
+
     def test_matches_the_signer_preflight(self):
         signer_spec = importlib.util.spec_from_file_location("macos_sign_mas", HERE.parent / "macos-sign-mas.py")
         signer = importlib.util.module_from_spec(signer_spec)
@@ -198,6 +302,8 @@ class MasPrepareControls(unittest.TestCase):
         wanted = type("Args", (), {"source_sha": SOURCE})
         with self.assertRaises(signer.SigningError):
             signer.check_bundle(self.app, wanted)
+        # As in the v2026.1216.0 app: the signer refuses this file until mas-prepare widens it (Apple 90255).
+        (self.app / "Contents/Resources/app/extensions/hypeproof-chat/package.json").chmod(0o600)
         self.assertEqual(self.run_prepare(), (0, ""))
         signer.check_bundle(self.app, wanted)
 
