@@ -320,18 +320,36 @@ export class AccountSession {
       // A failed or empty read only means no header; it never blocks or changes the sign-in.
       const freeCredential = await this.readFreeCredential();
       if (generation !== this.generation) return;
-      const { body: d } = await this.call('/auth/device/start', { label: this.options.label, ...(returnUri ? { return_uri: returnUri } : {}) });
+      const { body: d, usedReturn } = await this.deviceStart(returnUri, generation);
       if (generation !== this.generation) return;
       const url = d.verification_uri_complete ?? d.verification_uri;
       if (!safeDeviceUrl(url, this.options.site) || typeof d.device_code !== 'string' || typeof d.user_code !== 'string' || !Number.isFinite(d.expires_in) || d.expires_in <= 0) throw new AccountError('invalid_response', friendly('invalid_response'));
       const expiresAt = this.now() + Math.min(d.expires_in, 600) * 1000;
-      this.browserReturn = returnUri ? { state, uri: returnUri, expiresAt, received: false } : undefined;
+      this.browserReturn = returnUri && usedReturn ? { state, uri: returnUri, expiresAt, received: false } : undefined;
       const link = copyableSignInLink(url, this.options.site, d.user_code, [d.device_code]);
       this.device = { code: d.device_code, url, link, expiresAt, interval: Math.max(3, Number(d.interval) || 3) * 1000, generation, ...(freeCredential ? { freeCredential } : {}) };
       this.state = { status: 'waiting', userCode: d.user_code, expiresAt, message: '브라우저에서 Google 로그인 후 이 Studio 연결을 승인해 주세요.', ...(link ? { link: 'ready' as const } : {}) }; this.emit();
       if (!await this.options.openBrowser(url)) { this.state.message = link ? '브라우저를 열지 못했어요. 로그인 창 다시 열기를 누르거나 링크를 복사해 다른 브라우저에서 열어 주세요.' : '브라우저를 열지 못했어요. 로그인 창 다시 열기를 눌러 주세요.'; this.emit(); }
       this.schedule();
     } catch (e) { if (generation === this.generation) { this.state = { status: 'signedOut', message: e instanceof AccountError ? e.message : friendly('unavailable') }; this.emit(); } }
+  }
+  /**
+   * POST /auth/device/start. The Service refuses a return_uri whose scheme it does not know (a Dev build's
+   * per-install scheme against production) with `invalid_return_uri`. Then the same call runs once more
+   * without return_uri, and the device flow continues without the browser-return shortcut. Any other
+   * failure, and a failure of that retry, is thrown as-is: the retry never repeats.
+   */
+  private async deviceStart(returnUri: string | undefined, generation: number): Promise<{ body: any; usedReturn: boolean }> {
+    const label = this.options.label;
+    if (!returnUri) return { body: (await this.call('/auth/device/start', { label })).body, usedReturn: false };
+    try {
+      return { body: (await this.call('/auth/device/start', { label, return_uri: returnUri })).body, usedReturn: true };
+    } catch (error) {
+      if (!(error instanceof AccountError) || error.code !== 'invalid_return_uri') throw error;
+    }
+    // The user cancelled while the first call was in flight: no retry goes out. start() ignores the throw for a stale generation.
+    if (generation !== this.generation) throw new AccountError('cancelled', '');
+    return { body: (await this.call('/auth/device/start', { label })).body, usedReturn: false };
   }
   /** Bounded: a read that hangs (e.g. an unanswered keychain prompt) gives no header, not a stuck sign-in. */
   private async readFreeCredential(): Promise<string | undefined> {
