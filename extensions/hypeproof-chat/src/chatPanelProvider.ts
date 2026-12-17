@@ -155,8 +155,8 @@ import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklis
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
-import { dropMismatchedAccountIssuer, type SeatAccountStatus } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, resolveInstructorSeat, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { type SeatAccountStatus } from "./instructorAccountIssuer";
+import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
@@ -12924,22 +12924,23 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // No account host (accounts disabled, or a fixture without one): there is no session to wait for.
     const status: SeatAccountStatus = this.accountStatusSource?.() ?? { kind: "signedOut" };
     const accountId = status.kind === "signedIn" ? status.accountId : undefined;
-    const issuerDropped = status.kind === "unknown" ? false : await dropMismatchedAccountIssuer(this.context.secrets, status);
-    const unknownOutcome = { panelMode: decideMode({ studentToken: token ?? undefined, studentProfileStatus, seatChoice: undefined }), isInstructor: false, issuer: undefined, choice: undefined, whoami: null };
-    const outcome = status.kind === "unknown" ? unknownOutcome : await resolveInstructorSeat({
+    const outcome = await decideSeatForRefresh({
+      status,
       studentToken: token ?? undefined,
       studentProfileStatus,
-      choice: readSeatChoice(this.context.globalState, accountId),
       rehearsalHeld,
-      issuer: issuerDropped ? undefined : issuerToken,
-    }, {
-      whoami: async (issuer) => {
-        const ok = await this._instructorMode.checkInstructorMode(issuer, proxyUrl);
-        return { ok, status: this._instructorMode.lastWhoamiStatus };
+      issuer: issuerToken,
+      memento: this.context.globalState,
+      secrets: this.context.secrets,
+      seat: {
+        whoami: async (issuer) => {
+          const ok = await this._instructorMode.checkInstructorMode(issuer, proxyUrl);
+          return { ok, status: this._instructorMode.lastWhoamiStatus };
+        },
+        renew: async () => ((await this.issuerRenewal?.()) ? await resolveInstructorTokenFromSecrets(this.context.secrets) : undefined),
+        setChoice: (choice) => writeSeatChoice(this.context.globalState, choice, this.accountIdSource?.()),
+        dropIssuer: async () => { this.onIssuerAutoRejected?.(); },
       },
-      renew: async () => ((await this.issuerRenewal?.()) ? await resolveInstructorTokenFromSecrets(this.context.secrets) : undefined),
-      setChoice: (choice) => writeSeatChoice(this.context.globalState, choice, this.accountIdSource?.()),
-      dropIssuer: async () => { this.onIssuerAutoRejected?.(); },
     });
     const panelMode = outcome.panelMode;
     let isInstructor = outcome.isInstructor;

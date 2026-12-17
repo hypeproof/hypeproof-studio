@@ -7,6 +7,8 @@ import { copyableSignInLink, copySignInLink, type SignInLinkState } from './sign
 export const ACCOUNT_SECRET_KEY = 'hypeproofChat.personalAccount.v1';
 /** CONV-FUNNEL-R-007: longest wait for the free seat's credential before a sign-in starts without it. */
 export const FREE_CREDENTIAL_READ_MS = 2_000;
+/** The refusal codes that mean the stored session is gone (the same set authenticated() forgets). Exact matches only. */
+export const SIGNED_OUT_CODES: ReadonlySet<string> = new Set(['account_suspended', 'account_deleted', 'account_session_revoked', 'session_revoked', 'unauthorized', 'invalid_token', 'authentication_required', 'http_401']);
 export interface AccountIdentity { id: string; email: string; display_name: string }
 export interface AccountPass {
   id: string; product_name: string; status: string; requests_used: number; requests_limit: number;
@@ -294,8 +296,9 @@ export class AccountSession {
       // Whitelist fields, even if a server accidentally adds credentials to an account response.
       this.state = { status: 'signedIn', account: a, passes: passes.passes.filter((p: any) => record(p) && typeof p.id === 'string').map((p: any) => ({ id: p.id, product_name: String(p.product_name ?? '이용권'), status: String(p.status), requests_used: Number(p.requests_used), requests_limit: Number(p.requests_limit), requests_remaining: Number(p.requests_remaining), starts_at: p.starts_at ?? null, expires_at: p.expires_at ?? null, amount: Number(p.amount), duration_seconds: Number(p.duration_seconds) || 0, activation_deadline_at: p.activation_deadline_at ?? null })) };
     } catch (e) {
-      // A refused session is signed out for sure; a network or server failure leaves the answer unknown.
-      if (e instanceof AccountError && /unauthorized|revoked|suspended|deleted|invalid_token|authentication_required|http_401|expired/.test(e.code)) this.settled = true;
+      // #4936 — exact codes only. A refused session (the codes that forget the stored session) is signed out for sure.
+      // Anything else (network, server, a forbidden or unrecognised answer) leaves the account state unknown.
+      this.settled = e instanceof AccountError && SIGNED_OUT_CODES.has(e.code);
       this.state = { ...this.state, message: e instanceof AccountError ? e.message : friendly('unavailable') };
     }
     this.emit();

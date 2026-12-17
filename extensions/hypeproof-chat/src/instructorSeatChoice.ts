@@ -4,7 +4,7 @@
 // signs out. Pure: no vscode import. The host passes the memento (globalState) and the secret store.
 import type { WhoamiStatus } from "./instructorMode.ts";
 import { decideMode, type PanelMode, type StudentProfileStatus } from "./modeDecision.ts";
-import { removeAccountIssuer, cancelPendingAccountIssuer, seatAccountStatus, type SeatAccountStatus } from "./instructorAccountIssuer.ts";
+import { removeAccountIssuer, cancelPendingAccountIssuer, seatAccountStatus, dropMismatchedAccountIssuer, type SeatAccountStatus } from "./instructorAccountIssuer.ts";
 export { seatAccountStatus, type SeatAccountStatus };
 import type { SeatSecrets } from "./rehearsalSeat.ts";
 
@@ -193,4 +193,30 @@ export async function resolveInstructorSeat(input: SeatInput, deps: SeatDeps): P
     await deps.setChoice("learner");
   }
   return { panelMode: panelOf(choice), isInstructor: false, issuer: undefined, choice, whoami: answer.status };
+}
+
+/**
+ * #4936 — the seat for one refresh, from the account state. Unknown: the learner seat for this refresh, with no issuer
+ * use, no whoami and no write (no choice, no secret, no memento). Signed in or signed out for sure: a mismatched
+ * account-stored issuer is removed first, then the seat rules run.
+ */
+export async function decideSeatForRefresh(input: Omit<SeatInput, "choice"> & {
+  status: SeatAccountStatus;
+  memento: Pick<ChoiceMemento, "get">;
+  secrets: SeatSecrets;
+  seat: SeatDeps;
+}): Promise<SeatOutcome> {
+  const { status, studentToken, studentProfileStatus, rehearsalHeld, issuer } = input;
+  if (status.kind === "unknown") {
+    return {
+      panelMode: decideMode({ studentToken, studentProfileStatus, seatChoice: undefined }),
+      isInstructor: false, issuer: undefined, choice: undefined, whoami: null,
+    };
+  }
+  const accountId = status.kind === "signedIn" ? status.accountId : undefined;
+  const dropped = await dropMismatchedAccountIssuer(input.secrets, status);
+  return resolveInstructorSeat(
+    { studentToken, studentProfileStatus, choice: readSeatChoice(input.memento, accountId), rehearsalHeld, issuer: dropped ? undefined : issuer },
+    input.seat,
+  );
 }
