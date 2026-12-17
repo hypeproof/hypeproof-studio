@@ -82,11 +82,13 @@ export async function clearAccountIssuerRecord(secrets: SeatSecrets): Promise<vo
   await secrets.delete(ACCOUNT_ISSUER_HASH_KEY);
 }
 
-let flight: Promise<InstructorIssuerOutcome> | undefined;
+// Single flight, keyed by request kind and by whether the call is a renewal of a rejected token: a manual press never
+// receives a background result, and a rejected renewal never joins a plain timer request.
+const flights = new Map<string, Promise<InstructorIssuerOutcome>>();
 
 /**
  * Ask the Lab once for a one-day issuer with the account token, then store it unless a rehearsal return is held.
- * Concurrent calls share one request (single flight). Each kind has its own 10-minute limit, counted before the request,
+ * Concurrent calls of the same kind share one request. Each kind has its own 10-minute limit, counted before the request,
  * so a failed request also counts. `rejectedToken` is passed only by a renewal of a token the Service refused; the Lab
  * then gets the SHA-256 of that token, never the token itself.
  */
@@ -94,9 +96,13 @@ export function requestInstructorIssuer(
   deps: InstructorIssuerDeps,
   opts: { kind?: RequestKind; rejectedToken?: string } = {},
 ): Promise<InstructorIssuerOutcome> {
-  if (flight) return flight;
-  flight = runRequest(deps, opts.kind ?? "manual", opts.rejectedToken).finally(() => { flight = undefined; });
-  return flight;
+  const kind = opts.kind ?? "manual";
+  const flightKey = `${kind}:${opts.rejectedToken !== undefined ? "rejected" : "plain"}`;
+  const running = flights.get(flightKey);
+  if (running) return running;
+  const started = runRequest(deps, kind, opts.rejectedToken).finally(() => { flights.delete(flightKey); });
+  flights.set(flightKey, started);
+  return started;
 }
 
 async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejectedToken: string | undefined): Promise<InstructorIssuerOutcome> {
@@ -143,9 +149,10 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
   if (!parsed || typeof parsed.token !== "string" || parsed.token === "" || typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp)) {
     return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
   }
-  // The same token back is not a renewal: nothing is stored and the background renewal stops.
+  // A renewal of a rejected token that comes back unchanged is no renewal: nothing is stored, the records go, the renewal stops.
+  // Any other request that gets the held token back (a manual press on a valid issuer) is a normal success.
   const current = await deps.secrets.get(ISSUER_TOKEN_KEY);
-  if (current !== undefined && current === parsed.token) {
+  if (rejectedToken !== undefined && current !== undefined && current === parsed.token) {
     await clearAccountIssuerRecord(deps.secrets);
     return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
   }
@@ -170,6 +177,8 @@ export async function renewInstructorIssuerIfDue(
 ): Promise<"skipped" | "renewed" | "not_renewed"> {
   const expiresAt = await readNumber(deps.secrets, ACCOUNT_ISSUER_EXP_KEY);
   if (expiresAt === undefined) return "skipped";
+  // A rehearsal holds the issuer aside (the slot is empty): the records stay, so the renewal works after the return.
+  if (await returnHeld(deps.secrets)) return "skipped";
   const recordHash = await deps.secrets.get(ACCOUNT_ISSUER_HASH_KEY);
   const slot = await deps.secrets.get(ISSUER_TOKEN_KEY);
   if (!slot || !recordHash || sha256Hex(slot) !== recordHash) {
@@ -177,9 +186,11 @@ export async function renewInstructorIssuerIfDue(
     return "skipped";
   }
   const now = (deps.now ?? Date.now)();
-  if (expiresAt <= now) { await clearAccountIssuerRecord(deps.secrets); return "skipped"; }
-  if (!whoamiRejected && expiresAt - now >= RENEW_MIN_LEFT_MS) return "skipped";
-  if (await returnHeld(deps.secrets)) return "skipped";
+  // Expiry ends the timer's renewal only. A token whoami rejected is renewed once even when it has expired.
+  if (!whoamiRejected) {
+    if (expiresAt <= now) { await clearAccountIssuerRecord(deps.secrets); return "skipped"; }
+    if (expiresAt - now >= RENEW_MIN_LEFT_MS) return "skipped";
+  }
 
   const outcome = await requestInstructorIssuer(
     { ...deps, notify: () => undefined },

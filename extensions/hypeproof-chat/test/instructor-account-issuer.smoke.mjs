@@ -283,10 +283,10 @@ await t("#117 restart: a new session with the same secrets does not ask the Lab 
   assert.equal(afterRestart.calls.length, 0);
 });
 
-await t("#117 expired issuer: no Lab call, the records are dropped", async () => {
+await t("#117 expired issuer on the timer: no Lab call, the records are dropped", async () => {
   const s = seeded(OLD, NOW - 1);
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
-  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "skipped");
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, false), "skipped");
   assert.equal(l.calls.length, 0);
   assert.equal(s.m.get(ACCOUNT_ISSUER_HASH_KEY), undefined);
 });
@@ -406,6 +406,65 @@ await t("#117 storage rule: the module imports no vscode API and writes no conso
 await t("#117 storage rule: every fixed notice is one sentence without the issuer or its digest", async () => {
   const sentences = [OPEN_SIGNED_OUT_SENTENCE, OPEN_SESSION_ENDED_SENTENCE, OPEN_REFUSED_SENTENCE, OPEN_DUPLICATE_SENTENCE, OPEN_TOO_MANY_SENTENCE, OPEN_UNAVAILABLE_SENTENCE, OPEN_LIMITED_SENTENCE, OPEN_RATE_SENTENCE, OPEN_DONE_SENTENCE];
   for (const sentence of sentences) assert.equal(leaked(sentence), false);
+});
+
+// ── review round 2 (#4929): A manual re-press, B expired but rejected, C rehearsal before slot check, D flight key ──
+
+await t("#117 A: a manual press while the issuer is still valid gets the same token back: issued, records kept, no internet sentence", async () => {
+  const s = seeded(OLD, NOW + 3 * 3600_000);
+  s.m.set(ISSUER_TOKEN_KEY, ISSUER);
+  s.m.set(ACCOUNT_ISSUER_HASH_KEY, sha(ISSUER));
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  const d = deps(s, l.fetch);
+  const out = await requestInstructorIssuer(d.deps);
+  assert.equal(out.kind, "issued");
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), ISSUER);
+  assert.equal(s.m.get(ACCOUNT_ISSUER_HASH_KEY), sha(ISSUER), "the records stay");
+  assert.notEqual(s.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined, "the records stay");
+  assert.equal(d.shown.length, 0);
+  assert.notEqual(out.sentence, OPEN_UNAVAILABLE_SENTENCE, "no internet sentence");
+});
+
+await t("#117 A control: the same token back to a renewal of a rejected token is still no renewal", async () => {
+  const s = seeded(ISSUER, NOW + 3 * 3600_000);
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "not_renewed");
+  assert.equal(s.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined);
+});
+
+await t("#117 B: an expired issuer that whoami rejected is renewed once with the hash body; no start page is needed", async () => {
+  const s = seeded(OLD, NOW - 1000);
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "renewed");
+  assert.equal(l.calls.length, 1);
+  assert.equal(l.calls[0].init.body, JSON.stringify({ rejected_sha256: sha(OLD) }));
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), ISSUER);
+});
+
+await t("#117 C: a rehearsal runs with the slot empty; the timer keeps the records; after the return the renewal works", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  s.m.delete(ISSUER_TOKEN_KEY);
+  s.m.set(REHEARSAL_RETURN_KEY, "synthetic-held-return");
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: NOW + 3600_000 }).deps, false), "skipped");
+  assert.notEqual(s.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined, "the records survive the rehearsal tick");
+  assert.notEqual(s.m.get(ACCOUNT_ISSUER_HASH_KEY), undefined);
+  assert.equal(l.calls.length, 0);
+  // the return restores the issuer to the slot and removes the return key
+  s.m.set(ISSUER_TOKEN_KEY, OLD);
+  s.m.delete(REHEARSAL_RETURN_KEY);
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: NOW }).deps, false), "renewed");
+  assert.equal(l.calls.length, 1);
+});
+
+await t("#117 D: a manual request and a background request at once make two Lab calls, each with its own outcome", async () => {
+  const s = store();
+  const l = lab(async (n) => json(200, { token: n === 1 ? ISSUER : "synthetic-issuer-2.payload", exp: NOW / 1000 + 86400 }));
+  const d = deps(s, l.fetch).deps;
+  const [manual, background] = await Promise.all([requestInstructorIssuer(d), requestInstructorIssuer(d, { kind: "background" })]);
+  assert.equal(manual.kind, "issued");
+  assert.equal(background.kind, "issued");
+  assert.equal(l.calls.length, 2);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
