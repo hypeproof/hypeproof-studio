@@ -74,6 +74,33 @@ async function main(){
  await test_tc_1021_start_page_single_google_sign_in();
  console.log('PASS start page single google sign-in (TC-1021)');
 
+ // #4917 (TUX-SP-17)
+ async function test_card_google_first_real_click_posts_account_sign_in(){
+  const {flushSync}=await import('react-dom');
+  // A real click (a person, or Playwright's input events) runs microtasks between event listeners, so React
+  // draws an update made in the capture phase before the bubble phase. element.click() inside act() does not,
+  // which is how TC-1021 passed while the card's first click posted nothing. The listener on the button
+  // flushes React at that point, as the browser would.
+  const realClick=async(button:Element)=>{
+   const flush=()=>flushSync(()=>{});
+   button.addEventListener('click',flush,{once:true});
+   (globalThis as any).IS_REACT_ACT_ENVIRONMENT=false;
+   try { (button as HTMLButtonElement).click(); } finally { (globalThis as any).IS_REACT_ACT_ENVIRONMENT=true; }
+   await act(async()=>{});
+  };
+  for (const [name,state] of [['free start card',out],['no free start',{...out,freeStart:undefined}]] as const) {
+   await leaveAccountView(); await update(state);
+   assert.notEqual(document.querySelector('#connect-title')?.textContent,'내 계정으로 시작하기',`${name}: the card is drawn, not the account view`);
+   const before=posted.length; await realClick(signInControls()[0]!);
+   assert.deepEqual(posted.slice(before).filter(m=>m.type==='accountSignIn'),[{type:'accountSignIn'}],`${name}: the first click asks the host to sign in`);
+   assert.equal(document.querySelector('#connect-title')?.textContent,'내 계정으로 시작하기',`${name}: the same click opens the account view`);
+   assert.equal(signInControls().length,1,`${name}: the account view offers one sign-in`);
+  }
+  await leaveAccountView();
+ }
+ await test_card_google_first_real_click_posts_account_sign_in();
+ console.log('PASS the card\'s first real Google 로그인 click posts accountSignIn and opens the account view (#4917)');
+
  // TC-1025
  async function test_tc_1025_start_page_single_google_sign_in_fails_unfixed_screen(){
   // The unfixed screen drew the header button next to the card button in every one of these states.

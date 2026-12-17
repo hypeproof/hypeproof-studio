@@ -98,10 +98,12 @@ without them. A check for something that must not be there also goes into `WATCH
 - `Info.plist`: `CFBundleVersion` is the workflow run number and attempt, so each upload is
   higher. Korean purpose strings replace Electron's generic ones. `ITSAppUsesNonExemptEncryption`
   is false, the same answer as the iOS app: HTTPS and system cryptography only.
-- Permissions: every file gets `o+r` and every directory `o+rx`, and the receipt lists each path it
+- Permissions: every file gets `a+r` and every directory `a+rx`, and the receipt lists each path it
   widened (`permissions_widened`). The package installs as root, so a file only its owner can
   read is unreadable to the user, and Apple refuses the package (error 90255; the extension's
   `package.json` was 0600 because `inject-builtin-extensions.sh` stamped it through `mktemp`).
+  Others alone are not enough: widened to 0604, the root:wheel install left the group without
+  read, and Apple refused it again (studio-mas-build 49960051602).
   No write bit is added, and setuid, setgid and sticky bits are left alone. The step ends by
   checking the whole app again, so the tree is verified before the sandbox smoke signs it and
   before the store signer.
@@ -192,8 +194,9 @@ the free start (`invite_required`), the store edition has no way into AI use.
    the signer only checks. First of all, before it reads anything in the app, it
    walks the app without following a link. It refuses a directory it cannot list, a
    symlink that is absolute or leaves the app, a symlink at the `Info.plist` or
-   profile it writes, and a file other users cannot read or a directory they cannot
-   list (Apple 90255). It runs that walk again after signing, before `productbuild`.
+   profile it writes, and a file not every user can read (`a+r`) or a directory not every
+   user can list (`a+rx`) (Apple 90255). It runs that walk again after signing, before
+   `productbuild`.
 3. Decodes the profile (`security cms -D`) and requires the team, the
    `<team>.ai.hypeproof.studio` application identifier, a future expiry and an App Store
    profile (no device list).
@@ -222,7 +225,14 @@ the free start (`invite_required`), the store edition has no way into AI use.
    the real `codesign` and an ad-hoc identity on a tiny app. The prepare job runs it on macOS
    before any store signing.
 7. `productbuild --component <app> /Applications --sign <installer>` and
-   `pkgutil --check-signature`.
+   `pkgutil --check-signature`. Then `check_package` reads what the package itself records
+   (`pkgutil --expand`, then `lsbom -p mugf` on the one Bom of each component the
+   `Distribution` lists). Every row must hold an octal mode, a numeric uid and gid and a
+   nonempty path, and the paths must be exactly `.` plus every path of the signed app.
+   It refuses any entry without `a+r` (`a+rx` for a directory). The payload root `.` is
+   exempt only at mode exactly 0, which is how productbuild records it. The receipt stores
+   the row count as `package_entries_readable`. A permission defect fails here, on the
+   artifact Apple receives, instead of at Apple validation.
 8. Writes the immutable receipt `HypeProof-Studio-mas-arm64.signing.json`
    (`hps-macos-mas-signing/v1`). `release_eligible` is always false until an App Store
    upload lane exists.
