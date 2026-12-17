@@ -199,6 +199,10 @@ the free start (`invite_required`), the store edition has no way into AI use.
    profile (no device list).
 4. Stamps `ElectronTeamID` into `Info.plist` and embeds the profile as
    `Contents/embedded.provisionprofile` (mode 0644), both before the first signature.
+   Steps 4 to 7 run under umask 022 (`install_umask`), whatever the caller's umask. The store
+   lane sets 077 for its key files. Under it, codesign wrote every `_CodeSignature` file 0600,
+   and studio-mas-build 49948415598 stopped at the after-signing check. The caller's umask is
+   restored in a `finally`.
 5. Signs every Mach-O inside-out with the macos-sign.py object list (never `--deep`):
    - main app: `macos-entitlements/mas/app.plist` plus the team-bound
      `com.apple.application-identifier`, `com.apple.developer.team-identifier` and

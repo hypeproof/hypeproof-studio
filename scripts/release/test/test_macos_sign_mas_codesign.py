@@ -3,7 +3,8 @@
 
 The mocked codesign in test_macos_sign_mas.py hid two real-signing defects: entitlements read back with codesign's
 stderr line (studio-mas-build 49850054332 attempt 3), and an app executable that carried its bundle's signature, not
-the file it was signed with alone (49929560182). This test builds a tiny app (a main executable, one helper app with
+the file it was signed with alone (49929560182), and seals written 0600 under the store lane's umask
+(49948415598). This test builds a tiny app (a main executable, one helper app with
 no CFBundleExecutable like the real Electron helpers, one dylib and one standalone executable), runs sign_objects and
 verify with the real tools, and reads every object's entitlements back with codesign itself.
 
@@ -127,6 +128,24 @@ class RealCodesign(unittest.TestCase):
         shown = subprocess.run([str(CODESIGN), "--display", "--verbose=2", str(self.helper)],
                                capture_output=True, text=True, timeout=60, check=True)
         self.assertIn(f"Executable={self.helper_exe}", shown.stderr)
+
+    # studio-mas-build 49948415598: the store lane's umask 077 reached codesign, and its _CodeSignature files came out
+    # 0600, which a root install cannot let the user read (Apple 90255). The signer signs under install_umask().
+    def test_signing_under_the_lanes_umask_leaves_everything_readable_only_inside_install_umask(self):
+        mas.check_tree(self.app)  # the unsigned fixture is readable, so whatever check_tree finds below is codesign's
+        previous = os.umask(0o077)
+        try:
+            with mas.install_umask():
+                self.sign_and_verify()
+            mas.check_tree(self.app)
+            # Control: the same signing under the lane's umask, without install_umask, leaves unreadable seals.
+            for seal in sorted(self.app.rglob("_CodeSignature")):
+                shutil.rmtree(seal)
+            self.sign_and_verify()
+            with self.assertRaisesRegex(mas.SigningError, r"Apple 90255\): Fixture\.app/.*_CodeSignature"):
+                mas.check_tree(self.app)
+        finally:
+            os.umask(previous)
 
     def test_a_real_signature_that_differs_from_its_file_is_refused(self):
         objects = mas.code_objects(self.app)
