@@ -19,6 +19,7 @@ import {
   SEAT_HEADER_LEARNER,
   RETURN_TO_LEARNER_SENTENCE,
   learnerSeatLabelFor,
+  openInstructorEntryVisible,
 } from "../src/instructorSeatChoice.ts";
 import {
   ACCOUNT_ISSUER_EXP_KEY,
@@ -219,6 +220,36 @@ await t("S11 wiring: the provider sends learnerSeatLabel from local state; the s
   assert.match(provider, /\.\.\.\(learnerSeatLabel \? \{ learnerSeatLabel \} : \{\}\)/);
   const chat = readFileSync(`${process.cwd()}/webview-ui/src/ChatPanel.tsx`, "utf8");
   assert.match(chat, /data-testid="learner-seat"/);
+});
+
+await t("S12 entry: the 강사 모드 열기 item in the 대화 메뉴 shows for a signed-in account and not when signed out; the decision makes zero fetch calls", () => {
+  const real = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return new Response("{}"); };
+  try {
+    const signedIn = { view: () => ({ status: "signedIn" }) };
+    const signedOut = { view: () => ({ status: "signedOut" }) };
+    const visible = (acc) => openInstructorEntryVisible({ signedIn: acc?.view().status === "signedIn" });
+    assert.equal(visible(signedIn), true, "a signed-in account sees the item");
+    assert.equal(visible(signedOut), false, "a signed-out account does not");
+    assert.equal(visible(undefined), false, "no account host: not shown");
+    for (let i = 0; i < 500; i++) visible(signedIn);
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.equal(calls, 0, "the visibility decision makes no Lab call");
+});
+
+await t("S13 wiring: the 대화 메뉴 item posts openInstructorMode; the host routes it to the same flow as the command; the config carries accountSignedIn from local sign-in state", () => {
+  const chat = readFileSync(`${process.cwd()}/webview-ui/src/ChatPanel.tsx`, "utf8");
+  assert.match(chat, /postToHost\(\{ type: 'openInstructorMode' \}\)/);
+  assert.match(chat, /config\?\.accountSignedIn/);
+  const provider = readFileSync(`${process.cwd()}/src/chatPanelProvider.ts`, "utf8");
+  assert.match(provider, /case "openInstructorMode": await this\.openInstructorSource\?\.\(\); return;/);
+  assert.match(provider, /accountSignedIn: openInstructorEntryVisible\(\{ signedIn: this\.accountSignedInSource/);
+  const ext = readFileSync(`${process.cwd()}/src/extension.ts`, "utf8");
+  assert.match(ext, /provider\.openInstructorSource = openInstructorMode;/);
+  assert.match(ext, /provider\.accountSignedInSource = \(\) => accounts\?\.view\(\)\.status === "signedIn";/);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

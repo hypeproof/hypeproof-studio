@@ -2055,6 +2055,8 @@ export function ChatPanel(props: Props) {
         {/* An automation conversation shows usage inside its settings disclosure; a second header row would squeeze the chat. */}
         {!automationCompact && <AccessHeader config={config} onOpenDetail={() => openPreferences(true)} />}
         <HeaderActions personal={personalWorkspace} automation={automationCompact} taskId={taskId}>
+          {/* #4936 — 강사 모드 열기 sits in the 대화 메뉴 (no large button). The host decides the refusal for a non-instructor. */}
+          {config?.accountSignedIn && <button type="button" onClick={() => postToHost({ type: 'openInstructorMode' })}>강사 모드 열기</button>}
           {/* Immediately **left** of Token, same size. It inherits the header button
               style (.hps-header button) as-is and differs only in color — giving it its
               own size makes the header row grow taller because of this one button.

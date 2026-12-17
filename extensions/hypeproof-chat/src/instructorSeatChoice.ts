@@ -57,6 +57,14 @@ export function instructorOpenVerdict(input: { whoami: WhoamiStatus; chalkActive
 }
 
 /**
+ * #4936 — the 강사 모드 열기 entry is offered to any signed-in account (the Lab answers for non-instructors with the refusal
+ * sentence). It is decided from the local sign-in state only: no Lab call.
+ */
+export function openInstructorEntryVisible(input: { signedIn: boolean }): boolean {
+  return input.signedIn;
+}
+
+/**
  * #4936 — the learner-mode header ("학생 모드 · 이용권"). It shows only for an account that has used the instructor flow here:
  * the learner seat is shown and the stored choice is "learner" (set by 학생 모드로 돌아가기). It reads local state only;
  * no Lab call is made to decide it. An ordinary learner (no stored choice) sees nothing.

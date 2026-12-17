@@ -155,7 +155,7 @@ import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklis
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
-import { readSeatChoice, effectiveSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { readSeatChoice, effectiveSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
@@ -5646,6 +5646,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   onIssuerAutoRejected?: () => void;
   // #4934 — 학생으로 돌아가기 from the instructor band; set by extension.ts (the same action as the command).
   returnToLearnerSource?: () => Promise<void>;
+  // #4936 — 강사 모드 열기 from the student 대화 메뉴, and the local sign-in state that decides whether it is shown.
+  openInstructorSource?: () => Promise<void>;
+  accountSignedInSource?: () => boolean;
   // #117 — the silent renewal for an issuer the app stored from the account. True when a new issuer was stored;
   // the fallback (onIssuerAutoRejected) runs only when it is false.
   issuerRenewal?: () => Promise<boolean>;
@@ -9495,6 +9498,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       case "inboxRequest": await this.postInbox(); return;
       case "returnToLearnerSeat": await this.returnToLearnerSource?.(); return;
+      case "openInstructorMode": await this.openInstructorSource?.(); return;
       case "turnReviewRequest": this.postTurnReview(); return;
       case "missingTaskFolderRequest": await this.postMissingTaskFolder(); return;
       case "lowDiskRequest": if (msg.mount === true) this.lowDiskPosted = undefined; await this.refreshLowDisk(); return;
@@ -13137,6 +13141,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         ...(instructorConnection ? { instructorConnection } : {}),
         ...(isInstructor ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR } : {}),
         ...(learnerSeatLabel ? { learnerSeatLabel } : {}),
+        accountSignedIn: openInstructorEntryVisible({ signedIn: this.accountSignedInSource?.() === true }),
         ...(isInstructor && local ? { instructorModelChoices: localModelSelection(local).choices } : {}),
       },
     });

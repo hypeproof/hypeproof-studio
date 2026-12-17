@@ -544,6 +544,9 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.openInstructorMode", () => openInstructorMode()));
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.returnToLearnerSeat", () => returnToLearnerSeat()));
   provider.returnToLearnerSource = returnToLearnerSeat;
+  // #4936 — the student 대화 메뉴 entry: the same flow as the command; shown for a signed-in account (local state).
+  provider.openInstructorSource = openInstructorMode;
+  provider.accountSignedInSource = () => accounts?.view().status === "signedIn";
   startPage.instructorModeOpener = openInstructorMode;
   // The silent renewal also runs when less than an hour is left; the Lab is asked at most once per 10 minutes.
   const issuerRenewWatch = setInterval(() => {
