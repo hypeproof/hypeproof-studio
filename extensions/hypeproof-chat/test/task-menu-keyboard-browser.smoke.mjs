@@ -192,20 +192,37 @@ async function classTask(breakDom = '') {
 
 // TC-0865 — deleting from 최근 작업 in the real webview, by mouse. The host is played by the test: it answers a
 // taskDelete the way chatPanelProvider does (taskWorkspaceState without the task, then taskDeleteResult).
+// Returns false when there is nothing to click, else the click point and what was under it just before the press.
 async function click(selector, text) {
   const rect = await b.evaluate(`(() => { const e = [...document.querySelectorAll(${JSON.stringify(selector)})].find((n) => ${JSON.stringify(text ?? null)} === null || n.textContent === ${JSON.stringify(text ?? null)});
-    if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height }; })()`);
+    if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, hit = document.elementFromPoint(x, y);
+    const name = (n) => n ? n.tagName.toLowerCase() + [...n.classList].map((c) => '.' + c).join('') + (n.getAttribute('aria-label') ? '[aria-label="' + n.getAttribute('aria-label') + '"]' : '') : null;
+    return { x, y, w: r.width, h: r.height, hit: { element: name(hit), onTarget: !!hit && e.contains(hit) } }; })()`);
   if (!rect || !rect.w || !rect.h) return false;
   for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await b.send('Input.dispatchMouseEvent', { type, x: rect.x, y: rect.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 });
   await pause(120);
-  return true;
+  return rect;
 }
 const rail = () => b.evaluate(`({ count: document.querySelectorAll('.tw-task').length,
   titles: [...document.querySelectorAll('.tw-task .tw-task-title')].map((e) => e.textContent),
   deletes: window.sent.filter((m) => m.type === 'taskDelete'),
   confirming: [...document.querySelectorAll('.tw-task-menu-panel [role="menuitem"]')].some((e) => e.textContent === '삭제 확인'),
   status: document.body.textContent.includes('작업을 삭제했어요.') })`);
-async function openMenuOf(title) { return click(`[aria-label="작업 메뉴: ${title}"]`); }
+// Clicks a task's ⋯ toggle and returns null once its menu is open: aria-expanded="true" and a visible panel for that
+// task. Otherwise it returns why not, with what was under the click point, the toggle's disabled and aria-expanded,
+// and the types of every message the page has posted. TC-0865's empty case failed once in 114 CI attempts (run
+// 49950879777) with the menu not open and nothing to tell a missed click from a menu that closed again; the click is
+// not retried, so the next occurrence carries its own evidence.
+async function openMenuOf(title) {
+  const toggle = `.tw-task-menu-toggle[aria-label="작업 메뉴: ${title}"]`;
+  const clicked = await click(toggle);
+  const state = await b.evaluate(`(() => { const t = document.querySelector(${JSON.stringify(toggle)}), panel = document.querySelector('.tw-task-menu-panel'), r = panel?.getBoundingClientRect();
+    return { disabled: t ? t.disabled : null, expanded: t ? t.getAttribute('aria-expanded') : null,
+      panel: panel ? { of: panel.getAttribute('aria-label'), visible: r.width > 0 && r.height > 0 && getComputedStyle(panel).visibility === 'visible' && getComputedStyle(panel).display !== 'none' } : null,
+      sent: window.sent.map((m) => m.type) }; })()`);
+  if (clicked && state.expanded === 'true' && state.panel?.visible && state.panel.of === `작업 메뉴: ${title}`) return null;
+  return `the ⋯ menu of ${title} did not open: ${JSON.stringify({ clickedAt: clicked ? clicked.hit : 'nothing to click', ...state })}`;
+}
 async function hostDeletes(request, id) {
   const view = { scope: 's-delete', revision: 2, activeTaskId: 't1', sourceSelection: null, tasks: DELETE_TASKS.filter((t) => t.id !== id) };
   await b.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'taskWorkspaceState', view: ${JSON.stringify(view)} } }))`);
@@ -215,13 +232,15 @@ async function hostDeletes(request, id) {
 
 // Scenario review:29054:TC-0865:1
 // TC-0865
-async function tc_0865_empty_task_deleted_without_confirm_leaves_two_sessions() {
+async function tc_0865_empty_task_deleted_without_confirm_leaves_two_sessions(breakPage) {
   const failures = [];
   const expect = (ok, msg) => { if (!ok) failures.push('tc_0865 empty: ' + msg); };
   await openPage('delete');
+  if (breakPage) await b.evaluate(breakPage);
   let r = await rail();
   expect(r.count === 3, `최근 작업 shows ${r.count} sessions before deleting, want 3`);
-  expect(await openMenuOf('빈 새 작업'), 'the ⋯ menu of 빈 새 작업 could not be clicked');
+  const closed = await openMenuOf('빈 새 작업');
+  if (closed) return [...failures, 'tc_0865 empty: ' + closed];
   expect(await click('.tw-task-menu-panel [role="menuitem"]', '삭제'), '삭제 is not in the open ⋯ menu');
   r = await rail();
   expect(!r.confirming, 'an empty 새 작업 asked for confirmation');
@@ -241,13 +260,14 @@ async function tc_0865_task_with_messages_deleted_after_confirm_leaves_two_sessi
   const expect = (ok, msg) => { if (!ok) failures.push('tc_0865 confirm: ' + msg); };
   await openPage('delete');
   expect((await rail()).count === 3, '최근 작업 does not start with 3 sessions');
-  expect(await openMenuOf('그림 연습 기록'), 'the ⋯ menu of 그림 연습 기록 could not be clicked');
+  const closed = await openMenuOf('그림 연습 기록');
+  if (closed) return [...failures, 'tc_0865 confirm: ' + closed];
   expect(await click('.tw-task-menu-panel [role="menuitem"]', '삭제'), '삭제 is not in the open ⋯ menu');
   let r = await rail();
   expect(r.confirming && r.deletes.length === 0, `삭제 on a session with messages did not stop at 삭제 확인 (${JSON.stringify(r)})`);
   expect(await click('.tw-task-menu-panel [role="menuitem"]', '삭제 확인'), '삭제 확인 could not be clicked');
   // A second press while the host has not answered yet sends nothing more.
-  if (await openMenuOf('그림 연습 기록') && await click('.tw-task-menu-panel [role="menuitem"]', '삭제')) await click('.tw-task-menu-panel [role="menuitem"]', '삭제 확인');
+  if (!(await openMenuOf('그림 연습 기록')) && await click('.tw-task-menu-panel [role="menuitem"]', '삭제')) await click('.tw-task-menu-panel [role="menuitem"]', '삭제 확인');
   r = await rail();
   expect(r.deletes.length === 1 && r.deletes[0].id === 't2', `삭제 확인 posted ${JSON.stringify(r.deletes)}, want exactly one taskDelete of t2`);
   if (r.deletes.length) await hostDeletes(r.deletes[0], 't2');
@@ -263,7 +283,8 @@ async function tc_0865_cancel_keeps_three_sessions() {
   const failures = [];
   const expect = (ok, msg) => { if (!ok) failures.push('tc_0865 cancel: ' + msg); };
   await openPage('delete');
-  expect(await openMenuOf('그림 연습 기록'), 'the ⋯ menu of 그림 연습 기록 could not be clicked');
+  const closed = await openMenuOf('그림 연습 기록');
+  if (closed) return [...failures, 'tc_0865 cancel: ' + closed];
   expect(await click('.tw-task-menu-panel [role="menuitem"]', '삭제'), '삭제 is not in the open ⋯ menu');
   expect((await rail()).confirming, '삭제 on a session with messages did not ask first');
   expect(await click('.tw-task-menu-panel [role="menuitem"]', '취소'), '취소 could not be clicked');
@@ -273,6 +294,13 @@ async function tc_0865_cancel_keeps_three_sessions() {
   expect(r.count === 3 && r.titles.some((t) => t.includes('그림 연습 기록')), `최근 작업 shows ${r.count} sessions after 취소 (${JSON.stringify(r.titles)}), want 3`);
   return failures;
 }
+
+// The two ways TC-0865's menu can stay shut, each of which must fail with the evidence that names it.
+const CLOSED_MENUS = {
+  'a cover takes the click': [`document.body.insertAdjacentHTML('beforeend', '<div class="test-cover" style="position:fixed;inset:0;z-index:2147483647"></div>')`,
+    '"element":"div.test-cover","onTarget":false'],
+  'the toggle is disabled': [`document.querySelector('.tw-task-menu-toggle[aria-label="작업 메뉴: 빈 새 작업"]').disabled = true`, '"disabled":true,"expanded":"false"'],
+};
 
 const MUTANTS = {
   'the reason is not the description': `document.querySelector('.tw-task-menu-panel [aria-disabled]').removeAttribute('aria-describedby')`,
@@ -288,6 +316,11 @@ try {
     const caught = await classTask(js);
     if (caught.length === 0) failures.push(`self-test: "${label}" was not caught`);
     else console.log(`  self-test caught: ${label} (${caught.length}: ${caught[0]})`);
+  }
+  for (const [label, [js, evidence]] of Object.entries(CLOSED_MENUS)) {
+    const caught = await tc_0865_empty_task_deleted_without_confirm_leaves_two_sessions(js);
+    if (caught.length !== 1 || !caught[0].includes('did not open') || !caught[0].includes(evidence)) failures.push(`self-test: "${label}" was not reported with ${evidence}: ${JSON.stringify(caught)}`);
+    else console.log(`  self-test caught: ${label} (${caught[0]})`);
   }
   for (const test of [tc_0865_empty_task_deleted_without_confirm_leaves_two_sessions, tc_0865_task_with_messages_deleted_after_confirm_leaves_two_sessions, tc_0865_cancel_keeps_three_sessions]) {
     const caught = await test();
