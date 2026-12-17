@@ -72,7 +72,27 @@ that one, or a second failure stays red with sdkmanager's own exit status. The s
 CI builds the APKs first.
 This entrypoint builds only when those outputs are absent, and it builds before
 the emulator starts.
-Screenshots/logs go to `apps/studio-native/evidence/android/`. The detailed
+Screenshots/logs go to `apps/studio-native/evidence/android/`.
+
+**The one retry: a device that stopped compositing.** `android-emulator.py` reruns the
+instrumentation once on a freshly booted emulator when all three of these hold:
+- every failed test so far carries the lost-compositing snapshot (`UiSync$DeviceFocusLost`,
+  with the focused window `NOT_VISIBLE` at alpha 0);
+- the last five finished tests all failed that way;
+- the runner's own raw screencap is black above the bottom 5 % of rows, where the
+  navigation handle stays lit.
+
+When they hold:
+- It stops the running instrumentation instead of waiting out the timeout.
+- It reads the complete first-attempt log again and goes on only if that log still meets the
+  rule. The screencap takes up to 10 s, and a failure written in that time keeps the run red.
+- It moves the first attempt's files to `evidence/android/infra-retry-1/`.
+- It prints an `android infra retry` warning and records `infra_retry` in the bootstrap receipt.
+- It boots a new AVD.
+
+Never retried: a second loss, a failure with any other cause, fewer than five losses in a row, an instrumentation run that crashed or failed (`INSTRUMENTATION_FAILED`, or any end but the normal `stream` result with code -1), or a screen that is lit or unreadable. Each of these keeps the run red. Runs 45814588860 and 49941788468 lost the device this way.
+
+The detailed
 requirements and physical acceptance are in the [mobile roadmap](../../docs/requirements/mobile-growth-roadmap.md#native-voice-client-slice--3687).
 
 ## Build and evidence
