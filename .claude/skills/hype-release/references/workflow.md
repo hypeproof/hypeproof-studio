@@ -333,6 +333,7 @@ provider, simulator or release claim.
 This adapter uses the existing Studio native candidate gate and Apple workflow;
 Harness does not implement signing, provisioning or a second approval engine.
 Copy `examples/native-candidate.json` and replace its source/PR/change placeholders.
+Set `distributionAudience` to `external` for a build meant for App Store review (#786).
 There is no RC tag or desktop version in this candidate. The first supported target
 is Studio iOS, `studio-apple-testflight.yml`, `apple-native-preview`, ref `main`.
 The original v1 operation requires the exact app source to remain that ref's tip
@@ -459,6 +460,35 @@ reconcilable; no historical evidence is reinterpreted as v2.
   --operation ios-upload-1 --quote /tmp/native-quote.json --plan
 # Confirm this returned request and quote, then repeat without --plan.
 ```
+
+### Distribution audience (#786)
+
+The candidate's optional `distributionAudience` is `internal` (the default when
+absent) or `external`. Use `external` for a build meant for App Store review.
+An internal build is exported with `testFlightInternalTestingOnly`, and App Store
+Connect refuses to attach an `INTERNAL_ONLY` build to an App Store version.
+
+- An internal request carries no audience key, so its bytes and digest are those
+  recorded before #786. An external request adds `distributionAudience: external`.
+  The request digest, quote and run name bind it. The external candidate gets its own
+  state branch, apart from the same source's internal candidate. Any other value is
+  refused before account attribution or state access.
+- For `external`, preparation also requires the workflow to declare a string
+  `distribution_audience` input. Dispatch sends `distribution_audience=external`
+  only for external requests. Internal dispatch inputs are unchanged.
+- Harness does not decide whether external is allowed. The Studio gate
+  (`verify-native-candidate.py` `decide_distribution`) refuses external unless the
+  signed-in journey for the exact source is PASS. The run then fails before signing
+  and the operation stays UNKNOWN, like any failed run.
+- Reconciliation requires the `distribution` decision that Studio records in both
+  `native-release-gate.json` and `upload-receipt.json` (Studio #4114) to match the
+  request. The `audience` must be equal, `testflight_internal_only` must be true
+  exactly for internal, and the two records must be identical. Records without
+  `distribution` (Studio sources before #4114) are accepted only for internal
+  requests. A collected external package carries `provenance.distributionAudience`.
+- The receipt records the export choice, not Apple's result. Read the build's
+  `buildAudienceType` back from App Store Connect (expect `APP_STORE_ELIGIBLE`)
+  before attaching it to an App Store version.
 
 Upload, simulator journey, signed-in journey and physical-device acceptance are
 separate evidence boundaries. Native results explicitly retain `simulatorJourney`,
