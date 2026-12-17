@@ -20,13 +20,20 @@ final class NativeDeviceSignIn {
   }
  }
  static final class Cancel {
-  private boolean cancelled;
+  private boolean cancelled,woken;
   private Runnable disconnect;
+  private final java.util.List<Cancel> children=new java.util.ArrayList<>();
   synchronized boolean isCancelled(){return cancelled;}
   synchronized void bind(Runnable action) throws Exception {if(cancelled){action.run();throw new Exception("cancelled");}disconnect=action;}
   synchronized void unbind(){disconnect=null;}
-  synchronized void cancel(){cancelled=true;if(disconnect!=null)disconnect.run();notifyAll();}
-  synchronized void pause(long ms) throws Exception {if(cancelled)throw new Exception("cancelled");if(ms>0)wait(ms);if(cancelled || Thread.currentThread().isInterrupted())throw new Exception("cancelled");}
+  void cancel(){java.util.List<Cancel> reach;synchronized(this){cancelled=true;if(disconnect!=null)disconnect.run();notifyAll();reach=new java.util.ArrayList<>(children);}for(Cancel c:reach)c.cancel();}
+  /** Cancel for one request: this cancel reaches it, but its own cancel (a request deadline) stays local. */
+  Cancel child() throws Exception {Cancel c=new Cancel();synchronized(this){if(cancelled)throw new Exception("cancelled");children.add(c);}return c;}
+  synchronized void release(Cancel c){children.remove(c);}
+  /** Ends the current pause early, so a poll runs now (the app came back to the front). */
+  synchronized void wake(){woken=true;notifyAll();}
+  synchronized boolean woken(){boolean w=woken;woken=false;return w;}
+  synchronized void pause(long ms) throws Exception {if(cancelled)throw new Exception("cancelled");if(ms>0 && !woken)wait(ms);if(cancelled || Thread.currentThread().isInterrupted())throw new Exception("cancelled");}
  }
  record Reply(int status,Map<String,Object> body) {}
  record Challenge(String code,String url) {}
@@ -77,9 +84,15 @@ final class NativeDeviceSignIn {
    long end=clock.now()+expiry*1000L;live(cancel,clock.now(),end);challenge.accept(new Challenge(code,url));
    for(int polls=0;polls<200;polls++) {
     long next=Math.min(clock.now()+interval*1000L,end);
-    while(clock.now()<next){clock.pause(next-clock.now(),cancel);live(cancel,clock.now(),end);}
+    while(clock.now()<next){clock.pause(next-clock.now(),cancel);live(cancel,clock.now(),end);if(cancel.woken())break;}
     live(cancel,clock.now(),end);
-    Reply poll=transport.call("/auth/device/poll",Map.of("device_code",device),null,cancel);
+    // Android blocks a background app's network (APP_BACKGROUND, #4935) while the person
+    // approves in the browser, so a poll with no server answer is not a refusal: wait for the
+    // next interval until the code expires. A request deadline cancels only this attempt.
+    Reply poll;Cancel attempt=cancel.child();
+    try{poll=transport.call("/auth/device/poll",Map.of("device_code",device),null,attempt);}
+    catch(Exception noAnswer){live(cancel,clock.now(),end);continue;}
+    finally{cancel.release(attempt);}
     String error=poll.body().get("error") instanceof String?(String)poll.body().get("error"):"";
     if(poll.status()==429 && "slow_down".equals(error)){live(cancel,clock.now(),end);interval=Math.min(15,interval+1);continue;}
     if(poll.status()==202 && "pending".equals(poll.body().get("status"))){live(cancel,clock.now(),end);continue;}
