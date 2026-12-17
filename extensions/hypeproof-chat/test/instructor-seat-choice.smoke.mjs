@@ -34,6 +34,8 @@ import {
   removeAccountIssuer,
   requestInstructorIssuer,
   cancelPendingAccountIssuer,
+  dropMismatchedAccountIssuer,
+  ACCOUNT_ISSUER_ACCOUNT_KEY,
 } from "../src/instructorAccountIssuer.ts";
 import { ISSUER_TOKEN_KEY } from "../src/mintStudentTokenHelpers.ts";
 import { REHEARSAL_RETURN_KEY, ISSUER_REPLACE_BLOCKED } from "../src/rehearsalSeat.ts";
@@ -191,6 +193,7 @@ await t("S8 copy (chalk-po, #4936): the seat names and the sentences are the app
   assert.equal(OPEN_WHOAMI_UNREACHABLE_SENTENCE, "서버에 연결하지 못해 강사 모드를 열지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.");
   assert.equal(OPEN_WHOAMI_UNKNOWN_SENTENCE, "강사 모드를 열지 못했어요. 다시 시도해 주세요.");
   assert.equal(OPEN_CHALK_SENTENCE, "강사 화면을 켜지 못했어요. 다시 시도해 주세요.");
+  assert.equal(RETURN_BLOCKED_REHEARSAL_SENTENCE, "리허설 중에는 학생 모드로 돌아갈 수 없어요. 리허설을 끝낸 뒤 다시 눌러 주세요.");
 });
 
 await t("S9 learner header: an ordinary learner sees nothing; an account that went back to the learner seat sees 학생 모드 · 이용권", async () => {
@@ -392,6 +395,95 @@ await t("R4 학생 모드로 돌아가기 is refused during a rehearsal return, 
   assert.equal(returnToLearnerBlocked(true), RETURN_BLOCKED_REHEARSAL_SENTENCE);
   assert.equal(returnToLearnerBlocked(false), undefined);
 });
+
+// ── #4936 second review: a renewal in flight across an account change (Q1), the issuer bound to its account (Q2) ──
+
+await t("Q1 a renewal in flight at sign-out stores nothing: the slot and the records stay empty", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const l = lab(async () => { await gate; return json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }); });
+  const pending = requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC }, { kind: "background" });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: undefined }); // sign-out
+  release();
+  assert.equal((await pending).kind, "cancelled");
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined, "the slot stays empty");
+  assert.equal(w.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined);
+  assert.equal(w.m.get(ACCOUNT_ISSUER_HASH_KEY), undefined);
+  assert.equal(w.m.get(ACCOUNT_ISSUER_ACCOUNT_KEY), undefined);
+});
+
+await t("Q1 a renewal in flight when B signs in stores nothing for A", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const l = lab(async () => { await gate; return json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }); });
+  const pending = requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC }, { kind: "background" });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC_B });
+  release();
+  assert.equal((await pending).kind, "cancelled");
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
+  assert.equal(w.m.get(ACCOUNT_ISSUER_HASH_KEY), undefined);
+});
+
+// Negative control for Q1 (run by hand): without the cancel call at the start of the change, the two tests above go red.
+
+await t("Q2 the issuer record holds the account id (a plain id), and never an email or a token", async () => {
+  const w = world();
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal((await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC })).kind, "issued");
+  assert.equal(w.m.get(ACCOUNT_ISSUER_ACCOUNT_KEY), ACC);
+  assert.equal(JSON.stringify([...w.m.entries()].filter(([k]) => k !== ISSUER_TOKEN_KEY)).includes(ISSUER), false);
+});
+
+await t("Q2 the account changed while the app was closed: no whoami, the issuer is removed, the learner seat shows", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
+  let whoami = 0;
+  const removed = await dropMismatchedAccountIssuer(w.secrets, ACC_B);
+  assert.equal(removed, true);
+  const seat = await resolveInstructorSeat(
+    { studentToken: PASS_B, studentProfileStatus: "ok", choice: "instructor", rehearsalHeld: false, issuer: removed ? undefined : w.m.get(ISSUER_TOKEN_KEY) },
+    { whoami: async () => { whoami++; return { ok: true, status: "ok" }; }, renew: async () => undefined, setChoice: async () => {}, dropIssuer: async () => {} },
+  );
+  assert.equal(whoami, 0, "no whoami for another account's issuer");
+  assert.equal(seat.panelMode, "student");
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
+await t("Q2 no signed-in account: the stored issuer is removed before any whoami", async () => {
+  const w = world();
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, undefined), true);
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
+await t("Q2 the same account keeps its issuer (and whoami still runs for it)", async () => {
+  const w = world();
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, ACC), false);
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), ISSUER);
+});
+
+await t("Q2 a hand-typed issuer (no matching hash) is left alone, whatever the account", async () => {
+  const w = world({ [ISSUER_TOKEN_KEY]: TYPED });
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, ACC_B), false);
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, undefined), false);
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), TYPED);
+});
+
+await t("Q2 an older record without an account id is removed (one time, after the upgrade)", async () => {
+  const w = world({ [ISSUER_TOKEN_KEY]: ISSUER, [ACCOUNT_ISSUER_HASH_KEY]: sha(ISSUER), [ACCOUNT_ISSUER_EXP_KEY]: String(NOW + 9e6) });
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, ACC), true);
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
+// Negative control for Q2 (run by hand): without the account comparison, the 'another account' and 'no account' tests go red.
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

@@ -4,7 +4,7 @@
 // signs out. Pure: no vscode import. The host passes the memento (globalState) and the secret store.
 import type { WhoamiStatus } from "./instructorMode.ts";
 import { decideMode, type PanelMode, type StudentProfileStatus } from "./modeDecision.ts";
-import { removeAccountIssuer } from "./instructorAccountIssuer.ts";
+import { removeAccountIssuer, cancelPendingAccountIssuer } from "./instructorAccountIssuer.ts";
 import type { SeatSecrets } from "./rehearsalSeat.ts";
 
 export const SEAT_CHOICE_KEY = "hypeproofChat.instructorSeatChoice.v1";
@@ -57,6 +57,8 @@ export async function reconcileSeatAccount(input: {
   const previous = input.memento.get<string | null>(SEAT_ACCOUNT_KEY) ?? null;
   const current = input.currentAccountId ?? null;
   if (previous === current) return false;
+  // A silent renewal still in flight belongs to the previous account: it stores nothing when it finishes.
+  cancelPendingAccountIssuer();
   await input.memento.update(SEAT_ACCOUNT_KEY, current);
   await writeSeatChoice(input.memento, undefined, undefined);
   await removeAccountIssuer(input.secrets);
@@ -67,8 +69,8 @@ export async function reconcileSeatAccount(input: {
 export const SEAT_HEADER_INSTRUCTOR = "강사 모드";
 export const SEAT_HEADER_LEARNER = "학생 모드 · 이용권";
 export const RETURN_TO_LEARNER_SENTENCE = "학생 모드로 돌아왔어요.";
-// Shown instead of 학생 모드로 돌아가기 during a rehearsal. Proposed wording, for review in the PR.
-export const RETURN_BLOCKED_REHEARSAL_SENTENCE = "리허설을 끝낸 뒤에 학생 모드로 돌아가세요.";
+// Shown instead of 학생 모드로 돌아가기 during a rehearsal (chalk-po wording).
+export const RETURN_BLOCKED_REHEARSAL_SENTENCE = "리허설 중에는 학생 모드로 돌아갈 수 없어요. 리허설을 끝낸 뒤 다시 눌러 주세요.";
 
 /** The return is refused while a rehearsal return is held; otherwise it may go ahead (undefined). */
 export function returnToLearnerBlocked(rehearsalHeld: boolean): string | undefined {

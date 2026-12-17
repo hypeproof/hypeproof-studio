@@ -19,6 +19,8 @@ export const ACCOUNT_ISSUER_HASH_KEY = "hypeproofChat.instructorAccountIssuer.sh
 /** Time of the last manual press and of the last background renewal request. Separate keys, so one never limits the other. */
 export const ACCOUNT_ISSUER_MANUAL_KEY = "hypeproofChat.instructorAccountIssuer.manualAt.v1";
 export const ACCOUNT_ISSUER_BACKGROUND_KEY = "hypeproofChat.instructorAccountIssuer.backgroundAt.v1";
+/** The account id (a plain id, never an email or a token) the stored issuer was issued to. */
+export const ACCOUNT_ISSUER_ACCOUNT_KEY = "hypeproofChat.instructorAccountIssuer.accountId.v1";
 
 export const OPEN_SIGNED_OUT_SENTENCE = "먼저 Google 계정으로 로그인해 주세요.";
 export const OPEN_SESSION_ENDED_SENTENCE = "이 기기의 로그인이 끝났어요. Google로 다시 로그인해 주세요.";
@@ -44,6 +46,8 @@ export interface InstructorIssuerDeps {
   now?: () => number;
   /** A one-sentence notice for the user. Never a token. */
   notify: (message: string) => void;
+  /** The signed-in account id (view().account.id), recorded with the issuer. Undefined when no account is signed in. */
+  accountId?(): string | undefined;
 }
 
 export type InstructorIssuerOutcome =
@@ -88,6 +92,23 @@ export async function accountIssuerStored(secrets: SeatSecrets): Promise<boolean
 export async function clearAccountIssuerRecord(secrets: SeatSecrets): Promise<void> {
   await secrets.delete(ACCOUNT_ISSUER_EXP_KEY);
   await secrets.delete(ACCOUNT_ISSUER_HASH_KEY);
+  await secrets.delete(ACCOUNT_ISSUER_ACCOUNT_KEY);
+}
+
+/**
+ * #4936 review — the account-stored issuer is used only by the account it was issued to. When the slot still holds the
+ * stored issuer (hash match) but the signed-in account differs, or no account is signed in, or the record has no account
+ * id (an older record), the issuer is removed before any whoami. An issuer typed by hand (hash mismatch) is left alone.
+ * Returns whether an issuer was removed.
+ */
+export async function dropMismatchedAccountIssuer(secrets: SeatSecrets, currentAccountId: string | undefined): Promise<boolean> {
+  const recordHash = await secrets.get(ACCOUNT_ISSUER_HASH_KEY);
+  const slot = await secrets.get(ISSUER_TOKEN_KEY);
+  if (!slot || !recordHash || sha256Hex(slot) !== recordHash) return false;
+  const recordAccount = await secrets.get(ACCOUNT_ISSUER_ACCOUNT_KEY);
+  if (currentAccountId !== undefined && recordAccount !== undefined && recordAccount === currentAccountId) return false;
+  await removeAccountIssuer(secrets);
+  return true;
 }
 
 /**
@@ -189,6 +210,8 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
   const expiresAt = expiryMs(parsed.exp);
   await deps.secrets.store(ACCOUNT_ISSUER_EXP_KEY, String(expiresAt));
   await deps.secrets.store(ACCOUNT_ISSUER_HASH_KEY, sha256Hex(parsed.token));
+  const accountId = deps.accountId?.();
+  if (accountId !== undefined) await deps.secrets.store(ACCOUNT_ISSUER_ACCOUNT_KEY, accountId);
   return { kind: "issued", expiresAt };
 }
 

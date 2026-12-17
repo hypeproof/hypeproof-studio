@@ -513,6 +513,7 @@ export async function activate(context: vscode.ExtensionContext) {
     accountToken: () => accounts.accessToken(),
     labSite: accountSite,
     notify: (message) => { void vscode.window.showErrorMessage(message); },
+    accountId: () => (accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined),
   } : undefined;
   // #4934 — a sign-out, or another account signing in, clears the seat choice and the account-stored issuer. The first
   // read at startup (signed out before the session is restored) is not a sign-out.

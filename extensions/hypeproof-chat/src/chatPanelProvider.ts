@@ -155,6 +155,7 @@ import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklis
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
+import { dropMismatchedAccountIssuer } from "./instructorAccountIssuer";
 import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, resolveInstructorSeat, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
@@ -12919,12 +12920,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // issuer in the slot, a held rehearsal return, and one silent renewal for a rejected issuer.
     const rehearsalHeld = await returnHeld(this.context.secrets);
     const accountId = this.accountIdSource?.();
+    // #4936 review — an account-stored issuer of another account (or with no account signed in) is removed before any whoami.
+    const issuerDropped = await dropMismatchedAccountIssuer(this.context.secrets, accountId);
     const outcome = await resolveInstructorSeat({
       studentToken: token ?? undefined,
       studentProfileStatus,
       choice: readSeatChoice(this.context.globalState, accountId),
       rehearsalHeld,
-      issuer: issuerToken,
+      issuer: issuerDropped ? undefined : issuerToken,
     }, {
       whoami: async (issuer) => {
         const ok = await this._instructorMode.checkInstructorMode(issuer, proxyUrl);
