@@ -10606,3 +10606,22 @@ original approval/key; existing verified issue and board/association states rema
 separate. Only current operators may associate the published issue with an
 internal request. Implementation evidence and installed-device acceptance are
 tracked separately; see MTR-37–39 in the mobile growth roadmap.
+
+
+## Android browser sign-in survives the background network block (#4935)
+
+ST-REQ-NATIVE-MOBILE: on Android, browser sign-in completes when the person
+approves while the app is behind the browser, including when they approve before
+returning to the app. Android blocks a background app's network
+(`APP_BACKGROUND`, measured on API 37), so a poll that gets no HTTP answer (DNS,
+connect, timeout or I/O before the status line) is not a refusal: the app keeps
+polling at the server's interval until the code expires. A request deadline ends
+only that poll. Returning to the app polls at once. Any received HTTP status
+other than pending or slow_down, including an HTML error page, and any reply that
+fails validation still ends sign-in on that poll, as does expiry. The Service
+sign-in contract is unchanged. Evidence: `NativeDeviceSignInTest`,
+`DeviceSignInHttpTest` (real HTTP: 403 and 502 HTML and a malformed 200 end
+sign-in on the first poll; connection refused, a held poll past its deadline and
+an unresolvable host are retried) and the
+`QuestionJourneyTest#approvalWhileBehindTheBrowserCompletesWhenTheAppReturns`
+emulator journey.

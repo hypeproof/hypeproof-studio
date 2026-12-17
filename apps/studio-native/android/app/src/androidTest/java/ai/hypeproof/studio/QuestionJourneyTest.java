@@ -265,6 +265,54 @@ public class QuestionJourneyTest {
         var sends=loginTransport(false);ReflectionStorage store=new ReflectionStorage(context);store.saveGuestDraft("로그인 뒤에도 내가 보낼 글");app=ActivityScenario.launch(QuestionActivity.class);approveLogin();
         onView(withContentDescription("질문 대화 입력")).check(matches(withText("로그인 뒤에도 내가 보낼 글")));assertEquals("",store.loadGuestDraft());assertEquals("로그인 뒤에도 내가 보낼 글",store.load("test-account").draft);assertNull(store.load("test-account").request);assertEquals(0,sends.get());
     }
+    /**
+     * #4935. Behind the browser, Android blocks the app's network (APP_BACKGROUND), so each poll
+     * fails at DNS. The person approves during that time; sign-in must finish once the app returns.
+     * The fixture fails polls only while the Activity is stopped; the 15 s interval shows the return polls at once.
+     */
+    @Test public void approvalWhileBehindTheBrowserCompletesWhenTheAppReturns()throws Exception{
+        java.util.concurrent.atomic.AtomicBoolean behind=new java.util.concurrent.atomic.AtomicBoolean(),approved=new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger blocked=new java.util.concurrent.atomic.AtomicInteger();java.util.concurrent.atomic.AtomicLong answeredAt=new java.util.concurrent.atomic.AtomicLong();
+        QuestionActivity.testTransport=(path,body,bearer,cancel)->{
+            NativeDeviceSignIn.Reply accountRead=SignedInReadFixture.read(path,body,bearer,"test-account","test-session");
+            if(accountRead!=null)return accountRead;
+            if(path.equals("/auth/device/start"))return new NativeDeviceSignIn.Reply(200,Map.of("device_code","a".repeat(64),"user_code","ABCD-EFGH","verification_uri","https://hypeproof-ai.xyz/studio/connect","verification_uri_complete","https://hypeproof-ai.xyz/studio/connect?code=ABCD-EFGH","expires_in",120,"interval",15));
+            if(path.equals("/auth/device/poll")){
+                // What DeviceSignInHttp throws when the OS blocks the request before any HTTP answer.
+                if(behind.get()){blocked.incrementAndGet();throw new NativeDeviceSignIn.NoResponse(new java.net.UnknownHostException("Unable to resolve host \"api.hypeproof-ai.xyz\": No address associated with hostname"));}
+                if(!approved.get())return new NativeDeviceSignIn.Reply(202,Map.of("status","pending"));
+                answeredAt.compareAndSet(0,android.os.SystemClock.elapsedRealtime());
+                return new NativeDeviceSignIn.Reply(200,Map.of("access_token","synthetic-access","refresh_token","synthetic-refresh","account_id","test-account","session_id","test-session","expires_in",3600));
+            }
+            if(path.equals("/auth/logout"))return new NativeDeviceSignIn.Reply(200,Map.of());
+            assertTrue("unexpected fixture route: "+path,path.equals("/me/reflection"));
+            return new NativeDeviceSignIn.Reply(200,Map.of("state",new JSONObject().put("id","personal-reflection").put("revision",0).put("messages",new JSONArray()).put("turn",JSONObject.NULL).put("has_earlier",false),"opening",ReflectionState.OPENING,"hint",ReflectionState.HINT));
+        };
+        ReflectionStorage store=new ReflectionStorage(context);app=ActivityScenario.launch(QuestionActivity.class);
+        androidx.test.espresso.intent.Intents.init();
+        try{
+            androidx.test.espresso.intent.Intents.intending(androidx.test.espresso.intent.matcher.IntentMatchers.hasAction(android.content.Intent.ACTION_VIEW)).respondWith(new android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED,null));
+            onView(withText("로그인")).perform(click());onView(withText("동의하고 로그인")).perform(click());drain();
+            behind.set(true);app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
+            for(int i=0;i<250&&blocked.get()==0;i++)Thread.sleep(100);
+            assertTrue("a poll ran while the app was behind the browser",blocked.get()>0);
+            approved.set(true);Thread.sleep(500);
+            // Wait on the model, not the file: login saves account.bin and only then sets credentials,
+            // both on the main thread, so a file read here could meet a half-written AtomicFile.
+            assertNull("no account before the app returns",signedIn());
+            behind.set(false);long returned=android.os.SystemClock.elapsedRealtime();app.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+            for(int i=0;i<100&&signedIn()==null;i++)Thread.sleep(100);
+            assertNotNull("signed in after returning (sign-in ended while the app was behind the browser)",signedIn());
+            NativeDeviceSignIn.Credentials saved=store.loadCredentials();assertNotNull("saved before the model was signed in",saved);assertEquals("test-account",saved.account());
+            assertTrue("polled on return, not after the 15 s interval: "+(answeredAt.get()-returned)+" ms",answeredAt.get()-returned<5000);
+            drain();onView(withText("로그인을 완료하지 못했어요. 다시 연결할 수 있어요.")).check(doesNotExist());onView(withText("보내기")).check(matches(isDisplayed()));
+        }finally{androidx.test.espresso.intent.Intents.release();}
+    }
+    private NativeDeviceSignIn.Credentials signedIn(){
+        java.util.concurrent.atomic.AtomicReference<NativeDeviceSignIn.Credentials> held=new java.util.concurrent.atomic.AtomicReference<>();
+        app.onActivity(a->{try{var field=QuestionActivity.class.getDeclaredField("model");field.setAccessible(true);held.set(((ReflectionModel)field.get(a)).credentials);}catch(Exception e){throw new AssertionError(e);}});
+        return held.get();
+    }
     private void captureGuestRestore(String phase,android.view.View target,ReflectionStorage store)throws Exception{
         JSONObject observation=new JSONObject().put("phase",phase).put("elapsed_ms",android.os.SystemClock.elapsedRealtime());
         app.onActivity(a->{try{ReflectionModel model=questionModel(a);observation.put("busy",model.busy).put("draft",model.draft).put("guest_draft",model.guestDraft)

@@ -130,6 +130,8 @@ final class ReflectionModel {
         });
     }
     void cancelLogin(){if(signing){invalidate();error="로그인을 멈췄어요.";changed.run();}}
+    /** The app is back in front: poll now instead of after the rest of the interval (#4935). */
+    void resumeLogin(){if(signing&&cancel!=null)cancel.wake();}
     private void revoke(NativeDeviceSignIn.Credentials c){java.util.concurrent.CompletableFuture.runAsync(()->auth.logout(c.bearer()));}
     void logout(){
         if(state!=null&&!draft.equals(state.draft)&&!save(next->{})){changed.run();return;}

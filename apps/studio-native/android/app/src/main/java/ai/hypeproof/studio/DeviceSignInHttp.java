@@ -54,8 +54,9 @@ final class DeviceSignInHttp implements NativeDeviceSignIn.Transport {
   boolean cardWrite=path.equals("/me/question-triggers")||path.matches("/me/cards/[a-z][a-z0-9:.-]{1,63}/(?:shown|answer|skip)")||path.matches("/me/approval-inbox/[A-Za-z0-9._:-]{1,128}/decisions");
   if((cardRead||cardWrite)&&(bearer==null||(path.contains("/../")||path.endsWith("/..")||path.contains("/./")||path.endsWith("/."))||cardRead!=(body==null)))throw new Exception("invalid_route");
   if(!Set.of("/auth/device/start","/auth/device/poll","/me","/auth/logout","/auth/refresh","/me/reflection","/me/reflection/turns").contains(path) && !path.matches("/me/reflection/turns/[A-Za-z0-9._:-]{1,120}/(?:abandon|cancel)")&&!cardRead&&!cardWrite&&!experience&&!push&&!tendencies&&!memory)throw new Exception("invalid_route");
-  HttpURLConnection c=(HttpURLConnection)new URL(target.service+path).openConnection();
+  HttpURLConnection c=(HttpURLConnection)new URL(target.service+path).openConnection();boolean answered=false;
   try (NativeHttpDeadline deadline=new NativeHttpDeadline(cancel,deadlines,Math.min(timeoutMillis,path.equals("/me/reflection/turns")?90000:deletion?60000:12000))) {
+   try {
    cancel.bind(c::disconnect);c.setInstanceFollowRedirects(false);c.setConnectTimeout(Math.min(10000,deadline.remaining()));c.setReadTimeout(deadline.remaining());
    c.setRequestMethod(method);c.setRequestProperty("Accept","application/json");
    if(bearer!=null)c.setRequestProperty("Authorization","Bearer "+bearer);
@@ -63,7 +64,7 @@ final class DeviceSignInHttp implements NativeDeviceSignIn.Transport {
    if(body!=null){JSONObject payload=new JSONObject(body);if(path.equals("/me/reflection/turns"))payload.put("revision",Long.parseLong(body.get("revision")));if(path.equals("/me/question-triggers"))payload.put("source_revision",Long.parseLong(body.get("source_revision")));if(path.equals("/me/product-events/consent")){if(!Set.of("true","false").contains(body.get("granted")))throw new Exception("invalid_consent");payload.put("granted",Boolean.parseBoolean(body.get("granted")));}if(path.equals("/me/product-events"))payload.put("events",new org.json.JSONArray(body.get("events")));if(memory)payload.put("enabled",Boolean.parseBoolean(body.get("enabled")));byte[] bytes=payload.toString().getBytes(StandardCharsets.UTF_8);c.setDoOutput(true);c.setFixedLengthStreamingMode(bytes.length);c.setRequestProperty("Content-Type","application/json");try(var out=c.getOutputStream()){out.write(bytes);}}
    if(cancel.isCancelled())throw new Exception("cancelled");
    c.setReadTimeout(deadline.remaining());
-   int status=c.getResponseCode();String type=c.getHeaderField("Content-Type");
+   int status=c.getResponseCode();answered=true;String type=c.getHeaderField("Content-Type");
    if(type==null || !type.toLowerCase(java.util.Locale.ROOT).matches("application/json(?:;.*)?") || c.getContentLengthLong()>4194304)throw new Exception("invalid_response");
    ByteArrayOutputStream out=new ByteArrayOutputStream();
    try(InputStream in=status>=400?c.getErrorStream():c.getInputStream()){
@@ -86,6 +87,12 @@ final class DeviceSignInHttp implements NativeDeviceSignIn.Transport {
    if(push)for(String k:Set.of("schema","id","generation","active","recorded","evidence_kind"))if(v.has(k))fields.put(k,v.get(k));
    // Keep only the current account/card protocol fields; arbitrary server fields stay out of UI.
    deadline.remaining();return new NativeDeviceSignIn.Reply(status,fields);
+   } catch(Exception e) {
+    // No HTTP answer (DNS, connect, timeout or I/O before the status line) or this request's own
+    // deadline: the caller may retry. A received status or an invalid reply stays as thrown.
+    if((!answered && e instanceof java.io.IOException) || deadline.expired())throw new NativeDeviceSignIn.NoResponse(e);
+    throw e;
+   }
   } finally {cancel.unbind();c.disconnect();}
  }
 }
