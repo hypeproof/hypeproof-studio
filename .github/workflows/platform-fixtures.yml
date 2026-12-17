@@ -76,11 +76,13 @@ jobs:
         run: |
           set -euo pipefail
           run=false
-          if ! git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"; then
+          if ! git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"; then
             echo "::warning::changed files unknown; running the fixtures"
             run=true
           else
-            while IFS= read -r f || [[ -n "$f" ]]; do
+            # -z: NUL-separated and unquoted. Without it git quotes a non-ASCII path ("extensions/...\354...")
+            # and no case pattern below matches it, so the suite would skip.
+            while IFS= read -r -d '' f; do
               case "$f" in
                 extensions/hypeproof-chat/*|scripts/*|test/service-integration/*|package.json|package-lock.json|\
                 dependencies.yaml|config/dependencies.yaml|.github/workflows/platform-fixtures.yml)

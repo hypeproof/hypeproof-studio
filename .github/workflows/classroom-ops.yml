@@ -44,11 +44,13 @@ jobs:
         run: |
           set -euo pipefail
           classroom=false; start_page=false; dental=false
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"; then
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"; then
             echo "::warning::changed files unknown; running every suite"
             classroom=true; start_page=true; dental=true
           else
-            while IFS= read -r f || [[ -n "$f" ]]; do
+            # -z: NUL-separated and unquoted. Without it git quotes a non-ASCII path ("extensions/...\354...")
+            # and no case pattern below matches it, so the suite would skip.
+            while IFS= read -r -d '' f; do
               case "$f" in
                 .github/workflows/classroom-ops.yml) classroom=true; start_page=true; dental=true ;;
               esac
