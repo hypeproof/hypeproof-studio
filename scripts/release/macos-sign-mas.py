@@ -23,6 +23,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +35,9 @@ SCHEMA = "hps-macos-mas-signing/v1"
 SANDBOX = "com.apple.security.app-sandbox"
 # The files the signer itself writes into the app, before the first signature.
 WRITTEN = ("Contents/Info.plist", "Contents/embedded.provisionprofile")
+# What a root-owned install needs so that every user can read the app (Apple 90255): a+r on a file or symlink, a+rx on
+# a directory. Others alone are not enough (studio-mas-build 49960051602: 0604 was refused).
+FILE_BITS, DIRECTORY_BITS = 0o444, 0o555
 
 _spec = importlib.util.spec_from_file_location("macos_sign", Path(__file__).with_name("macos-sign.py"))
 _direct = importlib.util.module_from_spec(_spec)
@@ -146,10 +150,10 @@ def check_tree(app):
       here (G1 g189), so it is a refusal, never a skip.
     - A symlink that is absolute or resolves outside the app: once installed it points elsewhere, and reading or
       writing through it would touch a file outside the app.
-    - A file other users cannot read, or a directory they cannot list: the package installs as root, so such a path is
-      unreadable to the user who runs the app, and Apple refuses the package (error 90255, studio-mas-build
-      49939115536). mas-prepare.py widens the read bits; the signer only checks, before anything else and again
-      before packaging.
+    - A file not every user can read, or a directory not every user can list: the package installs as root, so such
+      a path is unreadable to the user who runs the app, and Apple refuses the package (error 90255, studio-mas-build
+      49939115536 at 0600 and 49960051602 at 0604). mas-prepare.py widens the read bits; the signer only checks,
+      before anything else and again before packaging. check_package then reads the same rule back from the package.
     """
     def fail(error):
         raise SigningError(f"cannot list {error.filename}: {error.strerror}")
@@ -169,9 +173,9 @@ def check_tree(app):
             if os.path.isabs(target) or not inside:
                 raise SigningError(f"symlink leaves the app: {path.relative_to(app.parent)}")
             continue
-        needed = stat.S_IROTH | stat.S_IXOTH if stat.S_ISDIR(mode) else stat.S_IROTH
+        needed = DIRECTORY_BITS if stat.S_ISDIR(mode) else FILE_BITS
         if mode & needed != needed:
-            raise SigningError(f"not readable by other users, so root-only once installed (Apple 90255): "
+            raise SigningError(f"not readable by every user, so root-only once installed (Apple 90255): "
                                f"{path.relative_to(app.parent)} ({oct(stat.S_IMODE(mode))})")
 
 
@@ -319,7 +323,46 @@ def package(app, output, args, installer):
     signature = run("pkgutil", "--check-signature", pkg)
     if installer not in signature or f"({args.team_id})" not in signature:
         raise SigningError("package signature does not show the installer identity")
-    return pkg
+    return pkg, check_package(pkg)
+
+
+def check_package(pkg):
+    """Read the modes the package itself records, and refuse an entry not every user could read once installed.
+
+    check_tree reads the app; this reads what productbuild wrote, which is what the installer applies and what Apple
+    checks. In studio-mas-build 49960051602 the app passed an o+r check, the package recorded package.json as 0604,
+    and Apple refused it (90255) after the run had signed everything. pkgutil --expand gives each component's Bom, and
+    `lsbom -p mugf` lists its mode, uid, gid and path. A file or symlink needs a+r and a directory a+rx. The only
+    exemption is the payload root ".", which productbuild records with mode 0 (so does Apple DTS's reference listing
+    in developer forums thread 788895); a "." with any other mode is held to the directory rule. A line that does not
+    parse, or a package without a Bom entry, is a refusal. Returns the number of entries checked.
+    """
+    checked, unreadable = 0, []
+    with tempfile.TemporaryDirectory(prefix="hps-mas-package-") as scratch:
+        expanded = Path(scratch) / "expanded"
+        run("pkgutil", "--expand", pkg, expanded, timeout=900)
+        boms = sorted(expanded.glob("*.pkg/Bom"))
+        if not boms:
+            raise SigningError("the package has no component Bom to check")
+        for bom in boms:
+            for line in run("lsbom", "-p", "mugf", bom).splitlines():
+                fields = line.split("\t", 3)
+                if len(fields) != 4 or not re.fullmatch(r"[0-7]+", fields[0]):
+                    raise SigningError(f"cannot read a Bom line of {bom.parent.name}: {line[:200]!r}")
+                mode, path = int(fields[0], 8), fields[3]
+                checked += 1
+                if path == "." and mode == 0:
+                    continue
+                needed = DIRECTORY_BITS if stat.S_ISDIR(mode) else FILE_BITS
+                if mode & needed != needed:
+                    unreadable.append(f"{bom.parent.name}:{path} ({oct(mode)})")
+    if not checked:
+        raise SigningError("the package's Bom lists no entries")
+    if unreadable:
+        more = f" and {len(unreadable) - 20} more" if len(unreadable) > 20 else ""
+        raise SigningError("package entries not readable by every user, so root-only once installed (Apple 90255): "
+                           + ", ".join(unreadable[:20]) + more)
+    return checked
 
 
 def provenance():
@@ -382,7 +425,7 @@ def release(args):
         verify(app, objects, args, kind, policies)
         # codesign writes files too (_CodeSignature); check again what productbuild will package.
         check_tree(app)
-        pkg = None if args.development else package(app, output, args, installer)
+        pkg, entries = (None, None) if args.development else package(app, output, args, installer)
     receipt = {
         "schema": SCHEMA, "repository": "hypeproof/hypeproof-studio", "platform": "darwin-arm64-mas",
         "mode": "development" if args.development else "app-store",
@@ -401,7 +444,7 @@ def release(args):
         "signed_by_their_bundle": sorted(str(p.relative_to(app)) for p in bundle_executables(app, objects)),
         "app_tree_sha256": tree_hash(app),
         "verification": {"codesign": True, "sandbox_every_executable": True,
-                         "package_signature": pkg is not None},
+                         "package_signature": pkg is not None, "package_entries_readable": entries},
         "artifact": None if pkg is None else {"name": pkg.name, "sha256": sha256(pkg),
                                               "bytes": pkg.stat().st_size},
     }

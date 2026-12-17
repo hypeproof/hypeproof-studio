@@ -4,7 +4,8 @@
 The mocked codesign in test_macos_sign_mas.py hid two real-signing defects: entitlements read back with codesign's
 stderr line (studio-mas-build 49850054332 attempt 3), and an app executable that carried its bundle's signature, not
 the file it was signed with alone (49929560182), and seals written 0600 under the store lane's umask
-(49948415598). This test builds a tiny app (a main executable, one helper app with
+(49948415598). The package check reads a real productbuild package's Bom with the real pkgutil and lsbom, because the
+mocked tools cannot show what productbuild records (49960051602). This test builds a tiny app (a main executable, one helper app with
 no CFBundleExecutable like the real Electron helpers, one dylib and one standalone executable), runs sign_objects and
 verify with the real tools, and reads every object's entitlements back with codesign itself.
 
@@ -13,8 +14,8 @@ Ad-hoc signatures carry no certificate, so only the Authority and TeamIdentifier
 read-back, the exact comparison and `codesign --verify --deep --strict` are real. NOT evidence of an Apple-signed
 package, App Store validation or a sandboxed launch.
 
-macOS only. HPS_REQUIRE_REAL_CODESIGN=1 (the studio-mas-build prepare job sets it) makes a missing macOS, codesign or C
-compiler an error instead of a skip.
+macOS only. HPS_REQUIRE_REAL_CODESIGN=1 (the studio-mas-build prepare job sets it) makes a missing macOS, codesign, C
+compiler, productbuild, pkgutil or lsbom an error instead of a skip.
 """
 import argparse
 import importlib.util
@@ -49,7 +50,8 @@ class RealCodesign(unittest.TestCase):
     def setUpClass(cls):
         cls.cc = shutil.which("cc")
         missing = [name for name, ok in (("macOS", sys.platform == "darwin"), (str(CODESIGN), CODESIGN.exists()),
-                                         ("cc", cls.cc is not None)) if not ok]
+                                         ("cc", cls.cc is not None), *((tool, shutil.which(tool) is not None)
+                                         for tool in ("productbuild", "pkgutil", "lsbom"))) if not ok]
         if missing:
             if os.environ.get("HPS_REQUIRE_REAL_CODESIGN") == "1":
                 raise AssertionError(f"the real-codesign check is required here, but this host lacks {missing}")
@@ -90,8 +92,8 @@ class RealCodesign(unittest.TestCase):
         self.signed = []
         real_run = mas.run
 
-        def run(*command):
-            output = real_run(*command)
+        def run(*command, **options):
+            output = real_run(*command, **options)
             words = [str(word) for word in command]
             if words[:1] == ["codesign"] and "--sign" in words:
                 self.signed.append(Path(words[-1]))
@@ -146,6 +148,27 @@ class RealCodesign(unittest.TestCase):
                 mas.check_tree(self.app)
         finally:
             os.umask(previous)
+
+    # studio-mas-build 49960051602: the package recorded package.json as 0604, readable by others but not the group of
+    # a root:wheel install, and Apple refused it (90255). check_package reads the real tools' Bom: the 0604 file is
+    # refused by name, and the same app with the file at 0644 (the control) passes, its "." root at mode 0 included.
+    def test_the_package_check_reads_the_modes_a_real_productbuild_records(self):
+        manifest = self.app / "Contents/Resources/app/package.json"
+        manifest.write_text("{}")
+        self.sign_and_verify()
+        for mode in (0o604, 0o644):
+            with self.subTest(mode=oct(mode)):
+                manifest.chmod(mode)
+                pkg = self.root / f"fixture-{mode:o}.pkg"
+                subprocess.run(["productbuild", "--component", str(self.app), "/Applications", str(pkg)],
+                               check=True, capture_output=True, timeout=300)
+                if mode == 0o604:
+                    with self.assertRaisesRegex(mas.SigningError, r"Apple 90255\): [^ ]+\.pkg:\./Fixture\.app/Contents/"
+                                                                  r"Resources/app/package\.json \(0o100604\)$"):
+                        mas.check_package(pkg)
+                else:
+                    # Every directory, file and symlink of the fixture, plus the payload root.
+                    self.assertEqual(mas.check_package(pkg), 1 + sum(1 for _ in self.app.rglob("*")) + 1)
 
     def test_a_real_signature_that_differs_from_its_file_is_refused(self):
         objects = mas.code_objects(self.app)
