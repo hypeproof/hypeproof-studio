@@ -24,6 +24,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote
+from xml.etree import ElementTree
 from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -143,6 +145,18 @@ def check_bundle(app, args):
     return info
 
 
+def app_paths(app):
+    """The app and every path below it, without following a link; a directory the walk cannot list is a refusal."""
+    def fail(error):
+        raise SigningError(f"cannot list {error.filename}: {error.strerror}")
+
+    paths = [app]
+    for folder, dirs, files in os.walk(app, onerror=fail):
+        dirs.sort()
+        paths += [Path(folder) / name for name in sorted(dirs + files)]
+    return paths
+
+
 def check_tree(app):
     """Walk the whole app without following a link, and refuse what the package must not hold.
 
@@ -155,14 +169,7 @@ def check_tree(app):
       49939115536 at 0600 and 49960051602 at 0604). mas-prepare.py widens the read bits; the signer only checks,
       before anything else and again before packaging. check_package then reads the same rule back from the package.
     """
-    def fail(error):
-        raise SigningError(f"cannot list {error.filename}: {error.strerror}")
-
-    paths = [app]
-    for folder, dirs, files in os.walk(app, onerror=fail):
-        dirs.sort()
-        paths += [Path(folder) / name for name in sorted(dirs + files)]
-    for path in paths:
+    for path in app_paths(app):
         mode = path.lstat().st_mode
         if stat.S_ISLNK(mode):
             target = os.readlink(path)
@@ -323,46 +330,96 @@ def package(app, output, args, installer):
     signature = run("pkgutil", "--check-signature", pkg)
     if installer not in signature or f"({args.team_id})" not in signature:
         raise SigningError("package signature does not show the installer identity")
-    return pkg, check_package(pkg)
+    return pkg, check_package(pkg, app)
 
 
-def check_package(pkg):
-    """Read the modes the package itself records, and refuse an entry not every user could read once installed.
+# One row of `lsbom -p mugf`: octal mode (type bits included), numeric uid and gid, and a nonempty path.
+BOM_ROW = re.compile(r"([0-7]+)\t([0-9]+)\t([0-9]+)\t(.+)")
+
+
+def package_boms(expanded):
+    """Exactly one Bom for each component package the expanded package's Distribution installs.
+
+    A glob over "*.pkg/Bom" would skip a component without one, so one nonempty Bom could hide a missing sibling
+    (G1 g197). The Distribution names each component as a pkg-ref whose text is "#<file>"; the component directories
+    present must be exactly those, and each must hold a regular Bom file.
+    """
+    try:
+        root = ElementTree.fromstring((expanded / "Distribution").read_bytes())
+    except (OSError, ElementTree.ParseError) as error:
+        raise SigningError(f"cannot read the package's Distribution: {error}") from None
+    listed = sorted({unquote(ref.text.strip()[1:]) for ref in root.iter("pkg-ref")
+                     if ref.text and ref.text.strip().startswith("#")})
+    if not listed:
+        raise SigningError("the package's Distribution lists no component package")
+    for name in listed:
+        if "/" in name or name in {".", ".."} or not name.endswith(".pkg"):
+            raise SigningError(f"the package's Distribution names an odd component: {name!r}")
+    present = sorted(child.name for child in expanded.iterdir() if child.name.endswith(".pkg"))
+    if present != listed:
+        raise SigningError(f"component packages differ from the Distribution: listed {listed}, present {present}")
+    boms = []
+    for name in listed:
+        bom = expanded / name / "Bom"
+        if bom.is_symlink() or not bom.is_file():
+            raise SigningError(f"component {name} has no Bom")
+        boms.append(bom)
+    return boms
+
+
+def check_package(pkg, app):
+    """Read what the package itself records, and refuse it unless it is the signed app and every user can read it.
 
     check_tree reads the app; this reads what productbuild wrote, which is what the installer applies and what Apple
     checks. In studio-mas-build 49960051602 the app passed an o+r check, the package recorded package.json as 0604,
-    and Apple refused it (90255) after the run had signed everything. pkgutil --expand gives each component's Bom, and
-    `lsbom -p mugf` lists its mode, uid, gid and path. A file or symlink needs a+r and a directory a+rx. The only
-    exemption is the payload root ".", which productbuild records with mode 0 (so does Apple DTS's reference listing
-    in developer forums thread 788895); a "." with any other mode is held to the directory rule. A line that does not
-    parse, or a package without a Bom entry, is a refusal. Returns the number of entries checked.
+    and Apple refused it (90255) after the run had signed everything. pkgutil --expand gives each component's Bom
+    (package_boms), and `lsbom -p mugf` lists its mode, uid, gid and path.
+
+    - Rows: each must hold an octal mode, a numeric uid and gid, and a nonempty path; anything else is a refusal. A
+      path listed twice is a refusal ("." aside, which every component lists).
+    - Coverage: the paths must be exactly "." plus every path of the signed app's walk (app_paths), so an empty
+      listing, a missing entry or an extra one is a refusal (G1 g197).
+    - Modes: a file or symlink needs a+r and a directory a+rx. The payload root "." is exempt only at mode exactly 0,
+      as productbuild records it (so does Apple DTS's reference listing in developer forums thread 788895); a "."
+      with any other mode must meet the directory rule.
+    Returns the number of rows checked.
     """
-    checked, unreadable = 0, []
+    rows = []
     with tempfile.TemporaryDirectory(prefix="hps-mas-package-") as scratch:
         expanded = Path(scratch) / "expanded"
         run("pkgutil", "--expand", pkg, expanded, timeout=900)
-        boms = sorted(expanded.glob("*.pkg/Bom"))
-        if not boms:
-            raise SigningError("the package has no component Bom to check")
-        for bom in boms:
+        for bom in package_boms(expanded):
             for line in run("lsbom", "-p", "mugf", bom).splitlines():
-                fields = line.split("\t", 3)
-                if len(fields) != 4 or not re.fullmatch(r"[0-7]+", fields[0]):
+                row = BOM_ROW.fullmatch(line)
+                if not row:
                     raise SigningError(f"cannot read a Bom line of {bom.parent.name}: {line[:200]!r}")
-                mode, path = int(fields[0], 8), fields[3]
-                checked += 1
-                if path == "." and mode == 0:
-                    continue
-                needed = DIRECTORY_BITS if stat.S_ISDIR(mode) else FILE_BITS
-                if mode & needed != needed:
-                    unreadable.append(f"{bom.parent.name}:{path} ({oct(mode)})")
-    if not checked:
-        raise SigningError("the package's Bom lists no entries")
+                rows.append((bom.parent.name, row[4], int(row[1], 8)))
+    paths, twice = set(), set()
+    for _, path, _ in rows:
+        if path in paths and path != ".":
+            twice.add(path)
+        paths.add(path)
+    if twice:
+        raise SigningError(f"listed twice in the package Bom: {', '.join(sorted(twice)[:10])}")
+    expected = {"."} | {f"./{path.relative_to(app.parent)}" for path in app_paths(app)}
+    missing, extra = sorted(expected - paths), sorted(paths - expected)
+    if missing or extra:
+        def first(items):
+            return ", ".join(items[:10]) + (f" and {len(items) - 10} more" if len(items) > 10 else "")
+        raise SigningError(f"the package Bom is not the signed app: missing {len(missing)} ({first(missing)}), "
+                           f"extra {len(extra)} ({first(extra)})")
+    unreadable = []
+    for component, path, mode in rows:
+        if path == "." and mode == 0:
+            continue
+        needed = DIRECTORY_BITS if path == "." or stat.S_ISDIR(mode) else FILE_BITS
+        if mode & needed != needed:
+            unreadable.append(f"{component}:{path} ({oct(mode)})")
     if unreadable:
         more = f" and {len(unreadable) - 20} more" if len(unreadable) > 20 else ""
         raise SigningError("package entries not readable by every user, so root-only once installed (Apple 90255): "
                            + ", ".join(unreadable[:20]) + more)
-    return checked
+    return len(rows)
 
 
 def provenance():

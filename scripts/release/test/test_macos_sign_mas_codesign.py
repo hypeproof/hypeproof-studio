@@ -150,8 +150,9 @@ class RealCodesign(unittest.TestCase):
             os.umask(previous)
 
     # studio-mas-build 49960051602: the package recorded package.json as 0604, readable by others but not the group of
-    # a root:wheel install, and Apple refused it (90255). check_package reads the real tools' Bom: the 0604 file is
-    # refused by name, and the same app with the file at 0644 (the control) passes, its "." root at mode 0 included.
+    # a root:wheel install, and Apple refused it (90255). check_package reads the real tools' Distribution and Bom: the
+    # 0604 file is refused by name, and the same app with the file at 0644 (the control) passes with the exact count,
+    # its "." root at mode 0 included; a path the package does not hold is refused.
     def test_the_package_check_reads_the_modes_a_real_productbuild_records(self):
         manifest = self.app / "Contents/Resources/app/package.json"
         manifest.write_text("{}")
@@ -165,10 +166,21 @@ class RealCodesign(unittest.TestCase):
                 if mode == 0o604:
                     with self.assertRaisesRegex(mas.SigningError, r"Apple 90255\): [^ ]+\.pkg:\./Fixture\.app/Contents/"
                                                                   r"Resources/app/package\.json \(0o100604\)$"):
-                        mas.check_package(pkg)
+                        mas.check_package(pkg, self.app)
                 else:
-                    # Every directory, file and symlink of the fixture, plus the payload root.
-                    self.assertEqual(mas.check_package(pkg), 1 + sum(1 for _ in self.app.rglob("*")) + 1)
+                    # The payload root, the app, and every directory, file and symlink below it: the exact set.
+                    below = sum(len(dirs) + len(files) for _, dirs, files in os.walk(self.app))
+                    self.assertEqual(mas.check_package(pkg, self.app), 1 + 1 + below)
+                    # G1 g197: the real Bom must be exactly the app, so a path the package lacks is refused.
+                    late = self.app / "Contents/Resources/app/late.json"
+                    late.write_text("{}")
+                    try:
+                        with self.assertRaisesRegex(mas.SigningError, r"the package Bom is not the signed app: missing 1 "
+                                                                      r"\(\./Fixture\.app/Contents/Resources/app/late\.json\), "
+                                                                      r"extra 0 \(\)"):
+                            mas.check_package(pkg, self.app)
+                    finally:
+                        late.unlink()
 
     def test_a_real_signature_that_differs_from_its_file_is_refused(self):
         objects = mas.code_objects(self.app)

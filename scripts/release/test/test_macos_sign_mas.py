@@ -114,24 +114,37 @@ elif tool == 'codesign':
 elif tool == 'productbuild':
     pathlib.Path(a[-1]).write_bytes(b'xar fixture package')
 elif tool == 'pkgutil' and a[0] == '--expand':
-    # As the real tool: a directory per component package holding its Bom. MOCK_NO_BOM: a package without one.
-    component = pathlib.Path(a[2]) / 'ai.hypeproof.studio.pkg'
-    component.mkdir(parents=True)
+    # As the real tool: the Distribution naming each component as "#<file>", and a directory per component holding
+    # its Bom. MOCK_NO_BOM: the component has no Bom. MOCK_EXTRA_COMPONENT: a second listed component without one.
+    expanded = pathlib.Path(a[2])
+    names = ['ai.hypeproof.studio.pkg'] + (['second.pkg'] if os.environ.get('MOCK_EXTRA_COMPONENT') == '1' else [])
+    for name in names:
+        (expanded / name).mkdir(parents=True)
     if os.environ.get('MOCK_NO_BOM') != '1':
-        (component / 'Bom').write_bytes(b'bom fixture')
+        (expanded / names[0] / 'Bom').write_bytes(b'bom fixture')
+    (expanded / 'Distribution').write_text('<?xml version="1.0" encoding="utf-8"?><installer-gui-script>'
+        + ''.join('<pkg-ref id="' + n + '"/><pkg-ref id="' + n + '" version="1">#' + n + '</pkg-ref>' for n in names)
+        + '</installer-gui-script>')
 elif tool == 'pkgutil':
     print('Status: signed by a certificate trusted by macOS\n    1. '
           + os.environ.get('MOCK_PKG_KIND', '3rd Party Mac Developer Installer') + ': Fixture (' + team + ')')
 elif tool == 'lsbom':
     if a[:2] != ['-p', 'mugf']: fail('lsbom: the signer must ask for mode, uid, gid and path')
-    # As the real lsbom on a productbuild package (run 49960051602): the payload root "." has mode 0.
-    # MOCK_BOM_EXTRA: more "<octal mode>:<path>" entries, "|"-separated; MOCK_BOM_RAW: one line as it is.
-    lines = ['0\t0\t0\t.', '40755\t0\t0\t./HypeProof Studio.app',
-             '100644\t0\t0\t./HypeProof Studio.app/Contents/Info.plist',
-             '120755\t0\t0\t./HypeProof Studio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current']
+    # As the real lsbom on a productbuild package (run 49960051602): "." at mode 0, then every path of the app with its
+    # mode, links not followed, uid and gid 0. MOCK_BOM_ROOT_ONLY: "." alone. MOCK_BOM_EXTRA: "<octal mode>:<path>"
+    # entries, "|"-separated, that change or add a row; MOCK_BOM_DROP: paths left out; MOCK_BOM_RAW: one line as it is.
+    app = pathlib.Path(os.environ['MOCK_MAIN_APP'])
+    rows = {'.': '0'}
+    if os.environ.get('MOCK_BOM_ROOT_ONLY') != '1':
+        for folder, dirs, files in os.walk(app):
+            for path in [pathlib.Path(folder)] + [pathlib.Path(folder) / n for n in dirs + files]:
+                rows.setdefault('./' + str(path.relative_to(app.parent)), format(path.lstat().st_mode, 'o'))
     for entry in filter(None, os.environ.get('MOCK_BOM_EXTRA', '').split('|')):
         mode, _, path = entry.partition(':')
-        lines.append(mode + '\t0\t0\t' + path)
+        rows[path] = mode
+    for path in filter(None, os.environ.get('MOCK_BOM_DROP', '').split('|')):
+        del rows[path]
+    lines = [mode + '\t0\t0\t' + path for path, mode in rows.items()]
     if os.environ.get('MOCK_BOM_RAW'): lines.append(os.environ['MOCK_BOM_RAW'])
     print('\n'.join(lines))
 '''
@@ -268,7 +281,9 @@ class MasSigningControls(unittest.TestCase):
         self.assertEqual(expand[2], str(Path(self.args.output) / mas.PACKAGE))
         self.assertFalse(Path(expand[3]).exists(), "the expanded package must not outlive the check")
         receipt = json.loads(self.receipt().read_text())
-        self.assertEqual(receipt["verification"]["package_entries_readable"], 4)
+        # "." plus the app and every path below it.
+        walked = 1 + sum(len(dirs) + len(files) for _, dirs, files in os.walk(self.app))
+        self.assertEqual(receipt["verification"]["package_entries_readable"], 1 + walked)
         self.assertEqual(receipt["schema"], "hps-macos-mas-signing/v1")
         self.assertEqual(receipt["mode"], "app-store")
         self.assertEqual(receipt["signing"]["type"], "Apple Distribution")
@@ -478,13 +493,16 @@ class MasSigningControls(unittest.TestCase):
     # studio-mas-build 49960051602: the app passed an o+r check and Apple refused the package for package.json at 0604.
     # The signer reads the modes the package itself records, so such a package fails here, before Apple sees it.
     def test_a_package_entry_not_every_user_can_read_is_refused_without_a_receipt(self):
-        manifest = "./HypeProof Studio.app/Contents/Resources/app/extensions/hypeproof-chat/package.json"
-        cases = (("100604", manifest, r"ai\.hypeproof\.studio\.pkg:\./HypeProof Studio\.app/Contents/Resources/app/"
-                                       r"extensions/hypeproof-chat/package\.json \(0o100604\)"),
-                 ("100640", manifest, r"package\.json \(0o100640\)"),
+        product = "./HypeProof Studio.app/Contents/Resources/app/product.json"
+        current = "./HypeProof Studio.app/Contents/Frameworks/Electron Framework.framework/Versions/Current"
+        cases = (("100604", product, r"ai\.hypeproof\.studio\.pkg:\./HypeProof Studio\.app/Contents/Resources/app/"
+                                     r"product\.json \(0o100604\)"),
+                 ("100640", product, r"product\.json \(0o100640\)"),
                  ("40751", "./HypeProof Studio.app/Contents/Resources", r"Contents/Resources \(0o40751\)"),
-                 ("120700", "./HypeProof Studio.app/Contents/link", r"Contents/link \(0o120700\)"),
-                 ("40700", ".", r"ai\.hypeproof\.studio\.pkg:\. \(0o40700\)"))
+                 ("120700", current, r"Versions/Current \(0o120700\)"),
+                 ("40700", ".", r"ai\.hypeproof\.studio\.pkg:\. \(0o40700\)"),
+                 # "." is exempt only at mode exactly 0; any other mode is held to the directory rule (G1 g197).
+                 ("444", ".", r"ai\.hypeproof\.studio\.pkg:\. \(0o444\)"))
         for number, (mode, path, pattern) in enumerate(cases):
             with self.subTest(mode=mode, path=path):
                 os.environ["MOCK_BOM_EXTRA"] = f"{mode}:{path}"
@@ -496,21 +514,45 @@ class MasSigningControls(unittest.TestCase):
                 # The refused package stays beside the failure as evidence; no receipt makes it releasable.
                 self.assertTrue((Path(self.args.output) / mas.PACKAGE).exists())
 
-    def test_a_package_whose_bom_cannot_be_read_is_refused(self):
-        for variable, value, pattern in (("MOCK_BOM_RAW", "not a bom line", r"cannot read a Bom line of "
-                                                                            r"ai\.hypeproof\.studio\.pkg: 'not a bom line'"),
-                                         ("MOCK_BOM_RAW", "rw-r--r--\t0\t0\t./x", "cannot read a Bom line"),
-                                         ("MOCK_NO_BOM", "1", "the package has no component Bom to check")):
+    def refused_package(self, variable, value, pattern):
+        os.environ[variable] = value
+        self.args.output, self.args.evidence = (str(self.root / f"{name}-{variable}-{len(self.calls())}")
+                                                for name in ("dist", "evidence"))
+        try:
+            with self.assertRaisesRegex(mas.SigningError, pattern):
+                self.release()
+        finally:
+            os.environ.pop(variable)
+        self.assertFalse(self.receipt().exists())
+
+    # G1 g197: every row has an octal mode, numeric uid and gid and a nonempty path, or the package is refused.
+    def test_a_bom_row_that_does_not_parse_is_refused(self):
+        app = "./HypeProof Studio.app"
+        for value in ("not a bom line", "rw-r--r--\t0\t0\t./x", "100644\t0\t0\t", "100644\troot\t0\t./x",
+                      "100644\t0\t\t./x", "100644\t0\t0"):
+            with self.subTest(value=value):
+                self.refused_package("MOCK_BOM_RAW", value, r"cannot read a Bom line of ai\.hypeproof\.studio\.pkg: "
+                                                            + re.escape(repr(value)))
+        with self.subTest(value="a path listed twice"):
+            self.refused_package("MOCK_BOM_RAW", f"40755\t0\t0\t{app}", r"listed twice in the package Bom: "
+                                                                         r"\./HypeProof Studio\.app$")
+
+    # G1 g197: a listing holding only ".", one nonempty Bom hiding a component without one, and a Bom that is not the
+    # signed app are all refusals: the rows must be exactly "." plus every path of the app.
+    def test_a_package_that_does_not_hold_exactly_the_signed_app_is_refused(self):
+        product = "./HypeProof Studio.app/Contents/Resources/app/product.json"
+        cases = (("MOCK_BOM_ROOT_ONLY", "1", r"the package Bom is not the signed app: missing [1-9][0-9]* "
+                                             r"\(\./HypeProof Studio\.app, .*extra 0 \(\)"),
+                 ("MOCK_BOM_DROP", product, r"missing 1 \(\./HypeProof Studio\.app/Contents/Resources/app/product\.json\), "
+                                            r"extra 0 \(\)"),
+                 ("MOCK_BOM_EXTRA", "100644:./HypeProof Studio.app/Contents/extra.json",
+                  r"missing 0 \(\), extra 1 \(\./HypeProof Studio\.app/Contents/extra\.json\)"),
+                 ("MOCK_BOM_EXTRA", "100644:./Other.app", r"extra 1 \(\./Other\.app\)"),
+                 ("MOCK_NO_BOM", "1", r"component ai\.hypeproof\.studio\.pkg has no Bom"),
+                 ("MOCK_EXTRA_COMPONENT", "1", r"component second\.pkg has no Bom"))
+        for variable, value, pattern in cases:
             with self.subTest(variable=variable, value=value):
-                os.environ[variable] = value
-                self.args.output, self.args.evidence = (str(self.root / f"{name}-{variable}-{len(value)}")
-                                                        for name in ("dist", "evidence"))
-                try:
-                    with self.assertRaisesRegex(mas.SigningError, pattern):
-                        self.release()
-                finally:
-                    os.environ.pop(variable)
-                self.assertFalse(self.receipt().exists())
+                self.refused_package(variable, value, pattern)
 
     def test_an_unreadable_file_written_by_signing_is_refused_before_packaging(self):
         os.environ["MOCK_SEAL_MODE"] = "600"

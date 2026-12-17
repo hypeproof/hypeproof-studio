@@ -225,11 +225,14 @@ the free start (`invite_required`), the store edition has no way into AI use.
    the real `codesign` and an ad-hoc identity on a tiny app. The prepare job runs it on macOS
    before any store signing.
 7. `productbuild --component <app> /Applications --sign <installer>` and
-   `pkgutil --check-signature`. Then `check_package` reads the modes the package itself records
-   (`pkgutil --expand`, `lsbom -p mugf` on each component Bom) and refuses any entry without
-   `a+r` (`a+rx` for a directory). The payload root `.` is exempt only at mode 0, which is how
-   productbuild records it. The receipt stores the count as `package_entries_readable`. A
-   permission defect fails here, on the artifact Apple receives, instead of at Apple validation.
+   `pkgutil --check-signature`. Then `check_package` reads what the package itself records
+   (`pkgutil --expand`, then `lsbom -p mugf` on the one Bom of each component the
+   `Distribution` lists). Every row must hold an octal mode, a numeric uid and gid and a
+   nonempty path, and the paths must be exactly `.` plus every path of the signed app.
+   It refuses any entry without `a+r` (`a+rx` for a directory). The payload root `.` is
+   exempt only at mode exactly 0, which is how productbuild records it. The receipt stores
+   the row count as `package_entries_readable`. A permission defect fails here, on the
+   artifact Apple receives, instead of at Apple validation.
 8. Writes the immutable receipt `HypeProof-Studio-mas-arm64.signing.json`
    (`hps-macos-mas-signing/v1`). `release_eligible` is always false until an App Store
    upload lane exists.
