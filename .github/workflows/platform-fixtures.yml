@@ -17,19 +17,18 @@ name: studio-platform-fixtures
 #     behave differently there (launcher, updater, shell scripts).
 #   - the Windows leg also runs on pull requests that touch what the tests read.
 #
-# Add a path here when one of the steps below starts reading a new place.
+# Add a path here when one of the steps below starts reading a new place: in the
+# push paths below and in the case pattern of `platform / changes`, in step.
+# Every pull request runs this workflow, so its check can be required on main: a
+# filtered workflow never reports on an unrelated pull request, and a required
+# check that never reports blocks the merge. `platform / changes` decides whether
+# the Windows leg runs. A skipped matrix job reports its name unexpanded
+# ("platform / ${{ matrix.os }} fixtures"), so the check to require is the
+# aggregate `platform / fixtures`. It passes only when the leg passed, or when the
+# leg was skipped because the pull request touches none of these paths.
 
 on:
   pull_request:
-    paths:
-      - 'extensions/hypeproof-chat/**'
-      - 'scripts/**'
-      - 'test/service-integration/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'dependencies.yaml'
-      - 'config/dependencies.yaml'
-      - '.github/workflows/platform-fixtures.yml'
   push:
     branches: [main]
     paths:
@@ -58,8 +57,45 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: platform / changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      # The pull_request checkout is GitHub's merge commit; its first parent is the base branch head.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: .github
+      - name: Does this pull request touch what the fixtures read
+        id: scope
+        run: |
+          set -euo pipefail
+          run=false
+          if ! git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"; then
+            echo "::warning::changed files unknown; running the fixtures"
+            run=true
+          else
+            while IFS= read -r f || [[ -n "$f" ]]; do
+              case "$f" in
+                extensions/hypeproof-chat/*|scripts/*|test/service-integration/*|package.json|package-lock.json|\
+                dependencies.yaml|config/dependencies.yaml|.github/workflows/platform-fixtures.yml)
+                  run=true ;;
+              esac
+            done < "$RUNNER_TEMP/changed.txt"
+          fi
+          echo "run=$run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
   platform-fixtures:
     name: platform / ${{ matrix.os }} fixtures
+    needs: changes
+    # Push and dispatch skip `changes` and run as before. On a pull request the leg runs when it is in
+    # scope, and also when `changes` did not succeed, so that the first step can fail it.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.result != 'success' || needs.changes.outputs.run == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -68,6 +104,12 @@ jobs:
     # Bound the existing shared job; feature additions never create extra runner jobs.
     timeout-minutes: 20
     steps:
+      - name: platform / changes did not succeed
+        if: github.event_name == 'pull_request' && needs.changes.result != 'success'
+        shell: bash
+        run: |
+          echo "::error::platform / changes ended '${{ needs.changes.result }}', so the scope is unknown"
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -303,6 +345,26 @@ jobs:
           Import-Module Pester -MinimumVersion 5.0
           $r = Invoke-Pester scripts/tests/install-posix-shell.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.PassedCount -eq 0) { throw 'POSIX shell detection tests failed' }
+
+  # The check to require on main (see the header). Pull requests only.
+  platform-fixtures-result:
+    name: platform / fixtures
+    needs: [changes, platform-fixtures]
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: The Windows leg passed, or was out of scope
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          IN_SCOPE: ${{ needs.changes.outputs.run }}
+          LEG: ${{ needs.platform-fixtures.result }}
+        run: |
+          echo "changes=$CHANGES in_scope=$IN_SCOPE leg=$LEG"
+          if [[ "$LEG" == success ]]; then exit 0; fi
+          if [[ "$CHANGES" == success && "$IN_SCOPE" == false && "$LEG" == skipped ]]; then exit 0; fi
+          echo "::error::platform fixtures did not pass (changes=$CHANGES, in scope=$IN_SCOPE, leg=$LEG)"
+          exit 1
 
   # PRA-12 field check, manual only (formerly in private-installers.yml): does
   # winget's USER-scope Git.Git land Git Bash where Find-GitBash looks
