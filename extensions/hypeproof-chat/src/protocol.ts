@@ -946,6 +946,8 @@ export type WebviewMessage = (
    * not what is on screen.
    */
   | { type: "publishToGallery" }
+  /** #4934 — 학생으로 돌아가기 from the instructor band: the same action as the command. */
+  | { type: "returnToLearnerSeat" }
   // One-click publish (src/publish/): the chat header button. The host re-checks the gate.
   | { type: "publishSite" }
   | { type: "switchProject" }

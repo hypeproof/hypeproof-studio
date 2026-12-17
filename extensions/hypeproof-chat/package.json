@@ -438,6 +438,7 @@
       ],
       "commandPalette": [
         { "command": "hypeproof-chat.endRehearsalSeat", "when": "hypeproofChat.rehearsalSeat" },
+        { "command": "hypeproof-chat.returnToLearnerSeat", "when": "false" },
         { "command": "hypeproof-chat.personalReflection", "when": "!hypeproof-chat.masDistribution" },
         { "command": "hypeproof-chat.shareConversationWithPhone", "when": "!hypeproof-chat.masDistribution" },
         {

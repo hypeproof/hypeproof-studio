@@ -5644,6 +5644,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // #1298 — called when the auto-read whoami path gets a rejected result (401/403).
   // Extension sets this to delete the issuer token and show the student start page once.
   onIssuerAutoRejected?: () => void;
+  // #4934 — 학생으로 돌아가기 from the instructor band; set by extension.ts (the same action as the command).
+  returnToLearnerSource?: () => Promise<void>;
   // #117 — the silent renewal for an issuer the app stored from the account. True when a new issuer was stored;
   // the fallback (onIssuerAutoRejected) runs only when it is false.
   issuerRenewal?: () => Promise<boolean>;
@@ -9492,6 +9494,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "inboxRequest": await this.postInbox(); return;
+      case "returnToLearnerSeat": await this.returnToLearnerSource?.(); return;
       case "turnReviewRequest": this.postTurnReview(); return;
       case "missingTaskFolderRequest": await this.postMissingTaskFolder(); return;
       case "lowDiskRequest": if (msg.mount === true) this.lowDiskPosted = undefined; await this.refreshLowDisk(); return;
