@@ -101,13 +101,18 @@ without them. A check for something that must not be there also goes into `WATCH
 - App icon: App Store Connect refuses a Mac app without an asset catalog that holds its icon
   (error 90546, studio-mas-build 49998390680). Apple's `altool --validate-app` did not catch it;
   the refusal came only while App Store Connect processed the upload. The step therefore needs
-  macOS with Xcode. It expands the release's `.icns` (`CFBundleIconFile`) with `iconutil`, draws
-  every macOS slot (16 to 512 at 1x and 2x) from the 1024 px image with `sips`, compiles them with
-  `actool` into `Contents/Resources/Assets.car`, and sets `CFBundleIconName` to `AppIcon`.
-  `CFBundleIconFile` stays, for macOS before 11. `actool` exits 0 for an incomplete set, so the
-  step reads the catalog back with `assetutil --info` and refuses one that lacks any of the ten
-  renditions, up to 1024 px (512@2x). The receipt keeps the catalog's SHA-256 and the renditions
-  (`asset_catalog`). The catalog is built before the app is touched, so a refusal leaves it unchanged.
+  macOS with Xcode. The source is the reviewed macOS master of the HP Studio mark,
+  `docs/brand/hp-studio/hp-studio-app-icon-macos-1024.png` (`--app-icon` overrides it), and not the
+  release's `.icns`: that file keeps its 256 to 1024 px images as JPEG 2000, which macOS 27 cannot
+  decode (`iconutil` drops them and `sips` refuses them). So the store edition shows the new mark,
+  like the iOS app, while the direct download keeps its icon until its own full build moves to the
+  mark. `sips` draws every macOS slot (16 to 512 at 1x and 2x) from the master, and `actool` compiles
+  them into `Contents/Resources/Assets.car` and `AppIcon.icns`. As in an Xcode build,
+  `CFBundleIconFile` and `CFBundleIconName` both become `AppIcon`. `actool` exits 0 for an incomplete
+  set, so the step reads the catalog back with `assetutil --info` and refuses one that lacks any of
+  the ten renditions, up to 1024 px (512@2x). The receipt keeps both files' SHA-256, the master's
+  SHA-256, the renditions and the two keys before the change (`asset_catalog`). The catalog is
+  built before the app is touched, so a refusal leaves the app unchanged.
 - Permissions: every file gets `a+r` and every directory `a+rx`, and the receipt lists each path it
   widened (`permissions_widened`). The package installs as root, so a file only its owner can
   read is unreadable to the user, and Apple refuses the package (error 90255; the extension's

@@ -15,6 +15,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -30,8 +31,8 @@ SOURCE = "1" * 40
 ELECTRON = "39.8.7"
 PATCHED = 'x:v8(process.platform,process.mas)?a=N(b8(),y8(r,n,o)):a=N(t,"s")'
 
-# Mock iconutil, sips and xcrun (actool, assetutil) consume the real arguments and log each call. The fixture .icns
-# lists the pixel sizes it holds ("icns 256,512,1024"); a fake PNG holds its pixel size ("png 1024").
+# Mock sips and xcrun (actool, assetutil) consume the real arguments and log each call. A fake PNG holds its pixel
+# size ("png 1024"); sips prints <nil> for anything else, as the real one did for the release icon's JPEG 2000 images.
 TOOLS = r'''#!/usr/bin/env python3
 import json, os, pathlib, plistlib, sys
 tool = pathlib.Path(sys.argv[0]).name
@@ -39,19 +40,10 @@ a = sys.argv[1:]
 with open(os.environ['MOCK_LOG'], 'a') as f: f.write(json.dumps([tool, *a]) + '\n')
 def fail(message):
     print(message, file=sys.stderr); sys.exit(1)
-if tool == 'iconutil':
-    icns, out = pathlib.Path(a[2]), pathlib.Path(a[a.index('-o') + 1])
-    data = icns.read_bytes()
-    if a[:2] != ['-c', 'iconset'] or not data.startswith(b'icns '): fail('iconutil: Invalid icns file')
-    out.mkdir()
-    names = {16: 'icon_16x16', 32: 'icon_32x32', 128: 'icon_128x128', 256: 'icon_256x256', 512: 'icon_512x512',
-             1024: 'icon_512x512@2x'}
-    for size in map(int, data[5:].decode().split(',')):
-        pixels = os.environ.get('MOCK_MASTER_PIXELS', size) if size == 1024 else size
-        (out / (names[size] + '.png')).write_text(f'png {pixels}')
-elif tool == 'sips' and a[0] == '-g':
-    pixels = pathlib.Path(a[-1]).read_text().split()[1]
-    print(a[-1] + '\n  pixelWidth: ' + pixels + '\n  pixelHeight: ' + pixels)
+if tool == 'sips' and a[0] == '-g':
+    words = pathlib.Path(a[-1]).read_text().split()
+    value = words[1] if words[:1] == ['png'] else '<nil>'
+    print(a[-1] + '\n  pixelWidth: ' + value + '\n  pixelHeight: ' + value)
 elif tool == 'sips' and a[0] == '-z':
     pathlib.Path(a[a.index('--out') + 1]).write_text('png ' + a[1])
 elif tool == 'xcrun' and a[0] == 'actool':
@@ -59,14 +51,17 @@ elif tool == 'xcrun' and a[0] == 'actool':
     catalog, name = pathlib.Path(a[-1]), a[a.index('--app-icon') + 1]
     slots = catalog / (name + '.appiconset')
     # As the real actool (mac2, Xcode 27.3): exit 0 even when it writes no Assets.car.
-    if os.environ.get('MOCK_ACTOOL_NO_CAR') == '1': sys.exit(0)
-    renditions = [{'AssetType': 'Icon Image', 'Name': name, 'Scale': int(image['scale'][0]),
-                   'PixelWidth': int((slots / image['filename']).read_text().split()[1]),
-                   'PixelHeight': int((slots / image['filename']).read_text().split()[1]),
-                   'RenditionName': image['filename']} for image in json.loads((slots / 'Contents.json').read_text())['images']]
-    (out / 'Assets.car').write_text(json.dumps(renditions))
-    partial.write_bytes(plistlib.dumps({'CFBundleIconFile': name,
-                                        'CFBundleIconName': os.environ.get('MOCK_PARTIAL_NAME', name)}))
+    if os.environ.get('MOCK_ACTOOL_NO_CAR') != '1':
+        renditions = [{'AssetType': 'Icon Image', 'Name': name, 'Scale': int(image['scale'][0]),
+                       'PixelWidth': int((slots / image['filename']).read_text().split()[1]),
+                       'PixelHeight': int((slots / image['filename']).read_text().split()[1]),
+                       'RenditionName': image['filename']}
+                      for image in json.loads((slots / 'Contents.json').read_text())['images']]
+        (out / 'Assets.car').write_text(json.dumps(renditions))
+    if os.environ.get('MOCK_ACTOOL_NO_ICNS') != '1':
+        (out / (name + '.icns')).write_text('icns 16,32,128,256')
+    keys = {'CFBundleIconFile': name, 'CFBundleIconName': name}
+    partial.write_bytes(plistlib.dumps(json.loads(os.environ.get('MOCK_PARTIAL') or json.dumps(keys))))
 elif tool == 'xcrun' and a[:2] == ['assetutil', '--info']:
     if os.environ.get('MOCK_ASSETUTIL_TEXT'):
         print(os.environ['MOCK_ASSETUTIL_TEXT']); sys.exit(0)
@@ -122,11 +117,13 @@ class MasPrepareControls(unittest.TestCase):
         self.put("Contents/Resources/app/extensions/hypeproof-chat/dist/extension.js", b'k="hpsDistribution"')
         self.put("Contents/Resources/app/extensions/hypeproof-chat/dist/vendor/node_modules/sdk.mjs", b"sdk")
         self.put("Contents/_CodeSignature/CodeResources", b"old seal")
-        # As the release icon (ic08, ic09, ic10): 256, 512 and 1024 px only.
-        self.put("Contents/Resources/HypeProof Studio.icns", b"icns 256,512,1024")
+        # The release's own icon. Its 256 to 1024 px images are JPEG 2000, which macOS 27 cannot read.
+        self.put("Contents/Resources/HypeProof Studio.icns", b"icns jp2 256,512,1024")
+        self.master = self.root / "master.png"
+        self.master.write_bytes(b"png 1024")
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ("iconutil", "sips", "xcrun"):
+        for name in ("sips", "xcrun"):
             (self.bin / name).write_text(TOOLS)
             (self.bin / name).chmod(0o755)
         self.log = self.root / "tools.jsonl"
@@ -183,8 +180,10 @@ class MasPrepareControls(unittest.TestCase):
 
     def run_prepare(self, **change):
         values = {"app": self.app, "runtime-zip": self.archive, "runtime-pin": self.pin, "source-sha": SOURCE,
-                  "build-number": "12.1", "receipt": self.receipt, **{k.replace("_", "-"): v for k, v in change.items()}}
-        argv = ["mas-prepare.py"] + [str(part) for key, value in values.items() for part in (f"--{key}", value)]
+                  "build-number": "12.1", "receipt": self.receipt, "app-icon": self.master,
+                  **{k.replace("_", "-"): v for k, v in change.items()}}
+        argv = ["mas-prepare.py"] + [str(part) for key, value in values.items() if value is not None
+                                     for part in (f"--{key}", value)]
         errors = io.StringIO()
         with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
             return prepare.main(), errors.getvalue()
@@ -224,61 +223,76 @@ class MasPrepareControls(unittest.TestCase):
         self.assertFalse([k for k, v in info.items() if k.endswith("UsageDescription") and "This app needs" in v])
         receipt = json.loads(self.receipt.read_text())
         self.assertEqual((receipt["source_sha"], receipt["build_number"], receipt["signed"]), (SOURCE, "12.1", False))
-        # 90546: an AppIcon asset catalog, every slot drawn from the 1024 px image, named in Info.plist.
-        car = self.app / "Contents/Resources/Assets.car"
-        self.assertEqual((info["CFBundleIconName"], info["CFBundleIconFile"]), ("AppIcon", "HypeProof Studio.icns"))
+        # 90546: an AppIcon asset catalog drawn from the 1024 px master, written the way Xcode writes it.
+        icons = self.app / "Contents/Resources"
+        car, icns = icons / "Assets.car", icons / "AppIcon.icns"
+        self.assertEqual((info["CFBundleIconName"], info["CFBundleIconFile"]), ("AppIcon", "AppIcon"))
+        self.assertEqual(icns.read_bytes(), b"icns 16,32,128,256")
+        self.assertEqual((icons / "HypeProof Studio.icns").read_bytes(), b"icns jp2 256,512,1024")
         catalog = receipt["asset_catalog"]
-        self.assertEqual(catalog["sha256"], hashlib.sha256(car.read_bytes()).hexdigest())
-        self.assertEqual((catalog["source_icon"], catalog["minimum_deployment_target"], catalog["icon_name_before"]),
-                         ("Contents/Resources/HypeProof Studio.icns", "12.0", "HypeProof Studio"))
+        self.assertEqual(catalog["files"], {f"Contents/Resources/{path.name}": {
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "bytes": path.stat().st_size} for path in (car, icns)})
+        self.assertEqual(catalog["master"], {"path": str(self.master), "sha256": hashlib.sha256(b"png 1024").hexdigest()})
+        self.assertEqual((catalog["minimum_deployment_target"], catalog["info_plist_before"]),
+                         ("12.0", {"CFBundleIconFile": "HypeProof Studio.icns", "CFBundleIconName": "HypeProof Studio"}))
         self.assertEqual(catalog["renditions"], ["16px@1x", "32px@1x", "32px@2x", "64px@2x", "128px@1x", "256px@1x",
                                                  "256px@2x", "512px@1x", "512px@2x", "1024px@2x"])
         self.assertEqual(sorted((r["PixelWidth"], r["Scale"]) for r in json.loads(car.read_text())),
                          sorted((size * scale, scale) for size, scale in prepare.ICON_SLOTS))
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
         self.assertEqual([c[0] if c[0] != "xcrun" else c[1] for c in calls if c[0] != "sips" or c[1] == "-g"],
-                         ["iconutil", "sips", "actool", "assetutil"])
-        self.assertEqual(len([c for c in calls if c[:2] == ["sips", "-z"]]), 10)
-        for call in calls:
-            if call[:2] == ["sips", "-z"]:
-                self.assertTrue(call[4].endswith("icon_512x512@2x.png"), call)
+                         ["sips", "actool", "assetutil"])
+        self.assertEqual([c[4] for c in calls if c[:2] == ["sips", "-z"]], [str(self.master)] * 10)
+
+    def test_the_default_master_is_the_reviewed_brand_icon(self):
+        master = prepare.ROOT / "docs/brand/hp-studio/hp-studio-app-icon-macos-1024.png"
+        self.assertEqual(prepare.ICON_MASTER, master)
+        header = master.read_bytes()[:24]
+        self.assertEqual((header[:8], header[12:16]), (b"\x89PNG\r\n\x1a\n", b"IHDR"))
+        self.assertEqual(struct.unpack(">II", header[16:24]), (1024, 1024))
+        # The workflow passes no --app-icon, so the default is what ships.
+        with patch.object(prepare, "ICON_MASTER", self.master):
+            self.assertEqual(self.run_prepare(app_icon=None), (0, ""))
+        self.assertEqual(json.loads(self.receipt.read_text())["asset_catalog"]["master"]["path"], str(self.master))
 
     # studio-mas-build 49998390680: Apple validation passed and App Store Connect processing refused the build (90546).
     # Every way the catalog can come out wrong is refused here, before the first change to the app.
     def test_refuses_an_app_icon_it_cannot_compile_into_a_catalog(self):
-        icns = "Contents/Resources/HypeProof Studio.icns"
-        cases = ((None, None, "no 1024 px image (icon_512x512@2x): HypeProof Studio.icns", b"icns 256,512"),
-                 ("MOCK_MASTER_PIXELS", "1000", "largest image is 1000x1000, not 1024x1024", None),
+        cases = ((None, None, "the app icon master is 1000x1000, not 1024x1024: master.png", b"png 1000"),
+                 # The release icon's ic10 is JPEG 2000: sips on macOS 27 prints <nil> for it.
+                 (None, None, "the app icon master is unreadable, not 1024x1024: master.png", b"jp2 1024"),
                  ("MOCK_ACTOOL_NO_CAR", "1", "actool wrote no Assets.car", None),
-                 ("MOCK_PARTIAL_NAME", "Other", "did not name the app icon AppIcon (CFBundleIconName 'Other')", None),
+                 ("MOCK_ACTOOL_NO_ICNS", "1", "actool wrote no AppIcon.icns", None),
+                 ("MOCK_PARTIAL", '{"CFBundleIconFile": "AppIcon", "CFBundleIconName": "Other"}',
+                  "actool's Info.plist keys are not the AppIcon pair: {'CFBundleIconFile': 'AppIcon', "
+                  "'CFBundleIconName': 'Other'}", None),
+                 ("MOCK_PARTIAL", '{"CFBundleIconName": "AppIcon"}', "not the AppIcon pair: {'CFBundleIconName'", None),
                  ("MOCK_ASSETUTIL_DROP", "1024@2", "Assets.car lacks AppIcon renditions (pixels, scale) [(1024, 2)]",
                   None),
                  ("MOCK_ASSETUTIL_DROP", "16@1", "[(16, 1)]", None),
                  ("MOCK_ASSETUTIL_TEXT", "not json", "assetutil --info printed no JSON", None),
-                 ("MOCK_ASSETUTIL_TEXT", "{}", "unexpected document", None),
-                 (None, None, "iconutil -c failed (1): iconutil: Invalid icns file", b"not an icon"))
+                 ("MOCK_ASSETUTIL_TEXT", "{}", "unexpected document", None))
         for variable, value, reason, data in cases:
             with self.subTest(reason=reason):
-                if data is not None:
-                    self.put(icns, data)
+                self.master.write_bytes(data or b"png 1024")
                 with patch.dict(os.environ, {variable: value} if variable else {}):
                     self.refused(reason)
-                self.put(icns, b"icns 256,512,1024")
-        info = dict(self.info)
-        for change, reason in ((lambda i: i.pop("CFBundleIconFile"), "names no app icon file"),
-                               (lambda i: i.update(CFBundleIconFile="../outside.icns"), "names no app icon file"),
-                               (lambda i: i.update(CFBundleIconFile="Missing"), "missing or a symlink: "
-                                                                                "Contents/Resources/Missing.icns"),
-                               (lambda i: i.pop("LSMinimumSystemVersion"), "no usable LSMinimumSystemVersion: None")):
+        self.master.unlink()
+        self.refused(f"the app icon master is missing or a symlink: {self.master}")
+        real = self.root / "real.png"
+        real.write_bytes(b"png 1024")
+        self.master.symlink_to(real)
+        self.refused(f"the app icon master is missing or a symlink: {self.master}")
+        self.master.unlink()
+        self.master.write_bytes(b"png 1024")
+        for change, reason in ((lambda i: i.pop("LSMinimumSystemVersion"), "no usable LSMinimumSystemVersion: None"),
+                               (lambda i: i.update(LSMinimumSystemVersion="twelve"),
+                                "no usable LSMinimumSystemVersion: 'twelve'")):
             with self.subTest(reason=reason):
-                changed = dict(info)
+                changed = dict(self.info)
                 change(changed)
                 self.put("Contents/Info.plist", plistlib.dumps(changed))
                 self.refused(reason)
-        self.put("Contents/Info.plist", plistlib.dumps(info))
-        (self.app / "Contents/Resources/Icon.icns").symlink_to("HypeProof Studio.icns")
-        self.put("Contents/Info.plist", plistlib.dumps({**info, "CFBundleIconFile": "Icon.icns"}))
-        self.refused("missing or a symlink: Contents/Resources/Icon.icns")
 
     def test_refuses_an_app_it_cannot_vouch_for(self):
         self.refused("source stamp mismatch", source_sha="2" * 40)
@@ -435,24 +449,22 @@ class MasPrepareControls(unittest.TestCase):
 
 
 class RealAssetCatalog(unittest.TestCase):
-    """The asset catalog path with the real iconutil, sips, actool and assetutil (macOS with Xcode).
+    """The asset catalog path with the real sips, actool and assetutil (macOS with Xcode), from the shipped master.
 
     The mocks above cannot show what actool writes or what assetutil reads back; on mac2 (Xcode 27.3) actool exited 0
     for an incomplete icon set and wrote a catalog without the missing slot. HPS_REQUIRE_REAL_ACTOOL=1 makes a host
     without these tools an error instead of a skip. The prepare job runs this path on every MAS build through
     mas-prepare.py itself. NOT evidence that App Store Connect accepts the catalog.
     """
-    ICON = Path("/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericApplicationIcon.icns")
 
     @classmethod
     def setUpClass(cls):
         def found(name):
             return subprocess.run(["xcrun", "--find", name], capture_output=True).returncode == 0
         darwin = sys.platform == "darwin"
-        missing = [name for name, ok in (("macOS", darwin), ("iconutil", shutil.which("iconutil")),
-                                         ("sips", shutil.which("sips")), ("actool", darwin and found("actool")),
-                                         ("assetutil", darwin and found("assetutil")),
-                                         (str(cls.ICON), cls.ICON.is_file())) if not ok]
+        missing = [name for name, ok in (("macOS", darwin), ("sips", shutil.which("sips")),
+                                         ("actool", darwin and found("actool")),
+                                         ("assetutil", darwin and found("assetutil"))) if not ok]
         if missing:
             if os.environ.get("HPS_REQUIRE_REAL_ACTOOL") == "1":
                 raise AssertionError(f"the real asset catalog check is required here, but this host lacks {missing}")
@@ -468,27 +480,22 @@ class RealAssetCatalog(unittest.TestCase):
         path.mkdir()
         return path
 
-    def test_a_1024_icon_compiles_to_every_slot_and_reads_back(self):
-        car, renditions = prepare.build_asset_catalog(self.ICON, self.scratch("full"), "12.0")
+    def test_the_shipped_master_compiles_to_every_slot_and_reads_back(self):
+        files, renditions = prepare.build_asset_catalog(prepare.ICON_MASTER, self.scratch("full"), "12.0")
         self.assertEqual(renditions, [f"{size * scale}px@{scale}x" for size, scale in
                                       sorted(prepare.ICON_SLOTS, key=lambda slot: (slot[0] * slot[1], slot[1]))])
-        self.assertGreater(len(car), 1000)
+        self.assertEqual(sorted(files), ["AppIcon.icns", "Assets.car"])
+        self.assertGreater(len(files["Assets.car"]), 1000)
+        self.assertEqual(files["AppIcon.icns"][:4], b"icns")
 
-    def test_an_icon_without_a_1024_image_is_refused(self):
-        source = self.scratch("source") / "small.iconset"
-        subprocess.run(["iconutil", "-c", "iconset", self.ICON, "-o", source], check=True, capture_output=True)
-        for path in source.iterdir():
-            if path.name not in ("icon_16x16.png", "icon_16x16@2x.png"):
-                path.unlink()
-        small = self.root / "small.icns"
-        subprocess.run(["iconutil", "-c", "icns", source, "-o", small], check=True, capture_output=True)
-        with self.assertRaisesRegex(prepare.PrepareError, r"no 1024 px image \(icon_512x512@2x\): small\.icns"):
+    def test_a_master_below_1024_px_is_refused(self):
+        small = self.scratch("source") / "small.png"
+        subprocess.run(["sips", "-z", "512", "512", prepare.ICON_MASTER, "--out", small], check=True, capture_output=True)
+        with self.assertRaisesRegex(prepare.PrepareError, r"master is 512x512, not 1024x1024: small\.png"):
             prepare.build_asset_catalog(small, self.scratch("small"), "12.0")
 
     def test_assetutil_refuses_a_catalog_actool_compiled_without_the_1024_slot(self):
         scratch = self.scratch("no1024")
-        source = scratch / "source.iconset"
-        subprocess.run(["iconutil", "-c", "iconset", self.ICON, "-o", source], check=True, capture_output=True)
         slots = scratch / "Assets.xcassets" / f"{prepare.APP_ICON}.appiconset"
         slots.mkdir(parents=True)
         (scratch / "Assets.xcassets/Contents.json").write_text(json.dumps(prepare.CATALOG_INFO))
@@ -497,7 +504,7 @@ class RealAssetCatalog(unittest.TestCase):
             if (size, scale) == (512, 2):
                 continue
             name = f"icon_{size}x{size}{'@2x' if scale == 2 else ''}.png"
-            subprocess.run(["sips", "-z", str(size * scale), str(size * scale), source / "icon_512x512@2x.png",
+            subprocess.run(["sips", "-z", str(size * scale), str(size * scale), prepare.ICON_MASTER,
                             "--out", slots / name], check=True, capture_output=True)
             images.append({"idiom": "mac", "size": f"{size}x{size}", "scale": f"{scale}x", "filename": name})
         (slots / "Contents.json").write_text(json.dumps({"images": images, **prepare.CATALOG_INFO}))
