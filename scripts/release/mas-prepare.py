@@ -393,7 +393,8 @@ def prepare(args):
     resources = app / "Contents/Resources/app"
     check_extensions(resources / "extensions")
     minimum = deployment_target(info)
-    master = Path(args.app_icon).resolve()
+    # Absolute, but a link is not followed: build_asset_catalog refuses a symlinked master.
+    master = Path(os.path.abspath(args.app_icon))
     # Built and read back before the first change to the app, so a tool failure leaves it as it was.
     with tempfile.TemporaryDirectory() as scratch:
         icon_files, renditions = build_asset_catalog(master, Path(scratch), minimum)
