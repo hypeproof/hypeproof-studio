@@ -305,11 +305,12 @@ is explicitly partial. `FAILED` preserves bytes when identity, bounds, extractio
 or the final attempt recheck fails. Partial/failed exit nonzero. Visual review,
 physical audio, native acceptance and release eligibility remain separate.
 
-The Android archive is `studio-android-preview-<checkout>-<attempt>`, so a rerun
-keeps the failed attempt's archive. The collector accepts only the exact
-`--attempt` it was given. The unsuffixed name of older runs is accepted through
-2027-01-07 (`ANDROID_LEGACY_NAME_UNTIL`, 14-day retention plus margin) and is
-refused from 2027-01-08. The iOS archive name is unchanged.
+The archives are `studio-android-preview-<checkout>` and
+`studio-ios-unsigned-<checkout>`, with no run attempt in the name. A full rerun
+deletes every artifact of the previous attempt, whatever its name: in run
+49950879838 both attempt-1 archives returned 404 once attempt 2 started, including
+one already named `-1`. Save a failed attempt's artifacts before rerunning it.
+Naming them by attempt does not keep them.
 
 Offline regressions: `python3 -m unittest discover -s tests/hype_release -p
 'test_native_evidence.py'`. Controls cover REST/schema confusion, exclusive-file
