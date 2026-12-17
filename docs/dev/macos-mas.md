@@ -102,8 +102,14 @@ without them. A check for something that must not be there also goes into `WATCH
   widened (`permissions_widened`). The package installs as root, so a file only its owner can
   read is unreadable to the user, and Apple refuses the package (error 90255; the extension's
   `package.json` was 0600 because `inject-builtin-extensions.sh` stamped it through `mktemp`).
-  No write bit is added, and setuid, setgid and sticky bits are left alone. A symlink that
-  leaves the app is refused before anything changes.
+  No write bit is added, and setuid, setgid and sticky bits are left alone. The step ends by
+  checking the whole app again, so the tree is verified before the sandbox smoke signs it and
+  before the store signer.
+- Before it reads or writes anything in the app, it walks the whole app without following a link.
+  It refuses a symlink that is absolute or leaves the app, a symlink at or above a path it writes
+  (`WRITTEN`), and a directory it cannot list: such a directory would hide its children from
+  every check. Files it writes are opened with `O_NOFOLLOW`, and modes are never changed through
+  a link.
 
 The extension reads the stamp during activation. The stamped edition uses the proxy runtime and
 refuses local agents, SDK seeding, CLI runners, self-update, purchases, unlock codes, pass
@@ -183,9 +189,11 @@ the free start (`invite_required`), the store edition has no way into AI use.
    tunnel, hidden/renamed launcher or symlink). That directory must be absent or
    empty and must not itself be a symlink. Both signing modes refuse these before
    any tool call or bundle mutation. `mas-prepare.py` removes these;
-   the signer only checks. It also refuses a file other users cannot read, or a
-   directory they cannot list (Apple 90255), and checks that again after signing,
-   before `productbuild`.
+   the signer only checks. First of all, before it reads anything in the app, it
+   walks the app without following a link. It refuses a directory it cannot list, a
+   symlink that is absolute or leaves the app, a symlink at the `Info.plist` or
+   profile it writes, and a file other users cannot read or a directory they cannot
+   list (Apple 90255). It runs that walk again after signing, before `productbuild`.
 3. Decodes the profile (`security cms -D`) and requires the team, the
    `<team>.ai.hypeproof.studio` application identifier, a future expiry and an App Store
    profile (no device list).

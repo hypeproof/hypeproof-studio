@@ -31,6 +31,8 @@ PACKAGE = "HypeProof-Studio-mas-arm64.pkg"
 RECEIPT = "HypeProof-Studio-mas-arm64.signing.json"
 SCHEMA = "hps-macos-mas-signing/v1"
 SANDBOX = "com.apple.security.app-sandbox"
+# The files the signer itself writes into the app, before the first signature.
+WRITTEN = ("Contents/Info.plist", "Contents/embedded.provisionprofile")
 
 _spec = importlib.util.spec_from_file_location("macos_sign", Path(__file__).with_name("macos-sign.py"))
 _direct = importlib.util.module_from_spec(_spec)
@@ -103,6 +105,12 @@ def read_profile(args):
 
 
 def check_bundle(app, args):
+    # Containment and readability first: nothing in the app is read or written before this (G1 g189).
+    check_tree(app)
+    for relative in WRITTEN:
+        path = app / relative
+        if path.is_symlink() or path.parent.resolve() != path.parent:
+            raise SigningError(f"a path the signer writes is, or is under, a symlink: {relative}")
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     product = json.loads((app / "Contents/Resources/app/product.json").read_text())
     if info.get("CFBundleIdentifier") != BUNDLE_ID or product.get("commit") != args.source_sha:
@@ -127,25 +135,52 @@ def check_bundle(app, args):
     entries = sorted(cli_dir.iterdir()) if cli_dir.exists() else []
     if entries:
         raise SigningError(f"command-line entry present: {entries[0].relative_to(app)}")
-    check_readable(app)
     return info
 
 
-def check_readable(app):
-    """Refuse a file other users cannot read, or a directory they cannot list.
+def check_tree(app):
+    """Walk the whole app without following a link, and refuse what the package must not hold.
 
-    The package installs as root, so such a path is unreadable to the user who runs the app, and Apple refuses the
-    package (error 90255, studio-mas-build 49939115536). mas-prepare.py widens the read bits; this only checks, before
-    the first signature and again before packaging. Symlinks are not followed.
+    - A directory the walk cannot list, or a path it cannot stat: either would hide what is below it from every check
+      here (G1 g189), so it is a refusal, never a skip.
+    - A symlink that is absolute or resolves outside the app: once installed it points elsewhere, and reading or
+      writing through it would touch a file outside the app.
+    - A file other users cannot read, or a directory they cannot list: the package installs as root, so such a path is
+      unreadable to the user who runs the app, and Apple refuses the package (error 90255, studio-mas-build
+      49939115536). mas-prepare.py widens the read bits; the signer only checks, before anything else and again
+      before packaging.
     """
-    for path in [app, *sorted(app.rglob("*"))]:
-        if path.is_symlink():
-            continue
+    def fail(error):
+        raise SigningError(f"cannot list {error.filename}: {error.strerror}")
+
+    paths = [app]
+    for folder, dirs, files in os.walk(app, onerror=fail):
+        dirs.sort()
+        paths += [Path(folder) / name for name in sorted(dirs + files)]
+    for path in paths:
         mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            target = os.readlink(path)
+            try:
+                inside = (path.parent / target).resolve().is_relative_to(app)
+            except (OSError, RuntimeError):
+                inside = False
+            if os.path.isabs(target) or not inside:
+                raise SigningError(f"symlink leaves the app: {path.relative_to(app.parent)}")
+            continue
         needed = stat.S_IROTH | stat.S_IXOTH if stat.S_ISDIR(mode) else stat.S_IROTH
         if mode & needed != needed:
             raise SigningError(f"not readable by other users, so root-only once installed (Apple 90255): "
                                f"{path.relative_to(app.parent)} ({oct(stat.S_IMODE(mode))})")
+
+
+def write_file(path, data, mode=None):
+    """Write in place, never through a link: O_NOFOLLOW refuses a symlink at the path itself."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "wb") as out:
+        if mode is not None:
+            os.fchmod(out.fileno(), mode)
+        out.write(data)
 
 
 def executable(path, app):
@@ -320,15 +355,14 @@ def release(args):
         # Bundle mutations happen before the first signature, never after.
         info["ElectronTeamID"] = args.team_id
         info["LSApplicationCategoryType"] = "public.app-category.education"
-        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-        (app / "Contents/embedded.provisionprofile").write_bytes(Path(args.profile).read_bytes())
+        write_file(app / "Contents/Info.plist", plistlib.dumps(info))
         # Not the umask's mode: the root-owned install must stay readable by every user (Apple 90255).
-        (app / "Contents/embedded.provisionprofile").chmod(0o644)
+        write_file(app / "Contents/embedded.provisionprofile", Path(args.profile).read_bytes(), 0o644)
         objects = code_objects(app)
         main, policies = sign_objects(app, objects, args, evidence)
         verify(app, objects, args, kind, policies)
         # codesign writes files too (_CodeSignature); check again what productbuild will package.
-        check_readable(app)
+        check_tree(app)
         pkg = None if args.development else package(app, output, args, installer)
     receipt = {
         "schema": SCHEMA, "repository": "hypeproof/hypeproof-studio", "platform": "darwin-arm64-mas",

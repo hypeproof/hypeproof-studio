@@ -36,6 +36,10 @@ BUNDLE_ID = "ai.hypeproof.studio"
 NAME = "HypeProof Studio"
 FRAMEWORK = "Electron Framework.framework"
 HELPERS = ("", " (GPU)", " (Plugin)", " (Renderer)")
+# What this run overwrites in the app; none of them, nor a directory above them, may be a symlink.
+WRITTEN = ("Contents/Info.plist", "Contents/Resources/app/product.json", f"Contents/MacOS/{NAME}",
+           f"Contents/Frameworks/{FRAMEWORK}",
+           *(f"Contents/Frameworks/{NAME} Helper{h}.app/Contents/MacOS/{NAME} Helper{h}" for h in HELPERS))
 
 # Electron's darwin flavour only: the Squirrel self-updater and its libraries.
 DARWIN_ONLY_FRAMEWORKS = ("Squirrel.framework", "ReactiveObjC.framework", "Mantle.framework")
@@ -129,6 +133,11 @@ def read_json(path):
 def check_app(app, args, electron):
     if app.suffix != ".app" or not app.is_dir() or Path(args.app).is_symlink():
         raise PrepareError("an explicit existing .app directory is required")
+    # Containment first: nothing in the app is read or written before this (G1 g189).
+    tree(app)
+    for relative in WRITTEN:
+        if is_linked(app, app / relative):
+            raise PrepareError(f"a path this run writes is, or is under, a symlink: {relative}")
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     product = read_json(app / "Contents/Resources/app/product.json")
     if info.get("CFBundleIdentifier") != BUNDLE_ID or product.get("commit") != args.source_sha:
@@ -158,14 +167,57 @@ def check_extensions(extensions):
             raise PrepareError(f"{manifest.parent.name} depends on removed {broken[0]}")
 
 
-def check_links(app):
-    """Refuse a symlink anywhere in the app that leaves it; nothing here follows one."""
-    root = app.resolve()
-    for folder, dirs, files in os.walk(app):
-        for name in dirs + files:
-            path = Path(folder) / name
-            if path.is_symlink() and not (path.parent / os.readlink(path)).resolve().is_relative_to(root):
+def tree(app):
+    """Every path in the app, app first, with its own lstat result; a symlink is listed, never followed.
+
+    A directory the walk cannot list, or a path it cannot stat, would hide what is below it from every check here
+    (G1 g189), so either is a refusal, never a skip. A symlink that is absolute or resolves outside the app is
+    refused: once installed it points elsewhere, and reading or writing through it would touch a file outside the app.
+    """
+    def fail(error):
+        raise PrepareError(f"cannot list {error.filename}: {error.strerror}")
+
+    paths = [app]
+    for folder, dirs, files in os.walk(app, onerror=fail):
+        dirs.sort()
+        paths += [Path(folder) / name for name in sorted(dirs + files)]
+    found = []
+    for path in paths:
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            target = os.readlink(path)
+            try:
+                inside = (path.parent / target).resolve().is_relative_to(app)
+            except (OSError, RuntimeError):
+                inside = False
+            if os.path.isabs(target) or not inside:
                 raise PrepareError(f"symlink leaves the app: {path.relative_to(app)}")
+        found.append((path, info))
+    return found
+
+
+def is_linked(app, path):
+    """True if the path, or a directory between it and the app, is a symlink."""
+    return path.is_symlink() or path.parent.resolve() != path.parent
+
+
+def write_file(path, data):
+    """Overwrite in place, never through a link: O_NOFOLLOW refuses a symlink at the path itself."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "wb") as out:
+        out.write(data)
+
+
+def set_mode(path, mode):
+    """chmod that never follows a link: lchmod semantics where the platform has them (macOS)."""
+    if os.chmod in os.supports_follow_symlinks:
+        os.chmod(path, mode, follow_symlinks=False)
+    elif not path.is_symlink():
+        os.chmod(path, mode)
+
+
+def needed_bits(mode):
+    return stat.S_IROTH | stat.S_IXOTH if stat.S_ISDIR(mode) else stat.S_IROTH
 
 
 def widen_read_bits(app):
@@ -177,15 +229,26 @@ def widen_read_bits(app):
     setgid and sticky bits are left as they are. Symlinks are not followed or changed.
     """
     widened = []
-    for path in [app, *sorted(app.rglob("*"))]:
-        if path.is_symlink():
+    for path, info in tree(app):
+        if stat.S_ISLNK(info.st_mode):
             continue
-        mode = stat.S_IMODE(path.lstat().st_mode)
-        wanted = mode | (stat.S_IROTH | stat.S_IXOTH if path.is_dir() else stat.S_IROTH)
+        mode = stat.S_IMODE(info.st_mode)
+        wanted = mode | needed_bits(info.st_mode)
         if wanted != mode:
-            path.chmod(wanted)
+            try:
+                set_mode(path, wanted)
+            except OSError as error:
+                raise PrepareError(f"cannot widen {path.relative_to(app)} to {oct(wanted)}: {error.strerror}") from None
             widened.append({"path": str(path.relative_to(app)) or ".", "from": oct(mode), "to": oct(wanted)})
     return widened
+
+
+def check_readable(app):
+    """The last step: the whole prepared app, before the sandbox smoke signs it and before the store signer."""
+    for path, info in tree(app):
+        if not stat.S_ISLNK(info.st_mode) and info.st_mode & needed_bits(info.st_mode) != needed_bits(info.st_mode):
+            raise PrepareError(f"not readable by other users, so root-only once installed (Apple 90255): "
+                               f"{path.relative_to(app)} ({oct(stat.S_IMODE(info.st_mode))})")
 
 
 def swap_runtime(app, runtime):
@@ -200,6 +263,8 @@ def swap_runtime(app, runtime):
 
 def remove(app, relative, removed):
     path = app / relative
+    if path.parent.resolve() != path.parent:
+        raise PrepareError(f"a path this run removes is under a symlink: {relative}")
     if path.is_symlink() or path.is_file():
         path.unlink()
     elif path.is_dir():
@@ -225,7 +290,6 @@ def prepare(args):
     info, product, version = check_app(app, args, pin["electron"])
     resources = app / "Contents/Resources/app"
     check_extensions(resources / "extensions")
-    check_links(app)
 
     removed = []
     with tempfile.TemporaryDirectory() as scratch:
@@ -245,7 +309,7 @@ def prepare(args):
     for key in REMOVED_PRODUCT_KEYS:
         product.pop(key, None)
     product["hpsDistribution"] = "mas"
-    (resources / "product.json").write_text(json.dumps(product, indent="\t", ensure_ascii=False) + "\n")
+    write_file(resources / "product.json", (json.dumps(product, indent="\t", ensure_ascii=False) + "\n").encode())
     info.update(USAGE)
     info["CFBundleVersion"] = args.build_number
     # HTTPS and the system's own cryptography only, the same declaration as the iOS app.
@@ -253,8 +317,9 @@ def prepare(args):
     # Names a VS Code help book the bundle does not contain.
     for key in ("CFBundleHelpBookFolder", "CFBundleHelpBookName"):
         info.pop(key, None)
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    write_file(app / "Contents/Info.plist", plistlib.dumps(info))
     widened = widen_read_bits(app)
+    check_readable(app)
 
     receipt = {"schema": SCHEMA, "source_sha": args.source_sha, "bundle_id": BUNDLE_ID,
                "version": version, "build_number": args.build_number, "distribution": "mas",

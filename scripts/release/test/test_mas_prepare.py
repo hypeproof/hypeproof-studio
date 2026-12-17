@@ -5,6 +5,7 @@ The fixture is not an Electron app: this proves the preparation rules and refusa
 not a sandboxed launch. Run directly, or through test_macos_sign.py (the pr-ci step).
 """
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import io
@@ -235,6 +236,64 @@ class MasPrepareControls(unittest.TestCase):
         link.symlink_to("package.json")
         self.assertEqual(self.run_prepare(), (0, ""))
         self.assertEqual(os.readlink(link), "package.json")
+
+    # G1 g189: containment comes before anything in the app is read or written, and a walk error is a refusal.
+    def test_refuses_a_link_before_reading_through_it(self):
+        outside = self.root / "outside.json"
+        outside.write_text("not json")
+        product = self.app / "Contents/Resources/app/product.json"
+        product.unlink()
+        product.symlink_to(outside)
+        self.refused("symlink leaves the app: Contents/Resources/app/product.json")
+        self.assertEqual(outside.read_text(), "not json")
+
+    def test_refuses_a_link_at_a_path_it_writes(self):
+        info = self.app / "Contents/Info.plist"
+        (self.app / "Contents/Resources/Info.plist").write_bytes(info.read_bytes())
+        info.unlink()
+        info.symlink_to("Resources/Info.plist")
+        self.refused("a path this run writes is, or is under, a symlink: Contents/Info.plist")
+
+    def test_refuses_a_directory_it_cannot_list(self):
+        # Others may list it (0105), so a check that skips what it cannot read would pass it and miss the 0600 child.
+        locked = self.app / "Contents/Resources/app/extensions/hypeproof-chat/locked"
+        self.put("Contents/Resources/app/extensions/hypeproof-chat/locked/secret.json", b"{}", 0o600)
+        locked.chmod(0o105)
+        self.addCleanup(locked.chmod, 0o755)
+        self.refused(f"cannot list {locked}")
+
+    def test_fails_on_a_file_it_could_not_widen(self):
+        manifest = self.app / "Contents/Resources/app/extensions/hypeproof-chat/package.json"
+        manifest.chmod(0o600)
+        real = prepare.set_mode
+
+        def dropped(path, mode):
+            # A file system that accepts the call and keeps the old mode.
+            if path != manifest:
+                real(path, mode)
+
+        with patch.object(prepare, "set_mode", dropped):
+            code, message = self.run_prepare()
+        self.assertEqual(code, 1)
+        self.assertIn("not readable by other users, so root-only once installed (Apple 90255): "
+                      "Contents/Resources/app/extensions/hypeproof-chat/package.json (0o600)", message)
+        self.assertFalse(self.receipt.exists())
+
+    def test_fails_when_a_file_refuses_the_mode_change(self):
+        manifest = self.app / "Contents/Resources/app/extensions/hypeproof-chat/package.json"
+        manifest.chmod(0o600)
+        real = prepare.set_mode
+
+        def refused(path, mode):
+            if path == manifest:
+                raise PermissionError(errno.EPERM, "Operation not permitted", str(path))
+            real(path, mode)
+
+        with patch.object(prepare, "set_mode", refused):
+            code, message = self.run_prepare()
+        self.assertEqual(code, 1)
+        self.assertIn("cannot widen Contents/Resources/app/extensions/hypeproof-chat/package.json to 0o604", message)
+        self.assertFalse(self.receipt.exists())
 
     def test_matches_the_signer_preflight(self):
         signer_spec = importlib.util.spec_from_file_location("macos_sign_mas", HERE.parent / "macos-sign-mas.py")

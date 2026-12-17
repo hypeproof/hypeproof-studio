@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import stat
 import tempfile
@@ -407,8 +408,41 @@ class MasSigningControls(unittest.TestCase):
                 try:
                     self.assertRefusedBeforeSigning(
                         rf"Apple 90255\): HypeProof Studio\.app/{path.relative_to(self.app)} \({oct(mode)}\)")
+                    self.assertEqual(self.calls(), [])
                 finally:
                     path.chmod(0o755 if path.is_dir() else 0o644)
+
+    # G1 g189: containment comes before anything in the app is read or written, and a walk error is a refusal.
+    def test_a_linked_profile_destination_is_refused_before_anything_is_read_or_written(self):
+        destination = self.app / "Contents/embedded.provisionprofile"
+        outside = self.root / "outside.provisionprofile"
+        outside.write_bytes(b"outside")
+        outside.chmod(0o600)
+        info = self.app / "Contents/Info.plist"
+        before = info.read_bytes()
+        cases = ((outside, r"symlink leaves the app: HypeProof Studio\.app/Contents/embedded\.provisionprofile"),
+                 ("Info.plist", r"a path the signer writes is, or is under, a symlink: Contents/embedded\.provisionprofile"))
+        for target, pattern in cases:
+            with self.subTest(target=str(target)):
+                destination.symlink_to(target)
+                try:
+                    self.assertRefusedBeforeSigning(pattern)
+                    self.assertEqual(self.calls(), [])
+                finally:
+                    destination.unlink()
+                self.assertEqual((outside.read_bytes(), stat.S_IMODE(outside.stat().st_mode)), (b"outside", 0o600))
+                self.assertEqual(info.read_bytes(), before)
+
+    def test_a_directory_the_walk_cannot_list_is_refused_before_signing(self):
+        # Others may list it (0105), so a check that skips what it cannot read would pass it and miss the 0600 child.
+        locked = self.app / "Contents/Resources/app/extensions/chat/locked"
+        locked.mkdir()
+        (locked / "secret.json").write_bytes(b"{}")
+        (locked / "secret.json").chmod(0o600)
+        locked.chmod(0o105)
+        self.addCleanup(locked.chmod, 0o755)
+        self.assertRefusedBeforeSigning(f"cannot list {re.escape(str(locked))}")
+        self.assertEqual(self.calls(), [])
 
     def test_an_unreadable_file_written_by_signing_is_refused_before_packaging(self):
         os.environ["MOCK_SEAL_MODE"] = "600"
@@ -470,10 +504,15 @@ class MasSigningControls(unittest.TestCase):
         before = info.read_bytes()
         for development in (False, True):
             self.args.development = development
-            for kind in ("shell", "native", "renamed", "dangling-link", "directory-link"):
+            for kind in ("shell", "native", "renamed", "dangling-link", "directory-link", "outside-directory-link"):
                 with self.subTest(development=development, kind=kind):
                     entry = cli_dir / (".launcher" if kind == "renamed" else "hypeproof-studio")
+                    # Containment is checked first (G1 g189): a link out of the app is refused as that.
+                    reason = "symlink leaves the app" if kind == "outside-directory-link" else "command-line entry"
                     if kind == "directory-link":
+                        cli_dir.rmdir()
+                        cli_dir.symlink_to("missing-bin", target_is_directory=True)
+                    elif kind == "outside-directory-link":
                         cli_dir.rmdir()
                         cli_dir.symlink_to(self.root / "missing-bin", target_is_directory=True)
                     elif kind == "dangling-link":
@@ -481,18 +520,18 @@ class MasSigningControls(unittest.TestCase):
                     else:
                         entry.write_bytes(b"\xcf\xfa\xed\xfe" if kind == "native" else b"#!/bin/sh\nexit 0\n")
                     try:
-                        with self.assertRaisesRegex(mas.SigningError, "command-line entry"):
+                        with self.assertRaisesRegex(mas.SigningError, reason):
                             mas.check_bundle(self.app, self.args)
-                        self.assertRefusedBeforeSigning("command-line entry")
+                        self.assertRefusedBeforeSigning(reason)
                         self.assertEqual(self.calls(), [])
                         self.assertEqual(info.read_bytes(), before)
                         self.assertFalse((self.app / "Contents/embedded.provisionprofile").exists())
                         self.assertFalse(Path(self.args.output).exists())
                         self.assertFalse(Path(self.args.evidence).exists())
-                        self.assertTrue(cli_dir.is_symlink() if kind == "directory-link"
+                        self.assertTrue(cli_dir.is_symlink() if kind.endswith("directory-link")
                                         else entry.exists() or entry.is_symlink())
                     finally:
-                        if kind == "directory-link":
+                        if kind.endswith("directory-link"):
                             cli_dir.unlink()
                             cli_dir.mkdir()
                         else:
