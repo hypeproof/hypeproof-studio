@@ -176,6 +176,7 @@ export function StartPage() {
           <div><span>02</span><strong>{state.automationsEnabled ? "AI와 스킬 만들기" : "함께 만들기"}</strong><p>{state.automationsEnabled ? "필요한 것만 하나씩 물어봐요." : copy.stepTwo}</p></div>
           <div><span>03</span><strong>{state.automationsEnabled ? "확인하고 실행하기" : "직접 검토하기"}</strong><p>{state.automationsEnabled ? "내용을 확인한 뒤 직접 승인해요." : "결과를 확인하고 내 것으로."}</p></div>
         </div>
+        {state.account?.status === "signedIn" && <button type="button" className="studio-text-button" data-testid="open-instructor-mode" disabled={state.checking} onClick={() => postToHost({ type: "openInstructorMode" })}>강사 모드 열기</button>}
       </section>
       <section className="studio-connect" aria-labelledby="connect-title" aria-busy={state.checking}>
         <div className="studio-card-top"><span className="studio-step">시작하기</span><span className="studio-dot"/></div>

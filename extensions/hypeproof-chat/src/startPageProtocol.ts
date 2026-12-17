@@ -124,6 +124,8 @@ export type StartRequest =
   | { type: "startReady" }
   /** MPER-02/04: explicit personal-question intent, never an AI turn. */
   | { type: "openPersonalReflection" }
+  /** #117 — 강사 모드 열기 from the start page: the signed-in account asks the Lab; nothing is typed. */
+  | { type: "openInstructorMode" }
   | { type: "cancelPersonalReflection" }
   /** REQ-STUDIO-START-UPDATE-NOTICE — the same commands the chat banner runs. */
   | { type: "startUpdateInstall" }
