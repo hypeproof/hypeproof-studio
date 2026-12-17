@@ -20,6 +20,17 @@ export const ACCOUNT_ISSUER_HASH_KEY = "hypeproofChat.instructorAccountIssuer.sh
 export const ACCOUNT_ISSUER_MANUAL_KEY = "hypeproofChat.instructorAccountIssuer.manualAt.v1";
 export const ACCOUNT_ISSUER_BACKGROUND_KEY = "hypeproofChat.instructorAccountIssuer.backgroundAt.v1";
 /** The account id (a plain id, never an email or a token) the stored issuer was issued to. */
+/**
+ * #4936 second round — the account state for the seat decisions, from local state only: unknown until the restore has
+ * answered; signed in with an account id; or signed out for sure (no stored session, a refused session, or an expired one).
+ */
+export type SeatAccountStatus = { kind: "unknown" } | { kind: "signedIn"; accountId: string } | { kind: "signedOut" };
+export function seatAccountStatus(input: { settled: boolean; signedIn: boolean; accountId: string | undefined }): SeatAccountStatus {
+  if (!input.settled) return { kind: "unknown" };
+  if (input.signedIn && input.accountId) return { kind: "signedIn", accountId: input.accountId };
+  return { kind: "signedOut" };
+}
+
 export const ACCOUNT_ISSUER_ACCOUNT_KEY = "hypeproofChat.instructorAccountIssuer.accountId.v1";
 
 export const OPEN_SIGNED_OUT_SENTENCE = "먼저 Google 계정으로 로그인해 주세요.";
@@ -101,12 +112,17 @@ export async function clearAccountIssuerRecord(secrets: SeatSecrets): Promise<vo
  * id (an older record), the issuer is removed before any whoami. An issuer typed by hand (hash mismatch) is left alone.
  * Returns whether an issuer was removed.
  */
-export async function dropMismatchedAccountIssuer(secrets: SeatSecrets, currentAccountId: string | undefined): Promise<boolean> {
+export async function dropMismatchedAccountIssuer(secrets: SeatSecrets, status: SeatAccountStatus): Promise<boolean> {
+  // Unknown (restore not finished, offline): nothing is decided, so nothing is removed.
+  if (status.kind === "unknown") return false;
   const recordHash = await secrets.get(ACCOUNT_ISSUER_HASH_KEY);
   const slot = await secrets.get(ISSUER_TOKEN_KEY);
   if (!slot || !recordHash || sha256Hex(slot) !== recordHash) return false;
-  const recordAccount = await secrets.get(ACCOUNT_ISSUER_ACCOUNT_KEY);
-  if (currentAccountId !== undefined && recordAccount !== undefined && recordAccount === currentAccountId) return false;
+  if (status.kind === "signedIn") {
+    const recordAccount = await secrets.get(ACCOUNT_ISSUER_ACCOUNT_KEY);
+    if (recordAccount !== undefined && recordAccount === status.accountId) return false;
+  }
+  // Signed out for sure, another account, or an older record without an account id.
   await removeAccountIssuer(secrets);
   return true;
 }

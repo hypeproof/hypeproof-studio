@@ -115,9 +115,13 @@ export class AccountSession {
   private passTokens = new Map<string, { token: string; expiresAt: number; sessionId: string }>();
   private lastSession?: string;
   private state: AccountView = { status: 'signedOut' };
+  // #4936 — true once a restore read the stored session to an answer (signed in, or signed out for sure). Local only.
+  private settled = false;
   constructor(options: Options) { this.options = options; this.request = options.fetch ?? fetch; this.now = options.now ?? Date.now; }
   matches(service: string, site: string): boolean { return service === this.options.service && site === this.options.site; }
   view(): AccountView { return structuredClone(this.state); }
+  /** #4936 — whether the restore has answered (local state only; no request). */
+  accountSettled(): boolean { return this.settled; }
   private emit(): void { this.options.changed?.(); }
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
     const next = this.serial.then(() => this.options.lock ? this.options.lock(work) : work());
@@ -277,6 +281,7 @@ export class AccountSession {
   async refreshView(): Promise<void> {
     const initial = await this.read();
     if (!initial) {
+      this.settled = true; // no stored session: signed out for sure
       if (this.lastSession) { const old = this.lastSession; this.lastSession = undefined; this.passTokens.clear(); await this.options.invalidated?.(old); }
       if (!this.device) this.state = { status: 'signedOut', message: this.state.message }; this.emit(); return;
     }
@@ -285,9 +290,14 @@ export class AccountSession {
       const passes = await this.authenticated('/me/passes');
       const a = identity(me.account); if (!a || !Array.isArray(passes.passes)) throw new AccountError('invalid_response', friendly('invalid_response'));
       if ((await this.read())?.sessionId !== initial.sessionId) return;
+      this.settled = true;
       // Whitelist fields, even if a server accidentally adds credentials to an account response.
       this.state = { status: 'signedIn', account: a, passes: passes.passes.filter((p: any) => record(p) && typeof p.id === 'string').map((p: any) => ({ id: p.id, product_name: String(p.product_name ?? '이용권'), status: String(p.status), requests_used: Number(p.requests_used), requests_limit: Number(p.requests_limit), requests_remaining: Number(p.requests_remaining), starts_at: p.starts_at ?? null, expires_at: p.expires_at ?? null, amount: Number(p.amount), duration_seconds: Number(p.duration_seconds) || 0, activation_deadline_at: p.activation_deadline_at ?? null })) };
-    } catch (e) { this.state = { ...this.state, message: e instanceof AccountError ? e.message : friendly('unavailable') }; }
+    } catch (e) {
+      // A refused session is signed out for sure; a network or server failure leaves the answer unknown.
+      if (e instanceof AccountError && /unauthorized|revoked|suspended|deleted|invalid_token|authentication_required|http_401|expired/.test(e.code)) this.settled = true;
+      this.state = { ...this.state, message: e instanceof AccountError ? e.message : friendly('unavailable') };
+    }
     this.emit();
     await this.completeReturn();
   }

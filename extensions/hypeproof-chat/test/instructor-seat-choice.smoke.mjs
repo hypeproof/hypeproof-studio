@@ -36,6 +36,7 @@ import {
   cancelPendingAccountIssuer,
   dropMismatchedAccountIssuer,
   ACCOUNT_ISSUER_ACCOUNT_KEY,
+  seatAccountStatus,
 } from "../src/instructorAccountIssuer.ts";
 import { ISSUER_TOKEN_KEY } from "../src/mintStudentTokenHelpers.ts";
 import { REHEARSAL_RETURN_KEY, ISSUER_REPLACE_BLOCKED } from "../src/rehearsalSeat.ts";
@@ -264,17 +265,20 @@ await t("S13 wiring: the 대화 메뉴 item posts openInstructorMode; the host r
 
 // ── #4936 review round: account change (1), the trap (2), the early return (3), the return during a renewal (4) ──
 const ACC_B = "synthetic-account-id-B";
+const SIGNED = (accountId) => ({ kind: "signedIn", accountId });
+const OUT = { kind: "signedOut" };
+const UNK = { kind: "unknown" };
 const PASS_B = "synthetic-pass-learner-token-B";
 
 await t("R1 account change: A picks the instructor seat, signs out, B signs in → B sees the learner screen, no issuer in the slot, Chalk off", async () => {
   const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
-  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: SIGNED(ACC) });
   await requestInstructorIssuer(issuerDeps(w, l.fetch).deps);
   await writeSeatChoice(w.memento, "instructor", ACC);
   assert.equal(readSeatChoice(w.memento, ACC), "instructor");
-  assert.equal(await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: undefined }), true, "sign-out is a change");
-  assert.equal(await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC_B }), true, "B signs in is a change");
+  assert.equal(await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: OUT }), true, "sign-out is a change");
+  assert.equal(await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: SIGNED(ACC_B) }), true, "B signs in is a change");
   assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined, "A's account-stored issuer is gone");
   assert.equal(readSeatChoice(w.memento, ACC_B), undefined, "A's choice is not B's");
   const seat = await resolveInstructorSeat(
@@ -400,12 +404,12 @@ await t("R4 학생 모드로 돌아가기 is refused during a rehearsal return, 
 
 await t("Q1 a renewal in flight at sign-out stores nothing: the slot and the records stay empty", async () => {
   const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
-  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: SIGNED(ACC) });
   let release;
   const gate = new Promise((r) => { release = r; });
   const l = lab(async () => { await gate; return json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }); });
   const pending = requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC }, { kind: "background" });
-  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: undefined }); // sign-out
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: OUT }); // sign-out
   release();
   assert.equal((await pending).kind, "cancelled");
   assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined, "the slot stays empty");
@@ -416,12 +420,12 @@ await t("Q1 a renewal in flight at sign-out stores nothing: the slot and the rec
 
 await t("Q1 a renewal in flight when B signs in stores nothing for A", async () => {
   const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
-  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: SIGNED(ACC) });
   let release;
   const gate = new Promise((r) => { release = r; });
   const l = lab(async () => { await gate; return json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }); });
   const pending = requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC }, { kind: "background" });
-  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC_B });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: SIGNED(ACC_B) });
   release();
   assert.equal((await pending).kind, "cancelled");
   assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
@@ -443,7 +447,7 @@ await t("Q2 the account changed while the app was closed: no whoami, the issuer 
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
   let whoami = 0;
-  const removed = await dropMismatchedAccountIssuer(w.secrets, ACC_B);
+  const removed = await dropMismatchedAccountIssuer(w.secrets, SIGNED(ACC_B));
   assert.equal(removed, true);
   const seat = await resolveInstructorSeat(
     { studentToken: PASS_B, studentProfileStatus: "ok", choice: "instructor", rehearsalHeld: false, issuer: removed ? undefined : w.m.get(ISSUER_TOKEN_KEY) },
@@ -458,7 +462,7 @@ await t("Q2 no signed-in account: the stored issuer is removed before any whoami
   const w = world();
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
-  assert.equal(await dropMismatchedAccountIssuer(w.secrets, undefined), true);
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, OUT), true);
   assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
 });
 
@@ -466,24 +470,98 @@ await t("Q2 the same account keeps its issuer (and whoami still runs for it)", a
   const w = world();
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
-  assert.equal(await dropMismatchedAccountIssuer(w.secrets, ACC), false);
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, SIGNED(ACC)), false);
   assert.equal(w.m.get(ISSUER_TOKEN_KEY), ISSUER);
 });
 
 await t("Q2 a hand-typed issuer (no matching hash) is left alone, whatever the account", async () => {
   const w = world({ [ISSUER_TOKEN_KEY]: TYPED });
-  assert.equal(await dropMismatchedAccountIssuer(w.secrets, ACC_B), false);
-  assert.equal(await dropMismatchedAccountIssuer(w.secrets, undefined), false);
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, SIGNED(ACC_B)), false);
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, OUT), false);
   assert.equal(w.m.get(ISSUER_TOKEN_KEY), TYPED);
 });
 
 await t("Q2 an older record without an account id is removed (one time, after the upgrade)", async () => {
   const w = world({ [ISSUER_TOKEN_KEY]: ISSUER, [ACCOUNT_ISSUER_HASH_KEY]: sha(ISSUER), [ACCOUNT_ISSUER_EXP_KEY]: String(NOW + 9e6) });
-  assert.equal(await dropMismatchedAccountIssuer(w.secrets, ACC), true);
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, SIGNED(ACC)), true);
   assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
 });
 
 // Negative control for Q2 (run by hand): without the account comparison, the 'another account' and 'no account' tests go red.
+
+// ── #4936 third round: three account states. Unknown (restore pending, offline) decides nothing; only a confirmed
+// sign-out (no stored session, a refused or expired one) or another signed-in account removes the stored issuer. ──
+
+await t("U1 restore pending: the issuer stays and nothing is decided; after the restore (same account) the instructor seat opens with one whoami", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
+  // the first refresh before the restore answers: no drop, no reconcile, and the caller does not run the seat decision
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, UNK), false);
+  assert.equal(await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: UNK }), false);
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), ISSUER, "the issuer stays");
+  assert.equal(readSeatChoice(w.memento, ACC), undefined, "no choice was stored, so none to change");
+  // after the restore answers for the same account
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, SIGNED(ACC)), false);
+  let whoami = 0;
+  const seat = await resolveInstructorSeat(
+    { studentToken: undefined, studentProfileStatus: null, choice: "instructor", rehearsalHeld: false, issuer: w.m.get(ISSUER_TOKEN_KEY) },
+    { whoami: async () => { whoami++; return { ok: true, status: "ok" }; }, renew: async () => undefined, setChoice: async () => {}, dropIssuer: async () => {} },
+  );
+  assert.equal(seat.isInstructor, true, "the same account opens the instructor seat");
+  assert.equal(whoami, 1);
+});
+
+await t("U2 offline start: the issuer and the stored choice stay as they are", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: SIGNED(ACC) }); // the last known account
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
+  await writeSeatChoice(w.memento, "instructor", ACC);
+  const before = JSON.stringify([...w.m.entries()]);
+  for (let i = 0; i < 3; i++) {
+    assert.equal(await dropMismatchedAccountIssuer(w.secrets, UNK), false);
+    assert.equal(await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, status: UNK }), false);
+  }
+  assert.equal(JSON.stringify([...w.m.entries()]), before, "nothing changed while offline");
+  assert.equal(seatAccountStatus({ settled: false, signedIn: false, accountId: undefined }).kind, "unknown", "an unanswered restore is unknown, not signed out");
+});
+
+await t("U3 a confirmed sign-out (no stored session, a refused or expired session): the issuer goes, and the expired session stays blocked (no whoami)", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
+  assert.equal(seatAccountStatus({ settled: true, signedIn: false, accountId: undefined }).kind, "signedOut", "a settled answer without a session is signed out");
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, OUT), true);
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
+  // the next refreshes: signed out, no issuer, no whoami and no renewal
+  let whoami = 0;
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await dropMismatchedAccountIssuer(w.secrets, OUT), false);
+    const seat = await resolveInstructorSeat(
+      { studentToken: LEARNER_TOKEN, studentProfileStatus: "ok", choice: undefined, rehearsalHeld: false, issuer: w.m.get(ISSUER_TOKEN_KEY) },
+      { whoami: async () => { whoami++; return { ok: true, status: "ok" }; }, renew: async () => undefined, setChoice: async () => {}, dropIssuer: async () => {} },
+    );
+    assert.equal(seat.panelMode, "student");
+  }
+  assert.equal(whoami, 0, "the expired session makes no whoami on later refreshes");
+});
+
+await t("U4 another account signed in: the issuer goes", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer({ ...issuerDeps(w, l.fetch).deps, accountId: () => ACC });
+  assert.equal(await dropMismatchedAccountIssuer(w.secrets, SIGNED(ACC_B)), true);
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
+await t("U5 the account state rule is one rule: a settled answer is signed in only with an account id", () => {
+  assert.deepEqual(seatAccountStatus({ settled: true, signedIn: true, accountId: ACC }), SIGNED(ACC));
+  assert.equal(seatAccountStatus({ settled: true, signedIn: true, accountId: undefined }).kind, "signedOut");
+  assert.equal(seatAccountStatus({ settled: false, signedIn: true, accountId: ACC }).kind, "unknown");
+});
+
+// Negative control for U1/U2 (run by hand): treating unknown as signed out removes the issuer, and both tests go red.
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

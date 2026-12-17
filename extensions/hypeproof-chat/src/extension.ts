@@ -53,7 +53,7 @@ import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
 import { OPEN_DONE_SENTENCE, cancelPendingAccountIssuer, clearAccountIssuerRecord, removeAccountIssuer, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
-import { RETURN_TO_LEARNER_SENTENCE, readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerBlocked } from "./instructorSeatChoice";
+import { RETURN_TO_LEARNER_SENTENCE, readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerBlocked, seatAccountStatus, type SeatAccountStatus } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
@@ -517,13 +517,21 @@ export async function activate(context: vscode.ExtensionContext) {
   } : undefined;
   // #4934 — a sign-out, or another account signing in, clears the seat choice and the account-stored issuer. The first
   // read at startup (signed out before the session is restored) is not a sign-out.
-  let seenSignedIn = false;
+  // #4936 — the three account states (unknown until the restore answers). Unknown changes nothing; a known state
+  // reconciles, and the first known state after an unknown one re-decides the seat.
+  let seatKnown = false;
+  const accountSeatStatusNow = (): SeatAccountStatus => seatAccountStatus({
+    settled: accounts ? accounts.accountSettled() : true,
+    signedIn: accounts?.view().status === "signedIn",
+    accountId: accounts?.view().account?.id,
+  });
   const onAccountChanged = async (): Promise<void> => {
-    const id = accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined;
-    if (id) seenSignedIn = true;
-    else if (!seenSignedIn) return;
-    else seenSignedIn = false;
-    if (await reconcileSeatAccount({ memento: context.globalState, secrets: context.secrets, currentAccountId: id })) await provider.refreshConfig();
+    const status = accountSeatStatusNow();
+    if (status.kind === "unknown") return;
+    const wasKnown = seatKnown;
+    seatKnown = true;
+    const changed = await reconcileSeatAccount({ memento: context.globalState, secrets: context.secrets, status });
+    if (changed || !wasKnown) await provider.refreshConfig();
   };
   const openInstructorMode = async (): Promise<void> => {
     const deps = instructorIssuerDeps();
@@ -567,6 +575,7 @@ export async function activate(context: vscode.ExtensionContext) {
   provider.accountSignedInSource = () => accounts?.view().status === "signedIn";
   // #4934 — the seat choice is honored only for the account that made it (a plain id).
   provider.accountIdSource = () => (accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined);
+  provider.accountStatusSource = accountSeatStatusNow;
   startPage.instructorModeOpener = openInstructorMode;
   // The silent renewal also runs when less than an hour is left; the Lab is asked at most once per 10 minutes.
   const issuerRenewWatch = setInterval(() => {

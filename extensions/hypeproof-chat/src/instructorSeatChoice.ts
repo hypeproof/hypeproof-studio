@@ -4,7 +4,8 @@
 // signs out. Pure: no vscode import. The host passes the memento (globalState) and the secret store.
 import type { WhoamiStatus } from "./instructorMode.ts";
 import { decideMode, type PanelMode, type StudentProfileStatus } from "./modeDecision.ts";
-import { removeAccountIssuer, cancelPendingAccountIssuer } from "./instructorAccountIssuer.ts";
+import { removeAccountIssuer, cancelPendingAccountIssuer, seatAccountStatus, type SeatAccountStatus } from "./instructorAccountIssuer.ts";
+export { seatAccountStatus, type SeatAccountStatus };
 import type { SeatSecrets } from "./rehearsalSeat.ts";
 
 export const SEAT_CHOICE_KEY = "hypeproofChat.instructorSeatChoice.v1";
@@ -46,16 +47,17 @@ export function effectiveSeatChoice(choice: SeatChoice | undefined, rehearsalHel
 }
 
 /**
- * On a change of account (a sign-out, or another account signing in) the choice and the account-stored issuer go.
- * `currentAccountId` is undefined when signed out. Returns whether anything changed.
+ * On a change of account (a sign-out for sure, or another account signing in) the choice and the account-stored issuer go.
+ * An unknown state changes nothing (the restore has not answered). Returns whether anything changed.
  */
 export async function reconcileSeatAccount(input: {
   memento: ChoiceMemento;
   secrets: SeatSecrets;
-  currentAccountId: string | undefined;
+  status: SeatAccountStatus;
 }): Promise<boolean> {
+  if (input.status.kind === "unknown") return false;
   const previous = input.memento.get<string | null>(SEAT_ACCOUNT_KEY) ?? null;
-  const current = input.currentAccountId ?? null;
+  const current = input.status.kind === "signedIn" ? input.status.accountId : null;
   if (previous === current) return false;
   // A silent renewal still in flight belongs to the previous account: it stores nothing when it finishes.
   cancelPendingAccountIssuer();

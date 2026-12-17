@@ -155,7 +155,7 @@ import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklis
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
-import { dropMismatchedAccountIssuer } from "./instructorAccountIssuer";
+import { dropMismatchedAccountIssuer, type SeatAccountStatus } from "./instructorAccountIssuer";
 import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, resolveInstructorSeat, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
@@ -12919,10 +12919,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // #4934 — the seat decision (instructorSeatChoice.ts resolveInstructorSeat): the picked seat for this account, an
     // issuer in the slot, a held rehearsal return, and one silent renewal for a rejected issuer.
     const rehearsalHeld = await returnHeld(this.context.secrets);
-    const accountId = this.accountIdSource?.();
-    // #4936 review — an account-stored issuer of another account (or with no account signed in) is removed before any whoami.
-    const issuerDropped = await dropMismatchedAccountIssuer(this.context.secrets, accountId);
-    const outcome = await resolveInstructorSeat({
+    // #4936 — three account states. Unknown (the restore has not answered): the learner seat for this refresh, no
+    // issuer use, no whoami, no writes. Otherwise a mismatched account-stored issuer is removed before any whoami.
+    // No account host (accounts disabled, or a fixture without one): there is no session to wait for.
+    const status: SeatAccountStatus = this.accountStatusSource?.() ?? { kind: "signedOut" };
+    const accountId = status.kind === "signedIn" ? status.accountId : undefined;
+    const issuerDropped = status.kind === "unknown" ? false : await dropMismatchedAccountIssuer(this.context.secrets, status);
+    const unknownOutcome = { panelMode: decideMode({ studentToken: token ?? undefined, studentProfileStatus, seatChoice: undefined }), isInstructor: false, issuer: undefined, choice: undefined, whoami: null };
+    const outcome = status.kind === "unknown" ? unknownOutcome : await resolveInstructorSeat({
       studentToken: token ?? undefined,
       studentProfileStatus,
       choice: readSeatChoice(this.context.globalState, accountId),
@@ -12978,6 +12982,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private decisionGeneration = 0;
   // #4934 — the account id the seat choice belongs to (null when signed out); set by extension.ts.
   accountIdSource?: () => string | undefined;
+  // #4936 — the three-state account status for the seat decisions (local state only); set by extension.ts.
+  accountStatusSource?: () => SeatAccountStatus;
 
   /**
    * #4548 — after a completed rehearsal return (activateAfterReturn), the instructor decision once, with no chat view.
