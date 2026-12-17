@@ -44,6 +44,8 @@ public class ConversationHistoryTest {
     private final AtomicBoolean holdTimedOut=new AtomicBoolean();
     private final CountDownLatch holdFinished=new CountDownLatch(1);
     private final AtomicInteger reflectionReads=new AtomicInteger();
+    // Counts menu() reaching dialog.show(), from QuestionActivity's "shown" observation.
+    private final AtomicInteger menuShown=new AtomicInteger();
 
     private synchronized void observeRefresh(String phase,JSONObject details) {
         if(refreshObservations.length()>=128)return;
@@ -131,7 +133,7 @@ public class ConversationHistoryTest {
             captureFailure(error);
             ConversationHistoryTest.<RuntimeException>rethrowOriginal(error);
         }));
-        QuestionActivity.testMenuObservation=details->observeRefresh("menu_"+details.optString("phase"),details);
+        QuestionActivity.testMenuObservation=details->{if("shown".equals(details.optString("phase")))menuShown.incrementAndGet();observeRefresh("menu_"+details.optString("phase"),details);};
         File dir=new File(context.getNoBackupFilesDir(),"reflection");if(dir.isDirectory())for(File f:Objects.requireNonNull(dir.listFiles()))Files.delete(f.toPath());
         store=new ReflectionStorage(context);store.saveCredentials(new NativeDeviceSignIn.Credentials("history-account","history-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
         reply.set(snapshot(0,79,1));ReflectionState state=new ReflectionState("history-account");state.apply(reply.get());state.draft="지켜야 하는 초안";store.save(state);
@@ -204,12 +206,38 @@ public class ConversationHistoryTest {
     }
     private void refresh(){
         refreshPhase="menu_tap";observeRefresh("menu_tap_requested",new JSONObject());
+        // A main-thread stall longer than the long-press timeout between DOWN and UP turns this
+        // tap into the button's tooltip long press, and the menu never opens (UP 532-698 ms after
+        // DOWN in three CI runs). TapRetry taps once more only then, after a visible line.
+        int shown=menuShown.get();
+        try{
+            TapRetry.tapUntil("history-menu",this::tapMenuOnce,()->menuShownSince(shown),ViewConfiguration.getLongPressTimeout(),line->{
+                Log.w(TapRetry.TAG,line);
+                try{observeRefresh("menu_tap_retry",new JSONObject().put("line",line));}catch(JSONException ignored){}
+            });
+        }catch(AssertionError failure){captureFailure(failure);throw failure;}
+        refreshPhase="refresh_item_tap";observeRefresh("refresh_item_tap_requested",new JSONObject());
+        onView(withText("대화 다시 확인")).inRoot(isDialog()).perform(click());
+        observeRefresh("refresh_item_tap_completed",new JSONObject());assertHoldHealthy();
+    }
+    /** Waits up to 2 s for menu() to report its dialog shown; the click itself runs before Espresso is idle. */
+    private boolean menuShownSince(int shown){
+        long end=SystemClock.uptimeMillis()+2000;
+        while(menuShown.get()<=shown){if(SystemClock.uptimeMillis()>=end)return false;SystemClock.sleep(20);}
+        return true;
+    }
+    /** One short menu tap. Returns the DOWN-to-UP delivery gap the button saw in ms, or -1. */
+    private long tapMenuOnce(){
+        AtomicLong downAt=new AtomicLong(-1),upAt=new AtomicLong(-1);
         onView(withContentDescription("메뉴")).perform(new androidx.test.espresso.ViewAction(){
             public org.hamcrest.Matcher<View> getConstraints(){return click().getConstraints();}
             public String getDescription(){return "one short menu tap with non-consuming touch observation";}
             public void perform(androidx.test.espresso.UiController ui,View view){
                 view.setOnTouchListener((target,event)->{
-                    try{observeRefresh("menu_touch",new JSONObject().put("action",event.getActionMasked()).put("x",event.getX()).put("y",event.getY()).put("attached",target.isAttachedToWindow()).put("window_focus",target.hasWindowFocus()).put("pressed",target.isPressed()).put("down_time",event.getDownTime()).put("event_time",event.getEventTime()).put("uptime_ms",SystemClock.uptimeMillis()).put("long_press_timeout_ms",ViewConfiguration.getLongPressTimeout()));}catch(JSONException ignored){}
+                    long now=SystemClock.uptimeMillis();
+                    if(event.getActionMasked()==MotionEvent.ACTION_DOWN)downAt.set(now);
+                    if(event.getActionMasked()==MotionEvent.ACTION_UP)upAt.set(now);
+                    try{observeRefresh("menu_touch",new JSONObject().put("action",event.getActionMasked()).put("x",event.getX()).put("y",event.getY()).put("attached",target.isAttachedToWindow()).put("window_focus",target.hasWindowFocus()).put("pressed",target.isPressed()).put("down_time",event.getDownTime()).put("event_time",event.getEventTime()).put("uptime_ms",now).put("long_press_timeout_ms",ViewConfiguration.getLongPressTimeout()));}catch(JSONException ignored){}
                     return false;
                 });
                 // SINGLE waits for app idle after DOWN, which can let a history redraw
@@ -223,9 +251,7 @@ public class ConversationHistoryTest {
                 finally{up.recycle();down.recycle();view.setOnTouchListener(null);}
             }
         });
-        refreshPhase="refresh_item_tap";observeRefresh("refresh_item_tap_requested",new JSONObject());
-        onView(withText("대화 다시 확인")).inRoot(isDialog()).perform(click());
-        observeRefresh("refresh_item_tap_completed",new JSONObject());assertHoldHealthy();
+        return downAt.get()<0||upAt.get()<0?-1:upAt.get()-downAt.get();
     }
     private record Reading(String text,int y){}
     private void collect(View view,List<TextView> out){if(view instanceof TextView)out.add((TextView)view);if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)collect(((ViewGroup)view).getChildAt(i),out);}
