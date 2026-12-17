@@ -103,4 +103,32 @@ for (const [status, code] of [[429, 'slow_down'], [500, 'internal'], [400, 'inva
   client.dispose();
 }
 
-console.log('PASS account device start retry: one retry on invalid_return_uri, no retry on other errors, no second retry, no retry without return_uri');
+// (5) The user cancels while the first call is in flight: no retry goes out.
+// Control (run by hand): removing the generation check makes this item fail (two starts).
+{
+  const { world, client } = harness({
+    startReply: (index, hasReturn) => {
+      if (index === 0 && hasReturn) { client.cancel(); return reply(400, { error: 'invalid_return_uri' }); }
+      return reply(200, DEVICE);
+    },
+  });
+  await quiet(() => client.start());
+  assert.equal(world.starts.length, 1, 'a cancelled sign-in sends no retry');
+  assert.equal(client.view().status, 'signedOut');
+  client.dispose();
+}
+
+// (6) A network failure (fetch rejects) is not invalid_return_uri: no retry.
+{
+  const { world, client } = harness({
+    startReply: () => { throw new TypeError('fetch failed (synthetic)'); },
+  });
+  await quiet(() => client.start());
+  assert.equal(world.starts.length, 1, 'a network error does not retry');
+  assert.equal(world.starts[0].hasReturnUri, true);
+  assert.equal(client.view().status, 'signedOut');
+  assert.equal(client.view().message, GENERIC, 'network error shows the current message');
+  client.dispose();
+}
+
+console.log('PASS account device start retry: one retry on invalid_return_uri, no retry on other errors, no second retry, no retry without return_uri, no retry after cancel, no retry on network error');

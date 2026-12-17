@@ -320,7 +320,7 @@ export class AccountSession {
       // A failed or empty read only means no header; it never blocks or changes the sign-in.
       const freeCredential = await this.readFreeCredential();
       if (generation !== this.generation) return;
-      const { body: d, usedReturn } = await this.deviceStart(returnUri);
+      const { body: d, usedReturn } = await this.deviceStart(returnUri, generation);
       if (generation !== this.generation) return;
       const url = d.verification_uri_complete ?? d.verification_uri;
       if (!safeDeviceUrl(url, this.options.site) || typeof d.device_code !== 'string' || typeof d.user_code !== 'string' || !Number.isFinite(d.expires_in) || d.expires_in <= 0) throw new AccountError('invalid_response', friendly('invalid_response'));
@@ -339,7 +339,7 @@ export class AccountSession {
    * without return_uri, and the device flow continues without the browser-return shortcut. Any other
    * failure, and a failure of that retry, is thrown as-is: the retry never repeats.
    */
-  private async deviceStart(returnUri: string | undefined): Promise<{ body: any; usedReturn: boolean }> {
+  private async deviceStart(returnUri: string | undefined, generation: number): Promise<{ body: any; usedReturn: boolean }> {
     const label = this.options.label;
     if (!returnUri) return { body: (await this.call('/auth/device/start', { label })).body, usedReturn: false };
     try {
@@ -347,6 +347,8 @@ export class AccountSession {
     } catch (error) {
       if (!(error instanceof AccountError) || error.code !== 'invalid_return_uri') throw error;
     }
+    // The user cancelled while the first call was in flight: no retry goes out. start() ignores the throw for a stale generation.
+    if (generation !== this.generation) throw new AccountError('cancelled', '');
     return { body: (await this.call('/auth/device/start', { label })).body, usedReturn: false };
   }
   /** Bounded: a read that hangs (e.g. an unanswered keychain prompt) gives no header, not a stuck sign-in. */
