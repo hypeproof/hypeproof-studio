@@ -4696,6 +4696,53 @@
       ]
     },
     {
+      "id": "REQ-STUDIO-CHALK-INSTRUCTOR-ACCOUNT-ISSUER",
+      "stage": "requirement",
+      "label": "Instructor mode opens from the signed-in account: one-day issuer from the Lab, SecretStorage only, silent renewal with a 10-minute limit",
+      "owner": "JinyongShin",
+      "depends_on": [
+        "REQ-STUDIO-CHALK-INSTRUCTOR-SEAT"
+      ],
+      "sources": [
+        {
+          "path": "docs/studio-requirements.md",
+          "section": "## Chalk authoring surface"
+        }
+      ]
+    },
+    {
+      "id": "ST-IMP-CHALK-INSTRUCTOR-ACCOUNT-ISSUER",
+      "stage": "implementation",
+      "label": "Account-session issuer request, storage in the issuer slot, renewal and 10-minute limit",
+      "owner": "JinyongShin",
+      "depends_on": [
+        "REQ-STUDIO-CHALK-INSTRUCTOR-ACCOUNT-ISSUER"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/src/instructorAccountIssuer.ts"
+        },
+        {
+          "path": "extensions/hypeproof-chat/src/extension.ts"
+        }
+      ]
+    },
+    {
+      "id": "ST-TEST-CHALK-INSTRUCTOR-ACCOUNT-ISSUER",
+      "stage": "test",
+      "label": "Positive and negative controls for the account issuer flow and the SecretStorage-only rule",
+      "owner": "JinyongShin",
+      "depends_on": [
+        "REQ-STUDIO-CHALK-INSTRUCTOR-ACCOUNT-ISSUER",
+        "ST-IMP-CHALK-INSTRUCTOR-ACCOUNT-ISSUER"
+      ],
+      "sources": [
+        {
+          "path": "extensions/hypeproof-chat/test/instructor-account-issuer.smoke.mjs"
+        }
+      ]
+    },
+    {
       "id": "ST-TEST-CHALK-MVP",
       "stage": "test",
       "owner": "JinyongShin",
