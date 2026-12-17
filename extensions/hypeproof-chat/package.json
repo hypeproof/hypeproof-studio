@@ -133,7 +133,7 @@
       },
       {
         "command": "hypeproof-chat.returnToLearnerSeat",
-        "title": "HypeProof: 학생으로 돌아가기"
+        "title": "HypeProof: 학생 모드로 돌아가기"
       },
       {
         "command": "hypeproof-chat.endRehearsalSeat",

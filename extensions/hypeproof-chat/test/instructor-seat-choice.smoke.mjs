@@ -162,7 +162,7 @@ await t("S6 static: the choice module stores only the plain key, names no secret
   assert.equal(/ISSUER_TOKEN_KEY|TOKEN_KEY/.test(src), false, "the module knows no token key");
 });
 
-await t("S7 wiring: the band shows the seat and a 학생으로 돌아가기 button that posts returnToLearnerSeat; the command is registered", () => {
+await t("S7 wiring: the band shows the seat and a 학생 모드로 돌아가기 button that posts returnToLearnerSeat; the command is registered", () => {
   const panel = readFileSync(`${process.cwd()}/webview-ui/src/InstructorChatPanel.tsx`, "utf8");
   assert.match(panel, /data-testid="instructor-seat"/);
   assert.match(panel, /onReturnToLearner/);
@@ -170,6 +170,8 @@ await t("S7 wiring: the band shows the seat and a 학생으로 돌아가기 butt
   assert.match(app, /postToHost\(\{ type: "returnToLearnerSeat" \}\)/);
   const ext = readFileSync(`${process.cwd()}/src/extension.ts`, "utf8");
   assert.match(ext, /registerCommand\("hypeproof-chat\.returnToLearnerSeat"/);
+  const pkg = readFileSync(`${process.cwd()}/package.json`, "utf8");
+  assert.match(pkg, /"title": "HypeProof: 학생 모드로 돌아가기"/);
   assert.match(ext, /provider\.returnToLearnerSource = returnToLearnerSeat/);
 });
 
