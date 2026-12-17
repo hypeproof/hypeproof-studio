@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import os
@@ -29,6 +29,10 @@ MAX_MEMBER = 128 * 1024 ** 2
 MAX_JSON = 2 * 1024 ** 2
 MAX_DIRECTORY = 2 * 1024 ** 2
 FAILED = {'failure', 'cancelled', 'timed_out', 'action_required', 'startup_failure'}
+# Studio names the Android archive studio-android-preview-<checkout>-<run attempt>, so a rerun no longer
+# replaces the failed attempt's evidence. The unsuffixed name of earlier runs is accepted until their
+# artifacts have expired (14 days of retention, plus margin); from the next day it is refused.
+ANDROID_LEGACY_NAME_UNTIL = date(2027, 1, 7)
 
 
 def sha(value):
@@ -123,6 +127,20 @@ def select_job(jobs, name, run):
             and job['run_attempt'] == run['run_attempt'] and job.get('head_sha') == run['head_sha']
             and job.get('status') == 'completed', 'native job source/attempt mismatch')
     return job
+
+
+def utc_today():
+    return datetime.now(timezone.utc).date()
+
+
+def platform_names(platform, attempt, checkout_pattern, today):
+    """Accepted platform archive names: iOS is unsuffixed; Android names this exact attempt."""
+    if platform == 'ios':
+        return ['studio-ios-unsigned-' + checkout_pattern]
+    names = ['studio-android-preview-' + checkout_pattern + '-' + str(attempt)]
+    if today <= ANDROID_LEGACY_NAME_UNTIL:
+        names.append('studio-android-preview-' + checkout_pattern)
+    return names
 
 
 def in_job_window(artifact, job):
@@ -341,12 +359,13 @@ def collect(actions, verifier, *, run_id, attempt, head, platform, output, suppl
         write_json(execution / 'artifacts-rest.json', artifacts_payload)
         identity_artifact = select_artifact(artifacts, f'studio-native-candidate-{run_id}-{attempt}', run, contract)
         require(identity_artifact['size_in_bytes'] <= 65536, 'oversized candidate identity archive')
-        prefix = 'studio-ios-unsigned-' if platform == 'ios' else 'studio-android-preview-'
-        platform_names = [row.get('name') for row in artifacts if isinstance(row.get('name'), str)
-                          and re.fullmatch(re.escape(prefix) + '[a-f0-9]{40}', row['name'])
-                          and in_job_window(row, job)]
-        require(len(platform_names) == 1, 'missing or ambiguous platform artifact')
-        artifact = select_artifact(artifacts, platform_names[0], run, job)
+        today = utc_today()
+        patterns = platform_names(platform, attempt, '[a-f0-9]{40}', today)
+        candidates = [row.get('name') for row in artifacts if isinstance(row.get('name'), str)
+                      and any(re.fullmatch(pattern, row['name']) for pattern in patterns)
+                      and in_job_window(row, job)]
+        require(len(candidates) == 1, 'missing or ambiguous platform artifact')
+        artifact = select_artifact(artifacts, candidates[0], run, job)
         require(set(supplied or {}) <= {identity_artifact['id'], artifact['id']},
                 'unrecognized supplied archive ID; no replacement download')
         identity_path, record = archive_bytes(actions, identity_artifact, cache, supplied or {})
@@ -357,7 +376,8 @@ def collect(actions, verifier, *, run_id, attempt, head, platform, output, suppl
         result['native_tree'] = identity['native_tree']
         result['native_workflow'] = identity['native_workflow']
         write_json(execution / 'native-candidate.json', identity)
-        require(artifact['name'] == prefix + identity['checkout_sha'], 'platform archive tested checkout mismatch')
+        require(artifact['name'] in platform_names(platform, attempt, identity['checkout_sha'], today),
+                'platform archive tested checkout mismatch')
         path, record = archive_bytes(actions, artifact, cache, supplied or {})
         result['archives'].append(record)
         result.update(extract(path, private_dir(execution / 'selected'), identity['checkout_sha'], platform))
