@@ -8,6 +8,8 @@ import {
   ACCOUNT_ISSUER_EXP_KEY,
   INSTRUCTOR_ISSUER_PATH,
   OPEN_DONE_SENTENCE,
+  OPEN_DUPLICATE_SENTENCE,
+  OPEN_TOO_MANY_SENTENCE,
   OPEN_LIMITED_SENTENCE,
   OPEN_REFUSED_SENTENCE,
   OPEN_SESSION_ENDED_SENTENCE,
@@ -246,6 +248,40 @@ await t("#117 storage rule: the module imports no vscode API and writes no conso
 await t("#117 storage rule: every notice the flow can show is one fixed sentence without the issuer", async () => {
   const sentences = [OPEN_SIGNED_OUT_SENTENCE, OPEN_SESSION_ENDED_SENTENCE, OPEN_REFUSED_SENTENCE, OPEN_UNAVAILABLE_SENTENCE, OPEN_LIMITED_SENTENCE, OPEN_DONE_SENTENCE];
   for (const sentence of sentences) assert.equal(leaked(sentence), false);
+});
+
+await t("#117 Lab reason duplicate_member: its own sentence, issuer slot stays empty, no retry", async () => {
+  const s = store();
+  const l = lab(() => json(403, { error: "duplicate_member" }));
+  const d = deps(s, l.fetch);
+  assert.deepEqual(await requestInstructorIssuer(d.deps), { kind: "refused", sentence: OPEN_DUPLICATE_SENTENCE });
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
+  assert.equal((await requestInstructorIssuer(d.deps)).kind, "limited");
+});
+
+await t("#117 Lab reason too_many_templates: its own sentence, issuer slot stays empty", async () => {
+  const s = store();
+  const l = lab(() => json(403, { reason: "too_many_templates" }));
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_TOO_MANY_SENTENCE });
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
+await t("#117 control: an unknown reason on 403 keeps the plain refusal sentence", async () => {
+  const s = store();
+  const l = lab(() => json(403, { error: "something_else" }));
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_REFUSED_SENTENCE });
+});
+
+await t("#117 SecretStorage only: a run writes the issuer only through secrets, never globalState, workspaceState or settings", async () => {
+  const s = store();
+  const writes = [];
+  const spy = { get: s.secrets.get, delete: s.secrets.delete, store: async (k, v) => { writes.push(k); await s.secrets.store(k, v); } };
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await requestInstructorIssuer({ ...deps(s, l.fetch).deps, secrets: spy });
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), ISSUER);
+  const src = readFileSync(`${process.cwd()}/src/instructorAccountIssuer.ts`, "utf8");
+  assert.equal(/globalState|workspaceState|getConfiguration|\.update\(/.test(src), false, "the module names no settings or state store");
+  for (const k of writes) assert.equal(k.startsWith("hypeproofChat."), true, `secret key ${k} is in the extension namespace`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
