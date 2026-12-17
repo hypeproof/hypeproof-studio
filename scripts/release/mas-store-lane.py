@@ -26,12 +26,13 @@ def verdict(action, returncode, text):
     own verdict ("VERIFY FAILED with 1 error" for 90255). A stray ERROR line is not: in studio-mas-build 49998390680
     the uploader printed "ERROR: ... Failed to create URL for 'CDUploaderStateInfoResumeFilePath'" next to
     "UPLOAD SUCCEEDED" and a Delivery UUID, Apple had the build, and the old "no ERROR anywhere" rule called it a
-    refusal. Accepted means exit 0, the action's SUCCEEDED banner and no FAILED banner; an upload also needs the
-    Delivery UUID, which the receipt records.
+    refusal. Accepted means exit 0, the action's SUCCEEDED banner and no FAILED banner for either action (G1 g203: a
+    VERIFY FAILED next to UPLOAD SUCCEEDED is a refusal); an upload also needs the Delivery UUID, which the receipt
+    records.
     """
     word = BANNER[action]
     succeeded = re.search(rf"^\s*{word} SUCCEEDED\b", text, re.M)
-    failed = re.search(rf"^\s*{word} FAILED\b", text, re.M)
+    failed = re.search(rf"^\s*(?:{'|'.join(BANNER.values())}) FAILED\b", text, re.M)
     delivery = DELIVERY.search(text)
     accepted = returncode == 0 and bool(succeeded) and not failed
     if action == "--upload-app":

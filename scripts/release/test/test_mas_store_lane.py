@@ -126,6 +126,9 @@ class MasStoreLaneControls(unittest.TestCase):
                  ("this run's output at a nonzero exit", 1, RUN_49998390680, False),
                  ("SUCCEEDED without a Delivery UUID", 0, "UPLOAD SUCCEEDED with no errors\n", False),
                  ("both banners", 0, RUN_49998390680 + "UPLOAD FAILED with 1 error\n", False),
+                 # G1 g203: a FAILED banner for either action refuses, even next to UPLOAD SUCCEEDED and a UUID.
+                 ("VERIFY FAILED next to UPLOAD SUCCEEDED", 0, "VERIFY FAILED with 1 error, 0 warnings\n" + RUN_49998390680,
+                  False),
                  ("the other action's banner", 0, f"VERIFY SUCCEEDED with no errors\nDelivery UUID: {UUID}\n", False))
         for name, code, text, accepted in cases:
             with self.subTest(case=name):
@@ -147,7 +150,9 @@ class MasStoreLaneControls(unittest.TestCase):
                  ("run 49960051602's refusal", 0, "VERIFY FAILED with 1 error, 65 warnings\n"
                   "ERROR: [altool.1] The installer package includes files that are only readable by the root user. (90255)\n",
                   False),
-                 ("an upload banner", 0, f"UPLOAD SUCCEEDED with no errors\nDelivery UUID: {UUID}\n", False))
+                 ("an upload banner", 0, f"UPLOAD SUCCEEDED with no errors\nDelivery UUID: {UUID}\n", False),
+                 ("UPLOAD FAILED next to VERIFY SUCCEEDED", 0,
+                  "VERIFY SUCCEEDED with no errors, 65 warnings\nUPLOAD FAILED with 1 error\n", False))
         for name, code, text, accepted in cases:
             with self.subTest(case=name):
                 self.reset()
