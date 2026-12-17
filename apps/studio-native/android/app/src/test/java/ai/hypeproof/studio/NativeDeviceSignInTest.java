@@ -15,15 +15,17 @@ public final class NativeDeviceSignInTest {
   Map<String,Object> start=new HashMap<>(Map.of("device_code","a".repeat(64),"user_code","ABCD-EFGH","verification_uri","https://hypeproof-ai.xyz/studio/connect","verification_uri_complete","https://hypeproof-ai.xyz/studio/connect?code=ABCD-EFGH","expires_in",600,"interval",3));
   Map<String,Object> approved=new HashMap<>(Map.of("access_token","test-native-memory-only","refresh_token","synthetic-refresh","expires_in",3600,"account_id","acct_1","session_id","ses_1"));
   Map<String,Object> me=new HashMap<>(Map.of("account_id","acct_1","session_id","ses_1","account_status","active"));
-  int pending,slow,unreachable,deadline;boolean late,cancelMe,deny;
+  int pending,slow,unreachable,deadline;boolean late,cancelMe,deny,invalid;
   public NativeDeviceSignIn.Reply call(String path,Map<String,String> body,String bearer,NativeDeviceSignIn.Cancel c)throws Exception{
    calls.add(path);
    if(path.equals("/auth/device/start")){check(!body.containsKey("return_uri"));return new NativeDeviceSignIn.Reply(200,start);}
    if(path.equals("/auth/device/poll")){
     polls.add(time.now);check(body.equals(Map.of("device_code","a".repeat(64))) && bearer==null);
     // As on Android 37 behind the browser: the background network block fails DNS (#4935).
-    if(unreachable-->0)throw new java.net.UnknownHostException("Unable to resolve host \"api.hypeproof-ai.xyz\": No address associated with hostname");
-    if(deadline-->0){c.cancel();throw new Exception("native_deadline");}
+    // DeviceSignInHttp reports a request with no HTTP answer as NoResponse; DeviceSignInHttpTest covers that.
+    if(unreachable-->0)throw new NativeDeviceSignIn.NoResponse(new java.net.UnknownHostException("Unable to resolve host \"api.hypeproof-ai.xyz\": No address associated with hostname"));
+    if(deadline-->0){c.cancel();throw new NativeDeviceSignIn.NoResponse(new Exception("native_deadline"));}
+    if(invalid)throw new Exception("invalid_response");
     if(slow-->0)return new NativeDeviceSignIn.Reply(429,Map.of("error","slow_down"));
     if(pending-->0)return new NativeDeviceSignIn.Reply(202,Map.of("status","pending"));
     if(deny)return new NativeDeviceSignIn.Reply(403,Map.of("error","access_denied"));
@@ -49,6 +51,7 @@ public final class NativeDeviceSignInTest {
   test("approval given while unanswered, then answered, completes once",()->{Wire w=new Wire();w.unreachable=2;w.pending=0;var c=w.run(ch->{});check(c.session().equals("ses_1") && w.calls.equals(List.of("/auth/device/start","/auth/device/poll","/auth/device/poll","/auth/device/poll","/me")));});
   test("unanswered polls still end at expiry and never verify me",()->{Wire w=new Wire();w.unreachable=999;w.start.put("expires_in",10);fails(()->w.run(ch->{}));check(w.time.now==10000 && w.polls.equals(List.of(3000L,6000L,9000L)) && !w.calls.contains("/me"));});
   test("a request deadline cancels only that poll, not the sign-in",()->{Wire w=new Wire();w.deadline=1;var c=w.run(ch->{});check(c.account().equals("acct_1") && w.polls.equals(List.of(3000L,6000L)) && !w.cancel.isCancelled());});
+  test("an answer that fails validation ends sign-in on the first poll",()->{Wire w=new Wire();w.invalid=true;fails(()->w.run(ch->{}));check(w.polls.size()==1 && !w.calls.contains("/me"));});
   test("a server refusal still ends sign-in at once",()->{Wire w=new Wire();w.deny=true;fails(()->w.run(ch->{}));check(w.polls.size()==1 && !w.calls.contains("/me"));});
   test("returning to the app polls at once instead of after the interval",()->{Wire w=new Wire();w.pending=1;w.time.wakeAt=4000;var c=w.run(ch->{});check(c.account().equals("acct_1") && w.polls.equals(List.of(3000L,4000L)));});
   test("cancel reaches a request's child; a child's own cancel stays local; wake ends a real pause",()->{

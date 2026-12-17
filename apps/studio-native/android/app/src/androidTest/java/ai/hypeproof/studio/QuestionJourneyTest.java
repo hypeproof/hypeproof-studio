@@ -278,7 +278,8 @@ public class QuestionJourneyTest {
             if(accountRead!=null)return accountRead;
             if(path.equals("/auth/device/start"))return new NativeDeviceSignIn.Reply(200,Map.of("device_code","a".repeat(64),"user_code","ABCD-EFGH","verification_uri","https://hypeproof-ai.xyz/studio/connect","verification_uri_complete","https://hypeproof-ai.xyz/studio/connect?code=ABCD-EFGH","expires_in",120,"interval",15));
             if(path.equals("/auth/device/poll")){
-                if(behind.get()){blocked.incrementAndGet();throw new java.net.UnknownHostException("Unable to resolve host \"api.hypeproof-ai.xyz\": No address associated with hostname");}
+                // What DeviceSignInHttp throws when the OS blocks the request before any HTTP answer.
+                if(behind.get()){blocked.incrementAndGet();throw new NativeDeviceSignIn.NoResponse(new java.net.UnknownHostException("Unable to resolve host \"api.hypeproof-ai.xyz\": No address associated with hostname"));}
                 if(!approved.get())return new NativeDeviceSignIn.Reply(202,Map.of("status","pending"));
                 answeredAt.compareAndSet(0,android.os.SystemClock.elapsedRealtime());
                 return new NativeDeviceSignIn.Reply(200,Map.of("access_token","synthetic-access","refresh_token","synthetic-refresh","account_id","test-account","session_id","test-session","expires_in",3600));

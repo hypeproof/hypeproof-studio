@@ -17,5 +17,7 @@ final class NativeHttpDeadline implements AutoCloseable {
   long nanos=end-System.nanoTime();if(cancel.isCancelled() || nanos<=0){cancel.cancel();throw new Exception("native_deadline");}
   return (int)Math.max(1,Math.min(Integer.MAX_VALUE,TimeUnit.NANOSECONDS.toMillis(nanos)));
  }
+ /** This request's own bound has passed (not a cancel from its owner). */
+ boolean expired(){return System.nanoTime()-end>=0;}
  @Override public void close(){watchdog.cancel(false);}
 }

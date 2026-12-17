@@ -36,6 +36,9 @@ final class NativeDeviceSignIn {
   synchronized void pause(long ms) throws Exception {if(cancelled)throw new Exception("cancelled");if(ms>0 && !woken)wait(ms);if(cancelled || Thread.currentThread().isInterrupted())throw new Exception("cancelled");}
  }
  record Reply(int status,Map<String,Object> body) {}
+ /** The request got no HTTP answer: DNS, connect, timeout or I/O before the status line, or its own deadline ran out.
+  *  A received status, or a reply that fails validation, is never this (#4935). */
+ static final class NoResponse extends Exception {NoResponse(Throwable cause){super("no_response",cause);}}
  record Challenge(String code,String url) {}
  record Credentials(String account,String session,String bearer,String refresh,long expiresAt) {}
  interface Transport {
@@ -87,11 +90,12 @@ final class NativeDeviceSignIn {
     while(clock.now()<next){clock.pause(next-clock.now(),cancel);live(cancel,clock.now(),end);if(cancel.woken())break;}
     live(cancel,clock.now(),end);
     // Android blocks a background app's network (APP_BACKGROUND, #4935) while the person
-    // approves in the browser, so a poll with no server answer is not a refusal: wait for the
-    // next interval until the code expires. A request deadline cancels only this attempt.
+    // approves in the browser, so a poll that got no HTTP answer is not a refusal: wait for the
+    // next interval until the code expires. Any received status or invalid reply still ends
+    // sign-in. A request deadline cancels only this attempt.
     Reply poll;Cancel attempt=cancel.child();
     try{poll=transport.call("/auth/device/poll",Map.of("device_code",device),null,attempt);}
-    catch(Exception noAnswer){live(cancel,clock.now(),end);continue;}
+    catch(NoResponse noAnswer){live(cancel,clock.now(),end);continue;}
     finally{cancel.release(attempt);}
     String error=poll.body().get("error") instanceof String?(String)poll.body().get("error"):"";
     if(poll.status()==429 && "slow_down".equals(error)){live(cancel,clock.now(),end);interval=Math.min(15,interval+1);continue;}
