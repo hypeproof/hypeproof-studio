@@ -111,10 +111,12 @@ class MasStoreLaneControls(unittest.TestCase):
         self.assertEqual(receipt["delivery_uuid"], UUID)
 
     def reset(self):
+        """Each case starts from no output, so one failing case cannot fail the next."""
         self.steps.clear()
-        for path in self.output.iterdir():
-            path.unlink()
-        self.output.rmdir()
+        if self.output.exists():
+            for path in self.output.iterdir():
+                path.unlink()
+            self.output.rmdir()
 
     # studio-mas-build 49998390680: Apple accepted the upload (banner and Delivery UUID) next to a stray ContentDelivery
     # ERROR line, and the lane recorded a refusal. Apple's banner and the UUID decide; the exit code still counts.
@@ -127,6 +129,7 @@ class MasStoreLaneControls(unittest.TestCase):
                  ("the other action's banner", 0, f"VERIFY SUCCEEDED with no errors\nDelivery UUID: {UUID}\n", False))
         for name, code, text, accepted in cases:
             with self.subTest(case=name):
+                self.reset()
                 self.answers["--upload-app"] = (code, text)
                 exit_code, receipt = self.run_lane("--upload")
                 self.assertEqual(self.steps, ["sign", "--validate-app", "--upload-app", "delete-keychain"])
@@ -136,7 +139,6 @@ class MasStoreLaneControls(unittest.TestCase):
                     self.assertEqual(receipt["delivery_uuid"], UUID)
                 else:
                     self.assertEqual(receipt["failed_stage"], "Apple upload")
-                self.reset()
 
     def test_the_validation_verdict_is_apples_banner(self):
         cases = (("a stray ERROR line next to VERIFY SUCCEEDED", 0,
@@ -148,10 +150,10 @@ class MasStoreLaneControls(unittest.TestCase):
                  ("an upload banner", 0, f"UPLOAD SUCCEEDED with no errors\nDelivery UUID: {UUID}\n", False))
         for name, code, text, accepted in cases:
             with self.subTest(case=name):
+                self.reset()
                 self.answers["--validate-app"] = (code, text)
                 exit_code, receipt = self.run_lane()
                 self.assertEqual((exit_code, receipt["validated"]), (0, True) if accepted else (1, False))
-                self.reset()
 
     def test_a_rejection_stops_the_upload(self):
         for answer in [(1, "failed"), (0, "ERROR ITMS-90296: App sandbox not enabled")]:
