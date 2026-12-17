@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
-"""One owned CI emulator, no MENU input or retry of failed native journeys."""
+"""One owned CI emulator, no MENU input, and no retry of a failed native journey but one.
+
+The one: when the device stops compositing, the instrumentation is rerun once on a freshly
+booted emulator. That needs every failure so far to carry the lost-compositing snapshot, the
+last five finished tests to have failed with it, and the runner's own screencap to be black
+above the navigation bar. Reason: a lost device fails every test that needs a window to the
+end of the run (runs 45814588860 and 49941788468), which is the emulator, not the product.
+A partial loss, a failure with another cause, or a second loss is never retried.
+"""
 import argparse
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
@@ -97,6 +106,7 @@ class Bootstrap:
         self.adb_server = None
         self.verifier = None
         self.owned_device = False
+        self.before_device = None  # bootstrap evidence names written before the first boot
         self.receipt = {"schema": "hps-android-bootstrap/1", "state": "starting", "serial": self.serial,
                         "avd": self.name, "work_dir": str(self.work), "verification_started": False,
                         "phases": {key: "NOT_RUN" for key in ("adb", "bootstrap", "verification", "cleanup")},
@@ -264,6 +274,8 @@ class Bootstrap:
             raise Stopped("device_config_sync_not_disabled")
 
     def start(self):
+        if self.before_device is None:
+            self.before_device = {path.name for path in self.evidence.iterdir()}
         avdmanager = self.sdk / "cmdline-tools/latest/bin/avdmanager"
         code, output = self.command([str(avdmanager), "create", "avd", "--name", self.name,
                                      "--package", "system-images;android-35;google_apis;x86_64",
@@ -336,8 +348,20 @@ class Bootstrap:
         self.receipt["stable_focus_observations"] = stable
 
     def verify(self):
+        loss = self.run_verifier(watch=True)
+        if not isinstance(loss, dict):
+            return loss
+        self.restart_after_loss(loss)
+        # The second attempt is not watched: a second loss fails the run.
+        return self.run_verifier(watch=False)
+
+    def run_verifier(self, watch):
+        """The verifier's exit code, or the persistent loss that stopped the watched attempt."""
         self.alive()
         self.receipt["verification_started"] = True
+        android = NATIVE / "evidence/android"
+        self.before_verification = {path.name for path in android.iterdir()}
+        self.loss_check = {"next": 0.0, "size": -1, "screen": None}
         log = (self.evidence / "verification.log").open("wb")
         stream = (self.evidence / "logcat-stream.txt").open("wb")
         logcat = None
@@ -354,9 +378,20 @@ class Bootstrap:
             deadline = time.monotonic() + self.args.test_timeout
             while self.verifier.poll() is None:
                 self.alive()
+                loss = self.persistent_loss() if watch else None
+                if loss:
+                    # Stop now rather than spend the rest of the timeout on a lost device.
+                    loss["stopped_running_verifier"] = True
+                    self.stop_verifier()
+                    return loss
                 if time.monotonic() >= deadline:
                     raise Stopped("native_verification_timeout", 124)
                 time.sleep(0.1)
+            if watch and self.verifier.returncode:
+                loss = self.persistent_loss(final=True)
+                if loss:
+                    loss["stopped_running_verifier"] = False
+                    return loss
             self.receipt["verification_exit_code"] = self.verifier.returncode
             # Record the verifier status before this check. A zero is not kept when
             # the owned ADB server or emulator has already exited.
@@ -367,6 +402,73 @@ class Bootstrap:
                 self.stop_logcat(logcat, stream)
             log.close()
             stream.close()
+
+    def persistent_loss(self, final=False):
+        """At most once a second, and only when the log grew: the persistent loss, with a dark screen.
+
+        The screen is read once per attempt. A lit or unreadable screen keeps the run as it is.
+        """
+        check = self.loss_check
+        now = time.monotonic()
+        if check["screen"] is not None or (not final and now < check["next"]):
+            return None
+        check["next"] = now + 1
+        path = NATIVE / "evidence/android/native-ui.log"
+        if not path.is_file() or (path.stat().st_size == check["size"] and not final):
+            return None
+        check["size"] = path.stat().st_size
+        loss = ENVIRONMENT.persistent_loss(path.read_text(errors="replace"))
+        if not loss:
+            return None
+        try:
+            code, raw = self.command([str(self.sdk / "platform-tools/adb"), "-s", self.serial,
+                                      "exec-out", "screencap"], timeout=10)
+            screen = ENVIRONMENT.dark_screen(raw) if code == 0 else {"state": "unreadable", "exit_code": code}
+        except (Stopped, OSError) as error:  # a diagnostic never replaces the verification result
+            screen = {"state": "unreadable", "error": error.reason if isinstance(error, Stopped) else str(error)}
+        check["screen"] = screen
+        loss["screen"] = screen
+        self.receipt["compositing_retry_check"] = loss
+        return loss if screen["state"] == "dark" else None
+
+    def stop_verifier(self):
+        """TERM first: android-verify.sh's EXIT trap keeps its failure evidence. Bounded."""
+        try:
+            os.killpg(self.verifier.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            self.verifier.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            pass
+        stop_owned(self.verifier)
+
+    def restart_after_loss(self, loss):
+        """Keep the first attempt's evidence, then boot a fresh emulator. Once per run."""
+        android = NATIVE / "evidence/android"
+        kept = android / "infra-retry-1"
+        kept.mkdir()  # exists already: never a second retry
+        first = {"verification_exit_code": self.verifier.returncode, "emulator_pid": self.receipt.get("emulator_pid"),
+                 "logcat_stream": self.receipt.pop("logcat_stream", None), "evidence": "evidence/android/infra-retry-1"}
+        self.receipt["infra_retry"] = dict(loss, reason="device_compositing_lost", first_attempt=first)
+        onset = "".join(c for c in loss["onset"] if c.isascii() and (c.isalnum() or c in "#_"))[:200]
+        print("::warning title=android infra retry::Device compositing lost from " + onset + " ("
+              + str(loss["streak"]) + " failed tests in a row and a dark screen). Rerunning the instrumentation once"
+              " on a new emulator. A second loss fails the run.", flush=True)
+        stop_owned(self.emulator)
+        self.owned_device = False
+        for path in android.iterdir():
+            if path.name not in self.before_verification and path != kept:
+                path.rename(kept / path.name)
+        (kept / "bootstrap").mkdir()
+        for path in self.evidence.iterdir():
+            if path.name not in self.before_device:
+                path.rename(kept / "bootstrap" / path.name)
+        # A fresh AVD: the restarted device boots with none of the first attempt's data.
+        avd = Path(self.env["ANDROID_AVD_HOME"])
+        shutil.rmtree(avd)
+        avd.mkdir()
+        self.start()
 
     def stream_logcat(self, stream):
         argv = [str(self.sdk / "platform-tools/adb"), "-s", self.serial, "logcat", "-v", "threadtime",

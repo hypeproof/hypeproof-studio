@@ -1,4 +1,5 @@
 """Actual bootstrap subprocess controls with a stateful SDK boundary, not Android acceptance."""
+import gzip
 import json
 import importlib.util
 import os
@@ -14,6 +15,9 @@ import unittest
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+RETRY_FIXTURE = FIXTURES / "android-compositing-loss-49941788468.txt"
+SCREEN_FIXTURE = FIXTURES / "android-compositing-loss-49941788468-screen.raw.gz"
 MOCK = r'''#!/usr/bin/env python3
 import json,os,pathlib,signal,socket,subprocess,sys,time
 s=pathlib.Path(os.environ['MOCK_STATE']); mode=os.environ['MOCK_MODE']
@@ -95,12 +99,24 @@ elif tool=='adb':
   if mode=='messaging_absent':print('Exception occurred while executing \'disable-user\':\njava.lang.IllegalArgumentException: Unknown package: '+pkg);sys.exit(255)
   elif mode=='disable_fails':print('Error: java.lang.SecurityException: Shell cannot change component state');sys.exit(1)
   else:print('Package '+pkg+' new state: disabled-user')
+ elif args==['exec-out','screencap'] and (s/'screen.raw').exists():
+  (s/'screencaps').open('a').write('raw\n');sys.stdout.buffer.write((s/'screen.raw').read_bytes());sys.stdout.flush()
  else:print('retained diagnostic fixture')
 '''
 VERIFY = r'''#!/bin/bash
 printf 'started %s\n' "$*" >> "$MOCK_STATE/phases"
 if [ "${1:-}" = build ]; then exit 0; fi
 printf 'started %s\n' "$*" >> "$MOCK_STATE/verification"
+if [ "$MOCK_MODE" = compositing ]; then
+  # Attempt N reads native-ui-N.log; hold-N keeps it running so only the runner can stop it.
+  attempt=$(grep -c 'started device' "$MOCK_STATE/verification")
+  if [ -f "$MOCK_STATE/native-ui-$attempt.log" ]; then
+    mkdir -p "$(dirname "$0")/../evidence/android"; cp "$MOCK_STATE/native-ui-$attempt.log" "$(dirname "$0")/../evidence/android/native-ui.log"
+    if [ -f "$MOCK_STATE/hold-$attempt" ]; then sleep 60; fi
+    exit 1
+  fi
+  exit 0
+fi
 if [ "$MOCK_MODE" = verify_failure ] || [ "$MOCK_MODE" = failed_test_hung_diagnostics ]; then exit 23; fi
 if [ -f "$MOCK_STATE/native-ui.log" ]; then
   mkdir -p "$(dirname "$0")/../evidence/android"; cp "$MOCK_STATE/native-ui.log" "$(dirname "$0")/../evidence/android/native-ui.log"
@@ -177,6 +193,7 @@ class AndroidEmulatorBootstrap(unittest.TestCase):
 
     def finish(self, process, timeout=10):
         stdout, stderr = process.communicate(timeout=timeout)
+        self.output = stdout.decode() + stderr.decode()
         self.stdout = stdout.decode()
         path = self.native / "evidence/android/bootstrap/receipt.json"
         self.assertTrue(path.exists(), (stdout + stderr).decode())
@@ -525,6 +542,80 @@ m.stop_owned=fail"""
         self.assertEqual((receipt["device_compositing"]["state"], receipt["device_compositing"]["other_failed_tests"]),
                          ("not_observed", ["JourneyTest#t"]))
         self.assertNotEqual((self.native / "evidence/android/bootstrap/device-compositing.json").read_text(), "")
+
+    def loss_run(self, attempts, hold=(1,), screen="real"):
+        """Attempt N reads native-ui-N.log (a missing log passes); `hold` attempts never exit alone."""
+        for number, log in attempts.items():
+            (self.state / f"native-ui-{number}.log").write_text(log)
+        for number in hold:
+            (self.state / f"hold-{number}").touch()
+        if screen == "real":
+            (self.state / "screen.raw").write_bytes(gzip.decompress(SCREEN_FIXTURE.read_bytes()))
+        elif screen == "lit":
+            raw = bytearray(gzip.decompress(SCREEN_FIXTURE.read_bytes()))
+            raw[16 + (1200 * 1080 + 540) * 4] = 255  # one white value mid-screen
+            (self.state / "screen.raw").write_bytes(bytes(raw))
+        code, receipt, calls = self.finish(self.start("compositing", test=8), timeout=40)
+        started = (self.state / "verification").read_text().count("started device")
+        screens = len((self.state / "screencaps").read_text().splitlines()) if (self.state / "screencaps").exists() else 0
+        creates = sum(1 for c in calls if c[:3] == ["avdmanager", "create", "avd"])
+        return code, receipt, started, screens, creates
+
+    def test_persistent_loss_stops_early_boots_a_new_emulator_and_reruns_once(self):
+        code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text()})
+        # hold-1 never exits: only the runner's early stop avoids the 8 s timeout.
+        self.assertEqual((code, receipt["state"], started, screens, creates), (0, "passed", 2, 1, 2))
+        retry = receipt["infra_retry"]
+        self.assertEqual((retry["reason"], retry["onset"], retry["streak"], retry["failed_tests"], retry["stopped_running_verifier"]),
+                         ("device_compositing_lost", "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal", 5, 7, True))
+        self.assertEqual(retry["screen"]["state"], "dark")
+        self.assertEqual(retry["first_attempt"]["verification_exit_code"], -signal.SIGTERM)
+        self.assertIn("::warning title=android infra retry::Device compositing lost from "
+                      "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal (5 failed tests in a row", self.output)
+        # The first attempt's evidence is kept apart; the second attempt writes its own.
+        evidence = self.native / "evidence/android"
+        self.assertEqual((evidence / "infra-retry-1/native-ui.log").read_text(), RETRY_FIXTURE.read_text())
+        self.assertFalse((evidence / "native-ui.log").exists())
+        for name in ("verification.log", "logcat-stream.txt", "avd-create.log", "emulator.log", "readiness-0.json"):
+            self.assertTrue((evidence / "infra-retry-1/bootstrap" / name).is_file(), name)
+            self.assertTrue((evidence / "bootstrap" / name).is_file(), name)
+        self.assertTrue((evidence / "bootstrap/adb-server.log").is_file())
+        self.assertNotEqual(receipt["emulator_pid"], retry["first_attempt"]["emulator_pid"])
+
+    def test_second_loss_fails_the_run_with_its_classification(self):
+        log = RETRY_FIXTURE.read_text()
+        code, receipt, started, screens, creates = self.loss_run({1: log, 2: log})
+        self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 2, 1, 2))
+        self.assertEqual(receipt["infra_retry"]["first_attempt"]["evidence"], "evidence/android/infra-retry-1")
+        self.assertEqual((receipt["device_compositing"]["state"], receipt["device_compositing"]["same_cause_tests"]), ("observed", 7))
+        self.assertFalse((self.native / "evidence/android/infra-retry-2").exists())
+
+    def test_partial_loss_is_not_retried(self):
+        other = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=draft\n"
+                 "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft changed\nINSTRUMENTATION_STATUS_CODE: -2\n")
+        code, receipt, started, screens, creates = self.loss_run({1: other + RETRY_FIXTURE.read_text()}, hold=())
+        self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 1, 0, 1))
+        self.assertNotIn("infra_retry", receipt)
+        self.assertEqual(receipt["device_compositing"]["other_failed_tests"], ["JourneyTest#draft"])
+
+    def test_fewer_than_five_losses_in_a_row_are_not_retried(self):
+        lines = RETRY_FIXTURE.read_text().splitlines()
+        ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_STATUS_CODE: ") and not line.endswith(": 1")]
+        code, receipt, started, screens, creates = self.loss_run({1: "\n".join(lines[:ends[8] + 1]) + "\n"}, hold=())
+        self.assertEqual((code, started, screens, creates), (1, 1, 0, 1))
+        self.assertNotIn("infra_retry", receipt)
+
+    def test_lit_screen_is_not_retried(self):
+        code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text()}, hold=(), screen="lit")
+        self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 1, 1, 1))
+        self.assertNotIn("infra_retry", receipt)
+        self.assertEqual(receipt["compositing_retry_check"]["screen"]["state"], "lit")
+
+    def test_unreadable_screen_is_not_retried(self):
+        code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text()}, hold=(), screen=None)
+        self.assertEqual((code, started, creates), (1, 1, 1))
+        self.assertEqual(receipt["compositing_retry_check"]["screen"]["state"], "unreadable")
+        self.assertNotIn("infra_retry", receipt)
 
     def test_passing_run_writes_no_classification(self):
         code, receipt, _ = self.finish(self.start("unstable"))

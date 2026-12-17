@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
+import struct
 
 
 def inspect(window: str, power: str) -> dict:
@@ -98,6 +100,62 @@ def compositing_loss(log: str) -> dict:
             other.append(name)
     return {"schema": "hps-android-compositing/1", "state": "observed" if onset else "not_observed",
             "onset": onset, "failed_tests": len(failed), "same_cause_tests": same, "other_failed_tests": other}
+
+
+# In run 49941788468 (attempt 1) every failure from the third UI test on carried the
+# lost-compositing snapshot (43 of 43). Tests that need no window still passed in between
+# (clipboard, cache, keystore), so "every test after the onset failed" never holds.
+# Five losses in a row with no other failure is the persistence the runner acts on.
+PERSISTENT_LOSS_STREAK = 5
+
+
+def persistent_loss(log: str, streak: int = PERSISTENT_LOSS_STREAK):
+    """The only failures so far are a compositing loss that persists: the runner may retry once.
+
+    None unless every failed test carries the lost-compositing snapshot and the last `streak`
+    finished tests all failed. A single failure with another cause, or fewer losses in a row,
+    keeps the run as it is.
+    """
+    results = instrumentation_results(log)
+    failed = [result for result in results if result["code"] in FAILED_CODES]
+    if not failed or not all(lost_compositing(result["stack"]) for result in failed):
+        return None
+    run = 0
+    for result in reversed(results):
+        if result["code"] not in FAILED_CODES:
+            break
+        run += 1
+    if run < streak:
+        return None
+    first = failed[0]
+    return {"onset": first["class"].rsplit(".", 1)[-1] + "#" + first["test"], "streak": run,
+            "failed_tests": len(failed), "finished_tests": len(results)}
+
+
+# Raw `adb exec-out screencap` (no -p): width, height and pixel format as little-endian u32,
+# a dataspace u32 on current images, then the rows. Formats 1 and 2 are RGBA_8888, RGBX_8888.
+RAW_FORMATS = (1, 2)
+DARK_LEVEL = 16
+DARK_VALUES = bytes(range(DARK_LEVEL + 1))
+# A screen that lost compositing keeps the gesture-navigation handle lit: in run 49941788468
+# only rows 2364-2373 of 2400 had a value above 16. The bottom 5 % is not checked.
+NAVIGATION_SHARE = 0.05
+
+
+def dark_screen(raw: bytes) -> dict:
+    """Whether a raw screencap is black above the navigation bar. Unreadable is not dark."""
+    if len(raw) < 12:
+        return {"state": "unreadable", "bytes": len(raw)}
+    width, height, pixel_format = struct.unpack_from("<III", raw)
+    header = len(raw) - width * height * 4
+    if not width or not height or pixel_format not in RAW_FORMATS or header not in (12, 16):
+        return {"state": "unreadable", "bytes": len(raw), "width": width, "height": height, "format": pixel_format}
+    rows = height - math.ceil(height * NAVIGATION_SHARE)
+    end = header + rows * width * 4
+    # Colour channels only; the fourth byte is alpha or padding.
+    lit = [raw[header + channel:end:4].translate(None, DARK_VALUES) for channel in range(3)]
+    return {"state": "lit" if any(lit) else "dark", "width": width, "height": height, "rows_checked": rows,
+            "lit_values": sum(len(values) for values in lit), "brightest": max((max(v) for v in lit if v), default=0)}
 
 
 def main() -> int:
