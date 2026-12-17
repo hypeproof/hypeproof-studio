@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -253,6 +254,19 @@ class FailedTests(unittest.TestCase):
                                 ("::warning title=x::y", "unknown")]:
             with self.subTest(expected=expected):
                 self.assertEqual(module.exception_class(stack), expected)
+
+    def test_a_long_stack_parses_in_linear_time_for_the_summary_and_the_classifier(self):
+        """600,000 short stack lines. Joined by repeated string concatenation, this
+        takes tens of seconds; collected as a list and joined once, well under one.
+        The classifier reads the whole stack; the summary keeps its first line."""
+        log = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=t\n"
+               "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: y\n" + "\tat a.b\n" * 600_000
+               + "INSTRUMENTATION_STATUS_CODE: -2\n")
+        started = time.monotonic()
+        [result] = module.instrumentation_results(log)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(result["stack"].count("\n"), 600_000)
+        self.assertEqual(module.instrumentation_results(log, stack_lines=1)[0]["stack"], "java.lang.AssertionError: y")
 
     def test_passes_ignored_and_assumption_results_are_not_listed(self):
         result = module.failed_tests(run(("a", 0, None), ("b", -3, None), ("c", -4, "x"), ("d", -1, "java.lang.Error: e")))

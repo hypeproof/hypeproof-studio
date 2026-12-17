@@ -39,23 +39,33 @@ FOCUS_LOST = "device focus lost (device state, not a product result)"
 FAILED_CODES = (-1, -2)
 
 
-def instrumentation_results(log: str) -> list:
-    """Finished tests from `am instrument -r` output, in run order, with their stack."""
-    results, status, key = [], {}, None
-    for line in log.splitlines():
+def instrumentation_results(log: str, stack_lines=None, tick=None) -> list:
+    """Finished tests from `am instrument -r` output, in run order, with their stack.
+
+    A stack is collected as a list of lines and joined once, so a long stack costs
+    linear time. `stack_lines` keeps at most that many lines of each stack. `tick` is
+    called every 4096 lines; the failure summary passes one that raises at its budget.
+    """
+    results, status, stack, key = [], {}, [], None
+    for number, line in enumerate(log.splitlines()):
+        if tick and not number % 4096:
+            tick()
         field = re.match(r"INSTRUMENTATION_STATUS: (\w+)=(.*)$", line)
         if field:
             key = field.group(1)
-            status[key] = field.group(2)
+            if key == "stack":
+                stack = [field.group(2)]
+            else:
+                status[key] = field.group(2)
             continue
         code = re.match(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)$", line)
         if code:
             if int(code.group(1)) != 1:  # 1 marks a test start
                 results.append({"class": status.get("class", ""), "test": status.get("test", ""),
-                                "code": int(code.group(1)), "stack": status.get("stack", "")})
-            status, key = {}, None
-        elif key == "stack":
-            status["stack"] += "\n" + line
+                                "code": int(code.group(1)), "stack": "\n".join(stack)})
+            status, stack, key = {}, [], None
+        elif key == "stack" and (stack_lines is None or len(stack) < stack_lines):
+            stack.append(line)
     return results
 
 
@@ -111,9 +121,10 @@ def exception_class(stack: str) -> str:
     return name[0].rsplit(".", 1)[-1] if name else "unknown"
 
 
-def failed_tests(log: str) -> dict:
-    """Finished and failed tests in run order, each failure with its exception class."""
-    results = instrumentation_results(log)
+def failed_tests(log: str, tick=None) -> dict:
+    """Finished and failed tests in run order, each failure with its exception class.
+    Only the first line of each stack is kept: that line names the exception."""
+    results = instrumentation_results(log, stack_lines=1, tick=tick)
     failed = [{"test": result["class"].rsplit(".", 1)[-1] + "#" + result["test"],
                "exception": exception_class(result["stack"])}
               for result in results if result["code"] in FAILED_CODES]

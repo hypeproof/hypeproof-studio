@@ -92,7 +92,7 @@ When they hold:
 
 Never retried: a second loss, a failure with any other cause, fewer than five losses in a row, an instrumentation run that crashed or failed (`INSTRUMENTATION_FAILED`, or any end but the normal `stream` result with code -1), or a screen that is lit or unreadable. Each of these keeps the run red. Runs 45814588860 and 49941788468 lost the device this way.
 
-On any failure the runner prints an `Android failure summary` block in the job log. It gives the reason and exit code, the compositing classification, how many tests finished and failed, and the first five failed tests with their exception classes. A full rerun deletes the failed attempt's artifacts (run 49950879838), so the job log is the only record of that attempt that survives.
+On any failure the runner prints an `Android failure summary` block in the job log. It gives the reason and exit code, the compositing classification, how many tests finished and failed, and the first five failed tests with their exception classes. The runner writes `receipt.json` with the exit code first, so the summary only adds to the log. The summary reads at most the log's last 8 MiB, keeps only each stack's first line, and stops after 10 s with `summary skipped: budget`. A full rerun deletes the failed attempt's artifacts (run 49950879838), so the job log is the only record of that attempt that survives.
 
 The detailed
 requirements and physical acceptance are in the [mobile roadmap](../../docs/requirements/mobile-growth-roadmap.md#native-voice-client-slice--3687).

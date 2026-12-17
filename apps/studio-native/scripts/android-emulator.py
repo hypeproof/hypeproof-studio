@@ -661,32 +661,72 @@ def main():
             if code == 0:
                 bootstrap.receipt["state"] = "passed"
             bootstrap.receipt["exit_code"] = code
-            if code:
-                print(bootstrap.receipt.get("reason") or bootstrap.receipt.get("state") or "failed", file=sys.stderr)
-                try:
-                    print("\n".join(failure_summary(bootstrap.receipt, code)), file=sys.stderr, flush=True)
-                except (OSError, ValueError) as error:  # never replace the verification result
-                    bootstrap.receipt["failure_summary_error"] = str(error)
-            (bootstrap.evidence / "receipt.json").write_text(json.dumps(bootstrap.receipt, indent=2) + "\n")
+            report(bootstrap.receipt, code, bootstrap.evidence)
     return code
 
 
 SUMMARY_TESTS = 5
+SUMMARY_BYTES = 8 * 1024 * 1024  # the summary reads at most the log's last 8 MiB
+SUMMARY_SECONDS = 10
+SUMMARY_TITLE = "Android failure summary (the job log survives a rerun; the artifact does not)"
+
+
+class SummaryBudget(Exception):
+    """The failure summary ran past SUMMARY_SECONDS."""
+
+
+def report(receipt, code, evidence):
+    """Write the receipt, then add the failure summary to the job log.
+
+    Cleanup ignores TERM and INT, so nothing after the receipt may decide the result.
+    The receipt and the exit code are on disk before the summary starts. A summary that
+    fails or runs past its budget only says so in the log.
+    """
+    (evidence / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    if not code:
+        return
+    try:
+        print(receipt.get("reason") or receipt.get("state") or "failed", file=sys.stderr)
+        try:
+            lines = failure_summary(receipt, code)
+        except SummaryBudget:
+            lines = [SUMMARY_TITLE, "  summary skipped: budget"]
+        except Exception as error:  # the receipt is written; the summary only adds to the log
+            lines = [SUMMARY_TITLE, "  summary skipped: " + plain(type(error).__name__, 60)]
+        print("\n".join(lines), file=sys.stderr, flush=True)
+    except OSError:
+        pass  # a closed log cannot change the result either
+
+
+def log_tail(path, limit):
+    """At most the last `limit` bytes of a file, from its first whole line, and whether it was cut."""
+    with open(path, "rb") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, size - limit))
+        data = handle.read(limit)
+    if size <= limit:
+        return data.decode(errors="replace"), False
+    return data.partition(b"\n")[2].decode(errors="replace"), True
 
 
 def plain(text, limit=160):
     """Job-log safe: names and paths only, no line break, no `%` escape and no `::`, so
     device text cannot form a workflow command."""
-    text = "".join(c for c in str(text) if c.isascii() and (c.isalnum() or c in "#$_.-:/"))
+    text = "".join(c for c in str(text)[:4096] if c.isascii() and (c.isalnum() or c in "#$_.-:/"))
     while "::" in text:
         text = text.replace("::", ":")
     return text.strip()[:limit] or "?"
 
 
-def failure_summary(receipt, code):
+def failure_summary(receipt, code, clock=time.monotonic):
     """The failure in a few log lines. A full rerun deletes the attempt's artifacts (run
-    49950879838), so the job log is the only record that survives it."""
-    lines = ["Android failure summary (the job log survives a rerun; the artifact does not)",
+    49950879838), so the job log is the only record that survives it. It reads at most
+    SUMMARY_BYTES of the log and raises SummaryBudget after SUMMARY_SECONDS."""
+    deadline = clock() + SUMMARY_SECONDS
+    def tick():
+        if clock() >= deadline:
+            raise SummaryBudget()
+    lines = [SUMMARY_TITLE,
              "  reason " + plain(receipt.get("reason") or receipt.get("state") or "failed", 120)
              + " exit " + str(code)]
     retry = receipt.get("infra_retry")
@@ -709,8 +749,11 @@ def failure_summary(receipt, code):
     if not log.is_file():
         lines.append("  tests none finished (no instrumentation log)")
         return lines
-    tests = ENVIRONMENT.failed_tests(log.read_text(errors="replace"))
-    lines.append("  tests " + str(tests["finished"]) + " finished " + str(len(tests["failed"])) + " failed")
+    text, cut = log_tail(log, SUMMARY_BYTES)
+    tick()
+    tests = ENVIRONMENT.failed_tests(text, tick=tick)
+    lines.append("  tests " + str(tests["finished"]) + " finished " + str(len(tests["failed"])) + " failed"
+                 + (" in the log's last 8 MiB" if cut else ""))
     for failure in tests["failed"][:SUMMARY_TESTS]:
         lines.append("  failed " + plain(failure["test"]) + " " + plain(failure["exception"], 80))
     if len(tests["failed"]) > SUMMARY_TESTS:

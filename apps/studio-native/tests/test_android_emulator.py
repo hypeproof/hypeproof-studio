@@ -733,6 +733,58 @@ m.stop_owned=fail"""
         code, _, _ = self.finish(self.start("unstable"))
         self.assertEqual((code, self.summary()), (0, []))
 
+    def runner(self):
+        spec = importlib.util.spec_from_file_location("summary_runner", self.native / "scripts/android-emulator.py")
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        (self.native / "evidence/android").mkdir(parents=True, exist_ok=True)
+        return module, self.native / "evidence/android/native-ui.log"
+
+    @staticmethod
+    def failed(test, stack):
+        return ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=" + test + "\n"
+                "INSTRUMENTATION_STATUS: stack=" + stack + "\nINSTRUMENTATION_STATUS_CODE: -2\n")
+
+    def test_a_large_log_of_short_stack_lines_is_summarised_within_the_budget(self):
+        runner, log = self.runner()
+        # 8 MB of 8-byte stack lines in one test: joined by repeated string concatenation,
+        # this took quadratic time. The early test sits before the last 8 MiB and is not read.
+        log.write_text(self.failed("early", "java.lang.IllegalStateException: x") + "noise\n" * 200_000
+                       + self.failed("huge", "java.lang.AssertionError: y\n" + "\tat a.b\n" * 1_000_000)
+                       + self.failed("last", "java.lang.AssertionError: z"))
+        self.assertGreater(log.stat().st_size, runner.SUMMARY_BYTES)
+        started = time.monotonic()
+        lines = runner.failure_summary({"reason": "native_verification_failed"}, 1)
+        self.assertLess(time.monotonic() - started, runner.SUMMARY_SECONDS)
+        self.assertEqual(lines[2:], ["  tests 2 finished 2 failed in the log's last 8 MiB",
+                                     "  failed JourneyTest#huge AssertionError",
+                                     "  failed JourneyTest#last AssertionError"])
+
+    def test_a_summary_past_its_budget_stops_and_says_so(self):
+        runner, log = self.runner()
+        shutil.copyfile(RETRY_FIXTURE, log)
+        # The deadline and the check after reading pass; the parser's own check stops it.
+        clock = iter([0.0, 0.0] + [runner.SUMMARY_SECONDS] * 50).__next__
+        with self.assertRaises(runner.SummaryBudget):
+            runner.failure_summary({"reason": "native_verification_failed"}, 1, clock=clock)
+        shutil.copyfile(RETRY_FIXTURE, self.state / "native-ui.log")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure", injection="m.SUMMARY_SECONDS = 0"))
+        self.assertEqual((code, receipt["exit_code"], receipt["state"]), (1, 1, "native_verification_failed"))
+        self.assertEqual(self.summary(), [runner.SUMMARY_TITLE, "  summary skipped: budget"])
+
+    def test_a_summary_that_raises_after_the_receipt_is_written_changes_nothing(self):
+        (self.state / "native-ui.log").write_text(self.failed("t", "java.lang.AssertionError: draft"))
+        seen = self.state / "receipt-seen-by-summary.json"
+        injection = ("import pathlib\n"
+                     "def boom(receipt, code, **kwargs):\n"
+                     "    pathlib.Path(" + repr(str(seen)) + ").write_text((m.NATIVE / 'evidence/android/bootstrap/receipt.json').read_text())\n"
+                     "    raise RuntimeError('boom')\n"
+                     "m.failure_summary = boom")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure", injection=injection))
+        self.assertEqual((code, receipt["exit_code"], receipt["state"]), (1, 1, "native_verification_failed"))
+        # The receipt was on disk, with its exit code, before the summary began.
+        self.assertEqual(json.loads(seen.read_text()), receipt)
+        self.assertEqual(self.summary()[1:], ["  summary skipped: RuntimeError"])
+
     def test_passing_run_writes_no_classification(self):
         code, receipt, _ = self.finish(self.start("unstable"))
         self.assertEqual(code, 0)
