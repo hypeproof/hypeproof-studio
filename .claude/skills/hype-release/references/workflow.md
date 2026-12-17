@@ -309,8 +309,18 @@ The archives are `studio-android-preview-<checkout>` and
 `studio-ios-unsigned-<checkout>`, with no run attempt in the name. A full rerun
 deletes every artifact of the previous attempt, whatever its name: in run
 49950879838 both attempt-1 archives returned 404 once attempt 2 started, including
-one already named `-1`. Save a failed attempt's artifacts before rerunning it.
-Naming them by attempt does not keep them.
+one already named `-1`. Naming them by attempt does not keep them. Save a failed
+attempt's artifacts before rerunning it:
+- For the agent's own PR runs (a `pull_request` run started by
+  `hypeproof-agent[bot]`), use hypeproof-harness
+  `scripts/ci/rerun-keeping-evidence.py` on the agent Actions profile. It saves and
+  checks every artifact, then requests the rerun (`docs/CI-RERUN.md`). It refuses
+  every other run.
+- For every other run that ran (a push, a manual dispatch such as MAS, release or
+  drift, or a human's PR), save first with
+  `gh run download <run> -D ~/.hypeproof/evidence/<owner>/<repo>/<run>/<attempt>`.
+  Check that every artifact's files are there, and only then rerun.
+- Neither applies to a job that never got a runner: it has nothing to save.
 
 Offline regressions: `python3 -m unittest discover -s tests/hype_release -p
 'test_native_evidence.py'`. Controls cover REST/schema confusion, exclusive-file
