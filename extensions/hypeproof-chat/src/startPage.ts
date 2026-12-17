@@ -85,6 +85,8 @@ type ReflectionEntry = { accountId?: string; sessionId?: string; activity?: stri
 
 /** App entry surface; authentication and cohort authority remain in Service. */
 export class StartPage {
+  /** #117 — set by extension.ts: the same action as the "강사 모드 열기" command. */
+  instructorModeOpener?: () => Promise<void>;
   private panel?: vscode.WebviewPanel;
   private busy = false;
   private choosingFolder = false;
@@ -1072,6 +1074,7 @@ export class StartPage {
     if (msg.type === 'questionCardRefresh') { await this.questionCards?.refresh(); return; }
     if (msg.type === 'questionCardAct') { await this.questionCards?.act(msg.binding,msg.key,msg.action,msg.answer); return; }
     if (msg.type === 'openPersonalReflection') { await this.openPersonalReflectionEntry(); return; }
+    if (msg.type === 'openInstructorMode') { await this.instructorModeOpener?.(); await this.refresh(); return; }
     if (msg.type === 'accountActivate' && this.reflectionEntry) { await this.continuePersonalReflection(msg.passId); return; }
     if (!continuation && !['startReady', 'accountRefresh', 'accountReopen', 'accountCopyLink'].includes(msg.type)) this.reflectionEntry = undefined;
     if (msg.type === 'cancelPersonalReflection') { if (this.accounts?.view().status === 'waiting' || this.accounts?.view().busy) this.accounts.cancel(); await this.refresh(); return; }
