@@ -1,19 +1,23 @@
-// #117 — 강사 모드 열기: the signed-in account asks the Lab once for a one-day issuer; the issuer goes to the existing
-// issuer slot (SecretStorage) only. Covers the #117 acceptance lines with a fake Lab fetch and a fake SecretStorage.
-// Positive and negative controls sit beside the storage rule checks (rehearsal return held, token-shaped leak detector).
+// #117 — 강사 모드 열기: the signed-in account asks the Lab for a one-day issuer; the issuer goes to the existing issuer
+// slot (SecretStorage) only. Covers the acceptance lines with a fake Lab fetch and a fake SecretStorage. Positive and
+// negative controls sit beside the storage rule, the renewal rules and the token-shaped leak detector.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
-  ACCOUNT_ISSUER_ATTEMPT_KEY,
+  ACCOUNT_ISSUER_BACKGROUND_KEY,
   ACCOUNT_ISSUER_EXP_KEY,
+  ACCOUNT_ISSUER_HASH_KEY,
+  ACCOUNT_ISSUER_MANUAL_KEY,
   INSTRUCTOR_ISSUER_PATH,
   OPEN_DONE_SENTENCE,
   OPEN_DUPLICATE_SENTENCE,
-  OPEN_TOO_MANY_SENTENCE,
   OPEN_LIMITED_SENTENCE,
+  OPEN_RATE_SENTENCE,
   OPEN_REFUSED_SENTENCE,
   OPEN_SESSION_ENDED_SENTENCE,
   OPEN_SIGNED_OUT_SENTENCE,
+  OPEN_TOO_MANY_SENTENCE,
   OPEN_UNAVAILABLE_SENTENCE,
   REQUEST_GAP_MS,
   RENEW_MIN_LEFT_MS,
@@ -28,6 +32,10 @@ import { REHEARSAL_RETURN_KEY, ISSUER_REPLACE_BLOCKED } from "../src/rehearsalSe
 const LAB = "https://hypeproof-ai.xyz";
 const ACCOUNT = "synthetic-account-token";
 const NOW = 1_800_000_000_000;
+const ISSUER = "synthetic-issuer-PLANTED.payload";
+const OLD = "synthetic-old-issuer-PLANTED.payload";
+const PASTED = "synthetic-pasted-PLANTED.payload";
+const sha = (v) => createHash("sha256").update(v, "utf8").digest("hex");
 
 let passed = 0;
 let failed = 0;
@@ -42,6 +50,10 @@ function store(initial = {}) {
     m,
     secrets: { get: async (k) => m.get(k), store: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } },
   };
+}
+/** A slot holding `slot` with the records this flow writes when it stored it. */
+function seeded(slot, expiresAt) {
+  return store({ [ISSUER_TOKEN_KEY]: slot, [ACCOUNT_ISSUER_EXP_KEY]: String(expiresAt), [ACCOUNT_ISSUER_HASH_KEY]: sha(slot) });
 }
 function lab(responder) {
   const calls = [];
@@ -63,11 +75,10 @@ function deps(s, fetch, extra = {}) {
     },
   };
 }
-// The leak check the tests use: the synthetic issuer string must not appear in any visible text.
-const ISSUER = "synthetic-issuer-PLANTED.payload";
-const leaked = (text) => text.includes(ISSUER);
+// The leak check: a token-shaped fixture (or its digest) must not appear in any visible text.
+const leaked = (text) => text.includes(ISSUER) || text.includes(OLD) || text.includes(sha(ISSUER)) || text.includes(sha(OLD));
 
-await t("#117 creator 200: the issuer lands in the existing slot, one POST with the account Bearer, no token in any notice", async () => {
+await t("#117 creator 200 (manual): the issuer lands in the slot, one POST with the account Bearer and no body", async () => {
   const s = store();
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   const d = deps(s, l.fetch);
@@ -77,36 +88,36 @@ await t("#117 creator 200: the issuer lands in the existing slot, one POST with 
   assert.equal(l.calls[0].url, `${LAB}${INSTRUCTOR_ISSUER_PATH}`);
   assert.equal(l.calls[0].init.method, "POST");
   assert.equal(l.calls[0].init.headers.authorization, `Bearer ${ACCOUNT}`);
+  assert.equal(l.calls[0].init.body, undefined, "a manual press sends no rejected hash");
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), ISSUER);
   assert.equal(Number(s.m.get(ACCOUNT_ISSUER_EXP_KEY)), expiryMs(NOW / 1000 + 86400));
+  assert.equal(s.m.get(ACCOUNT_ISSUER_HASH_KEY), sha(ISSUER));
   assert.equal(d.shown.length, 0);
-  assert.equal(leaked(JSON.stringify(out)), false, "the outcome carries no token");
+  assert.equal(leaked(JSON.stringify(out)), false, "the outcome carries no token or digest");
   assert.equal(OPEN_DONE_SENTENCE, "강사 모드를 열었어요.");
 });
 
-await t("#117 control: a notice that does carry the issuer is caught by the same leak check", () => {
+await t("#117 control: a notice that carries the issuer is caught by the same leak check", () => {
   assert.equal(leaked(`토큰 ${ISSUER}`), true, "the detector must see a planted token");
+  assert.equal(leaked(`digest ${sha(ISSUER)}`), true, "the detector must see a planted digest");
   assert.equal(leaked("학생 토큰을 클립보드에 복사했습니다."), false);
 });
 
-await t("#117 refusal 403 (not a creator or email mismatch): one Korean sentence, issuer slot stays empty, no retry", async () => {
+await t("#117 refusal 403: one Korean sentence, slot empty, records dropped, no retry", async () => {
   const s = store();
-  const l = lab(() => json(403, { error: "forbidden" }));
+  const l = lab(() => json(403, { error: "이 계정으로는 열 수 없어요.", reason: "not_creator" }));
   const d = deps(s, l.fetch);
-  const out = await requestInstructorIssuer(d.deps);
-  assert.deepEqual(out, { kind: "refused", sentence: OPEN_REFUSED_SENTENCE });
+  assert.deepEqual(await requestInstructorIssuer(d.deps), { kind: "refused", sentence: OPEN_REFUSED_SENTENCE });
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
-  // a second press inside the window does not reach the Lab
-  const again = await requestInstructorIssuer(d.deps);
-  assert.equal(again.kind, "limited");
+  assert.equal(s.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined);
+  assert.equal((await requestInstructorIssuer(d.deps)).kind, "limited", "a second press inside the window is limited");
   assert.equal(l.calls.length, 1, "no second request after a refusal");
 });
 
-await t("#117 401 (account token not accepted): the session-ended sentence, no issuer stored", async () => {
+await t("#117 401: the session-ended sentence, no issuer stored", async () => {
   const s = store();
   const l = lab(() => json(401, { error: "unauthorized" }));
-  const out = await requestInstructorIssuer(deps(s, l.fetch).deps);
-  assert.deepEqual(out, { kind: "signedOut", sentence: OPEN_SESSION_ENDED_SENTENCE });
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "signedOut", sentence: OPEN_SESSION_ENDED_SENTENCE });
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
 });
 
@@ -118,11 +129,10 @@ await t("#117 no signed-in account: no Lab request, the sign-in sentence", async
   assert.equal(l.calls.length, 0);
 });
 
-await t("#117 Lab unreachable or a 503: the unavailable sentence, nothing stored", async () => {
+await t("#117 Lab unreachable or 503: the unavailable sentence, nothing stored", async () => {
   const s = store();
   const l = lab(() => { throw new TypeError("network down"); });
-  const out = await requestInstructorIssuer(deps(s, l.fetch).deps);
-  assert.deepEqual(out, { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE });
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE });
   const s2 = store();
   const l2 = lab(() => json(503, {}));
   assert.equal((await requestInstructorIssuer(deps(s2, l2.fetch).deps)).kind, "failed");
@@ -132,8 +142,7 @@ await t("#117 Lab unreachable or a 503: the unavailable sentence, nothing stored
 await t("#117 a 200 without a token or exp is a failure, not a stored issuer", async () => {
   const s = store();
   const l = lab(() => json(200, { exp: NOW / 1000 + 10 }));
-  const out = await requestInstructorIssuer(deps(s, l.fetch).deps);
-  assert.equal(out.kind, "failed");
+  assert.equal((await requestInstructorIssuer(deps(s, l.fetch).deps)).kind, "failed");
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
 });
 
@@ -141,8 +150,7 @@ await t("#117 rehearsal return held: the new issuer is not stored and the held s
   const s = store({ [REHEARSAL_RETURN_KEY]: "synthetic-held-return" });
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   const d = deps(s, l.fetch);
-  const out = await requestInstructorIssuer(d.deps);
-  assert.deepEqual(out, { kind: "held" });
+  assert.deepEqual(await requestInstructorIssuer(d.deps), { kind: "held" });
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined, "the slot is not overwritten during a rehearsal");
   assert.equal(s.m.get(REHEARSAL_RETURN_KEY), "synthetic-held-return");
   assert.deepEqual(d.shown, [ISSUER_REPLACE_BLOCKED]);
@@ -155,13 +163,11 @@ await t("#117 held control: with no return held the same 200 is stored", async (
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), ISSUER);
 });
 
-await t("#117 client limit: a second request inside 10 minutes makes no Lab call (manual press too)", async () => {
+await t("#117 client limit: a second manual press inside 10 minutes makes no Lab call", async () => {
   const s = store();
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
-  const first = deps(s, l.fetch);
-  assert.equal((await requestInstructorIssuer(first.deps)).kind, "issued");
-  const later = deps(s, l.fetch, { now: NOW + REQUEST_GAP_MS - 1 });
-  const out = await requestInstructorIssuer(later.deps);
+  assert.equal((await requestInstructorIssuer(deps(s, l.fetch).deps)).kind, "issued");
+  const out = await requestInstructorIssuer(deps(s, l.fetch, { now: NOW + REQUEST_GAP_MS - 1 }).deps);
   assert.deepEqual(out, { kind: "limited", sentence: OPEN_LIMITED_SENTENCE });
   assert.equal(l.calls.length, 1);
 });
@@ -170,44 +176,83 @@ await t("#117 client limit control: after 10 minutes the Lab is asked again", as
   const s = store();
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   await requestInstructorIssuer(deps(s, l.fetch).deps);
-  const out = await requestInstructorIssuer(deps(s, l.fetch, { now: NOW + REQUEST_GAP_MS }).deps);
-  assert.equal(out.kind, "issued");
-  assert.equal(l.calls.length, 2);
+  const l2 = lab(() => json(200, { token: "synthetic-issuer-2.payload", exp: NOW / 1000 + 86400 }));
+  assert.equal((await requestInstructorIssuer(deps(s, l2.fetch, { now: NOW + REQUEST_GAP_MS }).deps)).kind, "issued");
+  assert.equal(l2.calls.length, 1, "the Lab is asked again after the window");
 });
 
-await t("#117 limit counts a failed request too (a refusal is not retried inside the window)", async () => {
+await t("#117 the manual limit counts a failed request too", async () => {
   const s = store();
-  assert.equal(s.m.get(ACCOUNT_ISSUER_ATTEMPT_KEY), undefined);
-  const l = lab(() => json(403, {}));
+  const l = lab(() => json(503, {}));
   await requestInstructorIssuer(deps(s, l.fetch).deps);
-  assert.equal(s.m.get(ACCOUNT_ISSUER_ATTEMPT_KEY), String(NOW));
+  assert.equal(s.m.get(ACCOUNT_ISSUER_MANUAL_KEY), String(NOW));
 });
 
-await t("#117 silent renewal: a rejected issuer this flow stored is renewed once, the slot gets the new one", async () => {
-  const OLD = "synthetic-old-issuer";
-  const s = store({ [ISSUER_TOKEN_KEY]: OLD, [ACCOUNT_ISSUER_EXP_KEY]: String(NOW + 5 * 3600_000) });
+await t("#117 contract: 403 {error, reason:duplicate_member} gives the duplicate sentence, slot stays empty", async () => {
+  const s = store();
+  const l = lab(() => json(403, { error: "이 계정은 이미 다른 강사 계정으로 등록되어 있어요.", reason: "duplicate_member" }));
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_DUPLICATE_SENTENCE });
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
+await t("#117 contract: 422 {error, reason:too_many_templates} gives the too-many sentence, slot stays empty", async () => {
+  const s = store();
+  const l = lab(() => json(422, { error: "수업 템플릿이 허용 개수를 넘었어요.", reason: "too_many_templates" }));
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_TOO_MANY_SENTENCE });
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
+});
+
+await t("#117 control: an unknown reason on 403 keeps the plain refusal sentence", async () => {
+  const s = store();
+  const l = lab(() => json(403, { error: "다른 사유", reason: "something_else" }));
+  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_REFUSED_SENTENCE });
+});
+
+await t("#117 429: the rate sentence, not the unavailable sentence", async () => {
+  const s = store();
+  const l = lab(() => json(429, { error: "rate", reason: "rate_limited" }));
+  const out = await requestInstructorIssuer(deps(s, l.fetch).deps);
+  assert.deepEqual(out, { kind: "limited", sentence: OPEN_RATE_SENTENCE });
+  assert.notEqual(out.sentence, OPEN_UNAVAILABLE_SENTENCE);
+});
+
+await t("#117 single flight: two concurrent requests make one Lab call", async () => {
+  const s = store();
+  const l = lab(async () => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  const d = deps(s, l.fetch).deps;
+  const [a, b] = await Promise.all([requestInstructorIssuer(d), requestInstructorIssuer(d)]);
+  assert.equal(a.kind, "issued");
+  assert.equal(b.kind, "issued");
+  assert.equal(l.calls.length, 1);
+});
+
+await t("#117 silent renewal: a rejected issuer this flow stored is renewed once; the request carries the SHA-256 of it", async () => {
+  const s = seeded(OLD, NOW + 5 * 3600_000);
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   const d = deps(s, l.fetch);
   assert.equal(await renewInstructorIssuerIfDue(d.deps, true), "renewed");
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), ISSUER);
   assert.equal(l.calls.length, 1);
+  assert.equal(l.calls[0].init.headers["content-type"], "application/json");
+  assert.equal(l.calls[0].init.body, JSON.stringify({ rejected_sha256: sha(OLD) }));
+  assert.equal(l.calls[0].init.body.includes(OLD), false, "the body carries no token");
   assert.deepEqual(d.shown, [], "no notice on a silent renewal");
 });
 
-await t("#117 silent renewal: a second rejection inside 10 minutes does not call the Lab", async () => {
-  const s = store({ [ISSUER_TOKEN_KEY]: "synthetic-old-issuer", [ACCOUNT_ISSUER_EXP_KEY]: String(NOW + 5 * 3600_000) });
+await t("#117 silent renewal: a second rejection inside 10 minutes does not call the Lab and stops the renewal", async () => {
+  const s = seeded(OLD, NOW + 5 * 3600_000);
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "renewed");
-  const second = deps(s, l.fetch, { now: NOW + 60_000 });
-  assert.equal(await renewInstructorIssuerIfDue(second.deps, true), "not_renewed");
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: NOW + 60_000 }).deps, true), "not_renewed");
   assert.equal(l.calls.length, 1, "the Lab was called once only");
+  assert.equal(s.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined, "the records are dropped");
 });
 
 await t("#117 silent renewal: less than one hour left triggers it; more than one hour does not", async () => {
-  const soon = store({ [ACCOUNT_ISSUER_EXP_KEY]: String(NOW + RENEW_MIN_LEFT_MS - 1) });
+  const soon = seeded(OLD, NOW + RENEW_MIN_LEFT_MS - 1);
   const l1 = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   assert.equal(await renewInstructorIssuerIfDue(deps(soon, l1.fetch).deps, false), "renewed");
-  const far = store({ [ACCOUNT_ISSUER_EXP_KEY]: String(NOW + RENEW_MIN_LEFT_MS + 1000) });
+  const far = seeded(OLD, NOW + RENEW_MIN_LEFT_MS + 1000);
   const l2 = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   assert.equal(await renewInstructorIssuerIfDue(deps(far, l2.fetch).deps, false), "skipped");
   assert.equal(l2.calls.length, 0);
@@ -221,73 +266,111 @@ await t("#117 silent renewal skips an issuer this flow did not store (a typed to
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), "synthetic-typed");
 });
 
-await t("#117 silent renewal refused by the Lab: not renewed, the slot is left for the caller's fallback", async () => {
-  const s = store({ [ISSUER_TOKEN_KEY]: "synthetic-old-issuer", [ACCOUNT_ISSUER_EXP_KEY]: String(NOW + 1000) });
-  const l = lab(() => json(403, {}));
+await t("#117 refused by the Lab during renewal: not renewed, records dropped, the timer does not ask again", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  const l = lab(() => json(403, { error: "x", reason: "duplicate_member" }));
   assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "not_renewed");
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: NOW + 3600_000 }).deps, false), "skipped");
+  assert.equal(l.calls.length, 1);
 });
 
-await t("#117 clearing the record makes the issuer no longer account-sourced", async () => {
-  const s = store({ [ACCOUNT_ISSUER_EXP_KEY]: String(NOW + 9e6) });
-  await clearAccountIssuerRecord(s.secrets);
-  const l = lab(() => json(200, { token: ISSUER, exp: 1 }));
+await t("#117 restart: a new session with the same secrets does not ask the Lab after a refusal", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  const first = lab(() => json(403, {}));
+  await renewInstructorIssuerIfDue(deps(s, first.fetch).deps, true);
+  const afterRestart = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, afterRestart.fetch, { now: NOW + 3600_000 }).deps, false), "skipped");
+  assert.equal(afterRestart.calls.length, 0);
+});
+
+await t("#117 expired issuer: no Lab call, the records are dropped", async () => {
+  const s = seeded(OLD, NOW - 1);
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "skipped");
+  assert.equal(l.calls.length, 0);
+  assert.equal(s.m.get(ACCOUNT_ISSUER_HASH_KEY), undefined);
 });
 
-await t("expiry: the Service form (seconds) and milliseconds are both read", () => {
-  assert.equal(expiryMs(1_800_000_000), 1_800_000_000_000);
-  assert.equal(expiryMs(1_800_000_000_000), 1_800_000_000_000);
+await t("#117 a background failure does not show the manual 'just tried' sentence to a later press", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  const l = lab(() => json(503, {}));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "not_renewed");
+  const manual = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  const out = await requestInstructorIssuer(deps(s, manual.fetch, { now: NOW + 60_000 }).deps);
+  assert.notEqual(out.kind, "limited");
+  assert.notEqual(out.sentence, OPEN_LIMITED_SENTENCE);
+  assert.equal(manual.calls.length, 1);
 });
 
-await t("#117 storage rule: the module imports no vscode API and writes no console, webview or output line", () => {
-  const src = readFileSync(`${process.cwd()}/src/instructorAccountIssuer.ts`, "utf8");
-  assert.equal(/from\s+["']vscode["']/.test(src), false, "no vscode import");
-  assert.equal(/console\.|postMessage|appendLine|showInformationMessage/.test(src), false, "no log, webview or notice call of its own");
+await t("#117 a manual press does not block a background renewal", async () => {
+  const s = seeded(OLD, NOW + 2 * 3600_000);
+  const manual = lab(() => json(503, {}));
+  await requestInstructorIssuer(deps(s, manual.fetch).deps);
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: NOW + 60_000 }).deps, true), "renewed");
 });
 
-await t("#117 storage rule: every notice the flow can show is one fixed sentence without the issuer", async () => {
-  const sentences = [OPEN_SIGNED_OUT_SENTENCE, OPEN_SESSION_ENDED_SENTENCE, OPEN_REFUSED_SENTENCE, OPEN_UNAVAILABLE_SENTENCE, OPEN_LIMITED_SENTENCE, OPEN_DONE_SENTENCE];
-  for (const sentence of sentences) assert.equal(leaked(sentence), false);
+await t("#117 the same token back is not a renewal: nothing stored, the background renewal stops", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  const l = lab(() => json(200, { token: OLD, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "not_renewed");
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), OLD);
+  assert.equal(s.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined);
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch, { now: NOW + 3600_000 }).deps, false), "skipped");
 });
 
-await t("#117 Lab reason duplicate_member: its own sentence, issuer slot stays empty, no retry", async () => {
+await t("#117 rehearsal return held: the renewal is skipped and the Lab is not called", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  s.m.set(REHEARSAL_RETURN_KEY, "synthetic-held-return");
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "skipped");
+  assert.equal(l.calls.length, 0);
+});
+
+await t("#117 two renewal checks at once make one Lab call", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  const l = lab(async () => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  const d = deps(s, l.fetch).deps;
+  const [a, b] = await Promise.all([renewInstructorIssuerIfDue(d, true), renewInstructorIssuerIfDue(d, true)]);
+  assert.equal(a, "renewed");
+  assert.equal(b, "renewed");
+  assert.equal(l.calls.length, 1);
+});
+
+await t("#117 a pasted token replaces the slot: renewal does not overwrite it and asks no one", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  s.m.set(ISSUER_TOKEN_KEY, PASTED);
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "skipped");
+  assert.equal(s.m.get(ISSUER_TOKEN_KEY), PASTED);
+  assert.equal(l.calls.length, 0);
+});
+
+await t("#117 a deleted slot: renewal does not run", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  s.m.delete(ISSUER_TOKEN_KEY);
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "skipped");
+  assert.equal(l.calls.length, 0);
+});
+
+await t("#117 a seeded slot (another token, old records): renewal does not run", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  s.m.set(ISSUER_TOKEN_KEY, "synthetic-seed-token");
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "skipped");
+  assert.equal(l.calls.length, 0);
+});
+
+await t("#117 the issuer and its digest stay out of notices, outcomes and the records' values beyond the hash", async () => {
   const s = store();
-  const l = lab(() => json(403, { error: "이 계정은 이미 등록되어 있어요.", reason: "duplicate_member" }));
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   const d = deps(s, l.fetch);
-  assert.deepEqual(await requestInstructorIssuer(d.deps), { kind: "refused", sentence: OPEN_DUPLICATE_SENTENCE });
-  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
-  assert.equal((await requestInstructorIssuer(d.deps)).kind, "limited");
-});
-
-await t("#117 Lab reason too_many_templates: its own sentence, issuer slot stays empty", async () => {
-  const s = store();
-  const l = lab(() => json(403, { reason: "too_many_templates" }));
-  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_TOO_MANY_SENTENCE });
-  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
-});
-
-// Contract: the Lab's refusal body is {error: "<Korean sentence>", reason: "<code>"} (lab ff1ae534, route.ts:17).
-const LAB_DUPLICATE = { error: "이 계정은 이미 다른 강사 계정으로 등록되어 있어요.", reason: "duplicate_member" };
-const LAB_TOO_MANY = { error: "수업 템플릿이 허용 개수를 넘었어요.", reason: "too_many_templates" };
-
-await t("#117 contract: 403 {error, reason:duplicate_member} gives the duplicate sentence, slot stays empty", async () => {
-  const s = store();
-  const l = lab(() => json(403, LAB_DUPLICATE));
-  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_DUPLICATE_SENTENCE });
-  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
-});
-
-await t("#117 contract: 422 {error, reason:too_many_templates} gives the too-many sentence, slot stays empty", async () => {
-  const s = store();
-  const l = lab(() => json(422, LAB_TOO_MANY));
-  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_TOO_MANY_SENTENCE });
-  assert.equal(s.m.get(ISSUER_TOKEN_KEY), undefined);
-});
-
-await t("#117 control: an unknown reason on 403 keeps the plain refusal sentence", async () => {
-  const s = store();
-  const l = lab(() => json(403, { error: "다른 사유", reason: "something_else" }));
-  assert.deepEqual(await requestInstructorIssuer(deps(s, l.fetch).deps), { kind: "refused", sentence: OPEN_REFUSED_SENTENCE });
+  const out = await requestInstructorIssuer(d.deps);
+  const records = [...s.m.entries()].filter(([k]) => k !== ISSUER_TOKEN_KEY).map(([, v]) => v).join(" ");
+  assert.equal(records.includes(ISSUER), false, "no record holds the token");
+  assert.equal(leaked(JSON.stringify(out)), false);
+  assert.equal(leaked(d.shown.join(" ")), false);
 });
 
 await t("#117 SecretStorage only: a run writes the issuer only through secrets, never globalState, workspaceState or settings", async () => {
@@ -298,8 +381,31 @@ await t("#117 SecretStorage only: a run writes the issuer only through secrets, 
   await requestInstructorIssuer({ ...deps(s, l.fetch).deps, secrets: spy });
   assert.equal(s.m.get(ISSUER_TOKEN_KEY), ISSUER);
   const src = readFileSync(`${process.cwd()}/src/instructorAccountIssuer.ts`, "utf8");
-  assert.equal(/globalState|workspaceState|getConfiguration|\.update\(/.test(src), false, "the module names no settings or state store");
+  assert.equal(/globalState|workspaceState|getConfiguration|configuration\.update/.test(src), false, "the module names no settings or state store");
   for (const k of writes) assert.equal(k.startsWith("hypeproofChat."), true, `secret key ${k} is in the extension namespace`);
+});
+
+await t("expiry: the Service form (seconds) and milliseconds are both read", () => {
+  assert.equal(expiryMs(1_800_000_000), 1_800_000_000_000);
+  assert.equal(expiryMs(1_800_000_000_000), 1_800_000_000_000);
+});
+
+await t("#117 clearing the records stops the renewal", async () => {
+  const s = seeded(OLD, NOW + 1000);
+  await clearAccountIssuerRecord(s.secrets);
+  const l = lab(() => json(200, { token: ISSUER, exp: 1 }));
+  assert.equal(await renewInstructorIssuerIfDue(deps(s, l.fetch).deps, true), "skipped");
+});
+
+await t("#117 storage rule: the module imports no vscode API and writes no console, webview or output line", () => {
+  const src = readFileSync(`${process.cwd()}/src/instructorAccountIssuer.ts`, "utf8");
+  assert.equal(/from\s+["']vscode["']/.test(src), false, "no vscode import");
+  assert.equal(/console\.|postMessage|appendLine|showInformationMessage/.test(src), false, "no log, webview or notice call of its own");
+});
+
+await t("#117 storage rule: every fixed notice is one sentence without the issuer or its digest", async () => {
+  const sentences = [OPEN_SIGNED_OUT_SENTENCE, OPEN_SESSION_ENDED_SENTENCE, OPEN_REFUSED_SENTENCE, OPEN_DUPLICATE_SENTENCE, OPEN_TOO_MANY_SENTENCE, OPEN_UNAVAILABLE_SENTENCE, OPEN_LIMITED_SENTENCE, OPEN_RATE_SENTENCE, OPEN_DONE_SENTENCE];
+  for (const sentence of sentences) assert.equal(leaked(sentence), false);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
