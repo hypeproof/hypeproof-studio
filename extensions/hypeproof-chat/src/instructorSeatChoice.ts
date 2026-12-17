@@ -1,10 +1,15 @@
-// #4934 — the seat the instructor picked on a machine: "instructor" (강사 자리) or "learner" (이용권 학생 자리).
-// Only the choice is stored here, as a plain value in globalState. The learner credential is never moved or deleted by
-// this choice: it stays in its own slot, and the choice only decides which seat renders. No token is stored here.
-// Pure: no vscode import. The host passes the memento (globalState) and the notice sink.
+// #4934 — the seat the instructor picked: "instructor" (강사 모드) or "learner" (학생 모드 · 이용권). The choice is stored
+// with the account id it belongs to (a plain id, never an email or a token). It never moves or deletes the learner
+// credential. A choice is honored only for the account that made it, and it is cleared when the account changes or
+// signs out. Pure: no vscode import. The host passes the memento (globalState) and the secret store.
 import type { WhoamiStatus } from "./instructorMode.ts";
+import { decideMode, type PanelMode, type StudentProfileStatus } from "./modeDecision.ts";
+import { removeAccountIssuer } from "./instructorAccountIssuer.ts";
+import type { SeatSecrets } from "./rehearsalSeat.ts";
 
 export const SEAT_CHOICE_KEY = "hypeproofChat.instructorSeatChoice.v1";
+/** The account id the last seen account state had (null when signed out). Read to detect a change. */
+export const SEAT_ACCOUNT_KEY = "hypeproofChat.instructorSeatAccount.v1";
 export type SeatChoice = "instructor" | "learner";
 
 /** The part of vscode.Memento this module uses. */
@@ -13,31 +18,64 @@ export interface ChoiceMemento {
   update(key: string, value: unknown): PromiseLike<void>;
 }
 
-/** The stored choice, or undefined when none was picked (the older decision rules then apply). Unknown values read as none. */
-export function readSeatChoice(memento: Pick<ChoiceMemento, "get"> | undefined): SeatChoice | undefined {
-  if (!memento) return undefined; // a host without a memento (tests, older fixtures) has no choice
+/**
+ * The stored choice for this account, or undefined. A choice made by another account, or with no account now, is
+ * ignored (unknown values read as none).
+ */
+export function readSeatChoice(memento: Pick<ChoiceMemento, "get"> | undefined, accountId: string | undefined): SeatChoice | undefined {
+  if (!memento || !accountId) return undefined;
   const value = memento.get<unknown>(SEAT_CHOICE_KEY);
-  return value === "instructor" || value === "learner" ? value : undefined;
+  if (!value || typeof value !== "object") return undefined;
+  const stored = value as { choice?: unknown; accountId?: unknown };
+  if (stored.accountId !== accountId) return undefined;
+  return stored.choice === "instructor" || stored.choice === "learner" ? stored.choice : undefined;
 }
 
-export async function writeSeatChoice(memento: ChoiceMemento, choice: SeatChoice | undefined): Promise<void> {
-  await memento.update(SEAT_CHOICE_KEY, choice);
+export async function writeSeatChoice(memento: ChoiceMemento, choice: SeatChoice | undefined, accountId: string | undefined): Promise<void> {
+  await memento.update(SEAT_CHOICE_KEY, choice !== undefined && accountId !== undefined ? { choice, accountId } : undefined);
 }
 
 /**
- * While a rehearsal return is held the seat is the learner rehearsal (the instructor credential is held aside). The
- * picked instructor seat must not open over it, so the choice is not passed to the decision then.
+ * The choice the decision uses. A rehearsal return held: no choice (the rehearsal seat keeps its rules). An instructor
+ * choice without an issuer in the slot: no choice (the learner seat), so the seat cannot trap the learner.
  */
-export function effectiveSeatChoice(choice: SeatChoice | undefined, rehearsalHeld: boolean): SeatChoice | undefined {
-  return rehearsalHeld ? undefined : choice;
+export function effectiveSeatChoice(choice: SeatChoice | undefined, rehearsalHeld: boolean, issuerPresent: boolean): SeatChoice | undefined {
+  if (rehearsalHeld) return undefined;
+  if (choice === "instructor" && !issuerPresent) return undefined;
+  return choice;
 }
 
-// Header copy, proposed for review in the PR (#4934 asks chalk-po to review it).
+/**
+ * On a change of account (a sign-out, or another account signing in) the choice and the account-stored issuer go.
+ * `currentAccountId` is undefined when signed out. Returns whether anything changed.
+ */
+export async function reconcileSeatAccount(input: {
+  memento: ChoiceMemento;
+  secrets: SeatSecrets;
+  currentAccountId: string | undefined;
+}): Promise<boolean> {
+  const previous = input.memento.get<string | null>(SEAT_ACCOUNT_KEY) ?? null;
+  const current = input.currentAccountId ?? null;
+  if (previous === current) return false;
+  await input.memento.update(SEAT_ACCOUNT_KEY, current);
+  await writeSeatChoice(input.memento, undefined, undefined);
+  await removeAccountIssuer(input.secrets);
+  return true;
+}
+
+// Header copy (chalk-po, #4936).
 export const SEAT_HEADER_INSTRUCTOR = "강사 모드";
 export const SEAT_HEADER_LEARNER = "학생 모드 · 이용권";
 export const RETURN_TO_LEARNER_SENTENCE = "학생 모드로 돌아왔어요.";
+// Shown instead of 학생 모드로 돌아가기 during a rehearsal. Proposed wording, for review in the PR.
+export const RETURN_BLOCKED_REHEARSAL_SENTENCE = "리허설을 끝낸 뒤에 학생 모드로 돌아가세요.";
 
-// The verdict sentences. Shown only when the instructor seat did not open (whoami or the Chalk activation failed).
+/** The return is refused while a rehearsal return is held; otherwise it may go ahead (undefined). */
+export function returnToLearnerBlocked(rehearsalHeld: boolean): string | undefined {
+  return rehearsalHeld ? RETURN_BLOCKED_REHEARSAL_SENTENCE : undefined;
+}
+
+// The verdict sentences (chalk-po, #4936).
 export const OPEN_WHOAMI_REJECTED_SENTENCE = "강사 권한을 받지 못했어요. Lab에 쓰는 Google 계정으로 로그인했는지 확인해 주세요.";
 export const OPEN_WHOAMI_UNREACHABLE_SENTENCE = "서버에 연결하지 못해 강사 모드를 열지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
 export const OPEN_WHOAMI_UNKNOWN_SENTENCE = "강사 모드를 열지 못했어요. 다시 시도해 주세요.";
@@ -45,9 +83,7 @@ export const OPEN_CHALK_SENTENCE = "강사 화면을 켜지 못했어요. 다시
 
 export type InstructorOpenVerdict = { ok: true } | { ok: false; sentence: string };
 
-/**
- * The notice "강사 모드를 열었어요." may appear only when whoami accepted the issuer and the Chalk session is active.
- */
+/** The notice "강사 모드를 열었어요." may appear only when whoami accepted the issuer and the Chalk session is active. */
 export function instructorOpenVerdict(input: { whoami: WhoamiStatus; chalkActive: boolean }): InstructorOpenVerdict {
   if (input.whoami === "rejected") return { ok: false, sentence: OPEN_WHOAMI_REJECTED_SENTENCE };
   if (input.whoami === "unreachable") return { ok: false, sentence: OPEN_WHOAMI_UNREACHABLE_SENTENCE };
@@ -57,18 +93,100 @@ export function instructorOpenVerdict(input: { whoami: WhoamiStatus; chalkActive
 }
 
 /**
- * #4936 — the 강사 모드 열기 entry is offered to any signed-in account (the Lab answers for non-instructors with the refusal
- * sentence). It is decided from the local sign-in state only: no Lab call.
+ * The whoami verdict of the latest decision, by generation. A refresh that returns before it settles leaves no verdict,
+ * so an old verdict cannot make a later notice succeed.
  */
+export class WhoamiDecisionRecord {
+  private generation = 0;
+  private settled: { generation: number; status: WhoamiStatus } | undefined;
+  begin(): number {
+    this.generation++;
+    this.settled = undefined;
+    return this.generation;
+  }
+  settle(generation: number, status: WhoamiStatus): void {
+    if (generation === this.generation) this.settled = { generation, status };
+  }
+  read(): WhoamiStatus {
+    return this.settled !== undefined && this.settled.generation === this.generation ? this.settled.status : null;
+  }
+}
+
+/** The 학생 모드 · 이용권 header: a learner seat whose stored choice (for this account) is learner. Local state only. */
+export function learnerSeatLabelFor(input: { studentSeat: boolean; storedChoice: SeatChoice | undefined }): string | undefined {
+  return input.studentSeat && input.storedChoice === "learner" ? SEAT_HEADER_LEARNER : undefined;
+}
+
+/** The 강사 모드 열기 entry is offered to any signed-in account (the Lab answers the non-instructor). Local state only. */
 export function openInstructorEntryVisible(input: { signedIn: boolean }): boolean {
   return input.signedIn;
 }
 
+export interface SeatInput {
+  studentToken: string | undefined;
+  studentProfileStatus: StudentProfileStatus;
+  choice: SeatChoice | undefined;
+  rehearsalHeld: boolean;
+  issuer: string | undefined;
+}
+
+export interface SeatDeps {
+  /** One whoami with this issuer: `ok` is the instructor verdict; `status` is the raw answer. */
+  whoami(issuer: string): Promise<{ ok: boolean; status: WhoamiStatus }>;
+  /** The silent renewal (rejected_sha256). Returns the new issuer when one was stored, otherwise undefined. */
+  renew(): Promise<string | undefined>;
+  setChoice(choice: SeatChoice): Promise<void>;
+  /** The host's fallback for a rejected issuer (forgets it and shows the student start page). */
+  dropIssuer(): Promise<void>;
+}
+
+export interface SeatOutcome {
+  panelMode: PanelMode;
+  isInstructor: boolean;
+  issuer: string | undefined;
+  choice: SeatChoice | undefined;
+  whoami: WhoamiStatus;
+}
+
 /**
- * #4936 — the learner-mode header ("학생 모드 · 이용권"). It shows only for an account that has used the instructor flow here:
- * the learner seat is shown and the stored choice is "learner" (set by 학생 모드로 돌아가기). It reads local state only;
- * no Lab call is made to decide it. An ordinary learner (no stored choice) sees nothing.
+ * The seat for one refresh. The instructor seat is tried only with an issuer in the slot. A rejected issuer gets one
+ * silent renewal; if that fails the learner seat wins, the choice becomes learner, and no later refresh tries again.
+ * An unreachable whoami falls back to the learner seat for this refresh only.
  */
-export function learnerSeatLabelFor(input: { studentSeat: boolean; storedChoice: SeatChoice | undefined }): string | undefined {
-  return input.studentSeat && input.storedChoice === "learner" ? SEAT_HEADER_LEARNER : undefined;
+export async function resolveInstructorSeat(input: SeatInput, deps: SeatDeps): Promise<SeatOutcome> {
+  const { studentToken, studentProfileStatus, rehearsalHeld } = input;
+  let issuer = input.issuer;
+  let choice = input.choice;
+  // A stored instructor choice with no issuer in the slot becomes the learner choice, so the seat cannot trap.
+  if (choice === "instructor" && !issuer && !rehearsalHeld) {
+    choice = "learner";
+    await deps.setChoice("learner");
+  }
+  const panelOf = (seat: SeatChoice | undefined): PanelMode =>
+    decideMode({ studentToken, studentProfileStatus, seatChoice: seat });
+  const panelMode = panelOf(effectiveSeatChoice(choice, rehearsalHeld, !!issuer));
+  if (panelMode !== "instructor" || !issuer) {
+    return { panelMode, isInstructor: false, issuer, choice, whoami: null };
+  }
+
+  let answer = await deps.whoami(issuer);
+  if (answer.ok) return { panelMode, isInstructor: true, issuer, choice, whoami: answer.status };
+  if (answer.status !== "rejected") {
+    // unreachable (or not checked): this refresh uses the learner seat; the choice and the issuer stay
+    return { panelMode: panelOf(undefined), isInstructor: false, issuer, choice, whoami: answer.status };
+  }
+
+  const renewed = await deps.renew();
+  if (renewed) {
+    issuer = renewed;
+    answer = await deps.whoami(renewed);
+    if (answer.ok) return { panelMode, isInstructor: true, issuer, choice, whoami: answer.status };
+  }
+  // The rejection stands: no instructor seat until the instructor picks it again.
+  await deps.dropIssuer();
+  if (choice === "instructor") {
+    choice = "learner";
+    await deps.setChoice("learner");
+  }
+  return { panelMode: panelOf(choice), isInstructor: false, issuer: undefined, choice, whoami: answer.status };
 }

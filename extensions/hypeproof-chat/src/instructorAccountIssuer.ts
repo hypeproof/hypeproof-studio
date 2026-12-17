@@ -52,7 +52,15 @@ export type InstructorIssuerOutcome =
   | { kind: "signedOut"; sentence: string }
   | { kind: "refused"; sentence: string }
   | { kind: "failed"; sentence: string }
-  | { kind: "limited"; sentence: string };
+  | { kind: "limited"; sentence: string }
+  // #4936 review — the request was started before 학생 모드로 돌아가기: its result is dropped, nothing is stored.
+  | { kind: "cancelled" };
+
+/** Bumped by 학생 모드로 돌아가기. A request started earlier stores nothing when it finishes. */
+let returnGeneration = 0;
+export function cancelPendingAccountIssuer(): void {
+  returnGeneration++;
+}
 
 /** SHA-256 hex of a token. Only this digest is ever stored beside the issuer. */
 export function sha256Hex(value: string): string {
@@ -124,6 +132,7 @@ export function requestInstructorIssuer(
 
 async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejectedToken: string | undefined): Promise<InstructorIssuerOutcome> {
   const now = (deps.now ?? Date.now)();
+  const generation = returnGeneration;
   const key = kind === "manual" ? ACCOUNT_ISSUER_MANUAL_KEY : ACCOUNT_ISSUER_BACKGROUND_KEY;
   const last = await readNumber(deps.secrets, key);
   if (last !== undefined && now - last < REQUEST_GAP_MS) return { kind: "limited", sentence: OPEN_LIMITED_SENTENCE };
@@ -174,6 +183,7 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
     return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
   }
 
+  if (generation !== returnGeneration) return { kind: "cancelled" };
   const stored = await storeIssuerUnlessHeld(deps.secrets, parsed.token, deps.notify);
   if (!stored) return { kind: "held" };
   const expiresAt = expiryMs(parsed.exp);

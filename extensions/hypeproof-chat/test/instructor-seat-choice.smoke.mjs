@@ -20,6 +20,11 @@ import {
   RETURN_TO_LEARNER_SENTENCE,
   learnerSeatLabelFor,
   openInstructorEntryVisible,
+  reconcileSeatAccount,
+  resolveInstructorSeat,
+  WhoamiDecisionRecord,
+  returnToLearnerBlocked,
+  RETURN_BLOCKED_REHEARSAL_SENTENCE,
 } from "../src/instructorSeatChoice.ts";
 import {
   ACCOUNT_ISSUER_EXP_KEY,
@@ -28,12 +33,14 @@ import {
   renewInstructorIssuerIfDue,
   removeAccountIssuer,
   requestInstructorIssuer,
+  cancelPendingAccountIssuer,
 } from "../src/instructorAccountIssuer.ts";
 import { ISSUER_TOKEN_KEY } from "../src/mintStudentTokenHelpers.ts";
 import { REHEARSAL_RETURN_KEY, ISSUER_REPLACE_BLOCKED } from "../src/rehearsalSeat.ts";
 
 const LAB = "https://hypeproof-ai.xyz";
 const ACCOUNT = "synthetic-account-token";
+const ACC = "synthetic-account-id";
 const LEARNER_KEY = "synthetic-learner-slot";
 const LEARNER_TOKEN = "synthetic-pass-learner-token";
 const ISSUER = "synthetic-instructor-issuer-PLANTED.payload";
@@ -76,8 +83,8 @@ await t("S1 pass learner + 강사 모드 열기: no choice → learner panel; af
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   const d = issuerDeps(w, l.fetch);
   assert.equal((await requestInstructorIssuer(d.deps)).kind, "issued");
-  await writeSeatChoice(w.memento, "instructor");
-  const mode = decideMode({ studentToken: LEARNER_TOKEN, studentProfileStatus: "ok", seatChoice: readSeatChoice(w.memento) });
+  await writeSeatChoice(w.memento, "instructor", ACC);
+  const mode = decideMode({ studentToken: LEARNER_TOKEN, studentProfileStatus: "ok", seatChoice: readSeatChoice(w.memento, ACC) });
   assert.equal(mode, "instructor", "the instructor seat is active over the held pass credential");
   assert.deepEqual(instructorOpenVerdict({ whoami: "ok", chalkActive: true }), { ok: true }, "the notice may appear now");
   assert.equal(d.shown.length, 0);
@@ -100,14 +107,14 @@ await t("S2 학생으로 돌아가기: the learner panel comes back, the account
   const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   await requestInstructorIssuer(issuerDeps(w, l.fetch).deps);
-  await writeSeatChoice(w.memento, "instructor");
+  await writeSeatChoice(w.memento, "instructor", ACC);
   assert.equal(await removeAccountIssuer(w.secrets), true, "the account-stored issuer left the slot");
-  await writeSeatChoice(w.memento, "learner");
+  await writeSeatChoice(w.memento, "learner", ACC);
   assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined);
   assert.equal(w.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined);
   assert.equal(w.m.get(ACCOUNT_ISSUER_HASH_KEY), undefined);
   assert.equal(w.m.get(LEARNER_KEY), LEARNER_TOKEN, "the learner credential is not deleted");
-  assert.equal(decideMode({ studentToken: LEARNER_TOKEN, studentProfileStatus: "ok", seatChoice: readSeatChoice(w.memento) }), "student");
+  assert.equal(decideMode({ studentToken: LEARNER_TOKEN, studentProfileStatus: "ok", seatChoice: readSeatChoice(w.memento, ACC) }), "student");
 });
 
 // Negative control for S2 (checked by hand): if removeAccountIssuer keeps the record, the renewal below runs and this test fails.
@@ -124,19 +131,19 @@ await t("S2 no renewal afterwards: the timer and a whoami rejection both make ze
 
 await t("S3 restart keeps the last seat choice, in both directions (a plain value, no token in the store)", async () => {
   const w = world();
-  await writeSeatChoice(w.memento, "instructor");
+  await writeSeatChoice(w.memento, "instructor", ACC);
   const afterRestart = { get: (k) => w.m.get(k) }; // a new window reads the same backing store
-  assert.equal(readSeatChoice(afterRestart), "instructor");
-  await writeSeatChoice(w.memento, "learner");
-  assert.equal(readSeatChoice({ get: (k) => w.m.get(k) }), "learner");
-  assert.equal(typeof w.m.get(SEAT_CHOICE_KEY), "string", "only the plain choice is stored");
-  w.m.set(SEAT_CHOICE_KEY, "junk-value");
-  assert.equal(readSeatChoice({ get: (k) => w.m.get(k) }), undefined, "an unknown stored value reads as no choice");
+  assert.equal(readSeatChoice(afterRestart, ACC), "instructor");
+  await writeSeatChoice(w.memento, "learner", ACC);
+  assert.equal(readSeatChoice({ get: (k) => w.m.get(k) }, ACC), "learner");
+  assert.deepEqual(w.m.get(SEAT_CHOICE_KEY), { choice: "learner", accountId: ACC }, "only the plain choice and the account id are stored");
+  w.m.set(SEAT_CHOICE_KEY, { choice: "junk-value", accountId: ACC });
+  assert.equal(readSeatChoice({ get: (k) => w.m.get(k) }, ACC), undefined, "an unknown stored value reads as no choice");
 });
 
 await t("S4 rehearsal: a held return is not overwritten by the seat choice or by the return", async () => {
   const w = world({ [REHEARSAL_RETURN_KEY]: "synthetic-held-return", [LEARNER_KEY]: LEARNER_TOKEN });
-  await writeSeatChoice(w.memento, "instructor");
+  await writeSeatChoice(w.memento, "instructor", ACC);
   assert.equal(w.m.get(REHEARSAL_RETURN_KEY), "synthetic-held-return", "the choice writes no rehearsal key");
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   const d = issuerDeps(w, l.fetch);
@@ -145,9 +152,9 @@ await t("S4 rehearsal: a held return is not overwritten by the seat choice or by
   assert.deepEqual(d.shown, [ISSUER_REPLACE_BLOCKED]);
   assert.equal(await removeAccountIssuer(w.secrets), false, "nothing to remove while the return is held");
   assert.equal(w.m.get(REHEARSAL_RETURN_KEY), "synthetic-held-return", "the return key survives 학생으로 돌아가기");
-  assert.equal(effectiveSeatChoice("instructor", true), undefined, "the rehearsal ignores the picked instructor seat");
-  assert.equal(decideMode({ studentToken: LEARNER_TOKEN, studentProfileStatus: "ok", seatChoice: effectiveSeatChoice("instructor", true) }), "student");
-  assert.equal(effectiveSeatChoice("instructor", false), "instructor", "control: outside a rehearsal the choice applies");
+  assert.equal(effectiveSeatChoice("instructor", true, true), undefined, "the rehearsal ignores the picked instructor seat");
+  assert.equal(decideMode({ studentToken: LEARNER_TOKEN, studentProfileStatus: "ok", seatChoice: effectiveSeatChoice("instructor", true, true) }), "student");
+  assert.equal(effectiveSeatChoice("instructor", false, true), "instructor", "control: outside a rehearsal the choice applies");
 });
 
 await t("S5 a typed issuer is not removed by 학생으로 돌아가기 (only the account-stored one)", async () => {
@@ -188,16 +195,16 @@ await t("S8 copy (chalk-po, #4936): the seat names and the sentences are the app
 
 await t("S9 learner header: an ordinary learner sees nothing; an account that went back to the learner seat sees 학생 모드 · 이용권", async () => {
   const ordinary = world({ [LEARNER_KEY]: LEARNER_TOKEN });
-  assert.equal(learnerSeatLabelFor({ studentSeat: true, storedChoice: readSeatChoice(ordinary.memento) }), undefined, "no stored choice: no header");
+  assert.equal(learnerSeatLabelFor({ studentSeat: true, storedChoice: readSeatChoice(ordinary.memento, ACC) }), undefined, "no stored choice: no header");
   const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
   const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
   await requestInstructorIssuer(issuerDeps(w, l.fetch).deps);
-  await writeSeatChoice(w.memento, "instructor");
-  assert.equal(learnerSeatLabelFor({ studentSeat: false, storedChoice: readSeatChoice(w.memento) }), undefined, "instructor seat: no learner header");
-  await writeSeatChoice(w.memento, "instructor");
+  await writeSeatChoice(w.memento, "instructor", ACC);
+  assert.equal(learnerSeatLabelFor({ studentSeat: false, storedChoice: readSeatChoice(w.memento, ACC) }), undefined, "instructor seat: no learner header");
+  await writeSeatChoice(w.memento, "instructor", ACC);
   await removeAccountIssuer(w.secrets);
-  await writeSeatChoice(w.memento, "learner");
-  assert.equal(learnerSeatLabelFor({ studentSeat: true, storedChoice: readSeatChoice(w.memento) }), SEAT_HEADER_LEARNER);
+  await writeSeatChoice(w.memento, "learner", ACC);
+  assert.equal(learnerSeatLabelFor({ studentSeat: true, storedChoice: readSeatChoice(w.memento, ACC) }), SEAT_HEADER_LEARNER);
   assert.equal(learnerSeatLabelFor({ studentSeat: false, storedChoice: "learner" }), undefined, "not on the learner seat: no header");
   assert.equal(l.calls.length, 1, "deciding the header made no Lab call");
 });
@@ -250,6 +257,140 @@ await t("S13 wiring: the 대화 메뉴 item posts openInstructorMode; the host r
   const ext = readFileSync(`${process.cwd()}/src/extension.ts`, "utf8");
   assert.match(ext, /provider\.openInstructorSource = openInstructorMode;/);
   assert.match(ext, /provider\.accountSignedInSource = \(\) => accounts\?\.view\(\)\.status === "signedIn";/);
+});
+
+// ── #4936 review round: account change (1), the trap (2), the early return (3), the return during a renewal (4) ──
+const ACC_B = "synthetic-account-id-B";
+const PASS_B = "synthetic-pass-learner-token-B";
+
+await t("R1 account change: A picks the instructor seat, signs out, B signs in → B sees the learner screen, no issuer in the slot, Chalk off", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  const l = lab(() => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC });
+  await requestInstructorIssuer(issuerDeps(w, l.fetch).deps);
+  await writeSeatChoice(w.memento, "instructor", ACC);
+  assert.equal(readSeatChoice(w.memento, ACC), "instructor");
+  assert.equal(await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: undefined }), true, "sign-out is a change");
+  assert.equal(await reconcileSeatAccount({ memento: w.memento, secrets: w.secrets, currentAccountId: ACC_B }), true, "B signs in is a change");
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined, "A's account-stored issuer is gone");
+  assert.equal(readSeatChoice(w.memento, ACC_B), undefined, "A's choice is not B's");
+  const seat = await resolveInstructorSeat(
+    { studentToken: PASS_B, studentProfileStatus: "ok", choice: readSeatChoice(w.memento, ACC_B), rehearsalHeld: false, issuer: w.m.get(ISSUER_TOKEN_KEY) },
+    { whoami: async () => { throw new Error("no whoami for B"); }, renew: async () => undefined, setChoice: async () => {}, dropIssuer: async () => {} },
+  );
+  assert.equal(seat.panelMode, "student", "B sees the learner screen");
+  assert.equal(seat.isInstructor, false, "Chalk stays off");
+});
+
+// Negative controls for R1 (run by hand): without the account reconcile the slot keeps A's issuer (the slot assertion fails);
+// without the account id on the choice, A's choice is read by B (the choice assertion fails).
+await t("R1 control: a choice stored under A is ignored for B even before any cleanup runs", () => {
+  const w = world();
+  writeSeatChoice(w.memento, "instructor", ACC);
+  assert.equal(readSeatChoice(w.memento, ACC_B), undefined);
+  assert.equal(readSeatChoice(w.memento, undefined), undefined, "no account: no choice");
+});
+
+await t("R2 no issuer in the slot: the instructor choice falls back to the learner seat, the learner header shows, no whoami", async () => {
+  let whoami = 0;
+  const choices = [];
+  const seat = await resolveInstructorSeat(
+    { studentToken: PASS_B, studentProfileStatus: "ok", choice: "instructor", rehearsalHeld: false, issuer: undefined },
+    { whoami: async () => { whoami++; return { ok: true, status: "ok" }; }, renew: async () => undefined, setChoice: async (c) => { choices.push(c); }, dropIssuer: async () => {} },
+  );
+  assert.equal(seat.panelMode, "student");
+  assert.equal(seat.isInstructor, false);
+  assert.equal(whoami, 0);
+  assert.deepEqual(choices, ["learner"], "the stored choice becomes learner, so the seat cannot trap");
+  assert.equal(learnerSeatLabelFor({ studentSeat: seat.panelMode === "student", storedChoice: seat.choice }), SEAT_HEADER_LEARNER);
+});
+
+await t("R2 rejected issuer, renewal ok: the instructor seat opens with the new issuer (renew once, whoami twice)", async () => {
+  let renews = 0; const whoamiOf = [];
+  const seat = await resolveInstructorSeat(
+    { studentToken: undefined, studentProfileStatus: null, choice: "instructor", rehearsalHeld: false, issuer: "old-issuer" },
+    {
+      whoami: async (issuer) => { whoamiOf.push(issuer); return issuer === "new-issuer" ? { ok: true, status: "ok" } : { ok: false, status: "rejected" }; },
+      renew: async () => { renews++; return "new-issuer"; }, setChoice: async () => {}, dropIssuer: async () => {},
+    },
+  );
+  assert.equal(seat.isInstructor, true);
+  assert.equal(seat.issuer, "new-issuer");
+  assert.equal(renews, 1);
+  assert.deepEqual(whoamiOf, ["old-issuer", "new-issuer"]);
+});
+
+await t("R2 rejected issuer, renewal fails: the learner seat wins, the choice becomes learner, and the next refresh does not try the instructor seat (no whoami, no renewal)", async () => {
+  let renews = 0, whoami = 0, drops = 0; const choices = [];
+  const deps = {
+    whoami: async () => { whoami++; return { ok: false, status: "rejected" }; },
+    renew: async () => { renews++; return undefined; },
+    setChoice: async (c) => { choices.push(c); },
+    dropIssuer: async () => { drops++; },
+  };
+  const first = await resolveInstructorSeat({ studentToken: PASS_B, studentProfileStatus: "ok", choice: "instructor", rehearsalHeld: false, issuer: "old-issuer" }, deps);
+  assert.equal(first.panelMode, "student");
+  assert.equal(first.isInstructor, false);
+  assert.deepEqual(choices, ["learner"]);
+  assert.equal(drops, 1);
+  const before = { whoami, renews };
+  const second = await resolveInstructorSeat({ studentToken: PASS_B, studentProfileStatus: "ok", choice: first.choice, rehearsalHeld: false, issuer: first.issuer }, deps);
+  assert.equal(second.panelMode, "student");
+  assert.equal(whoami, before.whoami, "no whoami on the next refresh");
+  assert.equal(renews, before.renews, "no renewal (no Lab call) on the next refresh");
+});
+
+await t("R2 unreachable whoami: this refresh uses the learner seat; the choice and the issuer stay", async () => {
+  const choices = [];
+  const seat = await resolveInstructorSeat(
+    { studentToken: PASS_B, studentProfileStatus: "ok", choice: "instructor", rehearsalHeld: false, issuer: "issuer" },
+    { whoami: async () => ({ ok: false, status: "unreachable" }), renew: async () => { throw new Error("no renewal"); }, setChoice: async (c) => { choices.push(c); }, dropIssuer: async () => { throw new Error("no drop"); } },
+  );
+  assert.equal(seat.panelMode, "student");
+  assert.equal(seat.issuer, "issuer");
+  assert.equal(seat.choice, "instructor");
+  assert.deepEqual(choices, []);
+});
+
+await t("R3 an early return leaves no verdict: the open notice does not succeed on an old whoami result", () => {
+  const rec = new WhoamiDecisionRecord();
+  const g1 = rec.begin();
+  rec.settle(g1, "ok");
+  assert.equal(rec.read(), "ok");
+  rec.begin(); // a refresh that returns before the decision settles
+  assert.equal(rec.read(), null);
+  assert.equal(instructorOpenVerdict({ whoami: rec.read(), chalkActive: true }).ok, false, "no success notice");
+  rec.settle(g1, "ok"); // a late settle of the old generation is ignored
+  assert.equal(rec.read(), null);
+});
+
+await t("R4 학생 모드로 돌아가기 during a silent renewal: the renewal stores nothing after the return", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const l = lab(async () => { await gate; return json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }); });
+  const pending = requestInstructorIssuer(issuerDeps(w, l.fetch).deps, { kind: "background" });
+  // the return: cancel, then remove the account issuer, then the choice (the same order as extension.ts)
+  cancelPendingAccountIssuer();
+  await removeAccountIssuer(w.secrets);
+  await writeSeatChoice(w.memento, "learner", ACC);
+  release();
+  assert.equal((await pending).kind, "cancelled");
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), undefined, "the slot stays empty");
+  assert.equal(w.m.get(ACCOUNT_ISSUER_EXP_KEY), undefined, "no record is written");
+  assert.equal(w.m.get(ACCOUNT_ISSUER_HASH_KEY), undefined);
+});
+
+await t("R4 control: without a return the same renewal stores the issuer", async () => {
+  const w = world({ [LEARNER_KEY]: LEARNER_TOKEN });
+  const l = lab(async () => json(200, { token: ISSUER, exp: NOW / 1000 + 86400 }));
+  assert.equal((await requestInstructorIssuer(issuerDeps(w, l.fetch).deps, { kind: "background" })).kind, "issued");
+  assert.equal(w.m.get(ISSUER_TOKEN_KEY), ISSUER);
+});
+
+await t("R4 학생 모드로 돌아가기 is refused during a rehearsal return, with one sentence", () => {
+  assert.equal(returnToLearnerBlocked(true), RETURN_BLOCKED_REHEARSAL_SENTENCE);
+  assert.equal(returnToLearnerBlocked(false), undefined);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

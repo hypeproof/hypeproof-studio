@@ -52,11 +52,11 @@ import { runReportProblemCommand } from "./reportProblem";
 import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
-import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, removeAccountIssuer, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
-import { RETURN_TO_LEARNER_SENTENCE, readSeatChoice, writeSeatChoice } from "./instructorSeatChoice";
+import { OPEN_DONE_SENTENCE, cancelPendingAccountIssuer, clearAccountIssuerRecord, removeAccountIssuer, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
+import { RETURN_TO_LEARNER_SENTENCE, readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerBlocked } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
-  enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
+  enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
   leaveWithoutReport, leaveAfterReport, leaveFromBand, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, type LeaveAsk,
   type SeatHost,
 } from "./rehearsalSeat";
@@ -399,7 +399,7 @@ export async function activate(context: vscode.ExtensionContext) {
     createReturnUri: async state => (await vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://hypeproof.hypeproof-chat/account-return?state=${state}`))).toString(true),
     returned: async () => { await startPage.show(); },
     signedIn: async () => { await startPage.finishAccountSignIn(); },
-    changed: () => startPage.accountChanged(),
+    changed: () => { startPage.accountChanged(); void onAccountChanged(); },
     lock: accountLock(context.globalStorageUri.fsPath),
     freeCredential: (): Promise<string | undefined> => startPage.freeSignInCredential(),
     invalidated: async sessionId => {
@@ -514,18 +514,30 @@ export async function activate(context: vscode.ExtensionContext) {
     labSite: accountSite,
     notify: (message) => { void vscode.window.showErrorMessage(message); },
   } : undefined;
+  // #4934 — a sign-out, or another account signing in, clears the seat choice and the account-stored issuer. The first
+  // read at startup (signed out before the session is restored) is not a sign-out.
+  let seenSignedIn = false;
+  const onAccountChanged = async (): Promise<void> => {
+    const id = accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined;
+    if (id) seenSignedIn = true;
+    else if (!seenSignedIn) return;
+    else seenSignedIn = false;
+    if (await reconcileSeatAccount({ memento: context.globalState, secrets: context.secrets, currentAccountId: id })) await provider.refreshConfig();
+  };
   const openInstructorMode = async (): Promise<void> => {
     const deps = instructorIssuerDeps();
     if (!deps) { void vscode.window.showWarningMessage("계정 로그인이 꺼져 있어요."); return; }
-    const previousChoice = readSeatChoice(context.globalState);
+    const accountId = accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined;
+    const previousChoice = readSeatChoice(context.globalState, accountId);
     const outcome = await requestInstructorIssuer(deps);
+    if (outcome.kind === "cancelled") return; // a return to the learner seat came first: nothing was stored
     if (outcome.kind === "issued") {
       // #4934 — the instructor seat is picked, then the notice waits for whoami and the Chalk activation.
-      await writeSeatChoice(context.globalState, "instructor");
+      await writeSeatChoice(context.globalState, "instructor", accountId);
       await provider.refreshConfig();
       const verdict = await provider.instructorOpenVerdict();
       if (verdict.ok) { void vscode.window.showInformationMessage(OPEN_DONE_SENTENCE); return; }
-      await writeSeatChoice(context.globalState, previousChoice);
+      await writeSeatChoice(context.globalState, previousChoice, accountId);
       await provider.refreshConfig();
       void vscode.window.showErrorMessage(verdict.sentence);
       return;
@@ -536,8 +548,13 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   // #4934 "학생으로 돌아가기": the instructor seat goes, the learner seat comes back; the account issuer and its record go.
   const returnToLearnerSeat = async (): Promise<void> => {
-    await writeSeatChoice(context.globalState, "learner");
+    // A rehearsal return is held: the return waits (the rehearsal keeps its seat).
+    const blocked = returnToLearnerBlocked(await returnHeld(context.secrets));
+    if (blocked) { void vscode.window.showInformationMessage(blocked); return; }
+    // A silent renewal still in flight stores nothing after this point (cancelPendingAccountIssuer).
+    cancelPendingAccountIssuer();
     await removeAccountIssuer(context.secrets);
+    await writeSeatChoice(context.globalState, "learner", accounts?.view().account?.id);
     await provider.refreshConfig();
     void vscode.window.showInformationMessage(RETURN_TO_LEARNER_SENTENCE);
   };
@@ -547,6 +564,8 @@ export async function activate(context: vscode.ExtensionContext) {
   // #4936 — the student 대화 메뉴 entry: the same flow as the command; shown for a signed-in account (local state).
   provider.openInstructorSource = openInstructorMode;
   provider.accountSignedInSource = () => accounts?.view().status === "signedIn";
+  // #4934 — the seat choice is honored only for the account that made it (a plain id).
+  provider.accountIdSource = () => (accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined);
   startPage.instructorModeOpener = openInstructorMode;
   // The silent renewal also runs when less than an hour is left; the Lab is asked at most once per 10 minutes.
   const issuerRenewWatch = setInterval(() => {
