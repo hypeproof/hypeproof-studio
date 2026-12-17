@@ -141,9 +141,12 @@ export function StartPage() {
     page.current?.querySelectorAll(".studio-question .studio-primary").forEach(b => b.classList.replace("studio-primary", "studio-choice"));
   });
   const moreButtons =<>{state.automationsEnabled && <button onClick={() => postToHost({ type: "openEmailAutomation" })}>메일 자동화 열기</button>}<button onClick={() => postToHost({ type: "openLocalReview" })}>나의 변화 기록</button>{state.skillStore && state.profile?.kind !== "classroom" && <button onClick={() => postToHost({ type: "openSkillStore" })}>스킬 스토어</button>}<button onClick={() => postToHost({ type: "openStudioFiles" })}>파일</button></>;
-  return <main ref={page} className="studio-start" data-text-size={textSize} onClickCapture={event => {
+  return <main ref={page} className="studio-start" data-text-size={textSize} onClick={event => {
     // The card's sign-in also opens the account view, so the wait for approval and the way back are in one place.
+    // This runs in the bubble phase, after the button's own click has posted accountSignIn. In the capture phase,
+    // React drew the account view before the bubble phase, so the card's button was gone and its click posted nothing (#4917).
     if ((event.target as Element).closest('.studio-google') && !accountEntry && state.account) { setEntry("account"); setEditing(true); }
+  }} onClickCapture={event => {
     const choice = (event.target as Element).closest('button, a');
     if (state.personalReflectionPending && choice && !choice.closest('[data-personal-question-flow]') && !choice.hasAttribute('data-personal-question-entry')) postToHost({ type: 'cancelPersonalReflection' });
   }}>
