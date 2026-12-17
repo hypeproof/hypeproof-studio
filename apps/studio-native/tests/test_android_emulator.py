@@ -668,6 +668,71 @@ m.stop_owned=fail"""
         self.assertEqual(receipt["compositing_retry_check"]["screen"]["state"], "unreadable")
         self.assertNotIn("infra_retry", receipt)
 
+    def summary(self):
+        lines = self.output.splitlines()
+        start = [i for i, line in enumerate(lines) if line.startswith("Android failure summary")]
+        return lines[start[0]:] if start else []
+
+    def test_failure_summary_names_the_failed_tests_in_the_job_log(self):
+        shutil.copyfile(FIXTURES / "android-compositing-loss-45814588860.txt", self.state / "native-ui.log")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.summary(), [
+            "Android failure summary (the job log survives a rerun; the artifact does not)",
+            "  reason native_verification_failed exit 1",
+            "  compositing observed from QuestionJourneyTest#guestDictationAndBackgroundPreserveWordsWithoutAnAccountOrSend same cause 2 of 2",
+            "  tests 4 finished 2 failed",
+            "  failed QuestionJourneyTest#guestDictationAndBackgroundPreserveWordsWithoutAnAccountOrSend UiSync$DeviceFocusLost",
+            "  failed QuestionJourneyTest#deniedLoginAndCorruptGuestFileRemainLocalAndIntact UiSync$DeviceFocusLost"])
+        self.assertNotIn("failure_summary_error", receipt)
+
+    def test_failure_summary_lists_five_failures_then_counts_the_rest(self):
+        shutil.copyfile(RETRY_FIXTURE, self.state / "native-ui.log")
+        code, _, _ = self.finish(self.start("verify_ui_failure"))
+        summary = self.summary()
+        self.assertEqual(code, 1)
+        self.assertIn("  tests 10 finished 7 failed", summary)
+        self.assertEqual(sum(line.startswith("  failed ") for line in summary), 5)
+        self.assertEqual(summary[-1], "  and 2 more in native-ui.log")
+
+    def test_failure_summary_of_another_cause_and_of_a_run_without_tests(self):
+        (self.state / "native-ui.log").write_text("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\n"
+                                                  "INSTRUMENTATION_STATUS: test=t\nINSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft\n"
+                                                  "INSTRUMENTATION_STATUS_CODE: -2\n")
+        self.finish(self.start("verify_ui_failure"))
+        summary = self.summary()
+        self.assertIn("  compositing not_observed same cause 0 of 1", summary)
+        self.assertEqual(summary[-1], "  failed JourneyTest#t AssertionError")
+        self.tearDown(); self.setUp()
+        code, receipt, _ = self.finish(self.start("boot_timeout", boot=.3))
+        reason, tests = self.summary()[1:]
+        self.assertEqual((code, tests), (124, "  tests none finished (no instrumentation log)"))
+        # Which deadline expires first (boot or an adb command) varies with timing; the
+        # summary prints whichever reason the receipt recorded.
+        self.assertIn(receipt["reason"].split(":")[0], ("boot_or_focus_timeout", "command_timeout"))
+        # The summary keeps names and paths and drops spaces ("command_timeout: /tmp/..").
+        self.assertEqual(reason, "  reason " + receipt["reason"].replace(" ", "") + " exit 124")
+
+    def test_device_text_cannot_start_a_workflow_command_in_the_summary(self):
+        (self.state / "native-ui.log").write_text("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\n"
+                                                  "INSTRUMENTATION_STATUS: test=t\n::error::x\n"
+                                                  "INSTRUMENTATION_STATUS: stack=::warning title=x::y: boom %0A\n"
+                                                  "INSTRUMENTATION_STATUS_CODE: -2\n")
+        self.finish(self.start("verify_ui_failure"))
+        self.assertFalse([line for line in self.summary() if "::" in line or "%" in line])
+
+    def test_failure_summary_says_why_a_considered_retry_was_not_taken(self):
+        self.loss_run({1: RETRY_FIXTURE.read_text()}, hold=(), screen="lit")
+        self.assertIn("  compositing retry not taken: screen lit", self.summary())
+        self.tearDown(); self.setUp()
+        (self.state / "on-term-1.log").write_text(PRODUCT_FAILURE)
+        self.loss_run({1: RETRY_FIXTURE.read_text()})
+        self.assertIn("  compositing retry not taken: the complete log does not meet the rule", self.summary())
+
+    def test_passing_run_prints_no_failure_summary(self):
+        code, _, _ = self.finish(self.start("unstable"))
+        self.assertEqual((code, self.summary()), (0, []))
+
     def test_passing_run_writes_no_classification(self):
         code, receipt, _ = self.finish(self.start("unstable"))
         self.assertEqual(code, 0)

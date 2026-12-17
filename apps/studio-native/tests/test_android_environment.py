@@ -237,6 +237,28 @@ def prefixes(log):
     return cuts
 
 
+class FailedTests(unittest.TestCase):
+    """What the runner's job-log summary lists: run order, with each failure's exception class."""
+
+    def test_real_run_49941788468_lists_seven_device_losses_in_order(self):
+        result = module.failed_tests(RETRY_FIXTURE.read_text())
+        self.assertEqual((result["finished"], len(result["failed"])), (10, 7))
+        self.assertEqual(result["failed"][0], {"test": "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal",
+                                               "exception": "UiSync$DeviceFocusLost"})
+
+    def test_exception_class_is_the_simple_name_on_the_first_stack_line(self):
+        for stack, expected in [("java.lang.AssertionError: draft changed\n\tat x.y(Z.java:1)", "AssertionError"),
+                                ("androidx.test.espresso.NoMatchingViewException: No views in hierarchy", "NoMatchingViewException"),
+                                ("java.lang.IllegalStateException", "IllegalStateException"), ("", "no stack"),
+                                ("::warning title=x::y", "unknown")]:
+            with self.subTest(expected=expected):
+                self.assertEqual(module.exception_class(stack), expected)
+
+    def test_passes_ignored_and_assumption_results_are_not_listed(self):
+        result = module.failed_tests(run(("a", 0, None), ("b", -3, None), ("c", -4, "x"), ("d", -1, "java.lang.Error: e")))
+        self.assertEqual(result, {"finished": 4, "failed": [{"test": "JourneyTest#d", "exception": "Error"}]})
+
+
 class PersistentLoss(unittest.TestCase):
     """The runner's one retry: only a loss that persists, with no failure of another cause."""
 

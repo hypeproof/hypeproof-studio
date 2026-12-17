@@ -102,6 +102,24 @@ def compositing_loss(log: str) -> dict:
             "onset": onset, "failed_tests": len(failed), "same_cause_tests": same, "other_failed_tests": other}
 
 
+def exception_class(stack: str) -> str:
+    """The simple class name that a stack's first line names: `a.b.UiSync$DeviceFocusLost: x` -> `UiSync$DeviceFocusLost`."""
+    first = stack.split("\n", 1)[0].strip()
+    if not first:
+        return "no stack"
+    name = first.split(":", 1)[0].split()
+    return name[0].rsplit(".", 1)[-1] if name else "unknown"
+
+
+def failed_tests(log: str) -> dict:
+    """Finished and failed tests in run order, each failure with its exception class."""
+    results = instrumentation_results(log)
+    failed = [{"test": result["class"].rsplit(".", 1)[-1] + "#" + result["test"],
+               "exception": exception_class(result["stack"])}
+              for result in results if result["code"] in FAILED_CODES]
+    return {"finished": len(results), "failed": failed}
+
+
 # In run 49941788468 (attempt 1) every failure from the third UI test on carried the
 # lost-compositing snapshot (43 of 43). Tests that need no window still passed in between
 # (clipboard, cache, keystore), so "every test after the onset failed" never holds.

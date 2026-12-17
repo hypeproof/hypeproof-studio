@@ -663,8 +663,59 @@ def main():
             bootstrap.receipt["exit_code"] = code
             if code:
                 print(bootstrap.receipt.get("reason") or bootstrap.receipt.get("state") or "failed", file=sys.stderr)
+                try:
+                    print("\n".join(failure_summary(bootstrap.receipt, code)), file=sys.stderr, flush=True)
+                except (OSError, ValueError) as error:  # never replace the verification result
+                    bootstrap.receipt["failure_summary_error"] = str(error)
             (bootstrap.evidence / "receipt.json").write_text(json.dumps(bootstrap.receipt, indent=2) + "\n")
     return code
+
+
+SUMMARY_TESTS = 5
+
+
+def plain(text, limit=160):
+    """Job-log safe: names and paths only, no line break, no `%` escape and no `::`, so
+    device text cannot form a workflow command."""
+    text = "".join(c for c in str(text) if c.isascii() and (c.isalnum() or c in "#$_.-:/"))
+    while "::" in text:
+        text = text.replace("::", ":")
+    return text.strip()[:limit] or "?"
+
+
+def failure_summary(receipt, code):
+    """The failure in a few log lines. A full rerun deletes the attempt's artifacts (run
+    49950879838), so the job log is the only record that survives it."""
+    lines = ["Android failure summary (the job log survives a rerun; the artifact does not)",
+             "  reason " + plain(receipt.get("reason") or receipt.get("state") or "failed", 120)
+             + " exit " + str(code)]
+    retry = receipt.get("infra_retry")
+    if retry:
+        lines.append("  infra retry after device compositing lost from " + plain(retry.get("onset"))
+                     + " on the first attempt; this is the second attempt")
+    check = receipt.get("compositing_retry_check")
+    if check and not retry:
+        why = ("the complete log does not meet the rule" if check.get("declined")
+               else "screen " + plain((check.get("screen") or {}).get("state")))
+        lines.append("  compositing retry not taken: " + why)
+    compositing = receipt.get("device_compositing")
+    if compositing:
+        onset = compositing.get("onset") or {}
+        lines.append("  compositing " + plain(compositing.get("state")) + (" from " + plain(onset.get("test")) if onset else "")
+                     + " same cause " + str(compositing.get("same_cause_tests")) + " of " + str(compositing.get("failed_tests")))
+    elif receipt.get("classification_error"):
+        lines.append("  compositing not classified (error recorded in receipt.json)")
+    log = NATIVE / "evidence/android/native-ui.log"
+    if not log.is_file():
+        lines.append("  tests none finished (no instrumentation log)")
+        return lines
+    tests = ENVIRONMENT.failed_tests(log.read_text(errors="replace"))
+    lines.append("  tests " + str(tests["finished"]) + " finished " + str(len(tests["failed"])) + " failed")
+    for failure in tests["failed"][:SUMMARY_TESTS]:
+        lines.append("  failed " + plain(failure["test"]) + " " + plain(failure["exception"], 80))
+    if len(tests["failed"]) > SUMMARY_TESTS:
+        lines.append("  and " + str(len(tests["failed"]) - SUMMARY_TESTS) + " more in native-ui.log")
+    return lines
 
 
 if __name__ == "__main__":
