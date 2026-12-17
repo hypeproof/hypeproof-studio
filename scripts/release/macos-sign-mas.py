@@ -12,6 +12,7 @@ reuses its pure helpers. No ad-hoc, self-signed or Developer ID fallback.
 See docs/dev/macos-mas.md.
 """
 import argparse
+import contextlib
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -331,6 +332,24 @@ def provenance():
             "run_id": int(run_id) if ci else None, "run_attempt": int(attempt) if ci else None}
 
 
+@contextlib.contextmanager
+def install_umask():
+    """Files created in here (codesign's _CodeSignature, productbuild's input) get a root install's mode: readable.
+
+    The store lane sets umask 077 for its own key files, and the signer inherits it. codesign then writes every
+    _CodeSignature file as 0600 (seen with the real tool on mac2, macOS 27.2.1), which Apple refuses (90255). In
+    studio-mas-build 49948415598 check_tree stopped the package on Electron Framework's CodeResources (0600). The
+    signer owns what it creates, so it does not depend on its caller's umask. No key material is created in here: the
+    keychain comes from the caller, and the signer only adds it to the search list. The caller's umask comes back in
+    a finally, so an error cannot leave 022 behind for the lane's later key handling.
+    """
+    previous = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(previous)
+
+
 def release(args):
     validate_inputs(args)
     app, output, evidence = Path(args.app).resolve(), Path(args.output).resolve(), Path(args.evidence).resolve()
@@ -350,7 +369,7 @@ def release(args):
         raise SigningError("immutable signing receipt already exists; use it, do not re-sign")
     if any(evidence.iterdir()):
         raise SigningError("nonempty evidence directory; use a new one")
-    with signing_keychain(args):
+    with install_umask(), signing_keychain(args):
         kind, installer = check_identities(args)
         # Bundle mutations happen before the first signature, never after.
         info["ElectronTeamID"] = args.team_id

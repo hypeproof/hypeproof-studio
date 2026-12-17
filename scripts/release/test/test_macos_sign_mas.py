@@ -86,12 +86,14 @@ elif tool == 'codesign':
         # As the real codesign: a bundle's signature is stored in its main executable (CFBundleExecutable, or the
         # bundle's name without that key), replacing what that file was signed with (run 49929560182).
         bundle = pathlib.Path(p)
-        # MOCK_SEAL_MODE: the app's seal is written with that mode (codesign creating an unreadable file).
+        # MOCK_SEAL_MODE: the app's seal is written with that mode (codesign creating an unreadable file); "umask"
+        # leaves it to the process umask, as the real codesign does (mac2, macOS 27.2.1).
         if os.environ.get('MOCK_SEAL_MODE') and p == os.environ['MOCK_MAIN_APP']:
             seal = bundle / 'Contents/_CodeSignature/CodeResources'
             seal.parent.mkdir(exist_ok=True)
             seal.write_bytes(b'seal')
-            seal.chmod(int(os.environ['MOCK_SEAL_MODE'], 8))
+            if os.environ['MOCK_SEAL_MODE'] != 'umask':
+                seal.chmod(int(os.environ['MOCK_SEAL_MODE'], 8))
         if bundle.suffix in ('.app', '.xpc', '.appex') and bundle.is_dir():
             info = plistlib.loads((bundle / 'Contents/Info.plist').read_bytes())
             signed[str(bundle / 'Contents/MacOS' / info.get('CFBundleExecutable', bundle.stem))] = policy
@@ -447,6 +449,30 @@ class MasSigningControls(unittest.TestCase):
     def test_an_unreadable_file_written_by_signing_is_refused_before_packaging(self):
         os.environ["MOCK_SEAL_MODE"] = "600"
         self.assertRefusedAfterSigning(r"Apple 90255\): HypeProof Studio\.app/Contents/_CodeSignature/CodeResources \(0o600\)")
+
+    # studio-mas-build 49948415598: the store lane's umask 077 reached codesign, whose seals came out 0600.
+    def test_files_signing_creates_are_readable_under_the_lanes_umask_and_the_umask_comes_back(self):
+        os.environ["MOCK_SEAL_MODE"] = "umask"
+        previous = os.umask(0o077)
+        try:
+            self.release()
+            after = os.umask(0o077)
+        finally:
+            os.umask(previous)
+        self.assertEqual(after, 0o077, "the caller's umask must come back")
+        self.assertEqual(stat.S_IMODE((self.app / "Contents/_CodeSignature/CodeResources").stat().st_mode), 0o644)
+        self.assertTrue((Path(self.args.output) / mas.PACKAGE).exists())
+
+    def test_the_callers_umask_comes_back_when_signing_fails(self):
+        os.environ["MOCK_SEAL_MODE"] = "600"
+        previous = os.umask(0o077)
+        try:
+            with self.assertRaisesRegex(mas.SigningError, r"Apple 90255\)"):
+                self.release()
+            after = os.umask(0o077)
+        finally:
+            os.umask(previous)
+        self.assertEqual(after, 0o077)
 
     def test_the_embedded_profile_is_readable_whatever_the_umask(self):
         previous = os.umask(0o077)
