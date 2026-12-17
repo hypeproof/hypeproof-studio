@@ -12,7 +12,11 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from workflow_paths import push_filter, watches  # noqa: E402
 
 NATIVE = Path(__file__).resolve().parents[1]
 ROOT = NATIVE.parents[1]
@@ -235,63 +239,18 @@ class SdkInstallRetry(unittest.TestCase):
         filters = {path.name: push_filter(path.read_text()) for path in sorted(WORKFLOWS.glob('*.y*ml'))}
         on_main = {name: paths for name, (branches, paths) in filters.items()
                    if paths is not None and (branches is None or 'main' in branches or '**' in branches)}
-        # Controls on the reader: the Play upload's filter (one-line list) and the old script path that matched
-        # it; the native CI's filter (a list over five lines) to its last item; repo-governance (a block list).
+        # Controls on the reader: the Play upload's filter (a block list with exclusions) and the old script path
+        # that matched it; the native CI's filter (a list over five lines) to its last item; repo-governance.
         self.assertIn('apps/studio-native/scripts/android-*', on_main['studio-android-play.yml'])
-        self.assertTrue(any(glob_match(pattern, 'apps/studio-native/scripts/android-sdk-install.sh')
-                            for pattern in on_main['studio-android-play.yml']))
+        self.assertTrue(watches(on_main['studio-android-play.yml'], 'apps/studio-native/scripts/android-sdk-install.sh'))
         native = on_main['studio-native-mobile.yml']
         self.assertEqual((native[0], native[-1]), ('apps/studio-native/**', 'config/release-platforms.json'))
         self.assertEqual(on_main['repo-governance.yml'], ['.github/**', 'SECURITY.md', 'CONTRIBUTING.md'])
         self.assertNotIn('studio-apple-testflight.yml', on_main)  # it runs on a push to the preview branch only
         self.assertIn('permissions:\n  contents: read\n', (WORKFLOWS / 'repo-governance.yml').read_text())
-        watched = {path: sorted(name for name, paths in on_main.items() if any(glob_match(p, path) for p in paths))
-                   for path in expected}
+        watched = {path: sorted(name for name, paths in on_main.items() if watches(paths, path)) for path in expected}
         self.assertEqual(watched, expected)
 
-def push_filter(text):
-    """(branches or None, paths or None) of a workflow's `on: push:`; flow lists (also over several lines) or
-    block lists, no YAML library."""
-    lines = text.splitlines()
-    if 'on:' not in lines:
-        return None, None
-    event = key = None
-    found, flow = {}, None
-    for line in lines[lines.index('on:') + 1:]:
-        if flow is not None:  # a flow list that continues on this line
-            flow += ' ' + line.strip()
-            if ']' in line:
-                found[key], flow = flow_items(flow), None
-            continue
-        if line.strip() == '' or line.lstrip().startswith('#'):
-            continue
-        if not line.startswith(' '):
-            break
-        indent = len(line) - len(line.lstrip())
-        stripped = line.strip()
-        if indent == 2:
-            event, key = stripped.rstrip(':').split(':')[0], None
-        elif indent == 4 and event == 'push':
-            key, _, value = stripped.partition(':')
-            value = value.strip()
-            if value.startswith('[') and ']' not in value:
-                flow = value
-            else:
-                found[key] = flow_items(value) if value else []
-        elif indent >= 6 and event == 'push' and key in found and stripped.startswith('- '):
-            found[key].append(stripped[2:].strip().strip('\'"'))
-    return found.get('branches'), found.get('paths')
-
-
-def flow_items(value):
-    return [item.strip().strip('\'"') for item in value.strip().strip('[]').split(',') if item.strip()]
-
-
-def glob_match(pattern, path):
-    if re.search(r'[?+\[\]!]', pattern):
-        raise AssertionError(f'paths pattern {pattern!r} uses syntax this check does not read; extend glob_match')
-    regex = re.sub(r'\\\*\\\*|\\\*', lambda m: '.*' if m.group(0) == r'\*\*' else '[^/]*', re.escape(pattern))
-    return re.fullmatch(regex, path) is not None
 
 
 if __name__ == '__main__':
