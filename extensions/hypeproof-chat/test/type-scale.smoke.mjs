@@ -1144,8 +1144,10 @@ export function runUnit(unit) {
   const real = loadReal();
   let what;
   if (unit === 1) {
-    selfChecks(real);
+    // Report stylesheet regressions as findings before the emulator's known-value
+    // assertions can abort (for example, a caption token changed from 14px to 13px).
     const result = mainSweep(real);
+    selfChecks(real);
     runPositives(real);
     what = `${result.probes} personal and ${result.classroomProbes} classroom probes ≥${FLOOR}px across ${ENVS.length} viewports, text-size steps followed; DES-CGP-DS-09 scale, weights, tracking and leading on ${result.typeChecked} probes`;
   } else {
