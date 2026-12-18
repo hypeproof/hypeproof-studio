@@ -149,4 +149,167 @@ final class TeamInboxTests: XCTestCase {
         }
     }
 
+    // TC-0199
+    func testInboxIntegerPrecisionBoundaries() throws {
+        // Vary each integer independently on a valid delivery; discussion revisions have a stricter rule.
+        for field in ["sequence", "source_revision"] {
+            let maximum = try inboxItem(replacing: [field: 9_007_199_254_740_991 as Int])
+            XCTAssertEqual(field == "sequence" ? maximum.sequence : maximum.source_revision, 9_007_199_254_740_991)
+            XCTAssertNoThrow(try maximum.validate(), "TC-0199: \(field) maximum")
+            for value in [0, 9_007_199_254_740_992] {
+                let invalid = try inboxItem(replacing: [field: value])
+                XCTAssertEqual(field == "sequence" ? invalid.sequence : invalid.source_revision, value)
+                assertInboxInvalidResponse(try invalid.validate(), "TC-0199: \(field)=\(value)")
+            }
+        }
+    }
+
+    // TC-0200
+    func testInboxReplyTargetBoundaries() throws {
+        for target in [request, "tcm_" + String(repeating: "a1", count: 16)] {
+            let reply = discussionItem(kind: "comment", replyTo: target)
+            XCTAssertNoThrow(try reply.validate(), "TC-0200: \(target)")
+        }
+        let short = discussionItem(kind: "comment", replyTo: "tcm_" + String(repeating: "a", count: 31))
+        assertInboxInvalidResponse(try short.validate(), "TC-0200: 31 hex characters")
+        let missing = discussionItem(kind: "comment", replyTo: nil)
+        assertInboxInvalidResponse(try missing.validate(), "TC-0200: nil reply_to")
+        let uppercase = discussionItem(kind: "comment", replyTo: "tcm_" + String(repeating: "A", count: 32))
+        assertInboxInvalidResponse(try uppercase.validate(), "Lowercase hex is required")
+    }
+
+    // TC-0201
+    func testInboxDeliveryVersionAndBuildBoundaries() throws {
+        let valid = try inboxItem(replacing: ["version": "1.2.3", "build": "12.3"])
+        XCTAssertNoThrow(try valid.validate(), "TC-0201: three version and two build components")
+        let invalidVersion = try inboxItem(replacing: ["version": "1.2.3.4", "build": "12.3"])
+        assertInboxInvalidResponse(try invalidVersion.validate(), "TC-0201: four version components")
+        let invalidBuild = try inboxItem(replacing: ["version": "1.2.3", "build": "12"])
+        assertInboxInvalidResponse(try invalidBuild.validate(), "TC-0201: one build component")
+    }
+
+    // TC-0202
+    func testInboxGroupAvailabilityAtExactMillisecondBoundary() throws {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let equal = try inboxItem(replacing: ["valid_until": 1_700_000_000_000 as Double])
+        let later = try inboxItem(replacing: ["valid_until": 1_700_000_000_001 as Double])
+        XCTAssertNoThrow(try equal.validate())
+        XCTAssertNoThrow(try later.validate())
+        XCTAssertEqual(equal.valid_until, now.timeIntervalSince1970 * 1000)
+        XCTAssertFalse(equal.groupAvailable(at: now), "TC-0202: expires exactly now")
+        XCTAssertTrue(later.groupAvailable(at: now), "TC-0202: expires one millisecond later")
+    }
+
+    // TC-0203
+    func testInboxPageItemCountBoundaryAndScanLimit() throws {
+        let fifty = (1...50).map { item($0) }
+        XCTAssertNoThrow(try page(fifty, cursor: "50").validate(after: nil), "TC-0203: 50 items")
+        assertInboxInvalidResponse(try page(fifty + [item(51)], cursor: "51").validate(after: nil), "TC-0203: 51 items")
+        for limit in [0, 99, 101] {
+            let invalid = TeamInboxPage(schema: "hps-team-inbox/1", items: fifty, next_cursor: "50", catchup_pending: false, scan_limit: limit)
+            assertInboxInvalidResponse(try invalid.validate(after: nil), "scan_limit=\(limit)")
+        }
+    }
+
+    // TC-0204
+    func testInboxPageSequencesAndCursorMustAdvance() throws {
+        XCTAssertNoThrow(try page([item(5), item(6)], cursor: "6").validate(after: nil))
+        assertInboxInvalidResponse(try page([item(5), item(5)], cursor: "5").validate(after: nil), "TC-0204: duplicate [5, 5]")
+        assertInboxInvalidResponse(try page([item(6), item(5)], cursor: "6").validate(after: nil), "Decreasing sequences")
+        // Empty filtered pages isolate cursor progression from the item-sequence checks.
+        assertInboxInvalidResponse(try page(cursor: "5").validate(after: "5"), "TC-0204: cursor did not advance")
+        XCTAssertNoThrow(try page(cursor: "6").validate(after: "5"), "TC-0204: cursor advanced")
+        XCTAssertNoThrow(try page([item(6)], cursor: "6").validate(after: "5"))
+    }
+
+    func testInboxDiscussionRevisionsRemainExactlyOne() throws {
+        for kind in ["request_question", "comment"] {
+            let valid = discussionItem(kind: kind, revision: 1, replyTo: kind == "comment" ? request : nil)
+            XCTAssertNoThrow(try valid.validate(), kind)
+            for revision in [0, 2, 9_007_199_254_740_991, 9_007_199_254_740_992] {
+                let invalid = discussionItem(kind: kind, revision: revision, replyTo: kind == "comment" ? request : nil)
+                assertInboxInvalidResponse(try invalid.validate(), "\(kind) revision=\(revision)")
+            }
+        }
+    }
+
+    @MainActor func testInboxInvalidPagesNeverPublishItemsAndRefreshRecovers() async throws {
+        let malformedItem = try inboxItem(replacing: ["sequence": 9_007_199_254_740_992 as Int])
+        let invalidPages = [
+            page([malformedItem]),
+            page([discussionItem(kind: "comment", sequence: 6, replyTo: nil)]),
+            page([try inboxItem(replacing: ["sequence": 6, "version": "1.2.3.4"])]),
+            page((6...56).map { item($0) }, cursor: "56"),
+            TeamInboxPage(schema: "hps-team-inbox/1", items: [item(6)], next_cursor: "6", catchup_pending: false, scan_limit: 99),
+            page([item(6), item(6)], cursor: "6"),
+            page(cursor: "5")
+        ]
+        for (index, invalid) in invalidPages.enumerated() {
+            var failInitial = true
+            var cursors: [String?] = []
+            var published: [TeamInboxController.View] = []
+            let controller = TeamInboxController(
+                identity: { self.account }, access: { _ in self.access() },
+                subscriptions: { _ in self.preferences() },
+                inbox: { _, after in
+                    cursors.append(after)
+                    if after != nil { return invalid }
+                    if failInitial { return self.page([malformedItem]) }
+                    return self.page([self.item(5)], cursor: "5")
+                },
+                mutate: { _, draft in self.receipt(draft) }, detail: { _, _ in self.detail() },
+                read: { _, _ in 2000 }, load: { _ in nil }, save: { _ in },
+                changed: { published.append($0) }
+            )
+            await controller.open()
+            XCTAssertTrue(controller.view.items.isEmpty)
+            XCTAssertNil(controller.view.page)
+            XCTAssertFalse(controller.view.message.isEmpty)
+            XCTAssertTrue(published.allSatisfy { $0.items.isEmpty })
+
+            failInitial = false
+            await controller.open()
+            XCTAssertEqual(controller.view.items.map(\.sequence), [5])
+            XCTAssertTrue(controller.view.message.isEmpty)
+            published.removeAll()
+            await controller.more()
+            XCTAssertTrue(controller.view.items.isEmpty, "Invalid page \(index)")
+            XCTAssertNil(controller.view.page)
+            XCTAssertEqual(controller.view.message, "알림을 더 불러오지 못했어요. 새로고침해 주세요.")
+            XCTAssertTrue(published.allSatisfy { $0.items.isEmpty || $0.items == [self.item(5)] })
+            XCTAssertFalse(controller.view.busy)
+
+            await controller.open()
+            XCTAssertEqual(controller.view.items.map(\.sequence), [5])
+            XCTAssertNotNil(controller.view.page)
+            XCTAssertTrue(controller.view.message.isEmpty)
+            XCTAssertEqual(cursors, [nil, nil, "5", nil])
+        }
+    }
+
+    private func inboxItem(replacing fields: [String: Any]) throws -> TeamInboxItem {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(item())) as? [String: Any])
+        for (key, value) in fields { object[key] = value }
+        return try JSONDecoder().decode(TeamInboxItem.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+
+    private func discussionItem(kind: String, sequence: Int = 1, revision: Int = 1, replyTo: String?) -> TeamInboxItem {
+        let question = kind == "request_question"
+        return .init(sequence: sequence, source_revision: revision, product: "studio", request_id: request,
+                     kind: kind, source_id: question ? request : "tcm_" + String(repeating: "b", count: 32),
+                     label: question ? "question_posted" : "reply_posted", created_at: 1000, read_at: nil,
+                     version: nil, build: nil, availability: nil, action: nil, evidence_kind: nil,
+                     device_installed: nil, valid_until: nil, intent: question ? "question" : "reply", reply_to: replyTo)
+    }
+
+    private func assertInboxInvalidResponse(_ expression: @autoclosure () throws -> Void, _ message: String,
+                                            file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try expression(), message, file: file, line: line) { error in
+            guard case SyncFailure.invalidResponse = error else {
+                XCTFail("\(message): expected invalidResponse, got \(error)", file: file, line: line)
+                return
+            }
+        }
+    }
+
 }
