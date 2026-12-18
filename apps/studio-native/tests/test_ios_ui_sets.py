@@ -73,11 +73,24 @@ def real_plan(selection, shard_total=None):
                        shards.load_durations(NATIVE / 'scripts/ios-ui-durations.json'), selection, shards.load_sets(SETS))
 
 
-def declared():
+def declared(ui_tests=NATIVE / 'ios/UITests'):
     """Declared product cases. The shard warm-up is declared but is never a case of any set (#4432)."""
-    every = {f'HPStudioUITests/{c}/{t}' for c, tests in shards.discover(NATIVE / 'ios/UITests').items() for t in tests}
+    every = {f'HPStudioUITests/{c}/{t}' for c, tests in shards.discover(ui_tests).items() for t in tests}
     assert shards.WARM_UP in every
     return every - {shards.WARM_UP}
+
+
+def check_durations_match_declared(ui_tests=NATIVE / 'ios/UITests', durations_path=NATIVE / 'scripts/ios-ui-durations.json'):
+    """The declared cases without the approval push case are exactly the cases with a registered duration."""
+    every = declared(ui_tests)
+    if PUSH not in every:
+        raise AssertionError(f'the approval push case is not declared: {PUSH}')
+    registered = set(shards.load_durations(durations_path))
+    without_duration = sorted(every - {PUSH} - registered)
+    without_case = sorted(registered - every)
+    if without_duration or without_case:
+        raise AssertionError(f'declared without a registered duration: {without_duration}; '
+                             f'registered duration without a declared case: {without_case}')
 
 
 def planned(doc):
@@ -87,11 +100,11 @@ def planned(doc):
 class KnownAnswer(unittest.TestCase):
     def test_gate_is_the_known_cases_and_nightly_is_every_other_declared_case(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
-        self.assertEqual(len(declared()), 85)
+        check_durations_match_declared()
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
-        self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (15, 15))
+        self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (len(KNOWN_GATE),) * 2)
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
-        self.assertEqual((len(planned(nightly)), len(set(planned(nightly)))), (70, 70))
+        self.assertEqual(len(planned(nightly)), len(set(planned(nightly))))
         self.assertEqual(set(planned(gate)) & set(planned(nightly)), set())
         self.assertEqual(set(planned(gate)) | set(planned(nightly)), declared())
         # Each plan excludes exactly the other set; the system browser case moved to the nightly set.
@@ -111,6 +124,61 @@ class KnownAnswer(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertIn("HPStudioUITests/StudioTendenciesTests/" + name, planned(nightly))
         self.assertEqual((gate['set'], nightly['set']), ('gate', 'nightly'))
+
+    def copy_suite(self):
+        temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        shutil.copytree(NATIVE / 'ios/UITests', root / 'UITests')
+        durations = json.loads((NATIVE / 'scripts/ios-ui-durations.json').read_text())
+        return root, durations
+
+    def test_two_added_tests_with_registered_durations_pass_without_any_other_edit(self):
+        root, durations = self.copy_suite()
+        (root / 'UITests/ExtraSyntheticTests.swift').write_text(
+            'import XCTest\n\nfinal class ExtraSyntheticTests: XCTestCase {\n'
+            '    func testSyntheticOneShowsKoreanGreeting() throws {}\n'
+            '    @MainActor func testSyntheticTwoKeepsDraft() throws {}\n}\n')
+        path = root / 'durations.json'
+        path.write_text(json.dumps(durations))
+        with self.assertRaises(AssertionError) as raised:
+            check_durations_match_declared(root / 'UITests', path)
+        self.assertIn('testSyntheticOneShowsKoreanGreeting', str(raised.exception))
+        self.assertIn('testSyntheticTwoKeepsDraft', str(raised.exception))
+        for name in ('testSyntheticOneShowsKoreanGreeting', 'testSyntheticTwoKeepsDraft'):
+            durations['cases'][f'HPStudioUITests/ExtraSyntheticTests/{name}'] = 12.5
+        path.write_text(json.dumps(durations))
+        check_durations_match_declared(root / 'UITests', path)
+        self.assertEqual(len(declared(root / 'UITests')), len(declared()) + 2)
+
+    def test_a_removed_case_whose_duration_stays_fails_and_names_the_case(self):
+        root, durations = self.copy_suite()
+        path = root / 'durations.json'
+        path.write_text(json.dumps(durations))
+        nightly = sorted(set(planned(real_plan('nightly'))) - {PUSH, BROWSER})[0]
+        _, cls, name = nightly.split('/')
+        for source in (root / 'UITests').glob('*.swift'):
+            text = source.read_text(encoding='utf-8')
+            if f'func {name}(' in text:
+                source.write_text(text.replace(f'func {name}(', f'func removed{name}('), encoding='utf-8')
+        self.assertNotIn(nightly, declared(root / 'UITests'))
+        with self.assertRaises(AssertionError) as raised:
+            check_durations_match_declared(root / 'UITests', path)
+        self.assertIn(f"registered duration without a declared case: ['{nightly}']", str(raised.exception))
+
+    def test_a_declared_case_without_duration_names_it_and_a_missing_push_case_is_refused(self):
+        root, durations = self.copy_suite()
+        path = root / 'durations.json'
+        victim = sorted(set(durations['cases']))[0]
+        del durations['cases'][victim]
+        path.write_text(json.dumps(durations))
+        with self.assertRaises(AssertionError) as raised:
+            check_durations_match_declared(root / 'UITests', path)
+        self.assertIn(f"declared without a registered duration: ['{victim}']", str(raised.exception))
+        for source in (root / 'UITests').glob('*.swift'):
+            text = source.read_text(encoding='utf-8')
+            source.write_text(text.replace('func testSystemApprovalPushOpensMatchingReadOnlyCard(', 'func renamedPush('), encoding='utf-8')
+        with self.assertRaisesRegex(AssertionError, 'approval push case is not declared'):
+            check_durations_match_declared(root / 'UITests', path)
 
     def test_gate_keeps_the_voice_row_after_its_shards_and_nightly_has_none(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
