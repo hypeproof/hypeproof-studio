@@ -98,7 +98,7 @@ try {
       assert.equal(m.moving, false, `${t}: no animation or transition`);
       assert.ok(m.controlRows && m.controlRows.spread <= 4 && m.controlRows.below === 0, `${t}: the header controls stay on one row above or beside the run state ${JSON.stringify(m.controlRows)}`);
       assert.deepEqual(m.otherStates, [], `${t}: no second run state is visible in the heading`);
-      assert.equal(m.pageScroll, false, `${t}: no horizontal page scroll`);
+      assert.equal(m.pageScroll, false, `${t}: no horizontal page scroll ${await browser.evaluate(`JSON.stringify([...document.querySelectorAll('.tw-heading, .tw-heading *')].map(n=>{const q=n.getBoundingClientRect();return [n.className&&n.className.baseVal===undefined?n.className:n.localName,Math.round(q.left),Math.round(q.right)]}).filter(a=>a[2]>0))`)}`);
       if (evidence && (width === 800 || key === 'approval' || key === 'searching')) {
         const shot = await browser.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width, height: 140, scale: 1 } });
         writeFileSync(`${evidence}/${seat}-${dark ? 'dark' : 'light'}-${width}-${key}.png`, Buffer.from(shot.data, 'base64'));
@@ -143,6 +143,40 @@ try {
       shared++;
     }
   }
-  console.log(`PASS coach-run-state-browser memory band: ${shared} width/theme/state cases, run state and memory scope share the narrow band without overlap`);
+  // Chat header title and chip: the title's box ends at or before the chip's box, the chip keeps its width and stays
+  // inside the heading, and a short title is whole with the chip to its right.
+  const titled = (title) => { const v = { ...view, tasks: [{ ...view.tasks[0], title }] }; return { v, cfg: { ...seats.personal.config, taskWorkspace: v } }; };
+  const HEADER = `(()=>{const hd=document.querySelector('.tw-heading'),h=hd.querySelector('h1'),b=h.querySelector('button'),c=document.querySelector('.hps-run-state');
+    const hr=hd.getBoundingClientRect(),tr=h.getBoundingClientRect(),cr=c.getBoundingClientRect();
+    return {titleRight:tr.right,chipLeft:cr.left,chipRight:cr.right,chipW:cr.width,headLeft:hr.left,headRight:hr.right,
+      cut:b.scrollWidth>b.clientWidth+0.5,overlapY:tr.bottom>cr.top+0.5&&tr.top<cr.bottom-0.5,pageScroll:document.documentElement.scrollWidth>innerWidth}})()`;
+  const headerAt = async (width, title, s) => {
+    const { v, cfg } = titled(title);
+    await browser.load(`<html lang="ko"><style>${css}</style><style>html,body,#root{height:100%}</style><body style="margin:0"><div id="root"></div><script>window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState:()=>{}});</script><script>${js}</script></body></html>`, { width, height: 900, dark: false });
+    await browser.evaluate(`mount(${JSON.stringify(cfg)},${JSON.stringify(s.messages)},${JSON.stringify(v)},${JSON.stringify(s.extra)})`);
+    await waitFor(`document.querySelector('.hps-run-state')?.textContent===${JSON.stringify(s.label)}`, `header ${width} ${s.label}`);
+    return browser.evaluate(HEADER);
+  };
+  const LONG60 = '가나다라마바사아자차 '.repeat(6).slice(0, 60);
+  const wide = await headerAt(1420, LONG60, STATES.ready);
+  // TC-0925
+  for (const key of ['ready', 'approval', 'error']) {
+    const m = await headerAt(320, LONG60, STATES[key]);
+    assert.ok(m.titleRight <= m.chipLeft + 0.5, `320 ${key}: the title's right edge ${m.titleRight} is at or before the chip's left edge ${m.chipLeft}`);
+    assert.ok(m.cut, `320 ${key}: the long title ends in an ellipsis`);
+    assert.equal(m.pageScroll, false, `320 ${key}: no horizontal page scroll`);
+  }
+  console.log('PASS test_tc_0925_long_title_ends_before_the_chip_at_320');
+  // TC-0926
+  const narrow = await headerAt(320, LONG60, STATES.ready);
+  assert.ok(narrow.chipW < 320 && narrow.chipLeft >= narrow.headLeft - 0.5 && narrow.chipRight <= narrow.headRight + 0.5, `320: the chip is whole inside the heading ${JSON.stringify(narrow)}`);
+  assert.ok(Math.abs(narrow.chipW - wide.chipW) <= 0.5, `320: the chip is as wide as on a wide screen (${narrow.chipW} vs ${wide.chipW})`);
+  console.log('PASS test_tc_0926_chip_keeps_its_width_and_stays_inside_the_heading_at_320');
+  // TC-0927
+  const short = await headerAt(480, '질문', STATES.ready);
+  assert.equal(short.cut, false, '480: the short title is not cut');
+  assert.ok(short.chipLeft >= short.titleRight - 0.5 && short.overlapY, `480: the chip is to the right of the title on the same row ${JSON.stringify(short)}`);
+  console.log('PASS test_tc_0927_short_title_is_whole_and_the_chip_is_to_its_right_at_480');
+  console.log(`PASS coach-run-state-browser memory band:${shared} width/theme/state cases, run state and memory scope share the narrow band without overlap`);
   console.log(`PASS coach-run-state-browser: ${cases} seat/theme/width/state cases, one state in the header, 20px icon + words >= 14px, one live region changed in place, visible, static, forced colours`);
 } finally { await browser.close(); }

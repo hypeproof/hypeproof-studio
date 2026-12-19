@@ -9,18 +9,20 @@
 .hps-run-state[data-run-state="approval"], .hps-run-state[data-run-state="error"] { color: var(--hp-text-primary-default); }
 .hps-run-state[data-run-state="approval"] > .hps-icon { color: var(--hp-text-accent-default); }
 .hps-run-state[data-run-state="error"] > .hps-icon { color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
-/* A narrow pane has no room for the words beside the header's controls: the state takes a band of
-   its own under them, so its words are never cut and the page never scrolls. The band is reserved as
-   the header's bottom padding and the state is placed in it, out of the flex row. The row itself does
-   not wrap: a wrapping row breaks lines on the items' natural widths before the title can shrink, so
-   a wider font or a longer title would drop the menu to a second row. Without wrapping, the controls
-   share one row exactly as they do without a run state. */
+/* A narrow pane keeps the state in the header's one row, right after the title: the state never
+   shrinks (its words are never cut) and the title, which may shrink, ends in an ellipsis before it, so
+   the two never overlap and the chip keeps its width at every pane width. The row does not wrap. */
 @media (max-width: 480px) {
-  .tw-heading:has(.hps-run-state), .hps-header:has(> .hps-run-state) {
+  /* The classroom header (no task heading) keeps the state in a band of its own under the controls. */
+  .hps-header:has(> .hps-run-state):not(.tw-heading .hps-header) {
     position: relative;
     padding-bottom: calc(var(--hp-leading-label) * var(--hp-font-caption) + var(--ds-c-studio-coachrunstate-space-2));
   }
-  .tw-heading .hps-run-state, .hps-header > .hps-run-state {
+  .hps-header:not(.tw-heading .hps-header) > .hps-run-state {
     position: absolute; inset-inline: var(--ds-c-studio-coachrunstate-space-1); bottom: var(--ds-c-studio-coachrunstate-space-2);
   }
+  .tw-heading:has(.hps-run-state) h1 { min-width: 0; overflow: hidden; }
+  .tw-workspace .tw-heading:has(.hps-run-state) .tw-title-button { min-width: 0; }
+  /* The activity kind gives its room to the chip and the title; screen readers keep it. */
+  .tw-heading:has(.hps-run-state) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
