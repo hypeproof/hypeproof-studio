@@ -25,6 +25,9 @@ export type ModeDecisionInput = {
   studentToken: string | undefined;
   studentProfileStatus: StudentProfileStatus;
   now?: number; // seconds since epoch; defaults to Date.now() / 1000
+  // #4934 — the seat the instructor picked. "instructor" opens the instructor seat over a held learner credential.
+  // "learner" or no choice keeps the rules below.
+  seatChoice?: "instructor" | "learner";
 };
 
 export type PanelMode = "student" | "instructor";
@@ -38,6 +41,9 @@ export type PanelMode = "student" | "instructor";
 export function decideMode(input: ModeDecisionInput): PanelMode {
   const { studentToken, studentProfileStatus } = input;
   const nowSec = input.now ?? Math.floor(Date.now() / 1000);
+
+  // #4934 — the instructor picked the instructor seat: the learner credential is set aside, not deleted.
+  if (input.seatChoice === "instructor") return "instructor";
 
   // No student token → instructor may open.
   if (!studentToken) return "instructor";
