@@ -277,7 +277,7 @@ class DevLauncherTests(unittest.TestCase):
             manifest.write_text('{}')
             with self.assertRaises(RuntimeError): dev.safe_storage_item(app)
 
-    def mac_fixture(self, root, base_package):
+    def mac_fixture(self, root, base_package, identities='', listing_fails=False):
         repo = root/'repo'; base = root/'installed.app'; state = root/'state'; state.mkdir()
         source = repo/'extensions/hypeproof-chat'; source.mkdir(parents=True)
         (source/'package.json').write_text('{"name":"hypeproof-chat"}', encoding='utf-8')
@@ -296,10 +296,110 @@ class DevLauncherTests(unittest.TestCase):
             return {}
         calls = []
         def run(args, **kwargs):
-            calls.append([str(a) for a in args])
+            # Stands in for every external command: the tests never reach the real keychain.
+            args = [str(a) for a in args]
+            calls.append(args)
             if args[0] == '/usr/bin/ditto':
                 shutil.copytree(args[1], args[2], symlinks=True)
+            if args[:2] == ['security', 'find-identity']:
+                if listing_fails:
+                    raise subprocess.CalledProcessError(1, args)
+                return subprocess.CompletedProcess(args, 0, stdout=identities, stderr='')
+            if args[:3] == ['codesign', '-d', '-r-']:
+                signer = next(c[4] for c in calls if c[:4] == ['codesign', '--force', '--deep', '--sign'])
+                leaf = '' if signer == '-' else f' and certificate leaf = H"{signer.lower()}"'
+                return subprocess.CompletedProcess(args, 0, stdout='', stderr=f'Executable=x\ndesignated => identifier "{dev.DEV_BUNDLE_ID}"{leaf}\n')
+            return subprocess.CompletedProcess(args, 0, stdout='', stderr='')
         return repo, base, state, build, run, calls
+
+    def mac_prepare(self, tmp, identities='', listing_fails=False, env=None):
+        repo, base, state, build, run, calls = self.mac_fixture(Path(tmp), {'name':'HypeProof Studio'}, identities, listing_fails)
+        original = dev.file_manifest(base)
+        with patch.dict(os.environ, env or {}, clear=False), patch.object(dev, 'build', side_effect=build), \
+             patch.object(dev, 'app_running', return_value=False), patch.object(dev, 'run', side_effect=run), patch('builtins.print'):
+            if env is None:
+                os.environ.pop('HPS_DEV_SIGNING_IDENTITY', None)
+            try:
+                dev.prepare(repo, base, state, 'local', chalk='off')
+                error = None
+            except RuntimeError as caught:
+                error = caught
+        receipt = json.loads((state/'receipt.json').read_text()) if (state/'receipt.json').exists() else None
+        signs = [c for c in calls if c[:4] == ['codesign', '--force', '--deep', '--sign']]
+        self.assertEqual(dev.file_manifest(base), original)
+        for c in signs:
+            self.assertNotEqual(Path(c[-1]), base)
+        return state, receipt, signs, error
+
+    # Two listing sections name the same identity; an untrusted suffix still counts.
+    SHA_A = 'A' * 40
+    SHA_B = 'B' * 40
+    LISTING_ONE = ('Policy: Code Signing\n  Matching identities\n'
+                   f'  1) {SHA_A} "HypeProof Studio Dev Signing" (CSSMERR_TP_NOT_TRUSTED)\n'
+                   f'  2) {SHA_B} "HypeProof Studio Dev Signing Old"\n     2 identities found\n\n'
+                   '  Valid identities only\n'
+                   f'  1) {SHA_A} "HypeProof Studio Dev Signing"\n     1 valid identities found\n')
+
+    def test_signing_with_no_matching_identity_stays_ad_hoc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = f'  1) {self.SHA_B} "HypeProof Studio Dev Signing Old"\n  2) {self.SHA_A} "Other HypeProof Studio Dev Signing"\n'
+            state, receipt, signs, error = self.mac_prepare(tmp, listing)
+            self.assertIsNone(error)
+            self.assertEqual([s[4] for s in signs], ['-'])
+            self.assertEqual(receipt['signing'], {'mode':'adhoc','identity_sha1':None,'designated_requirement':'identifier "ai.hypeproof.studio.dev"'})
+
+    def test_signing_with_one_matching_identity_uses_its_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, receipt, signs, error = self.mac_prepare(tmp, self.LISTING_ONE)
+            self.assertIsNone(error)
+            self.assertEqual([s[4] for s in signs], [self.SHA_A])
+            self.assertEqual(receipt['signing']['mode'], 'identity')
+            self.assertEqual(receipt['signing']['identity_sha1'], self.SHA_A)
+            self.assertIn('certificate leaf = H"' + self.SHA_A.lower() + '"', receipt['signing']['designated_requirement'])
+            self.assertIn('identifier "ai.hypeproof.studio.dev"', receipt['signing']['designated_requirement'])
+
+    def test_signing_identity_name_can_be_overridden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, receipt, signs, error = self.mac_prepare(tmp, self.LISTING_ONE, env={'HPS_DEV_SIGNING_IDENTITY':'HypeProof Studio Dev Signing Old'})
+            self.assertIsNone(error)
+            self.assertEqual([s[4] for s in signs], [self.SHA_B])
+
+    def test_signing_with_two_matching_identities_stops_before_signing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            listing = self.LISTING_ONE + f'  3) {"C" * 40} "HypeProof Studio Dev Signing"\n'
+            state, receipt, signs, error = self.mac_prepare(tmp, listing)
+            self.assertRegex(str(error), '2 code-signing identities are named "HypeProof Studio Dev Signing"')
+            self.assertEqual(signs, [])
+            self.assertIsNone(receipt)
+            self.assertEqual(list(state.glob('candidate-*')), [])
+            self.assertFalse((state/'HypeProof Studio Dev.app').exists())
+
+    def test_signing_stops_when_identities_cannot_be_listed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, receipt, signs, error = self.mac_prepare(tmp, listing_fails=True)
+            self.assertRegex(str(error), 'Could not list code-signing identities')
+            self.assertEqual(signs, [])
+            self.assertIsNone(receipt)
+            self.assertEqual(list(state.glob('candidate-*')), [])
+
+    def test_bundle_identifier_is_fixed_while_other_identity_stays_per_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = []
+            for identifier in ('aaaaaaaaaaaa', 'bbbbbbbbbbbb'):
+                app = Path(tmp)/identifier/'dev.app'; root = app/'Contents/Resources/app'; root.mkdir(parents=True)
+                (root/'product.json').write_text(json.dumps({'nameShort':'HypeProof Studio'}))
+                (root/'package.json').write_text('{"name":"HypeProof Studio"}')
+                (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleName':'HypeProof Studio','CFBundleExecutable':'HypeProof Studio','CFBundleIdentifier':'ai.hypeproof.studio'}))
+                dev.configure_copy(app, identifier, account_preview=True)
+                info = plistlib.loads((app/'Contents/Info.plist').read_bytes())
+                product = json.loads((root/'product.json').read_text())
+                self.assertEqual(info['CFBundleIdentifier'], 'ai.hypeproof.studio.dev')
+                self.assertEqual(product['dataFolderName'], '.hypeproof-studio-dev-' + identifier)
+                self.assertEqual(product['applicationName'], 'hypeproof-studio-dev-' + identifier)
+                self.assertEqual(product['urlProtocol'], 'hypeproof-studio-dev-' + identifier)
+                self.assertEqual(info['CFBundleURLTypes'][0]['CFBundleURLSchemes'], ['hypeproof-studio-dev-' + identifier])
+                seen.append((product['dataFolderName'], product['applicationName'], product['urlProtocol']))
+            self.assertNotEqual(seen[0], seen[1])
 
     def test_mac_prepare_records_own_safe_storage_and_keeps_installed_item(self):
         with tempfile.TemporaryDirectory() as tmp:
