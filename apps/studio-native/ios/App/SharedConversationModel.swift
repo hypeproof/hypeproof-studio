@@ -574,6 +574,131 @@ private struct SharedCacheFile: Codable {
         }, changed: { [weak presentation] in presentation?.state = $0 })
         return presentation
     }
+    // Studio's own question cards, drawn inline. Saving, retry, relaunch recovery, conversation
+    // attribution, the 200-answer cap and the account-deletion rule live in StudioCore.
+    @Published private(set) var questionView = QuestionAnswerSaver.View()
+    @Published private(set) var questionDeletionFailed = false
+    private var questionSaver: QuestionAnswerSaver?
+    private var questionGeneration = UUID()
+    private var questionReading = false
+    var inlineQuestion: AccountQuestion? { questionView.draft?.card }
+    var visibleInlineQuestion: AccountQuestion? { questionSaver?.draft(in: selected)?.card }
+    var questionConversation: String? { questionView.draft?.conversation }
+    var questionWords: String { questionView.draft?.words ?? "" }
+    var questionChoice: String? { questionView.draft?.choice }
+    var questionSaving: Bool { questionView.saving }
+    var questionFailed: Bool { questionView.error != nil }
+    var questionAnswers: [QuestionAnswerRecord] { questionView.answers }
+    private var questionDeletionMarker: URL { directory.appendingPathComponent("question-deletion.json") }
+    private func questionAnswersFile(_ account: String) throws -> URL {
+        let key = try approvalDirectory(account).lastPathComponent
+        return directory.appendingPathComponent("question-answers", isDirectory: true).appendingPathComponent(key + ".json")
+    }
+    private func resetQuestions() {
+        questionGeneration = UUID(); questionSaver = nil; questionView = QuestionAnswerSaver.View(); questionReading = false
+    }
+    private func loadQuestionFile(_ accountID: String) {
+        guard let file = try? questionAnswersFile(accountID) else { return }
+        let generation = questionGeneration
+        let saver = QuestionAnswerSaver(accountID: accountID, read: {
+            try FileManager.default.fileExists(atPath: file.path) ? Data(contentsOf: file) : nil
+        }, write: { data, _ in
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            var folder = file.deletingLastPathComponent(); var flags = URLResourceValues(); flags.isExcludedFromBackup = true
+            try folder.setResourceValues(flags)
+            try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }, send: { [weak self] key, action, body in
+            guard let self, let current = self.account, current.accountID == accountID else { throw CancellationError() }
+            let token = try await self.approvalToken(.init(accountID: accountID, sessionID: current.tokens.session_id))
+            _ = try await self.teamService.accountQuestionAction(key, action: action, body: body, token: token)
+        }, changed: { [weak self] view in
+            guard let self, self.questionGeneration == generation else { return }
+            self.questionView = view
+        })
+        questionSaver = saver
+        do { try saver.load() } catch { /* An unreadable file starts empty; the next write replaces it. */ }
+    }
+    private func makeQuestionErasure() -> QuestionAnswerErasure {
+        let marker = questionDeletionMarker
+        return QuestionAnswerErasure(pending: { FileManager.default.fileExists(atPath: marker.path) }, setPending: { [weak self] on in
+            if on {
+                guard let id = self?.account?.accountID else { throw SyncFailure.invalidResponse }
+                try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(id).write(to: marker, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            } else { try FileManager.default.removeItem(at: marker) }
+        }, remove: { [weak self] in
+            guard let self else { return }
+            let id = try JSONDecoder().decode(String.self, from: Data(contentsOf: marker))
+            let file = try self.questionAnswersFile(id)
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        }, changed: { [weak self] view in self?.questionDeletionFailed = view.error != nil })
+    }
+    private lazy var questionErasure: QuestionAnswerErasure = makeQuestionErasure()
+    func retryQuestionDeletion() { questionErasure.run() }
+    private func questionToken(_ current: StoredAccount) async throws -> String {
+        try await approvalToken(.init(accountID: current.accountID, sessionID: current.tokens.session_id))
+    }
+    /// Called by ordinary conversation refresh and by the authorized notification route.
+    /// A pending save belongs to its captured conversation, independent of screen lifetime.
+    @discardableResult func refreshInlineQuestion(forEntry: Bool = false) async -> Bool {
+        guard signedIn, !loggingOut, !questionReading, let saver = questionSaver, let current = account, let conversation = selected else {
+            return inlineQuestion != nil
+        }
+        // A card that is open, saving or showing its error is not replaced by a read.
+        if saver.view.saving || (saver.view.draft != nil && !saver.recovering) { return true }
+        let scope = epoch
+        questionReading = true; defer { questionReading = false }
+        do {
+            let token = try await questionToken(current)
+            let remote = try await teamService.accountQuestion(token)
+            guard epoch == scope, account?.accountID == current.accountID, !loggingOut, questionSaver === saver else { return false }
+            saver.reconcile(offered: remote)
+            if saver.view.draft != nil { return true }
+            guard let card = remote, card.kind == "qe:question" else { return false }
+            let anchor = entries[conversation]?.messages.last?.id ?? ""
+            guard saver.arrive(card, conversation: conversation, anchor: anchor) else { return false }
+            experience.controller?.record(.questionPresented)
+            // Exposure is telemetry, not an answer; a failure never changes the person's card.
+            _ = try? await teamService.accountQuestionAction(card.key, action: "shown", body: ["surface": "mobile"], token: token)
+            return true
+        } catch {
+            return inlineQuestion != nil
+        }
+    }
+    // Notification routing reads its own destination: a card that is not qe:question stays in the existing sheet.
+    func inlineQuestionNotification() async -> Bool {
+        guard let current = account, signedIn, !loggingOut else { return false }
+        let scope = epoch
+        do {
+            let card = try await teamService.accountQuestion(try await questionToken(current))
+            guard epoch == scope else { return false }
+            guard card?.kind == "qe:question" else { return false }
+            return await refreshInlineQuestion()
+        } catch { return false }
+    }
+    func editQuestion(_ words: String) { questionSaver?.edit(words) }
+    func pickQuestion(_ choice: String) { questionSaver?.pick(choice) }
+    func retryQuestion() {
+        guard let saver = questionSaver else { return }
+        Task { await saver.retry() }
+    }
+    func answerQuestion(action: String? = nil, choice: String? = nil, skip: Bool = false) {
+        guard let saver = questionSaver else { return }
+        Task {
+            guard let key = saver.view.draft?.key else { return }
+            await saver.submit(action: action, choice: choice, skip: skip)
+            if saver.view.draft == nil, saver.view.answers.contains(where: { $0.key == key }) {
+                experience.controller?.record(skip ? .questionSkipped : .questionAnswered)
+            }
+        }
+    }
+#if DEBUG
+    var inlineQuestionTrace: String {
+        String(data: (try? JSONSerialization.data(withJSONObject: NativeJourneyFixture.questionTrace, options: [.sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"
+    }
+#endif
+
     lazy var questions: AccountQuestionPresentation = makeQuestions()
     private func makeQuestions() -> AccountQuestionPresentation {
         let presentation = AccountQuestionPresentation()
@@ -652,7 +777,12 @@ private struct SharedCacheFile: Codable {
         }
         Task { [weak self] in await self?.refreshDisplayName(attempt: attempt) }
         Task { [weak self] in await self?.experience.controller?.refresh() }
-        Task { [weak self] in if self?.push.controller?.enabled == true { await NativePushCenter.shared.register() } }
+        Task { [weak self] in
+#if DEBUG
+            if NativeJourneyFixture.inlineQuestions { return }
+#endif
+            if self?.push.controller?.enabled == true { await NativePushCenter.shared.register() }
+        }
     }
     private func refreshDisplayName(attempt: UUID) async {
         guard let before = account else { return }
@@ -711,7 +841,7 @@ private struct SharedCacheFile: Codable {
     var cache: ConversationCache { overlay(entries[selected ?? ""] ?? ConversationCache(), id: selected ?? "") }
     var draftText: String { signedIn ? cache.draft : guestDraft.text }
     var canEditDraft: Bool { !loggingOut && (signedIn ? selected != nil && cacheReadable : guestDraftReadable) }
-    var canLogout: Bool { signedIn && account != nil && !busy && !stoppingReflection }
+    var canLogout: Bool { signedIn && account != nil && !busy && !stoppingReflection && !questionSaving }
     var pendingGuestDraft: String? { signedIn && !guestDraft.text.isEmpty ? guestDraft.text : nil }
     var canRestoreGuestDraft: Bool {
         // Ordinary history reads preserve the current local draft. A synchronous
@@ -757,6 +887,7 @@ private struct SharedCacheFile: Codable {
         let cacheName = "shared-conversations"
 #endif
         directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(cacheName, isDirectory: true)
+        questionErasure.run() // A removal that failed after account deletion is tried again on every launch until it succeeds.
         restoreAccount()
         do { guestDraft = try GuestDraft.load(from: guestFile) }
         catch {
@@ -798,6 +929,7 @@ private struct SharedCacheFile: Codable {
         // The local personal draft is editable immediately, even offline. Send
         // still requires the authenticated server conversation in canSend.
         entries = [:]; conversations = []; selected = Self.personalID; cacheReadable = true
+        resetQuestions(); loadQuestionFile(id)
 #if DEBUG
         try NativeJourneyFixture.seedAccountDraftIfNeeded(at: file(id), accountID: id)
 #endif
@@ -1007,7 +1139,7 @@ private struct SharedCacheFile: Codable {
         conversationListFlight?.task.cancel(); conversationListFlight = nil; conversationListError = nil
         tokenFlight.invalidate(); approvals.invalidate()
         do { try AccountKeychain.remove() } catch { accountStorageReady = false }
-        account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil
+        account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil; resetQuestions()
     }
     func refresh() { Task { await synchronize() } }
     private func synchronize(automatic: Bool = false) async {
@@ -1017,6 +1149,10 @@ private struct SharedCacheFile: Codable {
         // an already usable personal transcript. Explicit recovery stays visible.
         showsSyncProgress = !automatic || !isReflection || !conversations.contains(where: { $0.id == Self.personalID })
         syncing = true; let attempt = epoch; let current = selected
+        // Arrival polling belongs to an established conversation; the entry and notifications also read before the first message.
+        if !questions.visible && (!cache.messages.isEmpty || questionSaver?.recovering == true) {
+            Task { await refreshInlineQuestion() }
+        }
 #if DEBUG
         NativeJourneyFixture.synchronizationStarted(automatic: automatic)
 #endif
@@ -1377,7 +1513,7 @@ private struct SharedCacheFile: Codable {
                 guard matches(execution) else { return }
                 try AccountKeychain.remove()
                 questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
-                account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil
+                account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil; resetQuestions()
                 notice = "로그아웃했어요. 이 기기의 기록 사본은 보존했어요."
             } catch {
                 if matches(execution) {
@@ -1405,9 +1541,10 @@ private struct SharedCacheFile: Codable {
                     pref.enabled = false; try? savePushPreference(pref)
                     try? await service.accountPush(pref.installation, method: "DELETE", body: nil, token: access)
                 }
+                try questionErasure.prepare() // Write the intent before the irreversible step.
                 try await service.deleteAccount(access)
             } catch {
-                if matches(intent) { busy = false; loggingOut = false; notice = ""; self.error = "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요." }
+                if matches(intent) { try? FileManager.default.removeItem(at: questionDeletionMarker); busy = false; loggingOut = false; notice = ""; self.error = "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요." }
                 return
             }
             // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.
@@ -1417,9 +1554,10 @@ private struct SharedCacheFile: Codable {
             try? AccountKeychain.remove()
             try? FileManager.default.removeItem(at: file(current.accountID))
             approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
-            account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil
+            account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil; resetQuestions()
             busy = false; loggingOut = false
-            notice = "계정을 삭제했어요. 서버의 계정 정보와 대화, 이 기기의 사본을 지웠어요."
+            questionErasure.run() // Reported deleted only when the answers file is really gone; otherwise retried on each launch.
+            notice = questionDeletionFailed ? "" : "계정을 삭제했어요. 서버의 계정 정보와 대화, 이 기기의 사본을 지웠어요."
         }
     }
     func exportCache() -> URL? {
