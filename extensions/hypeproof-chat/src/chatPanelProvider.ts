@@ -161,7 +161,10 @@ import { resolveSdkBinaryForHost, runSdkCoach, SdkGatewayAuthError, SdkUnavailab
 import { fetchSdkSeed } from "./sdkSeedFetch";
 import { sdkSeedOfferDecision, sdkSeedOnDemandEnabled, sdkSeedPlatformKey, sdkSeedUrls } from "./sdkSeedHelpers";
 import { SDK_BINARY_MANIFEST } from "./sdkBinaryManifest";
-import { SdkRequiredError, sdkUnavailableOutcome, profileRequiresSdk } from "./sdkRequiredHelpers";
+import { SdkRequiredError, sdkSeedFailureNotice, sdkUnavailableOutcome, profileRequiresSdk } from "./sdkRequiredHelpers";
+
+/** A download the user accepted that did not install; `shared` when this turn only waited on another turn's download. */
+type SdkSeedFailure = { stage: string; shared: boolean };
 import { StudioDoctorHost } from "./studioDoctorHost";
 import { doctorAttachment, type DoctorNotice } from "./studioDoctor";
 import { ProblemTracker, problemDiagnostic, postAutoReport, problemDetailRows, problemOs, parseProblemAnswer, problemReportBody, problemReportUiState, type FailureFacts, type ProblemReportEntry, type ProblemDiagnostic, type ProblemFormReason, type ProblemReportAnswer } from "./problemReport";
@@ -1304,7 +1307,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // REQ-M46 — the user declined the seed download this session (asked once,
   // not every turn), and the one download in flight.
   private sdkSeedDeclined = false;
-  private sdkSeedInFlight: Promise<void> | null = null;
+  private sdkSeedInFlight: Promise<SdkSeedFailure | null> | null = null;
   // #1298 — instructor-mode state and server calls. Reset in invalidateProfile().
   private _instructorMode = new InstructorModeManager();
   private chalkContract: ChalkContractHost | null = null;
@@ -4136,7 +4139,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (!sdkSeedOnDemandEnabled({ setting: cfg.get<boolean>("sdkSeedOnDemand", false), profile: this.cachedProfile })) return false;
     // A click is a fresh request: an earlier 「아니요」 to the turn-time offer does not answer it.
     this.sdkSeedDeclined = false;
-    await this.maybeOfferSdkSeed(this.cachedProfile, cfg.get<string>("sdkBinaryPath"), new AbortController().signal);
+    // No turn here to carry the cause: a failure is one toast.
+    const failure = await this.maybeOfferSdkSeed(this.cachedProfile, cfg.get<string>("sdkBinaryPath"), new AbortController().signal);
+    if (failure && !failure.shared) this.showSdkSeedFailureToast(failure.stage);
     return true;
   }
 
@@ -7855,14 +7860,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * when its sha256 matches the release and its sha512 the value pinned in this
    * App (sdkSeedHelpers). Never throws: the turn goes on either way.
    */
-  private async maybeOfferSdkSeed(profile: unknown, settingPath: string | undefined, signal: AbortSignal): Promise<void> {
+  private async maybeOfferSdkSeed(profile: unknown, settingPath: string | undefined, signal: AbortSignal): Promise<SdkSeedFailure | null> {
     try {
       const cfg = vscode.workspace.getConfiguration("hypeproofChat");
       const enabled = sdkSeedOnDemandEnabled({ setting: cfg.get<boolean>("sdkSeedOnDemand", false), profile });
-      if (!enabled) return;
+      if (!enabled) return null;
       if (this.sdkSeedInFlight) {
-        await this.sdkSeedInFlight;
-        return;
+        // A turn that waited on another turn's download sees the same failure, and leaves the toast to its owner.
+        const failure = await this.sdkSeedInFlight;
+        return failure && !signal.aborted ? { ...failure, shared: true } : null;
       }
       const platformKey = sdkSeedPlatformKey(process.platform, process.arch);
       const appVersion = String((this.context.extension.packageJSON as { version?: unknown }).version ?? "");
@@ -7877,7 +7883,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       });
       if (decision !== "offer" || !platformKey) {
         if (decision === "unsupported-platform" || decision === "no-release") console.warn(`[coach] SDK seed not offered: ${decision}`);
-        return;
+        return null;
       }
       const megabytes = Math.round((SDK_BINARY_MANIFEST[platformKey]?.unpackedSize ?? 0) / (1024 * 1024));
       const download = "내려받기";
@@ -7893,7 +7899,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       );
       if (choice !== download) {
         this.sdkSeedDeclined = true;
-        return;
+        return null;
       }
       const destBinary = seededSdkBinaryPath({ platform: process.platform, homeDir: os.homedir(), env: process.env });
       const run = (async () => {
@@ -7918,25 +7924,31 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         );
         if (result.ok) {
           console.info(`[coach] SDK seed installed at ${result.path} (${result.size} bytes)`);
-          return;
+          return null;
         }
         console.warn(`[coach] SDK seed ${result.stage} failed: ${result.reason}`);
-        if (signal.aborted) return;
-        void vscode.window.showWarningMessage(
-          result.stage === "verify"
-            ? "내려받은 파일이 확인값과 달라 설치하지 않았습니다. 다음 메시지를 보낼 때 다시 시도할 수 있습니다."
-            : "AI 실행 도구를 내려받지 못했습니다. 인터넷 연결을 확인하고 다음 메시지를 보낼 때 다시 시도해 주세요.",
-        );
+        if (signal.aborted) return null;
+        return { stage: result.stage, shared: false };
       })();
       this.sdkSeedInFlight = run;
       try {
-        await run;
+        return await run;
       } finally {
         this.sdkSeedInFlight = null;
       }
     } catch (err) {
       console.warn("[coach] SDK seed offer failed:", err);
+      return null;
     }
+  }
+
+  /** The one-line toast for a seed failure that has no turn to carry it (settings reseed, or a turn that goes on). */
+  private showSdkSeedFailureToast(stage: string): void {
+    void vscode.window.showWarningMessage(
+      stage === "verify"
+        ? "내려받은 파일이 확인값과 달라 설치하지 않았습니다. 다음 메시지를 보낼 때 다시 시도할 수 있습니다."
+        : "AI 실행 도구를 내려받지 못했습니다. 인터넷 연결을 확인하고 다음 메시지를 보낼 때 다시 시도해 주세요.",
+    );
   }
 
   /**
@@ -11395,7 +11407,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // it) and no binary, ask before this turn; a confirmed, verified download
         // lands in the seeded location and runSdkCoach then resolves it. Declined
         // or failed, the turn continues exactly as before.
-        await this.maybeOfferSdkSeed(profile, cfg.get<string>("sdkBinaryPath", "") || undefined, ctrl.signal);
+        // A failed download is reported by this turn's one notice (below), or by a toast when the turn goes on.
+        const seedFailure = await this.maybeOfferSdkSeed(profile, cfg.get<string>("sdkBinaryPath", "") || undefined, ctrl.signal);
         try {
           const delegationScope=JSON.stringify([this.turnRequestScope(),this.profileGeneration]);
           const storeRun = this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId);
@@ -11533,7 +11546,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         } catch (err) {
           if (!(err instanceof SdkUnavailableError)) throw err;
           // D8: a store run never falls back to the proxy route, whatever the seat would otherwise do.
-          if (this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) throw new Error(STORE_RUN_NEEDS_SERVICE);
+          // An accepted download that failed is this turn's one notice instead: it says why, and resending can help.
+          if (this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) {
+            if (seedFailure && !ctrl.signal.aborted) throw new SdkRequiredError(sdkSeedFailureNotice(seedFailure.stage), undefined, true);
+            throw new Error(STORE_RUN_NEEDS_SERVICE);
+          }
           // REQ-M45 — an SDK-only seat (native trial, pass) or a picked pass is refused on the proxy
           // route by the Service, so it never falls back: every branch shows the same install notice
           // and the raw English reason goes to the developer log only. Classroom seats keep the
@@ -11547,6 +11564,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           if (outcome.kind === 'fail') {
             this.postToolLog(streamId, { id: `denial:${randomId()}`, icon: '🔒', label: '', state: 'error', at: Date.now(), denial: denialNotice('runtime', this.getSeatAudience() === 'classroom') });
             if (outcome.requiredSdk) this.logSdkUnavailable(err.message);
+            // The user accepted the download and it failed: this turn's one notice says why, and resending can help.
+            // A classroom web-search / picked-model turn that cannot fall back says the same instead of its SDK copy.
+            if (seedFailure && !ctrl.signal.aborted) throw new SdkRequiredError(sdkSeedFailureNotice(seedFailure.stage), undefined, true);
             throw mode === 'web-search' && !outcome.requiredSdk ? new TurnToolModeError(outcome.error.message) : outcome.error;
           }
           // Pre-Phase-1: the SDK package isn't installed. Keep the classroom
@@ -11559,6 +11579,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // the instructor, the developer and the coach itself all failed to notice
           // the capability had disappeared, and that misdiagnosis produced 3 issues
           // (#470 · #471 · #472).
+          if (seedFailure && !seedFailure.shared) this.showSdkSeedFailureToast(seedFailure.stage);
           assistantText = "";
           assistantCitations.length = 0;
           revealed = false;
@@ -12262,7 +12283,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // REQ-M45 — the install notice: shown as is, with its request ID, and without "다시 보내기".
     if (err instanceof SdkRequiredError) {
       if (err.requestId) this.lastRequestId = err.requestId;
-      void this.post({ type: "streamError", streamId, error: err.message, ...(err.requestId ? { requestId: err.requestId } : {}), retry: false });
+      void this.post({ type: "streamError", streamId, error: err.message, ...(err.requestId ? { requestId: err.requestId } : {}), retry: err.retry });
       return;
     }
     // REQ-M44 — the SDK's own error text ("Claude Code returned an error result: API Error: …") never reaches the
