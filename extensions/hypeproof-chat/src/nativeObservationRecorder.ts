@@ -7,6 +7,7 @@ import {
   type ObservationEvent,
 } from "./nativeObservationContract.ts";
 import { scrubSecrets } from "./shellPolicy.ts";
+import { fileRecordOf } from "./observationFileRecord.ts";
 
 /** Events one batch holds; `record` refuses the next one with observation_capacity. */
 export const OBSERVATION_EVENT_CAP = 500;
@@ -14,7 +15,7 @@ export const OBSERVATION_EVENT_CAP = 500;
 /** Longest text one event keeps; the rest is cut and the event is marked. */
 export const OBSERVATION_TEXT_LIMIT = 20000;
 
-const CUT_KEYS = ["original_length", "kept_length"] as const;
+const CUT_KEYS = ["original_length", "kept_length", "file_record"] as const;
 
 /** The batch without the cut markers: the shape the shared validator and the Service know. */
 export function withoutCutMarks<B extends { events: readonly object[] }>(batch: B): B {
@@ -38,13 +39,16 @@ export class NativeObservationRecorder {
   readonly missing: number[];
   private readonly toolRequests = new Set<string>();
   constructor(context: Omit<ObservationBatch, "events">, saved?: unknown) {
-    const marks = new Map<string, Record<string, number>>();
+    const marks = new Map<string, Record<string, unknown>>();
     const savedEvents = (saved as { events?: unknown } | null | undefined)?.events;
     if (Array.isArray(savedEvents))
       for (const e of savedEvents as Record<string, unknown>[]) {
         if (!e || typeof e.id !== "string") continue;
         const o = e.original_length, k = e.kept_length;
-        if (typeof o === "number" && typeof k === "number") marks.set(e.id, { original_length: o, kept_length: k });
+        const mark: Record<string, unknown> = {};
+        if (typeof o === "number" && typeof k === "number") Object.assign(mark, { original_length: o, kept_length: k });
+        if (fileRecordOf(e)) mark.file_record = e.file_record;
+        if (Object.keys(mark).length) marks.set(e.id, mark);
       }
     const checked = validateObservation(
       saved === undefined || saved === null ? { ...context, events: [] } : withoutCutMarks(saved as ObservationBatch),

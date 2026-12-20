@@ -145,7 +145,8 @@ const STORE_RUN_TASKS_KEY = 'hps.store.runTasks.v1';
 import { parseTaskAppearanceRequest } from './taskAppearance';
 import type { TaskWorkspaceExpected } from './taskWorkspaceContract';
 import { APPROVAL_PLACEHOLDER, approvalChoices, approvalMessage, approveArtifact } from "./artifactApproval.ts";
-import {NativeObservationRecorder, withoutCutMarks} from './nativeObservationRecorder';
+import {NativeObservationRecorder, OBSERVATION_TEXT_LIMIT, withoutCutMarks} from './nativeObservationRecorder';
+import {FILE_COPY_LIMIT_BYTES, artifactText, capturedRecord, omissionText, omittedRecord} from './observationFileRecord';
 import {OBSERVATION_FORMATS, validateFindings, validateObservation, asCapabilityModel, type ObservationBatch} from './nativeObservationContract';
 import {acceptSubmit, learningEventRequest, learningState, type CompletionItem} from './learningStateHelpers';
 import {FlowSession, flowErrorCode, flowLessonOf, flowNotice, learningTaskIdOf, runTaskFlowOn, runsTaskFlow, screenFlow, taskRecordIdOf, type FlowLesson, type FlowOutcome, type FlowSignal, type ShownFlow} from './taskFlowHelpers';
@@ -11091,14 +11092,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           else recordDefault();
         }
         if (a.kind==='tool_result' && !a.isError && observationFiles.has(a.id)) {
-          const file=observationFiles.get(a.id)!;
+          const file=observationFiles.get(a.id)!, toolId=a.id;
           observationCaptures.push((async()=>{
             try {
               if(!vscode.workspace.workspaceFolders?.length||!isInsideWorkspace(file))throw Error('artifact_outside_workspace');
               const stat=await fs.promises.stat(file);
-              if(stat.size>20000) {if(observation){observation.batch.incomplete=true;this.persistObservation(observation);}this.nativeObservationError='큰 파일은 관찰 사본에서 제외했습니다.';return;}
+              const name=path.relative(this.resolveCoachCwd() ?? vscode.workspace.workspaceFolders[0].uri.fsPath,file).split(path.sep).join('/');
+              // An omitted file leaves its own record (name, size, reason) and is not a gap in the round; its content is never read.
+              if(stat.size>FILE_COPY_LIMIT_BYTES) {const rec=omittedRecord(name,stat.size);recordObservation('tool_result',omissionText(rec),{tool_id:toolId,outcome:'success',file_record:rec} as never);return;}
               const bytes=await fs.promises.readFile(file);
-              recordObservation('artifact',path.basename(file)+'\n'+bytes.toString('utf8'),{sha256:createHash('sha256').update(bytes).digest('hex')});
+              recordObservation('artifact',artifactText(name,bytes.toString('utf8'),OBSERVATION_TEXT_LIMIT),{sha256:createHash('sha256').update(bytes).digest('hex'),file_record:capturedRecord(name,stat.size)} as never);
             }catch {if(observation){observation.batch.incomplete=true;this.persistObservation(observation);}this.nativeObservationError='산출물 사본을 확인하지 못했습니다.';}
           })());
         }
