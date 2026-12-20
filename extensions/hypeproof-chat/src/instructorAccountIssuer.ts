@@ -144,6 +144,17 @@ export async function removeAccountIssuer(secrets: SeatSecrets): Promise<boolean
   return removed;
 }
 
+/**
+ * #4936 (⑥ fix) — 학생 모드로 돌아가기 (ok path only): the account issuer leaves as before, and the manual open limit is
+ * cleared, so the next 강사 모드 열기 asks the Lab at once. The background renewal key is kept, and the Lab answers are
+ * unchanged. A refused return (rehearsal) never calls this.
+ */
+export async function leaveInstructorSeat(secrets: SeatSecrets): Promise<boolean> {
+  const removed = await removeAccountIssuer(secrets);
+  await secrets.delete(ACCOUNT_ISSUER_MANUAL_KEY);
+  return removed;
+}
+
 // Single flight, keyed by request kind and by whether the call is a renewal of a rejected token: a manual press never
 // receives a background result, and a rejected renewal never joins a plain timer request.
 const flights = new Map<string, Promise<InstructorIssuerOutcome>>();
@@ -151,7 +162,7 @@ const flights = new Map<string, Promise<InstructorIssuerOutcome>>();
 /**
  * Ask the Lab once for a one-day issuer with the account token, then store it unless a rehearsal return is held.
  * Concurrent calls of the same kind share one request. Each kind has its own 10-minute limit, counted before the request,
- * so a failed request also counts. `rejectedToken` is passed only by a renewal of a token the Service refused; the Lab
+ * so a failed request (no answer, timeout, 5xx, unreadable answer) does not count (#4936, chalk-po): its time is cleared. `rejectedToken` is passed only by a renewal of a token the Service refused; the Lab
  * then gets the SHA-256 of that token, never the token itself.
  */
 export function requestInstructorIssuer(
@@ -171,6 +182,9 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
   const now = (deps.now ?? Date.now)();
   const generation = returnGeneration;
   const key = kind === "manual" ? ACCOUNT_ISSUER_MANUAL_KEY : ACCOUNT_ISSUER_BACKGROUND_KEY;
+  // #4936 (chalk-po): a failed attempt (no answer, timeout, 5xx, unreadable answer) does not hold the 10-minute limit of its kind.
+  // A done, refused or 429 answer keeps the time stored before the request.
+  const failedAt = async (): Promise<InstructorIssuerOutcome> => { await deps.secrets.delete(key); return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE }; };
   const last = await readNumber(deps.secrets, key);
   if (last !== undefined && now - last < REQUEST_GAP_MS) return { kind: "limited", sentence: OPEN_LIMITED_SENTENCE };
 
@@ -193,7 +207,7 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
       ...(body !== undefined ? { body } : {}),
     });
   } catch {
-    return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
+    return failedAt();
   }
 
   type LabBody = { token?: unknown; exp?: unknown; error?: unknown; reason?: unknown } | null;
@@ -207,17 +221,17 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
   if (code === "too_many_templates") { await clearAccountIssuerRecord(deps.secrets); return { kind: "refused", sentence: OPEN_TOO_MANY_SENTENCE }; }
   if (res.status === 401) { await clearAccountIssuerRecord(deps.secrets); return { kind: "signedOut", sentence: OPEN_SESSION_ENDED_SENTENCE }; }
   if (res.status === 403) { await clearAccountIssuerRecord(deps.secrets); return { kind: "refused", sentence: OPEN_REFUSED_SENTENCE }; }
-  if (!res.ok) return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
+  if (!res.ok) return failedAt();
 
   if (!parsed || typeof parsed.token !== "string" || parsed.token === "" || typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp)) {
-    return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
+    return failedAt();
   }
   // A renewal of a rejected token that comes back unchanged is no renewal: nothing is stored, the records go, the renewal stops.
   // Any other request that gets the held token back (a manual press on a valid issuer) is a normal success.
   const current = await deps.secrets.get(ISSUER_TOKEN_KEY);
   if (rejectedToken !== undefined && current !== undefined && current === parsed.token) {
     await clearAccountIssuerRecord(deps.secrets);
-    return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
+    return failedAt();
   }
 
   if (generation !== returnGeneration) return { kind: "cancelled" };

@@ -52,7 +52,7 @@ import { runReportProblemCommand } from "./reportProblem";
 import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
-import { OPEN_DONE_SENTENCE, cancelPendingAccountIssuer, clearAccountIssuerRecord, removeAccountIssuer, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
+import { OPEN_DONE_SENTENCE, cancelPendingAccountIssuer, clearAccountIssuerRecord, leaveInstructorSeat, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
 import { RETURN_TO_LEARNER_SENTENCE, readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerBlocked, seatAccountStatus, type SeatAccountStatus } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
@@ -563,7 +563,8 @@ export async function activate(context: vscode.ExtensionContext) {
     if (blocked) { void vscode.window.showInformationMessage(blocked); return { ok: false, reason: "rehearsal" }; }
     // A silent renewal still in flight stores nothing after this point (cancelPendingAccountIssuer).
     cancelPendingAccountIssuer();
-    await removeAccountIssuer(context.secrets);
+    // #4936 (⑥): the manual open limit goes with the issuer, so the next open may ask the Lab at once (ok path only).
+    await leaveInstructorSeat(context.secrets);
     await writeSeatChoice(context.globalState, "learner", accounts?.view().account?.id);
     await provider.refreshConfig();
     void vscode.window.showInformationMessage(RETURN_TO_LEARNER_SENTENCE);
