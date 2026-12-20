@@ -185,6 +185,9 @@ await t("S7 wiring: the band shows the seat and a 학생 모드로 돌아가기 
   assert.match(band, /data-testid="instructor-seat"/);
   assert.match(band, /const returnToLearner = \(\) => postToHost\(\{ type: 'returnToLearnerSeat' \}\);/);
   assert.match(band, /<button type="button" className="hps-instructor-return" data-testid="return-to-learner" onClick=\{returnToLearner\}>학생 모드로 돌아가기<\/button>/);
+  // The … menu's item is the second live return control (instructor-notice-return.test.tsx clicks both).
+  assert.match(band, /<HeaderActions personal>\s*<button type="button" onClick=\{returnToLearner\}>학생 모드로 돌아가기<\/button>\s*<\/HeaderActions>/, "the … menu item posts returnToLearnerSeat");
+  assert.equal((band.match(/onClick=\{returnToLearner\}/g) ?? []).length, 2, "the band button and the … menu item both call returnToLearner");
   const panel = readFileSync(`${process.cwd()}/webview-ui/src/InstructorChatPanel.tsx`, "utf8");
   assert.doesNotMatch(panel, /onReturnToLearner|data-testid="return-to-learner"/, "no second, unreachable return button");
   const app = readFileSync(`${process.cwd()}/webview-ui/src/App.tsx`, "utf8");
