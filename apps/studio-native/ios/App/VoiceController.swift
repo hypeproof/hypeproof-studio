@@ -40,6 +40,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     @Published private(set) var status = ""
     @Published private(set) var canReplayOwnVoice = false
     @Published private(set) var timeline = VoiceTimeline()
+    private var recognitionDraft = VoiceRecognitionDraft(existingText: "")
     private var captureObserved = false
     private var reviewEnabled = false
     private var reviewCapture: VoiceReviewCapture?
@@ -79,6 +80,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     /// How long a reply waits for the voice inventory before it gives up on speech.
     nonisolated static let voiceInventoryLimit: Duration = .seconds(10)
 #if DEBUG
+    private var fixtureDictationAttempt = 0
     private var fixtureSpeech: Task<Void, Never>?
     private var fixtureEndpointTime: Double?
     private var fixtureUtterance: AVSpeechUtterance?
@@ -110,7 +112,8 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     }
     override init() { super.init(); speaker.delegate = self; engine.attach(player) }
 
-    func start(projectID: String, mode: VoiceTurn.Mode, reviewRecording: Bool = false,
+    /// Transcript updates contain the complete draft; final receives only this capture's words.
+    func start(projectID: String, mode: VoiceTurn.Mode, existingDraft: String = "", reviewRecording: Bool = false,
                nextTurn: (() -> Void)? = nil,
                transcript: @escaping (String) -> Void,
                final: @escaping (String, VoiceTurn.Mode) -> Bool) {
@@ -119,6 +122,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         fixturePriorToken = turn.token
 #endif
         stop(reason: .restart); self.transcript = transcript; self.final = final; reviewEnabled = reviewRecording
+        recognitionDraft = VoiceRecognitionDraft(existingText: existingDraft)
         emptyCaptureRetries = retries
         self.nextTurn = mode == .conversation ? nextTurn : nil
         let token = turn.start(projectID: projectID, mode: mode)
@@ -198,6 +202,24 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
             guard turn.advance(token, from: [.authorizing], to: .listening) else { return }
             record(.syntheticCaptureStarted)
             let input = newInput()
+            if NativeJourneyFixture.dictationFailure {
+                fixtureDictationAttempt += 1
+                fixtureEndpointTime = ProcessInfo.processInfo.systemUptime
+                endpoint = VoiceEndpoint(now: endpointNow)
+                watchEndpoint(token)
+                if fixtureDictationAttempt == 3 {
+                    receiveRecognition("분수가 궁금해요", isFinal: false, failed: false, token: token, input: input)
+                }
+                if let prior = fixturePriorInput {
+                    // Both fences matter: old turn with current request, and old
+                    // request with current turn. Neither may end or edit this retry.
+                    receiveRecognition("이전 시도의 늦은 결과", isFinal: true, failed: false, token: prior.turn, input: input)
+                    receiveRecognition(nil, isFinal: false, failed: true, token: prior.turn, input: input)
+                    receiveRecognition("이전 요청의 늦은 결과", isFinal: true, failed: false, token: token, input: prior.input)
+                    receiveRecognition(nil, isFinal: false, failed: true, token: token, input: prior.input)
+                }
+                return
+            }
             fixtureSpeech = NativeJourneyFixture.speech(deliver: { [weak self] text, isFinal in
                 self?.receiveTranscript(text, isFinal: isFinal, token: token, input: input)
             }, prepareEndpoint: { [weak self] held in
@@ -220,7 +242,9 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
 #endif
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ko-KR")),
               recognizer.supportsOnDeviceRecognition, recognizer.isAvailable else {
-            fail("이 기기에서 한국어 음성 인식을 사용할 수 없어요. 글로 계속할 수 있어요."); return
+            if isMacRecognitionEnvironment { failRecognition() }
+            else { fail("이 기기에서 한국어 음성 인식을 사용할 수 없어요. 글로 계속할 수 있어요.") }
+            return
         }
         do {
             let audio = AVAudioSession.sharedInstance()
@@ -314,11 +338,28 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     }
     /// One recognition task callback. Only the current request of the current turn is heard.
     func receiveRecognition(_ text: String?, isFinal: Bool, failed: Bool, token: UUID, input: UUID) {
-        if let text { receiveTranscript(text, isFinal: isFinal, token: token, input: input) }
-        guard failed, !isFinal, turn.token == token, inputToken == input,
+        // An error may accompany an empty final. Keep useful words, but do not
+        // complete/send a failed result before applying its failure guidance.
+        if let text { receiveTranscript(text, isFinal: isFinal && !failed, token: token, input: input) }
+        guard failed, turn.token == token, inputToken == input,
               [.listening, .finalizing, .speaking].contains(turn.phase) else { return }
         if turn.phase == .speaking { interruptionInputFailed(token); return }
-        fail("음성 인식이 멈췄어요. 인식한 글은 입력창에 남겨 두었어요.")
+        failRecognition()
+    }
+    private var isMacRecognitionEnvironment: Bool {
+#if DEBUG
+        if NativeJourneyFixture.dictationFailure { return true }
+#endif
+#if targetEnvironment(macCatalyst)
+        return true
+#else
+        return ProcessInfo.processInfo.isiOSAppOnMac
+#endif
+    }
+    private func failRecognition() {
+        // Evaluate before stop clears the attempt and invalidates its callbacks.
+        let message = recognitionDraft.failureMessage(isMac: isMacRecognitionEnvironment)
+        fail(message)
     }
     private var endpointNow: Double {
 #if DEBUG
@@ -345,7 +386,8 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         let words = endpoint?.transcript ?? ""
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             emptyCaptureRetries = 0
-            transcript(words)
+            recognitionDraft.recognized(words)
+            transcript(recognitionDraft.text)
         } else {
             record(words.isEmpty ? .emptyRecognition : .partialRetained)
         }
@@ -750,7 +792,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
     func stop(reason: VoiceTimeline.Event = .stopped) {
         record(reason)
         turn.stop(); timeout?.cancel(); timeout = nil; endpointTask?.cancel(); endpointTask = nil
-        endpoint = nil; emptyCaptureRetries = 0; nextTurn = nil; authorizedToken = nil
+        endpoint = nil; recognitionDraft = VoiceRecognitionDraft(existingText: ""); emptyCaptureRetries = 0; nextTurn = nil; authorizedToken = nil
 #if DEBUG
         fixtureSpeech?.cancel(); fixtureSpeech = nil; fixtureEndpointTime = nil
 #endif
@@ -835,6 +877,22 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         }
     }
 #if DEBUG
+    /// External recognition callbacks only: screen updates, failure copy, stop and
+    /// retry all run through the same controller path as SFSpeechRecognizer.
+    func deliverFixtureDictationResult() {
+        guard NativeJourneyFixture.dictationFailure, let input = inputToken,
+              turn.phase == .listening else { return }
+        let token = turn.token
+        if fixtureDictationAttempt != 2 {
+            let text = fixtureDictationAttempt == 1 ? "" : " \n "
+            receiveRecognition(text, isFinal: fixtureDictationAttempt == 3, failed: true, token: token, input: input)
+            // Recognition cancellation can still yield callbacks after failure/stop.
+            receiveRecognition("멈춘 뒤의 늦은 결과", isFinal: true, failed: false, token: token, input: input)
+            receiveRecognition(nil, isFinal: false, failed: true, token: token, input: input)
+        } else {
+            receiveRecognition("분수가 궁금해요", isFinal: true, failed: false, token: token, input: input)
+        }
+    }
     /// External events for the journeys; each goes through the real entry points above.
     /// Synthesis EOF with no PCM scheduled, through the synthesizer's own PCM callback.
     func deliverFixtureSynthesisEOF() {

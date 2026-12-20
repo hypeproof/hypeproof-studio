@@ -36,6 +36,34 @@ public enum KoreanVoiceSelection {
     }
 }
 
+/// One capture's composer state. Existing text never counts as recognition,
+/// and an empty callback cannot retract useful words from this attempt.
+public struct VoiceRecognitionDraft: Equatable, Sendable {
+    private let existingText: String
+    private var preservedTranscript = ""
+    public init(existingText: String) { self.existingText = existingText }
+    public var text: String {
+        guard !preservedTranscript.isEmpty else { return existingText }
+        return existingText.isEmpty ? preservedTranscript : existingText + "\n" + preservedTranscript
+    }
+    public mutating func recognized(_ value: String) {
+        let words = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !words.isEmpty { preservedTranscript = words }
+    }
+    /// macOS exposes no reliable Dictation-enabled check to this app. Suggest a
+    /// settings check rather than claiming to know why recognition failed.
+    public func failureMessage(isMac: Bool) -> String {
+        var message = "음성 인식이 멈췄어요. "
+        message += isMac
+            ? "시스템 설정 > 키보드 > 받아쓰기에서 받아쓰기가 켜져 있는지 확인하고, 꺼져 있다면 켠 뒤 다시 시도해 주세요."
+            : "다시 시도하거나 글로 계속해 주세요."
+        if !preservedTranscript.isEmpty {
+            message += " 인식한 글은 입력창에 남겨 두었어요."
+        }
+        return message
+    }
+}
+
 /// Client interaction state only. Question selection remains Service-owned.
 public struct VoiceTurn: Equatable, Sendable {
     public enum Mode: Equatable, Sendable { case dictation, conversation }
