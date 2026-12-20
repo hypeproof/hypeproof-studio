@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { InstructorModeManager, parseWhoamiCohorts } from "../src/instructorMode.ts";
+import { returnToLearnerSteps, RETURN_TO_LEARNER_SENTENCE, RETURN_BLOCKED_REHEARSAL_SENTENCE } from "../src/instructorSeatChoice.ts";
+import { REHEARSAL_RETURN_KEY } from "../src/rehearsalSeat.ts";
 
 let failed = 0;
 async function t(name, fn) {
@@ -36,11 +38,25 @@ await t("the webview draws the band only with the return flag and a label (no fi
 });
 
 console.log("=== command result ===");
-await t("the return command answers { ok: true } or { ok: false, reason: 'rehearsal' }, and keeps Studio's sentences", () => {
-  assert.match(extension, /async \(\): Promise<\{ ok: boolean; reason\?: string \}> => \{/);
-  assert.match(extension, /return \{ ok: false, reason: "rehearsal" \};/);
-  assert.match(extension, /return \{ ok: true \};/);
-  assert.match(extension, /showInformationMessage\(RETURN_TO_LEARNER_SENTENCE\)/);
+// #4966 — the steps moved to returnToLearnerSteps; the answers and the sentences are measured by calling it.
+await t("the return command answers { ok: true } or { ok: false, reason: 'rehearsal' }, and keeps Studio's sentences", async () => {
+  assert.match(extension, /const returnToLearnerSeat = async \(\): Promise<ReturnToLearnerResult> => \{/);
+  assert.match(extension, /const result = await returnToLearnerSteps\(\{/);
+  assert.match(extension, /notify: \(sentence\) => \{ void vscode\.window\.showInformationMessage\(sentence\); \},/);
+  const run = async (held) => {
+    const m = new Map(held ? [[REHEARSAL_RETURN_KEY, "held"]] : []);
+    const notices = [];
+    const result = await returnToLearnerSteps({
+      secrets: { get: async (k) => m.get(k), store: async (k, v) => { m.set(k, v); }, delete: async (k) => { m.delete(k); } },
+      memento: { get: () => undefined, update: async () => undefined },
+      accountId: () => "account-1",
+      refresh: async () => undefined,
+      notify: (s) => notices.push(s),
+    });
+    return { result, notices };
+  };
+  assert.deepEqual(await run(false), { result: { ok: true }, notices: [RETURN_TO_LEARNER_SENTENCE] });
+  assert.deepEqual(await run(true), { result: { ok: false, reason: "rehearsal" }, notices: [RETURN_BLOCKED_REHEARSAL_SENTENCE] });
 });
 
 console.log("=== whoami cohorts ===");

@@ -4,9 +4,9 @@
 // signs out. Pure: no vscode import. The host passes the memento (globalState) and the secret store.
 import type { WhoamiStatus } from "./instructorMode.ts";
 import { decideMode, type PanelMode, type StudentProfileStatus } from "./modeDecision.ts";
-import { removeAccountIssuer, cancelPendingAccountIssuer, seatAccountStatus, dropMismatchedAccountIssuer, type SeatAccountStatus } from "./instructorAccountIssuer.ts";
+import { removeAccountIssuer, cancelPendingAccountIssuer, leaveInstructorSeat, seatAccountStatus, dropMismatchedAccountIssuer, OPEN_RATE_SENTENCE, type InstructorIssuerOutcome, type SeatAccountStatus } from "./instructorAccountIssuer.ts";
 export { seatAccountStatus, type SeatAccountStatus };
-import type { SeatSecrets } from "./rehearsalSeat.ts";
+import { returnHeld, type SeatSecrets } from "./rehearsalSeat.ts";
 
 export const SEAT_CHOICE_KEY = "hypeproofChat.instructorSeatChoice.v1";
 /** The account id the last seen account state had (null when signed out). Read to detect a change. */
@@ -94,6 +94,67 @@ export function instructorOpenVerdict(input: { whoami: WhoamiStatus; chalkActive
   if (input.whoami !== "ok") return { ok: false, sentence: OPEN_WHOAMI_UNKNOWN_SENTENCE };
   if (!input.chalkActive) return { ok: false, sentence: OPEN_CHALK_SENTENCE };
   return { ok: true };
+}
+
+export type ReturnToLearnerResult = { ok: true } | { ok: false; reason: "rehearsal" };
+
+export interface ReturnToLearnerDeps {
+  secrets: SeatSecrets;
+  memento: ChoiceMemento;
+  /** The signed-in account id, read when the learner choice is written. */
+  accountId(): string | undefined;
+  refresh(): Promise<void>;
+  notify(sentence: string): void;
+}
+
+/**
+ * #4966 — the steps of 학생 모드로 돌아가기 (the hypeproof-chat.returnToLearnerSeat command). A held rehearsal return
+ * refuses first and touches no key. Otherwise: a silent renewal in flight stores nothing after this point, the issuer
+ * and the manual open limit go (#4936 ⑥; the background renewal time stays), the choice becomes learner, the panel
+ * refreshes and one notice is shown.
+ */
+export async function returnToLearnerSteps(deps: ReturnToLearnerDeps): Promise<ReturnToLearnerResult> {
+  const blocked = returnToLearnerBlocked(await returnHeld(deps.secrets));
+  if (blocked) { deps.notify(blocked); return { ok: false, reason: "rehearsal" }; }
+  cancelPendingAccountIssuer();
+  await leaveInstructorSeat(deps.secrets);
+  await writeSeatChoice(deps.memento, "learner", deps.accountId());
+  await deps.refresh();
+  deps.notify(RETURN_TO_LEARNER_SENTENCE);
+  return { ok: true };
+}
+
+/**
+ * #4966 — one line per seat event for the diagnostic channel (facts only). Only fixed words and an ISO time are written:
+ * never a sentence, token, hash, account id, email, cohort or path, whatever else the outcome object carries.
+ */
+export type SeatOpenLogOutcome = "issued" | "limited" | "rate" | "refused" | "failed" | "cancelled" | "held" | "signedOut";
+export function seatOpenLogOutcome(outcome: InstructorIssuerOutcome): SeatOpenLogOutcome {
+  switch (outcome.kind) {
+    case "limited": return outcome.sentence === OPEN_RATE_SENTENCE ? "rate" : "limited";
+    case "issued": case "refused": case "failed": case "cancelled": case "held": case "signedOut": return outcome.kind;
+    default: return "failed";
+  }
+}
+export function openVerdictLogWord(verdict: InstructorOpenVerdict | undefined): string {
+  if (!verdict) return "-";
+  if (verdict.ok) return "ok";
+  switch (verdict.sentence) {
+    case OPEN_WHOAMI_REJECTED_SENTENCE: return "whoami-rejected";
+    case OPEN_WHOAMI_UNREACHABLE_SENTENCE: return "whoami-unreachable";
+    case OPEN_WHOAMI_UNKNOWN_SENTENCE: return "whoami-unknown";
+    case OPEN_CHALK_SENTENCE: return "chalk-inactive";
+    default: return "other";
+  }
+}
+const isoAt = (at: number): string => new Date(at).toISOString();
+/** `verdict` is given only for an issued outcome (the whoami and Chalk check after the issue). */
+export function seatOpenLogLine(input: { at: number; outcome: InstructorIssuerOutcome; verdict?: InstructorOpenVerdict }): string {
+  const verdict = input.outcome.kind === "issued" ? openVerdictLogWord(input.verdict) : "-";
+  return `[instructor-seat] open at=${isoAt(input.at)} outcome=${seatOpenLogOutcome(input.outcome)} verdict=${verdict}`;
+}
+export function seatReturnLogLine(input: { at: number; result: ReturnToLearnerResult }): string {
+  return `[instructor-seat] return at=${isoAt(input.at)} result=${input.result.ok ? "ok" : "rehearsal"}`;
 }
 
 /**

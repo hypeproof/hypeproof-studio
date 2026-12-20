@@ -1,9 +1,8 @@
 // #4936 (⑥ fix) — 학생 모드로 돌아가기 (ok) clears the manual open limit, so the next 강사 모드 열기 asks the Lab at once.
 // The fake Lab and the fake SecretStorage are the ones this issuer file's smoke test uses in shape. Background renewal
-// timing and the Lab's 429 answer keep their behaviour. A refused return (rehearsal) never reaches the clear (checked in
-// the command source below).
+// timing and the Lab's 429 answer keep their behaviour. A refused return (rehearsal) never reaches the clear: measured
+// by behaviour in test/instructor-seat-return-steps.smoke.mjs (#4966, it replaced the source-order check T4 here).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import * as issuer from "../src/instructorAccountIssuer.ts";
 const { ACCOUNT_ISSUER_BACKGROUND_KEY, ACCOUNT_ISSUER_MANUAL_KEY, OPEN_LIMITED_SENTENCE, OPEN_RATE_SENTENCE, REQUEST_GAP_MS } = issuer;
 
@@ -196,18 +195,6 @@ await t("T8 a failed background renewal keeps its 10 minutes: the next backgroun
 
 await t("the gap constant is still ten minutes", () => {
   assert.equal(REQUEST_GAP_MS, 10 * 60 * 1000);
-});
-
-console.log("=== T4: a refused return (rehearsal) does not clear the limit ===");
-await t("T4 the command clears only on the ok path, after the rehearsal refusal returns", () => {
-  const ext = readFileSync(new URL("../src/extension.ts", import.meta.url), "utf8");
-  const body = ext.slice(ext.indexOf("const returnToLearnerSeat"), ext.indexOf("context.subscriptions.push(vscode.commands.registerCommand(\"hypeproof-chat.openInstructorMode\""));
-  const refusal = body.indexOf('return { ok: false, reason: "rehearsal" }');
-  const clear = body.indexOf("await leaveInstructorSeat(context.secrets)");
-  assert.ok(refusal > 0 && clear > 0, "both the refusal and the clear are in the command");
-  assert.ok(refusal < clear, "the refusal returns before the clear");
-  assert.equal((ext.match(/leaveInstructorSeat\(/g) ?? []).length, 1, "one call in the command");
-  assert.match(ext, /import \{[^}]*\bleaveInstructorSeat\b[^}]*\} from "\.\/instructorAccountIssuer"/, "imported from the issuer module");
 });
 
 if (failed) {
