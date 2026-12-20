@@ -126,7 +126,7 @@ struct StudioHome: View {
                                 .focused($composerFocused)
                                 .disabled(voice.isCapturing)
                             Button { leaveComposer(); model.saveThought() } label: { Text("기록만 저장").font(.callout).padding(6) }.buttonStyle(.borderedProminent).foregroundStyle(Color(uiColor: .systemBackground))
-                                .accessibilityLabel("생각 기록하기").accessibilityIdentifier("sendThought")
+                                .accessibilityIdentifier("sendThought")
                                 .disabled(voice.isCapturing || model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.readOnly)
                         }
                         Text("이 기록은 이 기기에 보관돼요. 계정 대화는 ‘대화로 돌아가기’에서 이어갈 수 있어요.").font(.caption2).foregroundStyle(.secondary)
