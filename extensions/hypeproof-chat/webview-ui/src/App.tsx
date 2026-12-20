@@ -865,7 +865,6 @@ export function App() {
           config={state.config}
           messages={messages}
           trimBoundaryId={trimBoundaryId}
-          onReturnToLearner={() => postToHost({ type: "returnToLearnerSeat" })}
           pageNotice={state.pageNotice}
           aiNotice={state.aiNotice}
           stopNotice={state.stopNotice}
