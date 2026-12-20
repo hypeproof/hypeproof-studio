@@ -22,6 +22,9 @@ The default state directory is outside the repo under
 Its `user-data`, `extensions`, `workspace`, logs and app backups are separate.
 Use the launcher; opening the `.app` directly in Finder uses a different default
 profile and does not receive the launcher's settings or isolated token path.
+The Dev app's version is the extension `package.json` value, so the signed-out start
+page's free start is refused as an unsupported version; review free start in a release
+or rc build. Every `run` prints a `NOTE:` line about this (#4957).
 
 ### Windows
 

@@ -788,6 +788,11 @@ def main():
                 previous = current
             time.sleep(1)
     else:
+        if args.action == 'run':
+            # The free-start card compares the app version with the Service minimum (#4957).
+            print('NOTE: the Dev app version is the extension package.json value, so the signed-out '
+                  'free start is refused as an unsupported version; review free start in a release or rc build.',
+                  flush=True)
         local_runtime = None
         if args.provider != 'service':
             if args.service != 'local':

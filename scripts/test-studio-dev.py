@@ -471,6 +471,19 @@ class DevLauncherTests(unittest.TestCase):
             self.assertIn('reload', kit[0])
             self.assertIn('sign in again', kit[0])
 
+    def test_run_notes_free_start_version_once(self):
+        # #4957: the Dev app's version is the extension package.json value, so the signed-out
+        # free start is refused as an unsupported version. Every run says so, once.
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ['studio-dev.py', 'run', '--provider', 'service', '--state-dir', str(Path(tmp)/'state')]
+            with patch.object(dev.platform,'system',return_value='Darwin'),patch.object(dev.platform,'machine',return_value='arm64'),patch.object(dev,'prepare'),patch.object(dev,'launch') as launch,patch.object(dev.sys,'argv',argv),patch.object(dev.sys,'stdout',new_callable=io.StringIO) as stdout:
+                dev.main()
+            launch.assert_called_once()
+            notes = [line for line in stdout.getvalue().splitlines() if line.startswith('NOTE:') and 'free start' in line]
+            self.assertEqual(len(notes), 1)
+            self.assertIn('package.json', notes[0])
+            self.assertIn('release or rc build', notes[0])
+
     def prepared_fixture(self, root):
         repo = root/'repo'; base = root/'installed'; state = root/'state'; state.mkdir()
         source = repo/'extensions/hypeproof-chat'; source.mkdir(parents=True)
