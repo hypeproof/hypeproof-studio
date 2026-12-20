@@ -30,7 +30,8 @@ config.profile = { ...config.profile, display_name: '예시 수업', lesson: {
 const assets = await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bundle: true, write: false, outdir: 'out', loader: { '.svg': 'dataurl' }, logLevel: 'silent' });
 const css = assets.outputFiles.find((f) => f.path.endsWith('.css')).text;
 const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';
-window.mount=()=>createRoot(document.getElementById('root')).render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={${JSON.stringify(config)}} messages={[]}/>);`, resolveDir: root + '/webview-ui', loader: 'tsx' }, bundle: true, write: false, outdir: 'fixture-assets', format: 'iife', platform: 'browser', loader: { '.svg': 'dataurl' }, logLevel: 'silent' })).outputFiles.find((f) => f.path.endsWith('.js')).text;
+const root=createRoot(document.getElementById('root'));window.unmount=()=>root.unmount();
+window.mount=()=>root.render(<ChatPanel {...${JSON.stringify(data)}} {...{${callbacks}}} config={${JSON.stringify(config)}} messages={[]}/>);`, resolveDir: root + '/webview-ui', loader: 'tsx' }, bundle: true, write: false, outdir: 'fixture-assets', format: 'iife', platform: 'browser', loader: { '.svg': 'dataurl' }, logLevel: 'silent' })).outputFiles.find((f) => f.path.endsWith('.js')).text;
 
 const DONE = 'button.hps-lesson-done';
 const SAVE = '[data-surface="criterion_form"] button[type="submit"]';
@@ -189,13 +190,16 @@ async function hostWork(text, savedAt = 1) {
 async function open(sc, width) {
   const vars = Object.entries(sc.theme).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
   const dark = ['dark', 'hcDark'].includes(sc.theme.kind);
+  await browser.evaluate('window.unmount?.()');
   await browser.load(`<html lang="ko" style="${vars}"><head><style>${css}</style><style>html,body,#root{height:100%}</style><style id="before-fix">${baselineCSS}</style></head><body class="${KIND_CLASS[sc.theme.kind]}"><div id="root"></div><script>document.getElementById('before-fix').disabled=true;window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState:()=>{}});</script><script>${js}</script></body></html>`, { width, height: 800, dark, forcedColors: !!sc.forced });
   await browser.evaluate('mount()');
   await waitFor(`document.querySelector('[data-step-id="criterion"]') && posted.some(m=>m.type==='lessonFocus')`, 'classroom lesson');
   await click('[data-step-id="criterion"]');
   await waitFor(`posted.some(m=>m.type==='lessonFocus' && m.stepId==='criterion') && document.querySelector(${JSON.stringify(FIELD)})`, 'selected criterion step');
   const toggle = '[data-block-card] [data-block-toggle][aria-expanded="false"]';
-  if (await browser.evaluate(`!!document.querySelector(${JSON.stringify(toggle)})`)) await click(toggle);
+  await waitFor(`document.querySelector(${JSON.stringify(toggle)})`, 'closed material card');
+  await click(toggle);
+  await waitFor("document.querySelector('[data-block-toggle][aria-expanded=\"true\"]')", 'expanded material card');
   await waitFor(`document.querySelector(${JSON.stringify(SAVE)}).getBoundingClientRect().height>0`, 'open material card');
   await moveAway();
   assert.equal(await browser.evaluate("matchMedia('(forced-colors:active)').matches"), !!sc.forced);
@@ -206,6 +210,8 @@ function readable(m, where) {
 }
 function readableStates(states, where) {
   for (const [state, m] of Object.entries(states)) readable(m, `${where} ${state}`);
+  assert.equal(states.hover.background, states.rest.background, `${where}: hover retains the base fill`);
+  assert.equal(states.pressed.background, states.rest.background, `${where}: pressed retains the base fill`);
   assert.notDeepEqual(states.hover.bg, states.rest.bg, `${where}: hover layer must paint`);
   assert.notDeepEqual(states.pressed.bg, states.hover.bg, `${where}: pressed layer must differ from hover`);
 }
