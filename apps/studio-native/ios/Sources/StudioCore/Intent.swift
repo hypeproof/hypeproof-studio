@@ -32,7 +32,10 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     }
     public var summary: String { revisions.last?.text ?? (!draft.isEmpty ? "작성 중 · " + draft : reflectionSummary) }
     public func matches(_ search: String) -> Bool {
-        search.isEmpty || ([title, summary] + Array((reflection ?? [:]).values)).contains { $0.localizedCaseInsensitiveContains(search) }
+        search.isEmpty
+            || ([title, summary] + Array((reflection ?? [:]).values)).contains { $0.localizedCaseInsensitiveContains(search) }
+            || messages.contains { $0.content.localizedCaseInsensitiveContains(search) }
+            || revisions.contains { $0.text.localizedCaseInsensitiveContains(search) }
     }
     public mutating func append(_ text: String) throws {
         let value = try Self.checked(text)
