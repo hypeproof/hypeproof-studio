@@ -11546,7 +11546,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         } catch (err) {
           if (!(err instanceof SdkUnavailableError)) throw err;
           // D8: a store run never falls back to the proxy route, whatever the seat would otherwise do.
-          if (this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) throw new Error(STORE_RUN_NEEDS_SERVICE);
+          // An accepted download that failed is this turn's one notice instead: it says why, and resending can help.
+          if (this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) {
+            if (seedFailure && !ctrl.signal.aborted) throw new SdkRequiredError(sdkSeedFailureNotice(seedFailure.stage), undefined, true);
+            throw new Error(STORE_RUN_NEEDS_SERVICE);
+          }
           // REQ-M45 — an SDK-only seat (native trial, pass) or a picked pass is refused on the proxy
           // route by the Service, so it never falls back: every branch shows the same install notice
           // and the raw English reason goes to the developer log only. Classroom seats keep the

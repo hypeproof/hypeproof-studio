@@ -10,6 +10,7 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import { SDK_MISSING_NOTICE, SDK_INSTALL_PAGE } from '../src/sdkRequiredHelpers.ts';
 import { sdkSeedPlatformKey } from '../src/sdkSeedHelpers.ts';
+import { STORE_RUN_NEEDS_SERVICE } from '../src/skillStore.ts';
 
 const require = createRequire(import.meta.url), extension = fileURLToPath(new URL('..', import.meta.url));
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -32,7 +33,7 @@ const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from
 
 const baseProfile = { profile_id: 'adult-test', tools: { web_search: true }, coach_runtime: 'agent-sdk', sdk_tools: { read: true, write: true, browser: true }, ux: { coach: { naming_mode: 'fixed', fallback_name: '코치' } } };
 
-function fixture({ activity_kind = 'trial', choice = '내려받기', fetchResult }) {
+function fixture({ activity_kind = 'trial', choice = '내려받기', fetchResult, storeRun = false }) {
   const resolvedProfile = { ...copy(baseProfile), activity_kind };
   const posts = [], history = [], calls = { sdk: 0, proxy: 0, fetch: 0, modal: 0 }, toasts = [];
   const runtime = {
@@ -67,12 +68,19 @@ function fixture({ activity_kind = 'trial', choice = '내려받기', fetchResult
     resolveCoachCwd: () => undefined, crSdkResults: { reset() {}, onToolUse() {}, onToolResult() {} }, liveServer: { currentUrl: () => undefined },
     buildBrowserMcpHost: () => ({}), saveAgentMdIfPresent: async () => {}, observationWrites: Promise.resolve(), sitePublisher: () => ({ available: () => false }),
   });
+  if (storeRun) {
+    // The open task runs a store skill: the real storeRunFor reads it from the saved task bindings.
+    const runs = { 'task-store': `ski_${'a'.repeat(32)}@1` };
+    context.globalState = { get: key => key === 'hps.store.runTasks.v1' ? runs : undefined, update: async () => {} };
+    h.currentTaskStore = () => ({ getView: () => ({ activeTaskId: 'task-store', tasks: [] }) });
+  }
   const f = { h, posts, calls, toasts };
   return f;
 }
 
 let seq = 0;
-const send = f => f.h.handleMessage({ type: 'sendMessage', text: '페이지 만들어 줘', history: [], toolMode: 'auto', userMessageId: `u-${++seq}` });
+// With a task open, the webview stamps the open task on the message as it does on screen.
+const send = f => f.h.handleMessage({ type: 'sendMessage', text: '페이지 만들어 줘', history: [], toolMode: 'auto', userMessageId: `u-${++seq}`, ...(f.h.currentTaskStore?.() ? { taskId: f.h.currentTaskStore().getView().activeTaskId } : {}) });
 const errors = f => f.posts.filter(e => e.type === 'streamError');
 const fail = stage => () => ({ ok: false, stage, reason: `synthetic ${stage} failure` });
 
@@ -193,6 +201,52 @@ test('test_tc_0889_classroom_web_search_turn_declined_keeps_the_classroom_sdk_co
   assert.equal(list.length, 1);
   assert.equal(list[0].error.includes(NETWORK_LINE), false);
   assert.notEqual(list[0].retry, true);
+});
+
+// Scenario review:34114:REQ-0886:1
+test('test_tc_0886_store_run_turn_download_failure_shows_one_resendable_notice_and_no_toast', { skip: !supported }, async () => {
+  const f = fixture({ fetchResult: fail('download'), storeRun: true });
+  await send(f);
+  assert.equal(f.calls.modal, 1, JSON.stringify(f.posts).slice(0, 1500));assert.equal(f.calls.fetch, 1); assert.equal(f.calls.proxy, 0);
+  assert.deepEqual(f.toasts, [], 'no warning toast');
+  const list = errors(f);
+  assert.equal(list.length, 1, 'one notice');
+  assert.ok(list[0].error.includes(NETWORK_LINE), list[0].error);
+  assert.equal(list[0].error.includes(STORE_RUN_NEEDS_SERVICE), false);
+  assert.equal(count(list[0].error, SDK_INSTALL_PAGE), 1);
+  assert.equal(list[0].retry, true);
+});
+
+// Scenario review:34114:REQ-0887:1
+test('test_tc_0887_store_run_turn_verify_failure_says_checksum_mismatch_only', { skip: !supported }, async () => {
+  const f = fixture({ fetchResult: fail('verify'), storeRun: true });
+  await send(f);
+  assert.equal(f.calls.fetch, 1); assert.equal(f.calls.proxy, 0);
+  assert.deepEqual(f.toasts, []);
+  const list = errors(f);
+  assert.equal(list.length, 1);
+  assert.ok(list[0].error.includes(VERIFY_LINE), list[0].error);
+  assert.equal(list[0].error.includes('인터넷'), false);
+  assert.equal(count(list[0].error, SDK_INSTALL_PAGE), 1);
+  assert.equal(list[0].retry, true);
+});
+
+test('test_tc_0889_store_run_turn_declined_keeps_the_store_service_notice_without_retry', { skip: !supported }, async () => {
+  const f = fixture({ choice: '취소', fetchResult: fail('download'), storeRun: true });
+  await send(f);
+  assert.equal(f.calls.fetch, 0); assert.equal(f.calls.proxy, 0);
+  assert.deepEqual(f.toasts, []);
+  const list = errors(f);
+  assert.equal(list.length, 1);
+  assert.ok(list[0].error.includes(STORE_RUN_NEEDS_SERVICE), list[0].error);
+  assert.notEqual(list[0].retry, true);
+});
+
+test('test_tc_0890_store_run_turn_stopped_during_the_download_shows_no_failure_and_no_toast', { skip: !supported }, async () => {
+  const f = fixture({ storeRun: true, fetchResult: (_args, fx) => { for (const ctrl of fx.h.activeStreams.values()) ctrl.abort(); return { ok: false, stage: 'download', reason: 'aborted' }; } });
+  await send(f);
+  assert.deepEqual(f.toasts, []);
+  assert.equal(errors(f).some(e => e.error.includes(NETWORK_LINE) || e.error.includes(VERIFY_LINE)), false);
 });
 
 test('test_tc_0886_turn_waiting_on_a_download_already_running_shows_the_same_single_notice', { skip: !supported }, async () => {
