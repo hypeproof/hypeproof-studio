@@ -846,14 +846,30 @@ final class StudioJourneyTests: XCTestCase {
         let app = launch("markdown-reply"); signIn(app)
         let input = field(app); input.tap(); input.typeText("I want to learn")
         tapComposerTargetOnce("sharedSend", app: app)
+        // The first POST fails. Only the person's retry may deliver the reply.
+        let retry = app.buttons["sharedRetry"]; enabled(retry)
+        XCTAssertFalse(app.staticTexts["sharedReply"].exists)
+        let failed = try trace(app)
+        let submitted = try XCTUnwrap(failed["submitted_ids"] as? [String])
+        XCTAssertEqual(submitted.count, 1)
+        XCTAssertEqual(failed["accepted_turns"] as? Int, 0)
+        XCTAssertTrue(retry.isHittable)
+        retry.tap()
         let reply = app.staticTexts["sharedReply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
-        let expected = "HP Studio의 답변. 중요와 코드\n• 사과\n1. 배\n# 제목"
+        let expected = "HP Studio의 답변. • 아이디어 정리: 생각을 적어요\n중요와 코드\n• 사과\n\n1. 배\n2. 마무리\n# 제목\n"
         XCTAssertEqual(reply.label, expected)
+        XCTAssertTrue(reply.isHittable)
+        let recovered = try trace(app)
+        XCTAssertEqual(recovered["submitted_ids"] as? [String], submitted + submitted)
+        XCTAssertEqual(recovered["accepted_turns"] as? Int, 1)
+        try evidence("journey-markdown-reply-after-retry", app: app, capturedTrace: recovered)
         app.terminate(); app.launch()
         let saved = app.staticTexts["sharedReply"].firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
         XCTAssertEqual(saved.label, expected)
+        XCTAssertTrue(saved.isHittable)
+        try evidence("journey-markdown-reply-restored", app: app)
     }
     // TC-0275
     @MainActor func testLongPressedCoachReplyShowsCopyInItsMenu() throws {
