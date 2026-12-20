@@ -52,8 +52,8 @@ import { runReportProblemCommand } from "./reportProblem";
 import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
-import { OPEN_DONE_SENTENCE, cancelPendingAccountIssuer, clearAccountIssuerRecord, leaveInstructorSeat, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
-import { RETURN_TO_LEARNER_SENTENCE, readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerBlocked, seatAccountStatus, type SeatAccountStatus } from "./instructorSeatChoice";
+import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
+import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerSteps, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
   enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
@@ -539,12 +539,17 @@ export async function activate(context: vscode.ExtensionContext) {
     const accountId = accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined;
     const previousChoice = readSeatChoice(context.globalState, accountId);
     const outcome = await requestInstructorIssuer(deps);
+    // #4966 — one facts-only line per open (no sentence, token, hash, account id, email, cohort or path).
+    const logOpen = (verdict?: InstructorOpenVerdict) =>
+      rehearsalSeatChannel().appendLine(seatOpenLogLine({ at: Date.now(), outcome, verdict }));
+    if (outcome.kind !== "issued") logOpen();
     if (outcome.kind === "cancelled") return; // a return to the learner seat came first: nothing was stored
     if (outcome.kind === "issued") {
       // #4934 — the instructor seat is picked, then the notice waits for whoami and the Chalk activation.
       await writeSeatChoice(context.globalState, "instructor", accountId);
       await provider.refreshConfig();
       const verdict = await provider.instructorOpenVerdict();
+      logOpen(verdict);
       if (verdict.ok) { void vscode.window.showInformationMessage(OPEN_DONE_SENTENCE); return; }
       await writeSeatChoice(context.globalState, previousChoice, accountId);
       await provider.refreshConfig();
@@ -557,18 +562,18 @@ export async function activate(context: vscode.ExtensionContext) {
   };
   // #4934 "학생으로 돌아가기": the instructor seat goes, the learner seat comes back; the account issuer and its record go.
   // The result is the contract the Chalk button reads (PR 2): ok, or refused for a rehearsal. The sentences stay Studio's.
-  const returnToLearnerSeat = async (): Promise<{ ok: boolean; reason?: string }> => {
-    // A rehearsal return is held: the return waits (the rehearsal keeps its seat).
-    const blocked = returnToLearnerBlocked(await returnHeld(context.secrets));
-    if (blocked) { void vscode.window.showInformationMessage(blocked); return { ok: false, reason: "rehearsal" }; }
-    // A silent renewal still in flight stores nothing after this point (cancelPendingAccountIssuer).
-    cancelPendingAccountIssuer();
-    // #4936 (⑥): the manual open limit goes with the issuer, so the next open may ask the Lab at once (ok path only).
-    await leaveInstructorSeat(context.secrets);
-    await writeSeatChoice(context.globalState, "learner", accounts?.view().account?.id);
-    await provider.refreshConfig();
-    void vscode.window.showInformationMessage(RETURN_TO_LEARNER_SENTENCE);
-    return { ok: true };
+  const returnToLearnerSeat = async (): Promise<ReturnToLearnerResult> => {
+    // #4966 — the steps are returnToLearnerSteps: a held rehearsal return refuses before any key is touched; otherwise
+    // the pending renewal is cancelled, the issuer and the manual open limit go (#4936 ⑥), the choice becomes learner.
+    const result = await returnToLearnerSteps({
+      secrets: context.secrets,
+      memento: context.globalState,
+      accountId: () => accounts?.view().account?.id,
+      refresh: () => provider.refreshConfig(),
+      notify: (sentence) => { void vscode.window.showInformationMessage(sentence); },
+    });
+    rehearsalSeatChannel().appendLine(seatReturnLogLine({ at: Date.now(), result }));
+    return result;
   };
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.openInstructorMode", () => openInstructorMode()));
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.returnToLearnerSeat", () => returnToLearnerSeat()));
