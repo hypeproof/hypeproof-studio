@@ -5,6 +5,18 @@ import { adminBaseFrom } from "./serverBase.ts";
 
 export type WhoamiStatus = "ok" | "rejected" | "unreachable" | null;
 
+/**
+ * #4936 — the cohorts of an accepted whoami answer. Never throws: a missing json(), a synchronous throw or a body
+ * that is not JSON all mean "no cohorts", so the verdict above it is judged exactly as before.
+ */
+export async function readWhoamiCohorts(res: { json?: () => Promise<unknown> | unknown }): Promise<string[] | undefined> {
+  try {
+    return parseWhoamiCohorts(await res.json?.());
+  } catch {
+    return undefined;
+  }
+}
+
 /** #4936 — the `cohorts` array of a whoami body: non-empty strings only; undefined when absent or empty. */
 export function parseWhoamiCohorts(body: unknown): string[] | undefined {
   const raw = (body as { cohorts?: unknown } | null | undefined)?.cohorts;
@@ -111,8 +123,8 @@ export class InstructorModeManager {
       if (res.ok) {
         this._isInstructor = true;
         this._lastWhoamiStatus = "ok";
-        // The body is read apart from the verdict: an unreadable body keeps the accepted verdict, without cohorts.
-        this._cohorts = await res.json().then(parseWhoamiCohorts, () => undefined);
+        // The verdict is set first; the body is read once, after it, by a helper that never throws.
+        this._cohorts = await readWhoamiCohorts(res);
       } else if (res.status === 401 || res.status === 403) {
         this._isInstructor = false;
         this._lastWhoamiStatus = "rejected";

@@ -83,6 +83,24 @@ await t("an accepted whoami with an unreadable body keeps the verdict and omits 
   assert.equal(m.cohorts, undefined);
 });
 
+// The test stubs in the existing contract tests answer with { ok, status } only (no json method). A body read that
+// throws, synchronously or not, must not change the verdict or add a judgment.
+await t("a whoami answer whose body cannot be read (no json, or json throws) keeps ok, cohorts undefined, one fetch", async () => {
+  for (const response of [
+    { ok: true, status: 200 },
+    { ok: true, status: 200, json() { throw new TypeError("boom"); } },
+    { ok: true, status: 200, json: async () => { throw new SyntaxError("not json"); } },
+  ]) {
+    const m = new InstructorModeManager();
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; return response; };
+    assert.equal(await m.checkInstructorMode(TOKEN_A, PROXY), true);
+    assert.equal(m.lastWhoamiStatus, "ok", "verdict stays ok");
+    assert.equal(m.cohorts, undefined);
+    assert.equal(calls, 1, "judged once");
+  }
+});
+
 await t("reset clears the cohorts, and a different token starts without them", async () => {
   const m = new InstructorModeManager();
   stubFetch(new Response(JSON.stringify({ cohorts: ["cohort-a"] }), { status: 200 }));
