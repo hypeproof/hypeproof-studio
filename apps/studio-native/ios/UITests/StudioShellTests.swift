@@ -258,6 +258,9 @@ final class StudioShellTests: XCTestCase {
     // TC-0361
     // TC-0362
     // TC-0363
+    // TC-0595
+    // TC-0596
+    // TC-0681
     @MainActor func testNativeCaptureConfirmAndRelaunch() throws {
         // The journey takes about 210 s on a hosted runner, the system share sheet included (run 49571295752):
         // keep the 240 s hard cap that other long journeys use.
@@ -273,6 +276,11 @@ final class StudioShellTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 10)); start.tap()
         let field = editable("thoughtInput", in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("A small change for local shops")
+        // SwiftUI exposes the visible Text as the merged button's accessibility label.
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "생각 기록하기")).firstMatch.exists, "The old VoiceOver name must be absent before saving.")
+        XCTAssertTrue(app.buttons["sendThought"].isEnabled, "The entered record must be ready to save.")
+        XCTAssertTrue(app.buttons["sendThought"].isHittable, "The matching save button must be reachable with the keyboard open.")
         app.buttons["sendThought"].tap()
         XCTAssertTrue(app.staticTexts["A small change for local shops"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["openIntent"].tap()
@@ -289,6 +297,9 @@ final class StudioShellTests: XCTestCase {
         observation.tap(); observation.typeText("Two customers waited outside")
         app.buttons["닫기"].tap()
         app.terminate(); app.launch(); openNotebook(app)
+        XCTAssertTrue(app.staticTexts["A small change for local shops"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "생각 기록하기")).firstMatch.exists, "The old VoiceOver name must stay absent after relaunch.")
         XCTAssertTrue(app.staticTexts["Observe one shop today"].waitForExistence(timeout: 5))
         openReflection(in: app)
         let restored = editable("reflection-observation", in: app)
@@ -307,7 +318,7 @@ final class StudioShellTests: XCTestCase {
         }
         app.buttons["닫기"].tap()
         // This disconnected tab records locally; it must not imply an AI reply.
-        XCTAssertEqual(app.buttons["sendThought"].label, "생각 기록하기")
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
         XCTAssertTrue(app.staticTexts["이 기록은 이 기기에 보관돼요. 계정 대화는 ‘대화로 돌아가기’에서 이어갈 수 있어요."].exists)
         let draft = editable("thoughtInput", in: app)
         draft.tap(); draft.typeText("Keep this unfinished thought")
@@ -334,6 +345,8 @@ final class StudioShellTests: XCTestCase {
         // A real sheet gesture must not discard the only in-memory copy either.
         dragNotebookDown(app, phase: "unsaved")
         XCTAssertTrue(app.navigationBars["기기 기록"].exists)
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "생각 기록하기")).firstMatch.exists, "The save name must stay consistent while unsaved edits are protected.")
         app.buttons["localNotebookMenu"].tap(); app.buttons["전체 기록 내보내기"].tap()
         let closeShare = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "닫기")).firstMatch
         // The share sheet is drawn by a system service: on a hosted simulator its content and close button
@@ -374,7 +387,8 @@ final class StudioShellTests: XCTestCase {
         XCTAssertEqual(editable("reflection-observation", in: app).value as? String, "Two customers waited outside")
         XCTAssertEqual(editable("reflection-audience", in: app).value as? String, pendingAudience)
         app.buttons["닫기"].tap()
-        XCTAssertEqual(app.buttons["sendThought"].label, "생각 기록하기")
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "생각 기록하기")).firstMatch.exists, "The old VoiceOver name must stay absent after storage recovery and relaunch.")
         XCTAssertFalse(app.buttons["stopVoice"].exists)
         XCTAssertEqual(app.webViews.count, 0)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "native-iphone-intent"; shot.lifetime = .keepAlways; add(shot)
