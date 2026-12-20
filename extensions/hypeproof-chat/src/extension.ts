@@ -556,16 +556,18 @@ export async function activate(context: vscode.ExtensionContext) {
     void vscode.window.showErrorMessage(outcome.sentence);
   };
   // #4934 "학생으로 돌아가기": the instructor seat goes, the learner seat comes back; the account issuer and its record go.
-  const returnToLearnerSeat = async (): Promise<void> => {
+  // The result is the contract the Chalk button reads (PR 2): ok, or refused for a rehearsal. The sentences stay Studio's.
+  const returnToLearnerSeat = async (): Promise<{ ok: boolean; reason?: string }> => {
     // A rehearsal return is held: the return waits (the rehearsal keeps its seat).
     const blocked = returnToLearnerBlocked(await returnHeld(context.secrets));
-    if (blocked) { void vscode.window.showInformationMessage(blocked); return; }
+    if (blocked) { void vscode.window.showInformationMessage(blocked); return { ok: false, reason: "rehearsal" }; }
     // A silent renewal still in flight stores nothing after this point (cancelPendingAccountIssuer).
     cancelPendingAccountIssuer();
     await removeAccountIssuer(context.secrets);
     await writeSeatChoice(context.globalState, "learner", accounts?.view().account?.id);
     await provider.refreshConfig();
     void vscode.window.showInformationMessage(RETURN_TO_LEARNER_SENTENCE);
+    return { ok: true };
   };
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.openInstructorMode", () => openInstructorMode()));
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.returnToLearnerSeat", () => returnToLearnerSeat()));

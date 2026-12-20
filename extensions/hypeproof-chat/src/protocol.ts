@@ -272,6 +272,8 @@ export interface ChatConfig {
   instructorConnection?: string;
   // #4934 — the seat this band is in. Shown only in the instructor seat. Copy is proposed for chalk-po review.
   instructorSeatLabel?: string;
+  // #4936 — the 학생 모드로 돌아가기 control on the instructor seat's band (the band is drawn only with this flag).
+  instructorReturn?: boolean;
   // #4936 — the 강사 모드 열기 entry in the student 대화 메뉴: shown for a signed-in account (local state only).
   accountSignedIn?: boolean;
   // #4936 — the learner-mode header label; set only for a learner seat the instructor flow used here.

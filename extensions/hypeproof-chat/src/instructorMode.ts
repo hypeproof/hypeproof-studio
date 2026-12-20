@@ -5,6 +5,14 @@ import { adminBaseFrom } from "./serverBase.ts";
 
 export type WhoamiStatus = "ok" | "rejected" | "unreachable" | null;
 
+/** #4936 — the `cohorts` array of a whoami body: non-empty strings only; undefined when absent or empty. */
+export function parseWhoamiCohorts(body: unknown): string[] | undefined {
+  const raw = (body as { cohorts?: unknown } | null | undefined)?.cohorts;
+  if (!Array.isArray(raw)) return undefined;
+  const cohorts = raw.filter((c): c is string => typeof c === "string" && c.length > 0);
+  return cohorts.length ? cohorts : undefined;
+}
+
 export class InstructorModeManager {
   private _isInstructor: boolean | null = null;
   private _isInstructorToken: string | undefined = undefined;
@@ -14,6 +22,8 @@ export class InstructorModeManager {
   private _instructorBrief: string | undefined = undefined;
   private _instructorBriefVersion: number | undefined = undefined;
   private _lastWhoamiStatus: WhoamiStatus = null;
+  // #4936 — the cohorts the Service whoami answered with (its scopes' cohorts), kept with the verdict.
+  private _cohorts: string[] | undefined = undefined;
 
   // Model choice: remembered so first-turn error can revert to prevChoice.
   private _hasPendingModelRevert = false;
@@ -24,6 +34,8 @@ export class InstructorModeManager {
   get verifiedServerUrl(): string | undefined { return this._isInstructor === true ? this._judgedServerUrl : undefined; }
   // "ok" = 2xx, "rejected" = 401/403, "unreachable" = network/timeout, null = not checked yet
   get lastWhoamiStatus(): WhoamiStatus { return this._lastWhoamiStatus; }
+  // #4936 — the whoami cohorts of an accepted token; undefined for any other verdict.
+  get cohorts(): string[] | undefined { return this._isInstructor === true ? this._cohorts : undefined; }
 
   // Clears cached state on token change.
   reset(): void {
@@ -34,6 +46,7 @@ export class InstructorModeManager {
     this._instructorBrief = undefined;
     this._instructorBriefVersion = undefined;
     this._lastWhoamiStatus = null;
+    this._cohorts = undefined;
   }
 
   // Stores modelId as the active model choice; remembers prevChoice for revert.
@@ -98,6 +111,8 @@ export class InstructorModeManager {
       if (res.ok) {
         this._isInstructor = true;
         this._lastWhoamiStatus = "ok";
+        // The body is read apart from the verdict: an unreadable body keeps the accepted verdict, without cohorts.
+        this._cohorts = await res.json().then(parseWhoamiCohorts, () => undefined);
       } else if (res.status === 401 || res.status === 403) {
         this._isInstructor = false;
         this._lastWhoamiStatus = "rejected";

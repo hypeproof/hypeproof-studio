@@ -204,6 +204,7 @@ export class ChalkContractHost {
     verifiedServerUrl: string;
     connection: ConnectionKind;
     models?: ContractModels;
+    cohorts?: string[];
   }): Promise<{ ok: boolean; reason?: string }> {
     const sessionNonce = this.newId();
     const reply = await this.bus.executeCommand<{ ok?: boolean; reason?: string }>("hypeproof.chalk.activateInstructor", {
@@ -214,6 +215,8 @@ export class ChalkContractHost {
       connection: input.connection,
       // Optional and omitted when absent, so a Chalk that does not know the field is unaffected.
       ...(input.models ? { models: input.models } : {}),
+      // #4936 — the cohorts the Service's whoami answered for this token (omitted when none).
+      ...(input.cohorts?.length ? { cohorts: input.cohorts } : {}),
     });
     if (reply?.ok !== true) return { ok: false, reason: reply?.reason };
     this.nonce = sessionNonce;
@@ -431,6 +434,7 @@ export interface ContractWant {
   url: string;
   connection: ConnectionKind;
   models?: ContractModels;
+  cohorts?: string[];
 }
 
 // Keeps the Chalk session in step with the instructor verdict (#2556). A new server address
@@ -441,7 +445,7 @@ export async function syncInstructorSession(host: ChalkContractHost, current: Co
     if (host.active && sameSession && current.url === want.url) return current;
     if (host.active && !sameSession) await host.deactivate("superseded").catch(() => undefined);
     // Models are not part of sameSession: the local model is fixed while the app runs (#3564).
-    const reply = await host.activate({ issuerToken: want.issuerToken, verifiedServerUrl: want.url, connection: want.connection, models: want.models })
+    const reply = await host.activate({ issuerToken: want.issuerToken, verifiedServerUrl: want.url, connection: want.connection, models: want.models, cohorts: want.cohorts })
       .catch(() => ({ ok: false }));
     return reply.ok ? { token: want.issuerToken, url: want.url, connection: want.connection } : {};
   }

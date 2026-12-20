@@ -5646,7 +5646,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // Extension sets this to delete the issuer token and show the student start page once.
   onIssuerAutoRejected?: () => void;
   // #4934 — 학생으로 돌아가기 from the instructor band; set by extension.ts (the same action as the command).
-  returnToLearnerSource?: () => Promise<void>;
+  returnToLearnerSource?: () => Promise<{ ok: boolean; reason?: string }>;
   // #4936 — 강사 모드 열기 from the student 대화 메뉴, and the local sign-in state that decides whether it is shown.
   openInstructorSource?: () => Promise<void>;
   accountSignedInSource?: () => boolean;
@@ -9028,7 +9028,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.chalkContract = host;
   }
 
-  private syncChalkContract(s: { isInstructor: boolean; panelMode: string; issuerToken: string | undefined; proxyUrl: string }): void {
+  private syncChalkContract(s: { isInstructor: boolean; panelMode: string; issuerToken: string | undefined; proxyUrl: string; cohorts?: string[] }): void {
     const host = this.chalkContract;
     if (!host) return;
     let local: LocalRuntimeConfig | null = null;
@@ -9036,7 +9036,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const connection = connectionFor(local?.provider, local !== null);
     // chalk#25: the contract list is the allowlist (instructorModelChoices). The legacy panel keeps localModelSelection.
     const models = local ? contractModels(instructorModelChoices(local)) : undefined;
-    const want = { isInstructor: s.isInstructor, panelMode: s.panelMode, issuerToken: s.issuerToken, url: s.proxyUrl, connection, models };
+    const want = { isInstructor: s.isInstructor, panelMode: s.panelMode, issuerToken: s.issuerToken, url: s.proxyUrl, connection, models, cohorts: s.cohorts };
     this.contractSync = this.contractSync
       .then(async () => { this.contractView = await syncInstructorSession(host, this.contractView, want); })
       .catch(() => undefined);
@@ -12962,7 +12962,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.
     const chalkInstructorTab = chalkInstructorTabField(isInstructor);
     // C-5: the Chalk contract is the one instructor runtime. Studio keeps no legacy instructor turn.
-    this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl });
+    // #4936 — the whoami cohorts are read before the reset below clears them; the contract takes them for the Chalk tab's course list.
+    this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl, cohorts: this._instructorMode.cohorts });
     (this.whoamiRecord ??= new WhoamiDecisionRecord()).settle(this.decisionGeneration, outcome.whoami);
     this._instructorMode.reset();
     isInstructor = false;
@@ -13169,7 +13170,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         ...(isInstructor ? { isInstructor: true } : {}),
         ...(instructorBrief ? { instructorBrief } : {}),
         ...(instructorConnection ? { instructorConnection } : {}),
-        ...(isInstructor ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR } : {}),
+        // #4936 — the band comes from the seat decision: `isInstructor` is cleared before this config (C-5).
+        ...(instructorSeat ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR, instructorReturn: true as const } : {}),
         ...(learnerSeatLabel ? { learnerSeatLabel } : {}),
         accountSignedIn: openInstructorEntryVisible({ signedIn: this.accountSignedInSource?.() === true }),
         ...(isInstructor && local ? { instructorModelChoices: localModelSelection(local).choices } : {}),

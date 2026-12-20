@@ -173,6 +173,8 @@ await t("S6 static: the choice module stores only the plain key, names no secret
   assert.equal(/ISSUER_TOKEN_KEY|TOKEN_KEY/.test(src), false, "the module knows no token key");
 });
 
+// S7 matches source text only. The path itself is watched by the render test test/instructor-notice-return.test.tsx
+// (#4936: the band reaches the 강사 모드 tab through ChatPanel) and by test/instructor-return-band.smoke.mjs.
 await t("S7 wiring: the band shows the seat and a 학생 모드로 돌아가기 button that posts returnToLearnerSeat; the command is registered", () => {
   const panel = readFileSync(`${process.cwd()}/webview-ui/src/InstructorChatPanel.tsx`, "utf8");
   assert.match(panel, /data-testid="instructor-seat"/);
