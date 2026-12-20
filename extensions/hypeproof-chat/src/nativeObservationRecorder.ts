@@ -11,6 +11,25 @@ import { scrubSecrets } from "./shellPolicy.ts";
 /** Events one batch holds; `record` refuses the next one with observation_capacity. */
 export const OBSERVATION_EVENT_CAP = 500;
 
+/** Longest text one event keeps; the rest is cut and the event is marked. */
+export const OBSERVATION_TEXT_LIMIT = 20000;
+
+const CUT_KEYS = ["original_length", "kept_length"] as const;
+
+/** The batch without the cut markers: the shape the shared validator and the Service know. */
+export function withoutCutMarks<B extends { events: readonly object[] }>(batch: B): B {
+  if (!batch || !Array.isArray(batch.events)) return batch;
+  return {
+    ...batch,
+    events: batch.events.map((e) => {
+      if (!e || !CUT_KEYS.some((k) => k in e)) return e;
+      const copy = { ...e } as Record<string, unknown>;
+      for (const k of CUT_KEYS) delete copy[k];
+      return copy;
+    }),
+  } as B;
+}
+
 /** Uses the existing workspaceState persistence, scoped by Service identity/session.
  * No network upload occurs here. Captures host callbacks, never webview-supplied roles.
  */
@@ -19,7 +38,17 @@ export class NativeObservationRecorder {
   readonly missing: number[];
   private readonly toolRequests = new Set<string>();
   constructor(context: Omit<ObservationBatch, "events">, saved?: unknown) {
-    const checked = validateObservation(saved ?? { ...context, events: [] });
+    const marks = new Map<string, Record<string, number>>();
+    const savedEvents = (saved as { events?: unknown } | null | undefined)?.events;
+    if (Array.isArray(savedEvents))
+      for (const e of savedEvents as Record<string, unknown>[]) {
+        if (!e || typeof e.id !== "string") continue;
+        const o = e.original_length, k = e.kept_length;
+        if (typeof o === "number" && typeof k === "number") marks.set(e.id, { original_length: o, kept_length: k });
+      }
+    const checked = validateObservation(
+      saved === undefined || saved === null ? { ...context, events: [] } : withoutCutMarks(saved as ObservationBatch),
+    );
     if (
       checked.batch.scope !== context.scope ||
       checked.batch.session !== context.session ||
@@ -27,10 +56,22 @@ export class NativeObservationRecorder {
     )
       throw Error("observation_scope_changed");
     this.batch = structuredClone(checked.batch);
+    this.batch.incomplete = this.batch.incomplete === true;
     this.missing = checked.missing;
-    for (const e of this.batch.events)
+    for (const e of this.batch.events) {
+      const m = marks.get((e as { id: string }).id);
+      if (m) Object.assign(e, m);
       if (e.kind === "tool_request")
         this.toolRequests.add(e.task + ":" + e.tool_id);
+    }
+  }
+  /** Korean note on the cut range and the choices left, or undefined when no event was cut. */
+  get guidance(): string | undefined {
+    const cut = (this.batch.events as unknown as { seq: number; original_length?: number; kept_length?: number }[])
+      .filter((e) => typeof e.original_length === "number");
+    if (!cut.length) return undefined;
+    const range = cut.map((e) => `#${e.seq}(${e.original_length}자 중 ${e.kept_length}자)`).join(", ");
+    return `기록 한도 ${OBSERVATION_TEXT_LIMIT}자를 넘어 일부가 잘렸습니다: ${range}. 나머지 기록은 그대로 있습니다. 잘린 내용은 작업 파일에서 복구해 다시 기록하거나, 잘린 범위를 뺀 제한된 범위로 평가를 요청할 수 있습니다.`;
   }
   /** Can `n` more events still be recorded? */
   hasRoom(n: number): boolean {
@@ -55,17 +96,19 @@ export class NativeObservationRecorder {
       throw Error("observation_capacity");
     }
     const safe = scrubSecrets(text);
-    if (safe.length > 20000) this.batch.incomplete = true;
-    const event: ObservationEvent = {
+    const cut = safe.length > OBSERVATION_TEXT_LIMIT;
+    if (cut) this.batch.incomplete = true;
+    const event = {
       ...extra,
+      ...(cut ? { original_length: safe.length, kept_length: OBSERVATION_TEXT_LIMIT } : {}),
       id: randomUUID(),
       seq: (this.batch.events.at(-1)?.seq ?? 0) + 1,
       task,
       at: Date.now(),
       kind,
-      text: safe.slice(0, 20000),
+      text: safe.slice(0, OBSERVATION_TEXT_LIMIT),
       assistance: "unknown",
-    };
+    } as ObservationEvent;
     this.batch.events.push(event);
     return event;
   }
