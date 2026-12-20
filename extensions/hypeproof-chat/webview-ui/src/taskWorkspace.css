@@ -98,7 +98,7 @@
 .tw-heading h1 { font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); margin: 0; min-width: 0; flex: 1; }
 .tw-making-entry { padding: var(--ds-c-studio-taskworkspace-space-1) var(--ds-c-studio-taskworkspace-space-5); }
 .tw-making-entry .tw-quiet { max-width: 100%; white-space: normal; }
-.tw-title-button { background: transparent; border: 0; border-radius: var(--ds-c-studio-taskworkspace-radius-3); padding: var(--ds-c-studio-taskworkspace-space-12) 0; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; color: inherit; }
+.tw-title-button { display: block; width: 100%; background: transparent; border: 0; border-radius: var(--ds-c-studio-taskworkspace-radius-3); padding: var(--ds-c-studio-taskworkspace-space-12) 0; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; color: inherit; }
 .tw-title-button span { margin-left: var(--ds-c-studio-taskworkspace-space-7); color: var(--tw-muted); }
 .tw-quiet { background: transparent; color: inherit; border: var(--ds-c-studio-taskworkspace-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-taskworkspace-radius-1); padding: var(--ds-c-studio-taskworkspace-space-12) var(--ds-c-studio-taskworkspace-space-7); white-space: nowrap; }
 .tw-rename { display: flex; gap: var(--ds-c-studio-taskworkspace-space-15); min-width: 0; flex: 1; }
@@ -158,7 +158,9 @@
 }
 @media (max-width: 700px) {
   .tw-workspace, .tw-workspace[data-sources-open="true"] { grid-template-columns: minmax(0, 1fr); }
-  .tw-rail { display: none; }
+  /* Hide the rail's hit target in the same layout as the rail, before React handles resize.
+     Otherwise the still-mounted 44px splitter can cover the activity kind in the heading. */
+  .tw-rail, .tw-splitter-rail { display: none; }
   .tw-workspace[data-rail-open="true"] .tw-rail { display: flex; position: absolute; top: var(--ds-c-studio-taskworkspace-size-73); bottom: 0; left: 0; z-index: 4; width: min(var(--ds-c-studio-taskworkspace-size-58), calc(100% - var(--ds-c-studio-taskworkspace-size-74))); box-sizing: border-box; }
   .tw-rail-toggle { display: inline-block; }
   .tw-heading { padding: 0 var(--ds-c-studio-taskworkspace-space-1); gap: var(--ds-c-studio-taskworkspace-space-2); }
@@ -217,7 +219,8 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
 .tw-heading .hps-activity-now { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--hp-font-caption); color: var(--tw-muted); }
 /* Narrow header (sidebar, 390-560px): the remaining count stays whole; only "· …까지" gives way. */
 @media (max-width: 640px) {
-  .tw-heading h1 { min-width: min(var(--ds-c-studio-taskworkspace-size-46), 22%); }
+  /* Let long titles truncate down to their button's hit area, leaving the activity kind whole. */
+  .tw-heading h1 { min-width: var(--hp-control-min); }
   .tw-heading .hps-trial-until { display: none; }
   /* TUX-SP-13B: the remaining count stays whole; the title and the run note give way first. */
   .tw-heading .hps-trial-left { flex-shrink: 0; }
@@ -225,7 +228,15 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
      trial's remaining line needs the room: that line already says the seat is a trial, and its count
      must stay whole (TUX-SP-13B). */
   .tw-heading .hps-activity-name,
-  .tw-heading:has(.hps-trial-left) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tw-heading:has(.hps-trial-left) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); }
+}
+/* At 390px the visible kind has its own room; below that it may yield to the task controls. */
+@media (min-width: 390px) and (max-width: 640px) {
+  .tw-heading:not(:has(.hps-trial-left)) .hps-activity-now { min-width: max-content; }
+}
+/* The narrow status band leaves the controls on one row, including 내 질문 after saved turns. */
+@media (max-width: 480px) {
+  .tw-heading { gap: var(--hp-space-1); }
 }
 /* CONV-ENDCARD-R-003 — on an ended free seat the ended line already says 무료, and with the pass
    link beside it a mid-width header would squeeze the activity line to a stray dot and cut the ended
@@ -252,7 +263,8 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
    a turn runs), and what I can do (자료 and the menu, after a hairline divider). Nothing is dropped;
    the groups differ by weight, colour and a separator, not by size (every word stays 14px). */
 .tw-heading .hps-activity-kind { color: var(--vscode-foreground, var(--ds-c-studio-taskworkspace-ink-1)); font-weight: var(--hp-weight-strong); }
-.tw-heading .hps-activity-name { color: var(--tw-muted); }
+/* Keep the separator with the name in accessible text even when the name is positioned off-flow. */
+.tw-heading .hps-activity-name { color: var(--tw-muted); white-space: pre; }
 /* CGP-DS-R-006: the run state is a status chip (.tw-run-chip, styles.css .hp-status-chip) with its
    intent's icon, colour and edge; the live-region wrapper only places it. */
 .tw-heading .tw-run-note:not(:empty) { display: inline-flex; align-items: center; min-width: 0; }
@@ -270,7 +282,7 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
 /* Split-pane widths while a turn runs: the pill takes the room the track name had, so the name moves
    into the activity's title (kind · name) instead of ending in an ellipsis. The kind stays. */
 @media (max-width: 900px) {
-  .tw-heading:has(.tw-run-note:not(:empty)) .hps-activity-name { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tw-heading:has(.tw-run-note:not(:empty)) .hps-activity-name { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); }
 }
 
 /* CGP-DS-R-016 — forced colors (REQ-STUDIO-FORCED-COLORS). The open sources toggle was marked by a
