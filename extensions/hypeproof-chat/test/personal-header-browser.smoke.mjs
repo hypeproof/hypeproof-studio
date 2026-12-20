@@ -175,6 +175,9 @@ try {
     await waitFor("document.querySelector('.hps-activity-name').getBoundingClientRect().width>1", 'wide activity name');
     const wide = await browser.evaluate("headerMeasure('.hps-activity-name')");
     assert.ok(wide.full && wide.uncovered, `wide positive control: name visible ${JSON.stringify(wide)}`);
+    const { nodes: wideNodes } = await browser.send('Accessibility.getFullAXTree');
+    const wideText = wideNodes.filter(n => !n.ignored && n.role?.value === 'StaticText').map(n => n.name?.value);
+    assert.ok(wideText.includes('수업') && wideText.includes(' · 합성 수업'), 'wide activity retains the full accessible text');
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
     await waitFor("document.querySelector('.hps-activity-name').getBoundingClientRect().width<=1", 'name hidden after shrinking');
     await classFits('returned to 390x900');

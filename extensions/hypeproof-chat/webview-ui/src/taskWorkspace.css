@@ -226,7 +226,7 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
      trial's remaining line needs the room: that line already says the seat is a trial, and its count
      must stay whole (TUX-SP-13B). */
   .tw-heading .hps-activity-name,
-  .tw-heading:has(.hps-trial-left) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tw-heading:has(.hps-trial-left) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); }
 }
 /* At 390px the visible kind has its own room; below that it may yield to the task controls. */
 @media (min-width: 390px) and (max-width: 640px) {
@@ -261,7 +261,8 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
    a turn runs), and what I can do (자료 and the menu, after a hairline divider). Nothing is dropped;
    the groups differ by weight, colour and a separator, not by size (every word stays 14px). */
 .tw-heading .hps-activity-kind { color: var(--vscode-foreground, var(--ds-c-studio-taskworkspace-ink-1)); font-weight: var(--hp-weight-strong); }
-.tw-heading .hps-activity-name { color: var(--tw-muted); }
+/* Keep the separator with the name in accessible text even when the name is positioned off-flow. */
+.tw-heading .hps-activity-name { color: var(--tw-muted); white-space: pre; }
 /* CGP-DS-R-006: the run state is a status chip (.tw-run-chip, styles.css .hp-status-chip) with its
    intent's icon, colour and edge; the live-region wrapper only places it. */
 .tw-heading .tw-run-note:not(:empty) { display: inline-flex; align-items: center; min-width: 0; }
@@ -279,7 +280,7 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
 /* Split-pane widths while a turn runs: the pill takes the room the track name had, so the name moves
    into the activity's title (kind · name) instead of ending in an ellipsis. The kind stays. */
 @media (max-width: 900px) {
-  .tw-heading:has(.tw-run-note:not(:empty)) .hps-activity-name { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tw-heading:has(.tw-run-note:not(:empty)) .hps-activity-name { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); }
 }
 
 /* CGP-DS-R-016 — forced colors (REQ-STUDIO-FORCED-COLORS). The open sources toggle was marked by a
