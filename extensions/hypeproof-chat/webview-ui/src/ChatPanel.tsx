@@ -100,7 +100,7 @@ import { MissionHeader } from './MissionHeader';
 import { recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { CompletionGate } from './CompletionGate';
-import { LessonStepPanel } from './LessonStepPanel';
+import { LessonStepPanel, rehearsalVerdictSentence } from './LessonStepPanel';
 import { GoalStatusBar } from './GoalStatusBar';
 import { StudentGoal } from './StudentGoal';
 import type { StepWork } from '../../src/lessonFocus';
@@ -2012,7 +2012,7 @@ export function ChatPanel(props: Props) {
 
   return (
     <CopyFeedbackRegion><div
-      className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}`}
+      className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}${config?.rehearsalSeat ? " hps-shell-rehearsal" : ""}`}
       data-chat-detail={personalWorkspace ? 'personal' : undefined}
       data-coach-layout={compactLayout ? 'compact' : undefined}
       data-text-size={normalizeTextSize(config?.textSize) === 'base' ? undefined : normalizeTextSize(config?.textSize)}
@@ -2592,6 +2592,7 @@ export function ChatPanel(props: Props) {
       <footer className="hps-input-area">
       {/* #4464(a) — a rehearsal report that was not sent: the reason sits above the input, where the learner looks. Rehearsal seat only. */}
       <RehearsalRejectLine seat={config?.rehearsalSeat === true} result={rehearsalResult} onClose={() => setRehearsalResult(null)} />
+      <RehearsalResultLine seat={config?.rehearsalSeat === true} result={rehearsalResult} />
       {!props.instructor && <VoiceConversationControl config={config} turn={{ get ready() { return voiceReady && !dictationBusyRef.current; }, interrupted: voiceInterrupted, submit: submitVoice, get blockedReason() { return dictationBusy || dictationBusyRef.current ? CONVERSATION_BLOCKED_BY_DICTATION : null; } }} onActive={reportVoiceActive} />}
       {!props.instructor && <VoiceTip config={config} taskEmpty={messages.length === 0} />}
       {/* CGP-VOICE-R-018 — the optional start and end sounds of dictation and the conversation; draws nothing. */}
@@ -3520,6 +3521,12 @@ export function RehearsalRejectLine({ seat, result, onClose }: { seat: boolean; 
       <button type="button" className="hp-cta-quiet" aria-label="리허설 결과 알림 닫기" onClick={onClose}>닫기</button>
     </div>
   );
+}
+
+/** #4463 — a sent rehearsal result (passed, not passed, unsupported), above the input area like the reject line, so it is never inside the transcript scroll. */
+export function RehearsalResultLine({ seat, result }: { seat: boolean; result: { state: "sending" | "sent" | "error"; verdict?: string; reasons?: string[] } | null }) {
+  if (!seat || result?.state !== "sent") return null;
+  return <p className="hps-rehearsal-result-line" role="status" data-rehearsal-result-line="">{rehearsalVerdictSentence(result)}</p>;
 }
 
 /** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing. */
