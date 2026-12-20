@@ -154,6 +154,11 @@ import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehear
 import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklistForReport, rehearsalRouteFor } from "./rehearsalSeat";
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
+// #4934 — the picked seat and the open verdict (pure; no secret).
+import { type SeatAccountStatus } from "./instructorAccountIssuer";
+import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { returnHeld } from "./rehearsalSeat";
+import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
 import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
@@ -5645,6 +5650,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // #1298 — called when the auto-read whoami path gets a rejected result (401/403).
   // Extension sets this to delete the issuer token and show the student start page once.
   onIssuerAutoRejected?: () => void;
+  // #4934 — 학생으로 돌아가기 from the instructor band; set by extension.ts (the same action as the command).
+  returnToLearnerSource?: () => Promise<{ ok: boolean; reason?: string }>;
+  // #4936 — 강사 모드 열기 from the student 대화 메뉴, and the local sign-in state that decides whether it is shown.
+  openInstructorSource?: () => Promise<void>;
+  accountSignedInSource?: () => boolean;
   // #117 — the silent renewal for an issuer the app stored from the account. True when a new issuer was stored;
   // the fallback (onIssuerAutoRejected) runs only when it is false.
   issuerRenewal?: () => Promise<boolean>;
@@ -9030,7 +9040,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.chalkContract = host;
   }
 
-  private syncChalkContract(s: { isInstructor: boolean; panelMode: string; issuerToken: string | undefined; proxyUrl: string }): void {
+  private syncChalkContract(s: { isInstructor: boolean; panelMode: string; issuerToken: string | undefined; proxyUrl: string; cohorts?: string[] }): void {
     const host = this.chalkContract;
     if (!host) return;
     let local: LocalRuntimeConfig | null = null;
@@ -9038,7 +9048,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const connection = connectionFor(local?.provider, local !== null);
     // chalk#25: the contract list is the allowlist (instructorModelChoices). The legacy panel keeps localModelSelection.
     const models = local ? contractModels(instructorModelChoices(local)) : undefined;
-    const want = { isInstructor: s.isInstructor, panelMode: s.panelMode, issuerToken: s.issuerToken, url: s.proxyUrl, connection, models };
+    const want = { isInstructor: s.isInstructor, panelMode: s.panelMode, issuerToken: s.issuerToken, url: s.proxyUrl, connection, models, cohorts: s.cohorts };
     this.contractSync = this.contractSync
       .then(async () => { this.contractView = await syncInstructorSession(host, this.contractView, want); })
       .catch(() => undefined);
@@ -9500,6 +9510,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "inboxRequest": await this.postInbox(); return;
+      case "returnToLearnerSeat": await this.returnToLearnerSource?.(); return;
+      case "openInstructorMode": await this.openInstructorSource?.(); return;
       case "turnReviewRequest": this.postTurnReview(); return;
       case "missingTaskFolderRequest": await this.postMissingTaskFolder(); return;
       case "lowDiskRequest": if (msg.mount === true) this.lowDiskPosted = undefined; await this.refreshLowDisk(); return;
@@ -12925,11 +12937,37 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       !!token,
       profileFetched,
     );
-    const panelMode = decideMode({ studentToken: token ?? undefined, studentProfileStatus });
-    // Instructor auth always uses the issuer token slot, never the student token.
-    let isInstructor: boolean;
+    // #4934 — the seat decision (instructorSeatChoice.ts resolveInstructorSeat): the picked seat for this account, an
+    // issuer in the slot, a held rehearsal return, and one silent renewal for a rejected issuer.
+    const rehearsalHeld = await returnHeld(this.context.secrets);
+    // #4936 — three account states. Unknown (the restore has not answered): the learner seat for this refresh, no
+    // issuer use, no whoami, no writes. Otherwise a mismatched account-stored issuer is removed before any whoami.
+    // No account host (accounts disabled, or a fixture without one): there is no session to wait for.
+    const status: SeatAccountStatus = this.accountStatusSource?.() ?? { kind: "signedOut" };
+    const accountId = status.kind === "signedIn" ? status.accountId : undefined;
+    const outcome = await decideSeatForRefresh({
+      status,
+      studentToken: token ?? undefined,
+      studentProfileStatus,
+      rehearsalHeld,
+      issuer: issuerToken,
+      memento: this.context.globalState,
+      secrets: this.context.secrets,
+      seat: {
+        whoami: async (issuer) => {
+          const ok = await this._instructorMode.checkInstructorMode(issuer, proxyUrl);
+          return { ok, status: this._instructorMode.lastWhoamiStatus };
+        },
+        renew: async () => ((await this.issuerRenewal?.()) ? await resolveInstructorTokenFromSecrets(this.context.secrets) : undefined),
+        setChoice: (choice) => writeSeatChoice(this.context.globalState, choice, this.accountIdSource?.()),
+        dropIssuer: async () => { this.onIssuerAutoRejected?.(); },
+      },
+    });
+    const panelMode = outcome.panelMode;
+    let isInstructor = outcome.isInstructor;
     if (panelMode === "instructor") {
-      isInstructor = await this._instructorMode.checkInstructorMode(issuerToken, proxyUrl);
+      // No issuer in the slot: the instructor check still runs as before (it answers for the missing issuer itself).
+      if (!outcome.issuer) isInstructor = await this._instructorMode.checkInstructorMode(undefined, proxyUrl);
     } else {
       // Student slot active: clear any cached instructor state so that handleSend and other
       // callers checking this._instructorMode.isInstructor === true see false, not a stale true.
@@ -12945,11 +12983,30 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.
     const chalkInstructorTab = chalkInstructorTabField(isInstructor);
     // C-5: the Chalk contract is the one instructor runtime. Studio keeps no legacy instructor turn.
-    this.syncChalkContract({ isInstructor, panelMode, issuerToken: issuerToken ?? undefined, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl });
+    // #4936 — the whoami cohorts are read before the reset below clears them; the contract takes them for the Chalk tab's course list.
+    this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl, cohorts: this._instructorMode.cohorts });
+    (this.whoamiRecord ??= new WhoamiDecisionRecord()).settle(this.decisionGeneration, outcome.whoami);
     this._instructorMode.reset();
     isInstructor = false;
-    return { panelMode, issuerToken: issuerToken ?? undefined, isInstructor, instructorSeat, chalkInstructorTab };
+    return { panelMode, issuerToken: outcome.issuer, isInstructor, instructorSeat, chalkInstructorTab };
   }
+
+  /**
+   * #4934 — the open verdict: whoami accepted the issuer and the Chalk session is active. It waits for the Chalk sync
+   * that the last refresh queued, so the answer is the state after that refresh.
+   */
+  async instructorOpenVerdict(): Promise<InstructorOpenVerdict> {
+    await this.contractSync;
+    return instructorOpenVerdict({ whoami: (this.whoamiRecord ??= new WhoamiDecisionRecord()).read(), chalkActive: !!this.contractView.token });
+  }
+
+  // #4934 — the whoami verdict of the latest refresh, by generation (a refresh that returns early leaves none).
+  private whoamiRecord?: WhoamiDecisionRecord;
+  private decisionGeneration = 0;
+  // #4934 — the account id the seat choice belongs to (null when signed out); set by extension.ts.
+  accountIdSource?: () => string | undefined;
+  // #4936 — the three-state account status for the seat decisions (local state only); set by extension.ts.
+  accountStatusSource?: () => SeatAccountStatus;
 
   /**
    * #4548 — after a completed rehearsal return (activateAfterReturn), the instructor decision once, with no chat view.
@@ -12965,6 +13022,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private async postConfig(): Promise<void> {
     const seatGen = this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
+    this.decisionGeneration = (this.whoamiRecord ??= new WhoamiDecisionRecord()).begin();
     this.currentClassNoticeId = undefined;
     // CGP-KNOW-R-021 — profile and workspace root decide where browser downloads go.
     void this.downloadWatcher?.reapply();
@@ -13015,6 +13073,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         : local?.provider === "codex" ? "내 Codex 구독"
         : "서버")
       : undefined;
+    // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
+    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState, this.accountIdSource?.()) });
     await this.prepareTaskWorkspace?.(isInstructor);
     if (scope !== activityConnections(this.context)?.scope) return;
     const taskStore = this.currentTaskStore?.();
@@ -13131,6 +13191,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         ...(isInstructor ? { isInstructor: true } : {}),
         ...(instructorBrief ? { instructorBrief } : {}),
         ...(instructorConnection ? { instructorConnection } : {}),
+        // #4936 — the band comes from the seat decision: `isInstructor` is cleared before this config (C-5).
+        ...(instructorSeat ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR, instructorReturn: true as const } : {}),
+        ...(learnerSeatLabel ? { learnerSeatLabel } : {}),
+        accountSignedIn: openInstructorEntryVisible({ signedIn: this.accountSignedInSource?.() === true }),
         ...(isInstructor && local ? { instructorModelChoices: localModelSelection(local).choices } : {}),
       },
     });

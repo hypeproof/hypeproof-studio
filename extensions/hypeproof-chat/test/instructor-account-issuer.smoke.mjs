@@ -181,11 +181,13 @@ await t("#117 client limit control: after 10 minutes the Lab is asked again", as
   assert.equal(l2.calls.length, 1, "the Lab is asked again after the window");
 });
 
-await t("#117 the manual limit counts a failed request too", async () => {
+// #4936 (chalk-po): the rule changed. A failed attempt (here a 503) no longer holds the manual limit; the next open may ask the Lab.
+// The request time is cleared, so a stored time is not left behind. T6 in test/return-opens-again.smoke.mjs covers the timing.
+await t("#117 (changed in #4936) a failed manual request does not hold the manual limit: its time is cleared", async () => {
   const s = store();
   const l = lab(() => json(503, {}));
   await requestInstructorIssuer(deps(s, l.fetch).deps);
-  assert.equal(s.m.get(ACCOUNT_ISSUER_MANUAL_KEY), String(NOW));
+  assert.equal(s.m.get(ACCOUNT_ISSUER_MANUAL_KEY), undefined);
 });
 
 await t("#117 contract: 403 {error, reason:duplicate_member} gives the duplicate sentence, slot stays empty", async () => {

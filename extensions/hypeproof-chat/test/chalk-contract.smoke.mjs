@@ -437,6 +437,39 @@ await t("a steady session is not re-activated when only the models differ", asyn
   assert.equal(activations, 0);
 });
 
+// #4936 — the whoami cohorts go to Chalk for its course list. Optional like `models`: present only when non-empty.
+await t("activateInstructor carries cohorts only when there are some, and omits the key otherwise", async () => {
+  for (const [input, expected] of [
+    [{ cohorts: ["cohort-a", "cohort-b"] }, ["cohort-a", "cohort-b"]],
+    [{ cohorts: [] }, undefined],
+    [{}, undefined],
+  ]) {
+    const bus = makeBus();
+    let n = 0;
+    const host = new ChalkContractHost(bus, makeRunner(), makeOps(), () => `nonce-${++n}`);
+    host.register();
+    const r = await host.activate({ issuerToken: "tok-value", verifiedServerUrl: "https://api.example/v1", connection: "server", ...input });
+    assert.equal(r.ok, true);
+    const args = bus.calls.find((c) => c.id === "hypeproof.chalk.activateInstructor").args[0];
+    if (expected === undefined) assert.equal("cohorts" in args, false, "no cohorts key when none: " + JSON.stringify(input));
+    else assert.deepEqual(args.cohorts, expected);
+  }
+});
+
+await t("syncInstructorSession passes the wanted cohorts into activation, and omits them when not wanted", async () => {
+  const seen = [];
+  const host = {
+    active: false,
+    activate: async (input) => { seen.push(input); return { ok: true }; },
+    deactivate: async () => undefined,
+  };
+  const base = { isInstructor: true, panelMode: "instructor", issuerToken: "tok", url: "https://api.example/v1", connection: "server" };
+  await syncInstructorSession(host, {}, { ...base, cohorts: ["cohort-a"] });
+  await syncInstructorSession(host, {}, base);
+  assert.deepEqual(seen[0].cohorts, ["cohort-a"]);
+  assert.equal(seen[1].cohorts, undefined);
+});
+
 const DEACT = "hypeproof.chalk.deactivateInstructor";
 console.log("=== deactivation after the session ends (C-5: no runtime switch; trigger issuerRemoved) ===");
 const wantFor = () => ({ isInstructor: true, panelMode: "instructor", issuerToken: "tok", url: "https://api.example/v1", connection: "server" });

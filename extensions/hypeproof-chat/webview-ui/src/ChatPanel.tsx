@@ -1677,7 +1677,8 @@ export function ChatPanel(props: Props) {
   // #1298 — config null means postConfig not yet received; show loading regardless of instructor role.
   // Once config arrives, an instructor may render without a profile or activity.
   // #3563 — an instructor verified by the Chalk runtime sees the Chalk tab notice, not the student start screen.
-  if (config?.chalkInstructorTab) return <>{updateBanner}<ChalkInstructorNotice /></>;
+  // #4936 — the band only when the host sends the return flag with the seat label (no field, no band).
+  if (config?.chalkInstructorTab) return <>{updateBanner}<ChalkInstructorNotice band={config.instructorReturn && config.instructorSeatLabel ? <InstructorSeatBand label={config.instructorSeatLabel} /> : undefined} /></>;
   if (!config) return <>{updateBanner}<DisconnectedChat open={props.onSetToken} /></>;
   if (!config.profile && !config.activity && !props.instructor) return <>{updateBanner}<DisconnectedChat open={props.onSetToken} /></>;
   if ((needsNaming || forceNaming) && config?.profile) {
@@ -2030,6 +2031,8 @@ export function ChatPanel(props: Props) {
           // label that names nothing the learner can act on. It stays readable to screen readers.
           ? <strong data-hp-tooltip={`이 수업의 AI 이름: ${coachName}`} className={personalWorkspace ? "hps-coach-name hps-sr-only" : "hps-coach-name"}>{coachName}</strong>
           : <button data-hp-tooltip="코치 이름 바꾸기" onClick={() => setForceNaming(true)} className="hps-coach-name">{coachName}</button>}
+        {/* #4936 — which mode this learner seat is in (only for an account that used the instructor flow here). */}
+        {config?.learnerSeatLabel && <span className="hps-learner-seat" data-testid="learner-seat">{config.learnerSeatLabel}</span>}
         {/* CGP-LEARN-R-016: the one coach run state, derived from the timeline and the approval prompts. */}
         <CoachRunState preparing={!!props.sendPending} running={streaming || !!props.verifyRunning} approvalPending={!!props.progressApprovalPending}
           error={!!error} unavailable={unavailable || !connectivity.online} lastOutcome={props.lastOutcome ?? null} messages={messages} />
@@ -2053,6 +2056,8 @@ export function ChatPanel(props: Props) {
         {/* An automation conversation shows usage inside its settings disclosure; a second header row would squeeze the chat. */}
         {!automationCompact && <AccessHeader config={config} onOpenDetail={() => openPreferences(true)} />}
         <HeaderActions personal={personalWorkspace} automation={automationCompact} taskId={taskId}>
+          {/* #4936 — 강사 모드 열기 sits in the 대화 메뉴 (no large button). The host decides the refusal for a non-instructor. */}
+          {config?.accountSignedIn && <button type="button" onClick={() => postToHost({ type: 'openInstructorMode' })}>강사 모드 열기</button>}
           {/* Immediately **left** of Token, same size. It inherits the header button
               style (.hps-header button) as-is and differs only in color — giving it its
               own size makes the header row grow taller because of this one button.
@@ -4344,6 +4349,19 @@ function UpdateBanner({
   );
 }
 
+
+/** #4936 — the instructor seat's band on the 강사 모드 tab: the seat label, the return button, and the … menu's one item.
+ *  The menu is HeaderActions (the learner header's menu), not a new menu component. */
+function InstructorSeatBand({ label }: { label: string }) {
+  const returnToLearner = () => postToHost({ type: 'returnToLearnerSeat' });
+  return <div className="hps-instructor-band" role="status" aria-live="polite">
+    <span className="hps-instructor-seat" data-testid="instructor-seat">{label}</span>
+    <button type="button" className="hps-instructor-return" data-testid="return-to-learner" onClick={returnToLearner}>학생 모드로 돌아가기</button>
+    <HeaderActions personal>
+      <button type="button" onClick={returnToLearner}>학생 모드로 돌아가기</button>
+    </HeaderActions>
+  </div>;
+}
 
 /** Personal secondary actions share a full-size target; classroom controls keep their existing layout. */
 export function HeaderActions({ personal, automation = false, taskId, children }: { personal: boolean; automation?: boolean; taskId?: string; children: import('react').ReactNode }) {

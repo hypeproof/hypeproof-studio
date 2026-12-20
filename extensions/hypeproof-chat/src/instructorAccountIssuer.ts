@@ -19,6 +19,19 @@ export const ACCOUNT_ISSUER_HASH_KEY = "hypeproofChat.instructorAccountIssuer.sh
 /** Time of the last manual press and of the last background renewal request. Separate keys, so one never limits the other. */
 export const ACCOUNT_ISSUER_MANUAL_KEY = "hypeproofChat.instructorAccountIssuer.manualAt.v1";
 export const ACCOUNT_ISSUER_BACKGROUND_KEY = "hypeproofChat.instructorAccountIssuer.backgroundAt.v1";
+/** The account id (a plain id, never an email or a token) the stored issuer was issued to. */
+/**
+ * #4936 second round — the account state for the seat decisions, from local state only: unknown until the restore has
+ * answered; signed in with an account id; or signed out for sure (no stored session, a refused session, or an expired one).
+ */
+export type SeatAccountStatus = { kind: "unknown" } | { kind: "signedIn"; accountId: string } | { kind: "signedOut" };
+export function seatAccountStatus(input: { settled: boolean; signedIn: boolean; accountId: string | undefined }): SeatAccountStatus {
+  if (!input.settled) return { kind: "unknown" };
+  if (input.signedIn && input.accountId) return { kind: "signedIn", accountId: input.accountId };
+  return { kind: "signedOut" };
+}
+
+export const ACCOUNT_ISSUER_ACCOUNT_KEY = "hypeproofChat.instructorAccountIssuer.accountId.v1";
 
 export const OPEN_SIGNED_OUT_SENTENCE = "먼저 Google 계정으로 로그인해 주세요.";
 export const OPEN_SESSION_ENDED_SENTENCE = "이 기기의 로그인이 끝났어요. Google로 다시 로그인해 주세요.";
@@ -44,6 +57,8 @@ export interface InstructorIssuerDeps {
   now?: () => number;
   /** A one-sentence notice for the user. Never a token. */
   notify: (message: string) => void;
+  /** The signed-in account id (view().account.id), recorded with the issuer. Undefined when no account is signed in. */
+  accountId?(): string | undefined;
 }
 
 export type InstructorIssuerOutcome =
@@ -52,7 +67,15 @@ export type InstructorIssuerOutcome =
   | { kind: "signedOut"; sentence: string }
   | { kind: "refused"; sentence: string }
   | { kind: "failed"; sentence: string }
-  | { kind: "limited"; sentence: string };
+  | { kind: "limited"; sentence: string }
+  // #4936 review — the request was started before 학생 모드로 돌아가기: its result is dropped, nothing is stored.
+  | { kind: "cancelled" };
+
+/** Bumped by 학생 모드로 돌아가기. A request started earlier stores nothing when it finishes. */
+let returnGeneration = 0;
+export function cancelPendingAccountIssuer(): void {
+  returnGeneration++;
+}
 
 /** SHA-256 hex of a token. Only this digest is ever stored beside the issuer. */
 export function sha256Hex(value: string): string {
@@ -80,6 +103,56 @@ export async function accountIssuerStored(secrets: SeatSecrets): Promise<boolean
 export async function clearAccountIssuerRecord(secrets: SeatSecrets): Promise<void> {
   await secrets.delete(ACCOUNT_ISSUER_EXP_KEY);
   await secrets.delete(ACCOUNT_ISSUER_HASH_KEY);
+  await secrets.delete(ACCOUNT_ISSUER_ACCOUNT_KEY);
+}
+
+/**
+ * #4936 review — the account-stored issuer is used only by the account it was issued to. When the slot still holds the
+ * stored issuer (hash match) but the signed-in account differs, or no account is signed in, or the record has no account
+ * id (an older record), the issuer is removed before any whoami. An issuer typed by hand (hash mismatch) is left alone.
+ * Returns whether an issuer was removed.
+ */
+export async function dropMismatchedAccountIssuer(secrets: SeatSecrets, status: SeatAccountStatus): Promise<boolean> {
+  // Unknown (restore not finished, offline): nothing is decided, so nothing is removed.
+  if (status.kind === "unknown") return false;
+  const recordHash = await secrets.get(ACCOUNT_ISSUER_HASH_KEY);
+  const slot = await secrets.get(ISSUER_TOKEN_KEY);
+  if (!slot || !recordHash || sha256Hex(slot) !== recordHash) return false;
+  if (status.kind === "signedIn") {
+    const recordAccount = await secrets.get(ACCOUNT_ISSUER_ACCOUNT_KEY);
+    if (recordAccount !== undefined && recordAccount === status.accountId) return false;
+  }
+  // Signed out for sure, another account, or an older record without an account id.
+  await removeAccountIssuer(secrets);
+  return true;
+}
+
+/**
+ * #4934 "학생으로 돌아가기": the account-stored issuer leaves the slot (only when the slot still holds exactly that token),
+ * and the records go, so the silent renewal cannot switch the instructor seat back on. A typed issuer is left alone.
+ * Returns whether the slot was cleared.
+ */
+export async function removeAccountIssuer(secrets: SeatSecrets): Promise<boolean> {
+  const recordHash = await secrets.get(ACCOUNT_ISSUER_HASH_KEY);
+  const slot = await secrets.get(ISSUER_TOKEN_KEY);
+  let removed = false;
+  if (slot && recordHash && sha256Hex(slot) === recordHash) {
+    await secrets.delete(ISSUER_TOKEN_KEY);
+    removed = true;
+  }
+  await clearAccountIssuerRecord(secrets);
+  return removed;
+}
+
+/**
+ * #4936 (⑥ fix) — 학생 모드로 돌아가기 (ok path only): the account issuer leaves as before, and the manual open limit is
+ * cleared, so the next 강사 모드 열기 asks the Lab at once. The background renewal key is kept, and the Lab answers are
+ * unchanged. A refused return (rehearsal) never calls this.
+ */
+export async function leaveInstructorSeat(secrets: SeatSecrets): Promise<boolean> {
+  const removed = await removeAccountIssuer(secrets);
+  await secrets.delete(ACCOUNT_ISSUER_MANUAL_KEY);
+  return removed;
 }
 
 // Single flight, keyed by request kind and by whether the call is a renewal of a rejected token: a manual press never
@@ -89,7 +162,7 @@ const flights = new Map<string, Promise<InstructorIssuerOutcome>>();
 /**
  * Ask the Lab once for a one-day issuer with the account token, then store it unless a rehearsal return is held.
  * Concurrent calls of the same kind share one request. Each kind has its own 10-minute limit, counted before the request,
- * so a failed request also counts. `rejectedToken` is passed only by a renewal of a token the Service refused; the Lab
+ * so a failed request (no answer, timeout, 5xx, unreadable answer) does not count (#4936, chalk-po): its time is cleared. `rejectedToken` is passed only by a renewal of a token the Service refused; the Lab
  * then gets the SHA-256 of that token, never the token itself.
  */
 export function requestInstructorIssuer(
@@ -107,7 +180,11 @@ export function requestInstructorIssuer(
 
 async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejectedToken: string | undefined): Promise<InstructorIssuerOutcome> {
   const now = (deps.now ?? Date.now)();
+  const generation = returnGeneration;
   const key = kind === "manual" ? ACCOUNT_ISSUER_MANUAL_KEY : ACCOUNT_ISSUER_BACKGROUND_KEY;
+  // #4936 (chalk-po): a failed manual press (no answer, timeout, 5xx, unreadable answer) does not hold the 10-minute limit.
+  // A failed background renewal keeps its 10 minutes (no Lab retry at each timer tick). A done, refused or 429 answer keeps the time.
+  const failedAt = async (): Promise<InstructorIssuerOutcome> => { if (kind === "manual") await deps.secrets.delete(key); return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE }; };
   const last = await readNumber(deps.secrets, key);
   if (last !== undefined && now - last < REQUEST_GAP_MS) return { kind: "limited", sentence: OPEN_LIMITED_SENTENCE };
 
@@ -130,7 +207,7 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
       ...(body !== undefined ? { body } : {}),
     });
   } catch {
-    return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
+    return failedAt();
   }
 
   type LabBody = { token?: unknown; exp?: unknown; error?: unknown; reason?: unknown } | null;
@@ -144,24 +221,27 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
   if (code === "too_many_templates") { await clearAccountIssuerRecord(deps.secrets); return { kind: "refused", sentence: OPEN_TOO_MANY_SENTENCE }; }
   if (res.status === 401) { await clearAccountIssuerRecord(deps.secrets); return { kind: "signedOut", sentence: OPEN_SESSION_ENDED_SENTENCE }; }
   if (res.status === 403) { await clearAccountIssuerRecord(deps.secrets); return { kind: "refused", sentence: OPEN_REFUSED_SENTENCE }; }
-  if (!res.ok) return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
+  if (!res.ok) return failedAt();
 
   if (!parsed || typeof parsed.token !== "string" || parsed.token === "" || typeof parsed.exp !== "number" || !Number.isFinite(parsed.exp)) {
-    return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
+    return failedAt();
   }
   // A renewal of a rejected token that comes back unchanged is no renewal: nothing is stored, the records go, the renewal stops.
   // Any other request that gets the held token back (a manual press on a valid issuer) is a normal success.
   const current = await deps.secrets.get(ISSUER_TOKEN_KEY);
   if (rejectedToken !== undefined && current !== undefined && current === parsed.token) {
     await clearAccountIssuerRecord(deps.secrets);
-    return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE };
+    return failedAt();
   }
 
+  if (generation !== returnGeneration) return { kind: "cancelled" };
   const stored = await storeIssuerUnlessHeld(deps.secrets, parsed.token, deps.notify);
   if (!stored) return { kind: "held" };
   const expiresAt = expiryMs(parsed.exp);
   await deps.secrets.store(ACCOUNT_ISSUER_EXP_KEY, String(expiresAt));
   await deps.secrets.store(ACCOUNT_ISSUER_HASH_KEY, sha256Hex(parsed.token));
+  const accountId = deps.accountId?.();
+  if (accountId !== undefined) await deps.secrets.store(ACCOUNT_ISSUER_ACCOUNT_KEY, accountId);
   return { kind: "issued", expiresAt };
 }
 

@@ -270,6 +270,14 @@ export interface ChatConfig {
   // #1298 — human-readable connection label shown in the instructor band.
   // "내 Claude 구독" | "내 Codex 구독" (local runtime) or "서버" (proxy/worker path).
   instructorConnection?: string;
+  // #4934 — the seat this band is in. Shown only in the instructor seat. Copy is proposed for chalk-po review.
+  instructorSeatLabel?: string;
+  // #4936 — the 학생 모드로 돌아가기 control on the instructor seat's band (the band is drawn only with this flag).
+  instructorReturn?: boolean;
+  // #4936 — the 강사 모드 열기 entry in the student 대화 메뉴: shown for a signed-in account (local state only).
+  accountSignedIn?: boolean;
+  // #4936 — the learner-mode header label; set only for a learner seat the instructor flow used here.
+  learnerSeatLabel?: string;
   // #1298 — model choices for the instructor band dropdown. Set from localModelSelection
   // when instructor mode is active; profile is null so cannot use profile.model_selection.
   instructorModelChoices?: Array<{ id: string; alias: string; label: string }>;
@@ -944,6 +952,10 @@ export type WebviewMessage = (
    * not what is on screen.
    */
   | { type: "publishToGallery" }
+  /** #4934 — 학생으로 돌아가기 from the instructor band: the same action as the command. */
+  | { type: "returnToLearnerSeat" }
+  /** #4936 — 강사 모드 열기 from the student 대화 메뉴: the same action as the command. */
+  | { type: "openInstructorMode" }
   // One-click publish (src/publish/): the chat header button. The host re-checks the gate.
   | { type: "publishSite" }
   | { type: "switchProject" }
