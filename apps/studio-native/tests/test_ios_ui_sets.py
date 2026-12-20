@@ -191,6 +191,17 @@ class KnownAnswer(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'approval push case is not declared'):
             check_durations_match_declared(root / 'UITests', path)
 
+    def test_feedback_runtime_journeys_remain_registered_with_measured_durations(self):
+        nightly = planned(real_plan('nightly'))
+        durations = shards.load_durations(NATIVE / 'scripts/ios-ui-durations.json')
+        for name in ('testFeedbackDraftIsolationCancelAndReceiptSurviveReopen',
+                     'testUncertainFeedbackRestartsWithoutResending'):
+            with self.subTest(journey=name):
+                case = 'HPStudioUITests/TeamEntryUITests/' + name
+                self.assertIn(case, nightly)
+                self.assertIn(case, durations)
+                self.assertGreater(durations[case], 0)
+
     def test_gate_keeps_the_voice_row_after_its_shards_and_nightly_has_none(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
         *regular, voice = gate['shards']

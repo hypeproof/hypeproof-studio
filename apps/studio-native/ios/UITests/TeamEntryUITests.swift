@@ -8,6 +8,8 @@ final class TeamEntryUITests: XCTestCase {
         app.launchArguments = ["--native-journey"]
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"
         app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launchEnvironment["HP_FEEDBACK_IOS_APP_ON_MAC"] = "false"
+        app.launchEnvironment["HP_FEEDBACK_SYSTEM_VERSION"] = "26.4"
         app.launch()
         func reveal(_ element: XCUIElement, line: UInt = #line) { listReveal(app, element, line: line) }
         func openFeedback() {
@@ -18,11 +20,18 @@ final class TeamEntryUITests: XCTestCase {
             XCTAssertTrue(app.textViews["feedbackText"].waitForExistence(timeout: 5))
         }
         openFeedback()
+        let runtime = app.staticTexts["feedbackRuntime"]
+        reveal(runtime)
+        XCTAssertEqual(runtime.label, "운영체제: iOS 26.4")
         let text = app.textViews["feedbackText"]
-        text.tap(); text.typeText("Guest draft 4337")
+        reveal(text); text.tap(); text.typeText("Guest draft 4337")
         app.buttons["feedbackClose"].tap()
-        app.terminate(); app.launch(); openFeedback()
+        app.terminate()
+        app.launchEnvironment["HP_FEEDBACK_IOS_APP_ON_MAC"] = "true"
+        app.launch(); openFeedback()
         XCTAssertEqual(text.value as? String, "Guest draft 4337")
+        reveal(runtime)
+        XCTAssertEqual(runtime.label, "운영체제: Mac에서 실행 중")
         let send = app.buttons["feedbackSend"]
         reveal(send); send.tap()
         XCTAssertTrue(app.buttons["취소"].waitForExistence(timeout: 5)); app.buttons["취소"].tap()
@@ -40,13 +49,24 @@ final class TeamEntryUITests: XCTestCase {
         let logout = app.buttons["로그아웃"]; reveal(logout); logout.tap()
         XCTAssertTrue(login.waitForExistence(timeout: 10)); openFeedback()
         XCTAssertEqual(text.value as? String, "Guest draft 4337")
+        reveal(runtime)
+        XCTAssertEqual(runtime.label, "운영체제: Mac에서 실행 중")
         reveal(send); send.tap(); app.buttons["보내기"].tap()
         let receipt = app.staticTexts["feedbackReceipt"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 5))
         XCTAssertEqual(receipt.label, "접수 번호: synthetic-feedback-4337")
+        XCTAssertTrue(app.staticTexts["운영팀에 접수됐어요."].exists)
         XCTAssertFalse(send.exists)
         app.swipeDown()
         XCTAssertEqual(app.staticTexts["feedbackRequestCount"].label, "Synthetic requests: 1")
+        let captured = try feedbackRequest(app)
+        XCTAssertEqual(captured["method"] as? String, "POST")
+        XCTAssertEqual(captured["url"] as? String, "https://api.hypeproof-ai.xyz/v1/report")
+        let body = try XCTUnwrap(captured["body"] as? [String: Any])
+        XCTAssertEqual(body["description"] as? String, "Guest draft 4337")
+        XCTAssertEqual((body["attachments"] as? [String: String])?["os"], "Mac에서 실행 중")
+        reveal(runtime)
+        XCTAssertEqual(runtime.label, "운영체제: Mac에서 실행 중")
         app.buttons["feedbackClose"].tap()
         app.terminate(); app.launch(); openFeedback()
         reveal(receipt)
@@ -68,6 +88,8 @@ final class TeamEntryUITests: XCTestCase {
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"
         app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
         app.launchEnvironment["HP_FEEDBACK_RESULT"] = "uncertain"
+        app.launchEnvironment["HP_FEEDBACK_IOS_APP_ON_MAC"] = "false"
+        app.launchEnvironment["HP_FEEDBACK_SYSTEM_VERSION"] = "26.4"
         func openFeedback() {
             app.buttons["conversationSettings"].tap()
             let entry = app.buttons["productFeedbackEntry"]
@@ -77,16 +99,34 @@ final class TeamEntryUITests: XCTestCase {
         app.launch(); openFeedback()
         app.textViews["feedbackText"].tap(); app.textViews["feedbackText"].typeText("Uncertain draft")
         let send = app.buttons["feedbackSend"]
+        let runtime = app.staticTexts["feedbackRuntime"]
+        listReveal(app, runtime)
+        XCTAssertEqual(runtime.label, "운영체제: iOS 26.4")
         listReveal(app, send); send.tap(); app.buttons["보내기"].tap()
         XCTAssertTrue(app.staticTexts["접수 여부 확인 필요"].waitForExistence(timeout: 5))
         XCTAssertFalse(send.exists)
         app.swipeDown()
         XCTAssertEqual(app.staticTexts["feedbackRequestCount"].label, "Synthetic requests: 1")
-        app.terminate(); app.launch(); openFeedback()
+        let captured = try feedbackRequest(app)
+        let body = try XCTUnwrap(captured["body"] as? [String: Any])
+        XCTAssertEqual((body["attachments"] as? [String: String])?["os"], "iOS 26.4")
+        app.terminate()
+        app.launchEnvironment["HP_FEEDBACK_IOS_APP_ON_MAC"] = "true"
+        app.launch(); openFeedback()
         XCTAssertEqual(app.textViews["feedbackText"].value as? String, "Uncertain draft")
         XCTAssertEqual(app.staticTexts["feedbackRequestCount"].label, "Synthetic requests: 0")
         XCTAssertFalse(send.exists)
         XCTAssertFalse(app.staticTexts["feedbackReceipt"].exists)
+        listReveal(app, runtime)
+        XCTAssertEqual(runtime.label, "운영체제: Mac에서 실행 중")
+        listReveal(app, app.staticTexts["접수 여부 확인 필요"])
+        XCTAssertTrue(app.staticTexts["접수 여부 확인 필요"].exists)
+    }
+
+    @MainActor private func feedbackRequest(_ app: XCUIApplication) throws -> [String: Any] {
+        let trace = app.staticTexts["feedbackRequestCount"]
+        let json = try XCTUnwrap(trace.value as? String)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
     }
 
     @MainActor func testSettingsLoginShowsActualAccountAndLogoutClearsIdentity() throws {
