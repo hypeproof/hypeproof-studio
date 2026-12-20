@@ -401,12 +401,15 @@ final class StudioShellTests: XCTestCase {
 /// synthetic; account adoption, persistence, view actions and VoiceTurn are real.
 /// These cases are never physical authentication or microphone evidence.
 final class StudioJourneyTests: XCTestCase {
-    @MainActor private func launch(_ scenario: String, arguments: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(_ scenario: String, arguments: [String] = [], classQuestions: [String]? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = studioApp()
         app.launchArguments = ["--native-journey"] + arguments
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = scenario
         app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        if let classQuestions {
+            app.launchEnvironment["HP_NATIVE_JOURNEY_CLASS_QUESTIONS"] = String(decoding: try! JSONEncoder().encode(classQuestions), as: UTF8.self)
+        }
         app.launch()
         return app
     }
@@ -754,6 +757,73 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(paths.filter { $0 == "POST /v1/me/approval-inbox/member-card/decisions" }.count, 1)
         XCTAssertTrue(paths.contains("GET /v1/me/approval-inbox/member-card"))
         try evidence("member-inbox-uncertain-choice", app: app, capturedTrace: finalTrace)
+    }
+    // TC-0704
+    @MainActor func testEmptyStartClassChipsFillDraftWithoutSending() throws {
+        let capability = "Studio로 무엇을 할 수 있나요"
+        let question = "분수는 왜 필요한가요?"
+        let second = "분수를 어떻게 더하나요?"
+        let app = launch("first-answer", classQuestions: [question, second])
+        let row = app.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.buttons.count, 2)
+        XCTAssertEqual(row.buttons["emptyStartQuestion0"].label, capability)
+        XCTAssertEqual(row.buttons["emptyStartQuestion1"].label, question)
+        XCTAssertTrue(field(app).isHittable, "The empty start includes the composer.")
+        app.terminate(); app.launch() // Same namespace and saved first-presentation state.
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.buttons.count, 2)
+        let firstChip = row.buttons["emptyStartQuestion0"]
+        let secondChip = row.buttons["emptyStartQuestion1"]
+        XCTAssertEqual(firstChip.label, question)
+        XCTAssertEqual(secondChip.label, second)
+        XCTAssertLessThanOrEqual(firstChip.frame.maxY, field(app).frame.minY)
+        XCTAssertLessThanOrEqual(secondChip.frame.maxY, field(app).frame.minY)
+        // SwiftUI may expose a button's Text only as its label. Any separate
+        // text must still be a question, never an additional explanation card.
+        XCTAssertEqual(row.staticTexts.allElementsBoundByIndex.map(\.label).filter { ![question, second].contains($0) }, [])
+        firstChip.tap()
+        XCTAssertEqual(field(app).value as? String, question)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        XCTAssertFalse(row.exists, "Chips must not overwrite an existing draft.")
+        let input = field(app)
+        input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: question.count))
+        app.buttons["conversationSettings"].tap()
+        app.buttons["닫기"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        secondChip.tap()
+        XCTAssertEqual(field(app).value as? String, second)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 0)
+        signIn(app)
+        XCTAssertEqual(field(app).value as? String, second)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        app.terminate(); app.launch()
+        XCTAssertEqual(field(app).value as? String, second)
+        XCTAssertFalse(row.exists)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        tapComposerTargetOnce("sharedSend", app: app); answer(app)
+        let sent = try trace(app)
+        XCTAssertEqual(sent["accepted_turns"] as? Int, 1)
+        XCTAssertEqual(sent["submitted_texts"] as? [String], [second])
+        XCTAssertEqual((sent["paths"] as? [String] ?? []).filter { $0 == "POST /v1/me/reflection/turns" }.count, 1)
+        XCTAssertFalse(row.exists)
+        app.terminate(); app.launch()
+        answer(app)
+        XCTAssertFalse(row.exists, "Existing history never shows empty-start class chips.")
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
+        try evidence("journey-empty-start-class-chips", app: app)
+        app.terminate()
+        let noClass = launch("first-answer")
+        let fallback = noClass.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+        XCTAssertEqual(fallback.buttons.count, 2)
+        XCTAssertEqual(fallback.buttons["emptyStartQuestion0"].label, capability)
+        XCTAssertEqual(fallback.buttons["emptyStartQuestion1"].label, "오늘 배운 내용을 정리해 주세요")
+        XCTAssertLessThanOrEqual(fallback.frame.maxY, field(noClass).frame.minY)
+        XCTAssertEqual(try trace(noClass)["submitted_texts"] as? [String], [])
     }
     @MainActor func testFirstInstallSignInToFirstAnswerWithoutDesktop() throws {
         let app = launch("first-answer")
@@ -2292,8 +2362,15 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-admission-denied", app: app)
     }
     @MainActor func testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking() throws {
-        let app = launch("sign-in-expired")
-        let input = field(app); input.tap(); input.typeText("Keep this thought even when login fails")
+        let app = launch("sign-in-expired", classQuestions: ["Keep this thought even when login fails"])
+        let row = app.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        let chip = row.buttons["emptyStartQuestion1"]
+        XCTAssertEqual(chip.label, "Keep this thought even when login fails")
+        chip.tap()
+        XCTAssertEqual(field(app).value as? String, "Keep this thought even when login fails")
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
         let start = app.buttons["linkDesktop"]; enabled(start); start.tap()
         XCTAssertTrue(app.staticTexts["sharedError"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.staticTexts["sharedError"].label, "로그인 시간이 지났어요. 다시 시작해 주세요.", "A state-validated expiry callback, not a generic network timeout, must exercise this branch.")
@@ -2308,6 +2385,13 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(field(app).value as? String, "Keep this thought even when login fails")
         XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 0)
         try evidence("journey-login-failure", app: app)
+        app.terminate()
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "first-answer"
+        app.launch()
+        signIn(app)
+        XCTAssertEqual(field(app).value as? String, "Keep this thought even when login fails")
+        XCTAssertFalse(row.exists)
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
     }
     @MainActor func testSignInNetworkTimeoutIsNotPresentedAsExpiredLogin() throws {
         let app = launch("sign-in-network-failure")
@@ -2376,8 +2460,15 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-first-use-dark-large-text-keyboard", app: app)
     }
     @MainActor func testCancelLoginKeepsFirstThoughtWithoutExchangeOrSend() throws {
-        let app = launch("sign-in-cancel")
-        let input = field(app); input.tap(); input.typeText("A thought I am not ready to share")
+        let app = launch("sign-in-cancel", classQuestions: ["A thought I am not ready to share"])
+        let row = app.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        let chip = row.buttons["emptyStartQuestion1"]
+        XCTAssertEqual(chip.label, "A thought I am not ready to share")
+        chip.tap()
+        XCTAssertEqual(field(app).value as? String, "A thought I am not ready to share")
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
         app.buttons["linkDesktop"].tap()
         let cancel = app.buttons["accountCancel"]; enabled(cancel); cancel.tap()
         enabled(app.buttons["linkDesktop"])
@@ -2389,18 +2480,34 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["browser_callbacks"] as? Int, 0)
         XCTAssertFalse((result["paths"] as? [String] ?? []).contains("POST /v1/auth/native/exchange"))
         try evidence("journey-cancel-first-thought", app: app)
+        app.terminate()
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "first-answer"
+        app.launch()
+        signIn(app)
+        XCTAssertEqual(field(app).value as? String, "A thought I am not ready to share")
+        XCTAssertFalse(row.exists)
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
     }
     @MainActor func testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice() throws {
         // The history fixture buttons sit in the first settings Section, so they stay on screen.
-        let app = launch("draft-collision", arguments: ["--hold-guest-history"])
-        let input = field(app); input.tap(); input.typeText("My thought before login")
+        let app = launch("draft-collision", arguments: ["--hold-guest-history"], classQuestions: ["My thought before login"])
+        let row = app.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        let chip = row.buttons["emptyStartQuestion1"]
+        XCTAssertEqual(chip.label, "My thought before login")
+        chip.tap()
+        XCTAssertEqual(field(app).value as? String, "My thought before login")
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
         signIn(app)
         XCTAssertEqual(field(app).value as? String, "Existing account draft")
+        XCTAssertFalse(row.exists, "Existing account writing must not be replaced by starter chips.")
         let restore = app.buttons["restoreGuestDraft"]
         XCTAssertTrue(restore.exists); XCTAssertFalse(restore.isEnabled)
         XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch()
         XCTAssertEqual(field(app).value as? String, "Existing account draft")
+        XCTAssertFalse(row.exists, "Existing account writing must not be replaced by starter chips.")
         XCTAssertTrue(restore.exists); XCTAssertFalse(restore.isEnabled)
         let draft = field(app)
         // A center tap can put the caret at the beginning. Tap the trailing

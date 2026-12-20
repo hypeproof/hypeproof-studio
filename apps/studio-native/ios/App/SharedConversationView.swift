@@ -2,8 +2,14 @@ import SwiftUI
 import AVFoundation
 
 struct StudioRoot: View {
+    private var classQuestions: [String]? {
+#if DEBUG
+        if NativeJourneyFixture.enabled { return NativeJourneyFixture.classQuestions }
+#endif
+        return nil
+    }
     var body: some View {
-        SharedConversationView().tint(ConversationStyle.accent)
+        SharedConversationView(classQuestions: classQuestions).tint(ConversationStyle.accent)
 #if DEBUG
             // XCTest's AppleInterfaceStyle launch preference does not change
             // iOS appearance reliably. Exercise the real SwiftUI environment.
@@ -51,7 +57,10 @@ struct SharedConversationView: View {
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError, dictationResult
 #endif
     }
-    @StateObject private var model = SharedConversationScreenModel()
+    @StateObject private var model: SharedConversationScreenModel
+    init(classQuestions: [String]? = nil) {
+        _model = StateObject(wrappedValue: SharedConversationScreenModel(classQuestions: classQuestions))
+    }
     @StateObject private var voice = VoiceController()
     @State private var showQuestions = false
     @State private var showExperience = false
@@ -827,17 +836,27 @@ struct SharedConversationView: View {
                 }
             }
             if !voice.isActive && !focused && model.draftText.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        if model.cache.messages.isEmpty {
-                            Button("요즘 신경 쓰이는 일") { insert("요즘 신경 쓰이는 일은 ") }.accessibilityIdentifier("starterConcern")
-                            Button("해보고 싶은 것") { insert("지금 해보고 싶은 것은 ") }.accessibilityIdentifier("starterWish")
-                        } else {
+                if model.cache.messages.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(model.starterQuestions.enumerated()), id: \.element) { index, question in
+                                Button(question) { insert(question) }
+                                    .accessibilityIdentifier("emptyStartQuestion\(index)")
+                            }
+                        }.buttonStyle(.bordered).font(.callout).controlSize(.large)
+                    }
+                    .accessibilityIdentifier("emptyStartQuestions")
+                    .disabled(!model.canEditDraft)
+                    .onAppear { model.markEmptyStartPresented() }
+                    .onDisappear { model.finishEmptyStartPresentation() }
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
                             Button("다른 질문") { insert("다른 관점에서 생각할 수 있는 질문을 해 주세요.") }
                             Button("작게 해보기") { insert("내가 원하는 변화를 확인할 수 있는 가장 작은 실험을 함께 정해 주세요.") }
-                        }
-                    }.buttonStyle(.bordered).font(.callout).controlSize(.large)
-                }.disabled(!model.canEditDraft)
+                        }.buttonStyle(.bordered).font(.callout).controlSize(.large)
+                    }.disabled(!model.canEditDraft)
+                }
             }
             if model.cache.messageEdit != nil {
                 HStack {

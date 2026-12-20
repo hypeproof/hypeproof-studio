@@ -21,6 +21,7 @@
   "HPStudioUITests/StudioJourneyTests/testCoachReplyMarkdownInConversationAndSavedHistory",
   "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu",
   "HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives",
-  "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery"
+  "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery",
+  "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending"
  ]
 }

@@ -39,6 +39,7 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending',
     'HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery',
     'HPStudioUITests/StudioShellTests/testSavedNotebookDateIsKoreanAfterRelaunch',
     'HPStudioUITests/StudioShellTests/testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent',
@@ -246,7 +247,8 @@ class KnownAnswer(unittest.TestCase):
 
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
-    MARKED = {'TC-0678': 'testDictationFailureGuidanceAndRecovery',
+    MARKED = {'TC-0704': 'testEmptyStartClassChipsFillDraftWithoutSending',
+              'TC-0678': 'testDictationFailureGuidanceAndRecovery',
               'TC-0659': 'testSavedNotebookDateIsKoreanAfterRelaunch',
               'TC-0490': 'testEditLastMessageReplacesTurnBeforeNewReplyArrives',
               'TC-0526': 'testSendShowsAnimatedProgressUntilReplyWithoutRetry',
