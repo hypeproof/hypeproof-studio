@@ -183,7 +183,7 @@ await t("#117 client limit control: after 10 minutes the Lab is asked again", as
 
 // #4936 (chalk-po): the rule changed. A failed attempt (here a 503) no longer holds the manual limit; the next open may ask the Lab.
 // The request time is cleared, so a stored time is not left behind. T6 in test/return-opens-again.smoke.mjs covers the timing.
-await t("#117 (changed in #4936) a failed request does not hold the manual limit: its time is cleared", async () => {
+await t("#117 (changed in #4936) a failed manual request does not hold the manual limit: its time is cleared", async () => {
   const s = store();
   const l = lab(() => json(503, {}));
   await requestInstructorIssuer(deps(s, l.fetch).deps);

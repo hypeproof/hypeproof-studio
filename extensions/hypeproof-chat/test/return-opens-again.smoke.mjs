@@ -181,6 +181,19 @@ await t("T7 a refused answer (403) keeps the limit: the next open right after it
   assert.equal(calls.n, 1, "no second Lab request");
 });
 
+await t("T8 a failed background renewal keeps its 10 minutes: the next background check right after it makes no Lab request", async () => {
+  const secrets = fakeSecrets();
+  const calls = { n: 0 };
+  const now = { t: base };
+  const d = depsWith(secrets, calls, failingFetch(calls, "500"), now);
+  const first = await issuer.requestInstructorIssuer(d, { kind: "background" });
+  assert.equal(first.kind, "failed", "the background attempt fails: " + first.kind);
+  now.t = base + 5_000;
+  const second = await issuer.requestInstructorIssuer(d, { kind: "background" });
+  assert.equal(second.kind, "limited", "the background limit is kept after a failure: " + second.kind);
+  assert.equal(calls.n, 1, "no second Lab request from the timer");
+});
+
 await t("the gap constant is still ten minutes", () => {
   assert.equal(REQUEST_GAP_MS, 10 * 60 * 1000);
 });

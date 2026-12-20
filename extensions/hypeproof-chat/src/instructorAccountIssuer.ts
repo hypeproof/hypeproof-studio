@@ -182,9 +182,9 @@ async function runRequest(deps: InstructorIssuerDeps, kind: RequestKind, rejecte
   const now = (deps.now ?? Date.now)();
   const generation = returnGeneration;
   const key = kind === "manual" ? ACCOUNT_ISSUER_MANUAL_KEY : ACCOUNT_ISSUER_BACKGROUND_KEY;
-  // #4936 (chalk-po): a failed attempt (no answer, timeout, 5xx, unreadable answer) does not hold the 10-minute limit of its kind.
-  // A done, refused or 429 answer keeps the time stored before the request.
-  const failedAt = async (): Promise<InstructorIssuerOutcome> => { await deps.secrets.delete(key); return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE }; };
+  // #4936 (chalk-po): a failed manual press (no answer, timeout, 5xx, unreadable answer) does not hold the 10-minute limit.
+  // A failed background renewal keeps its 10 minutes (no Lab retry at each timer tick). A done, refused or 429 answer keeps the time.
+  const failedAt = async (): Promise<InstructorIssuerOutcome> => { if (kind === "manual") await deps.secrets.delete(key); return { kind: "failed", sentence: OPEN_UNAVAILABLE_SENTENCE }; };
   const last = await readNumber(deps.secrets, key);
   if (last !== undefined && now - last < REQUEST_GAP_MS) return { kind: "limited", sentence: OPEN_LIMITED_SENTENCE };
 
