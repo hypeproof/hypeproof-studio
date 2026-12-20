@@ -50,7 +50,7 @@ const RETURN_ISSUER = "return-issuer-fixture-1b2c";
 const ACC = "account-id-fixture-42";
 const EMAIL = "teacher-fixture@example.com";
 const COHORT = "cohort-fixture-alpha";
-const FOLDER = "/Users/fixture/rehearsal-seat/r1";
+const FOLDER = "/fixture-root/rehearsal-seat/r1";
 const NOW = 1_800_000_000_000;
 const NOW_ISO = new Date(NOW).toISOString();
 
@@ -190,7 +190,7 @@ const LINE_OPEN = /^\[instructor-seat\] open at=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d
 const LINE_RETURN = /^\[instructor-seat\] return at=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z result=(ok|rehearsal)$/;
 // Every outcome object also carries stray fields with the fixtures, as a careless caller might pass: none may leak.
 const stray = { token: ISSUER, hash: sha(ISSUER), accountId: ACC, email: EMAIL, cohort: COHORT, path: FOLDER };
-const FORBIDDEN = [ISSUER, sha(ISSUER), RETURN_ISSUER, ACC, EMAIL, COHORT, FOLDER, "@", "/Users", "account-token"];
+const FORBIDDEN = [ISSUER, sha(ISSUER), RETURN_ISSUER, ACC, EMAIL, COHORT, FOLDER, "@", "/fixture-root", "account-token"];
 const leaks = (line) => FORBIDDEN.filter((f) => line.includes(f));
 
 const openCases = [
@@ -234,6 +234,7 @@ await t("L3 no token, hash, account id, email, cohort, path or sentence in any l
   lines.push(seatReturnLogLine({ at: NOW, result: { ok: false, reason: "rehearsal", ...stray } }));
   for (const line of lines) {
     assert.deepEqual(leaks(line), [], "leak in: " + line);
+    assert.doesNotMatch(line, /\//, "no path separator in: " + line);
     assert.doesNotMatch(line, /[가-힣]/, "no sentence in: " + line);
     assert.ok(LINE_OPEN.test(line) || LINE_RETURN.test(line), "only the fixed format: " + line);
   }

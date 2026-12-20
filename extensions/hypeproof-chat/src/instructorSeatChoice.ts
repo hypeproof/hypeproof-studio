@@ -133,7 +133,11 @@ export function seatOpenLogOutcome(outcome: InstructorIssuerOutcome): SeatOpenLo
   switch (outcome.kind) {
     case "limited": return outcome.sentence === OPEN_RATE_SENTENCE ? "rate" : "limited";
     case "issued": case "refused": case "failed": case "cancelled": case "held": case "signedOut": return outcome.kind;
-    default: return "failed";
+    default: {
+      // A new outcome kind must get its own log word: this line stops the typecheck until it does.
+      const unhandled: never = outcome;
+      return unhandled;
+    }
   }
 }
 export function openVerdictLogWord(verdict: InstructorOpenVerdict | undefined): string {
