@@ -11561,7 +11561,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             this.postToolLog(streamId, { id: `denial:${randomId()}`, icon: '🔒', label: '', state: 'error', at: Date.now(), denial: denialNotice('runtime', this.getSeatAudience() === 'classroom') });
             if (outcome.requiredSdk) this.logSdkUnavailable(err.message);
             // The user accepted the download and it failed: this turn's one notice says why, and resending can help.
-            if (outcome.requiredSdk && seedFailure && !ctrl.signal.aborted) throw new SdkRequiredError(sdkSeedFailureNotice(seedFailure.stage), undefined, true);
+            // A classroom web-search / picked-model turn that cannot fall back says the same instead of its SDK copy.
+            if (seedFailure && !ctrl.signal.aborted) throw new SdkRequiredError(sdkSeedFailureNotice(seedFailure.stage), undefined, true);
             throw mode === 'web-search' && !outcome.requiredSdk ? new TurnToolModeError(outcome.error.message) : outcome.error;
           }
           // Pre-Phase-1: the SDK package isn't installed. Keep the classroom

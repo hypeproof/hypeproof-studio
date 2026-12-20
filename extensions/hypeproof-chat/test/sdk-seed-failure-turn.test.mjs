@@ -160,6 +160,41 @@ test('test_tc_0892_classroom_turn_continues_on_the_proxy_with_no_new_error_notic
   assert.equal(errors(f).length, 0);
 });
 
+test('test_tc_0886_classroom_web_search_turn_shows_the_download_cause_not_the_classroom_sdk_copy', { skip: !supported }, async () => {
+  const f = fixture({ activity_kind: 'classroom', fetchResult: fail('download') });
+  await f.h.handleMessage({ type: 'sendMessage', text: '검색해 줘', history: [], toolMode: 'web-search', userMessageId: `u-${++seq}` });
+  assert.equal(f.calls.modal, 1); assert.equal(f.calls.fetch, 1); assert.equal(f.calls.proxy, 0);
+  assert.deepEqual(f.toasts, [], 'no warning toast');
+  const [error, ...rest] = errors(f);
+  assert.equal(rest.length, 0, 'one notice');
+  assert.ok(error.error.includes(NETWORK_LINE), error.error);
+  assert.equal(count(error.error, SDK_INSTALL_PAGE), 1);
+  assert.equal(error.retry, true);
+});
+
+test('test_tc_0887_classroom_web_search_turn_verify_failure_says_checksum_mismatch_only', { skip: !supported }, async () => {
+  const f = fixture({ activity_kind: 'classroom', fetchResult: fail('verify') });
+  await f.h.handleMessage({ type: 'sendMessage', text: '검색해 줘', history: [], toolMode: 'web-search', userMessageId: `u-${++seq}` });
+  assert.deepEqual(f.toasts, []);
+  const [error, ...rest] = errors(f);
+  assert.equal(rest.length, 0);
+  assert.ok(error.error.includes(VERIFY_LINE), error.error);
+  assert.equal(error.error.includes('인터넷'), false);
+  assert.equal(count(error.error, SDK_INSTALL_PAGE), 1);
+  assert.equal(error.retry, true);
+});
+
+test('test_tc_0889_classroom_web_search_turn_declined_keeps_the_classroom_sdk_copy', { skip: !supported }, async () => {
+  const f = fixture({ activity_kind: 'classroom', choice: '취소', fetchResult: fail('download') });
+  await f.h.handleMessage({ type: 'sendMessage', text: '검색해 줘', history: [], toolMode: 'web-search', userMessageId: `u-${++seq}` });
+  assert.equal(f.calls.fetch, 0);
+  assert.deepEqual(f.toasts, []);
+  const list = errors(f);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].error.includes(NETWORK_LINE), false);
+  assert.notEqual(list[0].retry, true);
+});
+
 test('test_tc_0886_turn_waiting_on_a_download_already_running_shows_the_same_single_notice', { skip: !supported }, async () => {
   let release;
   const gate = new Promise(r => { release = r; });
