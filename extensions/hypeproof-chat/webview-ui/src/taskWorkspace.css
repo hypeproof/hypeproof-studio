@@ -158,7 +158,9 @@
 }
 @media (max-width: 700px) {
   .tw-workspace, .tw-workspace[data-sources-open="true"] { grid-template-columns: minmax(0, 1fr); }
-  .tw-rail { display: none; }
+  /* Hide the rail's hit target in the same layout as the rail, before React handles resize.
+     Otherwise the still-mounted 44px splitter can cover the activity kind in the heading. */
+  .tw-rail, .tw-splitter-rail { display: none; }
   .tw-workspace[data-rail-open="true"] .tw-rail { display: flex; position: absolute; top: var(--ds-c-studio-taskworkspace-size-73); bottom: 0; left: 0; z-index: 4; width: min(var(--ds-c-studio-taskworkspace-size-58), calc(100% - var(--ds-c-studio-taskworkspace-size-74))); box-sizing: border-box; }
   .tw-rail-toggle { display: inline-block; }
   .tw-heading { padding: 0 var(--ds-c-studio-taskworkspace-space-1); gap: var(--ds-c-studio-taskworkspace-space-2); }

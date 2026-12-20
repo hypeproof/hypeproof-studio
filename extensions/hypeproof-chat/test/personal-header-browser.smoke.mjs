@@ -111,12 +111,14 @@ async function classFits(where) {
     const now=document.querySelector('.tw-heading .hps-activity-now'),name=now.querySelector('.hps-activity-name');
     return {kind:headerMeasure('.tw-heading .hps-activity-kind'),text:now.textContent,label:now.getAttribute('aria-label'),tooltip:now.dataset.hpTooltip,
       clipped:now.scrollWidth>now.clientWidth+1,nameWidth:name.getBoundingClientRect().width,nameClip:getComputedStyle(name).clipPath,
+      railSplitterVisible:[...document.querySelectorAll('.tw-splitter-rail')].some(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0;}),
       remaining:!!document.querySelector('.hps-trial-left'),scroll:document.documentElement.scrollWidth>innerWidth};
   })()`);
   assert.equal(m.remaining, false, `${where}: no remaining-count line`);
   assert.equal(m.kind.text, '수업');
   assert.ok(m.kind.full && m.kind.uncovered, `${where}: whole kind visible ${JSON.stringify(m)}`);
   assert.equal(m.clipped, false, `${where}: activity kind is not clipped`);
+  assert.equal(m.railSplitterVisible, false, `${where}: hidden task list leaves no resize hit target over the header`);
   assert.ok(m.nameWidth <= 1 && m.nameClip !== 'none', `${where}: activity name visually hidden`);
   assert.equal(m.text, '수업 · 합성 수업');
   assert.equal(m.tooltip, '수업 · 합성 수업');
@@ -178,9 +180,23 @@ try {
     const { nodes: wideNodes } = await browser.send('Accessibility.getFullAXTree');
     const wideText = wideNodes.filter(n => !n.ignored && n.role?.value === 'StaticText').map(n => n.name?.value);
     assert.ok(wideText.includes('수업') && wideText.includes(' · 합성 수업'), 'wide activity retains the full accessible text');
+    // Mount the real wide-layout resize control before shrinking. Observe the resize in
+    // capture phase, before React's window listener can remove the old hit target.
+    await waitFor("document.querySelector('.tw-splitter-rail')", 'wide task-list resize control mounted');
+    const splitterWidth = await browser.evaluate("document.querySelector('.tw-splitter-rail').getBoundingClientRect().width");
+    assert.ok(splitterWidth >= 44, 'wide positive control: task-list resize target remains available');
+    await browser.evaluate(`window.addEventListener('resize',()=>{
+      const splitter=document.querySelector('.tw-splitter-rail');
+      window.firstNarrowHeader={width:innerWidth,kind:headerMeasure('.tw-heading .hps-activity-kind'),
+        splitterWidth:splitter?.getBoundingClientRect().width??0};
+    },{capture:true,once:true})`);
     await browser.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
     await waitFor("document.querySelector('.hps-activity-name').getBoundingClientRect().width<=1", 'name hidden after shrinking');
     await classFits('returned to 390x900');
+    await waitFor('window.firstNarrowHeader?.width===390', 'first narrow resize layout recorded');
+    const firstNarrow = await browser.evaluate('window.firstNarrowHeader');
+    assert.ok(firstNarrow.kind.full && firstNarrow.kind.uncovered, `first narrow layout: whole kind visible ${JSON.stringify(firstNarrow)}`);
+    assert.equal(firstNarrow.splitterWidth, 0, 'first narrow layout: no stale task-list resize hit target');
   });
 } finally { await browser.close(); }
 if (failures.length) process.exitCode = 1;
