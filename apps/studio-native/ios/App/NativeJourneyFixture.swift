@@ -10,6 +10,17 @@ import UserNotifications
     static var questionTrace: [String: Any] { JourneyTransport.store.questionTrace() }
     static func questionEvent(_ event: String) { JourneyTransport.store.questionEvent(event) }
     static var feedbackRequests = 0
+    static var feedbackLastRequest: URLRequest?
+    /// Evidence from the request delivered to the feedback transport, before a synthetic response.
+    static var feedbackRequestTrace: String {
+        guard let request = feedbackLastRequest,
+              let data = request.httpBody,
+              let body = try? JSONSerialization.jsonObject(with: data),
+              let trace = try? JSONSerialization.data(withJSONObject: [
+                "method": request.httpMethod ?? "", "url": request.url?.absoluteString ?? "", "body": body
+              ]) else { return "{}" }
+        return String(decoding: trace, as: UTF8.self)
+    }
     nonisolated static var enabled: Bool { JourneyConfiguration.enabled }
     nonisolated static var dictationFailure: Bool {
         enabled && JourneyConfiguration.scenario == "dictation-failure"
