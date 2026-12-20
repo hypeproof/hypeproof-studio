@@ -11097,10 +11097,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             try {
               if(!vscode.workspace.workspaceFolders?.length||!isInsideWorkspace(file))throw Error('artifact_outside_workspace');
               const stat=await fs.promises.stat(file);
+              const name=path.relative(this.resolveCoachCwd() ?? vscode.workspace.workspaceFolders[0].uri.fsPath,file).split(path.sep).join('/');
               // An omitted file leaves its own record (name, size, reason) and is not a gap in the round; its content is never read.
-              if(stat.size>FILE_COPY_LIMIT_BYTES) {const rec=omittedRecord(path.basename(file),stat.size);recordObservation('tool_result',omissionText(rec),{tool_id:toolId,outcome:'success',file_record:rec} as never);return;}
+              if(stat.size>FILE_COPY_LIMIT_BYTES) {const rec=omittedRecord(name,stat.size);recordObservation('tool_result',omissionText(rec),{tool_id:toolId,outcome:'success',file_record:rec} as never);return;}
               const bytes=await fs.promises.readFile(file);
-              const name=path.basename(file);
               recordObservation('artifact',artifactText(name,bytes.toString('utf8'),OBSERVATION_TEXT_LIMIT),{sha256:createHash('sha256').update(bytes).digest('hex'),file_record:capturedRecord(name,stat.size)} as never);
             }catch {if(observation){observation.batch.incomplete=true;this.persistObservation(observation);}this.nativeObservationError='산출물 사본을 확인하지 못했습니다.';}
           })());
