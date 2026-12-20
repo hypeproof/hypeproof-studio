@@ -31,6 +31,7 @@ import {
 import type { BlobMediaType } from "@hypeproof/measurement-core/local-record";
 import { BROWSER_RESULT_REF_KEYS } from "@hypeproof/measurement-core/learning-events";
 import { withoutCutMarks } from "./nativeObservationRecorder.ts";
+import { isOmissionEvent } from "./observationFileRecord.ts";
 import { failuresOf, type Observation } from "./experimentBrowser.ts";
 import { decodeTokenPayloadUnverified } from "./chatPanelHelpers.ts";
 import { createHash } from "node:crypto";
@@ -493,7 +494,14 @@ export function crResultEntries(events: ReadonlyArray<{ kind?: unknown; text?: u
  * (`invalid_event`), because the App and the Service ship independently.
  */
 export function assessmentBatch<E extends object, B extends { events: readonly E[] }>(batch: B): B {
-  const plain = withoutCutMarks(batch);
+  // The record of an omitted file is for the learner's screen: it is not evidence, so it does not go to the Service.
+  // The events left keep their order; seq is renumbered only when one was dropped, so it stays gapless.
+  const kept = batch.events.filter((e) => !isOmissionEvent(e));
+  const plain = withoutCutMarks(
+    kept.length === batch.events.length
+      ? batch
+      : { ...batch, events: kept.map((e, i) => ({ ...e, seq: i + 1 }) as E) },
+  );
   return {
     ...plain,
     events: plain.events.map((e) => {
