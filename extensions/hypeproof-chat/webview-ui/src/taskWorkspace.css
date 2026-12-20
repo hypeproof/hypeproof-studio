@@ -98,7 +98,7 @@
 .tw-heading h1 { font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); margin: 0; min-width: 0; flex: 1; }
 .tw-making-entry { padding: var(--ds-c-studio-taskworkspace-space-1) var(--ds-c-studio-taskworkspace-space-5); }
 .tw-making-entry .tw-quiet { max-width: 100%; white-space: normal; }
-.tw-title-button { background: transparent; border: 0; border-radius: var(--ds-c-studio-taskworkspace-radius-3); padding: var(--ds-c-studio-taskworkspace-space-12) 0; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; color: inherit; }
+.tw-title-button { display: block; width: 100%; background: transparent; border: 0; border-radius: var(--ds-c-studio-taskworkspace-radius-3); padding: var(--ds-c-studio-taskworkspace-space-12) 0; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; color: inherit; }
 .tw-title-button span { margin-left: var(--ds-c-studio-taskworkspace-space-7); color: var(--tw-muted); }
 .tw-quiet { background: transparent; color: inherit; border: var(--ds-c-studio-taskworkspace-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-taskworkspace-radius-1); padding: var(--ds-c-studio-taskworkspace-space-12) var(--ds-c-studio-taskworkspace-space-7); white-space: nowrap; }
 .tw-rename { display: flex; gap: var(--ds-c-studio-taskworkspace-space-15); min-width: 0; flex: 1; }
@@ -217,7 +217,8 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
 .tw-heading .hps-activity-now { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--hp-font-caption); color: var(--tw-muted); }
 /* Narrow header (sidebar, 390-560px): the remaining count stays whole; only "· …까지" gives way. */
 @media (max-width: 640px) {
-  .tw-heading h1 { min-width: min(var(--ds-c-studio-taskworkspace-size-46), 22%); }
+  /* Let long titles truncate down to their button's hit area, leaving the activity kind whole. */
+  .tw-heading h1 { min-width: var(--hp-control-min); }
   .tw-heading .hps-trial-until { display: none; }
   /* TUX-SP-13B: the remaining count stays whole; the title and the run note give way first. */
   .tw-heading .hps-trial-left { flex-shrink: 0; }
@@ -226,6 +227,14 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
      must stay whole (TUX-SP-13B). */
   .tw-heading .hps-activity-name,
   .tw-heading:has(.hps-trial-left) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+/* At 390px the visible kind has its own room; below that it may yield to the task controls. */
+@media (min-width: 390px) and (max-width: 640px) {
+  .tw-heading:not(:has(.hps-trial-left)) .hps-activity-now { min-width: max-content; }
+}
+/* The narrow status band leaves the controls on one row, including 내 질문 after saved turns. */
+@media (max-width: 480px) {
+  .tw-heading { gap: var(--hp-space-1); }
 }
 /* CONV-ENDCARD-R-003 — on an ended free seat the ended line already says 무료, and with the pass
    link beside it a mid-width header would squeeze the activity line to a stray dot and cut the ended
