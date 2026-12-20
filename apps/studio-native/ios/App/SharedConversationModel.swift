@@ -103,9 +103,12 @@ private struct SharedCacheFile: Codable {
     @Published private(set) var accountStorageReady = false
 #if DEBUG
     @Published private(set) var accountStorageVerified = false
+    @Published private(set) var contextErrorRefreshes = 0
 #endif
     @Published var selected: String?
     @Published var error: String?
+    // Local form validation is independent of successful background reads.
+    private let contextFeedback = ConversationContextFeedback()
     @Published var notice = ""
     @Published private var editing: [String: [String: [String: String]]] = [:]
     var visibleAccountID: String? { signedIn ? account?.accountID : nil }
@@ -945,6 +948,7 @@ private struct SharedCacheFile: Codable {
     }
     private var guestFile: URL { directory.appendingPathComponent("guest-draft-v1.json") }
     private func load(_ id: String) throws {
+        contextFeedback.clear()
         // The local personal draft is editable immediately, even offline. Send
         // still requires the authenticated server conversation in canSend.
         entries = [:]; conversations = []; selected = Self.personalID; cacheReadable = true
@@ -1017,6 +1021,8 @@ private struct SharedCacheFile: Codable {
     }
     func editContext(_ key: String, value: String) {
         guard !loggingOut, let selected, let account else { return }
+        if error == contextFeedback.error { error = nil }
+        contextFeedback.clear()
         editing[account.accountID, default: [:]][selected, default: [:]][key] = value
         do { try edit(selected) { if $0.context == nil { $0.context = [:] }; $0.context?[key] = value } }
         catch { self.error = error.localizedDescription }
@@ -1029,12 +1035,19 @@ private struct SharedCacheFile: Codable {
             guard let value = cache.context?[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return title + ": " + value
         }
-        guard !lines.isEmpty else { error = "공유하고 싶은 내용 한 가지만 적어도 괜찮아요."; return false }
+        guard !lines.isEmpty else {
+            contextFeedback.rejectEmptyShare()
+            error = contextFeedback.error
+#if DEBUG
+            contextErrorRefreshes = 0
+#endif
+            return false
+        }
         do { try edit(selected) { $0.draft = "내가 직접 정리한 현재 맥락이에요. 바뀌면 다시 알려드릴게요.\n" + lines.joined(separator: "\n") }; return true }
         catch { self.error = error.localizedDescription; return false }
     }
     func choose(_ id: String?) {
-        selected = id; error = nil
+        selected = id; contextFeedback.clear(); error = nil
         if let id { conversationModel(id).choose() }
         refresh()
     }
@@ -1153,6 +1166,7 @@ private struct SharedCacheFile: Codable {
         }
     }
     private func clearAccount() {
+        contextFeedback.clear()
         displayName = nil
         questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
         conversationListFlight?.task.cancel(); conversationListFlight = nil; conversationListError = nil
@@ -1213,7 +1227,7 @@ private struct SharedCacheFile: Codable {
             try persist(entries: entries, conversations: [personalItem] + conversations.filter { $0.id != Self.personalID })
             if current == Self.personalID {
                 refreshConversationList(credential, attempt: attempt)
-                error = guestDraftFailure ?? cache.requestFailure
+                restoreSynchronizationError(automatic: automatic)
                 notice = ""
                 return
             }
@@ -1239,7 +1253,7 @@ private struct SharedCacheFile: Codable {
                     try edit(id) { $0.request = active }
                 }
             }
-            error = guestDraftFailure ?? cache.requestFailure
+            restoreSynchronizationError(automatic: automatic)
             notice = isReflection ? "" : "동기화됨 · 이 작업의 실행은 데스크톱에 있어요"
         } catch {
             if epoch == attempt {
@@ -1249,6 +1263,15 @@ private struct SharedCacheFile: Codable {
                 }
             }
         }
+    }
+    private func restoreSynchronizationError(automatic: Bool) {
+        // A successful poll cannot resolve an empty context submission. Keep the
+        // feedback until a context edit or a new composer action, including while scrolling.
+        error = contextFeedback.afterSynchronization(guestFailure: guestDraftFailure, requestFailure: cache.requestFailure)
+#if DEBUG
+        // Observe the completed production path; the UI test never drives a poll.
+        if automatic, contextFeedback.error != nil { contextErrorRefreshes += 1 }
+#endif
     }
     private func refreshConversationList(_ credential: String, attempt: UUID) {
         guard conversationListFlight?.epoch != attempt, let identity = account else { return }
@@ -1302,7 +1325,7 @@ private struct SharedCacheFile: Codable {
         }, save: { [unowned self] value in
             guard epoch == attempt, account?.accountID == identity else { throw CancellationError() }
             try edit(id) { $0 = value }
-        }, reportError: { [weak self] message in
+        }, contextFeedback: contextFeedback, reportError: { [weak self] message in
             guard let self, self.epoch == attempt, self.account?.accountID == identity, self.selected == id else { return }
             self.error = message
         })

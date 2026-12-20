@@ -270,7 +270,7 @@ struct SharedConversationView: View {
         .onChange(of: clearCache) { _, shown in
             if !shown { Task { @MainActor in await Task.yield(); drainTeamNotifications() } }
         }
-        .confirmationDialog("이 iPhone의 사본만 삭제할까요?", isPresented: $clearCache, titleVisibility: .visible) {
+        .confirmationDialog("이 기기의 사본만 삭제할까요?", isPresented: $clearCache, titleVisibility: .visible) {
             Button("이 기기의 사본 삭제", role: .destructive) { voice.stop(); model.clearCache() }
         } message: { Text("서버의 계정 대화와 데스크톱의 기록은 남아요. 서버 기록은 계정의 데이터 관리 대상입니다.") }
         .onChange(of: deleteAccount) { _, shown in
@@ -421,6 +421,7 @@ struct SharedConversationView: View {
                     }
                 }
             }
+            .accessibilityIdentifier("conversationSettingsList")
             .environment(\.defaultMinListRowHeight, 44)
             .navigationTitle("대화 설정").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -944,7 +945,7 @@ struct SharedConversationView: View {
             Form {
                 Section {
                     Text("내가 알려주고 싶은 것만 적어요. AI가 성격이나 능력을 판정하는 프로필이 아니에요. 언제든 고치거나 비워 둘 수 있어요.")
-                    Text("지금은 이 iPhone에 저장해요. ‘대화에 공유할 글 만들기’를 누른 뒤 직접 보내면 컴퓨터와 같은 대화에 남고 다음 질문의 맥락이 돼요.").font(.footnote).foregroundStyle(.secondary)
+                    Text("지금은 이 기기에 저장해요. ‘대화에 공유할 글 만들기’를 누른 뒤 직접 보내면 컴퓨터와 같은 대화에 남고 다음 질문의 맥락이 돼요.").font(.footnote).foregroundStyle(.secondary)
                 }
                 contextField("goal", title: "무엇이 달라지면 좋을까요?")
                 contextField("audience", title: "누구의 어떤 불편을 보았나요?")
@@ -955,7 +956,11 @@ struct SharedConversationView: View {
                     Text("만들 준비가 되면 컴퓨터의 기존 HP Studio에서 ‘나의 질문’을 열고 ‘만들기로 이어가기’를 선택하세요. 확인한 의도만 새 제작 작업의 초안으로 옮겨요. 보내기와 파일 변경·배포 확인은 컴퓨터에서 해요.").font(.footnote).foregroundStyle(.secondary)
                 }
                 status
-            }.navigationTitle("내 상황과 의도").navigationBarTitleDisplayMode(.inline).toolbar { Button("닫기") { showContext = false } }
+            }.accessibilityIdentifier("conversationContextForm")
+#if DEBUG
+                .accessibilityValue(NativeJourneyFixture.enabled ? String(model.contextErrorRefreshes) : "")
+#endif
+                .navigationTitle("내 상황과 의도").navigationBarTitleDisplayMode(.inline).toolbar { Button("닫기") { showContext = false } }
 #if DEBUG
             .onAppear { TeamEntryFixture.deliverContextPush() }
 #endif
