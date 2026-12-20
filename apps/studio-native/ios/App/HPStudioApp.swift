@@ -192,10 +192,9 @@ struct StudioHome: View {
     private func beginDictation() {
         guard let id = model.active, !model.readOnly else { return }
         composerFocused = false
-        let prefix = model.draftText
-        voice.start(projectID: id, mode: .dictation, transcript: { text in
+        voice.start(projectID: id, mode: .dictation, existingDraft: model.draftText, transcript: { text in
             guard model.active == id else { return }
-            model.editDraft(prefix.isEmpty ? text : prefix + "\n" + text)
+            model.editDraft(text)
         }, final: { _, _ in model.active == id })
     }
     private var voiceControls: some View {

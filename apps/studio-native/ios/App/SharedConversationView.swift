@@ -48,7 +48,7 @@ struct SharedConversationView: View {
         case push, experience, tendencies, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, releaseResponse, finishSecondSpeech
-        case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError
+        case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError, dictationResult
 #endif
     }
     @StateObject private var model = SharedConversationScreenModel()
@@ -375,6 +375,9 @@ struct SharedConversationView: View {
                     settingsButton("대화와 개인정보") { leaveSettings(for: .privacy) }
                 }
 #if DEBUG
+                if NativeJourneyFixture.dictationFailure {
+                    settingsButton("Deliver dictation result") { leaveSettings(for: .dictationResult) }.accessibilityIdentifier("nativeDictationResult")
+                }
                 if NativeJourneyFixture.heldPlayback {
                     settingsButton("Deliver playback completion") { leaveSettings(for: .finishPlayback) }.accessibilityIdentifier("nativePlaybackFinish")
                     settingsButton("Deliver synthesis EOF") { leaveSettings(for: .synthesisEOF) }.accessibilityIdentifier("nativeSynthesisEOF")
@@ -433,7 +436,7 @@ struct SharedConversationView: View {
         case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .releaseResponse, .finishSecondSpeech,
-             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError: break
+             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError, .dictationResult: break
 #endif
         }
         settingsDestination = destination; showSettings = false
@@ -503,6 +506,7 @@ struct SharedConversationView: View {
         case .backchannelCandidate: voice.deliverFixtureCandidate("음")
         case .priorRequestCallbacks: voice.deliverFixturePriorRequestCallbacks()
         case .recognitionError: voice.deliverFixtureRecognitionError()
+        case .dictationResult: voice.deliverFixtureDictationResult()
         case .advanceHistory: NativeJourneyFixture.advanceHistory()
         case .holdHistory:
             NativeJourneyFixture.holdNextHistory()
@@ -1038,8 +1042,8 @@ struct SharedConversationView: View {
         guard mode != .conversation || (model.canSend && model.draftText.isEmpty) else { return }
         let selection = model.selected, signedIn = model.signedIn
         let id = selection ?? "local-first-thought"
-        focused = false; voiceRequestID = nil; voiceCompletionWaitStarted = nil; let prefix = model.draftText
-        voice.start(projectID: id, mode: mode, reviewRecording: reviewRecording, nextTurn: {
+        focused = false; voiceRequestID = nil; voiceCompletionWaitStarted = nil
+        voice.start(projectID: id, mode: mode, existingDraft: model.draftText, reviewRecording: reviewRecording, nextTurn: {
             guard phase == .active else { voice.stop(reason: .background); return }
             guard model.selected == selection, model.signedIn == signedIn else { voice.stop(reason: .scopeChanged); return }
             guard model.draftText.isEmpty else {
@@ -1052,7 +1056,7 @@ struct SharedConversationView: View {
             beginVoice(.conversation)
         }, transcript: { text in
             guard model.selected == selection, model.signedIn == signedIn else { return }
-            model.editDraft(prefix.isEmpty ? text : prefix + "\n" + text)
+            model.editDraft(text)
         }, final: { _, mode in
             guard model.selected == selection, model.signedIn == signedIn else { return false }
             if mode == .dictation { return true }

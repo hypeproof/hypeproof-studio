@@ -1044,6 +1044,68 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], ["My first thought"])
         try evidence("journey-ai-provider-consent", app: app)
     }
+    // External environment/results are injected; the button, VoiceController and composer are real.
+    // TC-0678
+    @MainActor func testDictationFailureGuidanceAndRecovery() throws {
+        let app = launch("dictation-failure"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("내 질문")
+        valueContains(input, "내 질문")
+        let status = app.staticTexts["sharedVoiceStatus"]
+        let retained = "인식한 글은 입력창에 남겨 두었어요."
+        let guidance = "음성 인식이 멈췄어요. 시스템 설정 > 키보드 > 받아쓰기에서 받아쓰기가 켜져 있는지 확인하고, 꺼져 있다면 켠 뒤 다시 시도해 주세요."
+        func expectStatus(_ text: String) {
+            let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", text), object: status)
+            XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed)
+        }
+
+        tapComposerTargetOnce("sharedDictate", app: app)
+        deliverVoiceFixture(app, "nativeDictationResult") // empty error, followed by repeated/late callbacks
+        expectStatus(guidance)
+        XCTAssertFalse(status.label.contains(retained))
+        XCTAssertEqual(field(app).value as? String, "내 질문")
+        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+
+        let preserved = field(app)
+        // Refocusing after the fixture sheet can place the caret before the
+        // retained text. Tap past this single-line draft before backspacing.
+        preserved.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        preserved.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "내 질문".count))
+        // The vertical TextField can change its accessibility element type
+        // when emptied. Resolve the live composer, not the pre-deletion query.
+        let empty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let textField = app.textFields["sharedInput"]
+            let current = textField.exists ? textField : app.textViews["sharedInput"]
+            guard current.exists, let value = current.value as? String else { return false }
+            return value.isEmpty || value == "메시지를 입력하세요"
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [empty], timeout: 5), .completed,
+                       "Retry must start with an empty composer; actual value: \(String(describing: field(app).value))")
+        XCTAssertFalse(app.buttons["sharedSend"].isEnabled, "Clearing the draft must also reach the composer model before retry.")
+        tapComposerTargetOnce("sharedDictate", app: app)
+        // Prior-turn/current-input and current-turn/prior-input callbacks arrive during retry.
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertFalse(status.label.contains("멈췄어요"))
+        let retryValue = field(app).value as? String
+        XCTAssertTrue(retryValue == "" || retryValue == "메시지를 입력하세요")
+        deliverVoiceFixture(app, "nativeDictationResult")
+        valueContains(field(app), "분수가 궁금해요")
+        expectStatus("입력창에 담았어요. 확인하고 직접 기록하거나 보내 주세요.")
+        XCTAssertEqual(field(app).value as? String, "분수가 궁금해요")
+        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertFalse(app.staticTexts["sharedReply"].exists)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+
+        // A useful partial survives an empty final carrying an error, never normal completion.
+        tapComposerTargetOnce("sharedDictate", app: app)
+        valueContains(field(app), "분수가 궁금해요\n분수가 궁금해요")
+        deliverVoiceFixture(app, "nativeDictationResult")
+        expectStatus(guidance + " " + retained)
+        XCTAssertEqual(field(app).value as? String, "분수가 궁금해요\n분수가 궁금해요")
+        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        try evidence("journey-dictation-failure-recovery", app: app)
+    }
     @MainActor func testDictationEditsDraftThenSendGetsReplyWithoutDesktop() throws {
         let app = launch("first-answer"); signIn(app)
         let input = field(app); input.tap(); input.typeText("My existing thought")
