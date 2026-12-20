@@ -103,6 +103,88 @@ final class StudioShellTests: XCTestCase {
         let after = XCTAttachment(screenshot: app.screenshot())
         after.name = "notebook-\(phase)-after-drag"; after.lifetime = .keepAlways; add(after)
     }
+    // TC-0653
+    @MainActor func testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent() {
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        let start = app.buttons["startProject"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5)); start.tap()
+        let title = String(repeating: "가", count: 32)
+        for thought in [title + "망원경", "버스 정류장 안내판 글씨가 너무 작다"] {
+            let input = editable("thoughtInput", in: app)
+            input.tap(); input.typeText(thought)
+            app.buttons["sendThought"].tap()
+            XCTAssertTrue(app.staticTexts[thought].firstMatch.waitForExistence(timeout: 5))
+        }
+        for text in ["횡단보도 신호를 관찰한다", "도서관 좌석을 살핀다"] {
+            let openIntent = app.buttons["openIntent"]
+            XCTAssertTrue(openIntent.waitForExistence(timeout: 5))
+            // Keep the action above the fixed composer after the saved thoughts grow.
+            for _ in 0..<4 {
+                if openIntent.isHittable && openIntent.frame.maxY < app.buttons["dictateVoice"].frame.minY { break }
+                app.scrollViews["thoughtTimeline"].swipeUp()
+            }
+            XCTAssertTrue(openIntent.isHittable)
+            XCTAssertLessThan(openIntent.frame.maxY, app.buttons["dictateVoice"].frame.minY)
+            openIntent.tap()
+            let intent = app.textViews["intentInput"]
+            XCTAssertTrue(intent.waitForExistence(timeout: 5))
+            XCTAssertEqual(intent.value as? String, "")
+            intent.tap(); intent.typeText(text)
+            app.buttons["confirmIntent"].tap()
+            XCTAssertTrue(app.navigationBars["기기 기록"].waitForExistence(timeout: 5))
+        }
+        app.buttons["나의 기록"].tap()
+        XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 5))
+        app.buttons["새 생각 기록하기"].tap()
+        let music = editable("thoughtInput", in: app)
+        music.tap(); music.typeText("음악 수업")
+        app.buttons["sendThought"].tap()
+        XCTAssertTrue(app.staticTexts["음악 수업"].firstMatch.waitForExistence(timeout: 5))
+        // Reopen the same isolated store so the search also covers persisted records.
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        let restoredTitle = app.staticTexts["projectTitle"]
+        XCTAssertTrue(restoredTitle.waitForExistence(timeout: 5))
+        XCTAssertEqual(restoredTitle.label, "음악 수업")
+        notebookNavigationIsUsable(app)
+        let history = app.navigationBars["기기 기록"].buttons["localNotebookHistory"]
+        let historyReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: history)
+        XCTAssertEqual(XCTWaiter.wait(for: [historyReady], timeout: 5), .completed)
+        history.tap()
+        XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 5))
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let targetRow = list.cells.containing(.staticText, identifier: title).firstMatch
+        let musicRow = list.cells.containing(.staticText, identifier: "음악 수업").firstMatch
+        XCTAssertTrue(targetRow.exists)
+        XCTAssertTrue(musicRow.exists)
+        XCTAssertTrue(targetRow.staticTexts["도서관 좌석을 살핀다"].exists)
+        XCTAssertFalse(targetRow.staticTexts["횡단보도 신호를 관찰한다"].exists)
+        XCTAssertEqual(list.cells.count, 3) // Two records and the new-record action.
+        let search = app.searchFields.firstMatch
+        for _ in 0..<3 where !search.isHittable { list.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.isHittable)
+        var previous = ""
+        for query in ["안내판", "망원경", "횡단보도", "화산", ""] {
+            search.tap()
+            search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + query)
+            let expectedRecords = query.isEmpty ? 2 : (query == "화산" ? 0 : 1)
+            let rows = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "count == %d", expectedRecords + 1), object: list.cells)
+            XCTAssertEqual(XCTWaiter.wait(for: [rows], timeout: 5), .completed, "Search: \(query)")
+            XCTAssertEqual(targetRow.exists, query != "화산", "Search: \(query)")
+            XCTAssertEqual(musicRow.exists, query.isEmpty, "Search: \(query)")
+            previous = query
+        }
+    }
     // TC-0361
     // TC-0362
     // TC-0363

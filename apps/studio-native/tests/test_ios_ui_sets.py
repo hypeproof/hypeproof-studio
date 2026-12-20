@@ -39,6 +39,7 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioShellTests/testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent',
     'HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives',
     'HPStudioUITests/StudioShellTests/testFirstInstallExplainsAccountStorageWithoutASeparateForm',
     'HPStudioUITests/StudioJourneyTests/testFirstInstallSignInToFirstAnswerWithoutDesktop',
@@ -235,7 +236,8 @@ class JourneyNames(unittest.TestCase):
               'TC-0108': 'testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace',
               'TC-0109': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',
               'TC-0275': 'testLongPressedCoachReplyShowsCopyInItsMenu',
-              'TC-0276': 'testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard'}
+              'TC-0276': 'testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard',
+              'TC-0653': 'testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent'}
 
     def test_every_journey_is_camel_case_and_each_case_marker_sits_directly_above_its_func(self):
         lines = [line for source in sorted((NATIVE / 'ios/UITests').glob('*.swift'))

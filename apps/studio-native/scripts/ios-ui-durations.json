@@ -22,6 +22,7 @@
   }
  ],
  "cases": {
+  "HPStudioUITests/StudioShellTests/testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent": 120.0,
   "HPStudioUITests/StudioJourneyTests/testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch": 105.3,
   "HPStudioUITests/StudioJourneyTests/testBackgroundStopsCaptureAndPreservesUnsentDraftAcrossRelaunch": 65.1,
   "HPStudioUITests/StudioJourneyTests/testCancelLoginKeepsFirstThoughtWithoutExchangeOrSend": 36.9,
