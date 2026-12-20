@@ -102,14 +102,23 @@ struct SharedConversationView: View {
                 else if model.selected == nil { waitingForConversation }
                 else { timeline }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack {
+                    if model.questionDeletionFailed {
+                        Text(QuestionAnswerErasure.failure).font(.callout).foregroundStyle(.red)
+                            .accessibilityIdentifier("questionDeletionError")
+                        Button("다시 시도") { model.retryQuestionDeletion() }.frame(minHeight: 44).accessibilityIdentifier("questionDeletionRetry")
+                    }
+                    composer
+                }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if model.signedIn && model.isReflection && !focused && !voice.isActive {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.displayName.map { "안녕하세요, \($0)님." } ?? "안녕하세요.")
                             .font(.subheadline).accessibilityIdentifier("accountGreeting")
                         HStack {
-                            Button { voice.stop(); focused = false; showQuestions = true } label: {
+                            Button { voice.stop(); focused = false; Task { if !(await model.refreshInlineQuestion(forEntry: true)) { showQuestions = true } } } label: {
                                 Label("도착한 질문", systemImage: "text.bubble").frame(minHeight: 44)
                             }.accessibilityIdentifier("accountQuestionsEntry")
                             if model.approvalEntryVisible {
@@ -447,7 +456,14 @@ struct SharedConversationView: View {
                 guard let target = destination.team, target.requestID == reference.id, target.eventSequence == reference.revision,
                       let request = await model.authorizedTeamPushRequest(target), model.feedbackScope == scope else { return }
                 pendingTeamRequest = request; showPendingTeamDestination()
-            } else if destination.kind == "approval" { model.approvals.focusID = reference.id; showApprovals = true } else { showQuestions = true }
+            } else if destination.kind == "approval" { model.approvals.focusID = reference.id; showApprovals = true }
+            else {
+                // A qe:question card returns to the conversation; any other card stays in the existing sheet.
+                let inline = await model.inlineQuestionNotification()
+                guard model.feedbackScope == scope else { return }
+                if inline { if let conversation = model.questionConversation { model.choose(conversation) } }
+                else { showQuestions = true }
+            }
         } }
     }
     private func finishSettingsDismissal() {
@@ -566,6 +582,7 @@ struct SharedConversationView: View {
                         openingQuestion.padding(.top, 16)
                     }
                     if model.isReflection && model.hasEarlierReflection { Text("최근 대화를 보여줘요. 이전 기록은 계정 내보내기에 남아 있어요.").font(.caption).foregroundStyle(.secondary) }
+                    questionBubbles(after: nil)
                     ForEach(model.cache.messages) { message in
                         if message.role == "user" {
                             HStack {
@@ -611,7 +628,9 @@ struct SharedConversationView: View {
                                 }
                                 .accessibilityAction(named: "이 답변 신고") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                         }
+                        questionBubbles(after: message.id)
                     }
+                    ConversationQuestionCard(model: model)
                     if let request = model.cache.request, !model.isReflection || request.status != "completed" {
                         VStack(alignment: .leading, spacing: 8) {
                             if request.status != "completed" && (!model.isReflection || !model.cache.messages.contains(where: { $0.id == request.id && $0.role == "user" && $0.content == request.text })) {
@@ -716,6 +735,23 @@ struct SharedConversationView: View {
                     }
                 }
         }
+        }
+    }
+    /// The person's confirmed answers or skips, drawn as user bubbles where the card was.
+    private func questionBubbles(after anchor: String?) -> some View {
+        let messageIDs = Set(model.cache.messages.map(\.id))
+        let answers = model.questionAnswers.filter { answer in
+            answer.conversation == model.selected && (anchor.map { answer.anchor == $0 } ?? !messageIDs.contains(answer.anchor))
+        }
+        return ForEach(answers) { answer in
+            HStack {
+                Spacer(minLength: 32)
+                Text(answer.text).textSelection(.enabled).lineSpacing(4)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(ConversationStyle.surface, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
+                    .accessibilityIdentifier("questionAnswer-" + answer.key)
+                    .accessibilityLabel("내 메시지. \(answer.text)")
+            }
         }
     }
     private func latestTimeline(_ scroll: ScrollViewProxy, animated: Bool = false) {
@@ -936,6 +972,14 @@ struct SharedConversationView: View {
     @ViewBuilder private var journeyDiagnostics: some View {
         if NativeJourneyFixture.enabled && !ProcessInfo.processInfo.arguments.contains("--journey-no-diagnostics") {
             VStack(spacing: 0) {
+                if NativeJourneyFixture.inlineQuestions {
+                    if model.signedIn {
+                        Button("질문 도착") { NativeJourneyFixture.questionEvent("arrive"); model.refresh() }.accessibilityIdentifier("questionFixtureArrive")
+                    }
+                    TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                        journeyDiagnostic("inlineQuestionTrace", label: "Question fixture trace", value: model.inlineQuestionTrace)
+                    }
+                }
                 if model.signedIn && TeamEntryFixture.pushEnabled { Button("검증 알림") { TeamEntryFixture.deliverPush() }.font(.caption2).accessibilityIdentifier("teamPushFixtureOpen") }
                 if NativeJourneyFixture.responseStop || NativeJourneyFixture.logoutSync || NativeJourneyFixture.syncRecovery || NativeJourneyFixture.periodicVoice || NativeJourneyFixture.queuedVoice || NativeJourneyFixture.pendingPush || NativeJourneyFixture.approvalPushEnabled || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
                     // Observe a genuinely in-flight transport without changing

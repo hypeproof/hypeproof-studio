@@ -9,11 +9,11 @@ public struct AccountQuestionIntent: Codable, Sendable {
 }
 
 /// Existing Service hps-card/1 data. Card actions never imply approval authority.
-public struct AccountQuestion: Decodable, Sendable {
-    public struct Choice: Decodable, Identifiable, Sendable { public let id, label: String }
-    public struct Segment: Decodable, Sendable { public let kind, text: String; public let label: String? }
-    public struct Action: Decodable, Identifiable, Sendable { public let id, label: String; public let primary, needs_answer: Bool }
-    public struct Input: Decodable, Sendable { public let label, placeholder: String; public let max: Int; public let value: String? }
+public struct AccountQuestion: Codable, Sendable {
+    public struct Choice: Codable, Identifiable, Sendable { public let id, label: String }
+    public struct Segment: Codable, Sendable { public let kind, text: String; public let label: String? }
+    public struct Action: Codable, Identifiable, Sendable { public let id, label: String; public let primary, needs_answer: Bool }
+    public struct Input: Codable, Sendable { public let label, placeholder: String; public let max: Int; public let value: String? }
     public let schema, key, kind, prompt, select: String
     public let attempt: Int
     public let title, preface, skip, note: String?
@@ -154,6 +154,153 @@ public struct AccountQuestion: Decodable, Sendable {
         if g == generation { view.busy = false; changed(view) }
     }
 }
+
+/// One confirmed answer, kept on this device and drawn as a user bubble after `anchor` in `conversation`.
+public struct QuestionAnswerRecord: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { key }
+    public let key, conversation, anchor, text: String
+    public init(key: String, conversation: String, anchor: String, text: String) { self.key = key; self.conversation = conversation; self.anchor = anchor; self.text = text }
+}
+
+/// The card that is open, with what the person chose or typed. `accepted` means the Service took the answer.
+public struct QuestionAnswerDraft: Codable, Sendable {
+    public let card: AccountQuestion
+    public let conversation, anchor: String
+    public var words: String
+    public var choice, action, submittedText: String?
+    public var skip = false, attempted = false, accepted = false, failed = false
+    public var key: String { card.key }
+}
+
+struct QuestionAnswerFile: Codable {
+    let accountID: String
+    var answers: [QuestionAnswerRecord] = []
+    var draft: QuestionAnswerDraft?
+}
+
+/// Saving a question card's answer or skip in two steps: the Service accepts, then this device records the confirmed bubble.
+/// The bubble shows and the card closes only after both steps succeed; a failure keeps the card with its value.
+@MainActor public final class QuestionAnswerSaver {
+    public static let saveError = "답변을 저장하지 못했어요. 다시 시도해 주세요."
+    public static let cap = 200
+    public struct View {
+        public var answers: [QuestionAnswerRecord] = []
+        public var draft: QuestionAnswerDraft?
+        public var saving = false
+        public var error: String?
+        public init() {}
+    }
+    public private(set) var view = View()
+    private var file: QuestionAnswerFile
+    /// True after a relaunch until `reconcile` has seen what the Service offers.
+    public private(set) var recovering = false
+    private let read: @MainActor () throws -> Data?
+    private let write: @MainActor (Data, _ confirming: Bool) throws -> Void
+    private let send: @MainActor (String, String, [String: String]) async throws -> Void
+    private let changed: @MainActor (View) -> Void
+    public init(accountID: String, read: @escaping @MainActor () throws -> Data?, write: @escaping @MainActor (Data, _ confirming: Bool) throws -> Void, send: @escaping @MainActor (_ key: String, _ action: String, _ body: [String: String]) async throws -> Void, changed: @escaping @MainActor (View) -> Void) {
+        file = QuestionAnswerFile(accountID: accountID); self.read = read; self.write = write; self.send = send; self.changed = changed
+    }
+    public func answers(in conversation: String?) -> [QuestionAnswerRecord] { view.answers.filter { $0.conversation == conversation } }
+    public func draft(in conversation: String?) -> QuestionAnswerDraft? { view.draft?.conversation == conversation ? view.draft : nil }
+
+    /// Reads the device file. A file over the cap still reads; only the newest 200 are kept. An accepted answer whose bubble was not recorded is finished here.
+    public func load() throws {
+        guard let data = try read() else { publish(); return }
+        var loaded = try JSONDecoder().decode(QuestionAnswerFile.self, from: data)
+        guard loaded.accountID == file.accountID else { throw SyncFailure.invalidResponse }
+        try loaded.draft?.card.validate()
+        if loaded.answers.count > Self.cap { loaded.answers = Array(loaded.answers.suffix(Self.cap)); file = loaded; persist() }
+        file = loaded; recovering = loaded.draft != nil
+        if file.draft?.accepted == true { finish() } else { publish() }
+    }
+    /// After a relaunch, `current` is the card the Service offers now. A sent answer whose card is no longer offered was taken; otherwise the card comes back with its value.
+    public func reconcile(offered current: AccountQuestion?) {
+        guard recovering, var draft = file.draft else { return }
+        recovering = false
+        if draft.accepted { return }
+        if draft.attempted, current?.key != draft.key { draft.accepted = true; file.draft = draft; persist(); finish(); return }
+        draft.failed = draft.attempted; file.draft = draft; publish()
+    }
+    /// Shows `card` as the open card when no other card is open and the Service has not already had it answered.
+    @discardableResult public func arrive(_ card: AccountQuestion, conversation: String, anchor: String) -> Bool {
+        if let draft = file.draft { return draft.key == card.key }
+        guard card.kind == "qe:question", card.available(), !file.answers.contains(where: { $0.key == card.key }), (try? card.validate()) != nil else { return false }
+        file.draft = QuestionAnswerDraft(card: card, conversation: conversation, anchor: anchor, words: card.text?.value ?? "")
+        persist(); publish(); return true
+    }
+    public func edit(_ words: String) {
+        guard !view.saving, let max = file.draft?.card.text?.max, words.count <= max else { return }
+        file.draft?.words = words; persist(); publish()
+    }
+    public func pick(_ choice: String) {
+        guard !view.saving, file.draft?.card.choices.contains(where: { $0.id == choice }) == true else { return }
+        file.draft?.choice = choice; persist(); publish()
+    }
+    public func retry() async { guard let draft = file.draft else { return }; await submit(action: draft.action, skip: draft.skip) }
+    public func submit(action: String? = nil, choice: String? = nil, skip: Bool = false) async {
+        guard !view.saving, var draft = file.draft else { return }
+        if draft.accepted { finish(); return } // The Service already took it: record it, send nothing, ignore later edits.
+        let card = draft.card
+        guard card.available(), !skip || card.skip != nil else { return }
+        let body: [String: String]
+        do { body = skip ? ["surface": "mobile"] : try card.answer(action: action, choice: choice ?? draft.choice, words: draft.words) } catch { return }
+        draft.choice = choice ?? draft.choice; draft.action = action; draft.skip = skip
+        let label = card.choices.first(where: { $0.id == draft.choice })?.label
+        var text = skip ? card.skip : [label, draft.words.isEmpty ? nil : draft.words].compactMap { $0 }.joined(separator: "\n")
+        if text?.isEmpty == true { text = card.actions.first(where: { $0.id == action })?.label }
+        draft.submittedText = text; draft.attempted = true; draft.failed = false
+        file.draft = draft; view.saving = true; view.error = nil; persist(); publish()
+        do { try await send(card.key, skip ? "skip" : "answer", body) }
+        catch { fail(); return }
+        guard file.draft?.key == card.key else { view.saving = false; publish(); return }
+        file.draft?.accepted = true; persist() // Journal the acceptance; a failed write is covered by the in-memory flag and by reconcile.
+        finish()
+    }
+    private func finish() {
+        defer { view.saving = false; publish() }
+        var next = file
+        guard let draft = next.draft, draft.accepted, let text = draft.submittedText else { return fail() }
+        next.answers.removeAll { $0.key == draft.key }
+        next.answers.append(QuestionAnswerRecord(key: draft.key, conversation: draft.conversation, anchor: draft.anchor, text: text))
+        next.answers = Array(next.answers.suffix(Self.cap)); next.draft = nil
+        do { try write(try JSONEncoder().encode(next), true) } catch { return fail() }
+        file = next; view.error = nil
+    }
+    private func fail() { file.draft?.failed = true; view.saving = false; view.error = Self.saveError; publish() }
+    private func persist() {
+        var bounded = file; bounded.answers = Array(file.answers.suffix(Self.cap))
+        if let data = try? JSONEncoder().encode(bounded) { try? write(data, false) }
+    }
+    private func publish() {
+        view.answers = file.answers; view.draft = file.draft
+        if file.draft == nil { view.error = nil } else if file.draft?.failed == true && view.error == nil && !view.saving { view.error = Self.saveError }
+        changed(view)
+    }
+}
+
+/// After account deletion the device copy is reported deleted only when the file is really gone; a failure stays visible and is retried on each launch.
+@MainActor public final class QuestionAnswerErasure {
+    public static let failure = "기기에 남은 답변을 지우지 못했어요. 다시 시도해 주세요."
+    public struct View { public var deleted = false, error: String?; public init() {} }
+    public private(set) var view = View()
+    private let pending: @MainActor () -> Bool
+    private let setPending: @MainActor (Bool) throws -> Void
+    private let remove: @MainActor () throws -> Void
+    private let changed: @MainActor (View) -> Void
+    public init(pending: @escaping @MainActor () -> Bool, setPending: @escaping @MainActor (Bool) throws -> Void, remove: @escaping @MainActor () throws -> Void, changed: @escaping @MainActor (View) -> Void) {
+        self.pending = pending; self.setPending = setPending; self.remove = remove; self.changed = changed
+    }
+    /// Records the intent before the Service erases the account, so a later failure can still be retried.
+    public func prepare() throws { try setPending(true) }
+    /// Tries the removal now; only a removed file clears the intent and reports deleted.
+    public func run() {
+        guard pending() else { return }
+        do { try remove(); try setPending(false); view = View(deleted: true, error: nil) } catch { view = View(deleted: false, error: Self.failure) }
+        changed(view)
+    }
+}
+extension QuestionAnswerErasure.View { init(deleted: Bool, error: String?) { self.init(); self.deleted = deleted; self.error = error } }
 
 /// One thing Studio remembers: the person's own words and Studio's reading of them, kept apart.
 public struct PersonMemoryItem: Decodable, Identifiable, Sendable, Equatable {

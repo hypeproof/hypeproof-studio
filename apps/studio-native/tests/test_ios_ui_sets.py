@@ -120,6 +120,7 @@ class KnownAnswer(unittest.TestCase):
                 self.assertIn(case, planned(nightly))
                 self.assertIn(case, durations)
                 self.assertGreater(durations[case], 0)
+        self.assertIn('HPStudioUITests/StudioJourneyTests/testInlineQuestionCardInConversation', planned(nightly))
         for name in ['testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation', 'testTendenciesNotReadyShowsNothingLearnedYet', 'testFailedDeleteKeepsItemsAndShowsErrorNotDeleted', 'testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt', 'testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage']:
             with self.subTest(case=name):
                 self.assertIn("HPStudioUITests/StudioTendenciesTests/" + name, planned(nightly))
@@ -228,6 +229,7 @@ class JourneyNames(unittest.TestCase):
               'TC-0526': 'testSendShowsAnimatedProgressUntilReplyWithoutRetry',
               'TC-0527': 'testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID',
               'TC-0528': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',
+              'TC-0571': 'testInlineQuestionCardInConversation',
               'TC-0106': 'testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
               'TC-0107': 'testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable',
               'TC-0108': 'testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace',

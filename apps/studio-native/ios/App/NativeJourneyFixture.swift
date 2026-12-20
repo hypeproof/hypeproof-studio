@@ -6,6 +6,9 @@ import UserNotifications
 /// Simulator journeys replace external transports, never the app's account,
 /// outbox, persistence or voice state machines. This file has no Release code.
 @MainActor enum NativeJourneyFixture {
+    nonisolated static var inlineQuestions: Bool { enabled && JourneyConfiguration.scenario == "inline-question" }
+    static var questionTrace: [String: Any] { JourneyTransport.store.questionTrace() }
+    static func questionEvent(_ event: String) { JourneyTransport.store.questionEvent(event) }
     static var feedbackRequests = 0
     nonisolated static var enabled: Bool { JourneyConfiguration.enabled }
     nonisolated static var namespace: String { JourneyConfiguration.namespace }
@@ -290,7 +293,7 @@ private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message"].contains(scenario)
+        && ["first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
@@ -459,6 +462,10 @@ private struct JourneySnapshot: Codable {
     var speechEndedDuringHistory = 0
     var approvalDecisionID: String?
     var approvalDecisionChoice: String?
+    var questionReads: Int?
+    var questionNumber: Int?
+    var questionAnswered: [String]?
+    var questionSentActions: [String]?
 }
 private final class JourneyStore: @unchecked Sendable {
     static let pushDeliveryID = "11111111-1111-4111-8111-111111111111"
@@ -468,6 +475,44 @@ private final class JourneyStore: @unchecked Sendable {
     private let code = String(repeating: "a", count: 64)
     private let requestID = String(repeating: "b", count: 64)
     private var value: JourneySnapshot
+    func questionTrace() -> [String: Any] {
+        lock.lock(); defer { lock.unlock() }
+        return ["sent_actions": value.questionSentActions ?? [], "reads": value.questionReads ?? 0, "accepted_keys": value.questionAnswered ?? []]
+    }
+    func questionEvent(_ event: String) {
+        lock.lock(); defer { save(); lock.unlock() }
+        if event == "arrive" { value.questionNumber = (value.questionNumber ?? 0) + 1 }
+    }
+    /// The first card is answered by one tap on a choice; the second has an action and a skip link.
+    private func questionCard() -> [String: Any]? {
+        guard let number = value.questionNumber, number > 0 else { return nil }
+        let key = "q\(number)"
+        guard !(value.questionAnswered ?? []).contains(key) else { return nil }
+        let tap = number == 1
+        return ["schema": "hps-card/1", "key": key, "kind": "qe:question", "attempt": 1, "prompt": "다음에는 무엇을 해 볼까요?",
+            "select": tap ? "tap" : "pick", "segments": [["kind": "own_words", "text": "작게 시작하고 싶어요"]],
+            "choices": [["id": "small", "label": "작게 해 보기"]],
+            "actions": tap ? [] : [["id": "save", "label": "답변 남기기", "primary": true, "needs_answer": true]],
+            "skip": "이번에는 넘기기"]
+    }
+    private func questionResponse(path: String, method: String, body: [String: Any]) -> (Int, [String: Any])? {
+        guard NativeJourneyFixture.inlineQuestions else { return nil }
+        if path == "/v1/me/cards", method == "GET" {
+            value.questionReads = (value.questionReads ?? 0) + 1
+            return (200, ["card": questionCard() as Any? ?? NSNull()])
+        }
+        if path.hasPrefix("/v1/me/cards/"), method == "POST" {
+            let pieces = path.split(separator: "/"), action = String(pieces.last ?? "")
+            guard pieces.count == 5, body["surface"] as? String == "mobile" else { return (400, ["error": "invalid_request"]) }
+            if action == "shown" { return (200, ["ok": true]) }
+            guard ["answer", "skip"].contains(action), let card = questionCard(), card["key"] as? String == String(pieces[3]) else { return (409, ["error": "already_answered"]) }
+            value.questionSentActions = (value.questionSentActions ?? []) + [action]
+            value.questionAnswered = (value.questionAnswered ?? []) + [String(pieces[3])]
+            return (200, ["ok": true, "thanks": "서버가 저장했어요", "message": "서버가 넘겼어요"])
+        }
+        if path.hasPrefix("/v1/me/push-devices/") { return (200, ["recorded": true, "evidence_kind": "client_observed"]) }
+        return nil
+    }
     private var activeHistoryReads: Set<UUID> = []
     private var activeDesktopLists: Set<UUID> = []
     private var desktopListStarts = 0
@@ -765,6 +810,12 @@ private final class JourneyStore: @unchecked Sendable {
         return result
     }
     private func reflection(acknowledged: String? = nil) -> [String: Any] {
+        if NativeJourneyFixture.inlineQuestions {
+            return ["state": ["id": "personal-reflection", "revision": 2, "messages": [
+                ["id": "m1", "role": "user", "content": "첫 번째 말", "created_at": 1000],
+                ["id": "m2", "role": "assistant", "content": "두 번째 말", "created_at": 2000]], "has_earlier": false, "turn": NSNull()],
+                "opening": "무엇이 궁금한가요?", "hint": "", "acknowledged_id": NSNull()]
+        }
         if JourneyConfiguration.scenario == "edit-message" {
             // The simulated Service retains old turns; local replacement belongs to the app.
             var messages: [[String: Any]] = [
@@ -884,6 +935,7 @@ private final class JourneyStore: @unchecked Sendable {
         default: break
         }
         guard request.value(forHTTPHeaderField: "Authorization") == "Bearer " + accessToken else { return (401, ["error": "account_required"]) }
+        if let response = questionResponse(path: path, method: method, body: body) { return response }
         if NativeJourneyFixture.approvalPushEnabled, method == "GET", path == "/v1/me/team-requests/access" {
             return (404, ["error": "not_found"])
         }

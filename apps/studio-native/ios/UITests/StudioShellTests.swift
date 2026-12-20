@@ -610,6 +610,44 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["submitted_texts"] as? [String], ["I want to make time for learning"])
         try evidence("journey-first-answer", app: app)
     }
+    // TC-0571
+    @MainActor func testInlineQuestionCardInConversation() throws {
+        let app = launch("inline-question")
+        tapComposerTargetOnce("linkDesktop", app: app)
+        let timeline = app.scrollViews["conversationTimeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(timeline.staticTexts["sharedReply"].waitForExistence(timeout: 10))
+        let card = timeline.otherElements["conversation-server-card"]
+        // The first card arrives below the last message with no sheet and the Service's own copy.
+        enabled(app.buttons["questionFixtureArrive"]); app.buttons["questionFixtureArrive"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "The question card must be drawn in the conversation list.")
+        XCTAssertFalse(app.navigationBars["도착한 질문"].exists, "The card must not open a sheet.")
+        XCTAssertEqual(timeline.otherElements.matching(identifier: "conversation-server-card").count, 1)
+        XCTAssertEqual(timeline.staticTexts["sharedReply"].label, "HP Studio의 답변. 두 번째 말")
+        XCTAssertEqual(app.staticTexts["accountQuestionPrompt"].label, "다음에는 무엇을 해 볼까요?")
+        XCTAssertEqual(app.staticTexts["questionOwnWords-0"].label, "“작게 시작하고 싶어요”")
+        XCTAssertGreaterThanOrEqual(card.frame.minY, timeline.staticTexts["sharedReply"].frame.maxY)
+        // One choice answers it and becomes the person's bubble in the card's place.
+        enabled(app.buttons["questionChoice-small"]); app.buttons["questionChoice-small"].tap()
+        let bubble = timeline.staticTexts["questionAnswer-q1"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10))
+        XCTAssertEqual(bubble.label, "내 메시지. 작게 해 보기")
+        XCTAssertFalse(card.exists)
+        // A second card's skip link does the same.
+        enabled(app.buttons["questionFixtureArrive"]); app.buttons["questionFixtureArrive"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["도착한 질문"].exists)
+        XCTAssertEqual(app.staticTexts["questionOwnWords-0"].label, "“작게 시작하고 싶어요”")
+        XCTAssertTrue(app.buttons["questionAction-save"].exists)
+        enabled(app.buttons["questionSkip"]); app.buttons["questionSkip"].tap()
+        let skipped = timeline.staticTexts["questionAnswer-q2"]
+        if !skipped.waitForExistence(timeout: 10) { timeline.swipeUp() }
+        let trace = diagnostic("inlineQuestionTrace", in: app).value as? String ?? "no trace"
+        XCTAssertTrue(skipped.waitForExistence(timeout: 5), "The skip must leave a user bubble. card=\(card.exists) error=\(app.staticTexts["inlineQuestionError"].exists) trace=\(trace) tree=\(app.debugDescription.prefix(3000))")
+        XCTAssertEqual(skipped.label, "내 메시지. 이번에는 넘기기")
+        XCTAssertFalse(card.exists)
+        XCTAssertTrue(bubble.exists)
+    }
     // TC-0490
     @MainActor func testEditLastMessageReplacesTurnBeforeNewReplyArrives() throws {
         let app = launch("edit-message")
