@@ -860,7 +860,7 @@ private final class JourneyStore: @unchecked Sendable {
             ]
             let assistantMessage: [String: Any] = [
                 "id": "answer-" + turn.id, "role": "assistant",
-                "content": JourneyConfiguration.scenario == "long-history" ? "Account \(historyAccount) answer \(index + 1). What would you like to try next? This saved reply stays with its own conversation." : (JourneyConfiguration.scenario == "voice-playback-real" ? "내일은 어떤 작은 일을 해 보고 싶나요?" : JourneyConfiguration.scenario == "copy-reply" ? "첫 줄\n둘째 줄" : JourneyConfiguration.scenario == "markdown-reply" ? "**중요**와 `코드`\n- 사과\n1. 배\n# 제목" : "What small change would make tomorrow better?"),
+                "content": JourneyConfiguration.scenario == "long-history" ? "Account \(historyAccount) answer \(index + 1). What would you like to try next? This saved reply stays with its own conversation." : (JourneyConfiguration.scenario == "voice-playback-real" ? "내일은 어떤 작은 일을 해 보고 싶나요?" : JourneyConfiguration.scenario == "copy-reply" ? "첫 줄\n둘째 줄" : JourneyConfiguration.scenario == "markdown-reply" ? "- **아이디어 정리:** 생각을 적어요\n**중요**와 `코드`\n- 사과\n\n1. 배\n2. 마무리\n# 제목\n" : "What small change would make tomorrow better?"),
                 "created_at": (index * 2 + 2 + failureOffset) * 1000,
             ]
             messages.append(userMessage)
@@ -1031,7 +1031,7 @@ private final class JourneyStore: @unchecked Sendable {
             if JourneyConfiguration.scenario == "pending-text-mismatch" {
                 return (503, ["error": "fixture_unavailable"])
             }
-            if JourneyConfiguration.scenario == "retry-once", value.retryFailures == 0 {
+            if ["retry-once", "markdown-reply"].contains(JourneyConfiguration.scenario), value.retryFailures == 0 {
                 value.retryFailures += 1; return (503, ["error": "fixture_unavailable"])
             }
             if let old = value.accepted.first(where: { $0.id == id }) {
