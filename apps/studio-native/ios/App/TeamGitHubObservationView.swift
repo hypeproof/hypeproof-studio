@@ -11,7 +11,7 @@ struct TeamGitHubObservationScreen: View, Equatable {
     /// The router's store builds the model once per step, not on every TeamGitHubScreen body pass (#4432 F11-D).
     init(model: TeamGitHubObservationPresentation, step: TeamStep) { self.model = model; self.step = step; identity = ObjectIdentifier(model) }
     nonisolated static func == (a: Self, b: Self) -> Bool { teamScreenEqual("observations", (a.step, a.identity), (b.step, b.identity)) }
-    private func date(_ milliseconds: Double) -> String { Date(timeIntervalSince1970: milliseconds / 1000).formatted(date: .abbreviated, time: .shortened) }
+    private func date(_ milliseconds: Double) -> String { StudioDateFormatter.string(from: Date(timeIntervalSince1970: milliseconds / 1000), style: .abbreviatedDateTime) }
     private func status(_ ci: TeamGitHubObservation.CI) -> String {
         guard ci.status == "completed" else { return ["queued","waiting","pending","requested"].contains(ci.status) ? "대기 중" : "진행 중" }
         switch ci.conclusion { case "success": return "성공"; case "failure", "startup_failure": return "실패"; case "cancelled": return "취소됨"; case "timed_out": return "시간 초과"; case "action_required": return "확인 필요"; case "skipped": return "건너뜀"; case "neutral": return "중립"; default: return "유효하지 않은 결과" }

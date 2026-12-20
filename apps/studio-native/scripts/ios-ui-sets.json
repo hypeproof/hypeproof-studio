@@ -4,6 +4,7 @@
  "source": "D2 core set (11-24): the gate cases minus the system browser sign-in case, which moved to the nightly set.",
  "separate_jobs": "The real Korean voice case runs in the gate's iOS UI real voice job (plan --dedicated). The approval push case runs in the approval push simulator job; in a UI shard it skips itself.",
  "gate": [
+  "HPStudioUITests/StudioShellTests/testSavedNotebookDateIsKoreanAfterRelaunch",
   "HPStudioUITests/StudioShellTests/testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent",
   "HPStudioUITests/StudioShellTests/testFirstInstallExplainsAccountStorageWithoutASeparateForm",
   "HPStudioUITests/StudioJourneyTests/testFirstInstallSignInToFirstAnswerWithoutDesktop",

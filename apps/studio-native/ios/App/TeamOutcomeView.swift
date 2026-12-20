@@ -20,7 +20,7 @@ struct TeamOutcomeView: View, Equatable {
             Text(item.action == "resolved" ? "해결됐어요" : "아직 문제가 있어요").font(.headline)
             Text("버전 \(item.version) · 빌드 \(item.build)")
             if let result = item.result { Text(result).textSelection(.enabled) }
-            Text("작성자가 남긴 결과 · \(Date(timeIntervalSince1970: item.created_at / 1000).formatted())").font(.caption).foregroundStyle(.secondary)
+            Text("작성자가 남긴 결과 · \(StudioDateFormatter.string(from: Date(timeIntervalSince1970: item.created_at / 1000)))").font(.caption).foregroundStyle(.secondary)
         }.accessibilityIdentifier("teamOutcomeHistory\(item.revision)")
     }
     var body: some View {
