@@ -39,6 +39,7 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioShellTests/testContextStorageGuidanceUsesDeviceNeutralCopy',
     'HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending',
     'HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery',
     'HPStudioUITests/StudioShellTests/testSavedNotebookDateIsKoreanAfterRelaunch',
@@ -105,6 +106,10 @@ class KnownAnswer(unittest.TestCase):
     def test_gate_is_the_known_cases_and_nightly_is_every_other_declared_case(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
         check_durations_match_declared()
+        # Current main plus the context journey; preparation is not a product case.
+        self.assertEqual(len(declared()), 91)
+        self.assertEqual(len(KNOWN_GATE), 20)
+        self.assertEqual(len(planned(nightly)), 71)
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
         self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (len(KNOWN_GATE),) * 2)
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
@@ -247,7 +252,8 @@ class KnownAnswer(unittest.TestCase):
 
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
-    MARKED = {'TC-0704': 'testEmptyStartClassChipsFillDraftWithoutSending',
+    MARKED = {'TC-0726': 'testContextStorageGuidanceUsesDeviceNeutralCopy',
+              'TC-0704': 'testEmptyStartClassChipsFillDraftWithoutSending',
               'TC-0678': 'testDictationFailureGuidanceAndRecovery',
               'TC-0659': 'testSavedNotebookDateIsKoreanAfterRelaunch',
               'TC-0490': 'testEditLastMessageReplacesTurnBeforeNewReplyArrives',
@@ -279,6 +285,73 @@ class JourneyNames(unittest.TestCase):
                 self.assertEqual(markers.count(f'// {case}'), 1)
                 self.assertEqual(sum(line.strip() == f'// {case}' for line in lines), 1)
                 self.assertTrue(any(c.endswith('/' + name) for c in declared()))
+
+
+class ContextStorageGuidanceReport(unittest.TestCase):
+    # TC-0727
+    def test_context_storage_report_accounts_for_every_recorded_iphone_match(self):
+        # This is a delivery-document check, not a source-string or git-history test.
+        report = (NATIVE / 'ios/docs/context-storage-guidance.md').read_text(encoding='utf-8')
+        commands = re.findall(r'```sh\n(.*?)\n```', report, re.S)
+        self.assertEqual(commands, ["rg -n -F 'iPhone' apps/studio-native/ios/App apps/studio-native/ios/Sources"])
+        outputs = re.findall(r'```text\n(.*?)\n```', report, re.S)
+        self.assertEqual(len(outputs), 2, 'Keep the complete before and after search outputs.')
+        def search_rows(output):
+            rows = [line.split(':', 2) for line in output.splitlines()]
+            self.assertTrue(all(len(row) == 3 and row[1].isdigit() for row in rows))
+            result = {path + ':' + line: source for path, line, source in rows}
+            self.assertEqual(len(result), len(rows), 'No duplicate search result locations.')
+            self.assertTrue(all('iPhone' in source for source in result.values()))
+            return result
+        before, after = map(search_rows, outputs)
+        with self.subTest(case='TC-0727', record='complete search counts'):
+            self.assertEqual((len(before), len(after)), (5, 3))
+            self.assertIn('변경 전 전체 출력: 5곳.', report)
+            self.assertIn('변경 후 전체 출력: 3곳 (비문구만 남음).', report)
+        prefix = 'apps/studio-native/ios/'
+        guidance = ('지금은 이 iPhone에 저장해요. ‘대화에 공유할 글 만들기’를 누른 뒤 직접 보내면 '
+                    '컴퓨터와 같은 대화에 남고 다음 질문의 맥락이 돼요.')
+        expected = {
+            prefix + 'App/SharedConversationView.swift:273':
+                ('이 iPhone의 사본만 삭제할까요?', '앱 문구', '변경', '이 기기의 사본만 삭제할까요?', '공통'),
+            prefix + 'App/SharedConversationView.swift:947':
+                (guidance, '앱 문구', '변경', guidance.replace('이 iPhone', '이 기기'), '공통'),
+            prefix + 'Sources/StudioCore/AIProviderConsent.swift:4':
+                ('iPhone conversation content', '비문구', '유지', 'iPhone conversation content', '주석'),
+            prefix + 'Sources/StudioCore/ConversationSync.swift:260':
+                ('HP Studio iPhone', '비문구', '유지', 'HP Studio iPhone', '/v1/auth/device/start'),
+            prefix + 'Sources/StudioCore/ConversationSync.swift:266':
+                ('HP Studio iPhone', '비문구', '유지', 'HP Studio iPhone', '/v1/auth/native/start'),
+        }
+        self.assertEqual(set(before), set(expected))
+        table = [tuple(cell.strip() for cell in line.strip('|').split('|'))
+                 for line in report.splitlines() if line.startswith('| apps/studio-native/ios/')]
+        self.assertEqual(len(table), len(expected))
+        self.assertTrue(all(len(row) == 6 for row in table))
+        self.assertEqual({row[0] for row in table}, set(before))
+        with self.subTest(case='TC-0727', record='copy dispositions'):
+            copy_rows = [row for row in table if row[2] == '앱 문구']
+            self.assertEqual(len(copy_rows), 2)
+            self.assertTrue(all(row[3] == '변경' and '공통' in row[5] for row in copy_rows))
+            self.assertIn('유지하는 **앱 문구**는 없으며 iPhone 전용 화면으로 분류한 항목도 없다.', report)
+        retained = set()
+        for location, original, classification, action, result, reason in table:
+            with self.subTest(case='TC-0727', location=location):
+                want_original, want_class, want_action, want_result, evidence = expected[location]
+                self.assertEqual((original, classification, action, result),
+                                 (want_original, want_class, want_action, want_result))
+                self.assertIn(original, before[location])
+                self.assertIn(evidence, reason)
+                self.assertGreater(len(reason), len(evidence) + 15)
+                if classification == '앱 문구':
+                    self.assertNotIn('iPhone', result)
+                    self.assertIn('이 기기', result)
+                else:
+                    retained.add(location)
+        self.assertEqual(set(after), retained)
+        for location in retained:
+            with self.subTest(case='TC-0727', retained=location):
+                self.assertEqual(after[location], before[location])
 
 
 class SetFile(unittest.TestCase):

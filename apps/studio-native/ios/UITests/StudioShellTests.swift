@@ -31,6 +31,154 @@ final class StudioShellTests: XCTestCase {
         XCTAssertEqual(app.webViews.count, 0)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "first-use-question-and-composer"; shot.lifetime = .keepAlways; add(shot)
     }
+    // TC-0726
+    @MainActor func testContextStorageGuidanceUsesDeviceNeutralCopy() {
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchArguments = ["--native-journey", "-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "first-answer"
+        // Isolate both the conversation draft and all four context fields.
+        app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launch()
+        let login = app.buttons["linkDesktop"]
+        XCTAssertTrue(login.waitForExistence(timeout: 10))
+        signInUntilGreeted(tapping: login, app)
+        let guidance = "지금은 이 기기에 저장해요. ‘대화에 공유할 글 만들기’를 누른 뒤 직접 보내면 컴퓨터와 같은 대화에 남고 다음 질문의 맥락이 돼요."
+        let bar = app.navigationBars["내 상황과 의도"]
+        let settings = app.collectionViews["conversationSettingsList"]
+        let form = app.collectionViews["conversationContextForm"]
+        func reveal(_ element: XCUIElement, in container: XCUIElement,
+                    file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(container.waitForExistence(timeout: 5), "Missing scroll container: \(container)", file: file, line: line)
+            for _ in 0..<5 {
+                if element.exists {
+                    let frame = element.frame
+                    let viewport = container.frame
+                    if element.isHittable && viewport.contains(frame) { break }
+                    if frame.minY < viewport.minY {
+                        container.swipeDown()
+                    } else if frame.maxY > viewport.maxY {
+                        container.swipeUp()
+                    } else if frame.midY < viewport.midY {
+                        container.swipeDown()
+                    } else {
+                        container.swipeUp()
+                    }
+                } else {
+                    container.swipeUp()
+                }
+            }
+            if !element.exists || !element.isHittable || !container.frame.contains(element.frame) {
+                let hierarchy = app.debugDescription
+                let note = XCTAttachment(string: hierarchy)
+                note.name = "context-journey-unreachable-element"; note.lifetime = .keepAlways; add(note)
+                // Foundry forwards error lines, but not xcresult attachments. Keep
+                // every hierarchy row in that output before diagnosing another fix.
+                for row in hierarchy.components(separatedBy: "\n") {
+                    print("error: context-journey-unreachable-element: \(row)")
+                }
+                // A missing lazy row has no snapshot or frame. Report the hierarchy
+                // first, and let the assertions fail without querying that frame.
+                let elementFrame = element.exists ? String(describing: element.frame) : "<absent>"
+                print("error: context-journey-geometry: element=\(elementFrame), container=\(container.frame), app=\(app.frame)")
+            }
+            XCTAssertTrue(element.exists && element.isHittable, "Unreachable element: \(element)", file: file, line: line)
+            XCTAssertTrue(element.exists && container.frame.contains(element.frame), "Element must be inside the active sheet's viewport.", file: file, line: line)
+        }
+        func assertGuidance() {
+            let text = form.staticTexts[guidance]
+            for _ in 0..<5 {
+                if text.exists && text.isHittable && form.frame.contains(text.frame) { break }
+                form.swipeDown()
+            }
+            XCTAssertTrue(text.waitForExistence(timeout: 5))
+            XCTAssertEqual(text.label, guidance)
+            XCTAssertTrue(text.isHittable)
+            XCTAssertTrue(form.frame.contains(text.frame), "The complete local-storage and manual-send guidance must be visible inside the form.")
+            XCTAssertTrue(app.frame.contains(text.frame), "The complete guidance must be visible on screen.")
+            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "iPhone")).count, 0)
+        }
+        func openContext() {
+            app.buttons["conversationSettings"].tap()
+            XCTAssertTrue(app.navigationBars["대화 설정"].waitForExistence(timeout: 5))
+            let entry = settings.buttons["내 상황과 의도"]
+            reveal(entry, in: settings); entry.tap()
+            // Settings dismisses before presenting context; wait for both sides.
+            XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            XCTAssertTrue(form.waitForExistence(timeout: 5))
+            XCTAssertTrue(form.isHittable)
+            assertGuidance()
+        }
+        func closeContext() {
+            bar.buttons["닫기"].tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(form.waitForNonExistence(timeout: 5))
+        }
+        func contextField(_ key: String) -> XCUIElement {
+            // Multiline SwiftUI fields may expose either editable AX type.
+            form.descendants(matching: .any).matching(identifier: "context-" + key).firstMatch
+        }
+        func assertEmpty(_ field: XCUIElement) {
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            let value = field.value as? String
+            XCTAssertNotNil(value)
+            XCTAssertTrue(value == "" || (field.placeholderValue != nil && value == field.placeholderValue),
+                          "Expected an empty field, got: \(value ?? "<missing>")")
+        }
+        assertEmpty(editable("sharedInput", in: app))
+        openContext()
+        for key in ["goal", "audience", "experience", "style"] {
+            let field = contextField(key)
+            reveal(field, in: form)
+            assertEmpty(field)
+        }
+        let share = form.buttons["대화에 공유할 글 만들기"]
+        reveal(share, in: form); share.tap()
+        let error = form.staticTexts["sharedError"]
+        // Form creates offscreen rows lazily: scroll before querying existence.
+        reveal(error, in: form)
+        XCTAssertTrue(error.exists)
+        XCTAssertEqual(error.label, "공유하고 싶은 내용 한 가지만 적어도 괜찮아요.")
+        // Observe a successful periodic sync after the empty submission, then
+        // verify that its completion did not remove the form's validation row.
+        let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (Int(form.value as? String ?? "") ?? 0) > 0
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [refreshed], timeout: 10), .completed)
+        reveal(error, in: form)
+        XCTAssertTrue(error.exists)
+        XCTAssertEqual(error.label, "공유하고 싶은 내용 한 가지만 적어도 괜찮아요.")
+        assertGuidance()
+        let goal = contextField("goal")
+        reveal(goal, in: form); goal.tap(); goal.typeText("분수 덧셈을 이해하고 싶어요")
+        closeContext()
+        // Closing is not cancellation: re-entry retains input and guidance.
+        openContext()
+        reveal(goal, in: form)
+        XCTAssertEqual(goal.value as? String, "분수 덧셈을 이해하고 싶어요")
+        // Return to the bottom before asserting absence; offscreen lazy rows
+        // alone must not make a stale validation error look cleared.
+        reveal(share, in: form)
+        form.swipeUp()
+        XCTAssertFalse(error.exists, "Editing a context field must clear the empty-input error.")
+        assertGuidance()
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "context-device-neutral-storage-guidance"; shot.lifetime = .keepAlways; add(shot)
+        closeContext()
+        assertEmpty(editable("sharedInput", in: app))
+        // The same settings path also exposes local-copy deletion on every device.
+        app.buttons["conversationSettings"].tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let deleteCopy = settings.buttons["이 기기의 사본 삭제"]
+        reveal(deleteCopy, in: settings); deleteCopy.tap()
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+        let confirmation = app.staticTexts["이 기기의 사본만 삭제할까요?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmation.isHittable)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "iPhone")).count, 0)
+    }
+
     // TC-0659
     @MainActor func testSavedNotebookDateIsKoreanAfterRelaunch() throws {
         continueAfterFailure = false
@@ -2285,6 +2433,39 @@ final class StudioJourneyTests: XCTestCase {
     // TC-0528
     @MainActor func testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch() throws {
         let app = launch("access-denied"); signIn(app)
+        func leaveEmptyContextError() {
+            func reveal(_ element: XCUIElement, in container: XCUIElement) {
+                XCTAssertTrue(container.waitForExistence(timeout: 5))
+                for _ in 0..<5 {
+                    if element.exists && element.isHittable && container.frame.contains(element.frame) { break }
+                    if element.exists && element.frame.minY < container.frame.minY { container.swipeDown() }
+                    else { container.swipeUp() }
+                }
+                if !element.exists || !element.isHittable || !container.frame.contains(element.frame) {
+                    let hierarchy = app.debugDescription
+                    let attachment = XCTAttachment(string: hierarchy)
+                    attachment.name = "context-before-admission-failure"; attachment.lifetime = .keepAlways; add(attachment)
+                    for row in hierarchy.components(separatedBy: "\n") { print("error: context-before-admission-failure: \(row)") }
+                }
+                XCTAssertTrue(element.exists && element.isHittable)
+                XCTAssertTrue(element.exists && container.frame.contains(element.frame))
+            }
+            app.buttons["conversationSettings"].tap()
+            let settings = app.collectionViews["conversationSettingsList"]
+            let entry = settings.buttons["내 상황과 의도"]
+            reveal(entry, in: settings); entry.tap()
+            XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+            let form = app.collectionViews["conversationContextForm"]
+            let share = form.buttons["대화에 공유할 글 만들기"]
+            reveal(share, in: form); share.tap()
+            let emptyError = form.staticTexts["sharedError"]
+            reveal(emptyError, in: form)
+            XCTAssertEqual(emptyError.label, "공유하고 싶은 내용 한 가지만 적어도 괜찮아요.")
+            // Close without editing context: the next question must retire this error.
+            app.navigationBars["내 상황과 의도"].buttons["닫기"].tap()
+            XCTAssertTrue(form.waitForNonExistence(timeout: 5))
+        }
+        leaveEmptyContextError()
         let words = "Do not lose the reason this cannot send"
         let input = field(app); input.tap(); input.typeText(words)
         app.buttons["sharedSend"].tap()
@@ -2359,6 +2540,41 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(after["submitted_ids"] as? [String], ids, "Restore/relaunch cannot resend, replay or invent free access.")
         XCTAssertEqual(after["browser_callbacks"] as? Int, before["browser_callbacks"] as? Int)
         XCTAssertEqual((after["paths"] as? [String] ?? []).filter { $0 == "POST /v1/auth/native/exchange" }.count, 1, "A recorded admission failure must not trigger browser login again.")
+        // Keep every original restore/relaunch assertion above. Then exercise a
+        // second empty share followed by the visible Retry -> Send recovery path.
+        let restored = field(app)
+        // Relaunch does not preserve the caret. Tap past the final line before
+        // backspacing so a center tap cannot leave the suffix of the saved draft.
+        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95)).tap()
+        restored.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: words.count))
+        // The vertical TextField can change AX type when emptied.
+        let cleared = field(app)
+        let remaining = cleared.value as? String
+        if remaining != "" && remaining != cleared.placeholderValue {
+            readinessFailure("admission-retry-composer-not-empty", app: app, queries: [("input", cleared)])
+        }
+        XCTAssertNotNil(remaining)
+        XCTAssertTrue(remaining == "" || remaining == cleared.placeholderValue,
+                      "The restored draft must be empty before Retry; actual: \(String(describing: remaining))")
+        XCTAssertFalse(app.buttons["sharedSend"].isEnabled, "The empty draft must reach the model before Retry.")
+        leaveEmptyContextError()
+        enabled(app.buttons["sharedRetry"]); app.buttons["sharedRetry"].tap()
+        XCTAssertEqual(field(app).value as? String, words)
+        enabled(app.buttons["sharedSend"]); app.buttons["sharedSend"].tap()
+        enabled(app.buttons["restoreFailedReflectionDraft"])
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertTrue(error.label.contains("AI 이용 권한"))
+        XCTAssertNotEqual(error.label, "공유하고 싶은 내용 한 가지만 적어도 괜찮아요.")
+        let retried = try trace(app)
+        let retriedPaths = try XCTUnwrap(retried["paths"] as? [String])
+        let retriedPost = try XCTUnwrap(retriedPaths.lastIndex(of: "POST /v1/me/reflection/turns"))
+        XCTAssertTrue(retriedPaths.dropFirst(retriedPost + 1).contains("GET /v1/me/reflection"))
+        XCTAssertEqual(retried["failed_turns"] as? Int, 2)
+        XCTAssertEqual(retried["accepted_turns"] as? Int, 0)
+        let retriedIDs = try XCTUnwrap(retried["submitted_ids"] as? [String])
+        XCTAssertEqual(retriedIDs.count, 2)
+        XCTAssertEqual(retriedIDs.first, ids.first)
+        XCTAssertNotEqual(retriedIDs.last, ids.first)
         try evidence("journey-admission-denied", app: app)
     }
     @MainActor func testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking() throws {
