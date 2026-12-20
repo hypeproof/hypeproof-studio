@@ -125,7 +125,7 @@ async function runMatrix(b, extraCss, shots) {
         ${extraCss ? `const s = document.createElement('style'); s.textContent = ${JSON.stringify(extraCss)}; document.head.append(s);` : ''} })()`);
       for (let i = 0; i < 20 && !(await b.evaluate(`!!document.querySelector('.tw-task-menu-panel')`)); i++) await new Promise((r) => setTimeout(r, 50));
       const m = await b.evaluate(measure);
-      m.reason = await b.evaluate(`(() => { const item = document.querySelector('.tw-task-menu-panel [aria-disabled="true"]'); const id = item?.getAttribute('aria-describedby'); return item ? { focusable: !item.disabled, focused: document.activeElement === item, text: id ? document.getElementById(id)?.textContent : null } : null; })()`);
+      m.reason = await b.evaluate(`(() => { const item = document.querySelector('.tw-task-menu-panel [aria-disabled="true"]'); const id = item?.getAttribute('aria-describedby'); item?.focus(); return item ? { focusable: !item.disabled, focused: document.activeElement === item, text: id ? document.getElementById(id)?.textContent : null } : null; })()`);
       m.ring = {};
       for (const [name, selector] of [['row', '.tw-task'], ['item', '.tw-task-menu-panel button[role="menuitem"]'], ['toggle', '.tw-task-menu-toggle']]) {
         try { m.ring[name] = await b.focusVisibleStyle(selector, RING); } catch (e) { m.ring[name] = { missing: String(e.message) }; }
@@ -152,7 +152,7 @@ function check(results) {
     expect(r.toggles === 2, `${r.where}: ${r.toggles} task menu toggles, want one per task`);
     expect(r.docScroll <= r.vw + 0.5, `${r.where}: the page scrolls horizontally (${r.docScroll} > clientWidth ${r.vw})`);
     for (const o of r.overflow ?? []) expect(false, `${r.where}: ${o}`);
-    const want = r.seat === 'personal' ? 5 : 4; // two toggles + destinations + 삭제, or + the one disabled item + 삭제
+    const want = r.seat === 'personal' ? 6 : 5; // two toggles + rename + destinations (or disabled move) + delete
     expect((r.controls ?? []).length === want, `${r.where}: ${(r.controls ?? []).length} buttons measured, want ${want}`);
     for (const c of r.controls ?? []) expect(c.w >= 43.5 && c.h >= 43.5, `${r.where}: ${c.name} target is ${Math.round(c.w)}x${Math.round(c.h)}px, under 44`);
     expect((r.texts ?? []).length >= 2, `${r.where}: only ${(r.texts ?? []).length} text elements measured`);
