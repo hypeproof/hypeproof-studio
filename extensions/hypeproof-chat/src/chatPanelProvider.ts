@@ -145,7 +145,7 @@ const STORE_RUN_TASKS_KEY = 'hps.store.runTasks.v1';
 import { parseTaskAppearanceRequest } from './taskAppearance';
 import type { TaskWorkspaceExpected } from './taskWorkspaceContract';
 import { APPROVAL_PLACEHOLDER, approvalChoices, approvalMessage, approveArtifact } from "./artifactApproval.ts";
-import {NativeObservationRecorder} from './nativeObservationRecorder';
+import {NativeObservationRecorder, withoutCutMarks} from './nativeObservationRecorder';
 import {OBSERVATION_FORMATS, validateFindings, validateObservation, asCapabilityModel, type ObservationBatch} from './nativeObservationContract';
 import {acceptSubmit, learningEventRequest, learningState, type CompletionItem} from './learningStateHelpers';
 import {FlowSession, flowErrorCode, flowLessonOf, flowNotice, learningTaskIdOf, runTaskFlowOn, runsTaskFlow, screenFlow, taskRecordIdOf, type FlowLesson, type FlowOutcome, type FlowSignal, type ShownFlow} from './taskFlowHelpers';
@@ -2769,8 +2769,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     });
     return {
       events: () => recorder.batch.events,
-      record: (kind, text, extra) => recordChecked(recorder.batch, validateObservation, () => recorder.record(task, kind, text, extra)),
-      recordLearning: (draft) => recordChecked(recorder.batch, validateObservation, () => recorder.recordLearningEvent({ ...draft, context })),
+      record: (kind, text, extra) => recordChecked(recorder.batch, (b) => validateObservation(withoutCutMarks(b as ObservationBatch)), () => recorder.record(task, kind, text, extra)),
+      recordLearning: (draft) => recordChecked(recorder.batch, (b) => validateObservation(withoutCutMarks(b as ObservationBatch)), () => recorder.recordLearningEvent({ ...draft, context })),
       persist: () => this.persistObservation(recorder),
     };
   }
@@ -9406,7 +9406,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:recorder.snapshot(),error:null});return;
         }
         const snapshot=recorder.snapshot();
-        if(snapshot.incomplete||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
+        // A cut event is marked with its range, so the rest of the round can still be assessed with a limited scope.
+        if((snapshot.incomplete&&!recorder.guidance)||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
         if(this.observationAssessment){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'이미 관찰 중입니다. 완료하거나 취소한 뒤 다시 요청하세요.'});return;}
         if(JSON.stringify(msg.eventIds)!==JSON.stringify(snapshot.events.map(e=>e.id))){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'새 작업 기록이 추가됐습니다. 보낼 내용을 다시 확인해 주세요.'});return;}
         if(aiConsentRequired()&&!await ensureAiConsent()){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:AI_CONSENT_REFUSED});return;}
