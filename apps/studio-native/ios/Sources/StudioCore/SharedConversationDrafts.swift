@@ -79,6 +79,21 @@ public struct SharedConversationDrafts {
     }
 }
 
+/// Transient context validation survives reads, but belongs to the current
+/// writing action, never to a later question or retry. It is not persisted.
+@MainActor public final class ConversationContextFeedback {
+    public private(set) var error: String?
+    public init() {}
+
+    public func rejectEmptyShare() {
+        error = "공유하고 싶은 내용 한 가지만 적어도 괜찮아요."
+    }
+    public func clear() { error = nil }
+    public func afterSynchronization(guestFailure: String?, requestFailure: String?) -> String? {
+        error ?? guestFailure ?? requestFailure
+    }
+}
+
 /// The conversation's composer/outbox model. The screen supplies account-scoped
 /// storage and transport; tests drive these same entry points without SwiftUI.
 @MainActor public final class SharedConversationModel {
@@ -89,11 +104,14 @@ public struct SharedConversationDrafts {
     private let load: () throws -> ConversationCache
     private let save: (ConversationCache) throws -> Void
     private let reportError: (String?) -> Void
+    private let contextFeedback: ConversationContextFeedback?
 
     public init(load: @escaping () throws -> ConversationCache,
                 save: @escaping (ConversationCache) throws -> Void,
+                contextFeedback: ConversationContextFeedback? = nil,
                 reportError: @escaping (String?) -> Void = { _ in }) {
         self.load = load; self.save = save; self.reportError = reportError
+        self.contextFeedback = contextFeedback
         restoreAccount()
     }
 
@@ -110,6 +128,7 @@ public struct SharedConversationDrafts {
         catch { show(error.localizedDescription); return false }
     }
     public func editDraft(_ text: String) {
+        contextFeedback?.clear()
         _ = transition { try $0.editDraft(text, save: save) }
     }
     public func startEdit(_ id: String) {
@@ -119,7 +138,8 @@ public struct SharedConversationDrafts {
         _ = transition { try $0.cancelEdit(save: save) }
     }
     @discardableResult public func send(reflection: Bool = true) -> SharedRequest? {
-        transition { try $0.send(reflection: reflection, save: save) } ? cache.request : nil
+        contextFeedback?.clear()
+        return transition { try $0.send(reflection: reflection, save: save) } ? cache.request : nil
     }
 
     /// Never manufactures a request. Reload after suspension so typing while a
@@ -129,6 +149,7 @@ public struct SharedConversationDrafts {
                               transmit: @MainActor (SharedRequest) async throws -> Void) async throws {
         try reload()
         guard let request = cache.request, request.status == "local" else { return }
+        contextFeedback?.clear()
         show(nil)
         do {
             try await transmit(request)
