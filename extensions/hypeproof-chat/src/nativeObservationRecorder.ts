@@ -56,7 +56,6 @@ export class NativeObservationRecorder {
     )
       throw Error("observation_scope_changed");
     this.batch = structuredClone(checked.batch);
-    this.batch.incomplete = this.batch.incomplete === true;
     this.missing = checked.missing;
     for (const e of this.batch.events) {
       const m = marks.get((e as { id: string }).id);

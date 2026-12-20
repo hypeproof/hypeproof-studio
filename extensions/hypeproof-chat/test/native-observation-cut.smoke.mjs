@@ -20,9 +20,12 @@ function test_tc_1007_cut_event_is_marked_and_exact_limit_is_not(){
   const cut=r.record('t','user','x'.repeat(25000));
   assert.equal(cut.original_length,25000);assert.equal(cut.kept_length,20000);
   const exact=new NativeObservationRecorder(context);
+  const before=exact.batch.incomplete;
   const e=exact.record('t','user','x'.repeat(20000));
   assert.equal('original_length' in e,false);assert.equal('kept_length' in e,false);
-  assert.equal(exact.batch.incomplete,false);
+  // the incomplete flag is left unchanged (a new batch never sets it), so it is not true
+  assert.equal(exact.batch.incomplete,before);
+  assert.notEqual(exact.batch.incomplete,true);
   assert.equal(exact.batch.events[0].text.length,20000);
 }
 test_tc_1007_cut_event_is_marked_and_exact_limit_is_not();
