@@ -39,6 +39,7 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioShellTests/testSavedNotebookDateIsKoreanAfterRelaunch',
     'HPStudioUITests/StudioShellTests/testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent',
     'HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives',
     'HPStudioUITests/StudioShellTests/testFirstInstallExplainsAccountStorageWithoutASeparateForm',
@@ -126,6 +127,13 @@ class KnownAnswer(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertIn("HPStudioUITests/StudioTendenciesTests/" + name, planned(nightly))
         self.assertEqual((gate['set'], nightly['set']), ('gate', 'nightly'))
+
+    # TC-0586
+    def test_the_korean_record_date_journey_is_declared_with_a_duration_and_planned_in_exactly_one_set(self):
+        case = 'HPStudioUITests/StudioShellTests/testSavedNotebookDateIsKoreanAfterRelaunch'
+        self.assertIn(case, declared())
+        self.assertIn(case, shards.load_durations(NATIVE / 'scripts/ios-ui-durations.json'))
+        self.assertEqual([case in planned(real_plan('gate')), case in planned(real_plan('nightly'))].count(True), 1)
 
     def copy_suite(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
@@ -226,7 +234,8 @@ class KnownAnswer(unittest.TestCase):
 
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
-    MARKED = {'TC-0490': 'testEditLastMessageReplacesTurnBeforeNewReplyArrives',
+    MARKED = {'TC-0659': 'testSavedNotebookDateIsKoreanAfterRelaunch',
+              'TC-0490': 'testEditLastMessageReplacesTurnBeforeNewReplyArrives',
               'TC-0526': 'testSendShowsAnimatedProgressUntilReplyWithoutRetry',
               'TC-0527': 'testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID',
               'TC-0528': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',

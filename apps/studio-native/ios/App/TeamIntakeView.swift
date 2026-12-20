@@ -136,7 +136,7 @@ struct TeamIntakeScreen: View, Equatable {
             Text("내부 대화는 자동으로 공개하지 않아요. 공개해도 되는 요약만 직접 작성해 주세요.").font(.caption)
             if !model.message.isEmpty { Text(model.message).accessibilityIdentifier("teamIntakeMessage") }
             if let p = model.principal, p.expiresAt > Date() {
-                Section("제출할 Lab 계정") { Text(p.id).textSelection(.enabled); Text("로그인 만료: \(p.expiresAt.formatted())").font(.caption)
+                Section("제출할 Lab 계정") { Text(p.id).textSelection(.enabled); Text("로그인 만료: \(StudioDateFormatter.string(from: p.expiresAt))").font(.caption)
                     Button("Lab 연결 해제") { Task { await model.disconnect() } }.disabled(locked).accessibilityIdentifier("teamIntakeDisconnect") }
             } else {
                 Section("Lab 로그인") {

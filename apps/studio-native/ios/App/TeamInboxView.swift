@@ -87,7 +87,7 @@ struct TeamInboxView: View {
                                 Text(title(item)).font(.headline)
                                 if let version = item.version, let build = item.build { Text("버전 \(version) · 빌드 \(build)") }
                                 Text(item.read_at == nil ? "읽지 않음" : "읽음").font(.caption)
-                                Text(Date(timeIntervalSince1970: item.created_at / 1000).formatted()).font(.caption).foregroundStyle(.secondary)
+                                Text(StudioDateFormatter.string(from: Date(timeIntervalSince1970: item.created_at / 1000))).font(.caption).foregroundStyle(.secondary)
                             }
                         }.disabled(model.state.busy).accessibilityIdentifier("teamInboxItem\(item.sequence)")
                     }

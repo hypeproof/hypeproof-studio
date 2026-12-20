@@ -13,6 +13,7 @@ struct StudioHome: View {
     @StateObject private var model = StudioModel()
     @StateObject private var voice = VoiceController()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var timeZone
     @FocusState private var composerFocused: Bool
     @State private var showIntent = false
     @State private var showHistory = false
@@ -167,7 +168,7 @@ struct StudioHome: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(project.displayTitle).font(.headline).foregroundStyle(.primary)
                                 if !project.summary.isEmpty { Text(project.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-                                Text(project.updatedAt, style: .date).font(.caption).foregroundStyle(.secondary)
+                                Text(StudioDateFormatter.string(from: project.updatedAt, style: .date, timeZone: timeZone)).font(.caption).foregroundStyle(.secondary)
                             }.padding(.vertical, 6)
                         }
                     }

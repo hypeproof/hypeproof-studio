@@ -31,6 +31,76 @@ final class StudioShellTests: XCTestCase {
         XCTAssertEqual(app.webViews.count, 0)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "first-use-question-and-composer"; shot.lifetime = .keepAlways; add(shot)
     }
+    // TC-0659
+    @MainActor func testSavedNotebookDateIsKoreanAfterRelaunch() throws {
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchArguments = ["-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+        app.launchEnvironment["TZ"] = "Asia/Seoul"
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
+        let updatedAt = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-07T03:04:56Z"))
+        let title = "날짜 확인"
+        let content = "저장한 생각을 다시 읽어요."
+        func record(_ id: String, _ title: String, _ content: String) -> [String: Any] {
+            ["id": id, "title": title,
+             "messages": [["id": id + "-message", "role": "user", "content": content]],
+             "revisions": [], "draft": "", "intentDraft": "", "updatedAt": updatedAt.timeIntervalSince1970 * 1000]
+        }
+        let notebook: [String: Any] = ["version": 1, "projects": [
+            record("date-display-record", title, content)
+        ]]
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_JSON"] = String(
+            decoding: try JSONSerialization.data(withJSONObject: notebook), as: UTF8.self)
+        app.launch()
+        XCTAssertTrue(app.buttons["conversationSettings"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        let evidence = app.descendants(matching: .any).matching(identifier: "notebookStorageEvidence").firstMatch
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        let before = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((evidence.value as? String ?? "").utf8)) as? [String: Any])
+        let savedBytes = try XCTUnwrap(before["disk_bytes"] as? String)
+        app.terminate()
+        // Relaunch through the normal disk decoder, without supplying a seed.
+        app.launchEnvironment.removeValue(forKey: "HP_NOTEBOOK_FIXTURE_JSON")
+        app.launch()
+        XCTAssertTrue(app.buttons["conversationSettings"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        let restored = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((evidence.value as? String ?? "").utf8)) as? [String: Any])
+        XCTAssertEqual(restored["disk_bytes"] as? String, savedBytes, "Opening existing records must preserve the saved file.")
+        let disk = try XCTUnwrap(restored["disk"] as? [String: Any])
+        let projects = try XCTUnwrap(disk["projects"] as? [[String: Any]])
+        XCTAssertEqual(projects.count, 1)
+        let project = try XCTUnwrap(projects.first { $0["id"] as? String == "date-display-record" })
+        XCTAssertEqual(project["updatedAt"] as? Double, updatedAt.timeIntervalSince1970 * 1000)
+        let projectTitle = app.staticTexts["projectTitle"]
+        XCTAssertEqual(projectTitle.label, title)
+        let history = app.buttons["나의 기록"]
+        XCTAssertTrue(history.waitForExistence(timeout: 5)); history.tap()
+        XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 5))
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.staticTexts["2026년 12월 7일"].exists, row.label)
+        XCTAssertTrue(row.label.contains("2026년 12월 7일"), row.label)
+        for forbidden in ["December", "12:04", "56", "오전", "오후", ":"] {
+            XCTAssertFalse(row.label.contains(forbidden), row.label)
+        }
+        XCTAssertFalse(app.staticTexts["December 7, 2026"].exists)
+        row.tap()
+        let selected = NSPredicate(format: "label == %@", title)
+        expectation(for: selected, evaluatedWith: projectTitle)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.staticTexts[content].firstMatch.exists)
+        history.tap()
+        XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 5))
+        app.buttons["닫기"].tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.navigationBars["나의 기록"])
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(projectTitle.label, title)
+        XCTAssertTrue(app.staticTexts[content].firstMatch.exists)
+        let after = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((evidence.value as? String ?? "").utf8)) as? [String: Any])
+        XCTAssertEqual(after["disk_bytes"] as? String, savedBytes, "Selecting and closing must not rewrite dates or content.")
+    }
+
     @MainActor private func openNotebook(_ app: XCUIApplication) {
         app.buttons["conversationSettings"].tap()
         app.buttons["localNotebook"].tap()
