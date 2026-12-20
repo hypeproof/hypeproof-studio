@@ -281,6 +281,11 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
      and the scrolling lists get 4px of room so they do not clip it. */
   .tw-workspace .tw-task-list button:focus-visible, .tw-workspace .tw-source-list button:focus-visible { outline-offset: var(--ds-c-studio-taskworkspace-size-7); }
   .tw-workspace .tw-task-list { padding: var(--ds-c-studio-taskworkspace-space-13); }
+  /* #2779: the Highlight fill sits under Chrome's Canvas text backplate and the row read as a black box
+     (dark forced colours). Like the home tab: Canvas/CanvasText with a 2px Highlight border, text included
+     (title, match pieces, run chip, meta), also when the row is disabled by a view error. */
+  .tw-workspace .tw-task[aria-current="page"] { background-color: Canvas !important; color: CanvasText !important; border-color: Highlight !important; border-width: var(--ds-c-studio-taskworkspace-size-7) !important; }
+  .tw-workspace .tw-task[aria-current="page"] *, .tw-workspace .tw-task[aria-current="page"]:disabled * { color: CanvasText !important; border-color: CanvasText !important; }
   .tw-workspace .tw-source-list { padding-block-start: var(--ds-c-studio-taskworkspace-space-13); }
   .tw-workspace .tw-heading .tw-sources-toggle[aria-expanded="true"] { background-color: Highlight; color: HighlightText; border-color: Highlight !important; }
   /* REQ-STUDIO-UI-POLISH-1: the run pill's dot is a background, which forced colors repaints as Canvas. */
