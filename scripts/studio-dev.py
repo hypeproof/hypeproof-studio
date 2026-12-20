@@ -669,6 +669,10 @@ def launch(app, state, local_runtime=None, cdp_port=None, inmemory_secrets=False
         # Secrets then live only for this process; the
         # local participant code is read again from the state directory at every launch.
         cmd += ['--use-inmemory-secretstorage']
+        # The store lives in the window process, so a window reload empties it (#4954).
+        print('NOTE: --inmemory-secrets keeps secrets in the window only. If the first sign-in '
+              'opens a folder, the window reloads and the account session is lost; sign in again.',
+              flush=True)
     options = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
     with (state / 'app.log').open('a', encoding='utf-8') as log:
         process = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, **options)

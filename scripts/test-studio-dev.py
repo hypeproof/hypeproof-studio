@@ -453,6 +453,24 @@ class DevLauncherTests(unittest.TestCase):
                 dev.main()
             self.assertTrue(launch.call_args.kwargs['inmemory_secrets'])
 
+    def test_inmemory_secrets_note_only_when_asked(self):
+        # #4954: the in-memory store is lost on a window reload, so a first sign-in that opens a
+        # folder is lost too. The launcher says so for --inmemory-secrets launches only.
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp); app = state/'dev.app'; (app/'Contents').mkdir(parents=True)
+            (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable':'HypeProof Studio'}))
+            outputs = []
+            for asked in (False, True):
+                with patch.object(dev.os,'name','posix'),patch.object(dev,'_clear_stale_ipc_socket'),patch.object(dev.subprocess,'Popen') as popen,patch.object(dev.time,'sleep'),patch.object(dev.sys,'stdout',new_callable=io.StringIO) as stdout:
+                    popen.return_value.poll.return_value=None
+                    dev.launch(app,state,inmemory_secrets=asked)
+                outputs.append([line for line in stdout.getvalue().splitlines() if line.startswith('NOTE:')])
+            plain, kit = outputs
+            self.assertEqual(plain, [])
+            self.assertEqual(len(kit), 1)
+            self.assertIn('reload', kit[0])
+            self.assertIn('sign in again', kit[0])
+
     def prepared_fixture(self, root):
         repo = root/'repo'; base = root/'installed'; state = root/'state'; state.mkdir()
         source = repo/'extensions/hypeproof-chat'; source.mkdir(parents=True)
