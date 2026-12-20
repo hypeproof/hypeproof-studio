@@ -115,7 +115,7 @@ test('test_tc_0888_both_failure_notices_name_the_install_page_once_as_the_last_r
 });
 
 test('test_tc_0889_declined_offer_keeps_the_install_notice_without_retry', { skip: !supported }, async () => {
-  const f = fixture({ choice: undefined, fetchResult: fail('download') });
+  const f = fixture({ choice: '취소', fetchResult: fail('download') });
   await send(f);
   assert.equal(f.calls.fetch, 0);
   const [error, ...rest] = errors(f);
@@ -160,19 +160,20 @@ test('test_tc_0892_classroom_turn_continues_on_the_proxy_with_no_new_error_notic
   assert.equal(errors(f).length, 0);
 });
 
-test('test_tc_0886_second_turn_waiting_on_the_download_shows_the_same_single_notice', { skip: !supported }, async () => {
+test('test_tc_0886_turn_waiting_on_a_download_already_running_shows_the_same_single_notice', { skip: !supported }, async () => {
   let release;
   const gate = new Promise(r => { release = r; });
   const f = fixture({ fetchResult: async () => { await gate; return { ok: false, stage: 'download', reason: 'synthetic' }; } });
-  const first = send(f);
+  const reseed = f.h.doctorReseedSdk();
   while (f.calls.fetch === 0) await new Promise(r => setTimeout(r, 1));
-  const second = send(f);
+  const turn = send(f);
   await new Promise(r => setTimeout(r, 20));
   release();
-  await Promise.all([first, second]);
-  assert.equal(f.calls.fetch, 1);
-  assert.deepEqual(f.toasts, []);
+  await Promise.all([reseed, turn]);
+  assert.equal(f.calls.fetch, 1, 'the turn waited instead of downloading again');
+  assert.equal(f.toasts.length, 1, 'the toast belongs to the reseed that owns the download');
   const list = errors(f);
-  assert.equal(list.length, 2, 'one notice per turn');
-  for (const e of list) { assert.ok(e.error.includes(NETWORK_LINE)); assert.equal(e.retry, true); }
+  assert.equal(list.length, 1, 'one notice');
+  assert.ok(list[0].error.includes(NETWORK_LINE)); assert.equal(list[0].retry, true);
+  assert.equal(list[0].error.includes(SDK_MISSING_NOTICE), false);
 });
