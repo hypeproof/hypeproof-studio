@@ -2,7 +2,18 @@ import SwiftUI
 
 @MainActor private final class ProductFeedbackPresentation: ObservableObject {
     let controller: ProductFeedbackController
+    let runtimeDescription: String
     init(scope: String) {
+        var isiOSAppOnMac = ProcessInfo.processInfo.isiOSAppOnMac
+        var systemVersion = UIDevice.current.systemVersion
+#if DEBUG
+        if NativeJourneyFixture.enabled {
+            let environment = ProcessInfo.processInfo.environment
+            if let onMac = environment["HP_FEEDBACK_IOS_APP_ON_MAC"] { isiOSAppOnMac = onMac == "true" }
+            if let version = environment["HP_FEEDBACK_SYSTEM_VERSION"] { systemVersion = version }
+        }
+#endif
+        runtimeDescription = FeedbackRuntime.description(isiOSAppOnMac: isiOSAppOnMac, systemVersion: systemVersion)
         var directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("product-feedback", isDirectory: true)
 #if DEBUG
@@ -25,6 +36,7 @@ import SwiftUI
 #if DEBUG
             if NativeJourneyFixture.enabled {
                 NativeJourneyFixture.feedbackRequests += 1
+                NativeJourneyFixture.feedbackLastRequest = request
                 if ProcessInfo.processInfo.environment["HP_FEEDBACK_RESULT"] == "uncertain" {
                     throw URLError(.timedOut)
                 }
@@ -85,11 +97,12 @@ private final class FeedbackRedirectGuard: NSObject, URLSessionTaskDelegate {
                 if NativeJourneyFixture.enabled {
                     Text("Synthetic requests: \(NativeJourneyFixture.feedbackRequests)")
                         .accessibilityIdentifier("feedbackRequestCount")
+                        .accessibilityValue(NativeJourneyFixture.feedbackRequestTrace)
                 }
 #endif
                 Section("함께 보내는 정보") {
                     Text("앱 버전: \(version)")
-                    Text("운영체제: iOS \(UIDevice.current.systemVersion)")
+                    Text("운영체제: \(model.runtimeDescription)").accessibilityIdentifier("feedbackRuntime")
                     Text("내가 적은 내용과 연락처, 위 앱 정보만 운영팀에 보내요. 대화·음성·계정 정보는 첨부하지 않아요.")
                     Text("받는 곳: Studio 운영팀 · api.hypeproof-ai.xyz")
                 }
@@ -125,7 +138,7 @@ private final class FeedbackRedirectGuard: NSObject, URLSessionTaskDelegate {
         .interactiveDismissDisabled(controller.busy || controller.error != nil)
         .onAppear { if let reportedReply { controller.startAIReplyReport(reportedReply) } }
         .alert("작성한 내용과 표시된 앱 정보를 운영팀에 보낼까요?", isPresented: $confirmSend) {
-            Button("보내기") { Task { await controller.submit(version: version, os: "iOS " + UIDevice.current.systemVersion) } }
+            Button("보내기") { Task { await controller.submit(version: version, os: model.runtimeDescription) } }
             Button("취소", role: .cancel) {}
         }
         .confirmationDialog("기기의 기록만 지워요. 이미 보낸 의견은 취소되지 않아요. 접수 여부가 불확실하면 새 의견이 중복될 수 있어요.", isPresented: $confirmClear, titleVisibility: .visible) {
