@@ -32,6 +32,8 @@ const webviewRequire = createRequire(new URL("package.json", webviewDir));
 
 /** The real components we can render. Paths are relative to webview-ui. */
 export const COMPONENTS = {
+  // Props only: the captured / omitted file lists the observation panel draws from the batch's events.
+  ObservationFileSummary: { from: "./src/NativeObservationPanel.tsx", exportName: "ObservationFileSummary" },
   // Renders as-is without the host bridge: useEffect does not run under SSR, and
   // src/vscode.ts only looks at `window.acquireVsCodeApi` at module top level
   // (given the window stub it falls through to undefined).
