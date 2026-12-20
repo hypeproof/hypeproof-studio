@@ -160,3 +160,40 @@ test('test_tc_1097_send_allocates_distinct_converted_unnamed_and_fallback_names_
   for(const name of ['image.webp','사진.webp','original.jpg','phone.heic'])assert.deepEqual(fs.readFileSync(path.join(root,'images',name)),existing);
  }finally{f?.dispose();fs.rmSync(root,{recursive:true,force:true})}
 });
+
+test('test_tc_1094_disposed_webview_delivery_keeps_editor_photo_until_ready_and_discard_or_scope_never_replays',async()=>{
+ const {registerEditorPhotoDrop}=await import('../src/editorPhotoDrop.ts');
+ for(const delivery of ['false','reject'])for(const next of ['ready','discard','scope','workspace']){
+  const root=workspace(),outside=workspace();let f;
+  try{
+   let refuse=true,onOpen;const closed=[],received=[];
+   f=photoHost(root,{onPost:async m=>{
+    if(m.type==='convertWebPhoto')return reply(f,m);
+    if(m.type==='imageStagedByHost'){
+     if(refuse){if(delivery==='reject')throw Error('disposed webview');return false;}
+     received.push(m);
+    }
+   }});
+   const file=path.join(outside,'front.jpg');fs.writeFileSync(file,original);
+   const tab={input:{uri:f.vscode.Uri.file(file)}};
+   f.vscode.window.tabGroups={all:[{tabs:[tab]}],onDidChangeTabs:fn=>{onOpen=fn;return{dispose(){}}},close:async tabs=>{closed.push(...tabs);return true}};
+   registerEditorPhotoDrop(f.vscode,f.h);await onOpen({opened:[tab]});
+   assert.deepEqual(closed,[],'false/rejected transport cannot close the photo tab');assert.deepEqual(received,[]);
+   const staged=f.posts.findLast(m=>m.type==='imageStagedByHost');assert.ok(staged);
+   if(next==='discard')await f.handle({type:'discardStagedImage',stageId:staged.stageId});
+   if(next==='scope')f.h.turnRequestScope=()=> 'another-activity';
+   if(next==='workspace')f.h.resolveCoachCwd=()=>outside;
+   refuse=false;await f.handle({type:'ready'});
+   if(next==='ready'){
+    assert.deepEqual(closed,[tab]);assert.equal(received.length,1);
+    await send(f,'사진을 넣어 주세요',[received[0].stageId]);
+    assert.deepEqual(fs.readFileSync(path.join(root,'images/front.jpg')),original);
+    assert.ok(JSON.stringify(f.requests).includes('images/front.jpg'));
+    const before=received.length;await f.handle({type:'ready'});assert.equal(received.length,before,'sent photo is no longer pending');
+   }else{
+    assert.deepEqual(closed,[]);assert.deepEqual(received,[],'removed or differently scoped photo never reappears');
+    assert.equal(fs.existsSync(path.join(root,'images')),false);
+   }
+  }finally{f?.dispose();fs.rmSync(root,{recursive:true,force:true});fs.rmSync(outside,{recursive:true,force:true})}
+ }
+});

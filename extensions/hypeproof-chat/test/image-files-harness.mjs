@@ -24,7 +24,13 @@ export function photoHost(root,{input={image_files:true,image_paste:false},clock
   _instructorMode:{isInstructor:false,onTurnSuccess(){},revertModelOnTurnError:async()=>{}},finishNotifier:{release(){},turnEnded(){}},
   crSdkResults:{reset(){}},elementQueue:{take:()=>null},verifySession:{takeCoachContext:()=>null,endTurn(){}},liveServer:{currentUrl:()=>null},
   publishSession:{publishedOrigins:()=>[],publishedArtifactVersion:()=>null},
-  getHistory:()=>history,appendHistory:async items=>history.push(...items),post:async m=>{posts.push(m);await onPost(m);return true;},
+  getHistory:()=>history,appendHistory:async items=>history.push(...items),
+  // Exercise the real post routing, including an absent/disposed webview. Only the VS Code transport is simulated.
+  editorChat:{webview:{postMessage:async m=>{posts.push(m);return (await onPost(m))??true;}}},
+  runningProcesses:{list:()=>[]},writeApprovalRequest:{cancel(){},invalidate(){}},aiDisclosure:{noticeForReady:()=>null},
+  // Unrelated ready services; attachment restoration and the dispatcher remain real.
+  observeLiveProcess(){},postInbox:async()=>{},postTurnReview(){},postPageCards(){},postAnnotations(){},
+  postAccuracyEducation:async()=>{},postLearningState:async()=>{},
   coachDisplayName:()=> '코치',getCoach:()=>({name:'코치',personality:'',configured:true}),ensureProfile:async()=>profile,loadAccess:async()=>{},postConfig:async()=>{},
   dropPageAttachment(){},isCurriculumRuntimeEnabled:()=>false,takeProjectSwitchBrief:async()=>null,isLearningWikiEnabled:()=>false,
   prepareObservation:async()=>null,crBlobSinkFor:()=>null,recordLearnerUploads(){},resolveCoachCwd:()=>root,
