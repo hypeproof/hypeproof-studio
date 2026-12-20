@@ -878,7 +878,22 @@ private struct SharedCacheFile: Codable {
     var sendingCurrentRequest: Bool {
         busy || (queuedSend != nil && queuedSend?.id == selected && queuedSend?.requestID == cache.request?.id)
     }
-    init() {
+    private let classQuestions: [String]?
+    private let emptyStartPresentedKey: String
+    @Published private var firstEmptyStart: Bool
+    var starterQuestions: [String] {
+        ClassStarterQuestions.select(hasClass: classQuestions != nil, questions: classQuestions ?? [],
+                                     isFirstLaunch: firstEmptyStart)
+    }
+    func markEmptyStartPresented() {
+        // Record actual presentation, not model construction or login. Keep the
+        // first row stable until it leaves the screen (focus, draft or history).
+        UserDefaults.standard.set(true, forKey: emptyStartPresentedKey)
+    }
+    func finishEmptyStartPresentation() {
+        firstEmptyStart = !UserDefaults.standard.bool(forKey: emptyStartPresentedKey)
+    }
+    init(classQuestions: [String]? = nil) {
 #if DEBUG
         service = NativeJourneyFixture.service ?? ConversationService()
         let cacheName = NativeJourneyFixture.enabled ? "native-journey-" + NativeJourneyFixture.namespace : "shared-conversations"
@@ -886,6 +901,10 @@ private struct SharedCacheFile: Codable {
         service = ConversationService()
         let cacheName = "shared-conversations"
 #endif
+        self.classQuestions = classQuestions
+        let presentedKey = cacheName + ".empty-start-presented-v1"
+        emptyStartPresentedKey = presentedKey
+        firstEmptyStart = !UserDefaults.standard.bool(forKey: presentedKey)
         directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(cacheName, isDirectory: true)
         questionErasure.run() // A removal that failed after account deletion is tried again on every launch until it succeeds.
         restoreAccount()

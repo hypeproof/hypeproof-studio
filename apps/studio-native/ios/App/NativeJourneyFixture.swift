@@ -26,6 +26,11 @@ import UserNotifications
         enabled && JourneyConfiguration.scenario == "dictation-failure"
     }
     nonisolated static var namespace: String { JourneyConfiguration.namespace }
+    /// Synthetic class input enters the same view initializer as a host-supplied class.
+    static var classQuestions: [String]? {
+        guard enabled, let input = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_CLASS_QUESTIONS"] else { return nil }
+        return try? JSONDecoder().decode([String].self, from: Data(input.utf8))
+    }
     nonisolated static var approvalPushEnabled: Bool {
         JourneyConfiguration.enabled && JourneyConfiguration.scenario == "approval-push-test"
     }
