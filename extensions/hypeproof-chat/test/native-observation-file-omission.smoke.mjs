@@ -111,10 +111,16 @@ async function assertResult(view) {
   assert.deepEqual(body.events.map(e => e.seq), body.events.map((_, i) => i + 1));
   const artifact = body.events.find(e => e.kind === 'artifact' && e.text.startsWith('b.ts\n'));
   assert.ok(artifact);
+  const user = body.events.find(e => e.kind === 'user' && e.text === '파일을 만들어 줘');
+  assert.ok(user);
+  assert.ok(state.findings.some(f => f.status === 'observed'
+    && f.evidence.some(e => e.event_id === user.id && e.quote === user.text)
+    && f.evidence.some(e => e.event_id === artifact.id)), 'the same finding cites human and artifact evidence');
   assert.ok(state.findings.some(f => f.status === 'observed' && f.evidence.some(e => e.event_id === artifact.id && e.quote.includes('const b = 1;'))));
   await until(async () => (await view.result()).some(f => f.text.includes('b.ts에서 작업 결과를 확인했어요.')), 'b.ts finding rendered');
   const result = await view.result();
   assert.ok(result.some(f => f.quotes.some(q => (/b\.ts\s+const b = 1;/).test(q) && q.includes(artifact.id))), 'visible citation names b.ts and its real captured event');
+  assert.ok(result.some(f => f.quotes.some(q => q.includes(user.text) && q.includes(user.id))), 'visible citation includes the actual user request');
   assert.doesNotMatch(JSON.stringify(result), /SECRET_MARK/);
 }
 
@@ -192,6 +198,23 @@ async function test_tc_1045_round_with_omitted_and_captured_file_is_evaluated_fr
   await assertResult(view);
 }
 
+async function test_artifact_only_finding_is_rejected_and_valid_retry_succeeds() {
+  const view = await recorded(pair('src/a.ts'));
+  view.host.setMode('artifact-only');
+  await view.assess();
+  assert.equal(view.host.requests.length, 1);
+  assert.match(await view.text(), /관찰 결과를 확인하지 못했습니다.*missing_human_evidence/);
+  assert.deepEqual(await view.result(), []);
+  assert.equal(view.host.saved().some(([key]) => key.startsWith('hps.observation.result.')), false);
+  await assertOmitted(view);
+  view.host.setMode('success');
+  await view.assess();
+  await assertResult(view);
+  await assertOmitted(view);
+  assert.equal(view.host.requests.length, 2);
+  assert.deepEqual(view.host.requests[0], view.host.requests[1]);
+}
+
 // Scenario review:37532:REQ-1006:2
 async function test_network_failure_keeps_visible_omitted_path() {
   const view = await recorded(pair('src/a.ts'));
@@ -264,6 +287,7 @@ try {
     test_tc_1043_omitted_content_is_not_in_the_evaluation_input,
     test_tc_1044_limit_is_20000_bytes_inclusive,
     test_tc_1045_round_with_omitted_and_captured_file_is_evaluated_from_b_ts,
+    test_artifact_only_finding_is_rejected_and_valid_retry_succeeds,
     test_network_failure_keeps_visible_omitted_path, test_cancel_preserves_path_and_can_retry,
     test_network_retry_keeps_path_and_cites_captured_file, test_reopen_restores_path_size_reason_and_captured_evidence]) {
     await test();

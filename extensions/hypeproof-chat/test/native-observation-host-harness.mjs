@@ -56,13 +56,18 @@ export function observationHost(top, {root = fs.mkdtempSync(path.join(top, 'turn
       if (init.signal.aborted) reject(new Error('aborted'));
       else init.signal.addEventListener('abort', () => reject(new Error('aborted')), {once:true});
     });
-    // The fake Service can cite only an artifact actually sent to it. The real host validates,
-    // persists and posts these findings; the browser tests check the rendered citation.
+    // Cite both the person's request and the captured artifact from the actual input.
+    // Artifact-only findings must still fail the real host's human-evidence validation.
     const artifact = body.events.find(e => e.kind === 'artifact' && e.text.startsWith('b.ts\n'));
     assert.ok(artifact, 'the assessment must receive b.ts');
+    const user = body.events.find(e => e.kind === 'user' && e.text === '파일을 만들어 줘');
+    assert.ok(user, 'the assessment must receive the actual user request');
     const findings = OBSERVATION_ASSETS.map((asset, i) => ({asset,status:i===1?'observed':'unobserved',
       interpretation:i===1?'b.ts에서 작업 결과를 확인했어요.':'근거 부족',
-      evidence:i===1?[{event_id:artifact.id,quote:'b.ts\nconst b = 1;'}]:[],
+      evidence:i===1?[
+        ...(mode === 'artifact-only' ? [] : [{event_id:user.id,quote:user.text}]),
+        {event_id:artifact.id,quote:'b.ts\nconst b = 1;'},
+      ]:[],
       assistance:i===1?'assisted':'unknown',next:'다음 작업에서 확인'}));
     return Response.json({findings});
   }
@@ -81,7 +86,8 @@ export function observationHost(top, {root = fs.mkdtempSync(path.join(top, 'turn
   vm.runInNewContext(bundle.outputFiles[0].text, {
     module, exports: module.exports, runtime, console, process: { ...process, env: { PATH: process.env.PATH } },
     require: id => id === 'vscode' ? vscode : require(id),
-    Buffer, URL, TextEncoder, TextDecoder, AbortController, AbortSignal, DOMException, crypto: globalThis.crypto, setTimeout, clearTimeout, setInterval, clearInterval, performance, structuredClone,
+    // Scripted fetch rejections share the host realm's Error identity, as native fetch does.
+    Error, Buffer, URL, TextEncoder, TextDecoder, AbortController, AbortSignal, DOMException, crypto: globalThis.crypto, setTimeout, clearTimeout, setInterval, clearInterval, performance, structuredClone,
     fetch: service,
   });
   const { ChatPanelProvider, FOLDER_CONSENT_KEY, setOutboundPresenter, OBSERVATION_ASSETS } = module.exports;
