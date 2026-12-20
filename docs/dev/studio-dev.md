@@ -176,6 +176,10 @@ only for that process, and macOS never asks for the login keychain password (the
 signed copy would otherwise ask before it reads the shared "Safe Storage" item). The
 participant code is imported again from `local-participant-token.txt` at every launch.
 `scripts/cr-dev-kit.sh` (the Curriculum Runtime dev kit) launches with it.
+The in-memory store lives in the window process, so a window reload empties it. If the
+first sign-in opens a folder (an account with an admin grant opens its activity folder), the
+window reloads and the account session is lost: sign in once more. The folder is then already
+open, so the second sign-in stays. The launcher prints a `NOTE:` line about this (#4954).
 
 `--provider service --service live` explicitly points to production API. Enter your own valid
 participation code in the development app. This preserves the installed app and
