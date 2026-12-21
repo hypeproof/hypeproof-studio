@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MEMORY_COPY as COPY, type MemoryAction, type MemoryView } from '../../src/memoryClient';
 import { onHostMessage, postToHost } from './vscode';
-import './memoryRecallSettings.css';
 
 let sequence = 0;
 const nextId = () => `memory-recall-${Date.now()}-${++sequence}`;
