@@ -53,3 +53,14 @@ same JSON rows, in per-directory JavaScript order. Fresh source checkouts use
 a streaming Node reader. Both reject symlinks, non-regular entries and files
 above 50 MiB. A rejected native check stops preparation. Rebuild the helper
 after updating the checkout. Building ring requires the platform C toolchain.
+
+## SDK seed archives
+
+The release seed CLI calls the same optional helper for native SDK tarballs.
+Run `node --test scripts/studio-build-health/seed.test.mjs` after building.
+The `seed-manifest` operation records size, SHA-256 and SHA-512 in one
+64 KiB streaming pass. The separate `seed-check` operation reopens the file
+and computes size and SHA-256. The Node-only path uses the same chunk size.
+Use regular staged tarballs. Both paths reject symbolic links to a tarball
+and refuse to report a digest if the file grows or shrinks during reading.
+The CLI itself may be started through a versioned installation symlink.

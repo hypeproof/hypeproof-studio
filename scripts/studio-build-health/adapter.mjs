@@ -12,6 +12,7 @@ export function nativeBuildCheck(command, argument, input) {
   if (!binary?.isFile()) return null;
   const inputs = ['src/main.rs', 'Cargo.lock', 'Cargo.toml'];
   if (command === 'vendor-manifest') inputs.push('src/vendor.rs');
+  if (command === 'seed-manifest' || command === 'seed-check') inputs.push('src/seed.rs','src/vendor.rs');
   for (const name of inputs) {
     const source = fs.statSync(path.join(root, name), {throwIfNoEntry:false});
     if (!source?.isFile() || source.mtimeMs > binary.mtimeMs) return null;
