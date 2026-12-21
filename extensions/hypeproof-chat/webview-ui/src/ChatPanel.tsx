@@ -22,6 +22,7 @@ import { AnnotationTray } from "./AnnotationTray";
 import { StyleTweakPanel } from "./StyleTweakPanel";
 import { storedShell } from "../../src/shellDisplay";
 import { ShellRow } from "./ShellRow";
+import { planToolGroups, toolGroupSummary } from "./toolGroup";
 import { aiCapabilityState, SHELL_PANEL_NOTE } from "../../src/aiCapabilities";
 import { PageAttachment } from './PageAttachment';
 import { UndoToast, newUndoId, offerUndo, settleUndo } from './UndoToast';
@@ -739,6 +740,20 @@ export function ChatPanel(props: Props) {
   composerHasAttachments.current = !!(pendingImages.length || stagedPhotos.length || imports.length);
   const activityId = config?.activity?.id;
   const taskId = config?.taskWorkspace?.activeTaskId ?? undefined;
+  // A live stream is a turn boundary even before its question is present in a restored transcript.
+  // Snapshot the rows already on screen so questionless legacy steps never enter the new group.
+  const liveToolTurn = useRef<{ messages: ChatMessage[]; running?: string | null;
+    boundary?: { streamId: string; before: Set<string> } }>({ messages });
+  liveToolTurn.current.messages = messages;
+  liveToolTurn.current.running = props.runningStreamId;
+  useEffect(() => onHostMessage(msg => {
+    if (msg.type === 'history') liveToolTurn.current.boundary = undefined;
+    if (msg.type === 'streamStart' && !liveToolTurn.current.running) {
+      liveToolTurn.current.boundary = { streamId: msg.streamId,
+        before: new Set(liveToolTurn.current.messages.map(message => message.id)) };
+    }
+  }), []);
+  useEffect(() => { liveToolTurn.current.boundary = undefined; }, [activityId, taskId]);
   // CGP-CHAT-R-004 — "먼저 계획 보기": the host's per-task mode and the plan waiting for the learner.
   const planFirst = usePlanFirst(JSON.stringify([activityId, taskId]), props.instructor === true);
   // REQ-QUEST-* (#4283) — intent → key questions → 퀘스트 생성하기 → quest card.
@@ -2347,11 +2362,21 @@ export function ChatPanel(props: Props) {
 
         {/* CGP-CHAT-R-008: code-block wrap choices are scoped to this conversation. */}
         <CodeBlockScope root id={`${activityId ?? ""}/${taskId ?? ""}`}>
-        {(() => { const folded = foldPreviewIntoReceipts(shown.items); return shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
+        {(() => { const folded = foldPreviewIntoReceipts(shown.items);
+          // Keep specialized notices and thinking rows in their existing place.
+          // Keep the memory ID type guard last: its false branch narrows a string ID to never.
+          const plan = planToolGroups(shown.items, m => folded.hidden.has(m.id) || delegations.grouped.has(m.id) || delegations.rows.has(m.id)
+            || (m.tool?.state === "error" && !!storedDenialNotice(m.tool.label)) || m.id.startsWith('download-')
+            || m.id.startsWith('pending-') || !!m.tool?.thinking || /^think-\d+(?:@.+)?$/.test(m.id) || isCompactionLine(m)
+            || isMemoryWriteId(m.id), streaming,
+            streaming && liveToolTurn.current.boundary && liveToolTurn.current.boundary.streamId === props.runningStreamId
+              ? liveToolTurn.current.boundary.before : undefined);
+          return shown.items.map((m, i) => <TurnBoundary key={`${activityId ?? ""}/${taskId ?? ""}/${m.id}`} messageId={m.id} rawText={m.content}>{() => <Fragment>
           {i === 0 && lessonLines.top.map(n => <LessonSettingsChangeLine key={n.id} notice={n} />)}
           {i === trimAt && <ContextNote text={CONTEXT_TRIM_NOTE} />}
           {dividers.has(m.id) && <StepDivider id={m.id} label={stepDividerLabel(dividers.get(m.id)!)} />}
-          {(m.elapsedTurn || m.activity || m.stopped) && m.role === "system" && !m.content ? null : folded.hidden.has(m.id) ? null : m.role === "tool" && m.tool?.state === "error" && storedDenialNotice(m.tool.label) ? (
+          {plan.groups.has(m.id) && <ToolGroup steps={plan.groups.get(m.id)!} onReport={props.onReportProblem} />}
+          {(m.elapsedTurn || m.activity || m.stopped) && m.role === "system" && !m.content ? null : folded.hidden.has(m.id) || plan.grouped.has(m.id) ? null : m.role === "tool" && m.tool?.state === "error" && storedDenialNotice(m.tool.label) ? (
             <ToolLine message={m} onReport={props.onReportProblem} />
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
@@ -2382,6 +2407,7 @@ export function ChatPanel(props: Props) {
               personal={personalWorkspace}
               nextStepsMode={m.role === "assistant" ? (compactLayout ? (streaming && m.id === streamingId ? "streaming" : nextStepChips && m.id === lastSpoken?.id ? "strip" : undefined) : nextStepChips && m.id === lastSpoken?.id ? "chips" : undefined) : undefined}
               isLatest={m.id === latestAssistantId}
+              interim={plan.interim.has(m.id)}
               freeSeat={!!config?.activity?.free}
               onPickReply={personalWorkspace && questChoicesAllowed(questIntake) && !streaming && !frozen && !unavailable && !props.sendLocked && !props.sendPending && m.id === messages.filter(message => message.role !== 'tool').at(-1)?.id ? (answer) => handleReplyChoice(answer) : undefined}
               onSendReply={(answer) => handleReplyChoiceSend(answer)}
@@ -2406,7 +2432,7 @@ export function ChatPanel(props: Props) {
               memoryUse={!props.instructor && m.role === "assistant" && !(streaming && m.id === streamingId) ? props.memoryUse?.[m.id] : undefined}
             />
           )}
-          {m.elapsedTurn && !(m.stopped && !m.content) && !answerActionRowShown(m, personalWorkspace, streaming && m.id === streamingId) && <ElapsedReceipt message={m} preview={folded.receipts.has(m.id)} />}
+          {m.elapsedTurn && !(m.stopped && !m.content) && !answerActionRowShown(m, personalWorkspace, streaming && m.id === streamingId, plan.interim.has(m.id)) && <ElapsedReceipt message={m} preview={folded.receipts.has(m.id)} />}
           {m.stopped && !(streaming && m.id === streamingId) && <p className="hps-stop-note" role="status">여기서 멈췄어요</p>}
           {!streaming && accuracyOffer?.messageId === m.id && m.role === 'assistant' && <AccuracyEducation key={`accuracy-${m.id}`} answer={m.content}
             onDismiss={() => postToHost({ type: 'accuracyEducationDismiss', messageId: m.id })} />}
@@ -3617,6 +3643,14 @@ function RehearsalCheckRow({ stuck, onInsert }: { stuck: RehearsalPanel["stucks"
   );
 }
 
+/** UX W12: the steps of one turn, initially collapsed above its final answer. */
+function ToolGroup({ steps, onReport }: { steps: ChatMessage[]; onReport: () => void }) {
+  return <details className="hps-tool-group">
+    <summary className="hps-tool-group-summary"><span className="hps-tool-group-text">{toolGroupSummary(steps)}</span><span className="hps-tool-mark"><ChatIcon kind="chevron-down" size={16} /></span></summary>
+    <div className="hps-tool-group-steps">{steps.map(step => <ToolLine key={step.id} message={step} onReport={onReport} />)}</div>
+  </details>;
+}
+
 export function ToolLine({ message, onReport }: { message: ChatMessage; onReport: () => void }) {
   const t = message.tool;
   if (!t) return null;
@@ -3702,8 +3736,8 @@ function ThinkingLine({ message }: { message: ChatMessage }) {
 /** CGP-CHAT-D-015: a personal answer's action row is that turn's status line. One predicate decides
  * both where the row renders and where the elapsed receipt goes, so the receipt is never shown twice
  * or dropped. */
-function answerActionRowShown(message: ChatMessage, personal: boolean, isStreamingThis: boolean): boolean {
-  return personal && message.role === 'assistant' && !isStreamingThis && !!message.content.trim();
+function answerActionRowShown(message: ChatMessage, personal: boolean, isStreamingThis: boolean, interim = false): boolean {
+  return personal && !interim && message.role === 'assistant' && !isStreamingThis && !!message.content.trim();
 }
 
 const PREVIEW_OPENED = '미리보기를 열었어요';
@@ -3749,6 +3783,7 @@ function MessageItem({
   personal = false,
   nextStepsMode,
   isLatest = false,
+  interim = false,
   freeSeat = false,
   onPickReply,
   onSendReply,
@@ -3791,6 +3826,8 @@ function MessageItem({
   nextStepsMode?: "strip" | "streaming" | "chips";
   /** Personal chat: retry is offered on the latest coach answer only (the ChatGPT/Claude pattern). */
   isLatest?: boolean;
+  /** Interim sentences stay in the transcript without their own copy action. */
+  interim?: boolean;
   /**
    * Personal chat on the free allowance: no retry. A retry is a new turn (REQ-STUDIO-TURN-ID), so
    * a "refresh-looking" control would silently spend one of the ten free turns.
@@ -3922,10 +3959,10 @@ function MessageItem({
         <PanelBoundary panel="citations">{personal ? <PersonalCitationRack citations={message.citations} messageId={message.id} /> : <CitationRack citations={message.citations} />}</PanelBoundary>
       )}
       {/* CGP-KNOW-D-026 — "기억 사용 N" sits in the answer's action row; an answer without that row keeps it here. */}
-      {message.role === "assistant" && memoryUse && !answerActionRowShown(message, personal, isStreamingThis) ? <MemoryUseChip messageId={message.id} count={memoryUse} /> : null}
+      {message.role === "assistant" && memoryUse && !answerActionRowShown(message, personal, isStreamingThis, interim) ? <MemoryUseChip messageId={message.id} count={memoryUse} /> : null}
       {/* Merge of #1814 polish and #1763: one ghost row (copy · preview · ask again), retry on the
           latest answer only and never on a free seat. */}
-      {answerActionRowShown(message, personal, isStreamingThis) && <CopyAnswer
+      {answerActionRowShown(message, personal, isStreamingThis, interim) && <CopyAnswer
         latest={isLatest}
         memory={memoryUse ? <MemoryUseChip messageId={message.id} count={memoryUse} /> : undefined}
         content={message.content}

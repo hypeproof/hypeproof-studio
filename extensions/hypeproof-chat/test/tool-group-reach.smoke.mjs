@@ -192,6 +192,18 @@ async function test_tc_1087_open_shell_steps_keep_both_copy_actions_visible_with
         assert.deepEqual(c.order, [`파일 ${index + 1}을 확인해요`, `$ echo step${index + 1}`]);
         assert.ok(c.purposeBottom <= c.commandTop, 'the purpose appears above the raw command');
       });
+      for (const selector of ['button.hps-copy-answer', ...Array.from({length: count}, (_, index) => `.hps-shell-row:nth-child(${index + 1}) button.hps-shell-copy`)]) {
+        await ev(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})`);
+        await sleep(30);
+        const onScreen = await ev(`(() => {
+          const e = document.querySelector(${JSON.stringify(selector)}), r = e.getBoundingClientRect();
+          const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return {visible:e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+            hit:hit === e || e.contains(hit), opacity:+getComputedStyle(e).opacity,
+            rowEngaged:!!document.querySelector('.hps-shell-row:hover, .hps-shell-row:focus-within')};
+        })()`);
+        assert.deepEqual(onScreen, {visible:true,hit:true,opacity:1,rowEngaged:false}, 'both copy actions have reachable visible screen area without row hover or focus');
+      }
     }
   }
 }
