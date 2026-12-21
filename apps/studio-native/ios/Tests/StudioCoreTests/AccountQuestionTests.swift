@@ -99,6 +99,68 @@ final class AccountQuestionTests: XCTestCase {
         XCTAssertTrue(controller.view.canStart); XCTAssertNil(controller.view.card); XCTAssertEqual(reads, 3); XCTAssertEqual(answers, 1)
         controller.invalidate(); XCTAssertFalse(controller.view.answerConfirmed)
     }
+    @MainActor func testEntryReadIsConsumedOnceIncludingAnEmptyResult() async throws {
+        let card = try decodedCard(expiresAt: NSNull())
+        let account = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        for entryCard in [nil, card] as [AccountQuestion?] {
+            var reads = 0
+            func read() -> AccountQuestion? { reads += 1; return reads == 1 ? entryCard : card }
+            let controller = AccountQuestionController(identity: { account }, load: { _ in read() },
+                act: { _, _, _, _ in XCTFail("Opening a sheet must not answer a card"); return "" },
+                startingAvailable: { _ in true }, changed: { _ in })
+            // The home entry reads to choose inline versus sheet; the sheet then calls refresh.
+            controller.useEntryRead(read(), for: account)
+            await controller.refresh()
+            XCTAssertEqual(reads, 1, "Opening the fallback sheet must reuse even an empty entry read")
+            XCTAssertEqual(controller.view.card?.key, entryCard?.key)
+            XCTAssertEqual(controller.view.canStart, entryCard == nil)
+            // An explicit refresh must read again, not keep using the entry result.
+            await controller.refresh()
+            XCTAssertEqual(reads, 2)
+            XCTAssertEqual(controller.view.card?.key, card.key)
+            XCTAssertFalse(controller.view.canStart)
+        }
+    }
+    @MainActor func testEntryReadIsDiscardedOnDismissInvalidationOrIdentityChange() async throws {
+        let card = try decodedCard(expiresAt: NSNull())
+        let original = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        for transition in ["dismiss", "invalidate", "account", "session"] {
+            var account = original, reads = 0
+            let controller = AccountQuestionController(identity: { account }, load: { binding in
+                XCTAssertEqual(binding, account); reads += 1; return nil
+            }, act: { _, _, _, _ in XCTFail("No card action"); return "" },
+                startingAvailable: { _ in true }, changed: { _ in })
+            controller.useEntryRead(card, for: original)
+            switch transition {
+            case "dismiss": controller.dismiss()
+            case "invalidate": controller.invalidate()
+            case "account": account = .init(accountID: "B", sessionID: "session-B")
+            default: account = .init(accountID: "A", sessionID: "session-new")
+            }
+            await controller.refresh()
+            XCTAssertEqual(reads, 1, transition)
+            XCTAssertNil(controller.view.card, transition)
+            XCTAssertTrue(controller.view.canStart, transition)
+        }
+    }
+    @MainActor func testInvalidEntryReadShowsFailureAndExplicitRetryLoadsAgain() async throws {
+        var object = Self.card; object["schema"] = "unknown"
+        let invalid = try JSONDecoder().decode(AccountQuestion.self, from: JSONSerialization.data(withJSONObject: object))
+        let valid = try decodedCard(expiresAt: NSNull())
+        let account = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        var reads = 0
+        let controller = AccountQuestionController(identity: { account }, load: { _ in reads += 1; return valid },
+            act: { _, _, _, _ in XCTFail("No card action"); return "" },
+            startingAvailable: { _ in true }, changed: { _ in })
+        controller.useEntryRead(invalid, for: account)
+        await controller.refresh()
+        XCTAssertEqual(reads, 0, "An invalid entry result must not silently trigger a second read")
+        XCTAssertNil(controller.view.card); XCTAssertFalse(controller.view.canStart)
+        XCTAssertEqual(controller.view.message, "질문을 불러오지 못했어요. 작성한 답은 남겨 두었어요.")
+        await controller.refresh()
+        XCTAssertEqual(reads, 1); XCTAssertEqual(controller.view.card?.key, valid.key)
+        XCTAssertEqual(controller.view.message, "")
+    }
     @MainActor func testSkipDoesNotBecomeConfirmedAnswer() async throws {
         let card = try JSONDecoder().decode(AccountQuestion.self, from: JSONSerialization.data(withJSONObject: Self.card))
         let controller = AccountQuestionController(identity: { .init(accountID: "A", sessionID: "session-A") }, load: { _ in card }, act: { _, _, action, _ in XCTAssertEqual(action, "skip"); return "나중에 이어가요" }, changed: { _ in })
