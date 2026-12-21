@@ -37,7 +37,15 @@ export function restoreLauncher(backup) {
  try{fs.writeFileSync(tmp,original,{flag:'wx',mode:m.originalMode});fs.renameSync(tmp,m.launcher);}
  finally{if(fs.existsSync(tmp))fs.unlinkSync(tmp);}
 }
-if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+// The installed current link can spell argv[1] differently from import.meta.url.
+function isEntryPoint() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!process.argv[1]) return false;
+  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+}
+
+if (isEntryPoint()) {
  try {
   if(process.platform!=='darwin')throw Error('BLOCKED: .command launcher migration requires macOS.');
   const args=process.argv.slice(2);

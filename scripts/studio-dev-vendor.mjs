@@ -96,7 +96,15 @@ export async function prepareVendor(extension, destination) {
   if (typeof sdk.query !== 'function' || typeof sdk.createSdkMcpServer !== 'function' || typeof zod.z?.object !== 'function') throw Error('Incomplete vendored SDK/MCP runtime');
   return {schema: 'hps-dev-sdk-vendor/1', packages: Object.fromEntries(copied), ...vendorManifest(destination)};
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// The installed current link can spell argv[1] differently from import.meta.url.
+function isEntryPoint() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!process.argv[1]) return false;
+  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+}
+
+if (isEntryPoint()) {
   const [extension, destination, receipt] = process.argv.slice(2);
   if (![extension, destination, receipt].every(value => value && path.isAbsolute(value))) throw Error('Explicit absolute source, destination and receipt required');
   fs.writeFileSync(receipt, JSON.stringify(await prepareVendor(extension, destination), null, 2));
