@@ -661,7 +661,7 @@ class DevChalkTests(DevLauncherTests):
             elif args[0] in ('npm', shutil.which('npm') or 'npm'):
                 dist = Path(kwargs['cwd'])/'dist'; dist.mkdir(exist_ok=True)
                 (dist/'hypeproof-chalk-0.1.0.vsix').write_bytes(b'synthetic vsix')
-            elif args[0].endswith('bin/hypeproof-studio'):
+            elif Path(args[0]).parts[-2:] == ('bin', 'hypeproof-studio'):  # separators differ on Windows
                 extensions = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--extensions-dir=')))
                 folder = extensions/'hypeproof.hypeproof-chalk-0.1.0'
                 if '--uninstall-extension' in args:
