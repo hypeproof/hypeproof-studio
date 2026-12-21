@@ -169,40 +169,155 @@ fn supervise(
         return Ok(130);
     }
     let mut child = command.process_group(0).stdin(Stdio::null()).spawn()?;
+    run_group(&mut child, poll, cancel, || {
+        let decision = gate.abort(observe()?);
+        if decision.is_some() {
+            eprintln!("Studio test gate closed. Stopping this suite.");
+        }
+        Ok(decision)
+    })
+}
+
+fn run_group(
+    child: &mut Child,
+    poll: Duration,
+    cancel: &AtomicBool,
+    mut check: impl FnMut() -> io::Result<Option<u8>>,
+) -> io::Result<u8> {
     let mut last = None;
     loop {
         if cancel.load(Ordering::Relaxed) {
-            cleanup(&mut child, true)?;
+            cleanup(child, true)?;
             return Ok(130);
         }
-        match finished(&child) {
-            Ok(true) => return cleanup(&mut child, false),
+        match finished(child) {
+            Ok(true) => return cleanup(child, false),
             Ok(false) => {}
             Err(e) => {
                 if e.raw_os_error() != Some(libc::ECHILD) {
-                    cleanup(&mut child, true)?;
+                    cleanup(child, true)?;
                 }
                 return Err(e);
             }
         }
         if last.is_none_or(|at: Instant| at.elapsed() >= poll.min(Duration::from_secs(2))) {
-            let current = match observe() {
+            let decision = match check() {
                 Ok(s) => s,
                 Err(e) => {
-                    cleanup(&mut child, true)?;
+                    cleanup(child, true)?;
                     return Err(e);
                 }
             };
-            if let Some(code) = gate.abort(current) {
-                eprintln!("Studio test gate closed. Stopping this suite.");
-                cleanup(&mut child, true)?;
+            if let Some(code) = decision {
+                cleanup(child, true)?;
                 return Ok(code);
             }
             last = Some(Instant::now());
         }
-        thread::sleep(quantum.min(poll));
+        thread::sleep(Duration::from_millis(250).min(poll));
     }
 }
+// Local Service runs in its own process group. The shell owns a unique
+// directory, never a reusable PID. Preview/review exit with their parent.
+fn local_service(mut args: impl Iterator<Item = OsString>) -> io::Result<u8> {
+    use std::{
+        fs,
+        net::TcpListener,
+        os::unix::{fs::OpenOptionsExt, io::AsRawFd},
+    };
+    let mut arg = || {
+        args.next()
+            .ok_or_else(|| io::Error::other("missing service argument"))
+    };
+    let dir = std::path::PathBuf::from(arg()?);
+    let parent = arg()?
+        .to_string_lossy()
+        .parse::<i32>()
+        .ok()
+        .filter(|n| *n > 1)
+        .ok_or_else(|| io::Error::other("invalid parent"))?;
+    let port = arg()?
+        .to_string_lossy()
+        .parse::<u16>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| io::Error::other("invalid port"))?;
+    let mode = arg()?;
+    let persistent = mode == "stack";
+    if !persistent && mode != "temporary" {
+        return Err(io::Error::other("invalid service lifetime"));
+    }
+    let root = dir
+        .parent()
+        .ok_or_else(|| io::Error::other("missing state directory"))?;
+    let lease = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .mode(0o600)
+        .open(root.join(format!("port-{port}.lock")))?;
+    // SAFETY: the descriptor remains open until the group has been reaped.
+    if !lease.metadata()?.is_file()
+        || unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
+    {
+        return Err(io::Error::other("another Studio run owns this port"));
+    }
+    let probe = TcpListener::bind(("127.0.0.1", port))?;
+    let mut command = Command::new("npm");
+    command
+        .args([
+            "exec",
+            "--",
+            "wrangler",
+            "dev",
+            "--local",
+            "--ip",
+            "127.0.0.1",
+            "--port",
+        ])
+        .arg(port.to_string());
+    if let Some(vars) = args.next() {
+        command.arg("--env-file").arg(vars);
+    }
+    if args.next().is_some() {
+        return Err(io::Error::other("unexpected service arguments"));
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    for sig in [libc::SIGTERM, libc::SIGINT] {
+        signal_hook::flag::register(sig, Arc::clone(&cancel))?;
+    }
+    let stop = dir.join("stop");
+    let retained = dir.join("retain");
+    let running = dir.join("running");
+    let active = || -> io::Result<bool> {
+        // SAFETY: getppid takes no arguments and never retains pointers.
+        Ok(dir.is_dir()
+            && !stop.try_exists()?
+            && (unsafe { libc::getppid() } == parent || persistent && retained.try_exists()?))
+    };
+    if !active()? {
+        return Ok(130);
+    }
+    drop(probe);
+    let mut child = command.process_group(0).stdin(Stdio::null()).spawn()?;
+    let mut announced = false;
+    let result = run_group(&mut child, Duration::from_millis(250), &cancel, || {
+        if !active()? {
+            return Ok(Some(130));
+        }
+        if !announced {
+            fs::File::create_new(&running)?;
+            announced = true;
+        }
+        Ok(None)
+    });
+    if announced {
+        let _ = fs::remove_file(running);
+    }
+    result
+}
+
 fn positive(key: &str, default: u64) -> io::Result<u64> {
     match env::var(key) {
         Ok(value) => value
@@ -220,6 +335,9 @@ fn run() -> io::Result<u8> {
     let Some(dir) = args.next() else {
         return Err(io::Error::other("missing e2e directory"));
     };
+    if dir == "--local-service" {
+        return local_service(args);
+    }
     if args.len() == 1 && args.clone().next().as_deref() == Some(std::ffi::OsStr::new("--probe")) {
         session()?;
         println!("Console session available. No suite launched.");

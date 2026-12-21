@@ -6,7 +6,7 @@
 #   2. Open HypeProof Studio.app, change settings (instructions printed)
 #   3. Paste the token, type "안녕" → expect HypeProof Coach reply
 #
-# Stop: pkill -f "wrangler dev"
+# Stop using the run-specific command printed after successful setup.
 
 set -euo pipefail
 
@@ -47,26 +47,11 @@ HPS_PROFILE="${HPS_PROFILE:-$(service_profile kids-lower)}"
 HPS_USER="${HPS_USER:-jay-test}"
 TOKEN_FILE="/tmp/hps-token.txt"   # e2e global-setup + extension auto-import read this
 
-# Stop any previous instance
-pkill -f "wrangler dev" 2>/dev/null || true
-sleep 1
-
-echo "▶ starting wrangler dev (local miniflare)…"
-nohup npm exec -- wrangler dev --local --port 8787 --env-file "$DEV_VARS" > /tmp/wrangler-dev.log 2>&1 &
-sleep 2
-
-# Wait until ready
-for _ in $(seq 1 20); do
-  if curl -fsS http://localhost:8787/v1/health >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
-if ! curl -fsS http://localhost:8787/v1/health >/dev/null 2>&1; then
-  echo "✗ wrangler dev did not become ready. Tail of log:" >&2
-  tail -20 /tmp/wrangler-dev.log >&2
-  exit 1
-fi
+source "$ROOT/scripts/owned-service.sh"
+trap service_stop EXIT
+trap 'exit 130' INT TERM HUP
+service_start "$ROOT" "$SERVICE_WORKER_ROOT" 8787 stack "$DEV_VARS"
+service_ready 8787 22 /v1/health
 
 AUTH_B64=$(printf ":%s" "$ADMIN_PASS" | base64)
 
@@ -134,8 +119,13 @@ cat <<EOF
 
 ─── Stop ────────────────────────────────────────────────────────────
 
-  pkill -f "wrangler dev"
-  Logs: tail -f /tmp/wrangler-dev.log
+  touch "\$HOME/.local/state/hypeproof-studio/services/${SERVICE_RUN##*/}/stop"
+  Logs: tail -f "$SERVICE_RUN/service.log"
 
 ═══════════════════════════════════════════════════════════════════════
 EOF
+
+# Hand off only after setup and the stop instructions have succeeded.
+kill -0 "$SERVER_PID" 2>/dev/null && [[ -f "$SERVICE_RUN/running" ]] || exit 1
+: >"$SERVICE_RUN/retain"
+trap - EXIT INT TERM HUP
