@@ -71,6 +71,7 @@ test('a second launch cannot reach build setup while the first owns the checkout
   assert.equal(script.split(marker).length,2);
   const folder=path.join(dir,'scripts');
   fs.mkdirSync(folder);
+  fs.copyFileSync(path.join(root,'scripts/reserve-build.sh'),path.join(folder,'reserve-build.sh'));
   fs.symlinkSync(path.join(root,'scripts/studio-build-health'),path.join(folder,'studio-build-health'),'dir');
   const file=path.join(folder,'run-build.sh');
   fs.writeFileSync(file,script.split(marker)[0]+'\nif [ "$1" = first ]; then bash "$0" second 9>&-; exit $?; fi\nexit 0\n');
@@ -87,3 +88,82 @@ test('process check distinguishes a live process from an invalid or ended one', 
   assert.equal(done.status,0);
   assert.equal(processEnded(done.pid),true);
 });
+
+function buildFixture(t, native) {
+  const dir=temp(t);
+  assert.equal(spawnSync('git',['init','-q',dir],{timeout:5000}).status,0);
+  const write=(file,body='exit 0\n')=>fs.writeFileSync(path.join(dir,file),body);
+  fs.mkdirSync(path.join(dir,'scripts'));
+  fs.mkdirSync(path.join(dir,'vscodium-base/icons'),{recursive:true});
+  for (const name of ['build-all.sh','reserve-build.sh']) {
+    fs.copyFileSync(path.join(root,'scripts',name),path.join(dir,'scripts',name));
+  }
+  if (native) {
+    const crate=path.join(root,'scripts/studio-build-health');
+    assert(fs.existsSync(path.join(crate,'target/release/studio-build-health')));
+    fs.symlinkSync(crate,path.join(dir,'scripts/studio-build-health'),'dir');
+  }
+  const prologue=fs.readFileSync(path.join(root,'scripts/run-build.sh'),'utf8').split('# Source nvm and pin');
+  assert.equal(prologue.length,2);
+  write('scripts/run-build.sh',prologue[0]+'echo nested >> phases\n');
+  write('hypeproof-studio.env','echo setup >> phases\n');
+  for(const name of ['check-env','install-brand-assets','apply-product-overrides']) write('scripts/'+name+'.sh');
+  for(const name of ['icons/build_icons','get_repo','prepare_src','prepare_vscode']) write('vscodium-base/'+name+'.sh');
+  write('scripts/inject-builtin-extensions.sh','echo inject >> phases\n');
+  write('scripts/verify-branding.sh',`
+    status=0
+    bash scripts/build-all.sh --inject || status=$?
+    test "$status" -eq 75 || exit 22
+    echo verify >> phases
+  `);
+  return dir;
+}
+
+for(const native of [true,false]) {
+  const built=fs.existsSync(path.join(root,'scripts/studio-build-health/target/release/studio-build-health'));
+  test('checkout lease spans setup through verification '+(native?'Rust':'source'),{skip:native && !built},t=>{
+    const dir=buildFixture(t,native);
+    const sibling=buildFixture(t,native);
+    const run=(body)=>spawnSync('bash',['-c',body],{
+      cwd:dir,encoding:'utf8',timeout:15000,env:{...process.env,SIBLING:sibling}
+    });
+    const phases=path.join(dir,'phases');
+    const busy=run(`
+      set -eu
+      REPO_ROOT="$PWD"
+      source scripts/reserve-build.sh
+      reserve_studio_checkout outer
+      for mode in --inject --rebrand --full; do
+        status=0
+        bash scripts/build-all.sh "$mode" || status=$?
+        test "$status" -eq 75
+      done
+      status=0
+      bash scripts/run-build.sh || status=$?
+      test "$status" -eq 75
+      status=0
+      HPS_BUILD_PARENT="$$" bash scripts/run-build.sh 9>>.git/studio-build.lock || status=$?
+      test "$status" -eq 75
+      (cd "$SIBLING" && bash scripts/build-all.sh --inject)
+    `);
+    assert.equal(busy.status,0,busy.stderr);
+    assert(!fs.existsSync(phases));
+    assert.equal(fs.readFileSync(path.join(sibling,'phases'),'utf8'),'setup\ninject\n');
+    const mismatch=run('exec 9>>unrelated; HPS_BUILD_PARENT="$$" bash scripts/run-build.sh; exit $?');
+    assert.equal(mismatch.status,2,mismatch.stderr);
+    assert(!fs.existsSync(phases));
+    const fresh=run('exec 9>>.git/studio-build.lock; HPS_BUILD_PARENT="$$" bash scripts/run-build.sh; exit $?');
+    assert.equal(fresh.status,0,fresh.stderr);
+    assert.equal(fs.readFileSync(phases,'utf8'),'nested\n');
+    fs.unlinkSync(phases);
+    for (const mode of ['--full','--rebrand','--inject']) {
+      const free=run('bash scripts/build-all.sh '+mode);
+      assert.equal(free.status,0,free.stderr);
+      assert.equal(fs.readFileSync(phases,'utf8'),mode==='--inject'?'setup\ninject\n':'setup\ninject\nnested\nverify\n');
+      fs.unlinkSync(phases);
+    }
+    fs.writeFileSync(path.join(dir,'scripts/check-env.sh'),'exit 33\n');
+    assert.equal(run('bash scripts/build-all.sh --full').status,33);
+    assert.equal(run('bash scripts/build-all.sh --inject').status,0);
+  });
+}

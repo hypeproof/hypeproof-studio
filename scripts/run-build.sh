@@ -20,29 +20,9 @@ fi
 
 cd "$REPO_ROOT"
 
-# Reserve this checkout before staging patches or cleaning generated sources.
-# The shell owns fd 9. A second builder must not reset a live checkout.
-git_dir="$(git rev-parse --absolute-git-dir)" || exit 2
-exec 9>>"$git_dir/studio-build.lock" || exit 2
-crate="$REPO_ROOT/scripts/studio-build-health"
-guard="$crate/target/release/studio-build-health"
-if [[ -x "$guard" && ! -L "$guard" && -f "$crate/Cargo.toml" && -f "$crate/Cargo.lock" &&
-      -f "$crate/src/main.rs" && "$guard" -nt "$crate/Cargo.toml" && "$guard" -nt "$crate/Cargo.lock" &&
-      "$guard" -nt "$crate/src/main.rs" ]]; then
-  "$guard" reserve
-  slot_status=$?
-else
-  python3.11 -c 'import fcntl,sys
-try:
-    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    sys.exit(75)'
-  slot_status=$?
-fi
-if (( slot_status != 0 )); then
-  echo "[run-build] Cannot reserve checkout (75 means another build is running)." >&2
-  exit "$slot_status"
-fi
+# Reserve before any staging, including when launched directly by CI.
+source "$REPO_ROOT/scripts/reserve-build.sh" || exit 2
+reserve_studio_checkout direct || exit $?
 
 # Source nvm and pin to Node 22. In CI, actions/setup-node may have already
 # provided the exact runtime without nvm.
