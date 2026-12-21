@@ -9,9 +9,9 @@ use std::{
 
 const LIMIT: u64 = 50 * 1024 * 1024;
 
-fn hex(hash: Digest) -> String {
+pub(super) fn hex(hash: Digest) -> String {
     use std::fmt::Write;
-    let mut out = String::with_capacity(64);
+    let mut out = String::with_capacity(hash.as_ref().len() * 2);
     for byte in hash.as_ref() {
         write!(&mut out, "{byte:02x}").expect("writing to a string cannot fail");
     }
