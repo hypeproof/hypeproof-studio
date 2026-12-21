@@ -322,6 +322,14 @@ function problems(r, base, { surface, size, absolute }) {
 async function test_tc_1150_modal_refit_preserves_existing_draft() {
   const state = { surface: 'personal', theme: 'Light+', pane: 800, zoom: 1, size: 'base' };
   await render(state);
+  // Keep the real input/shortcut/ResizeObserver path working in DOM adapters
+  // that reject :modal, as the existing mini-dom panel-boundary tests do.
+  // This page is replaced by render() for the next test and closed on failure.
+  await ev(`window.originalMatches=Element.prototype.matches;
+    Element.prototype.matches=function(selector){
+      if(selector.includes(':modal'))throw new Error('unsupported selector :modal');
+      return window.originalMatches.call(this,selector);
+    }`);
   await ev(`document.querySelector('.hps-input textarea').focus()`);
   await b.send('Input.insertText', { text: '첫째\n둘째\n셋째' });
   await waitFor(`document.querySelector('.hps-input textarea')?.value===${JSON.stringify('첫째\n둘째\n셋째')}`, 'existing multiline draft', state);
@@ -343,6 +351,9 @@ async function test_tc_1150_modal_refit_preserves_existing_draft() {
   assert.equal(await ev(`document.querySelector('.hps-input textarea').value`), '첫째\n둘째\n셋째');
   assert.equal(opened, baseline, 'the same draft and restored width have the same height with a modal');
   assert.ok(opened > 24);
+  assert.equal(await ev(`document.querySelectorAll('.tw-task').length`), 1, 'the task rail remains mounted');
+  assert.equal(await ev(`document.querySelectorAll('.hps-fatal').length`), 0, 'composer refits do not trip the chat error boundary');
+  await ev(`Element.prototype.matches=window.originalMatches;delete window.originalMatches`);
 }
 
 async function test_tc_1151_delayed_xlarge_config_reaches_body_and_composer() {

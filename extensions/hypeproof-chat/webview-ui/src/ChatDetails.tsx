@@ -298,10 +298,11 @@ export function useGrowingComposer(ref: RefObject<HTMLTextAreaElement>, enabled:
     node.addEventListener('select', rememberCaret);
     node.addEventListener('keyup', rememberCaret);
 
-    // Modal dialogs live in the top layer, outside the shell's layout budget.
+    // Shell dialogs use showModal(), so an open dialog is outside the layout budget.
+    // The open attribute also works in DOM adapters without the :modal selector.
     // Use the same in-flow children for resize detection and the height cap.
     const chromeChildren = () => Array.from(shell?.children ?? []).filter(child =>
-      child !== footer && !child.classList.contains('hps-messages') && !child.matches(':modal'));
+      child !== footer && !child.classList.contains('hps-messages') && !child.matches('dialog[open]'));
     const geometry = () => [card?.clientWidth, shell?.clientHeight, footer?.offsetHeight,
       ...chromeChildren().map(child => (child as HTMLElement).offsetHeight)].join(':');
     const fit = () => {
