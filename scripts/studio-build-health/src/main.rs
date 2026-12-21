@@ -1,5 +1,6 @@
 //! Build checkout ownership, extension stream patching and macOS process state.
 mod readiness;
+mod vendor;
 use serde_json::Value;
 use std::{env, fs, io, path::Path, process::ExitCode};
 
@@ -136,6 +137,13 @@ fn run() -> io::Result<u8> {
             args.next()
                 .ok_or_else(|| io::Error::other("profile URL required"))?,
         ),
+        Some("vendor-manifest") => {
+            let root = args
+                .next()
+                .ok_or_else(|| io::Error::other("vendor path required"))?;
+            println!("{}", vendor::manifest(Path::new(&root))?);
+            Ok(0)
+        }
         Some("patch") => {
             let target = args
                 .next()
