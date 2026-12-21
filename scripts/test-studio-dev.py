@@ -633,6 +633,122 @@ class DevChalkTests(DevLauncherTests):
             self.assertEqual(calls, [])
             self.assertIsNone(json.loads((state/'receipt.json').read_text(encoding='utf-8'))['chalk'])
 
+    def mac_chalk_fixture(self, root, builtin=True):
+        """A macOS base app with a CLI and, like the current release, a built-in Chalk."""
+        repo, base, state, build, _run, _calls = self.mac_fixture(root, {'name': 'HypeProof Studio'})
+        payload = base/'Contents/Resources/app'
+        (payload/'product.json').write_text(json.dumps({'nameShort': 'HypeProof Studio', 'version': '2026.1103.0'}), encoding='utf-8')
+        cli = payload/'bin/hypeproof-studio'; cli.parent.mkdir(parents=True); cli.write_text('#!/bin/sh', encoding='utf-8')
+        if builtin:
+            shipped = payload/'extensions/hypeproof-chalk'; (shipped/'dist').mkdir(parents=True)
+            (shipped/'package.json').write_text('{"publisher":"hypeproof","name":"hypeproof-chalk"}', encoding='utf-8')
+            (shipped/'dist/extension.js').write_text('built-in chalk', encoding='utf-8')
+        return repo, base, state, build
+
+    @staticmethod
+    def mac_chalk_run(calls, at_codesign, after_ditto=None):
+        """Fake ditto/codesign/npm/CLI. Like the real CLI, install fails while the app ships a built-in Chalk."""
+        def fake(args, **kwargs):
+            args = [str(a) for a in args]
+            calls.append(args)
+            if args[0] == '/usr/bin/ditto':
+                shutil.copytree(args[1], args[2], symlinks=True)
+                if after_ditto:
+                    after_ditto(Path(args[2]))
+            elif args[0] == 'codesign':
+                if '--force' in args:
+                    at_codesign.append((Path(args[-1])/'Contents/Resources/app/extensions/hypeproof-chalk').exists())
+            elif args[0] in ('npm', shutil.which('npm') or 'npm'):
+                dist = Path(kwargs['cwd'])/'dist'; dist.mkdir(exist_ok=True)
+                (dist/'hypeproof-chalk-0.1.0.vsix').write_bytes(b'synthetic vsix')
+            elif Path(args[0]).parts[-2:] == ('bin', 'hypeproof-studio'):  # separators differ on Windows
+                extensions = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--extensions-dir=')))
+                folder = extensions/'hypeproof.hypeproof-chalk-0.1.0'
+                if '--uninstall-extension' in args:
+                    shutil.rmtree(folder, ignore_errors=True)
+                elif (Path(args[0]).parent.parent/'extensions/hypeproof-chalk').exists():
+                    raise subprocess.CalledProcessError(1, args)
+                else:
+                    folder.mkdir(parents=True, exist_ok=True); (folder/'package.json').write_text('{}', encoding='utf-8')
+            else:
+                raise AssertionError('unexpected command: ' + repr(args))
+            return subprocess.CompletedProcess(args, 0)
+        return fake
+
+    def prepare_mac_chalk(self, root, builtin=True, chalk='auto', after_ditto=None):
+        repo, base, state, build = self.mac_chalk_fixture(root, builtin)
+        checkout = self.chalk_fixture(root)
+        original = dev.file_manifest(base)
+        calls, at_codesign, app, error = [], [], None, None
+        with patch.dict(os.environ, {'HPS_CHALK_CHECKOUT': str(checkout)}), patch.object(dev, 'build', side_effect=build), \
+             patch.object(dev, 'run', side_effect=self.mac_chalk_run(calls, at_codesign, after_ditto)), \
+             patch.object(dev, 'app_running', return_value=False), patch('builtins.print'):
+            try:
+                app = dev.prepare(repo, base, state, 'local', False, chalk)
+            except Exception as caught:  # the base is checked first, whatever prepare raised
+                error = caught
+        return app, base, state, original, calls, at_codesign, error
+
+    @staticmethod
+    def installs(calls):
+        return [c for c in calls if '--install-extension' in c]
+
+    def test_t1_checkout_replaces_builtin_chalk_in_the_dev_copy_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, base, state, original, calls, at_codesign, error = self.prepare_mac_chalk(Path(tmp))
+            self.assertTrue((base/'Contents/Resources/app/extensions/hypeproof-chalk/dist/extension.js').is_file(), 'base keeps its built-in Chalk')
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+            self.assertIsNone(error, 'prepare succeeds')
+            self.assertFalse((app/'Contents/Resources/app/extensions/hypeproof-chalk').exists(), 'candidate has no built-in Chalk')
+            self.assertEqual(len(self.installs(calls)), 1, 'install runs once')
+            self.assertTrue((state/'extensions/hypeproof.hypeproof-chalk-0.1.0/package.json').is_file())
+            self.assertTrue(json.loads((state/'receipt.json').read_text(encoding='utf-8'))['chalk']['replaced_builtin'])
+            self.assertEqual(at_codesign, [False], 'built-in Chalk is gone before codesign')
+
+    def test_t2_no_chalk_keeps_the_builtin_chalk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, base, state, original, calls, _, error = self.prepare_mac_chalk(Path(tmp), chalk='off')
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+            self.assertIsNone(error, 'prepare succeeds')
+            self.assertTrue((app/'Contents/Resources/app/extensions/hypeproof-chalk/dist/extension.js').is_file(), 'Dev copy keeps the built-in Chalk')
+            self.assertEqual(self.installs(calls), [])
+            self.assertIsNone(json.loads((state/'receipt.json').read_text(encoding='utf-8'))['chalk'])
+
+    def test_t3_older_app_without_builtin_chalk_installs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, base, state, original, calls, _, error = self.prepare_mac_chalk(Path(tmp), builtin=False)
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+            self.assertIsNone(error, 'prepare succeeds')
+            self.assertEqual(len(self.installs(calls)), 1)
+            self.assertIs(json.loads((state/'receipt.json').read_text(encoding='utf-8'))['chalk']['replaced_builtin'], False)
+
+    def test_t4_guard_refuses_a_target_that_resolves_into_the_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base_chalk = []
+            def link_to_base(candidate):
+                target = candidate/'Contents/Resources/app/extensions/hypeproof-chalk'
+                shutil.rmtree(target); target.symlink_to(base_chalk[0], target_is_directory=True)
+            root = Path(tmp)
+            base_chalk.append(root/'installed.app/Contents/Resources/app/extensions/hypeproof-chalk')
+            _app, base, state, original, _calls, _, error = self.prepare_mac_chalk(root, after_ditto=link_to_base)
+            self.assertTrue((base_chalk[0]/'dist/extension.js').is_file(), 'base keeps its built-in Chalk')
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+            self.assertIsInstance(error, RuntimeError)
+            self.assertRegex(str(error), 'is a symlink')
+            self.assertFalse((state/'HypeProof Studio Dev.app').exists(), 'no Dev app applied')
+            self.assertEqual(list(state.glob('candidate-*')), [], 'candidate removed')
+        # A parent folder that resolves into the base (not the target itself) is refused too.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); base = root/'installed.app'; candidate = root/'candidate.app'
+            (base/'Contents/Resources/app/extensions/hypeproof-chalk').mkdir(parents=True)
+            (base/'Contents/Resources/app/extensions/hypeproof-chalk/package.json').write_text('{}', encoding='utf-8')
+            (candidate/'Contents/Resources/app').mkdir(parents=True)
+            (candidate/'Contents/Resources/app/extensions').symlink_to(base/'Contents/Resources/app/extensions', target_is_directory=True)
+            original = dev.file_manifest(base)
+            with self.assertRaisesRegex(RuntimeError, 'outside the Dev copy'):
+                dev.remove_builtin_chalk(candidate, base)
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+
     def test_missing_checkout_is_a_note_by_default_and_a_failure_when_required(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, base, state, _old = self.prepared_fixture(Path(tmp))
