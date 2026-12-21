@@ -931,7 +931,7 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 .hps-attachments:has(.hps-attachment-shot) { flex-wrap: nowrap; overflow-x: auto; }
 .hps-attachment-shot { display: flex; flex-direction: row; align-items: center; width: auto; height: auto; overflow: visible; }
 .hps-attachment-shot img { width: var(--ds-c-studio-chatdetails-size-77); height: var(--ds-c-studio-chatdetails-size-46); flex: 0 0 auto; object-fit: contain; background: var(--hp-bg-app-default); }
-.hps-attachment-actions { display: flex; align-items: center; gap: var(--hp-space-1); padding: 0 0 0 var(--hp-space-1); }
+.hps-attachment-actions { display: flex; align-items: center; gap: var(--hp-space-1); padding-inline-start: var(--hp-space-1); }
 .hps-attachment-shot .hps-attachment-mark, .hps-attachment-shot .hps-attachment-remove { position: static; width: auto; min-width: var(--hp-control-min); height: var(--hp-control-min); min-height: var(--hp-control-min); border-radius: var(--hp-radius-6); }
 .hps-attachment-mark { min-height: var(--hp-control-min); padding: 0 var(--hp-space-2); }
 @media (forced-colors: active) {
