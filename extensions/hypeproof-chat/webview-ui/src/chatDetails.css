@@ -916,6 +916,17 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 .hps-sketch-tools { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-chatdetails-space-2); }
 .hps-sketch-tools [aria-pressed="true"] { border-color: var(--hp-border-control-selected); background-color: var(--hp-bg-control-selected); font-weight: var(--hp-weight-strong); }
 .hps-sketch-canvas { display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: 1; touch-action: none; margin: var(--ds-c-studio-chatdetails-space-2) 0; }
+.hps-callout { color: var(--hp-text-primary-default); background: var(--hp-bg-panel-default); font-size: var(--hp-font-body); max-width: min(960px, 96vw); }
+.hps-callout-tools { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-chatdetails-space-2); }
+.hps-callout-tools button { min-height: 44px; min-width: 44px; }
+.hps-callout-tools [aria-pressed="true"] { border-color: var(--hp-border-control-selected); background-color: var(--hp-bg-control-selected); font-weight: var(--hp-weight-strong); }
+.hps-callout-canvas { display: block; width: 100%; max-width: 100%; height: auto; touch-action: none; margin: var(--ds-c-studio-chatdetails-space-2) 0; background: #111; }
+.hps-callout-note { display: flex; flex-direction: column; gap: 4px; }
+.hps-callout-note input { min-height: 44px; font: inherit; }
+.hps-attachment-mark { position: absolute; left: 4px; bottom: 4px; min-height: 28px; }
+@media (forced-colors: active) {
+  .hps-callout-tools [aria-pressed="true"] { outline: 3px solid Highlight; }
+}
 /* DES-CGP-DS-27: in-flow at the pane bottom, never covering the composer or stealing focus. */
 .hps-copy-feedback { display: contents; }
 .hps-copy-toasts { display: flex; flex-direction: column; align-items: center; min-width: 0; max-height: 25vh; overflow-y: auto; gap: var(--ds-c-studio-chatdetails-space-7); }

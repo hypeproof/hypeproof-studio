@@ -9,7 +9,7 @@ import { materialsMenuActions, useMaterialsScope } from './MaterialsPanel';
 import { postToHost } from './vscode';
 
 /** Selection belongs to the next draft. Execution status comes from host tool events. */
-export function ComposerTools({ mode, onMode, webSearch, locked, planFirst, onAttach, onAttachFile, onSketch, webSearchItem = true, materials = false }: {
+export function ComposerTools({ mode, onMode, webSearch, locked, planFirst, onAttach, onAttachFile, onSketch, onCallout, webSearchItem = true, materials = false }: {
   mode: TurnToolMode;
   onMode: (mode: TurnToolMode) => void;
   webSearch?: { available: boolean; reason?: string };
@@ -20,6 +20,7 @@ export function ComposerTools({ mode, onMode, webSearch, locked, planFirst, onAt
   /** CGP-CHAT-R-011 — attach a work-folder text file to the next message. */
   onAttachFile?: () => void;
   onSketch?: () => void;
+  onCallout?: () => void;
   /** False on a classroom seat, whose menu carries only the file item. */
   webSearchItem?: boolean;
   /** Compact coach layout: 파일 넣기 and 주소 넣기 (https), acting on the surrounding MaterialsScope. */
@@ -52,6 +53,7 @@ export function ComposerTools({ mode, onMode, webSearch, locked, planFirst, onAt
     }}>
       {onAttach && <button type="button" role="menuitem" onClick={() => { close(); onAttach(); }}><ChatIcon kind="image" /><span>이미지 첨부<small>이 메시지에 사진이나 화면 추가</small></span></button>}
       {onSketch && <button type="button" role="menuitem" onClick={() => { close(); onSketch(); }}><ChatIcon kind="image" /><span>그려서 보여주기<small>그림을 그려 이 메시지에 붙여요</small></span></button>}
+      {onCallout && <button type="button" role="menuitem" onClick={() => { close(); onCallout(); }}><ChatIcon kind="image" /><span>화면 찍어서 고치기<small>스크린샷에 번호 말풍선을 넣고 채팅에 붙여요</small></span></button>}
       {onAttachFile && <button type="button" role="menuitem" onClick={() => { close(); onAttachFile(); }}><ChatIcon kind="file" /><span>작업 폴더 파일 붙이기<small>글로 된 파일 내용을 다음 메시지에 함께 보내요</small></span></button>}
       {materialsActions && <button type="button" role="menuitem" data-material-add-file="" aria-disabled={scope?.busy || undefined} onClick={() => { if (scope?.busy) return; close(); materialsActions.addFile(); }}><ChatIcon kind="file" /><span>파일 넣기<small>이 활동의 자료로 넣어요. 고른 것만 AI에게 보내요</small></span></button>}
       {materialsActions && <button type="button" role="menuitem" onClick={() => { close(); materialsActions.openUrl(); }}><ChatIcon kind="link" /><span>주소 넣기 (https)<small>웹 주소를 자료로 넣어요</small></span></button>}

@@ -7215,6 +7215,20 @@ colour and size, raw text, selection copy and `답변 복사`, personal and clas
 page without math never requests; `\href` shows its raw source with no link; the wide block's
 scrollbar does not cover its subscripts).
 
+### Screenshot callout and visual edit (CGP-CHAT-R-021)
+
+Learners mark a screenshot with numbered speech bubbles, highlight boxes, and
+arrows, then attach the composited PNG and a numbered instruction list so the
+coach can edit the matching UI or code. The reusable annotator lives in
+`packages/screenshot-callout` and has no Studio dependency. Studio opens it from
+**화면 찍어서 고치기** (captures the active preview/browser tab) and from **표시**
+on an already attached image. **그냥 첨부** keeps the original screenshot.
+Confirm (**채팅에 넣기** or Cmd/Ctrl+Enter) attaches the marked PNG and prefills
+the numbered edit request. The flow follows `input.image_paste`, excludes
+instructors, and keeps the existing paste, sketch, preview, and page-to-coach
+paths unchanged. Coordinates are normalized to 0..1. Undo is Cmd/Ctrl+Z, redo is
+Cmd/Ctrl+Shift+Z, Enter confirms a note, and Esc cancels.
+
 ### Draw and attach a sketch (CGP-CHAT-R-020)
 
 `그려서 보여주기` in the composer tools opens a local drawing canvas with a pen,

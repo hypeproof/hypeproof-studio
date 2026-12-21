@@ -8,6 +8,8 @@ import { PastedDraft } from './PasteChip';
 import { fullDraft, visibleDraft, editVisible, replaceVisible, changePaste, longPaste, type DraftPart } from './pastedDraft';
 import { TurnBoundary } from './TurnBoundary';
 import { SketchDialog } from './SketchDialog';
+import { CalloutAnnotatorDialog } from './CalloutAnnotatorDialog';
+import type { ExportBundle } from '../../../../packages/screenshot-callout/src/index.ts';
 import { CopyFeedbackRegion, CopyFeedbackOutlet } from './CopyFeedback';
 import { ChatFindBar } from './ChatFindBar';
 import { registerClosedText } from './chatFind';
@@ -565,6 +567,9 @@ export function ChatPanel(props: Props) {
   const composingRef = useRef(false); composingRef.current = composing;
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [sketchOpen, setSketchOpen] = useState(false);
+  const [callout, setCallout] = useState<{ src: string; skip: boolean; replaceIndex?: number } | null>(null);
+  const calloutRequest = useRef<string | null>(null);
+  const calloutPicker = useRef<HTMLInputElement>(null);
   // `usage`: the dialog was opened from "이용권 · 사용량" or the access recovery entry, so its usage
   // section opens with focus on it (the #1814 menu shortcut, kept inside the #1763 dialog).
   const [preferencesUsage, setPreferencesUsage] = useState(false);
@@ -1004,6 +1009,15 @@ export function ChatPanel(props: Props) {
   // A text the help panel puts in the learner's draft once (CGP-ART-D-008 used it for blocked links; CGP-SHELL-R-026 replaced
   // the block with a confirm dialog, so nothing sets it today).
   const [helpPrefill, setHelpPrefill] = useState<{ text: string; nonce: number } | null>(null);
+  useEffect(() => onHostMessage((msg) => {
+    if (msg.type !== "annotatorShot" || msg.requestId !== calloutRequest.current) return;
+    calloutRequest.current = null;
+    if (msg.dataUrl) setCallout({ src: msg.dataUrl, skip: true });
+    else {
+      setImgNote(msg.error ?? "화면을 찍지 못했어요. 이미지를 골라 표시할 수 있어요.");
+      calloutPicker.current?.click();
+    }
+  }), []);
   useEffect(() => {
     // The host numbers its draws; one that arrives after a newer draw (an older learner's, or an older read) is not shown.
     const off = onHostMessage((msg) => { if (msg.type === "helpState") setHelp((prev) => guardHostPayload("help", () => acceptHelp(prev, msg.help), null)); });
@@ -1100,6 +1114,9 @@ export function ChatPanel(props: Props) {
   const imagePasteEnabled = config?.profile?.input?.image_paste === true;
   const sketchAllowed = imagePasteEnabled && !props.instructor && !unavailable && pendingImages.length < MAX_IMAGES;
   const sketchAllowedRef = useRef(sketchAllowed);sketchAllowedRef.current = sketchAllowed;
+  const calloutAllowed = imagePasteEnabled && !props.instructor && !unavailable;
+  const calloutCaptureAllowed = calloutAllowed && pendingImages.length < MAX_IMAGES;
+  const calloutAllowedRef = useRef(calloutAllowed); calloutAllowedRef.current = calloutAllowed;
   // D-028 — photos as files, paths only to the model. Takes over drop and paste where on.
   const imageFilesEnabled = config?.profile?.input?.image_files === true;
   // #649 — switching worlds is **click-only**. Only for cohorts whose profile carries
@@ -1539,6 +1556,28 @@ export function ChatPanel(props: Props) {
   // Shared attach path for both clipboard paste (⌘V) and drag-and-drop.
   // Downscales oversized screenshots instead of rejecting them (#384), bounds
   // the count, and surfaces a brief note on limit/failure.
+  const attachPreparedImage = (url: string) => {
+    if (imageCount.current >= MAX_IMAGES) { setImgNote('이미지는 한 번에 4장까지 보낼 수 있어요.'); return false; }
+    imageCount.current++;
+    setPendingImages(prev => [...prev, url]);
+    return true;
+  };
+  const startCalloutCapture = () => {
+    if (!calloutAllowedRef.current) return;
+    const requestId = `callout-${Date.now().toString(36)}`;
+    calloutRequest.current = requestId;
+    postToHost({ type: 'captureAnnotatorShot', requestId });
+  };
+  const applyCallout = (bundle: ExportBundle | null, original: string, replaceIndex?: number) => {
+    const dataUrl = bundle?.composite.pngDataUrl ?? original;
+    void fitDataUrl(dataUrl).then(url => {
+      if (replaceIndex !== undefined) setPendingImages(prev => prev.map((item, i) => i === replaceIndex ? url : item));
+      else if (!attachPreparedImage(url)) return;
+      if (bundle?.prompt) setDraft(previous => previous.trim() ? `${previous.trim()}\n\n${bundle.prompt}` : bundle.prompt);
+      setCallout(null);
+    }).catch(() => setImgNote('표시한 화면을 붙이지 못했어요.'));
+  };
+
   const attachImageFiles = (imageFiles: File[]) => {
     for (const f of imageFiles) {
       const finish = beginImagePreparation();
@@ -2807,6 +2846,7 @@ export function ChatPanel(props: Props) {
             {pendingImages.map((url, i) => (
               <div key={i} className="hps-attachment">
                 <img src={url} alt={`첨부 이미지 ${i + 1}`} />
+                {calloutAllowed && <button type="button" className="hps-attachment-mark" onClick={() => setCallout({ src: url, skip: false, replaceIndex: i })} aria-label={`첨부 이미지 ${i + 1}에 표시하기`}>표시</button>}
                 <button
                   type="button"
                   className="hps-attachment-remove"
@@ -2891,12 +2931,13 @@ export function ChatPanel(props: Props) {
             {props.fileAttachment && <FileContextChip file={props.fileAttachment} onRemove={props.onRemoveFileAttachment ? removeFileAttachment : undefined} />}
             {props.fileAttachNotice && <p className="hps-file-attach-notice" role="status" data-testid="file-attach-notice">{props.fileAttachNotice}</p>}
           </div>}
-          {personalWorkspace && !folderMissing && <ComposerTools mode={toolMode} onMode={setToolMode} planFirst={props.instructor || planFirst.available === false ? undefined : { on: planFirst.on, locked: streaming }} webSearch={config?.turnTools?.webSearch} locked={queued !== null || !!props.sendPending} onAttach={imagePasteEnabled || imageFilesEnabled ? () => imagePicker.current?.click() : undefined} onAttachFile={fileAttachShown ? props.onAttachFile : undefined} onSketch={sketchAllowed ? () => setSketchOpen(true) : undefined} materials={compactLayout && !!config?.materials} />}
+          {personalWorkspace && !folderMissing && <ComposerTools mode={toolMode} onMode={setToolMode} planFirst={props.instructor || planFirst.available === false ? undefined : { on: planFirst.on, locked: streaming }} webSearch={config?.turnTools?.webSearch} locked={queued !== null || !!props.sendPending} onAttach={imagePasteEnabled || imageFilesEnabled ? () => imagePicker.current?.click() : undefined} onAttachFile={fileAttachShown ? props.onAttachFile : undefined} onSketch={sketchAllowed ? () => setSketchOpen(true) : undefined} onCallout={calloutCaptureAllowed ? startCalloutCapture : undefined} materials={compactLayout && !!config?.materials} />}
           {/* CGP-CHAT-R-011 — a classroom seat has no tool menu; it gets one with the file item only. */}
-          {!personalWorkspace && (fileAttachShown || sketchAllowed || (compactLayout && !!config?.materials)) && <ComposerTools mode={toolMode} onMode={setToolMode} locked={queued !== null || !!props.sendPending} onAttachFile={fileAttachShown ? props.onAttachFile : undefined} onSketch={sketchAllowed ? () => setSketchOpen(true) : undefined} webSearchItem={false} materials={compactLayout && !!config?.materials} />}
+          {!personalWorkspace && (fileAttachShown || sketchAllowed || calloutAllowed || (compactLayout && !!config?.materials)) && <ComposerTools mode={toolMode} onMode={setToolMode} locked={queued !== null || !!props.sendPending} onAttachFile={fileAttachShown ? props.onAttachFile : undefined} onSketch={sketchAllowed ? () => setSketchOpen(true) : undefined} onCallout={calloutCaptureAllowed ? startCalloutCapture : undefined} webSearchItem={false} materials={compactLayout && !!config?.materials} />}
           {/* CGP-CHAT-D-018: the @ file list floats above the composer card, anchored at the @ that opened it. */}
           {fileMentions.view}
           {personalWorkspace && <input ref={imagePicker} type="file" accept="image/*" multiple hidden aria-label="첨부할 이미지 선택" onChange={event => { const files = [...(event.target.files ?? [])]; if (imageFilesEnabled) stagePhotoFiles(files); else if (imagePasteEnabled) attachImageFiles(files); event.target.value = ''; }} />}
+          <input ref={calloutPicker} type="file" accept="image/*" hidden aria-label="표시할 스크린샷 선택" onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (!file || !calloutAllowedRef.current) return; void fitPastedImage(file).then(src => setCallout({ src, skip: true })).catch(() => setImgNote('스크린샷을 읽지 못했어요.')); }} />
           <textarea
             ref={textareaRef}
             autoFocus={!props.questionPanel}
@@ -3040,6 +3081,9 @@ export function ChatPanel(props: Props) {
         if (!sketchAllowedRef.current || imageCount.current >= MAX_IMAGES) return false;
         imageCount.current++;setPendingImages(previous => [...previous,png]);setImgNote('그림을 작업 폴더의 assets에 저장하고 붙였어요. 보내기를 누르면 함께 보내요.');return true;
       }} />}
+      {callout && <CalloutAnnotatorDialog imageSrc={callout.src} allowSkip={callout.skip} onClose={() => setCallout(null)}
+        onSkip={() => applyCallout(null, callout.src, callout.replaceIndex)}
+        onConfirm={bundle => applyCallout(bundle, callout.src, callout.replaceIndex)} />}
       {/* CGP-SHELL-D-028: in the DOM only while the chip has it open (A5 old-profile identity). */}
       {!personalWorkspace && preferencesOpen && <ChatPreferences open={preferencesOpen} onClose={() => { setPreferencesOpen(false); setPreferencesUsage(false); }} initialFocus={compactLayout && !preferencesUsage ? undefined : ".hps-access > summary"} opener={() => preferencesOpener.current}>
         {compactLayout && config?.aiCapabilities && <PanelBoundary panel="ai-can-do"><AiCanDo items={config.aiCapabilities} solo={audience === 'solo'} /></PanelBoundary>}
