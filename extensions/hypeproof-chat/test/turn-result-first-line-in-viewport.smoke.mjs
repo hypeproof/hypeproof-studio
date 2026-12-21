@@ -234,6 +234,23 @@ try {
         { id: 'saved-user', role: 'user', content: '페이지를 만들어 줘', createdAt: 40 },
         { id: turn.answerId, role: 'assistant', content: shortAnswer, createdAt: 41 },
         { id: 'saved-tool', role: 'tool', content: '', createdAt: 42, tool: { icon: 'file', label: '파일 쓰기 index.html', state: 'done' } }] });
+      const restoredGroup = await b.evaluate(`(()=>{
+        const groups=[...document.querySelectorAll('details.hps-tool-group')], group=groups[0];
+        const answer=document.querySelector('[data-message-id="${turn.answerId}"]');
+        const copies=[...answer.querySelectorAll('button.hps-copy-answer')], copy=copies[0];
+        return {count:groups.length,open:group?.open,
+          beforeAnswer:!!group && !!(group.compareDocumentPosition(answer)&Node.DOCUMENT_POSITION_FOLLOWING),
+          aboveAnswer:!!group && group.getBoundingClientRect().bottom<=answer.getBoundingClientRect().top,
+          copies:copies.length,copyVisible:copy?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}),
+          copyOpacity:copy && getComputedStyle(copy).opacity};
+      })()`);
+      assert.deepEqual(restoredGroup, {count:1,open:false,beforeAnswer:true,aboveAnswer:true,
+        copies:1,copyVisible:true,copyOpacity:'1'}, 'a trailing saved tool stays above the completed answer and its one copy');
+      await b.evaluate("document.querySelector('.hps-tool-group > summary').click()");
+      assert.deepEqual(await b.evaluate(`([...document.querySelectorAll('.hps-tool-group .hps-tool-log-line')].map(e=>({
+        label:e.querySelector('.hps-tool-label').textContent,visible:e.checkVisibility()})))`),
+        [{label:'파일 쓰기 index.html',visible:true}], 'opening the restored group reveals its saved step once');
+      await b.evaluate("document.querySelector('.hps-tool-group > summary').click()");
       await send({ type: 'pageCardsState', cards: [card(turn.turnId, 'saved-tool')] });
       await send({ type: 'turnReviewState', view: review(turn.turnId) });
       await oneCollapsed(turn);
@@ -241,6 +258,12 @@ try {
       await openResult();
       await send({ type: 'pageCardsState', cards: [] });
       const next = await start('next', shortAnswer);
+      // Older answers reveal their retained actions on focus, including while the next turn streams.
+      assert.deepEqual(await b.evaluate(`(()=>{
+        const copies=[...document.querySelectorAll('[data-message-id="${turn.answerId}"] button.hps-copy-answer')];
+        copies[0]?.focus({preventScroll:true});
+        return {count:copies.length,visible:copies[0]?.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})};
+      })()`), {count:1,visible:true}, 'a later streaming turn keeps the restored answer copy reachable');
       await finish(next);
       const placement = await b.evaluate(`(()=>{
         const block=document.querySelector('[data-testid=turn-result]');

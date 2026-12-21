@@ -86,14 +86,29 @@ html, body, #root {
 /* #2788 / REQ-STUDIO-TOOL-LINE-LABELS — one turn reads as one group: adjacent tool rows sit 4px apart,
    an answer (paragraph + copy row) and the tool row beside it 8px. Only the list gap is pulled in, so
    every other neighbour keeps it and nothing overlaps (test/turn-compact-layout-browser.smoke.mjs). */
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) { margin-block: 0; }
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) {
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) { margin-block: 0; }
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) {
   margin-top: calc(var(--ds-c-studio-styles-space-13) - var(--hps-list-gap));
 }
-.hps-messages > .hps-msg-assistant + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row),
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) + .hps-msg-assistant {
+.hps-messages > .hps-msg-assistant + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group),
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) + .hps-msg-assistant {
   margin-top: calc(var(--ds-c-studio-styles-space-2) - var(--hps-list-gap));
 }
+/* UX W12: one collapsible group per turn. The summary is a 44px target; it never shrinks with the list, and the
+   command copy inside an opened group stays drawn (it is the turn's per-step action, not a hover extra). */
+.hps-tool-group { flex-shrink: 0; min-width: 0; }
+.hps-tool-group-summary {
+  display: flex; align-items: center; gap: var(--hp-space-2); box-sizing: border-box; min-height: var(--hp-control-min); cursor: pointer;
+  color: var(--hp-text-muted-default);
+}
+.hps-tool-group-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hps-tool-group[open] > .hps-tool-group-summary .hps-tool-mark { transform: rotate(180deg); }
+.hps-tool-group-steps { min-width: 0; }
+.hps-tool-group .hps-shell-copy { opacity: 1; }
+/* The composer of a chat that shows a group, or has the shortcut sheet open, keeps the 48px primary-action size at
+   every pane, zoom and text size (the sheet squeezed it to 24px at 320px, 200% zoom, xlarge text). Other composers
+   keep their own height. */
+.hps-shell.hps-shell.hps-shell:is(:has(.hps-tool-group), :has(.hps-shortcut-list)) .hps-input textarea { min-height: var(--hp-control-lg); }
 
 .hps-msg { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); }
 

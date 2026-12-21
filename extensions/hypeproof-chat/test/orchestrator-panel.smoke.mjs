@@ -293,6 +293,8 @@ const BASE = {
   // that button is the only markup change, so the composer height is unchanged (the personal seat uses the tools menu).
   "ChatPanel/adult-plain": "9dd26509f4d51fbe9be29b9026b78a299515b2266e9c2a29c2ad90b0c99a8de7",
   "ChatPanel/adult-effort-observed": "633eec920f792b9b59dccf7c377f52a167a60f8b11fe76824548e65e1859c1c8",
+  // UX W12 groups steps belonging to a user turn. TOOL_LINES has no question, so these legacy
+  // records retain their standalone presentation and the original main digest.
   "ChatPanel/adult-timeline": "8e16becd7c169dc22147b10e441b7b92ca16284605f1930d8c9163cee0f8f81f",
   "ChatPanel/kids": "1fc07c592fe456d7e542849f483a47295ff4006b0beffcacfe21217fee35b375",
   "EffortControl/policy-observed": "0a4702c02aad246ce9e4111da47883d0ce562ad70b752c373defb87000f03895",
@@ -321,17 +323,44 @@ const BASE = {
   "ChatPanel/classroom-access-unknown": "211625537ad6ad1037d937706f6158248414a9e4bd11aebfda643ad9b877ede6",
 };
 
+async function test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question() {
+  const [component, props] = OLD_SCREENS['ChatPanel/adult-timeline']();
+  const legacy = await render(component, props);
+  assert.equal(sha(withoutEmptyRecovery(legacy)), BASE['ChatPanel/adult-timeline'], 'the questionless legacy screen keeps its recorded digest');
+  assert.doesNotMatch(legacy, /class="hps-tool-group"/);
+  const t0 = { id: 't0', role: 'tool', content: '', createdAt: 1, tool: { icon: '', label: '파일 읽기 legacy.txt', state: 'done' } };
+  const t1 = { id: 't1', role: 'tool', content: '', createdAt: 3, tool: { icon: '', label: '파일 읽기 current.txt', state: 'done' } };
+  const html = await render('ChatPanel', { ...props, messages: [t0,
+    { id: 'u1', role: 'user', content: '현재 파일을 확인해 줘', createdAt: 2 }, t1] });
+  const groups = html.split('<details class="hps-tool-group">');
+  assert.equal(groups.length, 2, 'only the question-owned step has a collapsed group');
+  const labels = markup => [...markup.matchAll(/<span class="hps-tool-label">([^<]*)<\/span>/g)].map(match => match[1]);
+  assert.deepEqual(labels(groups[0]), ['파일 읽기 legacy.txt'], 't0 remains a standalone row before u1');
+  assert.deepEqual(labels(groups[1].split('</details>')[0]), ['파일 읽기 current.txt'], 'only t1 belongs to the group');
+  assert.match(groups[1], /파일 1개 확인/);
+}
+
 const status = rendererStatus();
 if (!status.available) {
   // CI installs the webview's dependencies before the smokes (pr-ci.yml, `extension / smoke`).
   console.log(`NOT RUN orchestrator panel renders — ${status.detail}`);
 } else {
+  await test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question();
+  ok(test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question.name);
   const digests = {};
   // HPS_A5_DUMP_DIR=<dir> also writes each markup there, to diff a failing screen by eye.
   const dumpDir = process.env.HPS_A5_DUMP_DIR;
   for (const [name, make] of Object.entries(OLD_SCREENS)) {
     const [component, props] = make();
     const html = await render(component, props);
+    if (name === "ChatPanel/adult-timeline") {
+      assert.doesNotMatch(html, /class="hps-tool-group"/, "legacy tools without a question must not acquire a turn group");
+      assert.deepEqual(
+        [...html.matchAll(/<span class="hps-tool-label">([^<]*)<\/span>/g)].map(match => match[1]),
+        TOOL_LINES.map(line => line.tool.label),
+        "all three legacy tool labels remain visible in their saved order",
+      );
+    }
     digests[name] = sha(withoutEmptyRecovery(html));
     if (dumpDir) {
       const fs = await import("node:fs");
