@@ -63,6 +63,7 @@ public struct AccountQuestion: Codable, Sendable {
     public private(set) var view = View()
     private var generation = UUID(), binding: MemberApprovalIdentity?
     private var emptyLoaded = false
+    private var entryRead: (binding: MemberApprovalIdentity, card: AccountQuestion?)?
     private let startingAvailable: (MemberApprovalIdentity) -> Bool
     private var draftKey: String?, shownKey: String?
     private let identity: () async throws -> MemberApprovalIdentity?
@@ -76,13 +77,19 @@ public struct AccountQuestion: Codable, Sendable {
     public init(identity: @escaping () async throws -> MemberApprovalIdentity?, load: @escaping (MemberApprovalIdentity) async throws -> AccountQuestion?, act: @escaping (MemberApprovalIdentity, String, String, [String: String]) async throws -> String, start: @escaping (MemberApprovalIdentity, String, String) async throws -> Void = { _, _, _ in throw SyncFailure.invalidResponse }, loadIntent: @escaping (String) throws -> AccountQuestionIntent? = { _ in nil }, saveIntent: @escaping (String, AccountQuestionIntent?) throws -> Void = { _, _ in }, observed: @escaping (ProductExperienceEvent.Kind) -> Void = { _ in }, startingAvailable: @escaping (MemberApprovalIdentity) -> Bool = { _ in false }, changed: @escaping (View) -> Void) {
         self.startingAvailable = startingAvailable; self.identity = identity; self.load = load; self.act = act; self.start = start; self.loadIntent = loadIntent; self.saveIntent = saveIntent; self.observed = observed; self.changed = changed
     }
-    public func invalidate() { generation = UUID(); binding = nil; emptyLoaded = false; draftKey = nil; shownKey = nil; view = View(); changed(view) }
-    public func dismiss() { generation = UUID(); view.card = nil; view.busy = false; emptyLoaded = false; view.canStart = false; view.answerConfirmed = false; changed(view) }
+    public func invalidate() { generation = UUID(); binding = nil; entryRead = nil; emptyLoaded = false; draftKey = nil; shownKey = nil; view = View(); changed(view) }
+    public func dismiss() { generation = UUID(); entryRead = nil; view.card = nil; view.busy = false; emptyLoaded = false; view.canStart = false; view.answerConfirmed = false; changed(view) }
     public func edit(_ words: String) { guard !view.busy, let card = view.card, let input = card.text, words.count <= input.max else { return }; view.words = words; changed(view) }
     public func pick(_ id: String) { guard !view.busy, view.card?.choices.contains(where: { $0.id == id }) == true else { return }; view.choice = id; changed(view) }
     private func current(_ g: UUID, _ expected: MemberApprovalIdentity) async throws -> Bool { guard g == generation else { return false }; let now = try await identity(); return g == generation && now == expected }
+    /// The entry has already read to choose inline versus sheet. Reuse that result (including nil)
+    /// on the sheet's first refresh only, and only for the same account and session.
+    public func useEntryRead(_ card: AccountQuestion?, for binding: MemberApprovalIdentity) {
+        entryRead = (binding, card)
+    }
     public func refresh() async {
         guard !view.busy else { return }; generation = UUID(); let g = generation
+        let entry = entryRead; entryRead = nil
         view.busy = true; view.card = nil; view.canStart = false; view.answerConfirmed = false; emptyLoaded = false; view.message = "질문을 불러오고 있어요."; changed(view)
         do {
             guard let account = try await identity() else { invalidate(); return }
@@ -91,7 +98,10 @@ public struct AccountQuestion: Codable, Sendable {
             binding = account
             let pending = try loadIntent(account.accountID); try pending?.validate(account: account.accountID)
             view.pendingChoice = pending?.choice
-            let card = try await load(account); try card?.validate()
+            let card: AccountQuestion?
+            if let entry, entry.binding == account { card = entry.card }
+            else { card = try await load(account) }
+            try card?.validate()
             guard try await current(g, account) else { if g == generation { invalidate() }; return }
             if let card, card.available() {
                 if draftKey != card.key { view.words = card.text?.value ?? ""; view.choice = nil; draftKey = card.key }

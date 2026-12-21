@@ -658,7 +658,12 @@ private struct SharedCacheFile: Codable {
             guard epoch == scope, account?.accountID == current.accountID, !loggingOut, questionSaver === saver else { return false }
             saver.reconcile(offered: remote)
             if saver.view.draft != nil { return true }
-            guard let card = remote, card.kind == "qe:question" else { return false }
+            guard let card = remote, card.kind == "qe:question" else {
+                if forEntry {
+                    questions.controller?.useEntryRead(remote, for: .init(accountID: current.accountID, sessionID: current.tokens.session_id))
+                }
+                return false
+            }
             let anchor = entries[conversation]?.messages.last?.id ?? ""
             guard saver.arrive(card, conversation: conversation, anchor: anchor) else { return false }
             experience.controller?.record(.questionPresented)
