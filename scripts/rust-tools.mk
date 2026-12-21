@@ -1,5 +1,5 @@
 # Run from the checkout root inside one build slot. Keep targets checkout-local.
-TOOLS := studio-artifact-budget studio-quiet
+TOOLS := studio-artifact-budget studio-quiet studio-build-health studio-source-watch
 .DEFAULT_GOAL := check
 .NOTPARALLEL:
 .PHONY: check install verify

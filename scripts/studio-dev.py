@@ -2,7 +2,7 @@
 """Build an isolated Studio development app on macOS arm64 or Windows."""
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from urllib.error import HTTPError, URLError
@@ -141,16 +142,23 @@ def validate_paths(repo, base, state):
 
 
 @contextmanager
-def locked(state):
-    with (state / 'build.lock').open('a+b') as handle:
+def locked(state, *, watch=False):
+    name = 'watch' if watch else 'build'
+    with (state / (name + '.lock')).open('a+b') as handle:
         if os.name == 'nt':
-            handle.write(b'0')
-            handle.flush()
+            if not os.fstat(handle.fileno()).st_size:
+                handle.write(b'0')
+                handle.flush()
             handle.seek(0)
             try:
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as error:
-                raise RuntimeError('Another development build owns this state directory.') from error
+                raise RuntimeError(f'Another development {name} owns this state directory.') from error
+        elif watch:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise RuntimeError('Another development watch owns this state directory.') from error
         else:
             fcntl.flock(handle, fcntl.LOCK_EX)
         try:
@@ -736,7 +744,90 @@ def stamp(repo):
     ext = repo / 'extensions/hypeproof-chat'
     files = [p for root in (ext / 'src', ext / 'webview-ui/src') for p in root.rglob('*') if p.is_file()]
     files += [ext / 'package.json', ext / 'webview-ui/package.json', ext / 'webview-ui/vite.config.ts']
-    return tuple((str(p), p.stat().st_mtime_ns) for p in sorted(files))
+    return tuple((str(p), st.st_mtime_ns, st.st_size, st.st_ino) for p in sorted(files) for st in (p.stat(),))
+
+
+def source_watcher(repo):
+    crate = repo / 'scripts/studio-source-watch'
+    exe = crate / 'target/release' / ('studio-source-watch.exe' if os.name == 'nt' else 'studio-source-watch')
+    try:
+        if not exe.is_file() or exe.resolve() != exe:
+            return None
+        built = exe.stat().st_mtime_ns
+        if any((crate / name).stat().st_mtime_ns > built for name in ('Cargo.lock', 'Cargo.toml', 'src/main.rs')):
+            return None
+        return subprocess.Popen([str(exe), str(repo / 'extensions/hypeproof-chat')],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    except OSError:
+        return None
+
+
+def source_checks(repo):
+    """Coalesce hints while a build is running. Rescan on helper failure."""
+    child = source_watcher(repo)
+    if child is not None:
+        with child:
+            pending = threading.Event()
+            stopped = threading.Event()
+
+            def read_hints():
+                try:
+                    if child.stdout.readline() != b'ready\n':
+                        return
+                    pending.set()
+                    while child.stdout.readline() == b'check\n':
+                        pending.set()
+                finally:
+                    stopped.set()
+                    pending.set()
+
+            reader = threading.Thread(target=read_hints, daemon=True)
+            try:
+                reader.start()
+                timeout = 5
+                while pending.wait(timeout):
+                    pending.clear()
+                    if stopped.is_set():
+                        break
+                    yield
+                    timeout = 65
+            finally:
+                child.stdin.close()
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                if reader.ident is not None:
+                    reader.join(timeout=2)
+        print('Source notifications stopped. Polling for changes.', file=sys.stderr)
+    while True:
+        yield
+        time.sleep(1)
+
+
+def watch(repo, state):
+    with locked(state, watch=True), closing(source_checks(repo)) as checks:
+        previous = None
+        for _ in checks:
+            try:
+                current = stamp(repo)
+            except FileNotFoundError:
+                # Surface a broken checkout on startup. A later branch switch
+                # can temporarily remove a source between walk and stat.
+                if previous is None:
+                    raise
+                continue
+            if current == previous:
+                continue
+            try:
+                with locked(state):
+                    build(repo, state / 'build')
+                print('Built. Save and quit the development app, then run again to apply.', flush=True)
+            except subprocess.CalledProcessError:
+                print('Build failed; running app unchanged.', flush=True)
+            previous = current
 
 
 def main():
@@ -775,18 +866,7 @@ def main():
     if args.action == 'status':
         print((state / 'receipt.json').read_text(encoding='utf-8') if (state / 'receipt.json').exists() else 'No prepared development app.')
     elif args.action == 'watch':
-        previous = None
-        while True:
-            current = stamp(REPO)
-            if current != previous:
-                try:
-                    with locked(state):
-                        build(REPO, state / 'build')
-                    print('Built. Save and quit the development app, then run again to apply.', flush=True)
-                except subprocess.CalledProcessError:
-                    print('Build failed; running app unchanged.', flush=True)
-                previous = current
-            time.sleep(1)
+        watch(REPO, state)
     else:
         if args.action == 'run':
             # The free-start card compares the app version with the Service minimum (#4957).
