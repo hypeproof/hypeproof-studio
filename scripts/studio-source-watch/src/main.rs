@@ -104,7 +104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 // Linux shares the inotify instance quota across a user's processes. On
 // exhaustion, take one metadata snapshot per second in this process. Do not
-// retry subscriptions or wake the launcher for unchanged trees.
+// retry subscriptions. Keep the same periodic check as the event backend.
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod polling {
     use super::*;
@@ -164,21 +164,42 @@ mod polling {
         Ok(files)
     }
 
+    // The launcher switches to Python polling after 65 seconds of silence.
+    // Count elapsed time, not scan iterations, so scan cost does not accumulate.
+    fn check_due(previous: &Snapshot, current: &Snapshot, quiet: Duration) -> bool {
+        quiet >= SWEEP || previous != current
+    }
+
     #[cfg(target_os = "linux")]
     pub fn run(root: &Path) -> io::Result<()> {
         let mut before = snapshot(root)?;
         let mut out = io::stdout().lock();
         writeln!(out, "ready")?;
         out.flush()?;
+        let mut last_signal = std::time::Instant::now();
         loop {
             thread::sleep(Duration::from_secs(1));
             let now = snapshot(root)?;
-            if now != before {
+            if check_due(&before, &now, last_signal.elapsed()) {
                 before = now;
                 writeln!(out, "check")?;
                 out.flush()?;
+                last_signal = std::time::Instant::now();
             }
         }
+    }
+
+    #[test]
+    fn quiet_scans_signal_before_the_launcher_deadline() {
+        let empty = Snapshot::new();
+        assert!(!check_due(&empty, &empty, Duration::from_secs(1)));
+        assert!(!check_due(&empty, &empty, SWEEP - Duration::from_millis(1)));
+        assert!(check_due(&empty, &empty, SWEEP));
+        // First scan after the deadline can be almost one poll interval late.
+        assert!(check_due(&empty, &empty, Duration::from_secs(61)));
+        let changed = Snapshot::from([(PathBuf::from("src/a"), (1, 1, 1, 1))]);
+        assert!(check_due(&empty, &changed, Duration::ZERO));
+        assert!(check_due(&changed, &empty, Duration::ZERO));
     }
 
     #[test]
