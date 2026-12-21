@@ -19,3 +19,26 @@ In a trusted checkout with current stable Rust, run
 build slot. This tests the locked dependencies and installs release executables
 only in this checkout. Set CARGO_NET_OFFLINE=true with a warm Cargo cache.
 No login service or global binary is installed. Rebuild after changing inputs.
+
+## Local Service ownership
+
+Build the same release executable before starting a local Service through
+`dev-stack.sh`, `review-pr.sh` or `preview-profile.sh`. An existing preview
+Service needs no supervisor. It stays with its original owner.
+
+The launchers source `scripts/owned-service.sh`. The supervisor runs only
+the local Wrangler command in a private process group. A per-user port lock
+coordinates Studio launchers, and an occupied IPv4 loopback port refuses a new
+start. A different program could still bind the port between the probe and
+Wrangler. A successful health probe only establishes readiness.
+
+Each start creates a private folder under
+`~/.local/state/hypeproof-studio/services/`. Its service.log survives cleanup.
+Review and preview stay attached to their launch shell. Only dev-stack retains
+its Service after successful setup. Use the exact stop command printed by that
+run. A failed setup requests cleanup before returning. No other server or app
+is selected for termination.
+
+For synthetic checks run `python3 scripts/test/owned-service.py -v` after
+building the release executable. The fixture shadows npm in a temporary home.
+It does not launch a real Service or a desktop application.
