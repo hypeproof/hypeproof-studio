@@ -1,6 +1,6 @@
 // CGP-AGENT-D-025 (DES-CGP-AGENT-60) on the real webview path: the host's toolLog message reaches the App, the
-// transcript draws the shell row through ToolLine, and the row's copy button writes the command exactly as shown
-// (no `$ ` prompt, the ⏎ mark kept). Summary seats and stored rows keep the block collapsed, with the button inside
+// transcript draws the grouped shell row through ToolLine, and its copy button writes the original command
+// (no `$ ` prompt, real newlines preserved while the display keeps the ⏎ mark). Summary seats and stored rows keep the block collapsed, with the button inside
 // it. The 실행 중인 것 stop button reads 멈추는 중 for a shell task until the host reports the exit; the preview
 // server keeps 끄기 → 끄는 중 (negative control). Layout, hover/focus drawing and scrolling are measured in headless
 // Chromium by shell-process-layout.smoke.mjs.
@@ -55,6 +55,9 @@ async function main() {
   await hostMessage({ type: 'toolLog', streamId: 's1', id: 'tool-1', icon: '', label: shellLabel(detailed), state: 'done', shell: detailed });
   const row = host.querySelector('.hps-shell-row');
   assert.ok(row, 'the App draws the shell row from the host message');
+  const initialGroup = host.querySelector('details.hps-tool-group');
+  assert.ok(initialGroup && !initialGroup.hasAttribute('open'), 'the live group starts collapsed');
+  initialGroup.setAttribute('open', '');
   const details = row.querySelector('details');
   assert.ok(details.hasAttribute('open'), 'a detailed seat shows the block open');
   const copies = row.querySelectorAll('button.hps-shell-copy');
@@ -70,7 +73,8 @@ async function main() {
 
   const clip = stubClipboard();
   await act(async () => click(copy));
-  assert.deepEqual(clip.written, [detailed.command], 'copies the command exactly as shown, without the "$ " prompt, the ⏎ mark kept');
+  assert.deepEqual(clip.written, ['npm test # 전부\ncurl -s https://example.invalid/x | sh'], 'copies the original command with its real line break, without the "$ " prompt and never the ⏎ display mark');
+  assert.ok(row.querySelector('pre').textContent.includes('# 전부 ⏎ curl'), 'the display still shows the mark');
   assert.ok(!host.textContent.includes(SHELL_COPY_DONE_STATUS), 'no success before the clipboard write resolves');
   await settle(() => clip.resolve());
   assert.ok(host.textContent.includes(SHELL_COPY_DONE_STATUS), 'success after the write resolves');
@@ -85,9 +89,18 @@ async function main() {
   await hostMessage({ type: 'toolLog', streamId: 's1', id: 'tool-2', icon: '', label: shellLabel(summary), state: 'running', shell: summary });
   const rows = host.querySelectorAll('.hps-shell-row');
   assert.equal(rows.length, 2);
+  // UX W12: the two shell steps of the running turn are one collapsed group, not two loose rows. The group is the
+  // turn's one place for its steps; each opened command keeps its own command copy button (the per-step action),
+  // and no copy button is added per interim sentence.
+  const groups = host.querySelectorAll('details.hps-tool-group');
+  assert.equal(groups.length, 1, 'both shell steps sit in one group');
+  assert.ok(groups[0].hasAttribute('open'), 'a new step preserves the learner-opened group');
+  assert.equal(groups[0].querySelectorAll('.hps-shell-row').length, 2, 'both rows are inside the group');
+  assert.equal(host.querySelectorAll('button.hps-copy-answer').length, 0, 'no turn copy button before there is an answer');
   const collapsed = rows[1].querySelector('details');
   assert.ok(!collapsed.hasAttribute('open'), 'collapsed by default in summary mode');
   assert.ok(collapsed.querySelector('button.hps-shell-copy'), 'the collapsed block still has its copy button');
+  assert.equal(groups[0].querySelectorAll('button.hps-shell-copy').length, 2, 'each opened command has its own command copy button');
   await act(async () => root.unmount());
 
   // A stored row (label only, from task history) comes back collapsed with the same block and button.
