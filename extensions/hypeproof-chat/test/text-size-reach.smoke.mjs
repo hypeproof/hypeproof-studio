@@ -22,6 +22,50 @@ import { THEMES, KIND_CLASS } from './lib/vscode-default-themes.mjs';
 import { findChromium, launch } from './lib/headless-chromium.mjs';
 import { chatConfig as lessonConfig } from './sx-screen-fixtures.mjs';
 
+// Keep both browser smokes on the same frame/deadline contract.
+// Every sample follows two rendered frames and a task, allowing ResizeObserver
+// and React follow-up work to run. The host deadline can only reject, never read
+// a fallback value. Check elapsed time before accepting even a stable sample.
+export async function waitForScreen(expression, label, context, {
+  browser, measure, now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout,
+}) {
+  const started = now();
+  let last = null, previous, timer, finished = false;
+  const timeout = () => new Error(`${label} did not settle within 5000ms: ${JSON.stringify({ expected: expression, context, last })}`);
+  return new Promise((resolve, reject) => {
+    const finish = (error, value) => {
+      if (finished) return;
+      finished = true; clearTimer(timer);
+      if (error) reject(error); else resolve(value);
+    };
+    const deadline = () => {
+      const remaining = 5000 - (now() - started);
+      if (remaining <= 0) finish(timeout());
+      else timer = setTimer(deadline, remaining);
+    };
+    timer = setTimer(deadline, 5000);
+    void (async () => {
+      while (!finished) {
+        if (now() - started >= 5000) throw timeout();
+        const result = await browser.send('Runtime.evaluate', {
+          awaitPromise: true, returnByValue: true,
+          expression: `new Promise((resolve,reject)=>{
+            requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{
+              try { resolve({ready:!!(${expression}),value:(${measure})}); } catch(error) { reject(error); }
+            },0)));
+          })`,
+        });
+        if (finished) return;
+        if (result.exceptionDetails) throw new Error(`${label}: ${JSON.stringify({ context, exception: result.exceptionDetails })}`);
+        last = result.result.value;
+        if (now() - started >= 5000) throw timeout();
+        const current = JSON.stringify(last.value);
+        if (last.ready && previous === current) { finish(null, last.value); return; }
+        previous = last.ready ? current : undefined;
+      }
+    })().catch(error => finish(error));
+  });
+}
 
 // The browser adapter executes the same expression as Chromium. Frames and host
 // timers are independent, so a stalled renderer cannot be mistaken for a sample.
@@ -29,7 +73,7 @@ function controlledScreen() {
   let time = 0, nextId = 0;
   const timers = new Map(), frames = [];
   const screen = { ready: false, height: 72 };
-  const setTimer = (fn, delay) => { const id = ++nextId; timers.set(id, { at: time + delay, fn }); return id; };
+  const setTimer = (fn, delay) => { const id = ++nextId; timers.set(id, { at: time + delay, delay, fn }); return id; };
   const clearTimer = id => timers.delete(id);
   const browser = { async send(method, { expression }) {
     assert.equal(method, 'Runtime.evaluate');
@@ -44,7 +88,7 @@ function controlledScreen() {
       for (let i = 0; i < 2; i++) for (const fn of frames.splice(0)) fn();
       // Run frame follow-up tasks, leaving the deadline timer pending. The wait
       // must also check the clock before accepting a completed observation.
-      for (const [id, task] of timers) if (task.at === time) { timers.delete(id); task.fn(); }
+      for (const [id, task] of timers) if (task.at === time && task.delay === 0) { timers.delete(id); task.fn(); }
       await flush();
     },
     async expire(at) {
@@ -96,9 +140,8 @@ async function test_tc_1155_both_waiters_require_rendering_frames(waiters) {
 }
 
 async function testWaitContracts() {
-  const text = await import('./text-size-reach.smoke.mjs');
   const delegation = await import('./delegation-group-layout.smoke.mjs');
-  const waiters = [['text-size-reach', text.waitForScreen], ['delegation-group-layout', delegation.waitForScreen]];
+  const waiters = [['text-size-reach', waitForScreen], ['delegation-group-layout', delegation.waitForScreen]];
   for (const test of [test_tc_1154_both_waiters_enforce_the_exact_deadline, test_tc_1155_both_waiters_require_rendering_frames]) {
     await test(waiters); console.log(`PASS ${test.name}`);
   }
@@ -146,7 +189,6 @@ const SURFACES = ['start', 'start-settings', 'start-question', 'classroom', 'cla
 
 // Panes: [pane px, zoom]. CSS width = pane / zoom.
 const PANES = [[320, 1], [800, 1], [640, 2], [320, 2]];
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // In-page read: every visible text line (keyed by its element path), the controls, overflow.
 const MEASURE = `(()=>{
@@ -174,7 +216,8 @@ const MEASURE = `(()=>{
   // The widest elements past the right edge name what makes the page scroll.
   const sh=document.querySelector('.hps-shell');const edge=sh?sh.getBoundingClientRect().left+sh.clientWidth:innerWidth;
   const wide=[...document.body.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>Math.min(innerWidth,edge)+0.5).map(e=>({e,r:e.getBoundingClientRect().right})).filter(({e})=>![...e.children].some(c=>c.getBoundingClientRect().right>Math.min(innerWidth,edge)+0.5)).slice(0,3).map(({e,r})=>(e.className&&String(e.className).slice(0,40)||e.tagName)+'@'+Math.round(r)).join(', ');
-  return {text,controls,wide,width:innerWidth,page:document.documentElement.scrollWidth>innerWidth+0.5,
+  return {text,controls,wide,width:innerWidth,cardWidth:document.querySelector('.hps-input')?.getBoundingClientRect().width??null,composerHeight:document.querySelector('.hps-input textarea')?.getBoundingClientRect().height??null,
+    focused:document.activeElement?path(document.activeElement):null,page:document.documentElement.scrollWidth>innerWidth+0.5,
     shell:!!shell&&shell.scrollWidth>shell.clientWidth+0.5,shellSize:shell?.dataset.textSize||null,startSize:document.querySelector('.studio-start')?.dataset.textSize||null,
     body:(e=>e&&getComputedStyle(e).fontSize)(document.querySelector('.hps-msg-body')),composer:(e=>e&&getComputedStyle(e).fontSize)(document.querySelector('.hps-input textarea')),
     mission:(e=>e&&parseFloat(getComputedStyle(e).fontSize))(document.querySelector('.hp-mission-sentence')),
@@ -182,74 +225,53 @@ const MEASURE = `(()=>{
 
 const b = await launch(bin);
 const ev = (expr) => b.evaluate(expr);
-const waitFor = async (expr, what) => { for (let i = 0; i < 150; i++) { if (await ev(expr).catch(() => false)) return; await sleep(20); } throw new Error('timed out waiting for ' + what); };
+let renderState;
+const waitFor = (expr, what, state = renderState) => waitForScreen(expr, what, state, { browser: b, measure: MEASURE });
+const sizeReady = ({ surface, size }) => `!!document.querySelector('${surface.startsWith('start') ? '.studio-start' : '.hps-shell'}') && (document.querySelector('${surface.startsWith('start') ? '.studio-start' : '.hps-shell'}').dataset.textSize||null)===${JSON.stringify(size === 'base' ? null : size)}`;
 
 async function render({ surface, theme, pane, zoom, size, inject, configDelay = 0 }) {
+  renderState = { surface, theme, pane, zoom, size, configDelay };
   const t = THEMES[theme];
   const vars = Object.entries(t).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';')
     + ';--vscode-font-size:13px;--vscode-font-family:-apple-system, "Apple SD Gothic Neo", sans-serif';
   const start = surface.startsWith('start');
   const html = `<!doctype html><html lang="ko"${start ? ' data-surface="start"' : ''} style='${vars}'><head><meta charset="utf-8"><style>${css}</style></head><body class="${KIND_CLASS[t.kind]}"><div id="root"></div><script>window.sent=[];window.acquireVsCodeApi=()=>({postMessage(m){window.sent.push(m)},getState(){},setState(){}});</script><script>${js}</script></body></html>`;
-  await b.load(html, { width: 1000, height: 800, dark: t.kind === 'dark', appReady: !start });
+  await b.send('Page.navigate', { url: 'about:blank' });
+  await b.load(html, { width: 1000, height: 800, dark: t.kind === 'dark' });
   // Zoom: VS Code zooms the whole window, so a pane of N device px is N / zoom CSS px.
   await b.send('Emulation.setDeviceMetricsOverride', { width: Math.round(pane / zoom), height: Math.round(800 / zoom), deviceScaleFactor: zoom, mobile: false });
+  await waitFor(`window.sent?.some(m=>m.type==='${start ? 'startReady' : 'ready'}')`, 'surface ready at the requested viewport');
   if (start) {
     const state = { checking: false, version: '1.0.0', settings: startSettings(size), ...(surface === 'start-question' ? questionEntry : {}) };
     await ev(`window.dispatchEvent(new MessageEvent('message',{data:{type:'startState',state:${JSON.stringify(state)}}}))`);
-    await waitFor(surface === 'start-question' ? `!!document.querySelector('.studio-question textarea')` : `!!document.querySelector('.studio-choice')`, 'the actual start surface');
+    await waitFor(`(${sizeReady(renderState)}) && ${surface === 'start-question' ? `!!document.querySelector('.studio-question textarea')` : `!!document.querySelector('.studio-choice')`}`, 'the actual start surface and selected size');
     if (surface === 'start-settings') {
       await ev(`[...document.querySelectorAll('.studio-nav button')].find(x=>x.textContent.trim()==='설정').click()`);
-      await waitFor(`!!document.querySelector('.studio-settings')`, 'the settings sheet');
+      await waitFor(`!!document.querySelector('.studio-settings[open]')`, 'the settings sheet');
     }
   } else {
     const seat = surface.split('-')[0];
     // A classroom seat with a lesson draws the mission header (its sentence is the line the learner reads first).
     const cfg = surface === 'classroom-lesson' ? lessonConfig(3, { textSize: size }) : chatConfig(seat, size);
     await ev(`setTimeout(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'config',config:${JSON.stringify(cfg)}}})),${configDelay})`);
-    await sleep(80);
+    await waitFor(`(${sizeReady(renderState)}) && !!document.querySelector('.hps-input textarea')`, 'chat config and selected size');
     await ev(`window.dispatchEvent(new MessageEvent('message',{data:{type:'history',messages:[{id:'answer',role:'assistant',content:${JSON.stringify(MESSAGE)},createdAt:1}]}}))`);
-    await waitFor(`!!document.querySelector('.hps-msg-body')`, 'the answer');
+    await waitFor(`document.querySelector('.hps-msg-body')?.textContent.includes(${JSON.stringify(MESSAGE)})`, 'the answer');
     if (seat === 'classroom' && surface !== 'classroom-lesson') {
       // The classroom help request (a help panel in the seat): drawn from the host's help view, opened so its notes are read too.
       await ev(`window.dispatchEvent(new MessageEvent('message',{data:{type:'helpState',help:${JSON.stringify(HELP)}}}))`);
       await waitFor(`!!document.querySelector('details.hp-help')`, 'the help request');
       await ev(`document.querySelector('details.hp-help').open=true`);
+      await waitFor(`!!document.querySelector('details.hp-help[open]')`, 'expanded help request');
     }
     if (surface.endsWith('shortcuts')) {
-      // A learner presses ? on a chat that has finished drawing. The open sheet is a child of the shell
-      // whose height the composer fit counts as chrome, so a fit still running when the sheet opens caps
-      // the composer at 24px (seen on the verify host, 2026-12-14): open it only once the composer holds still.
-      await settleComposer({ surface, theme, pane, zoom, size }, 'before opening the shortcut sheet');
+      // Drive the learner's shortcut after the preceding screen transition settles.
       await ev(`document.activeElement?.blur?.();document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true}))`);
-      await waitFor(`!!document.querySelector('.hps-shortcut-list')`, 'the shortcut sheet');
+      await waitFor(`!!document.querySelector('.hps-shortcuts[open] .hps-shortcut-list')`, 'the shortcut sheet');
     }
   }
   if (inject) await ev(`document.head.appendChild(Object.assign(document.createElement('style'),{textContent:${JSON.stringify(inject)}}))`);
-  await settleComposer({ surface, theme, pane, zoom, size });
-  return ev(MEASURE);
-}
-
-// Wait until the composer height holds still for two reads in a row (no composer: null twice, so it ends at once).
-// The composer is fitted from a ResizeObserver, which only runs on a rendered frame: each read first lets two
-// frames pass (and a task for React's follow-up render), so a busy host that draws no frame between two reads
-// cannot pass off the pre-fit height as settled. A page that draws no frame at all falls back to 1s.
-async function settleComposer(state, stage = 'before measuring') {
-  const readHeight = async () => {
-    const r = await b.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `new Promise(done=>{
-      const read=()=>{const e=document.querySelector('.hps-input textarea');done(e?e.getBoundingClientRect().height:null);};
-      const late=setTimeout(read,1000);
-      requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>{clearTimeout(late);read();},0)));})` });
-    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? 'composer height read failed');
-    return r.result.value;
-  };
-  const deadline = Date.now() + 5000;
-  let last = await readHeight();
-  for (;;) {
-    const now = await readHeight();
-    if (now === last) return now;
-    last = now;
-    if (Date.now() > deadline) throw new Error(`composer height did not settle within 5000ms ${stage} (last ${last}) on ${JSON.stringify(state)}`);
-  }
+  return waitFor(sizeReady(renderState), 'before measuring the complete surface');
 }
 
 // Problems of one state against its base twin (same surface, theme, pane and zoom).
@@ -297,18 +319,20 @@ function problems(r, base, { surface, size, absolute }) {
   return outList;
 }
 
-
 async function test_tc_1150_modal_refit_preserves_existing_draft() {
   const state = { surface: 'personal', theme: 'Light+', pane: 800, zoom: 1, size: 'base' };
   await render(state);
   await ev(`document.querySelector('.hps-input textarea').focus()`);
   await b.send('Input.insertText', { text: '첫째\n둘째\n셋째' });
-  await settleComposer(state, 'after typing the existing multiline draft');
+  await waitFor(`document.querySelector('.hps-input textarea')?.value===${JSON.stringify('첫째\n둘째\n셋째')}`, 'existing multiline draft', state);
   const refit = async () => {
-    await ev(`(()=>{const c=document.querySelector('.hps-input');window.originalCardWidth=c.style.width;c.style.width=(c.getBoundingClientRect().width-1)+'px';})()`);
-    await settleComposer(state, 'after narrowing the card');
+    const width = await ev(`(()=>{const c=document.querySelector('.hps-input');window.originalCardWidth=c.style.width;const width=c.getBoundingClientRect().width;c.style.width=(parseFloat(getComputedStyle(c).width)-1)+'px';return width;})()`);
+    const narrow = await waitFor(`Math.abs(document.querySelector('.hps-input').getBoundingClientRect().width-${width - 1})<0.02`, 'card narrowed by 1px', state);
+    assert.ok(Math.abs(narrow.cardWidth - (width - 1)) < 0.02);
     await ev(`document.querySelector('.hps-input').style.width=window.originalCardWidth`);
-    return settleComposer(state, 'after restoring the card');
+    const restored = await waitFor(`Math.abs(document.querySelector('.hps-input').getBoundingClientRect().width-${width})<0.02`, 'card restored to its original width', state);
+    assert.ok(Math.abs(restored.cardWidth - width) < 0.02);
+    return restored.composerHeight;
   };
   const baseline = await refit();
   assert.ok(baseline > 24, `multiline baseline: ${baseline}`);
@@ -326,6 +350,24 @@ async function test_tc_1151_delayed_xlarge_config_reaches_body_and_composer() {
   assert.equal(r.shellSize, 'xlarge');
   assert.equal(r.body, '20px');
   assert.equal(r.composer, '20px');
+
+  // Also exercise the learner's settings action and the real host reply path.
+  const state = { surface: 'personal', theme: 'Light+', pane: 800, zoom: 1, size: 'base' };
+  await render(state);
+  await ev(`document.querySelector('.tw-chat-menu-toggle').click()`);
+  await waitFor(`!!document.querySelector('.tw-chat-menu-panel button[aria-label="설정"]')`, 'chat menu settings action');
+  await ev(`document.querySelector('.tw-chat-menu-panel button[aria-label="설정"]').click()`);
+  await waitFor(`!!document.querySelector('.hps-preferences[open] input[value="xlarge"]')`, 'text size settings');
+  await ev(`window.sent.push=function(...items){
+    const length=Array.prototype.push.apply(this,items);
+    for(const item of items)if(item.type==='setTextSize')setTimeout(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'config',config:{...${JSON.stringify(chatConfig('personal', 'base'))},textSize:item.size}}})),300);
+    return length;
+  }`);
+  await ev(`document.querySelector('input[name="hps-text-size"][value="xlarge"]').click()`);
+  const applied = await waitFor(`document.querySelector('.hps-shell')?.dataset.textSize==='xlarge' && document.querySelector('input[value="xlarge"]').checked`, 'delayed selected text size', { ...state, size: 'xlarge', configDelay: 300 });
+  assert.deepEqual(await ev(`window.sent.filter(m=>m.type==='setTextSize').map(m=>m.size)`), ['xlarge']);
+  assert.equal(applied.body, '20px');
+  assert.equal(applied.composer, '20px');
 }
 
 let checked = 0;
@@ -373,4 +415,4 @@ try {
 
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(error => { console.error(error); process.exitCode = 1; });

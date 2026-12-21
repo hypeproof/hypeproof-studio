@@ -298,8 +298,12 @@ export function useGrowingComposer(ref: RefObject<HTMLTextAreaElement>, enabled:
     node.addEventListener('select', rememberCaret);
     node.addEventListener('keyup', rememberCaret);
 
+    // Modal dialogs live in the top layer, outside the shell's layout budget.
+    // Use the same in-flow children for resize detection and the height cap.
+    const chromeChildren = () => Array.from(shell?.children ?? []).filter(child =>
+      child !== footer && !child.classList.contains('hps-messages') && !child.matches(':modal'));
     const geometry = () => [card?.clientWidth, shell?.clientHeight, footer?.offsetHeight,
-      ...Array.from(shell?.children ?? []).filter(child => child !== footer && !child.classList.contains('hps-messages')).map(child => (child as HTMLElement).offsetHeight)].join(':');
+      ...chromeChildren().map(child => (child as HTMLElement).offsetHeight)].join(':');
     const fit = () => {
       // Measure before temporarily collapsing the editor. Follow an editing end
       // only when it was visible; a reader who scrolled up keeps their position.
@@ -328,8 +332,7 @@ export function useGrowingComposer(ref: RefObject<HTMLTextAreaElement>, enabled:
       [node.style.minWidth, node.style.maxWidth, node.style.overflowY] = saved;
       node.style.width = '';
       measuredExpanded(needsRoom);
-      const chrome = shell ? Array.from(shell.children).reduce((height, child) =>
-        height + (child === footer || child.classList.contains('hps-messages') ? 0 : (child as HTMLElement).offsetHeight), 0) : 0;
+      const chrome = chromeChildren().reduce((height, child) => height + (child as HTMLElement).offsetHeight, 0);
       const fixedFooter = (footer?.offsetHeight ?? node.offsetHeight) - node.offsetHeight;
       // File chips share the field's 192px budget, including its controls and inset.
       const fileChrome = card?.querySelector('.hps-file-context') ? card.offsetHeight - node.offsetHeight : 0;
