@@ -3972,14 +3972,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // cr-publish (CR-11 after a restart): know the signed-in person's published origin from
     // activation on, and follow every change of the stored token.
     void this.crProjectMemory.refresh().catch(() => undefined);
-    const sub = context.secrets.onDidChange?.((e) => {
-      this.noteWorksIdentityChange(e.key);
-      if (e.key === ACCOUNT_SECRET_KEY) void this.accountMemory?.accountChanged(message => this.post(message));
-      if (e.key === TOKEN_KEY) { this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel(); this._annotationLeaveRequest?.cancel(); void this.crProjectMemory.refresh().catch(() => undefined); void this.reconcileSavedLinkSafety(); }
-      // cr-review — the director's command follows the stored issuer token (set, replaced or forgotten).
-      if (e.key === ISSUER_TOKEN_KEY) void this.refreshCrDirectorContext(true).catch(() => undefined);
-    });
-    if (sub) context.subscriptions.push(sub);
+    this.registerSecretChanges(context);
     // REQ-N11 (Jay 2026-11-07) — a locked (minor or safe) seat's hardened-session settings are put back on
     // every change and at startup; the core patch reads the same lock, so the window in between stays locked.
     const lockSub = vscode.workspace.onDidChangeConfiguration?.((e) => { if (e.affectsConfiguration("hypeproof.browser")) void this.reassertBrowserSettings(); });
@@ -4023,6 +4016,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     context.subscriptions.push({ dispose: () => previewWatch.dispose() });
     context.subscriptions.push({ dispose: () => clearTimeout(this.previewRecoveryTimer) });
     context.subscriptions.push({dispose:()=>{this.pageCardWatch?.dispose();clearTimeout(this.pageCardRefreshTimer);this.pageCardRefreshEpoch++}});
+  }
+
+  /** Register the shared-storage listener used by both token refresh and account replacement. */
+  private registerSecretChanges(context: vscode.ExtensionContext): void {
+    const sub = context.secrets.onDidChange?.((e) => {
+      this.noteWorksIdentityChange(e.key);
+      if (e.key === ACCOUNT_SECRET_KEY) void this.accountMemory?.accountChanged(message => this.post(message));
+      if (e.key === TOKEN_KEY) { this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel(); this._annotationLeaveRequest?.cancel(); void this.crProjectMemory.refresh().catch(() => undefined); void this.reconcileSavedLinkSafety(); }
+      // cr-review — the director's command follows the stored issuer token (set, replaced or forgotten).
+      if (e.key === ISSUER_TOKEN_KEY) void this.refreshCrDirectorContext(true).catch(() => undefined);
+    });
+    if (sub) context.subscriptions.push(sub);
   }
 
   private registerPreviewSurface(context: vscode.ExtensionContext): void {

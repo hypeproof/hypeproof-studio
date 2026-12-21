@@ -53,20 +53,27 @@ interface Binding { session: string; view: MemoryView; busy: boolean }
 /** Host-owned, ephemeral account memory. No local memory store, settings, logger or persistence dependency. */
 export class MemoryClient {
   private generation = 0;
+  private accountCheck = 0;
+  private identity?: { accounts: AccountSession; session: string | undefined };
   private bindings = new Map<string, Binding>();
   private readonly accounts: () => AccountSession | undefined;
   constructor(accounts: () => AccountSession | undefined) { this.accounts = accounts; }
 
-  /** Clear both surfaces immediately, then allow a fresh load only if a session still exists. */
+  /** SecretStorage also changes on token refresh. Only a different login resets the surfaces. */
   async accountChanged(post: (message: MemoryReset) => unknown): Promise<void> {
+    const check = ++this.accountCheck, accounts = this.accounts();
+    let session: string | undefined;
+    try { session = await accounts?.approvalSessionKey(); }
+    catch { /* An unreadable account must clear any previously displayed memory. */ }
+    if (check !== this.accountCheck || accounts !== this.accounts()) return;
+    if (this.identity?.accounts === accounts && this.identity?.session === session) return;
+    this.identity = accounts ? { accounts, session } : undefined;
     const generation = ++this.generation;
     this.bindings.clear();
     await post({ type: 'memoryRecallReset', signedIn: false });
-    try {
-      const accounts = this.accounts();
-      const session = await accounts?.approvalSessionKey();
-      if (session && generation === this.generation && accounts === this.accounts()) await post({ type: 'memoryRecallReset', signedIn: true });
-    } catch { /* Stay cleared when the account cannot be read. */ }
+    if (session && generation === this.generation && accounts === this.accounts()) {
+      await post({ type: 'memoryRecallReset', signedIn: true });
+    }
   }
 
   async handle(message: MemoryCommand): Promise<MemoryReply> {
@@ -83,6 +90,8 @@ export class MemoryClient {
       try {
         const session = await accounts.approvalSessionKey();
         if (!current()) return { state: 'error', message: MEMORY_COPY.changed };
+        // Remember the login before GET can refresh its token and emit a storage event.
+        this.identity ??= { accounts, session };
         if (!session) return { state: 'unavailable' };
         const view = readMemory(await accounts.memoryRequest(session, 'GET'));
         if (!current()) return { state: 'error', message: MEMORY_COPY.changed };

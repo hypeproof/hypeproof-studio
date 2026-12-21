@@ -17,27 +17,47 @@ export function deferred() {
 }
 export function memoryHarness(initial = serviceMemory()) {
   const service = 'https://memory.example.test/v1';
+  let now = Date.now();
   const makeBundle = (sessionId: string) => JSON.stringify({ service, sessionId,
-    accessToken: randomUUID(), refreshToken: randomUUID(), expiresAt: Date.now() + 3_600_000 });
+    accessToken: randomUUID(), refreshToken: randomUUID(), expiresAt: now + 3_600_000 });
   let secret: string | undefined = makeBundle('session-a');
   const writes: unknown[] = [], reads: string[] = [];
   const calls: Array<{ method: string; path: string; body?: any }> = [];
+  const listeners = new Set<(event: { key: string }) => unknown>();
+  let notifications = 0, refreshes = 0;
+  const notify = (key: string) => {
+    notifications++;
+    for (const listener of listeners) listener({ key });
+  };
+  const secrets = {
+    get: async (key: string) => { reads.push(key); if (key !== ACCOUNT_SECRET_KEY) throw Error('Unexpected local store'); return secret; },
+    store: async (key: string, value: string) => { writes.push([key, value]); secret = value; notify(key); },
+    delete: async (key: string) => { writes.push([key]); secret = undefined; notify(key); },
+    onDidChange: (listener: (event: { key: string }) => unknown) => {
+      listeners.add(listener);
+      return { dispose: () => { listeners.delete(listener); } };
+    },
+  };
   const world = {
     response: structuredClone(initial) as any, failMutation: 0, mutations: 0, offline: false,
+    beforeMutation: undefined as undefined | ((call: typeof calls[number]) => Promise<void>),
     beforeReply: undefined as undefined | ((call: typeof calls[number]) => Promise<void>),
     getBody: undefined as unknown,
   };
   const accounts = new AccountSession({ service, site: 'https://memory.example.test', label: 'Synthetic Studio',
-    secrets: {
-      get: async key => { reads.push(key); if (key !== ACCOUNT_SECRET_KEY) throw Error('Unexpected local store'); return secret; },
-      store: async (key, value) => { writes.push([key, value]); secret = value; },
-      delete: async key => { writes.push([key]); secret = undefined; },
-    }, openBrowser: async () => false,
+    secrets, now: () => now, openBrowser: async () => false,
     fetch: (async (url, init = {}) => {
+      if (new URL(String(url)).pathname === '/v1/auth/refresh') {
+        if (!secret || init.method !== 'POST') throw Error('Unexpected refresh');
+        refreshes++;
+        return new Response(JSON.stringify({ access_token: randomUUID(), refresh_token: randomUUID(),
+          session_id: JSON.parse(secret!).sessionId, expires_in: 3600 }));
+      }
       const call = { method: init.method ?? 'GET', path: new URL(String(url)).pathname,
         ...(init.body === undefined ? {} : { body: JSON.parse(String(init.body)) }) };
       calls.push(call);
       if (world.offline) throw Error(memoryItem().own_words.join(' ') + memoryItem().interpretation);
+      if (call.method !== 'GET') await world.beforeMutation?.(call);
       if (call.method !== 'GET' && ++world.mutations === world.failMutation) {
         return new Response(JSON.stringify({ error: memoryItem().interpretation }), { status: 503 });
       }
@@ -64,7 +84,9 @@ export function memoryHarness(initial = serviceMemory()) {
     const message = command('load');
     return { message, reply: await client.handle(message) };
   };
-  return { world, accounts, client, calls, writes, reads, command, load,
-    switchAccount: (id?: string) => { secret = id === undefined ? undefined : makeBundle(id); },
+  return { world, accounts, client, calls, writes, reads, command, load, secrets,
+    advanceToRefresh: () => { now += 3_300_000; },
+    notifications: () => notifications, refreshes: () => refreshes,
+    switchAccount: (id?: string, emit = false) => { secret = id === undefined ? undefined : makeBundle(id); if (emit) notify(ACCOUNT_SECRET_KEY); },
   };
 }

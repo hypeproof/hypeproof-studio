@@ -211,22 +211,29 @@ test('test_tc_1198_signed_out_network_retry_and_pause_resume_copy_match_actions'
   } finally { await c.unmount(); }
 });
 
+let providerPrototypePromise: Promise<any> | undefined;
+function providerPrototype(): Promise<any> {
+  return providerPrototypePromise ??= (async () => {
+    const require = createRequire(process.cwd() + '/package.json');
+    const { build } = require('esbuild');
+    const vscode = {
+      workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
+      window: { createOutputChannel: () => ({ appendLine() {} }) },
+      commands: { executeCommand: async () => {} },
+    };
+    const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider';", resolveDir: process.cwd(), loader: 'ts' },
+      bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent' });
+    const mod: any = { exports: {} };
+    vm.runInNewContext(bundle.outputFiles[0].text, { module: mod, exports: mod.exports,
+      require: (id: string) => id === 'vscode' ? vscode : require(id), console, Buffer, process, URL, TextEncoder, TextDecoder,
+      AbortSignal, crypto: webcrypto, structuredClone, setTimeout, clearTimeout, setInterval, clearInterval, performance });
+    return mod.exports.ChatPanelProvider.prototype;
+  })();
+}
+
 test('test_tc_1200_real_host_routes_account_memory_without_local_stores_traces_or_persistence', async () => {
-  const require = createRequire(process.cwd() + '/package.json');
-  const { build } = require('esbuild');
-  const vscode = {
-    workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
-    window: { createOutputChannel: () => ({ appendLine() {} }) },
-    commands: { executeCommand: async () => {} },
-  };
-  const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider';", resolveDir: process.cwd(), loader: 'ts' },
-    bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent' });
-  const mod: any = { exports: {} };
-  vm.runInNewContext(bundle.outputFiles[0].text, { module: mod, exports: mod.exports,
-    require: (id: string) => id === 'vscode' ? vscode : require(id), console, Buffer, process, URL, TextEncoder, TextDecoder,
-    AbortSignal, crypto: webcrypto, structuredClone, setTimeout, clearTimeout, setInterval, clearInterval, performance });
   const h = memoryHarness();
-  const host = Object.create(mod.exports.ChatPanelProvider.prototype);
+  const host = Object.create(await providerPrototype());
   const sideEffects: string[] = [];
   const deny = (name: string) => () => { sideEffects.push(name); throw Error('Unexpected local access'); };
   const source = { postMessage: async (message: unknown) => { await hostSays(message); return true; } };
@@ -257,6 +264,360 @@ test('test_tc_1200_real_host_routes_account_memory_without_local_stores_traces_o
     const persisted = JSON.stringify((globalThis as any).__memoryPersisted);
     for (const word of [...memoryItem().own_words, memoryItem().interpretation]) assert.ok(!persisted.includes(word));
   } finally { await c.unmount(); }
+});
+
+// Use the provider's production subscription and message/reply routes. Only the VS Code
+// storage, webview delivery and HTTP boundary are substituted; no reset callback is invented.
+async function openHostSettings(h = memoryHarness()) {
+  const host = Object.create(await providerPrototype());
+  const subscriptions: Array<{ dispose(): void }> = [];
+  const delivered = new Set<string>();
+  const resets: unknown[] = [];
+  let delivery = Promise.resolve();
+  const source = { postMessage: async (message: any) => {
+    if (message.type === 'memoryRecallReset') resets.push(message);
+    delivery = delivery.then(() => hostSays(message));
+    await delivery; return true;
+  } };
+  const context = { secrets: h.secrets, subscriptions };
+  Object.assign(host, { context, reflectionAccounts: h.accounts, view: { webview: source } });
+  host.registerSecretChanges(context);
+  const c = await openSettings(h, true, async message => {
+    delivered.add(message.requestId);
+    await host.handleMessage(message, source);
+  });
+  return { ...c, resets,
+    flushLoads: async () => {
+      // A regressed reset may schedule GET before the held mutation completes. Deliver it
+      // through the real handler so its stale server snapshot cannot conceal a lost result.
+      for (let turn = 0; turn < 4; turn++) {
+        await new Promise(resolve => setImmediate(resolve));
+        await delivery;
+        for (const message of c.posted('load')) {
+          if (!delivered.has(message.requestId)) await c.serve(message);
+        }
+      }
+    },
+    unmount: async () => { for (const sub of subscriptions) sub.dispose(); await c.unmount(); },
+  };
+}
+
+type HostSettings = Awaited<ReturnType<typeof openHostSettings>>;
+const DELETE_ALL_STEPS = [
+  { method: 'PUT', path: '/v1/me/memory/settings', body: { enabled: false } },
+  { method: 'DELETE', path: '/v1/me/memory', body: { pause: true } },
+  { method: 'PUT', path: '/v1/me/memory/settings', body: { enabled: true } },
+];
+
+async function refreshedAction(action: 'delete' | 'deleteAll' | 'pause' | 'resume', step: number,
+  fail: boolean, verify: (c: HostSettings) => Promise<void> | void) {
+  const h = memoryHarness(serviceMemory(action === 'resume' ? 'paused' : 'on', [
+    memoryItem(), { ...memoryItem('b'), own_words: ['다른 합성 기억'] },
+  ]));
+  const c = await openHostSettings(h);
+  const entered = deferred(), release = deferred();
+  let pending: Promise<unknown> | undefined;
+  try {
+    await c.serve(); await c.open();
+    assert.ok(c.text().includes('그림을 좋아해요'));
+    h.world.failMutation = fail ? step : 0;
+    h.world.beforeReply = async call => {
+      if (call.method !== 'GET' && h.world.mutations === step - 1) h.advanceToRefresh();
+    };
+    h.world.beforeMutation = async () => {
+      if (h.world.mutations + 1 === step) { entered.resolve(); await release.promise; }
+    };
+    if (step === 1) h.advanceToRefresh();
+    if (action === 'deleteAll') {
+      await press(c.button('기억 모두 지우기')!);
+      await press(c.button('모두 지우기 확인')!);
+    } else await press(c.button(action === 'delete' ? '이 기억 지우기' : action === 'pause' ? '기억 멈추기' : '다시 기억하기')!);
+    assert.equal(c.posted(action).length, 1);
+    pending = c.serve();
+    await Promise.race([entered.promise, pending.then(() => { throw Error('Mutation ended before the requested refresh step'); })]);
+    await c.flushLoads();
+    assert.equal(h.refreshes(), 1, 'AccountSession performed the real refresh at the chosen step');
+    assert.equal(h.notifications(), 1, 'refresh save emitted the shared storage event before the mutation reply');
+    assert.ok(!c.text().includes(SINGLE) && !c.text().includes(ALL) && !c.text().includes(PAUSED));
+    release.resolve(); await pending; await c.flushLoads();
+    await verify(c);
+    assert.deepEqual(c.resets, [], 'same login must not abandon the in-flight request or its confirmation');
+    assert.equal(c.posted('load').length, 1, 'refresh alone must not schedule a competing load');
+    if (action === 'deleteAll' && step === 2 && !fail) {
+      await press(c.host.findAll(e => e.getAttribute('aria-label') === '대화 설정 닫기')[0]);
+      await press(c.host.findAll(e => e.getAttribute('aria-label') === '대화 메뉴')[0]);
+      await press(c.host.findAll(e => e.getAttribute('role') === 'menuitem' && e.textContent.trim() === '설정')[0]);
+      await c.serve(); await c.open();
+      assert.equal(c.posted('load').length, 2);
+      assert.match(c.text(), /아직 저장된 기억이 없어요/);
+      assert.match(c.text(), /계정 기억이 켜져 있어요/);
+      assert.ok(c.button('기억 멈추기'));
+      assert.equal(h.world.response.state, 'on');
+    }
+    if (fail) {
+      const mutations = h.world.mutations;
+      await press(c.button('다시 시도')!); await c.serve();
+      assert.equal(c.posted().at(-1)?.action, 'load');
+      assert.equal(h.world.mutations, mutations, 'retry only reads the actual server state');
+      assert.ok(!c.text().includes('못했어요'));
+      assert.ok(c.button(h.world.response.state === 'paused' ? '다시 기억하기' : '기억 멈추기'));
+      assert.equal(c.text().includes('그림을 좋아해요'), h.world.response.items.length > 0);
+    }
+  } finally { release.resolve(); try { await pending; } finally { await c.unmount(); } }
+}
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/src/chatPanelProvider.ts:3977: 단일 삭제 중 같은 세션의 토큰이 갱신되면 요청을 무효화하여 성공·실패 안내를 버린다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21의 유효기간과 :33의 변경 통지 없는 저장소 때문에 기존 시험은 이를 놓친다.
+*/
+// Scenario review:47337:REQ-1148:1
+test('test_tc_1195_refresh_during_single_delete_preserves_success', async () => {
+  await refreshedAction('delete', 1, false, c => {
+    assert.ok(!c.text().includes('그림을 좋아해요'));
+    assert.ok(c.text().includes('다른 합성 기억'));
+    assert.ok(c.text().includes(SINGLE));
+    assert.deepEqual(c.h.calls.filter(call => call.method !== 'GET'), [{ method: 'DELETE', path: '/v1/me/memory/a' }]);
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/src/chatPanelProvider.ts:3977: 단일 삭제 중 같은 세션의 토큰이 갱신되면 요청을 무효화하여 성공·실패 안내를 버린다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21의 유효기간과 :33의 변경 통지 없는 저장소 때문에 기존 시험은 이를 놓친다.
+*/
+// Scenario review:47337:REQ-1148:2
+test('test_tc_1195_refresh_during_single_delete_preserves_error', async () => {
+  await refreshedAction('delete', 1, true, c => {
+    assert.ok(c.text().includes('그림을 좋아해요'));
+    assert.ok(c.text().includes('다른 합성 기억'));
+    assert.match(c.text(), /이 기억을 지우지 못했어요/);
+    assert.ok(c.button('다시 시도'));
+    assert.ok(!c.text().includes(SINGLE));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/src/chatPanelProvider.ts:3977: 모두 지우기 도중 같은 세션의 토큰 갱신도 binding을 제거하므로 남은 삭제·재활성화가 중단되고 오류나 완료 안내도 사라진다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 갱신 통지를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1149:1
+test('test_tc_1196_refresh_at_delete_all_step_1_preserves_completion', async () => {
+  await refreshedAction('deleteAll', 1, false, c => {
+    assert.deepEqual(c.h.calls.slice(1), DELETE_ALL_STEPS);
+    assert.equal(c.h.world.response.state, 'on');
+    assert.equal(c.h.world.response.items.length, 0);
+    assert.match(c.text(), /아직 저장된 기억이 없어요/);
+    assert.match(c.text(), /계정 기억이 켜져 있어요/);
+    assert.ok(c.button('기억 멈추기'));
+    assert.ok(!c.button('다시 기억하기'));
+    assert.ok(c.text().includes(ALL));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/src/chatPanelProvider.ts:3977: 모두 지우기 도중 같은 세션의 토큰 갱신도 binding을 제거하므로 남은 삭제·재활성화가 중단되고 오류나 완료 안내도 사라진다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 갱신 통지를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1149:2
+test('test_tc_1196_refresh_at_delete_all_step_2_preserves_completion', async () => {
+  await refreshedAction('deleteAll', 2, false, c => {
+    assert.deepEqual(c.h.calls.slice(1), DELETE_ALL_STEPS);
+    assert.equal(c.h.world.response.state, 'on');
+    assert.equal(c.h.world.response.items.length, 0);
+    assert.match(c.text(), /아직 저장된 기억이 없어요/);
+    assert.match(c.text(), /계정 기억이 켜져 있어요/);
+    assert.ok(c.button('기억 멈추기'));
+    assert.ok(!c.button('다시 기억하기'));
+    assert.ok(c.text().includes(ALL));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/src/chatPanelProvider.ts:3977: 모두 지우기 도중 같은 세션의 토큰 갱신도 binding을 제거하므로 남은 삭제·재활성화가 중단되고 오류나 완료 안내도 사라진다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 갱신 통지를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1149:3
+test('test_tc_1196_refresh_at_delete_all_step_3_preserves_completion', async () => {
+  await refreshedAction('deleteAll', 3, false, c => {
+    assert.deepEqual(c.h.calls.slice(1), DELETE_ALL_STEPS);
+    assert.equal(c.h.world.response.state, 'on');
+    assert.equal(c.h.world.response.items.length, 0);
+    assert.match(c.text(), /아직 저장된 기억이 없어요/);
+    assert.match(c.text(), /계정 기억이 켜져 있어요/);
+    assert.ok(c.button('기억 멈추기'));
+    assert.ok(!c.button('다시 기억하기'));
+    assert.ok(c.text().includes(ALL));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/src/chatPanelProvider.ts:3977: 모두 지우기 도중 같은 세션의 토큰 갱신도 binding을 제거하므로 남은 삭제·재활성화가 중단되고 오류나 완료 안내도 사라진다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 갱신 통지를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1149:4
+test('test_tc_1196_refresh_at_delete_all_step_1_preserves_failure_recovery', async () => {
+  await refreshedAction('deleteAll', 1, true, c => {
+    assert.deepEqual(c.h.calls.slice(1), [...DELETE_ALL_STEPS.slice(0, 1), { method: 'GET', path: '/v1/me/memory' }]);
+    assert.equal(c.h.world.response.state, 'on');
+    assert.ok(c.text().includes('그림을 좋아해요'));
+    assert.match(c.text(), /계정 기억이 켜져 있어요/);
+    assert.ok(c.button('기억 멈추기'));
+    assert.match(c.text(), /기억을 모두 지우지 못했어요/);
+    assert.ok(c.button('다시 시도'));
+    assert.ok(!c.text().includes(ALL));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/src/chatPanelProvider.ts:3977: 모두 지우기 도중 같은 세션의 토큰 갱신도 binding을 제거하므로 남은 삭제·재활성화가 중단되고 오류나 완료 안내도 사라진다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 갱신 통지를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1149:5
+test('test_tc_1196_refresh_at_delete_all_step_2_preserves_failure_recovery', async () => {
+  await refreshedAction('deleteAll', 2, true, c => {
+    assert.deepEqual(c.h.calls.slice(1), [...DELETE_ALL_STEPS.slice(0, 2), { method: 'GET', path: '/v1/me/memory' }]);
+    assert.equal(c.h.world.response.state, 'paused');
+    assert.ok(c.text().includes('그림을 좋아해요'));
+    assert.match(c.text(), /계정 기억이 멈춰 있어요/);
+    assert.ok(c.button('다시 기억하기'));
+    assert.match(c.text(), /기억을 모두 지우지 못했어요/);
+    assert.ok(c.button('다시 시도'));
+    assert.ok(!c.text().includes(ALL));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/src/chatPanelProvider.ts:3977: 모두 지우기 도중 같은 세션의 토큰 갱신도 binding을 제거하므로 남은 삭제·재활성화가 중단되고 오류나 완료 안내도 사라진다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 갱신 통지를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1149:6
+test('test_tc_1196_refresh_at_delete_all_step_3_preserves_failure_recovery', async () => {
+  await refreshedAction('deleteAll', 3, true, c => {
+    assert.deepEqual(c.h.calls.slice(1), [...DELETE_ALL_STEPS.slice(0, 3), { method: 'GET', path: '/v1/me/memory' }]);
+    assert.equal(c.h.world.response.state, 'paused');
+    assert.match(c.text(), /아직 저장된 기억이 없어요/);
+    assert.match(c.text(), /계정 기억이 멈춰 있어요/);
+    assert.ok(c.button('다시 기억하기'));
+    assert.match(c.text(), /기억을 모두 지우지 못했어요/);
+    assert.ok(c.button('다시 시도'));
+    assert.ok(!c.text().includes(ALL));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/webview-ui/src/MemoryRecallSettings.tsx:43: 멈춤·재개 중 같은 세션의 토큰 갱신으로 응답을 버린다. 자동 GET이 PUT보다 먼저 완료되면 이전 상태의 버튼이 남고 성공·오류 안내도 없다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 순서를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1151:1
+test('test_tc_1198_refresh_during_pause_preserves_confirmed_state', async () => {
+  await refreshedAction('pause', 1, false, c => {
+    assert.deepEqual(c.h.calls.filter(call => call.method !== 'GET'), [{ method: 'PUT', path: '/v1/me/memory/settings', body: { enabled: false } }]);
+    assert.equal(c.h.world.response.state, 'paused');
+    assert.match(c.text(), /계정 기억이 멈춰 있어요/);
+    assert.ok(c.button('다시 기억하기'));
+    assert.ok(!c.button('기억 멈추기'));
+    assert.ok(c.text().includes(PAUSED));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/webview-ui/src/MemoryRecallSettings.tsx:43: 멈춤·재개 중 같은 세션의 토큰 갱신으로 응답을 버린다. 자동 GET이 PUT보다 먼저 완료되면 이전 상태의 버튼이 남고 성공·오류 안내도 없다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 순서를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1151:2
+test('test_tc_1198_refresh_during_resume_preserves_confirmed_state', async () => {
+  await refreshedAction('resume', 1, false, c => {
+    assert.deepEqual(c.h.calls.filter(call => call.method !== 'GET'), [{ method: 'PUT', path: '/v1/me/memory/settings', body: { enabled: true } }]);
+    assert.equal(c.h.world.response.state, 'on');
+    assert.match(c.text(), /계정 기억이 켜져 있어요/);
+    assert.ok(c.button('기억 멈추기'));
+    assert.ok(!c.button('다시 기억하기'));
+    assert.ok(c.text().includes('계정에 다시 기억해요'));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/webview-ui/src/MemoryRecallSettings.tsx:43: 멈춤·재개 중 같은 세션의 토큰 갱신으로 응답을 버린다. 자동 GET이 PUT보다 먼저 완료되면 이전 상태의 버튼이 남고 성공·오류 안내도 없다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 순서를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1151:3
+test('test_tc_1198_refresh_during_pause_preserves_error', async () => {
+  await refreshedAction('pause', 1, true, c => {
+    assert.deepEqual(c.h.calls.filter(call => call.method !== 'GET'), [{ method: 'PUT', path: '/v1/me/memory/settings', body: { enabled: false } }]);
+    assert.equal(c.h.world.response.state, 'on');
+    assert.match(c.text(), /계정 기억이 켜져 있어요/);
+    assert.ok(c.button('기억 멈추기'));
+    assert.ok(!c.button('다시 기억하기'));
+    assert.match(c.text(), /기억 설정을 바꾸지 못했어요/);
+    assert.ok(c.button('다시 시도'));
+    assert.ok(!c.text().includes(PAUSED) && !c.text().includes('계정에 다시 기억해요'));
+  });
+});
+
+/* source_sha: 78c40abd2c0c255bc11b215b95c3f66dc236f45f; source_event_id: 47337
+reviewer_quote: extensions/hypeproof-chat/webview-ui/src/MemoryRecallSettings.tsx:43: 멈춤·재개 중 같은 세션의 토큰 갱신으로 응답을 버린다. 자동 GET이 PUT보다 먼저 완료되면 이전 상태의 버튼이 남고 성공·오류 안내도 없다. extensions/hypeproof-chat/test/fixtures/memory-service.ts:21과 :33은 이 순서를 재현하지 않는다.
+*/
+// Scenario review:47337:REQ-1151:4
+test('test_tc_1198_refresh_during_resume_preserves_error', async () => {
+  await refreshedAction('resume', 1, true, c => {
+    assert.deepEqual(c.h.calls.filter(call => call.method !== 'GET'), [{ method: 'PUT', path: '/v1/me/memory/settings', body: { enabled: true } }]);
+    assert.equal(c.h.world.response.state, 'paused');
+    assert.match(c.text(), /계정 기억이 멈춰 있어요/);
+    assert.ok(c.button('다시 기억하기'));
+    assert.ok(!c.button('기억 멈추기'));
+    assert.match(c.text(), /기억 설정을 바꾸지 못했어요/);
+    assert.ok(c.button('다시 시도'));
+    assert.ok(!c.text().includes(PAUSED) && !c.text().includes('계정에 다시 기억해요'));
+  });
+});
+
+test('test_tc_1197_real_storage_replacement_resets_confirmation_and_discards_late_reply', async () => {
+  const h = memoryHarness();
+  const c = await openHostSettings(h);
+  const entered = deferred(), release = deferred();
+  let pending: Promise<unknown> | undefined;
+  try {
+    await c.serve(); await c.open();
+    await press(c.button('기억 모두 지우기')!);
+    h.world.response = serviceMemory('paused', [{ ...memoryItem('b'), own_words: ['합성 B의 말'] }]);
+    h.switchAccount('session-b', true); await c.flushLoads();
+    assert.ok(!c.button('모두 지우기 확인'));
+    assert.ok(!c.text().includes('그림을 좋아해요'));
+    assert.ok(c.text().includes('합성 B의 말'));
+    assert.ok(c.button('다시 기억하기'));
+    assert.equal(c.posted('load').length, 2);
+    h.world.beforeReply = async call => {
+      if (call.method === 'PUT') { entered.resolve(); await release.promise; }
+    };
+    await press(c.button('다시 기억하기')!); pending = c.serve();
+    await entered.promise;
+    h.world.response = serviceMemory('paused', [{ ...memoryItem('c'), own_words: ['합성 C의 말'] }]);
+    h.switchAccount('session-c', true); await c.flushLoads();
+    assert.ok(c.text().includes('합성 C의 말'));
+    release.resolve(); await pending;
+    assert.ok(c.text().includes('합성 C의 말'));
+    assert.ok(!c.text().includes('합성 B의 말'));
+    assert.ok(c.button('다시 기억하기'));
+    assert.ok(!c.text().includes('계정에 다시 기억해요'));
+    await press(c.button('기억 모두 지우기')!);
+    const loads = c.posted('load').length;
+    h.switchAccount(undefined, true); await c.flushLoads();
+    assert.equal(c.buttons('Studio가 기억하는 나').length, 0);
+    assert.ok(!c.button('모두 지우기 확인'));
+    assert.equal(c.posted('load').length, loads);
+    assert.equal(c.resets.length, 5, 'two replacements clear/reload; logout only clears');
+  } finally { release.resolve(); try { await pending; } finally { await c.unmount(); } }
+});
+
+test('test_tc_1194_first_settings_load_can_refresh_without_resetting_itself', async () => {
+  for (const response of [serviceMemory('on'), serviceMemory('none'), serviceMemory('paused'),
+    { ...serviceMemory(), items: {} }, serviceMemory('unknown')]) {
+    const h = memoryHarness(); h.world.getBody = response;
+    h.advanceToRefresh();
+    const c = await openHostSettings(h);
+    try {
+      await c.serve(); await c.open(); await c.flushLoads();
+      assert.equal(h.refreshes(), 1); assert.equal(h.notifications(), 1);
+      assert.equal(c.posted('load').length, 1); assert.deepEqual(c.resets, []);
+      if (!Array.isArray(response.items) || response.state === 'unknown') {
+        assert.match(c.text(), /불러오지 못/); assert.ok(c.button('다시 시도'));
+        assert.ok(!c.button('기억 멈추기') && !c.button('다시 기억하기'));
+        assert.ok(!c.text().includes('아직 저장된 기억이 없어요'));
+      } else {
+        for (const word of ['내가 한 말', '그림을 좋아해요', '색칠이 즐거워요', 'Studio의 해석', '시각 표현을 선호함']) assert.ok(c.text().includes(word));
+        assert.ok(c.text().includes(response.state === 'paused' ? '계정 기억이 멈춰 있어요' : '계정 기억이 켜져 있어요'));
+        assert.ok(c.button(response.state === 'paused' ? '다시 기억하기' : '기억 멈추기'));
+      }
+    } finally { await c.unmount(); }
+  }
 });
 
 function fakeClock() {
