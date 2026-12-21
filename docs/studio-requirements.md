@@ -7224,7 +7224,9 @@ coach can edit the matching UI or code. The reusable annotator lives in
 **화면 찍어서 고치기** (captures the active preview/browser tab) and from **표시**
 on an already attached image. **그냥 첨부** keeps the original screenshot.
 Confirm (**채팅에 넣기** or Cmd/Ctrl+Enter) attaches the marked PNG and prefills
-the numbered edit request. The flow follows `input.image_paste`, excludes
+a clean numbered Korean request without raw coordinates. Reopening **표시**
+restores the original image and editable marks, and replaces the previous
+auto-generated prompt. Removing the attachment removes that prompt. The flow follows `input.image_paste`, excludes
 instructors, and keeps the existing paste, sketch, preview, and page-to-coach
 paths unchanged. Coordinates are normalized to 0..1. Undo is Cmd/Ctrl+Z, redo is
 Cmd/Ctrl+Shift+Z, Enter confirms a note, and Esc cancels.

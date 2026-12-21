@@ -33,16 +33,19 @@ export {
   structuredExport,
 } from "./document.ts";
 export {
+  beginEdit,
   cancelNote,
   confirmNote,
   createEditor,
   deleteSelected,
+  editAt,
   editSelected,
   pointerDown,
   pointerMove,
   pointerUp,
   previewDocument,
   redo,
+  restoreEditor,
   setTool,
   undo,
 } from "./editor.ts";

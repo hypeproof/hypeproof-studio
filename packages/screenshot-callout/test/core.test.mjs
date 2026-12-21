@@ -6,6 +6,8 @@ import {
   confirmNote,
   createEditor,
   deleteSelected,
+  editAt,
+  editSelected,
   emptyDocument,
   fromPx,
   placeBubble,
@@ -14,6 +16,7 @@ import {
   pointerUp,
   promptSummary,
   redo,
+  restoreEditor,
   setTool,
   structuredExport,
   undo,
@@ -46,10 +49,9 @@ test("numbered callouts increment and export a structured prompt", () => {
   assert.equal(payload.items[0].kind, "callout");
   assert.ok(payload.items[0].bbox.w > 0);
   const prompt = promptSummary(doc);
-  assert.match(prompt, /화면 수정 요청/);
-  assert.match(prompt, /1\. \[말풍선/);
-  assert.match(prompt, /버튼을 크게/);
-  assert.match(prompt, /2\. \[말풍선/);
+  assert.equal(prompt, "첨부한 스크린샷의 번호 표시대로 수정해 주세요:\n1. 버튼을 크게\n2. 제목을 바꿔");
+  assert.doesNotMatch(prompt, /0\.\d+/);
+  assert.ok(payload.items[0].bbox.x >= 0);
 });
 
 test("undo and redo restore document snapshots", () => {
@@ -59,6 +61,7 @@ test("undo and redo restore document snapshots", () => {
   assert.equal(state.editingId, state.document.items[0].id);
   state = confirmNote(state, "여기");
   assert.equal(state.document.items[0].text, "여기");
+  assert.equal(state.tool, "callout");
   state = undo(state);
   assert.equal(state.document.items[0].text, "");
   state = undo(state);
@@ -94,4 +97,20 @@ test("box and arrow tools commit on pointer up, delete removes the selection", (
   state = deleteSelected(state);
   assert.equal(state.document.items.length, 1);
   assert.equal(state.document.items[0].kind, "arrow");
+});
+
+test("double-click or Enter path reopens an existing mark for editing", () => {
+  let state = createEditor(100, 100);
+  state = pointerDown(state, { x: 0.4, y: 0.4 });
+  state = confirmNote(state, "처음 문구");
+  const id = state.document.items[0].id;
+  state = editAt(state, { x: 0.4, y: 0.4 });
+  assert.equal(state.editingId, id);
+  state = confirmNote(state, "고친 문구");
+  assert.equal(state.document.items[0].text, "고친 문구");
+  state = { ...state, selectedId: id };
+  state = editSelected(state);
+  assert.equal(state.editingId, id);
+  const restored = restoreEditor(state.document);
+  assert.equal(restored.document.items[0].text, "고친 문구");
 });

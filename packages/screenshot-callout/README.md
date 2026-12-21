@@ -31,7 +31,7 @@ Copy and download helpers: `copyPng`, `downloadPng`.
 node packages/screenshot-callout/demo/serve.mjs
 ```
 
-Open the printed URL, drop a screenshot, mark it, then copy or download the PNG.
+The server bundles `demo/demo.mjs` to browser JavaScript, then prints the URL. Open it, drop a screenshot, mark it, then copy or download the PNG.
 
 ## Test
 

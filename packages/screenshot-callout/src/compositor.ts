@@ -27,6 +27,7 @@ export function compositeDocument(
   canvas: CanvasLike,
   image: CanvasImageSource & ImageLike,
   doc: AnnotationDocument,
+  selectedId: string | null = null,
 ): CompositeResult {
   const width = Math.max(1, Math.round(doc.imageWidth || image.width));
   const height = Math.max(1, Math.round(doc.imageHeight || image.height));
@@ -35,7 +36,7 @@ export function compositeDocument(
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("2d canvas is required");
   ctx.drawImage(image, 0, 0, width, height);
-  for (const item of doc.items) drawItem(ctx, item, width, height);
+  for (const item of doc.items) drawItem(ctx, item, width, height, item.id === selectedId);
   const pngDataUrl = canvas.toDataURL("image/png");
   return { pngBytes: dataUrlBytes(pngDataUrl), pngDataUrl, width, height };
 }
@@ -45,10 +46,10 @@ export function compositeEditor(
   image: CanvasImageSource & ImageLike,
   state: EditorState,
 ): CompositeResult {
-  return compositeDocument(canvas, image, previewDocument(state));
+  return compositeDocument(canvas, image, previewDocument(state), state.selectedId);
 }
 
-function drawItem(ctx: CanvasRenderingContext2D, item: AnnotationItem, width: number, height: number): void {
+function drawItem(ctx: CanvasRenderingContext2D, item: AnnotationItem, width: number, height: number, selected: boolean): void {
   const scale = Math.max(1, Math.min(width, height) / 480);
   switch (item.kind) {
     case "box": {
@@ -59,6 +60,7 @@ function drawItem(ctx: CanvasRenderingContext2D, item: AnnotationItem, width: nu
       ctx.setLineDash([8 * scale, 5 * scale]);
       ctx.strokeRect(r.x, r.y, r.w, r.h);
       ctx.restore();
+      if (selected) drawSelection(ctx, r.x - 4 * scale, r.y - 4 * scale, r.w + 8 * scale, r.h + 8 * scale, scale);
       drawPin(ctx, r.x, r.y, item.number, scale);
       if (item.text) drawLabel(ctx, item.text, r.x, r.y + r.h + 6 * scale, width, scale);
       return;
@@ -67,15 +69,27 @@ function drawItem(ctx: CanvasRenderingContext2D, item: AnnotationItem, width: nu
       const from = toPx(item.from, width, height);
       const to = toPx(item.to, width, height);
       drawArrow(ctx, from, to, scale);
+      if (selected) drawSelection(ctx, Math.min(from.x, to.x) - 8 * scale, Math.min(from.y, to.y) - 8 * scale, Math.abs(to.x - from.x) + 16 * scale, Math.abs(to.y - from.y) + 16 * scale, scale);
       drawPin(ctx, to.x, to.y, item.number, scale);
-      if (item.text) drawLabel(ctx, item.text, to.x + 14 * scale, to.y + 14 * scale, width, scale);
+      if (item.text) drawLabel(ctx, item.text, to.x + 16 * scale, to.y + 16 * scale, width, scale);
       return;
     }
     case "callout": {
       const anchor = toPx(item.anchor, width, height);
       const bubble = rectToPx(item.bubble, width, height);
-      drawBubble(ctx, bubble, anchor, item.text, scale, width, height);
-      drawPin(ctx, anchor.x, anchor.y, item.number, scale);
+      const pin = pinAwayFromBubble(anchor, bubble, 12 * scale);
+      drawBubble(ctx, bubble, pin, item.text, scale, width, height);
+      if (selected) {
+        drawSelection(ctx, bubble.x - 3 * scale, bubble.y - 3 * scale, bubble.w + 6 * scale, bubble.h + 6 * scale, scale);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pin.x, pin.y, 16 * scale, 0, Math.PI * 2);
+        ctx.strokeStyle = "#FFD54F";
+        ctx.lineWidth = 3 * scale;
+        ctx.stroke();
+        ctx.restore();
+      }
+      drawPin(ctx, pin.x, pin.y, item.number, scale);
       return;
     }
     default: {
@@ -125,9 +139,10 @@ function drawBubble(
   ctx.stroke();
   const tailX = clamp(anchor.x, x + 12, x + bubble.w - 12);
   const tailY = anchor.y < y ? y : y + bubble.h;
+  const tip = stopShort({ x: tailX, y: tailY }, anchor, 13 * scale);
   ctx.beginPath();
   ctx.moveTo(tailX - 8 * scale, tailY);
-  ctx.lineTo(anchor.x, anchor.y);
+  ctx.lineTo(tip.x, tip.y);
   ctx.lineTo(tailX + 8 * scale, tailY);
   ctx.closePath();
   ctx.fillStyle = BUBBLE;
@@ -169,16 +184,53 @@ function drawArrow(
 
 function drawLabel(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, width: number, scale: number): void {
   ctx.save();
-  ctx.font = `${Math.round(12 * scale)}px "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
-  const w = Math.min(width - 8, ctx.measureText(text).width + 12 * scale);
+  ctx.font = `${Math.round(13 * scale)}px "Apple SD Gothic Neo", "Noto Sans KR", sans-serif`;
+  const padX = 10 * scale;
+  const h = 24 * scale;
+  const w = Math.min(width - 8, ctx.measureText(text).width + padX * 2);
   const left = clamp(x, 4, width - w - 4);
-  ctx.fillStyle = "rgba(255,255,255,0.92)";
-  ctx.fillRect(left, y, w, 18 * scale);
+  ctx.shadowColor = "rgba(0,0,0,0.28)";
+  ctx.shadowBlur = 6 * scale;
+  ctx.shadowOffsetY = 1 * scale;
+  ctx.beginPath();
+  roundRect(ctx, left, y, w, h, 8 * scale);
+  ctx.fillStyle = "#FFFDE7";
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.lineWidth = 1.5 * scale;
+  ctx.strokeStyle = "#5D4037";
+  ctx.stroke();
   ctx.fillStyle = BUBBLE_TEXT;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, left + 6 * scale, y + 9 * scale, w - 12 * scale);
+  ctx.fillText(text, left + padX, y + h / 2, w - padX * 2);
   ctx.restore();
+}
+
+function drawSelection(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, scale: number): void {
+  ctx.save();
+  ctx.strokeStyle = "#FFD54F";
+  ctx.lineWidth = 3 * scale;
+  ctx.setLineDash([]);
+  ctx.strokeRect(x, y, w, h);
+  ctx.restore();
+}
+
+function pinAwayFromBubble(anchor: { x: number; y: number }, bubble: { x: number; y: number; w: number; h: number }, radius: number): { x: number; y: number } {
+  const cx = bubble.x + bubble.w / 2;
+  const cy = bubble.y + bubble.h / 2;
+  const dx = anchor.x - cx;
+  const dy = anchor.y - cy;
+  const len = Math.hypot(dx, dy) || 1;
+  return { x: anchor.x + (dx / len) * radius * 0.15, y: anchor.y + (dy / len) * radius * 0.15 };
+}
+
+function stopShort(from: { x: number; y: number }, toward: { x: number; y: number }, dist: number): { x: number; y: number } {
+  const dx = toward.x - from.x;
+  const dy = toward.y - from.y;
+  const len = Math.hypot(dx, dy) || 1;
+  if (len <= dist) return from;
+  return { x: from.x + (dx / len) * (len - dist), y: from.y + (dy / len) * (len - dist) };
 }
 
 function wrapText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lineH: number): void {

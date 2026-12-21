@@ -9,7 +9,8 @@ import { fullDraft, visibleDraft, editVisible, replaceVisible, changePaste, long
 import { TurnBoundary } from './TurnBoundary';
 import { SketchDialog } from './SketchDialog';
 import { CalloutAnnotatorDialog } from './CalloutAnnotatorDialog';
-import type { ExportBundle } from '../../../../packages/screenshot-callout/src/index.ts';
+import type { AnnotationDocument, ExportBundle } from '../../../../packages/screenshot-callout/src/index.ts';
+import { removeCalloutPrompt, replaceCalloutPrompt } from './calloutPrompt';
 import { CopyFeedbackRegion, CopyFeedbackOutlet } from './CopyFeedback';
 import { ChatFindBar } from './ChatFindBar';
 import { registerClosedText } from './chatFind';
@@ -567,7 +568,8 @@ export function ChatPanel(props: Props) {
   const composingRef = useRef(false); composingRef.current = composing;
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [sketchOpen, setSketchOpen] = useState(false);
-  const [callout, setCallout] = useState<{ src: string; skip: boolean; replaceIndex?: number } | null>(null);
+  const [callout, setCallout] = useState<{ src: string; skip: boolean; replaceIndex?: number; document?: AnnotationDocument } | null>(null);
+  const [calloutMeta, setCalloutMeta] = useState<Array<{ source: string; document: AnnotationDocument; prompt: string } | null>>([]);
   const calloutRequest = useRef<string | null>(null);
   const calloutPicker = useRef<HTMLInputElement>(null);
   // `usage`: the dialog was opened from "이용권 · 사용량" or the access recovery entry, so its usage
@@ -1405,6 +1407,7 @@ export function ChatPanel(props: Props) {
     }, parked ? 'kept' : 'draft')) return false;
     if (!parked) { setDraft(""); setImports([]); setLastImport(null); setImportNote(null); }
     setPendingImages([]);
+    setCalloutMeta([]);
     // The host now owns these files (it moves them into images/), so no discard here.
     setStagedPhotos([]);
     setImgNote(null);
@@ -1560,6 +1563,7 @@ export function ChatPanel(props: Props) {
     if (imageCount.current >= MAX_IMAGES) { setImgNote('이미지는 한 번에 4장까지 보낼 수 있어요.'); return false; }
     imageCount.current++;
     setPendingImages(prev => [...prev, url]);
+    setCalloutMeta(prev => [...prev, null]);
     return true;
   };
   const startCalloutCapture = () => {
@@ -1571,9 +1575,19 @@ export function ChatPanel(props: Props) {
   const applyCallout = (bundle: ExportBundle | null, original: string, replaceIndex?: number) => {
     const dataUrl = bundle?.composite.pngDataUrl ?? original;
     void fitDataUrl(dataUrl).then(url => {
-      if (replaceIndex !== undefined) setPendingImages(prev => prev.map((item, i) => i === replaceIndex ? url : item));
-      else if (!attachPreparedImage(url)) return;
-      if (bundle?.prompt) setDraft(previous => previous.trim() ? `${previous.trim()}\n\n${bundle.prompt}` : bundle.prompt);
+      const previous = replaceIndex !== undefined ? calloutMeta[replaceIndex]?.prompt : undefined;
+      const meta = bundle ? { source: original, document: bundle.document, prompt: bundle.prompt } : null;
+      if (replaceIndex !== undefined) {
+        setPendingImages(prev => prev.map((item, i) => i === replaceIndex ? url : item));
+        setCalloutMeta(prev => prev.map((item, i) => i === replaceIndex ? meta : item));
+      } else if (!attachPreparedImage(url)) return;
+      else if (meta) setCalloutMeta(prev => {
+        const next = [...prev];
+        next[next.length - 1] = meta;
+        return next;
+      });
+      if (bundle?.prompt) setDraft(previousDraft => replaceCalloutPrompt(previousDraft, previous, bundle.prompt));
+      else if (previous) setDraft(previousDraft => removeCalloutPrompt(previousDraft, previous));
       setCallout(null);
     }).catch(() => setImgNote('표시한 화면을 붙이지 못했어요.'));
   };
@@ -1589,6 +1603,7 @@ export function ChatPanel(props: Props) {
         if (imageCount.current >= MAX_IMAGES) throw Object.assign(new Error('count'), { code: 'COUNT' });
         imageCount.current++;
         setPendingImages(prev => [...prev, url]);
+        setCalloutMeta(prev => [...prev, null]);
       }).finally(finish);
     }
   };
@@ -1634,6 +1649,7 @@ export function ChatPanel(props: Props) {
       if (imageCount.current >= MAX_IMAGES) throw Object.assign(new Error('count'), { code: 'COUNT' });
       imageCount.current++;
       setPendingImages(prev => [...prev, url]);
+      setCalloutMeta(prev => [...prev, null]);
     }).finally(finish);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incomingNonce]);
@@ -1835,7 +1851,10 @@ export function ChatPanel(props: Props) {
     const before = pendingImages;
     if (idx < 0 || idx >= before.length) return;
     const after = before.filter((_, i) => i !== idx);
+    const removedPrompt = calloutMeta[idx]?.prompt;
     setPendingImages(after);
+    setCalloutMeta(prev => prev.filter((_, i) => i !== idx));
+    if (removedPrompt) setDraft(previous => removeCalloutPrompt(previous, removedPrompt));
     setImgNote(null);
     // CGP-CHAT-R-029 — the same image back at the same place, while nothing else changed the list.
     offerUndo({
@@ -1959,6 +1978,7 @@ export function ChatPanel(props: Props) {
     if (!sendWhenOnline(() => props.onSend(combined, pendingImages.length > 0 ? pendingImages : undefined), 'draft')) return;
     setDraft("");
     setPendingImages([]);
+    setCalloutMeta([]);
     setImgNote(null);
     setRollExpand(null);
   };
@@ -2844,18 +2864,20 @@ export function ChatPanel(props: Props) {
         {pendingImages.length > 0 && (
           <div className="hps-attachments" aria-label="첨부한 이미지">
             {pendingImages.map((url, i) => (
-              <div key={i} className="hps-attachment">
+              <div key={i} className={calloutAllowed ? "hps-attachment hps-attachment-shot" : "hps-attachment"}>
                 <img src={url} alt={`첨부 이미지 ${i + 1}`} />
-                {calloutAllowed && <button type="button" className="hps-attachment-mark" onClick={() => setCallout({ src: url, skip: false, replaceIndex: i })} aria-label={`첨부 이미지 ${i + 1}에 표시하기`}>표시</button>}
-                <button
-                  type="button"
-                  className="hps-attachment-remove"
-                  onClick={() => removePendingImage(i)}
-                  data-hp-tooltip="이미지 제거"
-                  aria-label="이미지 제거"
-                >
-                  ×
-                </button>
+                <div className="hps-attachment-actions">
+                  {calloutAllowed && <button type="button" className="hps-attachment-mark" onClick={() => setCallout({ src: calloutMeta[i]?.source ?? url, skip: false, replaceIndex: i, document: calloutMeta[i]?.document })} aria-label={`첨부 이미지 ${i + 1}에 표시하기`}>표시</button>}
+                  <button
+                    type="button"
+                    className="hps-attachment-remove"
+                    onClick={() => removePendingImage(i)}
+                    data-hp-tooltip="이미지 제거"
+                    aria-label="이미지 제거"
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -3079,9 +3101,9 @@ export function ChatPanel(props: Props) {
       </AddonScope>
       {sketchOpen && <SketchDialog scope={JSON.stringify([activityId,taskId])} allowed={sketchAllowed} onClose={() => setSketchOpen(false)} onAttach={png => {
         if (!sketchAllowedRef.current || imageCount.current >= MAX_IMAGES) return false;
-        imageCount.current++;setPendingImages(previous => [...previous,png]);setImgNote('그림을 작업 폴더의 assets에 저장하고 붙였어요. 보내기를 누르면 함께 보내요.');return true;
+        imageCount.current++;setPendingImages(previous => [...previous,png]);setCalloutMeta(previous => [...previous, null]);setImgNote('그림을 작업 폴더의 assets에 저장하고 붙였어요. 보내기를 누르면 함께 보내요.');return true;
       }} />}
-      {callout && <CalloutAnnotatorDialog imageSrc={callout.src} allowSkip={callout.skip} onClose={() => setCallout(null)}
+      {callout && <CalloutAnnotatorDialog imageSrc={callout.src} document={callout.document} allowSkip={callout.skip} onClose={() => setCallout(null)}
         onSkip={() => applyCallout(null, callout.src, callout.replaceIndex)}
         onConfirm={bundle => applyCallout(bundle, callout.src, callout.replaceIndex)} />}
       {/* CGP-SHELL-D-028: in the DOM only while the chip has it open (A5 old-profile identity). */}

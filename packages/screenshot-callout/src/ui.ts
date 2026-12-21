@@ -5,19 +5,24 @@ import {
   confirmNote,
   createEditor,
   deleteSelected,
+  editAt,
+  editSelected,
   pointerDown,
   pointerMove,
   pointerUp,
   redo,
+  restoreEditor,
   setTool,
   undo,
 } from "./editor.ts";
+import type { AnnotationDocument } from "./types.ts";
 import { exportAnnotations } from "./export.ts";
 import { fromPx } from "./geometry.ts";
 import type { EditorState, ExportBundle, Tool } from "./types.ts";
 
 export interface AnnotatorOptions {
   imageSrc: string;
+  document?: AnnotationDocument;
   confirmLabel?: string;
   skipLabel?: string;
   onConfirm: (bundle: ExportBundle) => void;
@@ -84,7 +89,11 @@ export function mountAnnotator(root: HTMLElement, options: AnnotatorOptions): An
       button.setAttribute("aria-pressed", button.getAttribute("data-tool") === state.tool ? "true" : "false");
     }
     note.hidden = !state.editingId;
-    if (state.editingId) {
+    editBtn.disabled = !state.selectedId;
+    delBtn.disabled = !state.selectedId;
+    undoBtn.disabled = !state.past.length;
+    redoBtn.disabled = !state.future.length;
+    if (state.editingId && document.activeElement !== note) {
       const item = state.document.items.find((entry) => entry.id === state!.editingId);
       note.value = item?.text ?? "";
       note.focus();
@@ -106,8 +115,13 @@ export function mountAnnotator(root: HTMLElement, options: AnnotatorOptions): An
   }
   const undoBtn = button("실행 취소", () => state && apply(undo(state)));
   const redoBtn = button("다시 실행", () => state && apply(redo(state)));
+  const editBtn = button("수정", () => state && apply(editSelected(state)));
   const delBtn = button("지우기", () => state && apply(deleteSelected(state)));
-  toolbar.append(undoBtn, redoBtn, delBtn);
+  toolbar.append(undoBtn, redoBtn, editBtn, delBtn);
+  const hint = document.createElement("p");
+  hint.className = "hps-callout-hint";
+  hint.textContent = "드래그 이동 · 더블클릭 수정 · Delete 삭제";
+  wrap.append(hint);
 
   const skip = button(options.skipLabel ?? "그냥 첨부", () => options.onSkip?.());
   const copy = button("복사", () => {
@@ -126,7 +140,7 @@ export function mountAnnotator(root: HTMLElement, options: AnnotatorOptions): An
   if (options.onSkip) actions.append(skip);
   actions.append(copy, download, cancel, confirm);
 
-  const local = (event: PointerEvent) => {
+  const local = (event: { clientX: number; clientY: number }) => {
     const box = canvas.getBoundingClientRect();
     return fromPx(event.clientX - box.left, event.clientY - box.top, box.width, box.height);
   };
@@ -142,6 +156,10 @@ export function mountAnnotator(root: HTMLElement, options: AnnotatorOptions): An
   canvas.addEventListener("pointerup", (event) => {
     if (!state) return;
     apply(pointerUp(state, local(event)));
+  });
+  canvas.addEventListener("dblclick", (event) => {
+    if (!state) return;
+    apply(editAt(state, local(event)));
   });
 
   const onKey = (event: KeyboardEvent) => {
@@ -161,6 +179,11 @@ export function mountAnnotator(root: HTMLElement, options: AnnotatorOptions): An
     if (event.key === "Enter" && state.editingId) {
       event.preventDefault();
       apply(confirmNote(state, note.value));
+      return;
+    }
+    if (event.key === "Enter" && state.selectedId && !state.editingId) {
+      event.preventDefault();
+      apply(editSelected(state));
       return;
     }
     if (event.key === "Escape") {
@@ -184,7 +207,7 @@ export function mountAnnotator(root: HTMLElement, options: AnnotatorOptions): An
 
   image.onload = () => {
     if (destroyed) return;
-    state = createEditor(image.naturalWidth, image.naturalHeight);
+    state = options.document ? restoreEditor(options.document) : createEditor(image.naturalWidth, image.naturalHeight);
     paint();
     wrap.focus();
   };
@@ -211,6 +234,8 @@ const CSS = `
 .hps-callout-tools,.hps-callout-actions{display:flex;flex-wrap:wrap;gap:6px}
 .hps-callout-annotator button{min-height:44px;min-width:44px;padding:0 12px;border:1px solid ButtonBorder;background:ButtonFace;color:ButtonText;border-radius:8px}
 .hps-callout-annotator button[aria-pressed="true"]{outline:2px solid Highlight;font-weight:700}
+.hps-callout-annotator button:disabled{opacity:1;color:GrayText;border-color:GrayText;background:Canvas}
+.hps-callout-hint{margin:0;font-size:12px;opacity:.85}
 .hps-callout-stage{overflow:auto;max-height:70vh;background:#111}
 .hps-callout-stage canvas{display:block;max-width:100%;height:auto;touch-action:none;cursor:crosshair}
 .hps-callout-note{min-height:44px;padding:8px;font:inherit}

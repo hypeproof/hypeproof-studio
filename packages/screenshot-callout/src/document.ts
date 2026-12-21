@@ -142,18 +142,8 @@ export function structuredExport(doc: AnnotationDocument): StructuredExport {
 
 export function promptSummary(doc: AnnotationDocument): string {
   if (!doc.items.length) return "";
-  const lines = doc.items.map((item) => {
-    const note = item.text.trim() || "(설명 없음)";
-    const box = itemBBox(item);
-    const region = `${fmt(box.x)},${fmt(box.y)} ${fmt(box.w)}x${fmt(box.h)}`;
-    const kind = item.kind === "callout" ? "말풍선" : item.kind === "box" ? "영역" : "화살표";
-    return `${item.number}. [${kind} ${region}] ${note}`;
-  });
-  return [
-    "[화면 수정 요청]",
-    "첨부한 스크린샷에 번호 표시가 있습니다. 각 번호의 위치와 요청을 보고 화면과 코드를 고쳐 주세요.",
-    ...lines,
-  ].join("\n");
+  const lines = doc.items.map((item) => `${item.number}. ${item.text.trim() || "(설명 없음)"}`);
+  return ["첨부한 스크린샷의 번호 표시대로 수정해 주세요:", ...lines].join("\n");
 }
 
 function toStructured(item: AnnotationItem): StructuredItem {
@@ -193,6 +183,3 @@ function newId(): string {
   return `a${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function fmt(n: number): string {
-  return n.toFixed(2);
-}

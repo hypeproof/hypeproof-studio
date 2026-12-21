@@ -9,6 +9,7 @@ export function exportAnnotations(
 ): ExportBundle {
   return {
     composite: compositeDocument(canvas, image, doc),
+    document: doc,
     payload: structuredExport(doc),
     prompt: promptSummary(doc),
   };

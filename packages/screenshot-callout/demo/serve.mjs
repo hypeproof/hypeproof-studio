@@ -2,9 +2,12 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildDemo } from "./build.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const types = { ".html": "text/html", ".mjs": "text/javascript", ".ts": "text/javascript", ".css": "text/css" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css" };
+
+await buildDemo();
 
 const server = createServer(async (req, res) => {
   const url = req.url === "/" ? "/demo/index.html" : req.url ?? "/";

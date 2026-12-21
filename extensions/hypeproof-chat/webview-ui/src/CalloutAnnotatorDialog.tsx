@@ -7,15 +7,19 @@ import {
   createEditor,
   deleteSelected,
   downloadPng,
+  editAt,
+  editSelected,
   exportAnnotations,
   fromPx,
   pointerDown,
   pointerMove,
   pointerUp,
   redo,
+  restoreEditor,
   setText,
   setTool,
   undo,
+  type AnnotationDocument,
   type EditorState,
   type ExportBundle,
   type Tool,
@@ -39,8 +43,9 @@ export function isAnnotatorUndoShortcut(e: Pick<KeyboardEvent, 'key' | 'code' | 
 }
 
 /** Studio chat adapter over the standalone screenshot-callout core. */
-export function CalloutAnnotatorDialog({ imageSrc, allowSkip, onSkip, onConfirm, onClose }: {
+export function CalloutAnnotatorDialog({ imageSrc, document: initialDocument, allowSkip, onSkip, onConfirm, onClose }: {
   imageSrc: string;
+  document?: AnnotationDocument;
   allowSkip: boolean;
   onSkip: () => void;
   onConfirm: (bundle: ExportBundle) => void;
@@ -58,11 +63,11 @@ export function CalloutAnnotatorDialog({ imageSrc, allowSkip, onSkip, onConfirm,
     const img = new Image();
     img.onload = () => {
       image.current = img;
-      setState(createEditor(img.naturalWidth, img.naturalHeight));
+      setState(initialDocument ? restoreEditor(initialDocument) : createEditor(img.naturalWidth, img.naturalHeight));
       setReady(true);
     };
     img.src = imageSrc;
-  }, [imageSrc]);
+  }, [imageSrc, initialDocument]);
 
   useLayoutEffect(() => {
     if (!state || !image.current || !canvas.current) return;
@@ -100,6 +105,7 @@ export function CalloutAnnotatorDialog({ imageSrc, allowSkip, onSkip, onConfirm,
       const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (mod && event.key === 'Enter') { event.preventDefault(); confirm(); return; }
       if (event.key === 'Enter' && state.editingId) { event.preventDefault(); setState(confirmNote(state, note)); return; }
+      if (event.key === 'Enter' && state.selectedId && !state.editingId) { event.preventDefault(); setState(editSelected(state)); return; }
       if (event.key === 'Escape') {
         event.preventDefault();
         if (state.editingId) setState(cancelNote(state));
@@ -113,18 +119,21 @@ export function CalloutAnnotatorDialog({ imageSrc, allowSkip, onSkip, onConfirm,
     }}
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <h2 id={title}>스크린샷에 표시하기</h2>
-    <p>누르거나 끌어서 번호 말풍선, 영역, 화살표를 넣고, 어디를 어떻게 바꿀지 적어 주세요.</p>
+    <p className="hps-callout-lead">누르거나 끌어서 번호 표시를 넣고, 어디를 어떻게 바꿀지 적어 주세요.</p>
     <div className="hps-callout-tools" role="toolbar" aria-label="표시 도구">
       {TOOLS.map(tool => <button key={tool.id} type="button" aria-pressed={state?.tool === tool.id} disabled={!ready}
         onClick={() => state && setState(setTool(state, tool.id))}>{tool.label}</button>)}
       <button type="button" disabled={!state?.past.length} onClick={() => state && setState(undo(state))}>실행 취소</button>
       <button type="button" disabled={!state?.future.length} onClick={() => state && setState(redo(state))}>다시 실행</button>
+      <button type="button" disabled={!state?.selectedId} onClick={() => state && setState(editSelected(state))}>수정</button>
       <button type="button" disabled={!state?.selectedId} onClick={() => state && setState(deleteSelected(state))}>지우기</button>
     </div>
+    <p className="hps-callout-hint">드래그 이동 · 더블클릭 수정 · Delete 삭제</p>
     <canvas ref={canvas} className="hps-callout-canvas" tabIndex={0} aria-label="표시할 스크린샷"
       onPointerDown={event => { if (!state || event.button !== 0) return; event.currentTarget.setPointerCapture(event.pointerId); setState(pointerDown(state, local(event))); }}
       onPointerMove={event => { if (!state?.draft) return; setState(pointerMove(state, local(event))); }}
-      onPointerUp={event => { if (!state) return; setState(pointerUp(state, local(event))); }} />
+      onPointerUp={event => { if (!state) return; setState(pointerUp(state, local(event))); }}
+      onDoubleClick={event => { if (!state) return; setState(editAt(state, local(event))); }} />
     {state?.editingId && <label className="hps-callout-note" htmlFor={noteId}>수정 요청
       <input id={noteId} value={note} maxLength={200} placeholder="여기를 이렇게 바꿔줘" aria-label="수정 요청"
         onChange={event => setNote(event.target.value)}

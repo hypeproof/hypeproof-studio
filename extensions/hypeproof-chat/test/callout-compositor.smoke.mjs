@@ -52,7 +52,8 @@ try {
   assert.match(bundle.png, /^data:image\/png;base64,/);
   assert.ok(bundle.bytes > 100);
   assert.equal(bundle.payload.items[0].number, 1);
-  assert.match(bundle.prompt, /버튼을 크게/);
+  assert.equal(bundle.prompt, "첨부한 스크린샷의 번호 표시대로 수정해 주세요:\n1. 버튼을 크게");
+  assert.doesNotMatch(bundle.prompt, /0\.\d+/);
   if (evidence) writeFileSync(`${evidence}/composited-callout.png`, Buffer.from(bundle.png.split(",")[1], "base64"));
   console.log("PASS compositor: native-size PNG, numbered payload, Korean prompt");
 } finally {

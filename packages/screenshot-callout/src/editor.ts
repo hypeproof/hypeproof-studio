@@ -3,8 +3,12 @@ import { point, rectFromPoints } from "./geometry.ts";
 import type { AnnotationDocument, Draft, EditorState, Point, Tool } from "./types.ts";
 
 export function createEditor(imageWidth: number, imageHeight: number): EditorState {
+  return restoreEditor(emptyDocument(imageWidth, imageHeight));
+}
+
+export function restoreEditor(document: AnnotationDocument): EditorState {
   return {
-    document: emptyDocument(imageWidth, imageHeight),
+    document,
     tool: "callout",
     selectedId: null,
     draft: null,
@@ -21,11 +25,11 @@ export function setTool(state: EditorState, tool: Tool): EditorState {
 export function pointerDown(state: EditorState, p: Point): EditorState {
   const at = point(p.x, p.y);
   if (state.editingId) return state;
-  if (state.tool === "select") {
-    const hit = hitTest(state.document, at);
-    if (!hit) return { ...state, selectedId: null };
+  const hit = hitTest(state.document, at);
+  if (hit) {
     return { ...state, selectedId: hit.id, draft: { kind: "move", id: hit.id, origin: at, current: at, before: state.document } };
   }
+  if (state.tool === "select") return { ...state, selectedId: null };
   if (state.tool === "callout") {
     return commit(state, addCallout(state.document, at), (doc) => doc.items.at(-1)?.id ?? null, true);
   }
@@ -74,7 +78,7 @@ export function pointerUp(state: EditorState, p: Point): EditorState {
 export function confirmNote(state: EditorState, text: string): EditorState {
   if (!state.editingId) return state;
   const next = setText(state.document, state.editingId, text);
-  return { ...commit(state, next, () => state.editingId, false), editingId: null, tool: "select" };
+  return { ...commit(state, next, () => state.editingId, false), editingId: null };
 }
 
 export function cancelNote(state: EditorState): EditorState {
@@ -88,7 +92,17 @@ export function cancelNote(state: EditorState): EditorState {
 
 export function editSelected(state: EditorState): EditorState {
   if (!state.selectedId) return state;
-  return { ...state, editingId: state.selectedId };
+  return beginEdit(state, state.selectedId);
+}
+
+export function beginEdit(state: EditorState, id: string): EditorState {
+  if (!state.document.items.some((item) => item.id === id)) return state;
+  return { ...state, selectedId: id, editingId: id, draft: null };
+}
+
+export function editAt(state: EditorState, p: Point): EditorState {
+  const hit = hitTest(state.document, point(p.x, p.y));
+  return hit ? beginEdit(state, hit.id) : state;
 }
 
 export function deleteSelected(state: EditorState): EditorState {
@@ -149,7 +163,7 @@ function commit(
     selectedId,
     draft: null,
     editingId: openNote ? selectedId : null,
-    tool: openNote ? "select" : state.tool,
+    tool: state.tool,
   };
 }
 

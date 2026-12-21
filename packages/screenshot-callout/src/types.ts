@@ -89,6 +89,7 @@ export interface CompositeResult {
 
 export interface ExportBundle {
   readonly composite: CompositeResult;
+  readonly document: AnnotationDocument;
   readonly payload: StructuredExport;
   readonly prompt: string;
 }
