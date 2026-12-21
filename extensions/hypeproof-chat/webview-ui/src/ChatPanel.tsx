@@ -617,6 +617,25 @@ export function ChatPanel(props: Props) {
   });
   useEffect(()=>{try{if(stagedPhotos.length)sessionStorage.setItem(photoMetadataKey,JSON.stringify(stagedPhotos.map(({id,name})=>({id,name}))));else sessionStorage.removeItem(photoMetadataKey);}catch{/* metadata only; no image bytes retained */}},[photoMetadataKey,stagedPhotos]);
   const discardedPhotos = useRef(new Set<string>());
+  const nativePhotoReceipts = useRef(new Map<string, string>());
+  const photoChipNodes = useRef(new Map<string, HTMLDivElement>());
+  useEffect(() => {
+    if (!nativePhotoReceipts.current.size) return;
+    const acknowledgeVisiblePhotos = () => {
+      if (document.visibilityState === 'hidden') return;
+      for (const photo of stagedPhotos) {
+        const deliveryId = nativePhotoReceipts.current.get(photo.id);
+        const node = photoChipNodes.current.get(photo.id);
+        if (!deliveryId || !photo.ready || photo.error || !node?.isConnected || !node.getClientRects().length) continue;
+        nativePhotoReceipts.current.delete(photo.id);
+        postToHost({ type: 'nativePhotoVisible', stageId: photo.id, deliveryId });
+      }
+    };
+    // A host message only schedules React state. Acknowledge after the chip's DOM commit.
+    const frame = requestAnimationFrame(acknowledgeVisiblePhotos);
+    document.addEventListener('visibilitychange', acknowledgeVisiblePhotos);
+    return () => { cancelAnimationFrame(frame); document.removeEventListener('visibilitychange', acknowledgeVisiblePhotos); };
+  }, [stagedPhotos]);
   // #416 — the ONE message parked while a turn is running (null = none).
   const [queued, setQueued] = useState<string | null>(separateQueue ? saved?.queued ?? null : null);
   const [frozen, setFrozen] = useState(false);
@@ -825,6 +844,7 @@ export function ChatPanel(props: Props) {
     if (msg.type !== "imageStagedByHost") return;
     const { stageId, name, dataUrl } = msg;
     if (discardedPhotos.current.has(stageId)) return;
+    if (msg.deliveryId) nativePhotoReceipts.current.set(stageId, msg.deliveryId);
     // A sibling acknowledgement does not resolve a refused photo. New attachment attempts clear the note.
     // CGP-KNOW-D-020: the refused photo itself now staged clears its own note (idempotent, so safe in an updater).
     setStagedPhotos((prev) => { const old = prev.find((p) => p.id === stageId); if (old?.error) setImgNote((n) => n === old.error ? null : n); return prev; });
@@ -2778,7 +2798,8 @@ export function ChatPanel(props: Props) {
           <>
             <div className="hps-attachments" aria-label="첨부한 사진">
               {stagedPhotos.map((p) => (
-                <div key={p.id} className="hps-attachment hps-attachment-file" data-hp-tooltip={p.name}>
+                <div key={p.id} className="hps-attachment hps-attachment-file" data-hp-tooltip={p.name}
+                  ref={node => { if (node) photoChipNodes.current.set(p.id, node); else photoChipNodes.current.delete(p.id); }}>
                   {p.thumb ? <img src={p.thumb} alt={p.name} /> : <span className="hps-attachment-name">{p.ready || p.error ? p.name : "준비 중…"}</span>}
                   {p.error && <div className="hps-photo-failure"><AttachmentFailureBadge reason={p.error}/><p>{p.error}</p><button type="button" onClick={() => { const file = photoSources.current.get(p.id); if (file && !p.repick) stagePhoto(p.id, file); else postToHost({type:'repickAttachment',id:p.id,name:p.name}); }}>{p.repick ? '이 파일 다시 선택' : '이 파일만 다시 시도'}</button></div>}
                   <button

@@ -6807,18 +6807,33 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // Keep native attachments until send/discard, including when the only chat is closed.
   private nativePhotos?: Map<string, {
     message: Extract<HostMessage, { type: 'imageStagedByHost' }>;
-    staging: ImageStaging; scope: string; root: string | undefined; file: string; retryId?: string;
+    staging: ImageStaging; scope: string; root: string | undefined; file: string; retryId?: string; deliveryId?: string;
   }>;
-  private async deliverNativePhoto(stageId: string): Promise<boolean> {
+  private currentNativePhoto(stageId: string) {
     const photo = this.nativePhotos?.get(stageId);
+    if (!photo) return;
+    if (this.imageStaging !== photo.staging || !photo.staging.has(stageId)
+      || photo.scope !== this.turnRequestScope() || photo.root !== this.resolveCoachCwd() || !this.isImageFilesEnabled()
+      || (photo.retryId && !this.failedAttachmentReads.has(photo.retryId))) {
+      this.nativePhotos?.delete(stageId);
+      return;
+    }
+    return photo;
+  }
+  private async deliverNativePhoto(stageId: string): Promise<boolean> {
+    const photo = this.currentNativePhoto(stageId);
     if (!photo) return false;
-    const current = () => this.imageStaging === photo.staging && photo.staging.has(stageId)
-      && photo.scope === this.turnRequestScope() && photo.root === this.resolveCoachCwd() && this.isImageFilesEnabled()
-      && (!photo.retryId || this.failedAttachmentReads.has(photo.retryId));
-    if (!current()) { this.nativePhotos?.delete(stageId); return false; }
-    // post can return undefined (no webview), false (disposed), or reject during disposal.
-    const delivered = await this.post(photo.message).catch(() => false);
-    if (!delivered || !current()) return false;
+    // Transport acceptance is not evidence that React has displayed the attachment.
+    // Each replay gets its own receipt so an older webview cannot complete it.
+    const deliveryId = photo.deliveryId = randomId();
+    const sent = await this.post({ ...photo.message, deliveryId }).catch(() => false);
+    if (!sent && photo.deliveryId === deliveryId) photo.deliveryId = undefined;
+    return !!sent;
+  }
+  private async nativePhotoVisible(stageId: string, deliveryId: string): Promise<void> {
+    const photo = this.currentNativePhoto(stageId);
+    if (!photo || !deliveryId || photo.deliveryId !== deliveryId) return;
+    photo.deliveryId = undefined;
     if (photo.retryId) {
       this.failedAttachmentReads.delete(photo.retryId);
       void this.post({ type: 'attachmentFailureResolved', id: photo.retryId });
@@ -6827,7 +6842,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const attached = this.editorPhotoCompletions?.get(photo.file);
     this.editorPhotoCompletions?.delete(photo.file);
     try { await attached?.(); } catch { /* focus/close failure does not undo attachment */ }
-    return true;
   }
   async stageImageFromFile(fsPath: string, attached?: () => Promise<void>): Promise<boolean> {
     if (attached) (this.editorPhotoCompletions ??= new Map()).set(fsPath, attached);
@@ -9838,6 +9852,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         const result = this.prepareAttachments(msg.files, msg.sketch === true);
         await this.post({type:"attachmentsPrepared",requestId:msg.requestId,failures:result.failures}); return;
       }
+      case "nativePhotoVisible":
+        await this.nativePhotoVisible(msg.stageId, msg.deliveryId);
+        return;
       case "webPhotoResult":
         this.webPhotoRequests?.get(msg.requestId)?.(msg.base64);
         return;

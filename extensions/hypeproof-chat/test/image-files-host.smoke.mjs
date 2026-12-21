@@ -45,8 +45,11 @@ test('test_tc_1051_editor_open_event_attaches_actual_file_closes_only_A_after_su
   // B becomes active and the old A object becomes stale while the read is pending.
   const newA={input:{uri:a}};f.vscode.window.tabGroups.all=[{tabs:[tabB,newA]}];
   assert.deepEqual(closed,[]);readResolve();await retry;
-  assert.deepEqual(closed,[newA]);
   const staged=f.posts.findLast(m=>m.type==='imageStagedByHost');assert.ok(staged,'real host attachment reaches chat');
+  assert.deepEqual(closed,[],'accepted transport alone does not close a tab');
+  await f.handle({type:'nativePhotoVisible',stageId:staged.stageId,deliveryId:staged.deliveryId});
+  await f.handle({type:'nativePhotoVisible',stageId:staged.stageId,deliveryId:staged.deliveryId});
+  assert.deepEqual(closed,[newA],'duplicate display receipts close only once');
   await send(f,'사진을 사용해 주세요',[staged.stageId]);
   assert.deepEqual(fs.readFileSync(path.join(root,'images/front.jpg')),original);
   const before=f.posts.length;await onOpen({opened:[{input:{uri:f.vscode.Uri.file(path.join(root,'images/front.jpg'))}},tabB]});
@@ -57,6 +60,9 @@ test('test_tc_1051_editor_open_event_attaches_actual_file_closes_only_A_after_su
   assert.equal(closed.length,1,'failed reopen never closes A');
   fs.writeFileSync(a.fsPath,original);
   await f.handle({type:'retryAttachment',id:failed});
+  assert.deepEqual(closed,[newA],'retry transport still awaits display');
+  const retried=f.posts.findLast(m=>m.type==='imageStagedByHost');
+  await f.handle({type:'nativePhotoVisible',stageId:retried.stageId,deliveryId:retried.deliveryId});
   assert.deepEqual(closed,[newA,newA]);
   assert.ok(f.posts.some(m=>m.type==='attachmentFailureResolved'&&m.id===failed));
  }finally{f?.dispose();fs.rmSync(root,{recursive:true,force:true});fs.rmSync(outside,{recursive:true,force:true})}
@@ -186,8 +192,13 @@ test('test_tc_1094_disposed_webview_delivery_keeps_editor_photo_until_ready_and_
    if(next==='scope')f.h.turnRequestScope=()=> 'another-activity';
    if(next==='workspace')f.h.resolveCoachCwd=()=>outside;
    refuse=false;await f.handle({type:'ready'});
+   assert.deepEqual(closed,[],'ready transport is not display confirmation');
+   await f.handle({type:'nativePhotoVisible',stageId:staged.stageId,deliveryId:staged.deliveryId});
+   assert.deepEqual(closed,[],'receipt from a disposed or stale delivery cannot close the tab');
    if(next==='ready'){
-    assert.deepEqual(closed,[tab]);assert.equal(received.length,1);
+    assert.equal(received.length,1);
+    await f.handle({type:'nativePhotoVisible',stageId:received[0].stageId,deliveryId:received[0].deliveryId});
+    assert.deepEqual(closed,[tab]);
     await send(f,'사진을 넣어 주세요',[received[0].stageId]);
     assert.deepEqual(fs.readFileSync(path.join(root,'images/front.jpg')),original);
     assert.ok(JSON.stringify(f.requests).includes('images/front.jpg'));

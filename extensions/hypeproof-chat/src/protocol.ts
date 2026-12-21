@@ -852,6 +852,8 @@ export type WebviewMessage = (
   /** D-028 — a photo dropped or pasted into the chat, kept in the host's staging folder until sent. */
   | { type: "prepareAttachments"; requestId: string; sketch?: boolean; files: Array<{ id: string; stageId?: string; dataUrl?: string }> }
   | { type: "webPhotoResult"; requestId: string; base64?: string }
+  /** The native photo chip has been rendered in the receiving chat. */
+  | { type: "nativePhotoVisible"; stageId: string; deliveryId: string }
   | { type: "stageImage"; stageId: string; name: string; mime: string; base64: string }
   /** D-028 — the participant removed a staged photo before sending; the host deletes it. */
   | { type: "discardStagedImage"; stageId: string }
@@ -1116,7 +1118,7 @@ export type HostMessage = (
   /** Decode/rotate/resize locally; the host accepts a smaller WebP only before its deadline. */
   | { type: "convertWebPhoto"; requestId: string; name: string; dataUrl: string }
   /** D-028 — a photo dropped from Finder (it opened as a tab) is staged; draw its chip. `dataUrl` only for a drawable photo up to 8 MB. */
-  | {type:'imageStagedByHost';stageId:string;name:string;dataUrl?:string}
+  | {type:'imageStagedByHost';stageId:string;name:string;dataUrl?:string;deliveryId?:string}
   /** D-028 — the photos of the message just sent were saved; `note` is the `[첨부한 사진]` list. */
   | {type:'attachedImagesSaved';note:string}
   | {type:'activityFreeze';frozen:boolean;nonce?:string}

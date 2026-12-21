@@ -29,7 +29,7 @@ function assert420(b){
   at+=2+len;
  }throw Error('JPEG SOF absent');
 }
-async function screen(input={image_files:true,image_paste:false},{lifecycle=false,clock,deliveryDelay=0}={}){
+async function screen(input={image_files:true,image_paste:false},{lifecycle=false,clock,deliveryDelay=0,holdPhotos=false}={}){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'photo-browser-')),queue=[],pending=new Set(),errors=[];
  const bin=findChromium();assert.ok(bin,'Chromium required');const b=await launch(bin);
  b.onEvent(({method,params})=>{
@@ -38,10 +38,12 @@ async function screen(input={image_files:true,image_paste:false},{lifecycle=fals
  const server=createServer((_req,res)=>{res.setHeader('content-type','text/html; charset=utf-8');res.end(html)});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const origin=`http://127.0.0.1:${server.address().port}`;
- let mounted=true;
+ let mounted=true,holdPhotoDelivery=holdPhotos;const heldPhotos=[];
  const f=photoHost(root,{input,clock,onPost:async m=>{
   if(!lifecycle){queue.push(m);return true;}
   if(!mounted)return false;
+  // VS Code accepts the message immediately; the receiving webview may process it much later.
+  if(holdPhotoDelivery&&m.type==='imageStagedByHost'){heldPhotos.push(m);return true;}
   if(deliveryDelay&&m.type==='imageStagedByHost')await new Promise(resolve=>setTimeout(resolve,deliveryDelay));
   if(!mounted)return false;
   await b.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(m)}}))`);
@@ -50,10 +52,17 @@ async function screen(input={image_files:true,image_paste:false},{lifecycle=fals
  const receiver=f.h.editorChat;
  try {
  const emit=m=>b.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(m)}}))`);
+ const releasePhotos=async()=>{
+  holdPhotoDelivery=false;
+  while(heldPhotos.length){
+   if(deliveryDelay)await new Promise(resolve=>setTimeout(resolve,deliveryDelay));
+   await emit(heldPhotos.shift());
+  }
+ };
  const pump=async()=>{
   if(errors.length)throw errors[0];
   if(!mounted)return;
-  for(const m of await b.evaluate('__posts.splice(0)'))if(['stageImage','webPhotoResult','prepareAttachments','sendMessage','discardStagedImage',...(lifecycle?['ready','retryAttachment','discardAttachmentFailure']:[])].includes(m.type)){
+  for(const m of await b.evaluate('__posts.splice(0)'))if(['stageImage','webPhotoResult','nativePhotoVisible','prepareAttachments','sendMessage','discardStagedImage',...(lifecycle?['ready','retryAttachment','discardAttachmentFailure']:[])].includes(m.type)){
    const p=f.handle(m);pending.add(p);p.catch(e=>errors.push(e)).finally(()=>pending.delete(p));
   }
   while(queue.length)await emit(queue.shift());
@@ -122,7 +131,7 @@ async function screen(input={image_files:true,image_paste:false},{lifecycle=fals
   await until(()=>b.evaluate(`!!document.querySelector('.hps-input textarea')`),'reopened composer');
  };
  if(lifecycle)f.vscode.commands.executeCommand=async command=>{assert.equal(command,'hypeproof-chat.panel.focus');await openChat()};
- return {root,b,f,run,add,submit,clickSend,until,pump,closeChat,openChat,async close(){await Promise.allSettled([...pending]);f.dispose();await b.close();await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true})}};
+ return {root,b,f,run,add,submit,clickSend,until,pump,closeChat,openChat,heldPhotos,releasePhotos,async close(){await Promise.allSettled([...pending]);f.dispose();await b.close();await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true})}};
  } catch(error) {f.dispose();await b.close();await new Promise(r=>server.close(r));fs.rmSync(root,{recursive:true,force:true});throw error;}
 }
 
@@ -306,25 +315,34 @@ test('test_tc_1080_keyboard_clipboard_under_limit_saves_smaller_1600_webp_and_vi
 
 // A real Chromium App receiver plus the VS Code editor event boundary. No host post override.
 async function editorLifecycle({missing=false,deliveryDelay=0,readDelay=0}={}){
- const clock=manualClock(),s=await screen(undefined,{lifecycle:true,clock,deliveryDelay});
+ const clock=manualClock(),s=await screen(undefined,{lifecycle:true,clock,deliveryDelay,holdPhotos:true});
  if(readDelay){const read=s.f.vscode.workspace.fs.readFile;s.f.vscode.workspace.fs.readFile=async uri=>{await new Promise(resolve=>setTimeout(resolve,readDelay));return read(uri)};}
  const outside=fs.mkdtempSync(path.join(os.tmpdir(),'photo-editor-lifecycle-'));
  const raw=await s.run(`makePhoto('external','외관.jpg',800,600)`),bytes=Buffer.from(raw.split(',')[1],'base64');
  const file=path.join(outside,'외관.jpg');if(!missing)fs.writeFileSync(file,bytes);
  const a={input:{uri:s.f.vscode.Uri.file(file)}},tabB={input:{uri:s.f.vscode.Uri.file(path.join(s.root,'B.txt'))}};
- const closed=[],closeEvidence=[];let opened;
+ const closed=[],closeEvidence=[],notices=[];let opened;
+ for(const name of ['showInformationMessage','showWarningMessage','showErrorMessage'])s.f.vscode.window[name]=async(...args)=>{notices.push({name,args})};
  const chipCount=()=>s.b.evaluate(`document.querySelectorAll('[aria-label="첨부한 사진"] .hps-attachment-file').length`);
  s.f.vscode.window.tabGroups={all:[{tabs:[a,tabB]}],onDidChangeTabs:fn=>{opened=fn;return{dispose(){}}},close:async tabs=>{
-  // Record the actual screen *before* a close. Assertions outside this callback cannot be swallowed by the host.
-  let chips=0;for(let i=0;i<100;i++){chips=await chipCount();if(chips)break;await pause()}
-  closeEvidence.push(chips);closed.push(...tabs);
+  // Record entry immediately. Never wait for the attachment to appear inside the close mock.
+  const chipsAtEntry=chipCount();closed.push(...tabs);
+  closeEvidence.push(await chipsAtEntry);
   s.f.vscode.window.tabGroups.all[0].tabs=s.f.vscode.window.tabGroups.all[0].tabs.filter(t=>!tabs.includes(t));return true;
  }};
  const {registerEditorPhotoDrop}=await import('../src/editorPhotoDrop.ts');registerEditorPhotoDrop(s.f.vscode,s.f.h);
  const drop=()=>opened({opened:[a]});
+ const beforeDisplay=async()=>{
+  await s.until(()=>s.heldPhotos.length>0,'host accepted attachment while screen processing is held');
+  assert.equal(await chipCount(),0,'receiving chat has not displayed the accepted attachment');
+  assert.deepEqual(closed,[],'transport acceptance must not request a photo tab close');
+  assert.deepEqual(closeEvidence,[],'close callback has not been entered');
+  assert.deepEqual(notices,[],'editor drop emits no extension notice');
+ };
  const verify=async()=>{
-  await s.until(async()=>closed.length===1&&await chipCount()===1,'photo restored before editor close');
+  await s.until(async()=>closed.length===1&&closeEvidence.length===1&&await chipCount()===1,'photo restored before editor close');
   assert.deepEqual(closeEvidence,[1],'a visible attachment precedes the photo tab close');
+  assert.deepEqual(notices,[],'successful delivery emits no extension notice');
   assert.deepEqual(s.f.vscode.window.tabGroups.all[0].tabs,[tabB],'document B stays open');
   const note=await s.submit(),rel=note.split('\n- ')[1];assert.match(rel,/^images\/외관\.(jpg|webp)$/);
   assert.deepEqual(fs.readdirSync(path.join(s.root,'images')),[path.basename(rel)],'exactly one restored photo is saved');
@@ -334,10 +352,12 @@ async function editorLifecycle({missing=false,deliveryDelay=0,readDelay=0}={}){
   await s.closeChat();await s.openChat();await s.pump();assert.equal(await chipCount(),0,'sent attachments never resurrect');
   return rel;
  };
- return {...s,clock,file,bytes,a,tabB,closed,closeEvidence,chipCount,drop,verify,async close(){await s.close();fs.rmSync(outside,{recursive:true,force:true})}};
+ return {...s,clock,file,bytes,a,tabB,closed,closeEvidence,chipCount,drop,beforeDisplay,verify,async close(){await s.close();fs.rmSync(outside,{recursive:true,force:true})}};
 }
 
 // Scenario review:43627:REQ-1067:1
+// Scenario review:46738:REQ-1121:1
+// Scenario review:46738:TC-1165:1
 // TC-1165
 test('test_tc_1094_closed_chat_editor_drop_reopens_with_visible_attachment_before_tab_close',{timeout:90000},async()=>{
  const s=await editorLifecycle({readDelay:500,deliveryDelay:500});
@@ -346,12 +366,14 @@ test('test_tc_1094_closed_chat_editor_drop_reopens_with_visible_attachment_befor
   const dropping=s.drop();await tickUntil(()=>s.f.h.webPhotoRequests?.size===1);
   assert.deepEqual(s.closed,[],'no receiving chat means no close');
   s.clock.advance(15000);await dropping;
+  await s.beforeDisplay();await s.releasePhotos();
   assert.equal(await s.verify(),'images/외관.jpg','no decoder reply preserves the original');
   assert.deepEqual(s.closed,[s.a]);
  }finally{await s.close()}
 });
 
 // Scenario review:43627:REQ-1067:2
+// Scenario review:46738:REQ-1121:2
 test('test_tc_1094_close_only_chat_during_external_photo_conversion_restores_before_closing_current_tab',{timeout:90000},async()=>{
  const s=await editorLifecycle();
  try{
@@ -362,11 +384,13 @@ test('test_tc_1094_close_only_chat_during_external_photo_conversion_restores_bef
   await s.closeChat();
   const replacement={input:{uri:s.a.input.uri}};s.f.vscode.window.tabGroups.all=[{tabs:[s.tabB,replacement]}];
   assert.deepEqual(s.closed,[]);s.clock.advance(15000);await dropping;
+  await s.beforeDisplay();await s.releasePhotos();
   await s.verify();assert.deepEqual(s.closed,[replacement],'resolve A-prime by URI; never close stale A or B');
  }finally{await s.close()}
 });
 
 // Scenario review:43627:REQ-1067:3
+// Scenario review:46738:REQ-1121:3
 test('test_tc_1094_retry_click_then_chat_close_during_read_retains_photo_and_failure_until_delivery',{timeout:90000},async()=>{
  const s=await editorLifecycle({missing:true});
  try{
@@ -380,6 +404,8 @@ test('test_tc_1094_retry_click_then_chat_close_during_read_retains_photo_and_fai
   releaseRead();await tickUntil(()=>s.f.h.webPhotoRequests?.size===1);
   assert.ok(s.f.h.failedAttachmentReads.has(failed));assert.deepEqual(s.closed,[]);
   s.clock.advance(15000);
+  await s.beforeDisplay();assert.ok(s.f.h.failedAttachmentReads.has(failed),'retry remains pending until visible');
+  await s.releasePhotos();
   await s.until(()=>s.f.posts.some(m=>m.type==='attachmentFailureResolved'&&m.id===failed),'retry delivered');
   assert.equal(s.f.h.failedAttachmentReads.has(failed),false);
   await s.until(()=>s.b.evaluate(`document.querySelectorAll('[data-testid="attachment-failure"]').length===0`),'retry failure removed from the screen');
@@ -388,6 +414,7 @@ test('test_tc_1094_retry_click_then_chat_close_during_read_retains_photo_and_fai
 });
 
 // Scenario review:43627:REQ-1067:4
+// Scenario review:46738:REQ-1121:4
 // TC-1170
 test('test_tc_1094_ready_replays_completed_photo_once_and_normal_send_saves_its_visible_path',{timeout:90000},async()=>{
  const s=await editorLifecycle({readDelay:500,deliveryDelay:500});
@@ -397,7 +424,9 @@ test('test_tc_1094_ready_replays_completed_photo_once_and_normal_send_saves_its_
   const dropping=s.drop();await tickUntil(()=>s.f.h.webPhotoRequests?.size===1);s.clock.advance(15000);await dropping;
   assert.ok(focusRequests>0);assert.deepEqual(s.closed,[],'completed without a receiver is not a successful delivery');
   assert.equal(s.f.posts.some(m=>m.type==='imageStagedByHost'),false,'real post has no target');
-  await s.openChat();await s.until(()=>s.chipCount().then(n=>n===1),'ready restores retained photo');
+  await s.openChat();await s.beforeDisplay();
+  await s.f.handle({type:'ready'});await s.beforeDisplay();
+  await s.releasePhotos();await s.until(()=>s.chipCount().then(n=>n===1),'ready restores retained photo');
   await s.f.handle({type:'ready'});await s.pump();assert.equal(await s.chipCount(),1,'duplicate ready is idempotent');
   await s.verify();assert.deepEqual(s.closed,[s.a]);
  }finally{await s.close()}
