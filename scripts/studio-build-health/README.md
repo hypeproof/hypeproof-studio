@@ -19,3 +19,23 @@ The extension patcher uses the helper on platforms where it has been built
 and otherwise keeps its Node path. Both paths enforce an unambiguous source
 shape, a positive safe integer and repeatable application. A changed pinned
 limit requires pristine upstream input. No build or install runs on import.
+
+## S4 session readiness
+
+The existing canary script uses the release binary's `wait-profile` subcommand
+when its inputs are current. On a fresh checkout it uses `readiness.py` with
+the existing Python and curl prerequisites. Both paths pass the profile header
+to curl on stdin. They share one 20-second monotonic budget for readiness,
+including the one-second pauses. Each probe gets up to five seconds or the
+time left, whichever is shorter. Only a completed HTTP 200 before the deadline
+starts the SDK test. The shell owns opening and closing the session.
+
+Run the offline checks after building the helper above.
+
+```sh
+python3 -B scripts/studio-build-health/test_readiness.py -v
+```
+
+The tests use temporary scripts and a synthetic issuer. Each slow scenario
+takes about 20 seconds. The native case is skipped until the helper is built.
+These checks don't exercise the live service or the SDK itself.

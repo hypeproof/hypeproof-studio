@@ -1,4 +1,5 @@
 //! Build checkout ownership, extension stream patching and macOS process state.
+mod readiness;
 use serde_json::Value;
 use std::{env, fs, io, path::Path, process::ExitCode};
 
@@ -131,6 +132,10 @@ fn run() -> io::Result<u8> {
             println!("{}", ended(pid)?);
             Ok(0)
         }
+        Some("wait-profile") => readiness::run(
+            args.next()
+                .ok_or_else(|| io::Error::other("profile URL required"))?,
+        ),
         Some("patch") => {
             let target = args
                 .next()
