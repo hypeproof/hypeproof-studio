@@ -37,10 +37,10 @@ fn relevant(root: &Path, event: &Event) -> bool {
         })
 }
 
-fn observe(root: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+fn subscribe(root: &Path) -> notify::Result<(RecommendedWatcher, mpsc::Receiver<()>)> {
     use RecursiveMode::*;
     let (tx, rx) = mpsc::sync_channel(1);
-    let filter = root.clone();
+    let filter = root.to_path_buf();
     let mut watcher = RecommendedWatcher::new(
         move |event: notify::Result<Event>| {
             match event {
@@ -53,10 +53,23 @@ fn observe(root: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         },
         Config::default().with_follow_symlinks(false),
     )?;
-    for dir in [&root, &root.join("webview-ui")] {
+    for dir in [root, &root.join("webview-ui")] {
         watcher.watch(dir, NonRecursive)?;
         watcher.watch(&dir.join("src"), Recursive)?;
     }
+    Ok((watcher, rx))
+}
+
+fn observe(root: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    let (_watcher, rx) = match subscribe(&root) {
+        Ok(pair) => pair,
+        #[cfg(target_os = "linux")]
+        Err(e) if polling::capacity(&e) => {
+            eprintln!("File watch capacity reached. Using Rust metadata scans.");
+            return Ok(polling::run(&root)?);
+        }
+        Err(e) => return Err(e.into()),
+    };
     let mut out = io::stdout().lock();
     writeln!(out, "ready")?;
     out.flush()?;
@@ -87,6 +100,127 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(0);
     });
     observe(root)
+}
+
+// Linux shares the inotify instance quota across a user's processes. On
+// exhaustion, take one metadata snapshot per second in this process. Do not
+// retry subscriptions or wake the launcher for unchanged trees.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod polling {
+    use super::*;
+    use std::{collections::BTreeMap, fs, os::unix::fs::MetadataExt};
+
+    pub fn capacity(err: &notify::Error) -> bool {
+        match &err.kind {
+            notify::ErrorKind::MaxFilesWatch => true,
+            // Linux ENFILE, EMFILE (includes inotify_init quota), ENOSPC.
+            notify::ErrorKind::Io(e) => matches!(e.raw_os_error(), Some(23 | 24 | 28)),
+            _ => false,
+        }
+    }
+
+    type Snapshot = BTreeMap<PathBuf, (u64, u64, i64, i64)>;
+    pub fn snapshot(root: &Path) -> io::Result<Snapshot> {
+        let mut files = Snapshot::new();
+        let mut pending: Vec<_> = [
+            "src",
+            "webview-ui/src",
+            "package.json",
+            "webview-ui/package.json",
+            "webview-ui/vite.config.ts",
+        ]
+        .iter()
+        .map(|p| root.join(p))
+        .collect();
+        while let Some(path) = pending.pop() {
+            let meta = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            if meta.is_dir() {
+                for entry in fs::read_dir(path)? {
+                    pending.push(entry?.path());
+                }
+            } else {
+                // Follow individual source file links, never directory links.
+                let meta = if meta.is_symlink() {
+                    match fs::metadata(&path) {
+                        Ok(target) => target,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                        Err(e) => return Err(e),
+                    }
+                } else {
+                    meta
+                };
+                if meta.is_file() {
+                    files.insert(
+                        path,
+                        (meta.ino(), meta.len(), meta.mtime(), meta.mtime_nsec()),
+                    );
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn run(root: &Path) -> io::Result<()> {
+        let mut before = snapshot(root)?;
+        let mut out = io::stdout().lock();
+        writeln!(out, "ready")?;
+        out.flush()?;
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let now = snapshot(root)?;
+            if now != before {
+                before = now;
+                writeln!(out, "check")?;
+                out.flush()?;
+            }
+        }
+    }
+
+    #[test]
+    fn fallback_is_limited_to_capacity_errors() {
+        for code in [23, 24, 28] {
+            assert!(capacity(&notify::Error::io(io::Error::from_raw_os_error(
+                code
+            ))));
+        }
+        assert!(!capacity(&notify::Error::io(io::Error::from_raw_os_error(
+            13
+        ))));
+    }
+
+    #[test]
+    fn detects_changes_and_ignores_outputs_and_directory_links() {
+        let root = env::temp_dir().join(format!(
+            "watch-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::create_dir(root.join("dist")).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("src/cycle")).unwrap();
+        fs::write(root.join("dist/out"), "output").unwrap();
+        let empty = snapshot(&root).unwrap();
+        assert!(empty.is_empty());
+        let file = root.join("src/source.ts");
+        fs::write(&file, "original").unwrap();
+        let first = snapshot(&root).unwrap();
+        assert_eq!(first.len(), 1);
+        fs::write(root.join("replacement"), "original").unwrap();
+        fs::rename(root.join("replacement"), &file).unwrap();
+        assert_ne!(snapshot(&root).unwrap(), first);
+        fs::remove_file(file).unwrap();
+        assert_eq!(snapshot(&root).unwrap(), empty);
+        fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[cfg(test)]
