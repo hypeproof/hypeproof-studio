@@ -245,3 +245,11 @@ This infrastructure change must be committed/reviewed before the existing
 Foundry recipe consumes it. The reviewed-patch path for app features does not
 admit changed recipe, verification script or workflow files. A standalone
 collector invocation still does not prove actual Foundry execution.
+
+## Proposed decision checks · 2026-12-21
+
+Design review only. These cases remain NOT_RUN until separately verified on device. They do not change the existing runner or release criteria.
+
+- Show a completed deployment with no customer outcome yet. The outcome remains unknown. A question, deferral or elapsed time grants no additional execution authority.
+- Switch between a short summary and detailed evidence for the same change. Scope, rollback and cost limits remain accessible in both views. Skipping reflection leaves support available.
+- Show provider intervention separately from customer deliberation and machine elapsed time. Rework is a subset of direct work. Do not infer learning from any timer.

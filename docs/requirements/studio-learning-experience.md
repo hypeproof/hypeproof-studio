@@ -187,3 +187,7 @@ No network request, account state or live Service dependency is added. Missing d
 roots and a closing style tag in the canonical source fail explicitly. Static accessibility
 probes expand only the new static aliases; browser comparison must also cover inherited
 host fonts and embedded mask images, which textual expansion cannot validate.
+
+## SX-43·45·46 검수 보충안 · 2026-12-21
+
+동일한 결과물에 대해 작업 경과 시간과 실행 횟수만 달라지면 개인의 역량 판정이나 권한이 달라지지 않아야 한다. 코치의 추천과 사용자의 결정은 분리한다. 고객 반응이 없는 경우 배포를 확인했더라도 현장 효과는 미확인으로 남긴다. 선택적 회고를 생략해도 지원과 기존 권한이 유지돼야 한다.
