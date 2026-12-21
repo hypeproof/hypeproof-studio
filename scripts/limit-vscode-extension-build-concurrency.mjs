@@ -2,25 +2,23 @@
 
 import fs from 'fs';
 import path from 'path';
+import {nativeBuildCheck} from './studio-build-health/adapter.mjs';
 
 const target = process.argv[2] || path.join('vscodium-base', 'vscode', 'build', 'lib', 'extensions.ts');
 const limit = process.env.HPS_EXTENSION_BUNDLE_CONCURRENCY || '2';
 
-if (!/^[1-9][0-9]*$/.test(limit)) {
+if (!/^[1-9][0-9]*$/.test(limit) || !Number.isSafeInteger(Number(limit))) {
   throw new Error(`HPS_EXTENSION_BUNDLE_CONCURRENCY must be a positive integer, got: ${limit}`);
-}
-
-let source = fs.readFileSync(target, 'utf8');
-
-if (source.includes('function mergeExtensionStreamsWithConcurrency(')) {
-  console.log(`Extension build concurrency patch already applied to ${target}`);
-  process.exit(0);
 }
 
 const helperAnchor = 'function doPackageLocalExtensionsStream(forWeb: boolean, disableMangle: boolean, native: boolean): Stream {';
 const helper = `function mergeExtensionStreamsWithConcurrency(streamFactories: (() => Stream)[]): Stream {
 \tconst result = es.through();
-\tconst concurrency = Math.max(1, Number(process.env['HPS_EXTENSION_BUNDLE_CONCURRENCY'] || '${limit}'));
+\tconst configured = process.env['HPS_EXTENSION_BUNDLE_CONCURRENCY'] || '${limit}';
+\tconst concurrency = Number(configured);
+\tif (!/^[1-9][0-9]*$/.test(configured) || !Number.isSafeInteger(concurrency)) {
+\t\tthrow new Error('HPS_EXTENSION_BUNDLE_CONCURRENCY must be a positive safe integer');
+\t}
 \tlet index = 0;
 \tlet active = 0;
 
@@ -41,17 +39,13 @@ const helper = `function mergeExtensionStreamsWithConcurrency(streamFactories: (
 \t\t}
 \t}
 
-\tprocess.nextTick(pump);
+\tprocess.nextTick(() => {
+\t\tif (streamFactories.length === 0) { (result as any).end(); } else { pump(); }
+\t});
 \treturn result;
 }
 
 `;
-
-if (!source.includes(helperAnchor)) {
-  throw new Error(`Could not find helper insertion point in ${target}`);
-}
-
-source = source.replace(helperAnchor, helper + helperAnchor);
 
 const oldBlock = `\tes.merge(
 \t\t\t...localExtensionsDescriptions.map(extension => {
@@ -67,10 +61,21 @@ const newBlock = `\tmergeExtensionStreamsWithConcurrency(
 \t\t\t})
 \t\t)`;
 
-if (!source.includes(oldBlock)) {
-  throw new Error(`Could not find extension stream merge block in ${target}`);
+let result = nativeBuildCheck('patch', target, JSON.stringify({limit, helper, helperAnchor, oldBlock, newBlock}));
+if (result === null) {
+  if (!fs.lstatSync(target).isFile()) throw Error('regular target required');
+  const source = fs.readFileSync(target, 'utf8');
+  if (source.includes('function mergeExtensionStreamsWithConcurrency(')) {
+    if (!source.includes(newBlock) || !source.includes(helper)) throw Error('inconsistent patch or concurrency; use a clean source');
+    result = 'unchanged';
+  } else {
+    if (source.split(helperAnchor).length !== 2 || source.split(oldBlock).length !== 2) {
+      throw Error('expected exactly one helper anchor and extension merge block');
+    }
+    fs.writeFileSync(target, source.replace(helperAnchor, helper + helperAnchor).replace(oldBlock, newBlock));
+    result = 'patched';
+  }
 }
-
-source = source.replace(oldBlock, newBlock);
-fs.writeFileSync(target, source);
-console.log(`Limited VS Code extension bundle concurrency to ${limit} in ${target}`);
+if (result === 'unchanged') console.log('Extension build concurrency patch already applied to ' + target);
+else if (result === 'patched') console.log('Limited VS Code extension bundle concurrency to ' + limit + ' in ' + target);
+else throw Error('unexpected patch result');
