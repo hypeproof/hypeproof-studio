@@ -18,6 +18,25 @@ fn reserve() -> io::Result<u8> {
     }
 }
 
+#[cfg(unix)]
+fn reserve_path(path: &Path) -> io::Result<u8> {
+    use std::os::unix::fs::MetadataExt;
+    let lease = fs::symlink_metadata(path)?;
+    use std::os::fd::FromRawFd;
+    // SAFETY: dup validates the inherited number and returns a new descriptor.
+    let copy = unsafe { libc::dup(9) };
+    if copy < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: only this File owns the duplicate. The shell retains fd 9.
+    let held = unsafe { fs::File::from_raw_fd(copy) }.metadata()?;
+    if !lease.is_file() || lease.dev() != held.dev() || lease.ino() != held.ino() {
+        return Err(io::Error::other("wrong Studio build descriptor"));
+    }
+    // Never trust an environment variable or matching filename as proof.
+    reserve()
+}
+
 #[cfg(target_os = "macos")]
 fn ended(pid: i32) -> io::Result<bool> {
     if pid < 1 {
@@ -96,6 +115,13 @@ fn run() -> io::Result<u8> {
     match args.next().as_deref() {
         #[cfg(unix)]
         Some("reserve") => reserve(),
+        #[cfg(unix)]
+        Some("reserve-path") => {
+            let path = args
+                .next()
+                .ok_or_else(|| io::Error::other("missing lock path"))?;
+            reserve_path(Path::new(&path))
+        }
         #[cfg(target_os = "macos")]
         Some("ended") => {
             let pid = args
