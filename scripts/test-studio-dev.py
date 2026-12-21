@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import call, patch
@@ -796,5 +797,142 @@ class DevChalkTests(DevLauncherTests):
                     dev.prepare(repo, base, state, 'local', False, 'off', asked)
                 written = json.loads((state/'user-data/User/settings.json').read_text(encoding='utf-8'))
                 self.assertEqual(written.get(KEY), expected, f'no_workspace_trust={asked}')
+
+
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve() / 'repo'
+        self.state = self.repo.parent / 'state'
+        self.state.mkdir()
+        self.ext = self.repo / 'extensions/hypeproof-chat'
+        for root in (self.ext, self.ext / 'webview-ui'):
+            (root / 'src').mkdir(parents=True)
+            (root / 'package.json').write_text('{}')
+        (self.ext / 'webview-ui/vite.config.ts').touch()
+        self.file = self.ext / 'src/main.ts'
+        self.file.write_text('first')
+
+    def test_atomic_replace_preserving_timestamp_and_size_is_detected(self):
+        before = dev.stamp(self.repo)
+        other = self.file.with_suffix('.new')
+        other.write_text('other')
+        old = self.file.stat()
+        os.utime(other, ns=(old.st_atime_ns, old.st_mtime_ns))
+        other.replace(self.file)
+        self.assertNotEqual(before, dev.stamp(self.repo))
+
+    def test_only_one_watch_owner_but_build_lock_is_independent(self):
+        with dev.locked(self.state, watch=True):
+            with dev.locked(self.state):
+                pass
+            with self.assertRaisesRegex(RuntimeError, 'watch'):
+                with dev.locked(self.state, watch=True):
+                    self.fail('a second watch owner started')
+        with dev.locked(self.state, watch=True):
+            pass
+
+    def test_unchanged_signals_skip_work_and_a_rename_race_recovers(self):
+        def signals():
+            yield
+            yield
+            manifest = self.ext / 'package.json'
+            manifest.unlink()
+            yield
+            manifest.write_text('{"changed":true}')
+            yield
+            yield
+        with patch.object(dev, 'source_checks', return_value=signals()), patch.object(dev, 'build') as build:
+            dev.watch(self.repo, self.state)
+        self.assertEqual(build.call_count, 2)
+
+    def test_deleting_and_recreating_a_source_both_trigger_builds(self):
+        def signals():
+            yield
+            self.file.unlink()
+            yield
+            self.file.write_text('returned')
+            yield
+        with patch.object(dev, 'source_checks', return_value=signals()), patch.object(dev, 'build') as build:
+            dev.watch(self.repo, self.state)
+        self.assertEqual(build.call_count, 3)
+
+    def test_source_only_checkout_keeps_compatibility(self):
+        with patch.object(dev.time, 'sleep') as pause, dev.closing(dev.source_checks(self.repo)) as checks:
+            next(checks)
+            next(checks)
+            pause.assert_called_once_with(1)
+
+    def test_stale_or_linked_artifact_is_never_invoked(self):
+        crate = self.repo / 'scripts/studio-source-watch'
+        (crate / 'src').mkdir(parents=True)
+        for name in ('Cargo.lock', 'Cargo.toml', 'src/main.rs'):
+            (crate / name).touch()
+        exe = crate / 'target/release' / ('studio-source-watch.exe' if os.name == 'nt' else 'studio-source-watch')
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        os.utime(exe, (1, 1))
+        with patch.object(dev.subprocess, 'Popen', side_effect=AssertionError('stale executable')):
+            self.assertIsNone(dev.source_watcher(self.repo))
+            if os.name != 'nt':
+                exe.unlink()
+                exe.symlink_to(self.file)
+                self.assertIsNone(dev.source_watcher(self.repo))
+
+    def test_closed_helper_falls_back_without_restart_loop(self):
+        child = subprocess.Popen([sys.executable, '-c', 'pass'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        with patch.object(dev, 'source_watcher', return_value=child) as start, patch.object(dev.time, 'sleep') as pause:
+            with dev.closing(dev.source_checks(self.repo)) as checks:
+                next(checks)
+                next(checks)
+            self.assertEqual(start.call_count, 1)
+            pause.assert_called_once_with(1)
+        self.assertIsNotNone(child.poll())
+
+    def test_native_events_and_parent_pipe_lifetime(self):
+        import queue
+        import threading
+        crate = self.repo / 'scripts/studio-source-watch'
+        src = dev.REPO / 'scripts/studio-source-watch'
+        binary = Path('target/release') / ('studio-source-watch.exe' if os.name == 'nt' else 'studio-source-watch')
+        if not (src / binary).is_file():
+            self.skipTest('run the locked release build to exercise the native helper')
+        for item in ('Cargo.lock', 'Cargo.toml', 'src/main.rs', binary):
+            (crate / item).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(src / item, crate / item)
+        child = dev.source_watcher(self.repo)
+        self.assertIsNotNone(child)
+        events = queue.Queue()
+        with child:
+            def read():
+                for line in child.stdout:
+                    events.put(line)
+            reader = threading.Thread(target=read, daemon=True)
+            reader.start()
+            try:
+                self.assertEqual(events.get(timeout=5), b'ready\n')
+                ignored = self.ext / 'node_modules'
+                ignored.mkdir()
+                (ignored / 'unused.js').write_text('ignored')
+                with self.assertRaises(queue.Empty):
+                    events.get(timeout=1)
+                for i in range(20):
+                    self.file.write_text(str(i))
+                self.assertEqual(events.get(timeout=5), b'check\n')
+                with self.assertRaises(queue.Empty):
+                    events.get(timeout=0.6)
+                temp = self.ext / 'new'
+                temp.write_text('replacement')
+                temp.replace(self.ext / 'webview-ui/package.json')
+                self.assertEqual(events.get(timeout=5), b'check\n')
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=3), 0)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+                reader.join(timeout=2)
+
 
 if __name__=='__main__': unittest.main()
