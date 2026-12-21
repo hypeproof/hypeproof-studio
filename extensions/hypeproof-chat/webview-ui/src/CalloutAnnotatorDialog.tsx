@@ -16,7 +16,7 @@ import {
   pointerUp,
   redo,
   restoreEditor,
-  setText,
+  setText as writeCalloutText,
   setTool,
   undo,
   type AnnotationDocument,
@@ -71,10 +71,11 @@ export function CalloutAnnotatorDialog({ imageSrc, document: initialDocument, al
 
   useLayoutEffect(() => {
     if (!state || !image.current || !canvas.current) return;
-    const preview = state.editingId ? { ...state, document: setText(state.document, state.editingId, note) } : state;
+    const preview = state.editingId ? { ...state, document: writeCalloutText(state.document, state.editingId, note) } : state;
     compositeEditor(canvas.current, image.current, preview);
   }, [state, note]);
   useLayoutEffect(() => {
+    // layout-loop-ok: copies the selected mark's saved text into the note field when editing starts.
     if (!state?.editingId) return;
     const item = state.document.items.find(entry => entry.id === state.editingId);
     setNote(item?.text ?? '');

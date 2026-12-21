@@ -227,11 +227,11 @@
 /* Attachments stay one reachable row instead of pushing the composer off screen. */
 .hps-shell[data-chat-detail="personal"] .hps-attachments { flex-wrap: nowrap; overflow-x: auto; flex-shrink: 0; }
 .hps-shell[data-chat-detail="personal"] .hps-attachment { display: flex; align-items: center; flex: 0 0 auto; width: auto; height: var(--ds-c-studio-chatdetails-size-8); border-radius: var(--ds-c-studio-chatdetails-radius-10); background: var(--tw-panel); }
-.hps-shell[data-chat-detail="personal"] .hps-attachment-shot { display: flex; flex-direction: column; align-items: stretch; width: 120px; height: auto; }
+.hps-shell[data-chat-detail="personal"] .hps-attachment-shot { display: flex; flex-direction: column; align-items: stretch; width: var(--ds-c-studio-chatdetails-size-77); height: auto; }
 /* CGP-KNOW-D-020: a refused photo's chip is not the 44px row chip; it grows to hold its failure block (styles.css). */
 .hps-shell[data-chat-detail="personal"] .hps-attachment:has(.hps-photo-failure) { flex-wrap: wrap; align-items: center; width: min(100%, var(--ds-c-studio-chatdetails-size-106)); height: auto; }
 .hps-shell[data-chat-detail="personal"] .hps-attachment img { width: var(--ds-c-studio-chatdetails-size-8); height: var(--ds-c-studio-chatdetails-size-8); flex: 0 0 var(--ds-c-studio-chatdetails-size-8); }
-.hps-shell[data-chat-detail="personal"] .hps-attachment-shot img { width: 120px; height: 72px; flex: 0 0 auto; object-fit: contain; }
+.hps-shell[data-chat-detail="personal"] .hps-attachment-shot img { width: var(--ds-c-studio-chatdetails-size-77); height: var(--ds-c-studio-chatdetails-size-46); flex: 0 0 auto; object-fit: contain; }
 .hps-shell[data-chat-detail="personal"] .hps-attachment-remove { position: static; display: grid; place-items: center; width: var(--ds-c-studio-chatdetails-size-8); height: var(--ds-c-studio-chatdetails-size-8); border-radius: 0; background: transparent; color: var(--vscode-foreground, var(--ds-c-studio-chatdetails-ink-1)); font-size: var(--ds-c-studio-chatdetails-type-5); }
 /* The personal × is a transparent 44px square with a foreground ×, not the corner dot: the base ::before dot is not drawn.
    Left on, it anchored to the chip (this button is static) and painted a dark circle across the chip. */
@@ -918,23 +918,23 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 .hps-sketch-tools { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-chatdetails-space-2); }
 .hps-sketch-tools [aria-pressed="true"] { border-color: var(--hp-border-control-selected); background-color: var(--hp-bg-control-selected); font-weight: var(--hp-weight-strong); }
 .hps-sketch-canvas { display: block; width: 100%; max-width: 100%; height: auto; aspect-ratio: 1; touch-action: none; margin: var(--ds-c-studio-chatdetails-space-2) 0; }
-.hps-callout { color: var(--hp-text-primary-default); background: var(--hp-bg-panel-default); font-size: var(--hp-font-body); max-width: min(960px, 96vw); max-height: 92vh; }
-.hps-callout-lead, .hps-callout-hint { margin: 0 0 6px; }
-.hps-callout-hint { font-size: var(--hp-font-caption, 12px); opacity: .9; }
+.hp-modal.hps-callout { color: var(--hp-text-primary-default); background: var(--hp-bg-panel-default); font-size: var(--hp-font-body); width: min(var(--ds-c-studio-chatdetails-size-94), calc(100% - var(--ds-c-modal-gutter))); max-width: min(var(--ds-c-studio-chatdetails-size-94), calc(100% - var(--ds-c-modal-gutter))); max-height: 92vh; }
+.hps-callout-lead, .hps-callout-hint { margin: 0 0 var(--hp-space-1); }
+.hps-callout-hint { font-size: var(--hp-font-caption); color: var(--hp-text-muted-default); }
 .hps-callout-tools { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-chatdetails-space-2); }
-.hps-callout-tools button { min-height: 44px; min-width: 44px; }
+.hps-callout-tools button { min-height: var(--hp-control-min); min-width: var(--hp-control-min); }
 .hps-callout-tools [aria-pressed="true"] { border-color: var(--hp-border-control-selected); background-color: var(--hp-bg-control-selected); font-weight: var(--hp-weight-strong); }
-.hps-callout-tools button:disabled { opacity: 1; color: var(--hp-text-secondary-default, GrayText); border-color: var(--hp-border-divider-default, GrayText); background: var(--hp-bg-panel-default, Canvas); }
-.hps-callout-canvas { display: block; width: 100%; max-width: 100%; max-height: min(62vh, 560px); height: auto; object-fit: contain; touch-action: none; margin: 4px 0; background: #111; }
-.hps-callout-note { display: flex; flex-direction: column; gap: 4px; }
-.hps-callout-note input { min-height: 44px; font: inherit; }
-.hps-attachment-shot { display: flex; flex-direction: column; width: 120px; height: auto; overflow: visible; }
-.hps-attachment-shot img { width: 120px; height: 72px; object-fit: contain; background: #111; }
-.hps-attachment-actions { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 2px 0 0; }
-.hps-attachment-shot .hps-attachment-mark, .hps-attachment-shot .hps-attachment-remove { position: static; width: auto; height: 28px; min-width: 28px; border-radius: 6px; }
-.hps-attachment-mark { min-height: 28px; padding: 0 8px; }
+.hps-callout-tools button:disabled { opacity: 1; color: var(--hp-text-muted-default); border-color: var(--hp-border-divider-default); background: var(--hp-bg-panel-default); }
+.hps-callout-canvas { display: block; width: 100%; max-width: 100%; max-height: min(62vh, var(--ds-c-studio-chatdetails-size-108)); height: auto; object-fit: contain; touch-action: none; margin: var(--hp-space-1) 0; background: var(--hp-bg-app-default); }
+.hps-callout-note { display: flex; flex-direction: column; gap: var(--hp-space-1); }
+.hps-callout-note input { min-height: var(--hp-control-min); font: inherit; }
+.hps-attachment-shot { display: flex; flex-direction: column; width: var(--ds-c-studio-chatdetails-size-77); height: auto; overflow: visible; }
+.hps-attachment-shot img { width: var(--ds-c-studio-chatdetails-size-77); height: var(--ds-c-studio-chatdetails-size-46); object-fit: contain; background: var(--hp-bg-app-default); }
+.hps-attachment-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--hp-space-1); padding: var(--ds-c-studio-chatdetails-size-7) 0 0; }
+.hps-attachment-shot .hps-attachment-mark, .hps-attachment-shot .hps-attachment-remove { position: static; width: auto; min-width: var(--hp-control-min); height: var(--hp-control-min); min-height: var(--hp-control-min); border-radius: var(--hp-radius-6); }
+.hps-attachment-mark { min-height: var(--hp-control-min); padding: 0 var(--hp-space-2); }
 @media (forced-colors: active) {
-  .hps-callout-tools [aria-pressed="true"] { outline: 3px solid Highlight; }
+  .hps-callout-tools [aria-pressed="true"] { background: Highlight; color: HighlightText; border-color: Highlight; }
   .hps-callout-tools button:disabled { color: GrayText; border-color: GrayText; }
 }
 /* DES-CGP-DS-27: in-flow at the pane bottom, never covering the composer or stealing focus. */

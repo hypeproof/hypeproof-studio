@@ -3951,6 +3951,10 @@
   --ds-c-studio-styles-radius-17: var(--ds-s-radius-1);
   --ds-c-studio-styles-size-144: var(--ds-s-size-139);
   --ds-c-studio-styles-size-145: var(--ds-s-size-144);
+  --ds-c-studio-chatdetails-size-46: var(--ds-s-size-46); /* 72px screenshot preview height */
+  --ds-c-studio-chatdetails-size-77: var(--ds-s-size-77); /* 120px screenshot preview width */
+  --ds-c-studio-chatdetails-size-94: var(--ds-s-size-94); /* 960px callout dialog */
+  --ds-c-studio-chatdetails-size-108: var(--ds-s-size-108); /* 560px callout canvas cap */
   /* Skill store canvas (design direction A): near-black, branded, equal in both themes; dark hosts only (localReview.css). */
   --ds-c-studio-skillstore-canvas-1: var(--ds-s-surface-store-canvas-1);
   --ds-c-studio-skillstore-canvas-2: var(--ds-s-surface-store-canvas-2);

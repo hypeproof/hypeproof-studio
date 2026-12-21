@@ -147,6 +147,7 @@ const DIALOGS = [
   ['hps-outbound hp-modal hps-problem-report', 'ProblemReportDialog.tsx'],
   ['hp-capability-sheet', 'ChatPanel.tsx'],
   ['hp-modal hps-sketch', 'SketchDialog.tsx'],
+  ['hp-modal hps-callout', 'CalloutAnnotatorDialog.tsx'],
   ['hps-outbound hp-modal', 'OutboundDialog.tsx'],
   ['hps-outbound hps-outbound-public hp-modal', 'OutboundDialog.tsx'],
   ['hps-write-approval hp-modal', 'WriteApprovalDialog.tsx'],

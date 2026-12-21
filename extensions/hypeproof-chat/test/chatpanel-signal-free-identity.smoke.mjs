@@ -17,7 +17,10 @@ process.env.TZ = "UTC";
 // element and no other change (no useId shift, no moved band), so the rehearsal-band guard still holds.
 // Re-recorded for CGP-SHELL-R-026: ChatPanel lost the blocked-link banner's two state hooks, so React's useId values
 // (:R…:) shift; with ids normalized the render is byte-identical to origin/main (the same check as orchestrator-panel's).
-const EXPECTED = "1fc07c592fe456d7e542849f483a47295ff4006b0beffcacfe21217fee35b375";
+// Re-recorded for screenshot callout (PR #5007, TZ=UTC): ChatPanel always mounts one hidden file input
+// (`표시할 스크린샷 선택`) so a captured or picked screenshot can open the annotator. Diffed against origin/main
+// f0d72be2: that one input is the only markup change on the kids fixture.
+const EXPECTED = "276442e3df6015e54b6068d89871e11d1fd60f23257523f9b90efee7d0045a04";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const webviewDir = new URL("../webview-ui/", import.meta.url);
