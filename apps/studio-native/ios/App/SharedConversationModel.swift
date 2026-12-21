@@ -651,6 +651,7 @@ private struct SharedCacheFile: Codable {
         // A card that is open, saving or showing its error is not replaced by a read.
         if saver.view.saving || (saver.view.draft != nil && !saver.recovering) { return true }
         let scope = epoch
+        let entryGeneration = forEntry ? questions.controller?.entryReadGeneration : nil
         questionReading = true; defer { questionReading = false }
         do {
             let token = try await questionToken(current)
@@ -659,8 +660,8 @@ private struct SharedCacheFile: Codable {
             saver.reconcile(offered: remote)
             if saver.view.draft != nil { return true }
             guard let card = remote, card.kind == "qe:question" else {
-                if forEntry {
-                    questions.controller?.useEntryRead(remote, for: .init(accountID: current.accountID, sessionID: current.tokens.session_id))
+                if let entryGeneration {
+                    questions.controller?.useEntryRead(remote, for: .init(accountID: current.accountID, sessionID: current.tokens.session_id), generation: entryGeneration)
                 }
                 return false
             }

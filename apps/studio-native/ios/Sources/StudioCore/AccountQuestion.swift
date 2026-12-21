@@ -82,9 +82,12 @@ public struct AccountQuestion: Codable, Sendable {
     public func edit(_ words: String) { guard !view.busy, let card = view.card, let input = card.text, words.count <= input.max else { return }; view.words = words; changed(view) }
     public func pick(_ id: String) { guard !view.busy, view.card?.choices.contains(where: { $0.id == id }) == true else { return }; view.choice = id; changed(view) }
     private func current(_ g: UUID, _ expected: MemberApprovalIdentity) async throws -> Bool { guard g == generation else { return false }; let now = try await identity(); return g == generation && now == expected }
+    /// Capture before the entry request starts; a refresh or dismissal ends this handoff window.
+    public var entryReadGeneration: UUID { generation }
     /// The entry has already read to choose inline versus sheet. Reuse that result (including nil)
     /// on the sheet's first refresh only, and only for the same account and session.
-    public func useEntryRead(_ card: AccountQuestion?, for binding: MemberApprovalIdentity) {
+    public func useEntryRead(_ card: AccountQuestion?, for binding: MemberApprovalIdentity, generation entryGeneration: UUID) {
+        guard entryGeneration == generation else { return }
         entryRead = (binding, card)
     }
     public func refresh() async {
