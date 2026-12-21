@@ -12,6 +12,12 @@ a regular scan covers missed events. The launcher checks the current snapshot
 before building. Helpers exit when the parent closes the input pipe. A missing
 or outdated helper or a backend failure restores one-second polling.
 
+If Linux runs out of inotify capacity, the Rust helper scans metadata once a
+second. It signals a change immediately after a scan detects one. On an idle
+tree it also requests the regular 60-second check so that the launcher sees
+progress before its 65-second timeout. The launcher compares the source
+snapshot before building, so a quiet check alone does not start a build.
+
 Run `cargo test --release --locked --manifest-path scripts/studio-source-watch/Cargo.toml`
 and `python3 scripts/test-studio-dev.py WatchTests`. The native test needs a
 release binary. The fixtures create no desktop application.
