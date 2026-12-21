@@ -86,6 +86,7 @@ import { EffortControl } from './EffortControl';
 import { ModelControl } from './ModelControl';
 import { ChatPreferences } from './ChatPreferences';
 import { MemorySettingsList } from './MemorySettingsList';
+import { MemoryRecallSettings } from './MemoryRecallSettings';
 import { TendenciesSettings } from './TendenciesSettings';
 import { ShortcutSheet, useShortcutSheetKey } from './ShortcutSheet';
 import { useChatKeys } from './chatKeys';
@@ -3056,6 +3057,7 @@ export function ChatPanel(props: Props) {
         {config.updateFreeze && <UpdateFreezeLine until={config.updateFreeze.until} />}
         {/* CGP-SHELL-R-028 — local zip of the work folder and the conversation record; no Service call, so it stays after a pass ends. */}
         <button type="button" className="hps-all-settings hps-export-work" onClick={() => { setPreferencesOpen(false); setPreferencesUsage(false); postToHost({ type: 'exportMyWork' }); }}>내 작업 내보내기</button>
+        {preferencesOpen && config.accountSignedIn && !personalWorkspace && <MemoryRecallSettings />}
         {/* CGP-SHELL-R-027 — the deletion request row, only where the Service advertises it; read fresh on each opening. */}
         {config.dataDeletion && preferencesOpen && <DataDeletionRequest />}
         <button type="button" className="hps-all-settings hps-open-shortcuts" onClick={openShortcutsFromPreferences}>키보드 단축키</button>
@@ -3092,6 +3094,7 @@ export function ChatPanel(props: Props) {
         {preferencesOpen && <MemorySettingsList onOpenTask={taskId => { setPreferencesOpen(false); setPreferencesUsage(false); postToHost({ type: 'taskSelect', id: taskId }); }} />}
         {/* REQ-0647 — 'Studio가 배운 나의 대화 방식': see, correct, pause and erase response tendencies; nothing without an account. */}
         {preferencesOpen && <TendenciesSettings />}
+        {preferencesOpen && config.accountSignedIn && <MemoryRecallSettings />}
         {/* CGP-KNOW-R-028 — the open task's two memory switches (host-computed; absent without the store or in a temporary task). */}
         {config.taskMemory && <TaskMemorySwitches view={config.taskMemory} post={postToHost} />}
         {config.learnerNickname && <NicknameSetting key={config.activity?.id ?? ''} saved={config.learnerNickname.value} post={postToHost} />}

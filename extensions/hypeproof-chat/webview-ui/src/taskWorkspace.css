@@ -162,6 +162,9 @@
      Otherwise the still-mounted 44px splitter can cover the activity kind in the heading. */
   .tw-rail, .tw-splitter-rail { display: none; }
   .tw-workspace[data-rail-open="true"] .tw-rail { display: flex; position: absolute; top: var(--ds-c-studio-taskworkspace-size-73); bottom: 0; left: 0; z-index: 4; width: min(var(--ds-c-studio-taskworkspace-size-58), calc(100% - var(--ds-c-studio-taskworkspace-size-74))); box-sizing: border-box; }
+  /* A newly opened task drawer must paint its grid rows immediately. Offscreen auto
+     containment can otherwise leave the row's hit target skipped on its first layout. */
+  .tw-workspace[data-rail-open="true"] .tw-task-list > li { content-visibility: visible; contain-intrinsic-size: none; }
   .tw-rail-toggle { display: inline-block; }
   .tw-heading { padding: 0 var(--ds-c-studio-taskworkspace-space-1); gap: var(--ds-c-studio-taskworkspace-space-2); }
   .tw-heading h1 { font-size: var(--hp-font-caption); }
