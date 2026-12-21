@@ -39,3 +39,17 @@ python3 -B scripts/studio-build-health/test_readiness.py -v
 The tests use temporary scripts and a synthetic issuer. Each slow scenario
 takes about 20 seconds. The native case is skipped until the helper is built.
 These checks don't exercise the live service or the SDK itself.
+
+## Studio Dev SDK receipt
+
+After the release build above, run `node --test scripts/studio-build-health/vendor.test.mjs`.
+The tests use generated packages and exercise both the native and source-only CLI.
+To inspect a staging tree directly, run
+`scripts/studio-build-health/target/release/studio-build-health vendor-manifest /absolute/path/to/vendor`.
+
+Node still resolves the dependency closure, checks its lock and imports the staged
+modules. The optional Rust helper reads each file in 64 KiB chunks and hashes the
+same JSON rows, in per-directory JavaScript order. Fresh source checkouts use
+a streaming Node reader. Both reject symlinks, non-regular entries and files
+above 50 MiB. A rejected native check stops preparation. Rebuild the helper
+after updating the checkout. Building ring requires the platform C toolchain.
