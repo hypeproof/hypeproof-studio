@@ -2,7 +2,10 @@
 import assert from 'node:assert/strict';
 import { act as reactAct, createElement } from 'react';
 import { click, mountPoint } from './fixtures/mini-dom.mjs';
-import './fixtures/posted-bridge.mjs';
+import './fixtures/memory-bridge.mjs';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { webcrypto } from 'node:crypto';
 import { createRoot } from 'react-dom/client';
 import { ChatPanel } from '../webview-ui/src/ChatPanel';
 import { TaskWorkspaceFrame } from '../webview-ui/src/TaskWorkspace';
@@ -39,15 +42,15 @@ const PERSONAL = {
   coach: { name: "HypeProof", personality: "", configured: true },
   profile: { profile_id: "p", activity_kind: "personal", observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: "안녕하세요" }, model_selection: null, ux: UX, input: { image_paste: true } },
   activity: { id: "p1", name: "내 작업", kind: "personal", workspace: "/synthetic/p", verified: true },
-  taskWorkspace: TASKS, access: { status: "unknown" },
+  accountSignedIn: true, taskWorkspace: TASKS, access: { status: "unknown" },
 } as unknown as ChatConfig;
 
-async function openSettings(h = memoryHarness()) {
+async function openSettings(h = memoryHarness(), signedIn = true, dispatch?: (message: MemoryCommand) => Promise<void>) {
   g.__posted.length = 0;
   const host = mountPoint() as unknown as El;
   const root = createRoot(host as unknown as HTMLElement);
   await act(() => root.render(createElement(TaskWorkspaceFrame, { view: TASKS as never, messages: [], busy: false, error: null, onDismissError: noop },
-    createElement(ChatPanel as never, { ...PROPS, onEditResend: () => true, config: PERSONAL, instructor: false, messages: [] }))));
+    createElement(ChatPanel as never, { ...PROPS, onEditResend: () => true, config: { ...PERSONAL, accountSignedIn: signedIn }, instructor: false, messages: [] }))));
   const buttons = (label: string) => host.findAll(e => e.tagName === 'BUTTON' && e.textContent.trim() === label);
   assert.equal(g.__posted.filter(m => m.type === 'memoryRecall').length, 0, 'closed settings do not read memory');
   await press(host.findAll(e => e.getAttribute('aria-label') === '대화 메뉴')[0]);
@@ -56,6 +59,7 @@ async function openSettings(h = memoryHarness()) {
   const posted = (action?: string) => g.__posted.filter(m => m.type === 'memoryRecall' && (!action || m.action === action)) as MemoryCommand[];
   const serve = async (message = posted().at(-1)!) => {
     assert.ok(message, 'screen sends a memory request');
+    if (dispatch) { await dispatch(message); return; }
     const reply = await h.client.handle(message);
     await hostSays({ type: 'memoryRecallState', requestId: message.requestId, action: message.action, reply });
     return reply;
@@ -169,15 +173,24 @@ test('test_tc_1197_account_change_clears_list_confirmation_and_ignores_old_answe
     hold.resolve(); const reply = await pending;
     await hostSays({ type: 'memoryRecallState', requestId: old.requestId, action: old.action, reply });
     assert.ok(c.text().includes('합성 C의 말')); assert.ok(!c.text().includes('합성 B의 말'));
+    await press(c.button('기억 모두 지우기')!);
+    assert.ok(c.button('모두 지우기 확인'));
     const loads = c.posted('load').length;
     c.h.switchAccount(); await c.accountChanged();
     assert.equal(c.buttons('Studio가 기억하는 나').length, 0);
     assert.equal(c.posted('load').length, loads, 'logout does not reread');
+    assert.ok(!c.button('모두 지우기 확인'));
   } finally { await c.unmount(); }
 });
 
 test('test_tc_1198_signed_out_network_retry_and_pause_resume_copy_match_actions', async () => {
   const h = memoryHarness(); h.switchAccount();
+  const signedOut = await openSettings(h, false);
+  try {
+    assert.equal(signedOut.buttons('Studio가 기억하는 나').length, 0);
+    assert.equal(signedOut.posted().length, 0);
+  } finally { await signedOut.unmount(); }
+  // A stale signed-in config must also disappear when the host finds no session.
   const out = await openSettings(h);
   try {
     await out.serve(); assert.equal(out.buttons('Studio가 기억하는 나').length, 0);
@@ -195,6 +208,54 @@ test('test_tc_1198_signed_out_network_retry_and_pause_resume_copy_match_actions'
     await press(c.button('다시 기억하기')!); assert.equal(c.posted('resume').length, 1); await c.serve();
     assert.ok(c.button('기억 멈추기')); assert.ok(!c.button('다시 기억하기'));
     assert.deepEqual(c.h.calls.filter(r => r.method === 'PUT').map(r => r.body), [{ enabled: false }, { enabled: true }]);
+  } finally { await c.unmount(); }
+});
+
+test('test_tc_1200_real_host_routes_account_memory_without_local_stores_traces_or_persistence', async () => {
+  const require = createRequire(process.cwd() + '/package.json');
+  const { build } = require('esbuild');
+  const vscode = {
+    workspace: { getConfiguration: () => ({ get: (_key: string, fallback: unknown) => fallback }) },
+    window: { createOutputChannel: () => ({ appendLine() {} }) },
+    commands: { executeCommand: async () => {} },
+  };
+  const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider';", resolveDir: process.cwd(), loader: 'ts' },
+    bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent' });
+  const mod: any = { exports: {} };
+  vm.runInNewContext(bundle.outputFiles[0].text, { module: mod, exports: mod.exports,
+    require: (id: string) => id === 'vscode' ? vscode : require(id), console, Buffer, process, URL, TextEncoder, TextDecoder,
+    AbortSignal, crypto: webcrypto, structuredClone, setTimeout, clearTimeout, setInterval, clearInterval, performance });
+  const h = memoryHarness();
+  const host = Object.create(mod.exports.ChatPanelProvider.prototype);
+  const sideEffects: string[] = [];
+  const deny = (name: string) => () => { sideEffects.push(name); throw Error('Unexpected local access'); };
+  const source = { postMessage: async (message: unknown) => { await hostSays(message); return true; } };
+  Object.assign(host, { accountMemory: h.client, reflectionAccounts: h.accounts,
+    currentTaskStore: deny('task store'), perfTraceObserver: deny('trace'),
+    context: new Proxy({}, { get: deny('local context') }),
+    folderConsentRequest: { invalidateIfScopeChanged: deny('local memory consent') },
+    view: { webview: source }, editorChat: { webview: { postMessage: async () => true } },
+  });
+  const c = await openSettings(h, true, message => host.handleMessage(message, source));
+  try {
+    await c.serve(); await c.open(); assert.ok(c.text().includes('그림을 좋아해요'));
+    for (const label of ['기억 멈추기', '다시 기억하기', '이 기억 지우기']) {
+      await press(c.button(label)!); await c.serve();
+    }
+    await press(c.button('기억 모두 지우기')!); await press(c.button('모두 지우기 확인')!); await c.serve();
+    assert.ok(c.text().includes(ALL));
+    h.world.offline = true;
+    await press(c.button('기억 멈추기')!); await c.serve();
+    assert.match(c.text(), /바꾸지 못/);
+    await press(c.button('다시 시도')!); await c.serve();
+    assert.match(c.text(), /불러오지 못/);
+    assert.ok(!c.text().includes('시각 표현을 선호함'));
+    // Actual provider delivery broadcasts resets without reading an activity or invoking its trace observer.
+    await host.post({ type: 'memoryRecallReset', signedIn: false });
+    assert.equal(c.buttons('Studio가 기억하는 나').length, 0);
+    assert.deepEqual(sideEffects, []); assert.deepEqual(h.writes, []);
+    const persisted = JSON.stringify((globalThis as any).__memoryPersisted);
+    for (const word of [...memoryItem().own_words, memoryItem().interpretation]) assert.ok(!persisted.includes(word));
   } finally { await c.unmount(); }
 });
 
@@ -229,10 +290,10 @@ test('test_tc_1199_twenty_second_boundary_retries_only_load_and_ignores_late_suc
       const old = c.posted().at(-1)!;
       await clock.advance(19_999);
       assert.ok(!c.text().includes('결과를 확인하지 못했어요'));
-      assert.ok(c.host.findAll(e => e.tagName === 'BUTTON' && e.disabled).length > 0);
+      assert.ok(c.host.findAll(e => e.tagName === 'BUTTON' && e.getAttribute('disabled') !== null).length > 0);
       await clock.advance(1);
       assert.match(c.text(), /결과를 확인하지 못했어요/);
-      assert.ok(c.button('다시 시도') && !c.button('다시 시도')!.disabled);
+      assert.ok(c.button('다시 시도') && c.button('다시 시도')!.getAttribute('disabled') === null);
       const count = c.posted().length;
       await press(c.button('다시 시도')!);
       assert.equal(c.posted().length, count + 1); assert.equal(c.posted().at(-1)?.action, 'load');
