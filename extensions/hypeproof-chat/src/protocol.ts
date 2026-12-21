@@ -851,6 +851,7 @@ export type WebviewMessage = (
       editOf?: string }
   /** D-028 — a photo dropped or pasted into the chat, kept in the host's staging folder until sent. */
   | { type: "prepareAttachments"; requestId: string; sketch?: boolean; files: Array<{ id: string; stageId?: string; dataUrl?: string }> }
+  | { type: "webPhotoResult"; requestId: string; base64?: string }
   | { type: "stageImage"; stageId: string; name: string; mime: string; base64: string }
   /** D-028 — the participant removed a staged photo before sending; the host deletes it. */
   | { type: "discardStagedImage"; stageId: string }
@@ -1112,6 +1113,8 @@ export type HostMessage = (
   | {type:'inputRejected';text:string;images?:string[];photos?:Array<{id:string;name:string}>;toolMode?:import('./turnTools').TurnToolMode;notice?:string}
   /** D-028 — the host did not keep a staged photo; the webview drops its chip and says why. */
   | {type:'imageStageRefused';stageId:string;reason:string}
+  /** Decode/rotate/resize locally; the host accepts a smaller WebP only before its deadline. */
+  | { type: "convertWebPhoto"; requestId: string; name: string; dataUrl: string }
   /** D-028 — a photo dropped from Finder (it opened as a tab) is staged; draw its chip. `dataUrl` only for a drawable photo up to 8 MB. */
   | {type:'imageStagedByHost';stageId:string;name:string;dataUrl?:string}
   /** D-028 — the photos of the message just sent were saved; `note` is the `[첨부한 사진]` list. */

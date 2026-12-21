@@ -1,3 +1,4 @@
+import { webPhoto } from "./webPhoto";
 import { FEEDBACK_ENTRY_LABEL } from '../../src/problemReport';
 import { useMenuTypeahead } from './menuTypeahead';
 import { citationKindLabel } from './citationKind';
@@ -810,6 +811,11 @@ export function ChatPanel(props: Props) {
   // D-028 — retain a refused photo and its diagnosis until retry/removal. Or the host staged
   // one itself (dropped from Finder, it opened as a tab): draw its chip.
   useEffect(() => onHostMessage((msg) => {
+    if (msg.type === "convertWebPhoto") {
+      void webPhoto(msg.dataUrl, msg.name).then(base64 => postToHost({ type: 'webPhotoResult',
+        requestId: msg.requestId, activityId: msg.activityId, taskId: msg.taskId, base64 }));
+      return;
+    }
     if (msg.type === "attachmentFailureResolved") { setStagedPhotos(old=>old.filter(p=>p.id!==msg.id)); return; }
     if (msg.type === "imageStageRefused") {
       setStagedPhotos((prev) => prev.map((p) => p.id === msg.stageId ? { ...p, ready: false, error: msg.reason } : p));
