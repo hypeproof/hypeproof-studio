@@ -134,6 +134,24 @@ async function test(name, fn) {
   catch (error) { failures.push(name); console.error(`FAIL ${name}: ${error.stack}`); }
 }
 try {
+  await test('test_narrow_task_list_keeps_saved_rows_reachable_on_reopen', async () => {
+    for (const width of [320, 390]) {
+      await open(width);
+      for (let opening = 0; opening < 2; opening++) {
+        await click('.tw-rail-toggle');
+        await waitFor("document.querySelector('.tw-workspace').dataset.railOpen==='true'", 'task list opened');
+        const rows = await browser.evaluate(`Array.from(document.querySelectorAll('.tw-task')).map(e=>{
+          const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+          return {width:r.width,height:r.height,hit:e.contains(document.elementFromPoint(x,y)),inert:!!e.closest('[inert]')};
+        })`);
+        assert.equal(rows.length, 2);
+        assert.ok(rows.every(r=>r.width>0&&r.height>0&&r.hit&&!r.inert), `saved rows reachable at ${width}: ${JSON.stringify(rows)}`);
+        await click('.tw-task:not([aria-current])');
+        await waitFor("document.querySelector('.tw-workspace').dataset.railOpen==='false'", 'selection closes task list');
+      }
+      assert.equal(await browser.evaluate("posted.filter(m=>m.type==='taskSelect'&&m.id==='saved').length"), 2);
+    }
+  });
   await test('test_tc_1047_saved_long_title_and_ready_never_overlap_at_320_after_recovery', async () => {
     await open(320);
     await click('.tw-rail-toggle');

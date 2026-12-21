@@ -1,0 +1,256 @@
+// Drive 대화 메뉴 → 설정 → Studio가 기억하는 나, with the production host client and only HTTP/storage substituted.
+import assert from 'node:assert/strict';
+import { act as reactAct, createElement } from 'react';
+import { click, mountPoint } from './fixtures/mini-dom.mjs';
+import './fixtures/posted-bridge.mjs';
+import { createRoot } from 'react-dom/client';
+import { ChatPanel } from '../webview-ui/src/ChatPanel';
+import { TaskWorkspaceFrame } from '../webview-ui/src/TaskWorkspace';
+import type { ChatConfig } from '../src/protocol';
+import { memoryHarness, memoryItem, serviceMemory, deferred } from './fixtures/memory-service';
+import type { MemoryCommand } from '../src/memoryClient';
+for (const name of ['Node', 'Element']) (globalThis as any)[name] ??= (window as any)[name];
+(globalThis as any).HTMLElement ??= (window as any).Element;
+const act = reactAct as unknown as (fn: () => unknown) => Promise<void>;
+const g = globalThis as unknown as { __posted: Array<Record<string, any>> };
+type El = { tagName: string; localName: string; textContent: string; open?: boolean; disabled?: boolean;
+  getAttribute(n: string): string | null; findAll(f: (e: El) => boolean): El[]; focus(): void };
+const hostSays = (data: unknown) => act(() => window.dispatchEvent({ type: 'message', data, bubbles: false } as any));
+const press = (el: El) => { assert.ok(el, 'reachable button'); return act(() => { el.focus(); click(el as never); }); };
+const tests: Array<[string, () => Promise<void>]> = [];
+const test = (name: string, fn: () => Promise<void>) => tests.push([name, fn]);
+const noop = () => {};
+const PROPS = {
+  streaming: false, streamingId: null, error: null, errorRequestId: null, errorRunbookUrl: null, canRetryLast: false,
+  pageNotice: null, aiNotice: null, stopNotice: null, openWorldId: null, publish: null, incomingImage: null,
+  onSend: noop, onRetry: noop, onRetryLast: noop, onDismissError: noop, onCancel: noop, onClear: noop,
+  onSetToken: noop, onSettings: noop, onRunCode: noop, onNamingRitual: noop, onSaveCoach: noop,
+  onReportProblem: noop, onInstallUpdate: noop, onDismissUpdate: noop, onPublish: noop,
+};
+const UX = {
+  coach: { naming_mode: "fixed" as const, fallback_name: "HypeProof", naming_prompt_md: "", personality_prompt_md: "" },
+  suggestions: { initial: [], follow_up: [] },
+  hints: { short_input: { enabled: false, min_chars: 0, message_md: "" }, roll_input_button: { enabled: false, label: "", probe_md: "" } },
+  retry_button: { enabled: false, show_counter: false },
+};
+const TASKS = { scope: "s", revision: 1, activeTaskId: "t1", tasks: [{ id: "t1", title: "첫 작업", createdAt: 1, updatedAt: 1, messageCount: 0 }], sourceSelection: null };
+const PERSONAL = {
+  model: "claude-sonnet-5", hasToken: true, proxyUrl: "http://localhost:8787",
+  coach: { name: "HypeProof", personality: "", configured: true },
+  profile: { profile_id: "p", activity_kind: "personal", observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: "안녕하세요" }, model_selection: null, ux: UX, input: { image_paste: true } },
+  activity: { id: "p1", name: "내 작업", kind: "personal", workspace: "/synthetic/p", verified: true },
+  taskWorkspace: TASKS, access: { status: "unknown" },
+} as unknown as ChatConfig;
+
+async function openSettings(h = memoryHarness()) {
+  g.__posted.length = 0;
+  const host = mountPoint() as unknown as El;
+  const root = createRoot(host as unknown as HTMLElement);
+  await act(() => root.render(createElement(TaskWorkspaceFrame, { view: TASKS as never, messages: [], busy: false, error: null, onDismissError: noop },
+    createElement(ChatPanel as never, { ...PROPS, onEditResend: () => true, config: PERSONAL, instructor: false, messages: [] }))));
+  const buttons = (label: string) => host.findAll(e => e.tagName === 'BUTTON' && e.textContent.trim() === label);
+  assert.equal(g.__posted.filter(m => m.type === 'memoryRecall').length, 0, 'closed settings do not read memory');
+  await press(host.findAll(e => e.getAttribute('aria-label') === '대화 메뉴')[0]);
+  await press(host.findAll(e => e.getAttribute('role') === 'menuitem' && e.textContent.trim() === '설정')[0]);
+  assert.ok(host.findAll(e => (e.getAttribute('class') ?? '').split(/\s+/).includes('hps-preferences'))[0]?.open);
+  const posted = (action?: string) => g.__posted.filter(m => m.type === 'memoryRecall' && (!action || m.action === action)) as MemoryCommand[];
+  const serve = async (message = posted().at(-1)!) => {
+    assert.ok(message, 'screen sends a memory request');
+    const reply = await h.client.handle(message);
+    await hostSays({ type: 'memoryRecallState', requestId: message.requestId, action: message.action, reply });
+    return reply;
+  };
+  const section = () => host.findAll(e => e.getAttribute('aria-labelledby') === 'hps-memory-recall-entry')[0];
+  const text = () => section()?.textContent ?? '';
+  const button = (label: string) => section()?.findAll(e => e.tagName === 'BUTTON' && e.textContent.trim() === label)[0];
+  const open = async () => { await press(buttons('Studio가 기억하는 나')[0]); };
+  return { h, host, posted, serve, open, text, button, buttons,
+    accountChanged: () => h.client.accountChanged(hostSays),
+    unmount: () => act(() => root.unmount()) };
+}
+const SINGLE = '지웠어요. 이 내용은 질문에 다시 쓰지 않아요';
+const ALL = '계정에 저장된 기억을 모두 지웠어요. 방금 나눈 대화는 조금 뒤 남을 수 있어요';
+const PAUSED = '계정에 저장하는 기억을 멈췄어요. 방금 나눈 대화는 조금 뒤 남을 수 있어요';
+const SCOPE = '계정에 저장된 기억이에요. 이 컴퓨터에 저장된 작업 기억은 여기서 바뀌지 않아요';
+
+test('test_tc_1194_settings_separates_own_words_interpretation_and_rejects_invalid_lists', async () => {
+  for (const state of ['paused', 'on', 'none']) {
+    const c = await openSettings(memoryHarness(serviceMemory(state)));
+    try {
+      await c.serve(); await c.open();
+      for (const word of [SCOPE, '내가 한 말', '그림을 좋아해요', '색칠이 즐거워요', 'Studio의 해석', '시각 표현을 선호함']) assert.ok(c.text().includes(word), word);
+      assert.ok(c.button(state === 'paused' ? '다시 기억하기' : '기억 멈추기'));
+      const dl = c.host.findAll(e => e.tagName === 'DL')[0];
+      assert.ok(dl);
+      assert.deepEqual(dl.findAll(e => e.tagName === 'DT').map(e => e.textContent), ['내가 한 말', 'Studio의 해석']);
+      assert.deepEqual(dl.findAll(e => e.tagName === 'DD').map(e => e.textContent), ['그림을 좋아해요색칠이 즐거워요', '시각 표현을 선호함']);
+    } finally { await c.unmount(); }
+  }
+  for (const bad of [{ items: {} }, { state: 'unknown' }]) {
+    const h = memoryHarness(); h.world.getBody = { ...serviceMemory(), ...bad };
+    const c = await openSettings(h);
+    try {
+      await c.serve(); await c.open();
+      assert.match(c.text(), /불러오지 못/); assert.ok(c.button('다시 시도'));
+      assert.ok(!c.button('기억 멈추기')); assert.ok(!c.text().includes('아직 저장된 기억이 없어요'));
+      h.world.getBody = undefined;
+      await press(c.button('다시 시도')!); await c.serve();
+      assert.ok(c.text().includes('그림을 좋아해요'));
+    } finally { await c.unmount(); }
+  }
+});
+
+test('test_tc_1195_single_delete_keeps_item_until_success_and_keeps_it_after_failure', async () => {
+  const c = await openSettings();
+  try {
+    await c.serve(); await c.open();
+    await press(c.button('이 기억 지우기')!);
+    assert.equal(c.posted('delete').length, 1); assert.ok(c.text().includes('그림을 좋아해요')); assert.ok(!c.text().includes(SINGLE));
+    await press(c.button('이 기억 지우기')!); assert.equal(c.posted('delete').length, 1);
+    c.h.world.failMutation = 1; await c.serve();
+    assert.match(c.text(), /지우지 못/); assert.ok(c.text().includes('그림을 좋아해요')); assert.ok(!c.text().includes(SINGLE));
+    c.h.world.failMutation = 0;
+    await press(c.button('이 기억 지우기')!); await c.serve();
+    assert.ok(c.text().includes(SINGLE));
+    assert.equal(c.host.findAll(e => e.tagName === 'BUTTON' && e.textContent.trim() === '이 기억 지우기').length, 1);
+    assert.equal(c.h.calls.at(-1)?.path, '/v1/me/memory/a');
+  } finally { await c.unmount(); }
+});
+
+test('test_tc_1196_confirmed_delete_all_recovers_real_list_and_state_at_each_failure', async () => {
+  for (const state of ['paused', 'on', 'none']) {
+    for (let failure = 0; failure <= (state === 'paused' ? 2 : 3); failure++) {
+      const c = await openSettings(memoryHarness(serviceMemory(state)));
+      try {
+        await c.serve(); await c.open();
+        await press(c.button('기억 모두 지우기')!);
+        assert.equal(c.posted('deleteAll').length, 0);
+        await press(c.button('취소')!); assert.equal(c.posted('deleteAll').length, 0);
+        assert.ok(c.text().includes('그림을 좋아해요'));
+        await press(c.button('기억 모두 지우기')!); await press(c.button('모두 지우기 확인')!);
+        assert.equal(c.posted('deleteAll').length, 1); assert.ok(!c.text().includes(ALL));
+        c.h.world.failMutation = failure; await c.serve();
+        assert.equal(c.text().includes(ALL), failure === 0);
+        const paused = failure ? state === 'paused' || failure > 1 : state === 'paused';
+        assert.ok(c.button(paused ? '다시 기억하기' : '기억 멈추기'));
+        if (paused) assert.match(c.text(), /기억이 멈춰 있어요/);
+        if (failure) assert.match(c.text(), /지우지 못/);
+        if (!failure || failure === 3) {
+          assert.ok(!c.text().includes('그림을 좋아해요')); assert.match(c.text(), /아직 저장된 기억이 없어요/);
+        } else assert.ok(c.text().includes('그림을 좋아해요'));
+        if (failure === 3) {
+          await press(c.button('다시 기억하기')!); await c.serve();
+          assert.ok(c.button('기억 멈추기')); assert.ok(!c.text().includes(ALL));
+        }
+      } finally { await c.unmount(); }
+    }
+  }
+});
+
+test('test_tc_1197_account_change_clears_list_confirmation_and_ignores_old_answers', async () => {
+  const c = await openSettings();
+  try {
+    await c.serve(); await c.open();
+    await press(c.button('기억 모두 지우기')!);
+    const before = c.posted('load').length;
+    c.h.switchAccount('session-b');
+    c.h.world.response = serviceMemory('paused', [{ ...memoryItem('b'), own_words: ['합성 B의 말'] }]);
+    await c.accountChanged();
+    assert.ok(!c.text().includes('그림을 좋아해요')); assert.ok(!c.button('모두 지우기 확인'));
+    assert.equal(c.posted('load').length, before + 1);
+    await c.serve(); assert.ok(c.text().includes('합성 B의 말'));
+    const hold = deferred(); c.h.world.beforeReply = () => hold.promise;
+    await press(c.button('다시 기억하기')!);
+    const old = c.posted().at(-1)!; const pending = c.h.client.handle(old);
+    await new Promise(resolve => setImmediate(resolve));
+    c.h.switchAccount('session-c'); c.h.world.beforeReply = undefined;
+    c.h.world.response = serviceMemory('on', [{ ...memoryItem('c'), own_words: ['합성 C의 말'] }]);
+    await c.accountChanged(); await c.serve();
+    hold.resolve(); const reply = await pending;
+    await hostSays({ type: 'memoryRecallState', requestId: old.requestId, action: old.action, reply });
+    assert.ok(c.text().includes('합성 C의 말')); assert.ok(!c.text().includes('합성 B의 말'));
+    const loads = c.posted('load').length;
+    c.h.switchAccount(); await c.accountChanged();
+    assert.equal(c.buttons('Studio가 기억하는 나').length, 0);
+    assert.equal(c.posted('load').length, loads, 'logout does not reread');
+  } finally { await c.unmount(); }
+});
+
+test('test_tc_1198_signed_out_network_retry_and_pause_resume_copy_match_actions', async () => {
+  const h = memoryHarness(); h.switchAccount();
+  const out = await openSettings(h);
+  try {
+    await out.serve(); assert.equal(out.buttons('Studio가 기억하는 나').length, 0);
+    assert.equal(out.button('다시 시도'), undefined); assert.deepEqual(h.calls, []);
+  } finally { await out.unmount(); }
+  const c = await openSettings();
+  try {
+    c.h.world.offline = true; await c.serve(); await c.open();
+    assert.match(c.text(), /불러오지 못/); assert.ok(c.button('다시 시도'));
+    c.h.world.offline = false; await press(c.button('다시 시도')!); await c.serve();
+    assert.ok(c.text().includes(SCOPE));
+    await press(c.button('기억 멈추기')!); assert.equal(c.posted('pause').length, 1);
+    assert.ok(!c.text().includes(PAUSED)); await c.serve();
+    assert.ok(c.text().includes(PAUSED)); assert.match(c.text(), /기억이 멈춰 있어요/);
+    await press(c.button('다시 기억하기')!); assert.equal(c.posted('resume').length, 1); await c.serve();
+    assert.ok(c.button('기억 멈추기')); assert.ok(!c.button('다시 기억하기'));
+    assert.deepEqual(c.h.calls.filter(r => r.method === 'PUT').map(r => r.body), [{ enabled: false }, { enabled: true }]);
+  } finally { await c.unmount(); }
+});
+
+function fakeClock() {
+  let now = 0, sequence = 0;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const realSet = globalThis.setTimeout, realClear = globalThis.clearTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...args: unknown[]) => {
+    if (ms !== 20_000) return realSet(fn, ms, ...args);
+    const id = ++sequence; timers.set(id, { at: now + ms, fn }); return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: any) => { if (!timers.delete(id)) realClear(id); }) as typeof clearTimeout;
+  return {
+    advance: (ms: number) => act(() => { now += ms; for (const [id, timer] of timers) if (timer.at <= now) { timers.delete(id); timer.fn(); } }),
+    restore: () => { globalThis.setTimeout = realSet; globalThis.clearTimeout = realClear; },
+  };
+}
+test('test_tc_1199_twenty_second_boundary_retries_only_load_and_ignores_late_success', async () => {
+  for (const action of ['load', 'delete', 'pause', 'resume', 'deleteAll'] as const) {
+    const clock = fakeClock(); const c = await openSettings(memoryHarness(serviceMemory(action === 'resume' ? 'paused' : 'on')));
+    try {
+      if (action !== 'load') { await c.serve(); await c.open(); }
+      else await c.open();
+      if (action === 'delete') await press(c.button('이 기억 지우기')!);
+      if (action === 'pause') await press(c.button('기억 멈추기')!);
+      if (action === 'resume') await press(c.button('다시 기억하기')!);
+      if (action === 'deleteAll') {
+        await press(c.button('기억 모두 지우기')!); await clock.advance(30_000);
+        assert.ok(!c.text().includes('결과를 확인하지 못했어요'));
+        await press(c.button('모두 지우기 확인')!);
+      }
+      const old = c.posted().at(-1)!;
+      await clock.advance(19_999);
+      assert.ok(!c.text().includes('결과를 확인하지 못했어요'));
+      assert.ok(c.host.findAll(e => e.tagName === 'BUTTON' && e.disabled).length > 0);
+      await clock.advance(1);
+      assert.match(c.text(), /결과를 확인하지 못했어요/);
+      assert.ok(c.button('다시 시도') && !c.button('다시 시도')!.disabled);
+      const count = c.posted().length;
+      await press(c.button('다시 시도')!);
+      assert.equal(c.posted().length, count + 1); assert.equal(c.posted().at(-1)?.action, 'load');
+      c.h.world.response = serviceMemory('paused', [{ ...memoryItem('new'), own_words: ['새로 확인한 기억'] }]);
+      await c.serve();
+      await hostSays({ type: 'memoryRecallState', requestId: old.requestId, action: old.action,
+        reply: { state: 'ready', view: { items: [], paused: false } } });
+      assert.ok(c.text().includes('새로 확인한 기억')); assert.ok(c.button('다시 기억하기'));
+      assert.ok(!c.text().includes(ALL)); assert.ok(!c.text().includes(SINGLE));
+    } finally { await c.unmount(); clock.restore(); }
+  }
+});
+
+void (async () => {
+  let failures = 0;
+  for (const [name, fn] of tests) {
+    try { await fn(); console.log(`PASS ${name}`); }
+    catch (error) { failures++; console.error(`FAIL ${name}: ${(error as Error).stack}`); }
+  }
+  process.exit(failures ? 1 : 0);
+})();
