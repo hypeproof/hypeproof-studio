@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {findChromium,launch} from './lib/headless-chromium.mjs';
 import {THEMES,KIND_CLASS} from './lib/vscode-default-themes.mjs';
+async function main(){
 const bin=findChromium();if(!bin){if(process.env.FOCUS_REQUIRE_BROWSER==='1')throw Error('Browser required');console.log('NOT RUN delegation panel layout');process.exit(0);}
 const built=await build({entryPoints:['webview-ui/src/main.tsx'],bundle:true,write:false,outdir:'out',format:'iife',platform:'browser',loader:{'.svg':'dataurl','.png':'dataurl'}});
 const css=built.outputFiles.find(f=>f.path.endsWith('.css')).text,js=built.outputFiles.find(f=>f.path.endsWith('.js')).text;
@@ -16,14 +18,14 @@ async function waitFor(expression,label,context){
  const state=await browser.evaluate("({ready:window.messages?.some(m=>m.type==='ready'),errors:window.errors,rollup:document.querySelector('.hps-delegation-toggle')?.textContent,rootText:document.getElementById('root')?.textContent?.slice(0,300)})");
  assert.fail(`${label} did not settle within 5000ms: ${JSON.stringify({context,state})}`);
 }
-try{
- for(const seat of ['personal','classroom'])for(const themeName of ['Dark+','Light+'])for(const width of [320,800,1420])for(const long of [false,true]){
+async function runCase(seat,themeName,width,long,delays={}){
   const theme=THEMES[themeName],dark=theme.kind==='dark';const vars=Object.entries(theme).filter(([k,v])=>!['kind','file'].includes(k)&&v!==null).map(([k,v])=>`--vscode-${k.replaceAll('.','-')}:${v}`).join(';');
   await browser.send('Page.navigate',{url:'about:blank'});
   await browser.load(`<!doctype html><html class="${KIND_CLASS[theme.kind]}" style="${vars};--vscode-editor-foreground:${theme.foreground};--vscode-errorForeground:${dark?'#f48771':'#a1260d'};--vscode-editor-font-family:monospace"><head><style>${css}</style></head><body class="${KIND_CLASS[theme.kind]}"><div id="root"></div><script>window.errors=[];window.addEventListener("error",e=>errors.push(e.message));window.messages=[];window.acquireVsCodeApi=()=>({postMessage:m=>messages.push(m),getState(){},setState(){}});${js.replaceAll('</script','<\\/script')}</script></body></html>`,{width,height:900,dark,appReady:true});
   // App installs its host listener in an effect before posting ready. Sending
   // fixtures before that handshake loses them on a cold or busy browser.
-  const context={seat,themeName,width,long};
+  const context={seat,themeName,width,long,delays};
+  const stopLabels=[];
   await waitFor("window.messages?.some(m=>m.type==='ready')",'App ready',context);
   const config={proxyUrl:'http://controlled.invalid/v1',model:'sonnet',hasToken:true,coach:{name:'코치',personality:'',configured:true},activity:{id:'activity',name:'작업',kind:seat,workspace:'/synthetic',verified:true},taskWorkspace:seat==='personal'?{scope:'s',revision:1,tasks:[{id:'task',title:'작업',createdAt:1,updatedAt:1,messageCount:0}],activeTaskId:'task',sourceSelection:null}:undefined,profile:{profile_id:'synthetic',activity_kind:seat,observation:null,lesson:null,rehearsal:null,welcome:{greeting_md:'안녕하세요'},model_selection:null,ux:{coach:{naming_mode:'fixed',fallback_name:'코치'},suggestions:{initial:[],follow_up:[]},hints:{short_input:{enabled:false},roll_input_button:{enabled:false}},retry_button:{enabled:false}}},textSize:'base'};
   await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'config',config:${JSON.stringify(config)}}}))`);
@@ -34,6 +36,21 @@ try{
   await waitFor("document.querySelector('.hps-delegation-toggle')?.textContent==='도우미 2명 · 1명 끝남'",'actual App roll-up',context);
   assert.equal(await browser.evaluate("document.querySelector('.hps-delegation-toggle')?.textContent"),'도우미 2명 · 1명 끝남','actual App roll-up');
   assert.equal(await browser.evaluate("document.querySelectorAll('.hps-delegation-panel').length"),0);
+  await browser.evaluate(`(()=>{
+    const delays=${JSON.stringify(delays)};
+    const replay=new WeakSet();
+    for(const type of ['click','keydown']) document.addEventListener(type,e=>{
+      if(replay.has(e))return;
+      const delay=type==='keydown'&&e.key==='Escape'?delays.close:
+        e.target.closest('.hps-delegation-toggle')?delays.panel:
+        e.target.closest('.hps-delegation-summary')?delays.result:
+        e.target.closest('.hps-delegation-stop')?delays.stop:0;
+      if(!delay)return;
+      e.preventDefault();e.stopImmediatePropagation();
+      const target=e.target;
+      setTimeout(()=>{const event=type==='keydown'?new KeyboardEvent(type,{key:e.key,bubbles:true,cancelable:true}):new MouseEvent(type,{bubbles:true,cancelable:true});replay.add(event);target.dispatchEvent(event);},delay);
+    },true);
+  })()`);
   await browser.evaluate("document.querySelector('.hps-delegation-toggle').focus();document.querySelector('.hps-delegation-toggle').click()");
   await new Promise(r=>setTimeout(r,200));
   await browser.evaluate("document.querySelector('.hps-delegation-summary').click()");
@@ -47,10 +64,11 @@ try{
   await browser.evaluate("document.querySelector('.hps-delegation-stop').click();document.querySelector('.hps-delegation-stop').click()");
   await new Promise(r=>setTimeout(r,40));
   const sent=await browser.evaluate("messages.filter(m=>m.type==='stopDelegations').map(m=>m.streamId)");assert.deepEqual(sent,['s1']);
-  assert.equal(await browser.evaluate("document.querySelector('.hps-delegation-stop').textContent"),'멈추는 중…');
+  stopLabels.push(await browser.evaluate("document.querySelector('.hps-delegation-stop').textContent"));
+  assert.equal(stopLabels.at(-1),'멈추는 중…');
   for(const state of ['unconfirmed','confirmed']){
-   await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'delegationStopState',streamId:'s1',state:'${state}'}}))`);
-   await new Promise(r=>setTimeout(r,30));assert.equal(await browser.evaluate("document.querySelector('.hps-delegation-stop').textContent"),state==='confirmed'?'멈춤 확인':'멈춤 확인 안 됨');
+   await browser.evaluate(`setTimeout(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'delegationStopState',streamId:'s1',state:'${state}'}})),${delays.stop??0})`);
+   await new Promise(r=>setTimeout(r,30));stopLabels.push(await browser.evaluate("document.querySelector('.hps-delegation-stop').textContent"));assert.equal(stopLabels.at(-1),state==='confirmed'?'멈춤 확인':'멈춤 확인 안 됨');
   }
 
   await browser.evaluate("window.dispatchEvent(new MessageEvent('message',{data:{type:'delegationStopState',streamId:'foreign',state:'pending'}}))");await new Promise(r=>setTimeout(r,20));assert.equal(await browser.evaluate("document.querySelector('.hps-delegation-stop').textContent"),'멈춤 확인');
@@ -69,7 +87,29 @@ try{
   await new Promise(r=>setTimeout(r,60));await browser.evaluate("document.querySelector('.hps-delegation-toggle').click()");await new Promise(r=>setTimeout(r,60));
   assert.equal(await browser.evaluate("document.querySelectorAll('.hps-delegation-stop').length"),0,'old stop confirmation cannot enter another activity');
   cases++;
+  return {panel:m,sent,stopLabels};
+ }
+ async function test_tc_1152_delayed_panel_and_results_settle(){
+  const {panel}=await runCase('personal','Light+',320,false,{panel:400,result:100,close:100});
+  assert.equal(panel.open,true);assert.equal(panel.rows,2);assert.equal(panel.focused,'닫기');
+  assert.equal(panel.overflow,false);assert.equal(panel.pageOverflow,false);
+ }
+ async function test_tc_1153_delayed_stop_updates_keep_one_request(){
+  const {sent,stopLabels}=await runCase('personal','Light+',320,false,{stop:100});
+  assert.deepEqual(sent,['s1']);
+  assert.deepEqual(stopLabels,['멈추는 중…','멈춤 확인 안 됨','멈춤 확인']);
+ }
+try{
+ for(const test of [test_tc_1152_delayed_panel_and_results_settle,test_tc_1153_delayed_stop_updates_keep_one_request]){
+  await test();console.log(`PASS ${test.name}`);
+ }
+ for(const seat of ['personal','classroom'])for(const themeName of ['Dark+','Light+'])for(const width of [320,800,1420])for(const long of [false,true]){
+  await runCase(seat,themeName,width,long);
  }
 
  console.log(`PASS delegation actual App: ${cases} seat/theme/width/long-name cases; roll-up, results, counts, stop request once and pending/unknown/confirmed, 44px targets, contrast, focus/return and 320px bottom sheet`);
 }finally{await browser.close();}
+
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)await main();

@@ -16,11 +16,96 @@
 // Without a headless Chromium this prints NOT RUN; FOCUS_REQUIRE_BROWSER=1 (set by CI) makes that a failure.
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runInNewContext } from 'node:vm';
 import { THEMES, KIND_CLASS } from './lib/vscode-default-themes.mjs';
 import { findChromium, launch } from './lib/headless-chromium.mjs';
 import { chatConfig as lessonConfig } from './sx-screen-fixtures.mjs';
 
+
+// The browser adapter executes the same expression as Chromium. Frames and host
+// timers are independent, so a stalled renderer cannot be mistaken for a sample.
+function controlledScreen() {
+  let time = 0, nextId = 0;
+  const timers = new Map(), frames = [];
+  const screen = { ready: false, height: 72 };
+  const setTimer = (fn, delay) => { const id = ++nextId; timers.set(id, { at: time + delay, fn }); return id; };
+  const clearTimer = id => timers.delete(id);
+  const browser = { async send(method, { expression }) {
+    assert.equal(method, 'Runtime.evaluate');
+    const value = await runInNewContext(expression, { screen, requestAnimationFrame: fn => frames.push(fn), setTimeout: setTimer, clearTimeout: clearTimer });
+    return { result: { value } };
+  } };
+  const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  return {
+    options: { browser, now: () => time, setTimer, clearTimer, measure: 'screen.height' },
+    async draw(at, ready, height) {
+      time = at; Object.assign(screen, { ready, height });
+      for (let i = 0; i < 2; i++) for (const fn of frames.splice(0)) fn();
+      // Run frame follow-up tasks, leaving the deadline timer pending. The wait
+      // must also check the clock before accepting a completed observation.
+      for (const [id, task] of timers) if (task.at === time) { timers.delete(id); task.fn(); }
+      await flush();
+    },
+    async expire(at) {
+      time = at;
+      for (const [id, task] of timers) if (task.at <= time) { timers.delete(id); task.fn(); }
+      await flush();
+    },
+  };
+}
+
+async function test_tc_1154_both_waiters_enforce_the_exact_deadline(waiters) {
+  for (const [name, wait] of waiters) for (const finish of [4999, 5000]) {
+    const clock = controlledScreen(), context = { surface: name, theme: 'Light+', width: 800, size: 'xlarge' };
+    let settled = false;
+    const result = wait('screen.ready', 'expected size and stable height', context, clock.options)
+      .then(value => { settled = true; return { value }; }, error => { settled = true; return { error }; });
+    await clock.draw(1, false, 72);
+    await clock.draw(2, false, 72);
+    assert.equal(settled, false, `${name}: equal measurements without the expected state cannot pass`);
+    await clock.draw(3, true, 24);
+    await clock.draw(4998, true, 72);
+    assert.equal(settled, false, `${name}: 24 then 72 has not settled`);
+    await clock.draw(finish, true, 72);
+    assert.equal(settled, true, `${name}: must decide on the first completion at ${finish}`);
+    const outcome = await result;
+    if (finish === 4999) assert.equal(outcome.value, 72);
+    else {
+      assert.ok(outcome.error, `${name}: completion at 5000ms must fail`);
+      for (const detail of ['expected size and stable height', name, 'Light+', '800', 'xlarge', '72', '5000']) assert.ok(outcome.error.message.includes(detail), outcome.error.message);
+    }
+  }
+}
+
+async function test_tc_1155_both_waiters_require_rendering_frames(waiters) {
+  for (const [name, wait] of waiters) {
+    const clock = controlledScreen();
+    let settled = false;
+    const result = wait('screen.ready', 'composer frames', { surface: name, width: 800 }, clock.options)
+      .then(value => { settled = true; return { value }; }, error => { settled = true; return { error }; });
+    await clock.draw(1, true, 72);
+    await clock.expire(4999); // Height stays 72, but no more rendering frames arrive.
+    assert.equal(settled, false, `${name}: timers alone cannot supply the second sample`);
+    await clock.expire(5000);
+    assert.equal(settled, true, `${name}: a frozen renderer must time out`);
+    const { error } = await result;
+    assert.ok(error);
+    for (const detail of ['composer frames', name, '800', '72', '5000']) assert.ok(error.message.includes(detail), error.message);
+  }
+}
+
+async function testWaitContracts() {
+  const text = await import('./text-size-reach.smoke.mjs');
+  const delegation = await import('./delegation-group-layout.smoke.mjs');
+  const waiters = [['text-size-reach', text.waitForScreen], ['delegation-group-layout', delegation.waitForScreen]];
+  for (const test of [test_tc_1154_both_waiters_enforce_the_exact_deadline, test_tc_1155_both_waiters_require_rendering_frames]) {
+    await test(waiters); console.log(`PASS ${test.name}`);
+  }
+}
+
+async function main() {
+await testWaitContracts();
 const bin = findChromium();
 if (!bin) {
   if (process.env.FOCUS_REQUIRE_BROWSER) { console.error('text-size-reach: no headless Chromium and FOCUS_REQUIRE_BROWSER=1'); process.exit(1); }
@@ -99,7 +184,7 @@ const b = await launch(bin);
 const ev = (expr) => b.evaluate(expr);
 const waitFor = async (expr, what) => { for (let i = 0; i < 150; i++) { if (await ev(expr).catch(() => false)) return; await sleep(20); } throw new Error('timed out waiting for ' + what); };
 
-async function render({ surface, theme, pane, zoom, size, inject }) {
+async function render({ surface, theme, pane, zoom, size, inject, configDelay = 0 }) {
   const t = THEMES[theme];
   const vars = Object.entries(t).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';')
     + ';--vscode-font-size:13px;--vscode-font-family:-apple-system, "Apple SD Gothic Neo", sans-serif';
@@ -120,7 +205,7 @@ async function render({ surface, theme, pane, zoom, size, inject }) {
     const seat = surface.split('-')[0];
     // A classroom seat with a lesson draws the mission header (its sentence is the line the learner reads first).
     const cfg = surface === 'classroom-lesson' ? lessonConfig(3, { textSize: size }) : chatConfig(seat, size);
-    await ev(`window.dispatchEvent(new MessageEvent('message',{data:{type:'config',config:${JSON.stringify(cfg)}}}))`);
+    await ev(`setTimeout(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'config',config:${JSON.stringify(cfg)}}})),${configDelay})`);
     await sleep(80);
     await ev(`window.dispatchEvent(new MessageEvent('message',{data:{type:'history',messages:[{id:'answer',role:'assistant',content:${JSON.stringify(MESSAGE)},createdAt:1}]}}))`);
     await waitFor(`!!document.querySelector('.hps-msg-body')`, 'the answer');
@@ -212,10 +297,44 @@ function problems(r, base, { surface, size, absolute }) {
   return outList;
 }
 
+
+async function test_tc_1150_modal_refit_preserves_existing_draft() {
+  const state = { surface: 'personal', theme: 'Light+', pane: 800, zoom: 1, size: 'base' };
+  await render(state);
+  await ev(`document.querySelector('.hps-input textarea').focus()`);
+  await b.send('Input.insertText', { text: '첫째\n둘째\n셋째' });
+  await settleComposer(state, 'after typing the existing multiline draft');
+  const refit = async () => {
+    await ev(`(()=>{const c=document.querySelector('.hps-input');window.originalCardWidth=c.style.width;c.style.width=(c.getBoundingClientRect().width-1)+'px';})()`);
+    await settleComposer(state, 'after narrowing the card');
+    await ev(`document.querySelector('.hps-input').style.width=window.originalCardWidth`);
+    return settleComposer(state, 'after restoring the card');
+  };
+  const baseline = await refit();
+  assert.ok(baseline > 24, `multiline baseline: ${baseline}`);
+  await ev(`document.activeElement.blur();document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'?',bubbles:true,cancelable:true}))`);
+  await waitFor(`!!document.querySelector('.hps-shortcuts[open]')`, 'shortcut sheet remains open', state);
+  const opened = await refit();
+  assert.equal(await ev(`document.querySelector('.hps-shortcuts').open`), true);
+  assert.equal(await ev(`document.querySelector('.hps-input textarea').value`), '첫째\n둘째\n셋째');
+  assert.equal(opened, baseline, 'the same draft and restored width have the same height with a modal');
+  assert.ok(opened > 24);
+}
+
+async function test_tc_1151_delayed_xlarge_config_reaches_body_and_composer() {
+  const r = await render({ surface: 'personal', theme: 'Light+', pane: 800, zoom: 1, size: 'xlarge', configDelay: 300 });
+  assert.equal(r.shellSize, 'xlarge');
+  assert.equal(r.body, '20px');
+  assert.equal(r.composer, '20px');
+}
+
 let checked = 0;
 // Every state's problems are collected first, so one run lists them all.
 const failures = [];
 try {
+  for (const test of [test_tc_1150_modal_refit_preserves_existing_draft, test_tc_1151_delayed_xlarge_config_reaches_body_and_composer]) {
+    await test(); console.log(`PASS ${test.name}`);
+  }
   for (const surface of SURFACES) for (const theme of ['Dark+', 'Light+']) for (const [pane, zoom] of PANES) {
     const absolute = pane / zoom >= 320;
     const base = await render({ surface, theme, pane, zoom, size: 'base' });
@@ -251,3 +370,7 @@ try {
 } finally {
   await b.close();
 }
+
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
