@@ -110,6 +110,19 @@ for (const mode of ['source', 'Rust']) {
     assert.deepEqual(JSON.parse(fs.readFileSync(receipt)), {
       schema:'hps-dev-sdk-vendor/1', packages:{[sdk]:'1.0.0',zod:'1.0.0'}, ...expected(dest),
     });
+    if (process.platform !== 'win32') {
+      const link = path.join(dir, 'current');
+      fs.symlinkSync(path.dirname(entry), link, 'dir');
+      const linked = path.join(link, path.basename(entry));
+      const viaLink = path.join(dir, 'via-link');
+      const linkedReceipt = path.join(dir, 'via-link.json');
+      const invoke = (...args) => spawnSync(process.execPath, [linked, ...args], {encoding:'utf8',timeout:15000});
+      const result = invoke(ext, viaLink, linkedReceipt);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(fs.readFileSync(linkedReceipt,'utf8'), fs.readFileSync(receipt,'utf8'));
+      assert.deepEqual(expected(viaLink), expected(dest));
+      assert.equal(invoke().status, 1);
+    }
     fs.unlinkSync(receipt);
     assert.match(run().stderr, /New owned vendor directory/);
     fs.rmSync(dest, {recursive:true});
