@@ -235,10 +235,16 @@ async function test_tux_chat_16_legacy_tool_history_keeps_work_and_failures_visi
   assert.deepEqual(await probe(), expected);
   await ev(`document.querySelector('[aria-label="AI 처리 내용 보기"]').focus()`);
   for (const processing of [true, false]) {
+    assert.equal(await ev(`document.activeElement === document.querySelector('.hps-thinking-details > summary')`), true,
+      'the native disclosure has keyboard focus before each activation');
     await b.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    // Native summary activation needs the character event as well as the raw key events.
+    await b.send('Input.dispatchKeyEvent', {type:'char',key:'Enter',text:'\r'});
     await b.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
     await waitFor(`document.querySelector('.hps-thinking-details').open === ${processing}`, 'keyboard thinking disclosure');
     assert.deepEqual(await probe(), {...expected, processing});
+    assert.equal(await ev(`document.activeElement === document.querySelector('.hps-thinking-details > summary')`), true,
+      'opening and closing preserves focus for the next keyboard activation');
   }
   // Starting a normal turn must not absorb the unowned records into its group.
   await ev(`window.dispatchEvent(new MessageEvent('message',{data:{type:'history',messages:${JSON.stringify([...legacy, ...history])}}}))`);
