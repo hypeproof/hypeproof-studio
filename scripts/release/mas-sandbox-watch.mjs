@@ -9,6 +9,7 @@
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import {nativeBuildCheck} from '../studio-build-health/adapter.mjs';
 import {within} from './mas-sandbox-gate.mjs';
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -395,6 +396,13 @@ export const terminals = (ports, extension) => inNode(ports, `${API(extension)}.
 
 /** Whether a process has ended or is being ended by the system (Z, or E on a Mac): it runs no line of its own any more. */
 export function processEnded(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 2147483647) throw Error('ps did not answer: invalid PID');
+  if (process.platform === 'darwin') {
+    const answer = nativeBuildCheck('ended', pid);
+    if (answer === 'true') return true;
+    if (answer === 'false') return false;
+    if (answer !== null) throw Error('unexpected native process state');
+  }
   const {status, stdout, stderr, error} = spawnSync('/bin/ps', ['-o', 'stat=', '-p', String(pid)], {encoding: 'utf8', timeout: 10_000});
   if (error || stderr || ![0, 1].includes(status)) throw Error(`ps did not answer: ${error?.message ?? stderr}`);
   return stdout.trim() === '' || /^Z|E/.test(stdout.trim());
