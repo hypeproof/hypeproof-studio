@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { sharedTexts, type MobileScope } from "./mobileConversation";
 import type { AccountSession } from './accountSession';
 import { ConversationServerCards } from './accountCards';
@@ -6707,9 +6708,40 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** D-028 — this panel's staging folder, created on the first attached photo. */
   private imageStaging: ImageStaging | null = null;
   private imageStagingScope: string | undefined;
+  private webPhotoRequests?: Map<string, (base64?: string) => void>;
+
+  /** Chromium owns decoding/rotation/encoding; this host owns the strict per-photo deadline. */
+  private async prepareWebPhoto(stageId: string): Promise<boolean> {
+    const staging = this.imageStaging;
+    const scope = this.turnRequestScope(), root = this.resolveCoachCwd();
+    if (!staging) return false;
+    const current = () => this.imageStaging === staging && scope === this.turnRequestScope()
+      && root === this.resolveCoachCwd() && this.isImageFilesEnabled();
+    const prepared = await staging.prepareWebPhoto(stageId, (name, bytes) => new Promise<Buffer | undefined>(resolve => {
+      const requestId = randomId();
+      const started = performance.now();
+      const requests = this.webPhotoRequests ??= new Map();
+      const finish = (base64?: string) => {
+        if (!requests.delete(requestId)) return;
+        clearTimeout(timer);
+        const timely = performance.now() - started < 15000;
+        const bounded = typeof base64 === 'string' && base64.length <= Math.ceil(bytes.length / 3) * 4;
+        resolve(current() && timely && bounded ? Buffer.from(base64!, 'base64') : undefined);
+      };
+      const timer = setTimeout(() => finish(), 15000);
+      requests.set(requestId, finish);
+      const ext = attachedImageExt(name, '') ?? 'jpeg';
+      const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+      void Promise.resolve().then(() => this.post({ type: 'convertWebPhoto', requestId, name,
+        dataUrl: `data:${mime};base64,${bytes.toString('base64')}` })).then(sent => {
+        if (sent === false) finish();
+      }).catch(() => finish());
+    }));
+    return prepared && current();
+  }
   private ensureAttachmentStaging(): ImageStaging {
     const scope = `${this.turnRequestScope()}|${this.resolveCoachCwd() ?? ''}`;
-    if (this.imageStaging && this.imageStagingScope !== scope) { this.imageStaging.dispose(); this.imageStaging=null; }
+    if (this.imageStaging && this.imageStagingScope !== scope) { this.imageStaging.dispose(); this.imageStaging=null; this.nativePhotos?.clear(); }
     if (!this.imageStaging) {
       const location=stagingRootFor(os.tmpdir(),process.pid,randomId());
       this.imageStaging=new ImageStaging(location.rootParent,location.root);this.imageStaging.purgeLeftovers();
@@ -6726,7 +6758,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private async stageAttachedImage(stageId: string, name: string, mime: string, base64: string): Promise<void> {
     const refusal = this.stageImageBytes(stageId, name, mime, Buffer.from(base64, "base64"));
     if (refusal) void this.post({ type: "imageStageRefused", stageId, reason: refusal });
-    else void this.post({ type: "imageStagedByHost", stageId, name });
+    else if (await this.prepareWebPhoto(stageId)) {
+      void this.post({ type: "imageStagedByHost", stageId, name: this.imageStaging!.name(stageId) });
+    }
   }
 
   /** Keep the bytes in the staging folder; returns the refusal shown to the participant, or null. */
@@ -6769,7 +6803,48 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * hands the opened file here: it is staged like a dropped photo and its chip appears in
    * the chat. Returns false when it was not taken (the reason is shown in the chat).
    */
-  async stageImageFromFile(fsPath: string): Promise<boolean> {
+  private editorPhotoCompletions?: Map<string, () => Promise<void>>;
+  // Keep native attachments until send/discard, including when the only chat is closed.
+  private nativePhotos?: Map<string, {
+    message: Extract<HostMessage, { type: 'imageStagedByHost' }>;
+    staging: ImageStaging; scope: string; root: string | undefined; file: string; retryId?: string; deliveryId?: string;
+  }>;
+  private currentNativePhoto(stageId: string) {
+    const photo = this.nativePhotos?.get(stageId);
+    if (!photo) return;
+    if (this.imageStaging !== photo.staging || !photo.staging.has(stageId)
+      || photo.scope !== this.turnRequestScope() || photo.root !== this.resolveCoachCwd() || !this.isImageFilesEnabled()
+      || (photo.retryId && !this.failedAttachmentReads.has(photo.retryId))) {
+      this.nativePhotos?.delete(stageId);
+      return;
+    }
+    return photo;
+  }
+  private async deliverNativePhoto(stageId: string): Promise<boolean> {
+    const photo = this.currentNativePhoto(stageId);
+    if (!photo) return false;
+    // Transport acceptance is not evidence that React has displayed the attachment.
+    // Each replay gets its own receipt so an older webview cannot complete it.
+    const deliveryId = photo.deliveryId = randomId();
+    const sent = await this.post({ ...photo.message, deliveryId }).catch(() => false);
+    if (!sent && photo.deliveryId === deliveryId) photo.deliveryId = undefined;
+    return !!sent;
+  }
+  private async nativePhotoVisible(stageId: string, deliveryId: string): Promise<void> {
+    const photo = this.currentNativePhoto(stageId);
+    if (!photo || !deliveryId || photo.deliveryId !== deliveryId) return;
+    photo.deliveryId = undefined;
+    if (photo.retryId) {
+      this.failedAttachmentReads.delete(photo.retryId);
+      void this.post({ type: 'attachmentFailureResolved', id: photo.retryId });
+      photo.retryId = undefined;
+    }
+    const attached = this.editorPhotoCompletions?.get(photo.file);
+    this.editorPhotoCompletions?.delete(photo.file);
+    try { await attached?.(); } catch { /* focus/close failure does not undo attachment */ }
+  }
+  async stageImageFromFile(fsPath: string, attached?: () => Promise<void>): Promise<boolean> {
+    if (attached) (this.editorPhotoCompletions ??= new Map()).set(fsPath, attached);
     return this.attachNativeImageFile(fsPath, true);
   }
   async attachNativeImageFile(fsPath: string, asFile: boolean, retryId?: string): Promise<boolean> {
@@ -6789,7 +6864,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         : bytes.length === 0 ? FILE_REFUSAL_COPY.empty : null;
       if (refusal) { this.failAttachmentRead(fsPath, asFile ? 'photo' : 'image', refusal, retryId); return false; }
       const dataUrl = `data:${mime};base64,${bytes.toString('base64')}`;
-      if (asFile) void this.post({ type: 'imageStagedByHost', stageId, name, ...(bytes.length <= 8 * 1024 * 1024 ? { dataUrl } : {}) });
+      if (asFile) {
+        if (!await this.prepareWebPhoto(stageId)) return false;
+        if (retryId && !this.failedAttachmentReads.has(retryId)) { this.imageStaging?.discard(stageId); return false; }
+        (this.nativePhotos ??= new Map()).set(stageId, {
+          message: { type: 'imageStagedByHost', stageId, name: this.imageStaging!.name(stageId), ...(bytes.length <= 8 * 1024 * 1024 ? { dataUrl } : {}) },
+          staging: this.imageStaging!, scope, root, file: fsPath, retryId,
+        });
+        if (!await this.deliverNativePhoto(stageId)) {
+          // ready will replay the retained attachment before completing the editor drop.
+          await vscode.commands.executeCommand('hypeproof-chat.panel.focus');
+        }
+        return true;
+      }
       else this.attachImageDataUrl(dataUrl, name);
       if (retryId) { this.failedAttachmentReads.delete(retryId); void this.post({ type: 'attachmentFailureResolved', id: retryId }); }
       return true;
@@ -9379,7 +9466,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // D-028 — a send that is turned away here never reaches handleSend, so its staged photos
     // are deleted now; they are not part of the text handed back to the input box.
     if ((this.opsHold || this.connectionChanging) && msg.type === "sendMessage") {
-      for (const id of msg.attachments ?? []) this.imageStaging?.discard(id);
+      for (const id of msg.attachments ?? []) { this.imageStaging?.discard(id); this.nativePhotos?.delete(id); }
     }
     if (this.opsHold && (msg.type === "sendMessage" || msg.type === "retryMessage")) {
       // #751 — only a NEW AI run is held; the typed text goes back into the box, nothing is lost.
@@ -9632,6 +9719,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (this.pendingPageAttachment) void this.post({ type: "pageAttachment", attachment: this.pendingPageAttachment });
         // CGP-CHAT-R-011 — and the work-folder file that is queued to go.
         if (this.pendingFileAttachment) void this.post({ type: "fileAttachment", attachment: this.pendingFileAttachment.preview });
+        for (const id of this.nativePhotos?.keys() ?? []) await this.deliverNativePhoto(id);
         for (const [id, failed] of this.failedAttachmentReads ?? []) {
           if (failed.scope === this.turnRequestScope() && failed.root === (this.resolveCoachCwd() ?? '')) void this.post({ type: 'attachmentFailure', failure: { id, name: attachmentDisplayName(path.basename(failed.file)), reason: failed.reason } });
           else this.failedAttachmentReads.delete(id);
@@ -9764,11 +9852,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         const result = this.prepareAttachments(msg.files, msg.sketch === true);
         await this.post({type:"attachmentsPrepared",requestId:msg.requestId,failures:result.failures}); return;
       }
+      case "nativePhotoVisible":
+        await this.nativePhotoVisible(msg.stageId, msg.deliveryId);
+        return;
+      case "webPhotoResult":
+        this.webPhotoRequests?.get(msg.requestId)?.(msg.base64);
+        return;
       case "stageImage":
         await this.stageAttachedImage(msg.stageId, msg.name, msg.mime, msg.base64);
         return;
       case "discardStagedImage":
         this.imageStaging?.discard(msg.stageId);
+        this.nativePhotos?.delete(msg.stageId);
         return;
       case "selectAnswerAttempt": {
         if(this.reflectionBinding())return;
@@ -10806,7 +10901,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // D-028 — photos attached as files move into images/ now, and the message carries their
     // paths. The same lines go into the saved history, so later turns can still name them.
     const attachedNote = attachedImagesNote(preparedAttachments.relPaths);
-    for (const id of preparedAttachments.stageIds) this.imageStaging?.discard(id);
+    for (const id of preparedAttachments.stageIds) { this.imageStaging?.discard(id); this.nativePhotos?.delete(id); }
     if (attachedNote) void this.post({ type:"attachedImagesSaved",note:attachedNote });
     if (attachedNote) userTextForModel = `${userTextForModel}\n\n${attachedNote}`;
     this.recordLearnerUploads(savedImages.relPaths ?? [], attachedNote);
