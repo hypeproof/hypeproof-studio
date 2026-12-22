@@ -1,4 +1,5 @@
 //! Build checkout ownership, extension stream patching and macOS process state.
+mod branding;
 mod readiness;
 mod seed;
 mod vendor;
@@ -116,6 +117,7 @@ fn patch(source: &str, data: &Value) -> io::Result<Option<String>> {
 fn run() -> io::Result<u8> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("branding") => branding::run(args),
         #[cfg(unix)]
         Some("reserve") => reserve(),
         #[cfg(unix)]

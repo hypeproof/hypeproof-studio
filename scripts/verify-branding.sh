@@ -80,7 +80,7 @@ fi
 # 5. Residual strings (excluding license/attribution)
 #
 # Scope: USER-VISIBLE branding surfaces only (nls bundles, HTML, product.json,
-# icons…). The rule (grep, path exclusions, benign-context triage, #356 toast
+# icons…). The rule (path exclusions, benign-context triage, #356 toast
 # warn) lives in scripts/check-residual-branding.sh so studio-pr-ci runs the
 # SAME rule on the shipped extension files of every PR (#3553). The upstream
 # `author: "VSCodium"` in Resources/app/package.json is excluded here (#355).
