@@ -5,10 +5,7 @@ use std::{
     ffi::OsString,
     fs,
     io::{self, Write},
-    os::unix::{
-        fs::{DirBuilderExt, MetadataExt},
-        process::CommandExt,
-    },
+    os::unix::{ffi::OsStringExt, fs::MetadataExt, process::CommandExt},
     path::Path,
     process::{Child, Command, Stdio},
     sync::{
@@ -112,17 +109,31 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<u8> {
     if stopping(&cancel, 0)? {
         return Ok(0);
     }
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_nanos();
-    let profile = env::temp_dir().join(format!("hp-headless-{}-{nonce}", std::process::id()));
-    fs::DirBuilder::new().mode(0o700).create(&profile)?;
+    // Full Chromium writes SingletonSocket under TMPDIR independently
+    // of the user data directory. Leave space for its Unix socket name.
+    let mut root = env::temp_dir();
+    if cfg!(target_os = "linux") && root.as_os_str().len() > 37 {
+        root = "/tmp".into();
+    }
+    let mut template = root.join("hp-headless-XXXXXX").into_os_string().into_vec();
+    template.push(0);
+    // SAFETY: the writable template ends with six X bytes and a NUL.
+    if unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) }.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    template.pop();
+    let profile = std::path::PathBuf::from(OsString::from_vec(template));
     let own = fs::symlink_metadata(&profile)?;
     let mut flag = OsString::from("--user-data-dir=");
-    flag.push(&profile);
+    let data = profile.join("data");
+    if let Err(error) = fs::create_dir(&data) {
+        fs::remove_dir(&profile)?;
+        return Err(error);
+    }
+    flag.push(&data);
     let result = match Command::new(bin)
         .args(args)
+        .env("TMPDIR", &profile)
         .arg(flag)
         .arg("about:blank")
         .stdin(Stdio::null())
@@ -133,7 +144,7 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<u8> {
     {
         Err(e) => Err(e),
         Ok(mut child) => {
-            let status = watch(&child, &profile, &cancel);
+            let status = watch(&child, &data, &cancel);
             stop(&mut child)?;
             status
         }

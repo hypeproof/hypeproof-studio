@@ -55,7 +55,9 @@ set -eu
 for arg do
   case "$arg" in --user-data-dir=*) dir=\${arg#*=} ;; esac
 done
-echo started >> "$TMPDIR/count"
+test "$dir" = "$TMPDIR/data"
+echo started >> "$(dirname "$0")/count"
+echo temporary > "$TMPDIR/SingletonSocket"
 printf '1\\n/fixture\\n' > "$dir/DevToolsActivePort"
 exec sleep 10
 `, {mode:0o700});

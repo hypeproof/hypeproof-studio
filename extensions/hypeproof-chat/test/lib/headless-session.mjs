@@ -1,7 +1,7 @@
 // One browser per smoke. A source checkout uses the Node ChildProcess directly.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { lstatSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -69,7 +69,11 @@ export async function removeProfile(profile, original, remove = rmSync) {
 }
 
 async function sourceSession(bin, flags) {
-  const profile = mkdtempSync(join(tmpdir(), 'hp-headless-'));
+  // The browser's singleton socket goes under TMPDIR. Keep it private and
+  // short enough for the Linux Unix-domain socket path.
+  const root = process.platform === 'linux' && Buffer.byteLength(tmpdir()) > 37 ? '/tmp' : tmpdir();
+  const profile = mkdtempSync(join(root, 'hp-headless-'));
+  const data = join(profile, 'data');
   const original = lstatSync(profile, { bigint: true });
   let child;
   async function close() {
@@ -77,13 +81,16 @@ async function sourceSession(bin, flags) {
     await removeProfile(profile, original);
   }
   try {
-    child = spawn(bin, [...flags, '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+    mkdirSync(data);
+    child = spawn(bin, [...flags, '--user-data-dir=' + data, 'about:blank'], {
+      stdio: 'ignore', env: { ...process.env, TMPDIR: profile },
+    });
     await once(child, 'spawn');
     for (let i = 0; i < 300; i++) {
       await new Promise(resolve => setTimeout(resolve, 100));
       if (child.exitCode !== null || child.signalCode !== null) throw new Error('headless browser exited early');
       let text;
-      try { text = readFileSync(join(profile, 'DevToolsActivePort'), 'utf8'); }
+      try { text = readFileSync(join(data, 'DevToolsActivePort'), 'utf8'); }
       catch (e) { if (e.code === 'ENOENT') continue; throw e; }
       const port = Number(text.split('\n')[0]);
       if (text.includes('\n') && Number.isInteger(port) && port > 0 && port <= 65535) return { port, close };

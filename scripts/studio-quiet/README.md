@@ -65,3 +65,8 @@ Run the Cargo checks above and then from the repository root run
 The latter also runs without a compiled runner. For a real browser check,
 install the extension and webview test dependencies and set
 `FOCUS_REQUIRE_BROWSER=1` when running the existing download line smoke.
+
+Each child gets its own temporary root so that Chromium's singleton socket
+and profile are removed together. On Linux, when the temporary parent exceeds
+37 bytes, the helper creates a private root in /tmp to fit the socket path.
+Cleanup rechecks directory identity and retries a fresh walk on late writes.

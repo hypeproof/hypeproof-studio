@@ -10,7 +10,7 @@ use std::{
 
 #[test]
 fn owner_pipe_closure_stops_the_group_and_removes_only_its_private_profile() {
-    let root = std::env::temp_dir().join(format!("studio-quiet-test-{}", std::process::id()));
+    let root = std::path::Path::new("/tmp").join(format!("quiet-{}", std::process::id()));
     fs::create_dir(&root).unwrap();
     let browser = root.join("fixture");
     fs::write(
@@ -19,7 +19,9 @@ fn owner_pipe_closure_stops_the_group_and_removes_only_its_private_profile() {
 set -eu
 dir=${1#--user-data-dir=}
 test -d "$dir"
-(trap '' TERM; sleep 1; echo late > "$TMPDIR/late") &
+test "$dir" = "$TMPDIR/data"
+echo socket > "$TMPDIR/SingletonSocket"
+(trap '' TERM; sleep 1; echo late > "$EXTERNAL/late") &
 printf '8123\n/mock\n' > "$dir/DevToolsActivePort"
 exec sleep 20
 "#,
@@ -28,6 +30,7 @@ exec sleep 20
     fs::set_permissions(&browser, fs::Permissions::from_mode(0o700)).unwrap();
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_studio-quiet"))
+            .env("EXTERNAL", &root)
             .env("TMPDIR", &root)
             .arg("--headless-session")
             .arg(&browser)
