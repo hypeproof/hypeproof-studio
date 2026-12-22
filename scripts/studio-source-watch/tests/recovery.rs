@@ -74,15 +74,22 @@ fn restores_missing_tree_and_watches_deep_edits() {
     test.expect("ready");
     test.quiet();
     let src = test.root.join("webview-ui/src");
-    fs::create_dir_all(src.join("deep")).unwrap();
+    // The Linux capacity scanner tracks files, not empty directories. Move
+    // a populated tree into place so every backend sees the same change.
+    let staged = test.root.join("incoming");
+    fs::create_dir_all(staged.join("deep")).unwrap();
+    fs::write(staged.join("deep/input.ts"), "first").unwrap();
+    fs::rename(&staged, &src).unwrap();
     test.expect("check");
     test.quiet();
     let file = src.join("deep/input.ts");
     fs::write(&file, "created").unwrap();
     test.expect("check");
     // Keep the old directory alive so it cannot share its inode with the new one.
+    fs::create_dir_all(staged.join("deep")).unwrap();
+    fs::write(staged.join("deep/input.ts"), "created").unwrap();
     fs::rename(&src, test.root.join("old")).unwrap();
-    fs::create_dir_all(src.join("deep")).unwrap();
+    fs::rename(&staged, &src).unwrap();
     test.expect("check");
     test.quiet();
     fs::write(&file, "replacement").unwrap();
