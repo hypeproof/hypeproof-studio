@@ -49,12 +49,32 @@ async function nativeSession(runner, bin, flags) {
   } };
 }
 
+// Chromium helpers can finish a write after the browser leader exits. Retrying
+// rmdir alone cannot remove that file. Walk the same private tree again.
+export async function removeProfile(profile, original, remove = rmSync) {
+  for (let attempt = 0; ; attempt++) {
+    const now = lstatSync(profile, { bigint: true, throwIfNoEntry: false });
+    if (!now) return;
+    if (!now.isDirectory() || now.dev !== original.dev || now.ino !== original.ino) {
+      throw new Error('refusing to remove a replaced browser profile');
+    }
+    try {
+      remove(profile, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (!['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(err.code) || attempt >= 7) throw err;
+      await new Promise(resolve => setTimeout(resolve, 75 * (attempt + 1)));
+    }
+  }
+}
+
 async function sourceSession(bin, flags) {
   const profile = mkdtempSync(join(tmpdir(), 'hp-headless-'));
+  const original = lstatSync(profile, { bigint: true });
   let child;
   async function close() {
     if (child) await stopHeadless(child);
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await removeProfile(profile, original);
   }
   try {
     child = spawn(bin, [...flags, '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });

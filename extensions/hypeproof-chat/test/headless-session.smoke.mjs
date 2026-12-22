@@ -1,15 +1,37 @@
 import assert from 'node:assert/strict';
-import { readFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { lstatSync, renameSync, readFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch } from './lib/headless-chromium.mjs';
-import { sessionRunner } from './lib/headless-session.mjs';
+import { removeProfile, sessionRunner } from './lib/headless-session.mjs';
 
 if (['darwin', 'linux'].includes(process.platform)) {
   const root = mkdtempSync(join(tmpdir(), 'hp-session-'));
   const previous = process.env.TMPDIR;
   process.env.TMPDIR = root;
   try {
+    const profile = join(root, 'late-write');
+    mkdirSync(join(profile, 'Default'), { recursive: true });
+    const original = lstatSync(profile, { bigint: true });
+    let walks = 0;
+    await removeProfile(profile, original, (folder, options) => {
+      if (++walks === 1) {
+        writeFileSync(join(folder, 'Default/late'), 'late');
+        throw Object.assign(new Error('late write'), { code: 'ENOTEMPTY' });
+      }
+      rmSync(folder, options);
+    });
+    assert.equal(walks, 2);
+    assert.ok(!readdirSync(root).includes('late-write'));
+    mkdirSync(profile);
+    await assert.rejects(removeProfile(profile, lstatSync(profile, { bigint: true }), () => {
+      renameSync(profile, join(root, 'old'));
+      mkdirSync(profile);
+      writeFileSync(join(profile, 'other'), 'keep');
+      throw Object.assign(new Error('changed'), { code: 'ENOTEMPTY' });
+    }), /replaced/);
+    assert.equal(readFileSync(join(profile, 'other'), 'utf8'), 'keep');
+
     const runner = join(root, 'target/release/studio-quiet');
     for (const dir of ['src', 'target/release']) mkdirSync(join(root, dir), {recursive:true});
     for (const name of ['Cargo.toml', 'Cargo.lock', 'src/main.rs', 'src/headless.rs']) {

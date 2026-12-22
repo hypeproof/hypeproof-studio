@@ -138,10 +138,19 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<u8> {
             status
         }
     };
-    let current = fs::symlink_metadata(&profile)?;
-    if current.dev() != own.dev() || current.ino() != own.ino() || !current.is_dir() {
-        return Err(io::Error::other("browser profile changed during run"));
+    for attempt in 0..=7 {
+        let current = fs::symlink_metadata(&profile)?;
+        if current.dev() != own.dev() || current.ino() != own.ino() || !current.is_dir() {
+            return Err(io::Error::other("browser profile changed during run"));
+        }
+        match fs::remove_dir_all(&profile) {
+            Ok(()) => break,
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty && attempt < 7 => {
+                // A final write raced with the walk. Recheck identity before retry.
+                thread::sleep(Duration::from_millis(75 * (attempt + 1)));
+            }
+            Err(e) => return Err(e),
+        }
     }
-    fs::remove_dir_all(&profile)?;
     result
 }
