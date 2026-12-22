@@ -138,6 +138,7 @@ name = "studio-build-health"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "memchr",
  "ring",
  "serde_json",
 ]

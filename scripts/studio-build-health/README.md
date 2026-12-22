@@ -64,3 +64,24 @@ and computes size and SHA-256. The Node-only path uses the same chunk size.
 Use regular staged tarballs. Both paths reject symbolic links to a tarball
 and refuse to report a digest if the file grows or shrinks during reading.
 The CLI itself may be started through a versioned installation symlink.
+
+## Shipped branding checks
+
+Both the PR extension job and the Mac app check call the same entry point.
+
+```sh
+bash scripts/check-residual-branding.sh extensions/hypeproof-chat/dist
+node --test scripts/test/residual-branding.test.mjs
+```
+
+Build the release helper as above to use Rust. A fresh checkout uses the existing
+Node 22 prerequisite when the helper is missing, linked or stale. A failed
+native scan is final. Both scanners use the adjacent byte patterns from
+`branding.json` to classify each occurrence of the legacy product name.
+Keep each ASCII context within 50 bytes on either side of the token.
+A warning for the known reload toast is local to that occurrence.
+
+The scanner reads bounded blocks, skips nested symlinks, and applies legal
+attribution exclusions to filenames. Text bundles are scanned even when they
+contain NUL. Exit 0 allows warnings, 1 identifies residual branding and 2
+reports a usage or input error.
