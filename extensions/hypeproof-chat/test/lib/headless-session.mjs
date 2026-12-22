@@ -8,9 +8,15 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { stopHeadless } from './stop-headless.mjs';
 
-export function sessionRunner(root = fileURLToPath(new URL('../../../../scripts/studio-quiet/', import.meta.url))) {
+export function sessionRunner(root) {
   if (!['linux', 'darwin'].includes(process.platform)) return;
   try {
+    if (root === undefined) {
+      // The TSX runner bundles this module into a temporary CommonJS file.
+      // Without a source URL there is no checkout-relative binary to trust.
+      if (typeof import.meta.url !== 'string') return;
+      root = fileURLToPath(new URL('../../../../scripts/studio-quiet/', import.meta.url));
+    }
     for (const part of ['', 'src', 'target', 'target/release']) {
       if (!lstatSync(join(root, part)).isDirectory()) return;
     }
