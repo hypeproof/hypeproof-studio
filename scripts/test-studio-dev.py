@@ -997,13 +997,19 @@ class WatchTests(unittest.TestCase):
                 self.assertIsNone(dev.source_watcher(self.repo))
 
     def test_closed_helper_falls_back_without_restart_loop(self):
-        child = subprocess.Popen([sys.executable, '-c', 'pass'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        with patch.object(dev, 'source_watcher', return_value=child) as start, patch.object(dev.time, 'sleep') as pause:
+        # Drop the notification pipe before the process exits.
+        helper = 'import os, sys; os.close(1); sys.stdin.buffer.read()'
+        child = subprocess.Popen([sys.executable, '-c', helper], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        # Popen.wait also uses time.sleep while reaping the child.
+        # Observe the poll interval without replacing subprocess's clock.
+        with patch.object(dev, 'source_watcher', return_value=child) as start, \
+                patch.object(dev, 'time', wraps=dev.time) as clock:
+            clock.sleep.return_value = None
             with dev.closing(dev.source_checks(self.repo)) as checks:
                 next(checks)
                 next(checks)
             self.assertEqual(start.call_count, 1)
-            pause.assert_called_once_with(1)
+            clock.sleep.assert_called_once_with(1)
         self.assertIsNotNone(child.poll())
 
     def test_native_events_and_parent_pipe_lifetime(self):
