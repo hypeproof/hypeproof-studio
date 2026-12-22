@@ -9,6 +9,8 @@
 // and so does another feature's short-lived session; a tab closed mid-download says so.
 // Fails under FOCUS_REQUIRE_BROWSER=1 without a browser, prints NOT RUN otherwise.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { stopHeadless } from './lib/stop-headless.mjs';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
@@ -73,6 +75,7 @@ const tab = () => ({ startCDPSession: () => rawSession() });
 const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
 
 try {
+  await once(child, 'spawn');
   let port = 0;
   for (let i = 0; i < 300 && !port; i++) { await new Promise((r) => setTimeout(r, 100)); try { port = Number(readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch { /* not yet */ } }
   if (!port) throw new Error('headless Chromium did not start');
@@ -171,10 +174,9 @@ try {
 
   await nav.close();
   await watcher.dispose();
-  console.log('browser-downloads-browser.smoke: ok');
 } finally {
-  child.kill();
   server.close();
-  await new Promise((r) => setTimeout(r, 300));
+  await stopHeadless(child);
   rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
+console.log('browser-downloads-browser.smoke: ok');
