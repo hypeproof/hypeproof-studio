@@ -12,6 +12,13 @@ a regular scan covers missed events. The launcher checks the current snapshot
 before building. Helpers exit when the parent closes the input pipe. A missing
 or outdated helper or a backend failure restores one-second polling.
 
+When a source tree is missing at startup, the helper watches its parent and
+checks just the two source directory identities once per second. The normal
+60-second signal still reaches the launcher. Restoring a source tree refreshes
+the subscriptions in the same process. On Unix, replacing a directory between
+two notifications is detected by its device and inode. Package manifests and
+the Vite configuration are still required by the launcher.
+
 If Linux runs out of inotify capacity, the Rust helper scans metadata once a
 second. It signals a change immediately after a scan detects one. On an idle
 tree it also requests the regular 60-second check so that the launcher sees
