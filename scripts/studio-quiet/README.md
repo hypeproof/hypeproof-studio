@@ -42,3 +42,26 @@ is selected for termination.
 For synthetic checks run `python3 scripts/test/owned-service.py -v` after
 building the release executable. The fixture shadows npm in a temporary home.
 It does not launch a real Service or a desktop application.
+
+## Headless extension smokes
+
+The shared extension test helper uses this checkout's current release binary
+on macOS and Linux. Node opens a private pipe to `studio-quiet --headless-session`
+and passes a browser executable and headless flags. The runner creates a private
+profile, starts a separate process group and prints the DevTools port once.
+Closing the pipe, losing the caller or cancelling the runner ends that session.
+It waits up to five seconds for the browser to exit before stopping remaining
+group members, then removes the profile it created. A process leaving the group
+is outside that guarantee. A hard kill of the runner itself can leave files or
+processes behind.
+
+The smoke helper allows a second cold start after a 30 second startup timeout.
+A stale, missing or linked build selects Node before launch. That path waits for
+browser exit on normal close and setup errors. It cannot supervise a caller
+that has been killed. The helper never retries a failed native launch in Node.
+
+Run the Cargo checks above and then from the repository root run
+`node extensions/hypeproof-chat/test/headless-session.smoke.mjs`.
+The latter also runs without a compiled runner. For a real browser check,
+install the extension and webview test dependencies and set
+`FOCUS_REQUIRE_BROWSER=1` when running the existing download line smoke.
