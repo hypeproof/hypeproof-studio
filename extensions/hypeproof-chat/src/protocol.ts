@@ -217,6 +217,8 @@ export interface ChatConfig {
   taskWorkspace?: import('./taskWorkspaceContract').TaskWorkspaceView;
   /** MPER-05: display-only identity of the active account reflection; the host rechecks every making request. */
   personalMaking?: { scope: string; taskId: string };
+  /** The host treats the active task as the question conversation: edit, attach and image paste are hidden there. */
+  questionConversation?: boolean;
   /** CGP-KNOW-R-029 — whether this seat may open a "기록 없이 묻기" task (adult personal seats only; fail closed). */
   temporaryTask?: { allowed: boolean };
   /** CGP-KNOW-R-009 — what the task menu may offer for moving; absent where there is no task list. */
@@ -859,7 +861,9 @@ export type WebviewMessage = (
   | { type: "discardStagedImage"; stageId: string }
   | { type: "selectAnswerAttempt"; activityId?: string; taskId?: string; rootId: string; attemptId: string; choose: boolean }
   /** UX W4 — `text` carries the same prompt as `prompt`, so a retry reads like the sendMessage it repeats. */
-  | { type: "retryMessage"; activityId?:string; prompt: string; text?: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string }
+  | { type: "retryMessage"; activityId?:string; prompt: string; text?: string; history: ChatMessage[]; images?: string[]; toolMode?: import('./turnTools').TurnToolMode; sourceMessageId?: string; userMessageId?: string;
+    /** #5030 — the error banner's 다시 보내기: send the failed request itself again (not 다시 받기's request for another question). */
+    resend?: boolean }
   | { type: "cancelStream"; streamId: string }
   | { type: "stopDelegations"; streamId: string }
   /** CGP-SHELL-R-023 — local first-result education; no verdict or telemetry. */

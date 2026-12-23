@@ -142,6 +142,7 @@ import {createHash} from 'node:crypto';
 import { TaskWorkspaceStore, TaskWorkspaceStoreError } from './taskWorkspaceStore';
 import { TEMPORARY_TASK_NO_IMAGES, TEMPORARY_TASK_NO_WRITE, TEMPORARY_TASK_UNAVAILABLE, temporaryTaskProfile } from './temporaryTask';
 import { STORE_RUN_NEEDS_SERVICE } from './skillStore';
+import { DIFFERENT_QUESTION_REQUEST } from './questionConversation';
 const STORE_RUN_TASKS_KEY = 'hps.store.runTasks.v1';
 import { parseTaskAppearanceRequest } from './taskAppearance';
 import type { TaskWorkspaceExpected } from './taskWorkspaceContract';
@@ -803,7 +804,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     });
     // An app exit between saving the outbox and dispatch must leave recoverable input.
     const pending=this.reflectionBinding()?.pending;
-    if(stillHere()&&pending&&!this.hasActiveStream()){
+    // #5030 — a held 다시 받기 request is not the person's words: it never fills the input (다시 받기 sends it again).
+    if(stillHere()&&pending&&pending.text!==DIFFERENT_QUESTION_REQUEST&&!this.hasActiveStream()){
       const draft=store.getDraft(b.task);
       if(!draft.text.trim()){
         await store.saveDraft(b.task,{...draft,text:pending.text});
@@ -941,15 +943,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if(value.state.turn?.status==='failed')void vscode.window.showWarningMessage('보낸 이야기는 저장됐지만 답변을 받지 못했어요. 자동으로 다시 요청하지 않았어요.');
     } catch(error) {
       if(!controller.signal.aborted&&stillHere()&&await accounts.conversationSession()===b.session&&stillHere()){
-        if(!terminal){
-          await this.post({type:'streamError',streamId,error:reflectionFailure(error)});terminal=true;
-        } else {
-          void vscode.window.showWarningMessage('답변은 계정에 저장됐지만 이 기기에 기록하지 못했어요. 입력은 보관하고 대화를 다시 확인할게요.');
-        }
+        const failedTurn=!terminal;
+        if(terminal)void vscode.window.showWarningMessage('답변은 계정에 저장됐지만 이 기기에 기록하지 못했어요. 입력은 보관하고 대화를 다시 확인할게요.');
         if(['reflection_changed','reflection_busy','invalid_reflection_turn'].includes((error as {code?:string})?.code??''))await this.saveReflectionBinding(b,current=>
           current.session===b.session&&current.pending?.id===id?{...current,pending:undefined}:current);
         if(streamStarted)try { await this.applyReflectionSnapshot(b,readReflection(await accounts.reflectionRequest(b.session))); } catch { /* Preserve pending input and local history. */ }
-        if(stillHere()&&!store?.getHistory(b.task).some(m=>m.id===id))await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:reflectionFailure(error)});
+        if(failedTurn){
+          // #5030 — a failed turn ends in the error banner, whose 다시 보내기 sends this same text again
+          // (retryMessage resend). The unsent line stays on screen after the refreshed history, so nothing is
+          // refused and nothing is put back into the input; the banner is posted last so the history does not clear it.
+          const history=store?.getHistory(b.task)??[];
+          if(stillHere()&&!history.some(m=>m.id===id))await this.post({type:'history',messages:[...history,{id,role:'user',content:msg.text,createdAt:Date.now()}]});
+          if(stillHere()){await this.post({type:'streamError',streamId,error:reflectionFailure(error)});terminal=true;}
+        } else if(stillHere()&&!store?.getHistory(b.task).some(m=>m.id===id))await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:reflectionFailure(error)});
       }
     } finally {this.activeStreams.delete(streamId);this.reflectionStreams.delete(streamId);if(streamStarted&&!terminal&&!controller.signal.aborted)await this.post({type:'streamStopped',streamId});}
     return true;
@@ -9451,7 +9457,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let requestedMode: TurnToolMode = 'auto';
     if (msg.type === 'sendMessage' || msg.type === 'retryMessage') {
       try {
-        requestedMode = msg.type === 'retryMessage' ? retryTurnToolMode(this.retryMessages(), msg) : turnToolMode(msg.toolMode);
+        // #5030 — a question-conversation retry runs no tools and may repeat a line the service never stored
+        // (the banner's 다시 보내기 after a lost send), so it is not matched against the stored history.
+        requestedMode = msg.type === 'retryMessage' && !this.reflectionBinding() ? retryTurnToolMode(this.retryMessages(), msg) : turnToolMode(msg.toolMode);
         if (msg.type === 'sendMessage' && msg.editOf !== undefined) this.requireEditTarget(msg.editOf);
         if (this.interruptedHistoryError()) throw new Error('중단한 대화가 아직 저장되지 않았습니다. 작업을 다시 선택해 저장을 재시도한 뒤 보내 주세요.');
       } catch (error) {
@@ -9888,7 +9896,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "retryMessage":
-        if(this.reflectionBinding()){await this.refreshPersonalReflection();await this.post({type:'inputRejected',text:msg.prompt,images:msg.images,notice:'최신 대화를 확인했어요. 질문 입력란에서 보낼 내용을 확인해 주세요.'});return;}
+        // #5030 — in a question conversation 다시 받기 asks for a different question and the error banner's
+        // 다시 보내기 (resend) sends the failed text again; the person's last text is never put back into the input.
+        // A send still held as pending (an uncertain earlier POST) goes out again as itself: same id, no duplicate, no refusal.
+        {const held=this.reflectionBinding();if(held){
+          const text=held.pending?.text??(msg.resend&&msg.prompt.trim()?msg.prompt:DIFFERENT_QUESTION_REQUEST);
+          await this.sendPersonalReflection({type:'sendMessage',text,history:[],userMessageId:msg.userMessageId});return;
+        }}
         // #358 — carry the failed turn's image(s) through the retry so the
         // coach actually re-receives the screenshot (was text-only → "스크린샷을
         // 아직 못 받았어요").
@@ -13738,9 +13752,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (msg.type === 'config') {
       const binding = this.reflectionBinding();
       const view = msg.config.taskWorkspace;
+      const here = !!binding && !!view && binding.workspace === view.scope && binding.task === view.activeTaskId;
       msg = { ...msg, config: { ...msg.config, personalMaking: binding && this.reflectionAccounts && !msg.config.isInstructor
         && view && binding.workspace === view.scope && binding.task === view.activeTaskId
-        ? { scope: binding.workspace, taskId: binding.task } : undefined } };
+        ? { scope: binding.workspace, taskId: binding.task } : undefined,
+        // The host's own verdict, independent of the account: the view hides edit and attach whenever the host would refuse them.
+        questionConversation: here } };
     }
     if(this.mobileTurn && (['inputRejected','streamError','streamStopped'].includes(msg.type)||(msg.type==='streamEnd'&&msg.failed)))this.mobileTurn.failed=true;
     try { this.perfTraceObserver?.(msg); } catch { /* a trace never blocks the chat */ }
