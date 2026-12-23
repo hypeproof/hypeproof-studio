@@ -1331,7 +1331,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // A mark this run wrote belongs to a question of this run (its Cancel is still being settled), not to a close.
     if (this.downloadMarkWritten || !this.context.workspaceState.get(DOWNLOAD_PENDING_KEY)) return;
     await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
-    const note: ChatMessage = { id: randomId(), role: "assistant", content: DOWNLOAD_UNFINISHED_TEXT, createdAt: Date.now(), assistantName: this.coachDisplayName() };
+    // The note carries the coach's name like every app-made answer.
+    const coachName = this.coachDisplayName();
+    const note: ChatMessage = { id: randomId(), role: "assistant", content: DOWNLOAD_UNFINISHED_TEXT, createdAt: Date.now(), assistantName: coachName };
     await this.appendHistory([note]).catch(() => undefined);
   }
   /**
@@ -8003,6 +8005,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const cfg = vscode.workspace.getConfiguration("hypeproofChat");
       const enabled = sdkSeedOnDemandEnabled({ setting: cfg.get<boolean>("sdkSeedOnDemand", false), profile });
       if (!enabled) return null;
+      // #4810 — a question left open by a closed app is reported before this turn may ask it again
+      // (the ready path reports it at start; this covers a turn that came first). The send path stays unchanged.
+      await this.recoverUnfinishedDownload();
       if (this.sdkSeedInFlight) {
         // A turn that waited on another turn's download sees the same failure, and leaves the toast to its owner.
         const failure = await this.sdkSeedInFlight;
@@ -9907,7 +9912,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // pass without an await, so their send still reaches its first await exactly as before.
         if (this.missingFolderApplies() && await this.missingTaskFolderPath()) { await this.holdSendForMissingFolder(msg.text, msg.images, requestedMode); return; }
         if (this.turnRestoreBusy) { await this.refuseSendWhileRestoring(msg.text, msg.images, requestedMode); return; }
-        await this.recoverUnfinishedDownload();
         await this.handleSend(msg.text, msg.history, msg.images, promptRefs(msg.imports), msg.attachments, requestedMode, msg.userMessageId, undefined, msg.editOf, !(this.mobileTurn && this.mobileTurn.id === msg.userMessageId), !!this.mobileTurn && this.mobileTurn.id === msg.userMessageId); // CGP-CHAT-R-011 — a fresh send may carry the attached file
         return;
       case "prepareAttachments": {
