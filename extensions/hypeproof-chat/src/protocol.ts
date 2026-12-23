@@ -217,6 +217,8 @@ export interface ChatConfig {
   taskWorkspace?: import('./taskWorkspaceContract').TaskWorkspaceView;
   /** MPER-05: display-only identity of the active account reflection; the host rechecks every making request. */
   personalMaking?: { scope: string; taskId: string };
+  /** The host treats the active task as the question conversation: edit, attach and image paste are hidden there. */
+  questionConversation?: boolean;
   /** CGP-KNOW-R-029 — whether this seat may open a "기록 없이 묻기" task (adult personal seats only; fail closed). */
   temporaryTask?: { allowed: boolean };
   /** CGP-KNOW-R-009 — what the task menu may offer for moving; absent where there is no task list. */

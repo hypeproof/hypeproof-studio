@@ -142,7 +142,9 @@ import {createHash} from 'node:crypto';
 import { TaskWorkspaceStore, TaskWorkspaceStoreError } from './taskWorkspaceStore';
 import { TEMPORARY_TASK_NO_IMAGES, TEMPORARY_TASK_NO_WRITE, TEMPORARY_TASK_UNAVAILABLE, temporaryTaskProfile } from './temporaryTask';
 import { STORE_RUN_NEEDS_SERVICE } from './skillStore';
-const STORE_RUN_TASKS_KEY = 'hps.store.runTasks.v1';
+/** What 다시 받기 sends in the question conversation: a request for another question, never the person's last text. */
+const DIFFERENT_QUESTION_REQUEST = '다른 질문으로 다시 물어봐 주세요.';
+const STORE_RUN_TASKS_KEY ='hps.store.runTasks.v1';
 import { parseTaskAppearanceRequest } from './taskAppearance';
 import type { TaskWorkspaceExpected } from './taskWorkspaceContract';
 import { APPROVAL_PLACEHOLDER, approvalChoices, approvalMessage, approveArtifact } from "./artifactApproval.ts";
@@ -9888,7 +9890,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "retryMessage":
-        if(this.reflectionBinding()){await this.refreshPersonalReflection();await this.post({type:'inputRejected',text:msg.prompt,images:msg.images,notice:'최신 대화를 확인했어요. 질문 입력란에서 보낼 내용을 확인해 주세요.'});return;}
+        // 다시 받기 in a question conversation asks for a different question; the person's last text is not put back into the input.
+        if(this.reflectionBinding()){await this.sendPersonalReflection({type:'sendMessage',text:DIFFERENT_QUESTION_REQUEST,history:[]});return;}
         // #358 — carry the failed turn's image(s) through the retry so the
         // coach actually re-receives the screenshot (was text-only → "스크린샷을
         // 아직 못 받았어요").
@@ -13738,9 +13741,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (msg.type === 'config') {
       const binding = this.reflectionBinding();
       const view = msg.config.taskWorkspace;
+      const here = !!binding && !!view && binding.workspace === view.scope && binding.task === view.activeTaskId;
       msg = { ...msg, config: { ...msg.config, personalMaking: binding && this.reflectionAccounts && !msg.config.isInstructor
         && view && binding.workspace === view.scope && binding.task === view.activeTaskId
-        ? { scope: binding.workspace, taskId: binding.task } : undefined } };
+        ? { scope: binding.workspace, taskId: binding.task } : undefined,
+        // The host's own verdict, independent of the account: the view hides edit and attach whenever the host would refuse them.
+        questionConversation: here } };
     }
     if(this.mobileTurn && (['inputRejected','streamError','streamStopped'].includes(msg.type)||(msg.type==='streamEnd'&&msg.failed)))this.mobileTurn.failed=true;
     try { this.perfTraceObserver?.(msg); } catch { /* a trace never blocks the chat */ }
