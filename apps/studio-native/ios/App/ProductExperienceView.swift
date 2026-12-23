@@ -7,6 +7,11 @@ import SwiftUI
 @MainActor final class TendenciesPresentation: ObservableObject {
     @Published var state = TendenciesController.View()
     var controller: TendenciesController?
+    /// True until the sheet's opening read has started. `.task` can run again while the sheet stays open (the
+    /// NavigationStack is rebuilt by a parent change), so the opening read is claimed once per presentation and
+    /// handed back when the sheet is dismissed.
+    var openingReadPending = true
+    func claimOpeningRead() -> Bool { guard openingReadPending else { return false }; openingReadPending = false; return true }
 }
 /// 설정 > Studio가 배운 나의 대화 방식. Codes and numbers only; nothing a person wrote is shown, stored or logged here.
 struct TendenciesView: View {
@@ -43,7 +48,7 @@ struct TendenciesView: View {
                 .confirmationDialog("배운 것을 모두 지울까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("모두 지우기", role: .destructive) { Task { await model.controller?.deleteAll() } }.accessibilityIdentifier("tendencyConfirmDelete")
                 } message: { Text("Studio가 배운 답 길이, 말투, 질문 비율이 지워지고 되돌릴 수 없어요.") }
-                .task { await model.controller?.refresh() }
+                .task { if model.claimOpeningRead() { await model.controller?.refresh() } }
         }
     }
 }
