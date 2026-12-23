@@ -103,5 +103,51 @@ t("no score-like copy anywhere in the verdict UI", () => {
   for (const word of ["점수", "등급", "평가 결과", "%"]) ok(!html.slice(html.indexOf("고양이 답")).includes(word), word);
 });
 
+const DIFF = ">내 상황과 달라요</button>";
+const QUESTIONS = [
+  "요즘 어떤 일에 시간을 많이 쓰세요?", "요즘 어떤 일에 시간을 많이 쓰세요?  ", "하루 중 가장 바쁜 때는 언제인가요？", "어떤 도구를 쓰세요？ ",
+  "지금 가장 고민되는 일이 뭐예요?", "주로 누구와 일하세요?\n", "한 주에 몇 번 회의하세요?\t", "가장 반복되는 일은 무엇인가요？\n ",
+  "이 일이 왜 중요한가요?", "더 말해 줄 수 있어요?   ",
+];
+const STATEMENTS = [
+  "이렇게 하세요.", "정리했어요", "왜냐고요? 이렇게 하세요.", "파일을 만들었어요!", "다음 단계로 넘어가요. ",
+  "좋아요. 그럼 시작할게요.", "표를 만들어 두었어요.\n", "확인해 보세요…", "끝났습니다", "무엇이 궁금한가요? 아래에 적었어요.",
+];
+const only = (content: string, id = "q1") => render(personal, { messages: [u("u1", "시작"), a(id, content)] });
+// TC-1241
+t("test_tc_1241_question_ending_messages_have_no_verdict_buttons", () => {
+  ok(QUESTIONS.length === 10, "ten questions");
+  for (const q of QUESTIONS) { const html = only(q); ok(!html.includes(RIGHT) && !html.includes(FIX), `verdict under ${JSON.stringify(q)}`); }
+});
+// TC-1242
+t("test_tc_1242_a_question_carries_exactly_one_different_situation_button", () => {
+  for (const q of QUESTIONS) ok(count(only(q), DIFF) === 1, `button count ${count(only(q), DIFF)} for ${JSON.stringify(q)}`);
+  ok(count(only("요즘 어떤 일에 시간을 많이 쓰세요?"), DIFF) === 1, "exact question");
+});
+// TC-1243
+t("test_tc_1243_statement_ending_messages_carry_both_buttons_and_no_different_situation", () => {
+  ok(STATEMENTS.length === 10, "ten statements");
+  for (const s of STATEMENTS) { const html = only(s); ok(count(html, RIGHT) === 1 && count(html, FIX) === 1 && !html.includes(DIFF), `buttons for ${JSON.stringify(s)}`); }
+  const mid = only("왜냐고요? 이렇게 하세요.");
+  ok(mid.includes(RIGHT) && mid.includes(FIX) && !mid.includes("내 상황과 달라요"), "mid-question");
+});
+// TC-1245
+t("test_tc_1245_answers_keep_the_verdict_and_reasons; a stored fix under a question shows no reasons", () => {
+  const fix = only("정리했어요", "s1");
+  ok(fix.includes(RIGHT) && fix.includes(FIX), "buttons");
+  const stored = render(personal, { messages: [u("u1", "시작"), a("s1", "정리했어요")], verdicts: { s1: { verdict: "fix" } } });
+  ok(count(stored, `aria-label="${REASONS_LABEL}"`) === 1 && stored.includes(">틀렸어요</button>"), "reasons for an answer");
+  const old = render(personal, { messages: [u("u1", "시작"), a("q1", "뭐 하세요?")], verdicts: { q1: { verdict: "fix" } } });
+  ok(!old.includes(`aria-label="${REASONS_LABEL}"`) && !old.includes(FIX) && count(old, DIFF) === 1, "old fix on a question");
+});
+t("the last bubble of a split turn decides the button kind", () => {
+  const split = [u("u1", "시작"), a("b1", "무엇이 궁금하세요?"), tool("t1"), a("b1#2", "이렇게 했어요.")];
+  const html = render(personal, { messages: split });
+  ok(count(html, RIGHT) === 1 && !html.includes(DIFF), "statement last");
+  const split2 = [u("u1", "시작"), a("b1", "만들게요."), tool("t1"), a("b1#2", "어느 쪽이 좋으세요?")];
+  const html2 = render(personal, { messages: split2 });
+  ok(count(html2, RIGHT) === 0 && count(html2, DIFF) === 1, "question last");
+});
+
 if (fail) { console.error(`answer-verdict: ${fail} failed`); process.exit(1); }
 console.log("answer-verdict render OK");
