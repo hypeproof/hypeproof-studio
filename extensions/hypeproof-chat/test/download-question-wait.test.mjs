@@ -77,7 +77,6 @@ let seq = 0;
 const send = f => f.h.handleMessage({ type: 'sendMessage', text: '안녕하세요', history: [], toolMode: 'auto', userMessageId: `u-${++seq}` });
 const until = async (cond) => { for (let i = 0; i < 500 && !cond(); i++) await new Promise(r => setTimeout(r, 2)); };
 const pendingPosts = f => f.posts.filter(e => e.type === 'downloadQuestion').map(e => e.pending);
-const everything = f => JSON.stringify([f.posts, f.shared.history]);
 
 // TC-1226
 test('test_tc_1226_folder_studio_made_is_recorded_and_another_folder_is_not', async () => {
@@ -130,12 +129,15 @@ test('test_tc_1228_app_closed_while_download_question_waits_leaves_not_finished_
   await until(() => first.calls.modal === 1);
   assert.equal(first.shared.history.length, 0);
   // Second run, same saved state: the next turn shows what happened.
-  const second = fixture({ shared, modal: () => '내려받기' });
+  // What the person sees of the unfinished turn is what exists before this run asks anything new.
+  let seen;
+  const second = fixture({ shared, modal: () => { seen = JSON.stringify([second.posts, shared.history]); return '내려받기'; } });
   await send(second);
+  assert.ok(seen.includes('내려받기가 끝나지 않았어요'), seen);
+  assert.equal(seen.includes(RUNTIME_DENIAL), false, seen);
   const notes = shared.history.filter(m => m.role === 'assistant' && m.content.includes('내려받기가 끝나지 않았어요'));
   assert.equal(notes.length, 1, JSON.stringify(shared.history));
   assert.ok(notes[0].content.includes(DOWNLOAD_UNFINISHED_TEXT) || DOWNLOAD_UNFINISHED_TEXT.startsWith('내려받기가 끝나지 않았어요'));
-  assert.equal(everything(second).includes(RUNTIME_DENIAL), false);
   assert.equal(shared.state.has('hypeproofChat.downloadQuestionPending'), false);
   // The message is saved once: a third run adds nothing.
   const third = fixture({ shared, modal: () => '내려받기' });

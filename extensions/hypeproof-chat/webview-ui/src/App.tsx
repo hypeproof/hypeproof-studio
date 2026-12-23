@@ -447,6 +447,8 @@ export function App() {
   const [historySaveError, setHistorySaveError] = useState<string | null>(null);
   // REQ-STUDIO-TASK-RUN-STATE — the host raised a tool approval modal and it is still open.
   const [approvalPending, setApprovalPending] = useState(false);
+  // #4810 — the runtime download question is open: the chat says Studio waits for that answer.
+  const [downloadPending, setDownloadPending] = useState(false);
   const [browserApproval,setBrowserApproval]=useState<BrowserApprovalPrompt|null>(null);
   // CGP-SHELL-R-026 — the external link confirm dialog.
   const [linkConfirm,setLinkConfirm]=useState<LinkConfirmPrompt|null>(null);
@@ -603,6 +605,7 @@ export function App() {
         case "aiDisclosure": dispatch({ type: "aiDisclosure", text: msg.text }); break;
         case "worldOpened": dispatch({ type: "worldOpened", id: msg.id }); break;
         case "publishResult": dispatch({ type: "publishResult", state: msg.state, url: msg.url, message: msg.message }); break;
+        case "downloadQuestion": setDownloadPending(msg.pending === true); break;
         case "streamEnd":   dispatch({ type: "streamEnd", failed: msg.failed === true }); break;
         case "streamStopped": dispatch({ type: "streamStopped", by: msg.by }); break;
         case "streamError": dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice }); break;
@@ -973,6 +976,7 @@ export function App() {
         runningStreamId={state.streamId}
           progressSince={state.progressSince}
           progressApprovalPending={anyApprovalPending}
+          downloadPending={downloadPending}
           lastOutcome={state.lastOutcome}
           verifyRunning={!!state.verify?.running}
         refusal={refusal}

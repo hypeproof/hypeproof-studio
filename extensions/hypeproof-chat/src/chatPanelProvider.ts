@@ -436,6 +436,7 @@ import {
 import { buildChatPanelCsp } from "./cspBuilder";
 import { toolActivityMode, workPhrase, WorkLine, THINKING_PHRASE, NEXT_STEP_PHRASE, PREVIEW_PHRASE } from "./toolActivity";
 import { StepLines } from "./longStepHint";
+import { DOWNLOAD_CANCEL_GRACE_MS, DOWNLOAD_PENDING_KEY, DOWNLOAD_UNFINISHED_TEXT } from "./downloadQuestion";
 import {
   SessionSpool,
   spoolIdentityFromToken,
@@ -1320,6 +1321,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // REQ-M46 — the user declined the seed download this session (asked once,
   // not every turn), and the one download in flight.
   private sdkSeedDeclined = false;
+  /**
+   * #4810 — the download question was open when the app closed: say the download was not finished, once.
+   * The mark only survives a close (an answered or cancelled question clears it), so a cancel never shows it.
+   */
+  private downloadMarkWritten = false;
+  private async recoverUnfinishedDownload(): Promise<void> {
+    // A mark this run wrote belongs to a question of this run (its Cancel is still being settled), not to a close.
+    if (this.downloadMarkWritten || !this.context.workspaceState.get(DOWNLOAD_PENDING_KEY)) return;
+    await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
+    const note: ChatMessage = { id: randomId(), role: "assistant", content: DOWNLOAD_UNFINISHED_TEXT, createdAt: Date.now(), assistantName: this.coachDisplayName() };
+    await this.appendHistory([note]).catch(() => undefined);
+  }
   private sdkSeedInFlight: Promise<SdkSeedFailure | null> | null = null;
   // #1298 — instructor-mode state and server calls. Reset in invalidateProfile().
   private _instructorMode = new InstructorModeManager();
@@ -7991,16 +8004,33 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       const megabytes = Math.round((SDK_BINARY_MANIFEST[platformKey]?.unpackedSize ?? 0) / (1024 * 1024));
       const download = "내려받기";
-      const choice = await vscode.window.showInformationMessage(
-        "AI 실행 도구를 내려받을까요?",
-        {
-          modal: true,
-          detail:
-            `이 컴퓨터에는 AI 코치가 쓰는 실행 도구가 아직 없습니다. HypeProof Studio 공개 릴리스에서 내려받아 ` +
-            `파일이 맞는지 확인한 뒤 설치합니다. 디스크 공간이 약 ${megabytes} MB 필요합니다.`,
-        },
-        download,
-      );
+      // #4810 — while the question is open the chat says Studio waits for the answer. The saved mark is
+      // cleared only when the question is answered; an app that closes first leaves it for the next start.
+      this.downloadMarkWritten = true;
+      await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, { at: Date.now() });
+      await this.post({ type: "downloadQuestion", pending: true });
+      let choice: string | undefined;
+      try {
+        choice = await vscode.window.showInformationMessage(
+          "AI 실행 도구를 내려받을까요?",
+          {
+            modal: true,
+            detail:
+              `이 컴퓨터에는 AI 코치가 쓰는 실행 도구가 아직 없습니다. HypeProof Studio 공개 릴리스에서 내려받아 ` +
+              `파일이 맞는지 확인한 뒤 설치합니다. 디스크 공간이 약 ${megabytes} MB 필요합니다.`,
+          },
+          download,
+        );
+      } finally {
+        await this.post({ type: "downloadQuestion", pending: false });
+        if (choice !== undefined) await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
+        else {
+          // A closed window and a pressed Cancel both end the modal with undefined. The mark is cleared a little
+          // later, so a close (the process ends first) keeps it and a Cancel (the app goes on) drops it.
+          const clear = setTimeout(() => { void this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined); }, DOWNLOAD_CANCEL_GRACE_MS);
+          clear.unref?.();
+        }
+      }
       if (choice !== download) {
         this.sdkSeedDeclined = true;
         return null;
@@ -9708,6 +9738,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.postTurnReview();
         this.postPageCards();
         await this.postConfig();
+        await this.recoverUnfinishedDownload();
         await this.postHistory();
         await this.postAccuracyEducation();
         await this.postLearningState();
@@ -9854,6 +9885,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // pass without an await, so their send still reaches its first await exactly as before.
         if (this.missingFolderApplies() && await this.missingTaskFolderPath()) { await this.holdSendForMissingFolder(msg.text, msg.images, requestedMode); return; }
         if (this.turnRestoreBusy) { await this.refuseSendWhileRestoring(msg.text, msg.images, requestedMode); return; }
+        await this.recoverUnfinishedDownload();
         await this.handleSend(msg.text, msg.history, msg.images, promptRefs(msg.imports), msg.attachments, requestedMode, msg.userMessageId, undefined, msg.editOf, !(this.mobileTurn && this.mobileTurn.id === msg.userMessageId), !!this.mobileTurn && this.mobileTurn.id === msg.userMessageId); // CGP-CHAT-R-011 — a fresh send may carry the attached file
         return;
       case "prepareAttachments": {
