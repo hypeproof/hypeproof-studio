@@ -436,7 +436,8 @@ import {
 import { buildChatPanelCsp } from "./cspBuilder";
 import { toolActivityMode, workPhrase, WorkLine, THINKING_PHRASE, NEXT_STEP_PHRASE, PREVIEW_PHRASE } from "./toolActivity";
 import { StepLines } from "./longStepHint";
-import { DOWNLOAD_CANCEL_GRACE_MS, DOWNLOAD_PENDING_KEY, DOWNLOAD_UNFINISHED_TEXT } from "./downloadQuestion";
+import { DOWNLOAD_CANCEL_GRACE_MS, DOWNLOAD_PENDING_KEY, DOWNLOAD_UNFINISHED_TEXT, countSecurityQuestions, firstReplyQuestionEvents, recordSecurityQuestion, saveQuestionCount } from "./downloadQuestion";
+import { STUDIO_FOLDERS_KEY, studioFolderRecordOf } from "./studioFolderTrust";
 import {
   SessionSpool,
   spoolIdentityFromToken,
@@ -1332,6 +1333,26 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
     const note: ChatMessage = { id: randomId(), role: "assistant", content: DOWNLOAD_UNFINISHED_TEXT, createdAt: Date.now(), assistantName: this.coachDisplayName() };
     await this.appendHistory([note]).catch(() => undefined);
+  }
+  /**
+   * #4810 — at the first reply, counts the security questions asked since the invite page (the sign-in link,
+   * the open folder's trust question unless the created-folder record covers it, the runtime download) and
+   * saves the count. Later replies change nothing. Never throws.
+   */
+  private async countFirstReplyQuestions(): Promise<void> {
+    try {
+      const store = this.context.globalState;
+      const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return p; } };
+      const folderPath = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath;
+      // The record only skips the trust question when the switch that uses it is on.
+      const trustOn = vscode.workspace.getConfiguration("hypeproofChat").get<boolean>("trustStudioFolders", false) === true;
+      const created = trustOn ? studioFolderRecordOf(store.get(STUDIO_FOLDERS_KEY)).folders.map(f => f.path) : [];
+      const events = firstReplyQuestionEvents(store, folderPath ? real(folderPath) : undefined);
+      if (!events) return;
+      const count = countSecurityQuestions(events, { created });
+      await saveQuestionCount(store, events, count);
+      console.info(`[coach] security questions before the first reply: ${count}`);
+    } catch { /* the count is a check only */ }
   }
   private sdkSeedInFlight: Promise<SdkSeedFailure | null> | null = null;
   // #1298 — instructor-mode state and server calls. Reset in invalidateProfile().
@@ -8009,6 +8030,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.downloadMarkWritten = true;
       await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, { at: Date.now() });
       await this.post({ type: "downloadQuestion", pending: true });
+      await recordSecurityQuestion(this.context.globalState, { kind: "runtime-download" });
       let choice: string | undefined;
       try {
         choice = await vscode.window.showInformationMessage(
@@ -11882,6 +11904,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.finishNotifier.turnEnded({ scope: accuracyScope, status: finalSpoolStatus, chatVisible: chatVisible({ view: () => this.view, editor: () => this.editorChat }), seat: profile, instructor: this._instructorMode?.isInstructor === true });
       // #1298 — clear pending model revert when the turn succeeded.
       if (finalSpoolStatus === "ok") this._instructorMode.onTurnSuccess();
+      if (finalSpoolStatus === "ok" && assistantText.length > 0) await this.countFirstReplyQuestions();
       await Promise.all(observationCaptures);
       if (assistantText) recordObservation('coach',assistantText);
       recordObservation('turn_end',finalSpoolStatus,{outcome:ctrl.signal.aborted?'cancelled':spoolStatus==='ok'?'success':'error'});

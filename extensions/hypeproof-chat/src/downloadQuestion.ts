@@ -37,3 +37,44 @@ export function countSecurityQuestions(
   }
   return asked;
 }
+
+/** The questions seen so far on this profile, and the count once the first reply came. */
+export const QUESTION_LOG_KEY = 'hypeproofChat.firstReplyQuestions';
+
+export interface QuestionLogStore {
+  get(key: string): unknown;
+  update(key: string, value: unknown): PromiseLike<void> | void;
+}
+export interface QuestionLog { events: SecurityQuestionEvent[]; count?: number }
+
+export function questionLogOf(saved: unknown): QuestionLog {
+  const r = (saved && typeof saved === 'object' ? saved : {}) as { events?: unknown; count?: unknown };
+  const events = Array.isArray(r.events)
+    ? (r.events as Partial<SecurityQuestionEvent>[]).filter((e): e is SecurityQuestionEvent => !!e && typeof e.kind === 'string')
+    : [];
+  return typeof r.count === 'number' ? { events, count: r.count } : { events };
+}
+
+/** Records a question the person was asked. Nothing is recorded after the first reply was counted. */
+export async function recordSecurityQuestion(store: QuestionLogStore, event: SecurityQuestionEvent): Promise<void> {
+  try {
+    const log = questionLogOf(store.get(QUESTION_LOG_KEY));
+    if (log.count !== undefined) return;
+    await store.update(QUESTION_LOG_KEY, { events: [...log.events, event] });
+  } catch { /* the count is a check, never a reason to stop the app */ }
+}
+
+/**
+ * The events up to the first reply: the folder-trust question of the open folder (asked when the folder
+ * opened), the recorded questions and the reply. Undefined when the first reply was already counted.
+ */
+export function firstReplyQuestionEvents(store: QuestionLogStore, folder?: string): SecurityQuestionEvent[] | undefined {
+  const log = questionLogOf(store.get(QUESTION_LOG_KEY));
+  if (log.count !== undefined) return undefined;
+  return [...(folder ? [{ kind: 'folder-trust', folder }] : []), ...log.events, { kind: 'reply' }];
+}
+
+/** Saves the counted first-reply events; later replies then leave the log as it is. */
+export async function saveQuestionCount(store: QuestionLogStore, events: SecurityQuestionEvent[], count: number): Promise<void> {
+  try { await store.update(QUESTION_LOG_KEY, { events, count }); } catch { /* the count is a check only */ }
+}

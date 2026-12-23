@@ -14,7 +14,7 @@ import { build } from 'esbuild';
 import { sdkSeedPlatformKey } from '../src/sdkSeedHelpers.ts';
 import { createStudioFolder, studioFolderRecordOf, syncStudioFolderRecord, STUDIO_FOLDERS_KEY } from '../src/studioFolderTrust.ts';
 import { idleTurnHint } from '../src/longStepHint.ts';
-import { countSecurityQuestions, DOWNLOAD_WAIT_TEXT, DOWNLOAD_UNFINISHED_TEXT } from '../src/downloadQuestion.ts';
+import { countSecurityQuestions, recordSecurityQuestion, questionLogOf, QUESTION_LOG_KEY, DOWNLOAD_WAIT_TEXT, DOWNLOAD_UNFINISHED_TEXT } from '../src/downloadQuestion.ts';
 
 const require = createRequire(import.meta.url), extension = fileURLToPath(new URL('..', import.meta.url));
 const copy = value => JSON.parse(JSON.stringify(value));
@@ -35,8 +35,8 @@ const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from
 const baseProfile = { profile_id: 'adult-test', activity_kind: 'trial', tools: { web_search: true }, coach_runtime: 'agent-sdk', sdk_tools: { read: true, write: true, browser: true }, ux: { coach: { naming_mode: 'fixed', fallback_name: '코치' } } };
 
 // `shared` is what survives a closed app: the saved state and the saved history.
-function fixture({ modal, shared = { state: new Map(), history: [] } }) {
-  const resolvedProfile = copy(baseProfile);
+function fixture({ modal, shared = { state: new Map(), history: [] }, config = {}, folder, seat = {} }) {
+  const resolvedProfile = { ...copy(baseProfile), ...seat };
   const posts = [], calls = { modal: 0, fetch: 0 };
   const { state, history } = shared;
   const runtime = {
@@ -44,9 +44,9 @@ function fixture({ modal, shared = { state: new Map(), history: [] } }) {
     proxy: async args => { args.onDelta('답변'); return { text: '답변', toolUses: [] }; },
     fetchSeed: async () => { calls.fetch++; return { ok: true, path: '/tmp/seed', size: 1 }; },
   };
-  const values = { coachRuntime: 'agent-sdk', proxyUrl: 'http://127.0.0.1:1/v1', sdkSeedOnDemand: true };
+  const values = { coachRuntime: 'agent-sdk', proxyUrl: 'http://127.0.0.1:1/v1', sdkSeedOnDemand: true, ...config };
   const vscode = { env: { appName: 'HypeProof Studio' }, ProgressLocation: { Notification: 15 },
-    workspace: { getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }) },
+    workspace: { workspaceFolders: folder ? [{ uri: { fsPath: folder } }] : undefined, getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }) },
     window: { createOutputChannel: () => ({ appendLine() {} }),
       showInformationMessage: async () => { calls.modal++; return modal(); },
       showWarningMessage: async () => {}, withProgress: async (_o, task) => task({ report() {} }) },
@@ -146,7 +146,7 @@ test('test_tc_1228_app_closed_while_download_question_waits_leaves_not_finished_
 });
 
 // TC-1229
-test('test_tc_1229_question_counter_counts_security_questions_before_the_first_reply', () => {
+test('test_tc_1229_question_counter_counts_security_questions_before_the_first_reply', async () => {
   assert.equal(countSecurityQuestions(['uri-open', 'folder-trust', 'runtime-download', 'reply']), 3);
   const created = ['/home/u/HypeProofDentalSeminar'];
   assert.equal(countSecurityQuestions([{ kind: 'uri-open' }, { kind: 'folder-trust', folder: '/home/u/HypeProofDentalSeminar' }, { kind: 'runtime-download' }, { kind: 'reply' }], { created }), 2);
@@ -157,4 +157,37 @@ test('test_tc_1229_question_counter_counts_security_questions_before_the_first_r
   assert.equal(countSecurityQuestions(['uri-open', 'reply', 'runtime-download']), 1);
   assert.equal(countSecurityQuestions(['uri-open', 'folder-trust']), 2);
   assert.equal(countSecurityQuestions([]), 0);
+  if (!supported) return;
+  // The real path: the sign-in link is recorded (as the URI handler does), the first message asks the runtime
+  // download question, and the first reply counts the questions and saves the count.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-count-'));
+  try {
+    const made = createStudioFolder(path.join(home, 'HypeProofDentalSeminar'));
+    const other = path.join(home, 'Documents', 'other');
+    fs.mkdirSync(other, { recursive: true });
+    // An invited seminar seat is a classroom seat: its folder has no per-activity AI consent question.
+    const seat = { activity_kind: 'classroom' };
+    const run = async ({ folder, trust }) => {
+      const shared = { state: new Map(), history: [] };
+      const store = { get: k => shared.state.get(k), update: async (k, v) => { shared.state.set(k, v); } };
+      await syncStudioFolderRecord(store, made);
+      await recordSecurityQuestion(store, { kind: 'uri-open' });
+      const f = fixture({ shared, folder, seat, config: { trustStudioFolders: trust }, modal: () => '내려받기' });
+      await send(f);
+      assert.equal(f.calls.modal, 1, `the runtime download question was asked: ${JSON.stringify(f.posts).slice(0, 3000)}`);
+      // The provider runs in its own context; copy its saved value into this one before comparing.
+      const log = copy(questionLogOf(shared.state.get(QUESTION_LOG_KEY)));
+      // A second reply changes nothing.
+      await send(fixture({ shared, folder, seat, config: { trustStudioFolders: trust }, modal: () => '내려받기' }));
+      assert.deepEqual(copy(questionLogOf(shared.state.get(QUESTION_LOG_KEY))), log);
+      return log;
+    };
+    const recorded = await run({ folder: path.join(home, 'HypeProofDentalSeminar'), trust: true });
+    assert.equal(recorded.count, 2, JSON.stringify(recorded));
+    assert.deepEqual(recorded.events.map(e => e.kind), ['folder-trust', 'uri-open', 'runtime-download', 'reply']);
+    const otherFolder = await run({ folder: other, trust: true });
+    assert.equal(otherFolder.count, 3, 'another folder still asks');
+    const switchOff = await run({ folder: path.join(home, 'HypeProofDentalSeminar'), trust: false });
+    assert.equal(switchOff.count, 3, 'with the switch off the record does not skip the question');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
