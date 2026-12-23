@@ -35,20 +35,25 @@ const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from
 const baseProfile = { profile_id: 'adult-test', activity_kind: 'trial', tools: { web_search: true }, coach_runtime: 'agent-sdk', sdk_tools: { read: true, write: true, browser: true }, ux: { coach: { naming_mode: 'fixed', fallback_name: '코치' } } };
 
 // `shared` is what survives a closed app: the saved state and the saved history.
-function fixture({ modal, shared = { state: new Map(), history: [] }, config = {}, folder, seat = {} }) {
+// `seeded`: the runtime works once the download is installed (a second start after a successful download).
+function fixture({ modal, shared = { state: new Map(), history: [] }, config = {}, folder, seat = {}, seeded = false }) {
   const resolvedProfile = { ...copy(baseProfile), ...seat };
-  const posts = [], calls = { modal: 0, fetch: 0 };
+  const posts = [], calls = { modal: 0, fetch: 0, sdk: 0, proxy: 0 };
   const { state, history } = shared;
   const runtime = {
-    sdk: async () => { throw new module.exports.SdkUnavailableError('no usable claude binary: seed missing. Falling back to the proxy runtime'); },
-    proxy: async args => { args.onDelta('답변'); return { text: '답변', toolUses: [] }; },
+    sdk: async args => {
+      calls.sdk++;
+      if (seeded && calls.fetch > 0) { args.onDelta('답변'); return { failed: false }; }
+      throw new module.exports.SdkUnavailableError('no usable claude binary: seed missing. Falling back to the proxy runtime');
+    },
+    proxy: async args => { calls.proxy++; args.onDelta('답변'); return { text: '답변', toolUses: [] }; },
     fetchSeed: async () => { calls.fetch++; return { ok: true, path: '/tmp/seed', size: 1 }; },
   };
   const values = { coachRuntime: 'agent-sdk', proxyUrl: 'http://127.0.0.1:1/v1', sdkSeedOnDemand: true, ...config };
   const vscode = { env: { appName: 'HypeProof Studio' }, ProgressLocation: { Notification: 15 },
     workspace: { workspaceFolders: folder ? [{ uri: { fsPath: folder } }] : undefined, getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }) },
     window: { createOutputChannel: () => ({ appendLine() {} }),
-      showInformationMessage: async () => { calls.modal++; return modal(); },
+      showInformationMessage: async (_message, _options, ...items) => { calls.modal++; calls.items = items; return modal(items); },
       showWarningMessage: async () => {}, withProgress: async (_o, task) => task({ report() {} }) },
     Uri: { file: fsPath => ({ fsPath }) } };
   const module = { exports: {} };
@@ -120,29 +125,120 @@ test('test_tc_1227_download_question_waiting_says_studio_waits_for_the_answer', 
   assert.equal(f.shared.state.has('hypeproofChat.downloadQuestionPending'), false, 'answered: nothing left to recover');
 });
 
+const NOT_FINISHED = '내려받기가 끝나지 않았어요';
+const PENDING = 'hypeproofChat.downloadQuestionPending';
+const count = (items, words) => items.filter(m => JSON.stringify(m).includes(words)).length;
+const notesOf = history => history.filter(m => m.role === 'assistant' && m.content.includes(NOT_FINISHED));
+
 // TC-1228
 test('test_tc_1228_app_closed_while_download_question_waits_leaves_not_finished_message', { skip: !supported }, async () => {
+  // (a) The app closes: the question's window ends with no answer (undefined) and the turn runs to its end.
   const shared = { state: new Map(), history: [] };
-  // First run: the question is asked and the app closes before it is answered (the modal never ends).
-  const first = fixture({ shared, modal: () => new Promise(() => {}) });
-  void send(first);
-  await until(() => first.calls.modal === 1);
-  assert.equal(first.shared.history.length, 0);
-  // Second run, same saved state: the next turn shows what happened.
-  // What the person sees of the unfinished turn is what exists before this run asks anything new.
+  const first = fixture({ shared, modal: () => undefined });
+  await send(first);
+  assert.equal(first.calls.modal, 1);
+  assert.equal(first.calls.sdk + first.calls.proxy, 0, 'no runtime is tried for a closed question');
+  assert.equal(count(shared.history, RUNTIME_DENIAL), 0, JSON.stringify(shared.history));
+  assert.equal(count(first.posts, RUNTIME_DENIAL), 0, JSON.stringify(first.posts).slice(0, 3000));
+  assert.equal(notesOf(shared.history).length, 1, JSON.stringify(shared.history));
+  assert.equal(notesOf(shared.history)[0].content, DOWNLOAD_UNFINISHED_TEXT);
+  assert.equal(shared.state.has(PENDING), false, 'the note is saved: nothing left for the next start');
+  // Second run, same saved state: what the person sees before anything new is asked.
   let seen;
-  const second = fixture({ shared, modal: () => { seen = JSON.stringify([second.posts, shared.history]); return '내려받기'; } });
+  const second = fixture({ shared, seeded: true, modal: () => { seen = JSON.stringify([second.posts, shared.history]); return '내려받기'; } });
   await send(second);
-  assert.ok(seen.includes('내려받기가 끝나지 않았어요'), seen);
+  assert.equal(second.calls.modal, 1, 'the question comes again after a restart');
+  assert.ok(seen.includes(NOT_FINISHED), seen);
   assert.equal(seen.includes(RUNTIME_DENIAL), false, seen);
-  const notes = shared.history.filter(m => m.role === 'assistant' && m.content.includes('내려받기가 끝나지 않았어요'));
-  assert.equal(notes.length, 1, JSON.stringify(shared.history));
-  assert.ok(notes[0].content.includes(DOWNLOAD_UNFINISHED_TEXT) || DOWNLOAD_UNFINISHED_TEXT.startsWith('내려받기가 끝나지 않았어요'));
-  assert.equal(shared.state.has('hypeproofChat.downloadQuestionPending'), false);
+  assert.equal(notesOf(shared.history).length, 1, JSON.stringify(shared.history));
+  assert.equal(count(shared.history, RUNTIME_DENIAL), 0, JSON.stringify(shared.history));
+
+  // (b) The process ends while the question is still open (the window never answers).
+  const killed = { state: new Map(), history: [] };
+  const open = fixture({ shared: killed, modal: () => new Promise(() => {}) });
+  void send(open);
+  await until(() => open.calls.modal === 1);
+  assert.equal(killed.history.length, 0);
+  assert.ok(killed.state.has(PENDING), 'the open question is saved for the next start');
+  let seenAfterKill;
+  const restart = fixture({ shared: killed, seeded: true, modal: () => { seenAfterKill = JSON.stringify([restart.posts, killed.history]); return '내려받기'; } });
+  await send(restart);
+  assert.ok(seenAfterKill.includes(NOT_FINISHED), seenAfterKill);
+  assert.equal(seenAfterKill.includes(RUNTIME_DENIAL), false, seenAfterKill);
+  assert.equal(notesOf(killed.history).length, 1, JSON.stringify(killed.history));
+  assert.equal(count(killed.history, RUNTIME_DENIAL), 0);
+  assert.equal(killed.state.has(PENDING), false);
   // The message is saved once: a third run adds nothing.
-  const third = fixture({ shared, modal: () => '내려받기' });
-  await send(third);
-  assert.equal(shared.history.filter(m => m.content.includes('내려받기가 끝나지 않았어요')).length, 1);
+  await send(fixture({ shared: killed, seeded: true, modal: () => '내려받기' }));
+  assert.equal(notesOf(killed.history).length, 1);
+});
+
+// Scenario review:49559:REQ-1181:1
+test('closed download question then a new start shows not finished once and no runtime denial', { skip: !supported }, async () => {
+  const shared = { state: new Map(), history: [] };
+  // First run: sdkSeedOnDemand on, no SDK, the confirm window returns undefined (closed); wait for the turn to end.
+  const first = fixture({ shared, modal: () => undefined });
+  await send(first);
+  // Second run with the same shared state: the next sendMessage.
+  const second = fixture({ shared, seeded: true, modal: () => '내려받기' });
+  await send(second);
+  assert.equal(count(shared.history, RUNTIME_DENIAL), 0, JSON.stringify(shared.history));
+  assert.equal(count(second.posts, RUNTIME_DENIAL), 0);
+  assert.equal(notesOf(shared.history).length, 1, JSON.stringify(shared.history));
+});
+
+// Scenario review:49559:REQ-1181:2
+test('closed download question with the app alive past three seconds still leaves not finished once', { skip: !supported }, async () => {
+  const shared = { state: new Map(), history: [] };
+  const first = fixture({ shared, modal: () => undefined });
+  await send(first);
+  // The app stays alive longer than the old 3000 ms cancel grace, then closes.
+  await new Promise(r => setTimeout(r, 3100));
+  const second = fixture({ shared, seeded: true, modal: () => '내려받기' });
+  await send(second);
+  assert.equal(notesOf(shared.history).length, 1, JSON.stringify(shared.history));
+  assert.equal(count(shared.history, RUNTIME_DENIAL), 0, JSON.stringify(shared.history));
+});
+
+// Scenario review:49559:TC-1228:1
+test('closed modal awaited then a second fixture send keeps one not finished message and no denial', { skip: !supported }, async () => {
+  const shared = { state: new Map(), history: [] };
+  const first = fixture({ shared, modal: () => undefined });
+  await send(first);
+  const second = fixture({ shared, seeded: true, modal: () => '내려받기' });
+  await send(second);
+  assert.equal(shared.history.filter(m => JSON.stringify(m).includes(RUNTIME_DENIAL)).length, 0, JSON.stringify(shared.history));
+  assert.equal(shared.history.filter(m => m.role === 'assistant' && m.content.includes(NOT_FINISHED)).length, 1, JSON.stringify(shared.history));
+});
+
+test('a closed question in a running app asks again on the next message and saves the note once per close', { skip: !supported }, async () => {
+  const shared = { state: new Map(), history: [] };
+  const answers = [undefined, '내려받기'];
+  const f = fixture({ shared, seeded: true, modal: () => answers.shift() });
+  await send(f);
+  await send(f);
+  assert.equal(f.calls.modal, 2, 'a closed window is not a no: the question comes back');
+  assert.equal(notesOf(shared.history).length, 1, JSON.stringify(shared.history));
+  assert.equal(count(shared.history, RUNTIME_DENIAL), 0);
+  assert.equal(shared.state.has(PENDING), false);
+});
+
+test('a pressed cancel is a no: no not finished message, nothing left for the next start', { skip: !supported }, async () => {
+  const shared = { state: new Map(), history: [] };
+  // Cancel (or Escape) picks the dialog's close affordance item.
+  const f = fixture({ shared, modal: items => items.find(item => item.isCloseAffordance) });
+  await send(f);
+  assert.deepEqual(f.calls.items.map(item => item.title), ['내려받기', '취소']);
+  assert.equal(f.calls.items[1].isCloseAffordance, true);
+  assert.equal(shared.state.has(PENDING), false, 'an answer clears the mark at once');
+  assert.equal(notesOf(shared.history).length, 0, JSON.stringify(shared.history));
+  // Asked once per session: a second message in the same run does not ask again.
+  await send(f);
+  assert.equal(f.calls.modal, 1);
+  // A new start has nothing to report either.
+  const next = fixture({ shared, modal: () => '내려받기' });
+  await send(next);
+  assert.equal(notesOf(shared.history).length, 0, JSON.stringify(shared.history));
 });
 
 // TC-1229

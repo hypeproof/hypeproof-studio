@@ -172,7 +172,8 @@ import { SDK_BINARY_MANIFEST } from "./sdkBinaryManifest";
 import { SdkRequiredError, sdkSeedFailureNotice, sdkUnavailableOutcome, profileRequiresSdk } from "./sdkRequiredHelpers";
 
 /** A download the user accepted that did not install; `shared` when this turn only waited on another turn's download. */
-type SdkSeedFailure = { stage: string; shared: boolean };
+// `closed`: the download question ended with no answer (its window or the app closed), nothing was downloaded.
+type SdkSeedFailure = { stage: string; shared: boolean; closed?: boolean };
 import { StudioDoctorHost } from "./studioDoctorHost";
 import { doctorAttachment, type DoctorNotice } from "./studioDoctor";
 import { ProblemTracker, problemDiagnostic, postAutoReport, problemDetailRows, problemOs, parseProblemAnswer, problemReportBody, problemReportUiState, type FailureFacts, type ProblemReportEntry, type ProblemDiagnostic, type ProblemFormReason, type ProblemReportAnswer } from "./problemReport";
@@ -436,7 +437,7 @@ import {
 import { buildChatPanelCsp } from "./cspBuilder";
 import { toolActivityMode, workPhrase, WorkLine, THINKING_PHRASE, NEXT_STEP_PHRASE, PREVIEW_PHRASE } from "./toolActivity";
 import { StepLines } from "./longStepHint";
-import { DOWNLOAD_CANCEL_GRACE_MS, DOWNLOAD_PENDING_KEY, DOWNLOAD_UNFINISHED_TEXT, countSecurityQuestions, firstReplyQuestionEvents, recordSecurityQuestion, saveQuestionCount } from "./downloadQuestion";
+import { DOWNLOAD_PENDING_KEY, DOWNLOAD_UNFINISHED_TEXT, countSecurityQuestions, firstReplyQuestionEvents, recordSecurityQuestion, saveQuestionCount } from "./downloadQuestion";
 import { STUDIO_FOLDERS_KEY, studioFolderRecordOf } from "./studioFolderTrust";
 import {
   SessionSpool,
@@ -1324,13 +1325,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private sdkSeedDeclined = false;
   /**
    * #4810 — the download question was open when the app closed: say the download was not finished, once.
-   * The mark only survives a close (an answered or cancelled question clears it), so a cancel never shows it.
+   * The mark only survives a close (an answer, 취소 included, clears it, and so does the closed turn once its own
+   * note is saved), so a cancel never shows it.
    */
   private downloadMarkWritten = false;
   private async recoverUnfinishedDownload(): Promise<void> {
-    // A mark this run wrote belongs to a question of this run (its Cancel is still being settled), not to a close.
+    // A mark this run wrote belongs to a question of this run (its own turn saves the note), not to a close.
     if (this.downloadMarkWritten || !this.context.workspaceState.get(DOWNLOAD_PENDING_KEY)) return;
     await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
+    // The closed turn may have saved its note before the app went away: it is shown once.
+    if (this.getHistory().at(-1)?.content === DOWNLOAD_UNFINISHED_TEXT) return;
     // The note carries the coach's name like every app-made answer.
     const coachName = this.coachDisplayName();
     const note: ChatMessage = { id: randomId(), role: "assistant", content: DOWNLOAD_UNFINISHED_TEXT, createdAt: Date.now(), assistantName: coachName };
@@ -4190,6 +4194,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.sdkSeedDeclined = false;
     // No turn here to carry the cause: a failure is one toast.
     const failure = await this.maybeOfferSdkSeed(this.cachedProfile, cfg.get<string>("sdkBinaryPath"), new AbortController().signal);
+    if (failure?.closed) { await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined); return true; }
     if (failure && !failure.shared) this.showSdkSeedFailureToast(failure.stage);
     return true;
   }
@@ -8036,9 +8041,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, { at: Date.now() });
       await this.post({ type: "downloadQuestion", pending: true });
       await recordSecurityQuestion(this.context.globalState, { kind: "runtime-download" });
+      // The Cancel button is ours (isCloseAffordance: Escape picks it too), so a person who says no always answers
+      // "취소". Only a question that ends with no answer at all (its window or the app closed) gives undefined.
+      const cancel = "취소";
       let choice: string | undefined;
+      let answered = false;
       try {
-        choice = await vscode.window.showInformationMessage(
+        const picked: vscode.MessageItem | string | undefined = await vscode.window.showInformationMessage<vscode.MessageItem>(
           "AI 실행 도구를 내려받을까요?",
           {
             modal: true,
@@ -8046,18 +8055,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
               `이 컴퓨터에는 AI 코치가 쓰는 실행 도구가 아직 없습니다. HypeProof Studio 공개 릴리스에서 내려받아 ` +
               `파일이 맞는지 확인한 뒤 설치합니다. 디스크 공간이 약 ${megabytes} MB 필요합니다.`,
           },
-          download,
+          { title: download },
+          { title: cancel, isCloseAffordance: true },
         );
+        choice = typeof picked === "string" ? picked : picked?.title;
+        answered = true;
       } finally {
         await this.post({ type: "downloadQuestion", pending: false });
-        if (choice !== undefined) await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
-        else {
-          // A closed window and a pressed Cancel both end the modal with undefined. The mark is cleared a little
-          // later, so a close (the process ends first) keeps it and a Cancel (the app goes on) drops it.
-          const clear = setTimeout(() => { void this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined); }, DOWNLOAD_CANCEL_GRACE_MS);
-          clear.unref?.();
-        }
+        // An answer clears the mark. A question that ended with no answer keeps it until this turn has saved the
+        // "not finished" note, so an app that closes before that still shows the note at its next start.
+        if (choice !== undefined || !answered) await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
       }
+      if (choice === undefined) return { stage: "closed", shared: false, closed: true };
       if (choice !== download) {
         this.sdkSeedDeclined = true;
         return null;
@@ -11053,6 +11062,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let interruptedItems: ChatMessage[] | undefined;
     let failedPartial = false;
     let runtimeSettled = false;
+    // #4810 — the runtime download question of this turn ended with no answer (its window or the app closed).
+    let downloadQuestionClosed = false;
     const captureInterrupted = () => {
       interruptedItems = this.finishTurnItems(streamId, messageId, assistantText, assistantCitations, effectiveCoachName);
       // CGP-KNOW-R-026 — a stopped or failed turn whose request carried memory: its partial answer gets the count.
@@ -11592,7 +11603,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // or failed, the turn continues exactly as before.
         // A failed download is reported by this turn's one notice (below), or by a toast when the turn goes on.
         const seedFailure = await this.maybeOfferSdkSeed(profile, cfg.get<string>("sdkBinaryPath", "") || undefined, ctrl.signal);
-        try {
+        // #4810 — the download question ended with no answer (its window or the app closed): this turn's answer
+        // says the download was not finished. No runtime is tried, so no "이 동작을 할 수 없어요" line is left.
+        if (seedFailure?.closed) {
+          downloadQuestionClosed = true;
+          onDelta(DOWNLOAD_UNFINISHED_TEXT);
+        } else try {
           const delegationScope=JSON.stringify([this.turnRequestScope(),this.profileGeneration]);
           const storeRun = this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId);
           // A store run holds only the tools its seller declared (F2): no automation MCP host on that turn.
@@ -11818,6 +11834,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           effectiveCoachName,
         );
         await this.appendHistory([userLine(historyText), ...finishedItems]);
+        // #4810 — the "not finished" note is saved: nothing is left for the next start to report.
+        if (downloadQuestionClosed) await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
         // CGP-CHAT-R-004 — the planning turn's answer becomes the plan the learner approves, edits or declines.
         if (plan.planning) {
           const ready = plan.ready(finishedItems.filter(item => item.role === 'assistant').map(item => item.content).join('\n\n'));
@@ -11908,7 +11926,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.finishNotifier.turnEnded({ scope: accuracyScope, status: finalSpoolStatus, chatVisible: chatVisible({ view: () => this.view, editor: () => this.editorChat }), seat: profile, instructor: this._instructorMode?.isInstructor === true });
       // #1298 — clear pending model revert when the turn succeeded.
       if (finalSpoolStatus === "ok") this._instructorMode.onTurnSuccess();
-      if (finalSpoolStatus === "ok" && assistantText.length > 0) await this.countFirstReplyQuestions();
+      // The "not finished" note is the app's, not an AI reply: the first reply is still to come.
+      if (finalSpoolStatus === "ok" && assistantText.length > 0 && !downloadQuestionClosed) await this.countFirstReplyQuestions();
       await Promise.all(observationCaptures);
       if (assistantText) recordObservation('coach',assistantText);
       recordObservation('turn_end',finalSpoolStatus,{outcome:ctrl.signal.aborted?'cancelled':spoolStatus==='ok'?'success':'error'});
