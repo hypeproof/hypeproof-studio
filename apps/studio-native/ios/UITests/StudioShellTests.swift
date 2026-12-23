@@ -3114,11 +3114,21 @@ final class StudioTendenciesTests: XCTestCase {
         app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_TENDENCIES"] = mode
         app.launch()
         let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
+        enterTendencies(app)
+        return app
+    }
+    /// 대화 설정 > Studio가 배운 나의 대화 방식: the member action that opens the sheet.
+    @MainActor private func enterTendencies(_ app: XCUIApplication) {
         let settings = app.buttons["conversationSettings"]; XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
         let entry = app.buttons["tendenciesSettings"]; XCTAssertTrue(entry.waitForExistence(timeout: 10))
         for _ in 0..<6 where !entry.isHittable { app.swipeUp() }
         XCTAssertEqual(entry.label, "Studio가 배운 나의 대화 방식"); entry.tap()
-        return app
+    }
+    /// Waits until the synthetic Service has counted `count` tendency reads (at most 10 s), then asserts it.
+    @MainActor private func waitReads(_ app: XCUIApplication, _ count: Int, line: UInt = #line) throws {
+        let end = Date().addingTimeInterval(10)
+        while (try trace(app)["tendencyReads"] as? Int) != count, Date() < end { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, count, line: line)
     }
     @MainActor private func rows(_ app: XCUIApplication) -> Int {
         app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'tendencyRow.'")).count
@@ -3207,6 +3217,8 @@ final class StudioTendenciesTests: XCTestCase {
     }
 
     // REQ-0441
+    // TC-0783
+    // TC-0784
     @MainActor func testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt() throws {
         continueAfterFailure = false
         let app = openTendencies("seeded")
@@ -3214,19 +3226,40 @@ final class StudioTendenciesTests: XCTestCase {
         let length = app.staticTexts["tendencyRow.length"], tone = app.staticTexts["tendencyRow.tone"]
         wait(length); XCTAssertEqual(length.label, "답 길이: 짧게"); XCTAssertEqual(tone.label, "말투: 편하게")
         let lengthEdit = app.segmentedControls["tendencyEdit.length"]; wait(lengthEdit)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
+        // Loaded and idle: every control is usable and no status or error line appeared on its own.
+        waitEnabled(lengthEdit)
+        XCTAssertTrue(app.segmentedControls["tendencyEdit.tone"].isEnabled)
+        XCTAssertTrue(app.switches["tendencyStopLearning"].isEnabled); XCTAssertTrue(app.buttons["tendencyDeleteAll"].isEnabled)
+        XCTAssertFalse(app.staticTexts["tendencyStatus"].exists); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
         pickSegment(lengthEdit, "길게", app)
         waitLabel(length, "답 길이: 길게")
         wait(app.staticTexts["답 길이를 고쳤어요: 길게"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long"])
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1, "no unprompted reload after the tap")
+        XCTAssertTrue(lengthEdit.isEnabled); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
         let toneEdit = app.segmentedControls["tendencyEdit.tone"]; wait(toneEdit)
+        XCTAssertTrue(toneEdit.isEnabled)
         for _ in 0..<3 where !toneEdit.isHittable { app.swipeUp() }
         pickSegment(toneEdit, "정중하게", app)
         waitLabel(tone, "말투: 정중하게")
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "tone:polite"])
         XCTAssertEqual(length.label, "답 길이: 길게"); XCTAssertEqual(rows(app), 3)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
         // A fresh read from the Service returns the corrected codes.
         app.buttons["다시 불러오기"].tap()
         waitLabel(tone, "말투: 정중하게"); XCTAssertEqual(length.label, "답 길이: 길게")
+        try waitReads(app, 2)
+        // Closing the sheet and choosing the entry again is one more opening: exactly one more read.
+        app.buttons["닫기"].firstMatch.tap()
+        XCTAssertTrue(length.waitForNonExistence(timeout: 10))
+        enterTendencies(app)
+        try waitReads(app, 3)
+        waitEnabled(lengthEdit)
+        waitLabel(length, "답 길이: 길게"); XCTAssertEqual(tone.label, "말투: 정중하게")
+        XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 3)
     }
 
     // TC-0482

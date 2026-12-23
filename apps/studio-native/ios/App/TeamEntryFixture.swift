@@ -89,11 +89,11 @@ private final class TeamEntryState: @unchecked Sendable {
     private var acceptedCapabilities: [String] = []
     private var memoryEnabled = true, memoryFailed = false
     private var memoryItems: [(String, String, String)] = [("mem-a", "저는 발표 전에 자주 떨려요", "발표 불안을 다루는 방법에 관심이 있어 보여요"), ("mem-b", "팀 프로젝트에서 일정을 맡고 있어요", "일정 관리를 맡은 역할로 이해했어요")]
-    private var tendencyPatches: [String] = [], tendencyDeletes = 0, tendencyLearning = "on", tendencyCleared = false
+    private var tendencyPatches: [String] = [], tendencyDeletes = 0, tendencyReads = 0, tendencyLearning = "on", tendencyCleared = false
     private var tendencyLength = "short", tendencyTone = "casual"
     func trace() -> String {
         lock.lock(); defer { lock.unlock() }
-        return String(data: (try? JSONSerialization.data(withJSONObject: ["triggers": triggers, "reads": reads, "shown": shown, "answers": answers, "events": events, "granted": granted, "tendencyPatches": tendencyPatches, "tendencyDeletes": tendencyDeletes, "textPosts":textPosts,"textKeys":textKeys,"requestPosts": requestPosts, "commentPosts": commentPosts, "relationPosts":relationPosts,"relationEvents":relationEvents.count,"githubPosts": githubPosts, "githubEvents": githubEvents.count, "outcomePosts": outcomePosts, "outcomeEvents": outcomeEvents.count, "subscriptionPosts":subscriptionPosts, "inboxReads":inboxReads, "readAcks":readAcks, "pushOpens":pushOpens, "capabilities":acceptedCapabilities], options: [.sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"
+        return String(data: (try? JSONSerialization.data(withJSONObject: ["triggers": triggers, "reads": reads, "shown": shown, "answers": answers, "events": events, "granted": granted, "tendencyPatches": tendencyPatches, "tendencyDeletes": tendencyDeletes, "tendencyReads": tendencyReads, "textPosts":textPosts,"textKeys":textKeys,"requestPosts": requestPosts, "commentPosts": commentPosts, "relationPosts":relationPosts,"relationEvents":relationEvents.count,"githubPosts": githubPosts, "githubEvents": githubEvents.count, "outcomePosts": outcomePosts, "outcomeEvents": outcomeEvents.count, "subscriptionPosts":subscriptionPosts, "inboxReads":inboxReads, "readAcks":readAcks, "pushOpens":pushOpens, "capabilities":acceptedCapabilities], options: [.sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"
     }
     func response(_ request: URLRequest, _ body: [String: Any]) throws -> (Int, [String: Any]) {
         lock.lock(); defer { lock.unlock() }
@@ -365,6 +365,7 @@ private final class TeamEntryState: @unchecked Sendable {
             let mode = ProcessInfo.processInfo.environment["HP_TENDENCIES"] ?? "seeded"
             switch request.httpMethod ?? "GET" {
             case "GET":
+                tendencyReads += 1
                 if mode == "not_ready" || (tendencyCleared && mode != "delete_fail_second") { return (503, ["error": "tendencies_not_ready"]) }
                 return (200, ["schema": "hps-tendencies/1", "learning": tendencyLearning,
                               "tendencies": ["length": tendencyLength, "tone": tendencyTone, "question_ratio": 0.3, "mystery_axis": "unknown_code"]])

@@ -490,7 +490,8 @@ struct SharedConversationView: View {
         case .experience:
             if model.signedIn && !model.loggingOut { showExperience = true }
         case .tendencies:
-            if model.signedIn && !model.loggingOut { showTendencies = true }
+            // The sheet's one opening read belongs to this member choice, never to the sheet's view lifetime (#4851).
+            if model.signedIn && !model.loggingOut { showTendencies = true; Task { await model.tendencies.controller?.refresh() } }
         case .approvals:
             if model.signedIn && model.approvalEntryVisible && !model.loggingOut { showApprovals = true }
         case .context:
