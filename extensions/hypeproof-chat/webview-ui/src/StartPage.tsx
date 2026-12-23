@@ -33,6 +33,10 @@ export function StartPage() {
   const [editing, setEditing] = useState(false);
   const [entry, setEntry] = useState<"trial" | "classroom" | "account" | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  // An answer typed in the question card and not sent: leaving the card asks first (the host swaps this window for the chat).
+  const [draft, setDraft] = useState(false);
+  const [leaveAsk, setLeaveAsk] = useState(false);
+  useEffect(() => { if (!draft) setLeaveAsk(false); }, [draft]);
   // CGP-SHELL-R-014 — "설정" opens the learner sheet here; the VS Code editor only via its "고급 설정".
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -132,8 +136,10 @@ export function StartPage() {
   const cardSignIn = cardHasAccount && state.account?.status !== "signedIn" && state.account?.status !== "waiting";
   // SX-04 — signed in, 나의 질문 is the one filled Primary on the start page; every other action
   // (the card's 이어서 하기, a code form, GitHub 이어하기, the update offer, the question card) is a peer choice.
-  const myQuestionPrimary = !!greeting && allowActivation;
-  const primary = myQuestionPrimary ? "studio-choice" : "studio-primary";
+  // While today's question card is shown, its 답하기 is the one Primary and 나의 질문 is the text link 하던 대화 이어가기.
+  const cardShown = !!greeting && !!state.questionCard?.card;
+  const myQuestionPrimary = !!greeting && allowActivation && !cardShown;
+  const primary = (!!greeting && allowActivation) ? "studio-choice" : "studio-primary";
   const page = useRef<HTMLElement>(null);
   // The question card (AccountQuestionCard) draws its own emphasis; it steps down beside 나의 질문 after every render.
   useLayoutEffect(() => {
@@ -157,7 +163,7 @@ export function StartPage() {
     <div className="studio-main">
       <section className="studio-intro" aria-labelledby="start-title">
         <p className="studio-eyebrow" data-testid={greeting ? "account-greeting" : undefined}><span/> {greeting ?? "생각에서, 나의 결과물로"}</p>
-        {greeting && state.questionCard && <AccountQuestionCard key={state.questionCard.binding ?? 'none'} view={state.questionCard} post={postToHost} />}
+        {greeting && state.questionCard && <AccountQuestionCard key={state.questionCard.binding ?? 'none'} view={state.questionCard} post={postToHost} onDraft={setDraft} />}
         {greeting && state.teamProduct?.available && <section className="studio-question" aria-label="질문 시작과 사용 기록">
           {state.questionCard?.status === 'ready' && state.questionCard.card === null && <><p>어디부터 이야기해 볼까요?</p><div className="studio-question-choices">{([{id:'goal',label:'이루고 싶은 일'}, {id:'method',label:'다르게 해 볼 방법'}, {id:'decision',label:'결정이 필요한 일'}] as const).map(f => <button key={f.id} disabled={state.teamProduct?.busy || (!!state.teamProduct?.pendingFocus && state.teamProduct.pendingFocus !== f.id)} onClick={() => postToHost({type:'teamQuestionFocus',binding:state.teamProduct!.binding!,choice:f.id})}>{f.label}</button>)}<button onClick={() => postToHost({type:'questionCardRefresh'})}>질문 다시 조회</button></div></>}
           <details><summary>사용 경험 개선 {state.teamProduct.granted ? '참여 중' : '설정'}</summary><p>{state.teamProduct.notice}</p><button disabled={state.teamProduct.busy} onClick={() => postToHost({type:'teamProductConsent',binding:state.teamProduct!.binding!,granted:!state.teamProduct!.granted})}>{state.teamProduct.granted ? '수집 중지' : '동의하고 참여'}</button></details>
@@ -167,7 +173,13 @@ export function StartPage() {
         <p className="studio-lead">{greeting ? <>마음에 남은 생각이나 맡은 일부터 이야기해요.<br className="studio-wide"/> 질문을 나누며 다음 행동을 함께 정해요.</> : state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>목표를 정하고, AI와 함께 만들고,<br className="studio-wide"/> 결과를 검토하는 나만의 작업 공간.</>}</p></>}
         {(allowActivation || (greeting && state.memberApprovals?.entryVisible)) && <div className="studio-entry-options" aria-label="나를 알아가는 대화">
           {/* REQ-STUDIO-MAS-DISTRIBUTION: it needs an account seat, which a Mac App Store build never has. */}
-          {allowActivation && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className={greeting ? "studio-primary" : "studio-choice"} disabled={state.checking || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>}
+          {allowActivation && cardShown && <>
+            <button type="button" data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-text-button" disabled={state.checking || state.personalReflectionPending} onClick={() => { if (draft) { setLeaveAsk(true); return; } setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>하던 대화 이어가기</button>
+            {leaveAsk && draft && <div role="group" aria-label="쓰던 답 확인" data-personal-question-entry="true"><p className="studio-help" role="alert">쓰던 답은 보내지 않았어요. 이동하면 사라져요.</p>
+              <button type="button" className="studio-choice" data-personal-question-entry="true" disabled={state.checking || state.personalReflectionPending} onClick={() => { setLeaveAsk(false); setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>이동하기</button>
+              <button type="button" className="studio-text-button" onClick={() => setLeaveAsk(false)}>계속 쓰기</button></div>}
+          </>}
+          {allowActivation && !cardShown && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className={greeting ? "studio-primary" : "studio-choice"} disabled={state.checking || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>}
           {greeting && state.memberApprovals?.entryVisible && <button data-testid="member-approval-entry" className="studio-choice" disabled={state.checking} onClick={() => { setApprovalsOpen(true); postToHost({ type: "memberApprovalRefresh" }); }}>내 검토가 필요한 요청 <span aria-hidden="true">→</span></button>}
           {allowActivation && <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>}
         </div>}
