@@ -66,7 +66,7 @@ import { COPY_CONVERSATION_LABEL } from '../../src/conversationCopy';
 import { glyphIconKind, splitLeadingGlyph, stripLeadingGlyph } from './glyphIcon';
 import { EditAction, EditPrompt, VersionPager } from './EditResend';
 import { VerdictButtons, VerdictReasons } from './AnswerVerdict';
-import { verdictTargets, type VerdictMap, type VerdictState } from '../../src/answerVerdict';
+import { verdictTargets, endsWithQuestion, type VerdictMap, type VerdictState } from '../../src/answerVerdict';
 import { composerBlockedByEdit, EDIT_OPEN_NOTE, editableUserId, visibleVersions, type VersionPager as Pager } from '../../src/editResend';
 import { useResponseAnnouncement } from './responseAnnouncer';
 import { useConnectivity, useLiveRegion, guardSend, OFFLINE_BANNER_TEXT, OFFLINE_HELD_NOTES, type HeldNoteKind } from './connectivity';
@@ -3975,9 +3975,9 @@ function MessageItem({
         status={elapsed}
         onRun={renderable ? () => onRunCode(renderable) : undefined}
         onRetry={retryPrompt ? () => onRetry(retryPrompt.content, retryPrompt) : undefined}
-        verdict={onVerdict ? <VerdictButtons state={verdict ?? undefined} onChange={onVerdict} /> : undefined}
+        verdict={onVerdict ? <VerdictButtons state={verdict ?? undefined} onChange={onVerdict} question={endsWithQuestion(message.content)} /> : undefined}
         onToWiki={onToWiki} wikiTurnId={message.id} wikiScope={wikiScope} />}
-      {personal && onVerdict && verdict?.verdict === 'fix' && !isStreamingThis && <VerdictReasons state={verdict} onChange={onVerdict} />}
+      {personal && onVerdict && verdict?.verdict === 'fix' && !isStreamingThis && !endsWithQuestion(message.content) && <VerdictReasons state={verdict} onChange={onVerdict} />}
     </div>
   );
 }
