@@ -19,21 +19,30 @@ dom.window.HTMLElement.prototype.scrollIntoView = () => {};
 let root: import('react-dom/client').Root;
 const LAST_TEXT = '요즘 사람을 가르쳐요.';
 const NEW_QUESTION = '요즘 가장 마음에 남은 일은 무엇인가요?';
+/** Every turn body the synthetic server received; a request lost to the network never arrives. */
 const turns: any[] = [];
+/** 'offline': every reflection request fails at the network. 'busy': the next turn is refused with reflection_busy. */
+let network: 'ok' | 'offline' | 'busy' = 'ok';
 
 async function main() {
   const { createRoot } = await import('react-dom/client');
   root = createRoot(document.getElementById('root')!);
   const { personalEntryFixture } = await import(pathToFileURL(process.cwd() + '/test/personal-entry-harness.mjs').href);
   const { App } = await import('../webview-ui/src/App');
-  let snapshot: any;
+  let snapshot: any, server: any;
+  const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
   fixture = await personalEntryFixture({ publish: (data: any) => window.dispatchEvent(new dom.window.MessageEvent('message', { data })),
     responseFor: async (route: string, options: any) => {
-      if (!route.endsWith('/me/reflection/turns')) return undefined;
+      if (!snapshot || !/\/me\/reflection(\/turns)?$/.test(route)) return undefined;
+      if (network === 'offline') throw new TypeError('synthetic network down');
+      server ??= structuredClone(snapshot.state);
+      if (route.endsWith('/me/reflection')) return json({ ...snapshot, state: server });
       const body = JSON.parse(String(options.body)); turns.push(body);
-      const base = snapshot.state;
-      return new Response(JSON.stringify({ ...snapshot, state: { ...base, revision: base.revision + 1, messages: [...base.messages,
-        { id: body.id, role: 'user', content: body.text, created_at: 3 }, { id: body.id + '-answer', role: 'assistant', content: NEW_QUESTION, created_at: 4 }] }, acknowledged_id: body.id }), { status: 200 });
+      if (network === 'busy') { network = 'ok'; return json({ error: 'reflection_busy' }, 409); }
+      // Idempotent like the service: the same id is answered once.
+      if (!server.messages.some((m: any) => m.id === body.id)) server = { ...server, revision: server.revision + 1, messages: [...server.messages,
+        { id: body.id, role: 'user', content: body.text, created_at: server.messages.length + 1 }, { id: body.id + '-answer', role: 'assistant', content: NEW_QUESTION, created_at: server.messages.length + 2 }] };
+      return json({ ...snapshot, state: server, acknowledged_id: body.id });
     } });
   snapshot = fixture.snapshot;
   await fixture.current.page.openPersonalReflectionEntry(); await fixture.login(); fixture.useChatSurface();
@@ -50,6 +59,11 @@ async function main() {
   const rejected = () => fixture.posts.filter((p: any) => p.type === 'inputRejected');
   const q = (selector: string) => document.querySelector<HTMLElement>(selector);
   const textarea = () => document.querySelector('textarea') as HTMLTextAreaElement;
+  const userLines = () => [...document.querySelectorAll('.hps-msg-user')].map(el => el.textContent ?? '');
+  /** Every message, composer and banner control the person can press in this conversation right now. */
+  const CONTROLS = ['.hps-msg-retry', '.hps-edit-prompt', '.hps-tool-trigger', '.hps-error-banner-retry', '[aria-label="메시지 보내기"]'];
+  const visibleControls = () => CONTROLS.filter(selector => { const el = q(selector) as HTMLButtonElement | null; return !!el && !el.disabled; });
+  const press = async (selector: string) => { const el = q(selector); assert(el, `${selector} is on screen`); await settle(() => el!.click()); };
   const type = async (text: string) => settle(() => {
     Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea(), text);
     textarea().dispatchEvent(new dom.window.Event('input', { bubbles: true }));
@@ -78,6 +92,7 @@ async function main() {
     assert.notEqual(turns.at(-1).text, LAST_TEXT);
     assert.match(turns.at(-1).text, /다른 질문/);
     assert(document.body.textContent!.includes(NEW_QUESTION), 'the new question is shown');
+    assert.equal(userLines().filter(text => text.includes(LAST_TEXT)).length, 1, 'the last text is not drawn again as if it were sent anew');
     assert.equal(rejected().length, 0);
     console.log('PASS test_tc_1232_question_retry_asks_for_a_different_question');
   }
@@ -85,9 +100,26 @@ async function main() {
 
   // TC-1233
   async function test_tc_1233_no_visible_question_control_ends_in_input_rejected() {
-    const visible = ['.hps-msg-retry', '.hps-edit-prompt', '.hps-tool-trigger', '[aria-label="메시지 보내기"]'];
+    const pressed: string[] = [];
+    const pressAllVisible = async () => { for (const selector of visibleControls()) { const el = q(selector); if (el && !(el as HTMLButtonElement).disabled) { pressed.push(selector); await settle(() => el.click()); } } };
+    // 1. The conversation as it normally is.
     await type('조금 더 이야기해 볼게요.');
-    for (const selector of visible) { const el = q(selector); if (el && !(el as HTMLButtonElement).disabled) await settle(() => el.click()); }
+    await pressAllVisible();
+    // 2. A send lost to the network leaves an uncertain pending turn and the error banner: every control
+    //    on screen then (다시 받기 and the banner's 다시 보내기 included) is pressed while still offline, then online.
+    const lost = '연결이 끊긴 사이에 보낸 글이에요.';
+    network = 'offline';
+    await type(lost); await press('[aria-label="메시지 보내기"]');
+    assert(q('.hps-error-banner-retry'), 'the failed send ends in the error banner with 다시 보내기');
+    assert.equal(textarea().value, '', 'the failed text is not put back into the input');
+    await pressAllVisible();
+    assert(q('.hps-error-banner-retry'), 'still offline: the banner offers 다시 보내기 again');
+    network = 'ok';
+    await pressAllVisible();
+    assert(pressed.includes('.hps-error-banner-retry') && pressed.includes('.hps-msg-retry'), `pressed: ${pressed.join(', ')}`);
+    assert.equal(turns.at(-1).text, lost, 'the held send itself finally went out');
+    assert(fixture.current.h.reflectionBinding()?.pending === undefined, 'nothing is left uncertain');
+    assert.equal(q('.hps-error-banner'), null);
     // an image pasted or dropped into the composer is not accepted by the view either
     const paste = new dom.window.Event('paste', { bubbles: true, cancelable: true }) as any;
     paste.clipboardData = { items: [{ kind: 'file', type: 'image/png', getAsFile: () => new dom.window.File([new Uint8Array([1])], 'a.png', { type: 'image/png' }) }], getData: () => '' };
@@ -99,6 +131,64 @@ async function main() {
     console.log('PASS test_tc_1233_no_visible_question_control_ends_in_input_rejected');
   }
   await test_tc_1233_no_visible_question_control_ends_in_input_rejected();
+
+  // Scenario review:49519:REQ-1186:1
+  async function test_question_banner_resend_after_network_loss_sends_the_persons_text() {
+    const rejectedBefore = rejected().length;
+    network = 'offline';
+    await type(LAST_TEXT); await press('[aria-label="메시지 보내기"]');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, LAST_TEXT, 'the uncertain send stays pending');
+    assert(q('.hps-error-banner-retry'), '다시 보내기 is on the error banner');
+    network = 'ok';
+    const before = turns.length;
+    await press('.hps-error-banner-retry');
+    assert.equal(turns.length, before + 1);
+    assert.equal(turns.at(-1).text, LAST_TEXT, 'the last body the server received is the person\'s text');
+    assert.notEqual(turns.at(-1).text, '다른 질문으로 다시 물어봐 주세요.');
+    assert.equal(rejected().length - rejectedBefore, 0, JSON.stringify(rejected()));
+    assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined);
+    assert(document.body.textContent!.includes(NEW_QUESTION));
+    console.log('PASS test_question_banner_resend_after_network_loss_sends_the_persons_text');
+  }
+  await test_question_banner_resend_after_network_loss_sends_the_persons_text();
+
+  // Scenario review:49519:REQ-1186:2
+  async function test_question_banner_resend_after_busy_refusal_sends_the_persons_text() {
+    const rejectedBefore = rejected().length;
+    network = 'busy';
+    await type(LAST_TEXT); await press('[aria-label="메시지 보내기"]');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined, 'reflection_busy clears the pending send');
+    assert(q('.hps-error-banner-retry'), 'the refreshed history does not take the banner away');
+    assert(userLines().at(-1)?.includes(LAST_TEXT), 'the unsent words stay on screen');
+    assert.equal(textarea().value, '');
+    const before = turns.length;
+    await press('.hps-error-banner-retry');
+    assert.equal(turns.length, before + 1);
+    assert.equal(turns.at(-1).text, LAST_TEXT, '다시 보내기 sends the person\'s text, not a request for another question');
+    assert.notEqual(turns.at(-1).text, '다른 질문으로 다시 물어봐 주세요.');
+    assert.equal(rejected().length - rejectedBefore, 0, JSON.stringify(rejected()));
+    console.log('PASS test_question_banner_resend_after_busy_refusal_sends_the_persons_text');
+  }
+  await test_question_banner_resend_after_busy_refusal_sends_the_persons_text();
+
+  async function test_question_failed_retry_request_never_fills_the_input() {
+    const rejectedBefore = rejected().length;
+    network = 'offline';
+    await press('.hps-msg-retry');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, '다른 질문으로 다시 물어봐 주세요.', 'the lost request for another question stays pending');
+    assert.equal(textarea().value, '', 'neither the request nor the last text is put into the input');
+    network = 'ok';
+    await settle(() => h.refreshPersonalReflection());
+    assert.equal(textarea().value, '', 'a later refresh does not put the held request into the input');
+    assert.equal(store.getDraft(reflection).text, '');
+    const before = turns.length;
+    await press('.hps-msg-retry');
+    assert.equal(turns.length, before + 1, 'the next 다시 받기 is sent, not refused');
+    assert.match(turns.at(-1).text, /다른 질문/);
+    assert.equal(rejected().length - rejectedBefore, 0, JSON.stringify(rejected()));
+    console.log('PASS test_question_failed_retry_request_never_fills_the_input');
+  }
+  await test_question_failed_retry_request_never_fills_the_input();
 
   // TC-1234
   async function test_tc_1234_work_conversation_keeps_retry_edit_and_attach() {

@@ -13,6 +13,7 @@ import type {CommandApprovalPrompt} from '../../src/commandApprovalPrompt';
 import {AnnotationLeaveDialog} from './AnnotationLeaveDialog';
 import type {AnnotationLeavePrompt} from '../../src/annotationLeavePrompt';
 import { retainElapsedReceipts } from '../../src/turnElapsed';
+import { DIFFERENT_QUESTION_REQUEST } from '../../src/questionConversation';
 import { attemptGroups, applyAttemptSelection } from '../../src/answerAttempts';
 import { RunningProcessesPanel } from "./RunningProcesses";
 import { applyMotionPreference } from "./motion";
@@ -753,6 +754,15 @@ export function App() {
 
   const retry = (prompt: string, source?: ChatMessage) => {
     if (!beginRequest()) return;
+    // #5030 — 다시 받기 in the question conversation asks for another question: the screen draws that request,
+    // never the person's last text as if it were sent again. The host sends the same request.
+    if (state.config?.questionConversation === true) {
+      const userMessageId = `local-${crypto.randomUUID()}`;
+      settleUndo();
+      dispatch({ type: "userSent", text: DIFFERENT_QUESTION_REQUEST, toolMode: 'auto', id: userMessageId });
+      postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: DIFFERENT_QUESTION_REQUEST, text: DIFFERENT_QUESTION_REQUEST, history: messages, toolMode: 'auto', userMessageId });
+      return;
+    }
     const toolMode = source?.toolMode ?? 'auto';
     const userMessageId = `local-${crypto.randomUUID()}`;
     const root = attemptGroups(messages).find(group => group.attempts.some(attempt => attempt.user.id === source?.id))?.root;
@@ -806,7 +816,7 @@ export function App() {
         if (!beginRequest()) return;
         settleUndo();
         dispatch({ type: "userSent", text: m.content, toolMode, id: userMessageId, images: m.images, retryOf: root?.id, editOf: root?.editOf });
-        postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: m.content, text: m.content, history: messages, toolMode, sourceMessageId: m.id, userMessageId, images: m.images });
+        postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: m.content, text: m.content, history: messages, toolMode, sourceMessageId: m.id, userMessageId, images: m.images, resend: true });
         return;
       }
     }
