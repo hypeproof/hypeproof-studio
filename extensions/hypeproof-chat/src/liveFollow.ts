@@ -380,5 +380,7 @@ export function followSnippet(endpoint: string, state: FollowState, token = ""):
   const cfg = { keys: FOLLOW_KEYS, scrollMs: FOLLOW_SCROLL_MS, flashMs: FOLLOW_FLASH_MS, max: FOLLOW_MAX_ELEMENTS };
   const args = [endpoint, FOLLOW_CHOICE_PATH, token, { coach: !!state.coach, automation: !!state.automation, on: state.on !== false }, cfg].map((a) => JSON.stringify(a)).join(",");
   // `<` is escaped so no argument can close the script element.
-  return `<script>(${followClient.toString()})(${args.replace(/</g, "\\u003c")});</script>`;
+  // The bundler's keep-names pass may insert `__name(fn, "fn")` into the serialized client; the identity wrapper binds that
+  // helper so the page runs the same source without the bundle's runtime (same as chalk's instruction-diff.ts).
+  return `<script>((__name)=>(${followClient.toString()}))((f)=>f)(${args.replace(/</g, "\\u003c")});</script>`;
 }
