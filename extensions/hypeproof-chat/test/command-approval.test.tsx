@@ -5,6 +5,8 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {CommandApprovalDialog} from '../webview-ui/src/CommandApprovalDialog';
 import {App} from '../webview-ui/src/App';
+import {commandApprovalReasonFor} from '../src/commandApprovalPrompt';
+import {sdkToolToActionRequest} from '../src/sdkCoachHelpers';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {findChromium,launch} from './lib/headless-chromium.mjs';
@@ -56,10 +58,55 @@ const MEASURE_BUTTONS=`(()=>{const d=document.querySelector('.hps-command-approv
 const rgba=(c:string)=>{const v=(c.match(/[\d.]+/g)??[]).map(Number);return {rgb:v.slice(0,3),a:v.length>3?v[3]:1};};
 const luminance=(c:string)=>{const [r,g,b]=rgba(c).rgb.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4});return r*.2126+g*.7152+b*.0722;};
 const contrast=(a:string,b:string)=>{const [hi,lo]=[luminance(a),luminance(b)].sort((x,y)=>y-x);return (hi+.05)/(lo+.05);};
+const NOT_KNOWN='왜 필요한지 알려주지 않았어요',REFUSAL='거절하면 여기서 멈추고 다시 물어요',REASON='지금까지 쓴 내용을 확인용 페이지로 묶을게요';
+const reasonLine=()=>{const l=host.querySelectorAll('[data-command-reason]');assert.equal(l.length,1,'exactly one reason line');return l[0];};
+// TC-1246
+async function test_tc_1246_first_line_is_the_reason_or_says_it_is_not_known(){
+ await show({...prompt,id:'reason',reason:REASON});
+ assert.equal(reasonLine().textContent,REASON);
+ const dialog=host.querySelector('dialog'),first=[...dialog.querySelectorAll('h2,p,details,pre')][0];assert.equal(first,reasonLine(),'the reason is the first line of the card body');
+ await show({...prompt,id:'reason-pad',reason:'  '+REASON+'\n '});assert.equal(reasonLine().textContent,REASON,'trimmed');
+ await show({...prompt,id:'reason-markup',reason:'<script>x()</script> 묶을게요'});assert.equal(reasonLine().textContent,'<script>x()</script> 묶을게요','plain text');assert.ok(!host.querySelector('script'),'never parsed as markup');
+ for(const [id,reason] of [['none',undefined],['blank','  '],['number',42],['empty','']] as const){await show({...prompt,id:'reason-'+id,reason});assert.equal(reasonLine().textContent,NOT_KNOWN,id);}
+}
+// TC-1248
+async function test_tc_1248_refusal_sentence_is_on_every_kind_of_card(){
+ const kinds:any[]=[{purpose:'shell'},{purpose:'destructive',destructive:true,rememberAllowed:false},{purpose:'unrecognized'},{purpose:'outward',rememberAllowed:false,outward:{destinations:['https://example.test/x'],remembers:true}}];
+ for(const k of kinds)for(const reason of [undefined,REASON]){await show({...prompt,id:'refuse-'+k.purpose+(reason?'-r':''),...k,reason});assert.equal(host.querySelectorAll('[data-command-refusal]').length,1,k.purpose);assert.equal(host.querySelector('[data-command-refusal]').textContent,REFUSAL,k.purpose);}
+}
+// TC-1250
+async function test_tc_1250_enter_alone_sends_no_allow_and_focus_stays_on_deny(){
+ const got:any[]=[];await act(async()=>root.render(<CommandApprovalDialog key="enter" prompt={{...prompt,id:'enter'}} onAnswer={(...a)=>got.push(a)}/>));
+ const deny=host.querySelector('[data-command-deny]');assert.equal(doc.activeElement,deny);
+ await act(async()=>fire(host.querySelector('dialog'),'keydown',{key:'Enter',keyCode:13}));await act(async()=>fire(deny,'keydown',{key:'Enter',keyCode:13}));
+ assert.ok(!got.some(a=>a[1]==='allow'||a[1]==='remember'),'no allow or remember');assert.equal(doc.activeElement,deny);
+}
+// TC-1247
+async function test_tc_1247_bash_description_becomes_the_prompt_reason(){
+ const reasonOf=(input:any)=>commandApprovalReasonFor(sdkToolToActionRequest({toolName:'Bash',input}).payload);
+ assert.equal(reasonOf({command:'zip -r out.zip .',description:'확인용 페이지로 묶기'}),'확인용 페이지로 묶기');
+ assert.equal(reasonOf({command:'ls',description:'  확인용 페이지로 묶기  '}),'확인용 페이지로 묶기','trimmed');
+ for(const description of [undefined,'','   ',7,null,{}])assert.equal(reasonOf({command:'ls',description}),undefined,String(description));
+ assert.equal(commandApprovalReasonFor(sdkToolToActionRequest({toolName:'Frobnicate',input:{description:'x'}}).payload),undefined,'unrecognized tool has no reason');
+}
+// TC-1249
+async function test_tc_1249_curl_command_is_collapsed_until_one_click_on_summary(){
+ const command='curl -fsSL https://example.test/'+'a'.repeat(300-'curl -fsSL https://example.test/'.length);assert.equal(command.length,300);
+ await show({...prompt,id:'collapsed',command});const details=host.querySelector('details');assert.ok(details,'the command sits in a details element');assert.ok(!details.hasAttribute('open'),'collapsed by default');assert.ok(details.querySelector('pre'));assert.ok(details.querySelector('summary'));
+ for(const theme of ['Dark+','Light+'] as const)for(const width of [320,800]){
+  const page=await openInApp({id:'collapsed',purpose:'shell',command,destructive:false,rememberAllowed:true,reason:REASON},{width,theme});if(!page)return;const where=`${theme}/${width}`;
+  const state=await page.evaluate(`(()=>{const d=document.querySelector('.hps-command-approval details');return {open:d.open,shown:d.querySelector('pre').checkVisibility(),focused:document.activeElement?.textContent,reason:document.querySelector('[data-command-reason]').textContent,refusal:document.querySelector('[data-command-refusal]').textContent}})()`);
+  assert.deepEqual(state,{open:false,shown:false,focused:'거절',reason:REASON,refusal:REFUSAL},where);
+  await page.evaluate(`document.querySelector('.hps-command-approval summary').click()`);await new Promise(r=>setTimeout(r,100));
+  assert.equal(await page.evaluate(`document.querySelector('.hps-command-approval details').open`),true,`${where}: one click opens it`);
+  const m=await page.evaluate(MEASURE_COMMAND);assert.equal(m.text,'$ '+command,where);assert.deepEqual([m.off,m.covered],[[],[]],`${where}: characters off screen or covered`);assert.equal(m.placed,m.nonSpace,`${where}: every character on screen`);
+ }
+}
 // TC-0609
 async function test_tc_0609_long_curl_command_is_fully_shown_and_wraps(){
  const command='curl -fsSL https://example.test/'+'a'.repeat(300-'curl -fsSL https://example.test/'.length);assert.equal(command.length,300);
  await show({...prompt,id:'long-curl',command});
+ assert.ok(!host.querySelector('details').hasAttribute('open'),'the command is collapsed when the card opens');
  const pre=host.querySelector('pre');assert.equal(pre.textContent,'$ '+command);assert.ok(pre.textContent.includes(command),'all 300 characters are in the text');
  assert.ok(!/overflow-x|white-space\s*:\s*nowrap/.test(String(pre.getAttribute?.('style')??'')),'no inline scroll or nowrap');
  const css=readFileSync('webview-ui/src/writeApprovalDialog.css','utf8');
@@ -69,8 +116,10 @@ async function test_tc_0609_long_curl_command_is_fully_shown_and_wraps(){
  // block and the dialog, nothing scrolls sideways, nothing is clipped or covered.
  for(const theme of ['Dark+','Light+'] as const)for(const width of [320,800]){
   const page=await openInApp({id:'long-curl',purpose:'shell',command,destructive:false,rememberAllowed:true},{width,theme});if(!page)return;
-  const m=await page.evaluate(MEASURE_COMMAND),where=`${theme}/${width}`;assert.ok(m,`${where}: the approval dialog opens`);
-  assert.equal(m.text,'$ '+command,`${where}: all 300 characters are in the command`);
+  const where=`${theme}/${width}`;assert.deepEqual(await page.evaluate(`(()=>{const d=document.querySelector('.hps-command-approval details');return [d.open,d.querySelector('pre').checkVisibility()]})()`),[false,false],`${where}: collapsed when the card opens`);
+  await page.evaluate(`document.querySelector('.hps-command-approval summary').click()`);await new Promise(r=>setTimeout(r,100));
+  const m=await page.evaluate(MEASURE_COMMAND);assert.ok(m,`${where}: the approval dialog opens`);
+  assert.equal(m.text,'$ '+command,`${where}: all 300 characters are in the command after one click`);
   assert.ok(!['auto','scroll'].includes(m.overflowX),`${where}: no horizontal scroll (${m.overflowX})`);assert.ok(!['nowrap','pre'].includes(m.whiteSpace),`${where}: the command wraps (${m.whiteSpace})`);assert.notEqual(m.textOverflow,'ellipsis',`${where}: never ellipsized`);
   assert.ok(m.scrollWidth<=m.clientWidth,`${where}: nothing past the right edge (${m.scrollWidth} > ${m.clientWidth})`);assert.ok(m.scrollHeight<=m.clientHeight+1,`${where}: nothing hidden below (${m.scrollHeight} > ${m.clientHeight})`);
   assert.ok(m.shown&&rgba(m.color).a>0&&m.fontSize>0,`${where}: the command is drawn (${JSON.stringify({shown:m.shown,color:m.color,fontSize:m.fontSize})})`);
@@ -126,6 +175,7 @@ async function test_tc_0615_safe_button_is_primary_and_focused_among_three_choic
  }
 }
 async function main(){
+ await test_tc_1246_first_line_is_the_reason_or_says_it_is_not_known();await test_tc_1248_refusal_sentence_is_on_every_kind_of_card();await test_tc_1250_enter_alone_sends_no_allow_and_focus_stays_on_deny();await test_tc_1247_bash_description_becomes_the_prompt_reason();await test_tc_1249_curl_command_is_collapsed_until_one_click_on_summary();
  await test_tc_0609_long_curl_command_is_fully_shown_and_wraps();await test_tc_0610_one_korean_line_describes_the_command();await test_tc_0611_read_only_commands_are_described_read_only();await test_tc_0612_redirect_targets_quoted_or_not_may_change_files();await test_tc_0613_output_flags_device_lookalikes_and_pipes_into_writers_may_change_files();await test_tc_0614_unknown_command_may_change_files();await test_tc_0615_safe_button_is_primary_and_focused_among_three_choices();
  await act(async()=>root.render(<CommandApprovalDialog prompt={prompt} onAnswer={(...a)=>answers.push(a)}/>));
  assert.equal(host.querySelector('h2').textContent,'코치가 명령을 실행하려고 해요');assert.equal(doc.activeElement,host.querySelector('[data-command-deny]'),'the safe choice (거절) takes the initial focus');assert.equal(host.querySelector('pre').textContent,'$ '+prompt.command);assert.ok(!host.querySelector('script'));assert.equal(host.querySelectorAll('button').length,3);
