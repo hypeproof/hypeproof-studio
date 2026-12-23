@@ -5,10 +5,17 @@ import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {CommandApprovalDialog} from '../webview-ui/src/CommandApprovalDialog';
 import {App} from '../webview-ui/src/App';
-import {commandApprovalReasonFor} from '../src/commandApprovalPrompt';
+import {commandApprovalReasonFor,CommandApprovalRequest} from '../src/commandApprovalPrompt';
 import {sdkToolToActionRequest} from '../src/sdkCoachHelpers';
+import * as FC from '../src/folderConsent';
+import {TaskCommandAllows} from '../src/taskCommandAllow';
 import {createRequire} from 'node:module';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import vm from 'node:vm';
+import {execFileSync} from 'node:child_process';
+import {webcrypto} from 'node:crypto';
 import {findChromium,launch} from './lib/headless-chromium.mjs';
 import {THEMES,KIND_CLASS} from './lib/vscode-default-themes.mjs';
 for(const name of ['Node','Element','HTMLElement'])(globalThis as any)[name]??=(globalThis.window as any).Element;
@@ -88,6 +95,68 @@ async function test_tc_1247_bash_description_becomes_the_prompt_reason(){
  assert.equal(reasonOf({command:'ls',description:'  확인용 페이지로 묶기  '}),'확인용 페이지로 묶기','trimmed');
  for(const description of [undefined,'','   ',7,null,{}])assert.equal(reasonOf({command:'ls',description}),undefined,String(description));
  assert.equal(commandApprovalReasonFor(sdkToolToActionRequest({toolName:'Frobnicate',input:{description:'x'}}).payload),undefined,'unrecognized tool has no reason');
+}
+// The real host (ChatPanelProvider bundled with esbuild, fake VS Code) on an adult personal seat with no preset, so the
+// approval mode is auto and an outward shell command goes through approveOutwardCommand. The request is the one the SDK
+// path builds from the AI's Bash tool input (sdkToolToActionRequest); the prompt the host hands to the actual
+// CommandApprovalRequest is captured and then rendered on the actual card.
+let autoHost:any=null;
+async function autoOutwardHost(){
+ if(autoHost)return autoHost;
+ const {build}=createRequire(path.join(process.cwd(),'package.json'))('esbuild');
+ const built=await build({stdin:{contents:"export {ChatPanelProvider} from './src/chatPanelProvider';",resolveDir:process.cwd(),loader:'ts'},bundle:true,platform:'node',format:'cjs',external:['vscode'],write:false,logLevel:'error'});
+ const tmp=fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'approval-reason-'))),site=path.join(tmp,'site');fs.mkdirSync(site);
+ const gitEnv={...process.env,GIT_CONFIG_GLOBAL:'/dev/null',GIT_CONFIG_NOSYSTEM:'1'};const git=(...args:string[])=>execFileSync('git',args,{cwd:site,stdio:['ignore','pipe','ignore'],env:gitEnv});
+ git('init','-q','-b','main');git('remote','add','origin','https://github.com/learner/site.git');
+ const toUri=(p:string)=>({fsPath:p,path:p,scheme:'file'});
+ const vscode={ViewColumn:{One:1,Two:2,Beside:2},ProgressLocation:{Window:10,Notification:15},Uri:{file:toUri,joinPath:(u:any,...parts:string[])=>toUri(path.join(u.fsPath,...parts)),parse:(x:string)=>toUri(x)},
+  commands:{executeCommand:async()=>undefined},window:{showWarningMessage:async()=>undefined,showInformationMessage:async()=>undefined},
+  workspace:{workspaceFolders:[{uri:toUri(site),name:'site'}],getConfiguration:()=>({get:(_k:string,fallback:unknown)=>fallback})}};
+ const mod:any={exports:{}},req=createRequire(path.join(process.cwd(),'package.json'));
+ vm.runInNewContext(built.outputFiles[0].text,{module:mod,exports:mod.exports,require:(id:string)=>id==='vscode'?vscode:req(id),console:{...console,log(){},warn(){}},process:{...process,env:gitEnv},Buffer,URL,TextEncoder,TextDecoder,setTimeout,clearTimeout,AbortSignal,crypto:webcrypto});
+ const state=new Map<string,unknown>(),adult={profile_id:'p',activity_id:'d'.repeat(64),activity_kind:'personal',sdk_tools:{shell:true},game:{template_tier:'website'}};
+ state.set(FC.FOLDER_CONSENT_KEY,FC.writeFolderConsent(state.get(FC.FOLDER_CONSENT_KEY) as any,adult.activity_id,FC.canonicalFolder(site),'full'));
+ const h=Object.create(mod.exports.ChatPanelProvider.prototype);
+ Object.assign(h,{context:{globalState:{get:(k:string)=>state.get(k),update:async(k:string,v:unknown)=>{state.set(k,v);}},workspaceState:{get:()=>undefined,update:async()=>{}},secrets:{get:async()=>'synthetic'}},
+  cachedProfile:adult,servedWorkspaceRoot:site,_instructorMode:{isInstructor:false},activeCohortId:'cohort-1',nativeHistoryScope:'activity-1',approvedBrowserOrigins:new Set(),coachDisplayName:()=>'코치',
+  currentTaskStore:()=>({getView:()=>({activeTaskId:'task-1'})}),turnSeatMinor:false,resolveCoachCwd:()=>site});
+ if(!h.taskCommandAllows)h.taskCommandAllows=new TaskCommandAllows();
+ h.prompts=[];
+ // The actual request state machine; the person refuses, so no destination is remembered between checks.
+ const request=new CommandApprovalRequest({scope:()=>JSON.stringify([h.taskCommandAllowState(),h.taskCommandAllows.generation]),present:async(p:any)=>{if(!p)return true;h.prompts.push(p);queueMicrotask(()=>request.respond(p.id,'deny'));return true;}});
+ h.commandApprovalRequest=request;
+ autoHost={h,cleanup:()=>fs.rmSync(tmp,{recursive:true,force:true})};return autoHost;
+}
+const askViaAuto=async(input:any)=>{
+ const {h}=await autoOutwardHost();h.prompts.length=0;
+ const action=sdkToolToActionRequest({toolName:'Bash',input});
+ const approved=await h.resolveActionApproval({requestId:'r',...action});
+ assert.equal(approved,false,'refused');assert.equal(h.prompts.length,1,`${input.command}: one card opens`);return h.prompts[0];
+};
+const cardReason=async(p:any)=>{await show(p);return reasonLine().textContent;};
+// Scenario review:50518:REQ-1199:1
+async function test_req_1199_auto_git_push_card_states_the_bash_description(){
+ const p=await askViaAuto({command:'git push origin main',description:'변경 내용을 GitHub에 올리기'});
+ assert.equal(p.purpose,'outward','auto: git push opens the outward card');assert.deepEqual(p.outward.destinations,['https://github.com/learner/site']);
+ assert.equal(p.reason,'변경 내용을 GitHub에 올리기','prompt.reason is the Bash description');
+ const text=await cardReason(p);assert.equal(text,'변경 내용을 GitHub에 올리기');assert.notEqual(text,NOT_KNOWN);
+ assert.equal(host.querySelector('[data-command-refusal]').textContent,REFUSAL);
+ // The destructive outward command inside the work folder gets the strong card with the same reason and refusal lines.
+ const force=await askViaAuto({command:'git push --force origin main',description:'고친 기록으로 덮어 올리기'});
+ assert.equal(force.destructive,true,'strong confirm');assert.equal(force.reason,'고친 기록으로 덮어 올리기');
+ assert.equal(await cardReason(force),'고친 기록으로 덮어 올리기');assert.equal(host.querySelector('[data-command-refusal]').textContent,REFUSAL);
+}
+// Scenario review:50518:REQ-1199:2
+async function test_req_1199_auto_curl_upload_card_reason_only_from_the_description(){
+ const command='curl -X POST -d @notes.txt https://example.test/upload';
+ const p=await askViaAuto({command,description:'메모를 업로드하기'});
+ assert.equal(p.purpose,'outward');assert.deepEqual(p.outward.destinations,['https://example.test']);assert.equal(p.reason,'메모를 업로드하기');
+ assert.equal(await cardReason(p),'메모를 업로드하기');
+ for(const description of [undefined,'','   ',7]){
+  const none=await askViaAuto({command,description});
+  assert.equal(none.purpose,'outward');assert.ok(!('reason' in none),`no reason for ${JSON.stringify(description)}`);
+  assert.equal(await cardReason(none),NOT_KNOWN,`card says the reason is not known for ${JSON.stringify(description)}`);
+ }
 }
 // TC-1249
 async function test_tc_1249_curl_command_is_collapsed_until_one_click_on_summary(){
@@ -175,8 +244,10 @@ async function test_tc_0615_safe_button_is_primary_and_focused_among_three_choic
  }
 }
 async function main(){
- await test_tc_1246_first_line_is_the_reason_or_says_it_is_not_known();await test_tc_1248_refusal_sentence_is_on_every_kind_of_card();await test_tc_1250_enter_alone_sends_no_allow_and_focus_stays_on_deny();await test_tc_1247_bash_description_becomes_the_prompt_reason();await test_tc_1249_curl_command_is_collapsed_until_one_click_on_summary();
- await test_tc_0609_long_curl_command_is_fully_shown_and_wraps();await test_tc_0610_one_korean_line_describes_the_command();await test_tc_0611_read_only_commands_are_described_read_only();await test_tc_0612_redirect_targets_quoted_or_not_may_change_files();await test_tc_0613_output_flags_device_lookalikes_and_pipes_into_writers_may_change_files();await test_tc_0614_unknown_command_may_change_files();await test_tc_0615_safe_button_is_primary_and_focused_among_three_choices();
+ // Each test prints its declared name when it passes.
+ try{for(const t of [test_tc_1246_first_line_is_the_reason_or_says_it_is_not_known,test_tc_1248_refusal_sentence_is_on_every_kind_of_card,test_tc_1250_enter_alone_sends_no_allow_and_focus_stays_on_deny,test_tc_1247_bash_description_becomes_the_prompt_reason,
+  test_req_1199_auto_git_push_card_states_the_bash_description,test_req_1199_auto_curl_upload_card_reason_only_from_the_description,test_tc_1249_curl_command_is_collapsed_until_one_click_on_summary,
+  test_tc_0609_long_curl_command_is_fully_shown_and_wraps,test_tc_0610_one_korean_line_describes_the_command,test_tc_0611_read_only_commands_are_described_read_only,test_tc_0612_redirect_targets_quoted_or_not_may_change_files,test_tc_0613_output_flags_device_lookalikes_and_pipes_into_writers_may_change_files,test_tc_0614_unknown_command_may_change_files,test_tc_0615_safe_button_is_primary_and_focused_among_three_choices]){await t();console.log(`✓ ${t.name}`);}}finally{autoHost?.cleanup();}
  await act(async()=>root.render(<CommandApprovalDialog prompt={prompt} onAnswer={(...a)=>answers.push(a)}/>));
  assert.equal(host.querySelector('h2').textContent,'코치가 명령을 실행하려고 해요');assert.equal(doc.activeElement,host.querySelector('[data-command-deny]'),'the safe choice (거절) takes the initial focus');assert.equal(host.querySelector('pre').textContent,'$ '+prompt.command);assert.ok(!host.querySelector('script'));assert.equal(host.querySelectorAll('button').length,3);
  await act(async()=>click(host.querySelectorAll('button')[2]));assert.deepEqual(answers.at(-1),['normal','remember']);await act(async()=>click(host.querySelector('[data-command-allow]')));assert.equal(answers.length,1);

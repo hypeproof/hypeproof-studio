@@ -12561,7 +12561,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * that repository and its remote and remembered as that (repository, destination) pair. Without it, only a work
    * folder with no other repository inside places a bare push.
    */
-  private async approveOutwardCommand(command: string, reading: OutwardReading, destructive: boolean, onPrompted?: () => void, shellCwd?: string | null, onDenied?: (source: import("./denialSource").DenialSource) => void): Promise<boolean> {
+  private async approveOutwardCommand(command: string, reading: OutwardReading, destructive: boolean, onPrompted?: () => void, shellCwd?: string | null, onDenied?: (source: import("./denialSource").DenialSource) => void, reason?: string): Promise<boolean> {
     const cwd = this.resolveCoachCwd() ?? null;
     let folder: string | null = null;
     try { folder = cwd ? canonicalFolder(cwd) : null; } catch { folder = null; }
@@ -12580,6 +12580,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const pick = await this.commandApprovalRequest.confirm({
       id: outwardPromptId, purpose: "outward", command: describeCommandForApproval(command), destructive, rememberAllowed: false,
       outward: { destinations: known ? destinations : [], remembers: known && scope !== null },
+      // #5034 — the AI turn's stated purpose (Bash description), as on the ordinary shell card; absent when none was given.
+      ...(reason ? { reason } : {}),
     });
     if (pick !== "allow") { if (this.timedOutApprovals?.delete(outwardPromptId)) onDenied?.("timeout"); else if (this.declinedApprovals?.delete(outwardPromptId)) onDenied?.("declined"); return false; }
     if (known) await memory.remember(scope, keys);
@@ -12626,7 +12628,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // DEC-11e — a command that may send data off this computer asks once per destination, then remembers it.
         const outward = readOutward(command);
         const shellCwd = (req.payload as { shellCwd?: unknown } | null | undefined)?.shellCwd;
-        return outward.outward ? this.approveOutwardCommand(command, outward, destructive, onPrompted, typeof shellCwd === "string" ? shellCwd : null, onDenied) : true;
+        return outward.outward ? this.approveOutwardCommand(command, outward, destructive, onPrompted, typeof shellCwd === "string" ? shellCwd : null, onDenied, commandApprovalReasonFor(req.payload)) : true;
       }
       const exact = destructive || forgetAllows ? null : taskCommandExact(command);
 
