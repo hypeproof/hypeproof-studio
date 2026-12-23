@@ -1163,6 +1163,9 @@ final class StudioJourneyTests: XCTestCase {
     // TC-0802
     // TC-0803
     // TC-0804
+    // TC-0813
+    // TC-0814
+    // TC-0815
     @MainActor func testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync() throws {
         let app = launch("copy-reply"); signIn(app)
         let original = "첫 줄\n둘째 줄"
@@ -1174,13 +1177,18 @@ final class StudioJourneyTests: XCTestCase {
         // read skipped because one was in flight leaves a SYNC without a read; with the log quiet, that SYNC can
         // no longer be mistaken for the owner of a list read the copy causes (counted below, one read per SYNC).
         var snapshot = try trace(app)
+        var settled = false
         for _ in 0..<10 {
             let settle = XCTestExpectation(description: "log quiet"); settle.isInverted = true
             _ = XCTWaiter.wait(for: [settle], timeout: 1.5)
             let next = try trace(app)
             let stable = (next["sync_request_log"] as? [String]) == (snapshot["sync_request_log"] as? [String])
             snapshot = next
-            if stable { break }
+            if stable { settled = true; break }
+        }
+        guard settled else {
+            XCTFail("sync_request_log did not settle: it still changed between two reads 1.5 seconds apart on each of 10 attempts, so the copy was not started.")
+            return
         }
         let before = try XCTUnwrap(snapshot["paths"] as? [String])
         let logBefore = try XCTUnwrap(snapshot["sync_request_log"] as? [String])
