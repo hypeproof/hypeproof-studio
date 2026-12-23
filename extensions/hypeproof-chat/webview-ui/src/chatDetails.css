@@ -962,6 +962,12 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 
 /* CGP-KNOW-D-023 (DES-KNOW-41): "AI가 기억하는 것" in 대화 설정. Rows and controls are 44px; every word is 14px; the source
    line sits under the item text (so at 320px it wraps below it). The confirm is a small modal with no scroller of its own. */
+/* Account recall shares the settings bundle and its semantic type scale. */
+.hps-memory-recall { overflow-wrap: anywhere; }
+.hps-memory-recall h3, .hps-memory-recall dt { font-weight: var(--hp-weight-strong); }
+.hps-memory-recall dt { font-size: var(--hp-font-caption); }
+.hps-memory-recall dd { margin-inline-start: 0; white-space: pre-wrap; }
+.hps-memory-recall button { max-width: 100%; white-space: normal; }
 .hps-memory-settings { display: grid; gap: var(--ds-c-studio-chatdetails-space-12); min-width: 0; }
 .hps-memory-settings h3 { margin: 0; font-size: var(--hp-font-body); }
 .hps-memory-settings-search { display: grid; gap: var(--ds-c-studio-chatdetails-space-13); font-size: var(--hp-font-caption); }
