@@ -291,12 +291,15 @@ const OLD_SCREENS = {
 const BASE = {
   // Re-recorded for CGP-CHAT-R-004 (TZ=UTC): a non-personal ChatPanel draws the 계획 먼저 chip in the composer's button row;
   // that button is the only markup change, so the composer height is unchanged (the personal seat uses the tools menu).
-  "ChatPanel/adult-plain": "9dd26509f4d51fbe9be29b9026b78a299515b2266e9c2a29c2ad90b0c99a8de7",
-  "ChatPanel/adult-effort-observed": "633eec920f792b9b59dccf7c377f52a167a60f8b11fe76824548e65e1859c1c8",
+  // Re-recorded for screenshot callout (PR #5007, TZ=UTC): each ChatPanel screen now mounts one hidden
+  // file input (`표시할 스크린샷 선택`). Diffed against origin/main f0d72be2 with HPS_A5_DUMP_DIR: that one
+  // input is the only markup change; the five EffortControl digests are unchanged.
+  "ChatPanel/adult-plain": "cf8ad234d4106ce63a7b187b1b654d659f518f7759b8291343ab37d8c123589b",
+  "ChatPanel/adult-effort-observed": "c97eeb4445516984ddc92cd5b58ed36e17af552ae38aa3cefa75c42b0a42e781",
   // UX W12 groups steps belonging to a user turn. TOOL_LINES has no question, so these legacy
   // records retain their standalone presentation and the original main digest.
-  "ChatPanel/adult-timeline": "8e16becd7c169dc22147b10e441b7b92ca16284605f1930d8c9163cee0f8f81f",
-  "ChatPanel/kids": "1fc07c592fe456d7e542849f483a47295ff4006b0beffcacfe21217fee35b375",
+  "ChatPanel/adult-timeline": "c2c001180e70f590aaed3e94b1b53c9fd8e39936267ae091f323d042dab2b5d0",
+  "ChatPanel/kids": "276442e3df6015e54b6068d89871e11d1fd60f23257523f9b90efee7d0045a04",
   "EffortControl/policy-observed": "0a4702c02aad246ce9e4111da47883d0ce562ad70b752c373defb87000f03895",
   "EffortControl/policy-loading": "b25cf34b92c35339417db49ebb142b5ef6dbce91b05afd563aa4c8ed6a6074d6",
   "EffortControl/unknown": "609bf49f1ec2494fba2b6e00acb2a52c15fee9d01269a0e0f68af80525d20dce",
@@ -319,8 +322,8 @@ const BASE = {
   // Re-recorded for CGP-SHELL-R-019 (#4086, TZ=UTC): the six ChatPanel screens' lesson tip row now also draws the
   // 팁 그만 보기 button. Diffed against origin/main 7e8e1fafb with HPS_A5_DUMP_DIR: that one added element is the
   // only change on each screen; the five EffortControl digests are unchanged.
-  "ChatPanel/classroom-class-funded": "bf44e7ebadcb688823157d781bd041111b28c86ea7490fb6daabbf26abe94fee",
-  "ChatPanel/classroom-access-unknown": "211625537ad6ad1037d937706f6158248414a9e4bd11aebfda643ad9b877ede6",
+  "ChatPanel/classroom-class-funded": "65eecb5fc2a52a35cd48a71a0dc2da246c1c33e392a02aafb48f72cd20efcdb8",
+  "ChatPanel/classroom-access-unknown": "257323af93fe0727e0cec5551133709e62aaed1d5a76898bc931ada669bd24eb",
 };
 
 async function test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question() {

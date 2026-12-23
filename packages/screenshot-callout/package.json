@@ -1,0 +1,15 @@
+{
+  "name": "@hypeproof/screenshot-callout",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Standalone screenshot callout annotator: numbered speech bubbles, boxes, arrows, high-DPI PNG composite, and an AI-ready prompt.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.mjs",
+    "build:demo": "node demo/build.mjs",
+    "demo": "node demo/serve.mjs"
+  }
+}

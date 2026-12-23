@@ -851,6 +851,8 @@ export type WebviewMessage = (
       editOf?: string }
   /** D-028 — a photo dropped or pasted into the chat, kept in the host's staging folder until sent. */
   | { type: "prepareAttachments"; requestId: string; sketch?: boolean; files: Array<{ id: string; stageId?: string; dataUrl?: string }> }
+  /** Capture the active preview/browser tab as a PNG for the screenshot callout annotator. */
+  | { type: "captureAnnotatorShot"; requestId: string }
   | { type: "webPhotoResult"; requestId: string; base64?: string }
   /** The native photo chip has been rendered in the receiving chat. */
   | { type: "nativePhotoVisible"; stageId: string; deliveryId: string }
@@ -1296,6 +1298,7 @@ export type HostMessage = (
   // a data URL to attach to the next turn — making "drag a screenshot in" work
   // WITH VS Code's drop behavior instead of fighting it. image_paste-gated.
   | { type: "attachImage"; dataUrl: string; name: string }
+  | { type: "annotatorShot"; requestId: string; dataUrl?: string; error?: string }
   // #649 — a pre-built world actually came up on screen. Why it is a message
   // separate from config: config arrives only when the profile changes, whereas the
   // world changes several times within one session. The webview uses this to

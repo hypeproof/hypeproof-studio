@@ -15,5 +15,5 @@
     "resolveJsonModule": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "../src/protocol.ts"]
+  "include": ["src", "../src/protocol.ts", "../../../../packages/screenshot-callout/src"]
 }

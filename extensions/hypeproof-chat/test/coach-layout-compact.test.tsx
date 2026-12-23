@@ -81,6 +81,7 @@ t("flag absent: the standard DOM, and an unrecognised value draws exactly the sa
   ok(!absent.includes("hps-chips-rack") && !absent.includes("정적인 이어가기"), "the static follow-up chips step aside for them");
   ok(!absent.includes("→ 색을 바꿔 보기") && !absent.includes("→ 제목을 더 크게"), "the arrow lines are not drawn as prose in the bubble");
   // The same props rendered at HEAD 7ea4479f (test/fixtures/coach-layout-head-*.html, captured from a clean checkout of it).
+  // Re-recorded for screenshot callout (PR #5007): the only markup change is the hidden `표시할 스크린샷 선택` file input.
   eq(norm(absent) === norm(golden("chatpanel-classroom")), true, "byte-identical to the markup main draws for the same props");
   const managedHtml = renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={managed()} instructor={false} />);
   eq(norm(managedHtml) === norm(golden("chatpanel-managed")), true, "a cohort-managed model with a usage panel: byte-identical to main");

@@ -106,6 +106,24 @@ export async function capturePageContext(
   }
 }
 
+/** PNG capture of the active integrated browser tab for the callout annotator. No toast: a toast pauses the tab. */
+export async function captureAnnotatorPng(): Promise<{ dataUrl: string } | { error: string }> {
+  const tab = vscode.window.activeBrowserTab;
+  if (!tab) return { error: "먼저 미리보기나 브라우저 탭을 열어 주세요. 이미 찍은 화면은 채팅에 붙여 넣은 뒤 표시할 수 있어요." };
+  if (!(vscode.window.browserTabs ?? []).includes(tab)) return { error: "미리보기 탭을 다시 선택해 주세요." };
+  const session = await CdpSession.attach(tab);
+  try {
+    const shot = await session.send("Page.captureScreenshot", { format: "png" });
+    const data = String(shot?.data ?? "");
+    if (!data) return { error: "화면을 찍지 못했어요. 잠시 뒤 다시 시도해 주세요." };
+    return { dataUrl: `data:image/png;base64,${data}` };
+  } catch (err) {
+    return { error: `화면을 찍지 못했어요. ${err instanceof Error ? err.message : String(err)}` };
+  } finally {
+    await session.close();
+  }
+}
+
 /**
  * Capture the currently active browser tab. Returns null (with a nudge) when no
  * tab is open or capture fails — callers should bail quietly.

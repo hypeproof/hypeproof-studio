@@ -374,7 +374,7 @@ import {
 } from "./chatTimeline";
 import { editResendPayload, latestUserTurn, modelConversation, validEditTarget, versionCount } from "./editResend";
 import { parseVerdictRequest, promptIdFor, verdictTargets, type VerdictEvent } from "./answerVerdict";
-import { capturePageContext } from "./nativeBrowser";
+import { captureAnnotatorPng, capturePageContext } from "./nativeBrowser";
 import { openMicrophoneSettings } from "./voiceMicSettings";
 import { transcribeClip, readAcknowledged, withAcknowledged, seatKeyOf, VOICE_DISCLOSURE_KEY, type TranscribeResult } from "./voiceHost";
 import { readServedVoice, VOICE_POLICY_VERSIONS } from "./voiceServed";
@@ -9851,6 +9851,17 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "prepareAttachments": {
         const result = this.prepareAttachments(msg.files, msg.sketch === true);
         await this.post({type:"attachmentsPrepared",requestId:msg.requestId,failures:result.failures}); return;
+      }
+      case "captureAnnotatorShot": {
+        if (!this.isImagePasteEnabled()) {
+          await this.post({ type: "annotatorShot", requestId: msg.requestId, error: "지금은 화면을 붙일 수 없어요." });
+          return;
+        }
+        const shot = await captureAnnotatorPng();
+        await this.post("dataUrl" in shot
+          ? { type: "annotatorShot", requestId: msg.requestId, dataUrl: shot.dataUrl }
+          : { type: "annotatorShot", requestId: msg.requestId, error: shot.error });
+        return;
       }
       case "nativePhotoVisible":
         await this.nativePhotoVisible(msg.stageId, msg.deliveryId);
