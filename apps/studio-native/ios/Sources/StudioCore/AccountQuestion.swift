@@ -262,10 +262,15 @@ struct QuestionAnswerFile: Codable {
         let label = card.choices.first(where: { $0.id == draft.choice })?.label
         var text = skip ? card.skip : [label, draft.words.isEmpty ? nil : draft.words].compactMap { $0 }.joined(separator: "\n")
         if text?.isEmpty == true { text = card.actions.first(where: { $0.id == action })?.label }
+        // A 409 on a retry means an earlier send reached the Service; what it took is what that send carried.
+        let earlier = draft.attempted ? draft.submittedText : nil
         draft.submittedText = text; draft.attempted = true; draft.failed = false
         file.draft = draft; view.saving = true; view.error = nil; persist(); publish()
         do { try await send(card.key, skip ? "skip" : "answer", body) }
-        catch { fail(); return }
+        catch {
+            guard let earlier, case SyncFailure.http(409, _) = error, file.draft?.key == card.key else { fail(); return }
+            file.draft?.submittedText = earlier
+        }
         guard file.draft?.key == card.key else { view.saving = false; publish(); return }
         file.draft?.accepted = true; persist() // Journal the acceptance; a failed write is covered by the in-memory flag and by reconcile.
         finish()

@@ -1005,6 +1005,7 @@ struct SharedConversationView: View {
                 if NativeJourneyFixture.inlineQuestions {
                     if model.signedIn {
                         Button("질문 도착") { NativeJourneyFixture.questionEvent("arrive"); model.refresh() }.accessibilityIdentifier("questionFixtureArrive")
+                        Button("다른 대화 질문") { model.arriveQuestionElsewhere() }.accessibilityIdentifier("questionFixtureArriveElsewhere")
                     }
                     TimelineView(.periodic(from: .now, by: 0.2)) { _ in
                         journeyDiagnostic("inlineQuestionTrace", label: "Question fixture trace", value: model.inlineQuestionTrace)

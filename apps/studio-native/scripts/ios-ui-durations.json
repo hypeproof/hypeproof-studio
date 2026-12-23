@@ -110,7 +110,7 @@
   "HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives": 48.5,
   "HPStudioUITests/StudioJourneyTests/testSendShowsAnimatedProgressUntilReplyWithoutRetry": 90.0,
   "HPStudioUITests/StudioJourneyTests/testInlineQuestionCardInConversation": 29.5,
-  "HPStudioUITests/StudioJourneyTests/testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne": 29.5,
+  "HPStudioUITests/StudioJourneyTests/testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne": 25.894,
   "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery": 90.0,
   "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending": 150.0,
   "HPStudioUITests/StudioJourneyTests/testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync": 34.272
