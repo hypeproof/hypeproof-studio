@@ -126,21 +126,22 @@ Do these steps on the rc build.
 
 Do these steps when `config/chalk-release.json` has `"ship": true` at the release commit. They
 need the rc App screen and two instructor turns, so no smoke script runs them. The two turns
-use the instructor's own Claude subscription. They cost the company nothing.
+use the instructor's own Claude subscription. They use no company model cost.
 
 - [ ] Set `hypeproofChat.instructorSubscription` to `true`. Run "HypeProof: 강사 모드 열기".
       Make sure that the panel band shows "연결: 내 Claude 구독".
 - [ ] Pick a model from the list (`opus`) and send one turn. Make sure that no notice line
-      appears and that the turn ran on `opus`. The model field is a list. There is no field
-      to type a model id.
+      appears and that the band shows `opus` after the turn (the band shows the model that
+      ran the turn). The model field is a list. There is no field to type a model id.
 - [ ] Check a model outside the list. Set `hypeproofChat.instructorSubscription` to `false`, so
       that the band shows "연결: 서버". Type `haiku` in the "model-id 직접 입력 후 Enter" field
-      and press Enter. Do not reload the window. Set the setting back to `true` and run
-      "HypeProof: 강사 모드 열기" again. Send one turn. Make sure that one notice line says
+      and press Enter. Do not reload the window, because a reload clears the picked model.
+      Set the setting back to `true` and run "HypeProof: 강사 모드 열기" again. Send one turn. Make sure that one notice line says
       "선택한 모델(haiku)을 쓸 수 없어 기본 모델(sonnet)로 답했습니다. 패널 위 모델 목록에서 모델을 고르세요."
-      and that the turn ran on `sonnet`. If the band still shows "서버", stop. Mark the item
-      `could not check — <reason>`.
-- [ ] Record the cost: two turns on the instructor subscription, zero on the company. Mark
+      and that the band shows `sonnet` after the turn. The default model is set in
+      `extensions/hypeproof-chat/src/localRuntime/releaseInstructorRuntime.ts`. If the band
+      still shows "서버", stop. Mark the item `could not check — <reason>`.
+- [ ] Record the cost: two turns on the instructor subscription, no company model cost. Mark
       each item as in this section: `checked`, `could not check — <reason>`, or
       `problem → #<issue>`.
 - [ ] When you are done, set `hypeproofChat.instructorSubscription` back to its value before
