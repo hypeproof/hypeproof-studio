@@ -22,6 +22,20 @@ final class ConversationSyncTests: XCTestCase {
         XCTAssertEqual(try SharedRequest.checkedText("  \n안녕 질문\t "), "\n안녕 질문")
         assertRejected("   \n")
     }
+    func test_tc_0754_length_notice_absent_at_4000_and_names_limit_and_length_at_4001() {
+        XCTAssertNil(SharedRequest.lengthNotice(for: String(repeating: "a", count: 4000)))
+        let notice = SharedRequest.lengthNotice(for: String(repeating: "a", count: 4001))
+        XCTAssertTrue(notice?.contains("4,000자") == true, "\(notice ?? "nil")")
+        XCTAssertTrue(notice?.contains("4,001") == true, "\(notice ?? "nil")")
+        // Trailing spaces are not counted, as in checkedText; blank drafts get no notice.
+        XCTAssertNil(SharedRequest.lengthNotice(for: String(repeating: "a", count: 4000) + "     "))
+        XCTAssertNil(SharedRequest.lengthNotice(for: "   "))
+        XCTAssertNil(SharedRequest.lengthNotice(for: ""))
+        // 3,999 characters plus one emoji is 4,000 characters but 4,001 UTF-16 units.
+        let emoji = String(repeating: "a", count: 3999) + "😀"
+        XCTAssertTrue(SharedRequest.lengthNotice(for: emoji)?.contains("4,001") == true)
+        XCTAssertNil(SharedRequest.lengthNotice(for: String(repeating: "a", count: 4000) + "  " + " "))
+    }
     func test_tc_0396_checked_text_collapses_double_space_after_starter() throws {
         XCTAssertEqual(try SharedRequest.checkedText("지금 해보고 싶은 것은  간단한 앱"), "지금 해보고 싶은 것은 간단한 앱")
     }

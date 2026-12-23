@@ -252,7 +252,8 @@ class KnownAnswer(unittest.TestCase):
 
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
-    MARKED = {'TC-0750': 'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync',
+    MARKED = {'TC-0755': 'testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened',
+              'TC-0750':'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync',
               'TC-0726': 'testContextStorageGuidanceUsesDeviceNeutralCopy',
               'TC-0704': 'testEmptyStartClassChipsFillDraftWithoutSending',
               'TC-0678': 'testDictationFailureGuidanceAndRecovery',

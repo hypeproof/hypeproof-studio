@@ -112,6 +112,7 @@
   "HPStudioUITests/StudioJourneyTests/testInlineQuestionCardInConversation": 29.5,
   "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery": 90.0,
   "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending": 150.0,
+  "HPStudioUITests/StudioJourneyTests/testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened": 48.5,
   "HPStudioUITests/StudioJourneyTests/testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync": 34.272
  }
 }
