@@ -230,6 +230,8 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
   const [viewport, setViewport] = useState(() => window.innerWidth);
   const compactHeader = viewport < 900;
   const railShown = compactHeader ? railOpen : !railCollapsed;
+  // Start of the rail toggle; beside an open side-column list it clears the 44px resize handle on the rail's edge.
+  const navStart = viewport <= 700 ? 'var(--ds-c-studio-taskworkspace-space-1)' : railShown ? 'calc(var(--hp-control-min) + var(--hp-space-4))' : 'var(--hp-space-4)';
   const sourceDialog = sourcesOpen && viewport <= 1050;
   const railDialog = railOpen && viewport <= 700;
   const searchFolded = railSearchFolded(viewport, searchOpenScope === view.scope, railSearch.text);
@@ -733,13 +735,15 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
         (learner seat label, memory line, restricted note, 내 질문, activity name) is hidden. The doubled .tw-heading
         raises specificity over the narrow-width heading rules. */}
     <style>{`
-      .tw-workspace .tw-navigation { display: flex; align-items: center; gap: var(--hp-space-2); padding-inline: var(--hp-space-4); }
+      .tw-workspace .tw-heading-bar { display: grid; grid-template: minmax(0, auto) / minmax(0, 1fr); }
+      .tw-workspace .tw-heading-bar > * { grid-area: 1 / 1; }
+      .tw-workspace .tw-navigation { display: flex; align-items: center; justify-self: start; align-self: center; position: relative; z-index: 2; }
       .tw-workspace .tw-navigation .tw-rail-toggle { display: inline-flex; align-items: center; justify-content: center; }
       .tw-workspace[data-compact-header="true"] .tw-heading .tw-title-button > span,
       .tw-workspace[data-compact-header="true"] .tw-heading .tw-run-note { display: none; }
       .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-header > :not(.hps-run-state):not(.tw-chat-menu):not(.hps-trial-left):not(.hps-activity-now[data-activity-kind="classroom"]) { display: none; }
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-trial-until,
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-activity-name { display: none; }
+      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-trial-until { display: none; }
+      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-activity-name { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
       .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-trial-left { flex: 0 0 auto; min-width: max-content; }
       .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-activity-now[data-activity-kind="classroom"] { position: static; clip-path: none; width: auto; height: auto; margin: 0; flex: 0 0 auto; min-width: max-content; }
     `}</style>
@@ -846,10 +850,6 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
     </nav>
     {viewport > 700 && railShown && <KeyboardSplitter panel="rail" label="작업 목록 너비 조절" controls="task-rail" value={sizes.rail ?? tokenWidths.rail ?? PANEL_LIMITS.rail.min} onChange={value => resizePanel('rail', value)} />}
     <section ref={main} className="tw-main" aria-label="작업 공간">
-      {/* The rail toggle lives outside the heading at every width, so the heading holds only its own items. */}
-      <div className="tw-navigation" style={{ paddingInlineStart: railShown && viewport > 700 ? 'calc(var(--hp-control-min) + var(--hp-space-4))' : undefined }} role="group" aria-label="작업 공간 탐색">
-        <button ref={railToggle} className="tw-rail-toggle tw-quiet" aria-label={railShown ? '작업 목록 닫기' : '작업 목록 열기'} aria-controls="task-rail" aria-expanded={railShown} onClick={() => { if (compactHeader) setRailOpen(!railOpen); else setRailCollapsed(!railCollapsed); setSourcesOpen(false); }}><ChatIcon kind="menu" size={20} /></button>
-      </div>
       {/* CGP-KNOW-R-029 (DES-KNOW-47) — always across the top while the temporary task is open. It promises only what this
           computer does (no record here, chat only) and says the request still goes to the Service. */}
       {view.temporaryTaskId && view.activeTaskId === view.temporaryTaskId && <div className="tw-temporary-band" role="note" aria-labelledby="tw-temporary-band-title" data-testid="temporary-band">
@@ -857,7 +857,13 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
         <p>{TEMPORARY_TASK_COPY.device}</p>
         <p>{TEMPORARY_TASK_COPY.chatOnly} {TEMPORARY_TASK_COPY.service}</p>
       </div>}
-      <header className="tw-heading">
+      {/* The rail toggle lives outside the heading at every width, so the heading holds only its own items. It shares the
+          heading's grid cell (no extra row that would take height from the conversation) and the heading reserves its start. */}
+      <div className="tw-heading-bar">
+      <div className="tw-navigation" style={{ paddingInlineStart: navStart }} role="group" aria-label="작업 공간 탐색">
+        <button ref={railToggle} className="tw-rail-toggle tw-quiet" aria-label={railShown ? '작업 목록 닫기' : '작업 목록 열기'} aria-controls="task-rail" aria-expanded={railShown} onClick={() => { if (compactHeader) setRailOpen(!railOpen); else setRailCollapsed(!railCollapsed); setSourcesOpen(false); }}><ChatIcon kind="menu" size={20} /></button>
+      </div>
+      <header className="tw-heading" style={{ paddingInlineStart: `calc(${navStart} + var(--ds-c-studio-taskworkspace-size-8) + var(--hp-space-2))` }}>
         {renaming ? <form ref={renameForm} className="tw-rename" onSubmit={event => { event.preventDefault(); submitRename(); }}>
           <input ref={titleInput} aria-label="작업 이름" name="task-title" autoComplete="off" maxLength={100} readOnly={!!renamePending} aria-describedby={renameError ? 'task-rename-error' : undefined} value={title} onChange={event => setTitle(event.target.value)} onKeyDown={event => {
             // IME confirmation must not trigger the form's implicit submit.
@@ -878,6 +884,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
         </span>
         <button ref={sourceToggle} className="tw-quiet tw-sources-toggle" disabled={!!readTask} aria-expanded={sourcesOpen} aria-controls="task-sources" onClick={toggleSources}>자료{sources.length ? ` ${sources.length}` : ''}</button>
       </header>
+      </div>
       {personalMaking?.scope === view.scope && personalMaking.taskId === view.activeTaskId && <div className="tw-making-entry">
         <button type="button" className="tw-quiet" disabled={blocked} data-testid="personal-making-entry" onClick={() => postToHost({ type: 'beginPersonalMaking' })}>만들기로 이어가기</button>
       </div>}

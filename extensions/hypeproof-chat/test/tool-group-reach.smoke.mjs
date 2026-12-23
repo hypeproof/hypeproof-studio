@@ -115,6 +115,7 @@ const bad = [];
       if (c.h < CONTROL_MIN - 0.5 || c.w < CONTROL_MIN - 0.5) bad.push(`${at}: ${name} ${c.w}x${c.h} < ${CONTROL_MIN}px`);
       if (c.left < -0.5 || c.right > m.vw + 0.5) bad.push(`${at}: ${name} leaves the viewport (${c.left}..${c.right} of ${m.vw})`);
     }
+    // The task-list toggle shares the heading's row, so it takes no height from the conversation here.
     // Scroll each actual control into view, then hit-test it at its centre. A rectangle alone
     // does not prove reachability when a fixed footer or a scroll container clips the control.
     for (const selector of ['textarea[aria-label="코치에게 보낼 메시지"]', '.hps-tool-group > summary', 'button.hps-copy-answer', '.hps-tool-group button.hps-shell-copy']) {

@@ -71,6 +71,7 @@ async function request(text, streamId) {
 }
 
 // Measure actual text, clipping ancestors and painted hit targets, not just a CSS declaration.
+// Under 900px the compact header hides the activity name only visually, so the accessibility tree keeps it.
 const measure = `window.headerMeasure=(selector)=>{
   const el=document.querySelector(selector),r=el.getBoundingClientRect(),range=document.createRange();
   range.selectNodeContents(el);
