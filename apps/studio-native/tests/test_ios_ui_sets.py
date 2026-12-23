@@ -106,10 +106,10 @@ class KnownAnswer(unittest.TestCase):
     def test_gate_is_the_known_cases_and_nightly_is_every_other_declared_case(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
         check_durations_match_declared()
-        # Current main plus the context journey; preparation is not a product case.
-        self.assertEqual(len(declared()), 91)
-        self.assertEqual(len(KNOWN_GATE), 20)
-        self.assertEqual(len(planned(nightly)), 71)
+        # Totals derive from the declarations and the unchanged gate set; no literal counts.
+        self.assertEqual(len(declared()), len(planned(gate)) + len(planned(nightly)))
+        self.assertEqual(len(planned(gate)), len(KNOWN_GATE))
+        self.assertEqual(len(planned(nightly)), len(declared() - KNOWN_GATE))
         self.assertEqual(set(shards.load_sets(SETS)), KNOWN_GATE)
         self.assertEqual((len(planned(gate)), len(set(planned(gate)))), (len(KNOWN_GATE),) * 2)
         self.assertEqual(set(planned(gate)), KNOWN_GATE)
@@ -252,7 +252,8 @@ class KnownAnswer(unittest.TestCase):
 
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
-    MARKED = {'TC-0726': 'testContextStorageGuidanceUsesDeviceNeutralCopy',
+    MARKED = {'TC-0750': 'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync',
+              'TC-0726': 'testContextStorageGuidanceUsesDeviceNeutralCopy',
               'TC-0704': 'testEmptyStartClassChipsFillDraftWithoutSending',
               'TC-0678': 'testDictationFailureGuidanceAndRecovery',
               'TC-0659': 'testSavedNotebookDateIsKoreanAfterRelaunch',

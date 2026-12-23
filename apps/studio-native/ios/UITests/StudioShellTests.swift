@@ -1110,15 +1110,15 @@ final class StudioJourneyTests: XCTestCase {
         tapComposerTargetOnce("sharedSend", app: app)
         let reply = app.staticTexts["sharedReply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
-        XCTAssertFalse(app.buttons["복사"].exists, "복사 must not show before the long press.")
+        XCTAssertFalse(app.buttons["답변 복사"].exists, "답변 복사 must not show before the long press.")
         reply.press(forDuration: 1.2)
         // copyReply is the menu action. A label query also matched the system edit
         // menu's "복사", which existed before it could be chosen (runs 48290777159, 48299159646).
         let copy = app.buttons["copyReply"].firstMatch
         let choosable = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "복사"),
+            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "답변 복사"),
             object: copy)
-        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 복사.")
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 답변 복사.")
     }
     // TC-0276
     @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
@@ -1130,8 +1130,8 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(reply.label, "HP Studio의 답변. 첫 줄\n둘째 줄")
         reply.press(forDuration: 1.2)
         let copy = app.buttons["copyReply"].firstMatch
-        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 복사 in its menu.")
-        XCTAssertEqual(copy.label, "복사")
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 답변 복사 in its menu.")
+        XCTAssertEqual(copy.label, "답변 복사")
         copy.tap()
         // The runner process may not read another app's pasteboard (Operation not authorized), so
         // paste what the app put on UIPasteboard.general into the composer and read it back.
@@ -1141,6 +1141,41 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(paste.waitForExistence(timeout: 5), "The copied reply must be pasteable.")
         paste.tap()
         XCTAssertEqual(field(app).value as? String, "첫 줄\n둘째 줄")
+    }
+    // TC-0750
+    @MainActor func testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let original = "첫 줄\n둘째 줄"
+        let input = field(app); input.tap(); input.typeText("One small experiment")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let before = try XCTUnwrap(trace(app)["paths"] as? [String])
+        reply.press(forDuration: 1.2)
+        let copy = app.buttons["copyReply"].firstMatch
+        let report = app.buttons["reportReply"].firstMatch
+        for (item, label) in [(copy, "답변 복사"), (report, "이 답변 신고")] {
+            let choosable = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", label), object: item)
+            XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer \(label).")
+        }
+        copy.tap()
+        XCTAssertFalse(app.textViews["feedbackText"].exists)
+        XCTAssertFalse(app.navigationBars["의견·문제 보내기"].exists)
+        let composer = field(app)
+        composer.tap(); composer.press(forDuration: 1.2)
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN {'붙여넣기', 'Paste'}")).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        paste.tap()
+        XCTAssertEqual(field(app).value as? String, original, "Paste must equal the whole reply without the accessibility prefix.")
+        XCTAssertFalse(app.textViews["feedbackText"].exists)
+        let afterPaths = try XCTUnwrap(trace(app)["paths"] as? [String])
+        XCTAssertEqual(Array(afterPaths.prefix(before.count)), before)
+        // The visible screen's periodic sync (cards, reflection and conversation list reads) runs on its own
+        // timer and is not caused by copying; any other request, and every POST, fails the test.
+        let periodicSync: Set<String> = ["GET /v1/me/cards", "GET /v1/me/reflection", "GET /v1/me/conversations"]
+        let added = afterPaths.dropFirst(before.count).filter { !periodicSync.contains($0) }
+        XCTAssertEqual(Array(added), [], "Copy must add no report, feedback, answer fetch or POST request.")
     }
     @MainActor private func waitForTraceCount(_ key: String, atLeast count: Int, in app: XCUIApplication) throws -> [String: Any] {
         let node = diagnostic("nativeJourneyTrace", in: app)
