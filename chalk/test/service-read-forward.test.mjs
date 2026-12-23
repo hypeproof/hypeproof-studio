@@ -5,8 +5,8 @@ import '@hypeproof/service-testkit/test/harness/loader.mjs';
 import { withBearerAsConnection } from './harness/connect.mjs';
 const chalk = withBearerAsConnection((await import('../src/index.ts')).default);
 const origin = 'https://service.test';
-const transportSecret = 'chalk-transport-' + 'z'.repeat(32);
 const env = { ENVIRONMENT: 'production', HPS_SERVICE_ORIGIN: origin };
+const other = { 'cf-access-authenticated-user-email': 'operator@example.test', cookie: 'private' };
 
 async function withFetch(run, handler) {
   const previous = globalThis.fetch;
@@ -51,13 +51,12 @@ test('board preserves query, upstream auth rejection and request correlation', a
   });
 });
 
-test('raw retrieval streams exact bytes and only attests Access using server credential', async () => {
+test('raw retrieval streams exact bytes and forwards the operator secret alone', async () => {
   const bytes = new TextEncoder().encode('{"prompt":"학생 질문"}\n');
   await withFetch(async () => {
     const r = await send('/admin/cohorts/cohort-a/logs/A-1/2026-08-22/session-a/events.jsonl', {
-      'cf-access-authenticated-user-email': 'operator@example.test',
-      'x-hps-chalk-service-secret': 'client-forgery', cookie: 'private',
-    }, { ...env, HPS_CHALK_SERVICE_SECRET: transportSecret });
+      'x-hps-operator-secret': 'dedicated-operator-credential', ...other,
+    });
     assert.equal(r.status, 200);
     assert.deepEqual(new Uint8Array(await r.arrayBuffer()), bytes);
     assert.equal(r.headers.get('content-type'), 'application/x-ndjson; charset=utf-8');
@@ -65,10 +64,8 @@ test('raw retrieval streams exact bytes and only attests Access using server cre
     assert.equal(r.headers.get('x-hps-log-key'), 'studio-logs/cohort-a/A-1/2026-08-22/session-a/events.jsonl');
   }, async (url, init) => {
     assert.equal(url, origin + '/admin/chalk/cohorts/cohort-a/logs/A-1/2026-08-22/session-a/events.jsonl');
-    assert.equal(init.headers.get('cf-access-authenticated-user-email'), null);
-    assert.equal(init.headers.get('cookie'), null);
-    assert.equal(init.headers.get('x-hps-chalk-operator-identity'), 'operator@example.test');
-    assert.equal(init.headers.get('x-hps-chalk-service-secret'), transportSecret);
+    assert.deepEqual([...init.headers.keys()].sort(), ['x-hps-operator-secret', 'x-request-id']);
+    assert.equal(init.headers.get('x-hps-operator-secret'), 'dedicated-operator-credential');
     return new Response(bytes, { headers: {
       'content-type': 'application/x-ndjson; charset=utf-8', 'content-length': String(bytes.length),
       'x-hps-log-key': 'studio-logs/cohort-a/A-1/2026-08-22/session-a/events.jsonl',
@@ -76,28 +73,19 @@ test('raw retrieval streams exact bytes and only attests Access using server cre
   });
 });
 
-test('missing or weak transport config never grants Access and operator-secret stays separate', async () => {
-  for (const secret of [undefined, 'weak']) {
-    await withFetch(async () => {
-      const r = await send('/admin/cohorts/cohort-a/logs/A-1/2026-08-22/session-a/events.jsonl', {
-        authorization: 'Bearer instructor', 'cf-access-authenticated-user-email': 'operator@example.test',
-        'x-hps-chalk-operator-identity': 'forgery', 'x-hps-chalk-service-secret': transportSecret,
-      }, { ...env, HPS_CHALK_SERVICE_SECRET: secret });
-      assert.equal(r.status, 503);
-      assert.equal((await r.json()).error.code, 'retrieval_not_configured');
-    }, async (_url, init) => {
-      assert.equal(init.headers.get('x-hps-chalk-operator-identity'), null);
-      assert.equal(init.headers.get('x-hps-chalk-service-secret'), null);
-      return Response.json({ error: { code: 'retrieval_not_configured' } }, { status: 503 });
-    });
-  }
+test('without the operator secret nothing is forwarded and nothing opens', async () => {
+  // Listing needs a credential, so Chalk refuses before it calls the Service.
   await withFetch(async () => {
-    assert.equal((await send('/admin/cohorts/cohort-a/logs', { 'x-hps-operator-secret': 'dedicated-operator-credential' })).status, 200);
+    assert.equal((await send('/admin/cohorts/cohort-a/logs', other)).status, 401);
+  }, async () => { throw new Error('the Service must not be called'); });
+  // Retrieval always asks the Service, which gets nothing to go on.
+  await withFetch(async () => {
+    const r = await send('/admin/cohorts/cohort-a/logs/A-1/2026-08-22/session-a/events.jsonl', other);
+    assert.equal(r.status, 503);
+    assert.equal((await r.json()).error.code, 'retrieval_not_configured');
   }, async (_url, init) => {
-    assert.equal(init.headers.get('x-hps-operator-secret'), 'dedicated-operator-credential');
-    assert.equal(init.headers.get('authorization'), null);
-    assert.equal(init.headers.get('x-hps-chalk-service-secret'), null);
-    return Response.json({ uploaded: [] });
+    assert.deepEqual([...init.headers.keys()], ['x-request-id']);
+    return Response.json({ error: { code: 'retrieval_not_configured' } }, { status: 503 });
   });
 });
 
