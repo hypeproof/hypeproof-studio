@@ -29,6 +29,7 @@ import { captureShowPage } from "./showWhatIMade";
 import { runWorkExport } from "./workExportHost";
 import { heldSecretValues } from "./workExport";
 import { runTendencies } from "./tendenciesClient";
+import { MemoryClient } from "./memoryClient";
 import { DATA_DELETION_COPY,dataDeletionOffered, readDeletionRequest, sendDeletionRequest } from "./dataDeletionRequest";
 import { ACCOUNT_SECRET_KEY } from "./accountSession";
 import { CREDENTIAL_KEY as CLASSROOM_OPS_CREDENTIAL_KEY } from "./classroomOpsHost";
@@ -722,12 +723,17 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private mobileTurn?: { id: string; failed: boolean };
   private reflectionAccounts?: AccountSession;
+  private accountMemory?: MemoryClient;
   private reflectionRefreshing = false;
   private reflectionRefresh?: Promise<void>;
   private reflectionWrites: Promise<void> = Promise.resolve();
   private reflectionMaking = false;
   isPersonalReflection(): boolean { return !!this.reflectionBinding(); }
-  setReflectionAccount(accounts: AccountSession | undefined): void { this.reflectionAccounts = accounts; }
+  setReflectionAccount(accounts: AccountSession | undefined): void {
+    if (this.reflectionAccounts === accounts) return;
+    this.reflectionAccounts = accounts;
+    void this.accountMemory?.accountChanged(message => this.post(message));
+  }
   private serverCardHost?: { accounts: AccountSession; cards: ConversationServerCards };
   /** Studio's own question as its next message in a conversation; saved in the conversation it was shown in. */
   private serverCards(): ConversationServerCards | undefined {
@@ -4012,13 +4018,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // cr-publish (CR-11 after a restart): know the signed-in person's published origin from
     // activation on, and follow every change of the stored token.
     void this.crProjectMemory.refresh().catch(() => undefined);
-    const sub = context.secrets.onDidChange?.((e) => {
-      this.noteWorksIdentityChange(e.key);
-      if (e.key === TOKEN_KEY) { this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel(); this._annotationLeaveRequest?.cancel(); void this.crProjectMemory.refresh().catch(() => undefined); void this.reconcileSavedLinkSafety(); }
-      // cr-review — the director's command follows the stored issuer token (set, replaced or forgotten).
-      if (e.key === ISSUER_TOKEN_KEY) void this.refreshCrDirectorContext(true).catch(() => undefined);
-    });
-    if (sub) context.subscriptions.push(sub);
+    this.registerSecretChanges(context);
     // REQ-N11 (Jay 2026-11-07) — a locked (minor or safe) seat's hardened-session settings are put back on
     // every change and at startup; the core patch reads the same lock, so the window in between stays locked.
     const lockSub = vscode.workspace.onDidChangeConfiguration?.((e) => { if (e.affectsConfiguration("hypeproof.browser")) void this.reassertBrowserSettings(); });
@@ -4062,6 +4062,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     context.subscriptions.push({ dispose: () => previewWatch.dispose() });
     context.subscriptions.push({ dispose: () => clearTimeout(this.previewRecoveryTimer) });
     context.subscriptions.push({dispose:()=>{this.pageCardWatch?.dispose();clearTimeout(this.pageCardRefreshTimer);this.pageCardRefreshEpoch++}});
+  }
+
+  /** Register the shared-storage listener used by both token refresh and account replacement. */
+  private registerSecretChanges(context: vscode.ExtensionContext): void {
+    const sub = context.secrets.onDidChange?.((e) => {
+      this.noteWorksIdentityChange(e.key);
+      if (e.key === ACCOUNT_SECRET_KEY) void this.accountMemory?.accountChanged(message => this.post(message));
+      if (e.key === TOKEN_KEY) { this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel(); this._annotationLeaveRequest?.cancel(); void this.crProjectMemory.refresh().catch(() => undefined); void this.reconcileSavedLinkSafety(); }
+      // cr-review — the director's command follows the stored issuer token (set, replaced or forgotten).
+      if (e.key === ISSUER_TOKEN_KEY) void this.refreshCrDirectorContext(true).catch(() => undefined);
+    });
+    if (sub) context.subscriptions.push(sub);
   }
 
   private registerPreviewSurface(context: vscode.ExtensionContext): void {
@@ -9412,6 +9424,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   private async handleMessage(msg: WebviewMessage, source?: vscode.Webview): Promise<void> {
+    // Account memory has no activity/task store dependency. Replies go only to the requesting
+    // surface, outside the conversation trace and persistence path.
+    if (msg.type === 'memoryRecall') {
+      const client = this.accountMemory ??= new MemoryClient(() => this.reflectionAccounts);
+      const reply = await client.handle(msg);
+      const answer: HostMessage = { type: 'memoryRecallState', requestId: msg.requestId, action: msg.action, reply };
+      if (source) await source.postMessage(answer);
+      else await this.post(answer);
+      return;
+    }
     if ((msg.type === 'sendMessage' || msg.type === 'retryMessage') && this.attemptWrite) await this.attemptWrite;
     // REQ-STUDIO-QUIT-GUARD: handled before the activity/task checks, which would answer a
     // task-less report with a task error. It only records the flag for this surface.
@@ -13830,6 +13852,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   private async post(msg: HostMessage): Promise<boolean | void> {
+    // Resets are account-wide, even if another panel shows a different activity or task.
+    // Account memory content must not enter traces, prompt invalidation or local task stores.
+    if (msg.type === 'memoryRecallState' || msg.type === 'memoryRecallReset') {
+      const targets = [this.editorChat?.webview, this.view?.webview].filter((view): view is vscode.Webview => !!view);
+      const results = await Promise.all(targets.map(view => view.postMessage(msg)));
+      return results.some(Boolean);
+    }
     if (msg.type === 'config') {
       const binding = this.reflectionBinding();
       const view = msg.config.taskWorkspace;
