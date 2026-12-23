@@ -2879,7 +2879,10 @@ export function sdkToolToActionRequest(action: CoachToolAction): Omit<ActionRequ
     return {
       kind: "executeShell",
       description: `${action.toolName}: ${command}`,
-      payload: { command, ...(typeof action.shellCwd === "string" ? { shellCwd: action.shellCwd } : {}) },
+      // The AI turn's own stated purpose (Bash `description`), carried as-is for the approval card; never made up.
+      payload: { command, ...(typeof action.shellCwd === "string" ? { shellCwd: action.shellCwd } : {}),
+        ...(action.input && typeof action.input === "object" && typeof (action.input as Record<string, unknown>).description === "string" && ((action.input as Record<string, unknown>).description as string).trim()
+          ? { reason: ((action.input as Record<string, unknown>).description as string).trim() } : {}) },
       ...(destructive ? { destructive: true } : {}),
     };
   }

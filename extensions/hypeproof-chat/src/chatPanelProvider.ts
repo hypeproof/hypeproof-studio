@@ -5,7 +5,7 @@ import { ConversationServerCards } from './accountCards';
 import { readReflection, reflectionFailure, REFLECTION_BINDING_KEY, type ReflectionBinding, type ReflectionSnapshot } from './personalReflection';
 import {BrowserApprovalRequest} from "./browserApprovalPrompt";
 import {browserOpenUrl, BLANK_BROWSER_URL} from "./browserControlHelpers";
-import {CommandApprovalRequest, commandApprovalPurposeFor} from "./commandApprovalPrompt";
+import {CommandApprovalRequest, commandApprovalPurposeFor, commandApprovalReasonFor} from "./commandApprovalPrompt";
 import { AnnotationLeaveRequest } from './annotationLeavePrompt';
 import { fileMentionsAllowed, listMentionFiles } from "./workspaceFileMentions";
 import { currentClassWindow } from "./classWindow";
@@ -12640,6 +12640,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const pick = await this.commandApprovalRequest.confirm({
         id: commandPromptId, purpose: commandApprovalPurposeFor(req.payload, destructive),
         command: describeCommandForApproval(command), destructive, rememberAllowed: Boolean(exact),
+        ...(commandApprovalReasonFor(req.payload) ? { reason: commandApprovalReasonFor(req.payload) } : {}),
       });
       if (pick === 'deny') { if (this.timedOutApprovals?.delete(commandPromptId)) onDenied?.('timeout'); else if (this.declinedApprovals?.delete(commandPromptId)) onDenied?.('declined'); }
       if (pick === 'remember' && exact) {

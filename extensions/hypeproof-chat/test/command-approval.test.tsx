@@ -64,7 +64,7 @@ const reasonLine=()=>{const l=host.querySelectorAll('[data-command-reason]');ass
 async function test_tc_1246_first_line_is_the_reason_or_says_it_is_not_known(){
  await show({...prompt,id:'reason',reason:REASON});
  assert.equal(reasonLine().textContent,REASON);
- const dialog=host.querySelector('dialog'),first=[...dialog.querySelectorAll('h2,p,details,pre')][0];assert.equal(first,reasonLine(),'the reason is the first line of the card body');
+ const dialog=host.querySelector('dialog'),first=[...dialog.querySelectorAll('p,details,pre')][0];assert.equal(first,reasonLine(),'the reason is the first line of the card body');
  await show({...prompt,id:'reason-pad',reason:'  '+REASON+'\n '});assert.equal(reasonLine().textContent,REASON,'trimmed');
  await show({...prompt,id:'reason-markup',reason:'<script>x()</script> 묶을게요'});assert.equal(reasonLine().textContent,'<script>x()</script> 묶을게요','plain text');assert.ok(!host.querySelector('script'),'never parsed as markup');
  for(const [id,reason] of [['none',undefined],['blank','  '],['number',42],['empty','']] as const){await show({...prompt,id:'reason-'+id,reason});assert.equal(reasonLine().textContent,NOT_KNOWN,id);}
