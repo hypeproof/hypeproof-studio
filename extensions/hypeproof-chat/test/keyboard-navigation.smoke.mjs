@@ -112,6 +112,14 @@ if (!bin) {
    if (!personal) { assert.equal(await ev(`document.querySelector('.tw-splitter')`),null,`${where}: no splitter without a workspace`); continue; }
    // ---- rail splitter, reached with real Tab from the top of the page
    await load(personal,width,dark,forced); await fromTop();
+   if (width < 900) {
+    // collapses sidebar under 900px: the list starts folded, the toggle (still keyboard reachable) opens it.
+    assert.equal(await widthOf('.tw-rail'),0,`${where}: collapses sidebar under 900px`);
+    assert.equal(await ev(`document.querySelector('.tw-main').getBoundingClientRect().left`),0,`${where}: no reserved rail width`);
+    await reach('tw-rail-toggle',where); await key('Enter','Enter',13,0,'\r');
+    assert.equal(await ev(`document.querySelector('.tw-rail-toggle').getAttribute('aria-expanded')`),'true',`${where}: the toggle opens the list`);
+    await fromTop();
+   }
    const tabs = await reach('tw-splitter-rail',where); assert.ok(tabs>=2,`${where}: rail splitter after ${tabs} Tabs`);
    const rs = await assertRinged(`${where}: rail splitter`,forced);
    assert.ok(rs.w>=44,`${where}: rail splitter hit target ${rs.w}px >= 44`);
@@ -133,6 +141,10 @@ if (!bin) {
    assert.equal(await widthOf('.tw-rail'),256,`${where}: dragging 40px right grows the rail 216 -> 256`);
    assert.equal(await ev('document.activeElement.classList.contains("tw-splitter-rail")'),true,`${where}: drag focuses the splitter`);
    await load(personal,width,dark,forced);
+   if (width < 900) {
+    assert.equal(await widthOf('.tw-rail'),0,`${where}: a saved width does not reopen the rail under 900px`);
+    await fromTop(); await reach('tw-rail-toggle',where); await key('Enter','Enter',13,0,'\r');
+   }
    assert.equal(await widthOf('.tw-rail'),256,`${where}: the rail size survives a reload`);
    await ev(`document.querySelector('.tw-sources-toggle').click()`); await fromTop(); await sleep(50);
    if (width>1050) {

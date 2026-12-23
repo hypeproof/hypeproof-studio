@@ -97,6 +97,18 @@ try {
     const config = seat === 'personal' ? { ...base, memoryState: { folder: MEMORY_FOLDER_LABEL } } : base;
     await send({ type: 'config', config });
     await send({ type: 'history', messages: [] });
+    // Below 900px the compact header hides the memory line (title, one status dot and the overflow menu only). Check that at
+    // the named width, then widen the same task to 900px so every existing wording/contrast/scope assertion below still runs
+    // on the real header line. The settings dialog is measured again at the narrow width.
+    if (seat === 'personal' && width < 900) {
+      const compact = await b.evaluate(`(()=>{const h=document.querySelector('.tw-heading'),t=h.querySelector('.tw-title-button').getBoundingClientRect(),m=h.querySelector('.tw-chat-menu-toggle').getBoundingClientRect();const e=document.querySelector('[data-testid=memory-state-header]');return {width:innerWidth,memoryShown:!!e&&e.getBoundingClientRect().width>1&&getComputedStyle(e).display!=='none',text:h.innerText.includes('AI 기억'),titleShown:t.width>0&&t.left>=0&&t.right<=innerWidth,menuShown:m.width>0&&m.left>=0&&m.right<=innerWidth}})()`);
+      assert.equal(compact.width, width);
+      assert.equal(compact.memoryShown, false, `${tag}: compact header hides the memory line`);
+      assert.equal(compact.text, false, `${tag}: compact header text has no memory state`);
+      assert.ok(compact.titleShown && compact.menuShown, `${tag}: title and overflow stay visible`);
+      await b.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 760, deviceScaleFactor: 1, mobile: false });
+      await settle(150);
+    }
     const header = await b.evaluate(`(()=>{const e=document.querySelector('[data-testid=memory-state-header]');if(!e)return null;const s=e.querySelector('.hps-memory-now-state');const r=s.getBoundingClientRect();const c=getComputedStyle(s);
       // Nothing else in the header row may overlap the state words.
       const others=[...document.querySelectorAll('.hps-header button, .tw-heading button, .tw-heading h1, .hps-activity-now, .hps-trial-left, .hps-run-state')].filter(x=>!e.contains(x)).map(x=>{const g=document.createRange();g.selectNodeContents(x);return x.matches('.hps-run-state')?g.getBoundingClientRect():x.getBoundingClientRect()}).filter(q=>q.width>2&&q.height>2);
@@ -148,6 +160,7 @@ try {
     assert.equal(header.controls, 0, `${tag}: not a control`);
     assert.ok(header.tab < 0, `${tag}: no tab stop`);
     await shot(`${tag}-header`);
+    if (width < 900) { await b.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: 1, mobile: false }); await settle(150); }
     // The settings dialog.
     // Personal chat: the header actions sit in the 대화 메뉴; 설정 there opens 대화 설정.
     await b.evaluate(`document.querySelector('.tw-chat-menu button[aria-haspopup]').click()`); await settle(200);
@@ -172,7 +185,7 @@ try {
   const sweep = `(()=>{const now=document.querySelector('.hps-activity-now');const kind=now?.querySelector('.hps-activity-kind');
     let kindWhole=null;if(now&&kind&&!getComputedStyle(now).clipPath.includes('inset(50%')){const g=document.createRange();g.selectNodeContents(kind);const k=g.getBoundingClientRect();const n=now.getBoundingClientRect();kindWhole=k.right<=n.right+.5&&k.left>=n.left-.5&&kind.textContent.length>0;}
     const shown=e=>{const c=getComputedStyle(e);return !c.clipPath.includes('inset(50%')&&c.display!=='none'&&c.visibility!=='hidden'};
-    const box=e=>{if(e.matches('.hps-run-state')){const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect();}return e.getBoundingClientRect()};
+    const box=e=>{if(e.matches('.hps-run-state')&&!e.closest('[data-compact-header=true]')){const g=document.createRange();g.selectNodeContents(e);return g.getBoundingClientRect();}return e.getBoundingClientRect()};
     const items=[...document.querySelectorAll('.tw-heading > button, .tw-heading h1, .tw-heading .hps-activity-now, .tw-heading .hps-run-state, .tw-heading .hps-memory-now-state, .tw-heading .hps-memory-now-folder, .tw-heading .tw-chat-menu, .tw-heading .tw-chat-menu-toggle, .tw-heading .tw-sources-toggle, .tw-heading .tw-rail-toggle')].filter(shown).map(e=>({e,c:e.className,r:box(e)})).filter(x=>x.r.width>2&&x.r.height>2);
     const overlaps=[];for(let i=0;i<items.length;i++)for(let j=i+1;j<items.length;j++){const a=items[i].r,b=items[j].r;if(a.left<b.right-.5&&a.right>b.left+.5&&a.top<b.bottom-.5&&a.bottom>b.top+.5&&!items[i].e.contains(items[j].e)&&!items[j].e.contains(items[i].e))overlaps.push(items[i].c+' x '+items[j].c);}
     const out=[...document.querySelectorAll('.tw-heading button')].filter(shown).map(x=>x.getBoundingClientRect()).filter(q=>q.width>2&&(q.right>innerWidth+.5||q.left<-.5)).length;
@@ -201,7 +214,10 @@ try {
     const withLine = await measure({ ...base, memoryState: { folder: MEMORY_FOLDER_LABEL } });
     if (without.kindWhole) assert.equal(withLine.kindWhole, true, `${tag}: the activity kind stays whole with the line (as without it): "${withLine.kindText}"`);
     if (without.lineWhole) assert.equal(withLine.lineWhole, true, `${tag}: the activity line (kind · name) is not cut where it is whole without the memory line`);
-    assert.equal(withLine.stateInHeading, true, `${tag}: the state is drawn inside the heading, uncovered`);
+    if (width < 900) {
+      assert.notEqual(withLine.stateInHeading, true, `${tag}: the memory state is absent from the compact header`);
+      assert.ok(await b.evaluate(`!document.querySelector('.tw-heading').innerText.includes('AI 기억')`), `${tag}: no memory text in the compact header`);
+    } else assert.equal(withLine.stateInHeading, true, `${tag}: the state is drawn inside the heading, uncovered`);
     assert.deepEqual(withLine.overlaps, [], `${tag}: no two heading items overlap`);
     assert.equal(withLine.out, 0, `${tag}: every heading control stays in the window`);
     assert.equal(withLine.page, false, `${tag}: no sideways scroll`);

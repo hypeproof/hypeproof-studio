@@ -85,7 +85,7 @@ if (shotDir) mkdirSync(shotDir, { recursive: true });
 const browser = await launch(bin);
 let cases = 0;
 async function openArchive(name, width) {
-  if (width <= 700) {
+  if (width < 900) { // collapses sidebar under 900px: open it with the toggle first
     await browser.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await wait(150);
   }
   const listed = await browser.evaluate(`(() => { const t = document.querySelector('.tw-archive-open'); if (!t) return null; const b = t.getBoundingClientRect(); return { w: b.width, h: b.height, text: t.textContent, size: parseFloat(getComputedStyle(t).fontSize) }; })()`);
