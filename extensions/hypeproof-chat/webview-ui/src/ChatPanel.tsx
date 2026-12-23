@@ -2008,7 +2008,8 @@ export function ChatPanel(props: Props) {
   // REQ-STUDIO-DELEGATION-ROW — a delegation is one row; its helper's tool lines are drawn inside it.
   const delegations = groupDelegations(shown.items, streaming ? props.runningStreamId ?? null : null);
   const helperGroups = delegationGroups(delegations.rows);
-  const editableId = props.onEditResend && !questionConversation ? editableUserId(attempts.items, {
+  // #5030 — a question conversation has no edit control; work conversations keep it.
+  const editableId = questionConversation ? null : props.onEditResend ? editableUserId(attempts.items, {
     streaming, sendPending: props.sendPending, parked: queued !== null || recovered.length > 0,
     instructor: props.instructor, locked: unavailable || !!props.sendLocked,
   }) : null;
