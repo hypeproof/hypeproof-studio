@@ -1992,7 +1992,9 @@ final class StudioJourneyTests: XCTestCase {
         result = try trace(app)
         XCTAssertEqual(result["submitted_ids"] as? [String], [])
         // One unit shorter: the notice goes and Send is on again.
-        let input = field(app); input.tap(); input.typeText(XCUIKeyboardKey.delete.rawValue)
+        // Tap near the end of the text, so the caret is not at the start where Delete does nothing.
+        let input = field(app); input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
+        input.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertTrue(notice.waitForNonExistence(timeout: 10))
         enabled(send)
         // Over the limit again: the notice returns and Send is off.
