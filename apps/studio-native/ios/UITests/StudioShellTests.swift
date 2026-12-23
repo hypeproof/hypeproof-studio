@@ -1142,6 +1142,8 @@ final class StudioJourneyTests: XCTestCase {
         paste.tap()
         XCTAssertEqual(field(app).value as? String, "첫 줄\n둘째 줄")
     }
+    // Scenario review:49136:REQ-0745:1
+    // Scenario review:49136:TC-0750:1
     // TC-0750
     @MainActor func testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync() throws {
         let app = launch("copy-reply"); signIn(app)
@@ -1150,7 +1152,10 @@ final class StudioJourneyTests: XCTestCase {
         tapComposerTargetOnce("sharedSend", app: app)
         let reply = app.staticTexts["sharedReply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
-        let before = try XCTUnwrap(trace(app)["paths"] as? [String])
+        let snapshot = try trace(app)
+        let before = try XCTUnwrap(snapshot["paths"] as? [String])
+        let logBefore = try XCTUnwrap(snapshot["sync_request_log"] as? [String])
+        XCTAssertTrue(logBefore.contains("GET /v1/me/reflection"), "The log must already hold the reads that showed the reply.")
         reply.press(forDuration: 1.2)
         let copy = app.buttons["copyReply"].firstMatch
         let report = app.buttons["reportReply"].firstMatch
@@ -1169,13 +1174,34 @@ final class StudioJourneyTests: XCTestCase {
         paste.tap()
         XCTAssertEqual(field(app).value as? String, original, "Paste must equal the whole reply without the accessibility prefix.")
         XCTAssertFalse(app.textViews["feedbackText"].exists)
-        let afterPaths = try XCTUnwrap(trace(app)["paths"] as? [String])
+        let after = try trace(app)
+        let afterPaths = try XCTUnwrap(after["paths"] as? [String])
         XCTAssertEqual(Array(afterPaths.prefix(before.count)), before)
-        // The visible screen's periodic sync (cards, reflection and conversation list reads) runs on its own
-        // timer and is not caused by copying; any other request, and every POST, fails the test.
-        let periodicSync: Set<String> = ["GET /v1/me/cards", "GET /v1/me/reflection", "GET /v1/me/conversations"]
-        let added = afterPaths.dropFirst(before.count).filter { !periodicSync.contains($0) }
-        XCTAssertEqual(Array(added), [], "Copy must add no report, feedback, answer fetch or POST request.")
+        let log = try XCTUnwrap(after["sync_request_log"] as? [String])
+        XCTAssertEqual(Array(log.prefix(logBefore.count)), logBefore)
+        // Only GET /v1/me/cards (the periodic card sync) is ignored. Every answer read (GET /v1/me/reflection) and
+        // list read (GET /v1/me/conversations) recorded during the copy must belong to a sync that started before
+        // the long-press or to the visible screen's 4-second automatic sync. A read no sync sent (the copy reading
+        // the answer again), a manual sync (the copy calling refresh), and any other request or POST all fail.
+        let syncReads: Set<String> = ["GET /v1/me/reflection", "GET /v1/me/conversations"]
+        var owner: [String: (kind: String, index: Int)] = [:]
+        var causedByCopy: [String] = []
+        for (index, entry) in log.enumerated() {
+            let inCopy = index >= logBefore.count
+            if entry.hasPrefix("SYNC ") {
+                let kind = String(entry.dropFirst(5))
+                for read in syncReads { owner[read] = (kind, index) }
+                if inCopy && kind != "automatic" { causedByCopy.append(entry) }
+            } else if syncReads.contains(entry) {
+                let sync = owner.removeValue(forKey: entry)
+                if inCopy, sync == nil || (sync!.index >= logBefore.count && sync!.kind != "automatic") {
+                    causedByCopy.append(entry + " (no automatic sync sent it)")
+                }
+            } else if inCopy && entry != "GET /v1/me/cards" {
+                causedByCopy.append(entry)
+            }
+        }
+        XCTAssertEqual(causedByCopy, [], "Copy must add no report, feedback, answer fetch, list fetch or POST request.")
     }
     @MainActor private func waitForTraceCount(_ key: String, atLeast count: Int, in app: XCUIApplication) throws -> [String: Any] {
         let node = diagnostic("nativeJourneyTrace", in: app)

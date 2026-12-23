@@ -144,6 +144,8 @@ import UserNotifications
     static var retryHistory: Bool { enabled && JourneyConfiguration.scenario == "retry-once" && ProcessInfo.processInfo.arguments.contains("--hold-retry-history") }
     static var guestHistory: Bool { enabled && JourneyConfiguration.scenario == "draft-collision" && ProcessInfo.processInfo.arguments.contains("--hold-guest-history") }
     static var logoutSync: Bool { enabled && JourneyConfiguration.scenario == "logout-sync" }
+    /// The copy journey orders each synchronization start with the requests, so a read is attributed to the sync that sent it.
+    static var copyReply: Bool { enabled && JourneyConfiguration.scenario == "copy-reply" }
     static var syncRecovery: Bool { enabled && ["desktop-list-held", "history-timeout", "history-cancelled"].contains(JourneyConfiguration.scenario) }
     /// For each delivery of earlier-request callbacks: whether that request belonged to the current turn.
     private(set) static var priorRequestSameTurn: [Bool] = []
@@ -161,7 +163,7 @@ import UserNotifications
     static func failedDraftHistoryApplied() { if accessDenied { JourneyTransport.store.failedDraftHistoryApplied() } }
     static func failedDraftRestored() { if accessDenied { JourneyTransport.store.failedDraftRestored() } }
     static func synchronizationStarted(automatic: Bool) {
-        if periodicVoice || queuedVoice || accessDenied || retryHistory || guestHistory {
+        if periodicVoice || queuedVoice || accessDenied || retryHistory || guestHistory || copyReply {
             JourneyTransport.store.synchronizationStarted(automatic: automatic)
         }
     }
@@ -545,6 +547,8 @@ private final class JourneyStore: @unchecked Sendable {
     private var historyBarrierCompletions = 0
     private var historyBarrierCancellations = 0
     private var automaticSynchronization = false
+    /// copy-reply only: synchronization starts and requests in the order this store saw them.
+    private var syncRequestLog: [String] = []
     private var failedDraftRestoreAttempts: [Bool] = []
     private var restoredFailedDrafts = 0
     private var failedDraftHistoryApplications = 0
@@ -607,6 +611,7 @@ private final class JourneyStore: @unchecked Sendable {
             "history_barrier_completions": historyBarrierCompletions,
             "history_barrier_cancellations": historyBarrierCancellations,
             "history_sync_automatic": automaticSynchronization,
+            "sync_request_log": syncRequestLog,
             "periodic_history_holds": periodicHistoryHolds,
             "restored_failed_drafts": restoredFailedDrafts,
             "failed_draft_restore_attempts": failedDraftRestoreAttempts,
@@ -743,6 +748,7 @@ private final class JourneyStore: @unchecked Sendable {
     }
     func synchronizationStarted(automatic: Bool) {
         lock.lock(); defer { lock.unlock() }; automaticSynchronization = automatic
+        if JourneyConfiguration.scenario == "copy-reply" { syncRequestLog.append(automatic ? "SYNC automatic" : "SYNC manual") }
     }
     func finishSecondSpeech() {
         lock.lock(); defer { lock.unlock() }
@@ -926,6 +932,7 @@ private final class JourneyStore: @unchecked Sendable {
         guard JourneyConfiguration.enabled, request.url?.host == "native-journey.invalid", request.url?.scheme == "https" else { throw URLError(.unsupportedURL) }
         let path = request.url!.path, method = request.httpMethod ?? "GET"
         value.paths.append(method + " " + path)
+        if JourneyConfiguration.scenario == "copy-reply" { syncRequestLog.append(method + " " + path) }
         let body = try requestBody(request)
         switch (method, path) {
         case ("POST", "/v1/auth/native/start"):
