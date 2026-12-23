@@ -1,4 +1,5 @@
 //! Gate local Studio suites on the macOS console session. Never match app names.
+mod headless;
 use std::{
     env,
     ffi::OsString,
@@ -335,6 +336,9 @@ fn run() -> io::Result<u8> {
     let Some(dir) = args.next() else {
         return Err(io::Error::other("missing e2e directory"));
     };
+    if dir == "--headless-session" {
+        return headless::run(args);
+    }
     if dir == "--local-service" {
         return local_service(args);
     }

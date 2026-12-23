@@ -37,7 +37,12 @@ fn relevant(root: &Path, event: &Event) -> bool {
         })
 }
 
-fn subscribe(root: &Path) -> notify::Result<(RecommendedWatcher, mpsc::Receiver<()>)> {
+type Sources = [Option<Identity>; 2];
+
+fn subscribe(
+    root: &Path,
+    roots: &mut Sources,
+) -> notify::Result<(RecommendedWatcher, mpsc::Receiver<()>)> {
     use RecursiveMode::*;
     let (tx, rx) = mpsc::sync_channel(1);
     let filter = root.to_path_buf();
@@ -53,38 +58,100 @@ fn subscribe(root: &Path) -> notify::Result<(RecommendedWatcher, mpsc::Receiver<
         },
         Config::default().with_follow_symlinks(false),
     )?;
-    for dir in [root, &root.join("webview-ui")] {
+    for (dir, id) in [root, &root.join("webview-ui")].into_iter().zip(roots) {
         watcher.watch(dir, NonRecursive)?;
-        watcher.watch(&dir.join("src"), Recursive)?;
+        // The launcher accepts a checkout with either source tree absent.
+        // Keep watching its parent until it returns. Do not swallow unrelated
+        // errors such as permission failures or inotify exhaustion.
+        if id.is_none() {
+            continue;
+        }
+        let src = dir.join("src");
+        if let Err(e) = watcher.watch(&src, Recursive) {
+            let missing = match &e.kind {
+                notify::ErrorKind::PathNotFound => true,
+                notify::ErrorKind::Io(err) => err.kind() == io::ErrorKind::NotFound,
+                _ => false,
+            };
+            if !missing {
+                return Err(e);
+            }
+            *id = None;
+        }
     }
     Ok((watcher, rx))
 }
 
-fn observe(root: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
-    let (_watcher, rx) = match subscribe(&root) {
-        Ok(pair) => pair,
-        #[cfg(target_os = "linux")]
-        Err(e) if polling::capacity(&e) => {
-            eprintln!("File watch capacity reached. Using Rust metadata scans.");
-            return Ok(polling::run(&root)?);
+// A branch switch can replace an entire directory between two hints. A
+// recursive registration on the former directory cannot cover its successor.
+#[cfg(unix)]
+type Identity = (u64, u64);
+#[cfg(not(unix))]
+type Identity = ();
+
+fn source_roots(root: &Path) -> io::Result<Sources> {
+    let identity = |name: &str| match std::fs::metadata(root.join(name)) {
+        #[cfg(unix)]
+        Ok(meta) => {
+            use std::os::unix::fs::MetadataExt;
+            Ok(Some((meta.dev(), meta.ino())))
         }
-        Err(e) => return Err(e.into()),
+        #[cfg(not(unix))]
+        Ok(_) => Ok(Some(())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
     };
-    let mut out = io::stdout().lock();
-    writeln!(out, "ready")?;
-    out.flush()?;
+    Ok([identity("src")?, identity("webview-ui/src")?])
+}
+
+fn observe(root: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+    let mut signal = "ready";
     loop {
-        match rx.recv_timeout(SWEEP) {
-            Ok(()) => {
-                // Fixed window, so an endless stream cannot defer work forever.
-                thread::sleep(SETTLE);
-                let _ = rx.try_recv();
+        let mut roots = source_roots(&root)?;
+        let (_watcher, rx) = match subscribe(&root, &mut roots) {
+            Ok(pair) => pair,
+            #[cfg(target_os = "linux")]
+            Err(e) if polling::capacity(&e) => {
+                eprintln!("File watch capacity reached. Using Rust metadata scans.");
+                return Ok(polling::run(&root, signal)?);
             }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return Err("watcher disconnected".into()),
-        }
-        writeln!(out, "check")?;
+            Err(e) => return Err(e.into()),
+        };
+        // With a missing tree, check just the two directory identities once a
+        // second in case the backend missed its creation. Never request a full
+        // launcher scan just because a directory is still absent.
+        let wait = if roots.contains(&None) {
+            Duration::from_secs(1)
+        } else {
+            SWEEP
+        };
+        let mut out = io::stdout().lock();
+        writeln!(out, "{signal}")?;
         out.flush()?;
+        signal = "check";
+        let mut last = std::time::Instant::now();
+        loop {
+            let hint = match rx.recv_timeout(wait) {
+                Ok(()) => {
+                    // Fixed window, so an endless stream cannot defer work forever.
+                    thread::sleep(SETTLE);
+                    let _ = rx.try_recv();
+                    true
+                }
+                Err(RecvTimeoutError::Timeout) => false,
+                Err(RecvTimeoutError::Disconnected) => return Err("watcher disconnected".into()),
+            };
+            if source_roots(&root)? != roots {
+                // Drop old registrations before subscribing again. The first
+                // check after registration also covers edits during the gap.
+                break;
+            }
+            if hint || last.elapsed() >= SWEEP {
+                writeln!(out, "check")?;
+                out.flush()?;
+                last = std::time::Instant::now();
+            }
+        }
     }
 }
 
@@ -104,7 +171,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 // Linux shares the inotify instance quota across a user's processes. On
 // exhaustion, take one metadata snapshot per second in this process. Do not
-// retry subscriptions or wake the launcher for unchanged trees.
+// retry subscriptions. Keep the same periodic check as the event backend.
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod polling {
     use super::*;
@@ -164,21 +231,42 @@ mod polling {
         Ok(files)
     }
 
+    // The launcher switches to Python polling after 65 seconds of silence.
+    // Count elapsed time, not scan iterations, so scan cost does not accumulate.
+    fn check_due(previous: &Snapshot, current: &Snapshot, quiet: Duration) -> bool {
+        quiet >= SWEEP || previous != current
+    }
+
     #[cfg(target_os = "linux")]
-    pub fn run(root: &Path) -> io::Result<()> {
+    pub fn run(root: &Path, signal: &str) -> io::Result<()> {
         let mut before = snapshot(root)?;
         let mut out = io::stdout().lock();
-        writeln!(out, "ready")?;
+        writeln!(out, "{signal}")?;
         out.flush()?;
+        let mut last_signal = std::time::Instant::now();
         loop {
             thread::sleep(Duration::from_secs(1));
             let now = snapshot(root)?;
-            if now != before {
+            if check_due(&before, &now, last_signal.elapsed()) {
                 before = now;
                 writeln!(out, "check")?;
                 out.flush()?;
+                last_signal = std::time::Instant::now();
             }
         }
+    }
+
+    #[test]
+    fn quiet_scans_signal_before_the_launcher_deadline() {
+        let empty = Snapshot::new();
+        assert!(!check_due(&empty, &empty, Duration::from_secs(1)));
+        assert!(!check_due(&empty, &empty, SWEEP - Duration::from_millis(1)));
+        assert!(check_due(&empty, &empty, SWEEP));
+        // First scan after the deadline can be almost one poll interval late.
+        assert!(check_due(&empty, &empty, Duration::from_secs(61)));
+        let changed = Snapshot::from([(PathBuf::from("src/a"), (1, 1, 1, 1))]);
+        assert!(check_due(&empty, &changed, Duration::ZERO));
+        assert!(check_due(&changed, &empty, Duration::ZERO));
     }
 
     #[test]

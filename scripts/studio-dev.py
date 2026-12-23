@@ -491,6 +491,24 @@ def install_chalk(app, state, vsix, checkout):
             raise chalk_failure('install', log) from None
 
 
+def remove_builtin_chalk(candidate, base):
+    """Remove the built-in Chalk from the Dev copy only; return True if it was there.
+
+    The app CLI cannot replace a built-in extension, so a Chalk checkout cannot be installed
+    while the copy still ships one. The installed app keeps its own built-in Chalk.
+    """
+    target = app_resources(candidate) / 'extensions/hypeproof-chalk'
+    if target.is_symlink():
+        raise RuntimeError(f'Built-in Chalk in the Dev copy is a symlink: {target}. Candidate not applied.')
+    if not target.exists():
+        return False
+    resolved = target.resolve()
+    if not resolved.is_relative_to(candidate.resolve()) or resolved.is_relative_to(base.resolve()) or not resolved.is_dir():
+        raise RuntimeError(f'Built-in Chalk resolves outside the Dev copy: {resolved}. Candidate not applied.')
+    shutil.rmtree(resolved)
+    return True
+
+
 def chalk_record(checkout, vsix):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=checkout, text=True, encoding='utf-8').strip()
@@ -548,6 +566,12 @@ def prepare(repo, base, state, service, account_preview=False, chalk='auto', no_
     if (ext / 'media').is_dir():
         shutil.copytree(ext / 'media', target / 'media', dirs_exist_ok=True)
     shutil.copy2(ext / 'package.json', target / 'package.json')
+    # Before configure_copy and codesign: a change to Resources after signing breaks the signature.
+    try:
+        replaced_builtin = remove_builtin_chalk(candidate, base) if chalk_plan is not None else False
+    except Exception:
+        shutil.rmtree(candidate, ignore_errors=True)
+        raise
     configure_copy(candidate, hashlib.sha256(str(repo).encode()).hexdigest()[:12], account_preview=account_preview)
     keychain_item = None
     if is_mac_app(base):
@@ -562,7 +586,7 @@ def prepare(repo, base, state, service, account_preview=False, chalk='auto', no_
     try:
         if chalk_plan is not None:
             install_chalk(candidate, state, chalk_plan['vsix'], chalk_plan['checkout'])
-            chalk_entry = chalk_record(chalk_plan['checkout'], chalk_plan['vsix'])
+            chalk_entry = {**chalk_record(chalk_plan['checkout'], chalk_plan['vsix']), 'replaced_builtin': replaced_builtin}
     except Exception:
         shutil.rmtree(candidate, ignore_errors=True)
         raise

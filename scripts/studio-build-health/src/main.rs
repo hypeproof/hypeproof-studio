@@ -1,5 +1,8 @@
 //! Build checkout ownership, extension stream patching and macOS process state.
+mod branding;
 mod readiness;
+mod seed;
+mod vendor;
 use serde_json::Value;
 use std::{env, fs, io, path::Path, process::ExitCode};
 
@@ -114,6 +117,7 @@ fn patch(source: &str, data: &Value) -> io::Result<Option<String>> {
 fn run() -> io::Result<u8> {
     let mut args = env::args().skip(1);
     match args.next().as_deref() {
+        Some("branding") => branding::run(args),
         #[cfg(unix)]
         Some("reserve") => reserve(),
         #[cfg(unix)]
@@ -136,6 +140,23 @@ fn run() -> io::Result<u8> {
             args.next()
                 .ok_or_else(|| io::Error::other("profile URL required"))?,
         ),
+        Some(mode @ ("seed-manifest" | "seed-check")) => {
+            let file = args
+                .next()
+                .ok_or_else(|| io::Error::other("seed path required"))?;
+            println!(
+                "{}",
+                seed::measure(Path::new(&file), mode == "seed-manifest")?
+            );
+            Ok(0)
+        }
+        Some("vendor-manifest") => {
+            let root = args
+                .next()
+                .ok_or_else(|| io::Error::other("vendor path required"))?;
+            println!("{}", vendor::manifest(Path::new(&root))?);
+            Ok(0)
+        }
         Some("patch") => {
             let target = args
                 .next()

@@ -24,13 +24,13 @@
 
 set -uo pipefail
 
-EXCLUDES=()
+INPUTS=("$@")
 ROOTS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --exclude-file)
       [[ $# -ge 2 ]] || { echo "check-residual-branding: --exclude-file needs a path" >&2; exit 2; }
-      EXCLUDES+=("$2"); shift 2 ;;
+      shift 2 ;;
     -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) ROOTS+=("$1"); shift ;;
   esac
@@ -40,57 +40,17 @@ for r in "${ROOTS[@]}"; do
   [[ -e "$r" ]] || { echo "check-residual-branding: $r does not exist" >&2; exit 2; }
 done
 
-# -I skips binaries (tunnel executable, .node addons — embedded linker strings).
-# Text bundles are always scanned (-a), because -I alone is not a text test: esbuild
-# emits a raw NUL inside a regex character class (dist/extension.js has one at ~2.5 MB),
-# so GNU grep (Linux) skipped the whole bundle and BSD grep (macOS) only scanned it
-# because its NUL sniff stops early. Found while proving #3553 red-before-green.
-TEXT_EXT=(--include='*.js' --include='*.mjs' --include='*.cjs' --include='*.json' --include='*.html' --include='*.css')
-CANDIDATES=$( { grep -rIli "codium" "${ROOTS[@]}" 2>/dev/null; \
-    grep -rlia "${TEXT_EXT[@]}" "codium" "${ROOTS[@]}" 2>/dev/null; } | sort -u \
-  | grep -viE "license|notice|attribution|third.?party|credits" \
-  | grep -vE "/node_modules/|/dist/vendor/|/policies/" || true)
-for x in "${EXCLUDES[@]+"${EXCLUDES[@]}"}"; do
-  CANDIDATES=$(printf '%s\n' "$CANDIDATES" | grep -vxF "$x" || true)
-done
-
-# Context-level triage (token/context-wise, not line-wise — minified bundles
-# are single-line). Benign, never-rendered categories (#355):
-#   - `github.com/VSCodium/sourcemaps/…` sourceMappingURL comments
-#   - `@vscodium/…` npm package ids embedded in bundles
-#   - `"author":{"name":"VSCodium"}` package.json metadata inlined by esbuild
-#   - `i("VSCodium",this.productName…` policy-watcher registration key
-# Known REAL leak, warn-not-fail: the extension-install reload toast says
-# "Please reload VSCodium…" (upstream hardcode; needs a fork patch — tracked
-# in #356, ships in v0.1.16 already, non-blocking for worker/extension work).
-# Anything else is a NEW leak → hard fail.
-KNOWN_TOAST="reload VSCodium to enable"
-HITS=""
-KNOWN_HITS=""
-while IFS= read -r f; do
-  [[ -z "$f" ]] && continue
-  CTX=$(grep -oai ".\{0,50\}codium.\{0,50\}" "$f" 2>/dev/null | tr -d '\000' \
-    | grep -vi "sourcemaps" \
-    | grep -vi "@vscodium/" \
-    | grep -viF '"author":{"name":"VSCodium"}' \
-    | grep -viF 'VSCodium",this.productName' || true)
-  [[ -z "$CTX" ]] && continue
-  if printf '%s' "$CTX" | grep -qviF "$KNOWN_TOAST"; then
-    HITS+="$f"$'\n'
-    # Show the offending context so the fix needs no second run.
-    printf '%s\n' "$CTX" | grep -viF "$KNOWN_TOAST" | head -3 | sed "s|^|      $f: …|; s|$|…|"
-  else
-    KNOWN_HITS+="$f"$'\n'
-  fi
-done <<< "$CANDIDATES"
-
-if [[ -n "$KNOWN_HITS" ]]; then
-  echo "  ! Known reload-toast leak ('Please ${KNOWN_TOAST}…', #356) in:"
-  printf '%s' "$KNOWN_HITS" | sed 's/^/      /'
+# A clean CI checkout has Node 22. Use the installed Rust scanner only
+# when it covers the current rules and source. Never retry a failed scan.
+crate="$(cd "$(dirname "${BASH_SOURCE[0]}")/studio-build-health" && pwd -P)" || exit 2
+binary="$crate/target/release/studio-build-health"
+if [[ -f "$binary" && -x "$binary" && ! -L "$binary" && ! -L "$crate/target" && ! -L "$crate/target/release" ]]; then
+  for src in src/main.rs src/branding.rs branding.json Cargo.toml Cargo.lock; do
+    if [[ ! -f "$crate/$src" || -L "$crate/$src" || ! "$binary" -nt "$crate/$src" ]]; then
+      binary=""
+      break
+    fi
+  done
+  if [[ -n "$binary" ]]; then exec "$binary" branding "${INPUTS[@]}"; fi
 fi
-if [[ -n "$HITS" ]]; then
-  echo "  Residual 'codium' found in:"
-  printf '%s' "$HITS" | sed 's/^/      /'
-  exit 1
-fi
-exit 0
+exec node "$crate/branding.mjs" "${INPUTS[@]}"
