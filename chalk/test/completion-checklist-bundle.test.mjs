@@ -74,6 +74,36 @@ t('the served live-follow snippet binds the name helper (wrapper present)', () =
   assert.ok(liveSnippet.includes('))((f)=>f)('), 'the wrapper is applied before the call arguments');
 });
 
+// Execution check (#5042 review N1): run the served client body with a proxy window/document and no bundler helper in
+// scope. The client's catch blocks swallow every error by design, so the only observable signal is how far it gets: the
+// page reads it makes, in order. Head reaches its last setup read (window.EventSource.prototype); the unwrapped form stops
+// at its first __name call, before any DOM read. A wrong helper that throws (returns undefined) stops early as well.
+const liveBody = liveSnippet.slice('<script>'.length, -'</script>'.length);
+const pageReads = [];
+const pageProxy = (name) => new Proxy(function () {}, {
+  get: (_target, key) => {
+    if (typeof key === 'symbol') return undefined;
+    pageReads.push(name + '.' + key);
+    return pageProxy(name + '.' + key);
+  },
+  apply: () => pageProxy(name + '()'),
+});
+let liveTopError = null;
+try {
+  vm.runInNewContext(liveBody, {
+    window: pageProxy('window'),
+    document: pageProxy('document'),
+    localStorage: pageProxy('localStorage'),
+    sessionStorage: pageProxy('sessionStorage'),
+  }, { timeout: 5000 });
+} catch (e) { liveTopError = e.message; }
+
+t('the served live-follow client runs in a page-like context past its helper definitions', () => {
+  assert.equal(liveTopError, null, 'the client body must not throw at top level');
+  assert.ok(pageReads.includes('window.Element.prototype'), 'the client reads the DOM prototypes after its helper definitions');
+  assert.ok(pageReads.includes('window.EventSource.prototype'), 'the client reaches its last setup read (no silent stop in the catch)');
+});
+
 if (failed > 0) {
   console.log(`\n${failed} failed`);
   process.exit(1);
