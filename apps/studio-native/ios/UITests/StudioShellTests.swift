@@ -1032,6 +1032,21 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertFalse(card.exists)
         XCTAssertTrue(bubble.exists)
     }
+    // TC-0790
+    @MainActor func testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne() throws {
+        let app = launch("inline-question")
+        tapComposerTargetOnce("linkDesktop", app: app)
+        let timeline = app.scrollViews["conversationTimeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(timeline.staticTexts["sharedReply"].waitForExistence(timeout: 10))
+        // A card is open in another conversation (B); this screen shows conversation A.
+        enabled(app.buttons["questionFixtureArriveElsewhere"]); app.buttons["questionFixtureArriveElsewhere"].tap()
+        XCTAssertFalse(timeline.otherElements["conversation-server-card"].exists, "B's card must not be drawn in A.")
+        let entry = app.buttons["accountQuestionsEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10), "Tapping 도착한 질문 must open the question list sheet.")
+        XCTAssertFalse(timeline.otherElements["conversation-server-card"].exists)
+    }
     // TC-0490
     @MainActor func testEditLastMessageReplacesTurnBeforeNewReplyArrives() throws {
         let app = launch("edit-message")

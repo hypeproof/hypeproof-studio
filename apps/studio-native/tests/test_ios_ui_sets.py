@@ -262,6 +262,7 @@ class JourneyNames(unittest.TestCase):
               'TC-0527': 'testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID',
               'TC-0528': 'testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch',
               'TC-0571': 'testInlineQuestionCardInConversation',
+              'TC-0790': 'testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne',
               'TC-0106': 'testEightyMessageWindowFollowsNewTailWithoutInterruptingReading',
               'TC-0107': 'testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable',
               'TC-0108': 'testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace',
