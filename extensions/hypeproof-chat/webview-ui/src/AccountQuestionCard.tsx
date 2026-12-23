@@ -3,11 +3,13 @@ import type { QuestionView } from '../../src/accountCards';
 import type { StartRequest } from '../../src/startPageProtocol';
 
 /** Render a server question as text. This component cannot approve GitHub changes. */
-export function AccountQuestionCard({view, post}: {view: QuestionView; post: (message: StartRequest) => void}) {
+export function AccountQuestionCard({view, post, onDraft}: {view: QuestionView; post: (message: StartRequest) => void; /** Tells the page whether the box holds text the person has not sent. */ onDraft?: (unsent: boolean) => void}) {
   const card = view.card;
   const [choice,setChoice] = useState<string>();
   const [text,setText] = useState(card?.text?.value ?? '');
   const shown = useRef<string>();
+  const unsent = !!card?.text && text.trim() !== '' && text.trim() !== (card.text.value ?? '').trim();
+  useEffect(() => { onDraft?.(unsent); return () => onDraft?.(false); }, [unsent, onDraft]);
   useEffect(() => {
     if (!card || !view.binding || view.busy || document.visibilityState === 'hidden') return;
     if (shown.current === view.binding) return;
