@@ -318,6 +318,8 @@ interface Props {
   onStopDelegations?: (streamId:string)=>void;
   progressSince?: number;
   progressApprovalPending?: boolean;
+  /** #4810 — the runtime download question is open. */
+  downloadPending?: boolean;
   /** REQ-STUDIO-COACH-RUN-STATE: how this view's last turn ended (App's lastOutcome); absent = none yet. */
   lastOutcome?: import("../../src/taskRunState").TaskTurnOutcome;
   /** REQ-STUDIO-COACH-RUN-STATE: the product test run (내 제품 테스트) is running. */
@@ -2471,7 +2473,7 @@ export function ChatPanel(props: Props) {
         {streaming && props.progressSince !== undefined && <PanelBoundary key={props.runningStreamId ?? "active-turn"} panel="long-step"><LongStepHintLine
           since={props.progressSince}
           step={longStep?.step ?? null}
-          turn={{ streaming, stalled: !!error, approvalPending: !!props.progressApprovalPending }}
+          turn={{ streaming, stalled: !!error, approvalPending: !!props.progressApprovalPending, downloadPending: !!props.downloadPending }}
           onStop={() => { restoreQueuedToDraft(); props.onCancel(); }}
           onAnnounce={setLongStepAnnouncement}
         /></PanelBoundary>}
@@ -3317,7 +3319,7 @@ function WorldStrip({
 /** One quiet-period hint; event receipts reset since, timer ticks never change announcements.
  * The existing response live region speaks phase changes and the learner Stop path is reused.
  */
-function LongStepHintLine({ since, step, turn, onStop, onAnnounce }: { since: number; step: string | null; turn: { streaming: boolean; stalled: boolean; approvalPending: boolean }; onStop: () => void; onAnnounce: (text: string) => void }) {
+function LongStepHintLine({ since, step, turn, onStop, onAnnounce }: { since: number; step: string | null; turn: { streaming: boolean; stalled: boolean; approvalPending: boolean; downloadPending?: boolean }; onStop: () => void; onAnnounce: (text: string) => void }) {
   const [, setTick] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setTick((n) => n + 1), 1000);

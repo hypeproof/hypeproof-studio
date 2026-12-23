@@ -23,6 +23,7 @@ import { ClassroomHelpHost } from './classroomHelpHost';
 import { ClassroomOpsHost } from './classroomOpsHost';
 import { prepareWorkspaceDirectory } from './workspacePreparation';
 import { createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, type StudioFolder } from './studioFolderTrust';
+import { recordSecurityQuestion } from './downloadQuestion';
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
@@ -499,7 +500,11 @@ export async function activate(context: vscode.ExtensionContext) {
       if (returnedOrder) { await startPage.purchaseReturned(returnedOrder); return; }
       if (!accounts) return;
       // Web-to-app sign-in handoff: the Lab invite done page's "Studio 열기". Exact shape only.
-      if (await openAccountHandoff(accounts, uri)) return;
+      if (await openAccountHandoff(accounts, uri)) {
+        // #4810 — the app's question to open this link came before it; counted up to the first reply.
+        await recordSecurityQuestion(context.globalState, { kind: 'uri-open' });
+        return;
+      }
       if (uri.scheme !== vscode.env.uriScheme || uri.authority !== 'hypeproof.hypeproof-chat' || uri.path !== '/account-return' || uri.fragment) return;
       const query = new URLSearchParams(uri.query);
       if ([...query.keys()].some(key => key !== 'state' && key !== 'windowId') || query.getAll('state').length !== 1) return;
