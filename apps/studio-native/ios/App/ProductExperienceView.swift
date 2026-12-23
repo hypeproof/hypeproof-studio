@@ -7,13 +7,13 @@ import SwiftUI
 @MainActor final class TendenciesPresentation: ObservableObject {
     @Published var state = TendenciesController.View()
     var controller: TendenciesController?
-    /// True until the sheet's opening read has started. `.task` can run again while the sheet stays open (the
-    /// NavigationStack is rebuilt by a parent change), so the opening read is claimed once per presentation and
-    /// handed back when the sheet is dismissed.
-    var openingReadPending = true
-    func claimOpeningRead() -> Bool { guard openingReadPending else { return false }; openingReadPending = false; return true }
 }
 /// 설정 > Studio가 배운 나의 대화 방식. Codes and numbers only; nothing a person wrote is shown, stored or logged here.
+/// The view never reads on its own (#4851). Its reads come only from member actions: choosing this entry in 설정
+/// (`SharedConversationView.finishSettingsDismissal`) and 다시 불러오기. The opening read used to be a `.task` on this
+/// NavigationStack, so it ran on every attach of the sheet's root by SwiftUI, not on the member's choice; in nightly
+/// 49659202758 it ran again at 20.9 s while the sheet stayed on screen, the member had not dismissed it and
+/// `showTendencies` (written true only by that settings choice) had not changed, and the reload swallowed a correction.
 struct TendenciesView: View {
     @ObservedObject var model: TendenciesPresentation
     @Environment(\.dismiss) private var dismiss
@@ -48,7 +48,6 @@ struct TendenciesView: View {
                 .confirmationDialog("배운 것을 모두 지울까요?", isPresented: $confirmDelete, titleVisibility: .visible) {
                     Button("모두 지우기", role: .destructive) { Task { await model.controller?.deleteAll() } }.accessibilityIdentifier("tendencyConfirmDelete")
                 } message: { Text("Studio가 배운 답 길이, 말투, 질문 비율이 지워지고 되돌릴 수 없어요.") }
-                .task { if model.claimOpeningRead() { await model.controller?.refresh() } }
         }
     }
 }
