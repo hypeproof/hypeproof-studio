@@ -1851,6 +1851,23 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   color: var(--hp-text-primary-default); background: transparent;
   border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3);
 }
+/* #2149 — the lesson panel's 이 단계를 마쳤어요 (also as the submitted 마쳤다고 표시함) and 기준 저장 on light host themes. On a light
+   host the text role could fall back to the light ink on a light surface (1.0:1). These buttons become Paper chips: the fixed
+   Paper ink on the fixed Paper fill (both existing tokens, no host colour, so each always reads on its own fill). The rules
+   out-rank the shared quiet hover/pressed on purpose; hover and pressed lay the own-foreground layer over the fill, as an
+   image. Only the enabled 기준 저장: the form's disabled 처음으로 keeps its muted look. Dark and forced colours are untouched. */
+body.vscode-light .hp-cta-quiet.hps-lesson-done, body.vscode-high-contrast-light .hp-cta-quiet.hps-lesson-done,
+body.vscode-light [data-surface="criterion_form"] .hp-cta-quiet[type="submit"]:not(:disabled), body.vscode-high-contrast-light [data-surface="criterion_form"] .hp-cta-quiet[type="submit"]:not(:disabled) {
+  color: var(--hp-text-paper-default); background-color: var(--hp-bg-paper-default);
+}
+body.vscode-light .hp-cta-quiet.hps-lesson-done:hover:not(:disabled), body.vscode-high-contrast-light .hp-cta-quiet.hps-lesson-done:hover:not(:disabled),
+body.vscode-light [data-surface="criterion_form"] .hp-cta-quiet[type="submit"]:hover:not(:disabled), body.vscode-high-contrast-light [data-surface="criterion_form"] .hp-cta-quiet[type="submit"]:hover:not(:disabled) {
+  background-image: linear-gradient(var(--hp-bg-layer-hover), var(--hp-bg-layer-hover));
+}
+body.vscode-light .hp-cta-quiet.hps-lesson-done:active:not(:disabled), body.vscode-high-contrast-light .hp-cta-quiet.hps-lesson-done:active:not(:disabled),
+body.vscode-light [data-surface="criterion_form"] .hp-cta-quiet[type="submit"]:active:not(:disabled), body.vscode-high-contrast-light [data-surface="criterion_form"] .hp-cta-quiet[type="submit"]:active:not(:disabled) {
+  background-image: linear-gradient(var(--hp-bg-layer-pressed), var(--hp-bg-layer-pressed));
+}
 .hp-mission-acceptance { margin: 0 0 var(--ds-c-studio-styles-space-2); font-size: var(--ds-c-studio-styles-type-9); color: var(--hp-text-primary-default); overflow-wrap: anywhere; }
 .hp-mission-completion { margin: 0 0 var(--ds-c-studio-styles-space-2); padding: 0; list-style: none; font-size: var(--ds-c-studio-styles-type-9); }
 .hp-mission-completion li { display: flex; gap: var(--ds-c-studio-styles-space-15); align-items: baseline; margin: var(--ds-c-studio-styles-space-11) 0; overflow-wrap: anywhere; }
