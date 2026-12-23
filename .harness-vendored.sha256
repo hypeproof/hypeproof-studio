@@ -28,7 +28,7 @@ f62f4e0e1102472b72ff59a2bb406120ecd85f74adfe0dde10027bf1159c1284	.claude/skills/
 803da3ccb66ff779c2df9297f899789b4073000316612f82c5c0b6690b474585	.claude/skills/hype-loop/references/pr-loop-gates.md	skills/hype-loop/references/pr-loop-gates.md
 abde72aaaca4b28fc62feb83d0a44952556b1cc6908ffd219d6e6281806f4615	.claude/skills/hype-loop/scripts/affected_tests.py	skills/hype-loop/scripts/affected_tests.py
 c765c4950b3e0242e4da0dcaea0bb5813873266a4731f7a9fe1b5205958173ce	.claude/skills/hype-loop/scripts/keep_both.py	skills/hype-loop/scripts/keep_both.py
-1b8e74920762c8684ad0ba30b3ca3884461ff0303e95bab95a1afbae6a99e402	.claude/skills/hype-loop/scripts/loopctl.py	skills/hype-loop/scripts/loopctl.py
+2d190f7219da7f843214942b78d13721a5f0fda7982d629b853a6891ed01e292	.claude/skills/hype-loop/scripts/loopctl.py	skills/hype-loop/scripts/loopctl.py
 54e599752efae35dbd32fc6dcbc2147c307e4f213faae1079a8576b3771092fe	.claude/skills/hype-loop/scripts/merge_when_green.py	skills/hype-loop/scripts/merge_when_green.py
 fb41bbaf7f5a4559eddf6212b6b1de527938835dcd7a115ab700a3cc2462e520	.claude/skills/hype-loop/scripts/preflight.py	skills/hype-loop/scripts/preflight.py
 0b88a7b0c6201bc0a466609d5c675555141187b5d87404bc3aede2fc5b73965e	.claude/skills/hype-loop/scripts/reprepare.py	skills/hype-loop/scripts/reprepare.py
@@ -78,7 +78,7 @@ f1192cdfeda4b2ebaa3d89370afb01640fabef5d62709fd1ab4b60192c49f986	docs/HYPE-PR.ko
 89e969e4d8402f442cf836334e7c37a68acc6ed911d89bfaded0b3938fe1a9f6	docs/WINDOWS-DEVELOPMENT.ko.md	docs/WINDOWS-DEVELOPMENT.ko.md
 1403dfdc1363824aca42aae492af5190065dabf45df1c7e2966001a37e29acc3	docs/WORK-DISCOVERY.ko.md	docs/WORK-DISCOVERY.ko.md
 126853dc59c081b763fc2b69ecd9052fe3c268caabaa02afcdb2164216720e64	policy/merge-tiers.yaml	policy/merge-tiers.yaml
-5ddd484729aa564ee18c7d3c4c188e762a6c1de5e34b8925c1eb31d03e58f1c5	scripts/docs-harness/check.py	scripts/docs-harness/check.py
+869a991f204beade61c9e1cfb8df78cdfb8cf462ed4f49de87a55d5cc0c114e7	scripts/docs-harness/check.py	scripts/docs-harness/check.py
 06db967836ff0b4628e5fe8b84c78d8c0647608eebfe33decddd708d852f7a3b	scripts/hype-pr/body_contract.py	scripts/hype-pr/body_contract.py
 cc5162390a111643ee362bb86d151d1b98433c63a37f8552dda6980a712168d1	scripts/hype-pr/install.py	scripts/hype-pr/install.py
 cc80f681b203eb8715f363ec51c38984d13db9cf942d0247913101bb7335c022	scripts/hype-pr/issue_guard.py	scripts/hype-pr/issue_guard.py
