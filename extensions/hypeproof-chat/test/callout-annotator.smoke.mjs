@@ -92,10 +92,26 @@ try {
       writeFileSync(`${evidence}/chat-attached-${dark ? "dark" : "light"}.png`, Buffer.from(shot.data, "base64"));
       if (!dark) writeFileSync(`${evidence}/composited-attached.png`, Buffer.from((await b.evaluate(`document.querySelector('.hps-attachment img').getAttribute('src')`)).split(",")[1], "base64"));
     }
+    const attachmentId = await b.evaluate(`document.querySelector('.hps-attachment')?.getAttribute('data-attachment-id') ?? ''`);
+    assert.ok(attachmentId, "annotated attachment keeps a stable id");
     await b.evaluate(`document.querySelector('.hps-attachment-remove').click()`);
     await settle();
     const draft3 = await b.evaluate(`document.querySelector('.hps-input textarea')?.value ?? ''`);
     assert.doesNotMatch(draft3, /첨부한 스크린샷의 번호 표시대로/);
+    await b.evaluate(`[...document.querySelectorAll('[data-testid="undo-toast"] button')].find(b=>b.textContent==='되돌리기').click()`);
+    await settle();
+    assert.equal(await b.evaluate(`document.querySelector('.hps-attachment')?.getAttribute('data-attachment-id') ?? ''`), attachmentId);
+    const draft4 = await b.evaluate(`document.querySelector('.hps-input textarea')?.value ?? ''`);
+    assert.match(draft4, /버튼을 더 선명하게/);
+    await b.evaluate(`document.querySelector('.hps-attachment-mark').click()`);
+    await settle();
+    await new Promise(r => setTimeout(r, 200));
+    const box3 = await b.evaluate(`(()=>{const c=document.querySelector('[data-testid=callout-annotator] canvas');const r=c.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`);
+    await b.send("Input.dispatchMouseEvent", { type: "mousePressed", x: box3.x + box3.w * 0.4, y: box3.y + box3.h * 0.4, button: "left", buttons: 1, clickCount: 2 });
+    await b.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box3.x + box3.w * 0.4, y: box3.y + box3.h * 0.4, button: "left", buttons: 0, clickCount: 2 });
+    await settle();
+    const restored = await b.evaluate(`document.querySelector('[aria-label="수정 요청"]')?.value ?? ''`);
+    assert.equal(restored, "버튼을 더 선명하게");
   }
   for (const width of [380, 480, 720]) {
     const vars = Object.entries(THEMES["Light+"]).filter(([k, v]) => typeof v === "string" && !["kind", "file"].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll(".", "-")}:${v}`).join(";");
