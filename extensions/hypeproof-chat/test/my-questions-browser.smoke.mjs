@@ -64,7 +64,14 @@ try {
     assert.equal(await browser.evaluate(`document.querySelectorAll('.hps-myq-toggle').length`), 0, `${tag}: three prompts draw no 내 질문 button`);
 
     await browser.evaluate(`mount(${JSON.stringify(config)},${JSON.stringify(conversation(14))},${JSON.stringify(frame)})`); await delay(150);
-    const b = await browser.evaluate(`(()=>{const t=document.querySelector('.hps-myq-toggle');if(!t)return null;const r=t.getBoundingClientRect();return {text:t.textContent,w:r.width,h:r.height,font:parseFloat(getComputedStyle(t).fontSize),header:!!t.closest(${JSON.stringify(seat === 'personal' ? '.tw-heading' : 'header.hps-header')}),inView:r.left>=0&&r.right<=innerWidth,expanded:t.getAttribute('aria-expanded')}})()`);
+    if (seat === 'personal' && width < 900) {
+      // Under 900px the compact task header shows only the title, the status and the overflow menu: 내 질문 is not drawn
+      // there. The same chat widened to 900px puts it back, and every check below runs on that header.
+      const compact = await browser.evaluate(`(()=>{const t=document.querySelector('.hps-myq-toggle');const h=document.querySelector('.tw-heading');return {exists:!!t,inHeader:!!t?.closest('.tw-heading'),drawn:!!t&&t.getBoundingClientRect().width>0,text:h.innerText.includes('내 질문'),title:h.querySelector('.tw-title-button').getBoundingClientRect().width>0,menu:h.querySelector('.tw-chat-menu-toggle').getBoundingClientRect().width>0}})()`);
+      assert.deepEqual(compact, { exists: true, inHeader: true, drawn: false, text: false, title: true, menu: true }, `${tag}: the compact header leaves 내 질문 out`);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 1400, deviceScaleFactor: 1, mobile: false }); await delay(150);
+    }
+    const b =await browser.evaluate(`(()=>{const t=document.querySelector('.hps-myq-toggle');if(!t)return null;const r=t.getBoundingClientRect();return {text:t.textContent,w:r.width,h:r.height,font:parseFloat(getComputedStyle(t).fontSize),header:!!t.closest(${JSON.stringify(seat === 'personal' ? '.tw-heading' : 'header.hps-header')}),inView:r.left>=0&&r.right<=innerWidth,expanded:t.getAttribute('aria-expanded')}})()`);
     assert.ok(b, `${tag}: the button exists from 4 prompts`);
     assert.equal(b.text, '내 질문'); assert.equal(b.expanded, 'false');
     assert.ok(b.header, `${tag}: the button sits in the task header`);
@@ -151,11 +158,18 @@ try {
     cases++;
   }
   // CGP-CHAT-D-028: short windows (the 1280x720 layout floor and a 480px-tall pane) still show the whole popover.
-  for (const [seat, width, height] of [['personal', 1280, 720], ['classroom', 1280, 720], ['personal', 800, 480], ['classroom', 800, 480]]) {
+  for (const [seat, loadWidth, height] of [['personal', 1280, 720], ['classroom', 1280, 720], ['personal', 800, 480], ['classroom', 800, 480]]) {
+    let width = loadWidth;
     const { config, view: frame } = seats[seat];
     await browser.load(`<html lang="ko"><style>${css}</style><style>html,body,#root{height:100%}</style><body class="vscode-dark" style="margin:0"><div id="root"></div><script>window.acquireVsCodeApi=()=>({postMessage:()=>{},getState:()=>({}),setState:()=>{}});</script><script>${js}</script></body></html>`, { width, height });
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     await browser.evaluate(`mount(${JSON.stringify(config)},${JSON.stringify(conversation(14))},${JSON.stringify(frame)})`); await delay();
+    if (seat === 'personal' && width < 900) {
+      // The compact task header (<900px) leaves 내 질문 out; the same short window widened to 900px shows it again.
+      assert.equal(await browser.evaluate(`document.querySelector('.hps-myq-toggle').getBoundingClientRect().width`), 0, `${seat} ${width}x${height}: no 내 질문 in the compact header`);
+      width = 900;
+      await browser.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await delay(150);
+    }
     await click('.hps-myq-toggle');
     const s = await browser.evaluate(`(()=>{const pr=document.querySelector('.hps-myq-panel').getBoundingClientRect(),list=document.querySelector('.hps-myq-list'),rows=[...list.querySelectorAll('.hps-myq-item')];
       return {bottom:pr.bottom,innerHeight,visible:list.clientHeight,rowH:rows[0].getBoundingClientRect().height,scrolls:list.scrollHeight>list.clientHeight}})()`);

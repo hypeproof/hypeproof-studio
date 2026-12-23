@@ -528,9 +528,10 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
     let previousWidth = window.innerWidth;
     const resize = () => {
       const width = window.innerWidth;
-      const crossing = previousWidth >= 900 && width < 900;
+      // Narrowing across 900px folds the list by itself, and so does narrowing across 700px: a list opened as a side
+      // column never turns into the phone-width dialog on its own. Focus inside it moves to the toggle that reopens it.
+      const crossing = (previousWidth >= 900 && width < 900) || (previousWidth > 700 && width <= 700);
       const focused = document.activeElement;
-      // Narrowing across 900px folds the list by itself; focus inside it moves to the toggle that reopens it.
       if (crossing) setRailOpen(false);
       if ((crossing && (rail.current?.contains(focused) || focused === rail.current || focused?.classList.contains('tw-splitter-rail'))) ||
           (width <= 700 && focused?.classList.contains('tw-splitter-rail'))) railToggle.current?.focus();
@@ -709,8 +710,6 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
     if (citation && trigger) previewSource(citation, trigger);
   };
 
-  const sourcesButton = <button ref={sourceToggle} className="tw-quiet tw-sources-toggle" disabled={!!readTask} aria-expanded={sourcesOpen} aria-controls="task-sources" onClick={toggleSources}>자료{sources.length ? ` ${sources.length}` : ''}</button>;
-
   return <CitationPreviewContext.Provider value={{ previewSource, openSource, preview: sourcesOpen && tab === 'sources' && previewSourceValue && preview ? { url: preview.url, messageId: preview.messageId } : null, previewMemory, memory: sourcesOpen && tab === 'memory' && memoryAnswer ? { messageId: memoryAnswer.messageId } : null }}><div ref={workspaceEl} className="tw-workspace" style={{ '--tw-rail-width': sizes.rail ? `${sizes.rail}px` : undefined, '--tw-source-width': sizes.sources ? `${sizes.sources}px` : undefined, gridTemplateColumns: !railShown || viewport <= 700 ? (sourcesOpen && viewport > 1050 ? 'minmax(0, 1fr) var(--tw-source-width)' : 'minmax(0, 1fr)') : undefined } as CSSProperties} data-sources-open={sourcesOpen} data-rail-open={railShown} data-compact-header={compactHeader} onKeyDown={event => {
     // D019: a local current-conversation shortcut, never a claim to navigate native approvals.
     if (event.code === 'KeyJ' && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.repeat && !event.defaultPrevented && !imeComposing(event) && !(event.target as HTMLElement).closest?.('dialog[open], [aria-modal="true"]')) {
@@ -728,28 +727,21 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       closeSources(undefined, panelOwnsFocus);
     }
   }}>
-    {/* The workspace owns the 900px breakpoint. The rail toggle and 자료 sit in their own row above the heading, so under
-        900px the heading carries only the title, one status dot and the overflow menu (plus a trial seat's remaining count
-        or a class seat's activity kind). The doubled .tw-heading raises specificity over the narrow-width heading rules. */}
+    {/* The workspace owns the 900px breakpoint. The rail toggle sits in its own row above the heading. Under 900px the
+        heading keeps the title, the one run-state indicator (its 20px icon and whole words), the overflow menu and the
+        자료 panel toggle, plus a trial seat's remaining count or a class seat's activity kind; every other header item
+        (learner seat label, memory line, restricted note, 내 질문, activity name) is hidden. The doubled .tw-heading
+        raises specificity over the narrow-width heading rules. */}
     <style>{`
       .tw-workspace .tw-navigation { display: flex; align-items: center; gap: var(--hp-space-2); padding-inline: var(--hp-space-4); }
       .tw-workspace .tw-navigation .tw-rail-toggle { display: inline-flex; align-items: center; justify-content: center; }
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading { flex-wrap: nowrap; gap: var(--hp-space-2); padding-block: 0; }
-      .tw-workspace[data-compact-header="true"] .tw-heading h1 { flex: 1 1 0; min-width: 0; }
       .tw-workspace[data-compact-header="true"] .tw-heading .tw-title-button > span,
       .tw-workspace[data-compact-header="true"] .tw-heading .tw-run-note { display: none; }
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-header > :not(.hps-run-state):not(.tw-chat-menu):not(.hps-trial-left):not(.hps-activity-now--classroom) { display: none; }
+      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-header > :not(.hps-run-state):not(.tw-chat-menu):not(.hps-trial-left):not(.hps-activity-now[data-activity-kind="classroom"]) { display: none; }
       .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-trial-until,
       .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-activity-name { display: none; }
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-trial-left { flex: 0 0 auto; min-width: max-content; margin: 0; }
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-activity-now--classroom { position: static; clip-path: none; width: auto; height: auto; margin: 0; flex: 0 0 auto; min-width: max-content; }
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .tw-chat-menu { flex: 0 0 auto; }
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-run-state { display: inline-flex; position: static; inset: auto; flex: 0 0 8px; width: 8px; min-width: 8px; height: 8px; padding: 0; margin: 0; order: 0; }
-      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-run-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
-      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state[data-run-state="approval"] { color: var(--hp-text-accent-default); }
-      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state[data-run-state="error"] { color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
-      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state > svg { display: none; }
-      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-trial-left { flex: 0 0 auto; min-width: max-content; }
+      .tw-workspace[data-compact-header="true"] .tw-heading.tw-heading .hps-activity-now[data-activity-kind="classroom"] { position: static; clip-path: none; width: auto; height: auto; margin: 0; flex: 0 0 auto; min-width: max-content; }
     `}</style>
     <a className="tw-skip" href="#task-conversation" data-hp-tooltip="대화로 바로 가기 (Alt+Shift+J 또는 Enter)" aria-keyshortcuts="Alt+Shift+J" onClick={event => { event.preventDefault(); (readView.current ?? conversation.current)?.focus(); }}>대화로 바로 가기</a>
     <nav id="task-rail" ref={rail} className="tw-rail" style={{ display: railShown ? undefined : 'none' }} aria-label="내 작업" role={railDialog ? 'dialog' : undefined} aria-modal={railDialog || undefined} tabIndex={-1}>
@@ -857,7 +849,6 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       {/* The rail toggle lives outside the heading at every width, so the heading holds only its own items. */}
       <div className="tw-navigation" style={{ paddingInlineStart: railShown && viewport > 700 ? 'calc(var(--hp-control-min) + var(--hp-space-4))' : undefined }} role="group" aria-label="작업 공간 탐색">
         <button ref={railToggle} className="tw-rail-toggle tw-quiet" aria-label={railShown ? '작업 목록 닫기' : '작업 목록 열기'} aria-controls="task-rail" aria-expanded={railShown} onClick={() => { if (compactHeader) setRailOpen(!railOpen); else setRailCollapsed(!railCollapsed); setSourcesOpen(false); }}><ChatIcon kind="menu" size={20} /></button>
-        {compactHeader && sourcesButton}
       </div>
       {/* CGP-KNOW-R-029 (DES-KNOW-47) — always across the top while the temporary task is open. It promises only what this
           computer does (no record here, chat only) and says the request still goes to the Service. */}
@@ -885,7 +876,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
             ? <><IntentChip chip={TASK_RUN_CHIPS.approval} status="approval" className="tw-run-chip" /><span className="tw-run-help">입니다. 화면에 뜬 확인 창에서 골라 주세요.</span></>
             : <><IntentChip chip={TASK_RUN_CHIPS.running} status="running" className="tw-run-chip" /><span className="tw-run-help">입니다. 다른 작업의 대화를 읽을 수 있습니다.</span></>)}
         </span>
-        {!compactHeader && sourcesButton}
+        <button ref={sourceToggle} className="tw-quiet tw-sources-toggle" disabled={!!readTask} aria-expanded={sourcesOpen} aria-controls="task-sources" onClick={toggleSources}>자료{sources.length ? ` ${sources.length}` : ''}</button>
       </header>
       {personalMaking?.scope === view.scope && personalMaking.taskId === view.activeTaskId && <div className="tw-making-entry">
         <button type="button" className="tw-quiet" disabled={blocked} data-testid="personal-making-entry" onClick={() => postToHost({ type: 'beginPersonalMaking' })}>만들기로 이어가기</button>

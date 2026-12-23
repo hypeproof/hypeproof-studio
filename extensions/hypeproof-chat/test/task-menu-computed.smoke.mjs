@@ -121,6 +121,9 @@ async function runMatrix(b, extraCss, shots) {
       for (let i = 0; i < 100 && !(await b.evaluate(`!!window.sent && window.sent.some((m) => m.type === 'ready')`).catch(() => false)); i++) await new Promise((r) => setTimeout(r, 100));
       await b.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'config', config: ${JSON.stringify(config(seat))} } }))`);
       for (let i = 0; i < 50 && !(await b.evaluate(`!!document.querySelector('.tw-task-menu-toggle')`)); i++) await new Promise((r) => setTimeout(r, 100));
+      // The list folds under 900px; the rail toggle opens it before the menu is measured.
+      if (width < 900) await b.evaluate(`document.querySelector('.tw-rail-toggle[aria-expanded="false"]')?.click()`);
+      await new Promise((r) => setTimeout(r, 100));
       await b.evaluate(`(() => { document.querySelector('.tw-task-menu-toggle')?.click();
         ${extraCss ? `const s = document.createElement('style'); s.textContent = ${JSON.stringify(extraCss)}; document.head.append(s);` : ''} })()`);
       for (let i = 0; i < 20 && !(await b.evaluate(`!!document.querySelector('.tw-task-menu-panel')`)); i++) await new Promise((r) => setTimeout(r, 50));

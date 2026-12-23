@@ -114,9 +114,9 @@ try {
       await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'none' }, { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
     }
   }
-  // CGP-KNOW-D-005: at 480px and below the run state (band start) and the memory state with its scope (band end) share the
-  // band under the heading. With every run state, the longest words included, the two never overlap, the scope words are
-  // whole on one line each, the memory state stays inside the heading and nothing in it is covered.
+  // CGP-KNOW-D-005, narrowed by I-20261215-7e20d4: at 480px and below a seat with a memory state still has every run
+  // state, the longest words included, whole and uncovered in the heading; the compact header (<900px) no longer draws the
+  // memory state beside it.
   const memoryConfig = { ...seats.personal.config, memoryState: { folder: '.hypeproof/memory/' } };
   let shared = 0;
   for (const dark of [false, true]) for (const width of [320, 360, 390, 420, 450, 480]) {
@@ -126,23 +126,26 @@ try {
       const t = `memory band ${dark ? 'dark' : 'light'} ${width} ${key}`;
       await browser.evaluate(`mount(${JSON.stringify(memoryConfig)},${JSON.stringify(s.messages)},${JSON.stringify(view)},${JSON.stringify(s.extra)})`);
       await waitFor(`document.querySelector('.hps-run-state')?.dataset.runState===${JSON.stringify(key)}&&document.querySelector('.tw-heading .hps-memory-now-state')`, t);
+      // Under 900px the compact task header (I-20261215-7e20d4) shows the title, the one run state and the overflow menu: the
+      // memory state with its scope is not drawn there (it stays in 대화 설정), and the run state keeps its whole words,
+      // inside the heading, with no heading control or title over it.
       const m = await browser.evaluate(`(()=>{const run=document.querySelector('.tw-heading .hps-run-state');const g=document.createRange();g.selectNodeContents(run);const rr=g.getBoundingClientRect();
         const st=document.querySelector('.tw-heading .hps-memory-now-state');const h=document.querySelector('.tw-heading').getBoundingClientRect();
         const parts=[...st.querySelectorAll('.hps-memory-now-on, .hps-memory-now-scope')].flatMap(e=>{const q=document.createRange();q.selectNodeContents(e);return [...q.getClientRects()]}).filter(q=>q.width>0);
-        const hitOk=parts.every(q=>{const hit=document.elementFromPoint((q.left+q.right)/2,(q.top+q.bottom)/2);return !!hit&&st.contains(hit)});
-        const overlap=parts.some(q=>q.left<rr.right-.5&&q.right>rr.left+.5&&q.top<rr.bottom-.5&&q.bottom>rr.top+.5);
-        const scope=st.querySelector('.hps-memory-now-scope');const words=[];for(const node of scope.childNodes){if(node.nodeType!==3)continue;const text=node.textContent;const re=/\\S+/g;let x;while((x=re.exec(text))){const q=document.createRange();q.setStart(node,x.index);q.setEnd(node,x.index+x[0].length);const rs=[...q.getClientRects()].filter(z=>z.width>0);words.push({w:x[0],lines:new Set(rs.map(z=>Math.round(z.top))).size})}}
-        const others=[...document.querySelectorAll('.tw-heading button, .tw-heading h1, .tw-heading .hps-activity-now')].map(e=>e.getBoundingClientRect()).filter(q=>q.width>2&&q.height>2);
-        const covers=parts.some(p=>others.some(q=>p.left<q.right-.5&&p.right>q.left+.5&&p.top<q.bottom-.5&&p.bottom>q.top+.5));
-        return {overlap,covers,hitOk,words,inside:parts.every(q=>q.top>=h.top-.5&&q.bottom<=h.bottom+.5&&q.left>=h.left-.5&&q.right<=h.right+.5),label:run.textContent}})()`);
-      assert.equal(m.overlap, false, `${t}: the run state "${m.label}" and the memory state do not overlap`);
-      assert.equal(m.covers, false, `${t}: no heading control or title overlaps the memory state`);
-      assert.ok(m.inside && m.hitOk, `${t}: the memory state is inside the heading and uncovered ${JSON.stringify(m)}`);
-      assert.deepEqual(m.words.map(w => w.w), ['·', '이', '작업', '공간', '안에서만'], `${t}: scope words`);
-      for (const w of m.words) assert.equal(w.lines, 1, `${t}: scope word "${w.w}" on one line`);
+        const lab=run.querySelector('.hps-run-state-label')??run;
+        const others=[...document.querySelectorAll('.tw-heading button, .tw-heading h1, .tw-heading .hps-activity-now')].filter(e=>!run.contains(e)).map(e=>e.getBoundingClientRect()).filter(q=>q.width>2&&q.height>2);
+        const covers=others.some(q=>rr.left<q.right-.5&&rr.right>q.left+.5&&rr.top<q.bottom-.5&&rr.bottom>q.top+.5);
+        const hit=document.elementFromPoint((rr.left+rr.right)/2,(rr.top+rr.bottom)/2);
+        return {memoryParts:parts.length,memoryText:document.querySelector('.tw-heading').innerText.includes('AI 기억'),covers,hitOk:!!hit&&run.contains(hit),whole:rr.width>0&&lab.scrollWidth<=lab.clientWidth+.5,
+          inside:rr.top>=h.top-.5&&rr.bottom<=h.bottom+.5&&rr.left>=h.left-.5&&rr.right<=h.right+.5,label:run.textContent}})()`);
+      assert.equal(m.memoryParts, 0, `${t}: the compact header draws no memory state ${JSON.stringify(m)}`);
+      assert.equal(m.memoryText, false, `${t}: no memory words in the compact header`);
+      assert.equal(m.label, s.label, `${t}: the run state words`);
+      assert.equal(m.covers, false, `${t}: no heading control or title overlaps the run state "${m.label}" ${JSON.stringify(m)}`);
+      assert.ok(m.whole && m.inside && m.hitOk, `${t}: the run state is whole, inside the heading and uncovered ${JSON.stringify(m)}`);
       shared++;
     }
   }
-  console.log(`PASS coach-run-state-browser memory band: ${shared} width/theme/state cases, run state and memory scope share the narrow band without overlap`);
+  console.log(`PASS coach-run-state-browser memory band: ${shared} width/theme/state cases, the run state stays whole and the compact header draws no memory state`);
   console.log(`PASS coach-run-state-browser: ${cases} seat/theme/width/state cases, one state in the header, 20px icon + words >= 14px, one live region changed in place, visible, static, forced colours`);
 } finally { await browser.close(); }

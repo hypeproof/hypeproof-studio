@@ -73,6 +73,8 @@ try {
     await b.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>window.__posted=[];window.acquireVsCodeApi=()=>({postMessage:(m)=>window.__posted.push(m),getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height: 900, dark, appReady: true });
     await send({ type: 'config', config: configFor(workspaceA, 'activity-a') });
     await send({ type: 'history', messages: [] });
+    // The list folds under 900px; the rail toggle opens it first.
+    if (width < 900) { await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await settle(120); }
     assert.deepEqual(await titles(), allA, 'the rail lists the activity\'s tasks');
     assert.equal(await emptyNote(), null, 'no "not found" line before a search');
     const posted = await b.evaluate(`window.__posted.length`);
@@ -158,6 +160,8 @@ try {
     await typeCommitted(''); await clearField(); await typeCommitted('고양');
     assert.deepEqual(await titles(), ['고양이 페이지']);
     await send({ type: 'config', config: configFor(workspaceB, 'activity-b') });
+    // Under 900px the other activity's workspace starts with its list folded; the rail toggle opens it.
+    if (width < 900 && await b.evaluate(`document.querySelector('.tw-rail-toggle').getAttribute('aria-expanded')==='false'`)) { await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await settle(120); }
     assert.equal(await b.evaluate(`(${field}).value`), '', 'search resets with the activity');
     const shown = await titles();
     assert.deepEqual(shown, ['고양이 퀴즈', '우주 이야기'], 'the other activity\'s full list');

@@ -2088,8 +2088,8 @@ export function ChatPanel(props: Props) {
             kind stays visible; the name yields first on a narrow header (title keeps the full line). */}
         {personalWorkspace && config?.activity && (() => {
           const kind = activityLabel(config.activity.kind, config.activity.pass, undefined, !!config.activity.free);
-          // Under 900px the workspace header keeps only a class seat's kind (this class name) besides title, dot and menu.
-          return <span className={config.activity.kind === "classroom" ? "hps-activity-now hps-activity-now--classroom" : "hps-activity-now"} aria-label="현재 활동" data-hp-tooltip={`${kind} · ${config.activity.name}`}>
+          // Under 900px the workspace header keeps only a class seat's kind (data-activity-kind) besides title, status and menu.
+          return <span className="hps-activity-now" aria-label="현재 활동" data-hp-tooltip={`${kind} · ${config.activity.name}`} data-activity-kind={config.activity.kind}>
             <span className="hps-activity-kind">{kind}</span><span className="hps-activity-name">{` · ${config.activity.name}`}</span>
           </span>;
         })()}

@@ -140,7 +140,10 @@ async function headerGeometry(where, title, { extra = [] } = {}) {
   const g = await b.evaluate(`(()=>{
     const h=document.querySelector('.tw-heading'),title=h.querySelector('.tw-title-button'),menu=h.querySelector('.tw-chat-menu-toggle');
     const visible=e=>{if(!e)return false;const r=e.getBoundingClientRect();for(let n=e;n&&n!==h.parentElement;n=n.parentElement){const s=getComputedStyle(n);if(s.display==='none'||s.visibility==='hidden'||s.clipPath.includes('inset(50%'))return false;}return r.width>0&&r.height>0;};
-    const dots=[...h.querySelectorAll('.hps-run-state')].filter(e=>{if(!visible(e))return false;const s=getComputedStyle(e,'::before'),r=e.getBoundingClientRect();return r.width>0&&s.content!=='none'&&s.borderRadius==='50%'&&s.backgroundColor!=='rgba(0, 0, 0, 0)';});
+    // The status dot is the one run-state indicator: its 20px icon and its whole words (coach-run-state keeps both).
+    const dots=[...h.querySelectorAll('.hps-run-state')].filter(e=>{if(!visible(e))return false;const i=e.querySelector('svg'),l=e.querySelector('.hps-run-state-label')??e;if(!i||!visible(i))return false;const ir=i.getBoundingClientRect();return Math.abs(ir.width-20)<=.5&&Math.abs(ir.height-20)<=.5&&l.scrollWidth<=l.clientWidth+.5&&l.textContent.trim().length>0;});
+    const runLabel=dots[0]?dots[0].textContent.trim():null;
+    const sources=h.querySelector('.tw-sources-toggle');
     const node=[...title.childNodes].find(n=>n.nodeType===3);const range=document.createRange();range.setStart(node,0);range.setEnd(node,Math.min(node.length,8));const prefix=range.getBoundingClientRect();
     let prefixWhole=prefix.width>0&&prefix.height>0;
     for(let n=title;n&&n!==h.parentElement;n=n.parentElement){const s=getComputedStyle(n),r=n.getBoundingClientRect();if(n===title||s.overflowX!=='visible'){const ell=n===title&&title.scrollWidth>title.clientWidth?6:0;prefixWhole=prefixWhole&&prefix.left>=r.left&&prefix.right<=r.right-ell;}}
@@ -151,7 +154,9 @@ async function headerGeometry(where, title, { extra = [] } = {}) {
       for(let e=n.parentElement;e&&e!==h.parentElement;e=e.parentElement){const s=getComputedStyle(e),r=e.getBoundingClientRect();if(e.scrollWidth>e.clientWidth+1&&s.overflowX!=='visible'&&e!==title)clipped=true;if(s.overflowX!=='visible'&&(tr.left<r.left-.5||tr.right>r.right+.5))clipped=true;}
       texts.push({t,clipped,fromTitle:title.contains(n)});}
     const rect=e=>{const r=e.getBoundingClientRect();return {l:r.left,r:r.right,t:r.top,b:r.bottom,w:r.width,h:r.height}};
-    return {text:title.textContent,prefixWhole,title:rect(title),menu:rect(menu),dots:dots.length,dotRects:dots.map(rect),texts,
+    const boxes=[title,menu,...dots,sources,h.querySelector('.hps-trial-left'),h.querySelector('.hps-activity-kind')].filter(e=>e&&visible(e)).map(e=>{const r=e.getBoundingClientRect();return {c:e.className,l:r.left,r:r.right,t:r.top,b:r.bottom}});
+    const overlaps=[];for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){const a=boxes[i],c=boxes[j];if(a.l<c.r-.5&&a.r>c.l+.5&&a.t<c.b-.5&&a.b>c.t+.5)overlaps.push(a.c+' x '+c.c);}
+    return {text:title.textContent,prefixWhole,title:rect(title),menu:rect(menu),dots:dots.length,runLabel,overlaps,texts,
       buttons:[...h.querySelectorAll('button')].filter(visible).map(e=>e.className),
       menuGlyph:visible(menu.querySelector('svg')),
       seat:visible(h.querySelector('[data-testid=learner-seat]')),memory:visible(h.querySelector('[data-testid=memory-state-header]')),restricted:visible(h.querySelector('.hps-folder-restricted')),
@@ -170,7 +175,9 @@ async function headerGeometry(where, title, { extra = [] } = {}) {
   assert.equal(g.overflowPage, false, `${where}: no sideways scroll`);
   assert.ok(g.inside, `${where}: every header item is inside the window`);
   for (const t of g.texts) if (!t.fromTitle) assert.equal(t.clipped, false, `${where}: "${t.t}" is not clipped`);
-  assert.ok(g.title.r <= g.dotRects[0].l + .5 && g.dotRects[0].r <= g.menu.l + .5, `${where}: title, dot and menu do not overlap ${JSON.stringify(g)}`);
+  assert.deepEqual(g.overlaps, [], `${where}: title, status, menu and the other kept items do not overlap ${JSON.stringify(g)}`);
+  // Besides the title only the status words, the 자료 panel toggle and the seat's kept item may carry text.
+  g.others = g.texts.filter(t => !t.fromTitle && t.t !== g.runLabel && !/^자료( \d+)?$/.test(t.t)).map(t => t.t);
   return g;
 }
 const setRun = async (state) => {
@@ -185,8 +192,10 @@ async function test_tc_1261_compact_header_shows_title_one_dot_and_menu_only_at_
     const g = await headerGeometry(`760 ${dark ? 'dark' : 'light'}`, LONG);
     assert.equal(g.trial, false, 'a personal seat shows no remaining count');
     assert.equal(g.activityKind, false, 'a personal seat shows no activity kind');
-    assert.deepEqual(g.texts.map(t => t.t), [LONG], 'the title is the only visible header text');
-    assert.equal(g.buttons.length, 2, `only the title and the overflow control are buttons: ${g.buttons}`);
+    assert.deepEqual(g.others, [], 'no header text besides the title, the status words and 자료');
+    assert.equal(g.runLabel, '준비됨', 'the one status shows its whole words');
+    assert.equal(g.buttons.length, 3, `only the title, the overflow control and the 자료 panel toggle are buttons: ${g.buttons}`);
+    assert.ok(g.buttons.some(c => c.includes('tw-sources-toggle')) && g.buttons.some(c => c.includes('tw-chat-menu-toggle')), `${g.buttons}`);
     await shot(`tc_1261-${dark ? 'dark' : 'light'}-ready`);
     await b.evaluate(`document.querySelector('.tw-chat-menu-toggle').focus()`); await press();
     assert.ok(await b.evaluate(`(()=>{const e=document.querySelector('.tw-chat-menu-panel');return !!e&&e.getBoundingClientRect().width>0&&e.contains(document.activeElement)&&e.innerText.includes('설정')})()`), 'the overflow menu opens and holds the settings');
@@ -235,7 +244,7 @@ async function test_tc_1263_trial_seat_keeps_remaining_requests_and_class_seat_k
   await load(760, { config: seatExtras });
   g = await headerGeometry('760 general seat', LONG);
   assert.equal(g.trial, false); assert.equal(g.activityKind, false);
-  assert.deepEqual(g.texts.map(t => t.t), [LONG]);
+  assert.deepEqual(g.others, [], 'a general seat keeps no seat item');
 }
 try {
   for (const test of [test_tc_1258_toggle_collapses_and_reopens_sidebar_at_1000px, test_tc_1259_collapses_sidebar_under_900px_with_the_899_900_boundary, test_tc_1260_toggle_reopens_sidebar_at_700px_by_mouse_and_keyboard, test_tc_1261_compact_header_shows_title_one_dot_and_menu_only_at_760x900, test_tc_1262_no_visible_header_item_is_truncated_below_8_characters_at_760x900, test_tc_1263_trial_seat_keeps_remaining_requests_and_class_seat_keeps_activity_kind_at_760px]) {
