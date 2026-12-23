@@ -1160,6 +1160,9 @@ final class StudioJourneyTests: XCTestCase {
     // Scenario review:49136:REQ-0745:1
     // Scenario review:49136:TC-0750:1
     // TC-0750
+    // TC-0802
+    // TC-0803
+    // TC-0804
     @MainActor func testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync() throws {
         let app = launch("copy-reply"); signIn(app)
         let original = "첫 줄\n둘째 줄"
@@ -1167,7 +1170,18 @@ final class StudioJourneyTests: XCTestCase {
         tapComposerTargetOnce("sharedSend", app: app)
         let reply = app.staticTexts["sharedReply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 10))
-        let snapshot = try trace(app)
+        // Start the copy only when no sync is still reading: the log must not change for 1.5 seconds. A list
+        // read skipped because one was in flight leaves a SYNC without a read; with the log quiet, that SYNC can
+        // no longer be mistaken for the owner of a list read the copy causes (counted below, one read per SYNC).
+        var snapshot = try trace(app)
+        for _ in 0..<10 {
+            let settle = XCTestExpectation(description: "log quiet"); settle.isInverted = true
+            _ = XCTWaiter.wait(for: [settle], timeout: 1.5)
+            let next = try trace(app)
+            let stable = (next["sync_request_log"] as? [String]) == (snapshot["sync_request_log"] as? [String])
+            snapshot = next
+            if stable { break }
+        }
         let before = try XCTUnwrap(snapshot["paths"] as? [String])
         let logBefore = try XCTUnwrap(snapshot["sync_request_log"] as? [String])
         XCTAssertTrue(logBefore.contains("GET /v1/me/reflection"), "The log must already hold the reads that showed the reply.")
@@ -1199,17 +1213,21 @@ final class StudioJourneyTests: XCTestCase {
         // the long-press or to the visible screen's 4-second automatic sync. A read no sync sent (the copy reading
         // the answer again), a manual sync (the copy calling refresh), and any other request or POST all fail.
         let syncReads: Set<String> = ["GET /v1/me/reflection", "GET /v1/me/conversations"]
-        var owner: [String: (kind: String, index: Int)] = [:]
+        // Each SYNC entry owns at most one answer read and one list read, and a read consumes its own SYNC
+        // entry, so one SYNC cannot cover two reads. The log was quiet before the copy, so SYNC entries from
+        // before it (including one whose list read was skipped) own nothing during the copy.
+        var owners: [String: [String]] = [:]
         var causedByCopy: [String] = []
         for (index, entry) in log.enumerated() {
             let inCopy = index >= logBefore.count
+            if index == logBefore.count { owners = [:] }
             if entry.hasPrefix("SYNC ") {
                 let kind = String(entry.dropFirst(5))
-                for read in syncReads { owner[read] = (kind, index) }
+                for read in syncReads { owners[read, default: []].append(kind) }
                 if inCopy && kind != "automatic" { causedByCopy.append(entry) }
             } else if syncReads.contains(entry) {
-                let sync = owner.removeValue(forKey: entry)
-                if inCopy, sync == nil || (sync!.index >= logBefore.count && sync!.kind != "automatic") {
+                let sync = owners[entry]?.isEmpty == false ? owners[entry]!.removeFirst() : nil
+                if inCopy, sync != "automatic" {
                     causedByCopy.append(entry + " (no automatic sync sent it)")
                 }
             } else if inCopy && entry != "GET /v1/me/cards" {
