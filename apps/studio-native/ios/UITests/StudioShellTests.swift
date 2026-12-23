@@ -3207,6 +3207,8 @@ final class StudioTendenciesTests: XCTestCase {
     }
 
     // REQ-0441
+    // TC-0783
+    // TC-0784
     @MainActor func testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt() throws {
         continueAfterFailure = false
         let app = openTendencies("seeded")
@@ -3214,19 +3216,26 @@ final class StudioTendenciesTests: XCTestCase {
         let length = app.staticTexts["tendencyRow.length"], tone = app.staticTexts["tendencyRow.tone"]
         wait(length); XCTAssertEqual(length.label, "답 길이: 짧게"); XCTAssertEqual(tone.label, "말투: 편하게")
         let lengthEdit = app.segmentedControls["tendencyEdit.length"]; wait(lengthEdit)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
+        XCTAssertTrue(lengthEdit.isEnabled)
         pickSegment(lengthEdit, "길게", app)
         waitLabel(length, "답 길이: 길게")
         wait(app.staticTexts["답 길이를 고쳤어요: 길게"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long"])
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1, "no unprompted reload after the tap")
+        XCTAssertTrue(lengthEdit.isEnabled); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
         let toneEdit = app.segmentedControls["tendencyEdit.tone"]; wait(toneEdit)
+        XCTAssertTrue(toneEdit.isEnabled)
         for _ in 0..<3 where !toneEdit.isHittable { app.swipeUp() }
         pickSegment(toneEdit, "정중하게", app)
         waitLabel(tone, "말투: 정중하게")
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "tone:polite"])
         XCTAssertEqual(length.label, "답 길이: 길게"); XCTAssertEqual(rows(app), 3)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
         // A fresh read from the Service returns the corrected codes.
         app.buttons["다시 불러오기"].tap()
         waitLabel(tone, "말투: 정중하게"); XCTAssertEqual(length.label, "답 길이: 길게")
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 2)
     }
 
     // TC-0482
