@@ -15,7 +15,7 @@ private final class Device: @unchecked Sendable {
 }
 
 private final class Server: @unchecked Sendable {
-    enum Mode { case ok, refuse, offline }
+    enum Mode { case ok, refuse, offline, conflict }
     var mode = Mode.ok
     var sent: [[String: String]] = [], actions: [String] = []
     var waiting: CheckedContinuation<Void, Never>?
@@ -23,7 +23,7 @@ private final class Server: @unchecked Sendable {
     func send(_ key: String, _ action: String, _ body: [String: String]) async throws {
         sent.append(body); actions.append(action)
         if hold { await withCheckedContinuation { waiting = $0 } }
-        switch mode { case .ok: return; case .refuse: throw SyncFailure.invalidResponse; case .offline: throw URLError(.notConnectedToInternet) }
+        switch mode { case .ok: return; case .refuse: throw SyncFailure.invalidResponse; case .offline: throw URLError(.notConnectedToInternet); case .conflict: throw SyncFailure.http(409, "already_answered") }
     }
     func release() { waiting?.resume(); waiting = nil }
 }
@@ -66,6 +66,7 @@ private final class Server: @unchecked Sendable {
         }
     }
 
+    // TC-0791
     func test_tc_0573_server_took_it_and_only_the_device_failed_retry_sends_nothing_and_records_once() async throws {
         let device = Device(), server = Server(); device.failConfirming = 1
         let s = saver(device, server); try open(s)
@@ -81,6 +82,7 @@ private final class Server: @unchecked Sendable {
         XCTAssertEqual(s.view.answers.count, 1)
     }
 
+    // TC-0792
     func test_tc_0574_relaunch_after_each_failure() async throws {
         // The Service did not take it: the card returns with the person's value.
         do {
@@ -107,6 +109,73 @@ private final class Server: @unchecked Sendable {
             let again = saver(device, server); try again.load(); again.reconcile(offered: nil)
             XCTAssertNil(again.view.draft); XCTAssertNil(again.view.error)
             XCTAssertEqual(server.sent.count, 1, "nothing asks or sends it again")
+        }
+        // The retry's confirming write fails again: the error stays, nothing is sent again, the third try records once.
+        do {
+            let device = Device(), server = Server(); device.failConfirming = 2
+            let s = saver(device, server); try open(s, words: "답변 가"); await s.submit(action: "save")
+            await s.retry()
+            assertFailedKeepsCard(s, words: "답변 가")
+            XCTAssertEqual(server.sent.count, 1)
+            await s.retry()
+            XCTAssertEqual(server.sent.count, 1); XCTAssertEqual(s.view.answers.map(\.text), ["작게 해 보기\n답변 가"])
+            XCTAssertNil(s.view.draft); XCTAssertNil(s.view.error)
+            let again = saver(device, server); try again.load(); again.reconcile(offered: nil)
+            XCTAssertEqual(again.view.answers.count, 1); XCTAssertNil(again.view.draft)
+        }
+    }
+
+    // TC-0788
+    func test_tc_0788_a_409_on_retry_after_a_lost_response_means_the_service_has_it() async throws {
+        // The first send's response is lost; the retry gets 409: no error, one bubble, no relaunch, nothing sent again.
+        do {
+            let device = Device(), server = Server(); server.mode = .offline
+            let s = saver(device, server); try open(s)
+            await s.submit(action: "save")
+            assertFailedKeepsCard(s, words: "A")
+            server.mode = .conflict
+            await s.retry()
+            XCTAssertNil(s.view.error); XCTAssertNil(s.view.draft); XCTAssertFalse(s.view.saving)
+            XCTAssertEqual(s.view.answers.map(\.text), ["작게 해 보기\nA"])
+            let sentAfter = server.sent.count
+            await s.retry()
+            XCTAssertEqual(server.sent.count, sentAfter); XCTAssertEqual(s.view.answers.count, 1)
+            let again = saver(device, server); try again.load(); again.reconcile(offered: nil)
+            XCTAssertEqual(again.view.answers.count, 1); XCTAssertNil(again.view.draft); XCTAssertNil(again.view.error)
+        }
+        // The person corrected the answer before the retry: still one bubble, no duplicate.
+        do {
+            let device = Device(), server = Server(); server.mode = .offline
+            let s = saver(device, server); try open(s)
+            await s.submit(action: "save")
+            s.edit("B"); server.mode = .conflict
+            await s.retry()
+            XCTAssertNil(s.view.error); XCTAssertNil(s.view.draft)
+            XCTAssertEqual(s.view.answers.count, 1)
+            XCTAssertEqual(server.sent.count, 2)
+        }
+        // A 409 on the very first send has no earlier send behind it: the error stays and the card is kept.
+        do {
+            let device = Device(), server = Server(); server.mode = .conflict
+            let s = saver(device, server); try open(s)
+            await s.submit(action: "save")
+            assertFailedKeepsCard(s, words: "A")
+        }
+    }
+
+    // TC-0789
+    func test_tc_0789_a_rejected_answer_whose_card_is_no_longer_offered_is_drawn_after_relaunch() async throws {
+        for offered in [nil, try Self.card("q2")] {
+            let device = Device(), server = Server(); server.mode = .refuse
+            let first = saver(device, server); try open(first, words: "답변 가"); await first.submit(action: "save")
+            XCTAssertNotNil(first.view.draft); XCTAssertNotNil(first.view.error)
+            let again = saver(device, server); try again.load(); again.reconcile(offered: offered)
+            XCTAssertEqual(again.view.answers.map(\.text), ["작게 해 보기\n답변 가"])
+            XCTAssertNil(again.view.draft); XCTAssertNil(again.view.error)
+            XCTAssertEqual(server.sent.count, 1)
+            let third = saver(device, server); try third.load(); third.reconcile(offered: nil)
+            XCTAssertEqual(third.view.answers.count, 1); XCTAssertNil(third.view.draft)
+            XCTAssertFalse(third.arrive(try Self.card(), conversation: "A", anchor: "m2"))
         }
     }
 
