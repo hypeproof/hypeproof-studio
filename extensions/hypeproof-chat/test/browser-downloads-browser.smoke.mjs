@@ -177,6 +177,10 @@ try {
 } finally {
   server.close();
   await stopHeadless(child);
-  rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  // Chromium's helper processes can write for a moment after the browser itself has gone; maxRetries does not list the folder again.
+  for (let tries = 1; ; tries++) {
+    try { rmSync(base, { recursive: true, force: true }); break; }
+    catch (error) { if (error.code !== 'ENOTEMPTY' || tries === 40) throw error; await new Promise((r) => setTimeout(r, 250)); }
+  }
 }
 console.log('browser-downloads-browser.smoke: ok');
