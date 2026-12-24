@@ -1770,7 +1770,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-acceptance { order:9; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-activity { order:10; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-growth { order:11; flex:0 0 auto; }
-  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission :is(.hp-mission-jump, .hp-mission-page) { order:11; flex:0 0 auto; }
+  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission > .hp-mission-foot > :is(.hp-mission-jump, .hp-mission-page, .hp-mission-pages) { order:11; flex:0 0 auto; }
 }
 /* At the 320 CSS px reflow width and below, wrapped mission text and the sticky composer
    otherwise leave less room than a complete learning caption (105 px at 240×500 on Linux).
@@ -1868,6 +1868,23 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 }
 /* CGP-CHAT-R-023 — "지금 단계로": a quiet 44px button (hp-cta-quiet) at the 14px caption floor, not the foot's 12px. */
 :is(.hp-mission-jump, .hp-mission-page) { font-size: var(--hp-font-caption); }
+/* REQ-STUDIO-PAGE-FILE — "내가 만든 화면 열기" and "내가 만든 화면 파일로 저장" take the room the first one had alone, in any
+   font: the pair asks for the width of that name (::before, never drawn) and not for its own, so the header breaks its lines
+   as it did with one button and the conversation loses no height. Room that is left over goes to longer names. What does not
+   fit is hidden from the eye only; the name a screen reader says stays whole.
+   Widths in em: 화면 열기 4.1, the whole name 8.5; 저장 1.9, 파일로 저장 5, the whole name 11.5 (12 in a font with full-width letters); the edges at most 3.2. */
+.hp-mission-pages { display: grid; flex: 1 1 auto; font-size: var(--hp-font-caption); max-width: calc(26 * var(--hp-font-caption)); }
+.hp-mission-pages::before { content: attr(data-size); grid-area: 1 / 1; height: 0; visibility: hidden; white-space: nowrap; padding: 0 calc(var(--ds-c-studio-styles-space-19) + var(--ds-c-studio-styles-size-3)); }
+.hp-mission-pages > span { grid-area: 1 / 1; container: page-buttons / inline-size; display: flex; gap: var(--ds-c-studio-styles-space-2); }
+.hp-mission-pages .hp-mission-page { flex: 1 1 auto; box-sizing: border-box; min-width: var(--ds-c-studio-styles-size-8); padding-inline: var(--ds-c-studio-styles-space-2); white-space: nowrap; }
+/* In a low window the row is dissolved (display: contents) and the pair stands beside the mission's conditions, which need the
+   room more: it grows only where there are none. */
+.hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission:not(:has(.hp-mission-completion)) > .hp-mission-foot > .hp-mission-pages { flex-grow: 1; }
+.hps-shell > .hp-mission > .hp-mission-foot:has(> .hp-mission-pages), .hps-shell[data-class-chat] > .hp-mission > .hp-mission-foot:has(> .hp-mission-pages) { flex-grow: 1; }
+@container page-buttons (width < 17.5em) { .hp-mission-page:not(.hp-mission-save) > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
+@container page-buttons (width < 25em) { .hp-mission-save > span:first-child { position: absolute; width: 0; height: 0; overflow: hidden; } }
+@container page-buttons (width < 13em) { .hp-mission-save > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
+.hp-mission-save[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .hp-mission :focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 
 /* ── Region B's learning information — inside the coach rail, outside the message stream (SX-05) ──
@@ -2598,6 +2615,9 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
    body size, one 44px action, the technical code folded under 자세히. Personal and classroom chat share it, so
    every size is a type-scale token (14px floor). The edge is the offline banner's amber; text keeps the foreground. */
 .hps-preview-recovery { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); margin: var(--ds-c-studio-styles-space-15) var(--ds-c-studio-styles-space-1); padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-1); border-left: var(--ds-c-studio-styles-size-13) solid var(--hp-border-warn-default); border-radius: var(--ds-c-studio-styles-radius-13); background: var(--vscode-editorWidget-background, var(--ds-c-studio-styles-surface-41)); color: var(--vscode-foreground, inherit); word-break: keep-all; overflow-wrap: anywhere; }
+/* REQ-STUDIO-PAGE-FILE: "저장했어요" is good news, not a warning; a file name stays on one line where it can. */
+.hps-preview-recovery[data-kind="saved"] { border-left-color: var(--hp-border-accent-default); }
+.hps-preview-recovery-text > strong { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .hps-preview-recovery-text { margin: 0; flex: 1 1 var(--ds-c-studio-styles-size-27); min-width: 0; font-size: var(--hp-font-body); line-height: var(--hp-leading-label); }
 .hps-preview-recovery-action { min-height: var(--ds-c-studio-styles-size-8); min-width: var(--ds-c-studio-styles-size-8); padding: 0 var(--ds-c-studio-styles-space-20); border-radius: var(--ds-c-studio-styles-radius-10); border: var(--ds-c-studio-styles-size-3) solid transparent; background: var(--vscode-button-background, var(--ds-c-studio-styles-surface-31)); color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-21)); font-size: var(--hp-font-caption); font-weight: var(--ds-c-studio-styles-typography-7); cursor: pointer; }
 .hps-preview-recovery-action[aria-disabled="true"] { opacity: 0.6; cursor: progress; }

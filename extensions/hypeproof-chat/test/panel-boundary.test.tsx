@@ -288,6 +288,7 @@ const PANELS: Row[] = [
   { panel: "missing-folder", key: "MissingFolderNotice.tsx:MissingFolderNotice", mode: "personal", blocking: true, readOnlyDraft: true, msgs: () => [{ type: "missingTaskFolder", notice: missingTaskFolderNotice("/gone") }] },
   { panel: "preview-recovery", key: "PreviewRecoveryNotice.tsx:PreviewRecoveryNotice", mode: "personal", msgs: () => [{ type: "previewRecovery", signals: { server: "stopped", status: null, path: "/", needsNetwork: false } }] },
   { panel: "page-ask", key: "PageAskNotice.tsx:PageAskNotice", mode: "personal", msgs: () => [{ type: "pageAsk", ask: { id: "a1", line: "한 줄", action: "쓰기", sentence: "고쳐 주세요." } }] },
+  { panel: "page-file", key: "PageFileNotice.tsx:PageFileNotice", mode: "personal", msgs: () => [{ type: "pageFileState", saving: false, view: { id: "f1", kind: "failed", text: "한 줄", actions: [] } }] },
   { panel: "long-step", key: "ChatPanel.tsx:LongStepHintLine", mode: "personal", msgs: () => [
     { type: "userSent", text: "빌드해 줘", id: "u9" }, { type: "streamStart", streamId: "s1", messageId: "a9" },
     { type: "toolLog", streamId: "s1", id: "toolu_B", icon: "🔧", label: "Bash(npm run build)", state: "running", step: "명령을 실행하는 중…", since: Date.now() - 25_000 }] },

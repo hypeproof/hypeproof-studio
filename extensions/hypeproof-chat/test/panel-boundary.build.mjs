@@ -35,6 +35,7 @@ export const PANEL_COMPONENTS = {
   "PageCard.tsx": ["PageCard"],
   "PreviewRecoveryNotice.tsx": ["PreviewRecoveryNotice"],
   "PageAskNotice.tsx": ["PageAskNotice"],
+  "PageFileNotice.tsx": ["PageFileNotice"],
   "ProblemReportDialog.tsx": ["ProblemReportDialog"],
   "ProjectIdeas.tsx": ["ProjectIdeas"],
   "PublishPanel.tsx": ["PublishPanel"],

@@ -1039,6 +1039,9 @@ export type WebviewMessage = (
   | { type: "pageCardsRequest" }
   | { type: "pageCardOpen"; turnId: string; path: string }
   | { type: "pageCardReveal"; turnId: string; path: string }
+  // REQ-STUDIO-PAGE-FILE — save that page as one file on this computer, and a press on the line that answered.
+  | { type: "pageFileSave"; turnId: string; path: string }
+  | { type: "pageFilePress"; id: string; action: import("./pageFileView").PageFileAction }
   // CGP-ART-R-023 — 폴더에서 보기 on the deck PDF's saved notice; the host knows which file, the webview sends no path.
   | { type: "deckPdfReveal" }
   // CGP-KNOW-D-021 — 열기 / 폴더에서 보기 on a stored "다운로드 완료" line of the open task; the host re-checks the file.
@@ -1177,6 +1180,8 @@ export type HostMessage = (
   | { type: "perfTraceState"; recording: boolean; id: string | null }
   /** One line and one ready sentence for the message field (REQ-STUDIO-PIECE-KEEPS-PAGE, REQ-STUDIO-PAGE-ERROR); null takes it away. */
   | { type: "pageAsk"; ask: import("./pageAsk").PageAsk | null }
+  /** REQ-STUDIO-PAGE-FILE — the answer to "내가 만든 화면 파일로 저장"; `saving` while the computer's save window is open. */
+  | { type: "pageFileState"; view: import("./pageFileView").PageFileView | null; saving: boolean }
   /** REQ-STUDIO-PREVIEW-RECOVERY — the learner's preview tab as measured (server state, HTTP status); null = no preview tab. `result` answers a press. */
   | { type: "previewRecovery"; signals: import("./previewFailure").PreviewSignals | null; result?: import("./previewFailure").PreviewRecoveryResult }
   /** REQ-STUDIO-ARTIFACT-PROVENANCE — one label per work-folder file, from recorded events only; null when there is no folder. */
