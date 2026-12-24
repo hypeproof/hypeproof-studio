@@ -732,6 +732,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       closeSources(undefined, panelOwnsFocus);
     }
   }}>
+    {/* The run-state attribute selectors below use a CSS escape (run\-state) so the markup carries that attribute name only on a drawn state. */}
     <style>{`
       .tw-workspace .tw-navigation { display: flex; align-items: center; gap: var(--hp-space-2); padding-inline: var(--hp-space-4); }
       .tw-workspace .tw-navigation .tw-rail-toggle { display: inline-flex; align-items: center; justify-content: center; }
@@ -743,8 +744,8 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-header > :not(.hps-run-state):not(.tw-chat-menu):not(.hps-trial-left):not(.hps-activity-now[data-activity-kind="classroom"]) { display: none; }
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state { display: inline-flex; position: static; inset: auto; flex: 0 0 8px; width: 8px; min-width: 8px; height: 8px; padding: 0; margin: 0; order: 0; }
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
-      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state[data-run-state="approval"] { color: var(--hp-text-accent-default); }
-      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state[data-run-state="error"] { color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state[data-run\\-state="approval"] { color: var(--hp-text-accent-default); }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state[data-run\\-state="error"] { color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state > svg { display: none; }
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       .tw-workspace[data-compact-header="true"] .tw-heading .tw-chat-menu { flex: 0 0 auto; }
