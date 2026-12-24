@@ -1588,6 +1588,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private view?: vscode.WebviewView;
   private editorChat?: vscode.WebviewPanel;
+  /** REQ-STUDIO-COACH-TAB-RETURN: the extension opens the conversation again when its closed tab left the window empty. */
+  onEditorChatClosed?: () => void;
+  coachOnScreen(): boolean { return !!this.editorChat || !!this.view?.visible; }
   // REQ-STUDIO-FINISH-NOTICE — one calm notice when a turn ends while no chat surface is on screen.
   // Lazy: fixtures build the provider with Object.create, which skips field initializers.
   private finishNotice?: ReturnType<typeof createTaskNotifier>;
@@ -5631,6 +5634,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (this.editorChat === entry) {
           this.editorChat = undefined;
           abortAllStreams(this.activeStreams);
+          this.onEditorChatClosed?.();
         }
       });
       entry.webview.html = this.renderHtml(entry.webview, dist);

@@ -11,6 +11,7 @@ import { confirmOutbound } from "./outboundConsentHost.ts";
 import { registerAiConsent } from "./aiConsentHost.ts";
 import { withdrawAiConsent } from "./aiConsent.ts";
 import { restoreInitialSurface } from "./initialSurface";
+import { CoachTabReturn } from "./coachTabReturn";
 export { resolveActivateBranch } from "./initialSurface";
 import { registerExternalSkillCommands } from './externalSkillCommands';
 import { configureGuardianSwitch, configureChildSeat, GUARDIAN_SETTING } from './childProfile';
@@ -1198,6 +1199,15 @@ export async function activate(context: vscode.ExtensionContext) {
     const intent = reflectionResume; reflectionResume = undefined;
     if (intent) await startPage.resumePersonalReflection(intent);
   });
+
+  // REQ-STUDIO-COACH-TAB-RETURN: a closed conversation in an otherwise empty window opens again, with its messages.
+  const coachReturn = new CoachTabReturn({
+    tabs: () => vscode.window.tabGroups.all.reduce((n, group) => n + group.tabs.length, 0),
+    coachOpen: () => provider.coachOnScreen(),
+    reopen: async () => { await startPage.show(); if (await provider.ensureProfile()) await startPage.openChat(); },
+  });
+  provider.onEditorChatClosed = () => coachReturn.coachClosed();
+  context.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => coachReturn.tabsChanged()));
 
   // E2E backdoor for REQ-E1/E2 manual-approve modal. Fires a synthetic
   // actionRequest after the panel mounts and writes the approve/deny result
