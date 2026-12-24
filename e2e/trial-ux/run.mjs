@@ -646,7 +646,10 @@ try {
     await expect(p.getByText('만 14세 미만은 보호자의 동의가 있어야 사용할 수 있습니다. 지금은 앱에서 보호자 동의를 받을 수 없어 여기서 시작할 수 없습니다.', { exact: true })).toBeVisible();
     await expect(p.locator('.studio-connect .studio-primary')).toHaveCount(0);
     await expect(btn(p, '이용권으로 시작하기')).toHaveCount(0);
-    await expect(btn(p, '참여 코드가 있어요')).toBeVisible();
+    await expect(p.getByText('수업에서 왔나요? 수업 코드를 넣어 주세요.', { exact: true })).toBeVisible();
+    await expect(btn(p, '참여 코드가 있어요')).toHaveClass('studio-choice');
+    const [code, guardian] = await Promise.all([btn(p, '참여 코드가 있어요'), btn(p, '보호자 안내 보기')].map(l => l.boundingBox()));
+    assert.ok(code.y < guardian.y && code.height >= 44, `the class code is a full button above the guardian link: ${JSON.stringify([code, guardian])}`);
     await btn(p, '보호자 안내 보기').click();
     await request(p, { type: 'freeStartGuardian' });
     assert.equal(emitted(await requests(p), 'freeStartClaim').length, 0);

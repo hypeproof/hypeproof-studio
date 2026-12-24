@@ -266,9 +266,14 @@ function FreeStartCard({ accountAvailable, free, checking, calm, error, onCode, 
     {onCode && <button className="studio-text-button" disabled={busy} onClick={onCode}>{FREE_START_COPY.codeLink}</button>}
     {onBack && <button className="studio-text-button" disabled={busy} onClick={onBack}>기존 활동으로 돌아가기</button>}
   </div>;
+  // A child in a class has a code and may go on: that way is a full button here, not a small link below the refusal.
   if (free.age === "under14") return <div className="studio-free" role="group" aria-labelledby="connect-title">
+    {onCode && <div className="studio-entry-options">
+      <p id="under14-class" className="studio-question">{FREE_START_COPY.under14Class}</p>
+      <button className="studio-choice" disabled={busy} onClick={onCode} aria-describedby="under14-class">{FREE_START_COPY.codeLink} <span aria-hidden="true">→</span></button>
+    </div>}
     <button className="studio-text-button studio-free-guardian" onClick={() => postToHost({ type: "freeStartGuardian" })}>{FREE_START_COPY.guardianLink} <ChatIcon kind="external" size={16} /></button>
-    {links}
+    {onBack && <div className="studio-free-links"><button className="studio-text-button" disabled={busy} onClick={onBack}>기존 활동으로 돌아가기</button></div>}
   </div>;
   // An ended free seat: what can follow (SX-04). No pass is offered (2026-11-13).
   if (free.ended) return <div className="studio-free" role="group" aria-label="무료 사용 이후 고르기">
