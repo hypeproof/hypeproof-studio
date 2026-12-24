@@ -122,6 +122,16 @@ for (const [name, config] of [["personal", personal], ["classroom", classroom]] 
     await v.unmount();
   });
 }
+t("way back (#5079): the class header opens the newest page, index.html first, and has no button before there is one", async () => {
+  const v = await mount(classroom);
+  const back = () => v.host.findAll((e) => e.localName === "button" && e.textContent === "내가 만든 화면 열기");
+  eq(back().length, 0, "no button without a page");
+  await fromHost({ type: "pageCardsState", cards: [CARD, { ...MANY, pages: [{ path: "a.html", kind: "added" }, { path: "index.html", kind: "changed" }] }] });
+  eq(back().length, 1, "one button");
+  posted().length = 0; click(back()[0] as never);
+  eq(posted().map((m) => ({ ...m })), [{ type: "pageCardOpen", turnId: "turn-2", path: "index.html" }], "posted");
+  await v.unmount();
+});
 t("the card sits after its anchor row and before the next user message", async () => {
   const v = await mount(personal);
   await fromHost({ type: "pageCardsState", cards: [CARD] });

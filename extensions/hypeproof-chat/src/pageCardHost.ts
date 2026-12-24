@@ -19,7 +19,7 @@ import * as path from "node:path";
 import { canonicalFolder, isInsideFolder } from "./folderConsent.ts";
 import { isPagePath, pageCandidates, PAGE_CARD_COPY, type PageCardView, type PageCardPresentation } from "./pageCard.ts";
 
-export type PageRefusal = "not-page" | "outside" | "link" | "missing" | "not-file" | "changed";
+export type PageRefusal = "not-page" | "outside" | "link" | "missing" | "not-file" | "changed" | "too-large";
 export type PageResolve =
   | { ok: true; abs: string; dev: number; ino: number }
   | { ok: false; cause: PageRefusal };
@@ -85,6 +85,22 @@ function walkInFolder(root: string, rel: string, opts: WalkOptions = {}): PageRe
   }
 }
 
+/** A page larger than this is not opened: the read blocks Studio, and no page a learner makes here comes near it. */
+export const PAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** The whole file, or null over the limit. The bytes are counted as they come: a file may grow after its size was asked. */
+function readCapped(fd: number): string | null {
+  if (fs.fstatSync(fd).size > PAGE_MAX_BYTES) return null;
+  const parts: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const part = Buffer.allocUnsafe(1024 * 1024);
+    const n = fs.readSync(fd, part, 0, part.length, null);
+    if (n === 0) return Buffer.concat(parts).toString("utf8");
+    if ((total += n) > PAGE_MAX_BYTES) return null;
+    parts.push(part.subarray(0, n));
+  }
+}
+
 /**
  * Read a card row's bytes from the checked inode only: O_NOFOLLOW open of the final component (a
  * swapped-in link fails with ELOOP), then the handle's dev+ino must equal the checked file's (a
@@ -99,7 +115,8 @@ export function readPageInFolder(root: string, rel: string, opts: WalkOptions = 
     fd = fs.openSync(checked.abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.dev !== checked.dev || st.ino !== checked.ino) return { ok: false, cause: "changed" };
-    return { ok: true, abs: checked.abs, text: fs.readFileSync(fd).toString("utf8") };
+    const text = readCapped(fd);
+    return text === null ? { ok: false, cause: "too-large" } : { ok: true, abs: checked.abs, text };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     return { ok: false, cause: code === "ELOOP" ? "link" : code === "ENOENT" ? "missing" : "changed" };
@@ -184,6 +201,8 @@ export async function handlePageCardAction(
     /** Gets the bytes already read from the checked inode, and a reader for later reloads (null when refused). */
     open(abs: string, text: string, reload: () => string | null): void | Promise<void>;
     reveal(abs: string): void | Promise<void>;
+    /** The folder the seat works in now. A page of another folder is not opened or read again (REQ-STUDIO-PAGE-WAY-BACK). */
+    currentRoot?(): string | undefined;
   },
 ): Promise<{ ok: true; abs: string } | { ok: false; notice?: string }> {
   const entry = registry.entry(taskKey, msg.turnId);
@@ -198,11 +217,13 @@ export async function handlePageCardAction(
   let abs: string;
   if (msg.type === "pageCardOpen") {
     // The card's root was recorded canonical at turn time: the walk must stay in that folder (exactRoot).
+    const here = () => { if (!deps.currentRoot) return true; const now = deps.currentRoot(); try { return !!now && recordedRoot(now) === root; } catch { return false; } };
+    if (!here()) return refuse();
     const read = readPageInFolder(root, rel, { exactRoot: true });
     if (!read.ok) return refuse();
     abs = read.abs;
     registry.setNotice(taskKey, msg.turnId, undefined);
-    const reload = () => { const again = readPageInFolder(root, rel, { exactRoot: true }); return again.ok ? again.text : null; };
+    const reload = () => { if (!here()) return null; const again = readPageInFolder(root, rel, { exactRoot: true }); return again.ok ? again.text : null; };
     try { await deps.open(abs, read.text, reload); } catch { /* the press passed the gate; a failed open adds no claim */ }
   } else {
     const checked = recheckPageInFolder(root, rel, { exactRoot: true });
