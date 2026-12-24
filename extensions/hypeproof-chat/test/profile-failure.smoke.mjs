@@ -10,9 +10,11 @@
 // Run: node --experimental-strip-types test/profile-failure.smoke.mjs
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 const {
   classifyProfileFailure,
+  classStartWords,
   profileNetworkFailure,
   PROFILE_ISSUER_TOKEN_FRIENDLY,
   PROFILE_REJECTED_FRIENDLY,
@@ -131,6 +133,33 @@ for (const [type, words] of [['session_inactive', /지금은 수업이 열려 �
   if (type === 'session_inactive') assert.equal(f.friendly, '지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 다시 눌러 주세요.');
   // The code field is emptied after every try, so there the way back is to put the code in again.
   assert.equal(f.atCode, type === 'session_inactive' ? '지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 코드를 다시 넣어 주세요.' : undefined, type);
+}
+// REQ-B6 — the answers the Service really gives at the door (fixtures/class-door-answers.json names its source). A class with a
+// lesson sends the same type before it begins and after it is over: a child ten minutes early must not read that it is over.
+{
+  const door = JSON.parse(readFileSync(new URL('./fixtures/class-door-answers.json', import.meta.url), 'utf8'));
+  const at = (name, now) => classifyProfileFailure(403, JSON.stringify(door[name]), now === undefined ? undefined : Date.parse(now));
+  assert.equal(door.lesson_early.error.type, door.lesson_over.error.type, 'one type for both: only the code tells them apart');
+  const local = (s) => s?.replaceAll('(한국 시간)', '');
+  const early = at('lesson_early', '2027-01-24T00:50:00Z');
+  assert.equal(local(early.friendly), '아직 수업 시작 전이에요. 오전 10시에 시작해요. 그때 다시 눌러 주세요.', 'ten minutes early');
+  assert.equal(local(early.atCode), '아직 수업 시작 전이에요. 오전 10시에 시작해요. 그때 코드를 다시 넣어 주세요.');
+  assert.equal(local(at('lesson_early', '2027-01-23T14:59:00Z').friendly), '아직 수업 시작 전이에요. 1월 24일 오전 10시에 시작해요. 그때 다시 눌러 주세요.', 'the evening before, in Korea');
+  for (const name of ['lesson_over', 'session_over']) assert.deepEqual([at(name).friendly, at(name).atCode], ['수업 시간이 끝났어요. 다음 시간에 다시 만나요.', undefined], name);
+  assert.match(at('no_session').atCode, /강사가 수업을 열면 코드를 다시 넣어 주세요/);
+  for (const name of ['roster_profile', 'roster_chat']) assert.equal(at(name).friendly, '참가자 명단에 아직 없어요. 강사에게 알려 주세요.', name);
+  for (const starts_at of [undefined, 'soon', 5]) assert.equal(classifyProfileFailure(403, JSON.stringify({ error: { ...door.lesson_early.error, starts_at } })).friendly, '아직 수업 시작 전이에요. 수업이 시작되면 다시 눌러 주세요.');
+  // The chat of a seat without the coach tool: "over" there also offers to send the day's records.
+  const { proxyChat } = await import('../src/proxyClient.ts'), fetchBefore = globalThis.fetch;
+  try {
+    for (const [name, kind] of [['lesson_early', 'session_inactive'], ['lesson_over', 'session_window'], ['no_session', 'session_inactive']]) {
+      globalThis.fetch = async () => new Response(JSON.stringify(door[name]), { status: 403 });
+      await assert.rejects(proxyChat({ proxyUrl: 'https://test.invalid/v1', token: 't', model: 'm', history: [], userText: '안녕', signal: new AbortController().signal, onDelta() {} }), (e) => e.kind === kind && e.message === door[name].error.message, name);
+    }
+  } finally { globalThis.fetch = fetchBefore; }
+  const day = Date.parse('2027-01-24T00:00:00Z');
+  assert.deepEqual([classStartWords('2027-01-24T05:30:00Z', day, 'Asia/Seoul'), classStartWords('2027-01-24T05:30:00Z', day, 'Asia/Tokyo'), classStartWords('2027-01-24T05:30:00Z', day, 'America/New_York')],
+    ['오후 2시 30분', '오후 2시 30분', '오후 2시 30분(한국 시간)'], 'the zone is named only where the clock on the computer shows another time');
 }
 assert.match(classifyProfileFailure(403, JSON.stringify({ error: { type: 'something_else' } })).friendly, /권한이나 진행 중인 세션/);
 for (const junk of ['constructor', 'toString']) assert.equal(typeof classifyProfileFailure(403, JSON.stringify({ error: { type: junk } })).friendly, 'string');

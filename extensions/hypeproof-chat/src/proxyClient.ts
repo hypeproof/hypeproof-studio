@@ -114,7 +114,7 @@ function classifyError(status: number, bodyText: string): ProxyAuthError | null 
     return new ProxyAuthError("missing", TOKEN_MISSING_FRIENDLY);
   }
   if (status === 403) {
-    if (type === "session_inactive") {
+    if (type === "session_inactive" || code === "opening_not_started") {
       return new ProxyAuthError(
         "session_inactive",
         serverMsg ?? "수업이 아직 시작 전이에요. 강사가 곧 열어줄 거예요 — 잠시 후 다시 보내보세요.",

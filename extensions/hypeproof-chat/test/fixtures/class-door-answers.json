@@ -1,0 +1,53 @@
+{
+  "_source": "hypeproof-service 81de6430: worker/src/lib/cohort-binding.ts cohortRejectionError (run), lib/chat-gate.ts and routes/chat.ts (copied). Status 403 for all but `revoked` (401).",
+  "lesson_early": {
+    "error": {
+      "type": "session_window",
+      "code": "opening_not_started",
+      "message": "수업 시작 전입니다. 2027. 1. 24. 오전 10:00 (한국 시간)부터 참여할 수 있습니다.",
+      "starts_at": "2027-01-24T01:00:00.000Z",
+      "ends_at": "2027-01-24T05:00:00.000Z"
+    }
+  },
+  "lesson_over": {
+    "error": {
+      "type": "session_window",
+      "code": "opening_expired",
+      "message": "수업 참여 시간이 끝났습니다. 강사에게 다음 수업 시간을 확인하세요.",
+      "ends_at": "2027-01-24T05:00:00.000Z"
+    }
+  },
+  "revoked": {
+    "error": {
+      "type": "auth",
+      "code": "opening_revoked",
+      "message": "token cohort/profile mismatch"
+    }
+  },
+  "no_session": {
+    "error": {
+      "message": "수업이 아직 시작 전이에요. 강사가 곧 열어줄 거예요 — 잠시 후 다시 보내보세요.",
+      "type": "session_inactive",
+      "runbook_url": "https://github.com/hypeproof/hypeproof-studio/blob/main/docs/runbook.md#start-session"
+    }
+  },
+  "session_over": {
+    "error": {
+      "message": "수업 시간이 끝났어요. 다음 시간에 다시 만나요.",
+      "type": "session_window"
+    }
+  },
+  "roster_profile": {
+    "error": {
+      "type": "auth",
+      "code": "not_in_roster",
+      "message": "수업 명단을 강사에게 확인하세요."
+    }
+  },
+  "roster_chat": {
+    "error": {
+      "message": "등록된 참가자가 아니에요. 강사에게 알려주세요.",
+      "type": "not_in_roster"
+    }
+  }
+}
