@@ -21,7 +21,7 @@ import { masDistribution } from "./distribution";
 import {
   doctorNotice, doctorRows, doctorSignalFacts, doctorSummary, dueChecks, isProtectedWindowsFolder, markShown,
   probeService, probeWorkFolder, runBinaryVersion, runDoctor, DOCTOR_COMMAND_TITLE,
-  type DoctorDayLog, type DoctorFixId, type DoctorNotice, type DoctorResult,
+  type DoctorCheck, type DoctorDayLog, type DoctorFixId, type DoctorNotice, type DoctorResult,
 } from "./studioDoctor";
 
 const LINE_LOG_KEY = "hypeproof.doctor.lineShown";
@@ -122,7 +122,7 @@ export class StudioDoctorHost implements vscode.Disposable {
       const now = Date.now();
       const lineLog = this.context.globalState.get<DoctorDayLog>(LINE_LOG_KEY) ?? {};
       const line = dueChecks(r, lineLog, now, true)[0];
-      if (line && (await this.panel.showNotice(doctorNotice(line, `doctor-${now.toString(36)}`, this.panel.classSeat()))) !== false)
+      if (line && (await this.showLine(line, now)) !== false)
         await this.context.globalState.update(LINE_LOG_KEY, markShown(lineLog, [line], now));
       await this.sendSignals(r, now);
       return r;
@@ -130,6 +130,27 @@ export class StudioDoctorHost implements vscode.Disposable {
       console.warn("[doctor] automatic run failed", err);
       return null;
     }
+  }
+
+  // The line on screen belongs to the seat it was written for: a class seat gets other words and no button.
+  private line: { check: DoctorCheck; classSeat: boolean | null } | null = null;
+  private showLine(check: DoctorCheck, now: number): ReturnType<DoctorPanel["showNotice"]> {
+    const classSeat = this.panel.classSeat();
+    this.line = { check, classSeat };
+    return this.panel.showNotice(doctorNotice(check, `doctor-${now.toString(36)}`, classSeat));
+  }
+  /** The learner pressed the button or closed the line. */
+  lineAnswered(): void { this.line = null; }
+  /** The seat is leaving: take the line away. The AI tool belongs to the computer, so its line comes back in the next seat's words. */
+  withdrawLine(): void {
+    if (!this.line) return;
+    this.line = this.line.check.id === "sdk" ? { check: this.line.check, classSeat: null } : null;
+    void this.panel.showNotice(null);
+  }
+  /** The seat is known now (or turned out to be an instructor's): the tool's line is written again if it was for another kind. */
+  syncSeat(): void {
+    if (this.disposed || this.line?.check.id !== "sdk" || this.line.classSeat === this.panel.classSeat()) return;
+    void this.showLine(this.line.check, Date.now());
   }
 
   /** Counts only: one signal per failing check per day, through the learner's level-1 switch. */

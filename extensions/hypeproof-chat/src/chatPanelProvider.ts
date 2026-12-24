@@ -4005,7 +4005,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.doctor = new StudioDoctorHost(context, {
       workFolder: () => this.lowDiskFolder(),
       sdkRequired: () => profileRequiresSdk(this.cachedProfile),
-      classSeat: () => !!this.cachedProfile && this.getSeatAudience() === "classroom",
+      classSeat: () => this.classLearnerSeat(),
       hasActiveStream: () => this.hasActiveStream(),
       refreshProfile: async () => !!(await this.refreshProfileAndConfig()),
       reopenSignIn: async () => { if (!this.checkupSignIn) return false; await this.checkupSignIn(); return true; },
@@ -4292,6 +4292,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** Trial diagnosis D3 — solo (trial/pass/personal) or classroom wording for host-side copy. */
   getSeatAudience(): SeatAudience {
     return profileAudience(this.cachedProfile);
+  }
+
+  /** A learner on a seat the Service named a class. An instructor, or a seat whose kind is not known (yet), is not one. */
+  private classLearnerSeat(): boolean {
+    const p = this.cachedProfile;
+    return p?.activity_kind === "classroom" && !p.pass && !ChatPanelProvider.learnerClosed(this);
   }
 
   /** REQ-STUDIO-PERF-TRACE: instructor, or a resolved non-minor profile (isMinorProfile fails closed on an unknown tier). */
@@ -6327,6 +6333,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.nativeObservation=null;
     this.nativeLearningPath=null;
     this.cachedProfile = null;
+    this.doctor?.withdrawLine?.(); // its words and its button belong to the seat that is leaving
     this.servedWorkspaceRoot = null;
     this.profileFetchPromise = null;
     this.lastProfileFailure = null;
@@ -10148,6 +10155,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         const shown = this.doctorShown;
         if (!shown || msg.id !== shown.id) return;
         this.doctorShown = null;
+        this.doctor?.lineAnswered?.();
         void this.post({ type: "doctorNotice", notice: null });
         if (msg.fix === true && shown.fix) await this.doctor?.fix(shown.fix.id);
         return;
@@ -13195,6 +13203,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // learner-only surfaces below and in the handlers stay closed for this seat. A newer run or a clear wins.
     const instructorSeat = isInstructor;
     if (seatGen === this.instructorSeatGen) this.instructorSeat = instructorSeat;
+    this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.

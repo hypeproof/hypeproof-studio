@@ -150,6 +150,38 @@ await t("the automatic line of a broken tool: a class seat gets the teacher sent
   } finally { delete settings.sdkBinaryPath; }
 });
 
+await t("the line follows the seat: withdrawn with it, written again in the next seat's words, gone after an answer", async () => {
+  const broken = path.join(tmp, process.platform === "win32" ? "tool2.cmd" : "tool2"); fs.writeFileSync(broken, process.platform === "win32" ? "@exit /b 1" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  settings.sdkBinaryPath = broken;
+  const shown = []; let inClass = false;
+  const host = new StudioDoctorHost(
+    { globalState: { get: () => undefined, update: async () => undefined }, extension: { packageJSON: { version: "0.0.0" } } },
+    { workFolder: () => tmp, sdkRequired: () => false, classSeat: () => inClass, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
+      showNotice: async (n) => { shown.push(n); return true; }, token: async () => undefined, reopenSignIn: async () => true },
+  );
+  try {
+    host.withdrawLine(); host.syncSeat(); assert.equal(shown.length, 0, "no line, nothing to do");
+    await host.autoRun(); assert.equal(shown.at(-1).fix.id, "reseed_sdk");
+    host.syncSeat(); assert.equal(shown.length, 1, "the same kind of seat: the line stays as it is");
+    const old = shown.at(-1).id;
+    host.withdrawLine(); assert.equal(shown.at(-1), null, "the old seat's button is gone");
+    inClass = true; await new Promise((r) => setTimeout(r, 2)); host.syncSeat();
+    assert.match(shown.at(-1).text, /선생님께/); assert.equal(shown.at(-1).fix, undefined); assert.notEqual(shown.at(-1).id, old, "a late press on the old button fits nothing");
+    inClass = false; host.syncSeat(); assert.equal(shown.at(-1).fix.id, "reseed_sdk", "an instructor recognised later gets the fix back");
+    host.lineAnswered(); const n = shown.length; host.withdrawLine(); inClass = true; host.syncSeat(); assert.equal(shown.length, n, "an answered line does not come back");
+  } finally { host.dispose(); delete settings.sdkBinaryPath; }
+});
+
+await t("who gets the class words: a learner on a seat the Service named a class, nobody else", () => {
+  const src = fs.readFileSync(new URL("../src/chatPanelProvider.ts", import.meta.url), "utf8");
+  const body = src.match(/private classLearnerSeat\(\): boolean \{([\s\S]*?)\n  \}/)?.[1]; assert.ok(body);
+  const ask = (profile, closed = false) => new Function("ChatPanelProvider", body).call({ cachedProfile: profile }, { learnerClosed: () => closed });
+  assert.equal(ask({ activity_kind: "classroom" }), true);
+  assert.equal(ask({ activity_kind: "classroom" }, true), false, "instructor");
+  for (const p of [null, {}, { activity_kind: "trial" }, { activity_kind: "personal" }, { activity_kind: "classroom", pass: {} }]) assert.equal(ask(p), false, JSON.stringify(p));
+  for (const call of ["withdrawLine?.()", "syncSeat?.()", "lineAnswered?.()"]) assert.ok(src.includes(`this.doctor?.${call}`), call);
+});
+
 // The real Studio runtime for TC-0653: start page, activity connections (the SecretStorage read every chat turn
 // uses), account session, check-up host and the proxy chat request, in one bundle against one fake Studio service.
 const runtimeOut = path.join(tmp, "runtime.cjs");
