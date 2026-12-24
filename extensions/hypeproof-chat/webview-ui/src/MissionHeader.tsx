@@ -27,6 +27,7 @@ import { useEffect, useRef } from "react";
 import { ChatIcon } from "./ChatDetails";
 import type { ResolvedProfile } from "../../src/protocol";
 import { STEP_JUMP_LABEL } from "../../src/lessonStepMarks";
+import { PAGE_CARD_COPY } from "../../src/pageCard";
 import { actionsFrom, completionMet, resumeStepOf, stepsRemaining, type LessonStep as Step } from "./missionHeaderLogic";
 
 type Lesson = NonNullable<ResolvedProfile["lesson"]>;
@@ -76,6 +77,8 @@ export interface MissionHeaderProps {
    * step has no divider yet (no turn served under it); then there is no button. It never changes the step.
    */
   onJumpToStep?: (() => void) | null;
+  /** REQ-STUDIO-PAGE-WAY-BACK — opens the newest page this learner made. Absent or null: none yet, no button. */
+  onOpenPage?: (() => void) | null;
 }
 
 export function MissionHeader(props: MissionHeaderProps) {
@@ -234,6 +237,9 @@ export function MissionHeader(props: MissionHeaderProps) {
 
       <p className="hp-mission-foot">
         {steps.length ? <span className="hp-mission-remaining">남은 단계 {remaining}</span> : null}
+        {props.onOpenPage ? (
+          <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}>{PAGE_CARD_COPY.openLatest}</button>
+        ) : null}
         {props.onJumpToStep ? (
           <button type="button" className="hp-cta-quiet hp-mission-jump" onClick={props.onJumpToStep}>{STEP_JUMP_LABEL}</button>
         ) : null}

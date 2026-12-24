@@ -8173,7 +8173,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // AE-15 / CGP-ART-R-002 / CGP-AGENT-R-026 (#673) — per-turn restore points of the work folder (turnRestore.ts).
   // The copies live in the extension's storage, per work folder and task, so the coach's tools never see them and every
   // seat (minors too) gets them. One review bar at a time: the next turn replaces it.
-  private turnReview: { view: TurnReviewView; store: string; root: string; point: RestoreManifest; taskKey: string; measuredDigest?: string } | null = null;
+  private turnReview: { view: TurnReviewView; store: string; root: string; point: RestoreManifest; taskKey: string; measuredDigest?: string; restored?: string[] } | null = null;
   /** #3427 — the copy-on-first-write tracker of each running turn on a folder too large for a whole-folder point. */
   private readonly turnWriteTrackers = new Map<string, TurnWriteTracker>();
   private turnRestoreBusy = false;
@@ -8815,7 +8815,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     void this.post({ type: "turnReviewState", view });
     // CGP-ART-D-002 — the preview's bar mirrors the same review; the instructor surface has none (as in chat).
-    this.preview?.setReviewBar?.(ChatPanelProvider.learnerClosed(this) ? null : previewReviewBar(view));
+    this.preview?.setReviewBar?.(ChatPanelProvider.learnerClosed(this) ? null : previewReviewBar(view), review?.restored);
   }
 
   /** CGP-ART-D-002 — a press on the preview's review bar runs the chat review's own keep, revert or show. */
@@ -8910,15 +8910,23 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       open: async (abs, html, reload) => {
         const task = this.turnRestoreTaskKey();
         const root = this.resolveCoachCwd();
+        // The page follows its file only while its own activity, task and folder are the open ones (REQ-STUDIO-PAGE-WAY-BACK).
+        const scope = this.annotationScope();
+        const here = () => scope === this.annotationScope() && task === this.turnRestoreTaskKey() && root === this.resolveCoachCwd();
         await this.preview.show(html, vscode.Uri.file(path.dirname(abs)), async () => {
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await this.askAboutFile(abs);
         });
-        this.preview.watchForReload(vscode.Uri.file(abs), async () => reload());
+        this.preview.watchForReload(vscode.Uri.file(abs), async () => {
+          if (!here()) return null;
+          const next = await reload();
+          return here() ? next : null;
+        }, here);
       },
       reveal: async (abs) => { await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(abs)); },
+      currentRoot: () => this.resolveCoachCwd(),
     });
     // A refusal is a notice on the card; clearing an earlier notice needs a redraw too.
     if (out.ok === false && out.notice === undefined) return;
@@ -9188,6 +9196,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       const out = await restoreToPoint({ store: review.store, root: review.root, point: review.point, paths: selected, sweepDirs: msg.path === undefined, expectedDigest: now.digest, stillCurrent: current, beforeRestoreId: `${review.point.id}-before-restore-${Date.now()}` });
+      review.restored = [...out.restored, ...out.removed].map((f) => path.join(review.root, f));
       if (out.touched) {
         // A tracked point's scan is not the folder: the ledger then only drops the reverted events (#3427).
         const after = review.point.scope === "tracked" ? null : await scanFolder(review.root).catch(() => null);

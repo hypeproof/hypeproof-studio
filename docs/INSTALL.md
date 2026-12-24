@@ -50,6 +50,8 @@ gh api repos/hypeproof/hypeproof-studio/contents/scripts/install.ps1 -H "Accept:
 3. SmartScreen 경고가 뜨면 → "추가 정보" → "실행" 클릭
 4. 다 끝나면 시작 메뉴에서 HypeProof Studio를 여세요.
 
+컴퓨터에 Git이 없으면 설치기가 이 계정에만 쓰는 Git을 함께 넣습니다. 이 Git을 지우려면 `%LOCALAPPDATA%\HypeProof-Studio\git` 폴더를 지우고, 계정의 환경 변수 Path에서 그 폴더로 시작하는 항목을 지우세요. 추가한 항목은 `%APPDATA%\HypeProof-Studio\receipt.json`의 `git`과 `path_edits`에 적혀 있습니다.
+
 ---
 
 ## 워크숍 토큰 등록
