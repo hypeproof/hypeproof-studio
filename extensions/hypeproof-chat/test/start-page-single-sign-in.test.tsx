@@ -313,6 +313,18 @@ async function main(){
  await test_tc_1024_help_text_is_at_least_13px_with_start_css();
  console.log('PASS start.css helper text is at least 13px (TC-1024)');
 
+ // REQ-STUDIO-CLASS-SHARED-COMPUTER — the folder of a left class seat is still open: only the same button, no way in.
+ for (const account of [{status:'signedOut'},{status:'signedIn',...member}]) {
+  await update({...out,account,leaving:true,activities:[{ref:'r',id:'i',name:'Saved',kind:'classroom',workspace:'/tmp/saved'}]});
+  const main=[...document.querySelectorAll('.studio-main button')].map(label);
+  assert.deepEqual(main.filter(t=>t!=='강사 모드 열기'),['연결 해제']);
+  assert.equal(document.querySelectorAll('#course-code').length,0);
+  assert.equal((buttons('작업 폴더 열기')[0] as HTMLButtonElement).disabled,true);
+  const before=posted.length; await act(async()=>(buttons('연결 해제')[0] as HTMLButtonElement).click());
+  assert.deepEqual(posted.slice(before),[{type:'disconnectCourse'}]);
+ }
+ console.log('PASS a class folder that is still open offers only 연결 해제');
+
  await act(async()=>root.unmount()); dom.window.close();
 }
 main().then(()=>process.exit(0),e=>{console.error(e);dom.window.close();process.exit(1)});
