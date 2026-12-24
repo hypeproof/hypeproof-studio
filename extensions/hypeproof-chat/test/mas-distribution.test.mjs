@@ -288,6 +288,7 @@ test('actual host publish message handler closes the MAS panel before invoking a
   assert.ok(start > 0 && end > start);
   const entry = `import { masRefusal } from './src/distribution.ts';
     import { lessonFeatureOff } from './src/denialSource.ts';
+    const refuseOnChildSeat = () => false; // an adult seat; test/child-profile-posture.smoke.mjs covers the refusal
     export { configureDistribution } from './src/distribution.ts';
     export class Host { ${source.slice(start, end)} }`;
   const out = await build({ stdin: { contents: entry, resolveDir: root, loader: 'ts' }, bundle: true, write: false, platform: 'node', format: 'cjs', logLevel: 'silent' });
