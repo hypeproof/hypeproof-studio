@@ -241,7 +241,8 @@ try {
     const fit = () => line.evaluate(el => ({ text: el.innerText, clipped: el.scrollWidth > el.clientWidth + 1 }));
     assert.deepEqual(await fit(), { text: 'AI 요청 3번 남음', clipped: false }, 'the remaining count is whole at 390px');
     await p.setViewportSize({ width: 1280, height: 900 });
-    assert.match((await fit()).text, /^AI 요청 3번 남음 · .+까지$/, 'positive control: a wide header shows the end time too');
+    // The header learns its new width after the resize, so this read waits for it.
+    await expect.poll(async () => (await fit()).text, { message: 'positive control: a wide header shows the end time too' }).toMatch(/^AI 요청 3번 남음 · .+까지$/);
     await p.setViewportSize({ width: 390, height: 900 });
     await host(p, { type: 'config', config: config(native, { taskWorkspace, activity: trialActivity(fresh) }) });
     await expect(line).toHaveText(/^AI 요청 40번 남음 · /);
