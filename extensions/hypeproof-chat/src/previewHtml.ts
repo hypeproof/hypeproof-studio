@@ -120,7 +120,10 @@ export function injectInnerCsp(html: string, cspSource: string): string {
 export const PREVIEW_LINK_MESSAGE = "hp:open-link";
 export const PREVIEW_LINK_RELAY = `(function(){document.addEventListener("click",function(e){if(!e.isTrusted||e.defaultPrevented||e.button!==0)return;var t=e.target;var a=t&&t.closest?t.closest("a[href]"):null;if(!a)return;var h=a.href;if(!/^https?:\\/\\//i.test(h))return;e.preventDefault();try{parent.postMessage({type:"${PREVIEW_LINK_MESSAGE}",href:h},"*")}catch(_){}},true)})();`;
 export function injectLinkRelay(html: string): string {
-  const tag = `<script>${PREVIEW_LINK_RELAY}</script>`;
+  return injectFirst(html, `<script>${PREVIEW_LINK_RELAY}</script>`);
+}
+/** Put `tag` first in the document's head, on the same line, so the page's own line numbers stay. */
+export function injectFirst(html: string, tag: string): string {
   const headOpen = /<head\b[^>]*>/i;
   if (headOpen.test(html)) return html.replace(headOpen, (m) => `${m}${tag}`);
   const htmlOpen = /<html\b[^>]*>/i;
