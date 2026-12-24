@@ -39,6 +39,6 @@ export function macWindow({ debugPort, realFetch, out }) {
   const enterWork = async (where, skip = null) => { const e = await frame('.studio-primary, ' + TEXTAREA, where, 120000, skip); if (await e.evaluate("!!document.querySelector('.studio-primary')")) await press(e, '.studio-primary', 'the entry screen\'s Primary'); return frame(TEXTAREA, where, 60000, skip); };
   const shot = async (w, name) => { try { await w.screenshot({ path: path.join(out, name) }); } catch (e) { console.log('screenshot skipped: ' + e.message); } };
   const answers = (chat) => chat.evaluate(`(document.body.textContent.match(/로컬 시험 응답/g)||[]).length`), answered = (chat, count) => wait(async () => (await answers(chat)) >= count, count + ' answers on screen', 120000);
-  const idle = (chat) => wait(() => chat.evaluate("![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Stop')"), 'the turn ended on screen', 120000);
+  const idle = (chat) => wait(() => chat.evaluate("![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='멈추기')"), 'the turn ended on screen', 120000);
   return { sleep, wait, workbenches, attach, toasts, palette, frame, TEXTAREA, hasText, press, setDraft, pressEnter, draftOf, attachments, parkedOf, pasteImage, enterWork, shot, answers, answered, idle };
 }

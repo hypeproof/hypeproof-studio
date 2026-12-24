@@ -102,6 +102,63 @@ if (($new -split ';') -notcontains 'C:\Windows') {
 Write-Host 'PASS: 옛 구현은 winget 을 잃고, 현재 구현은 지킨다.'
 PS1
 
+# --- a Windows user whose folder has a Korean name --------------------------------------------------
+# tar.exe reads arguments in the system code page: on an English Windows a full path below
+# C:\Users\<Korean name> reaches it as question marks. Runs the real seeder below such a folder with a
+# small archive (only its size floor, pinned checksum and tar are replaced), then three bad archives.
+SEED_TEST=.hps-seedtest.ps1
+trap 'rm -f "$TMP" "$SEED_TEST"' EXIT
+cat > "$SEED_TEST" <<'PS1'
+param([string]$SeedPath)
+$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $false
+$windows = $env:OS -eq 'Windows_NT'
+$tar = if ($windows) { Join-Path $env:SystemRoot 'System32\tar.exe' } else { (Get-Command tar -CommandType Application | Select-Object -First 1).Source }
+$root = Join-Path (Get-Location).Path ('.hps-seed-' + [guid]::NewGuid())
+$korean = Join-Path $root (-join ([char]0xAE40, [char]0xBBFC, [char]0xC218))
+function Check($ok, $what) { if (-not $ok) { Write-Host "FAIL: $what"; exit 1 } }
+try {
+    New-Item -ItemType Directory -Path "$root/src/package", "$korean/temp", "$korean/old" | Out-Null
+    'bytes' | Set-Content "$root/src/package/claude.exe"
+    Push-Location "$root/src"; & $tar -czf kit.tgz package; Pop-Location
+    $kit = "$korean/kit.tgz"; Copy-Item "$root/src/kit.tgz" $kit
+
+    $text = Get-Content -Raw -LiteralPath $SeedPath
+    foreach ($swap in @('$minBytes = 150 * 1024 * 1024', '$minBytes = 1'), @('$expectedSha = $PinnedSha512[$Platform]', '$expectedSha = $env:HPS_TEST_SHA'),
+        @('$sysTar = Join-Path $env:SystemRoot "System32\tar.exe"', '$sysTar = $env:HPS_TEST_TAR'),
+        @('$ErrorActionPreference = "Stop"', '$ErrorActionPreference = "Stop"; if ($env:HPS_TEST_SPOIL) { function Copy-Item { param($LiteralPath, $Destination) "other" | Set-Content -LiteralPath $Destination } }')) {
+        Check (($text.Split([string[]]@($swap[0]), 'None').Count - 1) -eq 1) "the seeder no longer has exactly one: $($swap[0])"
+        $text = $text.Replace($swap[0], $swap[1])
+    }
+    [IO.File]::WriteAllText("$root/seed.ps1", $text, (New-Object Text.UTF8Encoding($true)))
+    # A tar that unpacks and then reports an error, like one that ran out of disk.
+    if ($windows) { $badTar = "$root\bad-tar.cmd"; "@`"$tar`" %*`r`n@exit /b 1" | Set-Content $badTar }
+    else { $badTar = "$root/bad-tar"; "#!/bin/sh`n'$tar' `"`$@`"`nexit 1" | Set-Content $badTar; & chmod +x $badTar }
+    $sha = [Security.Cryptography.SHA512]::Create()
+    $sri = 'sha512-' + [Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes($kit)))
+
+    $shell = if ($windows) { 'powershell' } else { 'pwsh' }
+    $n = 0
+    foreach ($case in @('a good archive', $sri, $tar, '', $true), @('an archive with another checksum', 'sha512-AAAA', $tar, '', $false),
+        @('a tar that reports an error', $sri, $badTar, '', $false), @('a copy that differs from the original', $sri, $tar, '1', $false)) {
+        $n++; $env:APPDATA = "$korean/data$n"; $env:TEMP = "$korean/temp"; $env:HPS_TEST_SHA = $case[1]; $env:HPS_TEST_TAR = $case[2]; $env:HPS_TEST_SPOIL = $case[3]
+        New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
+        $said = & $shell -NoProfile -ExecutionPolicy Bypass -File "$root/seed.ps1" -Tarball $kit -Platform win32-x64 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $files = @(Get-ChildItem -Recurse -File $env:APPDATA | ForEach-Object { $_.Name } | Sort-Object)
+        if ($case[4]) { Check ($code -eq 0 -and ($files -join ',') -eq 'claude.exe,claude.exe.verified.json') "$($case[0]): exit $code, files '$($files -join ',')'`n$said" }
+        else { Check ($code -ne 0 -and $files.Count -eq 0) "$($case[0]) was accepted: exit $code, files '$($files -join ',')'`n$said" }
+        Check (@(Get-ChildItem "$korean/temp").Count -eq 0) "$($case[0]): temporary files stay behind"
+    }
+    if ($windows) {
+        & $tar -xzf "$korean\kit.tgz" -C "$korean\old" 'package/claude.exe' 2>$null
+        Write-Host ("  a full Korean path given to tar.exe on this machine: {0}" -f $(if (Test-Path "$korean/old/package/claude.exe") { 'works, so this machine does not show the old fault' } else { 'fails, as reported' }))
+    }
+} finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
+Write-Host 'PASS: the coach program unpacks below a Korean user name; bad archives leave nothing behind'
+exit 0
+PS1
+pwsh -NoProfile -File "$SEED_TEST" -SeedPath scripts/seed-sdk-binary.ps1
+
 # --- winget 소스 고정 ------------------------------------------------------
 # 기업망 TLS 검사에서 msstore 소스의 인증서 검증이 깨지면, 소스를 안 고른 winget
 # 은 그 소스 하나 때문에 명령 전체를 실패로 끝낸다(0x8a15005e). 기업 고객
@@ -156,5 +213,87 @@ if ($errs -and $errs.Count) {
     exit 1
 }
 Write-Host 'PASS: install.ps1 파싱 0 오류'
+PS1
+pwsh -NoProfile -File "$TMP" -ScriptPath "$SCRIPT"
+
+# --- computers without winget (Windows Server images, trimmed or old Windows 10) ------------------
+# Measured 2026-12-24 on a fresh windows-2022 machine: the bundle alone stops with 0x80073CF3 because
+# its frameworks are missing, and the installer then gave up although git and curl were present.
+cat > "$TMP" <<'PS1'
+param([string]$ScriptPath)
+$ErrorActionPreference = 'Stop'
+$full = (Resolve-Path -LiteralPath $ScriptPath).Path
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$null, [ref]$null)
+# Every function of the real installer, then stand-ins for what touches Windows or the network.
+foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+Set-StrictMode -Version Latest
+foreach ($n in 'Write-Ok', 'Write-Info', 'Write-Warn2', 'Write-Err2', 'Write-Head', 'Update-ProcessPath', 'Invoke-ToolPost', 'Sync-ManifestVersions',
+    'Write-Receipt', 'Ensure-PosixShell', 'Configure-Git', 'Seed-Sdk') { Set-Item "function:$n" { } }
+function Get-GhHeaders { @{} }
+function Start-Sleep { }
+function Check($ok, $what) { if (-not $ok) { Write-Host "FAIL: $what"; exit 1 } }
+
+# Not the system temp folder: this script's own TMP variable replaces it on Windows.
+$root = Join-Path (Get-Location).Path ('.hps-winget-' + [guid]::NewGuid())
+try {
+    foreach ($a in 'x64', 'arm64') { New-Item -ItemType Directory -Path "$root/src/$a" | Out-Null; 'x' | Set-Content "$root/src/$a/Framework.$a.appx" }
+    $fixture = "$root/fixture.zip"
+    Compress-Archive -Path "$root/src/*" -DestinationPath $fixture
+
+    function Test-Command($n) { return $script:added }
+    # Found but not allowed to run: what an account without a licence for it gets.
+    function winget { if ($script:refuses) { throw 'No applicable app licenses found' }; $global:LASTEXITCODE = 0; 'v1' }
+    function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile)
+        if ($script:broken -and $Uri -match $script:broken) { throw 'download failed' }
+        if ($Uri -like '*.zip') { Copy-Item $fixture $OutFile } else { 'x' | Set-Content $OutFile } }
+    function Add-AppxProvisionedPackage { throw 'The requested operation requires elevation.' }
+    # Windows refuses the bundle when its frameworks are neither installed nor passed along.
+    function Add-AppxPackage { param($Path, $DependencyPath)
+        $script:tried++
+        if (-not $script:frameworksThere -and -not $DependencyPath) { throw '0x80073CF3' }
+        $script:gotDeps = @($DependencyPath); $script:added = $true }
+    function Invoke-RestMethod { if (-not $script:lookup) { throw '(403) Forbidden' }; [pscustomobject]@{ assets = @('App.msixbundle', 'x_License1.xml', 'DesktopAppInstaller_Dependencies.zip' |
+        ForEach-Object { [pscustomobject]@{ name = $_; browser_download_url = "https://example.invalid/$_" } }) } }
+    $script:refuses = $false; $script:lookup = $true; $script:WingetRelease = 'https://example.invalid/'
+    $n = 0
+    function Try-Winget($arch, $broken, $there) {
+        $script:added = $false; $script:tried = 0; $script:gotDeps = @(); $script:broken = $broken; $script:frameworksThere = $there
+        $script:n++; $script:TempRoot = "$root/t$($script:n)"; $env:PROCESSOR_ARCHITECTURE = $arch; $env:PROCESSOR_ARCHITEW6432 = ''
+        return (Ensure-Winget)
+    }
+    Check (Try-Winget 'AMD64' '' $false) 'winget was not provisioned although the release ships its frameworks'
+    Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.x64.appx') 'x64 must get only the x64 frameworks'
+    Check (Try-Winget 'ARM64' '' $false) 'winget was not provisioned on ARM64'
+    Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.arm64.appx') 'ARM64 must get only the arm64 frameworks'
+    Check (Try-Winget 'AMD64' 'Dependencies|License' $true) 'a failed side download must not stop the install for this account'
+    Check (-not (Try-Winget 'AMD64' 'Dependencies' $false) -and $script:tried -eq 1) 'without frameworks it is tried once and reported as no winget'
+
+    $script:lookup = $false
+    Check (Try-Winget 'AMD64' '' $false) 'a refused lookup at GitHub (one class, one address) must not stop it'
+    $script:lookup = $true; $script:refuses = $true
+    Check (-not (Try-Winget 'AMD64' '' $false)) 'a winget that refuses to run counts as no winget'
+
+    # The real Main, with and without the required tools.
+    function Read-Receipt { @{ installed = @{}; arch = ''; studio = $null } }
+    function Ensure-Winget { return $false }
+    function Get-ToolVersion($t) { $script:have[$t.id] }
+    function Install-WingetPackage { throw 'winget must not be called when there is none' }
+    function Install-Studio { $script:studio++ }
+    function Invoke-Doctor { return 0 }
+    $script:KitDir = $null; $script:HpsHome = 'test'; $script:ReceiptPath = 'test'; $script:HasWinget = $null
+    $DoctorOnly = $false; $NonInteractive = $true; $SkipStudio = $false; $ManifestUrl = ''
+    $EMBEDDED_MANIFEST = @{ tools = @(foreach ($t in @('git', '2.30', $true), @('curl', '', $true), @('node', '18.0', $false)) {
+        @{ id = $t[0]; cmd = $t[0]; min = $t[1]; required = $t[2]; winget = $t[0]; post = '' } }) }
+    foreach ($case in @(@{ git = 'git version 2.56.1'; curl = 'curl 8.21.0' }, 0, 1), @(@{ curl = 'curl 8.21.0' }, 2, 0),
+        @(@{ git = 'git version 2.56.1' }, 2, 0), @(@{ git = 'git version 2.10.0'; curl = 'curl 8.21.0' }, 2, 0)) {
+        $script:have = $case[0]; $script:ExitCode = -1; $script:studio = 0
+        Main 6>$null
+        Check ($script:ExitCode -eq $case[1] -and $script:studio -eq $case[2]) "no winget, tools '$($case[0].Values -join ', ')': exit $($script:ExitCode), Studio installs $($script:studio)"
+    }
+} finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
+Write-Host 'PASS: no winget: the right frameworks are passed along, side failures do not stop it, and present required tools are enough'
+exit 0
 PS1
 pwsh -NoProfile -File "$TMP" -ScriptPath "$SCRIPT"
