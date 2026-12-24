@@ -281,6 +281,8 @@ try {
     function Get-ToolVersion($t) { $script:have[$t.id] }
     function Install-WingetPackage { throw 'winget must not be called when there is none' }
     function Install-Studio { $script:studio++ }
+    $script:gitWorks = $false; $script:gitTried = 0
+    function Install-GitDirect { $script:gitTried++; if ($script:gitWorks) { $script:have['git'] = 'git version 2.56.1' }; return $script:gitWorks }
     function Invoke-Doctor { return 0 }
     $script:KitDir = $null; $script:HpsHome = 'test'; $script:ReceiptPath = 'test'; $script:HasWinget = $null
     $DoctorOnly = $false; $NonInteractive = $true; $SkipStudio = $false; $ManifestUrl = ''
@@ -292,6 +294,23 @@ try {
         Main 6>$null
         Check ($script:ExitCode -eq $case[1] -and $script:studio -eq $case[2]) "no winget, tools '$($case[0].Values -join ', ')': exit $($script:ExitCode), Studio installs $($script:studio)"
     }
+    # Git comes straight from its maker: without winget, and when winget cannot install it.
+    $script:gitWorks = $true
+    foreach ($winget in $false, $true) {
+        $script:have = @{ curl = 'curl 8.21.0'; node = 'v22.24.0' }; $script:ExitCode = -1; $script:studio = 0; $script:gitTried = 0
+        Set-Item function:Ensure-Winget ([scriptblock]::Create("return `$$winget"))
+        function Install-WingetPackage { return $false }
+        Main 6>$null
+        Check ($script:ExitCode -eq 0 -and $script:studio -eq 1 -and $script:gitTried -eq 1) "Git directly, winget ${winget}: exit $($script:ExitCode), tried $($script:gitTried)"
+    }
+    # The real download step: a wrong file is never run; a right one is, for this account's own folder.
+    . ([scriptblock]::Create(($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Install-GitDirect' }, $true) | Select-Object -First 1).Extent.Text))
+    $script:broken = ''; $script:TempRoot = "$root/git"; $env:LOCALAPPDATA = "$root/local"; $env:PROCESSOR_ARCHITECTURE = 'AMD64'; $script:ran = @()
+    function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) $script:ran += "$FilePath $ArgumentList"; [pscustomobject]@{ ExitCode = 0 } }
+    $script:GitDirect = @{ base = 'https://example.invalid/'; x64 = @{ name = 'Git.exe'; sha256 = 'bad' } }
+    Check (-not (Install-GitDirect) -and $script:ran.Count -eq 0) 'a Git file with another checksum was run'
+    'x' | Set-Content "$root/x"; $script:GitDirect.x64.sha256 = (Get-FileHash "$root/x" -Algorithm SHA256).Hash
+    Check ((Install-GitDirect) -and $script:ran.Count -eq 1 -and $script:ran[0] -like '*Programs\Git*') 'the right Git file was not installed for this account'
 } finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
 Write-Host 'PASS: no winget: the right frameworks are passed along, side failures do not stop it, and present required tools are enough'
 exit 0

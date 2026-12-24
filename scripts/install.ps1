@@ -678,6 +678,33 @@ function Get-MissingRequiredTools($manifest) {
     }
 }
 
+# Git for this account alone, from its own maker: winget may be missing, or need an administrator, on a
+# school or company computer. Fixed version and checksum; the installer asks for no administrator rights.
+$script:GitDirect = @{
+    base  = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/'
+    x64   = @{ name = 'Git-2.56.1.2-64-bit.exe'; sha256 = '4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f' }
+    arm64 = @{ name = 'Git-2.56.1.2-arm64.exe'; sha256 = '5ff5bb442ad5cfead030b4a3e490dc7e7d74b83f3a6b1ed85c8e66529c36cbff' }
+}
+function Install-GitDirect {
+    $file = $script:GitDirect[(Get-Arch)]
+    if (-not $file) { return $false }
+    try {
+        New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
+        $exe = Join-Path $script:TempRoot $file.name
+        Write-Info "Downloading $($file.name) (Git for this account) ..."
+        Invoke-WebRequest -UseBasicParsing -Uri ($script:GitDirect.base + $file.name) -OutFile $exe
+        if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $file.sha256) { throw 'the downloaded file is not the expected one' }
+        $dir = $env:LOCALAPPDATA.TrimEnd('\') + '\Programs\Git'
+        $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', "/DIR=`"$dir`"" -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "its installer ended with code $($p.ExitCode)" }
+        Update-ProcessPath
+        return $true
+    } catch {
+        Write-Err2 "Git could not be installed for this account: $($_.Exception.Message)"
+        return $false
+    }
+}
+
 function Ensure-Tool {
     param($tool, $receipt)
 
@@ -707,6 +734,7 @@ function Ensure-Tool {
     Write-Info ("{0}: not present or below min {1} - installing {2}" -f $tool.id, $tool.min, $tool.winget)
     $ok = Install-WingetPackage $tool.winget
     Update-ProcessPath
+    if (-not $ok -and $tool.id -eq 'git') { $ok = Install-GitDirect }
     if (-not $ok) {
         Write-Err2 ("winget failed for {0} ({1})." -f $tool.id, $tool.winget)
         return (-not $tool.required)
@@ -1340,6 +1368,7 @@ function Main {
     if (-not $script:HasWinget) {
         # winget only brings missing tools. A computer that has every required one can go on.
         $missing = @(Get-MissingRequiredTools $manifest)
+        if ($missing -contains 'git' -and (Install-GitDirect)) { $missing = @(Get-MissingRequiredTools $manifest) }
         if ($missing.Count) {
             Write-Err2 ("winget 없이는 계속할 수 없습니다. 없는 도구: {0}" -f ($missing -join ', '))
             $script:ExitCode = 2
