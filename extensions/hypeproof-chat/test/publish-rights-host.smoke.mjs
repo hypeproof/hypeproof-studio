@@ -65,7 +65,9 @@ const provider = new ChatPanelProvider(context, { setLabels() {} }, {});
 provider.liveServer = { currentUrl: () => undefined, currentRoot: () => undefined };
 Object.assign(provider, { post: async (m) => { posted.push(m); return true; }, postPageNotice() {}, postDenialNotice: async () => {} });
 // The provider's own session keeps its own `switchOn` and `newLinkRefusal`; only the outside world is scripted.
+const ownTarget = provider.publishSession.ports.target; // back in place for the page cases below
 Object.assign(provider.publishSession.ports, {
+  target: () => ({ key: "fixture", page: "index.html" }),
   token: async () => "tok", base: () => "https://api.invalid/v1/curriculum", scopeKey: () => "s", root: () => page, entry: () => "index.html", previewVisitor: async () => true,
   projectId: () => projectId, setProjectId: async (id) => { projectId = id; }, events: async () => [], qr: () => "data:,",
   publishNotice: { acknowledged: () => true, record: async () => true },
@@ -182,6 +184,7 @@ assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "under the deci
 ok("R12 an open panel and an old reading follow the seat's present decision");
 
 // REQ-STUDIO-SHARE-FROM-PREVIEW, with the provider's own `target` and page choice.
+provider.publishSession.ports.target = ownTarget;
 const BASE = "http://127.0.0.1:43299/", tab = (path, title = path) => ({ url: BASE + path, title });
 const demo = tab("demo.html"), index = tab("index.html"), other = { url: "http://127.0.0.1:3000/x.html", title: "x" };
 let tabs = [demo], task = "a:1", folder = "/w";
