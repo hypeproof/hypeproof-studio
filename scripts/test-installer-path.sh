@@ -368,7 +368,9 @@ try {
             if ($end -eq 'released') { $lock.ReleaseMutex() } else { [Environment]::Exit(0) } }
         for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $held); $i++) { [Threading.Thread]::Sleep(200) }
         Check (Test-Path -LiteralPath $held) 'the other install never got the lock'
-        $done = Install-GitDirect '2.30' $r; $other | Remove-Job -Force
+        $done = Install-GitDirect '2.30' $r
+        # Only tidying up: on Windows the pipe to a helper that is just ending can break while it is removed.
+        [void]($other | Wait-Job -Timeout 30); try { $other | Remove-Job -Force } catch { "  helper not removed: $_" }
         Check ($done -and $script:moves -eq 0 -and (Get-Content -Raw -LiteralPath "$own/cmd/git.exe") -like '*other*' -and (Test-Path -LiteralPath "$own/.hps-complete") -and (Left) -eq 0) "the lock was ${end}: a finished Git was moved away ($($script:moves) moves)"
     }
     $r = Fresh; $script:meanwhile = 'half'
