@@ -8895,6 +8895,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         });
       },
       reveal: async (abs) => { await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(abs)); },
+      currentRoot: () => this.resolveCoachCwd(),
     });
     // A refusal is a notice on the card; clearing an earlier notice needs a redraw too.
     if (out.ok === false && out.notice === undefined) return;

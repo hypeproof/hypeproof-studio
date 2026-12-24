@@ -184,6 +184,8 @@ export async function handlePageCardAction(
     /** Gets the bytes already read from the checked inode, and a reader for later reloads (null when refused). */
     open(abs: string, text: string, reload: () => string | null): void | Promise<void>;
     reveal(abs: string): void | Promise<void>;
+    /** The folder the seat works in now. A page of another folder is not opened or read again (REQ-STUDIO-PAGE-WAY-BACK). */
+    currentRoot?(): string | undefined;
   },
 ): Promise<{ ok: true; abs: string } | { ok: false; notice?: string }> {
   const entry = registry.entry(taskKey, msg.turnId);
@@ -198,11 +200,13 @@ export async function handlePageCardAction(
   let abs: string;
   if (msg.type === "pageCardOpen") {
     // The card's root was recorded canonical at turn time: the walk must stay in that folder (exactRoot).
+    const here = () => { if (!deps.currentRoot) return true; const now = deps.currentRoot(); try { return !!now && recordedRoot(now) === root; } catch { return false; } };
+    if (!here()) return refuse();
     const read = readPageInFolder(root, rel, { exactRoot: true });
     if (!read.ok) return refuse();
     abs = read.abs;
     registry.setNotice(taskKey, msg.turnId, undefined);
-    const reload = () => { const again = readPageInFolder(root, rel, { exactRoot: true }); return again.ok ? again.text : null; };
+    const reload = () => { if (!here()) return null; const again = readPageInFolder(root, rel, { exactRoot: true }); return again.ok ? again.text : null; };
     try { await deps.open(abs, read.text, reload); } catch { /* the press passed the gate; a failed open adds no claim */ }
   } else {
     const checked = recheckPageInFolder(root, rel, { exactRoot: true });

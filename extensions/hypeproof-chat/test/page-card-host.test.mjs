@@ -55,6 +55,8 @@ test('a page change posts a card; buttons reach preview and revealFileInOS; outs
     f.h.resolveCoachCwd = () => outside;
     await askFromHeader();
     assert.equal(await reloads[0](), null, 'another folder: the former page is not read');
+    await f.handle(f.scoped({ type: 'pageCardOpen', turnId: 'turn-page', path: 'index.html' }));
+    assert.equal(shown.length, 1, 'another folder: the card does not open the former page');
     f.h.resolveCoachCwd = () => work;
     f.h.annotationScope = () => 'another-activity';
     assert.equal(await reloads[0](), null, 'another activity: the former page is not read');
