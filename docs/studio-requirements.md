@@ -10385,12 +10385,16 @@ automation seat, and not a lesson with a work block, a step's `ui`: that block i
   is required.
 - A message from the instructor is drawn above the closed row, never inside it.
 - The mission header wraps into rows, and tools, text and send share one composer row. Every control keeps 44px.
-- With a page open beside it (481-699px) the chat header keeps "AI 안내" in its one row, and the closed goal and the closed
-  settings share one row.
+- With a page open beside it (below 700px), or in a low window (640px or less, a 1024x600 laptop), the chat header keeps
+  "AI 안내" in its one row (from 440px), the closed goal and the closed settings share one row, and the lesson tip with all
+  its buttons moves into the closed guidance row.
+- On a 1024x600 laptop at least 205px of the transcript stays, whole or beside a page; with larger text or long lesson texts
+  at least 95px.
+- A lesson with a work block keeps its open rail for that lesson only; the next lesson in the same panel is folded again.
 - At 1280x800 at least 240px of the transcript (not counting what the composer covers) and the whole composer are on screen,
   also with a notice line above the chat (150px then). On a lower window the shell scrolls.
 - With a page open beside the conversation (600px wide) at least 260px of it stay in view, also with the nine friends of the
-  children's class: the header keeps the step buttons, its words stay for screen readers, and the tip line waits. A mission
+  children's class: the header keeps the step buttons, its words stay for screen readers. A mission
   with completion conditions keeps the four parts of SX-01 there, and the conversation gets what is left (60px or more).
 - The learner's own goal, opened above the composer, scrolls in its own box (at most 18% of the window,
   from 700px width; narrower, its status buttons stay directly visible).

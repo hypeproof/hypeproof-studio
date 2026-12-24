@@ -385,6 +385,19 @@ function ConversationActions({ compact, children }: { compact: boolean; children
 }
 
 // Optional classroom controls must not compete with a working automation conversation.
+const SMALL_PANEL = "(max-width: 699px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
+function useSmallPanel(): boolean {
+  const [small, setSmall] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(SMALL_PANEL).matches);
+  useEffect(() => {
+    const query = window.matchMedia?.(SMALL_PANEL);
+    if (!query?.addEventListener) return;
+    const update = () => setSmall(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return small;
+}
 function ConversationSupport({ compact, children }: { compact: boolean; children: ReactNode }) {
   return compact ? <details className="hps-conversation-support"><summary>수업 안내 · 도움</summary>{children}</details> : <>{children}</>;
 }
@@ -1142,11 +1155,15 @@ export function ChatPanel(props: Props) {
   // REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson: the lesson rail and the conversation settings
   // fold to one row each, so the conversation keeps the screen. The rehearsal seat keeps its own checklist layout, and a
   // lesson with a work block (a step's `ui`) keeps the open rail: that block is the learner's work, not guidance. Once this
-  // panel has shown such a lesson it stays open: folding would re-mount the rail and lose which cards are open.
+  // panel has shown such a block it stays open for that lesson: folding would re-mount the rail and lose which cards are open.
   const railLesson = config?.profile?.lesson;
-  const workBlocks = useRef(false);
-  if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current = true;
-  const classChat = !props.instructor && !personalWorkspace && !automationCompact && !config?.rehearsalSeat && !!railLesson && !workBlocks.current;
+  const railLessonId = railLesson ? `${railLesson.course_id}:${railLesson.version}:${railLesson.sha256}` : null;
+  const workBlocks = useRef<{ lesson: string | null; seen: boolean }>({ lesson: null, seen: false });
+  if (railLessonId && workBlocks.current.lesson !== railLessonId) workBlocks.current = { lesson: railLessonId, seen: false };
+  if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current.seen = true;
+  const classChat = !props.instructor && !personalWorkspace && !automationCompact && !config?.rehearsalSeat && !!railLesson && !workBlocks.current.seen;
+  // Beside an open page, or in a low window, the tip would take the conversation's room: it moves into the folded guidance with all its buttons.
+  const tipFolded = useSmallPanel() && classChat;
   // Sending is held (the draft stays) while the task's folder is missing.
   const folderMissing = personalWorkspace && !props.instructor && !!missingFolder;
   // CGP-CHAT-R-021 — the step the rail shows (the first before any is picked); no tip for the instructor console.
@@ -2067,6 +2084,35 @@ export function ChatPanel(props: Props) {
   // An instructor's message is never behind the fold: on such a seat it is drawn above it.
   const instructorInbox = <PanelBoundary panel="instructor-inbox"><InstructorInbox inbox={inbox} post={postToHost} promptImport={{ onImport: importPrompt, onUndo: undoImport, disabled: frozen, draft, last: lastImport, note: importNote }} /></PanelBoundary>;
 
+  const lessonTipRow = <>
+        {(tipsOffNote || (lessonTip && config?.lessonTips === false && !dismissedTips.includes(lessonTip.key))) && !streaming && !props.sendPending && <div ref={tipsResumeRef}><LessonTipsOffNote announce={tipsOffNote} onResume={() => {
+          setTipsOffNote(false);
+          postToHost({ type: "setLessonTips", on: true });
+          requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+        }} /></div>}
+        {lessonTip && config?.lessonTips !== false && !tipsOffNote && !streaming && !props.sendPending && !dismissedTips.includes(lessonTip.key) && <PanelBoundary panel="lesson-tip">{() => <LessonTip
+          tip={lessonTip}
+          disabled={frozen || unavailable || !!props.sendLocked || folderMissing}
+          onUse={() => {
+            if (streaming || frozen || unavailable || props.sendLocked || props.sendPending || folderMissing) return;
+            setDraft(current => prefillWithTip(current, lessonTip.text));
+            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+          }}
+          onStopTips={() => {
+            setTipsOffNote(true);
+            postToHost({ type: "setLessonTips", on: false });
+            // Focus moves to the note's 다시 켜기, so the way back is one key press away.
+            requestAnimationFrame(() => tipsResumeRef.current?.querySelector("button")?.focus({ preventScroll: true }));
+          }}
+          onDismiss={() => {
+            const next = withDismissed(dismissedTips, lessonTip.key);
+            setDismissedTips(next);
+            patchWebviewState({ [LESSON_TIP_STATE_KEY]: next });
+            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+          }}
+        />}</PanelBoundary>}
+  </>;
+
   return (
     <CopyFeedbackRegion><div
       className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}${config?.rehearsalSeat ? " hps-shell-rehearsal" : ""}`}
@@ -2240,6 +2286,7 @@ export function ChatPanel(props: Props) {
 
       {classChat && instructorInbox}
       <ConversationSupport compact={automationCompact || classChat}>
+        {tipFolded && lessonTipRow}
       {/* AE-01 (#554) — "내 목표": the learner's own goal and completion criteria, in the rail right under region A.
           Region A keeps drawing the lesson's own criteria from the design file; this block never touches them.
           Student-only, like region A (#1298). */}
@@ -2791,32 +2838,7 @@ export function ChatPanel(props: Props) {
         }} />}
         {/* CGP-CHAT-R-021 — at most one tip, from the served step's Chalk-authored hint only. Hidden while a turn runs. */}
         {/* CGP-SHELL-R-019 — 팁 그만 보기 hides only this row (never the lesson's steps, instructions or mission header). */}
-        {(tipsOffNote || (lessonTip && config?.lessonTips === false && !dismissedTips.includes(lessonTip.key))) && !streaming && !props.sendPending && <div ref={tipsResumeRef}><LessonTipsOffNote announce={tipsOffNote} onResume={() => {
-          setTipsOffNote(false);
-          postToHost({ type: "setLessonTips", on: true });
-          requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-        }} /></div>}
-        {lessonTip && config?.lessonTips !== false && !tipsOffNote && !streaming && !props.sendPending && !dismissedTips.includes(lessonTip.key) && <PanelBoundary panel="lesson-tip">{() => <LessonTip
-          tip={lessonTip}
-          disabled={frozen || unavailable || !!props.sendLocked || folderMissing}
-          onUse={() => {
-            if (streaming || frozen || unavailable || props.sendLocked || props.sendPending || folderMissing) return;
-            setDraft(current => prefillWithTip(current, lessonTip.text));
-            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-          }}
-          onStopTips={() => {
-            setTipsOffNote(true);
-            postToHost({ type: "setLessonTips", on: false });
-            // Focus moves to the note's 다시 켜기, so the way back is one key press away.
-            requestAnimationFrame(() => tipsResumeRef.current?.querySelector("button")?.focus({ preventScroll: true }));
-          }}
-          onDismiss={() => {
-            const next = withDismissed(dismissedTips, lessonTip.key);
-            setDismissedTips(next);
-            patchWebviewState({ [LESSON_TIP_STATE_KEY]: next });
-            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-          }}
-        />}</PanelBoundary>}
+        {!tipFolded && lessonTipRow}
         {preparingImages > 0 && (
           <div className="hps-image-preparing" role="status">이미지 {preparingImages}장을 준비하고 있어요. 준비가 끝나면 보낼 수 있어요.</div>
         )}

@@ -2,7 +2,7 @@
 // the released app (v2026.1223.0, "창업 레인", 1280x800 window): the lesson rail stood 1,250px tall between the header and
 // the transcript, so the transcript was 24px high and 650px under the window's edge, and no answer could be read.
 // Mounted ChatPanel, shipped stylesheet, headless Chromium, with every rail block the class seat draws.
-// Fails under FOCUS_REQUIRE_BROWSER=1 without a browser; prints NOT RUN otherwise.
+// Fails without a browser: a layout nobody measured has not passed.
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,7 @@ const root=createRoot(document.getElementById('root'));const data=${JSON.stringi
 window.mount=(config,notice)=>root.render(<>{notice&&<DoctorNoticeLine notice={{id:'n',code:'sdk_missing',text:'알림',fix:{label:'다시 받기'}}} onAnswer={()=>{}}/>}<ChatPanel {...data} {...{${callbacks}}} config={config}/></>);`, loader: 'tsx', resolveDir: `${root}/webview-ui` }, bundle: true, write: false, loader: { '.svg': 'dataurl', '.css': 'empty' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent' })).outputFiles[0].text;
 
 const bin = findChromium();
-if (!bin) { if (process.env.FOCUS_REQUIRE_BROWSER === '1') throw Error('Chromium required'); console.log('NOT RUN: class chat layout browser unavailable'); process.exit(0); }
+if (!bin) throw Error('Chromium required: the class chat layout was not checked');
 const browser = await launch(bin), evidence = process.env.CLASS_CHAT_EVIDENCE;
 if (evidence) mkdirSync(evidence, { recursive: true });
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms));
@@ -95,6 +95,47 @@ try {
     const h = await browser.evaluate(measure), seen = h.footer.top - h.messages.top;
     assert.ok(seen >= floor, `${width}px, a course with completion conditions: ${seen}px of the conversation can be seen`);
   }
+  // Small class laptops (1024x600 and 1366x768, whole and beside a page), larger text and a lesson with long texts.
+  const long = structuredClone(lesson);
+  for (const step of long.profile.lesson.content.steps) { step.hint = '무엇이 불편한지 한 문장으로 적어 보고, 누가 그 일을 겪는지도 함께 적어 보세요. '.repeat(6); step.title = `${step.title ?? '단계'} 아주 긴 이름을 가진 단계예요 끝까지 읽어 주세요`; }
+  const inFold = `(()=>{const t=document.querySelector('.hps-lesson-tip');return t&&{fold:!!t.closest('.hps-conversation-support'),buttons:[...t.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')??b.textContent)}})()`;
+  const TIP = ['입력창에 넣기', '팁 그만 보기', '이 단계 도움말 닫기'];
+  for (const [name, config, less] of [['', lesson, 0], ['large text', { ...lesson, textSize: 'large' }, 55], ['largest text', { ...lesson, textSize: 'xlarge' }, 60], ['long lesson', long, 110]])
+    for (const [w, h, floor] of [[944, 533, 210], [472, 533, 205], [1286, 701, 220], [643, 701, 320]]) {
+      const tag = `${w}x${h} ${name}`;
+      await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},false)`); await delay();
+      const m = await browser.evaluate(measure), seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
+      if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/s-${tag.trim().replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+      assert.ok(seen >= floor - less, `${tag}: ${seen}px of the conversation can be seen`);
+      assert.ok(m.input.bottom <= m.vh && m.footer.bottom <= m.vh + 1 && !m.wide && m.small === 0, `${tag}: composer whole, nothing cut: ${JSON.stringify([m.input, m.footer, m.wide, m.small])}`);
+      assert.deepEqual(await browser.evaluate(inFold), { fold: w < 700 || h <= 640, buttons: TIP }, `${tag}: the tip keeps its buttons, in the fold where room is short`);
+      cases++;
+    }
+  // By keyboard alone, beside a page: open the guidance, reach the tip, put it into the message.
+  await open(600, 733, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
+  const key = async (k, code, vk, text) => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && text ? { text } : {}) }); await delay(30); };
+  const at = () => browser.evaluate(`document.activeElement===document.body?'':document.activeElement.className+'|'+document.activeElement.textContent`);
+  const tabTo = async (want) => { for (let i = 0; i < 40; i++) { if ((await at()).includes(want)) return; await key('Tab', 'Tab', 9); } assert.fail(`${want} cannot be reached by keyboard`); };
+  await browser.evaluate(`document.activeElement?.blur()`);
+  await tabTo('수업 안내 · 도움'); await key('Enter', 'Enter', 13, '\r');
+  assert.equal((await browser.evaluate(measure)).fold.open, true, 'Enter opens the guidance');
+  await tabTo('hps-lesson-tip-use'); await key('Enter', 'Enter', 13, '\r'); await delay();
+  assert.equal(await browser.evaluate(`document.querySelector('.hps-shell textarea').value.includes(${JSON.stringify(lesson.profile.lesson.content.steps[0].hint.slice(0, 8))})`), true, 'the tip is in the message');
+  // Stop and turn on again, both in the fold.
+  await browser.evaluate(`document.querySelector('.hps-lesson-tip-stop').click()`); await delay();
+  assert.equal(await browser.evaluate(`!!document.querySelector('.hps-conversation-support .hps-lesson-tips-off button')`), true, 'the way back to tips is in the fold too');
+  assert.equal(await browser.evaluate(`window.posted.some(m=>m.type==='setLessonTips'&&m.on===false)`), true);
+  // The page is closed: the tip returns above the message without a new mount.
+  await browser.evaluate(`mount(${JSON.stringify({ ...lesson, lessonTips: true })},false)`);
+  await browser.evaluate(`document.querySelector('.hps-lesson-tips-off button').click()`);
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 733, deviceScaleFactor: 1, mobile: false }); await delay(250);
+  assert.deepEqual(await browser.evaluate(inFold), { fold: false, buttons: TIP }, 'with room again the tip is above the message');
+  // Another lesson in the same panel: a former lesson's work block does not keep its rail open.
+  const next = structuredClone(lesson); next.profile.lesson.sha256 = 'b'.repeat(64);
+  await browser.evaluate(`mount(${JSON.stringify(withBlock)},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold, null, 'the lesson with a work block keeps its rail');
+  await browser.evaluate(`mount(${JSON.stringify(next)},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold?.open, false, 'the next lesson without one is folded');
   // The rehearsal seat and the instructor console keep their own layouts.
   await browser.evaluate(`mount(${JSON.stringify({ ...lesson, rehearsalSeat: true })},false)`); await delay();
   assert.equal((await browser.evaluate(measure)).fold, null, 'rehearsal seat: no fold');
