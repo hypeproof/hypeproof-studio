@@ -128,7 +128,17 @@ export class MemoryClient {
         // Another device may have paused or resumed memory since the list loaded; only a fresh
         // read decides the final enable. If it fails nothing has been written yet.
         let paused: boolean, off: boolean | undefined;
-        try { ({ paused, off } = readMemory(await request('GET'))); }
+        let fresh: unknown;
+        try { fresh = await request('GET'); }
+        catch {
+          // Nothing was written, so the list the person sees is still the account's. A changed
+          // login must never get the old account's view back.
+          let same = false;
+          try { same = bound() && (await accounts.approvalSessionKey()) === binding.session && bound(); } catch { /* unknown login: no view */ }
+          return same ? { state: 'error', message: MEMORY_COPY.deleteFailed, view: binding.view }
+            : { state: 'error', message: MEMORY_COPY.deleteFailed };
+        }
+        try { ({ paused, off } = readMemory(fresh)); }
         catch { return { state: 'error', message: MEMORY_COPY.deleteFailed }; }
         await request('PUT', { enabled: false });
         await request('DELETE', { pause: true });
