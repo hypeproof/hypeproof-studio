@@ -189,6 +189,45 @@ test('test_tc_1196_confirmed_delete_all_recovers_real_list_and_state_at_each_fai
   }
 });
 
+test('test_tc_g218_delete_all_keeps_a_memory_paused_on_another_device_paused_and_resumes_one_resumed_there', async () => {
+  for (const [loaded, now] of [['on', 'paused'], ['paused', 'on']] as const) {
+    const c = await openSettings(memoryHarness(serviceMemory(loaded)));
+    try {
+      await c.serve(); await c.open();
+      assert.ok(c.button(loaded === 'paused' ? '다시 기억하기' : '기억 멈추기'));
+      c.h.world.response.state = now; // the other device changes it after this list loaded
+      await press(c.button('기억 모두 지우기')!); await press(c.button('모두 지우기 확인')!); await c.serve();
+      assert.ok(!c.text().includes('그림을 좋아해요')); assert.match(c.text(), /아직 저장된 기억이 없어요/);
+      assert.ok(c.text().includes(ALL));
+      const puts = c.h.calls.filter(call => call.method === 'PUT').map(call => call.body);
+      if (now === 'paused') {
+        assert.deepEqual(puts, [{ enabled: false }], 'the paused memory is not turned back on');
+        assert.match(c.text(), /계정 기억이 멈춰 있어요/); assert.ok(c.button('다시 기억하기'));
+        assert.ok(!c.button('기억 멈추기'));
+        assert.equal(c.h.world.response.state, 'paused');
+      } else {
+        assert.deepEqual(puts, [{ enabled: false }, { enabled: true }]);
+        assert.match(c.text(), /계정 기억이 켜져 있어요/); assert.ok(c.button('기억 멈추기'));
+        assert.ok(!c.button('다시 기억하기'));
+        assert.equal(c.h.world.response.state, 'on');
+      }
+    } finally { await c.unmount(); }
+  }
+});
+
+test('test_tc_g218_delete_all_with_a_failed_fresh_read_sends_no_write_and_keeps_the_list', async () => {
+  const c = await openSettings();
+  try {
+    await c.serve(); await c.open();
+    c.h.world.offline = true;
+    await press(c.button('기억 모두 지우기')!); await press(c.button('모두 지우기 확인')!); await c.serve();
+    assert.ok(c.text().includes('기억을 모두 지우지 못했어요. 목록과 멈춤 상태를 다시 확인해 주세요.'));
+    assert.ok(c.button('다시 시도')); assert.ok(!c.text().includes(ALL));
+    assert.deepEqual(c.h.calls.filter(call => call.method !== 'GET'), []);
+    assert.equal(c.h.world.response.items.length, 2);
+  } finally { await c.unmount(); }
+});
+
 test('test_tc_1197_account_change_clears_list_confirmation_and_ignores_old_answers', async () => {
   const c = await openSettings();
   try {
@@ -443,7 +482,7 @@ test('test_tc_1195_refresh_during_single_delete_preserves_error', async () => {
 });
 
 const completed = (c: HostSettings) => {
-  assert.deepEqual(c.h.calls.slice(1), DELETE_ALL_STEPS);
+  assert.deepEqual(c.h.calls.slice(1), [{ method: 'GET', path: '/v1/me/memory' }, ...DELETE_ALL_STEPS]);
   assert.equal(c.h.world.response.state, 'on');
   assert.equal(c.h.world.response.items.length, 0);
   assert.match(c.text(), /아직 저장된 기억이 없어요/);
@@ -462,7 +501,7 @@ test('test_tc_1196_refresh_at_delete_all_step_3_preserves_completion', async () 
 // Scenario review:47337:REQ-1149:4
 test('test_tc_1196_refresh_at_delete_all_step_1_preserves_failure_recovery', async () => {
   await refreshedAction('deleteAll', 1, true, c => {
-    assert.deepEqual(c.h.calls.slice(1), [...DELETE_ALL_STEPS.slice(0, 1), { method: 'GET', path: '/v1/me/memory' }]);
+    assert.deepEqual(c.h.calls.slice(1), [{ method: 'GET', path: '/v1/me/memory' }, ...DELETE_ALL_STEPS.slice(0, 1), { method: 'GET', path: '/v1/me/memory' }]);
     assert.equal(c.h.world.response.state, 'on');
     assert.ok(c.text().includes('그림을 좋아해요'));
     assert.match(c.text(), /계정 기억이 켜져 있어요/);
@@ -476,7 +515,7 @@ test('test_tc_1196_refresh_at_delete_all_step_1_preserves_failure_recovery', asy
 // Scenario review:47337:REQ-1149:5
 test('test_tc_1196_refresh_at_delete_all_step_2_preserves_failure_recovery', async () => {
   await refreshedAction('deleteAll', 2, true, c => {
-    assert.deepEqual(c.h.calls.slice(1), [...DELETE_ALL_STEPS.slice(0, 2), { method: 'GET', path: '/v1/me/memory' }]);
+    assert.deepEqual(c.h.calls.slice(1), [{ method: 'GET', path: '/v1/me/memory' }, ...DELETE_ALL_STEPS.slice(0, 2), { method: 'GET', path: '/v1/me/memory' }]);
     assert.equal(c.h.world.response.state, 'paused');
     assert.ok(c.text().includes('그림을 좋아해요'));
     assert.match(c.text(), /계정 기억이 멈춰 있어요/);
@@ -490,7 +529,7 @@ test('test_tc_1196_refresh_at_delete_all_step_2_preserves_failure_recovery', asy
 // Scenario review:47337:REQ-1149:6
 test('test_tc_1196_refresh_at_delete_all_step_3_preserves_failure_recovery', async () => {
   await refreshedAction('deleteAll', 3, true, c => {
-    assert.deepEqual(c.h.calls.slice(1), [...DELETE_ALL_STEPS.slice(0, 3), { method: 'GET', path: '/v1/me/memory' }]);
+    assert.deepEqual(c.h.calls.slice(1), [{ method: 'GET', path: '/v1/me/memory' }, ...DELETE_ALL_STEPS.slice(0, 3), { method: 'GET', path: '/v1/me/memory' }]);
     assert.equal(c.h.world.response.state, 'paused');
     assert.match(c.text(), /아직 저장된 기억이 없어요/);
     assert.match(c.text(), /계정 기억이 멈춰 있어요/);
