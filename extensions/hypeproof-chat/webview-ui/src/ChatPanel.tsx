@@ -2089,7 +2089,7 @@ export function ChatPanel(props: Props) {
             kind stays visible; the name yields first on a narrow header (title keeps the full line). */}
         {personalWorkspace && config?.activity && (() => {
           const kind = activityLabel(config.activity.kind, config.activity.pass, undefined, !!config.activity.free);
-          return <span className="hps-activity-now" aria-label="현재 활동" data-hp-tooltip={`${kind} · ${config.activity.name}`}>
+          return <span className="hps-activity-now" aria-label="현재 활동" data-hp-tooltip={`${kind} · ${config.activity.name}`} data-activity-kind={config.activity.kind}>
             <span className="hps-activity-kind">{kind}</span><span className="hps-activity-name">{` · ${config.activity.name}`}</span>
           </span>;
         })()}
