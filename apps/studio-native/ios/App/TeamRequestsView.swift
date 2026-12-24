@@ -198,7 +198,7 @@ final class TeamRenderTrace: @unchecked Sendable {
     /// (tap., async., appear.) only feed the stall line.
     static func merged(into trace: String) -> String {
         guard var object = (try? JSONSerialization.jsonObject(with: Data(trace.utf8))) as? [String: Any] else { return trace }
-        object["render"] = shared.snapshot().filter { key, _ in !logOnlyKeys.contains(key) && !pushMarkPrefixes.contains { key.hasPrefix($0) } }.mapValues { $0["count"] ?? 0 }
+        object["render"] = shared.snapshot().filter { key, _ in key == "pub.related" || (!logOnlyKeys.contains(key) && !pushMarkPrefixes.contains { key.hasPrefix($0) }) }.mapValues { $0["count"] ?? 0 }
         shared.lock.lock(); let offMain = shared.offMain != nil; shared.lock.unlock()
         if offMain { object["offMain"] = 1 }
         let stalls = TeamMainStallWatch.shared.reportCount()
