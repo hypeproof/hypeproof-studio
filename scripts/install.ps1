@@ -540,6 +540,24 @@ function Update-ProcessPath {
 # ----------------------------------------------------------------------------
 # 6. winget bootstrap (App Installer); fallback msixbundle
 # ----------------------------------------------------------------------------
+# The frameworks winget needs (Windows App Runtime, VCLibs) for this processor. The bundle does not carry
+# them: its release ships them in one zip, and without them Add-AppxPackage stops with 0x80073CF3.
+# Nothing here may stop the caller: Windows may already have them.
+function Get-WingetFrameworks($rel) {
+    try {
+        $zip = $rel.assets | Where-Object { $_.name -eq 'DesktopAppInstaller_Dependencies.zip' } | Select-Object -First 1
+        if (-not $zip) { return @() }
+        $zipPath = Join-Path $script:TempRoot $zip.name
+        Invoke-WebRequest -UseBasicParsing -Uri $zip.browser_download_url -OutFile $zipPath
+        $depsDir = Join-Path $script:TempRoot 'winget-dependencies'
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $depsDir -Force
+        return @(Get-ChildItem -LiteralPath (Join-Path $depsDir (Get-Arch)) -Filter '*.appx' -ErrorAction Stop | ForEach-Object { $_.FullName })
+    } catch {
+        Write-Warn2 "winget frameworks could not be prepared: $($_.Exception.Message)"
+        return @()
+    }
+}
+
 function Ensure-Winget {
     if (Test-Command 'winget') {
         Write-Ok ("winget present: " + ((winget --version) 2>&1))
@@ -560,25 +578,18 @@ function Ensure-Winget {
         Write-Info "Downloading $($bundle.name) ..."
         Invoke-WebRequest -UseBasicParsing -Uri $bundle.browser_download_url -OutFile $bundlePath
 
-        # The bundle does not carry the frameworks it needs (Windows App Runtime, VCLibs); the same
-        # release ships them in one zip. Without them Add-AppxPackage stops with 0x80073CF3.
-        $deps = @()
-        $zip = $rel.assets | Where-Object { $_.name -eq 'DesktopAppInstaller_Dependencies.zip' } | Select-Object -First 1
-        if ($zip) {
-            $zipPath = Join-Path $script:TempRoot $zip.name
-            Invoke-WebRequest -UseBasicParsing -Uri $zip.browser_download_url -OutFile $zipPath
-            $depsDir = Join-Path $script:TempRoot 'winget-dependencies'
-            Expand-Archive -LiteralPath $zipPath -DestinationPath $depsDir -Force
-            $deps = @(Get-ChildItem -LiteralPath (Join-Path $depsDir 'x64') -Filter '*.appx' | ForEach-Object { $_.FullName })
-        }
+        $deps = @(Get-WingetFrameworks $rel)
         $provisionDeps = @{}
         $packageDeps = @{}
         if ($deps.Count) { $provisionDeps['DependencyPackagePath'] = $deps; $packageDeps['DependencyPath'] = $deps }
 
+        # For all accounts: needs administrator rights, so it may fail. The step for this account follows anyway.
         if ($lic) {
-            $licPath = Join-Path $script:TempRoot $lic.name
-            Invoke-WebRequest -UseBasicParsing -Uri $lic.browser_download_url -OutFile $licPath
-            Add-AppxProvisionedPackage -Online -PackagePath $bundlePath -LicensePath $licPath @provisionDeps -ErrorAction SilentlyContinue | Out-Null
+            try {
+                $licPath = Join-Path $script:TempRoot $lic.name
+                Invoke-WebRequest -UseBasicParsing -Uri $lic.browser_download_url -OutFile $licPath
+                Add-AppxProvisionedPackage -Online -PackagePath $bundlePath -LicensePath $licPath @provisionDeps -ErrorAction SilentlyContinue | Out-Null
+            } catch { Write-Info "winget for all accounts: skipped ($($_.Exception.Message))" }
         }
         Add-AppxPackage -Path $bundlePath @packageDeps
         Start-Sleep -Seconds 2
@@ -1376,9 +1387,6 @@ function Main {
     # Fail-closed verify pass.
     $script:ExitCode = Invoke-Doctor $manifest $receipt
 
-    # Cleanup temp.
-    try { if (Test-Path $script:TempRoot) { Remove-Item -Recurse -Force $script:TempRoot -ErrorAction SilentlyContinue } } catch { }
-
     Write-Host ''
     if ($script:ExitCode -eq 0) {
         Write-Host 'HypeProof 준비가 끝났습니다. 시작 메뉴에서 "HypeProof Studio"를 여세요.' -ForegroundColor Green
@@ -1393,6 +1401,9 @@ try {
     Write-Err2 "Fatal: $($_.Exception.Message)"
     Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
     $script:ExitCode = 1
+} finally {
+    # Also after an early stop, or downloads pile up with every try.
+    try { if (Test-Path $script:TempRoot) { Remove-Item -Recurse -Force $script:TempRoot -ErrorAction SilentlyContinue } } catch { }
 }
 
 # See $script:OwnsProcess above: `exit` here would close the participant's

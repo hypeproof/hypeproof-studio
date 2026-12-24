@@ -224,58 +224,69 @@ param([string]$ScriptPath)
 $ErrorActionPreference = 'Stop'
 $full = (Resolve-Path -LiteralPath $ScriptPath).Path
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$null, [ref]$null)
-$want = @('Ensure-Winget', 'Get-MissingRequiredTools', 'Ensure-Tool', 'Test-VersionAtLeast')
+# Every function of the real installer, then stand-ins for what touches Windows or the network.
 foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
-    if ($want -contains $fn.Name) { . ([scriptblock]::Create($fn.Extent.Text)) }
+    . ([scriptblock]::Create($fn.Extent.Text))
 }
-foreach ($n in 'Write-Ok', 'Write-Info', 'Write-Warn2', 'Write-Err2', 'Update-ProcessPath', 'Get-GhHeaders', 'Invoke-ToolPost') {
-    Set-Item "function:$n" { }
-}
+Set-StrictMode -Version Latest
+foreach ($n in 'Write-Ok', 'Write-Info', 'Write-Warn2', 'Write-Err2', 'Write-Head', 'Update-ProcessPath', 'Invoke-ToolPost', 'Sync-ManifestVersions',
+    'Write-Receipt', 'Ensure-PosixShell', 'Configure-Git', 'Seed-Sdk') { Set-Item "function:$n" { } }
+function Get-GhHeaders { @{} }
 function Start-Sleep { }
 function Check($ok, $what) { if (-not $ok) { Write-Host "FAIL: $what"; exit 1 } }
 
 # Not the system temp folder: this script's own TMP variable replaces it on Windows.
-$script:TempRoot = Join-Path (Get-Location).Path ('.hps-winget-' + [guid]::NewGuid())
+$root = Join-Path (Get-Location).Path ('.hps-winget-' + [guid]::NewGuid())
 try {
-    New-Item -ItemType Directory -Path (Join-Path $script:TempRoot 'src/x64'), (Join-Path $script:TempRoot 'src/arm64') | Out-Null
-    'a' | Set-Content (Join-Path $script:TempRoot 'src/x64/Framework.x64.appx')
-    'b' | Set-Content (Join-Path $script:TempRoot 'src/arm64/Framework.arm64.appx')
-    $fixture = Join-Path $script:TempRoot 'fixture.zip'
-    Compress-Archive -Path (Join-Path $script:TempRoot 'src/*') -DestinationPath $fixture
+    foreach ($a in 'x64', 'arm64') { New-Item -ItemType Directory -Path "$root/src/$a" | Out-Null; 'x' | Set-Content "$root/src/$a/Framework.$a.appx" }
+    $fixture = "$root/fixture.zip"
+    Compress-Archive -Path "$root/src/*" -DestinationPath $fixture
 
-    $script:added = $false
     function Test-Command($n) { return $script:added }
     function winget { 'v1' }
     function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile)
+        if ($script:broken -and $Uri -match $script:broken) { throw 'download failed' }
         if ($Uri -like '*.zip') { Copy-Item $fixture $OutFile } else { 'x' | Set-Content $OutFile } }
-    function Add-AppxProvisionedPackage { }
+    function Add-AppxProvisionedPackage { throw 'The requested operation requires elevation.' }
     # Windows refuses the bundle when its frameworks are neither installed nor passed along.
     function Add-AppxPackage { param($Path, $DependencyPath)
-        if (-not $DependencyPath) { throw '0x80073CF3' }
+        $script:tried++
+        if (-not $script:frameworksThere -and -not $DependencyPath) { throw '0x80073CF3' }
         $script:gotDeps = @($DependencyPath); $script:added = $true }
-    function Asset($n) { [pscustomobject]@{ name = $n; browser_download_url = "https://example.invalid/$n" } }
+    function Invoke-RestMethod { [pscustomobject]@{ assets = @('App.msixbundle', 'x_License1.xml', 'DesktopAppInstaller_Dependencies.zip' |
+        ForEach-Object { [pscustomobject]@{ name = $_; browser_download_url = "https://example.invalid/$_" } }) } }
+    $n = 0
+    function Try-Winget($arch, $broken, $there) {
+        $script:added = $false; $script:tried = 0; $script:gotDeps = @(); $script:broken = $broken; $script:frameworksThere = $there
+        $script:n++; $script:TempRoot = "$root/t$($script:n)"; $env:PROCESSOR_ARCHITECTURE = $arch; $env:PROCESSOR_ARCHITEW6432 = ''
+        return (Ensure-Winget)
+    }
+    Check (Try-Winget 'AMD64' '' $false) 'winget was not provisioned although the release ships its frameworks'
+    Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.x64.appx') 'x64 must get only the x64 frameworks'
+    Check (Try-Winget 'ARM64' '' $false) 'winget was not provisioned on ARM64'
+    Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.arm64.appx') 'ARM64 must get only the arm64 frameworks'
+    Check (Try-Winget 'AMD64' 'Dependencies|License' $true) 'a failed side download must not stop the install for this account'
+    Check (-not (Try-Winget 'AMD64' 'Dependencies' $false) -and $script:tried -eq 1) 'without frameworks it is tried once and reported as no winget'
 
-    function Invoke-RestMethod { [pscustomobject]@{ assets = @((Asset 'App.msixbundle'), (Asset 'DesktopAppInstaller_Dependencies.zip')) } }
-    Check (Ensure-Winget) 'winget was not provisioned although the release ships its frameworks'
-    Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.x64.appx') 'only the x64 frameworks must be passed'
-
-    $script:added = $false
-    function Invoke-RestMethod { [pscustomobject]@{ assets = @((Asset 'App.msixbundle')) } }
-    Check (-not (Ensure-Winget)) 'a failed provisioning must be reported as no winget'
-
-    $manifest = @{ tools = @(
-        @{ id = 'git'; cmd = 'git'; min = '2.30'; required = $true; winget = 'Git.Git'; post = '' },
-        @{ id = 'node'; cmd = 'node'; min = '18.0'; required = $false; winget = 'Node'; post = '' }) }
+    # The real Main, with and without the required tools.
+    function Read-Receipt { @{ installed = @{}; arch = ''; studio = $null } }
+    function Ensure-Winget { return $false }
     function Get-ToolVersion($t) { $script:have[$t.id] }
     function Install-WingetPackage { throw 'winget must not be called when there is none' }
-    $script:have = @{ git = 'git version 2.56.1' }
-    Check (@(Get-MissingRequiredTools $manifest).Count -eq 0) 'a missing optional tool must not stop the install'
-    $script:have = @{ git = 'git version 2.10.0' }
-    Check ((@(Get-MissingRequiredTools $manifest) -join ',') -eq 'git') 'a required tool that is too old counts as missing'
-    $script:HasWinget = $false
-    Check (Ensure-Tool $manifest.tools[1] @{ installed = @{} }) 'an optional tool is skipped without winget'
-    Check (-not (Ensure-Tool $manifest.tools[0] @{ installed = @{} })) 'a required tool still fails without winget'
-} finally { Remove-Item -Recurse -Force $script:TempRoot -ErrorAction SilentlyContinue }
-Write-Host 'PASS: no winget: frameworks are passed along, and present required tools are enough'
+    function Install-Studio { $script:studio++ }
+    function Invoke-Doctor { return 0 }
+    $script:KitDir = $null; $script:HpsHome = 'test'; $script:ReceiptPath = 'test'; $script:HasWinget = $null
+    $DoctorOnly = $false; $NonInteractive = $true; $SkipStudio = $false; $ManifestUrl = ''
+    $EMBEDDED_MANIFEST = @{ tools = @(foreach ($t in @('git', '2.30', $true), @('curl', '', $true), @('node', '18.0', $false)) {
+        @{ id = $t[0]; cmd = $t[0]; min = $t[1]; required = $t[2]; winget = $t[0]; post = '' } }) }
+    foreach ($case in @(@{ git = 'git version 2.56.1'; curl = 'curl 8.21.0' }, 0, 1), @(@{ curl = 'curl 8.21.0' }, 2, 0),
+        @(@{ git = 'git version 2.56.1' }, 2, 0), @(@{ git = 'git version 2.10.0'; curl = 'curl 8.21.0' }, 2, 0)) {
+        $script:have = $case[0]; $script:ExitCode = -1; $script:studio = 0
+        Main 6>$null
+        Check ($script:ExitCode -eq $case[1] -and $script:studio -eq $case[2]) "no winget, tools '$($case[0].Values -join ', ')': exit $($script:ExitCode), Studio installs $($script:studio)"
+    }
+} finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
+Write-Host 'PASS: no winget: the right frameworks are passed along, side failures do not stop it, and present required tools are enough'
+exit 0
 PS1
 pwsh -NoProfile -File "$TMP" -ScriptPath "$SCRIPT"
