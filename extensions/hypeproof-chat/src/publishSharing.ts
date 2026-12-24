@@ -1,5 +1,5 @@
 // CGP-ART-R-011: aggregate by immutable version, never by the selected experiment.
-import type { PublishExperimentView, PublishLinkView } from './publishView';
+import type { PublishExperimentView, PublishLinkView, PublishView } from './publishView';
 
 export function activePublishLink(link: PublishLinkView, now: number): boolean {
   if (link.state !== 'live' || !Number.isFinite(link.expires_at) || link.expires_at <= now || !link.share_url) return false;
@@ -9,6 +9,16 @@ export function activePublishLink(link: PublishLinkView, now: number): boolean {
   } catch { return false; }
 }
 
+/** The link just made stays shown through later state posts (they carry no address), while it is the working link of the page now in the preview. */
+export function keptShareUrl(next: string | undefined, shown: string | null, view: Pick<PublishView, 'version' | 'experiments'>, now: number): string | null {
+  if (next) return next;
+  return shown && view.experiments.some(e => e.links.some(l => l.share_url === shown)) && shareUrlIsCurrent(shown, view, now) ? shown : null;
+}
+/** Is this the address of the page as it is now? A changed page or an ended link no longer reads as published; an address not in the list yet does. */
+export function shareUrlIsCurrent(url: string, view: Pick<PublishView, 'version' | 'experiments'>, now: number): boolean {
+  const rows = view.experiments.flatMap(e => e.links.filter(l => l.share_url === url).map(l => ({ link: l, version: e.product_version_id })));
+  return !rows.length || rows.some(r => r.version === view.version.id && activePublishLink(r.link, now));
+}
 export function publishSharing(versionId: string | null, experiments: PublishExperimentView[], now: number) {
   const links = [...new Map(experiments.filter(e => e.product_version_id === versionId).flatMap(e => e.links).map(l => [l.id, l])).values()];
   const active = links.filter(l => activePublishLink(l, now)).sort((a, b) => b.expires_at - a.expires_at);

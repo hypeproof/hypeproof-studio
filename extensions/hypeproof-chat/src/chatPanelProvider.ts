@@ -212,6 +212,8 @@ import { PublishNoticeLedger } from "./publishNotice";
 
 /** globalState key: CGP-ART-R-012 responsibility-notice acknowledgments, per owner digest per notice version. */
 const PUBLISH_NOTICE_STATE = "hypeproof-chat.publishNoticeAcks";
+const PUBLISH_PAGE_UNCLEAR = "미리보기가 여러 개 열려 있어요. 공개할 페이지를 앞으로 가져온 뒤 다시 눌러 주세요.";
+const PUBLISH_PREVIEW_GONE = "이 미리보기는 이미 꺼졌어요. 미리보기를 다시 연 뒤에 눌러 주세요.";
 import { EvidenceSession } from "./evidenceSession";
 import { MemorySession } from "./memorySession";
 import { SkillSession, completeSkillRequest, type SkillCompletion } from "./skillSession";
@@ -2902,16 +2904,20 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       },
       (token) => crBytesOwner(token),
     ),
-    scopeKey: () => String(this.profileGeneration),
+    scopeKey: () => JSON.stringify([this.profileGeneration, this.workScope()]),
     privateDirectories: () => this.cachedProfile?.learning_wiki?.plan?.dir ? [this.cachedProfile.learning_wiki.plan.dir] : [],
     switchOn: () => this.isCurriculumRuntimeEnabled(),
     audience: () => this.getSeatAudience(),
     token: () => this.crProjectMemory.refresh(),
     base: () => curriculumBase(vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1")),
     root: () => this.liveServer.currentRoot() ?? null,
-    entry: () => {
-      const base = this.liveServer.currentUrl();
-      return base ? new URL(base).pathname || "/" : null;
+    entry: () => this.publishPage()?.path ?? null,
+    entryProblem: () => this.liveServer.currentUrl() && !this.publishPage() ? PUBLISH_PAGE_UNCLEAR : null,
+    target: () => {
+      const page = this.publishPage();
+      if (!page) return null;
+      const key = JSON.stringify([this.workScope(), this.liveServer.currentRoot() ?? null, this.liveProcessKey ?? null, page.path]);
+      return { key: crypto.createHash("sha256").update(key).digest("hex"), page: page.name };
     },
     events: async () => (await this.verifyRecorder())?.events() ?? [],
     projectId: () => this.crProjectMemory.projectId(),
@@ -2930,13 +2936,55 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private readonly publishReadGate = new PublishReadGate();
 
+  /** What the learner works in now: activity, task, folder and the kind of seat. An answer that belongs to another one is dropped. */
+  private workScope(): string {
+    return JSON.stringify([this.annotationScope(), this.resolveCoachCwd() ?? null, this.learnerSurfaceClosed()]);
+  }
+  /** The scope the publish panel was opened in. */
+  private publishPanelScope: string | null = null;
+  private openPublishPanel(): void { this.publishPanelScope = this.workScope(); this.publishReadGate.open(); }
+  /** False (and the panel is closed) once the learner went to another task, activity, folder or seat. */
+  private publishPanelIsHere(): boolean {
+    if (this.publishPanelScope === null || this.publishPanelScope === this.workScope()) return true;
+    this.publishPanelScope = null;
+    this.publishReadGate.close();
+    void this.post({ type: "publishState", view: null });
+    return false;
+  }
+
+  /** REQ-STUDIO-SHARE-FROM-PREVIEW: may this seat be offered the button for a test link? The same decision refuses the actions. */
+  private testLinksOffered(): boolean {
+    return !masDistribution() && this.isCurriculumRuntimeEnabled() && !newLinkRefusal(this.cachedProfile) && !this.learnerSurfaceClosed();
+  }
+
+  /**
+   * The page of the running preview that the learner looks at, as a path on the server: the active preview tab, else the only
+   * page open, else the one on top of its editor group. Null when several are open and none is on top: a guess could publish
+   * another page than the one on the screen. No tab open: the start page.
+   */
+  private publishPage(): { path: string; name: string } | null {
+    const base = this.liveServer.currentUrl();
+    if (!base) return null;
+    const tabs = this.coachBrowserTabs().filter((t) => isOwnPreviewTab(t.url, base) && !previewPagePath(t.url).startsWith("/__hp_viewport"));
+    const page = (path: string) => { let name = path.slice(1); try { name = decodeURIComponent(name); } catch { /* shown as it is */ } return { path, name: !name || name.endsWith("/") ? `${name}index.html` : name }; };
+    const paths = (list: readonly vscode.BrowserTab[]) => [...new Set(list.map((t) => previewPagePath(t.url).split("?")[0]))];
+    const active = vscode.window.activeBrowserTab;
+    if (active && tabs.includes(active)) return page(paths([active])[0]);
+    const open = paths(tabs);
+    if (open.length <= 1) return page(open[0] ?? (new URL(base).pathname || "/"));
+    const onTop = new Set((vscode.window.tabGroups?.all ?? []).map((g) => g.activeTab?.label));
+    const visible = paths(tabs.filter((t) => onTop.has(t.title)));
+    return visible.length === 1 ? page(visible[0]) : null;
+  }
+
   /** Post the publish panel state (null hides it with the switch off). */
   private async postPublishState(extra: { error?: string; errorLines?: string[]; shareUrl?: string } = {}): Promise<void> {
     if (masDistribution() || !this.isCurriculumRuntimeEnabled()) {
       await this.post({ type: "publishState", view: null, ...extra });
       return;
     }
-    await this.publishReadGate.read(() => this.readPublishView(), async view => { await this.post({ type: "publishState", view, ...extra }); });
+    if (!this.publishPanelIsHere()) return;
+    await this.publishReadGate.read(() => this.readPublishView(), async view => { if (this.publishPanelIsHere()) await this.post({ type: "publishState", view, ...extra }); });
   }
 
   /** The last read that answered, kept per scope: a failed read shows it marked stale, never as current. */
@@ -2961,13 +3009,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     const refusal = masRefusal("publish");
     if (refusal) { this.postPageNotice(refusal, "lesson"); return; }
-    await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
-    this.publishReadGate.open();
+    // The panel is drawn in the open conversation. Focusing the side view while the conversation is an editor tab
+    // opened a second, empty coach beside it.
+    if (!(this.editorChat?.visible || this.view?.visible)) await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
+    this.openPublishPanel();
     await this.postPublishState();
   }
 
   /** One publish action from the panel, each behind the served switch (a message can be posted without the panel). */
-  private async handlePublishMessage(msg: { type: "publishRefresh" } | { type: "publishClose" } | { type: "publishOpen"; manifest?: string[] } | { type: "publishSubmit"; form: import("./publishView").PublishForm } | { type: "publishLink"; experimentId: string; channel?: string; expiresInDays?: number; noticeVersion?: string } | { type: "publishRevoke"; linkId: string } | { type: "publishCopy"; versionId: string }): Promise<void> {
+  private async handlePublishMessage(msg: { type: "publishRefresh" } | { type: "publishClose" } | { type: "publishOpen"; manifest?: string[]; preview?: string } | { type: "publishSubmit"; form: import("./publishView").PublishForm } | { type: "publishLink"; experimentId: string; channel?: string; expiresInDays?: number; noticeVersion?: string } | { type: "publishRevoke"; linkId: string } | { type: "publishCopy"; versionId: string }): Promise<void> {
     // Not loaded yet is not "switched off": wait for the profile, and say so when it cannot be read.
     if (!this.isCurriculumRuntimeEnabled() && !this.cachedProfile && msg.type !== "publishClose" && !await this.ensureProfile() && await this.context.secrets.get(TOKEN_KEY)) {
       await this.post({ type: "publishState", view: null, error: PUBLISH_RIGHTS_UNREAD });
@@ -2990,7 +3040,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (this.publishReadGate.canRefresh) await this.postPublishState();
       return;
     }
-    if (msg.type === "publishOpen") this.publishReadGate.open();
+    if (msg.type === "publishOpen") {
+      if (msg.preview !== undefined && msg.preview !== this.liveProcessKey) { this.postPageNotice(PUBLISH_PREVIEW_GONE, "lesson"); return; }
+      this.openPublishPanel();
+    } else if (!this.publishPanelIsHere()) return;
     this.publishReadGate.beginAction();
     try {
       if (msg.type === "publishOpen") {
@@ -13392,6 +13445,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         reduceMotion: reduceMotionForced(vscode.workspace.getConfiguration("workbench").get("reduceMotion")),
         textSize: normalizeTextSize(this.context.globalState?.get(TEXT_SIZE_KEY)),
         lessonTips: this.lessonTips.on(this.context.globalState?.get(LESSON_TIPS_KEY)),
+        ...(this.testLinksOffered() ? { testLinks: true as const } : {}),
         voiceSounds: this.voiceSounds.on(this.context.globalState?.get(VOICE_SOUNDS_KEY)),
         // CGP-VOICE-R-019 — only when a microphone was chosen: the default config is unchanged.
         ...(micInput ? { micInput } : {}),

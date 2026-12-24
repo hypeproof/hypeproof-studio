@@ -184,6 +184,8 @@ export interface ChatConfig {
   textSize?: import('./textSize').TextSize;
   /** CGP-SHELL-R-019: lesson tips are shown on this device (false only after 팁 그만 보기). */
   lessonTips?: boolean;
+  /** REQ-STUDIO-PUBLISH-RIGHTS: the host's decision that this seat may make a test link; true only, absent means no. The running preview's card shows its button for it. */
+  testLinks?: true;
   /** CGP-VOICE-R-018 — this seat's 시작·끝 소리 switch (start and end sounds of dictation and the voice conversation). Off when absent. */
   voiceSounds?: boolean;
   /**
@@ -818,7 +820,7 @@ export type WebviewMessage = (
   /** The learner pressed the same button again: hand the parked turn back once, unrecorded. */
   | { type: "verifyResume"; requestId: string }
   // cr-publish — "Publish for user test" (CR-17–CR-22, CR-39, CR-73; CR switch only, re-checked by the host).
-  | { type: "publishOpen"; manifest?: string[] }
+  | { type: "publishOpen"; manifest?: string[]; /** The running preview whose card was pressed (`RunningProcess.id`). */ preview?: string }
   | { type: "publishRefresh" }
   | { type: "publishClose" }
   | { type: "publishCopy"; versionId: string }

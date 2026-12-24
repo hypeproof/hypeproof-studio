@@ -76,6 +76,7 @@ ok("CR-T17 UI negative: no report, another version's report, a fail or an incomp
   const { html } = await render(view());
   assert.doesNotMatch(html, /type="radio"[^>]*checked/, "no expiry is preselected (CR-19: no default until Jay sets one)");
   assert.match(html, /data-testid="publish-submit"[^>]*disabled/, "the action waits for the student's choices");
+  assert.match(html, /data-testid="publish-missing">아직 정하지 않은 것: [^<]*알고 싶은 것, 성공 기준, 링크 기간</, "and says which ones");
   ok("CR-19: the link period has no default; the publish action waits for it");
 }
 {

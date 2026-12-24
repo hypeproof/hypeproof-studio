@@ -11,7 +11,7 @@ import { imeComposing } from "./imeGuard";
 import type { PublishForm, PublishView } from "../../src/publishView";
 import { EXPIRY_CHOICES, METHOD_CHOICES, SHARING_UNKNOWN } from "../../src/publishView";
 
-import { activePublishLink, publishSharing } from "../../src/publishSharing";
+import { activePublishLink, publishSharing, shareUrlIsCurrent } from "../../src/publishSharing";
 import { VersionStatsTiles } from "./VersionStatsTiles";
 import { PUBLISH_NOTICE_ACK, PUBLISH_NOTICE_LINES, PUBLISH_NOTICE_TITLE } from "../../src/publishNotice";
 
@@ -90,6 +90,12 @@ export function PublishPanel(props: {
   // REQ-STUDIO-FOCUS-RESTORE: host-opened inline panel; closing returns focus, never to <body>.
   const panel = useRef<HTMLElement>(null);
   useDialogFocus(panel, { open: true, kind: "inline", initialFocus: "idle" });
+  // REQ-STUDIO-SHARE-FROM-PREVIEW: opened from a card in the conversation, the panel starts below the visible part.
+  // Only the transcript scrolls: scrollIntoView would move the shell around it too.
+  useEffect(() => {
+    const el = panel.current, list = el?.closest?.<HTMLElement>(".hps-messages");
+    if (el && list) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  }, []);
   const { view } = props;
   const [now, setNow] = useState(Date.now());
   const refresh = useRef(props.onRefresh);
@@ -144,6 +150,8 @@ export function PublishPanel(props: {
   // REQ-STUDIO-PUBLISH-RIGHTS: the host decides and refuses on its own; here only the way to a new link is not drawn.
   const refused = view.new_link_refusal ?? null;
   const canSubmit = !disabled && !stale && !refused && !!view.version.id && expiry !== null && !!question.trim() && criteriaList.length > 0 && (!!hypothesisId || !!hypothesis.trim());
+  // The closed button says what it waits for, in the fields' own names.
+  const missing = [!hypothesisId && !hypothesis.trim() && "가설", !question.trim() && "알고 싶은 것", !criteriaList.length && "성공 기준", expiry === null && "링크 기간"].filter(Boolean);
   // CGP-ART-R-012: a new link waits for the notice until this learner acknowledged its version.
   // The host refuses on its own; this only decides whether to show the sheet first.
   const [pendingNotice, setPendingNotice] = useState<{ kind: "submit" } | { kind: "link"; experimentId: string } | null>(null);
@@ -185,6 +193,7 @@ export function PublishPanel(props: {
       ...(repeatedUse ? { repeated_use: true } : {}),
       ...(labels.trim() ? { labels: labels.split("\n").map((s) => s.trim()).filter(Boolean) } : {}),
       manifest: view.version.manifest_added,
+      ...(view.target ? { target: view.target.key } : {}),
       ...(noticeVersion ? { notice_version: noticeVersion } : {}),
     });
 
@@ -221,7 +230,7 @@ export function PublishPanel(props: {
               {VERIFIED_LINE[view.verification.state]}
             </div>
             <div>
-              공개할 버전 {shortId(view.version.id)} · 파일 {view.version.files.length}개
+              {view.target && <>공개할 페이지 <strong data-testid="publish-page">{view.target.page}</strong> · </>}공개할 버전 {shortId(view.version.id)} · 파일 {view.version.files.length}개
             </div>
             {view.version.refusal && <div className="hps-publish-refusal" data-testid="publish-refusal">{view.version.refusal}{view.version.refusal_lines.length > 0 && <ul>{view.version.refusal_lines.map((l) => <li key={l}>{l}</li>)}</ul>}</div>}
             {view.version.files.length > 0 && (
@@ -301,10 +310,11 @@ export function PublishPanel(props: {
             </button>
             {sharingPill}
             </div>
+            {!!view.version.id && missing.length > 0 && <small role="status" data-testid="publish-missing">아직 정하지 않은 것: {missing.join(", ")}</small>}
             {pendingNotice?.kind === "submit" && noticeSheet}
           </div>
 
-          {props.shareUrl && (
+          {props.shareUrl && shareUrlIsCurrent(props.shareUrl, view, now) && (
             <div className="hps-publish-done" data-testid="publish-share-url">
               공개했어요: <code>{props.shareUrl}</code>
             </div>

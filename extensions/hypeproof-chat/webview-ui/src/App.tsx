@@ -64,6 +64,7 @@ import type { SkillsView } from "../../src/skillView";
 import type { MemoryView } from "../../src/memoryView";
 import type { EvidenceView } from "../../src/evidenceView";
 import type { PublishView } from "../../src/publishView";
+import { keptShareUrl } from "../../src/publishSharing";
 import type { VerifyView } from "../../src/verifyView";
 import { deriveTaskRunState, type TaskTurnOutcome } from "../../src/taskRunState";
 import { useOnline, guardSend } from "./connectivity";
@@ -271,7 +272,7 @@ function reducer(state: State, action: Action): State {
     case "verifyClose":
       return { ...state, verify: null, verifyError: null };
     case "testPublishState":
-      return { ...state, testPublish: action.view ? { view: action.view, error: action.error ?? null, errorLines: action.errorLines ?? [], shareUrl: action.shareUrl ?? null } : null };
+      return { ...state, testPublish: action.view ? { view: action.view, error: action.error ?? null, errorLines: action.errorLines ?? [], shareUrl: keptShareUrl(action.shareUrl, state.testPublish?.shareUrl ?? null, action.view, Date.now()) } : null };
     case "testPublishClose":
       return { ...state, testPublish: null };
     case "evidenceState":
@@ -946,7 +947,7 @@ export function App() {
           dispatch({ type: "fileAttachment", attachment: null });
           postToHost({ type: "removeFileContext", ...(undoId ? { undoId } : {}) });
         }}
-        verifyPanel={runningProcesses.length || carryoverPanel || verifyPanel || publishPanel || evidencePanel || memoryPanel || skillsPanel || reviewPanel ? <><RunningProcessesPanel entries={runningProcesses} onStop={id => postToHost({ type: "stopRunningProcess", id })} compact={state.config?.profile?.ux?.coach_layout === "compact"} />{carryoverPanel}{verifyPanel}{publishPanel}{evidencePanel}{memoryPanel}{skillsPanel}{reviewPanel}</> : null}
+        verifyPanel={runningProcesses.length || carryoverPanel || verifyPanel || publishPanel || evidencePanel || memoryPanel || skillsPanel || reviewPanel ? <><RunningProcessesPanel entries={runningProcesses} onStop={id => postToHost({ type: "stopRunningProcess", id })} onShare={state.config?.testLinks === true ? id => postToHost({ type: "publishOpen", preview: id }) : undefined} shareOpen={!!state.testPublish} compact={state.config?.profile?.ux?.coach_layout === "compact"} />{carryoverPanel}{verifyPanel}{publishPanel}{evidencePanel}{memoryPanel}{skillsPanel}{reviewPanel}</> : null}
         questionId={automationQuestion?.id}
         questionPanel={state.config?.profile?.automations?.enabled && automationQuestion ? <UserQuestionCard key={`${state.config.activity?.id ?? 'activity'}:${automationQuestion.id}`} question={automationQuestion} onAnswer={answer => postToHost({ ...answer, activityId: state.config?.activity?.id })} /> : null}
         sendLocked={!!state.verify?.running || !!workspace?.error || !!automationQuestion}

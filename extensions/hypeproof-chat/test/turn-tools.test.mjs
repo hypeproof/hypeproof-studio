@@ -56,7 +56,7 @@ function fixture(t, { runtimeMode = 'agent-sdk', resolvedProfile = copy(profile)
   const root = temporary(t), posts = [], history = [], calls = { sdk: [], proxy: [], observation: 0, network: 0 };
   const runtime = { sdk: async args => { calls.sdk.push(args); args.onDelta('모델 답변'); return { kind: 'success' }; }, proxy: async args => { calls.proxy.push(args); args.onDelta('자동 모드 답변'); return { text: '자동 모드 답변', toolUses: [] }; } };
   const values = { coachRuntime: runtimeMode, proxyUrl: 'http://127.0.0.1:1/v1' };
-  const vscode = { env: { appName: local ? 'HypeProof Studio Dev' : 'HypeProof Studio' }, workspace: { getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }) }, window: { createOutputChannel: () => ({ appendLine() {} }) }, Uri: { file: fsPath => ({ fsPath }) } };
+  const vscode = { commands: {}, env: { appName: local ? 'HypeProof Studio Dev' : 'HypeProof Studio' }, workspace: { getConfiguration: () => ({ get: (key, fallback) => values[key] ?? fallback }) }, window: { createOutputChannel: () => ({ appendLine() {} }) }, Uri: { file: fsPath => ({ fsPath }) } };
   const module = { exports: {} };
   vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? vscode : require(id), runtime, console,
     process: { ...process, env: { PATH: process.env.PATH, APPDATA: root, ...(local ? { HPS_DEV_RUNTIME: '1', HPS_DEV_PROVIDER: 'codex', HPS_DEV_EXECUTABLE: '/fixture/codex', HPS_DEV_MODEL: 'fixture' } : {}) } },
@@ -682,6 +682,20 @@ test('disabled feature handlers persist their lesson-source notice before return
   const f = fixture(t);
   await f.h.publishTestVersion(); await f.h.denialWrites;
   assert.equal(f.posts.filter(p => p.type === 'denialNotice').length, 1, 'command route');
+});
+
+test('REQ-STUDIO-SHARE-FROM-PREVIEW: the publish command draws its panel in the open conversation, and focuses the side view only when none is open', async t => {
+  for (const [editor, side, focused] of [[true, false, 0], [false, true, 0], [false, false, 1]]) {
+    const f = fixture(t), commands = [], opened = [];
+    f.vscode.commands.executeCommand = async (...args) => { commands.push(args[0]); };
+    f.h.isCurriculumRuntimeEnabled = () => true;
+    f.h.postPublishState = async () => { opened.push('panel'); };
+    f.h.editorChat = editor ? { visible: true } : undefined;
+    f.h.view = side ? { visible: true } : undefined;
+    await f.h.publishTestVersion();
+    assert.equal(commands.filter(c => c === 'hypeproof-chat.panel.focus').length, focused, JSON.stringify([editor, side]));
+    assert.deepEqual(opened, ['panel']);
+  }
 });
 
 test('approval gates report authoritative source without changing the refusal or opening a modal', async t => {

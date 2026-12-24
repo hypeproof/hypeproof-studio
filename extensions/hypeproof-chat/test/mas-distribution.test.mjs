@@ -301,6 +301,7 @@ test('actual host publish message handler closes the MAS panel before invoking a
     const host = Object.assign(new Host(), {
       isCurriculumRuntimeEnabled: () => true,
       post: async message => posts.push(message),
+      openPublishPanel() {}, publishPanelIsHere: () => true,
       postPublishState: async () => calls.push('view'),
       publishReadGate: { open() {}, close() { closed++; }, beginAction() {}, endAction() {} },
       publishSession: {

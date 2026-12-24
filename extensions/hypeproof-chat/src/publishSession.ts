@@ -2,6 +2,7 @@ import { masDistribution, masRefusal } from "./distribution.ts";
 import type { VisitorPreview } from "./visitorPreview.ts";
 import { activePublishLink, publishSharing } from "./publishSharing.ts";
 import { memoryOutboundPath, privateOutboundPath, contentBytes, type OutboundConfirmation } from "./outboundConsent.ts";
+export const PUBLISH_TARGET_CHANGED = "보고 있는 페이지가 바뀌어서 보내지 않았어요. ‘공개할 페이지’를 확인하고 다시 눌러 주세요.";
 /** REQ-KNOW-51 / DEC-KNOW-51: a stored version with a memory file gets no new link; the learner publishes again and confirms. */
 export const MEMORY_VERSION_LINK = "AI 기억 파일이 들어 있는 버전이라 새 링크를 만들지 않아요. 다시 공개하면 보낼 파일을 확인한 뒤 링크를 받을 수 있어요.";
 // "사용자 테스트용으로 공개" — the App side of Publish for User Test (cr-publish #1393;
@@ -51,6 +52,10 @@ export interface PublishPorts {
   /** The live server's root and the entry page's URL path; null when no preview runs. */
   root(): string | null;
   entry(): string | null;
+  /** Why `entry` is null although a preview runs (several pages are open). */
+  entryProblem?(): string | null;
+  /** What the panel stands for now: preview, page, task, activity and folder in one key. With this port a submit without the same key is refused. */
+  target?(): { key: string; page: string } | null;
   /** The seat's observation events, for CR-81. */
   events(): Promise<readonly ObservationEvent[]>;
   projectId(): string | undefined;
@@ -119,6 +124,10 @@ export class PublishSession {
   /** Distribution is a host boundary, even if a served profile or caller enables CR. */
   private publishingEnabled(): boolean {
     return !masDistribution() && this.ports.switchOn();
+  }
+
+  private noPage(): string {
+    return this.ports.entryProblem?.() ?? "미리보기를 먼저 켜 주세요. 미리보기에 보이는 페이지를 공개해요.";
   }
 
   private linkRefusal(): string | null {
@@ -289,9 +298,10 @@ export class PublishSession {
     else if (resolved.notice) notice ??= resolved.notice;
     if (!resolved.ok) return { ...empty, reason: resolved.message.replace(/^공개하지 못했어요/, SHARING_UNKNOWN), read_failed: true };
     const selection = this.selection();
+    const target = this.ports.target?.() ?? null;
     const built = await this.currentSet(state?.project.id, selection);
     const version: PublishView["version"] = !built
-      ? { id: null, files: [], manifest_added: [], refusal: "미리보기를 먼저 켜 주세요. 미리보기에 보이는 페이지를 공개해요.", refusal_lines: [] }
+      ? { id: null, files: [], manifest_added: [], refusal: this.noPage(), refusal_lines: [] }
       : built.ok
         ? { id: built.set.id, files: built.set.files.map((f) => ({ path: f.path, bytes: f.bytes })), manifest_added: [...built.set.manifest_added, ...built.set.memory.filter((m) => !built.set.manifest_added.includes(m))], refusal: null, refusal_lines: [] }
         : { id: null, files: [], manifest_added: selection, refusal: built.message, refusal_lines: built.lines };
@@ -319,6 +329,7 @@ export class PublishSession {
       ...empty,
       available: true,
       new_link_refusal: this.linkRefusal(),
+      ...(this.ports.target ? { target } : {}),
       stats,
       project: state ? { id: state.project.id, title: state.project.title } : null,
       version,
@@ -435,6 +446,9 @@ export class PublishSession {
     if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
     const noRight = this.linkRefusal();
     if (noRight) return { ok: false, message: noRight };
+    // The form belongs to the page its panel showed. Another page, task, activity or folder by now: nothing is sent.
+    const sameTarget = () => !this.ports.target || (!!form.target && this.ports.target()?.key === form.target);
+    if (!sameTarget()) return { ok: false, message: PUBLISH_TARGET_CHANGED };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
@@ -443,7 +457,7 @@ export class PublishSession {
     const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
     if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && !this.linkRefusal() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && !this.linkRefusal() && sameTarget() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });
@@ -466,7 +480,7 @@ export class PublishSession {
     // The set is built and scanned before any request, so a refused set sends nothing and
     // leaves nothing behind on the Service.
     const pre = await phase("scan", () => this.currentSet(this.ports.projectId(), selection));
-    if (!pre) return { ok: false, message: "미리보기를 먼저 켜 주세요. 미리보기에 보이는 페이지를 공개해요." };
+    if (!pre) return { ok: false, message: this.noPage() };
     if (!pre.ok) return { ok: false, message: pre.message, lines: pre.lines };
     const resolved = await phase("resolve", () => this.resolveProject(client));
     if (!resolved.ok) return { ok: false, message: resolved.message };
