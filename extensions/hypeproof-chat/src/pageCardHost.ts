@@ -19,7 +19,7 @@ import * as path from "node:path";
 import { canonicalFolder, isInsideFolder } from "./folderConsent.ts";
 import { isPagePath, pageCandidates, PAGE_CARD_COPY, type PageCardView, type PageCardPresentation } from "./pageCard.ts";
 
-export type PageRefusal = "not-page" | "outside" | "link" | "missing" | "not-file" | "changed";
+export type PageRefusal = "not-page" | "outside" | "link" | "missing" | "not-file" | "changed" | "too-large";
 export type PageResolve =
   | { ok: true; abs: string; dev: number; ino: number }
   | { ok: false; cause: PageRefusal };
@@ -85,6 +85,22 @@ function walkInFolder(root: string, rel: string, opts: WalkOptions = {}): PageRe
   }
 }
 
+/** A page larger than this is not opened: the read blocks Studio, and no page a learner makes here comes near it. */
+export const PAGE_MAX_BYTES = 20 * 1024 * 1024;
+/** The whole file, or null over the limit. The bytes are counted as they come: a file may grow after its size was asked. */
+function readCapped(fd: number): string | null {
+  if (fs.fstatSync(fd).size > PAGE_MAX_BYTES) return null;
+  const parts: Buffer[] = [];
+  let total = 0;
+  for (;;) {
+    const part = Buffer.allocUnsafe(1024 * 1024);
+    const n = fs.readSync(fd, part, 0, part.length, null);
+    if (n === 0) return Buffer.concat(parts).toString("utf8");
+    if ((total += n) > PAGE_MAX_BYTES) return null;
+    parts.push(part.subarray(0, n));
+  }
+}
+
 /**
  * Read a card row's bytes from the checked inode only: O_NOFOLLOW open of the final component (a
  * swapped-in link fails with ELOOP), then the handle's dev+ino must equal the checked file's (a
@@ -99,7 +115,8 @@ export function readPageInFolder(root: string, rel: string, opts: WalkOptions = 
     fd = fs.openSync(checked.abs, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.dev !== checked.dev || st.ino !== checked.ino) return { ok: false, cause: "changed" };
-    return { ok: true, abs: checked.abs, text: fs.readFileSync(fd).toString("utf8") };
+    const text = readCapped(fd);
+    return text === null ? { ok: false, cause: "too-large" } : { ok: true, abs: checked.abs, text };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     return { ok: false, cause: code === "ELOOP" ? "link" : code === "ENOENT" ? "missing" : "changed" };

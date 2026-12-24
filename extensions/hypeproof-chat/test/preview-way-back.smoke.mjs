@@ -60,18 +60,43 @@ allowed = false; await press();
 assert.equal(pages().length, shown + 1, 'a refused read shows nothing'); assert.equal(refused(), 1); assert.equal(state().changed, false);
 allowed = true;
 
+// The task changes while the file's time is still being read: the page of the former task is not shown.
+let mine = true;
+preview.watchForReload({ fsPath: '/w/index.html' }, async () => { reads++; return allowed ? disk : null; }, () => mine);
+write('<p>former task</p>'); watchers.at(-1).change({ fsPath: '/w/index.html' }); await settle(); assert.equal(state().changed, true);
+const stat = vscode.workspace.fs.stat; let release;
+vscode.workspace.fs.stat = () => new Promise((r) => { release = () => r({ mtime: stamp, size: 1 }); });
+const kept0 = pages().length;
+receive({ type: 'preview_show_changed', revision: state().revision }); await new Promise((r) => setTimeout(r, 20));
+mine = false; release(); await new Promise((r) => setTimeout(r, 20));
+vscode.workspace.fs.stat = stat;
+assert.equal(pages().length, kept0, 'switched during the last wait: nothing is shown'); assert.equal(refused(), 2);
+mine = true;
+
+// A turn that is taken back but did not touch this page leaves it, and what was typed in it, alone.
+await preview.show('<form>', { fsPath: '/w' }); disk = '<form>';
+preview.watchForReload({ fsPath: '/w/index.html' }, async () => disk);
+const typed = pages().length;
+preview.setReviewBar({ turnId: 'r1', state: 'restored', count: 1 }); await new Promise((r) => setTimeout(r, 20));
+assert.equal(pages().length, typed, 'the same bytes are not drawn again');
+assert.equal(messages.filter((m) => m.type === 'previewReviewState').at(-1).bar.stale, false, 'and the page is the reverted one');
+write('<p>taken back</p>'); preview.setReviewBar({ turnId: 'r2', state: 'restored', count: 1 }); await new Promise((r) => setTimeout(r, 20));
+assert.match(pages().at(-1).html, /taken back/, 'a page that the revert changed is shown');
+
+preview.watchForReload({ fsPath: '/w/index.html' }, async () => { reads++; return disk; });
+
 // The learner's own save in an editor still shows at once, and an unchanged save does not reset the page.
 write('<p>saved</p>'); await save({ uri: { fsPath: '/w/index.html' } });
 assert.match(pages().at(-1).html, /saved/); const kept = pages().length;
-watchers[0].change({ fsPath: '/w/index.html' }); await settle(); assert.equal(state().changed, false, 'a save makes no offer');
+watchers.at(-1).change({ fsPath: '/w/index.html' }); await settle(); assert.equal(state().changed, false, 'a save makes no offer');
 await save({ uri: { fsPath: '/w/index.html' } }); assert.equal(pages().length, kept);
-write('<p>x</p>'); watchers[0].change({ fsPath: '/w/other.html' }); await settle(); assert.equal(state().changed, false, 'another file is no news');
+write('<p>x</p>'); watchers.at(-1).change({ fsPath: '/w/other.html' }); await settle(); assert.equal(state().changed, false, 'another file is no news');
 
 // Another preview or a closed one stops following.
-watchers[0].change({ fsPath: '/w/index.html' }); await preview.show('<p>generated</p>');
-assert.equal(watchers[0].live, false); const before = reads; await settle(); assert.equal(reads, before, 'a replaced page is not read again');
-preview.watchForReload({ fsPath: '/w/index.html' }, async () => disk); assert.equal(watchers.length, 2);
-dispose(); assert.equal(watchers[1].live, false, 'closing the view ends the watch');
+const open = watchers.at(-1); open.change({ fsPath: '/w/index.html' }); await preview.show('<p>generated</p>');
+assert.equal(open.live, false); const before = reads; await settle(); assert.equal(reads, before, 'a replaced page is not read again');
+preview.watchForReload({ fsPath: '/w/index.html' }, async () => disk); assert.equal(watchers.at(-1).live, true);
+dispose(); assert.equal(watchers.at(-1).live, false, 'closing the view ends the watch');
 console.log('preview way back host PASS: a write is offered and never shown by itself, the press reads fresh through the checked read, ends with the page');
 
 // The shell in a browser: the page is never replaced under its reader's hands.

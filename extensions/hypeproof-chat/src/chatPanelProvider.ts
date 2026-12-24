@@ -8892,7 +8892,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           if (!here()) return null;
           const next = await reload();
           return here() ? next : null;
-        });
+        }, here);
       },
       reveal: async (abs) => { await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(abs)); },
       currentRoot: () => this.resolveCoachCwd(),

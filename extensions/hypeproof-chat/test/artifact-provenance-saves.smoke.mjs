@@ -66,6 +66,7 @@ const CUTS = new Map([
  */
 const REVIEWED_CALLS = new Map([
   ['chatPanelProvider.ts#turnRestoreTaskKey → this.currentTaskStore()?.getView', 'TaskWorkspaceStore.getView reads the task list (taskWorkspaceStore.ts)'],
+  ['previewProvider.ts#reloadWatched → this.watchedHere', 'the page-card check "still the same task and folder" handed to watchForReload (compares, no write)'],
   ['previewProvider.ts#reloadWatched → this.watchedRead', 'the page-card checked read handed to watchForReload (pageCardHost reload: a read, no write)'],
   ['previewProvider.ts#show → this.panel.webview.postMessage', 'vscode.Webview.postMessage of the rendered html'],
   ['previewProvider.ts#show → this.panel?.webview.postMessage', 'vscode.Webview.postMessage of the rendered html'],

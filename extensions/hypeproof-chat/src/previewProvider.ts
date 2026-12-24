@@ -69,6 +69,8 @@ export class PreviewProvider {
   private watchedFile: vscode.Uri | undefined;
   private watchedBase: vscode.Uri | undefined;
   private watchedRead: (() => Promise<string | null>) | undefined;
+  /** The page still belongs to what is open now (its activity, task and folder). */
+  private watchedHere: () => boolean = () => true;
   private saveSubscription: vscode.Disposable | undefined;
   private labels: { title: string; placeholder: string; emoji: string } = {
     title: "🎮 내 게임",
@@ -108,7 +110,7 @@ export class PreviewProvider {
         this.toastedTurn = bar.turnId;
         this.reviewBar = null;
         const restored = bar;
-        void (this.watchedFile ? this.reloadWatched() : Promise.resolve(false)).then((reloaded) => {
+        void (this.watchedFile ? this.reloadWatched(true) : Promise.resolve(false)).then((reloaded) => {
           // A newer bar sent while the page was re-read wins; the late toast is dropped.
           if (seq === this.reviewSeq && this.ready) void this.panel?.webview.postMessage({ type: "previewReviewState", bar: { ...restored, stale: !reloaded } });
         });
@@ -138,7 +140,8 @@ export class PreviewProvider {
       const html = this.watchedRead ? await this.watchedRead() : Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
       if (html === null || revision !== this.previewRevision) return false;
       this.shownStamp = await stamp;
-      if (revision !== this.previewRevision) return false;
+      // Asked last, with nothing awaited between here and the page: the activity, task or folder may have changed meanwhile.
+      if (revision !== this.previewRevision || !this.watchedHere()) return false;
       if (changedOnly && html === this.shownHtml) { this.changed = false; this.postAskState(); return true; }
       await this.show(html, base, ask, true);
       return true;
@@ -164,11 +167,12 @@ export class PreviewProvider {
    * `hypeproof-chat.previewActiveFile` command. Calling again with a
    * different URI swaps the watch target; the previous one stops firing.
    */
-  watchForReload(fileUri: vscode.Uri, read?: () => Promise<string | null>): void {
+  watchForReload(fileUri: vscode.Uri, read?: () => Promise<string | null>, here: () => boolean = () => true): void {
     this.watchedFile = fileUri;
     this.watchedBase = vscode.Uri.joinPath(fileUri, "..");
     // REQ-STUDIO-PAGE-CARD — a caller with its own checked read (handle-based, no links) supplies it; null skips the reload.
     this.watchedRead = read;
+    this.watchedHere = here;
     this.watchDisk(fileUri);
     if (this.saveSubscription) return; // single subscription, gated on watchedFile
     this.saveSubscription = vscode.workspace.onDidSaveTextDocument(async (doc) => {
