@@ -346,10 +346,10 @@ try {
   });
   await test('TUX-CHAT-04', 'Stop routes actual stream ID and preserves queued plus current draft', async p => {
     await host(p, { type: 'streamStart', streamId: 'synthetic-stream', messageId: 'a1' });
-    await draft(p).fill('예약 문장'); await draft(p).press('Enter'); await draft(p).fill('추가 문장'); await btn(p, 'Stop').click();
+    await draft(p).fill('예약 문장'); await draft(p).press('Enter'); await draft(p).fill('추가 문장'); await btn(p, '멈추기').click();
     await request(p, { type: 'cancelStream', streamId: 'synthetic-stream' });
     await expect(draft(p)).toHaveValue(/예약 문장/); await expect(draft(p)).toHaveValue(/추가 문장/);
-    await host(p, { type: 'streamStopped' }); await expect(btn(p, 'Stop')).toHaveCount(0); await expect(p.getByText('답변 생성이 중지되었습니다. 다시 채팅을 입력해주세요.', { exact: false })).toBeVisible();
+    await host(p, { type: 'streamStopped' }); await expect(btn(p, '멈추기')).toHaveCount(0); await expect(p.getByText('답변 생성이 중지되었습니다. 다시 채팅을 입력해주세요.', { exact: false })).toBeVisible();
     assert.equal(emitted(await requests(p), 'sendMessage').length, 0);
   });
   await test('TUX-CHAT-05', 'Queue cancel restores draft; normal completion flushes exactly once', async p => {

@@ -875,7 +875,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-2));
 }
 .hps-btn-send:disabled, .hps-btn-roll:disabled { opacity: 0.5; cursor: default; }
-/* CGP-DS-D-028: the "Stop" label is the app surface on the error fill. Error colours are light in dark
+/* CGP-DS-D-028: the "멈추기" label is the app surface on the error fill. Error colours are light in dark
    themes and dark in light ones, the opposite of the app surface, so the pair holds in both (white on
    the dark-theme #F48771 was 2.5:1). */
 .hps-btn-stop {
