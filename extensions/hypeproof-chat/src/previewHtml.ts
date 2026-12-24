@@ -130,3 +130,42 @@ export function injectFirst(html: string, tag: string): string {
   if (htmlOpen.test(html)) return html.replace(htmlOpen, (m) => `${m}<head>${tag}</head>`);
   return `<head>${tag}</head>${html}`;
 }
+
+/** A stand-in's script without a line break: the page's own line numbers stay (REQ-STUDIO-PAGE-ERROR names one to the coach). */
+const oneLine = (script: string): string => `<script>${script.replace(/\n/g, " ")}</script>`;
+
+/**
+ * REQ-STUDIO-PREVIEW-STORAGE: the preview's sandbox has no origin, so reading `localStorage` or `sessionStorage` throws and
+ * the page's script ends there: a page that looks whole and answers no press. The coach may use them (a browser and the live
+ * preview allow it), so the page gets a stand-in here. It lives in this one drawing of the page: nothing is written anywhere,
+ * and nothing of Studio becomes reachable. Where the real one works it is left alone.
+ */
+export const PREVIEW_PAGE_STORAGE = `(function(){["localStorage","sessionStorage"].forEach(function(n){try{void window[n];return}catch(_){}
+var d=new Map(),api={getItem:function(k){k=String(k);return d.has(k)?d.get(k):null},setItem:function(k,v){d.set(String(k),String(v))},removeItem:function(k){d.delete(String(k))},clear:function(){d.clear()},key:function(i){var k=Array.from(d.keys());return i<k.length?k[i]:null}};
+var s=new Proxy({},{get:function(_,k){return k==="length"?d.size:api[k]||(typeof k==="string"?d.get(k):undefined)},set:function(_,k,v){d.set(String(k),String(v));return true},deleteProperty:function(_,k){d.delete(String(k));return true},has:function(_,k){return k==="length"||k in api||d.has(k)},ownKeys:function(){return Array.from(d.keys())},getOwnPropertyDescriptor:function(_,k){return d.has(k)?{value:d.get(k),writable:true,enumerable:true,configurable:true}:undefined}});
+try{Object.defineProperty(window,n,{value:s,configurable:true})}catch(_){}})})();`;
+export function injectPageStorage(html: string): string {
+  return injectFirst(html, oneLine(PREVIEW_PAGE_STORAGE));
+}
+
+/**
+ * REQ-STUDIO-PREVIEW-FORMS: the preview's sandbox forbids forms (REQ-D3), and a browser then drops a submit before the page
+ * hears of it: `form.addEventListener("submit", …)`, the usual way to write "press the button or Enter", never runs. This
+ * tells the page's own handlers, in the order a browser does (validity first, then a cancelable submit event). Nothing is
+ * ever sent: the sandbox still refuses the submission itself, whatever the page's handler does.
+ */
+export const PREVIEW_FORM_SUBMIT = `(function(){
+var isSubmit=function(e){return e.type==="submit"||e.type==="image"};
+var send=function(f,b){if(!f.isConnected)return;if(!f.noValidate&&!(b&&b.formNoValidate)&&!f.reportValidity())return;
+if(!f.dispatchEvent(new SubmitEvent("submit",{bubbles:true,cancelable:true,submitter:b||null})))return;
+if(((b&&b.getAttribute("formmethod"))||f.getAttribute("method")||"").toLowerCase()==="dialog"){var d=f.closest("dialog[open]");if(d)d.close(b&&b.value||undefined)}};
+var later=function(e,run){setTimeout(function(){if(!e.defaultPrevented)run()},0)};
+window.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest("button,input"):null;if(!b||!b.form||b.disabled||!isSubmit(b))return;var f=b.form;later(e,function(){send(f,b)})},true);
+window.addEventListener("keydown",function(e){var i=e.target;if(e.key!=="Enter"||e.isComposing||e.keyCode===229||!i||i.tagName!=="INPUT"||!i.form)return;
+var f=i.form,all=Array.from(f.elements),line=function(x){return x.tagName==="INPUT"&&!/^(hidden|checkbox|radio|range|color|file|submit|image|reset|button)$/.test(x.type)};
+if(!line(i)||all.some(isSubmit)||f.querySelector('input[type="image"]')||all.filter(line).length!==1)return;later(e,function(){send(f,null)})},true);
+HTMLFormElement.prototype.requestSubmit=function(b){send(this,b||null)};
+})();`;
+export function injectFormSubmit(html: string): string {
+  return injectFirst(html, oneLine(PREVIEW_FORM_SUBMIT));
+}
