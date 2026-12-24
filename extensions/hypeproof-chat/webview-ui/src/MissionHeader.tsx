@@ -103,6 +103,24 @@ export function MissionHeader(props: MissionHeaderProps) {
     focusAfterMove.current = false;
     primary.current?.focus();
   });
+  // In a low window a long mission scrolls inside the header. The keyboard must reach that scroll itself: from the first
+  // button only the words beside it come into sight. A header that shows everything is no stop.
+  // Written on the element, not kept as state, so a measurement never causes a render.
+  const header = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = header.current;
+    if (!el) return;
+    const fit = () => {
+      if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible") el.tabIndex = 0;
+      else if (document.activeElement !== el) el.removeAttribute("tabindex");
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    for (const child of el.children) watch.observe(child);
+    return () => watch.disconnect();
+  }, [lesson, currentStepId, activity, props.resume]);
   const resumeAt = (step: Step) => {
     if (current?.id === step.id) {
       primary.current?.focus();
@@ -113,7 +131,7 @@ export function MissionHeader(props: MissionHeaderProps) {
   };
 
   return (
-    <header className="hp-mission" aria-label="현재 과제">
+    <header ref={header} className="hp-mission" aria-label="현재 과제">
       {learning ? (
         <p className="hp-mission-week">{learning.week}주차</p>
       ) : null}
@@ -141,7 +159,7 @@ export function MissionHeader(props: MissionHeaderProps) {
           the project folder) is still an open question, so this seat shows the activity
           line below and nothing invented above it. */}
       {content ? (
-        <h1 className="hp-mission-sentence">
+        <h1 className="hp-mission-sentence" data-placeholder={learning?.mission ? undefined : ""}>
           {learning?.mission ?? "미션이 정해지지 않았습니다."}
         </h1>
       ) : null}

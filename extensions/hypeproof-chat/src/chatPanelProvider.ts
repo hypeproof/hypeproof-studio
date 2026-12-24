@@ -215,6 +215,8 @@ import { EvidenceSession } from "./evidenceSession";
 import { MemorySession } from "./memorySession";
 import { SkillSession, completeSkillRequest, type SkillCompletion } from "./skillSession";
 import { answerPromptSources, answerProposal, answerSources, applyWikiProposal, archiveNotes, brainIntent, brainIntro, brainName, brainSummary, coachContext, defaultIngestSession, firstCoachTurn, ingestReport, initWiki, josa, jsonFromText, loadState, newState, productTitle, proposalPreview, readNotes, renderWikiPages, ro, saveState, sessionCount, sessionFocus, sessionHash, sessionLabel, turnsFromEvents, wikiDir, wikiPrompt, writeFiles, writeWiki, type BrainIntent, type LearningWikiPlan, type WikiProposal, type WikiState } from "./learningWiki";
+import { extractRenderableHtml, isPagePiece } from "./renderableHtml";
+import { PIECE_ASK, type PageAsk } from "./pageAsk";
 import { applyDeckProposal, applySlideText, deckPrompt, deckReport, deckRepairPrompt, refusedSlides, renderDeck, slideTextItems, type DeckProposal, type DeckRun, type DeckTemplate } from "./deckGenerator";
 import { applySlidePatch, checkSlidePatch, slideChips, slideSuggestionPrompt } from "./slideSuggestion";
 import { slideStudioProposal, slideStudioView } from "./slideStudio";
@@ -324,7 +326,7 @@ import { ArtifactProvenanceRecorder, noteHostWrite, setHostWriteSink, type HostW
 import { previewReviewBar, type TurnReviewView } from "./turnReviewView";
 import type { PreviewReviewAction } from "./previewProvider";
 import { capturePageResult, pageResultState } from "./pageCardPresentation";
-import { buildPageCard, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, type PageCardMessage } from "./pageCardHost";
+import { buildPageCard, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, SAVED_PAGE_CARDS_KEY, savedPageCards, withoutSavedPageCards, withSavedPageCard, type PageCardMessage, type PageCardPlace } from "./pageCardHost";
 import { DECK_PDF_COPY, exportDeckPdf, type CdpSend } from "./deckPdf";
 import { PAGE_PDF_COPY, exportPagePdf, pdfNameFor } from "./pagePdf";
 import type { StudentGoalView } from "./studentGoal";
@@ -1244,7 +1246,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           else if (msg.type === 'taskMove') { moved = await this.moveTask(store, msg.id, msg.destination, expected); void this.purgeTaskMemoryQuarantine(msg.id); }
           // The store drops the task file entry first (the commit point), then its versions and verdicts;
           // the open task going opens the most recently changed one, or an empty 새 작업 if none is left.
-          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); }
+          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); await this.forgetPageCards?.(msg.id); }
           this.readingTask = undefined;
           this.orchestratorState = undefined;
           // CGP-AGENT-R-004 — "이번 작업 동안" ends with the task.
@@ -4025,6 +4027,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.doctor = new StudioDoctorHost(context, {
       workFolder: () => this.lowDiskFolder(),
       sdkRequired: () => profileRequiresSdk(this.cachedProfile),
+      classSeat: () => this.classLearnerSeat(),
       hasActiveStream: () => this.hasActiveStream(),
       refreshProfile: async () => !!(await this.refreshProfileAndConfig()),
       reopenSignIn: async () => { if (!this.checkupSignIn) return false; await this.checkupSignIn(); return true; },
@@ -4311,6 +4314,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** Trial diagnosis D3 — solo (trial/pass/personal) or classroom wording for host-side copy. */
   getSeatAudience(): SeatAudience {
     return profileAudience(this.cachedProfile);
+  }
+
+  /** A learner on a seat the Service named a class. An instructor, or a seat whose kind is not known (yet), is not one. */
+  private classLearnerSeat(): boolean {
+    const p = this.cachedProfile;
+    return p?.activity_kind === "classroom" && !p.pass && !ChatPanelProvider.learnerClosed(this);
   }
 
   /** REQ-STUDIO-PERF-TRACE: instructor, or a resolved non-minor profile (isMinorProfile fails closed on an unknown tier). */
@@ -5597,6 +5606,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const m = messages[i];
       if (m.role !== "assistant") continue;
       const html = extractRenderableHtml(m.content, { wrapJs: true });
+      if (html && pieceOverPage(html)) {
+        // The newest code is only a piece: show the page as it is now, never an older one from the conversation.
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, pages = root ? pagesInFolder(root) : "unknown";
+        return pages === "unknown" ? null : pages.index;
+      }
       if (html) return html;
     }
     return null;
@@ -6253,6 +6267,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       // A5 — a new conversation starts the orchestrator session over (A4 report §9).
       this.orchestratorState = undefined;
+      await this.forgetPageCards?.(taskId ?? "default");
       void this.post({ type: "history", messages: [] });
       void this.post({ type: "contextTrim", boundaryId: null });
       // A cleared chat starts a new conversation, not a new trial allowance.
@@ -6357,6 +6372,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.nativeHistoryScope = null;
     // CGP-AGENT-R-004 — a sign-in, sign-out or token change ends every "이번 작업 동안" allow.
     this.endTaskCommandAllows();
+    this.doctor?.withdrawLine?.(); // its words and its button belong to the seat that is leaving
     // CGP-SHELL-R-024 — lines drawn while hidden belong to the seat that drew them; another seat must not count them.
     this.lessonLinesDrawnHidden?.clear();
     // CR-10 — the token changed: the delete command follows the new identity.
@@ -7390,6 +7406,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** The one line above the conversation that offers a ready sentence; it belongs to the task it came up in. */
+  private pageAsk: { ask: PageAsk; scope: string } | null = null;
+  private setPageAsk(ask: Omit<PageAsk, "id"> | null): void {
+    if (!ask && !this.pageAsk) return;
+    this.pageAsk = ask && { ask: { ...ask, id: randomId() }, scope: this.turnRequestScope() };
+    void this.post({ type: "pageAsk", ask: this.pageAsk?.ask ?? null });
+  }
+
   /** Render the build in the live browser or sandbox. Only a home-page build saves to index.html. */
   async revealBuilt(
     html: string,
@@ -7410,8 +7434,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       engineJs?: string;
       /** false = save the page only; no preview opens and no "미리보기" line or event is recorded. */
       openPreview?: boolean;
+      /** The coach changed files itself in this turn: its code is an explanation, so a kept-away piece says nothing. */
+      quietPiece?: boolean;
     },
   ): Promise<boolean> {
+    // Every way to the preview and to index.html passes here (answer, browser loop, run button, "보여줘").
+    if (!opts?.writtenPage && pieceOverPage(html)) {
+      if (!opts?.quietPiece) this.setPageAsk(PIECE_ASK);
+      return false;
+    }
     const releasePower = workPower.acquire("preview-build");
     const openPreview = opts?.openPreview !== false;
     try {
@@ -8775,8 +8806,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (!current || !after || after.scope !== binding.scope || after.root !== binding.root) { await reply(null); return; }
     await reply(memoryUseItems(this.memoryLedger(), binding.scope, messageId, current));
   }
-  // REQ-STUDIO-PAGE-CARD (CGP-ART-R-010) — the page cards this session issued, per task. In memory only: a reload of the
-  // window starts with none, and the transcript stores nothing new for them.
+  // REQ-STUDIO-PAGE-CARD (CGP-ART-R-010) — the page cards this session issued, per task. The transcript stores nothing new
+  // for them; the last few of a task are kept beside it and come back after a restart (REQ-STUDIO-PAGE-REOPEN).
   private pageCardRegistry: PageCardRegistry | undefined;
   private pageCardActivityScope: string | undefined;
   private pageCardScope(): string { return activityConnections(this.context)?.scope ?? ''; }
@@ -8785,9 +8816,50 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (scope !== this.pageCardActivityScope) {
       this.pageCardActivityScope = scope;
       this.pageCardRegistry = new PageCardRegistry();
+      this.pageCardsRestored = undefined;
       this.watchPageCardRoot(undefined);
     }
     return (this.pageCardRegistry ??= new PageCardRegistry());
+  }
+
+  /** Look-ups of saved cards, by person, activity, task and folder: one each, so a card is not brought back twice. */
+  private pageCardsRestored: Map<string, Promise<boolean>> | undefined;
+  /** REQ-STUDIO-PAGE-REOPEN — whose cards: a digest of the signed-in person with the activity and task. Undefined keeps nothing. */
+  private async pageCardPlace(): Promise<PageCardPlace | undefined> {
+    const scope = this.pageCardScope(), taskKey = this.turnRestoreTaskKey();
+    if (!scope || ChatPanelProvider.learnerClosed(this)) return undefined;
+    const owner = crBytesOwner(await this.context.secrets.get(TOKEN_KEY));
+    return owner && scope === this.pageCardScope() && taskKey === this.turnRestoreTaskKey() ? { owner, scope, taskKey } : undefined;
+  }
+  /** After a restart the task's own page cards are offered again. It opens nothing. True when it brought some back. */
+  private async restorePageCards(): Promise<boolean> {
+    try {
+      const place = await this.pageCardPlace(), cwd = this.resolveCoachCwd();
+      if (!place || !cwd) return false;
+      const root = recordedRoot(cwd), key = JSON.stringify([place, root]), cards = this.pageCards;
+      const known = this.pageCardsRestored?.has(key);
+      if (!known) (this.pageCardsRestored ??= new Map()).set(key, (async () => {
+        const views = savedPageCards(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), place, root).filter((v) => !cards.entry(place.taskKey, v.turnId));
+        for (const view of views) cards.add(place.taskKey, root, view);
+        return views.length > 0;
+      })());
+      return await this.pageCardsRestored!.get(key)! && !known;
+    } catch { return false; /* the folder is not there: nothing to offer */ }
+  }
+  private async savePageCard(taskKey: string, root: string, view: Parameters<PageCardRegistry["add"]>[2]): Promise<void> {
+    try {
+      const place = await this.pageCardPlace();
+      // Cleared meanwhile: the card is gone from this window, so it is not kept either.
+      if (!place || place.taskKey !== taskKey || !this.pageCards.entry(taskKey, view.turnId)) return;
+      await this.context.workspaceState.update(SAVED_PAGE_CARDS_KEY, withSavedPageCard(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), place, root, view));
+    } catch { /* the card stays for this window only */ }
+  }
+  /** A cleared conversation or a deleted task takes its cards along; the page files stay. */
+  private async forgetPageCards(taskKey: string): Promise<void> {
+    this.pageCards.forgetTask(taskKey);
+    this.postPageCards(false);
+    try { await this.context.workspaceState.update(SAVED_PAGE_CARDS_KEY, withoutSavedPageCards(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), this.pageCardScope(), taskKey)); }
+    catch { /* nothing kept to remove */ }
   }
 
   private turnRestoreTaskKey(): string {
@@ -8889,6 +8961,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if(current())this.postPageCards(false);
   }
   private postPageCards(refresh=true): void {
+    void this.restorePageCards().then(found => { if (found) this.postPageCards(false); });
     const newest=this.pageCards.forTask(this.turnRestoreTaskKey()).at(-1);
     this.watchPageCardRoot(newest?this.pageCards.entry(this.turnRestoreTaskKey(),newest.turnId)?.root:undefined);
     void this.post({ type: "pageCardsState", cards: this.pageCards.forTask(this.turnRestoreTaskKey()) });
@@ -9034,7 +9107,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // root is JS realpath, which keeps a Windows `c:` and the opened case). A root that cannot be resolved makes no card.
         let cardRoot: string | null = null;
         try { cardRoot = recordedRoot(handle.root); } catch { this.logChannel?.appendLine("[page-card] turn root could not be resolved; no card"); }
-        if (card && cardRoot && handle.pageCardScope === this.pageCardScope()) { this.pageCards.add(handle.taskKey, cardRoot, card); this.postPageCards(); void this.enrichPageCard(handle.taskKey,handle.root,card.turnId); }
+        if (card && cardRoot) await this.restorePageCards(); // the kept ones first: they are older
+        if (card && cardRoot && handle.pageCardScope === this.pageCardScope()) { this.pageCards.add(handle.taskKey, cardRoot, card); void this.savePageCard(handle.taskKey, cardRoot, card); this.postPageCards(); void this.enrichPageCard(handle.taskKey,handle.root,card.turnId); }
       } catch { /* no card */ }
       this.turnReview = {
         ...handle, measuredDigest: now.digest,
@@ -9735,7 +9809,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "serviceStatusRequest": if (msg.mount === true) this.resetServiceStatus(); await this.refreshServiceStatus(); return;
       case "serviceStatusDismiss": await this.dismissServiceStatus(); return;
       case "missingTaskFolderRepick": await this.repickTaskFolder(); return;
-      case "previewRecoveryRequest": await this.postPreviewRecovery(); return;
+      case "previewRecoveryRequest":
+        if (this.pageAsk?.scope === this.turnRequestScope()) void this.post({ type: "pageAsk", ask: this.pageAsk.ask });
+        await this.postPreviewRecovery(); return;
       case "previewRecoveryAction": await this.runPreviewRecovery(msg.action); return;
       case "activityTrashRequest": await this.postActivityTrash(); return;
       case "activityTrashAction": await this.runActivityTrashAction(msg); return;
@@ -10178,7 +10254,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // REQ-STUDIO-DOCTOR — the quiet line's button runs the fix this host chose; 닫기 only hides the line.
         const shown = this.doctorShown;
         if (!shown || msg.id !== shown.id) return;
+        // Repairing the tool is for the adult at an own computer. The seat may be read again right now: ask for the present one first.
+        if (msg.fix === true && shown.fix?.id === "reseed_sdk") {
+          await this.ensureProfile();
+          if (this.doctorShown !== shown) return;
+          if (this.classLearnerSeat()) { this.doctor?.syncSeat?.(); return; }
+        }
         this.doctorShown = null;
+        this.doctor?.lineAnswered?.();
         void this.post({ type: "doctorNotice", notice: null });
         if (msg.fix === true && shown.fix) await this.doctor?.fix(shown.fix.id);
         return;
@@ -11012,6 +11095,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const ctrl = new AbortController();
     this.activeStreams.set(streamId, ctrl);
     this.finishNotifier.release(); // a new turn is sent from the chat: the learner has seen it
+    this.setPageAsk(null);
     this.syncCoachEditing();
 
     responseStarted(streamId);
@@ -11092,7 +11176,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const pendingReveals: Promise<unknown>[] = [];
     // UX W8 — mid-stream only a full document reveals: a js block that completes before an html fragment
     // behind it would otherwise save a page; the finished answer (`final`) may wrap a lone js block.
-    const tryReveal = (text: string, final = false) => {
+    const tryReveal = (text: string, final = false, quietPiece = false) => {
       if (generalBrowserRequest || revealed || plan.planning) return;
       const html = extractRenderableHtml(text, { wrapJs: final });
       if (!html) return;
@@ -11100,7 +11184,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       lastAttemptedHtml = html;
       revealed = true; // optimistic — stop later chunks from re-revealing
       // The page is saved for the learner's 미리보기 press; no tab opens by itself (openPreview: false).
-      pendingReveals.push(this.revealBuilt(html, { streamId, artifactSource: "assistant_response", openPreview: false }).then((ok) => {
+      pendingReveals.push(this.revealBuilt(html, { streamId, artifactSource: "assistant_response", openPreview: false, quietPiece }).then((ok) => {
         // #359 — a blocked (still-broken after repair) build didn't ship;
         // let a later, CORRECTED (different) HTML block in the same stream try.
         if (!ok) revealed = false;
@@ -11908,7 +11992,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           offer: { scope: accuracyScope, messageId: answer.id }, text: assistantText, instructor: this._instructorMode.isInstructor === true };
         // Fallback reveal in case the stream completed but the per-chunk
         // probe missed it (e.g. the closing ``` was in the very last delta).
-        tryReveal(assistantText, true);
+        tryReveal(assistantText, true, wroteOk);
         if (!ctrl.signal.aborted) deferCompletion(streamId, ctrl.signal, (spoolStatus as "ok" | "error") === "error");
       }
     } catch (err) {
@@ -13229,6 +13313,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.instructorSeat = instructorSeat;
       this.onCoachSurfaceChanged?.();
     }
+    this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.
@@ -13994,41 +14079,33 @@ function stripMd(s: string): string {
     .replace(/`([^`]+)`/g, "$1");
 }
 
+export { extractRenderableHtml };
+
+/** The folder's page: index.html as text, or else whether another page lies beside it or one folder below. */
+function pagesInFolder(root: string): { index: string | null; other: boolean } | "unknown" {
+  const isPage = (e: fs.Dirent) => e.isFile() && /\.html?$/i.test(e.name);
+  try {
+    let index: string | null = null;
+    // Only "it is not there" means there is no page. A page that cannot be read is still the learner's page.
+    try { index = fs.readFileSync(path.join(root, "index.html"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    if (index?.trim()) return { index, other: false };
+    const top = fs.readdirSync(root, { withFileTypes: true });
+    const other = top.some(e => isPage(e) && e.name !== "index.html")
+      || top.some(e => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules" && fs.readdirSync(path.join(root, e.name), { withFileTypes: true }).some(isPage));
+    return { index: null, other };
+  } catch { return "unknown"; }
+}
+
 /**
- * Pull renderable HTML out of an assistant message. Order of preference:
- *   1. ```html fenced block that is a full document (has <html> or <body>)
- *   2. Full <!doctype html...> document anywhere in the text
- *   3. ```javascript or ```js block → wrap into a minimal HTML shell, unless `wrapJs` is false
- *      (a streaming probe: the reply is not finished) or the reply holds an html fragment
- * A fragment (an example in an explanation) is not a page, and a js block beside one is part of the
- * same example, whatever their order in the reply.
- * Returns null if nothing renderable found.
+ * REQ-STUDIO-PIECE-KEEPS-PAGE: this is only a piece of a page, and the work folder has a page already (or it cannot be
+ * told). A coach often answers "add a sound" with a piece; shown or saved, it would take the finished page's place.
  */
-export function extractRenderableHtml(text: string, opts?: { wrapJs?: boolean }): string | null {
-  const fullDocument = /<html[\s>]|<body[\s>]/i;
-  const fence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/g;
-  let hasFragment = false;
-  for (let m = fence.exec(text); m; m = fence.exec(text)) {
-    if (fullDocument.test(m[1])) return m[1].trim();
-    hasFragment = true;
-  }
-
-  const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
-  if (doctype) return doctype[0];
-
-  if (hasFragment || opts?.wrapJs === false) return null;
-
-  const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (jsFence) {
-    const js = jsFence[1].trim();
-    return `<!doctype html>
-<html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif;padding:12px}</style></head>
-<body><script>
-try { ${js} } catch (err) { document.body.innerHTML = '<pre style="color:#c00">'+ err +'</pre>'; }
-</script></body></html>`;
-  }
-
-  return null;
+function pieceOverPage(html: string): boolean {
+  const root = vscode.workspace?.workspaceFolders?.[0]?.uri.fsPath;
+  if (!root || !isPagePiece(html)) return false;
+  const pages = pagesInFolder(root);
+  if (pages === "unknown") return true;
+  return pages.index !== null ? pages.index !== html : pages.other;
 }
 
 /** #3426 — the active editor tab as a kind for a problem report: a file by its extension only, a webview by its view type. */
