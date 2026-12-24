@@ -119,6 +119,17 @@ function Get-Sri512([string]$path) {
   return "sha512-" + [Convert]::ToBase64String($hash)
 }
 
+# ── Unpack one file, from inside the folder ───────────────────────────────────
+# tar.exe reads its arguments in the system code page. On a Windows whose code page
+# has no Hangul, C:\Users\<Korean name>\... reaches it as C:\Users\???\... and it cannot
+# open the archive (seen 2026-12-24, code page 1252). So it only gets plain relative names.
+function Expand-TarMember([string]$tar, [string]$archive, [string]$dir, [string]$member) {
+  $inside = Join-Path $dir "sdk.tgz"
+  if ($archive -ne $inside) { Copy-Item -LiteralPath $archive -Destination $inside -Force }
+  Push-Location -LiteralPath $dir
+  try { & $tar -xzf "sdk.tgz" $member } finally { Pop-Location }
+}
+
 # ── Idempotency: a valid existing seed is left untouched ─────────────────────
 if (-not $Force -and (Test-Path $destBin) -and (Test-Path $marker)) {
   $curSize = (Get-Item $destBin).Length
@@ -162,7 +173,7 @@ try {
   # Windows path fine. Ships with Windows 10 1803+.
   $sysTar = Join-Path $env:SystemRoot "System32\tar.exe"
   if (-not (Test-Path $sysTar)) { $sysTar = "tar.exe" }  # fallback: hope PATH has bsdtar
-  & $sysTar -xzf $tgz -C $tmp.FullName "package/claude.exe"
+  Expand-TarMember $sysTar $tgz $tmp.FullName "package/claude.exe"
   $extracted = Join-Path $tmp.FullName "package\claude.exe"
   if (-not (Test-Path $extracted)) { Fail "Tarball did not contain package/claude.exe" }
   $binSize = (Get-Item $extracted).Length

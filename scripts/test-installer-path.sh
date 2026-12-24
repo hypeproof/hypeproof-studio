@@ -102,6 +102,42 @@ if (($new -split ';') -notcontains 'C:\Windows') {
 Write-Host 'PASS: 옛 구현은 winget 을 잃고, 현재 구현은 지킨다.'
 PS1
 
+# --- a Windows user whose folder has a Korean name --------------------------------------------------
+# tar.exe reads arguments in the system code page. On the English CI machine a full path below
+# C:\Users\<Korean name> reaches it as question marks, so there the old way must fail (negative
+# control) and unpacking from inside the folder must work.
+SEED_TEST=.hps-seedtest.ps1
+trap 'rm -f "$TMP" "$SEED_TEST"' EXIT
+cat > "$SEED_TEST" <<'PS1'
+param([string]$SeedPath)
+$ErrorActionPreference = 'Stop'
+$full = (Resolve-Path -LiteralPath $SeedPath).Path
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$null, [ref]$null)
+$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Expand-TarMember' }, $true)
+if (-not $fn) { Write-Host 'FAIL: seed-sdk-binary.ps1 has no Expand-TarMember'; exit 1 }
+. ([scriptblock]::Create($fn.Extent.Text))
+$windows = $env:OS -eq 'Windows_NT'
+$tar = if ($windows) { Join-Path $env:SystemRoot 'System32\tar.exe' } else { 'tar' }
+$root = Join-Path (Get-Location).Path ('.hps-seed-' + [guid]::NewGuid())
+$korean = Join-Path $root (-join ([char]0xAE40, [char]0xBBFC, [char]0xC218))
+try {
+    New-Item -ItemType Directory -Path "$root/src/package", "$korean/out", "$korean/old" | Out-Null
+    'bytes' | Set-Content "$root/src/package/claude.exe"
+    Push-Location "$root/src"; & $tar -czf kit.tgz package; Pop-Location
+    Copy-Item "$root/src/kit.tgz" "$korean/kit.tgz"
+    Expand-TarMember $tar "$korean/kit.tgz" "$korean/out" 'package/claude.exe'
+    if (-not (Test-Path "$korean/out/package/claude.exe")) { Write-Host 'FAIL: nothing unpacked below a Korean folder name'; exit 1 }
+    if ($windows -and [Globalization.CultureInfo]::InstalledUICulture.TextInfo.ANSICodePage -ne 949) {
+        $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
+        & $tar -xzf "$korean\kit.tgz" -C "$korean\old" 'package/claude.exe' 2>$null
+        if (Test-Path "$korean/old/package/claude.exe") { Write-Host 'FAIL (negative control): a full Korean path works here, so this test guards nothing'; exit 1 }
+    }
+} finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
+Write-Host 'PASS: the coach program unpacks below a Korean user name'
+exit 0
+PS1
+pwsh -NoProfile -File "$SEED_TEST" -SeedPath scripts/seed-sdk-binary.ps1
+
 # --- winget 소스 고정 ------------------------------------------------------
 # 기업망 TLS 검사에서 msstore 소스의 인증서 검증이 깨지면, 소스를 안 고른 winget
 # 은 그 소스 하나 때문에 명령 전체를 실패로 끝낸다(0x8a15005e). 기업 고객
