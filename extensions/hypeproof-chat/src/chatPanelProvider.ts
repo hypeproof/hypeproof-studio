@@ -11026,8 +11026,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const accuracyScope = this.turnRequestScope();
     const ctrl = new AbortController();
     this.activeStreams.set(streamId, ctrl);
-    this.setPageAsk(null);
     this.finishNotifier.release(); // a new turn is sent from the chat: the learner has seen it
+    this.setPageAsk(null);
     this.syncCoachEditing();
 
     responseStarted(streamId);
