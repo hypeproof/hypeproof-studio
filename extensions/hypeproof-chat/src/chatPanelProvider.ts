@@ -3930,6 +3930,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   doctor?: StudioDoctorHost;
   /** The quiet doctor line now on screen; its fix runs only from this host copy, never from an id the webview sends. */
   private doctorShown: DoctorNotice | null = null;
+  /** The surface that drew the line. A collapsed one keeps drawing, so the line counts when that surface can be looked at. */
+  private doctorLineDrawn?: { id: string; by: vscode.Webview | undefined };
+  private countDoctorLine(): void {
+    const drawn = this.doctorLineDrawn;
+    const surface = drawn?.by && [this.editorChat, this.view].find(s => s?.webview === drawn.by);
+    if (!drawn || drawn.id !== this.doctorShown?.id || !surface?.visible) return;
+    this.doctorLineDrawn = undefined;
+    this.doctor?.lineSeen?.();
+  }
   /** REQ-STUDIO-REPORT-LOGS — the webview crashed in this app session (the log box starts ticked). */
   private webviewCrashedThisSession = false;
   /**
@@ -9590,6 +9599,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (source) { if (msg.queued === true) this.queuedSources.add(source); else this.queuedSources.delete(source); }
       return;
     }
+    // REQ-STUDIO-DOCTOR: the view reports by itself that the line is on the screen, also before it knows its task.
+    if (msg.type === 'doctorNoticeSeen') { this.doctorLineDrawn = { id: msg.id, by: source }; this.countDoctorLine(); return; }
     // CGP-AGENT-D-026 — the 느려요 기록 pill. A recording belongs to the machine, not to an activity or task,
     // so it is answered before those gates (a press from a panel on another task still stops it).
     if (msg.type === 'perfTraceStateRequest') { this.postPerfTraceState(this.perfTracePanel?.state() ?? { recording: false, id: null }); return; }
@@ -9947,6 +9958,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.postTurnReview();
         this.postPageCards();
         await this.postConfig();
+        this.doctor?.chatOpened?.();
         await this.recoverUnfinishedDownload();
         await this.postHistory();
         await this.postAccuracyEducation();
@@ -13240,6 +13252,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     (this.lessonLinesDrawnHidden ??= new Set()).add(id);
   }
   private async flushLessonLinesShown(): Promise<void> {
+    this.countDoctorLine();
     const ids = [...(this.lessonLinesDrawnHidden ?? [])];
     if (!ids.length || !chatVisible({ view: () => this.view, editor: () => this.editorChat })) return;
     this.lessonLinesDrawnHidden?.clear();

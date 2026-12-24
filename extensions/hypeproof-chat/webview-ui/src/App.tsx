@@ -851,6 +851,9 @@ export function App() {
   const shownNotice = problemForm ? null : doctorNotice;
   // REQ-M30: the missing-tool line in the conversation waits only while the line above can really be seen.
   const [noticeSeen, setNoticeSeen] = useState(false);
+  // REQ-STUDIO-DOCTOR: the host counts a line as said today only once it was on the screen.
+  const noticeId = noticeSeen ? shownNotice?.id : undefined;
+  useEffect(() => { if (noticeId) postToHost({ type: 'doctorNoticeSeen', id: noticeId }); }, [noticeId]);
   const voice = useVoiceController(state.config?.profile, `${state.config?.activity?.id ?? ''}:${state.config?.profile?.profile_id ?? ''}`, !state.config?.isInstructor, state.config?.micInput);
 
   return (<VoiceProvider controller={voice}>
