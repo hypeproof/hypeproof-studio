@@ -158,7 +158,41 @@ export function buildPageCard(args: {
 
 interface Entry { taskKey: string; root: string; view: PageCardView }
 
-/** Cards issued this session, newest last, bounded. Nothing here is persisted. */
+/** Whose cards they are: `owner` is a digest of the signed-in person, so on a shared computer nobody is led to another's page. */
+export interface PageCardPlace { owner: string; scope: string; taskKey: string }
+/** REQ-STUDIO-PAGE-REOPEN — what outlives a closed window: which pages a turn of this person, activity and task made, never their bytes. */
+export interface SavedPageCard extends PageCardPlace { root: string; turnId: string; anchorId: string; pages: { path: string; kind: "added" | "changed" }[] }
+export const SAVED_PAGE_CARDS_KEY = "hps.pageCards.v1";
+const SAVED_PER_TASK = 5, SAVED_MAX = 50;
+
+const inPlace = (c: PageCardPlace, p: PageCardPlace) => c.owner === p.owner && c.scope === p.scope && c.taskKey === p.taskKey;
+function savedCards(raw: unknown): SavedPageCard[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((c): c is SavedPageCard => !!c && [c.owner, c.scope, c.taskKey, c.root, c.turnId, c.anchorId].every((v) => typeof v === "string" && v)
+    && Array.isArray(c.pages) && c.pages.every((p: any) => p && isPagePath(p.path) && (p.kind === "added" || p.kind === "changed")));
+}
+/** The stored list with this card as the newest; the last few of a task stay, so an undone newest turn still leaves one. */
+export function withSavedPageCard(raw: unknown, place: PageCardPlace, root: string, view: PageCardView): SavedPageCard[] {
+  const rest = savedCards(raw).filter((c) => !(inPlace(c, place) && c.turnId === view.turnId));
+  const same = rest.filter((c) => inPlace(c, place));
+  const dropped = new Set(same.slice(0, Math.max(0, same.length - SAVED_PER_TASK + 1)));
+  const { owner, scope, taskKey } = place;
+  const card: SavedPageCard = { owner, scope, taskKey, root, turnId: view.turnId, anchorId: view.anchorId, pages: view.pages.map(({ path, kind }) => ({ path, kind })) };
+  return [...rest.filter((c) => !dropped.has(c)), card].slice(-SAVED_MAX);
+}
+/** The stored list without a task's cards (its conversation was cleared, or the task was deleted). */
+export function withoutSavedPageCards(raw: unknown, scope: string, taskKey: string): SavedPageCard[] {
+  return savedCards(raw).filter((c) => !(c.scope === scope && c.taskKey === taskKey));
+}
+/** This person's cards of the activity, task and folder whose pages are still there, oldest first. */
+export function savedPageCards(raw: unknown, place: PageCardPlace, root: string): PageCardView[] {
+  return savedCards(raw).filter((c) => inPlace(c, place) && c.root === root).flatMap((c) => {
+    const pages = c.pages.filter((p) => resolvePageInFolder(root, p.path, { exactRoot: true }).ok).map(({ path, kind }) => ({ path, kind }));
+    return pages.length ? [{ turnId: c.turnId, anchorId: c.anchorId, pages }] : [];
+  });
+}
+
+/** Cards of this session, newest last, bounded. The host brings the saved ones back (savedPageCards). */
 export class PageCardRegistry {
   private entries: Entry[] = [];
   private readonly max: number;
@@ -177,6 +211,7 @@ export class PageCardRegistry {
   entry(taskKey: string, turnId: string): Entry | undefined {
     return this.entries.find((e) => e.taskKey === taskKey && e.view.turnId === turnId);
   }
+  forgetTask(taskKey: string): void { this.entries = this.entries.filter((e) => e.taskKey !== taskKey); }
   setPresentation(taskKey:string, turnId:string, rel:string, presentation:PageCardPresentation): void {
     const e=this.entry(taskKey,turnId);
     if(e)e.view={...e.view,pages:e.view.pages.map(p=>p.path===rel?{...p,presentation}:p)};

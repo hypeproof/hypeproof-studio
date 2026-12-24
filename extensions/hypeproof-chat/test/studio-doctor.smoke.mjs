@@ -181,6 +181,18 @@ await t("Quiet line: once per check per KST day, fail before warn, account state
   assert.equal(D.doctorNotice(undefined, "x"), null);
 });
 
+await t("Class seat: a missing or broken tool asks for the teacher, offers no button and does not say the coach cannot work", () => {
+  for (const code of ["sdk_missing", "sdk_not_runnable", "sdk_timeout"]) {
+    const n = D.doctorNotice({ id: "sdk", status: "warn", code, fix: "reseed_sdk" }, "c", true);
+    assert.deepEqual(n, { id: "c", check: "sdk", code, text: D.DOCTOR_CLASS_SDK_TEXT });
+  }
+  assert.match(D.DOCTOR_CLASS_SDK_TEXT, /계속해도 괜찮아요/); assert.match(D.DOCTOR_CLASS_SDK_TEXT, /선생님/);
+  assert.doesNotMatch(D.DOCTOR_CLASS_SDK_TEXT, /못 해요|설치|http/);
+  // Controls: another check keeps its fix on a class seat, and the support list keeps the tool's fix.
+  assert.equal(D.doctorNotice({ id: "workfolder", status: "fail", code: "folder_mac_privacy", fix: "mac_privacy" }, "c", true).fix.id, "mac_privacy");
+  assert.equal(D.doctorRows({ checks: [{ id: "sdk", status: "warn", code: "sdk_missing", fix: "reseed_sdk" }], duration_ms: 1 })[0].fix.id, "reseed_sdk");
+});
+
 await t("Signals: doctor_<code> is a Service-valid machine word with an allowed step; body is the exact allowlist", () => {
   const SERVICE_CODE_RE = /^[a-z][a-z0-9_]{0,47}$/;
   const codes = Object.keys(D.DOCTOR_TEXT);
