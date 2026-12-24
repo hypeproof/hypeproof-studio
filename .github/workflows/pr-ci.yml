@@ -85,7 +85,6 @@ jobs:
           python3 scripts/check-installer-korean.py
           bash scripts/test-installer-answers.sh
           bash scripts/test-installer-rc.sh
-          bash scripts/test-installer-language.sh
       - name: Workflow shells declare bash on Windows runners
         if: ${{ !cancelled() }}
         run: python3 scripts/check-workflow-shells.py

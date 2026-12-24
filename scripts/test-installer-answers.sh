@@ -150,3 +150,6 @@ if [ "$fails" -ne 0 ]; then
   exit 1
 fi
 echo "installer answers: Korean and IME yes/no answers are read the way the learner meant"
+
+# Which language the questions are asked in.
+bash "$(dirname "$0")/test-installer-language.sh"
