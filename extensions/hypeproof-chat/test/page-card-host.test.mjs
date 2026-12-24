@@ -50,13 +50,21 @@ test('a page change posts a card; buttons reach preview and revealFileInOS; outs
     await askFromHeader();
     assert.deepEqual(asks, [join(real, 'index.html')]);
     assert.equal(f.browserState.commands.at(-1), 'hypeproof-chat.panel.focus');
+    // REQ-STUDIO-PAGE-WAY-BACK: the open page is read again only in its own folder, task and activity, and again after coming back.
+    const originalScope = f.h.annotationScope;
     f.h.resolveCoachCwd = () => outside;
     await askFromHeader();
+    assert.equal(await reloads[0](), null, 'another folder: the former page is not read');
     f.h.resolveCoachCwd = () => work;
+    f.h.annotationScope = () => 'another-activity';
+    assert.equal(await reloads[0](), null, 'another activity: the former page is not read');
+    f.h.annotationScope = originalScope;
     f.h.turnRestoreTaskKey = () => 'another-task';
+    assert.equal(await reloads[0](), null, 'another task: the former page is not read');
     await askFromHeader();
     assert.equal(asks.length, 1, 'changed root or task cannot attach the earlier card');
     f.h.turnRestoreTaskKey = originalTaskKey;
+    assert.equal(await reloads[0](), '<!doctype html><title>내 게임</title>', 'back in its own task it follows again');
     f.h.askAboutFile = originalAsk;
 
     await f.handle(f.scoped({ type: 'pageCardReveal', turnId: 'turn-page', path: 'index.html' }));

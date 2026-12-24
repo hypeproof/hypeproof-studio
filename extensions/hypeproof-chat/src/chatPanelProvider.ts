@@ -8879,13 +8879,20 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       open: async (abs, html, reload) => {
         const task = this.turnRestoreTaskKey();
         const root = this.resolveCoachCwd();
+        // The page follows its file only while its own activity, task and folder are the open ones (REQ-STUDIO-PAGE-WAY-BACK).
+        const scope = this.annotationScope();
+        const here = () => scope === this.annotationScope() && task === this.turnRestoreTaskKey() && root === this.resolveCoachCwd();
         await this.preview.show(html, vscode.Uri.file(path.dirname(abs)), async () => {
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await this.askAboutFile(abs);
         });
-        this.preview.watchForReload(vscode.Uri.file(abs), async () => reload());
+        this.preview.watchForReload(vscode.Uri.file(abs), async () => {
+          if (!here()) return null;
+          const next = await reload();
+          return here() ? next : null;
+        });
       },
       reveal: async (abs) => { await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(abs)); },
     });

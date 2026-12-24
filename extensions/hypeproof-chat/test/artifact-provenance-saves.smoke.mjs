@@ -303,7 +303,7 @@ t('negative: a save subscription outside the allowed files is caught in every sp
 t('negative: an allowed file whose save path reaches provenance, or something unreviewed, is caught (two-level and cross-file)', () => {
   const src = (f) => fs.readFileSync(path.join(SRC, f), 'utf8');
   const pv = src('previewProvider.ts'), ext = src('extension.ts'), cp = src('chatPanelProvider.ts');
-  const anchor = 'await this.reloadWatched();';
+  const anchor = 'await this.reloadWatched(true);';
   assert.equal(pv.split(anchor).length, 2, 'the preview save anchor is unique');
   const cases = [
     ['direct provenance call in the callback', 'previewProvider.ts', pv.replace(anchor, `${anchor} noteHostWrite([], "studio");`)],
@@ -322,7 +322,7 @@ t('negative: an allowed file whose save path reaches provenance, or something un
 t('negative (verify-r027 round 2): executeCommand, new, function references, getters and ambiguous declarations fail', () => {
   const src = (f) => fs.readFileSync(path.join(SRC, f), 'utf8');
   const pv = src('previewProvider.ts'), ext = src('extension.ts'), cp = src('chatPanelProvider.ts');
-  const anchor = 'await this.reloadWatched();';
+  const anchor = 'await this.reloadWatched(true);';
   const extAnchor = 'void provider.recordArtifactSave(document.uri.fsPath);';
   const recAnchor = 'const cwd = this.resolveCoachCwd();\n    if (!cwd || !this.artifactHistoryEnabled()) return;';
   assert.ok(pv.includes(anchor) && ext.includes(extAnchor) && cp.includes(recAnchor), 'anchors exist');

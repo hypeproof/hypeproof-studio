@@ -123,7 +123,10 @@ export class PreviewProvider {
     if (this.ready) void this.panel?.webview.postMessage({ type: "previewReviewState", bar: this.reviewBar });
   }
 
-  /** Re-read the watched file and show it again (after a revert put its earlier bytes back). `changedOnly`: not the page already shown. */
+  /**
+   * Re-read the watched file and show it again (after a revert put its earlier bytes back). `changedOnly`: the file changed by
+   * itself, so the page already shown is left alone, a hidden view is not brought forward, and a page in use is not replaced.
+   */
   private async reloadWatched(changedOnly = false): Promise<boolean> {
     if (!this.panel || !this.watchedFile) return false;
     const revision = this.previewRevision;
@@ -133,7 +136,7 @@ export class PreviewProvider {
     try {
       const html = this.watchedRead ? await this.watchedRead() : Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
       if (html === null || revision !== this.previewRevision || (changedOnly && html === this.shownHtml)) return false;
-      await this.show(html, base, ask, true);
+      await this.show(html, base, ask, true, undefined, changedOnly);
       return true;
     } catch { return false; /* file may have been deleted */ }
   }
@@ -167,7 +170,7 @@ export class PreviewProvider {
     this.saveSubscription = vscode.workspace.onDidSaveTextDocument(async (doc) => {
       if (!this.watchedFile) return;
       if (doc.uri.fsPath !== this.watchedFile.fsPath) return;
-      await this.reloadWatched();
+      await this.reloadWatched(true);
     });
   }
 
@@ -221,7 +224,7 @@ export class PreviewProvider {
    * back to `about:srcdoc` and relative paths remain dead (matches old
    * behavior, just doesn't crash).
    */
-  async show(html: string, basePath?: vscode.Uri, askAboutFile?: () => Promise<void>, reload = false, viewColumn?: vscode.ViewColumn): Promise<void> {
+  async show(html: string, basePath?: vscode.Uri, askAboutFile?: () => Promise<void>, reload = false, viewColumn?: vscode.ViewColumn, background = false): Promise<void> {
     this.previewRevision++;
     this.askAboutFile = askAboutFile;
     this.shownHtml = html;
@@ -300,7 +303,7 @@ export class PreviewProvider {
         this.saveSubscription?.dispose();
         this.saveSubscription = undefined;
       });
-    } else {
+    } else if (!background) {
       // Bring the existing panel forward without stealing focus from chat.
       this.panel.reveal(viewColumn ?? this.panel.viewColumn, true);
     }
@@ -324,7 +327,7 @@ export class PreviewProvider {
 
     this.postAskState();
     if (this.ready) {
-      this.panel.webview.postMessage({ type: "renderPreview", revision: this.previewRevision, html: renderedHtml });
+      this.panel.webview.postMessage({ type: "renderPreview", revision: this.previewRevision, html: renderedHtml, ...(background ? { background: true } : {}) });
     } else {
       this.pendingHtml = renderedHtml;
     }
@@ -422,11 +425,12 @@ export class PreviewProvider {
     body { display: flex; flex-direction: column; }
     #preview-header[hidden] { display: none; }
     #preview-header { padding: 4px 8px; background: var(--vscode-editor-background, #1b1b2a); }
-    #ask-file { min-height: 44px; min-width: 44px; padding: 8px 12px; font: inherit; font-size: 14px;
+    #preview-header button[hidden] { display: none; }
+    #preview-header button { min-height: 44px; min-width: 44px; padding: 8px 12px; font: inherit; font-size: 14px;
       color: var(--vscode-button-foreground, #fff); background: var(--vscode-button-background, #0e639c);
       border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
-    #ask-file:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
-    @media (forced-colors: active) { #ask-file { color: ButtonText; background: ButtonFace; border-color: ButtonText; } }
+    #preview-header button:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
+    @media (forced-colors: active) { #preview-header button { color: ButtonText; background: ButtonFace; border-color: ButtonText; } }
     #placeholder { display:flex; flex-direction:column; align-items:center;
                    justify-content:center; flex:1; min-height:0; gap:8px;
                    color: var(--vscode-descriptionForeground, #ddd); } /* CGP-DS-R-004: not foreground at .7 (3.2:1 on Light+) */
@@ -467,7 +471,7 @@ export class PreviewProvider {
   </style>
 </head>
 <body>
-  <header id="preview-header" hidden><button id="ask-file" type="button">이 파일에 대해 묻기</button></header>
+  <header id="preview-header" hidden><button id="ask-file" type="button">이 파일에 대해 묻기</button><button id="show-changed" type="button" hidden>바뀐 화면 보기</button></header>
   <div id="placeholder">
     <div class="big">${this.labels.emoji}</div>
     <div>${this.labels.placeholder}</div>
@@ -496,10 +500,31 @@ export class PreviewProvider {
     let revision = null;
     let renderedRevision = null;
     let enabled = false;
+    // REQ-STUDIO-PAGE-WAY-BACK: a change that came while the page is in use waits here until its reader asks for it.
+    const showChanged = document.getElementById("show-changed");
+    let held = null;
     const updateHeader = () => {
-      header.hidden = !enabled || revision !== renderedRevision;
-      ask.disabled = header.hidden;
+      const canAsk = enabled && revision === renderedRevision;
+      ask.disabled = !canAsk;
+      ask.hidden = held !== null;
+      showChanged.hidden = held === null;
+      header.hidden = !canAsk && held === null;
     };
+    const renderPage = (m) => {
+      held = null;
+      placeholder.style.display = "none";
+      frame.style.display = "block";
+      frame.srcdoc = m.html;
+      renderedRevision = m.revision;
+      updateHeader();
+    };
+    const pageInUse = () => document.hasFocus() && document.activeElement === frame;
+    showChanged.addEventListener("click", () => {
+      if (!held) return;
+      renderPage(held);
+      live.textContent = "";
+      frame.focus();
+    });
     ask.addEventListener("click", () => {
       if (header.hidden || ask.disabled || revision === null) return;
       ask.disabled = true;
@@ -615,11 +640,13 @@ export class PreviewProvider {
         return;
       }
       if (trusted && m.type === "renderPreview" && typeof m.html === "string") {
-        placeholder.style.display = "none";
-        frame.style.display = "block";
-        frame.srcdoc = m.html;
-        renderedRevision = m.revision;
-        updateHeader();
+        if (m.background === true && pageInUse()) {
+          held = m;
+          updateHeader();
+          live.textContent = "화면이 바뀌었어요. 위의 ‘바뀐 화면 보기’를 누르면 보여요.";
+          return;
+        }
+        renderPage(m);
         return;
       }
       // Inner iframe (cross-document postMessage from srcdoc) → forward to host (#155).
