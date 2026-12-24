@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildPreviewShellCsp, PREVIEW_IFRAME_ALLOW, PREVIEW_IFRAME_SANDBOX } from "./cspBuilder";
 import { sanitizeArtifactEntry, ARTIFACT_FILES, applyPlaceholderDefaults } from "./previewArtifacts";
@@ -42,6 +43,16 @@ export interface PreviewReviewAction { action: "revert" | "keep" | "show"; turnI
 import { sanitizeQuestResult } from "./questResultHelpers";
 export { sanitizeQuestResult } from "./questResultHelpers";
 
+/** The same file on the disk, also through a linked folder and with either spelling of a Korean name. */
+function sameFile(a: string, b: string): boolean {
+  const real = (p: string) => {
+    let dir = path.dirname(p);
+    try { dir = fs.realpathSync(dir); } catch { /* the folder went away with the revert */ }
+    return path.join(dir, path.basename(p)).normalize("NFC").toLowerCase();
+  };
+  return real(a) === real(b);
+}
+
 export class PreviewProvider {
   private panel: vscode.WebviewPanel | undefined;
   private ready = false;
@@ -60,7 +71,7 @@ export class PreviewProvider {
   private postAskState(): void {
     if (this.ready) void this.panel?.webview.postMessage({
       type: "previewAskState", revision: this.previewRevision,
-      enabled: this.askEnabled && !!this.askAboutFile && !this.asking,
+      enabled: this.askEnabled && !!this.askAboutFile && !this.asking, changed: this.changed,
     });
   }
   // For the "preview .html file" path: watched file URI + its parent dir.
@@ -69,6 +80,8 @@ export class PreviewProvider {
   private watchedFile: vscode.Uri | undefined;
   private watchedBase: vscode.Uri | undefined;
   private watchedRead: (() => Promise<string | null>) | undefined;
+  /** The page still belongs to what is open now (its activity, task and folder). */
+  private watchedHere: () => boolean = () => true;
   private saveSubscription: vscode.Disposable | undefined;
   private labels: { title: string; placeholder: string; emoji: string } = {
     title: "🎮 내 게임",
@@ -86,6 +99,8 @@ export class PreviewProvider {
   // owns the turn review (turnRestore.ts); this panel only mirrors it and forwards presses, so the
   // preview and the chat offer one undo, never two.
   private reviewBar: PreviewReviewBar | null = null;
+  /** The page as it was handed to show(), before any injection. */
+  private shownHtml: string | null = null;
   private toastedTurn: string | null = null;
   private reviewSeq = 0;
   private readonly reviewActionEmitter = new vscode.EventEmitter<PreviewReviewAction>();
@@ -95,8 +110,11 @@ export class PreviewProvider {
   private readonly openLinkEmitter = new vscode.EventEmitter<string>();
   readonly onOpenLink = this.openLinkEmitter.event;
 
-  /** Mirror the chat's turn review (null hides the bar). A revert result is shown once, as a toast. */
-  setReviewBar(bar: PreviewReviewBar | null): void {
+  /**
+   * Mirror the chat's turn review (null hides the bar). A revert result is shown once, as a toast. `restored`: the files that
+   * revert wrote or removed. When the page shown is not one of them it stays, with what was typed in it.
+   */
+  setReviewBar(bar: PreviewReviewBar | null, restored?: readonly string[]): void {
     const seq = ++this.reviewSeq;
     if (bar?.state === "restored") {
       if (this.toastedTurn === bar.turnId) bar = null;
@@ -105,10 +123,12 @@ export class PreviewProvider {
         // read again and shown is; a generated page, a removed file or a failed read is not.
         this.toastedTurn = bar.turnId;
         this.reviewBar = null;
-        const restored = bar;
-        void (this.watchedFile ? this.reloadWatched() : Promise.resolve(false)).then((reloaded) => {
+        const result = bar;
+        const file = this.watchedFile?.fsPath;
+        const untouched = !!file && !!restored && !restored.some((f) => sameFile(f, file));
+        void (untouched ? Promise.resolve(true) : file ? this.reloadWatched(true) : Promise.resolve(false)).then((reloaded) => {
           // A newer bar sent while the page was re-read wins; the late toast is dropped.
-          if (seq === this.reviewSeq && this.ready) void this.panel?.webview.postMessage({ type: "previewReviewState", bar: { ...restored, stale: !reloaded } });
+          if (seq === this.reviewSeq && this.ready) void this.panel?.webview.postMessage({ type: "previewReviewState", bar: { ...result, stale: !reloaded } });
         });
         return;
       }
@@ -121,16 +141,24 @@ export class PreviewProvider {
     if (this.ready) void this.panel?.webview.postMessage({ type: "previewReviewState", bar: this.reviewBar });
   }
 
-  /** Re-read the watched file and show it again (after a revert put its earlier bytes back). */
-  private async reloadWatched(): Promise<boolean> {
+  /**
+   * Re-read the watched file and show it again (after a revert put its earlier bytes back). `changedOnly`: a page that already
+   * shows these bytes is left alone. The stamp is asked for before the read, so a later write is seen as a new change.
+   */
+  private async reloadWatched(changedOnly = false): Promise<boolean> {
     if (!this.panel || !this.watchedFile) return false;
     const revision = this.previewRevision;
     const file = this.watchedFile;
     const base = this.watchedBase;
     const ask = this.askAboutFile;
     try {
+      const stamp = this.fileStamp(file);
       const html = this.watchedRead ? await this.watchedRead() : Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
       if (html === null || revision !== this.previewRevision) return false;
+      this.shownStamp = await stamp;
+      // Asked last, with nothing awaited between here and the page: the activity, task or folder may have changed meanwhile.
+      if (revision !== this.previewRevision || !this.watchedHere()) return false;
+      if (changedOnly && html === this.shownHtml) { this.changed = false; this.postAskState(); return true; }
       await this.show(html, base, ask, true);
       return true;
     } catch { return false; /* file may have been deleted */ }
@@ -155,17 +183,57 @@ export class PreviewProvider {
    * `hypeproof-chat.previewActiveFile` command. Calling again with a
    * different URI swaps the watch target; the previous one stops firing.
    */
-  watchForReload(fileUri: vscode.Uri, read?: () => Promise<string | null>): void {
+  watchForReload(fileUri: vscode.Uri, read?: () => Promise<string | null>, here: () => boolean = () => true): void {
     this.watchedFile = fileUri;
     this.watchedBase = vscode.Uri.joinPath(fileUri, "..");
     // REQ-STUDIO-PAGE-CARD — a caller with its own checked read (handle-based, no links) supplies it; null skips the reload.
     this.watchedRead = read;
+    this.watchedHere = here;
+    this.watchDisk(fileUri);
     if (this.saveSubscription) return; // single subscription, gated on watchedFile
     this.saveSubscription = vscode.workspace.onDidSaveTextDocument(async (doc) => {
       if (!this.watchedFile) return;
       if (doc.uri.fsPath !== this.watchedFile.fsPath) return;
-      await this.reloadWatched();
+      await this.reloadWatched(true);
     });
+  }
+
+  /**
+   * REQ-STUDIO-PAGE-WAY-BACK — the coach writes to the disk, which raises no save event: without this the open page stayed
+   * the old one after "고쳤어요". A write never replaces the page (D135): it only offers 바뀐 화면 보기, and nothing is read
+   * until the reader presses it.
+   */
+  private watchDisk(fileUri: vscode.Uri): void {
+    this.diskWatch?.dispose();
+    const ws = vscode.workspace;
+    if (typeof ws.createFileSystemWatcher !== "function" || typeof vscode.RelativePattern !== "function") return;
+    const watcher = ws.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.joinPath(fileUri, ".."), "*"));
+    const name = fileUri.fsPath.split(/[\\/]/).pop();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const touched = (uri: vscode.Uri) => {
+      if (uri.fsPath.split(/[\\/]/).pop() !== name) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void this.offerChange(fileUri), 300);
+    };
+    watcher.onDidChange(touched);
+    watcher.onDidCreate(touched);
+    this.diskWatch = { dispose: () => { if (timer) clearTimeout(timer); watcher.dispose(); } };
+  }
+  private diskWatch: vscode.Disposable | undefined;
+  /** The file on the disk is newer than the page shown. */
+  private changed = false;
+  /** Time and size of the watched file when the page shown was read again; undefined for the first page. */
+  private shownStamp: string | undefined;
+  private async fileStamp(file: vscode.Uri): Promise<string | undefined> {
+    try { const st = await vscode.workspace.fs.stat(file); return `${st.mtime}:${st.size}`; } catch { return undefined; }
+  }
+  private async offerChange(file: vscode.Uri): Promise<void> {
+    if (this.watchedFile !== file) return;
+    const stamp = await this.fileStamp(file);
+    // The write that the page already shows (an editor save, a revert) is no news.
+    if (this.watchedFile !== file || (stamp !== undefined && stamp === this.shownStamp)) return;
+    this.changed = true;
+    this.postAskState();
   }
 
   /**
@@ -199,8 +267,12 @@ export class PreviewProvider {
   async show(html: string, basePath?: vscode.Uri, askAboutFile?: () => Promise<void>, reload = false, viewColumn?: vscode.ViewColumn): Promise<void> {
     this.previewRevision++;
     this.askAboutFile = askAboutFile;
+    this.shownHtml = html;
+    this.changed = false;
     // An unrelated/generated preview must not retain the previous file's save watcher.
     if (!reload) {
+      this.diskWatch?.dispose();
+      this.shownStamp = undefined;
       this.watchedFile = undefined;
       this.watchedBase = undefined;
       this.watchedRead = undefined;
@@ -246,6 +318,16 @@ export class PreviewProvider {
             this.asking = false;
             this.postAskState();
           });
+        } else if (msg?.type === "preview_show_changed") {
+          if (!this.changed || msg.revision !== this.previewRevision) return;
+          // Read now, through the page's own checked read: another activity, task or folder gets nothing.
+          const pressed = this.previewRevision;
+          void this.reloadWatched(true).then((shown) => {
+            if (shown || pressed !== this.previewRevision) return;
+            this.changed = false;
+            this.postAskState();
+            void this.panel?.webview.postMessage({ type: "previewChangeRefused" });
+          });
         } else if (msg?.type === "preview_request_action") {
           void this.handlePreviewRequestAction(msg);
         } else if (msg?.type === "preview_review_action") {
@@ -266,6 +348,7 @@ export class PreviewProvider {
         this.previewRevision++;
         this.ready = false;
         this.pendingHtml = null;
+        this.diskWatch?.dispose();
         this.watchedFile = undefined;
         this.watchedBase = undefined;
         this.watchedRead = undefined;
@@ -394,11 +477,12 @@ export class PreviewProvider {
     body { display: flex; flex-direction: column; }
     #preview-header[hidden] { display: none; }
     #preview-header { padding: 4px 8px; background: var(--vscode-editor-background, #1b1b2a); }
-    #ask-file { min-height: 44px; min-width: 44px; padding: 8px 12px; font: inherit; font-size: 14px;
+    #preview-header button[hidden] { display: none; }
+    #preview-header button { min-height: 44px; min-width: 44px; padding: 8px 12px; font: inherit; font-size: 14px;
       color: var(--vscode-button-foreground, #fff); background: var(--vscode-button-background, #0e639c);
       border: 1px solid transparent; border-radius: 4px; cursor: pointer; }
-    #ask-file:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
-    @media (forced-colors: active) { #ask-file { color: ButtonText; background: ButtonFace; border-color: ButtonText; } }
+    #preview-header button:focus-visible { outline: 2px solid var(--vscode-focusBorder, #007fd4); outline-offset: 2px; }
+    @media (forced-colors: active) { #preview-header button { color: ButtonText; background: ButtonFace; border-color: ButtonText; } }
     #placeholder { display:flex; flex-direction:column; align-items:center;
                    justify-content:center; flex:1; min-height:0; gap:8px;
                    color: var(--vscode-descriptionForeground, #ddd); } /* CGP-DS-R-004: not foreground at .7 (3.2:1 on Light+) */
@@ -439,7 +523,7 @@ export class PreviewProvider {
   </style>
 </head>
 <body>
-  <header id="preview-header" hidden><button id="ask-file" type="button">이 파일에 대해 묻기</button></header>
+  <header id="preview-header" hidden><button id="ask-file" type="button">이 파일에 대해 묻기</button><button id="show-changed" type="button" hidden>바뀐 화면 보기</button></header>
   <div id="placeholder">
     <div class="big">${this.labels.emoji}</div>
     <div>${this.labels.placeholder}</div>
@@ -468,10 +552,30 @@ export class PreviewProvider {
     let revision = null;
     let renderedRevision = null;
     let enabled = false;
+    // REQ-STUDIO-PAGE-WAY-BACK: a change on the disk is only offered; the host reads the page when its reader asks for it.
+    const showChanged = document.getElementById("show-changed");
+    let changed = false, asked = false;
     const updateHeader = () => {
-      header.hidden = !enabled || revision !== renderedRevision;
-      ask.disabled = header.hidden;
+      const canAsk = enabled && revision === renderedRevision;
+      ask.disabled = !canAsk;
+      ask.hidden = changed;
+      showChanged.hidden = !changed;
+      header.hidden = !canAsk && !changed;
     };
+    const renderPage = (m) => {
+      placeholder.style.display = "none";
+      frame.style.display = "block";
+      frame.srcdoc = m.html;
+      renderedRevision = m.revision;
+      updateHeader();
+    };
+    // After the press the button goes away: the reader continues in the page.
+    const answered = () => { if (!asked) return; asked = false; showChanged.disabled = false; frame.focus(); };
+    showChanged.addEventListener("click", () => {
+      if (!changed || asked || revision === null) return;
+      asked = showChanged.disabled = true;
+      vscode.postMessage({ type: "preview_show_changed", revision });
+    });
     ask.addEventListener("click", () => {
       if (header.hidden || ask.disabled || revision === null) return;
       ask.disabled = true;
@@ -583,15 +687,19 @@ export class PreviewProvider {
       if (trusted && m.type === "previewAskState") {
         revision = m.revision;
         enabled = m.enabled === true;
+        const news = m.changed === true && !changed;
+        changed = m.changed === true;
         updateHeader();
+        if (news) live.textContent = "화면이 바뀌었어요. 위의 ‘바뀐 화면 보기’를 누르면 보여요.";
+        if (!changed) answered();
         return;
       }
       if (trusted && m.type === "renderPreview" && typeof m.html === "string") {
-        placeholder.style.display = "none";
-        frame.style.display = "block";
-        frame.srcdoc = m.html;
-        renderedRevision = m.revision;
-        updateHeader();
+        renderPage(m);
+        return;
+      }
+      if (trusted && m.type === "previewChangeRefused") {
+        showToast("이 화면은 지금 열 수 없어요. 채팅에서 다시 열어 주세요.");
         return;
       }
       // Inner iframe (cross-document postMessage from srcdoc) → forward to host (#155).

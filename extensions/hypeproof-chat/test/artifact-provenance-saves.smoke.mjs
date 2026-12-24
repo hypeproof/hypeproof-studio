@@ -48,6 +48,7 @@ const GRAPH = new Map([
   ['turnRestore.ts#artifactHistoryStore', 'computes the history folder path'],
   ['memoryFolderGuard.ts#noteStudioMemorySave', 'journals the memory file\'s bytes for the keep-off turn check'],
   ['previewProvider.ts#reloadWatched', 'reads the watched file and re-renders it'],
+  ['previewProvider.ts#fileStamp', 'reads the time and size of the watched file'],
   ['previewProvider.ts#show', 'renders html into the preview panel'],
   ['previewProvider.ts#shellHtml', 'builds the static shell html'],
   ['previewProvider.ts#postAskState', 'posts whether 이 파일 물어보기 is available to the preview webview'],
@@ -65,16 +66,19 @@ const CUTS = new Map([
  */
 const REVIEWED_CALLS = new Map([
   ['chatPanelProvider.ts#turnRestoreTaskKey → this.currentTaskStore()?.getView', 'TaskWorkspaceStore.getView reads the task list (taskWorkspaceStore.ts)'],
+  ['previewProvider.ts#reloadWatched → this.watchedHere', 'the page-card check "still the same task and folder" handed to watchForReload (compares, no write)'],
   ['previewProvider.ts#reloadWatched → this.watchedRead', 'the page-card checked read handed to watchForReload (pageCardHost reload: a read, no write)'],
   ['previewProvider.ts#show → this.panel.webview.postMessage', 'vscode.Webview.postMessage of the rendered html'],
   ['previewProvider.ts#show → this.panel?.webview.postMessage', 'vscode.Webview.postMessage of the rendered html'],
   ['previewProvider.ts#show → this.panel.webview.asWebviewUri', 'vscode.Webview.asWebviewUri for the base href'],
   ['previewProvider.ts#show → this.panel.reveal', 'vscode.WebviewPanel.reveal'],
   ['previewProvider.ts#show → this.saveSubscription?.dispose', 'disposes the save watcher of an unrelated preview'],
+  ['previewProvider.ts#show → this.diskWatch?.dispose', 'disposes the disk watcher of the page that is being replaced'],
   ['previewProvider.ts#postAskState → this.panel?.webview.postMessage', 'vscode.Webview.postMessage of the ask state'],
   ['chatPanelProvider.ts#artifactHistoryEnabled → vscode.workspace.getConfiguration', 'reads the hypeproofChat configuration section'],
   ['chatPanelProvider.ts#artifactHistoryEnabled → vscode.workspace.getConfiguration("hypeproofChat").get', 'reads the artifactHistoryEnabled setting'],
   ['previewProvider.ts#reloadWatched → vscode.workspace.fs.readFile', 'reads the watched file\'s bytes'],
+  ['previewProvider.ts#fileStamp → vscode.workspace.fs.stat', 'reads the time and size of the watched file'],
   ['previewProvider.ts#show → vscode.window.createWebviewPanel', 'creates the preview panel (only when none is open)'],
   ['extension.ts#resolveWorkspaceRoot → raw.trim', 'String.prototype.trim of its string parameter'],
   ['extension.ts#resolveWorkspaceRoot → v.startsWith', 'String.prototype.startsWith of the trimmed string'],
@@ -302,7 +306,7 @@ t('negative: a save subscription outside the allowed files is caught in every sp
 t('negative: an allowed file whose save path reaches provenance, or something unreviewed, is caught (two-level and cross-file)', () => {
   const src = (f) => fs.readFileSync(path.join(SRC, f), 'utf8');
   const pv = src('previewProvider.ts'), ext = src('extension.ts'), cp = src('chatPanelProvider.ts');
-  const anchor = 'await this.reloadWatched();';
+  const anchor = 'await this.reloadWatched(true);';
   assert.equal(pv.split(anchor).length, 2, 'the preview save anchor is unique');
   const cases = [
     ['direct provenance call in the callback', 'previewProvider.ts', pv.replace(anchor, `${anchor} noteHostWrite([], "studio");`)],
@@ -321,7 +325,7 @@ t('negative: an allowed file whose save path reaches provenance, or something un
 t('negative (verify-r027 round 2): executeCommand, new, function references, getters and ambiguous declarations fail', () => {
   const src = (f) => fs.readFileSync(path.join(SRC, f), 'utf8');
   const pv = src('previewProvider.ts'), ext = src('extension.ts'), cp = src('chatPanelProvider.ts');
-  const anchor = 'await this.reloadWatched();';
+  const anchor = 'await this.reloadWatched(true);';
   const extAnchor = 'void provider.recordArtifactSave(document.uri.fsPath);';
   const recAnchor = 'const cwd = this.resolveCoachCwd();\n    if (!cwd || !this.artifactHistoryEnabled()) return;';
   assert.ok(pv.includes(anchor) && ext.includes(extAnchor) && cp.includes(recAnchor), 'anchors exist');

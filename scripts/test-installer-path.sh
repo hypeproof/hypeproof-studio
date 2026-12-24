@@ -281,6 +281,8 @@ try {
     function Get-ToolVersion($t) { $script:have[$t.id] }
     function Install-WingetPackage { throw 'winget must not be called when there is none' }
     function Install-Studio { $script:studio++ }
+    $script:gitWorks = $false; $script:gitTried = 0
+    function Install-GitDirect { $script:gitTried++; if ($script:gitWorks) { $script:have['git'] = 'git version 2.56.1' }; return $script:gitWorks }
     function Invoke-Doctor { return 0 }
     $script:KitDir = $null; $script:HpsHome = 'test'; $script:ReceiptPath = 'test'; $script:HasWinget = $null
     $DoctorOnly = $false; $NonInteractive = $true; $SkipStudio = $false; $ManifestUrl = ''
@@ -292,6 +294,103 @@ try {
         Main 6>$null
         Check ($script:ExitCode -eq $case[1] -and $script:studio -eq $case[2]) "no winget, tools '$($case[0].Values -join ', ')': exit $($script:ExitCode), Studio installs $($script:studio)"
     }
+    # Git never comes from winget: not when there is one, not when there is none.
+    $script:gitWorks = $true
+    foreach ($winget in $false, $true) {
+        $script:have = @{ curl = 'curl 8.21.0'; node = 'v22.24.0' }; $script:ExitCode = -1; $script:studio = 0; $script:gitTried = 0
+        Set-Item function:Ensure-Winget ([scriptblock]::Create("return `$$winget"))
+        function Install-WingetPackage($id) { throw "winget was asked for $id" }
+        Main 6>$null
+        Check ($script:ExitCode -eq 0 -and $script:studio -eq 1 -and $script:gitTried -eq 1) "Git directly, winget ${winget}: exit $($script:ExitCode), tried $($script:gitTried)"
+    }
+    # A class kit goes on without Git; everybody else is told and gets no success.
+    $script:gitWorks = $false; $realDoctor = ($ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq 'Invoke-Doctor' }, $true) | Select-Object -First 1).Extent.Text
+    function Use-ClassKit { }
+    foreach ($kit in $true, $false) {
+        $script:have = @{ curl = 'curl 8.21.0'; node = 'v22.24.0' }; $script:KitDir = if ($kit) { 'kit' } else { $null }; $script:studio = 0
+        foreach ($t in $EMBEDDED_MANIFEST.tools) { if ($t.id -eq 'git') { $t.required = $true } }
+        Main 6>$null
+        Check ($script:studio -eq 1 -and ($EMBEDDED_MANIFEST.tools[0].required -eq (-not $kit))) "without Git, class kit ${kit}: Studio installs $($script:studio)"
+        . ([scriptblock]::Create($realDoctor.Replace('Invoke-Doctor', 'Real-Doctor')))
+        function Find-GitBash { $null }; function Test-WslDistro { $false }; function Test-StudioInstalled { $true }; function Test-Command { $false }; function Get-SeededSdk { [pscustomobject]@{ version = '1'; path = 'x' } }
+        $SkipStudio = $true; $code = Real-Doctor $EMBEDDED_MANIFEST @{ installed = @{}; studio = $null; sdk = '1' } 6>$null; $SkipStudio = $false
+        Check (($code -eq 0) -eq $kit) "the last check without Git, class kit ${kit}: exit $code"
+    }
+    $script:KitDir = $null
+
+    # The real step, with real folders. Stand-ins only for the download, the archive that unpacks itself, and running git.exe.
+    foreach ($n in 'Install-GitDirect', 'Test-Command', 'Add-ToUserPath') { . ([scriptblock]::Create(($ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true) | Select-Object -First 1).Extent.Text)) }
+    function Get-FileHash($LiteralPath, $Algorithm) { [pscustomobject]@{ Hash = $script:hash } }
+    function Resolve-ToolCommand { $script:onPath }
+    function Get-GitBashCandidates { $script:known }
+    function Write-Err2($m) { $script:said += "$m" }
+    # A git.exe is a file that says its version; "blocked" is one that a virus scanner holds.
+    function Get-GitState($exe, $min) { if (-not (Test-Path -LiteralPath $exe)) { return 'none' }; $v = "$(Get-Content -Raw -LiteralPath $exe)".Trim()
+        if ($v -eq 'blocked') { 'blocked' } elseif (Test-VersionAtLeast $v $min) { 'ok' } else { 'old' } }
+    function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru)
+        $script:ran += "$FilePath $ArgumentList"; $to = ($ArgumentList[1] -replace '^-o', '').Trim('"')
+        New-Item -ItemType Directory -Force -Path "$to/cmd" | Out-Null; $script:unpacks | Set-Content -LiteralPath "$to/cmd/git.exe"
+        # Another install finishes while this one unpacks.
+        if ($script:meanwhile -in 'ready', 'half') { New-Item -ItemType Directory -Force -Path "$own/cmd" | Out-Null; 'git version 2.56.1 other' | Set-Content -LiteralPath "$own/cmd/git.exe"; if ($script:meanwhile -eq 'ready') { 'x' | Set-Content -LiteralPath "$own/.hps-complete" } }
+        [pscustomobject]@{ ExitCode = 0 } }
+    $NoModifyPath = $true; $path0 = $env:Path; $script:TempRoot = "$root/git"; $env:LOCALAPPDATA = "$root/홍 길동"
+    # .NET takes a backslash for a letter on this host; PowerShell's own commands do not.
+    function Move-Folder($from, $to) { $script:moves++; [System.IO.Directory]::Move($from.Replace('\', '/'), $to.Replace('\', '/')) }
+    function Get-AccountId { "test-$PID" }
+    $base = $env:LOCALAPPDATA + '\HypeProof-Studio\git'; $own = "$base\1"
+    function Fresh { Remove-Item -Recurse -Force $root/홍* -ErrorAction SilentlyContinue; $env:Path = $path0; $script:ran = @(); $script:said = @(); $script:onPath = $null; $script:known = @(); $script:unpacks = 'git version 2.56.1'; $script:hash = 'right'; $script:meanwhile = ''; $script:moves = 0; @{ path_edits = @(); git = $null } }
+    function Left { @(Get-ChildItem -Path $root -Directory -Recurse | Where-Object { $_.Name -like '*new-*' }).Count }
+    foreach ($arch in @('AMD64', 'x64'), @('ARM64', 'arm64')) {
+        $env:PROCESSOR_ARCHITECTURE = $arch[0]
+        $script:GitDirect = @{ base = 'https://example.invalid/'; version = '1'; x64 = @{ name = 'x64.exe'; sha256 = 'right' }; arm64 = @{ name = 'arm64.exe'; sha256 = 'right' } }
+        $r = Fresh; $script:hash = 'wrong'
+        Check (-not (Install-GitDirect '2.30' $r) -and $script:ran.Count -eq 0) 'a Git file with another checksum was run'
+        $r = Fresh; $script:unpacks = 'blocked'
+        Check (-not (Install-GitDirect '2.30' $r) -and "$($script:said)" -like '*잠시 뒤 다시*' -and -not (Test-Path -LiteralPath $own) -and (Left) -eq 0) 'a Git that cannot be started was kept, or called too old'
+        $r = Fresh
+        Check ((Install-GitDirect '2.30' $r) -and $script:ran.Count -eq 1 -and $script:ran[0] -like "*$($arch[1]).exe -y -o*홍 길동*") "$($arch[1]): Git was not unpacked for this account"
+        Check ((Test-Path -LiteralPath "$own/.hps-complete") -and $r.git.path -eq $own -and $r.git.version -eq '1' -and (Left) -eq 0) 'the folder, its place in the receipt, or leftovers'
+        Check ((Install-GitDirect '2.30' $r) -and $script:ran.Count -eq 1) 'a second run unpacked Git again'
+        Remove-Item -Force -LiteralPath "$own/.hps-complete"
+        Check ((Install-GitDirect '2.30' $r) -and $script:ran.Count -eq 2 -and (Test-Path -LiteralPath "$own/.hps-complete")) 'a folder without its marker was taken for a finished one'
+    }
+    # Two installs at the same time: the finished one stays, an unfinished one is replaced, and nobody deletes the other's folder half way.
+    $r = Fresh; $script:meanwhile = 'ready'
+    Check ((Install-GitDirect '2.30' $r) -and (Get-Content -Raw -LiteralPath "$own/cmd/git.exe") -like '*other*' -and (Left) -eq 0) 'the Git of the install that was ready first must stay'
+    # Another program holds the real lock, with a half folder in place, and finishes it before it lets go or is closed:
+    # this install waits, looks again, and moves nothing.
+    foreach ($end in 'released', 'closed') {
+        $r = Fresh; $script:meanwhile = 'half'; $held = "$root/held-$end"
+        $other = Start-Job -ArgumentList $own, $held, "Global\HypeProof-Studio-git-test-$PID", $end { param($own, $held, $name, $end)
+            $lock = New-Object System.Threading.Mutex($false, $name); [void]$lock.WaitOne(); 'x' | Set-Content -LiteralPath $held
+            Start-Sleep -Seconds 4
+            New-Item -ItemType Directory -Force -Path "$own/cmd" | Out-Null; 'git version 2.56.1 other' | Set-Content -LiteralPath "$own/cmd/git.exe"; 'x' | Set-Content -LiteralPath "$own/.hps-complete"
+            if ($end -eq 'released') { $lock.ReleaseMutex() } else { [Environment]::Exit(0) } }
+        for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $held); $i++) { [Threading.Thread]::Sleep(200) }
+        Check (Test-Path -LiteralPath $held) 'the other install never got the lock'
+        $done = Install-GitDirect '2.30' $r
+        # Only tidying up: on Windows the pipe to a helper that is just ending can break while it is removed.
+        [void]($other | Wait-Job -Timeout 30); try { $other | Remove-Job -Force } catch { "  helper not removed: $_" }
+        Check ($done -and $script:moves -eq 0 -and (Get-Content -Raw -LiteralPath "$own/cmd/git.exe") -like '*other*' -and (Test-Path -LiteralPath "$own/.hps-complete") -and (Left) -eq 0) "the lock was ${end}: a finished Git was moved away ($($script:moves) moves)"
+    }
+    $r = Fresh; $script:meanwhile = 'half'
+    Check ((Install-GitDirect '2.30' $r) -and (Get-Content -Raw -LiteralPath "$own/cmd/git.exe") -notlike '*other*' -and (Test-Path -LiteralPath "$own/.hps-complete")) 'an unfinished folder must give way to a finished one'
+    # Every Git that is here comes first and stays as it is.
+    foreach ($case in @('git version 2.40.0', $true, ''), @('git version 2.10.0', $false, '*버전이 낮습니다*'), @('blocked', $false, '*잠시 뒤 다시*')) {
+        $r = Fresh; $case[0] | Set-Content "$root/own.exe"; $script:onPath = [pscustomobject]@{ Source = "$root/own.exe" }
+        Check ((Install-GitDirect '2.30' $r) -eq $case[1] -and $script:ran.Count -eq 0 -and (-not $case[2] -or "$($script:said)" -like $case[2])) "a Git on PATH, '$($case[0])': $($script:said)"
+    }
+    $r = Fresh; 'git version 2.40.0' | Set-Content "$root/own.exe"; $script:known = @("$root/own.exe")
+    Check ((Install-GitDirect '2.30' $r) -and $script:ran.Count -eq 0 -and -not $r.git) 'a Git that is there but not on PATH was not used'
+
+    # PATH: an old receipt says nothing about this computer, and only what was added is recorded.
+    $addSource = (Get-Item function:Add-ToUserPath).ScriptBlock.ToString()
+    $script:userPath = 'C:\here'; $script:written = 0; $env:Path = $path0; $NoModifyPath = $false
+    . ([scriptblock]::Create("function Add-Checked { " + $addSource.Replace("[Environment]::GetEnvironmentVariable('Path', 'User')", '$script:userPath').Replace("[Environment]::SetEnvironmentVariable('Path', `$new, 'User')", '$script:userPath = $new; $script:written++') + " }"))
+    $git = (Resolve-Path $root).Path; $r = @{ path_edits = @($git) }
+    Add-Checked $git $r; Check ($script:written -eq 1 -and $script:userPath -eq "C:\here;$git") 'a receipt from another computer kept Git out of PATH'
+    Add-Checked $git $r; Check ($script:written -eq 1) 'an entry that is there was added again'
+    $r = @{ path_edits = @() }; Add-Checked $git $r; Check ($r.path_edits.Count -eq 0) 'an entry that was there is not ours to record'
 } finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
 Write-Host 'PASS: no winget: the right frameworks are passed along, side failures do not stop it, and present required tools are enough'
 exit 0
