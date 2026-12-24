@@ -531,7 +531,9 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
     let previousWidth = window.innerWidth;
     const resize = () => {
       const width = window.innerWidth;
-      const crossing = previousWidth >= 900 && width < 900;
+      // Crossing under 900px collapses the rail; crossing to phone width closes an inline rail opened at
+      // 701-899px rather than turning it into a modal list over the page.
+      const crossing = (previousWidth >= 900 && width < 900) || (previousWidth > 700 && width <= 700);
       const focused = document.activeElement;
       if (crossing) setRailOpen(false);
       if ((crossing && (rail.current?.contains(focused) || focused?.classList.contains('tw-splitter-rail'))) ||
@@ -713,7 +715,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
 
   const sourcesButton = <button ref={sourceToggle} className="tw-quiet tw-sources-toggle" disabled={!!readTask} aria-expanded={sourcesOpen} aria-controls="task-sources" onClick={toggleSources}>자료{sources.length ? ` ${sources.length}` : ''}</button>;
 
-  return <CitationPreviewContext.Provider value={{ previewSource, openSource, preview: sourcesOpen && tab === 'sources' && previewSourceValue && preview ? { url: preview.url, messageId: preview.messageId } : null, previewMemory, memory: sourcesOpen && tab === 'memory' && memoryAnswer ? { messageId: memoryAnswer.messageId } : null }}><div ref={workspaceEl} className="tw-workspace" style={{ '--tw-rail-width': sizes.rail ? `${sizes.rail}px` : undefined, '--tw-source-width': sizes.sources ? `${sizes.sources}px` : undefined, gridTemplateColumns: !railShown || viewport <= 700 ? (sourcesOpen && viewport > 1050 ? 'minmax(0, 1fr) var(--tw-source-width)' : 'minmax(0, 1fr)') : undefined } as CSSProperties} data-sources-open={sourcesOpen} data-rail-open={railShown} data-compact-header={compactHeader} onKeyDown={event => {
+  return <CitationPreviewContext.Provider value={{ previewSource, openSource, preview: sourcesOpen && tab === 'sources' && previewSourceValue && preview ? { url: preview.url, messageId: preview.messageId } : null, previewMemory, memory: sourcesOpen && tab === 'memory' && memoryAnswer ? { messageId: memoryAnswer.messageId } : null }}><div ref={workspaceEl} className="tw-workspace" style={{ '--tw-rail-width': sizes.rail ? `${sizes.rail}px` : undefined, '--tw-source-width': sizes.sources ? `${sizes.sources}px` : undefined, gridTemplateColumns: !railShown || viewport <= 700 ? (sourcesOpen && viewport > 1050 ? 'minmax(0, 1fr) var(--tw-source-width)' : 'minmax(0, 1fr)') : undefined } as CSSProperties} data-sources-open={sourcesOpen} data-rail-open={railOpen} data-compact-header={compactHeader} onKeyDown={event => {
     // D019: a local current-conversation shortcut, never a claim to navigate native approvals.
     if (event.code === 'KeyJ' && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.repeat && !event.defaultPrevented && !imeComposing(event) && !(event.target as HTMLElement).closest?.('dialog[open], [aria-modal="true"]')) {
       event.preventDefault();
@@ -736,8 +738,8 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       .tw-workspace[data-compact-header="true"] .tw-heading { flex-wrap: nowrap; gap: var(--hp-space-2); padding-block: 0; }
       .tw-workspace[data-compact-header="true"] .tw-heading h1 { flex: 1 1 0; min-width: 0; }
       .tw-workspace[data-compact-header="true"] .tw-heading .tw-title-button > span,
-      .tw-workspace[data-compact-header="true"] .tw-heading .hps-activity-name,
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-trial-until { display: none; }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-activity-name { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-header > :not(.hps-run-state):not(.tw-chat-menu):not(.hps-trial-left):not(.hps-activity-now[data-activity-kind="classroom"]) { display: none; }
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state { display: inline-flex; position: static; inset: auto; flex: 0 0 8px; width: 8px; min-width: 8px; height: 8px; padding: 0; margin: 0; order: 0; }
       .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }

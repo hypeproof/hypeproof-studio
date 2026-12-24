@@ -147,7 +147,7 @@ async function test_tc_1293_compact_header_keeps_trial_count_class_kind_and_mate
   assert.equal(t.n,4,'title, remaining count, 자료 and menu are all in the 390px header');
   assert.ok(Math.max(...t.tops)-Math.min(...t.tops)<=4,`one header line: ${t.tops}`);
   await load(390,{activity:classActivity});
-  const k = await b.evaluate(`(()=>{const n=document.querySelector('.tw-heading .hps-activity-now'),kind=n.querySelector('.hps-activity-kind'),nm=n.querySelector('.hps-activity-name'),shown=e=>e.getBoundingClientRect().width>0&&getComputedStyle(e).display!=='none';return {kind:kind.innerText,kindShown:shown(kind),clipped:n.scrollWidth>n.clientWidth+1,nameShown:shown(nm)}})()`);
+  const k = await b.evaluate(`(()=>{const n=document.querySelector('.tw-heading .hps-activity-now'),kind=n.querySelector('.hps-activity-kind'),nm=n.querySelector('.hps-activity-name'),shown=e=>{const c=getComputedStyle(e);return e.getBoundingClientRect().width>1&&c.display!=='none'&&!c.clipPath.includes('inset(50%')};return {kind:kind.innerText,kindShown:shown(kind),clipped:n.scrollWidth>n.clientWidth+1,nameShown:shown(nm)}})()`);
   assert.deepEqual(k,{kind:'수업',kindShown:true,clipped:false,nameShown:false},JSON.stringify(k));
 }
 // TC-1294
