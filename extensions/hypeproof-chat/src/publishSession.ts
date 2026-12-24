@@ -400,6 +400,9 @@ export class PublishSession {
     if (!view.available || this.activityKey() !== scope || this.ports.base() !== base || await this.ports.token() !== token || !this.publishingEnabled()) return "공유 상태를 다시 확인해 주세요.";
     const sharing = publishSharing(versionId, view.experiments, this.now());
     if (!sharing.url) return sharing.reason;
+    // The seat may have changed while the Service was read: asked once more, with nothing to wait for between this and the copy.
+    const now = this.linkRefusal();
+    if (now) return now;
     await write(sharing.url);
     return null;
   }

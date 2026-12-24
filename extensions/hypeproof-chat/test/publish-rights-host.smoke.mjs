@@ -60,12 +60,12 @@ const service = () => ({
   links: [{ id: "a", experiment_id: "e1", channel: null, state: "live", expires_at: Date.now() + DAY, share_url: "https://test.invalid/l/a/" }],
 });
 const page = fs.mkdtempSync(path.join(os.tmpdir(), "hps-rights-")); fs.writeFileSync(path.join(page, "index.html"), "<h1>내 화면</h1>");
-let refuse = null, requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, offline = false, projectId = "p";
+let refuse = null, requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, atRead = async () => {}, atToken = async () => {}, offline = false, projectId = "p";
 const provider = new ChatPanelProvider(context, { setLabels() {} }, {});
 Object.assign(provider, { post: async (m) => { posted.push(m); return true; }, postPageNotice() {}, postDenialNotice: async () => {} });
 // The provider's own session keeps its own `switchOn` and `newLinkRefusal`; only the outside world is scripted.
 Object.assign(provider.publishSession.ports, {
-  token: async () => "tok", base: () => "https://api.invalid/v1/curriculum", scopeKey: () => "s", root: () => page, entry: () => "index.html", previewVisitor: async () => true,
+  token: async () => { await atToken(); return "tok"; }, base: () => "https://api.invalid/v1/curriculum", scopeKey: () => "s", root: () => page, entry: () => "index.html", previewVisitor: async () => true,
   projectId: () => projectId, setProjectId: async (id) => { projectId = id; }, events: async () => [], qr: () => "data:,",
   publishNotice: { acknowledged: () => true, record: async () => true },
   statsChanged() {}, // the background count read would draw the panel again at any moment
@@ -74,6 +74,7 @@ Object.assign(provider.publishSession.ports, {
     const method = init?.method ?? "GET"; requests.push(`${method} ${new URL(String(url)).pathname}`);
     if (offline) throw new Error("offline");
     if (method !== "GET") await atSent(sent().length);
+    else await atRead();
     if (refuse && method !== "GET") return new Response(JSON.stringify(refuse.body), { status: refuse.status });
     if (/\/projects$/.test(String(url)) && method === "POST") return new Response(JSON.stringify({ project: { id: "p" } }), { status: 200 });
     if (method === "GET") return new Response(JSON.stringify(service()), { status: 200 });
@@ -178,10 +179,28 @@ assert.equal(state.view.read_failed, true); assert.equal(state.view.experiments.
 assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "under the decision of now");
 ok("R8 an open panel and an old reading follow the seat's present decision");
 
+for (const next of [YOUNG, LINKS(false), null]) {
+  // The last thing awaited before the copy is the sign-in, after the link was read again.
+  atRead = async () => { atToken = async () => { atToken = async () => {}; await seat(next); }; };
+  const after = await act(ADULT, { type: "publishCopy", versionId: "v1" }); atRead = async () => {}; atToken = async () => {};
+  assert.deepEqual(clipboard, [], "the seat changed after the link was read again: nothing is copied");
+  if (next) assert.equal(after.view.new_link_refusal, newLinkRefusal(next), "and the panel says why");
+}
+ok("R9 the decision is asked again right before the copy");
+
+// The profile of this seat has not arrived when the button is pressed. (An arriving profile may draw the panel once more, so the requests are read, not the last drawing.)
+for (const [profile, expected] of [[ADULT, ["POST /v1/curriculum/experiments/e1/links"]], [YOUNG, []]]) {
+  served = profile; provider.cachedProfile = null; provider.profileFetchPromise = null; requests = []; posted = [];
+  await provider.handlePublishMessage(LINK);
+  assert.deepEqual(sent(), expected);
+  assert.ok(!posted.some((m) => m.error === PUBLISH_RIGHTS_UNREAD), "it is waited for, not refused as unread");
+}
+ok("R10 before the profile is loaded the panel waits for it and then follows it");
+
 const ports = { ...provider.publishSession.ports }; delete ports.newLinkRefusal;
 await seat(ADULT); requests = [];
 assert.deepEqual({ ...await new PublishSession(ports).link("e1", { expires_in_days: 3 }) }, { ok: false, message: PUBLISH_RIGHTS_UNKNOWN });
-assert.deepEqual(requests, []);
+assert.deepEqual(sent(), []);
 ok("R6 a session without the decision wired refuses");
 console.log(`PASS publish rights host: ${n} groups`);
 fs.rmSync(page, { recursive: true, force: true });
