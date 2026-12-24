@@ -545,6 +545,17 @@ export class StartPage {
     } catch(error) { this.chat.focusDiagnostic('command_failed'); throw error; }
   }
 
+  /** REQ-STUDIO-COACH-WAY-BACK: the start page is a tab of this window. */
+  get isOpen(): boolean { return !!this.panel; }
+
+  /** REQ-STUDIO-COACH-WAY-BACK: the person asked for the conversation. Without a valid seat the start page says what to do. */
+  async openCoach(): Promise<void> {
+    if (this.chat.focusEditor()) return;
+    const profile = await this.chat.ensureProfile();
+    await this.show();
+    if (profile) await this.openChat();
+  }
+
   async openChat(): Promise<void> {
     const entry = this.panel;
     if (!entry) return;

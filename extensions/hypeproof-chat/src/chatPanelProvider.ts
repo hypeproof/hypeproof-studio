@@ -1588,9 +1588,25 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private view?: vscode.WebviewView;
   private editorChat?: vscode.WebviewPanel;
-  /** REQ-STUDIO-COACH-TAB-RETURN: the extension opens the conversation again when its closed tab left the window empty. */
-  onEditorChatClosed?: () => void;
+  /** REQ-STUDIO-COACH-WAY-BACK: the conversation appeared on or left this window. */
+  onCoachSurfaceChanged?: () => void;
   coachOnScreen(): boolean { return !!this.editorChat || !!this.view?.visible; }
+  get connectedToActivity(): boolean { return !!activityConnections(this.context)?.current; }
+  /**
+   * REQ-STUDIO-COACH-WAY-BACK: whether this window offers the coach at all. Not on the instructor's surface, and not on a
+   * seat the Service refused (a lost network or a server fault is no refusal). A window with no seat yet, such as one
+   * without a folder, does offer it: the start page then says how to begin.
+   */
+  async coachMayOpen(): Promise<boolean> {
+    if (this.isInstructor === true) return false;
+    const refused = this.lastProfileFailure?.reason;
+    if (refused && refused !== "network" && refused !== "server") return false;
+    if (this.isInstructor === null && !this.connectedToActivity) {
+      const issuer = await this.context.secrets.get(ISSUER_TOKEN_KEY);
+      if (issuer && looksLikeIssuerTokenUnverified(issuer)) return false;
+    }
+    return true;
+  }
   // REQ-STUDIO-FINISH-NOTICE — one calm notice when a turn ends while no chat surface is on screen.
   // Lazy: fixtures build the provider with Object.create, which skips field initializers.
   private finishNotice?: ReturnType<typeof createTaskNotifier>;
@@ -5597,7 +5613,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const sidebarWebview=view.webview;
     view.webview.onDidReceiveMessage((msg: WebviewMessage) => this.handleMessage(msg, view.webview));
     watchChatSurface(view, this.finishNotifier);
-    view.onDidChangeVisibility(() => { if (!view.visible && !this.editorChat?.visible) { this.folderConsentRequest?.cancel(); this.commandApprovalRequest?.cancel(); } else void this.flushLessonLinesShown(); });
+    this.onCoachSurfaceChanged?.();
+    view.onDidChangeVisibility(() => { this.onCoachSurfaceChanged?.(); if (!view.visible && !this.editorChat?.visible) { this.folderConsentRequest?.cancel(); this.commandApprovalRequest?.cancel(); } else void this.flushLessonLinesShown(); });
     view.onDidDispose(() => {
       this.writeApprovalRequest.cancel(); this.browserApprovalRequest?.cancel(); this.commandApprovalRequest?.cancel();
       this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel();
@@ -5634,11 +5651,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (this.editorChat === entry) {
           this.editorChat = undefined;
           abortAllStreams(this.activeStreams);
-          this.onEditorChatClosed?.();
+          this.onCoachSurfaceChanged?.();
         }
       });
       entry.webview.html = this.renderHtml(entry.webview, dist);
       entry.reveal(vscode.ViewColumn.One);
+      this.onCoachSurfaceChanged?.();
     }
   }
 
