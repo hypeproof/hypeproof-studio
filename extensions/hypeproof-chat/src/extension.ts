@@ -11,6 +11,7 @@ import { confirmOutbound } from "./outboundConsentHost.ts";
 import { registerAiConsent } from "./aiConsentHost.ts";
 import { withdrawAiConsent } from "./aiConsent.ts";
 import { restoreInitialSurface } from "./initialSurface";
+import { registerCoachWayBack } from "./coachWayBack";
 export { resolveActivateBranch } from "./initialSurface";
 import { registerExternalSkillCommands } from './externalSkillCommands';
 import { configureGuardianSwitch, configureChildSeat, GUARDIAN_SETTING } from './childProfile';
@@ -1198,6 +1199,17 @@ export async function activate(context: vscode.ExtensionContext) {
     const intent = reflectionResume; reflectionResume = undefined;
     if (intent) await startPage.resumePersonalReflection(intent);
   });
+
+  // REQ-STUDIO-COACH-WAY-BACK: while the conversation is closed, one tab leads back to it. It never opens by itself.
+  const wayBack = registerCoachWayBack(vscode, {
+    coachOpen: () => provider.coachOnScreen() || startPage.isOpen,
+    allowed: () => provider.coachMayOpen(),
+    connected: () => provider.connectedToActivity,
+    open: makeRoom => startPage.openCoach(makeRoom),
+    ready: initialSurfaceReady,
+  });
+  provider.onCoachSurfaceChanged = () => wayBack.changed();
+  context.subscriptions.push(wayBack, context.secrets.onDidChange(() => wayBack.changed()));
 
   // E2E backdoor for REQ-E1/E2 manual-approve modal. Fires a synthetic
   // actionRequest after the panel mounts and writes the approve/deny result
