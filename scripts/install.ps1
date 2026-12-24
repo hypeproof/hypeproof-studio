@@ -706,6 +706,15 @@ function Move-Folder([string]$from, [string]$to) {
         try { [System.IO.Directory]::Move($from, $to); return } catch { if ($i -ge 2) { throw }; Start-Sleep -Seconds 2 }
     }
 }
+function Get-AccountId { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+# One install per account at a time asks "is it finished?" and replaces the folder. Held only for that moment.
+function Enter-GitLock {
+    $lock = New-Object System.Threading.Mutex($false, ('Global\HypeProof-Studio-git-' + (Get-AccountId)))
+    # The other install was closed while it held the lock: it is ours now, and the folder is looked at again anyway.
+    try { $mine = $lock.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
+    if (-not $mine) { $lock.Dispose(); throw '다른 설치가 아직 진행 중입니다. 끝난 뒤 다시 실행하세요' }
+    return $lock
+}
 function Install-GitDirect {
     param([string]$min, $receipt)
     $blocked = 'Git을 지금 실행할 수 없습니다(백신 프로그램이 검사하는 중일 수 있습니다): {0}. 잠시 뒤 다시 실행하세요.'
@@ -738,20 +747,21 @@ function Install-GitDirect {
                 Write-Info "Downloading $($file.name) (Git for this account) ..."
                 Invoke-WebRequest -UseBasicParsing -Uri ($script:GitDirect.base + $file.name) -OutFile $archive
                 if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $file.sha256) { throw '내려받은 파일이 원본과 다릅니다. 다시 실행하세요' }
-                # Two installs at the same time each unpack into their own folder; the first one that is ready stays.
+                # Two installs at the same time each unpack into their own folder; the first one that is ready stays (Enter-GitLock).
                 $staging = "$base\new-" + [Guid]::NewGuid().ToString('N').Substring(0, 8)
                 $p = Start-Process -FilePath $archive -ArgumentList '-y', "-o`"$staging`"" -Wait -PassThru
                 if ($p.ExitCode -ne 0) { throw "압축을 풀지 못했습니다(코드 $($p.ExitCode))" }
                 $new = Join-Path (Join-Path $staging 'cmd') 'git.exe'
                 if ((Get-GitState $new $min) -ne 'ok') { throw ($blocked -f $new) }
                 Set-Content -LiteralPath (Join-Path $staging '.hps-complete') -Value $script:GitDirect.version
-                if (-not (Test-OwnGit $dir $min)) {
-                    try {
+                $lock = Enter-GitLock
+                try {
+                    if (-not (Test-OwnGit $dir $min)) {
                         # A folder without a finished Git: out of the way first, and deleted with the other leftovers.
                         if (Test-Path -LiteralPath $dir) { Move-Folder $dir ("$base\new-" + [Guid]::NewGuid().ToString('N').Substring(0, 8)) }
                         Move-Folder $staging $dir
-                    } catch { if (-not (Test-OwnGit $dir $min)) { throw } }
-                }
+                    }
+                } finally { $lock.ReleaseMutex(); $lock.Dispose() }
             }
             $receipt.git = @{ version = $script:GitDirect.version; path = $dir }
         }

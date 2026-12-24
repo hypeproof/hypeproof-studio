@@ -335,12 +335,10 @@ try {
         [pscustomobject]@{ ExitCode = 0 } }
     $NoModifyPath = $true; $path0 = $env:Path; $script:TempRoot = "$root/git"; $env:LOCALAPPDATA = "$root/홍 길동"
     # .NET takes a backslash for a letter on this host; PowerShell's own commands do not.
-    function Move-Folder($from, $to) {
-        if ($script:meanwhile -eq 'at the move') { New-Item -ItemType Directory -Force -Path "$own/cmd" | Out-Null; 'git version 2.56.1 other' | Set-Content -LiteralPath "$own/cmd/git.exe"; 'x' | Set-Content -LiteralPath "$own/.hps-complete" }
-        [System.IO.Directory]::Move($from.Replace('\', '/'), $to.Replace('\', '/'))
-    }
+    function Move-Folder($from, $to) { $script:moves++; [System.IO.Directory]::Move($from.Replace('\', '/'), $to.Replace('\', '/')) }
+    function Get-AccountId { "test-$PID" }
     $base = $env:LOCALAPPDATA + '\HypeProof-Studio\git'; $own = "$base\1"
-    function Fresh { Remove-Item -Recurse -Force $root/홍* -ErrorAction SilentlyContinue; $env:Path = $path0; $script:ran = @(); $script:said = @(); $script:onPath = $null; $script:known = @(); $script:unpacks = 'git version 2.56.1'; $script:hash = 'right'; $script:meanwhile = ''; @{ path_edits = @(); git = $null } }
+    function Fresh { Remove-Item -Recurse -Force $root/홍* -ErrorAction SilentlyContinue; $env:Path = $path0; $script:ran = @(); $script:said = @(); $script:onPath = $null; $script:known = @(); $script:unpacks = 'git version 2.56.1'; $script:hash = 'right'; $script:meanwhile = ''; $script:moves = 0; @{ path_edits = @(); git = $null } }
     function Left { @(Get-ChildItem -Path $root -Directory -Recurse | Where-Object { $_.Name -like '*new-*' }).Count }
     foreach ($arch in @('AMD64', 'x64'), @('ARM64', 'arm64')) {
         $env:PROCESSOR_ARCHITECTURE = $arch[0]
@@ -357,9 +355,21 @@ try {
         Check ((Install-GitDirect '2.30' $r) -and $script:ran.Count -eq 2 -and (Test-Path -LiteralPath "$own/.hps-complete")) 'a folder without its marker was taken for a finished one'
     }
     # Two installs at the same time: the finished one stays, an unfinished one is replaced, and nobody deletes the other's folder half way.
-    foreach ($when in 'ready', 'at the move') {
-        $r = Fresh; $script:meanwhile = $when
-        Check ((Install-GitDirect '2.30' $r) -and (Get-Content -Raw -LiteralPath "$own/cmd/git.exe") -like '*other*' -and (Left) -eq 0) 'the Git of the install that was ready first must stay'
+    $r = Fresh; $script:meanwhile = 'ready'
+    Check ((Install-GitDirect '2.30' $r) -and (Get-Content -Raw -LiteralPath "$own/cmd/git.exe") -like '*other*' -and (Left) -eq 0) 'the Git of the install that was ready first must stay'
+    # Another program holds the real lock, with a half folder in place, and finishes it before it lets go or is closed:
+    # this install waits, looks again, and moves nothing.
+    foreach ($end in 'released', 'closed') {
+        $r = Fresh; $script:meanwhile = 'half'; $held = "$root/held-$end"
+        $other = Start-Job -ArgumentList $own, $held, "Global\HypeProof-Studio-git-test-$PID", $end { param($own, $held, $name, $end)
+            $lock = New-Object System.Threading.Mutex($false, $name); [void]$lock.WaitOne(); 'x' | Set-Content -LiteralPath $held
+            Start-Sleep -Seconds 4
+            New-Item -ItemType Directory -Force -Path "$own/cmd" | Out-Null; 'git version 2.56.1 other' | Set-Content -LiteralPath "$own/cmd/git.exe"; 'x' | Set-Content -LiteralPath "$own/.hps-complete"
+            if ($end -eq 'released') { $lock.ReleaseMutex() } else { [Environment]::Exit(0) } }
+        for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $held); $i++) { [Threading.Thread]::Sleep(200) }
+        Check (Test-Path -LiteralPath $held) 'the other install never got the lock'
+        $done = Install-GitDirect '2.30' $r; $other | Remove-Job -Force
+        Check ($done -and $script:moves -eq 0 -and (Get-Content -Raw -LiteralPath "$own/cmd/git.exe") -like '*other*' -and (Test-Path -LiteralPath "$own/.hps-complete") -and (Left) -eq 0) "the lock was ${end}: a finished Git was moved away ($($script:moves) moves)"
     }
     $r = Fresh; $script:meanwhile = 'half'
     Check ((Install-GitDirect '2.30' $r) -and (Get-Content -Raw -LiteralPath "$own/cmd/git.exe") -notlike '*other*' -and (Test-Path -LiteralPath "$own/.hps-complete")) 'an unfinished folder must give way to a finished one'
