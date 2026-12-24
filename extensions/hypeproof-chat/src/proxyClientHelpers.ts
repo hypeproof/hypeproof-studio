@@ -137,6 +137,13 @@ export const PROFILE_SERVER_FRIENDLY =
 export const PROFILE_NETWORK_FRIENDLY =
   "서버에 연결하지 못했어요. 인터넷 연결을 확인해주세요. 🌐";
 
+/** Why the Service turns a valid class code away right now, one plain sentence each: who enters early is not without rights. */
+const PROFILE_FORBIDDEN_FRIENDLY: Record<string, string | undefined> = {
+  session_inactive: "아직 수업이 열리지 않았어요. 강사가 수업을 열면 다시 눌러 주세요.",
+  session_window: "수업 시간이 끝났어요. 다음 시간에 다시 만나요.",
+  not_in_roster: "참가자 명단에 아직 없어요. 강사에게 알려 주세요.",
+};
+
 /** fetch() threw — we never reached the server, so the token is not the suspect. */
 export function profileNetworkFailure(): ProfileFailure {
   return { reason: "network", friendly: PROFILE_NETWORK_FRIENDLY };
@@ -184,6 +191,8 @@ export function classifyProfileFailure(status: number, bodyText: string): Profil
     // (no pass is sold and the app has no purchase view, 2026-11-13).
     // Free start (SPEC iteration 4 §1.3): a free grant's sentence gets the free copy, never 체험.
     if (code === "trial_expired") return { ...base, reason: "expired", friendly: serviceLine && /이용권/.test(serviceLine) ? serviceLine : serviceLine && FREE_EXPIRED_SERVICE.test(serviceLine) ? FREE_EXPIRED_FRIENDLY : TRIAL_EXPIRED_FRIENDLY };
+    const said = type && Object.hasOwn(PROFILE_FORBIDDEN_FRIENDLY, type) ? PROFILE_FORBIDDEN_FRIENDLY[type] : undefined;
+    if (said) return { ...base, reason: "forbidden", friendly: said };
     return { ...base, reason: "forbidden", friendly: "이 수업에 참여할 권한이나 진행 중인 세션이 없습니다. 강사에게 참여 등록과 수업 상태를 확인해주세요." };
   }
   if (status === 400) {
