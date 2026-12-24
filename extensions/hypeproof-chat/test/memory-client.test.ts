@@ -25,6 +25,68 @@ test('test_tc_1194_service_fields_and_top_level_state_are_required', async () =>
   }
 });
 
+test('test_tc_g218_fixture_default_mode_is_on_and_the_view_shows_not_remembering_for_mode_off_or_no_consent', async () => {
+  assert.equal(serviceMemory().mode, 'on');
+  for (const mode of ['on', 'team']) for (const state of ['on', 'none', 'paused']) {
+    const h = memoryHarness({ ...serviceMemory(state), mode });
+    const { reply } = await h.load();
+    assert.equal(reply.state, 'ready');
+    if (reply.state !== 'ready') throw Error('Expected loaded memory');
+    assert.equal(reply.view.off, false, `${mode}/${state}`);
+    assert.equal(reply.view.paused, state === 'paused');
+  }
+  for (const body of [{ mode: 'off' }, { consent: false }, { mode: 'off', consent: false }]) for (const state of ['on', 'none', 'paused']) {
+    const h = memoryHarness({ ...serviceMemory(state), ...body });
+    const { reply } = await h.load();
+    assert.equal(reply.state, 'ready');
+    if (reply.state !== 'ready') throw Error('Expected loaded memory');
+    assert.equal(reply.view.off, true, JSON.stringify(body) + state);
+    assert.equal(reply.view.items.length, 2);
+  }
+});
+
+test('test_tc_g218_a_mode_or_consent_the_service_never_sends_is_a_load_failure', async () => {
+  const bads: Array<Record<string, unknown>> = [{ mode: 'personal' }, { mode: undefined }, { mode: null }, { mode: 'ON' },
+    { consent: null }, { consent: 'true' }, { consent: undefined }, { consent: 1 }];
+  for (const bad of bads) {
+    const h = memoryHarness(); h.world.getBody = { ...serviceMemory(), ...bad };
+    const { reply } = await h.load();
+    assert.equal(reply.state, 'error', JSON.stringify(bad)); assert.ok(!('view' in reply));
+    assert.equal(reply.state === 'error' ? reply.message : '', '기억을 불러오지 못했어요. 다시 시도해 주세요.');
+  }
+});
+
+test('test_tc_g218_delete_all_on_a_not_remembering_account_keeps_it_not_remembering_and_bad_recovery_reads_fail', async () => {
+  for (const body of [{ mode: 'off' }, { consent: false }]) {
+    const h = memoryHarness({ ...serviceMemory('none'), ...body }); const { message } = await h.load();
+    const reply = await h.client.handle(h.command('deleteAll', message.requestId));
+    assert.equal(reply.state, 'ready');
+    if (reply.state !== 'ready') throw Error('Expected completion');
+    assert.equal(reply.view.off, true); assert.equal(reply.view.items.length, 0);
+    const single = memoryHarness({ ...serviceMemory('none'), ...body }); const loaded = await single.load();
+    const one = await single.client.handle(single.command('delete', loaded.message.requestId, ID_A));
+    assert.equal(one.state, 'ready');
+    if (one.state !== 'ready') throw Error('Expected deletion');
+    assert.equal(one.view.off, true); assert.deepEqual(one.view.items.map(i => i.id), [ID_B]);
+  }
+  for (const bad of [{ mode: 'personal' }, { consent: null }]) {
+    const h = memoryHarness(); const { message } = await h.load();
+    h.world.getBody = { ...serviceMemory(), ...bad };
+    const reply = await h.client.handle(h.command('deleteAll', message.requestId));
+    assert.equal(reply.state, 'error');
+    assert.equal(reply.state === 'error' ? reply.message : '', '기억을 모두 지우지 못했어요. 목록과 멈춤 상태를 다시 확인해 주세요.');
+    assert.ok(!('view' in reply)); assert.deepEqual(h.calls.slice(1), [READ]);
+  }
+  { // a failed write, then a recovery read that no longer matches: neither on nor empty
+    const h = memoryHarness(); const { message } = await h.load();
+    h.world.failMutation = 2;
+    h.world.beforeMutation = async () => { h.world.getBody = { ...serviceMemory(), mode: 'personal' }; };
+    const reply = await h.client.handle(h.command('deleteAll', message.requestId));
+    assert.equal(reply.state, 'error'); assert.ok(!('view' in reply));
+    assert.equal(reply.state === 'error' ? reply.message : '', '기억을 모두 지우지 못했어요. 목록과 멈춤 상태를 다시 확인해 주세요.');
+  }
+});
+
 test('test_tc_1194_nullable_service_fields_and_every_service_kind_load_without_failing_the_list', async () => {
   const items = SERVICE_KINDS.map((kind, i) => ({ ...memoryItem(`0b1f6a52-3c1e-4d7a-9a51-0000000001${i}0`), kind }));
   const nulled = { ...memoryItem(ID_B), title: null, kind: null, key: null, status: null, updated_at: null };

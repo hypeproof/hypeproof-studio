@@ -17,7 +17,7 @@ export const memoryItem = (id = ID_A): any => ({
   status: 'active', versions: [], tendencies: {}, corrected: false, updated_at: '2026-12-01T00:00:00Z',
 });
 export const serviceMemory = (state = 'on', items: any[] = [memoryItem(), memoryItem(ID_B)]): any => ({
-  mode: 'personal', consent: true, consent_version: 'v1', state, items, total: items.length,
+  mode: 'on', consent: true, consent_version: 'v1', state, items, total: items.length,
 });
 export function deferred() {
   let resolve!: () => void;

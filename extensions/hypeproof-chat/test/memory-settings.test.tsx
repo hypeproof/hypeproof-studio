@@ -701,6 +701,76 @@ test('test_tc_1199_twenty_second_boundary_retries_only_load_and_ignores_late_suc
   }
 });
 
+const OFF_LINE = '지금은 계정에 기억하지 않아요';
+const notRemembering = (c: Awaited<ReturnType<typeof openSettings>>) => {
+  assert.ok(c.text().includes(OFF_LINE));
+  for (const word of ['계정 기억이 켜져 있어요', '계정 기억이 멈춰 있어요']) assert.ok(!c.text().includes(word), word);
+  for (const label of ['기억 멈추기', '다시 기억하기']) assert.ok(!c.button(label), label);
+};
+
+test('test_tc_g218_mode_off_or_no_consent_shows_not_remembering_and_keeps_delete_working', async () => {
+  for (const body of [{ mode: 'off' }, { consent: false }]) for (const state of ['none', 'on', 'paused']) {
+    const c = await openSettings(memoryHarness({ ...serviceMemory(state), ...body }));
+    try {
+      await c.serve(); await c.open();
+      notRemembering(c);
+      assert.ok(c.text().includes('그림을 좋아해요'));
+      assert.equal(c.host.findAll(e => e.tagName === 'BUTTON' && e.textContent.trim() === '이 기억 지우기').length, 2);
+      assert.ok(c.button('기억 모두 지우기'));
+      await press(c.button('이 기억 지우기')!); await c.serve();
+      assert.ok(c.text().includes(SINGLE)); notRemembering(c);
+      assert.equal(c.host.findAll(e => e.tagName === 'BUTTON' && e.textContent.trim() === '이 기억 지우기').length, 1);
+      await press(c.button('기억 모두 지우기')!); await press(c.button('모두 지우기 확인')!); await c.serve();
+      assert.ok(c.text().includes(ALL)); notRemembering(c);
+      assert.match(c.text(), /아직 저장된 기억이 없어요/);
+      assert.ok(c.h.calls.some(call => call.method === 'PUT' && call.body?.enabled === true || state === 'paused'), 'the last enable step ran');
+    } finally { await c.unmount(); }
+  }
+});
+
+test('test_tc_g218_mode_on_or_team_with_consent_shows_the_same_on_and_paused_lines_and_buttons', async () => {
+  for (const mode of ['on', 'team']) for (const state of ['on', 'none', 'paused']) {
+    const c = await openSettings(memoryHarness({ ...serviceMemory(state), mode, consent: true }));
+    try {
+      await c.serve(); await c.open();
+      assert.ok(!c.text().includes(OFF_LINE));
+      if (state === 'paused') { assert.ok(c.text().includes('계정 기억이 멈춰 있어요')); assert.ok(c.button('다시 기억하기')); assert.ok(!c.button('기억 멈추기')); }
+      else { assert.ok(c.text().includes('계정 기억이 켜져 있어요')); assert.ok(c.button('기억 멈추기')); assert.ok(!c.button('다시 기억하기')); }
+    } finally { await c.unmount(); }
+  }
+});
+
+test('test_tc_g218_a_wrong_mode_or_consent_is_a_load_failure_with_retry_that_recovers', async () => {
+  for (const bad of [{ mode: 'personal' }, { mode: undefined }, { consent: null }, { consent: 'yes' }]) {
+    const h = memoryHarness(); h.world.getBody = { ...serviceMemory(), ...bad };
+    const c = await openSettings(h);
+    try {
+      await c.serve(); await c.open();
+      assert.ok(c.text().includes('기억을 불러오지 못했어요. 다시 시도해 주세요.'));
+      assert.ok(c.button('다시 시도'));
+      for (const word of [OFF_LINE, '계정 기억이 켜져 있어요', '아직 저장된 기억이 없어요']) assert.ok(!c.text().includes(word), word);
+      assert.ok(!c.button('기억 멈추기'));
+      h.world.getBody = undefined;
+      await press(c.button('다시 시도')!); await c.serve();
+      assert.ok(c.text().includes('그림을 좋아해요')); assert.ok(c.text().includes('계정 기억이 켜져 있어요'));
+    } finally { await c.unmount(); }
+  }
+});
+
+test('test_tc_g218_delete_all_failure_with_a_wrong_recovery_read_shows_neither_on_nor_empty', async () => {
+  const c = await openSettings();
+  try {
+    await c.serve(); await c.open();
+    await press(c.button('기억 모두 지우기')!); await press(c.button('모두 지우기 확인')!);
+    c.h.world.failMutation = 2;
+    c.h.world.beforeMutation = async () => { c.h.world.getBody = { ...serviceMemory(), mode: 'personal' }; };
+    await c.serve();
+    assert.ok(c.text().includes('기억을 모두 지우지 못했어요. 목록과 멈춤 상태를 다시 확인해 주세요.'));
+    for (const word of ['계정 기억이 켜져 있어요', '아직 저장된 기억이 없어요', ALL]) assert.ok(!c.text().includes(word), word);
+    assert.ok(c.button('다시 시도'));
+  } finally { await c.unmount(); }
+});
+
 void (async () => {
   let failures = 0;
   for (const [name, fn] of tests) {
