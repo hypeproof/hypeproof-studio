@@ -149,3 +149,30 @@ export function injectPageStorage(html: string): string {
   if (htmlOpen.test(html)) return html.replace(htmlOpen, (m) => `${m}<head>${tag}</head>`);
   return `<head>${tag}</head>${html}`;
 }
+
+/**
+ * REQ-STUDIO-PREVIEW-FORMS: the preview's sandbox forbids forms (REQ-D3), and a browser then drops a submit before the page
+ * hears of it: `form.addEventListener("submit", …)`, the usual way to write "press the button or Enter", never runs. This
+ * tells the page's own handlers, in the order a browser does (validity first, then a cancelable submit event). Nothing is
+ * ever sent: the sandbox still refuses the submission itself, whatever the page's handler does.
+ */
+export const PREVIEW_FORM_SUBMIT = `(function(){
+var isSubmit=function(e){return e.type==="submit"||e.type==="image"};
+var send=function(f,b){if(!f.isConnected)return;if(!f.noValidate&&!(b&&b.formNoValidate)&&!f.reportValidity())return;
+if(!f.dispatchEvent(new SubmitEvent("submit",{bubbles:true,cancelable:true,submitter:b||null})))return;
+if(((b&&b.getAttribute("formmethod"))||f.getAttribute("method")||"").toLowerCase()==="dialog"){var d=f.closest("dialog[open]");if(d)d.close(b&&b.value||undefined)}};
+var later=function(e,run){setTimeout(function(){if(!e.defaultPrevented)run()},0)};
+window.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest("button,input"):null;if(!b||!b.form||b.disabled||!isSubmit(b))return;var f=b.form;later(e,function(){send(f,b)})},true);
+window.addEventListener("keydown",function(e){var i=e.target;if(e.key!=="Enter"||e.isComposing||e.keyCode===229||!i||i.tagName!=="INPUT"||!i.form)return;
+var f=i.form,all=Array.from(f.elements),line=function(x){return x.tagName==="INPUT"&&!/^(hidden|checkbox|radio|range|color|file|submit|image|reset|button)$/.test(x.type)};
+if(!line(i)||all.some(isSubmit)||f.querySelector('input[type="image"]')||all.filter(line).length!==1)return;later(e,function(){send(f,null)})},true);
+HTMLFormElement.prototype.requestSubmit=function(b){send(this,b||null)};
+})();`;
+export function injectFormSubmit(html: string): string {
+  const tag = `<script>${PREVIEW_FORM_SUBMIT}</script>`;
+  const headOpen = /<head\b[^>]*>/i;
+  if (headOpen.test(html)) return html.replace(headOpen, (m) => `${m}${tag}`);
+  const htmlOpen = /<html\b[^>]*>/i;
+  if (htmlOpen.test(html)) return html.replace(htmlOpen, (m) => `${m}<head>${tag}</head>`);
+  return `<head>${tag}</head>${html}`;
+}
