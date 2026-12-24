@@ -141,7 +141,7 @@ export function MissionHeader(props: MissionHeaderProps) {
           this line collapsed them into one sentence:
 
             SX-01 부정  design file present, mission empty
-                        -> "미션이 정해지지 않았습니다" (not an empty header)
+                        -> the lesson's title; "미션이 정해지지 않았습니다" without a title (not an empty header)
             SX-02 부정  no design file at all
                         -> "'지난번 이어서'만 보이고 진행률 카드로 대체하지 않는다"
 
@@ -160,7 +160,8 @@ export function MissionHeader(props: MissionHeaderProps) {
           line below and nothing invented above it. */}
       {content ? (
         <h1 className="hp-mission-sentence" data-placeholder={learning?.mission ? undefined : ""}>
-          {learning?.mission ?? "미션이 정해지지 않았습니다."}
+          {/* A child read "미션이 정해지지 않았습니다" as an own mistake, so the lesson's title comes first. */}
+          {learning?.mission ?? (content.title?.trim() || "미션이 정해지지 않았습니다.")}
         </h1>
       ) : null}
 

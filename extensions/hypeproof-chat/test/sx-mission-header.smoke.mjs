@@ -140,15 +140,19 @@ const text = visibleText(html);
   const primaries = (twoPrimaries.match(/class="[^"]*\bhp-cta-primary\b[^"]*"/g) ?? []).length;
   assert.equal(primaries, 2, "음성 시료를 만들지 못했다 — hp-cta-quiet 이 렌더되지 않았다");
 
-  // (b) A design with no mission says so instead of rendering an empty header (SX-01 negative).
+  // (b) A design with no mission shows its title, and says so only without one: never an empty header (SX-01 negative).
   const { learning, ...withoutLearning } = week3;
   const bare = await renderComponent("MissionHeader", {
     ...homeProps,
     lesson: { ...lesson, content: withoutLearning },
   });
   const bareText = visibleText(bare);
-  assert.ok(bareText.includes("미션이 정해지지 않았습니다"), bareText);
-  assert.doesNotMatch(bareText, /주차/, "learning 이 없는데 주차를 지어냈다");
+  assert.ok(withoutLearning.title.length > 0 && bareText.includes(withoutLearning.title), bareText);
+  assert.doesNotMatch(bareText, /미션이 정해지지 않았습니다/, "the lesson has a title: the learner is not told that something is missing");
+  const untitled = visibleText(await renderComponent("MissionHeader", { ...homeProps, lesson: { ...lesson, content: { ...withoutLearning, title: " " } } }));
+  assert.ok(untitled.includes("미션이 정해지지 않았습니다"), untitled);
+  assert.doesNotMatch(bare, /hp-mission-week/, "learning 이 없는데 주차를 지어냈다"); // the title of this fixture names a week itself
+  assert.match(html, /hp-mission-week/, "control: the week line is drawn when there is one");
 
   // (c) With no design file at all, the header invents nothing.
   //
