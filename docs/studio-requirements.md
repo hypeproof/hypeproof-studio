@@ -3770,6 +3770,14 @@ page's own activity, task and folder are the open ones; otherwise one line sends
 not open. The learner's own save in an editor still shows at once. The class header has "내가 만든 화면 열기" from the first page on; it opens the newest
 turn's page (`index.html` first) through the card's own checked open. Test: `test/preview-way-back.smoke.mjs`, `test/page-card.test.tsx`.
 
+`REQ-STUDIO-PAGE-REOPEN` (2026-12-24, [#5108](https://github.com/hypeproof/hypeproof-studio/issues/5108); test walks: after Studio was
+closed and opened again nothing led to the page the learner had made): the last five page cards of a task are kept in the window's own
+storage on this computer (a digest of the signed-in person, activity, task, folder, turn, page paths; never page content). After a restart the
+cards of the same person, activity, task and folder come back when their page is still a plain file there, so the class header's button and the
+result row offer it again, as the file is now. Nothing opens by itself, and a page that no turn of this activity made is not offered. On a shared
+computer another learner is offered none of them, also with the same activity id; a learner who left the class finds them again with their own
+code, like the conversation. Clearing the conversation or deleting the task removes them; the page files stay. Test: `test/page-card-reopen.test.mjs`.
+
 - **Source of truth.** The card comes from the same turn-end folder comparison as the review bar
   (REQ-STUDIO-TURN-RESTORE, `endTurnRestore`): files the turn added, then files it changed, whose
   posix relative path ends in `.html`/`.htm` (any case) with no hidden segment, no `..` and no
@@ -3808,9 +3816,9 @@ turn's page (`index.html` first) through the card's own checked open. Test: `tes
 - **Placement.** The card is drawn right after the turn's last transcript row (the last
   non-`pending-` item of the turn's timeline, else the reply id). A card whose row is not in the
   shown transcript (another task, an older edit version) is not drawn.
-- **Not persisted.** Cards are held in host memory per task (newest 50), re-sent on `ready` and on
-  the panel's `pageCardsRequest`. Nothing new is written to the transcript or to disk, so a window
-  reload or an extension host restart shows no card for earlier turns.
+- **After a restart.** Cards are held in host memory per task (newest 50), re-sent on `ready` and on
+  the panel's `pageCardsRequest`. Nothing new is written to the transcript; the last five cards of a
+  task come back after a window reload or an extension host restart (REQ-STUDIO-PAGE-REOPEN).
 
 CGP-ART-D-010 adds a 16:10 lazy thumbnail, one-line page title, `판 {short id}` and
 icon plus text status (`확인됨`, `아직 확인 안 함`, `이전 판`). The card fills narrow chat
@@ -10379,6 +10387,38 @@ pins and cap, host against a recording Service: flag and sign-in gates, nothing 
 consent gate, upload bytes, copy, revoke, share.json, bad link, error lines). The served page's 0 third-party requests
 and CSP are proven in hypeproof-service `test/show-links.test.mjs` in headless Chromium. Not covered: the installed
 Electron app and a deployed Service; both are NOT RUN in this slice.
+
+## Class seat: the conversation stays on screen (REQ-STUDIO-CLASS-CHAT-VISIBLE)
+
+`REQ-STUDIO-CLASS-CHAT-VISIBLE` (2026-12-24; test walks of v2026.1223.0 on the 창업 레인 class in a 1280x800 window: the
+transcript was 24px high and 650px below the window's edge; one of two learners never saw an answer, the other read them one
+line at a time). On a learner's
+class seat that serves a lesson (`data-class-chat` on the shell; not the instructor console, the rehearsal seat or an
+automation seat, and not a lesson with a work block, a step's `ui`: that block is the learner's work and stays open):
+
+- The lesson rail (own goal, step guidance, step work, "이 단계를 마쳤어요", AI abilities, materials, help request, result
+  approval, evidence, observation) is one closed row, "수업 안내 · 도움". Opened, it scrolls inside itself.
+- The model, thinking depth and usage rows are one closed row, "대화 설정 · 이용권"; it opens by itself while a funding choice
+  is required.
+- A message from the instructor is drawn above the closed row, never inside it.
+- The mission header wraps into rows, and tools, text and send share one composer row. Every control keeps 44px.
+- With a page open beside it (below 700px), or in a low window (640px or less, a 1024x600 laptop), the chat header keeps
+  "AI 안내" in its one row (from 440px), the closed goal and the closed settings share one row, and the lesson tip with all
+  its buttons moves into the closed guidance row. A tip button that has the keyboard focus keeps it through the move.
+- On a 1024x600 laptop at least 205px of the transcript stays, whole or beside a page; with larger text or long lesson texts
+  at least 95px.
+- A lesson with a work block keeps its open rail for that lesson only; the next lesson in the same panel is folded again.
+- At 1280x800 at least 240px of the transcript (not counting what the composer covers) and the whole composer are on screen,
+  also with a notice line above the chat (150px then). On a lower window the shell scrolls.
+- With a page open beside the conversation (600px wide) at least 260px of it stay in view, also with the nine friends of the
+  children's class: the header keeps the step buttons, its words stay for screen readers. A mission the instructor wrote and
+  the line about an unconfirmed connection are never hidden, and the conversation keeps at least 95px beside them. A mission
+  with completion conditions keeps the four parts of SX-01 there, and the conversation gets what is left (60px or more).
+- The learner's own goal, opened above the composer, scrolls in its own box (at most 18% of the window,
+  from 700px width; narrower, its status buttons stay directly visible).
+
+Works with or without `ux.coach_layout: 'compact'`. Code: `ChatPanel.tsx` `classChat`, `chatDetails.css` (closing block).
+Test: `test/class-chat-visible-layout.smoke.mjs`.
 
 ## Compact coach layout: `ux.coach_layout` (REQ-STUDIO-COACH-LAYOUT-COMPACT)
 
