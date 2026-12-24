@@ -1588,6 +1588,26 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private view?: vscode.WebviewView;
   private editorChat?: vscode.WebviewPanel;
+  /** REQ-STUDIO-COACH-WAY-BACK: the conversation appeared on or left this window. */
+  onCoachSurfaceChanged?: () => void;
+  coachOnScreen(): boolean { return !!this.editorChat || !!this.view?.visible; }
+  get connectedToActivity(): boolean { return !!activityConnections(this.context)?.current; }
+  /**
+   * REQ-STUDIO-COACH-WAY-BACK: whether this window offers the coach at all. Not on the instructor's surface, and not on a
+   * seat the Service refused (a lost network or a server fault is no refusal). A window with no seat yet, such as one
+   * without a folder, does offer it: the start page then says how to begin.
+   */
+  async coachMayOpen(): Promise<boolean> {
+    // Not isInstructor alone: the Chalk handoff resets it while the instructor keeps the seat.
+    if (this.learnerSurfaceClosed()) return false;
+    const refused = this.lastProfileFailure?.reason;
+    if (refused && refused !== "network" && refused !== "server") return false;
+    if (this.isInstructor === null && !this.connectedToActivity) {
+      const issuer = await this.context.secrets.get(ISSUER_TOKEN_KEY);
+      if (issuer && looksLikeIssuerTokenUnverified(issuer)) return false;
+    }
+    return true;
+  }
   // REQ-STUDIO-FINISH-NOTICE — one calm notice when a turn ends while no chat surface is on screen.
   // Lazy: fixtures build the provider with Object.create, which skips field initializers.
   private finishNotice?: ReturnType<typeof createTaskNotifier>;
@@ -2459,7 +2479,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const binding = lessonBindingHeader(profile?.lesson_binding?.enforced ? profile.lesson_binding.key : undefined);
     const funding = this.accessState?.selected;
     const baseHeaders = { ...buildProxyHeaders({ token }), ...(funding && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(funding) ? { "x-hps-funding-source": funding } : {}) };
-    const result = await completeSkillRequest(fetch, { proxyUrl: this.proxyUrl(), baseHeaders, binding, prompt, headers: {} });
+    const result = await completeSkillRequest(fetch, { proxyUrl: this.proxyUrl(), baseHeaders, binding, prompt, headers: {}, sdkOnly: profileRequiresSdk(profile) });
     return { text: result.ok ? result.text ?? null : null, model: result.model ?? null };
   }
   private async handleQuestIntake(msg: Extract<WebviewMessage, { type: "questIntakeRequest" | "questIntakeCreate" | "questIntakeDismiss" | "questIntakeStep" | "questIntakeShow" }>): Promise<void> {
@@ -5594,7 +5614,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const sidebarWebview=view.webview;
     view.webview.onDidReceiveMessage((msg: WebviewMessage) => this.handleMessage(msg, view.webview));
     watchChatSurface(view, this.finishNotifier);
-    view.onDidChangeVisibility(() => { if (!view.visible && !this.editorChat?.visible) { this.folderConsentRequest?.cancel(); this.commandApprovalRequest?.cancel(); } else void this.flushLessonLinesShown(); });
+    this.onCoachSurfaceChanged?.();
+    view.onDidChangeVisibility(() => { this.onCoachSurfaceChanged?.(); if (!view.visible && !this.editorChat?.visible) { this.folderConsentRequest?.cancel(); this.commandApprovalRequest?.cancel(); } else void this.flushLessonLinesShown(); });
     view.onDidDispose(() => {
       this.writeApprovalRequest.cancel(); this.browserApprovalRequest?.cancel(); this.commandApprovalRequest?.cancel();
       this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel();
@@ -5631,10 +5652,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (this.editorChat === entry) {
           this.editorChat = undefined;
           abortAllStreams(this.activeStreams);
+          this.onCoachSurfaceChanged?.();
         }
       });
       entry.webview.html = this.renderHtml(entry.webview, dist);
       entry.reveal(vscode.ViewColumn.One);
+      this.onCoachSurfaceChanged?.();
     }
   }
 
@@ -8142,7 +8165,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // AE-15 / CGP-ART-R-002 / CGP-AGENT-R-026 (#673) — per-turn restore points of the work folder (turnRestore.ts).
   // The copies live in the extension's storage, per work folder and task, so the coach's tools never see them and every
   // seat (minors too) gets them. One review bar at a time: the next turn replaces it.
-  private turnReview: { view: TurnReviewView; store: string; root: string; point: RestoreManifest; taskKey: string; measuredDigest?: string } | null = null;
+  private turnReview: { view: TurnReviewView; store: string; root: string; point: RestoreManifest; taskKey: string; measuredDigest?: string; restored?: string[] } | null = null;
   /** #3427 — the copy-on-first-write tracker of each running turn on a folder too large for a whole-folder point. */
   private readonly turnWriteTrackers = new Map<string, TurnWriteTracker>();
   private turnRestoreBusy = false;
@@ -8784,7 +8807,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     void this.post({ type: "turnReviewState", view });
     // CGP-ART-D-002 — the preview's bar mirrors the same review; the instructor surface has none (as in chat).
-    this.preview?.setReviewBar?.(ChatPanelProvider.learnerClosed(this) ? null : previewReviewBar(view));
+    this.preview?.setReviewBar?.(ChatPanelProvider.learnerClosed(this) ? null : previewReviewBar(view), review?.restored);
   }
 
   /** CGP-ART-D-002 — a press on the preview's review bar runs the chat review's own keep, revert or show. */
@@ -8879,15 +8902,23 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       open: async (abs, html, reload) => {
         const task = this.turnRestoreTaskKey();
         const root = this.resolveCoachCwd();
+        // The page follows its file only while its own activity, task and folder are the open ones (REQ-STUDIO-PAGE-WAY-BACK).
+        const scope = this.annotationScope();
+        const here = () => scope === this.annotationScope() && task === this.turnRestoreTaskKey() && root === this.resolveCoachCwd();
         await this.preview.show(html, vscode.Uri.file(path.dirname(abs)), async () => {
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await this.askAboutFile(abs);
         });
-        this.preview.watchForReload(vscode.Uri.file(abs), async () => reload());
+        this.preview.watchForReload(vscode.Uri.file(abs), async () => {
+          if (!here()) return null;
+          const next = await reload();
+          return here() ? next : null;
+        }, here);
       },
       reveal: async (abs) => { await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(abs)); },
+      currentRoot: () => this.resolveCoachCwd(),
     });
     // A refusal is a notice on the card; clearing an earlier notice needs a redraw too.
     if (out.ok === false && out.notice === undefined) return;
@@ -9157,6 +9188,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       const out = await restoreToPoint({ store: review.store, root: review.root, point: review.point, paths: selected, sweepDirs: msg.path === undefined, expectedDigest: now.digest, stillCurrent: current, beforeRestoreId: `${review.point.id}-before-restore-${Date.now()}` });
+      review.restored = [...out.restored, ...out.removed].map((f) => path.join(review.root, f));
       if (out.touched) {
         // A tracked point's scan is not the folder: the ledger then only drops the reverted events (#3427).
         const after = review.point.scope === "tracked" ? null : await scanFolder(review.root).catch(() => null);
@@ -13193,7 +13225,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // Set from the decision before any further await and before the chalk branch clears isInstructor:
     // learner-only surfaces below and in the handlers stay closed for this seat. A newer run or a clear wins.
     const instructorSeat = isInstructor;
-    if (seatGen === this.instructorSeatGen) this.instructorSeat = instructorSeat;
+    if (seatGen === this.instructorSeatGen && this.instructorSeat !== instructorSeat) {
+      this.instructorSeat = instructorSeat;
+      this.onCoachSurfaceChanged?.();
+    }
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.
