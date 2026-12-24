@@ -354,6 +354,7 @@
   "test/publish-host.smoke.mjs": 1,
   "test/publish-integration.smoke.mjs": 3,
   "test/publish-panel.smoke.mjs": 1,
+  "test/publish-rights-host.smoke.mjs": 2,
   "test/publish-sharing-host.smoke.mjs": 1,
   "test/publish-sharing-layout.smoke.mjs": 16,
   "test/publish-sharing-pill.smoke.mjs": 15,

@@ -133,7 +133,9 @@ export function PublishPanel(props: {
   const [more, setMore] = useState<Record<string, { channel: string; expiry: number | null }>>({});
   const disabled = props.busy || !view.available;
   const criteriaList = criteria.split("\n").map((s) => s.trim()).filter(Boolean);
-  const canSubmit = !disabled && !!view.version.id && expiry !== null && !!question.trim() && criteriaList.length > 0 && (!!hypothesisId || !!hypothesis.trim());
+  // REQ-STUDIO-PUBLISH-RIGHTS: the host decides and refuses on its own; here only the way to a new link is not drawn.
+  const refused = view.new_link_refusal ?? null;
+  const canSubmit = !disabled && !refused && !!view.version.id && expiry !== null && !!question.trim() && criteriaList.length > 0 && (!!hypothesisId || !!hypothesis.trim());
   // CGP-ART-R-012: a new link waits for the notice until this learner acknowledged its version.
   // The host refuses on its own; this only decides whether to show the sheet first.
   const [pendingNotice, setPendingNotice] = useState<{ kind: "submit" } | { kind: "link"; experimentId: string } | null>(null);
@@ -203,7 +205,8 @@ export function PublishPanel(props: {
           )}
         </div>
       )}
-      {view.available && (
+      {view.available && refused && <p data-testid="publish-refused">{refused}{view.experiments.some((e) => e.links.some((l) => activePublishLink(l, now))) ? " 전에 만든 링크는 아래 ‘공유 설정’에서 끌 수 있어요." : ""}</p>}
+      {view.available && !refused && (
         <>
           <div className="hps-publish-version" data-testid="publish-version" data-version={view.version.id ?? ""}>
             <div data-testid="publish-verified" data-state={view.verification.state}>
@@ -309,7 +312,7 @@ export function PublishPanel(props: {
       <details ref={settings} id={settingsId} className="hps-share-settings" open={settingsOpen} onToggle={event => setSettingsOpen(event.currentTarget.open)}>
         <summary>공유 설정</summary>
         <p>{sharingState === 'unknown' ? (view.reason ?? SHARING_UNKNOWN) : `${currentSharing.label} · 활성 링크 ${currentSharing.count}개`}</p>
-        {sharingState === 'unpublished' && <p>먼저 이 버전을 공개해야 링크를 만들 수 있어요.</p>}
+        {sharingState === 'unpublished' && !refused && <p>먼저 이 버전을 공개해야 링크를 만들 수 있어요.</p>}
         {sharingState === 'unknown' && <button type="button" className="hps-sharing-refresh" onClick={() => props.onRefresh?.()} disabled={props.busy}>상태 다시 확인</button>}
           {view.available && view.experiments.map((e) => (
             <div className="hps-publish-experiment" key={e.id} data-testid="publish-experiment" data-experiment={e.id}>
@@ -331,8 +334,8 @@ export function PublishPanel(props: {
                   </div>
                   {activePublishLink(l, now) && (
                     <>
-                      <code data-testid="publish-link-url">{l.share_url}</code>
-                      {l.qr && <img src={l.qr} alt={`${l.share_url} QR 코드`} data-testid="publish-qr" width={140} height={140} />}
+                      {!refused && <code data-testid="publish-link-url">{l.share_url}</code>}
+                      {!refused && l.qr && <img src={l.qr} alt={`${l.share_url} QR 코드`} data-testid="publish-qr" width={140} height={140} />}
                       <button type="button" disabled={disabled} data-testid="publish-revoke" onClick={() => props.onRevoke(l.id)}>
                         링크 끄기
                       </button>
@@ -340,7 +343,7 @@ export function PublishPanel(props: {
                   )}
                 </div>
               ))}
-              {e.status === "running" && (
+              {e.status === "running" && !refused && (
                 <div className="hps-publish-more">
                   <input value={more[e.id]?.channel ?? ""} onChange={(ev) => setMore((m) => ({ ...m, [e.id]: { channel: ev.target.value, expiry: m[e.id]?.expiry ?? null } }))} placeholder="다른 채널 이름 (예: 1:1 메시지)" aria-label="다른 채널" maxLength={40} />
                   <ExpiryPicker value={more[e.id]?.expiry ?? null} onChange={(v) => setMore((m) => ({ ...m, [e.id]: { channel: m[e.id]?.channel ?? "", expiry: v } }))} name={`publish-more-${e.id}`} />

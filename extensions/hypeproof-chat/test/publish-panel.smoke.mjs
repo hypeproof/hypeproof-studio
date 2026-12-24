@@ -44,6 +44,16 @@ const ok = (n) => { passed++; console.log(`✓ ${n}`); };
   assert.match(text, /공개할 버전 aaaaaaaa · 파일 2개/);
   ok("CR-T17 UI positive: a version whose all-pass report the host read shows 검증됨 on the publish action");
 }
+{
+  const experiments = [{ id: "e1", week: 1, question: "q", method: "task_test", success_criteria: ["c"], hypothesis: null, product_version_id: V0, current_version: true, status: "running", sessions: null, links: [{ id: "a", channel: null, share_url: URL0, qr: "data:,", expires_at: Date.now() + 86_400_000, state: "live" }] }];
+  const allowed = await render(view({ experiments, new_link_refusal: null }));
+  assert.match(allowed.html, /data-testid="publish-form"/); assert.match(allowed.text, /링크 하나 더 만들기/); assert.match(allowed.html, /data-testid="publish-qr"/);
+  const { html, text } = await render(view({ experiments, new_link_refusal: "이 수업에서는 올리지 않아요." }));
+  assert.match(html, /data-testid="publish-refused"/); assert.match(text, /이 수업에서는 올리지 않아요/);
+  for (const gone of [/publish-form/, /publish-submit/, /publish-qr/, /publish-link-url/, /링크 하나 더 만들기/, /링크 복사/]) assert.doesNotMatch(html, gone);
+  assert.match(html, /data-testid="publish-revoke"/);
+  ok("REQ-STUDIO-PUBLISH-RIGHTS: a refused seat reads why, gets no way to a new link and can still switch an old one off");
+}
 for (const state of ["not_verified", "needs_recheck", "failed", "incomplete"]) {
   const { html, text } = await render(view({ verification: { state, open: [] } }));
   assert.match(html, new RegExp(`data-state="${state}"`));

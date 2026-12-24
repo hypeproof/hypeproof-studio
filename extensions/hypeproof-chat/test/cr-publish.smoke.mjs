@@ -132,7 +132,7 @@ await test("CR-T11 published origin (runner): steps on the project's own test or
 await test("CR-T02 session: with the switch off nothing is built or sent; curriculumBase follows the proxy URL", async () => {
   const calls = [];
   const s = new PublishSession({
-    switchOn: () => false,
+    newLinkRefusal: () => null, switchOn: () => false,
     token: async () => "t",
     base: () => "https://api.test/v1/curriculum",
     fetchImpl: async (...a) => { calls.push(a); throw new Error("no request with the switch off"); },
@@ -154,7 +154,7 @@ await test("CR-T02 session: with the switch off nothing is built or sent; curric
   assert.equal(curriculumBase("https://api.hypeproof-ai.xyz/v1"), "https://api.hypeproof-ai.xyz/v1/curriculum");
   assert.equal(curriculumBase("http://localhost:8787/v1/"), "http://localhost:8787/v1/curriculum");
   // No expiry chosen: refused before anything else (CR-19).
-  const on = new PublishSession({ switchOn: () => true, token: async () => { throw new Error("not reached"); }, base: () => "", root: () => null, entry: () => null, events: async () => [], projectId: () => undefined, setProjectId: async () => {}, week: () => null, defaultTitle: () => "t", qr: (u) => u });
+  const on = new PublishSession({ newLinkRefusal: () => null, switchOn: () => true, token: async () => { throw new Error("not reached"); }, base: () => "", root: () => null, entry: () => null, events: async () => [], projectId: () => undefined, setProjectId: async () => {}, week: () => null, defaultTitle: () => "t", qr: (u) => u });
   assert.deepEqual(await on.submit({ question: "q", method: "m", success_criteria: ["c"], hypothesis: "h" }), { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." });
 });
 
@@ -167,7 +167,7 @@ await test("CR-T11 after a restart: a fresh App with a remembered Project allows
   const memory = new CrProjectMemory({ get: () => state, update: (v) => { state = v; } }, async () => stored);
   let on = true;
   const session = new PublishSession({
-    switchOn: () => on,
+    newLinkRefusal: () => null, switchOn: () => on,
     token: () => memory.refresh(),
     base: () => "https://api.test/v1/curriculum",
     fetchImpl: async () => { throw new Error("no request: the origin comes from what was remembered"); },
