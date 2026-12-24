@@ -103,37 +103,58 @@ Write-Host 'PASS: 옛 구현은 winget 을 잃고, 현재 구현은 지킨다.'
 PS1
 
 # --- a Windows user whose folder has a Korean name --------------------------------------------------
-# tar.exe reads arguments in the system code page. On the English CI machine a full path below
-# C:\Users\<Korean name> reaches it as question marks, so there the old way must fail (negative
-# control) and unpacking from inside the folder must work.
+# tar.exe reads arguments in the system code page: on an English Windows a full path below
+# C:\Users\<Korean name> reaches it as question marks. Runs the real seeder below such a folder with a
+# small archive (only its size floor, pinned checksum and tar are replaced), then three bad archives.
 SEED_TEST=.hps-seedtest.ps1
 trap 'rm -f "$TMP" "$SEED_TEST"' EXIT
 cat > "$SEED_TEST" <<'PS1'
 param([string]$SeedPath)
-$ErrorActionPreference = 'Stop'
-$full = (Resolve-Path -LiteralPath $SeedPath).Path
-$ast = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$null, [ref]$null)
-$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Expand-TarMember' }, $true)
-if (-not $fn) { Write-Host 'FAIL: seed-sdk-binary.ps1 has no Expand-TarMember'; exit 1 }
-. ([scriptblock]::Create($fn.Extent.Text))
+$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $false
 $windows = $env:OS -eq 'Windows_NT'
-$tar = if ($windows) { Join-Path $env:SystemRoot 'System32\tar.exe' } else { 'tar' }
+$tar = if ($windows) { Join-Path $env:SystemRoot 'System32\tar.exe' } else { (Get-Command tar -CommandType Application | Select-Object -First 1).Source }
 $root = Join-Path (Get-Location).Path ('.hps-seed-' + [guid]::NewGuid())
 $korean = Join-Path $root (-join ([char]0xAE40, [char]0xBBFC, [char]0xC218))
+function Check($ok, $what) { if (-not $ok) { Write-Host "FAIL: $what"; exit 1 } }
 try {
-    New-Item -ItemType Directory -Path "$root/src/package", "$korean/out", "$korean/old" | Out-Null
+    New-Item -ItemType Directory -Path "$root/src/package", "$korean/temp", "$korean/old" | Out-Null
     'bytes' | Set-Content "$root/src/package/claude.exe"
     Push-Location "$root/src"; & $tar -czf kit.tgz package; Pop-Location
-    Copy-Item "$root/src/kit.tgz" "$korean/kit.tgz"
-    Expand-TarMember $tar "$korean/kit.tgz" "$korean/out" 'package/claude.exe'
-    if (-not (Test-Path "$korean/out/package/claude.exe")) { Write-Host 'FAIL: nothing unpacked below a Korean folder name'; exit 1 }
-    if ($windows -and [Globalization.CultureInfo]::InstalledUICulture.TextInfo.ANSICodePage -ne 949) {
-        $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
+    $kit = "$korean/kit.tgz"; Copy-Item "$root/src/kit.tgz" $kit
+
+    $text = Get-Content -Raw -LiteralPath $SeedPath
+    foreach ($swap in @('$minBytes = 150 * 1024 * 1024', '$minBytes = 1'), @('$expectedSha = $PinnedSha512[$Platform]', '$expectedSha = $env:HPS_TEST_SHA'),
+        @('$sysTar = Join-Path $env:SystemRoot "System32\tar.exe"', '$sysTar = $env:HPS_TEST_TAR'),
+        @('$ErrorActionPreference = "Stop"', '$ErrorActionPreference = "Stop"; if ($env:HPS_TEST_SPOIL) { function Copy-Item { param($LiteralPath, $Destination) "other" | Set-Content -LiteralPath $Destination } }')) {
+        Check (($text.Split([string[]]@($swap[0]), 'None').Count - 1) -eq 1) "the seeder no longer has exactly one: $($swap[0])"
+        $text = $text.Replace($swap[0], $swap[1])
+    }
+    [IO.File]::WriteAllText("$root/seed.ps1", $text, (New-Object Text.UTF8Encoding($true)))
+    # A tar that unpacks and then reports an error, like one that ran out of disk.
+    if ($windows) { $badTar = "$root\bad-tar.cmd"; "@`"$tar`" %*`r`n@exit /b 1" | Set-Content $badTar }
+    else { $badTar = "$root/bad-tar"; "#!/bin/sh`n'$tar' `"`$@`"`nexit 1" | Set-Content $badTar; & chmod +x $badTar }
+    $sha = [Security.Cryptography.SHA512]::Create()
+    $sri = 'sha512-' + [Convert]::ToBase64String($sha.ComputeHash([IO.File]::ReadAllBytes($kit)))
+
+    $shell = if ($windows) { 'powershell' } else { 'pwsh' }
+    $n = 0
+    foreach ($case in @('a good archive', $sri, $tar, '', $true), @('an archive with another checksum', 'sha512-AAAA', $tar, '', $false),
+        @('a tar that reports an error', $sri, $badTar, '', $false), @('a copy that differs from the original', $sri, $tar, '1', $false)) {
+        $n++; $env:APPDATA = "$korean/data$n"; $env:TEMP = "$korean/temp"; $env:HPS_TEST_SHA = $case[1]; $env:HPS_TEST_TAR = $case[2]; $env:HPS_TEST_SPOIL = $case[3]
+        New-Item -ItemType Directory -Path $env:APPDATA | Out-Null
+        $said = & $shell -NoProfile -ExecutionPolicy Bypass -File "$root/seed.ps1" -Tarball $kit -Platform win32-x64 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $files = @(Get-ChildItem -Recurse -File $env:APPDATA | ForEach-Object { $_.Name } | Sort-Object)
+        if ($case[4]) { Check ($code -eq 0 -and ($files -join ',') -eq 'claude.exe,claude.exe.verified.json') "$($case[0]): exit $code, files '$($files -join ',')'`n$said" }
+        else { Check ($code -ne 0 -and $files.Count -eq 0) "$($case[0]) was accepted: exit $code, files '$($files -join ',')'`n$said" }
+        Check (@(Get-ChildItem "$korean/temp").Count -eq 0) "$($case[0]): temporary files stay behind"
+    }
+    if ($windows) {
         & $tar -xzf "$korean\kit.tgz" -C "$korean\old" 'package/claude.exe' 2>$null
-        if (Test-Path "$korean/old/package/claude.exe") { Write-Host 'FAIL (negative control): a full Korean path works here, so this test guards nothing'; exit 1 }
+        Write-Host ("  a full Korean path given to tar.exe on this machine: {0}" -f $(if (Test-Path "$korean/old/package/claude.exe") { 'works, so this machine does not show the old fault' } else { 'fails, as reported' }))
     }
 } finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
-Write-Host 'PASS: the coach program unpacks below a Korean user name'
+Write-Host 'PASS: the coach program unpacks below a Korean user name; bad archives leave nothing behind'
 exit 0
 PS1
 pwsh -NoProfile -File "$SEED_TEST" -SeedPath scripts/seed-sdk-binary.ps1

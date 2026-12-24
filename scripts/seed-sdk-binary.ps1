@@ -119,17 +119,6 @@ function Get-Sri512([string]$path) {
   return "sha512-" + [Convert]::ToBase64String($hash)
 }
 
-# ── Unpack one file, from inside the folder ───────────────────────────────────
-# tar.exe reads its arguments in the system code page. On a Windows whose code page
-# has no Hangul, C:\Users\<Korean name>\... reaches it as C:\Users\???\... and it cannot
-# open the archive (seen 2026-12-24, code page 1252). So it only gets plain relative names.
-function Expand-TarMember([string]$tar, [string]$archive, [string]$dir, [string]$member) {
-  $inside = Join-Path $dir "sdk.tgz"
-  if ($archive -ne $inside) { Copy-Item -LiteralPath $archive -Destination $inside -Force }
-  Push-Location -LiteralPath $dir
-  try { & $tar -xzf "sdk.tgz" $member } finally { Pop-Location }
-}
-
 # ── Idempotency: a valid existing seed is left untouched ─────────────────────
 if (-not $Force -and (Test-Path $destBin) -and (Test-Path $marker)) {
   $curSize = (Get-Item $destBin).Length
@@ -147,20 +136,21 @@ if (-not $Force -and (Test-Path $destBin) -and (Test-Path $marker)) {
 $tmp = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("hps-sdk-" + [Guid]::NewGuid().ToString("N"))) -Force
 try {
   # ── Obtain the tarball ──────────────────────────────────────────────────────
+  # Either way the archive ends up in our own folder, and that one file is both checked and unpacked.
+  $tgz = Join-Path $tmp.FullName "sdk.tgz"
   if ($Tarball) {
     if (-not (Test-Path $Tarball)) { Fail "Tarball not found: $Tarball" }
     Say "Using local tarball (air-gapped mode): $Tarball"
-    $tgz = $Tarball
+    Copy-Item -LiteralPath $Tarball -Destination $tgz
   } else {
     Say "Downloading $pkg@$Version (~105-120 MiB) from the npm registry"
-    $tgz = Join-Path $tmp.FullName "sdk.tgz"
     Invoke-WebRequest -Uri $tgzUrl -OutFile $tgz -UseBasicParsing
   }
 
   # ── Verify sha512 ───────────────────────────────────────────────────────────
   Say "Verifying sha512"
   $actualSha = Get-Sri512 $tgz
-  if ($actualSha -ne $expectedSha) {
+  if ($actualSha -cne $expectedSha) {
     Fail "sha512 mismatch for $tgz`n  expected: $expectedSha`n  actual:   $actualSha`nRefusing to install. (Corrupt download? Wrong -Version/-Tarball?)"
   }
   Write-Host "  ok: $actualSha"
@@ -173,7 +163,12 @@ try {
   # Windows path fine. Ships with Windows 10 1803+.
   $sysTar = Join-Path $env:SystemRoot "System32\tar.exe"
   if (-not (Test-Path $sysTar)) { $sysTar = "tar.exe" }  # fallback: hope PATH has bsdtar
-  Expand-TarMember $sysTar $tgz $tmp.FullName "package/claude.exe"
+  # tar.exe reads its arguments in the system code page. On a Windows whose code page has no
+  # Hangul, C:\Users\<Korean name>\... reaches it as C:\Users\???\... and it cannot open the
+  # archive (seen 2026-12-24, code page 1252). So it runs inside the folder with plain names.
+  Push-Location -LiteralPath $tmp.FullName
+  try { & $sysTar -xzf "sdk.tgz" "package/claude.exe"; $tarExit = $LASTEXITCODE } finally { Pop-Location }
+  if ($tarExit -ne 0) { Fail "tar.exe could not unpack the archive (exit code $tarExit)" }
   $extracted = Join-Path $tmp.FullName "package\claude.exe"
   if (-not (Test-Path $extracted)) { Fail "Tarball did not contain package/claude.exe" }
   $binSize = (Get-Item $extracted).Length
