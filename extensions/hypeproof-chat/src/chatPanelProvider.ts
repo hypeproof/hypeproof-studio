@@ -2986,13 +2986,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     await this.postPublishState();
   }
 
+  /**
+   * Before a publish action asks the served switch: not loaded yet is not "switched off". Waits for the seat's profile.
+   * False when a signed-in seat's profile cannot be read; the panel then says that, and the action ends here.
+   */
+  private async publishProfileRead(type: WebviewMessage["type"]): Promise<boolean> {
+    if (type === "publishClose" || this.isCurriculumRuntimeEnabled() || this.cachedProfile) return true;
+    if (await this.ensureProfile() || !await this.context.secrets.get(TOKEN_KEY)) return true;
+    await this.post({ type: "publishState", view: null, error: PUBLISH_RIGHTS_UNREAD });
+    return false;
+  }
+
   /** One publish action from the panel, each behind the served switch (a message can be posted without the panel). */
   private async handlePublishMessage(msg: { type: "publishRefresh" } | { type: "publishClose" } | { type: "publishOpen"; manifest?: string[] } | { type: "publishSubmit"; form: import("./publishView").PublishForm } | { type: "publishLink"; experimentId: string; channel?: string; expiresInDays?: number; noticeVersion?: string } | { type: "publishRevoke"; linkId: string } | { type: "publishCopy"; versionId: string }): Promise<void> {
-    // Not loaded yet is not "switched off": wait for the profile, and say so when it cannot be read.
-    if (!this.isCurriculumRuntimeEnabled() && !this.cachedProfile && msg.type !== "publishClose" && !await this.ensureProfile() && await this.context.secrets.get(TOKEN_KEY)) {
-      await this.post({ type: "publishState", view: null, error: PUBLISH_RIGHTS_UNREAD });
-      return;
-    }
     if (!this.isCurriculumRuntimeEnabled()) {
       await this.postDenialNotice("lesson");
       await this.post({ type: "publishState", view: null, error: lessonFeatureOff("사용자 테스트 공개", this.getSeatAudience()) });
@@ -10345,8 +10351,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "publishLink":
       case "publishCopy":
       case "publishRevoke":
-        // cr-publish — CR-only messages (CR-T02 inventory); the handler re-checks the switch first.
-        await this.handlePublishMessage(msg);
+        // cr-publish — CR-only; the handler re-checks the switch first.
+        if (await this.publishProfileRead(msg.type)) await this.handlePublishMessage(msg);
         break;
       case "evidenceOpen":
       case "evidenceNote":

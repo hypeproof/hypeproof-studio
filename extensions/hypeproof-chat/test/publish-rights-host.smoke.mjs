@@ -88,7 +88,7 @@ const seat = async (profile) => { served = profile; await provider.ensureProfile
 const act = async (profile, msg, confirm = () => {}) => {
   await seat(profile); atConfirm = confirm; requests = []; posted = []; clipboard.length = 0;
   provider.publishReadGate.open(); // the panel is open; a closed one draws nothing
-  await provider.handlePublishMessage(msg);
+  await provider.handleMessage(msg);
   return posted.filter((m) => m.type === "publishState").at(-1);
 };
 const LINK = { type: "publishLink", experimentId: "e1", expiresInDays: 3 };
@@ -173,7 +173,7 @@ await act(ADULT, { type: "publishOpen" }); posted = [];
 await seat(YOUNG); for (let i = 0; i < 40 && !posted.some((m) => m.type === "publishState"); i++) await new Promise((r) => setTimeout(r, 5));
 assert.equal(posted.filter((m) => m.type === "publishState").at(-1)?.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "the open panel is drawn again");
 await act(ADULT, { type: "publishOpen" }); provider.publishReadGate.close(); await seat(YOUNG); provider.publishReadGate.open();
-offline = true; posted = []; await provider.handlePublishMessage({ type: "publishRefresh" }); offline = false;
+offline = true; posted = []; await provider.handleMessage({ type: "publishRefresh" }); offline = false;
 state = posted.filter((m) => m.type === "publishState").at(-1);
 assert.equal(state.view.read_failed, true); assert.equal(state.view.experiments.length, 1, "the old rows stay");
 assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "under the decision of now");
@@ -191,7 +191,7 @@ ok("R9 the decision is asked again right before the copy");
 // The profile of this seat has not arrived when the button is pressed. (An arriving profile may draw the panel once more, so the requests are read, not the last drawing.)
 for (const [profile, expected] of [[ADULT, ["POST /v1/curriculum/experiments/e1/links"]], [YOUNG, []]]) {
   served = profile; provider.cachedProfile = null; provider.profileFetchPromise = null; requests = []; posted = [];
-  await provider.handlePublishMessage(LINK);
+  await provider.handleMessage(LINK);
   assert.deepEqual(sent(), expected);
   assert.ok(!posted.some((m) => m.error === PUBLISH_RIGHTS_UNREAD), "it is waited for, not refused as unread");
 }
