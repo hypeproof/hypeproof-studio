@@ -3012,7 +3012,7 @@ export function ChatPanel(props: Props) {
                 aria-label={personalWorkspace ? '응답 멈추기' : undefined}
                 data-hp-tooltip={personalWorkspace ? '응답 멈추기' : undefined}
               >
-                {personalWorkspace ? <ChatIcon kind="stop" /> : automationCompact ? '중지' : 'Stop'}
+                {personalWorkspace ? <ChatIcon kind="stop" /> : automationCompact ? '중지' : '멈추기'}
               </button>
             ) : rollExpand ? (
               <button

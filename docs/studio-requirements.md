@@ -5393,7 +5393,7 @@ text stays readable for young learners and instructors; Studio never adopts a Ch
   and 4.2:1 on forest); quiet buttons and banner text fall back to the primary role instead of
   `#aaa` / `#D97757`; links to the accent role instead of `#5b8def` / `#3794FF`; quiet notes no
   longer fall back to `#888` / `#647078`. The publish "verified" sentence takes the primary text
-  (the green `#2e7d32` was 3.4:1); the classroom "Stop" label is the app surface on the error
+  (the green `#2e7d32` was 3.4:1); the classroom "멈추기" label is the app surface on the error
   fill (white on the dark-theme `#F48771` was 2.5:1).
 - Chalk: on every Chalk page, as served, in real Chromium at 1280 and 390 px with hidden blocks
   revealed and every `<details>` open, every own text, field value, empty field's placeholder and
