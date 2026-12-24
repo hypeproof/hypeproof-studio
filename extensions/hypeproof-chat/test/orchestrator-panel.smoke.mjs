@@ -293,12 +293,12 @@ const OLD_SCREENS = {
 const BASE = {
   // Re-recorded for CGP-CHAT-R-004 (TZ=UTC): a non-personal ChatPanel draws the 계획 먼저 chip in the composer's button row;
   // that button is the only markup change, so the composer height is unchanged (the personal seat uses the tools menu).
-  "ChatPanel/adult-plain": "6181515e66b64733b81c94a8ec91ff20bba9636d15f366e2fe896ad39fb3ca86",
-  "ChatPanel/adult-effort-observed": "6fbeb5cefefc320fa509140c52dc2e15c71a4a79fc6c97ffc3d8a6fd3b7710e7",
+  "ChatPanel/adult-plain": "0f6ca7f5e6b7645d56b9603a0bf881b3deaae01d2fda14337eabd0856b94bb94",
+  "ChatPanel/adult-effort-observed": "0694d1e2fd0988f134f5b3af239e0aa9157842b288d9c37a267d20b4eceb92a2",
   // UX W12 groups steps belonging to a user turn. TOOL_LINES has no question, so these legacy
   // records retain their standalone presentation and the original main digest.
-  "ChatPanel/adult-timeline": "900a83a1fce22a5b7123bca3e994b9716df6517510951f9fa5f001ae2c037e05",
-  "ChatPanel/kids": "52e0d3fb7b71ff65129afc5cf4802f8cf94994bb7404f63de9ec173892bfc2d2",
+  "ChatPanel/adult-timeline": "82b6ddc627720d12d9d32681b4b827b10d78118bf89a136dc72fc1a5abf02c1c",
+  "ChatPanel/kids": "ac02128a90adff7b4a19af86bcdb9f67c6f36743db6c3dc3e1d6c24aecfa54a9",
   "EffortControl/policy-observed": "0a4702c02aad246ce9e4111da47883d0ce562ad70b752c373defb87000f03895",
   "EffortControl/policy-loading": "b25cf34b92c35339417db49ebb142b5ef6dbce91b05afd563aa4c8ed6a6074d6",
   "EffortControl/unknown": "609bf49f1ec2494fba2b6e00acb2a52c15fee9d01269a0e0f68af80525d20dce",
@@ -321,8 +321,8 @@ const BASE = {
   // Re-recorded for CGP-SHELL-R-019 (#4086, TZ=UTC): the six ChatPanel screens' lesson tip row now also draws the
   // 팁 그만 보기 button. Diffed against origin/main 7e8e1fafb with HPS_A5_DUMP_DIR: that one added element is the
   // only change on each screen; the five EffortControl digests are unchanged.
-  "ChatPanel/classroom-class-funded": "21843491c17c4a9fde63d2ad9bf473ae704e9678d5e67ab9bee7c9fdf9258e40",
-  "ChatPanel/classroom-access-unknown": "e5e512778ba3c32429332d2473ea3a6dfd13d0adffa41bc1d5ffa400d0b208ce",
+  "ChatPanel/classroom-class-funded": "4327e1f93ef27fd36b00ccf38b7311e1c456133e5ca8d80f0ad1ec43718c601f",
+  "ChatPanel/classroom-access-unknown": "73ed10065ebba38603728d985bde9e48bdf19a72a22f51e169ed0042a23a68b7",
 };
 
 async function test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question() {

@@ -1137,6 +1137,10 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   .hps-shell[data-class-chat] > .hps-input-area > * { flex: 1 1 100%; min-width: 0; }
   .hps-shell[data-class-chat] > .hps-input-area > .hps-goal-status:not(:has(.hps-goal-expanded)) { flex: 1 1 0; }
   .hps-shell[data-class-chat] > .hps-input-area > .hps-conversation-settings:not([open]) { flex: 0 0 auto; }
+  /* The undo line is narrower than a row and would sit beside the goal, leaving it no room, even while it is empty. */
+  .hps-shell[data-class-chat] > .hps-input-area > .hps-undo-toast { max-width: none; }
+  /* What is folded away still counts for the width of its box, and left the goal a few letters wide. */
+  .hps-shell[data-class-chat] > .hps-input-area > .hps-conversation-settings:not([open]) > :not(summary) { display: none; }
 }
 @media (max-width: 699px), (max-height: 640px) {
   .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) :is(.hp-mission-sentence[data-placeholder], .hp-mission-remaining),

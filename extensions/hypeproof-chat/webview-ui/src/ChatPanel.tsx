@@ -1156,9 +1156,10 @@ export function ChatPanel(props: Props) {
   // REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson: the lesson rail and the conversation settings
   // fold to one row each, so the conversation keeps the screen. The rehearsal seat keeps its own checklist layout, and a
   // lesson with a work block (a step's `ui`) keeps the open rail: that block is the learner's work, not guidance. Once this
-  // panel has shown such a block it stays open for that lesson: folding would re-mount the rail and lose which cards are open.
+  // panel has shown such a block it stays open for that course, whatever version follows: folding would re-mount the rail and
+  // lose which cards are open.
   const railLesson = config?.profile?.lesson;
-  const railLessonId = railLesson ? `${railLesson.course_id}:${railLesson.version}:${railLesson.sha256}` : null;
+  const railLessonId = railLesson?.course_id ?? null;
   const workBlocks = useRef<{ lesson: string | null; seen: boolean }>({ lesson: null, seen: false });
   if (railLessonId && workBlocks.current.lesson !== railLessonId) workBlocks.current = { lesson: railLessonId, seen: false };
   if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current.seen = true;

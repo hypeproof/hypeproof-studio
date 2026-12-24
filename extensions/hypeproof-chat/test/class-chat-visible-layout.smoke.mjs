@@ -50,7 +50,7 @@ const measure = `(()=>{const q=s=>document.querySelector(s),r=e=>{if(!e)return n
   const a=[...document.querySelectorAll('.hps-msg-assistant')].at(-1);
   return {vh:innerHeight,messages:r(q('.hps-messages')),input:r(q('.hps-shell textarea')),footer:r(q('.hps-input-area')),answer:r(a),
     fold:q('.hps-conversation-support')?{open:q('.hps-conversation-support').open,h:r(q('.hps-conversation-support')).h,goal:!!q('.hps-conversation-support .hp-rail-goal'),lesson:!!q('.hps-conversation-support .hp-rail-lesson'),done:!!q('.hps-conversation-support .hps-lesson-done')}:null,
-    settings:!!q('.hps-conversation-settings'),inboxInFold:!!q('.hps-conversation-support .hp-inbox[data-inbox-generation]'),inbox:!!q('.hp-inbox[data-inbox-generation]'),
+    settings:!!q('.hps-conversation-settings'),goalText:q('.hps-goal-strip-text')?.getBoundingClientRect().width,undoBeside:q('.hps-undo-toast')?.getBoundingClientRect().left>q('.hps-goal-status')?.getBoundingClientRect().right,inboxInFold:!!q('.hps-conversation-support .hp-inbox[data-inbox-generation]'),inbox:!!q('.hp-inbox[data-inbox-generation]'),
     small:[...document.querySelectorAll('.hps-conversation-support > summary,.hps-conversation-settings > summary')].filter(e=>e.getBoundingClientRect().height<43.9).length,
     wide:document.documentElement.scrollWidth>innerWidth}})()`;
 const open = (width, height, dark) => {
@@ -59,7 +59,7 @@ const open = (width, height, dark) => {
 };
 let cases = 0;
 try {
-  for (const dark of [false, true]) for (const [width, height, floor] of [[1200, 733, 240], [1470, 805, 300], [800, 733, 240], [600, 733, 260]]) for (const notice of [false, true]) {
+  for (const dark of [false, true]) for (const [width, height, floor] of [[1200, 733, 240], [1470, 805, 300], [800, 733, 240], [600, 733, 260], [690, 733, 240]]) for (const notice of [false, true]) {
     const tag = `${dark ? 'dark' : 'light'} ${width}x${height}${notice ? ' with a notice above' : ''}`;
     await open(width, height, dark);
     // 600px: a page is open beside the conversation (half of a 1200px window), here with the nine friends of the children's class.
@@ -74,6 +74,7 @@ try {
     assert.ok(m.answer.top < m.messages.bottom - 40 && m.answer.bottom > m.messages.top + 40, `${tag}: the last answer is on screen: ${JSON.stringify(m.answer)}`);
     assert.ok(m.input.bottom <= m.vh + 1 && m.footer.bottom <= m.vh + 1, `${tag}: the composer is wholly on screen: ${JSON.stringify([m.input, m.footer])}`);
     assert.deepEqual([m.fold?.open, m.fold?.goal, m.fold?.lesson, m.fold?.done, m.settings, m.small, m.wide], [false, true, true, true, true, 0, false], `${tag}: guidance and settings are folded, whole and reachable`);
+    assert.ok(m.goalText >= 100 && !m.undoBeside, `${tag}: the own goal can be read, and the empty undo line takes none of its room: ${m.goalText}px, beside it: ${m.undoBeside}`);
     // Open the guidance: it scrolls in itself and the conversation keeps a floor.
     await browser.evaluate(`document.querySelector('.hps-conversation-support').open=true`); await delay();
     const o = await browser.evaluate(measure);
@@ -196,7 +197,7 @@ try {
   await resize(600); assert.equal(await browser.evaluate(`document.activeElement.tagName+document.querySelector('.hps-conversation-support').open`), 'TEXTAREAfalse', 'focus elsewhere: nothing opens');
   await resize(1200);
   // Another lesson in the same panel: a former lesson's work block does not keep its rail open.
-  const next = structuredClone(lesson); next.profile.lesson.sha256 = 'b'.repeat(64);
+  const next = structuredClone(lesson); next.profile.lesson.course_id += '-next'; next.profile.lesson.sha256 = 'b'.repeat(64);
   await browser.evaluate(`mount(${JSON.stringify(withBlock)},false)`); await delay();
   assert.equal((await browser.evaluate(measure)).fold, null, 'the lesson with a work block keeps its rail');
   await browser.evaluate(`mount(${JSON.stringify(next)},false)`); await delay();
