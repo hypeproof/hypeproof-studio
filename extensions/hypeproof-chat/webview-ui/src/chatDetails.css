@@ -1150,6 +1150,10 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
     position: absolute; width: var(--ds-c-studio-chatdetails-size-3); height: var(--ds-c-studio-chatdetails-size-3); overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
   .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) > * { flex: 0 0 auto; }
+  /* A written mission and the connection line shrink and wrap instead of running out of the header; only the buttons keep their width. */
+  .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) > :is(.hp-mission-sentence:not([data-placeholder]), .hp-mission-activity:has(> [role="status"])) { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  /* A long mission keeps every word in the header's own scroll instead of taking the conversation's room. */
+  .hps-shell[data-class-chat]:has(> .hp-mission .hp-mission-sentence) > .hp-mission:not(:has(.hp-mission-completion)) { max-height: 30%; }
   .hps-shell[data-class-chat] .hps-input-area textarea { min-height: var(--hp-control-min); }
 }
 /* The learner's own goal, opened above the composer, scrolls in its own box instead of covering the conversation. */

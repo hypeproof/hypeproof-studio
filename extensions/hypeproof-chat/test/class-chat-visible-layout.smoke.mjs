@@ -127,6 +127,26 @@ try {
     assert.ok(m.footer.bottom <= m.vh + 1, `${tag}: the composer is whole`);
     cases++;
   }
+  // A long mission and the largest text, in the windows of small class laptops: it wraps instead of running out of the
+  // header, and what the composer and the header leave of the last answer can really be seen (hit test, not boxes).
+  const wordy = structuredClone(authored);
+  wordy.profile.lesson.content.learning.mission = '우리 동네에서 혼자 지내는 어르신이 약 먹는 시간을 잊지 않게 도와주는 작은 화면을 만들고 옆 친구가 말없이 써 보게 한 다음 하나를 고쳐요';
+  const sight = `(()=>{const m=document.querySelector('.hp-mission'),box=m.getBoundingClientRect();
+    const rows=['.hp-mission-sentence','.hp-mission-activity'].map(s=>{const b=document.querySelector(s).getBoundingClientRect();return b.left>=box.left-1&&b.right<=box.right+1});
+    const list=document.querySelector('.hps-messages'),l=list.getBoundingClientRect();let seen=0;
+    for(let y=Math.ceil(l.top);y<l.bottom&&y<innerHeight;y+=2){const e=document.elementFromPoint(l.left+l.width/2,y);if(e&&list.contains(e))seen+=2}
+    const last=[...m.querySelectorAll('button')].filter(b=>b.offsetHeight>0).at(-1);last?.focus();const k=last?.getBoundingClientRect();
+    return {box:Math.round(box.height),reach:!k||(k.top>=box.top-1&&k.bottom<=box.bottom+1),rows,over:m.scrollWidth-m.clientWidth,text:document.querySelector('.hp-mission-sentence').textContent,seen}})()`;
+  for (const [size, floor] of [[undefined, 90], ['xlarge', 40]]) for (const [w, h] of [[1200, 653], [600, 653], [944, 533], [472, 533]]) {
+    const tag = `${w}x${h} long mission${size ? ' largest text' : ''}`;
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify({ ...wordy, ...(size ? { textSize: size } : {}) })},false)`); await delay();
+    const s = await browser.evaluate(sight);
+    if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/w-${tag.replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+    console.log(`${tag}: ${s.seen}px of the conversation in sight, header ${s.box}px`); assert.equal(s.reach, true, `${tag}: the last header button comes into sight with the keyboard`);
+    assert.match(s.text, /어르신/, tag); assert.deepEqual([s.rows, s.over <= 0], [[true, true], true], `${tag}: nothing runs out of the header: ${JSON.stringify(s)}`);
+    assert.ok(s.seen >= floor, `${tag}: ${s.seen}px of the conversation in sight`);
+    cases++;
+  }
   // By keyboard alone, beside a page: open the guidance, reach the tip, put it into the message.
   await open(600, 733, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
   const key = async (k, code, vk, text) => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && text ? { text } : {}) }); await delay(30); };
@@ -148,7 +168,7 @@ try {
   assert.deepEqual(await browser.evaluate(inFold), { fold: false, buttons: TIP }, 'with room again the tip is above the message');
   // The window changes size while a tip button has the focus: the focus goes with it, both ways.
   const resize = async (width) => { await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 733, deviceScaleFactor: 1, mobile: false }); await delay(250); };
-  const held = `(()=>{const e=document.activeElement;return [e.className,!!e.closest('.hps-conversation-support[open]'),e.getBoundingClientRect().height>0]})()`;
+  const held = `(()=>{const e=document.activeElement;return [e.className,!!e.closest('.hps-conversation-support[open]'),e.contains(document.elementFromPoint(e.getBoundingClientRect().left+e.offsetWidth/2,e.getBoundingClientRect().top+e.offsetHeight/2))]})()`;
   await browser.evaluate(`document.querySelector('.hps-conversation-support').open=false;document.querySelector('.hps-lesson-tip-stop').focus()`);
   const [button] = await browser.evaluate(held);
   await resize(600); assert.deepEqual(await browser.evaluate(held), [button, true, true], 'smaller: the same button, in the opened guidance');

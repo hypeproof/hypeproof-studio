@@ -1178,7 +1178,10 @@ export function ChatPanel(props: Props) {
     if (!row) return;
     const fold = row.closest("details");
     if (fold) fold.open = true;
-    row.querySelectorAll("button")[index]?.focus({ preventScroll: true });
+    const button = row.querySelectorAll("button")[index];
+    button?.focus({ preventScroll: true });
+    // Opened, the guidance scrolls in its own box: the focused button must be in sight there.
+    button?.scrollIntoView({ block: "nearest" });
   }, [tipFolded]);
   // Sending is held (the draft stays) while the task's folder is missing.
   const folderMissing = personalWorkspace && !props.instructor && !!missingFolder;
