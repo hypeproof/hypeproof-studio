@@ -6356,7 +6356,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.nativeObservation=null;
     this.nativeLearningPath=null;
     this.cachedProfile = null;
-    this.doctor?.withdrawLine?.(); // its words and its button belong to the seat that is leaving
     this.servedWorkspaceRoot = null;
     this.profileFetchPromise = null;
     this.lastProfileFailure = null;
@@ -6365,6 +6364,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.nativeHistoryScope = null;
     // CGP-AGENT-R-004 — a sign-in, sign-out or token change ends every "이번 작업 동안" allow.
     this.endTaskCommandAllows();
+    this.doctor?.withdrawLine?.(); // its words and its button belong to the seat that is leaving
     // CGP-SHELL-R-024 — lines drawn while hidden belong to the seat that drew them; another seat must not count them.
     this.lessonLinesDrawnHidden?.clear();
     // CR-10 — the token changed: the delete command follows the new identity.
