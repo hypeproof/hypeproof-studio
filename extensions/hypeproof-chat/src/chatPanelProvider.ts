@@ -215,6 +215,7 @@ import { EvidenceSession } from "./evidenceSession";
 import { MemorySession } from "./memorySession";
 import { SkillSession, completeSkillRequest, type SkillCompletion } from "./skillSession";
 import { answerPromptSources, answerProposal, answerSources, applyWikiProposal, archiveNotes, brainIntent, brainIntro, brainName, brainSummary, coachContext, defaultIngestSession, firstCoachTurn, ingestReport, initWiki, josa, jsonFromText, loadState, newState, productTitle, proposalPreview, readNotes, renderWikiPages, ro, saveState, sessionCount, sessionFocus, sessionHash, sessionLabel, turnsFromEvents, wikiDir, wikiPrompt, writeFiles, writeWiki, type BrainIntent, type LearningWikiPlan, type WikiProposal, type WikiState } from "./learningWiki";
+import { extractRenderableHtml, isWrappedScript, PIECE_KEPT_LINE, PIECE_NOT_MADE_LINE, PIECE_RUN_NOTICE, WHOLE_PAGE_REQUEST } from "./renderableHtml";
 import { applyDeckProposal, applySlideText, deckPrompt, deckReport, deckRepairPrompt, refusedSlides, renderDeck, slideTextItems, type DeckProposal, type DeckRun, type DeckTemplate } from "./deckGenerator";
 import { applySlidePatch, checkSlidePatch, slideChips, slideSuggestionPrompt } from "./slideSuggestion";
 import { slideStudioProposal, slideStudioView } from "./slideStudio";
@@ -5597,6 +5598,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const m = messages[i];
       if (m.role !== "assistant") continue;
       const html = extractRenderableHtml(m.content, { wrapJs: true });
+      // The newest code is only a piece: show the page as it is now, never an older one from the conversation.
+      if (html && pieceOverPage(html)) return savedPage();
       if (html) return html;
     }
     return null;
@@ -7415,6 +7418,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const releasePower = workPower.acquire("preview-build");
     const openPreview = opts?.openPreview !== false;
     try {
+    // Every way to the preview and to index.html passes here (answer, browser loop, run button, "보여줘").
+    if (!opts?.writtenPage && pieceOverPage(html)) {
+      if (opts?.artifactSource === "manual_preview") void vscode.window.showInformationMessage(PIECE_RUN_NOTICE);
+      return false;
+    }
     // #359 — structural guard: auto-repair the known comment-close typo, and
     // refuse to reveal a still-broken document as if it succeeded. Returns
     // false when blocked so the streaming caller can let a corrected block retry.
@@ -10676,7 +10684,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // AI's answers go as one fixed line (contextExclusion.ts). Every runtime below reads modelLines, never history.
     // Synchronous, so a send keeps its timing (no await before the credential read).
     const replay = replayHistory(history, this.materialMarks(), this.excludedMaterials());
-    const modelLines = replay.history;
+    let modelLines = replay.history;
     if (retryRoot && userId !== retryRoot.id) await this.appendHistory([{ ...retryRoot, visibleAttemptId: userId }, userLine(text)]);
     // Learning wiki called by name ("팀 브레인에 정리해 줘", "팀 브레인으로 덱 만들어 줘", "팀 브레인에
     // 뭐 있어?"): the App answers with the skill instead of a coach turn. Checked before the show
@@ -11600,6 +11608,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // best-effort.
       await lowDiskCheck;
       await withCoachSeatLock(coachSeatKeyFor({ token: token ?? undefined, profile: profile ?? undefined }), async () => {
+      let askingWholePage = false;
+      const runModel = async () => {
       // #3608 — a learner turn never reads the release runner; an instructor turn re-checks a gate closed for no CLI or a failed login.
       if (this._instructorMode.isInstructor === true && shouldRecheckRelease(this.releaseGateReason)) await refreshReleaseGate(this as unknown as ReleaseGateHost, this.releaseGateInputs.isInstructor, this.releaseGateInputs.panelMode, true);
       const local = localRuntimeConfig(vscode.env.appName, proxyUrl) ?? instructorLocalRuntime(this._instructorMode.isInstructor === true, this.releaseRuntime) ?? (rehearsalSubscription ? await this.learnerRehearsalLocal(rehearsalSubscription) : null);
@@ -11786,9 +11796,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // notice). Not thrown: the notice and the words stay in the conversation exactly as shown, nothing is re-sent. The
           // failure is recorded ONCE here so closeTurn, the ops observation, the spool and the observation log all say the same.
           const ended = sdkTurnEndFailure(sdkEnd);
-          if (ended) { spoolStatus = "error"; spoolErrorKind = ended.errorKind; opsFailure = ended.failure; }
+          if (ended && !askingWholePage) { spoolStatus = "error"; spoolErrorKind = ended.errorKind; opsFailure = ended.failure; }
         } catch (err) {
-          if (!(err instanceof SdkUnavailableError)) throw err;
+          // The extra whole-page request never falls back: the fallback starts over and would drop the finished first answer.
+          if (!(err instanceof SdkUnavailableError) || askingWholePage) throw err;
           // D8: a store run never falls back to the proxy route, whatever the seat would otherwise do.
           // An accepted download that failed is this turn's one notice instead: it says why, and resending can help.
           if (this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) {
@@ -11855,6 +11866,38 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // #278 Phase 3 — browser loop for opted-in cohorts, else plain proxy.
         await runProxyRuntime();
       }
+      };
+      await runModel();
+      // REQ-STUDIO-PIECE-KEEPS-PAGE — the answer is a lone piece of code and a page exists: the page stays, and the coach is
+      // asked once, inside this same turn, for the whole changed page. Not after a turn that wrote a file itself.
+      const piece = extractRenderableHtml(assistantText);
+      if (!piece || !pieceOverPage(piece) || wroteOk || ctrl.signal.aborted || (spoolStatus as "ok" | "error") === "error"
+        || generalBrowserRequest || plan.planning || conversationOnly || temporaryTurn
+        || this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) return;
+      clearPending();
+      this.postToolLog(streamId, { id: randomId(), icon: "📄", label: PIECE_KEPT_LINE, state: "done" });
+      modelLines = [...modelLines, { id: userId, role: "user", content: userTextForModel, createdAt: Date.now() }, { id: messageId, role: "assistant", content: assistantText, createdAt: Date.now() }];
+      userTextForModel = WHOLE_PAGE_REQUEST;
+      effectiveImages = undefined;
+      const firstTotal = sdkTurnTotal.current, firstLength = assistantText.length;
+      askingWholePage = true;
+      onDelta("\n\n");
+      try {
+        // A turn that already fell back stays on that route: trying the SDK again would drop the first answer.
+        await (opsSdkFallback ? runProxyRuntime() : runModel());
+      } catch (error) {
+        if (ctrl.signal.aborted) throw error;
+        // The first answer is complete; only the extra request failed.
+        this.ensureLogChannel().appendLine(`[coach] whole page request failed: ${error instanceof Error ? error.name : "error"}`);
+      }
+      if (ctrl.signal.aborted) return;
+      const second = assistantText.slice(firstLength), secondPage = extractRenderableHtml(second);
+      const whole = wroteOk || (secondPage !== null && !isWrappedScript(secondPage));
+      if (!whole && (!second.trim() || secondPage)) this.postToolLog(streamId, { id: randomId(), icon: "📄", label: PIECE_NOT_MADE_LINE, state: "error" });
+      // Cost-first: a paid call records its model and why it ran.
+      this.spool?.recordWorkflow({ turnId: streamId, event: "whole_page_asked", payload: { reason: "code_piece_over_page", model, ok: whole } });
+      const both = sdkTurnTotal.current;
+      if (firstTotal && both && both !== firstTotal) sdkTurnTotal.current = addTurnTotals(firstTotal, both);
       });
       // On user-initiated stop the cancelStream handler already ended the stream
       // in the webview. Persist the frozen interrupted conversation in finally,
@@ -13985,41 +14028,30 @@ function stripMd(s: string): string {
     .replace(/`([^`]+)`/g, "$1");
 }
 
+export { extractRenderableHtml };
+
+/** The work folder's index.html, the file saveGameToWorkspace writes; null when it is missing or empty. */
+function savedPage(): string | null {
+  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  if (!root) return null;
+  try { const page = fs.readFileSync(path.join(root, "index.html"), "utf8"); return page.trim() ? page : null; } catch { return null; }
+}
+
 /**
- * Pull renderable HTML out of an assistant message. Order of preference:
- *   1. ```html fenced block that is a full document (has <html> or <body>)
- *   2. Full <!doctype html...> document anywhere in the text
- *   3. ```javascript or ```js block → wrap into a minimal HTML shell, unless `wrapJs` is false
- *      (a streaming probe: the reply is not finished) or the reply holds an html fragment
- * A fragment (an example in an explanation) is not a page, and a js block beside one is part of the
- * same example, whatever their order in the reply.
- * Returns null if nothing renderable found.
+ * REQ-STUDIO-PIECE-KEEPS-PAGE: this is only a script that Studio wrapped, and the work folder already has a page. A
+ * coach often answers "add a sound" with such a piece; shown or saved, it would take the finished page's place.
  */
-export function extractRenderableHtml(text: string, opts?: { wrapJs?: boolean }): string | null {
-  const fullDocument = /<html[\s>]|<body[\s>]/i;
-  const fence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/g;
-  let hasFragment = false;
-  for (let m = fence.exec(text); m; m = fence.exec(text)) {
-    if (fullDocument.test(m[1])) return m[1].trim();
-    hasFragment = true;
-  }
+function pieceOverPage(html: string): boolean {
+  if (!isWrappedScript(html)) return false;
+  const page = savedPage();
+  return page !== null && page !== html;
+}
 
-  const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
-  if (doctype) return doctype[0];
-
-  if (hasFragment || opts?.wrapJs === false) return null;
-
-  const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (jsFence) {
-    const js = jsFence[1].trim();
-    return `<!doctype html>
-<html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif;padding:12px}</style></head>
-<body><script>
-try { ${js} } catch (err) { document.body.innerHTML = '<pre style="color:#c00">'+ err +'</pre>'; }
-</script></body></html>`;
-  }
-
-  return null;
+/** The usage of two model runs of one turn, as one total. */
+function addTurnTotals(a: { usage: Record<string, unknown>; totalCostUsd: number | null }, b: typeof a): typeof a {
+  const usage: Record<string, unknown> = { ...a.usage, ...b.usage };
+  for (const [key, value] of Object.entries(b.usage)) if (typeof value === "number" && typeof a.usage[key] === "number") usage[key] = value + (a.usage[key] as number);
+  return { usage, totalCostUsd: a.totalCostUsd === null || b.totalCostUsd === null ? null : a.totalCostUsd + b.totalCostUsd };
 }
 
 /** #3426 — the active editor tab as a kind for a problem report: a file by its extension only, a webview by its view type. */

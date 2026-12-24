@@ -153,6 +153,7 @@ export type RehearsalPanel = NonNullable<import("../../src/protocol").ChatConfig
 import { PLAN_WAITING_LABEL, PlanCard, PlanFirstChip, PlanSwitchedOffNotice, SelectedPlanFirst, usePlanFirst } from "./PlanFirst";
 import { QuestCard, QuestOfferCard, useQuestIntake } from "./QuestIntake";
 import { questChoicesAllowed } from "../../src/questIntake";
+import { wrapScript } from "../../src/renderableHtml";
 import { ProjectIdeas } from "./ProjectIdeas";
 import { PROJECT_IDEAS, PROJECT_IDEAS_MAX, PROJECT_IDEAS_STATE_KEY, ideaOfferFor, ideaOfferKey, readIdeaDismissals, withIdeaDismissal } from "./projectIdeasModel";
 import { hasActivityThisTurn } from "../../src/chatTimeline";
@@ -353,11 +354,7 @@ function extractRenderableHtml(text: string): string | null {
   const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
   if (doctype) return doctype[0];
   const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (jsFence) {
-    const js = jsFence[1].trim();
-    return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif;padding:12px}</style></head><body><script>try{${js}}catch(e){document.body.innerHTML='<pre style="color:#c00">'+e+'</pre>';}</script></body></html>`;
-  }
-  return null;
+  return jsFence ? wrapScript(jsFence[1].trim()) : null;
 }
 
 function ConversationActions({ compact, children }: { compact: boolean; children: ReactNode }) {

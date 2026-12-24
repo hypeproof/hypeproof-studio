@@ -44,7 +44,7 @@ test('recovery admission bounds count and UTF-8 bytes without deleting legacy di
   assert.deepEqual(new TaskWorkspaceStore(root,'capacity').getDraft().recovered,legacy.slice(1),'explicit removal changes only the selected item');
 });
 
-const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider'; export {runSdkCoach,SdkUnavailableError} from './src/sdkCoach'; export {BrowserControl} from './src/browserControl';", resolveDir: extension, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent', plugins: [{ name: 'scripted-provider-runtime', setup(b) {
+const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider'; export {runSdkCoach,SdkUnavailableError} from './src/sdkCoach'; export {BrowserControl} from './src/browserControl'; export {extractRenderableHtml,WHOLE_PAGE_REQUEST,PIECE_KEPT_LINE,PIECE_NOT_MADE_LINE,PIECE_RUN_NOTICE} from './src/renderableHtml';", resolveDir: extension, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent', plugins: [{ name: 'scripted-provider-runtime', setup(b) {
   b.onResolve({ filter: /^\.\/sdkCoach$/ }, args => args.importer.endsWith('/chatPanelProvider.ts') ? { path: 'sdk', namespace: 'runtime' } : undefined);
   b.onResolve({ filter: /^\.\/proxyClient$/ }, args => args.importer.endsWith('/chatPanelProvider.ts') ? { path: 'proxy', namespace: 'runtime' } : undefined);
   b.onLoad({ filter: /.*/, namespace: 'runtime' }, args => ({ loader: 'ts', resolveDir: extension, contents: args.path === 'sdk'
@@ -81,7 +81,7 @@ function fixture(t, { runtimeMode = 'agent-sdk', resolvedProfile = copy(profile)
     turnWriteTrackers: new Map(),
     publishReadGate: new PublishReadGate(),
   });
-  return { h, posts, history, runtime, calls, runSdkCoach, SdkUnavailableError, BrowserControl, root, vscode };
+  return { h, posts, history, runtime, calls, runSdkCoach, SdkUnavailableError, BrowserControl, page: module.exports, root, vscode };
 }
 
 // Completion is the UI's permission to submit its queued follow-up. Hold each
@@ -878,6 +878,122 @@ test('a lone javascript block, once the reply is finished, is still saved as the
   assert.equal(r.page.reveals.length, 1);
   assert.equal(r.page.shown.length, 0);
   assert.match(fs.readFileSync(r.page.index, 'utf8'), /합성-예시/);
+});
+
+// REQ-STUDIO-PIECE-KEEPS-PAGE — "add a sound" was answered with a js block, and Studio saved that block, wrapped into an
+// otherwise empty page, over the finished index.html.
+const finishedPage = '<!doctype html><html><head><meta charset="utf-8"><title>고양이 게임</title></head><body><h1>고양이 게임</h1><button>시작</button></body></html>';
+const changedPage = finishedPage.replace('</body>', '<script>new Audio("meow.mp3")</script></body>');
+const soundPiece = '소리를 넣으려면 이 코드를 더해요.\n\n```js\nconst sound = new Audio("meow.mp3");\nsound.play();\n```\n';
+// answers[n] is the coach's n-th answer in this turn: a text, or a function that receives the call's args.
+async function pieceTurn(t, answers, { saved = finishedPage, runtimeMode = 'agent-sdk' } = {}) {
+  const f = fixture(t, { runtimeMode, resolvedProfile: { ...copy(profile), coach_runtime: runtimeMode } }), page = workspacePreview(f);
+  if (saved === null) fs.rmSync(page.index); else fs.writeFileSync(page.index, saved);
+  const seen = [], ended = [], key = runtimeMode === 'proxy' ? 'proxy' : 'sdk';
+  f.h.spool = new Proxy({}, { get: (_, name) => name === 'recordWorkflow' ? event => seen.push(event) : name === 'recordTurnEnd' ? event => { ended.push(event); } : () => undefined });
+  const calls = f.calls[key];
+  f.runtime[key] = async args => {
+    calls.push(args);
+    const answer = answers[calls.length - 1];
+    if (typeof answer === 'function') await answer(args, f); else args.onDelta(answer);
+    return key === 'proxy' ? { text: '', toolUses: [] } : { kind: 'success' };
+  };
+  await f.h.handleMessage({ type: 'sendMessage', text: '소리도 넣어줘', history: [], toolMode: 'auto', userMessageId: 'piece' });
+  await Promise.all(page.reveals);
+  const labels = f.posts.filter(event => event.type === 'toolLog').map(event => event.entry?.label ?? event.label);
+  return { f, page, calls, labels, ended, asked: seen.filter(event => event.event === 'whole_page_asked'), disk: () => fs.readFileSync(page.index, 'utf8') };
+}
+const count = (list, value) => list.filter(item => item === value).length;
+
+for (const runtimeMode of ['agent-sdk', 'proxy']) {
+  test(`a lone js piece keeps the finished page and the coach is asked once for the whole page (${runtimeMode})`, async t => {
+    const r = await pieceTurn(t, [soundPiece, '```html\n' + changedPage + '\n```'], { runtimeMode });
+    assert.equal(r.calls.length, 2);
+    assert.equal(r.calls[1].userText, r.f.page.WHOLE_PAGE_REQUEST);
+    assert.deepEqual(copy(r.calls[1].history.slice(-2)).map(line => line.role), ['user', 'assistant']);
+    assert.match(r.calls[1].history.at(-1).content, /new Audio/);
+    assert.equal(r.disk(), changedPage, 'the whole page the coach then sent is saved');
+    assert.deepEqual(r.page.written.length, 1, 'the piece itself was never written');
+    assert.equal(count(r.labels, r.f.page.PIECE_KEPT_LINE), 1);
+    assert.equal(count(r.labels, r.f.page.PIECE_NOT_MADE_LINE), 0);
+    assert.equal(r.f.posts.filter(event => event.type === 'streamEnd').length, 1);
+    assert.equal(r.f.history.filter(line => line.content === r.f.page.WHOLE_PAGE_REQUEST).length, 0, 'the request is not shown as the learner’s words');
+    assert.deepEqual(copy(r.asked.map(event => [event.payload.reason, event.payload.ok])), [['code_piece_over_page', true]]);
+  });
+}
+
+test('a second piece is not asked about again, and the page stays', async t => {
+  const r = await pieceTurn(t, [soundPiece, soundPiece, soundPiece]);
+  assert.equal(r.calls.length, 2);
+  assert.equal(r.disk(), finishedPage);
+  assert.deepEqual(r.page.written, []);
+  assert.equal(count(r.labels, r.f.page.PIECE_NOT_MADE_LINE), 1);
+});
+
+test('when the extra request fails, the first answer and the page stay and the turn ends normally', async t => {
+  for (const fail of [() => { throw new Error('synthetic outage'); }, (_, f) => { throw new f.SdkUnavailableError('synthetic missing SDK'); }]) {
+    const r = await pieceTurn(t, [soundPiece, fail]);
+    assert.equal(r.calls.length, 2);
+    assert.equal(r.f.calls.proxy.length, 0);
+    assert.equal(r.disk(), finishedPage);
+    assert.equal(count(r.labels, r.f.page.PIECE_NOT_MADE_LINE), 1);
+    assert.equal(r.f.posts.some(event => event.type === 'streamError'), false);
+    assert.equal(r.f.posts.filter(event => event.type === 'streamEnd').length, 1);
+    assert.match(r.f.history.filter(line => line.role === 'assistant').map(line => line.content).join(''), /new Audio/);
+  }
+});
+
+test('a coach that answers the request by editing the file, with or without words, has made the page', async t => {
+  for (const words of ['', '소리를 넣었어요.']) {
+    const r = await pieceTurn(t, [args => { args.onDelta(soundPiece); args.onUsage({ kind: 'total', usage: { output_tokens: 5 }, totalCostUsd: 0.25 }); }, (args, f) => {
+      args.onActivity({ kind: 'tool_use', id: 'w', name: 'Edit', input: { file_path: path.join(f.root, 'index.html') }, detail: 'index.html' });
+      fs.writeFileSync(path.join(f.root, 'index.html'), changedPage);
+      args.onActivity({ kind: 'tool_result', id: 'w', isError: false });
+      if (words) args.onDelta(words);
+      args.onUsage({ kind: 'total', usage: { output_tokens: 7 }, totalCostUsd: 0.5 });
+    }]);
+    assert.equal(r.calls.length, 2);
+    assert.equal(r.disk(), changedPage);
+    assert.equal(count(r.labels, r.f.page.PIECE_NOT_MADE_LINE), 0, 'nothing says it failed');
+    assert.equal(r.asked[0].payload.ok, true);
+    assert.equal(r.ended[0].totalUsage.output_tokens, 12, 'the turn total holds both answers');
+    assert.equal(r.ended[0].totalCostUsd, 0.75);
+  }
+});
+
+test('no extra request without a page, or after the coach wrote a file itself', async t => {
+  const fresh = await pieceTurn(t, [soundPiece], { saved: null });
+  assert.equal(fresh.calls.length, 1);
+  assert.match(fresh.disk(), /new Audio/, 'without a page the piece is still saved as the page');
+  const wrote = await pieceTurn(t, [(args, f) => {
+    args.onActivity({ kind: 'tool_use', id: 'w', name: 'Edit', input: { file_path: path.join(f.root, 'index.html') }, detail: 'index.html' });
+    fs.writeFileSync(path.join(f.root, 'index.html'), changedPage);
+    args.onActivity({ kind: 'tool_result', id: 'w', isError: false });
+    args.onDelta(soundPiece);
+  }]);
+  assert.equal(wrote.calls.length, 1);
+  assert.equal(wrote.disk(), changedPage);
+});
+
+test('the run button on a piece says so and keeps the finished page', async t => {
+  const f = fixture(t), page = workspacePreview(f), said = [];
+  fs.writeFileSync(page.index, finishedPage);
+  f.vscode.window.showInformationMessage = async text => { said.push(text); };
+  await f.h.handleMessage({ type: 'runCode', html: f.page.extractRenderableHtml(soundPiece) });
+  await Promise.all(page.reveals);
+  assert.equal(fs.readFileSync(page.index, 'utf8'), finishedPage);
+  assert.equal(page.shown.length, 0);
+  assert.deepEqual(said, [f.page.PIECE_RUN_NOTICE]);
+});
+
+test('"보여줘" after a piece shows the page on disk, not the piece and not an older page of the conversation', async t => {
+  const f = fixture(t), page = workspacePreview(f);
+  fs.writeFileSync(page.index, finishedPage);
+  f.h.getHistory = () => [{ id: 'a0', role: 'assistant', content: htmlFence, createdAt: 0 }, { id: 'u', role: 'user', content: '소리 넣어줘', createdAt: 1 }, { id: 'a', role: 'assistant', content: soundPiece, createdAt: 2 }];
+  await f.h.handleMessage({ type: 'sendMessage', text: '보여줘', history: [], toolMode: 'auto', userMessageId: 'show' });
+  await Promise.all(page.reveals);
+  assert.equal(fs.readFileSync(page.index, 'utf8'), finishedPage);
+  assert.deepEqual(page.shown.map(item => item.html), [finishedPage]);
 });
 
 // TC-0549
