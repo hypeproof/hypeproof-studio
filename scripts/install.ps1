@@ -706,7 +706,8 @@ function Install-GitDirect {
         # Already there, only not on PATH: use it.
         $exe = @(Get-GitBashCandidates) | ForEach-Object { $_ -replace '\\bin\\bash\.exe$', '\cmd\git.exe' } | Where-Object { Test-GitAt $_ $min } | Select-Object -First 1
         if (-not $exe) {
-            $dir = Join-Path (Join-Path $script:HpsHome 'git') $script:GitDirect.version
+            # Not in HpsHome: school networks copy the roaming folder at every sign-in.
+            $dir = $env:LOCALAPPDATA.TrimEnd('\') + '\HypeProof-Studio\git\' + $script:GitDirect.version
             $exe = Join-Path (Join-Path $dir 'cmd') 'git.exe'
             # Written last, so a half unpacked folder is not taken for a finished one.
             $done = Join-Path $dir '.hps-complete'
