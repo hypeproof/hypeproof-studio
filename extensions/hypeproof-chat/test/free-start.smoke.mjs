@@ -101,7 +101,7 @@ const noTrialWord = (s, what) => assert.ok(typeof s === 'string' && !s.includes(
   // CONV-ENDCARD-R-008 (CONV-DEC-03): a free seat shows no allowance count before use, so no helper builds one.
   assert.equal(fs.freeAllowanceLine, undefined, 'no free allowance line helper is exported');
   assert.equal(fs.guardianUrl('https://hypeproof-ai.xyz/'), 'https://hypeproof-ai.xyz/studio#guardian');
-  for (const [k, v] of Object.entries(fs.FREE_START_COPY)) { noTrialWord(v, `copy ${k}`); assert.ok(!v.includes('수업'), `copy ${k} must not push a class: ${v}`); }
+  for (const [k, v] of Object.entries(fs.FREE_START_COPY)) { noTrialWord(v, `copy ${k}`); if (k !== 'under14Class') assert.ok(!v.includes('수업'), `copy ${k} must not push a class: ${v}`); } // after "under 14" the class code is the one way in
 
   // CONV-FIRST10-R-004 / TUX-SP-16 — the calm first-run notice. An operator pause (offer or claim)
   // says the install stays and when to come back; it names no count, no time it cannot know, no retry.
