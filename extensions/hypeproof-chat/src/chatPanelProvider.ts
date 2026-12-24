@@ -1598,7 +1598,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * without a folder, does offer it: the start page then says how to begin.
    */
   async coachMayOpen(): Promise<boolean> {
-    if (this.isInstructor === true) return false;
+    // Not isInstructor alone: the Chalk handoff resets it while the instructor keeps the seat.
+    if (this.learnerSurfaceClosed()) return false;
     const refused = this.lastProfileFailure?.reason;
     if (refused && refused !== "network" && refused !== "server") return false;
     if (this.isInstructor === null && !this.connectedToActivity) {
@@ -13215,7 +13216,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // Set from the decision before any further await and before the chalk branch clears isInstructor:
     // learner-only surfaces below and in the handlers stay closed for this seat. A newer run or a clear wins.
     const instructorSeat = isInstructor;
-    if (seatGen === this.instructorSeatGen) this.instructorSeat = instructorSeat;
+    if (seatGen === this.instructorSeatGen && this.instructorSeat !== instructorSeat) {
+      this.instructorSeat = instructorSeat;
+      this.onCoachSurfaceChanged?.();
+    }
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.

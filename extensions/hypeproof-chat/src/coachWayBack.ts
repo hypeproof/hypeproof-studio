@@ -26,8 +26,8 @@ export interface CoachWayBackDeps {
   allowed(): Promise<boolean>;
   /** This window is connected to an activity, so there is a conversation to come back to. */
   connected(): boolean;
-  /** The person pressed the button. */
-  open(): PromiseLike<unknown>;
+  /** The person pressed the button. `makeRoom` is to be called right before a new tab opens in the first column. */
+  open(makeRoom: () => Promise<void>): PromiseLike<unknown>;
   /** The window's first surface is restored; nothing is shown before. */
   ready: PromiseLike<unknown>;
 }
@@ -76,15 +76,19 @@ export function registerCoachWayBack(api: Api, deps: CoachWayBackDeps): CoachWay
     timer = setTimeout(() => { timer = undefined; void sync(); }, SETTLE_MS);
   };
 
+  // The conversation always opens in the first column. A page that stands there stays visible: the conversation gets a
+  // column of its own on its left. "Left" counts from the focused column, so the first one is focused before.
+  const makeRoom = async () => {
+    const first = api.window.tabGroups.all.find(group => group.viewColumn === api.ViewColumn.One);
+    if (!first?.tabs.some(tab => !isOurs(tab))) return;
+    await api.commands.executeCommand("workbench.action.focusFirstEditorGroup");
+    await api.commands.executeCommand("workbench.action.newGroupLeft");
+  };
+
   const open = (): Promise<void> => opening ??= (async () => {
     try {
-      if (!deps.coachOpen()) {
-        if (!await deps.allowed()) return;
-        // The page the person was looking at stays visible: the conversation gets its own half on the left, as before.
-        const groups = api.window.tabGroups.all;
-        if (groups.length === 1 && groups[0].tabs.some(tab => !isOurs(tab))) await api.commands.executeCommand("workbench.action.newGroupLeft");
-      }
-      await deps.open();
+      if (!deps.coachOpen() && !await deps.allowed()) return;
+      await deps.open(makeRoom);
     } finally { opening = undefined; changed(); }
   })();
 

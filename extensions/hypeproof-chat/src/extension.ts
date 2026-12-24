@@ -1205,7 +1205,7 @@ export async function activate(context: vscode.ExtensionContext) {
     coachOpen: () => provider.coachOnScreen() || startPage.isOpen,
     allowed: () => provider.coachMayOpen(),
     connected: () => provider.connectedToActivity,
-    open: () => startPage.openCoach(),
+    open: makeRoom => startPage.openCoach(makeRoom),
     ready: initialSurfaceReady,
   });
   provider.onCoachSurfaceChanged = () => wayBack.changed();

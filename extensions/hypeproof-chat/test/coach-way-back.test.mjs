@@ -27,8 +27,8 @@ const until = async (what, check) => { for (let i = 0; i < 200; i++) { if (check
 /** Longer than the tab's own settling time: used where nothing may happen. */
 const quiet = () => new Promise(r => setTimeout(r, 500));
 
-/** One window. `folder`: an open work folder with a saved class seat; without it, a window with no folder and no seat. */
-async function openWindow({ folder = true, service = 'ok', secrets = {}, keep } = {}) {
+/** One window. `instructor`: the saved seat's code is past its date and the Service confirms the instructor beside it. `folder`: an open work folder with a saved class seat; without it, a window with no folder and no seat. */
+async function openWindow({ folder = true, service = 'ok', secrets = {}, keep, instructor = false } = {}) {
   const home = keep?.home ?? fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'coach-way-back-')));
   const work = path.join(home, 'work'); fs.mkdirSync(work, { recursive: true });
   const inert = { get: (t, k) => (k in t ? t[k] : typeof k === 'symbol' || k === 'then' ? undefined : new Proxy(function () {}, inert)), apply: () => new Proxy(function () {}, inert), construct: () => new Proxy({}, inert) };
@@ -36,9 +36,12 @@ async function openWindow({ folder = true, service = 'ok', secrets = {}, keep } 
   const w = { groups: [{ viewColumn: 1, tabs: [] }], commands: new Map(), ran: [], opened: [], statusItems: [], editors: new Map(), decorations: [], focused: [], service };
   const tabsChanged = emitter();
   const tabs = () => w.groups.flatMap(g => g.tabs);
+  const activeGroup = () => w.groups.find(g => g.active) ?? w.groups[0];
+  const focusGroup = group => { for (const g of w.groups) g.active = g === group; };
   const add = (tab, column = 1, background = false) => {
     let group = w.groups.find(g => g.viewColumn === column) ?? w.groups[w.groups.push({ viewColumn: column, tabs: [] }) - 1];
     if (!background || !group.tabs.length) { for (const t of group.tabs) t.isActive = false; tab.isActive = true; } else tab.isActive = false;
+    if (!background) focusGroup(group);
     group.tabs.push(tab); tabsChanged.fire({ opened: [tab], closed: [], changed: [] }); return tab;
   };
   // As VS Code does it: an emptied group goes away and the others move up, then the tab event fires.
@@ -77,7 +80,9 @@ async function openWindow({ folder = true, service = 'ok', secrets = {}, keep } 
       executeCommand: async (id, ...args) => {
         w.ran.push(id);
         if (id === 'vscode.openWith') { const [target, viewType, options] = args; w.opened.push({ target, viewType, options }); add({ label: target.path, input: { viewType, uri: target } }, options.viewColumn, options.background); show(); return; }
-        if (id === 'workbench.action.newGroupLeft') { w.groups.forEach(g => { g.viewColumn++; }); w.groups.unshift({ viewColumn: 1, tabs: [] }); return; }
+        if (id === 'workbench.action.focusFirstEditorGroup') { focusGroup(w.groups[0]); return; }
+        // Left of the focused group, as in VS Code.
+        if (id === 'workbench.action.newGroupLeft') { const made = { viewColumn: 0, tabs: [] }; w.groups.splice(w.groups.indexOf(activeGroup()), 0, made); w.groups.forEach((g, i) => { g.viewColumn = i + 1; }); focusGroup(made); return; }
         return w.commands.get(id)?.(...args);
       } },
     window: new Proxy({ browserTabs: [], state: { focused: true }, tabGroups: { get all() { return w.groups; }, onDidChangeTabs: tabsChanged.event, onDidChangeTabGroups: () => ({ dispose() {} }), close: async list => { for (const t of [list].flat()) remove(t); return true; } },
@@ -96,6 +101,8 @@ async function openWindow({ folder = true, service = 'ok', secrets = {}, keep } 
   const answer = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } });
   const fetchStub = async url => {
     if (w.service === 'down') throw new TypeError('fetch failed');
+    if (instructor && String(url).endsWith('/admin/chalk/whoami')) { w.whoami = (w.whoami ?? 0) + 1; return answer({ ok: true }); }
+    if (String(url).endsWith('/v1/profile') && w.beforeProfile) await w.beforeProfile();
     if (!String(url).endsWith('/v1/profile')) return answer({}, 404);
     return w.service === 'refused' ? answer({ code: 'expired', error: 'expired' }, 401) : answer(PROFILE);
   };
@@ -104,9 +111,8 @@ async function openWindow({ folder = true, service = 'ok', secrets = {}, keep } 
   const { activate, ActivityConnections, ISSUER_TOKEN_KEY } = mod.exports;
   if (folder && !keep) {
     const seat = new ActivityConnections(context, () => PROXY, () => work, async () => PROFILE);
-    await seat.commit('synthetic-seat-code', PROFILE, work);
+    await seat.commit(instructor ? `${Buffer.from(JSON.stringify({ exp: 1 })).toString('base64url')}.x` : 'synthetic-seat-code', PROFILE, work);
   }
-  if (w.service === 'issuer') { held.set(ISSUER_TOKEN_KEY, keep?.issuer); w.service = 'ok'; }
   await activate(context);
   const named = label => tabs().find(t => t.label === label);
   Object.assign(w, { home, held, context, tabs, named, add, remove, ISSUER_TOKEN_KEY, back: () => tabs().filter(t => t.input?.viewType === VIEW),
@@ -161,6 +167,40 @@ test('beside a running page the way back waits behind it, and the page stays vis
     await w.commands.get('hypeproof-chat.openCoach')();
     await until('the conversation', () => w.named(COACH) && !w.back().length);
     assert.deepEqual(w.groups.map(g => g.tabs.map(t => t.label)), [[COACH], ['콩이 밥 줬어?']], 'side by side again');
+  } finally { w.end(); }
+});
+
+test('two columns with the page in the first: the conversation gets a column of its own', async () => {
+  const w = await openWindow();
+  try {
+    await until('the conversation', () => w.named(COACH));
+    const page = w.add({ label: '콩이 밥 줬어?', input: undefined }, 2);
+    w.remove(w.named(COACH));
+    await until('the way back', () => w.back().length === 1);
+    w.add({ label: '메모', input: undefined }, 2); // the second column has the focus
+    await w.commands.get('hypeproof-chat.openCoach')();
+    await until('the conversation', () => w.named(COACH) && !w.back().length);
+    assert.deepEqual(w.groups.map(g => g.tabs.map(t => t.label)), [[COACH], ['콩이 밥 줬어?'], ['메모']]);
+    assert.equal(page.isActive, true, 'the page is still visible');
+  } finally { w.end(); }
+});
+
+test('a page that comes into the first column while the profile is on its way is not covered', async () => {
+  const first = await openWindow();
+  await until('the conversation', () => first.named(COACH));
+  first.close();
+  const w = await openWindow({ service: 'down', keep: first });
+  try {
+    await until('the start page', () => w.named('HypeProof Studio'));
+    w.remove(w.named('HypeProof Studio'));
+    await until('the way back', () => w.back().length === 1);
+    let asked = 0;
+    w.service = 'ok';
+    w.beforeProfile = async () => { if (!asked++) w.add({ label: '콩이 밥 줬어?', input: undefined }, 1); };
+    await w.commands.get('hypeproof-chat.openCoach')();
+    await until('the conversation', () => w.named(COACH) && !w.back().length);
+    assert.ok(asked, 'the profile was asked while opening');
+    assert.deepEqual(w.groups.map(g => g.tabs.map(t => t.label)), [[COACH], ['콩이 밥 줬어?']]);
   } finally { w.end(); }
 });
 
@@ -228,6 +268,23 @@ test('no way back where the coach is not allowed: a refused seat and the instruc
     await quiet();
     assert.deepEqual([staff.back().length, staff.status().shown], [0, false]);
   } finally { staff.end(); }
+});
+
+test('no way back for an instructor who is connected to a class, after the Chalk handoff', async () => {
+  const part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
+  const w = await openWindow({ instructor: true, secrets: { 'hypeproofChat.issuerToken': `${part({ role: 'issuer' })}.x` } });
+  try {
+    await until('the Service confirms the instructor', () => w.whoami);
+    await until('the conversation', () => w.named(COACH));
+    await quiet();
+    const asked = w.whoami;
+    w.named(COACH).panel.press({ type: 'ready' }); // the chat page reports itself, as in the app: the seat is decided again
+    await until('the seat is decided with the chat page', () => w.whoami > asked);
+    await quiet();
+    w.remove(w.named(COACH));
+    await quiet();
+    assert.deepEqual([w.back().length, w.status().shown], [0, false]);
+  } finally { w.end(); }
 });
 
 test('the manifest carries the tab and the command', () => {

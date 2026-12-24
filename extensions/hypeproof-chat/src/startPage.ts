@@ -549,9 +549,11 @@ export class StartPage {
   get isOpen(): boolean { return !!this.panel; }
 
   /** REQ-STUDIO-COACH-WAY-BACK: the person asked for the conversation. Without a valid seat the start page says what to do. */
-  async openCoach(): Promise<void> {
+  async openCoach(makeRoom: () => PromiseLike<unknown>): Promise<void> {
     if (this.chat.focusEditor()) return;
     const profile = await this.chat.ensureProfile();
+    // Asked right before the tab opens: the person may have moved a page while the profile was on its way.
+    if (!this.panel) await makeRoom();
     await this.show();
     if (profile) await this.openChat();
   }
