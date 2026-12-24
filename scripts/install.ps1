@@ -560,17 +560,27 @@ function Ensure-Winget {
         Write-Info "Downloading $($bundle.name) ..."
         Invoke-WebRequest -UseBasicParsing -Uri $bundle.browser_download_url -OutFile $bundlePath
 
-        # VCLibs + UI.Xaml framework dependencies (best-effort; usually present).
-        try {
-            Add-AppxPackage -Path 'https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx' -ErrorAction SilentlyContinue
-        } catch { }
+        # The bundle does not carry the frameworks it needs (Windows App Runtime, VCLibs); the same
+        # release ships them in one zip. Without them Add-AppxPackage stops with 0x80073CF3.
+        $deps = @()
+        $zip = $rel.assets | Where-Object { $_.name -eq 'DesktopAppInstaller_Dependencies.zip' } | Select-Object -First 1
+        if ($zip) {
+            $zipPath = Join-Path $script:TempRoot $zip.name
+            Invoke-WebRequest -UseBasicParsing -Uri $zip.browser_download_url -OutFile $zipPath
+            $depsDir = Join-Path $script:TempRoot 'winget-dependencies'
+            Expand-Archive -LiteralPath $zipPath -DestinationPath $depsDir -Force
+            $deps = @(Get-ChildItem -LiteralPath (Join-Path $depsDir 'x64') -Filter '*.appx' | ForEach-Object { $_.FullName })
+        }
+        $provisionDeps = @{}
+        $packageDeps = @{}
+        if ($deps.Count) { $provisionDeps['DependencyPackagePath'] = $deps; $packageDeps['DependencyPath'] = $deps }
 
         if ($lic) {
             $licPath = Join-Path $script:TempRoot $lic.name
             Invoke-WebRequest -UseBasicParsing -Uri $lic.browser_download_url -OutFile $licPath
-            Add-AppxProvisionedPackage -Online -PackagePath $bundlePath -LicensePath $licPath -ErrorAction SilentlyContinue | Out-Null
+            Add-AppxProvisionedPackage -Online -PackagePath $bundlePath -LicensePath $licPath @provisionDeps -ErrorAction SilentlyContinue | Out-Null
         }
-        Add-AppxPackage -Path $bundlePath
+        Add-AppxPackage -Path $bundlePath @packageDeps
         Start-Sleep -Seconds 2
         Update-ProcessPath
     } catch {
@@ -645,6 +655,15 @@ function Install-WingetPackage {
     return ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq -1978335189)
 }
 
+# Ids of the required tools this computer does not have in a usable version.
+function Get-MissingRequiredTools($manifest) {
+    foreach ($tool in $manifest.tools) {
+        if (-not $tool.required) { continue }
+        $ver = Get-ToolVersion $tool
+        if (-not ($ver -and (Test-VersionAtLeast $ver $tool.min))) { $tool.id }
+    }
+}
+
 function Ensure-Tool {
     param($tool, $receipt)
 
@@ -663,6 +682,11 @@ function Ensure-Tool {
     if ([string]::IsNullOrWhiteSpace($tool.winget)) {
         if (Test-Command $tool.cmd) { Write-Ok ("{0} present." -f $tool.id); return $true }
         Write-Err2 ("{0} missing and no winget package defined." -f $tool.id)
+        return (-not $tool.required)
+    }
+
+    if ($script:HasWinget -eq $false) {
+        Write-Warn2 ("{0} skipped: not present, and there is no winget to install it." -f $tool.id)
         return (-not $tool.required)
     }
 
@@ -1298,10 +1322,16 @@ function Main {
     }
 
     Write-Head '설치 도구 준비 (winget)'
-    if (-not (Ensure-Winget)) {
-        Write-Err2 'winget 없이는 계속할 수 없습니다.'
-        $script:ExitCode = 2
-        return
+    $script:HasWinget = Ensure-Winget
+    if (-not $script:HasWinget) {
+        # winget only brings missing tools. A computer that has every required one can go on.
+        $missing = @(Get-MissingRequiredTools $manifest)
+        if ($missing.Count) {
+            Write-Err2 ("winget 없이는 계속할 수 없습니다. 없는 도구: {0}" -f ($missing -join ', '))
+            $script:ExitCode = 2
+            return
+        }
+        Write-Warn2 '꼭 필요한 도구는 이미 있어서 winget 없이 계속합니다.'
     }
 
     Write-Head '필요한 도구 확인과 설치'

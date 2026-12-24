@@ -215,3 +215,66 @@ if ($errs -and $errs.Count) {
 Write-Host 'PASS: install.ps1 파싱 0 오류'
 PS1
 pwsh -NoProfile -File "$TMP" -ScriptPath "$SCRIPT"
+
+# --- computers without winget (Windows Server images, trimmed or old Windows 10) ------------------
+# Measured 2026-12-24 on a fresh windows-2022 machine: the bundle alone stops with 0x80073CF3 because
+# its frameworks are missing, and the installer then gave up although git and curl were present.
+cat > "$TMP" <<'PS1'
+param([string]$ScriptPath)
+$ErrorActionPreference = 'Stop'
+$full = (Resolve-Path -LiteralPath $ScriptPath).Path
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$null, [ref]$null)
+$want = @('Ensure-Winget', 'Get-MissingRequiredTools', 'Ensure-Tool', 'Test-VersionAtLeast')
+foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+    if ($want -contains $fn.Name) { . ([scriptblock]::Create($fn.Extent.Text)) }
+}
+foreach ($n in 'Write-Ok', 'Write-Info', 'Write-Warn2', 'Write-Err2', 'Update-ProcessPath', 'Get-GhHeaders', 'Invoke-ToolPost') {
+    Set-Item "function:$n" { }
+}
+function Start-Sleep { }
+function Check($ok, $what) { if (-not $ok) { Write-Host "FAIL: $what"; exit 1 } }
+
+$script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hps-winget-' + [guid]::NewGuid())
+try {
+    New-Item -ItemType Directory -Path (Join-Path $script:TempRoot 'src/x64'), (Join-Path $script:TempRoot 'src/arm64') | Out-Null
+    'a' | Set-Content (Join-Path $script:TempRoot 'src/x64/Framework.x64.appx')
+    'b' | Set-Content (Join-Path $script:TempRoot 'src/arm64/Framework.arm64.appx')
+    $fixture = Join-Path $script:TempRoot 'fixture.zip'
+    Compress-Archive -Path (Join-Path $script:TempRoot 'src/*') -DestinationPath $fixture
+
+    $script:added = $false
+    function Test-Command($n) { return $script:added }
+    function winget { 'v1' }
+    function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile)
+        if ($Uri -like '*.zip') { Copy-Item $fixture $OutFile } else { 'x' | Set-Content $OutFile } }
+    function Add-AppxProvisionedPackage { }
+    # Windows refuses the bundle when its frameworks are neither installed nor passed along.
+    function Add-AppxPackage { param($Path, $DependencyPath)
+        if (-not $DependencyPath) { throw '0x80073CF3' }
+        $script:gotDeps = @($DependencyPath); $script:added = $true }
+    function Asset($n) { [pscustomobject]@{ name = $n; browser_download_url = "https://example.invalid/$n" } }
+
+    function Invoke-RestMethod { [pscustomobject]@{ assets = @((Asset 'App.msixbundle'), (Asset 'DesktopAppInstaller_Dependencies.zip')) } }
+    Check (Ensure-Winget) 'winget was not provisioned although the release ships its frameworks'
+    Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.x64.appx') 'only the x64 frameworks must be passed'
+
+    $script:added = $false
+    function Invoke-RestMethod { [pscustomobject]@{ assets = @((Asset 'App.msixbundle')) } }
+    Check (-not (Ensure-Winget)) 'a failed provisioning must be reported as no winget'
+
+    $manifest = @{ tools = @(
+        @{ id = 'git'; cmd = 'git'; min = '2.30'; required = $true; winget = 'Git.Git'; post = '' },
+        @{ id = 'node'; cmd = 'node'; min = '18.0'; required = $false; winget = 'Node'; post = '' }) }
+    function Get-ToolVersion($t) { $script:have[$t.id] }
+    function Install-WingetPackage { throw 'winget must not be called when there is none' }
+    $script:have = @{ git = 'git version 2.56.1' }
+    Check (@(Get-MissingRequiredTools $manifest).Count -eq 0) 'a missing optional tool must not stop the install'
+    $script:have = @{ git = 'git version 2.10.0' }
+    Check ((@(Get-MissingRequiredTools $manifest) -join ',') -eq 'git') 'a required tool that is too old counts as missing'
+    $script:HasWinget = $false
+    Check (Ensure-Tool $manifest.tools[1] @{ installed = @{} }) 'an optional tool is skipped without winget'
+    Check (-not (Ensure-Tool $manifest.tools[0] @{ installed = @{} })) 'a required tool still fails without winget'
+} finally { Remove-Item -Recurse -Force $script:TempRoot -ErrorAction SilentlyContinue }
+Write-Host 'PASS: no winget: frameworks are passed along, and present required tools are enough'
+PS1
+pwsh -NoProfile -File "$TMP" -ScriptPath "$SCRIPT"
