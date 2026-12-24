@@ -168,14 +168,15 @@ async function test_tc_1296_760px_memory_line_and_800px_my_questions_follow_the_
   for (const width of [760,800]) {
     await load(width);
     await send({type:'history',messages:many});
-    const h = await b.evaluate(`(()=>{const hd=document.querySelector('.tw-heading'),q=document.querySelector('.hps-myq-toggle'),m=hd.querySelector('[data-testid=memory-state-header]');const box=e=>!!e&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;return {myq:box(q),memory:box(m),text:hd.innerText,seat:hd.innerText.includes('학습자 확인 모드')}})()`);
+    const h = await b.evaluate(`(()=>{const hd=document.querySelector('.tw-heading'),q=document.querySelector('.hps-myq-toggle'),m=hd.querySelector('[data-testid=memory-state-header] .hps-memory-now-state');const box=e=>!!e&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;return {myq:box(q),memory:box(m),text:hd.innerText,seat:hd.innerText.includes('학습자 확인 모드')}})()`);
     assert.equal(h.memory,false,`${width}px: the AI memory line is not in the compact header`);
     assert.equal(h.myq,false,`${width}px: the 내 질문 button is not in the compact header`);
     assert.ok(!h.text.includes('AI 기억') && !h.text.includes('내 질문') && !h.seat,`${width}px: ${JSON.stringify(h.text)}`);
   }
   // Widened to 900px the same task shows them again, 44px and reachable by Enter.
   await resize(900);
-  const w = await b.evaluate(`(()=>{const q=document.querySelector('.tw-heading .hps-myq-toggle');const r=q?.getBoundingClientRect();return {w:r?.width,h:r?.height,memory:!!document.querySelector('.tw-heading [data-testid=memory-state-header]')&&document.querySelector('.tw-heading [data-testid=memory-state-header]').getBoundingClientRect().width>0}})()`);
+  // The memory wrapper is display: contents (no box of its own), so measure the visible state it holds.
+  const w = await b.evaluate(`(()=>{const q=document.querySelector('.tw-heading .hps-myq-toggle');const r=q?.getBoundingClientRect();const s=document.querySelector('.tw-heading [data-testid=memory-state-header] .hps-memory-now-state');const sr=s?.getBoundingClientRect();return {w:r?.width,h:r?.height,memory:!!s&&sr.width>0&&sr.height>0&&getComputedStyle(s).visibility!=='hidden'&&document.querySelector('.tw-heading').innerText.includes('AI 기억')}})()`);
   assert.ok(w.w>=44&&w.h>=44&&w.memory,JSON.stringify(w));
   await b.evaluate(`document.querySelector('.hps-myq-toggle').focus()`); await press();
   assert.ok(await b.evaluate(`!!document.querySelector('.hps-myq-panel')`),'Enter opens the 내 질문 list at 900px');
