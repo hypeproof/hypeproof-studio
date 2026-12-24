@@ -153,6 +153,9 @@ export type RehearsalPanel = NonNullable<import("../../src/protocol").ChatConfig
 import { PLAN_WAITING_LABEL, PlanCard, PlanFirstChip, PlanSwitchedOffNotice, SelectedPlanFirst, usePlanFirst } from "./PlanFirst";
 import { QuestCard, QuestOfferCard, useQuestIntake } from "./QuestIntake";
 import { questChoicesAllowed } from "../../src/questIntake";
+import { extractRunnableHtml } from "../../src/renderableHtml";
+import type { PageAsk } from "../../src/pageAsk";
+import { PageAskNotice } from "./PageAskNotice";
 import { ProjectIdeas } from "./ProjectIdeas";
 import { PROJECT_IDEAS, PROJECT_IDEAS_MAX, PROJECT_IDEAS_STATE_KEY, ideaOfferFor, ideaOfferKey, readIdeaDismissals, withIdeaDismissal } from "./projectIdeasModel";
 import { hasActivityThisTurn } from "../../src/chatTimeline";
@@ -345,19 +348,6 @@ interface Props {
   onDismissUpdate: (version: string) => void;           // #72
   // #1298 — when true, student-only surfaces (MissionHeader, HelpRequest, artifact approval) are hidden.
   instructor?: boolean;
-}
-
-function extractRenderableHtml(text: string): string | null {
-  const htmlFence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (htmlFence) return htmlFence[1].trim();
-  const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
-  if (doctype) return doctype[0];
-  const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (jsFence) {
-    const js = jsFence[1].trim();
-    return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif;padding:12px}</style></head><body><script>try{${js}}catch(e){document.body.innerHTML='<pre style="color:#c00">'+e+'</pre>';}</script></body></html>`;
-  }
-  return null;
 }
 
 function ConversationActions({ compact, children }: { compact: boolean; children: ReactNode }) {
@@ -1004,6 +994,11 @@ export function ChatPanel(props: Props) {
   // The line after a press that did not run (refused or failed). Only a press's answer (`result`) re-enables the button,
   // so a state pushed by a tab event while the host works does not invite a second press.
   const [previewNote, setPreviewNote] = useState<string | null>(null);
+  // One line with a ready sentence (pageAsk.ts). `answeredAsk` is the one whose button was pressed.
+  const [pageAsk, setPageAsk] = useState<PageAsk | null>(null);
+  const [answeredAsk, setAnsweredAsk] = useState<string | null>(null);
+  useEffect(() => onHostMessage((msg) => { if (msg.type === "pageAsk") setPageAsk(msg.ask); }), []);
+  useEffect(() => setPageAsk(null), [activityId, taskId]);
   useEffect(() => {
     const off = onHostMessage((msg) => {
       if (msg.type !== "previewRecovery") return;
@@ -2415,6 +2410,9 @@ export function ChatPanel(props: Props) {
         let sent = false;
         try { postToHost({ type: "previewRecoveryAction", action }); sent = true; } finally { if (!sent) setPreviewBusy(false); }
       }} /></PanelBoundary>}
+      {pageAsk && pageAsk.id !== answeredAsk && !previewView && !streaming && <PanelBoundary panel="page-ask"><PageAskNotice ask={pageAsk} onWrite={() => {
+        insertExpected(pageAsk.sentence); setAnsweredAsk(pageAsk.id);
+      }} /></PanelBoundary>}
       {/* CGP-CHAT-D-001: stable, invisible response announcements live outside the scrolling message list. */}
       <div className="hps-sr-only" role="status" aria-live="polite" data-testid="response-announcer">{liveAnnouncement}</div>
 
@@ -2526,7 +2524,7 @@ export function ChatPanel(props: Props) {
           {steerMarkAfter(m.id)}
           {!props.instructor && turnResults.has(m.id) && !(streaming && m.id === streamingId) && <PanelBoundary panel="page-card">
             <TurnResult key={turnResults.get(m.id)!.turnId} {...turnResults.get(m.id)!} compact={compactLayout}
-              previewPath={!(m.role === 'assistant' && extractRenderableHtml(m.content))
+              previewPath={!(m.role === 'assistant' && extractRunnableHtml(m.content))
                 ? turnResults.get(m.id)!.card?.pages.find(page => /\.html?$/i.test(page.path))?.path : undefined}
               focus={reviewFocus?.turnId === turnResults.get(m.id)!.turnId ? reviewFocus : null} />
           </PanelBoundary>}
@@ -3931,7 +3929,7 @@ function MessageItem({
 }) {
   const question = useMemo(() => onPickReply && message.role === "assistant" ? replyChoices(message.content) : null, [message.content, message.role, onPickReply]);
   const renderable = useMemo(
-    () => (message.role === "assistant" ? extractRenderableHtml(message.content) : null),
+    () => (message.role === "assistant" ? extractRunnableHtml(message.content) : null),
     [message.role, message.content],
   );
   const canRetry =

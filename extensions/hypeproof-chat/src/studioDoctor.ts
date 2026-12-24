@@ -223,10 +223,20 @@ export function markShown(log: DoctorDayLog, checks: DoctorCheck[], now: number)
   return next;
 }
 
+/**
+ * The quiet line for a missing or broken tool on a class seat (REQ-STUDIO-DOCTOR). A class turn usually still runs
+ * without it, so "the coach cannot work with files" was wrong there, and the fix can open an installer page, which
+ * is a job for the adult in the room. The sentence is true whether or not the next turn runs: it promises nothing.
+ * The support list keeps the full sentence and the fix.
+ */
+export const DOCTOR_CLASS_SDK_TEXT =
+  "이 컴퓨터에 준비가 하나 덜 됐어요. 하던 것은 계속해도 괜찮아요. 선생님께 「AI 작업 도구」를 봐 달라고 말해 주세요.";
+
 /** The quiet chat line: the most important due check, its sentence and its fix (if safe). */
 export interface DoctorNotice { id: string; check: DoctorCheckId; code: string; text: string; fix?: { id: DoctorFixId; label: string } }
-export function doctorNotice(c: DoctorCheck | undefined, id: string): DoctorNotice | null {
+export function doctorNotice(c: DoctorCheck | undefined, id: string, classSeat = false): DoctorNotice | null {
   if (!c) return null;
+  if (classSeat && c.id === "sdk") return { id, check: c.id, code: c.code, text: DOCTOR_CLASS_SDK_TEXT };
   return { id, check: c.id, code: c.code, text: doctorText(c.code), ...(c.fix ? { fix: { id: c.fix, label: DOCTOR_FIX_LABEL[c.fix] } } : {}) };
 }
 
