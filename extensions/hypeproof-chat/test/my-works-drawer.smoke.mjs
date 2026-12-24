@@ -63,7 +63,7 @@ try {
     await b.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>window.__posted=[];window.acquireVsCodeApi=()=>({postMessage:(m)=>window.__posted.push(m),getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height: 800, dark, forcedColors, appReady: true });
     await send({ type: 'config', config });
     await send({ type: 'history', messages: [] });
-    const narrow = width <= 700;
+    const narrow = width < 900;
     if (narrow) { await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await settle(150); }
 
     // The opener lives in the rail and is a 44px target.
