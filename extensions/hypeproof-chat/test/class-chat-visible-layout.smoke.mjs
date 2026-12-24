@@ -41,6 +41,8 @@ delete lesson.profile.lesson.content.learning;
 assert.ok(withMission.profile.lesson.content.learning, 'the fixture has a mission');
 const { course_id, version, sha256 } = lesson.profile.lesson;
 lesson.studentGoal = { lesson: { course_id, version, sha256 }, activity: lesson.activity?.id ?? null, goal: '환자가 혼자 예약을 마친다', criteria: ['한 명이 해 본다'], revision: 1, status: 'active' };
+// Every class seat draws "AI 안내" in the header once the list was read; it took a row of its own at half width.
+lesson.lessonCapabilityEntry = { id: 'entry', seen: true };
 const friends = ['초코', '나비', '붕붕', '뽀로', '찍찍', '햄찌', '앵무', '도토', '라쿤'].map((guest, i) => ({ id: `w${i}`, guest, emoji: '🐕', chip: guest, aliases: [] }));
 const card = { object_id: 'o1', revision: 1, kind: 'notice', title: '오늘 공지', body: '3시에 다시 모여요', links: [], received_at: 1, is_new: true, withdrawn: false };
 const inbox = { run: 'r', student: 's', generation: 1, ended: false, offline: false, cards: [card], unread: 1 };
@@ -57,7 +59,7 @@ const open = (width, height, dark) => {
 };
 let cases = 0;
 try {
-  for (const dark of [false, true]) for (const [width, height, floor] of [[1200, 733, 240], [1470, 805, 300], [800, 733, 240], [600, 733, 180]]) for (const notice of [false, true]) {
+  for (const dark of [false, true]) for (const [width, height, floor] of [[1200, 733, 240], [1470, 805, 300], [800, 733, 240], [600, 733, 260]]) for (const notice of [false, true]) {
     const tag = `${dark ? 'dark' : 'light'} ${width}x${height}${notice ? ' with a notice above' : ''}`;
     await open(width, height, dark);
     // 600px: a page is open beside the conversation (half of a 1200px window), here with the nine friends of the children's class.

@@ -1128,6 +1128,13 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 @media (min-width: 481px) and (max-width: 699px) {
   .hps-shell[data-class-chat] > .hps-header { flex-wrap: wrap; padding-block: 0; }
   .hps-shell[data-class-chat] > .hps-header > .hps-coach-name { flex: 1 1 0; }
+  /* "AI 안내" takes a row of its own on a narrow header elsewhere (styles.css); here the name, the state and the controls share one. */
+  .hps-shell[data-class-chat] > .hps-header > .hp-capability-reopen { flex: 0 0 auto; }
+  /* The closed goal and the closed settings share one row; opened, each takes the full width again. */
+  .hps-shell[data-class-chat] > .hps-input-area { flex-flow: row wrap; }
+  .hps-shell[data-class-chat] > .hps-input-area > * { flex: 1 1 100%; min-width: 0; }
+  .hps-shell[data-class-chat] > .hps-input-area > .hps-goal-status:not(:has(.hps-goal-expanded)) { flex: 1 1 0; }
+  .hps-shell[data-class-chat] > .hps-input-area > .hps-conversation-settings:not([open]) { flex: 0 0 auto; }
 }
 @media (max-width: 699px) {
   .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) :is(.hp-mission-sentence, .hp-mission-remaining),
