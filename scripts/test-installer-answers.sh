@@ -96,6 +96,8 @@ if ! command -v pwsh >/dev/null 2>&1; then
 else
   {
     extract "$PS" '^function Get-ConfirmAnswer'
+    echo '$script:English = $false'
+    extract "$PS" '^function Select-Text'
     extract "$PS" '^function Confirm-Or'
   } >"$WORK/answers.ps1"
   grep -q '^function Get-ConfirmAnswer' "$WORK/answers.ps1" && grep -q '^function Confirm-Or' "$WORK/answers.ps1" \
@@ -128,7 +130,7 @@ foreach ($line in [System.IO.File]::ReadAllLines($Cases, [System.Text.Encoding]:
     $f = $line -split "`t", 4
     if ($f[0] -eq 'confirm') {
         $script:queue = @($f[3] -split '\|')
-        $got = [string](Confirm-Or 'q' ([bool]::Parse($f[1])))
+        $got = [string](Confirm-Or 'q' 'q' ([bool]::Parse($f[1])))
         if ($got -ne $f[2]) { [Console]::Out.WriteLine("FAIL install.ps1 Confirm-Or default=$($f[1]) <$($f[3])> -> $got (want $($f[2]))"); $fails++ }
     } else {
         $got = Get-ConfirmAnswer $f[1]

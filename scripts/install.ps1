@@ -120,22 +120,31 @@ $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('hps-install-' +
 # ----------------------------------------------------------------------------
 # 1. Logging / progress helpers
 # ----------------------------------------------------------------------------
+# The language of the messages: HPS_LANG=ko|en, else the language of this Windows. English for every other language.
+# Each message is written as '<Korean>' '<English>', side by side.
+$script:English = if ($env:HPS_LANG -in @('ko', 'en')) { $env:HPS_LANG -eq 'en' } else { -not (Get-UICulture).Name.StartsWith('ko') }
+# A text given alone is shown in both languages.
+function Select-Text([string]$ko, [string]$en) {
+    if ($script:English -and $en) { $en } else { $ko }
+}
+
 $script:Step = 0
-function Write-Head([string]$m) {
+function Write-Head([string]$m, [string]$en) {
     $script:Step++
     Write-Host ''
-    Write-Host ("==> [{0}] {1}" -f $script:Step, $m) -ForegroundColor Cyan
+    Write-Host ("==> [{0}] {1}" -f $script:Step, (Select-Text $m $en)) -ForegroundColor Cyan
 }
-function Write-Info([string]$m)  { Write-Host ("    {0}" -f $m) -ForegroundColor Gray }
-function Write-Ok([string]$m)    { Write-Host ("    OK  {0}" -f $m) -ForegroundColor Green }
-function Write-Warn2([string]$m) { Write-Host ("    !!  {0}" -f $m) -ForegroundColor Yellow }
-function Write-Err2([string]$m)  { Write-Host ("    XX  {0}" -f $m) -ForegroundColor Red }
+function Write-Info([string]$m, [string]$en)  { Write-Host ("    {0}" -f (Select-Text $m $en)) -ForegroundColor Gray }
+function Write-Ok([string]$m, [string]$en)    { Write-Host ("    OK  {0}" -f (Select-Text $m $en)) -ForegroundColor Green }
+function Write-Warn2([string]$m, [string]$en) { Write-Host ("    !!  {0}" -f (Select-Text $m $en)) -ForegroundColor Yellow }
+function Write-Err2([string]$m, [string]$en)  { Write-Host ("    XX  {0}" -f (Select-Text $m $en)) -ForegroundColor Red }
 
-function Confirm-Or([string]$prompt, [bool]$default = $true) {
+function Confirm-Or([string]$prompt, [string]$promptEn, [bool]$default = $true) {
     if ($NonInteractive) { return $default }
     $suffix = if ($default) { '(Y/n, 그냥 Enter = 예)' } else { '(y/N, 그냥 Enter = 아니오)' }
+    if ($script:English) { $suffix = if ($default) { '(Y/n, Enter = yes)' } else { '(y/N, Enter = no)' } }
     for ($tries = 1; $tries -le 3; $tries++) {
-        $ans = Read-Host ("    {0} {1}" -f $prompt, $suffix)
+        $ans = Read-Host ("    {0} {1}" -f (Select-Text $prompt $promptEn), $suffix)
         switch (Get-ConfirmAnswer $ans) {
             'empty' { return $default }
             'yes'   { return $true }
@@ -143,10 +152,10 @@ function Confirm-Or([string]$prompt, [bool]$default = $true) {
         }
         # Not understood: ask again, and after three tries take the safe answer (no).
         if ($tries -lt 3) {
-            Write-Host "    '예' 또는 '아니요'로 답해 주세요."
+            Write-Host (Select-Text "    '예' 또는 '아니요'로 답해 주세요." "    Please answer 'yes' or 'no'.")
         }
     }
-    Write-Host "    답을 알아듣지 못해서 '아니요'로 처리합니다."
+    Write-Host (Select-Text "    답을 알아듣지 못해서 '아니요'로 처리합니다." "    That was not a yes or no, so it is taken as 'no'.")
     return $false
 }
 
@@ -712,18 +721,18 @@ function Enter-GitLock {
     $lock = New-Object System.Threading.Mutex($false, ('Global\HypeProof-Studio-git-' + (Get-AccountId)))
     # The other install was closed while it held the lock: it is ours now, and the folder is looked at again anyway.
     try { $mine = $lock.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
-    if (-not $mine) { $lock.Dispose(); throw '다른 설치가 아직 진행 중입니다. 끝난 뒤 다시 실행하세요' }
+    if (-not $mine) { $lock.Dispose(); throw (Select-Text '다른 설치가 아직 진행 중입니다. 끝난 뒤 다시 실행하세요' 'Another installation is still running. Run this again when it is finished') }
     return $lock
 }
 function Install-GitDirect {
     param([string]$min, $receipt)
-    $blocked = 'Git을 지금 실행할 수 없습니다(백신 프로그램이 검사하는 중일 수 있습니다): {0}. 잠시 뒤 다시 실행하세요.'
+    $blocked = Select-Text 'Git을 지금 실행할 수 없습니다(백신 프로그램이 검사하는 중일 수 있습니다): {0}. 잠시 뒤 다시 실행하세요.' 'Git cannot be started right now (an antivirus program may be checking it): {0}. Run this again in a moment.'
     # An older Git on PATH is somebody's choice, and one for all accounts comes before ours: it stays as it is.
     $there = Resolve-ToolCommand 'git'
     if ($there) {
         switch (Get-GitState $there.Source $min) {
             'ok'    { return $true }
-            'old'   { Write-Err2 "Git 버전이 낮습니다($min 이상 필요): $($there.Source). Git을 업데이트하거나 컴퓨터 관리자에게 요청한 뒤 다시 실행하세요." }
+            'old'   { Write-Err2 "Git 버전이 낮습니다($min 이상 필요): $($there.Source). Git을 업데이트하거나 컴퓨터 관리자에게 요청한 뒤 다시 실행하세요." "This Git is too old ($min or newer is needed): $($there.Source). Update Git, or ask whoever looks after this computer, and run this again." }
             default { Write-Err2 ($blocked -f $there.Source) }
         }
         return $false
@@ -734,7 +743,7 @@ function Install-GitDirect {
         $exe = @(Get-GitBashCandidates) | ForEach-Object { $_ -replace '\\bin\\bash\.exe$', '\cmd\git.exe' } | Where-Object { (Get-GitState $_ $min) -eq 'ok' } | Select-Object -First 1
         if (-not $exe) {
             $file = $script:GitDirect[(Get-Arch)]
-            if (-not $file) { throw "이 컴퓨터($(Get-Arch))에 맞는 Git 파일이 없습니다" }
+            if (-not $file) { throw (Select-Text "이 컴퓨터($(Get-Arch))에 맞는 Git 파일이 없습니다" "There is no Git file for this computer ($(Get-Arch))") }
             # Not in HpsHome: school networks copy the roaming folder at every sign-in.
             $base = $env:LOCALAPPDATA.TrimEnd('\') + '\HypeProof-Studio\git'
             $dir = "$base\$($script:GitDirect.version)"
@@ -746,11 +755,11 @@ function Install-GitDirect {
                 $archive = Join-Path $script:TempRoot $file.name
                 Write-Info "Downloading $($file.name) (Git for this account) ..."
                 Invoke-WebRequest -UseBasicParsing -Uri ($script:GitDirect.base + $file.name) -OutFile $archive
-                if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $file.sha256) { throw '내려받은 파일이 원본과 다릅니다. 다시 실행하세요' }
+                if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $file.sha256) { throw (Select-Text '내려받은 파일이 원본과 다릅니다. 다시 실행하세요' 'The downloaded file is not the original. Run this again') }
                 # Two installs at the same time each unpack into their own folder; the first one that is ready stays (Enter-GitLock).
                 $staging = "$base\new-" + [Guid]::NewGuid().ToString('N').Substring(0, 8)
                 $p = Start-Process -FilePath $archive -ArgumentList '-y', "-o`"$staging`"" -Wait -PassThru
-                if ($p.ExitCode -ne 0) { throw "압축을 풀지 못했습니다(코드 $($p.ExitCode))" }
+                if ($p.ExitCode -ne 0) { throw (Select-Text "압축을 풀지 못했습니다(코드 $($p.ExitCode))" "The file could not be unpacked (code $($p.ExitCode))") }
                 $new = Join-Path (Join-Path $staging 'cmd') 'git.exe'
                 if ((Get-GitState $new $min) -ne 'ok') { throw ($blocked -f $new) }
                 Set-Content -LiteralPath (Join-Path $staging '.hps-complete') -Value $script:GitDirect.version
@@ -769,7 +778,7 @@ function Install-GitDirect {
         Add-ToUserPath (Split-Path -Parent $exe) $receipt
         return $true
     } catch {
-        Write-Err2 "Git을 이 계정에 설치하지 못했습니다: $($_.Exception.Message)"
+        Write-Err2 "Git을 이 계정에 설치하지 못했습니다: $($_.Exception.Message)" "Git could not be installed for this account: $($_.Exception.Message)"
         return $false
     } finally {
         if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
@@ -801,7 +810,7 @@ function Ensure-Tool {
     if ($tool.id -eq 'git') {
         $ok = Install-GitDirect $tool.min $receipt
         if ($ok) { $receipt.installed['git'] = Get-ToolVersion $tool }
-        elseif (-not $tool.required) { Write-Info 'Git 없이 계속합니다. 수업에는 필요하지 않습니다.' }
+        elseif (-not $tool.required) { Write-Info 'Git 없이 계속합니다. 수업에는 필요하지 않습니다.' 'Going on without Git. A class does not need it.' }
         return ($ok -or -not $tool.required)
     }
 
@@ -925,7 +934,7 @@ function Ensure-PosixShell {
         return $true
     }
 
-    if ($script:KitDir) { Write-Info 'Git Bash 없이 계속합니다. 수업에는 필요하지 않습니다.'; return $true }
+    if ($script:KitDir) { Write-Info 'Git Bash 없이 계속합니다. 수업에는 필요하지 않습니다.' 'Going on without Git Bash. A class does not need it.'; return $true }
 
     Write-Warn2 'Git Bash not found (Git should have provided it).'
     # WSL fallback - heavier; only if Git Bash truly unavailable.
@@ -934,9 +943,9 @@ function Ensure-PosixShell {
             Write-Ok 'WSL present with a distro - POSIX shell available via wsl.'
             return $true
         }
-        if (Confirm-Or 'Git Bash를 찾지 못했습니다. 대신 WSL에 Ubuntu를 설치할까요?' $false) {
+        if (Confirm-Or 'Git Bash를 찾지 못했습니다. 대신 WSL에 Ubuntu를 설치할까요?' 'Git Bash was not found. Install Ubuntu in WSL instead?' $false) {
             & wsl --install -d Ubuntu 2>&1 | ForEach-Object { Write-Host "      $_" -ForegroundColor DarkGray }
-            Write-Warn2 'WSL/Ubuntu 설치를 마치려면 컴퓨터를 다시 시작해야 할 수 있습니다.'
+            Write-Warn2 'WSL/Ubuntu 설치를 마치려면 컴퓨터를 다시 시작해야 할 수 있습니다.' 'The computer may have to be restarted to finish installing WSL/Ubuntu.'
             return $true
         }
     }
@@ -1295,7 +1304,7 @@ function Seed-Sdk {
 # ----------------------------------------------------------------------------
 function Invoke-Doctor {
     param($manifest, $receipt)
-    Write-Head '마지막 점검 (doctor)'
+    Write-Head '마지막 점검 (doctor)' 'Last check (doctor)'
     Update-ProcessPath
     $fail = @()
     $missingOptional = @()
@@ -1393,21 +1402,21 @@ function Invoke-Doctor {
         # 실패다(#476 — 앱도 SDK 도 없는 기기가 초록을 받았다). 필수는 다 됐다는
         # 것과 전부 깔렸다는 것은 다른 말이고, 화면에서도 달라야 한다.
         if ($missingOptional.Count -gt 0) {
-            Write-Host ('==> 점검(doctor): 필수 항목 통과 (없는 선택 도구: {0})' -f ($missingOptional -join ', ')) -ForegroundColor Green
-            Write-Info '수업 진행에는 문제가 없습니다 - 위 도구는 학생 트랙에서 쓰이지 않습니다.'
-            Write-Info '나중에 필요해지면 이 설치기를 다시 돌리면 됩니다(멱등).'
+            Write-Host ((Select-Text '==> 점검(doctor): 필수 항목 통과 (없는 선택 도구: {0})' '==> Check (doctor): everything required passed (optional tools missing: {0})') -f ($missingOptional -join ', ')) -ForegroundColor Green
+            Write-Info '수업 진행에는 문제가 없습니다 - 위 도구는 학생 트랙에서 쓰이지 않습니다.' 'This is fine for a class: learners do not use the tools above.'
+            Write-Info '나중에 필요해지면 이 설치기를 다시 돌리면 됩니다(멱등).' 'If you need them later, run this installer again.'
         } else {
-            Write-Host '==> 점검(doctor): 모든 항목 통과' -ForegroundColor Green
+            Write-Host (Select-Text '==> 점검(doctor): 모든 항목 통과' '==> Check (doctor): everything passed') -ForegroundColor Green
         }
         return 0
     }
-    Write-Host '==> 점검(doctor): 해결되지 않은 항목이 있습니다' -ForegroundColor Red
+    Write-Host (Select-Text '==> 점검(doctor): 해결되지 않은 항목이 있습니다' '==> Check (doctor): something is still not right') -ForegroundColor Red
     foreach ($f in $fail) { Write-Err2 $f }
     Write-Host ''
-    Write-Host '    해결 방법:' -ForegroundColor Yellow
-    Write-Host '      - 새 터미널을 열어 방금 설치한 도구가 PATH에 잡히게 한 뒤 다시 실행하세요.' -ForegroundColor Yellow
-    Write-Host '      - 이 설치기는 다시 실행해도 안전합니다(끝난 단계는 건너뜁니다): irm .../install.ps1 | iex' -ForegroundColor Yellow
-    Write-Host '      - gh 오류라면 `gh auth login` 을 실행하세요.' -ForegroundColor Yellow
+    Write-Host (Select-Text '    해결 방법:' '    What to do:') -ForegroundColor Yellow
+    Write-Host (Select-Text '      - 새 터미널을 열어 방금 설치한 도구가 PATH에 잡히게 한 뒤 다시 실행하세요.' '      - Open a new terminal, so that the tools just installed are found, and run this again.') -ForegroundColor Yellow
+    Write-Host (Select-Text '      - 이 설치기는 다시 실행해도 안전합니다(끝난 단계는 건너뜁니다): irm .../install.ps1 | iex' '      - Running this installer again is safe (it skips what is done): irm .../install.ps1 | iex') -ForegroundColor Yellow
+    Write-Host (Select-Text '      - gh 오류라면 `gh auth login` 을 실행하세요.' '      - If the error is about gh, run `gh auth login`.') -ForegroundColor Yellow
     return 1
 }
 
@@ -1416,7 +1425,7 @@ function Invoke-Doctor {
 # ----------------------------------------------------------------------------
 function Main {
     Write-Host ''
-    Write-Host 'HypeProof 설치 (Windows, install.ps1)' -ForegroundColor Magenta
+    Write-Host (Select-Text 'HypeProof 설치 (Windows, install.ps1)' 'Installing HypeProof (Windows, install.ps1)') -ForegroundColor Magenta
     Write-Host '=========================================' -ForegroundColor Magenta
 
     $arch = Get-Arch
@@ -1424,7 +1433,7 @@ function Main {
     $receipt.arch = $arch
     $manifest = $EMBEDDED_MANIFEST
 
-    Write-Head '이 컴퓨터 확인'
+    Write-Head '이 컴퓨터 확인' 'Checking this computer'
     Write-Info ("OS   : Windows {0}" -f [Environment]::OSVersion.Version)
     Write-Info ("Arch : {0}" -f $arch)
     Write-Info ("PS   : {0}" -f $PSVersionTable.PSVersion)
@@ -1437,7 +1446,7 @@ function Main {
     if ($script:KitDir) {
         # Class kit: the kit pins the Studio version. The remote manifest is read
         # for nothing else, so it is not fetched (it would need a GitHub login).
-        Write-Head '수업 키트 확인'
+        Write-Head '수업 키트 확인' 'Checking the class kit'
         Use-ClassKit $manifest
         # The coach answers, builds and shows pages without Git (its own programs do not need it); only skills with bash scripts do.
         foreach ($tool in $manifest.tools) { if ($tool.id -eq 'git') { $tool.required = $false } }
@@ -1451,7 +1460,7 @@ function Main {
         return
     }
 
-    Write-Head '설치 도구 준비 (winget)'
+    Write-Head '설치 도구 준비 (winget)' 'Preparing the install tool (winget)'
     $script:HasWinget = Ensure-Winget
     if (-not $script:HasWinget) {
         # winget only brings missing tools. A computer that has every required one can go on.
@@ -1459,31 +1468,31 @@ function Main {
         $git = $manifest.tools | Where-Object { $_.id -eq 'git' } | Select-Object -First 1
         if ($missing -contains 'git' -and (Install-GitDirect $git.min $receipt)) { $missing = @(Get-MissingRequiredTools $manifest) }
         if ($missing.Count) {
-            Write-Err2 ("winget 없이는 계속할 수 없습니다. 없는 도구: {0}" -f ($missing -join ', '))
+            Write-Err2 ((Select-Text 'winget 없이는 계속할 수 없습니다. 없는 도구: {0}' 'This cannot go on without winget. Missing tools: {0}') -f ($missing -join ', '))
             $script:ExitCode = 2
             return
         }
-        Write-Warn2 '꼭 필요한 도구는 이미 있어서 winget 없이 계속합니다.'
+        Write-Warn2 '꼭 필요한 도구는 이미 있어서 winget 없이 계속합니다.' 'The tools that are needed are already here, so this goes on without winget.'
     }
 
-    Write-Head '필요한 도구 확인과 설치'
+    Write-Head '필요한 도구 확인과 설치' 'Checking and installing the tools it needs'
     $anyRequiredFailed = $false
     foreach ($tool in $manifest.tools) {
         $ok = Ensure-Tool $tool $receipt
         if (-not $ok -and $tool.required) { $anyRequiredFailed = $true }
     }
 
-    Write-Head '명령 실행 환경 준비 (Git Bash)'
+    Write-Head '명령 실행 환경 준비 (Git Bash)' 'Preparing the command shell (Git Bash)'
     Ensure-PosixShell $receipt | Out-Null
 
-    Write-Head 'git 설정 (줄바꿈, 긴 경로)'
+    Write-Head 'git 설정 (줄바꿈, 긴 경로)' 'Setting up git (line endings, long paths)'
     Configure-Git
 
     if ($SkipStudio) {
-        Write-Head 'HypeProof Studio 앱 설치'
+        Write-Head 'HypeProof Studio 앱 설치' 'Installing the HypeProof Studio app'
         Write-Warn2 'HPS_SKIP_STUDIO=1 - skipping the Studio app install (deps only)'
     } else {
-        Write-Head 'HypeProof Studio 앱 설치'
+        Write-Head 'HypeProof Studio 앱 설치' 'Installing the HypeProof Studio app'
         try { Install-Studio $manifest $receipt | Out-Null }
         catch { Write-Err2 "Studio install error: $($_.Exception.Message)" }
     }
@@ -1498,7 +1507,7 @@ function Main {
     # participants were missing. Seed-Sdk is idempotent - an already-seeded
     # machine short-circuits on the trusted marker, so re-running stays cheap
     # and safe, which is what the skill promises participants.
-    Write-Head '코치 도구(SDK) 준비'
+    Write-Head '코치 도구(SDK) 준비' "Preparing the coach's tools (SDK)"
     try { Seed-Sdk $manifest $receipt | Out-Null }
     catch { Write-Err2 "SDK seed error: $($_.Exception.Message)" }
 
@@ -1510,9 +1519,9 @@ function Main {
 
     Write-Host ''
     if ($script:ExitCode -eq 0) {
-        Write-Host 'HypeProof 준비가 끝났습니다. 시작 메뉴에서 "HypeProof Studio"를 여세요.' -ForegroundColor Green
+        Write-Host (Select-Text 'HypeProof 준비가 끝났습니다. 시작 메뉴에서 "HypeProof Studio"를 여세요.' 'HypeProof is ready. Open "HypeProof Studio" from the Start menu.') -ForegroundColor Green
     } else {
-        Write-Host '설치가 끝나지 않았습니다. 위 점검 결과를 확인하고 새 터미널을 열어 다시 실행하세요.' -ForegroundColor Red
+        Write-Host (Select-Text '설치가 끝나지 않았습니다. 위 점검 결과를 확인하고 새 터미널을 열어 다시 실행하세요.' 'The installation is not finished. Read the check above, open a new terminal and run this again.') -ForegroundColor Red
     }
 }
 

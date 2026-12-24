@@ -100,12 +100,27 @@ else
   C_RESET=""; C_BOLD=""; C_GREEN=""; C_YELLOW=""; C_RED=""; C_BLUE=""
 fi
 
+# The language of the messages: HPS_LANG=ko|en, else the language of the computer. English for every other language,
+# Korean where the computer does not say. Each message is written as "<Korean>" "<English>", side by side.
+ui_lang() {
+  case "${HPS_LANG:-}" in ko|en) printf '%s' "$HPS_LANG"; return 0 ;; esac
+  if [ "$(uname -s)" = "Darwin" ]; then
+    _lang="$(defaults read -g AppleLanguages 2>/dev/null | sed -n '2s/[^A-Za-z-]//gp')" || _lang=""
+  else
+    _lang="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+  fi
+  case "$_lang" in ''|C|C.*|POSIX|ko*) printf ko ;; *) printf en ;; esac
+}
+UI_LANG="$(ui_lang)"
+# msg "<Korean>" ["<English>"]: the one for this computer. A text given alone is shown in both languages.
+msg()   { if [ "$UI_LANG" = "en" ] && [ "$#" -ge 2 ]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
 STEP_N=0
-step()  { STEP_N=$((STEP_N + 1)); printf '%s\n' "${C_BOLD}${C_BLUE}==> [${STEP_N}] $*${C_RESET}"; }
-info()  { printf '    %s\n' "$*"; }
-ok()    { printf '    %s%s%s\n' "${C_GREEN}" "✓ $*" "${C_RESET}"; }
-warn()  { printf '    %s%s%s\n' "${C_YELLOW}" "! $*" "${C_RESET}"; }
-die()   { printf '%s\n' "${C_RED}${C_BOLD}✗ $*${C_RESET}" >&2; exit 1; }
+step()  { STEP_N=$((STEP_N + 1)); printf '%s\n' "${C_BOLD}${C_BLUE}==> [${STEP_N}] $(msg "$@")${C_RESET}"; }
+info()  { printf '    %s\n' "$(msg "$@")"; }
+ok()    { printf '    %s%s%s\n' "${C_GREEN}" "✓ $(msg "$@")" "${C_RESET}"; }
+warn()  { printf '    %s%s%s\n' "${C_YELLOW}" "! $(msg "$@")" "${C_RESET}"; }
+die()   { printf '%s\n' "${C_RED}${C_BOLD}✗ $(msg "$@")${C_RESET}" >&2; exit 1; }
 
 # ----------------------------------------------------------------------------- #
 # 2. Flags / interactivity
@@ -186,11 +201,11 @@ if [ -z "${HPS_REEXEC:-}" ] && _hps_is_piped; then
   HPS_REEXEC=1 exec bash "$_self" "$@"
 fi
 
-confirm() {  # confirm "question" -> 0 yes / 1 no; auto-yes when noninteractive
+confirm() {  # confirm "<Korean>" "<English>" -> 0 yes / 1 no; auto-yes when noninteractive
   [ "$NONINTERACTIVE" = "1" ] && return 0
   _tries=0
   while :; do
-    printf '%s (Y/n, 그냥 Enter = 예) ' "$1"
+    if [ "$UI_LANG" != "en" ]; then printf '%s (Y/n, 그냥 Enter = 예) ' "$1"; else printf '%s (Y/n, Enter = yes) ' "$(msg "$@")"; fi
     read -r _ans </dev/tty 2>/dev/null || return 0
     case "$(confirm_answer "$_ans")" in
       yes|empty) return 0 ;;
@@ -200,10 +215,10 @@ confirm() {  # confirm "question" -> 0 yes / 1 no; auto-yes when noninteractive
     # because "yes" here installs software and may ask for a password.
     _tries=$((_tries + 1))
     if [ "$_tries" -ge 3 ]; then
-      printf '%s\n' "답을 알아듣지 못해서 '아니요'로 처리합니다."
+      printf '%s\n' "$(msg "답을 알아듣지 못해서 '아니요'로 처리합니다." "That was not a yes or no, so it is taken as 'no'.")"
       return 1
     fi
-    printf '%s\n' "'예' 또는 '아니요'로 답해 주세요. (Enter만 누르면 '예')"
+    printf '%s\n' "$(msg "'예' 또는 '아니요'로 답해 주세요. (Enter만 누르면 '예')" "Please answer 'yes' or 'no'. (Enter alone means 'yes'.)")"
   done
 }
 
@@ -261,7 +276,7 @@ kit_asset_name() {
 # Verify the whole kit before anything is installed, then pin the Studio version
 # it holds. A damaged kit should stop here, not after ten minutes of Homebrew.
 kit_preflight() {
-  step "설치 파일 확인"
+  step "설치 파일 확인" "Checking the install files"
   [ -f "${KIT_DIR}/${KIT_SUMS_NAME}" ] \
     || die "class kit: ${KIT_SUMS_NAME} not found in ${KIT_DIR} — this folder is not a class kit"
   _kit_names="$(awk '{ sub(/\r$/, "") } NF == 0 { next }
@@ -278,15 +293,15 @@ kit_preflight() {
     || die "class kit: ${KIT_INFO_NAME} has no usable studio_version"
   # The kit holds exactly one Studio version, so it decides (HPS_STUDIO_VERSION is ignored).
   STUDIO_VERSION="$_kit_version"
-  ok "설치 파일 ${_kit_count}개 확인 완료 (Studio ${STUDIO_VERSION})"
+  ok "설치 파일 ${_kit_count}개 확인 완료 (Studio ${STUDIO_VERSION})" "${_kit_count} install files checked (Studio ${STUDIO_VERSION})"
 }
 
 # ----------------------------------------------------------------------------- #
 # 3. Detect OS / arch / shell
 # ----------------------------------------------------------------------------- #
-printf '%s\n' "${C_BOLD}HypeProof Studio 설치${C_RESET}"
-[ "$NONINTERACTIVE" = "1" ] && info "(질문 없이 자동으로 진행합니다)"
-step "이 컴퓨터 확인"
+printf '%s\n' "${C_BOLD}$(msg 'HypeProof Studio 설치' 'Installing HypeProof Studio')${C_RESET}"
+[ "$NONINTERACTIVE" = "1" ] && info "(질문 없이 자동으로 진행합니다)" "(Running without questions)"
+step "이 컴퓨터 확인" "Checking this computer"
 UNAME_S="$(uname -s)"; UNAME_M="$(uname -m)"
 case "$UNAME_S" in
   Darwin) OS="darwin" ;;
@@ -354,8 +369,8 @@ if [ "$OS" = "linux" ]; then
   STUDIO_SUPPORT="${XDG_DATA_HOME:-$HOME/.local/share}/HypeProof-Studio"
 fi
 
-ok "운영체제 ${OS}, 칩 ${ARCH}"
-ok "로그인 셸 ${LOGIN_SHELL} (PATH 설정 파일: ${RC_FILE})"
+ok "운영체제 ${OS}, 칩 ${ARCH}" "System ${OS}, chip ${ARCH}"
+ok "로그인 셸 ${LOGIN_SHELL} (PATH 설정 파일: ${RC_FILE})" "Login shell ${LOGIN_SHELL} (PATH settings file: ${RC_FILE})"
 
 # ----------------------------------------------------------------------------- #
 # 4. Receipt (idempotency ledger)
@@ -389,7 +404,7 @@ ensure_path_entry() {  # ensure_path_entry <dir>
   } >> "$RC_FILE"
   receipt_note "path_edit" "$_dir"
   PATH_RC_CHANGED=1
-  info "PATH: ${RC_FILE} 에 ${_dir} 추가"
+  info "PATH: ${RC_FILE} 에 ${_dir} 추가" "PATH: added ${_dir} to ${RC_FILE}"
 }
 
 # ----------------------------------------------------------------------------- #
@@ -412,10 +427,10 @@ resolve_brew() {
 BREW_SUDO_KEEPALIVE=""
 brew_sudo_begin() {
   sudo -n true 2>/dev/null && return 0
-  printf '\n    Homebrew를 설치하려면 이 Mac의 로그인 암호가 한 번 필요합니다.\n'
-  printf '    암호를 입력해도 화면에는 아무것도 표시되지 않습니다. 다 입력하고 Enter를 누르세요.\n\n'
-  sudo -v -p '    Mac 암호: ' </dev/tty \
-    || die "Mac 암호를 확인하지 못했습니다. 암호를 다시 확인하고 설치를 다시 실행하세요. 이 Mac의 관리자 계정이 아니라면 관리자 계정으로 실행해야 합니다."
+  printf '\n    %s\n' "$(msg 'Homebrew를 설치하려면 이 Mac의 로그인 암호가 한 번 필요합니다.' 'To install Homebrew, the login password of this Mac is needed once.')"
+  printf '    %s\n\n' "$(msg '암호를 입력해도 화면에는 아무것도 표시되지 않습니다. 다 입력하고 Enter를 누르세요.' 'Nothing appears on the screen while you type it. Type it to the end and press Enter.')"
+  sudo -v -p "    $(msg 'Mac 암호: ' 'Mac password: ')" </dev/tty \
+    || die "Mac 암호를 확인하지 못했습니다. 암호를 다시 확인하고 설치를 다시 실행하세요. 이 Mac의 관리자 계정이 아니라면 관리자 계정으로 실행해야 합니다." "The Mac password could not be confirmed. Check it and run the installer again. If this is not an administrator account of this Mac, use one that is."
   ( while kill -0 "$$" 2>/dev/null; do sudo -n true 2>/dev/null || true; sleep 50; done ) &
   BREW_SUDO_KEEPALIVE=$!
 }
@@ -428,10 +443,10 @@ brew_sudo_end() {
 }
 
 ensure_brew() {
-  step "설치 도구 준비 (Homebrew)"
-  if resolve_brew; then ok "Homebrew 있음: $BREW"; return 0; fi
+  step "설치 도구 준비 (Homebrew)" "Preparing the install tool (Homebrew)"
+  if resolve_brew; then ok "Homebrew 있음: $BREW" "Homebrew found: $BREW"; return 0; fi
   if [ "$OS" = "darwin" ]; then
-    if confirm "이 Mac에 Homebrew가 없습니다. 지금 설치할까요? (Xcode 명령줄 도구도 함께 설치됩니다)"; then
+    if confirm "이 Mac에 Homebrew가 없습니다. 지금 설치할까요? (Xcode 명령줄 도구도 함께 설치됩니다)" "This Mac does not have Homebrew. Install it now? (The Xcode command line tools are installed with it.)"; then
       NONINTERACTIVE_BREW=""
       [ "$NONINTERACTIVE" = "1" ] && NONINTERACTIVE_BREW="NONINTERACTIVE=1"
       [ "$NONINTERACTIVE" = "1" ] || brew_sudo_begin
@@ -441,13 +456,13 @@ ensure_brew() {
       env $NONINTERACTIVE_BREW /bin/bash -c \
         "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)" \
         </dev/null \
-        || { brew_sudo_end; die "Homebrew를 설치하지 못했습니다. 설치를 다시 실행하거나 https://brew.sh 를 확인하세요."; }
+        || { brew_sudo_end; die "Homebrew를 설치하지 못했습니다. 설치를 다시 실행하거나 https://brew.sh 를 확인하세요." "Homebrew could not be installed. Run the installer again or see https://brew.sh"; }
       brew_sudo_end
-      resolve_brew || die "Homebrew는 설치됐지만 'brew'를 아직 찾지 못했습니다. 새 터미널을 열고 설치를 다시 실행하세요."
+      resolve_brew || die "Homebrew는 설치됐지만 'brew'를 아직 찾지 못했습니다. 새 터미널을 열고 설치를 다시 실행하세요." "Homebrew is installed, but 'brew' cannot be found yet. Open a new terminal and run the installer again."
       ensure_path_entry "$(dirname "$BREW")"
-      ok "Homebrew 설치 완료: $BREW"
+      ok "Homebrew 설치 완료: $BREW" "Homebrew installed: $BREW"
     else
-      warn "Homebrew 없이 계속합니다. 가능한 도구는 직접 내려받습니다."
+      warn "Homebrew 없이 계속합니다. 가능한 도구는 직접 내려받습니다." "Going on without Homebrew. Tools are downloaded directly where possible."
     fi
   else
     # Linux: prefer an already-present native manager; brew optional.
@@ -587,16 +602,16 @@ install_one_dep() {  # install_one_dep <id>
     fi
     # 있지만 manifest 최소 버전 미만 — 설치를 계속 진행해 브루 패키지를 올린다.
     # (예: stock macOS 의 python3 3.9.6 vs min 3.11 → python@3.11 설치)
-    info "${_id}: $(dep_version_of "$_id") < 최소 $(dep_min_version "$_id") — 설치를 진행합니다…"
+    info "${_id}: $(dep_version_of "$_id") < 최소 $(dep_min_version "$_id") — 설치를 진행합니다…" "${_id}: $(dep_version_of "$_id") is older than $(dep_min_version "$_id"), installing a newer one…"
   fi
 
   # mac /bin/bash 3.2 & system curl satisfy the manifest even if not on PATH as such.
   if dep_preinstalled_ok "$_id" && [ "$OS" = "darwin" ] && [ -x "/bin/$_id" ]; then
-    ok "${_id}: 시스템 /bin/${_id} 사용"
+    ok "${_id}: 시스템 /bin/${_id} 사용" "${_id}: using the system's /bin/${_id}"
     return 0
   fi
 
-  info "${_id}: 없음 — 설치합니다…"
+  info "${_id}: 없음 — 설치합니다…" "${_id}: missing, installing…"
   if resolve_brew; then
     if "$BREW" install "$(dep_brew_pkg "$_id")"; then
       # keg-only formulae (node@22, python@3.11) need their opt/bin on PATH
@@ -607,7 +622,7 @@ install_one_dep() {  # install_one_dep <id>
                 [ -d "$_pp" ] && ensure_path_entry "$_pp" ;;
       esac
       receipt_note "installed" "$_id"
-      ok "${_id}: 설치 완료 (Homebrew)"
+      ok "${_id}: 설치 완료 (Homebrew)" "${_id}: installed (Homebrew)"
       return 0
     fi
     warn "${_id}: brew install failed — trying direct fallback"
@@ -624,7 +639,7 @@ install_one_dep() {  # install_one_dep <id>
   # Last-resort per-tool fallbacks.
   case "$_id" in
     node)
-      if confirm "Node 22를 공식 nvm 방식으로 설치할까요?"; then
+      if confirm "Node 22를 공식 nvm 방식으로 설치할까요?" "Install Node 22 the official way, with nvm?"; then
         curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash || true
         # shellcheck disable=SC1090
         export NVM_DIR="${HOME}/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"
@@ -633,11 +648,11 @@ install_one_dep() {  # install_one_dep <id>
       fi ;;
   esac
 
-  die "${_id}: 설치하지 못했습니다 (brew, 기본 패키지 관리자, 대체 경로 모두 실패). 직접 설치한 뒤 설치를 다시 실행하세요."
+  die "${_id}: 설치하지 못했습니다 (brew, 기본 패키지 관리자, 대체 경로 모두 실패). 직접 설치한 뒤 설치를 다시 실행하세요." "${_id}: could not be installed (Homebrew, the system's package manager and the fallback all failed). Install it yourself, then run the installer again."
 }
 
 check_deps() {
-  step "필요한 도구 확인과 설치"
+  step "필요한 도구 확인과 설치" "Checking and installing the tools it needs"
   for _id in $DEP_IDS; do
     install_one_dep "$_id"
   done
@@ -696,7 +711,7 @@ install_studio_mac() (
       # An exit/signal between the two renames must not delete the sole old app.
       if [ ! -e "$STUDIO_APP" ] && mv "$_stage/previous.app" "$STUDIO_APP"; then :
       else
-        printf '이전 앱 보존 위치: %s/previous.app\n' "$_stage" >&2
+        printf '%s: %s/previous.app\n' "$(msg '이전 앱 보존 위치' 'The previous app is kept here')" "$_stage" >&2
         return 0
       fi
     fi
@@ -713,15 +728,15 @@ install_studio_mac() (
     # broken release rather than an unsupported machine. Mirrors the early
     # guard install-mac.sh already carries (#362). Turn this back into the
     # x64 glob once a matching asset ships.
-    darwin-x64)   die "Intel Mac(x86_64)는 현재 지원되지 않습니다 — HypeProof Studio는 Apple Silicon(arm64) 전용 빌드만 제공합니다. (Intel 지원 여부는 논의 중: hypeproof/hypeproof-studio#331)" ;;
+    darwin-x64)   die "Intel Mac(x86_64)는 현재 지원되지 않습니다 — HypeProof Studio는 Apple Silicon(arm64) 전용 빌드만 제공합니다. (Intel 지원 여부는 논의 중: hypeproof/hypeproof-studio#331)" "Intel Macs (x86_64) are not supported at the moment. HypeProof Studio is built for Apple silicon (arm64) only. (Intel support is under discussion: hypeproof/hypeproof-studio#331)" ;;
   esac
   if [ -d "$STUDIO_APP" ]; then
     # A version match alone must not accept a legacy ad-hoc installation.
     _cur="$(defaults read "${STUDIO_APP}/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "?")"
     if [ "$_cur" = "$STUDIO_VERSION" ] && verify_signed_studio_mac "$STUDIO_APP"; then
-      ok "Studio ${STUDIO_VERSION} 이 이미 설치되어 있습니다"; return 0
+      ok "Studio ${STUDIO_VERSION} 이 이미 설치되어 있습니다" "Studio ${STUDIO_VERSION} is already installed"; return 0
     fi
-    info "Studio ${_cur} → ${STUDIO_VERSION} 업데이트"
+    info "Studio ${_cur} → ${STUDIO_VERSION} 업데이트" "Updating Studio ${_cur} → ${STUDIO_VERSION}"
   fi
   if [ -n "$KIT_DIR" ]; then
     # Class kit: the archive is already in the kit folder. Check it against the
@@ -730,7 +745,7 @@ install_studio_mac() (
     [ -n "$_asset" ] || die "No Studio archive matching '${_glob}' in the class kit (it was built without ${PLATFORM})"
     kit_verify "$_asset"
     _tmp="$(mktemp -d)"; _zip="${KIT_DIR}/${_asset}"
-    info "확인된 설치 파일을 사용합니다…"
+    info "확인된 설치 파일을 사용합니다…" "Using the checked install file…"
   else
     _url="$(gh_asset_url "$_glob")"
     [ -n "$_url" ] || die "No Studio asset matching '${_glob}' in ${STUDIO_RELEASES_REPO} v${STUDIO_VERSION} (fail-closed: ${PLATFORM} build may not exist yet)"
@@ -743,33 +758,33 @@ install_studio_mac() (
     _actual="$(shasum -a 256 "$_zip" | awk '{print $1}')"
     [ "$_actual" = "${_digest#sha256:}" ] || die "Release SHA-256 mismatch"
   fi
-  info "${APPS_DIR} 에 압축을 푸는 중…"
+  info "${APPS_DIR} 에 압축을 푸는 중…" "Unpacking into ${APPS_DIR}…"
   ( cd "$_tmp" && unzip -q -o "$_zip" ) || die "unzip failed"
   _app="$(cd "$_tmp" && find . -maxdepth 2 -name '*.app' -type d | head -n1)"
   [ -n "$_app" ] || die "no .app found in downloaded archive"
   _app="${_tmp}/${_app#./}"
-  verify_signed_studio_mac "$_app" || die "공식 서명과 Apple 공증을 확인하지 못했습니다. 기존 앱은 변경하지 않았습니다."
+  verify_signed_studio_mac "$_app" || die "공식 서명과 Apple 공증을 확인하지 못했습니다. 기존 앱은 변경하지 않았습니다." "The official signature and Apple's notarization could not be confirmed. The app you already have was not changed."
   # Stage on the destination volume; keep the existing app until both checks pass.
-  _stage="$(mktemp -d "${APPS_DIR}/.hps-install.XXXXXX")" || die "앱 설치 준비에 실패했습니다."
+  _stage="$(mktemp -d "${APPS_DIR}/.hps-install.XXXXXX")" || die "앱 설치 준비에 실패했습니다." "The app installation could not be prepared."
   _next="${_stage}/HypeProof Studio.app"; _old="${_stage}/previous.app"
   if ! cp -R "$_app" "$_next" 2>/dev/null; then
     rm -rf "$_next"
-    ditto "$_app" "$_next" || die "앱 복사에 실패했습니다. 기존 앱은 변경하지 않았습니다."
+    ditto "$_app" "$_next" || die "앱 복사에 실패했습니다. 기존 앱은 변경하지 않았습니다." "The app could not be copied. The app you already have was not changed."
   fi
-  verify_signed_studio_mac "$_next" || die "복사된 앱의 보안 검증에 실패했습니다. 기존 앱은 변경하지 않았습니다."
+  verify_signed_studio_mac "$_next" || die "복사된 앱의 보안 검증에 실패했습니다. 기존 앱은 변경하지 않았습니다." "The copied app did not pass the security check. The app you already have was not changed."
   if [ -e "$STUDIO_APP" ]; then
-    mv "$STUDIO_APP" "$_old" || die "기존 앱을 보관하지 못했습니다. 설치를 중단합니다."
+    mv "$STUDIO_APP" "$_old" || die "기존 앱을 보관하지 못했습니다. 설치를 중단합니다." "The app you already have could not be set aside. The installation stops here."
   fi
   if ! mv "$_next" "$STUDIO_APP"; then
     if [ -e "$_old" ] && ! mv "$_old" "$STUDIO_APP"; then
       _backup="$_old"; _stage=""
-      die "이전 앱을 복원하지 못했습니다. 보존 위치: $_backup"
+      die "이전 앱을 복원하지 못했습니다. 보존 위치: $_backup" "The previous app could not be put back. It is kept here: $_backup"
     fi
-    die "앱을 설치하지 못했습니다. 이전 설치를 복원했습니다."
+    die "앱을 설치하지 못했습니다. 이전 설치를 복원했습니다." "The app could not be installed. The previous installation was put back."
   fi
   _installed=1
   receipt_note "studio" "$STUDIO_VERSION"
-  ok "Studio ${STUDIO_VERSION} 설치 완료 (${APPS_DIR})"
+  ok "Studio ${STUDIO_VERSION} 설치 완료 (${APPS_DIR})" "Studio ${STUDIO_VERSION} installed (${APPS_DIR})"
 )
 
 # Resolve the canonical seed script: prefer a local sibling (repo checkout or a
@@ -813,13 +828,13 @@ seed_sdk() {
   # package, pinned version 0.3.207, sha512 table, seeded location, and the
   # runtime-trusted marker). An earlier inline copy here drifted (wrong package/
   # version, a marker schema + linux path the Studio runtime would not trust).
-  step "코치 도구(SDK) 준비"
+  step "코치 도구(SDK) 준비" "Preparing the coach's tools (SDK)"
   # Class kit: a damaged seeder stops the install here. Verified in this shell,
   # because a die inside the command substitution below would only be a warning.
   [ -z "$KIT_DIR" ] || kit_verify "$SEED_SCRIPT_NAME"
   _seed="$(resolve_seed_script)" || {
     SDK_SEED_STAGE="unavailable"
-    warn "${SEED_SCRIPT_NAME} 를 받지 못했습니다 (로컬 또는 ${RAW_BASE}). $(sdk_seed_consequence)"
+    warn "${SEED_SCRIPT_NAME} 를 받지 못했습니다 (로컬 또는 ${RAW_BASE}). $(sdk_seed_consequence)" "${SEED_SCRIPT_NAME} could not be fetched (locally or from ${RAW_BASE}). $(sdk_seed_consequence)"
     return 0
   }
   # Seed the SDK version the installed app loads, not the seeder's own pin: the
@@ -828,9 +843,9 @@ seed_sdk() {
   # binary of another version is never found). The seeder takes a non-pinned
   # version's integrity from the npm registry.
   _sdk_version="${HPS_SDK_VERSION:-$(app_sdk_version)}"
-  [ -n "$_sdk_version" ] && info "설치된 앱이 쓰는 SDK 버전: ${_sdk_version}"
+  [ -n "$_sdk_version" ] && info "설치된 앱이 쓰는 SDK 버전: ${_sdk_version}" "SDK version used by the installed app: ${_sdk_version}"
   # Pass --platform on Linux where auto-detect may need help; darwin auto-detects.
-  if bash "$_seed" ${_sdk_version:+--version "$_sdk_version"}; then
+  if HPS_LANG="$UI_LANG" bash "$_seed" ${_sdk_version:+--version "$_sdk_version"}; then
     # Record the version the seeder actually wrote (from its verified marker).
     _mk="$(find "${STUDIO_SUPPORT%/*}/HypeProof-Studio/sdk" \
              "${XDG_CONFIG_HOME:-$HOME/.config}/HypeProof-Studio/sdk" \
@@ -839,11 +854,11 @@ seed_sdk() {
       _rv="$(grep -o '"sdkVersion": *"[^"]*"' "$_mk" 2>/dev/null | head -n1 | sed 's/.*"sdkVersion": *"\([^"]*\)".*/\1/')"
       [ -n "$_rv" ] && receipt_note "sdk" "$_rv"
     fi
-    ok "SDK 준비 완료"
+    ok "SDK 준비 완료" "SDK ready"
   else
     SDK_SEED_RC=$?
     SDK_SEED_STAGE="failed"
-    warn "${SEED_SCRIPT_NAME} 실행이 실패했습니다 (종료 코드 ${SDK_SEED_RC}). $(sdk_seed_consequence)"
+    warn "${SEED_SCRIPT_NAME} 실행이 실패했습니다 (종료 코드 ${SDK_SEED_RC}). $(sdk_seed_consequence)" "${SEED_SCRIPT_NAME} failed (exit code ${SDK_SEED_RC}). $(sdk_seed_consequence)"
   fi
 }
 
@@ -853,9 +868,10 @@ seed_sdk() {
 # warning with a re-run hint and must not promise a stop the doctor never makes.
 sdk_seed_consequence() {
   if [ "$OS" = "darwin" ]; then
-    printf '%s\n' '마지막 점검에서 설치가 멈춥니다.'
+    msg '마지막 점검에서 설치가 멈춥니다.' 'The last check will stop the installation.'
   else
-    printf '%s\n' '이 컴퓨터에는 Studio 앱을 설치하지 않으므로 설치는 계속됩니다. SDK가 필요하면 인터넷(registry.npmjs.org) 연결을 확인한 뒤 설치를 다시 실행하세요.'
+    msg '이 컴퓨터에는 Studio 앱을 설치하지 않으므로 설치는 계속됩니다. SDK가 필요하면 인터넷(registry.npmjs.org) 연결을 확인한 뒤 설치를 다시 실행하세요.' \
+      'The Studio app is not installed on this computer, so the installation goes on. If you need the SDK, check the internet connection (registry.npmjs.org) and run the installer again.'
   fi
 }
 
@@ -863,9 +879,9 @@ sdk_seed_consequence() {
 # language. Reads SDK_SEED_STAGE / SDK_SEED_RC set by seed_sdk.
 sdk_seed_stage_label() {
   case "$SDK_SEED_STAGE" in
-    unavailable) printf '시드 스크립트 받기 (%s)\n' "$SEED_SCRIPT_NAME" ;;
-    failed)      printf '시드 스크립트 실행 (%s, 종료 코드 %s)\n' "$SEED_SCRIPT_NAME" "${SDK_SEED_RC:-?}" ;;
-    *)           printf '검증 표시 확인 (claude.verified.json 없음)\n' ;;
+    unavailable) msg "시드 스크립트 받기 (${SEED_SCRIPT_NAME})" "fetching the seed script (${SEED_SCRIPT_NAME})" ;;
+    failed)      msg "시드 스크립트 실행 (${SEED_SCRIPT_NAME}, 종료 코드 ${SDK_SEED_RC:-?})" "running the seed script (${SEED_SCRIPT_NAME}, exit code ${SDK_SEED_RC:-?})" ;;
+    *)           msg '검증 표시 확인 (claude.verified.json 없음)' 'looking for the proof of the check (claude.verified.json is missing)' ;;
   esac
 }
 
@@ -883,7 +899,7 @@ sdk_seed_recovery_cmd() {
 install_studio() {
   [ "${HPS_SKIP_STUDIO:-0}" = "1" ] && { warn "HPS_SKIP_STUDIO=1 — skipping Studio app + SDK seed"; return 0; }
   resolve_studio_version
-  step "HypeProof Studio ${STUDIO_VERSION} 설치"
+  step "HypeProof Studio ${STUDIO_VERSION} 설치" "Installing HypeProof Studio ${STUDIO_VERSION}"
   if [ "$OS" = "darwin" ]; then
     install_studio_mac
     seed_sdk
@@ -898,7 +914,7 @@ install_studio() {
 # 8. `hps doctor` — fail-closed re-verify of the SAME manifest
 # ----------------------------------------------------------------------------- #
 doctor() {
-  step "마지막 점검 (doctor)"
+  step "마지막 점검 (doctor)" "Last check (doctor)"
   _fail=0
   for _id in $DEP_IDS; do
     _bin="$(dep_binary "$_id")"
@@ -908,11 +924,11 @@ doctor() {
         ok "${_id}: ${_ver:-present}"
       else
         # fail-closed — 헤더가 약속한 "re-verifies the SAME manifest" 를 실제로 지킨다.
-        warn "${_id}: ${_ver:-present} — manifest 최소 $(dep_min_version "$_id") 미만. 'brew install $(dep_brew_pkg "$_id")' 후 새 터미널에서 재시도"
+        warn "${_id}: ${_ver:-present} — manifest 최소 $(dep_min_version "$_id") 미만. 'brew install $(dep_brew_pkg "$_id")' 후 새 터미널에서 재시도" "${_id}: ${_ver:-present} is older than the required $(dep_min_version "$_id"). Run 'brew install $(dep_brew_pkg "$_id")', then try again in a new terminal"
         _fail=1
       fi
     else
-      warn "${_id}: 없습니다 — 설치를 다시 실행하거나 'brew install $(dep_brew_pkg "$_id")' 를 실행하세요"
+      warn "${_id}: 없습니다 — 설치를 다시 실행하거나 'brew install $(dep_brew_pkg "$_id")' 를 실행하세요" "${_id}: missing. Run the installer again, or run 'brew install $(dep_brew_pkg "$_id")'"
       _fail=1
     fi
   done
@@ -924,28 +940,28 @@ doctor() {
   fi
 
   if [ "${HPS_SKIP_STUDIO:-0}" != "1" ] && [ "$OS" = "darwin" ]; then
-    if [ -d "$STUDIO_APP" ]; then ok "Studio: 설치됨"; else warn "Studio: 찾지 못했습니다 — 설치를 다시 실행하세요"; _fail=1; fi
+    if [ -d "$STUDIO_APP" ]; then ok "Studio: 설치됨" "Studio: installed"; else warn "Studio: 찾지 못했습니다 — 설치를 다시 실행하세요" "Studio: not found. Run the installer again"; _fail=1; fi
     # Canonical marker written by seed-sdk-binary.sh is <version>/claude.verified.json
     # (darwin under Application Support, linux under XDG_CONFIG_HOME).
     if ls "${STUDIO_SUPPORT}/sdk"/*/claude.verified.json >/dev/null 2>&1 \
        || ls "${XDG_CONFIG_HOME:-$HOME/.config}/HypeProof-Studio/sdk"/*/claude.verified.json >/dev/null 2>&1; then
-      ok "SDK: 준비·확인됨"
+      ok "SDK: 준비·확인됨" "SDK: ready and checked"
     else
       # Fail closed, like install.ps1's doctor. Studio has no in-app fetch for the
       # native binary, so the old warning that promised a repair on first launch
       # let the install report success and left the coach without its tools.
-      warn "SDK: 설치되지 않았습니다 — 멈춘 단계: $(sdk_seed_stage_label)"
-      warn "  이대로는 Studio 코치가 작업 도구를 쓸 수 없습니다. Studio는 이 파일을 스스로 받지 않습니다."
-      warn "  복구: 인터넷(registry.npmjs.org) 연결을 확인한 뒤 설치를 다시 실행하세요:"
+      warn "SDK: 설치되지 않았습니다 — 멈춘 단계: $(sdk_seed_stage_label)" "SDK: not installed. It stopped at: $(sdk_seed_stage_label)"
+      warn "  이대로는 Studio 코치가 작업 도구를 쓸 수 없습니다. Studio는 이 파일을 스스로 받지 않습니다." "  Without it the Studio coach cannot use its tools. Studio does not download this file by itself."
+      warn "  복구: 인터넷(registry.npmjs.org) 연결을 확인한 뒤 설치를 다시 실행하세요:" "  To repair: check the internet connection (registry.npmjs.org), then run the installer again:"
       warn "    $(sdk_seed_recovery_cmd)"
       _fail=1
     fi
   fi
 
   if [ "$_fail" -ne 0 ]; then
-    die "점검(doctor): 해결되지 않은 항목이 있습니다. 위 내용을 확인하세요. 설치를 멈춥니다."
+    die "점검(doctor): 해결되지 않은 항목이 있습니다. 위 내용을 확인하세요. 설치를 멈춥니다." "Check (doctor): something is still not right. See the lines above. The installation stops here."
   fi
-  ok "점검(doctor): 모든 항목 통과"
+  ok "점검(doctor): 모든 항목 통과" "Check (doctor): everything passed"
 }
 
 # ----------------------------------------------------------------------------- #
@@ -966,15 +982,15 @@ should_open_studio() {
 }
 
 finish() {
-  step "완료"
-  ok "HypeProof Studio 설치가 끝났습니다."
+  step "완료" "Done"
+  ok "HypeProof Studio 설치가 끝났습니다." "HypeProof Studio is installed."
   if should_open_studio && open -a "$STUDIO_APP" >/dev/null 2>&1; then
-    ok "Studio를 열었습니다. 시작 화면에서 바로 시작하세요."
+    ok "Studio를 열었습니다. 시작 화면에서 바로 시작하세요." "Studio is open. Start right there on its first screen."
   elif [ "$OS" = "darwin" ] && [ -d "$STUDIO_APP" ] && [ "${HPS_NO_OPEN:-0}" != "1" ]; then
-    info "Studio는 응용 프로그램 폴더의 'HypeProof Studio'로 열 수 있습니다."
+    info "Studio는 응용 프로그램 폴더의 'HypeProof Studio'로 열 수 있습니다." "To open Studio, choose 'HypeProof Studio' in the Applications folder."
   fi
   if [ "$PATH_RC_CHANGED" = "1" ]; then
-    info "(선택) 터미널에서 새로 설치된 명령을 쓰려면 새 터미널 창을 여세요. Studio만 쓴다면 필요 없습니다."
+    info "(선택) 터미널에서 새로 설치된 명령을 쓰려면 새 터미널 창을 여세요. Studio만 쓴다면 필요 없습니다." "(Optional) To use the newly installed commands in a terminal, open a new terminal window. Studio alone does not need this."
   fi
 }
 

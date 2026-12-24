@@ -815,7 +815,7 @@
         "PRA-16"
       ],
       "inline_prefixes": [],
-      "sha256": "907515f10f76f54061ee1f950f83570a32f33e90538fc978a445344cc4eefb2c",
+      "sha256": "12996b8c7d38c9e014151adcd4cbd9b9bc4578ff3b33873a26e83428fa064ccf",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/private-release-access.md",

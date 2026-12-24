@@ -229,6 +229,7 @@ foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.La
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 Set-StrictMode -Version Latest
+$script:English = $false # the messages below are compared in Korean
 foreach ($n in 'Write-Ok', 'Write-Info', 'Write-Warn2', 'Write-Err2', 'Write-Head', 'Update-ProcessPath', 'Invoke-ToolPost', 'Sync-ManifestVersions',
     'Write-Receipt', 'Ensure-PosixShell', 'Configure-Git', 'Seed-Sdk') { Set-Item "function:$n" { } }
 function Get-GhHeaders { @{} }
