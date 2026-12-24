@@ -131,6 +131,9 @@ export function injectFirst(html: string, tag: string): string {
   return `<head>${tag}</head>${html}`;
 }
 
+/** A stand-in's script without a line break: the page's own line numbers stay (REQ-STUDIO-PAGE-ERROR names one to the coach). */
+const oneLine = (script: string): string => `<script>${script.replace(/\n/g, " ")}</script>`;
+
 /**
  * REQ-STUDIO-PREVIEW-STORAGE: the preview's sandbox has no origin, so reading `localStorage` or `sessionStorage` throws and
  * the page's script ends there: a page that looks whole and answers no press. The coach may use them (a browser and the live
@@ -142,12 +145,7 @@ var d=new Map(),api={getItem:function(k){k=String(k);return d.has(k)?d.get(k):nu
 var s=new Proxy({},{get:function(_,k){return k==="length"?d.size:api[k]||(typeof k==="string"?d.get(k):undefined)},set:function(_,k,v){d.set(String(k),String(v));return true},deleteProperty:function(_,k){d.delete(String(k));return true},has:function(_,k){return k==="length"||k in api||d.has(k)},ownKeys:function(){return Array.from(d.keys())},getOwnPropertyDescriptor:function(_,k){return d.has(k)?{value:d.get(k),writable:true,enumerable:true,configurable:true}:undefined}});
 try{Object.defineProperty(window,n,{value:s,configurable:true})}catch(_){}})})();`;
 export function injectPageStorage(html: string): string {
-  const tag = `<script>${PREVIEW_PAGE_STORAGE}</script>`;
-  const headOpen = /<head\b[^>]*>/i;
-  if (headOpen.test(html)) return html.replace(headOpen, (m) => `${m}${tag}`);
-  const htmlOpen = /<html\b[^>]*>/i;
-  if (htmlOpen.test(html)) return html.replace(htmlOpen, (m) => `${m}<head>${tag}</head>`);
-  return `<head>${tag}</head>${html}`;
+  return injectFirst(html, oneLine(PREVIEW_PAGE_STORAGE));
 }
 
 /**
@@ -169,10 +167,5 @@ if(!line(i)||all.some(isSubmit)||f.querySelector('input[type="image"]')||all.fil
 HTMLFormElement.prototype.requestSubmit=function(b){send(this,b||null)};
 })();`;
 export function injectFormSubmit(html: string): string {
-  const tag = `<script>${PREVIEW_FORM_SUBMIT}</script>`;
-  const headOpen = /<head\b[^>]*>/i;
-  if (headOpen.test(html)) return html.replace(headOpen, (m) => `${m}${tag}`);
-  const htmlOpen = /<html\b[^>]*>/i;
-  if (htmlOpen.test(html)) return html.replace(htmlOpen, (m) => `${m}<head>${tag}</head>`);
-  return `<head>${tag}</head>${html}`;
+  return injectFirst(html, oneLine(PREVIEW_FORM_SUBMIT));
 }
