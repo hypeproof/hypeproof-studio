@@ -39,7 +39,7 @@ try {
     assert.deepEqual(await open(page(kind)), { line: '', bubble: '' }, `control: without the stand-in ${kind} ends the page's script, and the button is dead`);
     assert.deepEqual(await open(await drawn(page(kind))), { line: '처음', bubble: EXPECTED }, `${kind}: the button answers and the page can remember`);
   }
-  // Each drawing starts empty: nothing is kept, and nothing of one page reaches another.
+  // A page without a name starts empty each time (preview-page-entries.smoke.mjs has the named ones).
   await open(await drawn(page('localStorage').replace("setItem('line', 7)", "setItem('line', '남음')").replace(/delete[\s\S]*?String\(localStorage\.a\)\);/, '')));
   assert.equal((await open(await drawn(page('localStorage')))).line, '처음');
   // Three shapes of a page: the stand-in stands before the page's first script and after the policy line.

@@ -6410,6 +6410,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.nativeHistoryScope = null;
     // CGP-AGENT-R-004 — a sign-in, sign-out or token change ends every "이번 작업 동안" allow.
     this.endTaskCommandAllows();
+    this.preview?.forgetPageEntries?.(); // REQ-STUDIO-PREVIEW-STORAGE: left the class, or another person or activity
     this.doctor?.withdrawLine?.(); // its words and its button belong to the seat that is leaving
     // CGP-SHELL-R-024 — lines drawn while hidden belong to the seat that drew them; another seat must not count them.
     this.lessonLinesDrawnHidden?.clear();
@@ -7541,7 +7542,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // If the structural guard repaired the HTML in memory, the disk file still holds the original.
       if (checked.html !== html || !this.isLiveServerPreview() || !(await this.openInLiveServer(page.path))) {
         if (scope !== this.turnRequestScope()) return false;
-        await this.preview.show(checked.html, vscode.Uri.file(path.dirname(page.abs)));
+        await this.preview.show(checked.html, vscode.Uri.file(path.dirname(page.abs)), undefined, false, undefined, this.previewPageName(page.abs));
       }
       logReveal("done", "미리보기를 열었어요");
       return true;
@@ -9000,6 +9001,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     if(current())this.postPageCards(false);
   }
+  /** REQ-STUDIO-PREVIEW-STORAGE: a page of this activity; the same file in another activity is another page. */
+  private previewPageName(abs: string): string { return `${this.pageCardScope()}|${abs}`; }
   private postPageCards(refresh=true): void {
     void this.restorePageCards().then(found => { if (found) this.postPageCards(false); });
     const newest=this.pageCards.forTask(this.turnRestoreTaskKey()).at(-1);
@@ -9023,7 +9026,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await this.askAboutFile(abs);
-        });
+        }, false, undefined, this.previewPageName(abs));
         this.preview.watchForReload(vscode.Uri.file(abs), async () => {
           if (!here()) return null;
           const next = await reload();

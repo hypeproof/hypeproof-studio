@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildPreviewShellCsp, PREVIEW_IFRAME_ALLOW, PREVIEW_IFRAME_SANDBOX } from "./cspBuilder";
 import { sanitizeArtifactEntry, ARTIFACT_FILES, applyPlaceholderDefaults } from "./previewArtifacts";
-import { injectBaseHref, injectFormSubmit, injectInnerCsp, injectFirst, injectLinkRelay, injectPageStorage } from "./previewHtml";
+import { injectBaseHref, injectFormSubmit, injectInnerCsp, injectFirst, injectLinkRelay, injectPageStorage, pageEntries, type PageEntries } from "./previewHtml";
 import { noteHostWrite } from "./artifactProvenance";
 import type { PreviewReviewBar } from "./turnReviewView";
 
@@ -84,6 +84,19 @@ export class PreviewProvider {
   /** The page still belongs to what is open now (its activity, task and folder). */
   private watchedHere: () => boolean = () => true;
   private saveSubscription: vscode.Disposable | undefined;
+  // REQ-STUDIO-PREVIEW-STORAGE: what each page keeps in its `localStorage` while Studio is open, by the caller's name for the
+  // page (its activity and file). In memory only, the newest pages; a page drawn without a name keeps nothing.
+  private pageName: string | undefined;
+  private readonly keptEntries = new Map<string, PageEntries>();
+  private keepEntries(value: unknown): void {
+    const entries = pageEntries(value);
+    if (!this.pageName || !entries) return;
+    this.keptEntries.delete(this.pageName);
+    this.keptEntries.set(this.pageName, entries);
+    for (const name of this.keptEntries.keys()) { if (this.keptEntries.size <= 20) break; this.keptEntries.delete(name); }
+  }
+  /** The person left, or another one or another activity takes over: nothing of these pages stays, and an open page reports no more. */
+  forgetPageEntries(): void { this.keptEntries.clear(); this.pageName = undefined; }
   private labels: { title: string; placeholder: string; emoji: string } = {
     title: "🎮 내 게임",
     placeholder: "게임이 여기에 나와요",
@@ -267,8 +280,10 @@ export class PreviewProvider {
    * Without a workspace AND without an explicit basePath, the iframe falls
    * back to `about:srcdoc` and relative paths remain dead (matches old
    * behavior, just doesn't crash).
+   *
+   * `pageName` names the page (activity and file): what it keeps in `localStorage` is there again when it is drawn again.
    */
-  async show(html: string, basePath?: vscode.Uri, askAboutFile?: () => Promise<void>, reload = false, viewColumn?: vscode.ViewColumn): Promise<void> {
+  async show(html: string, basePath?: vscode.Uri, askAboutFile?: () => Promise<void>, reload = false, viewColumn?: vscode.ViewColumn, pageName?: string): Promise<void> {
     this.previewRevision++;
     this.askAboutFile = askAboutFile;
     this.shownHtml = html;
@@ -277,6 +292,7 @@ export class PreviewProvider {
     if (!reload) {
       this.diskWatch?.dispose();
       this.shownStamp = undefined;
+      this.pageName = pageName;
       this.watchedFile = undefined;
       this.watchedBase = undefined;
       this.watchedRead = undefined;
@@ -345,6 +361,8 @@ export class PreviewProvider {
         } else if (msg?.type === "preview_page_error") {
           const error = readPageError(msg.error, "sandbox");
           if (error) this.onPageError?.(error);
+        } else if (msg?.type === "preview_page_storage") {
+          if (msg.revision === this.previewRevision) this.keepEntries(msg.entries);
         } else if (msg?.type === "preview_result") {
           this.resultEmitter.fire(sanitizeQuestResult(msg.result));
         }
@@ -352,6 +370,7 @@ export class PreviewProvider {
       this.panel.onDidDispose(() => {
         this.panel = undefined;
         this.askAboutFile = undefined;
+        this.pageName = undefined;
         this.previewRevision++;
         this.ready = false;
         this.pendingHtml = null;
@@ -381,7 +400,7 @@ export class PreviewProvider {
     // REQ-STUDIO-PREVIEW-STORAGE, REQ-STUDIO-PREVIEW-FORMS: before any script of the page.
     const baseAware = injectFormSubmit(injectPageStorage(effectiveBase
       ? injectBaseHref(html, String(this.panel.webview.asWebviewUri(effectiveBase)))
-      : html));
+      : html, this.pageName ? this.keptEntries.get(this.pageName) : undefined));
     // CGP-SHELL-R-026 — the link relay goes in first, so the CSP meta (inserted at the head's start) precedes it.
     const renderedHtml = injectInnerCsp(injectFirst(injectLinkRelay(baseAware), sandboxPageErrorSnippet(this.previewRevision)), this.panel.webview.cspSource);
     this.onPageOpened?.(`sandbox:${this.previewRevision}`);
@@ -727,6 +746,8 @@ export class PreviewProvider {
           // REQ-STUDIO-PAGE-ERROR: page text; the host checks and shortens it.
           const cut = (v) => typeof v === "string" ? v.slice(0, 300) : "";
           vscode.postMessage({ type: "preview_page_error", error: { load: m.load, name: cut(m.name), message: cut(m.message), file: cut(m.file), line: m.line } });
+        } else if (m.type === "hp:page-storage") {
+          vscode.postMessage({ type: "preview_page_storage", revision: renderedRevision, entries: m.entries });
         } else if (m.type === "hp:result") {
           // kids-quest skeleton finished a round → let the coach/guest know.
           vscode.postMessage({ type: "preview_result", result: m });
