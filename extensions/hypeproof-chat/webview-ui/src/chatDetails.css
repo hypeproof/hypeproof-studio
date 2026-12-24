@@ -1099,3 +1099,72 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   .hps-shell[data-chat-detail="personal"] .hps-input { background-image: var(--hp-glass-fill-strong); }
   .hps-shell[data-chat-detail="personal"] .hps-input .hps-btn-send { background-color: var(--tw-lime); background-image: var(--tw-lime-fill); color: var(--tw-lime-ink); box-shadow: inset 0 var(--ds-c-studio-chatdetails-size-3) 0 var(--tw-lime-sheen); }
 }
+
+/* Class seat with a lesson (REQ-STUDIO-CLASS-CHAT-VISIBLE): the lesson rail and the conversation settings are folded
+ * (ChatPanel ConversationSupport / ConversationSettings), the mission header wraps in rows and the composer shares one
+ * row, so at 1280x800 the conversation is the largest region. Without this the rail pushed it below the window: 24px
+ * of messages, 650px under the edge. The conversation scrolls, not the shell; on a very low window the shell scrolls
+ * and the conversation keeps a floor. Hit targets keep --hp-control-min. */
+.hps-shell[data-class-chat] > .hps-messages { flex: 1 0 var(--ds-c-studio-chatdetails-size-27); min-height: var(--ds-c-studio-chatdetails-size-27); }
+.hps-shell[data-class-chat] > .hps-messages > * { flex-shrink: 0; }
+.hps-shell[data-class-chat] > :is(.hps-header, .hps-conversation-support) { flex-shrink: 0; }
+/* Idle live regions stay announced but take no flex gap, as in the automation footer (styles.css). */
+.hps-shell[data-class-chat] > .hps-input-area > :is(.hps-undo-toast[data-shown="false"], .hps-attachment-error-summary:empty) { position: absolute; }
+.hps-shell[data-class-chat] > .hps-conversation-support > summary,
+.hps-shell[data-class-chat] .hps-conversation-settings > summary { box-sizing: border-box; min-height: var(--hp-control-min); padding-block: calc((var(--hp-control-min) - 1lh) / 2); }
+.hps-shell[data-class-chat] > .hps-conversation-support[open] { max-height: 45%; }
+.hps-shell[data-class-chat] > .hp-mission { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--hp-space-3); padding: var(--hp-space-1) var(--hp-space-3); }
+.hps-shell[data-class-chat] > .hp-mission > * { margin: 0; }
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end;
+  gap: var(--hp-space-2); padding: var(--hp-space-2);
+}
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > * { grid-column: 1 / -1; }
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > .hps-composer-tools { grid-column: 1; }
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > textarea { grid-column: 2; }
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > .hps-input-buttons { grid-column: 3; justify-self: end; }
+/* A page open beside the conversation halves the panel (600px in a 1200px window), and everything above wraps into more
+ * rows. There a lesson without a mission of its own keeps
+ * only the step buttons of its header (the words stay for screen readers; the folded guidance shows the condition; a
+ * mission written by the instructor and the line "연결을 확인하지 못했습니다" always stay; one with completion conditions
+ * keeps the four parts of SX-01) and the tip line moves into the folded guidance.
+ * A small class laptop (1024x600) has the width but not the height: the same rules hold there. */
+@media (min-width: 440px) and (max-width: 699px), (min-width: 440px) and (max-height: 640px) {
+  .hps-shell[data-class-chat] > .hps-header { flex-wrap: wrap; padding-block: 0; }
+  .hps-shell[data-class-chat] > .hps-header > .hps-coach-name { flex: 1 1 0; }
+  /* "AI 안내" takes a row of its own on a narrow header elsewhere (styles.css); here the name, the state and the controls share one. */
+  .hps-shell[data-class-chat] > .hps-header > .hp-capability-reopen { flex: 0 0 auto; }
+  /* The closed goal and the closed settings share one row; opened, each takes the full width again. */
+  .hps-shell[data-class-chat] > .hps-input-area { flex-flow: row wrap; }
+  .hps-shell[data-class-chat] > .hps-input-area > * { flex: 1 1 100%; min-width: 0; }
+  .hps-shell[data-class-chat] > .hps-input-area > .hps-goal-status:not(:has(.hps-goal-expanded)) { flex: 1 1 0; }
+  .hps-shell[data-class-chat] > .hps-input-area > .hps-conversation-settings:not([open]) { flex: 0 0 auto; }
+  /* The undo line is narrower than a row and would sit beside the goal, leaving it no room. */
+  .hps-shell[data-class-chat] > .hps-input-area > .hps-undo-toast { max-width: none; }
+  /* What is folded away still counts for the width of its box, and left the goal a few letters wide. */
+  .hps-shell[data-class-chat] > .hps-input-area > .hps-conversation-settings:not([open]) > :not(summary) { display: none; }
+}
+@media (max-width: 699px), (max-height: 640px) {
+  .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) :is(.hp-mission-sentence[data-placeholder], .hp-mission-remaining),
+  .hps-shell[data-class-chat] > .hp-mission :is(.hp-mission-activity:not(:has(> [role="status"])), .hp-mission-acceptance, .hp-mission-completion-note) {
+    position: absolute; width: var(--ds-c-studio-chatdetails-size-3); height: var(--ds-c-studio-chatdetails-size-3); overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
+/* A low window: the own goal is already the first line above the composer, and an empty composer is one line tall. */
+@media (max-height: 640px) {
+  .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) .hp-mission-goal {
+    position: absolute; width: var(--ds-c-studio-chatdetails-size-3); height: var(--ds-c-studio-chatdetails-size-3); overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) > * { flex: 0 0 auto; }
+  /* A written mission and the connection line shrink and wrap instead of running out of the header; only the buttons keep their width. */
+  .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) > :is(.hp-mission-sentence:not([data-placeholder]), .hp-mission-activity:has(> [role="status"])) { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  /* A long mission keeps every word in the header's own scroll instead of taking the conversation's room. */
+  .hps-shell[data-class-chat]:has(> .hp-mission .hp-mission-sentence) > .hp-mission:not(:has(.hp-mission-completion)) { max-height: 30%; }
+  .hps-shell[data-class-chat] .hps-input-area textarea { min-height: var(--hp-control-min); }
+}
+/* The learner's own goal, opened above the composer, scrolls in its own box instead of covering the conversation. */
+@media (min-width: 700px) { .hps-shell[data-class-chat] .hps-goal-expanded { max-height: 18vh; overflow-y: auto; } }
+/* A notice line above the shell takes its height from the shell, instead of pushing the composer under the window. */
+#root:has(> .hps-problem-offer):has(> .hps-shell[data-class-chat]) { display: flex; flex-direction: column; }
+#root:has(> .hps-problem-offer) > .hps-shell[data-class-chat] { flex: 1 1 0; min-height: 0; height: auto; }
+#root:has(> .hps-shell[data-class-chat]) > .hps-problem-offer { flex: none; }
