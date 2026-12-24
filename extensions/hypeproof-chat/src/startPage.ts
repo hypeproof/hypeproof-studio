@@ -2,7 +2,7 @@ import { StoreClient } from "./skillStore";
 import * as vscode from "vscode";
 import { AccountError, accountProductionEnabled, ACCOUNT_DELETE_COPY, ACCOUNTS_ENABLED_DEFAULT, type AccountSession, type AccountPassBinding } from "./accountSession";
 import { ChatPanelProvider } from "./chatPanelProvider";
-import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, passTakesOver } from "./activityConnections";
+import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, folderLostMessage, folderMovedOnMessage, freeFolderCandidates, passTakesOver } from "./activityConnections";
 import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, validOffer } from "./trialCarryoverHelpers";
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
 import { mustStayLocal } from "./rehearsalRoute";
@@ -78,7 +78,7 @@ const isLegacyHistoryKey = (key: string): boolean =>
  * `replacesFree` (CONV-PURCHASE-R-005): the free seat's binding id this paid pass replaces in place.
  * `picked` (REQ-STUDIO-MAS-FREE-START): the empty folder just chosen in the open panel, for one entry.
  */
-type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; accountPass?: AccountPassBinding; replacesFree?: string; picked?: string };
+type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; /** Studio chose the folder (not the person, not the open activity). */ numbered?: true; accountPass?: AccountPassBinding; replacesFree?: string; picked?: string };
 /** What a candidate's GitHub holds. Bound to one candidate: another code or a cancel retires it. */
 type GithubLook = { candidate: Candidate; classRoot: string; state: NonNullable<StartState["github"]>; login?: string; repos?: ClassRepo[] };
 type ReflectionEntry = { accountId?: string; sessionId?: string; activity?: string; workspace?: string; service: string; opening: boolean; waiting?: boolean; task?: string };
@@ -1265,7 +1265,7 @@ export class StartPage {
     }
     if (msg.type === 'chooseActivityFolder' && this.candidate) {
       const choice = await vscode.window.showOpenDialog({canSelectFiles:false,canSelectFolders:true,canSelectMany:false,openLabel:'이 활동의 작업 폴더 선택'});
-      if (choice?.[0]) this.candidate.workspace=choice[0].fsPath;
+      if (choice?.[0]) { this.candidate.workspace=choice[0].fsPath; this.candidate.numbered=undefined; this.error=undefined; }
       await this.refresh(); return;
     }
     if (msg.type === "cancelCandidate") {
@@ -1275,9 +1275,12 @@ export class StartPage {
       this.busy = true;
       try {
         await this.chat.setConnectionChanging(true);
+        const left = connections?.current;
         await this.context.secrets.delete(TOKEN_KEY);
         this.candidate = undefined; this.chat.invalidateProfile(); this.error = undefined; this.started = false;
         this.chat.refreshConfig();
+        // REQ-STUDIO-CLASS-SHARED-COMPUTER — the files and open tabs of the learner who left are not the next one's to see. Nothing is deleted.
+        if (left?.kind === 'classroom' && !left.pass && vscode.workspace.workspaceFolders?.length) await vscode.commands.executeCommand('workbench.action.closeFolder');
       } catch (error) { this.error=entryError(error); } finally {
         this.busy = false; await this.chat.setConnectionChanging(false); await this.refresh();
       }
@@ -1359,6 +1362,8 @@ export class StartPage {
         const selectedWorkspace = candidate?.workspace ?? (connections?.matchesService && connections.current?.serverId === profile.activity_id ? connections.current?.workspace : undefined);
         // REQ-STUDIO-MAS-FREE-START — never the served `~/` folder, which is inside the app's container.
         if (masDistribution() && !selectedWorkspace) throw new ActivityConnectionError('작업 폴더를 선택해 주세요.');
+        const enters = selectedWorkspace ?? freeFolderCandidates(profile)[0];
+        if (enters && connections?.folderLost(profile, enters)) throw new ActivityConnectionError(folderLostMessage(enters));
         if (reflection) await this.assertReflectionEntry(reflection);
         if (await this.begin(profile, commit, selectedWorkspace, reflection?.accountId && reflection.sessionId ? { accountId: reflection.accountId, sessionId: reflection.sessionId } : undefined, reflection ? () => this.assertReflectionEntry(reflection) : undefined)) {
           // The validated activity-resume marker now owns this one explicit navigation.
@@ -1395,6 +1400,11 @@ export class StartPage {
         this.error = restoreFailed
           ? '활동 연결 복구를 완료하지 못했습니다. 파일은 삭제하지 않았습니다. 앱을 다시 열어 현재 활동을 확인해 주세요.'
           : entryError(error);
+        // REQ-STUDIO-CLASS-SHARED-COMPUTER — two windows showed the same number: the card names the next folder.
+        if (this.candidate?.numbered && profile && (error as { folderInUse?: unknown } | null)?.folderInUse === true) {
+          const next = await connections?.classWorkspace(profile).catch(() => undefined);
+          if (next && next !== this.candidate.workspace) { this.candidate.workspace = next; this.error = folderMovedOnMessage(next); }
+        }
       } finally {
         if (reflection && this.reflectionEntry === reflection) this.reflectionEntry = undefined;
         this.busy = false; await this.chat.setConnectionChanging(false);
@@ -1432,12 +1442,12 @@ export class StartPage {
       if (!entryPanel || this.panel!==entryPanel) return;
       // Preview only. Existing runtime and credential stay bound until workspace preparation succeeds.
       const running = await this.chat.ensureProfile(), connections = activityConnections(this.context);
-      const workspace = reentryWorkspace({ candidateActivity: p.activity_id, record: connections?.current ?? null, recordServiceMatches: !!connections?.matchesService, openFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, runningActivity: running?.activity_id })
-        // REQ-STUDIO-CLASS-SHARED-COMPUTER — another learner's activity holds the class folder: the next numbered one.
-        ?? await connections?.classWorkspace(p).catch(() => undefined);
+      const open = reentryWorkspace({ candidateActivity: p.activity_id, record: connections?.current ?? null, recordServiceMatches: !!connections?.matchesService, openFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, runningActivity: running?.activity_id });
+      // REQ-STUDIO-CLASS-SHARED-COMPUTER — another learner's activity holds the class folder: the next numbered one.
+      const workspace = open ?? await connections?.classWorkspace(p).catch(() => undefined);
       if (this.panel !== entryPanel) return;
       if (continuation && !continuation()) return;
-      this.candidate = { token, profile: p, proxyUrl, previousConnected: !!running, ...(workspace ? { workspace } : {}) };
+      this.candidate = { token, profile: p, proxyUrl, previousConnected: !!running, ...(workspace ? { workspace } : {}), ...(open ? {} : { numbered: true as const }) };
       this.joinLink = undefined; // the code is confirmed; the preview card takes over
       // GitHub first (user requirement 2026-10-13): the served profile names the class folder.
       const classRoot = this.githubSource?.allowed(p) ? this.githubSource.classRoot(p) : null;

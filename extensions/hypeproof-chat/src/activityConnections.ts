@@ -19,6 +19,10 @@ export const LOCK_GRACE_MS = 10_000;
 function lockIsOlderThanGrace(lock:string):boolean {
   try { return Date.now() - fs.statSync(lock).mtimeMs > LOCK_GRACE_MS; } catch { return false; }
 }
+/** REQ-STUDIO-CLASS-SHARED-COMPUTER — the learner's own class folder was renamed, moved or deleted. */
+export const folderLostMessage = (folder: string) => `작업 폴더(${path.basename(folder)})를 찾을 수 없어요. 이름을 바꾸거나 옮겼다면 ‘다른 작업 폴더 선택’을 눌러 그 폴더를 골라 주세요.`;
+/** Another window took the folder between the card and the start: the card now names the next one. */
+export const folderMovedOnMessage = (folder: string) => `다른 창에서 그 폴더를 먼저 쓰기 시작했어요. 작업 폴더를 ${path.basename(folder)}(으)로 바꿨어요. 한 번 더 눌러 주세요.`;
 export const FOLDER_TAKEN_MESSAGE = '이 폴더는 다른 활동에 연결돼 있습니다. 다른 작업 폴더를 선택해 주세요.';
 /**
  * #3213 — the work folder could not be created: its path is taken by a link whose target is gone
@@ -42,6 +46,8 @@ const DISCONNECTED_REF = 'hps.activity.disconnectedRef';
 export interface ActivityRecord extends ActivitySummary {
   version: 1; service: string; serverId: string;
   token: string; savedAt: number; accountPass?: AccountPassBinding;
+  /** A class seat that was left with 연결 해제: kept for its folder, not listed. */
+  left?: true;
 }
 const digest = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 export function activityService(url: string): string {
@@ -77,6 +83,8 @@ function isHome(p: Pick<ResolvedProfile, 'workspace_root'>, root: string): boole
   if (!home) return false;
   try { return canonicalLoose(home) === canonicalLoose(root); } catch { return false; }
 }
+/** What the system itself puts into a folder: a folder with only these is empty. Any other hidden file is somebody's. */
+const OS_FILES: ReadonlySet<string> = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini']);
 /** The free seat's home and its numbered siblings (`~/HypeProofTrial-2`, `-3`, …): where a free seat may work. */
 export function freeFolderCandidates(p: Pick<ResolvedProfile, 'workspace_root'>): string[] {
   const home = expandHome(p);
@@ -198,7 +206,7 @@ export class ActivityConnections {
       if (this.inRehearsalSeat(r.workspace)) continue;
       if (!found.has(r.id) || found.get(r.id)!.savedAt < r.savedAt) found.set(r.id, r);
     }
-    return [...found.values()].map(({ref,id,name,kind,pass,free,lesson,workspace}) => ({ref,id,name,kind,...(pass?{pass:true}:{}),...(free&&!pass?{free:true}:{}),...(lesson?{lesson:true}:{}),workspace}));
+    return [...found.values()].filter(r => !r.left).map(({ref,id,name,kind,pass,free,lesson,workspace}) => ({ref,id,name,kind,...(pass?{pass:true}:{}),...(free&&!pass?{free:true}:{}),...(lesson?{lesson:true}:{}),workspace}));
   }
   async candidate(ref: string): Promise<ActivityRecord> {
     const r = await this.read(ref);
@@ -315,28 +323,45 @@ export class ActivityConnections {
     return undefined;
   }
   /**
-   * REQ-STUDIO-CLASS-SHARED-COMPUTER — two learners, one computer account. When another activity holds
-   * the class's own folder, the next learner gets the first numbered sibling (`<home>-2`, …): the one
-   * their activity already has, else one that is new or empty and nobody's. Nothing is taken over,
-   * moved or deleted. Undefined: the home is not held, or this is not a class seat.
+   * REQ-STUDIO-CLASS-SHARED-COMPUTER — two learners, one computer account. The folder for a class code:
+   * the one this activity already has, else, when another activity holds the class's own folder, the
+   * first numbered sibling (`<home>-2`, …) that is new or empty and nobody's. Nothing is taken over,
+   * moved or deleted. A folder of this activity that is gone (renamed, moved) is still the answer:
+   * `folderLost` then stops the start, instead of an empty folder in the place of the learner's work.
+   * Undefined: the class's own folder, or not a class seat.
    */
   async classWorkspace(p: ResolvedProfile): Promise<string | undefined> {
-    if (masDistribution() || p.activity_kind !== 'classroom' || p.pass || !/^[a-f0-9]{64}$/.test(p.activity_id ?? '')) return undefined;
-    const id = digest(JSON.stringify([activityService(this.service()), p.activity_id]));
+    const id = this.classId(p);
+    if (!id) return undefined;
     const holders = (folder: string): unknown[] => this.bindingFiles(folder).map(f => JSON.parse(fs.readFileSync(f, 'utf8')).id);
+    const mine = (folder: string) => { try { const held = holders(folder); return !!held.length && held.every(h => h === id); } catch { return false; } };
     const [home, ...siblings] = freeFolderCandidates(p);
-    try { if (!home || !holders(home).some(h => h !== id)) return undefined; } catch { return undefined; }
-    let empty: string | undefined;
+    try { if (!home || !(holders(home).some(h => h !== id) || this.folderLost(p, home))) return undefined; } catch { return undefined; }
+    const saved: ActivityRecord[] = [];
+    for (const ref of await this.raw.secrets.keys()) {
+      try { const r = await this.read(ref); if (r?.id === id && mine(r.workspace)) saved.push(r); } catch { /* an unreadable record names no folder */ }
+    }
+    const own = [...saved.sort((a, b) => b.savedAt - a.savedAt).map(r => r.workspace), ...siblings.filter(mine)];
+    const known = own.find(f => fs.existsSync(f)) ?? own[0];
+    if (known) return known;
     for (const folder of siblings) {
       if (danglingLink(folder)) continue;
       try {
-        const held = holders(folder), exists = fs.existsSync(folder);
-        if (exists && !fs.statSync(folder).isDirectory()) continue;
-        if (held.length && held.every(h => h === id)) return folder;
-        if (!held.length && !empty && (!exists || fs.readdirSync(folder).every(n => n.startsWith('.')))) empty = folder;
+        if (!holders(folder).length && (!fs.existsSync(folder) || (fs.statSync(folder).isDirectory() && fs.readdirSync(folder).every(n => OS_FILES.has(n))))) return folder;
       } catch { /* an unreadable candidate is skipped, never fatal */ }
     }
-    return empty;
+    return undefined;
+  }
+  /** The binding id of a class seat, else undefined. The store build has no folder of its own to number. */
+  private classId(p: ResolvedProfile): string | undefined {
+    if (masDistribution() || p.activity_kind !== 'classroom' || p.pass || !/^[a-f0-9]{64}$/.test(p.activity_id ?? '')) return undefined;
+    return digest(JSON.stringify([activityService(this.service()), p.activity_id]));
+  }
+  /** True when this class activity worked in `folder` and the folder is no longer there. */
+  folderLost(p: ResolvedProfile, folder: string): boolean {
+    const id = this.classId(p);
+    if (!id || fs.existsSync(folder) || danglingLink(folder)) return false;
+    try { return this.bindingFiles(folder).some(f => JSON.parse(fs.readFileSync(f, 'utf8')).id === id); } catch { return false; }
   }
   prepare(root:string,p:ResolvedProfile,prepare:()=>void,owners?:FolderOwners):void {
     if (!/^[a-f0-9]{64}$/.test(p.activity_id ?? '')) throw new ActivityConnectionError('활동 정보를 다시 확인해 주세요.');
@@ -444,7 +469,10 @@ export class ActivityConnections {
     if (this.active && workspace && this.active.workspace === workspace) await this.disconnect();
   }
   async disconnect(): Promise<void> {
-    if (this.active) await this.raw.workspaceState.update(DISCONNECTED_REF, this.active.ref);
+    const { active } = this;
+    if (active) await this.raw.workspaceState.update(DISCONNECTED_REF, active.ref);
+    // REQ-STUDIO-CLASS-SHARED-COMPUTER — a class seat that was left is not offered to the next learner; its code brings it back.
+    if (active?.kind === 'classroom' && !active.pass && await this.raw.secrets.get(active.ref)) await this.raw.secrets.store(active.ref, JSON.stringify({ ...active, left: true }));
     await this.raw.workspaceState.update(ACTIVE, null);
     this.active = undefined;
   }

@@ -21,7 +21,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'error' });
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-free-folder-'));
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hps-free-folder-')));
 const ids = { free: 'f'.repeat(64), free2: 'e'.repeat(64), trial: '1'.repeat(64), klass: 'd'.repeat(64), child1: '2'.repeat(64), child2: '3'.repeat(64), child3: '4'.repeat(64) };
 const base = (activity_id, extra) => ({ activity_id, display_name: '무료 작업', ux: { coach: { naming_mode: 'fixed', fallback_name: '코치' } }, welcome: {}, series_index: 1, series_total: 1, ...extra });
 const tokens = new Map(); // token → profile, filled per case
