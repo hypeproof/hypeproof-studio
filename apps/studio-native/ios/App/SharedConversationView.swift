@@ -637,11 +637,14 @@ struct SharedConversationView: View {
                                 .contextMenu {
                                     Button("답변 복사", systemImage: "doc.on.doc") { copyReply(message.content) }
                                         .accessibilityIdentifier("copyReply")
+                                    Button("소리 내어 읽기", systemImage: "speaker.wave.2") { readAloud(message.content) }
+                                        .accessibilityIdentifier("readAloudReply")
                                     // App Review 1.2 / AI content: report one AI reply through the existing feedback form.
                                     Button("이 답변 신고", systemImage: "flag") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                                         .accessibilityIdentifier("reportReply")
                                 }
                                 .accessibilityAction(named: "답변 복사") { copyReply(message.content) }
+                                .accessibilityAction(named: "소리 내어 읽기") { readAloud(message.content) }
                                 .accessibilityAction(named: "이 답변 신고") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                         }
                         questionBubbles(after: message.id)
@@ -1043,6 +1046,12 @@ struct SharedConversationView: View {
     /// The menu item and the VoiceOver action both copy the source text (line breaks and Markdown kept).
     /// The clipboard is local: no request, no feedback form.
     private func copyReply(_ content: String) { UIPasteboard.general.string = content }
+    /// Reads only this reply aloud. The draft and send state are not touched, nothing is sent and
+    /// the microphone stays off.
+    private func readAloud(_ content: String) {
+        voiceRequestID = nil; voiceCompletionWaitStarted = nil
+        voice.readAloud(String(CoachReplyFormatter.format(content).characters), projectID: model.selected ?? "local-first-thought")
+    }
     private func startLogin() {
 #if DEBUG
         // Tap → voice.stop → busy → signed in, as uptime marks (#4432 F23). Diagnostics only.

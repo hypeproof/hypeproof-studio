@@ -1118,6 +1118,49 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(saved.isHittable)
         try evidence("journey-markdown-reply-restored", app: app)
     }
+    // TC-0757
+    @MainActor func testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to make time for learning")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
+        let draft = field(app); draft.tap(); draft.typeText("내일 숙제")
+        valueContains(draft, "내일 숙제")
+        let sendBefore = app.buttons["sharedSend"].isEnabled
+        let snapshot = try trace(app)
+        let pathsBefore = try XCTUnwrap(snapshot["paths"] as? [String])
+        let capturesBefore = try XCTUnwrap(snapshot["speech_captures"] as? Int)
+        XCTAssertFalse(app.buttons["readAloudReply"].exists, "소리 내어 읽기 must not show before the long press.")
+        reply.press(forDuration: 1.2)
+        let read = app.buttons["readAloudReply"].firstMatch
+        let choosable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "소리 내어 읽기"), object: read)
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer 소리 내어 읽기.")
+        read.tap()
+        let status = app.staticTexts["sharedVoiceStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
+        // The synthetic reading must outlast the fixture's 0.4 s playback so the notice can be read and 멈춤 tapped.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertEqual(status.label, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
+        let stop = app.buttons["sharedVoiceStop"]
+        XCTAssertTrue(stop.exists, "멈춤 must be offered while the reply is read.")
+        let during = try trace(app)
+        XCTAssertEqual(during["speech_captures"] as? Int, capturesBefore, "Reading must not start microphone capture.")
+        // The periodic reads (GET) continue by themselves; reading must add no request that writes.
+        let writesBefore = pathsBefore.filter { !$0.hasPrefix("GET ") }
+        XCTAssertEqual((during["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "Reading must send no request.")
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["답변을 읽고 있어요. 마이크는 꺼져 있어요."].exists, "The notice must go after 멈춤.")
+        XCTAssertFalse(status.exists && status.label.contains("읽고 있어요"))
+        let after = try trace(app)
+        XCTAssertEqual(after["speech_captures"] as? Int, capturesBefore, "멈춤 must not restart capture.")
+        XCTAssertEqual((after["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "No request was sent.")
+        valueContains(field(app), "내일 숙제")
+        XCTAssertEqual(app.buttons["sharedSend"].isEnabled, sendBefore, "The send state must not change.")
+    }
     // TC-0275
     @MainActor func testLongPressedCoachReplyShowsCopyInItsMenu() throws {
         let app = launch("copy-reply"); signIn(app)
