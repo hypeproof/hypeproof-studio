@@ -17,7 +17,8 @@ import {
   profileRequiresSdk, isSoloSeat, CLASSROOM_MODEL_SDK_MISSING, CLASSROOM_WEB_SEARCH_SDK_MISSING,
 } from '../src/sdkRequiredHelpers.ts';
 import { proxyChat } from '../src/proxyClient.ts';
-import { coachDegradedNotice } from '../src/coachIdentity.ts';
+import { coachDegradedNotice, isDegradedLine } from '../src/coachIdentity.ts';
+import { DOCTOR_CLASS_SDK_TEXT } from '../src/studioDoctor.ts';
 import { COACH_DEGRADED_NOTICE } from '../src/chatPanelHelpers.ts';
 import { errorBannerPresentation } from '../webview-ui/src/errorBannerPresentation.ts';
 
@@ -198,7 +199,9 @@ test('classroom seat (negative control): default falls back once; model picked a
   await send(fallback);
   assert.equal(fallback.calls.proxy.length, 1, 'REQ-M7 fallback unchanged');
   assert.equal(fallback.posts.some(e => e.type === 'streamError'), false);
-  assert.ok(fallback.posts.some(e => e.type === 'toolLog' && e.label === COACH_DEGRADED_NOTICE), 'classroom notice keeps its staff step');
+  // One notice per class seat: the line in the conversation says what the line above the chat says (REQ-M30, REQ-STUDIO-DOCTOR).
+  const told = fallback.posts.filter(e => e.type === 'toolLog' && isDegradedLine({ id: e.id, role: 'tool' }));
+  assert.deepEqual(told.map(e => e.label), [DOCTOR_CLASS_SDK_TEXT], 'the class sentence, once');
 
   const picked = fixture(t, { resolvedProfile: { ...classroom, model_selection: lessonModels } });
   await send(picked);
@@ -216,8 +219,9 @@ test('personal (account) seat that still falls back sees the solo notice, not st
   const f = fixture(t, { resolvedProfile: { ...copy(baseProfile), activity_kind: 'personal' } });
   await send(f);
   assert.equal(f.calls.proxy.length, 1, 'personal seats are not refused on the proxy route by the Service');
-  const line = f.posts.find(e => e.type === 'toolLog' && e.state === 'error');
+  const line = f.posts.find(e => e.type === 'toolLog' && isDegradedLine({ id: e.id, role: 'tool' }));
   assert.ok(line, 'fallback is still visible');
+  assert.ok(!f.posts.some(e => e.type === 'toolLog' && e.state === 'error'), 'as a plain line, not as a failed step');
   assert.doesNotMatch(line.label, STAFF);
   assert.ok(line.label.includes('hypeproof-ai.xyz/studio/install'));
 });
