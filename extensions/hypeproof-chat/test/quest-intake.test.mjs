@@ -4,9 +4,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { QuestIntakeSession, questIntakePolicy, parseGoalSummary, questFromModel, questGenerationPrompt, questChoicesAllowed } from '../src/questIntake.ts';
-import { readFileSync } from 'node:fs';
-import { completeSkillRequest } from '../src/skillSession.ts';
-import { profileRequiresSdk } from '../src/sdkRequiredHelpers.ts';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createTaskHarness } from './task-workspace-harness.mjs';
 import { renderQuestHtml, LEARNER_QUEST_COPY } from '../src/automationQuest.ts';
 
 let ids = 0;
@@ -227,30 +228,77 @@ test('a retry of a stopped answer turn gives back nothing: the cap holds', () =>
   assert.equal(s.afterReply('t', QUESTION), true, 'a third question still ends in the offer');
 });
 
-test('the click works on an invited, trial or pass seat: the Service refuses those on the chat route, so the call goes to /messages', async () => {
-  // The Service's own rule (worker/src/middleware/native-trial-budget.ts), as the released app met it.
-  const calls = [];
-  const service = nativeSeat => async (url, init) => {
-    const path = new URL(url).pathname; const body = JSON.parse(init.body); calls.push({ path, body });
-    if (path === '/v1/chat/completions') return nativeSeat
-      ? new Response(JSON.stringify({ error: { code: 'trial_requires_sdk' } }), { status: 409 })
-      : new Response(JSON.stringify({ choices: [{ message: { content: STEPS } }] }), { status: 200 });
-    if (!body.max_tokens) return new Response('{}', { status: 400 });
-    return new Response(JSON.stringify({ content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: STEPS }] }), { status: 200, headers: { 'x-hps-model': 'claude-haiku-5-5' } });
-  };
-  const ask = (profile, native) => completeSkillRequest(service(native), { proxyUrl: 'https://api.test/v1', baseHeaders: {}, binding: {}, prompt: 'P', headers: {}, sdkOnly: profileRequiresSdk(profile) });
-  for (const profile of [{ activity_kind: 'trial' }, { activity_kind: 'personal', pass: { kind: 'invite' } }]) {
-    const reply = await ask(profile, true);
-    assert.equal(reply.model, 'claude-haiku-5-5');
-    assert.equal(questFromModel(reply.text, 'goal')?.nodes.length, 5);
-    assert.deepEqual([calls.at(-1).path, 'model' in calls.at(-1).body, calls.at(-1).body.stream], ['/v1/messages', false, false]);
+// ---- The real click: the provider's own message handler, profile and routing. Only the Service is a stand-in. ----
+
+/** One finished `/v1/messages` answer as the Service sends it. */
+const message = (over = {}) => ({ id: 'msg_synthetic', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: 'end_turn', stop_sequence: null,
+  usage: { input_tokens: 600, output_tokens: 400 }, content: [{ type: 'thinking', thinking: 'x', signature: 's' }, { type: 'text', text: STEPS }], ...over });
+const PASS = { request_limit: 200, requests_used: 3, expires_at: Date.UTC(2027, 0, 31) };
+
+/** Presses "퀘스트 생성하기" on a seat. The stand-in Service refuses native grants on the chat route, as the real one does. */
+async function click(profile, { answer = message(), nativeGrant = false, distribution = 'direct', consent = true } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'quest-click-'));
+  const calls = [], realFetch = globalThis.fetch;
+  try {
+    // The harness hands its bundle the fetch of this moment, so the stand-in goes in first.
+    globalThis.fetch = async (url, init) => {
+      const path = new URL(url).pathname, body = JSON.parse(init.body);
+      calls.push({ path, body });
+      const send = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'x-hps-model': 'claude-haiku-5-5' } });
+      if (path === '/v1/chat/completions') return nativeGrant ? send({ error: { code: 'trial_requires_sdk' } }, 409)
+        : send({ choices: [{ message: { content: STEPS }, finish_reason: 'stop' }] });
+      return body.max_tokens ? send(answer) : send({ error: { type: 'invalid_request_error' } }, 400);
+    };
+    const f = await createTaskHarness(root);
+    f.internals.configureDistribution(distribution);
+    f.internals.configureAiConsent({ stored: () => consent ? f.internals.AI_CONSENT_VERSION : undefined, ask: async () => false, save: async () => {} });
+    const task = f.store.getView().activeTaskId;
+    const seatProfile = { profile_id: 'synthetic', activity_id: 'synthetic', game: { template_tier: 'website' }, ...profile };
+    f.activity.kind = profile.activity_kind;
+    // A class seat gets no task list, and with it no quest: the provider's own rule decides that here too.
+    if (profile.activity_kind === 'classroom') await f.h.prepareTaskWorkspace(false);
+    Object.assign(f.h, { cachedProfile: seatProfile, _instructorMode: { isInstructor: false }, preview: { showAutomation: async () => {} },
+      ensureProfile: async () => seatProfile, folderAiRefusal: async () => null, proxyUrl: () => 'https://api.test/v1' });
+    f.h.context.secrets.get = async () => 'synthetic-token';
+    const intake = f.h.questIntake;
+    intake.beginTurn(task, '환자에게 전화할 날을 놓치고 싶지 않아요', { eligible: true, firstTurn: true, fresh: true, maxQuestions: 2 });
+    assert.equal(intake.afterReply(task, SUMMARY), true, 'the offer is on screen');
+    await f.handle(f.scoped({ type: 'questIntakeCreate', offerId: intake.viewFor(task).offerId }));
+    const states = f.posts.filter(m => m.type === 'questIntakeState');
+    return { calls, view: intake.viewFor(task), steps: intake.questFor(task)?.nodes.length ?? 0, started: states.some(m => m.view.start) };
+  } finally { globalThis.fetch = realFetch; await rm(root, { recursive: true, force: true }); }
+}
+
+test('the click makes a plan on every seat, each on the route the Service serves it on', async () => {
+  for (const [name, profile, path, opts] of [
+    ['invitation', { activity_kind: 'personal', pass: { ...PASS, grant: 'invite' } }, '/v1/messages', { nativeGrant: true }],
+    ['paid pass', { activity_kind: 'personal', pass: PASS }, '/v1/messages', { nativeGrant: true }],
+    ['trial', { activity_kind: 'trial', trial: { state: 'active', ends_at: null, request_limit: 20, requests_used: 1 } }, '/v1/messages', { nativeGrant: true }],
+    ['personal account', { activity_kind: 'personal' }, '/v1/chat/completions'],
+    ['Mac App Store free seat', { activity_kind: 'trial' }, '/v1/chat/completions', { distribution: 'mas' }],
+  ]) {
+    const r = await click(profile, opts);
+    assert.deepEqual(r.calls.map(c => c.path), [path], `${name}: one call, on its route`);
+    assert.deepEqual(['model' in r.calls[0].body, r.calls[0].body.stream], [false, false], `${name}: no model id, not streaming`);
+    assert.deepEqual([r.view.phase, r.steps, r.started], ['quest', 5, true], name);
   }
-  // Other seats keep the chat route, and the refusal itself is still a failed call (the control for this test).
-  assert.equal(questFromModel((await ask({ activity_kind: 'personal' }, false)).text, 'goal')?.nodes.length, 5);
-  assert.equal(calls.at(-1).path, '/v1/chat/completions');
-  assert.deepEqual(await ask({ activity_kind: 'personal' }, true), { ok: false, status: 409 });
-  // An answer with no text is a failed call, never an empty quest.
-  assert.equal((await completeSkillRequest(async () => new Response(JSON.stringify({ content: [] }), { status: 200 }), { proxyUrl: 'https://api.test/v1', baseHeaders: {}, binding: {}, prompt: 'P', headers: {}, sdkOnly: true })).ok, false);
-  const src = readFileSync(new URL('../src/chatPanelProvider.ts', import.meta.url), 'utf8');
-  assert.match(/private async questGenerationCall\([\s\S]*?\n  \}\n/.exec(src)?.[0] ?? '', /sdkOnly: profileRequiresSdk\(profile\)/);
+  const unasked = await click({ activity_kind: 'trial' }, { distribution: 'mas', consent: false });
+  assert.deepEqual([unasked.calls.length, unasked.view.phase], [0, 'offered'], 'a store seat that has not agreed sends nothing');
+  const classroom = await click({ activity_kind: 'classroom' });
+  assert.deepEqual([classroom.calls.length, classroom.steps], [0, 0], 'a class seat has no quest, so a stray press costs nothing');
+});
+
+test('a refused, cut or empty answer never becomes a plan, even when its text parses', async () => {
+  const invited = { activity_kind: 'personal', pass: { ...PASS, grant: 'invite' } };
+  for (const [name, answer] of [
+    ['refusal', message({ stop_reason: 'refusal' })],
+    ['cut at the limit', message({ stop_reason: 'max_tokens' })],
+    ['no reason given', message({ stop_reason: null })],
+    ['no text', message({ content: [] })],
+  ]) {
+    const r = await click(invited, { answer, nativeGrant: true });
+    assert.equal(r.calls.length, 1, `${name}: no second paid call`);
+    assert.deepEqual([r.view.phase, r.steps, r.started], ['offered', 0, false], `${name}: the offer comes back, nothing starts`);
+    assert.ok(r.view.error, `${name}: with its retry line`);
+  }
 });
