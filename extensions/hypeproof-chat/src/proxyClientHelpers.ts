@@ -101,6 +101,8 @@ export interface ProfileFailure {
   reason: ProfileFailureReason;
   /** Participant-facing sentence. Names the cause AND the next action. */
   friendly: string;
+  /** The sentence for the code field when it differs: a submitted code is emptied there, so "press again" is not enough. */
+  atCode?: string;
   /** HTTP status when there was a response at all. */
   status?: number;
   /** #49 — server request_id, when the response carried one. */
@@ -143,6 +145,9 @@ const PROFILE_FORBIDDEN_FRIENDLY: Record<string, string | undefined> = {
   session_window: "수업 시간이 끝났어요. 다음 시간에 다시 만나요.",
   not_in_roster: "참가자 명단에 아직 없어요. 강사에게 알려 주세요.",
 };
+
+/** The same cause under the code field, which is empty again after every try. */
+const SESSION_INACTIVE_AT_CODE = "지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 코드를 다시 넣어 주세요.";
 
 /** fetch() threw — we never reached the server, so the token is not the suspect. */
 export function profileNetworkFailure(): ProfileFailure {
@@ -192,7 +197,7 @@ export function classifyProfileFailure(status: number, bodyText: string): Profil
     // Free start (SPEC iteration 4 §1.3): a free grant's sentence gets the free copy, never 체험.
     if (code === "trial_expired") return { ...base, reason: "expired", friendly: serviceLine && /이용권/.test(serviceLine) ? serviceLine : serviceLine && FREE_EXPIRED_SERVICE.test(serviceLine) ? FREE_EXPIRED_FRIENDLY : TRIAL_EXPIRED_FRIENDLY };
     const said = type && Object.hasOwn(PROFILE_FORBIDDEN_FRIENDLY, type) ? PROFILE_FORBIDDEN_FRIENDLY[type] : undefined;
-    if (said) return { ...base, reason: "forbidden", friendly: said };
+    if (said) return { ...base, reason: "forbidden", friendly: said, ...(type === "session_inactive" ? { atCode: SESSION_INACTIVE_AT_CODE } : {}) };
     return { ...base, reason: "forbidden", friendly: "이 수업에 참여할 권한이나 진행 중인 세션이 없습니다. 강사에게 참여 등록과 수업 상태를 확인해주세요." };
   }
   if (status === 400) {

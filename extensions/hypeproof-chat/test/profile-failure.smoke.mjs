@@ -129,6 +129,8 @@ for (const [type, words] of [['session_inactive', /지금은 수업이 열려 �
   const f = classifyProfileFailure(403, JSON.stringify({ error: { type, message: 'x' } }));
   assert.equal(f.reason, 'forbidden'); assert.match(f.friendly, words, type); assert.doesNotMatch(f.friendly, /권한|세션/, type);
   if (type === 'session_inactive') assert.equal(f.friendly, '지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 다시 눌러 주세요.');
+  // The code field is emptied after every try, so there the way back is to put the code in again.
+  assert.equal(f.atCode, type === 'session_inactive' ? '지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 코드를 다시 넣어 주세요.' : undefined, type);
 }
 assert.match(classifyProfileFailure(403, JSON.stringify({ error: { type: 'something_else' } })).friendly, /권한이나 진행 중인 세션/);
 for (const junk of ['constructor', 'toString']) assert.equal(typeof classifyProfileFailure(403, JSON.stringify({ error: { type: junk } })).friendly, 'string');
