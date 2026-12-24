@@ -87,13 +87,68 @@ test('test_tc_1196_delete_all_preserves_original_state_and_stops_at_every_failed
       const h = memoryHarness(serviceMemory(state)); const { message } = await h.load();
       h.world.failMutation = failAt;
       const reply = await h.client.handle(h.command('deleteAll', message.requestId));
-      assert.deepEqual(h.calls.slice(1), failAt ? [...steps.slice(0, failAt), { method: 'GET', path: '/v1/me/memory' }] : steps);
+      const read = { method: 'GET', path: '/v1/me/memory' };
+      assert.deepEqual(h.calls.slice(1), failAt ? [read, ...steps.slice(0, failAt), read] : [read, ...steps]);
       assert.equal(reply.state, failAt ? 'error' : 'ready');
       assert.ok('view' in reply && reply.view, 'confirmed server state returned on recovery');
       if (!('view' in reply) || !reply.view) throw Error('Expected server state');
       assert.equal(reply.view.paused, failAt ? state === 'paused' || failAt > 1 : state === 'paused');
       assert.equal(reply.view.items.length, failAt && failAt <= 2 ? 2 : 0);
     }
+  }
+});
+
+const READ = { method: 'GET', path: '/v1/me/memory' };
+const PUT_OFF = { method: 'PUT', path: '/v1/me/memory/settings', body: { enabled: false } };
+const ERASE = { method: 'DELETE', path: '/v1/me/memory', body: { pause: true } };
+const PUT_ON = { method: 'PUT', path: '/v1/me/memory/settings', body: { enabled: true } };
+
+test('test_tc_g218_delete_all_reads_the_account_fresh_and_decides_the_final_enable_from_it', async () => {
+  const cases: Array<[string, string, unknown[]]> = [
+    ['on', 'paused', [READ, PUT_OFF, ERASE]],
+    ['paused', 'on', [READ, PUT_OFF, ERASE, PUT_ON]],
+    ['paused', 'none', [READ, PUT_OFF, ERASE, PUT_ON]],
+    ['on', 'on', [READ, PUT_OFF, ERASE, PUT_ON]],
+  ];
+  for (const [loaded, fresh, expected] of cases) {
+    const h = memoryHarness(serviceMemory(loaded)); const { message } = await h.load();
+    h.world.response.state = fresh;
+    const reply = await h.client.handle(h.command('deleteAll', message.requestId));
+    assert.deepEqual(h.calls.slice(1), expected, `${loaded} -> ${fresh}`);
+    assert.equal(reply.state, 'ready');
+    if (reply.state !== 'ready') throw Error('Expected completion');
+    assert.equal(reply.view.paused, fresh === 'paused');
+    assert.equal(reply.view.items.length, 0);
+    assert.equal(h.world.response.state, fresh === 'paused' ? 'paused' : 'on');
+  }
+});
+
+test('test_tc_g218_delete_all_sends_no_write_when_the_fresh_read_fails_is_malformed_or_the_login_changes', async () => {
+  const keepsItems = (h: ReturnType<typeof memoryHarness>, reply: any) => {
+    assert.equal(reply.state, 'error');
+    assert.equal(reply.message, '기억을 모두 지우지 못했어요. 목록과 멈춤 상태를 다시 확인해 주세요.');
+    assert.deepEqual(h.calls.slice(1), [READ], 'only the fresh read: no PUT, no DELETE');
+    assert.deepEqual(h.world.response.items.map((i: { id: string }) => i.id), [ID_A, ID_B]);
+  };
+  { // the read fails
+    const h = memoryHarness(); const { message } = await h.load();
+    h.world.offline = true;
+    keepsItems(h, await h.client.handle(h.command('deleteAll', message.requestId)));
+    assert.equal(h.calls[1].method, 'GET');
+  }
+  { // the read answers a malformed body
+    const h = memoryHarness(); const { message } = await h.load();
+    h.world.getBody = { ...serviceMemory(), state: 'unknown' };
+    keepsItems(h, await h.client.handle(h.command('deleteAll', message.requestId)));
+    assert.equal(h.calls[1].method, 'GET');
+  }
+  { // the login changes while the read is in flight
+    const h = memoryHarness(); const { message } = await h.load();
+    h.world.beforeReply = async () => { h.switchAccount('session-b'); };
+    const reply = await h.client.handle(h.command('deleteAll', message.requestId));
+    keepsItems(h, reply);
+    assert.equal(h.calls.length, 2, 'only the one read; nothing reaches the new login');
+    assert.ok(!('view' in reply));
   }
 });
 
