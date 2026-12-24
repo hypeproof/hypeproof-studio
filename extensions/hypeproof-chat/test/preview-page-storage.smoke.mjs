@@ -26,7 +26,7 @@ document.getElementById('talk').addEventListener('click', () => { ${kind}.setIte
 </script></body></html>`;
 const drawn = async (html) => { await preview.show(html); receive({ type: 'previewReady' }); return messages.filter((m) => m.type === 'renderPreview').at(-1).html; };
 const bin = findChromium(); if (!bin) throw Error('Chromium required: the page storage was not checked');
-const browser = await launch(bin);
+const browser = await launch(bin); await browser.leaveBlank();
 const press = `<script>addEventListener('load',()=>{document.getElementById('talk').click();parent.postMessage({line:document.getElementById('line').value,bubble:document.getElementById('bubble').textContent},'*')})</script></body>`;
 const open = async (html, sandbox = `sandbox="${PREVIEW_IFRAME_SANDBOX}"`) => {
   await browser.load(`<!doctype html><body><iframe id="f" ${sandbox}></iframe><script>addEventListener('message',e=>{if(e.data&&'bubble' in e.data)window.got=e.data});document.getElementById('f').srcdoc=${JSON.stringify(html.replace('</body>', press)).replaceAll('<', '\\u003c')}</script></body>`);
