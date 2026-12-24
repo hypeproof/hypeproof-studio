@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildPreviewShellCsp, PREVIEW_IFRAME_ALLOW, PREVIEW_IFRAME_SANDBOX } from "./cspBuilder";
 import { sanitizeArtifactEntry, ARTIFACT_FILES, applyPlaceholderDefaults } from "./previewArtifacts";
-import { injectBaseHref, injectInnerCsp, injectFirst, injectLinkRelay } from "./previewHtml";
+import { injectBaseHref, injectInnerCsp, injectFirst, injectLinkRelay, injectPageStorage } from "./previewHtml";
 import { noteHostWrite } from "./artifactProvenance";
 import type { PreviewReviewBar } from "./turnReviewView";
 
@@ -378,9 +378,10 @@ export class PreviewProvider {
     // games. The inner CSP overrides that with `'unsafe-inline' 'unsafe-eval'`
     // (needed for game handlers) while keeping `connect-src`/`frame-src`/etc.
     // off https:* so generated code can't exfil.
-    const baseAware = effectiveBase
+    // REQ-STUDIO-PREVIEW-STORAGE: before any script of the page.
+    const baseAware = injectPageStorage(effectiveBase
       ? injectBaseHref(html, String(this.panel.webview.asWebviewUri(effectiveBase)))
-      : html;
+      : html);
     // CGP-SHELL-R-026 — the link relay goes in first, so the CSP meta (inserted at the head's start) precedes it.
     const renderedHtml = injectInnerCsp(injectFirst(injectLinkRelay(baseAware), sandboxPageErrorSnippet(this.previewRevision)), this.panel.webview.cspSource);
     this.onPageOpened?.(`sandbox:${this.previewRevision}`);

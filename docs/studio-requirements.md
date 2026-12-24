@@ -3223,6 +3223,7 @@ REQ-A8 fixture isolation: both the environment flag and the existing user-data t
 | ID | Requirement | Acceptance | Layer |
 |---|---|---|---|
 | REQ-STUDIO-PREVIEW-WIDTH | Manually inspect local HTML at 390px or 1280px | Command opens the active local preview in a width-controlled iframe with two buttons and an original-page link; reports the actual child innerWidth. Missing/nonlocal preview gives guidance | App, real Electron |
+| REQ-STUDIO-PREVIEW-STORAGE | A page that uses `localStorage` or `sessionStorage` works in the preview | The preview sandbox has no origin, so reading either one throws and ends the page's script: it looks whole and answers no press. A stand-in is put before the page's first script. It lives in one drawing of the page; nothing is written, and nothing of Studio becomes reachable (`allow-same-origin` stays forbidden, REQ-D3). What was typed is gone when the page is drawn again. | U + Chromium (`preview-page-storage.smoke.mjs`) |
 
 시작 화면 #723: `test/start-page.smoke.mjs`는 host 인증 오류/연결 보존/해제를, `e2e/start-page/run.mjs`는 빌드된 화면의 상태 전이와 390/768/1280px를 검증한다. 실제 Mac 관측은 `e2e/start-page/README.md` 참조.
 

@@ -130,3 +130,22 @@ export function injectFirst(html: string, tag: string): string {
   if (htmlOpen.test(html)) return html.replace(htmlOpen, (m) => `${m}<head>${tag}</head>`);
   return `<head>${tag}</head>${html}`;
 }
+
+/**
+ * REQ-STUDIO-PREVIEW-STORAGE: the preview's sandbox has no origin, so reading `localStorage` or `sessionStorage` throws and
+ * the page's script ends there: a page that looks whole and answers no press. The coach may use them (a browser and the live
+ * preview allow it), so the page gets a stand-in here. It lives in this one drawing of the page: nothing is written anywhere,
+ * and nothing of Studio becomes reachable. Where the real one works it is left alone.
+ */
+export const PREVIEW_PAGE_STORAGE = `(function(){["localStorage","sessionStorage"].forEach(function(n){try{void window[n];return}catch(_){}
+var d=new Map(),api={getItem:function(k){k=String(k);return d.has(k)?d.get(k):null},setItem:function(k,v){d.set(String(k),String(v))},removeItem:function(k){d.delete(String(k))},clear:function(){d.clear()},key:function(i){var k=Array.from(d.keys());return i<k.length?k[i]:null}};
+var s=new Proxy({},{get:function(_,k){return k==="length"?d.size:api[k]||(typeof k==="string"?d.get(k):undefined)},set:function(_,k,v){d.set(String(k),String(v));return true},deleteProperty:function(_,k){d.delete(String(k));return true},has:function(_,k){return k==="length"||k in api||d.has(k)},ownKeys:function(){return Array.from(d.keys())},getOwnPropertyDescriptor:function(_,k){return d.has(k)?{value:d.get(k),writable:true,enumerable:true,configurable:true}:undefined}});
+try{Object.defineProperty(window,n,{value:s,configurable:true})}catch(_){}})})();`;
+export function injectPageStorage(html: string): string {
+  const tag = `<script>${PREVIEW_PAGE_STORAGE}</script>`;
+  const headOpen = /<head\b[^>]*>/i;
+  if (headOpen.test(html)) return html.replace(headOpen, (m) => `${m}${tag}`);
+  const htmlOpen = /<html\b[^>]*>/i;
+  if (htmlOpen.test(html)) return html.replace(htmlOpen, (m) => `${m}<head>${tag}</head>`);
+  return `<head>${tag}</head>${html}`;
+}
