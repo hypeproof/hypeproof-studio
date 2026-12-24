@@ -3768,7 +3768,10 @@ changed a page, the open view kept the old one, and three of four children could
 the card is never replaced by a write to the disk. `바뀐 화면 보기` appears above it, and only a press reads the file, fresh, while the
 page's own activity, task and folder are the open ones; otherwise one line sends the learner to the chat. A card of another folder does
 not open. The learner's own save in an editor still shows at once. The class header has "내가 만든 화면 열기" from the first page on; it opens the newest
-turn's page (`index.html` first) through the card's own checked open. Test: `test/preview-way-back.smoke.mjs`, `test/page-card.test.tsx`.
+turn's page (`index.html` first) through the card's own checked open. After Studio is opened again the button is still there
+([#5108](https://github.com/hypeproof/hypeproof-studio/issues/5108)): the name of that page, never its content, is kept per activity and task in the workspace's
+state, and it is offered only while the same folder is open and the file is still a page in it.
+Test: `test/preview-way-back.smoke.mjs`, `test/page-card.test.tsx`, `test/page-after-restart.test.mjs`.
 
 - **Source of truth.** The card comes from the same turn-end folder comparison as the review bar
   (REQ-STUDIO-TURN-RESTORE, `endTurnRestore`): files the turn added, then files it changed, whose

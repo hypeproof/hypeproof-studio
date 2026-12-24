@@ -187,6 +187,25 @@ export class PageCardRegistry {
   }
 }
 
+/** REQ-STUDIO-PAGE-WAY-BACK: what outlives a restart of Studio, one page per activity and task. Names only, no content. */
+export interface RememberedPage { key: string; root: string; turnId: string; anchorId: string; path: string }
+export const REMEMBERED_PAGES_MAX = 50;
+/** The list with this page as its newest entry; the former page of the same activity and task goes. */
+export function rememberPage(list: unknown, page: RememberedPage): RememberedPage[] {
+  return [...rememberedPages(list).filter((p) => p.key !== page.key), page].slice(-REMEMBERED_PAGES_MAX);
+}
+function rememberedPages(list: unknown): RememberedPage[] {
+  return Array.isArray(list) ? list.filter((p): p is RememberedPage => !!p && typeof p === "object" && ["key", "root", "turnId", "anchorId", "path"].every((k) => typeof (p as Record<string, unknown>)[k] === "string")) : [];
+}
+/** The card for the remembered page, or null: another activity, another folder, or no such page there any more. */
+export function recallPage(list: unknown, key: string, root: string | undefined): { root: string; view: PageCardView } | null {
+  const page = rememberedPages(list).find((p) => p.key === key);
+  if (!page || !root) return null;
+  try { if (recordedRoot(root) !== page.root) return null; } catch { return null; }
+  if (!resolvePageInFolder(page.root, page.path, { exactRoot: true }).ok) return null;
+  return { root: page.root, view: { turnId: page.turnId, anchorId: page.anchorId, pages: [{ path: page.path, kind: "changed" }] } };
+}
+
 export type PageCardMessage = { type: "pageCardOpen" | "pageCardReveal"; turnId: string; path: string };
 
 /**

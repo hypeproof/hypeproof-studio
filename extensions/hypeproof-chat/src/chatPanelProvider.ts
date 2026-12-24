@@ -144,6 +144,7 @@ import { TaskWorkspaceStore, TaskWorkspaceStoreError } from './taskWorkspaceStor
 import { TEMPORARY_TASK_NO_IMAGES, TEMPORARY_TASK_NO_WRITE, TEMPORARY_TASK_UNAVAILABLE, temporaryTaskProfile } from './temporaryTask';
 import { STORE_RUN_NEEDS_SERVICE } from './skillStore';
 import { DIFFERENT_QUESTION_REQUEST } from './questionConversation';
+const PAGE_MEMORY_KEY = 'hps.pageCard.newest.v1';
 const STORE_RUN_TASKS_KEY = 'hps.store.runTasks.v1';
 import { parseTaskAppearanceRequest } from './taskAppearance';
 import type { TaskWorkspaceExpected } from './taskWorkspaceContract';
@@ -324,7 +325,8 @@ import { ArtifactProvenanceRecorder, noteHostWrite, setHostWriteSink, type HostW
 import { previewReviewBar, type TurnReviewView } from "./turnReviewView";
 import type { PreviewReviewAction } from "./previewProvider";
 import { capturePageResult, pageResultState } from "./pageCardPresentation";
-import { buildPageCard, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, type PageCardMessage } from "./pageCardHost";
+import { latestPage, type PageCardView } from "./pageCard";
+import { buildPageCard, handlePageCardAction, PageCardRegistry, readPageInFolder, recallPage, recheckFileInFolder, recordedRoot, rememberPage, resolvePageInFolder, type PageCardMessage } from "./pageCardHost";
 import { DECK_PDF_COPY, exportDeckPdf, type CdpSend } from "./deckPdf";
 import { PAGE_PDF_COPY, exportPagePdf, pdfNameFor } from "./pagePdf";
 import type { StudentGoalView } from "./studentGoal";
@@ -8775,8 +8777,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (!current || !after || after.scope !== binding.scope || after.root !== binding.root) { await reply(null); return; }
     await reply(memoryUseItems(this.memoryLedger(), binding.scope, messageId, current));
   }
-  // REQ-STUDIO-PAGE-CARD (CGP-ART-R-010) — the page cards this session issued, per task. In memory only: a reload of the
-  // window starts with none, and the transcript stores nothing new for them.
+  // REQ-STUDIO-PAGE-CARD (CGP-ART-R-010) — the page cards this session issued, per task, in memory. Only the newest page's
+  // name outlives a reload of the window (REQ-STUDIO-PAGE-WAY-BACK); the transcript stores nothing new for them.
   private pageCardRegistry: PageCardRegistry | undefined;
   private pageCardActivityScope: string | undefined;
   private pageCardScope(): string { return activityConnections(this.context)?.scope ?? ''; }
@@ -8888,7 +8890,25 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     if(current())this.postPageCards(false);
   }
+  private rememberNewestPage(taskKey: string, root: string, card: PageCardView): void {
+    const page = latestPage([card]);
+    if (!page) return;
+    try {
+      const state = this.context.workspaceState;
+      void state.update(PAGE_MEMORY_KEY, rememberPage(state.get(PAGE_MEMORY_KEY), { key: `${this.pageCardScope()}|${taskKey}`, root, anchorId: card.anchorId, ...page })).then(undefined, () => {});
+    } catch { /* after a restart there is no way back, as before */ }
+  }
+  /** After a restart no card is known: the page this activity and task made last in the open folder is offered again. */
+  private recallNewestPage(): void {
+    try {
+      const taskKey = this.turnRestoreTaskKey(), known = this.context.workspaceState.get(PAGE_MEMORY_KEY);
+      if (!known || this.pageCards.forTask(taskKey).length) return;
+      const found = recallPage(known, `${this.pageCardScope()}|${taskKey}`, this.resolveCoachCwd());
+      if (found) this.pageCards.add(taskKey, found.root, found.view);
+    } catch { /* no folder or no memory: nothing to offer */ }
+  }
   private postPageCards(refresh=true): void {
+    this.recallNewestPage();
     const newest=this.pageCards.forTask(this.turnRestoreTaskKey()).at(-1);
     this.watchPageCardRoot(newest?this.pageCards.entry(this.turnRestoreTaskKey(),newest.turnId)?.root:undefined);
     void this.post({ type: "pageCardsState", cards: this.pageCards.forTask(this.turnRestoreTaskKey()) });
@@ -9034,7 +9054,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // root is JS realpath, which keeps a Windows `c:` and the opened case). A root that cannot be resolved makes no card.
         let cardRoot: string | null = null;
         try { cardRoot = recordedRoot(handle.root); } catch { this.logChannel?.appendLine("[page-card] turn root could not be resolved; no card"); }
-        if (card && cardRoot && handle.pageCardScope === this.pageCardScope()) { this.pageCards.add(handle.taskKey, cardRoot, card); this.postPageCards(); void this.enrichPageCard(handle.taskKey,handle.root,card.turnId); }
+        if (card && cardRoot && handle.pageCardScope === this.pageCardScope()) { this.pageCards.add(handle.taskKey, cardRoot, card); this.rememberNewestPage(handle.taskKey, cardRoot, card); this.postPageCards(); void this.enrichPageCard(handle.taskKey,handle.root,card.turnId); }
       } catch { /* no card */ }
       this.turnReview = {
         ...handle, measuredDigest: now.digest,
