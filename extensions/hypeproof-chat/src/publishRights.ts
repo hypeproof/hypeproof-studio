@@ -2,6 +2,7 @@
 // The host asks it from the served profile when the panel is drawn, at the start of every action and again right before each
 // sending request. The screen never decides. Seeing and switching off links that exist already stays open to every seat.
 import type { ResolvedProfile } from "./protocol";
+import { TEST_LINKS_OFF } from "./galleryPublish.ts";
 import { isMinorProfile } from "./sdkCoachHelpers.ts";
 
 export const PUBLISH_MINOR_REFUSAL = "이 수업에서는 만든 것을 인터넷에 올리지 않아요. 옆 친구와 자리를 바꿔 이 컴퓨터에서 써 보게 해 주세요.";
@@ -14,5 +15,7 @@ export const PUBLISH_RIGHTS_UNKNOWN = "이 자리에서 인터넷에 올려도 �
 export function newLinkRefusal(profile: ResolvedProfile | null | undefined): string | null {
   if (!profile) return PUBLISH_RIGHTS_UNREAD;
   if (isMinorProfile(profile) || profile.child_profile === true) return PUBLISH_MINOR_REFUSAL;
+  // Sent since Service #712. Missing is an older Service: it says nothing about links and does not decide here.
+  if (profile.curriculum_runtime?.test_links === false) return TEST_LINKS_OFF;
   return profile.minor_cohort === false ? null : PUBLISH_RIGHTS_UNKNOWN;
 }

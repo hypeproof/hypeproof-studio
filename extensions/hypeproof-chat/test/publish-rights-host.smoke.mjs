@@ -13,7 +13,7 @@ import { build } from "esbuild";
 const require = createRequire(import.meta.url);
 const ext = fileURLToPath(new URL("..", import.meta.url));
 const bundle = await build({
-  stdin: { contents: "export { ChatPanelProvider } from './src/chatPanelProvider.ts'; export * from './src/publishRights.ts'; export { PublishSession } from './src/publishSession.ts';", resolveDir: ext, loader: "ts" },
+  stdin: { contents: "export { ChatPanelProvider } from './src/chatPanelProvider.ts'; export * from './src/publishRights.ts'; export { PublishSession } from './src/publishSession.ts'; export { TEST_LINKS_OFF } from './src/galleryPublish.ts';", resolveDir: ext, loader: "ts" },
   bundle: true, platform: "node", format: "cjs", external: ["vscode"], write: false, logLevel: "error",
 });
 const inert = { get: (t, k) => (k in t ? t[k] : typeof k === "symbol" ? undefined : new Proxy(function () {}, inert)), apply: () => new Proxy(function () {}, inert), construct: () => new Proxy({}, inert) };
@@ -37,7 +37,7 @@ vm.runInNewContext(bundle.outputFiles[0].text, {
     return served ? new Response(JSON.stringify(served), { status: 200 }) : new Response(JSON.stringify({ error: { code: "expired" } }), { status: 401 });
   }, crypto: globalThis.crypto, structuredClone, performance,
 });
-const { ChatPanelProvider, PublishSession, newLinkRefusal, PUBLISH_MINOR_REFUSAL, PUBLISH_RIGHTS_UNKNOWN, PUBLISH_RIGHTS_UNREAD } = mod.exports;
+const { ChatPanelProvider, PublishSession, newLinkRefusal, TEST_LINKS_OFF, PUBLISH_MINOR_REFUSAL, PUBLISH_RIGHTS_UNKNOWN, PUBLISH_RIGHTS_UNREAD } = mod.exports;
 const memento = () => ({ get: () => undefined, update: async () => {}, keys: () => [] });
 const context = {
   subscriptions: [], extensionUri: { fsPath: "/ext" }, extensionPath: "/ext", extension: { packageJSON: {} },
@@ -50,6 +50,8 @@ const YOUNG = { ...ADULT, minor_cohort: true };
 const { minor_cohort: _omitted, ...UNSTATED } = ADULT;
 const PERSONAL = { ...ADULT, activity_kind: "personal" }, PASS = { ...ADULT, activity_kind: "trial", pass: { request_limit: 10, requests_used: 1 } };
 
+const LINKS = (test_links) => ({ ...ADULT, curriculum_runtime: { enabled: true, test_links } });
+
 const DAY = 86_400_000;
 const service = () => ({
   project: { id: "p", title: "page", members: ["a"] }, test_origin: "https://test.invalid",
@@ -58,7 +60,7 @@ const service = () => ({
   links: [{ id: "a", experiment_id: "e1", channel: null, state: "live", expires_at: Date.now() + DAY, share_url: "https://test.invalid/l/a/" }],
 });
 const page = fs.mkdtempSync(path.join(os.tmpdir(), "hps-rights-")); fs.writeFileSync(path.join(page, "index.html"), "<h1>내 화면</h1>");
-let requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, offline = false, projectId = "p";
+let refuse = null, requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, offline = false, projectId = "p";
 const provider = new ChatPanelProvider(context, { setLabels() {} }, {});
 Object.assign(provider, { post: async (m) => { posted.push(m); return true; }, postPageNotice() {}, postDenialNotice: async () => {} });
 // The provider's own session keeps its own `switchOn` and `newLinkRefusal`; only the outside world is scripted.
@@ -72,6 +74,7 @@ Object.assign(provider.publishSession.ports, {
     const method = init?.method ?? "GET"; requests.push(`${method} ${new URL(String(url)).pathname}`);
     if (offline) throw new Error("offline");
     if (method !== "GET") await atSent(sent().length);
+    if (refuse && method !== "GET") return new Response(JSON.stringify(refuse.body), { status: refuse.status });
     if (/\/projects$/.test(String(url)) && method === "POST") return new Response(JSON.stringify({ project: { id: "p" } }), { status: 200 });
     if (method === "GET") return new Response(JSON.stringify(service()), { status: 200 });
     if (/\/experiments$/.test(String(url))) return new Response(JSON.stringify({ experiment: { id: "e2" } }), { status: 200 });
@@ -96,6 +99,8 @@ for (const [name, profile, expected] of [
   ["children's tier", { ...ADULT, game: { template_tier: "kids-quest" } }, PUBLISH_MINOR_REFUSAL],
   ["age not stated", UNSTATED, PUBLISH_RIGHTS_UNKNOWN], ["age not a boolean", { ...ADULT, minor_cohort: "no" }, PUBLISH_RIGHTS_UNKNOWN],
   ["no profile", null, PUBLISH_RIGHTS_UNREAD],
+  ["links off", LINKS(false), TEST_LINKS_OFF], ["links on", LINKS(true), null], ["older Service", LINKS(undefined), null],
+  ["links on never opens a minors' class", { ...LINKS(true), minor_cohort: true }, PUBLISH_MINOR_REFUSAL],
 ]) assert.equal(newLinkRefusal(profile), expected, name);
 ok("R1 the decision: only a profile that states an adult cohort may; unknown is a no");
 
@@ -111,7 +116,7 @@ for (const [name, profile] of [["class", ADULT], ["own account", PERSONAL], ["pa
 }
 ok("R2 control: an adult in a class, on an own account and on a pass publishes and adds links as before");
 
-for (const [profile, refusal] of [[YOUNG, PUBLISH_MINOR_REFUSAL], [UNSTATED, PUBLISH_RIGHTS_UNKNOWN], [null, PUBLISH_RIGHTS_UNREAD]]) {
+for (const [profile, refusal] of [[YOUNG, PUBLISH_MINOR_REFUSAL], [LINKS(false), TEST_LINKS_OFF], [UNSTATED, PUBLISH_RIGHTS_UNKNOWN], [null, PUBLISH_RIGHTS_UNREAD]]) {
   for (const msg of [LINK, SUBMIT]) {
     state = await act(profile, msg);
     assert.deepEqual(sent(), [], `${msg.type}: nothing sent`);
@@ -137,6 +142,14 @@ assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL);
 assert.equal(state.view.experiments[0].links[0].state, "live", "the existing link stays visible");
 await act(YOUNG, { type: "publishRevoke", linkId: "a" });
 assert.equal(sent().length, 1, "and can be switched off");
+state = await act(LINKS(false), { type: "publishOpen" });
+assert.equal(state.view.new_link_refusal, TEST_LINKS_OFF);
+assert.equal(state.view.experiments[0].links[0].state, "live");
+await act(LINKS(false), { type: "publishRevoke", linkId: "a" });
+assert.equal(sent().length, 1, "links off: an existing link can still be switched off");
+refuse = { status: 403, body: { error: { code: "test_links_off", message: "x" } } };
+state = await act(ADULT, LINK); refuse = null;
+assert.equal(state.error, TEST_LINKS_OFF, "the Service's own refusal has the same words");
 ok("R5 existing links stay visible and can be switched off");
 
 // Every sending request of a first publication, with and without a project: the seat changes right after one, the next is not sent.
