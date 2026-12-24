@@ -4,6 +4,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { QuestIntakeSession, questIntakePolicy, parseGoalSummary, questFromModel, questGenerationPrompt, questChoicesAllowed } from '../src/questIntake.ts';
+import { readFileSync } from 'node:fs';
+import { completeSkillRequest } from '../src/skillSession.ts';
+import { profileRequiresSdk } from '../src/sdkRequiredHelpers.ts';
 import { renderQuestHtml, LEARNER_QUEST_COPY } from '../src/automationQuest.ts';
 
 let ids = 0;
@@ -222,4 +225,32 @@ test('a retry of a stopped answer turn gives back nothing: the cap holds', () =>
   s.afterReply('t', QUESTION); // question 2
   assert.match(s.beginTurn('t', '정중하게', seat()), /질문은 여기까지/);
   assert.equal(s.afterReply('t', QUESTION), true, 'a third question still ends in the offer');
+});
+
+test('the click works on an invited, trial or pass seat: the Service refuses those on the chat route, so the call goes to /messages', async () => {
+  // The Service's own rule (worker/src/middleware/native-trial-budget.ts), as the released app met it.
+  const calls = [];
+  const service = nativeSeat => async (url, init) => {
+    const path = new URL(url).pathname; const body = JSON.parse(init.body); calls.push({ path, body });
+    if (path === '/v1/chat/completions') return nativeSeat
+      ? new Response(JSON.stringify({ error: { code: 'trial_requires_sdk' } }), { status: 409 })
+      : new Response(JSON.stringify({ choices: [{ message: { content: STEPS } }] }), { status: 200 });
+    if (!body.max_tokens) return new Response('{}', { status: 400 });
+    return new Response(JSON.stringify({ content: [{ type: 'thinking', thinking: 'x' }, { type: 'text', text: STEPS }] }), { status: 200, headers: { 'x-hps-model': 'claude-haiku-5-5' } });
+  };
+  const ask = (profile, native) => completeSkillRequest(service(native), { proxyUrl: 'https://api.test/v1', baseHeaders: {}, binding: {}, prompt: 'P', headers: {}, sdkOnly: profileRequiresSdk(profile) });
+  for (const profile of [{ activity_kind: 'trial' }, { activity_kind: 'personal', pass: { kind: 'invite' } }]) {
+    const reply = await ask(profile, true);
+    assert.equal(reply.model, 'claude-haiku-5-5');
+    assert.equal(questFromModel(reply.text, 'goal')?.nodes.length, 5);
+    assert.deepEqual([calls.at(-1).path, 'model' in calls.at(-1).body, calls.at(-1).body.stream], ['/v1/messages', false, false]);
+  }
+  // Other seats keep the chat route, and the refusal itself is still a failed call (the control for this test).
+  assert.equal(questFromModel((await ask({ activity_kind: 'personal' }, false)).text, 'goal')?.nodes.length, 5);
+  assert.equal(calls.at(-1).path, '/v1/chat/completions');
+  assert.deepEqual(await ask({ activity_kind: 'personal' }, true), { ok: false, status: 409 });
+  // An answer with no text is a failed call, never an empty quest.
+  assert.equal((await completeSkillRequest(async () => new Response(JSON.stringify({ content: [] }), { status: 200 }), { proxyUrl: 'https://api.test/v1', baseHeaders: {}, binding: {}, prompt: 'P', headers: {}, sdkOnly: true })).ok, false);
+  const src = readFileSync(new URL('../src/chatPanelProvider.ts', import.meta.url), 'utf8');
+  assert.match(/private async questGenerationCall\([\s\S]*?\n  \}\n/.exec(src)?.[0] ?? '', /sdkOnly: profileRequiresSdk\(profile\)/);
 });
