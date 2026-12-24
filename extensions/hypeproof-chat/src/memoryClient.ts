@@ -123,7 +123,11 @@ export class MemoryClient {
         await request('DELETE', undefined, message.id);
         view = { ...view, items: view.items.filter(item => item.id !== message.id) };
       } else if (action === 'deleteAll') {
-        const paused = view.paused;
+        // Another device may have paused or resumed memory since the list loaded; only a fresh
+        // read decides the final enable. If it fails nothing has been written yet.
+        let paused: boolean;
+        try { paused = readMemory(await request('GET')).paused; }
+        catch { return { state: 'error', message: MEMORY_COPY.deleteFailed }; }
         await request('PUT', { enabled: false });
         await request('DELETE', { pause: true });
         if (!paused) await request('PUT', { enabled: true });
