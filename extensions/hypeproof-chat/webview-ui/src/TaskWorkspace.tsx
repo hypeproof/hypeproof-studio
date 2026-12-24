@@ -177,6 +177,8 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
     savePanelSizes(view.scope, next);
   };
   const [railOpen, setRailOpen] = useState(false);
+  // Narrow openings are temporary; choosing a task must not collapse the desktop rail.
+  const [railCollapsed, setRailCollapsed] = useState(false);
   const voiceLiveTaskId = useSyncExternalStore(windowVoiceLiveTask.subscribe, windowVoiceLiveTask.get, windowVoiceLiveTask.get);
   // CGP-KNOW-D-011 — the 내 작품 drawer, opened from the rail; a task or activity change closes it.
   const [worksOpen, setWorksOpen] = useState(false);
@@ -226,6 +228,11 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
   const pendingFocus = useRef<HTMLElement | 'source-title' | null>(null);
   const closingFocus = useRef<Element | null>(null);
   const [viewport, setViewport] = useState(() => window.innerWidth);
+  // Below 900px the workspace is compact: the rail starts collapsed and the header keeps only its essentials.
+  const compactHeader = viewport < 900;
+  const railShown = compactHeader ? railOpen : !railCollapsed;
+  // The 자료 button stays on the header line only on the narrowest panes (<=480px); between 481 and 899px it sits in the toolbar row.
+  const sourcesInHeader = !compactHeader || viewport <= 480;
   const sourceDialog = sourcesOpen && viewport <= 1050;
   const railDialog = railOpen && viewport <= 700;
   const searchFolded = railSearchFolded(viewport, searchOpenScope === view.scope, railSearch.text);
@@ -521,10 +528,16 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
   });
   useEffect(() => { if (renaming) titleInput.current?.focus({ preventScroll: true }); }, [renaming]);
   useEffect(() => {
+    let previousWidth = window.innerWidth;
     const resize = () => {
+      const width = window.innerWidth;
+      const crossing = previousWidth >= 900 && width < 900;
       const focused = document.activeElement;
-      if (window.innerWidth <= 700 && focused?.classList.contains('tw-splitter-rail')) railToggle.current?.focus();
-      setViewport(window.innerWidth);
+      if (crossing) setRailOpen(false);
+      if ((crossing && (rail.current?.contains(focused) || focused?.classList.contains('tw-splitter-rail'))) ||
+          (width <= 700 && focused?.classList.contains('tw-splitter-rail'))) railToggle.current?.focus();
+      previousWidth = width;
+      setViewport(width);
     };
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
@@ -698,7 +711,9 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
     if (citation && trigger) previewSource(citation, trigger);
   };
 
-  return <CitationPreviewContext.Provider value={{ previewSource, openSource, preview: sourcesOpen && tab === 'sources' && previewSourceValue && preview ? { url: preview.url, messageId: preview.messageId } : null, previewMemory, memory: sourcesOpen && tab === 'memory' && memoryAnswer ? { messageId: memoryAnswer.messageId } : null }}><div ref={workspaceEl} className="tw-workspace" style={{ '--tw-rail-width': sizes.rail ? `${sizes.rail}px` : undefined, '--tw-source-width': sizes.sources ? `${sizes.sources}px` : undefined } as CSSProperties} data-sources-open={sourcesOpen} data-rail-open={railOpen} onKeyDown={event => {
+  const sourcesButton = <button ref={sourceToggle} className="tw-quiet tw-sources-toggle" disabled={!!readTask} aria-expanded={sourcesOpen} aria-controls="task-sources" onClick={toggleSources}>자료{sources.length ? ` ${sources.length}` : ''}</button>;
+
+  return <CitationPreviewContext.Provider value={{ previewSource, openSource, preview: sourcesOpen && tab === 'sources' && previewSourceValue && preview ? { url: preview.url, messageId: preview.messageId } : null, previewMemory, memory: sourcesOpen && tab === 'memory' && memoryAnswer ? { messageId: memoryAnswer.messageId } : null }}><div ref={workspaceEl} className="tw-workspace" style={{ '--tw-rail-width': sizes.rail ? `${sizes.rail}px` : undefined, '--tw-source-width': sizes.sources ? `${sizes.sources}px` : undefined, gridTemplateColumns: !railShown || viewport <= 700 ? (sourcesOpen && viewport > 1050 ? 'minmax(0, 1fr) var(--tw-source-width)' : 'minmax(0, 1fr)') : undefined } as CSSProperties} data-sources-open={sourcesOpen} data-rail-open={railShown} data-compact-header={compactHeader} onKeyDown={event => {
     // D019: a local current-conversation shortcut, never a claim to navigate native approvals.
     if (event.code === 'KeyJ' && event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey && !event.repeat && !event.defaultPrevented && !imeComposing(event) && !(event.target as HTMLElement).closest?.('dialog[open], [aria-modal="true"]')) {
       event.preventDefault();
@@ -715,8 +730,25 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       closeSources(undefined, panelOwnsFocus);
     }
   }}>
+    <style>{`
+      .tw-workspace .tw-navigation { display: flex; align-items: center; gap: var(--hp-space-2); padding-inline: var(--hp-space-4); }
+      .tw-workspace .tw-navigation .tw-rail-toggle { display: inline-flex; align-items: center; justify-content: center; }
+      .tw-workspace[data-compact-header="true"] .tw-heading { flex-wrap: nowrap; gap: var(--hp-space-2); padding-block: 0; }
+      .tw-workspace[data-compact-header="true"] .tw-heading h1 { flex: 1 1 0; min-width: 0; }
+      .tw-workspace[data-compact-header="true"] .tw-heading .tw-title-button > span,
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-activity-name,
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-trial-until { display: none; }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-header > :not(.hps-run-state):not(.tw-chat-menu):not(.hps-trial-left):not(.hps-activity-now[data-activity-kind="classroom"]) { display: none; }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state { display: inline-flex; position: static; inset: auto; flex: 0 0 8px; width: 8px; min-width: 8px; height: 8px; padding: 0; margin: 0; order: 0; }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state[data-run-state="approval"] { color: var(--hp-text-accent-default); }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state[data-run-state="error"] { color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state > svg { display: none; }
+      .tw-workspace[data-compact-header="true"] .tw-heading .hps-run-state-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .tw-workspace[data-compact-header="true"] .tw-heading .tw-chat-menu { flex: 0 0 auto; }
+    `}</style>
     <a className="tw-skip" href="#task-conversation" data-hp-tooltip="대화로 바로 가기 (Alt+Shift+J 또는 Enter)" aria-keyshortcuts="Alt+Shift+J" onClick={event => { event.preventDefault(); (readView.current ?? conversation.current)?.focus(); }}>대화로 바로 가기</a>
-    <nav id="task-rail" ref={rail} className="tw-rail" aria-label="내 작업" role={railDialog ? 'dialog' : undefined} aria-modal={railDialog || undefined} tabIndex={-1}>
+    <nav id="task-rail" ref={rail} className="tw-rail" style={{ display: railShown ? undefined : 'none' }} aria-label="내 작업" role={railDialog ? 'dialog' : undefined} aria-modal={railDialog || undefined} tabIndex={-1}>
       {railDialog && <button className="tw-quiet tw-rail-close" onClick={() => setRailOpen(false)}>작업 목록 닫기</button>}
       <div className="tw-brand"><span aria-hidden="true" className="tw-mark">h</span><span>HypeProof</span></div>
       {personalReflection && <button type="button" className="tw-quiet" data-testid="personal-reflection-entry" disabled={blocked} onClick={() => postToHost({ type: 'openPersonalReflection' })}><ChatIcon kind="message" size={20} />나의 질문</button>}
@@ -816,8 +848,12 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
       {taskMove && <p className="tw-move-status" role="status" aria-live="polite">{moveStatus}</p>}
       <p className="tw-local-note" role="status">{unsavedHistory ? '저장되지 않은 대화가 있습니다' : unsavedDraft ? '저장되지 않은 입력이 있습니다' : '이 기기에 보관됩니다'}</p>
     </nav>
-    {viewport > 700 && <KeyboardSplitter panel="rail" label="작업 목록 너비 조절" controls="task-rail" value={sizes.rail ?? tokenWidths.rail ?? PANEL_LIMITS.rail.min} onChange={value => resizePanel('rail', value)} />}
+    {viewport > 700 && railShown && <KeyboardSplitter panel="rail" label="작업 목록 너비 조절" controls="task-rail" value={sizes.rail ?? tokenWidths.rail ?? PANEL_LIMITS.rail.min} onChange={value => resizePanel('rail', value)} />}
     <section ref={main} className="tw-main" aria-label="작업 공간">
+      <div className="tw-navigation" style={{ paddingInlineStart: railShown && viewport > 700 ? 'calc(var(--hp-control-min) + var(--hp-space-4))' : undefined }} role="group" aria-label="작업 공간 탐색">
+        <button ref={railToggle} className="tw-rail-toggle tw-quiet" aria-label={railShown ? '작업 목록 닫기' : '작업 목록 열기'} aria-controls="task-rail" aria-expanded={railShown} onClick={() => { if (compactHeader) setRailOpen(!railOpen); else setRailCollapsed(!railCollapsed); setSourcesOpen(false); }}><ChatIcon kind="menu" size={20} /></button>
+        {!sourcesInHeader && sourcesButton}
+      </div>
       {/* CGP-KNOW-R-029 (DES-KNOW-47) — always across the top while the temporary task is open. It promises only what this
           computer does (no record here, chat only) and says the request still goes to the Service. */}
       {view.temporaryTaskId && view.activeTaskId === view.temporaryTaskId && <div className="tw-temporary-band" role="note" aria-labelledby="tw-temporary-band-title" data-testid="temporary-band">
@@ -826,7 +862,6 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
         <p>{TEMPORARY_TASK_COPY.chatOnly} {TEMPORARY_TASK_COPY.service}</p>
       </div>}
       <header className="tw-heading">
-        <button ref={railToggle} className="tw-rail-toggle tw-quiet" aria-label={railOpen ? '작업 목록 닫기' : '작업 목록 열기'} aria-expanded={railOpen} onClick={() => { setRailOpen(!railOpen); setSourcesOpen(false); }}><ChatIcon kind="menu" size={20} /></button>
         {renaming ? <form ref={renameForm} className="tw-rename" onSubmit={event => { event.preventDefault(); submitRename(); }}>
           <input ref={titleInput} aria-label="작업 이름" name="task-title" autoComplete="off" maxLength={100} readOnly={!!renamePending} aria-describedby={renameError ? 'task-rename-error' : undefined} value={title} onChange={event => setTitle(event.target.value)} onKeyDown={event => {
             // IME confirmation must not trigger the form's implicit submit.
@@ -845,7 +880,7 @@ export function TaskWorkspace({ view, messages, busy, error, unsavedDraft = fals
             ? <><IntentChip chip={TASK_RUN_CHIPS.approval} status="approval" className="tw-run-chip" /><span className="tw-run-help">입니다. 화면에 뜬 확인 창에서 골라 주세요.</span></>
             : <><IntentChip chip={TASK_RUN_CHIPS.running} status="running" className="tw-run-chip" /><span className="tw-run-help">입니다. 다른 작업의 대화를 읽을 수 있습니다.</span></>)}
         </span>
-        <button ref={sourceToggle} className="tw-quiet tw-sources-toggle" disabled={!!readTask} aria-expanded={sourcesOpen} aria-controls="task-sources" onClick={toggleSources}>자료{sources.length ? ` ${sources.length}` : ''}</button>
+        {sourcesInHeader && sourcesButton}
       </header>
       {personalMaking?.scope === view.scope && personalMaking.taskId === view.activeTaskId && <div className="tw-making-entry">
         <button type="button" className="tw-quiet" disabled={blocked} data-testid="personal-making-entry" onClick={() => postToHost({ type: 'beginPersonalMaking' })}>만들기로 이어가기</button>
