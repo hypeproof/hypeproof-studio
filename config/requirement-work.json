@@ -487,7 +487,7 @@
       "inline_prefixes": [
         "TUX-COPY"
       ],
-      "sha256": "4b1f32b0c7d8567177b2893c17274112d8113df10c6b045849f332bb739df808",
+      "sha256": "0174bda309faac844b6791f7ec948da3bdd4a3cf8a3f7e247ed36fbc14634c91",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/design/trial-conversation-experience.md",

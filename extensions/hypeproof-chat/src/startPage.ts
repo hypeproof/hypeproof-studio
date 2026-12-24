@@ -1162,6 +1162,10 @@ export class StartPage {
     if (msg.type === "startUpdateDismiss") { if (typeof msg.version === "string" && msg.version) await vscode.commands.executeCommand("hypeproof-chat.dismissUpdate", msg.version); return; }
     if (msg.type === "freeStartAge") { if (isAgeAnswer(msg.answer)) await this.freeStartAge(msg.answer); return; }
     if (msg.type === "freeStartClaim") { await this.freeStartClaim(); return; }
+    if (msg.type === "freeStartAgeAgain") {
+      if (this.ageAnswer() === "under14") { await this.context.globalState?.update(AGE_KEY, undefined); await this.refresh(); }
+      return;
+    }
     if (msg.type === "freeStartGuardian") { await vscode.env.openExternal(vscode.Uri.parse(guardianUrl(this.settings().siteBase))); return; }
     if (msg.type === "freeStartUpdate") { await vscode.commands.executeCommand("hypeproof-chat.checkForUpdates"); return; }
     if (msg.type === "purchaseReopen" || msg.type === "purchaseRetry" || msg.type === "purchaseCancel" || msg.type === "purchaseHide") { await this.handlePurchase(msg); return; }

@@ -160,6 +160,8 @@ export type StartRequest =
   | { type: "freeStartAge"; answer: "14+" | "under14" }
   | { type: "freeStartClaim" }
   | { type: "freeStartGuardian" }
+  /** A wrong tap on "under 14": the saved answer goes away and the question is asked again. */
+  | { type: "freeStartAgeAgain" }
   | { type: "freeStartUpdate" }
   /** REQ-L12 ⑤ — recovery of an order an older build started. There is no intent that starts an order. */
   | { type: "purchaseReopen" }
