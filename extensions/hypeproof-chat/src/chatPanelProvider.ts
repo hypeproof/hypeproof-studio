@@ -324,7 +324,7 @@ import { ArtifactProvenanceRecorder, noteHostWrite, setHostWriteSink, type HostW
 import { previewReviewBar, type TurnReviewView } from "./turnReviewView";
 import type { PreviewReviewAction } from "./previewProvider";
 import { capturePageResult, pageResultState } from "./pageCardPresentation";
-import { buildPageCard, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, type PageCardMessage } from "./pageCardHost";
+import { buildPageCard, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, SAVED_PAGE_CARDS_KEY, savedPageCards, withoutSavedPageCards, withSavedPageCard, type PageCardMessage, type PageCardPlace } from "./pageCardHost";
 import { DECK_PDF_COPY, exportDeckPdf, type CdpSend } from "./deckPdf";
 import { PAGE_PDF_COPY, exportPagePdf, pdfNameFor } from "./pagePdf";
 import type { StudentGoalView } from "./studentGoal";
@@ -1244,7 +1244,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           else if (msg.type === 'taskMove') { moved = await this.moveTask(store, msg.id, msg.destination, expected); void this.purgeTaskMemoryQuarantine(msg.id); }
           // The store drops the task file entry first (the commit point), then its versions and verdicts;
           // the open task going opens the most recently changed one, or an empty 새 작업 if none is left.
-          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); }
+          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); await this.forgetPageCards?.(msg.id); }
           this.readingTask = undefined;
           this.orchestratorState = undefined;
           // CGP-AGENT-R-004 — "이번 작업 동안" ends with the task.
@@ -6253,6 +6253,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       // A5 — a new conversation starts the orchestrator session over (A4 report §9).
       this.orchestratorState = undefined;
+      await this.forgetPageCards?.(taskId ?? "default");
       void this.post({ type: "history", messages: [] });
       void this.post({ type: "contextTrim", boundaryId: null });
       // A cleared chat starts a new conversation, not a new trial allowance.
@@ -8775,8 +8776,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (!current || !after || after.scope !== binding.scope || after.root !== binding.root) { await reply(null); return; }
     await reply(memoryUseItems(this.memoryLedger(), binding.scope, messageId, current));
   }
-  // REQ-STUDIO-PAGE-CARD (CGP-ART-R-010) — the page cards this session issued, per task. In memory only: a reload of the
-  // window starts with none, and the transcript stores nothing new for them.
+  // REQ-STUDIO-PAGE-CARD (CGP-ART-R-010) — the page cards this session issued, per task. The transcript stores nothing new
+  // for them; the last few of a task are kept beside it and come back after a restart (REQ-STUDIO-PAGE-REOPEN).
   private pageCardRegistry: PageCardRegistry | undefined;
   private pageCardActivityScope: string | undefined;
   private pageCardScope(): string { return activityConnections(this.context)?.scope ?? ''; }
@@ -8785,9 +8786,50 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (scope !== this.pageCardActivityScope) {
       this.pageCardActivityScope = scope;
       this.pageCardRegistry = new PageCardRegistry();
+      this.pageCardsRestored = undefined;
       this.watchPageCardRoot(undefined);
     }
     return (this.pageCardRegistry ??= new PageCardRegistry());
+  }
+
+  /** Look-ups of saved cards, by person, activity, task and folder: one each, so a card is not brought back twice. */
+  private pageCardsRestored: Map<string, Promise<boolean>> | undefined;
+  /** REQ-STUDIO-PAGE-REOPEN — whose cards: a digest of the signed-in person with the activity and task. Undefined keeps nothing. */
+  private async pageCardPlace(): Promise<PageCardPlace | undefined> {
+    const scope = this.pageCardScope(), taskKey = this.turnRestoreTaskKey();
+    if (!scope || ChatPanelProvider.learnerClosed(this)) return undefined;
+    const owner = crBytesOwner(await this.context.secrets.get(TOKEN_KEY));
+    return owner && scope === this.pageCardScope() && taskKey === this.turnRestoreTaskKey() ? { owner, scope, taskKey } : undefined;
+  }
+  /** After a restart the task's own page cards are offered again. It opens nothing. True when it brought some back. */
+  private async restorePageCards(): Promise<boolean> {
+    try {
+      const place = await this.pageCardPlace(), cwd = this.resolveCoachCwd();
+      if (!place || !cwd) return false;
+      const root = recordedRoot(cwd), key = JSON.stringify([place, root]), cards = this.pageCards;
+      const known = this.pageCardsRestored?.has(key);
+      if (!known) (this.pageCardsRestored ??= new Map()).set(key, (async () => {
+        const views = savedPageCards(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), place, root).filter((v) => !cards.entry(place.taskKey, v.turnId));
+        for (const view of views) cards.add(place.taskKey, root, view);
+        return views.length > 0;
+      })());
+      return await this.pageCardsRestored!.get(key)! && !known;
+    } catch { return false; /* the folder is not there: nothing to offer */ }
+  }
+  private async savePageCard(taskKey: string, root: string, view: Parameters<PageCardRegistry["add"]>[2]): Promise<void> {
+    try {
+      const place = await this.pageCardPlace();
+      // Cleared meanwhile: the card is gone from this window, so it is not kept either.
+      if (!place || place.taskKey !== taskKey || !this.pageCards.entry(taskKey, view.turnId)) return;
+      await this.context.workspaceState.update(SAVED_PAGE_CARDS_KEY, withSavedPageCard(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), place, root, view));
+    } catch { /* the card stays for this window only */ }
+  }
+  /** A cleared conversation or a deleted task takes its cards along; the page files stay. */
+  private async forgetPageCards(taskKey: string): Promise<void> {
+    this.pageCards.forgetTask(taskKey);
+    this.postPageCards(false);
+    try { await this.context.workspaceState.update(SAVED_PAGE_CARDS_KEY, withoutSavedPageCards(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), this.pageCardScope(), taskKey)); }
+    catch { /* nothing kept to remove */ }
   }
 
   private turnRestoreTaskKey(): string {
@@ -8889,6 +8931,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if(current())this.postPageCards(false);
   }
   private postPageCards(refresh=true): void {
+    void this.restorePageCards().then(found => { if (found) this.postPageCards(false); });
     const newest=this.pageCards.forTask(this.turnRestoreTaskKey()).at(-1);
     this.watchPageCardRoot(newest?this.pageCards.entry(this.turnRestoreTaskKey(),newest.turnId)?.root:undefined);
     void this.post({ type: "pageCardsState", cards: this.pageCards.forTask(this.turnRestoreTaskKey()) });
@@ -9034,7 +9077,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // root is JS realpath, which keeps a Windows `c:` and the opened case). A root that cannot be resolved makes no card.
         let cardRoot: string | null = null;
         try { cardRoot = recordedRoot(handle.root); } catch { this.logChannel?.appendLine("[page-card] turn root could not be resolved; no card"); }
-        if (card && cardRoot && handle.pageCardScope === this.pageCardScope()) { this.pageCards.add(handle.taskKey, cardRoot, card); this.postPageCards(); void this.enrichPageCard(handle.taskKey,handle.root,card.turnId); }
+        if (card && cardRoot) await this.restorePageCards(); // the kept ones first: they are older
+        if (card && cardRoot && handle.pageCardScope === this.pageCardScope()) { this.pageCards.add(handle.taskKey, cardRoot, card); void this.savePageCard(handle.taskKey, cardRoot, card); this.postPageCards(); void this.enrichPageCard(handle.taskKey,handle.root,card.turnId); }
       } catch { /* no card */ }
       this.turnReview = {
         ...handle, measuredDigest: now.digest,
