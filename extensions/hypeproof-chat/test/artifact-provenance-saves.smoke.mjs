@@ -73,6 +73,7 @@ const REVIEWED_CALLS = new Map([
   ['previewProvider.ts#show → this.panel?.webview.postMessage', 'vscode.Webview.postMessage of the rendered html'],
   ['previewProvider.ts#show → this.panel.webview.asWebviewUri', 'vscode.Webview.asWebviewUri for the base href'],
   ['previewProvider.ts#show → this.panel.reveal', 'vscode.WebviewPanel.reveal'],
+  ['previewProvider.ts#show → this.keptEntries.get', 'Map.get: what this page stored before, held in memory'],
   ['previewProvider.ts#show → this.saveSubscription?.dispose', 'disposes the save watcher of an unrelated preview'],
   ['previewProvider.ts#show → this.diskWatch?.dispose', 'disposes the disk watcher of the page that is being replaced'],
   ['previewProvider.ts#postAskState → this.panel?.webview.postMessage', 'vscode.Webview.postMessage of the ask state'],

@@ -134,18 +134,37 @@ export function injectFirst(html: string, tag: string): string {
 /** A stand-in's script without a line break: the page's own line numbers stay (REQ-STUDIO-PAGE-ERROR names one to the coach). */
 const oneLine = (script: string): string => `<script>${script.replace(/\n/g, " ")}</script>`;
 
+/** What one page keeps in `localStorage`, by key. */
+export type PageEntries = Record<string, string>;
+export const PAGE_STORAGE_MESSAGE = "hp:page-storage";
+/** More than this is not kept for the next drawing; the page itself goes on working. */
+export const PAGE_ENTRIES_MAX_CHARS = 500_000;
+/** What a page reported, or null when it is no plain list of texts or too large. The page is untrusted. */
+export function pageEntries(value: unknown): PageEntries | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const list = Object.entries(value);
+  let size = 0;
+  for (const [k, v] of list) if (typeof v !== "string" || (size += k.length + v.length) > PAGE_ENTRIES_MAX_CHARS) return null;
+  return Object.fromEntries(list);
+}
+
 /**
  * REQ-STUDIO-PREVIEW-STORAGE: the preview's sandbox has no origin, so reading `localStorage` or `sessionStorage` throws and
  * the page's script ends there: a page that looks whole and answers no press. The coach may use them (a browser and the live
- * preview allow it), so the page gets a stand-in here. It lives in this one drawing of the page: nothing is written anywhere,
- * and nothing of Studio becomes reachable. Where the real one works it is left alone.
+ * preview allow it), so the page gets a stand-in here. Nothing of Studio becomes reachable. Where the real one works it is
+ * left alone. `kept` is what the same page had in `localStorage` when it was last drawn; the page reports each change to its
+ * parent, and the host holds it in memory only.
  */
-export const PREVIEW_PAGE_STORAGE = `(function(){["localStorage","sessionStorage"].forEach(function(n){try{void window[n];return}catch(_){}
-var d=new Map(),api={getItem:function(k){k=String(k);return d.has(k)?d.get(k):null},setItem:function(k,v){d.set(String(k),String(v))},removeItem:function(k){d.delete(String(k))},clear:function(){d.clear()},key:function(i){var k=Array.from(d.keys());return i<k.length?k[i]:null}};
-var s=new Proxy({},{get:function(_,k){return k==="length"?d.size:api[k]||(typeof k==="string"?d.get(k):undefined)},set:function(_,k,v){d.set(String(k),String(v));return true},deleteProperty:function(_,k){d.delete(String(k));return true},has:function(_,k){return k==="length"||k in api||d.has(k)},ownKeys:function(){return Array.from(d.keys())},getOwnPropertyDescriptor:function(_,k){return d.has(k)?{value:d.get(k),writable:true,enumerable:true,configurable:true}:undefined}});
+export function pageStorageScript(kept: PageEntries = {}): string {
+  return `(function(){var kept=${JSON.stringify(Object.entries(kept)).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")};["localStorage","sessionStorage"].forEach(function(n){try{void window[n];return}catch(_){}
+var local=n==="localStorage",d=new Map(local?kept:[]),waiting=false,changed=function(){if(!local||waiting)return;waiting=true;setTimeout(function(){waiting=false;parent.postMessage({type:"${PAGE_STORAGE_MESSAGE}",entries:Object.fromEntries(d)},"*")},0)};
+var put=function(k,v){d.set(String(k),String(v));changed()},drop=function(k){if(d.delete(String(k)))changed()};
+var api={getItem:function(k){k=String(k);return d.has(k)?d.get(k):null},setItem:put,removeItem:drop,clear:function(){d.clear();changed()},key:function(i){var k=Array.from(d.keys());return i<k.length?k[i]:null}};
+var s=new Proxy({},{get:function(_,k){return k==="length"?d.size:api[k]||(typeof k==="string"?d.get(k):undefined)},set:function(_,k,v){put(k,v);return true},deleteProperty:function(_,k){drop(k);return true},has:function(_,k){return k==="length"||k in api||d.has(k)},ownKeys:function(){return Array.from(d.keys())},getOwnPropertyDescriptor:function(_,k){return d.has(k)?{value:d.get(k),writable:true,enumerable:true,configurable:true}:undefined}});
 try{Object.defineProperty(window,n,{value:s,configurable:true})}catch(_){}})})();`;
-export function injectPageStorage(html: string): string {
-  return injectFirst(html, oneLine(PREVIEW_PAGE_STORAGE));
+}
+export function injectPageStorage(html: string, kept?: PageEntries): string {
+  return injectFirst(html, oneLine(pageStorageScript(kept)));
 }
 
 /**
