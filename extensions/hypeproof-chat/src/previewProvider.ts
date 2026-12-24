@@ -86,6 +86,8 @@ export class PreviewProvider {
   // owns the turn review (turnRestore.ts); this panel only mirrors it and forwards presses, so the
   // preview and the chat offer one undo, never two.
   private reviewBar: PreviewReviewBar | null = null;
+  /** The page as it was handed to show(), before any injection. */
+  private shownHtml: string | null = null;
   private toastedTurn: string | null = null;
   private reviewSeq = 0;
   private readonly reviewActionEmitter = new vscode.EventEmitter<PreviewReviewAction>();
@@ -121,8 +123,8 @@ export class PreviewProvider {
     if (this.ready) void this.panel?.webview.postMessage({ type: "previewReviewState", bar: this.reviewBar });
   }
 
-  /** Re-read the watched file and show it again (after a revert put its earlier bytes back). */
-  private async reloadWatched(): Promise<boolean> {
+  /** Re-read the watched file and show it again (after a revert put its earlier bytes back). `changedOnly`: not the page already shown. */
+  private async reloadWatched(changedOnly = false): Promise<boolean> {
     if (!this.panel || !this.watchedFile) return false;
     const revision = this.previewRevision;
     const file = this.watchedFile;
@@ -130,7 +132,7 @@ export class PreviewProvider {
     const ask = this.askAboutFile;
     try {
       const html = this.watchedRead ? await this.watchedRead() : Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
-      if (html === null || revision !== this.previewRevision) return false;
+      if (html === null || revision !== this.previewRevision || (changedOnly && html === this.shownHtml)) return false;
       await this.show(html, base, ask, true);
       return true;
     } catch { return false; /* file may have been deleted */ }
@@ -160,6 +162,7 @@ export class PreviewProvider {
     this.watchedBase = vscode.Uri.joinPath(fileUri, "..");
     // REQ-STUDIO-PAGE-CARD — a caller with its own checked read (handle-based, no links) supplies it; null skips the reload.
     this.watchedRead = read;
+    this.watchDisk(fileUri);
     if (this.saveSubscription) return; // single subscription, gated on watchedFile
     this.saveSubscription = vscode.workspace.onDidSaveTextDocument(async (doc) => {
       if (!this.watchedFile) return;
@@ -167,6 +170,28 @@ export class PreviewProvider {
       await this.reloadWatched();
     });
   }
+
+  /**
+   * REQ-STUDIO-PAGE-WAY-BACK — the coach writes to the disk, which raises no save event: without this the open page stayed
+   * the old one after "고쳤어요". One reload per burst of writes; a file that did not change is not reloaded.
+   */
+  private watchDisk(fileUri: vscode.Uri): void {
+    this.diskWatch?.dispose();
+    const ws = vscode.workspace;
+    if (typeof ws.createFileSystemWatcher !== "function" || typeof vscode.RelativePattern !== "function") return;
+    const watcher = ws.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.joinPath(fileUri, ".."), "*"));
+    const name = fileUri.fsPath.split(/[\\/]/).pop();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const touched = (uri: vscode.Uri) => {
+      if (uri.fsPath.split(/[\\/]/).pop() !== name) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => { if (this.watchedFile === fileUri) void this.reloadWatched(true); }, 300);
+    };
+    watcher.onDidChange(touched);
+    watcher.onDidCreate(touched);
+    this.diskWatch = { dispose: () => { if (timer) clearTimeout(timer); watcher.dispose(); } };
+  }
+  private diskWatch: vscode.Disposable | undefined;
 
   /**
    * Update the panel title + placeholder copy for the current cohort tone.
@@ -199,8 +224,10 @@ export class PreviewProvider {
   async show(html: string, basePath?: vscode.Uri, askAboutFile?: () => Promise<void>, reload = false, viewColumn?: vscode.ViewColumn): Promise<void> {
     this.previewRevision++;
     this.askAboutFile = askAboutFile;
+    this.shownHtml = html;
     // An unrelated/generated preview must not retain the previous file's save watcher.
     if (!reload) {
+      this.diskWatch?.dispose();
       this.watchedFile = undefined;
       this.watchedBase = undefined;
       this.watchedRead = undefined;
@@ -266,6 +293,7 @@ export class PreviewProvider {
         this.previewRevision++;
         this.ready = false;
         this.pendingHtml = null;
+        this.diskWatch?.dispose();
         this.watchedFile = undefined;
         this.watchedBase = undefined;
         this.watchedRead = undefined;

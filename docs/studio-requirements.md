@@ -3761,6 +3761,12 @@ scoped by the audit note to the card and its two actions). When a coach turn cre
 HTML page in the work folder, the chat shows one card under that turn, in personal and classroom
 chat (never on the instructor surface, which takes no restore point):
 
+`REQ-STUDIO-PAGE-WAY-BACK` (2026-12-24, [#5079](https://github.com/hypeproof/hypeproof-studio/issues/5079); test walks: the coach
+changed a page, the open view kept the old one, and three of four children could not find their page again): a page opened from
+the card is read again when its file changes on the disk, not only when it is saved in an editor: one reload per burst of writes,
+none for a file that did not change. The class header has "내가 만든 화면 열기" from the first page on; it opens the newest
+turn's page (`index.html` first) through the card's own checked open. Test: `test/preview-way-back.smoke.mjs`, `test/page-card.test.tsx`.
+
 - **Source of truth.** The card comes from the same turn-end folder comparison as the review bar
   (REQ-STUDIO-TURN-RESTORE, `endTurnRestore`): files the turn added, then files it changed, whose
   posix relative path ends in `.html`/`.htm` (any case) with no hidden segment, no `..` and no

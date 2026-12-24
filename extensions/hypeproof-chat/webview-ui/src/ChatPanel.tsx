@@ -44,7 +44,7 @@ import { FileContextChip } from "./FileContextChip";
 import { ComposerTools, SelectedTool } from './ComposerTools';
 import { TurnReviewBar } from './TurnReviewBar';
 import { PageCard } from './PageCard';
-import type { PageCardView } from '../../src/pageCard';
+import { latestPage, type PageCardView } from '../../src/pageCard';
 import type { TurnReviewView } from '../../src/turnReviewView';
 import { MissingFolderNotice } from './MissingFolderNotice';
 import { LowDiskBar } from './LowDiskBar';
@@ -1667,6 +1667,7 @@ export function ChatPanel(props: Props) {
     while (end < shown.items.length && shown.items[end].role !== 'user') end++;
     return [...shown.items.slice(start, end)].reverse().find(m => m.role === 'assistant' && m.content.trim())?.id ?? shown.items[end - 1]?.id;
   };
+  const newestPage = latestPage(pageCards.values());
   const turnResults = new Map<string, { turnId: string; card?: PageCardView; review?: TurnReviewView }>();
   const cardsByTurn = new Map([...pageCards.values()].map(card => [card.turnId, card]));
   for (const card of cardsByTurn.values()) {
@@ -2200,6 +2201,7 @@ export function ChatPanel(props: Props) {
         currentStepId={currentStepId}
         onSelectStep={pickStep}
         onJumpToStep={jumpToStep}
+        onOpenPage={newestPage ? () => postToHost({ type: "pageCardOpen", ...newestPage }) : null}
         onStartStep={(step) => {
           pickStep(step.id);
           const lesson = config?.profile?.lesson;
