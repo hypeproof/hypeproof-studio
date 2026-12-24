@@ -59,7 +59,7 @@ const open = (width, height, dark) => {
 };
 let cases = 0;
 try {
-  for (const dark of [false, true]) for (const [width, height, floor] of [[1200, 733, 240], [1470, 805, 300], [800, 733, 240], [600, 733, 260], [690, 733, 240]]) for (const notice of [false, true]) {
+  for (const dark of [false, true]) for (const [width, height, floor] of [[1200, 733, 240], [1470, 805, 300], [800, 733, 390], [720, 790, 440], [600, 733, 260], [690, 733, 240]]) for (const notice of [false, true]) {
     const tag = `${dark ? 'dark' : 'light'} ${width}x${height}${notice ? ' with a notice above' : ''}`;
     await open(width, height, dark);
     // 600px: a page is open beside the conversation (half of a 1200px window), here with the nine friends of the children's class.
@@ -69,6 +69,7 @@ try {
     if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/${tag.replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
     // What counts is the part the composer does not cover (it sticks to the lower edge over the conversation).
     const seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
+    console.log(`${tag}: ${Math.round(seen)}px, floor ${notice ? floor - 90 : floor}`);
     assert.ok(seen >= (notice ? floor - 90 : floor), `${tag}: ${seen}px of the conversation can be seen`);
     assert.ok(m.messages.top >= 0 && m.messages.bottom <= m.vh + 1, `${tag}: the conversation is inside the window: ${JSON.stringify(m.messages)}`);
     assert.ok(m.answer.top < m.messages.bottom - 40 && m.answer.bottom > m.messages.top + 40, `${tag}: the last answer is on screen: ${JSON.stringify(m.answer)}`);
@@ -102,7 +103,9 @@ try {
   const inFold = `(()=>{const t=document.querySelector('.hps-lesson-tip');return t&&{fold:!!t.closest('.hps-conversation-support'),buttons:[...t.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')??b.textContent)}})()`;
   const TIP = ['입력창에 넣기', '팁 그만 보기', '이 단계 도움말 닫기'];
   for (const [name, config, less] of [['', lesson, 0], ['large text', { ...lesson, textSize: 'large' }, 55], ['largest text', { ...lesson, textSize: 'xlarge' }, 60], ['long lesson', long, 110]])
-    for (const [w, h, floor] of [[944, 533, 210], [472, 533, 205], [1286, 701, 220], [643, 701, 320]]) {
+    for (const [w, h, most] of [[944, 533, 235], [472, 533, 220], [1286, 701, 220], [643, 701, 320]]) {
+      // The largest text in half a small window: in the letters of Windows the hint in the empty box takes a third line (153px there).
+      const floor = w === 472 && name === 'largest text' ? most - 15 : most;
       const tag = `${w}x${h} ${name}`;
       await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},false)`); await delay();
       const m = await browser.evaluate(measure), seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
@@ -110,9 +113,28 @@ try {
       console.log(`${tag}: ${Math.round(seen)}px, floor ${floor - less}`);
       assert.ok(seen >= floor - less, `${tag}: ${seen}px of the conversation can be seen`);
       assert.ok(m.input.bottom <= m.vh && m.footer.bottom <= m.vh + 1 && !m.wide && m.small === 0, `${tag}: composer whole, nothing cut: ${JSON.stringify([m.input, m.footer, m.wide, m.small])}`);
-      assert.deepEqual(await browser.evaluate(inFold), { fold: w < 700 || h <= 640, buttons: TIP }, `${tag}: the tip keeps its buttons, in the fold where room is short`);
+      assert.deepEqual(await browser.evaluate(inFold), { fold: w < 900 || h <= 640, buttons: TIP }, `${tag}: the tip keeps its buttons, in the fold where room is short`);
       cases++;
     }
+  // A line above the chat, on seats without the fold too: a step with a work block, and a class without a lesson. The page is no
+  // taller than the window (1024x600 and a page beside it, half of a 14 inch MacBook), so the composer stays whole.
+  const noLesson = structuredClone(lesson); delete noLesson.profile.lesson; delete noLesson.studentGoal;
+  for (const [name, config] of [['a work block', withBlock], ['no lesson', noLesson], ['the lesson', lesson]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) {
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},true)`); await delay();
+    const [page, top, foot, line] = await browser.evaluate(`(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return [document.scrollingElement.scrollHeight,r('.hps-input-area').top,r('.hps-input-area').bottom,r('.hps-problem-offer').height]})()`);
+    assert.ok(page <= h && top > line && foot <= h + 1 && line > 20, `${w}x${h}, ${name}, a line above the chat: the page is ${page}px tall, the composer stands from ${top}px to ${foot}px, the line is ${line}px`);
+    cases++;
+  }
+  // Half of a 1024px window is under 480px wide: the coach's state stands beside the name, not on it. And in a low window the
+  // empty message box is one line, grows with the text and stops at three (the rest scrolls), so no typed line is lost.
+  await open(472, 533, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
+  const [name, state] = await browser.evaluate(`['.hps-coach-name','.hps-run-state'].map(s=>{const b=document.querySelector(s).getBoundingClientRect();return [b.left,b.right,b.top,b.bottom]})`);
+  assert.ok(name[1] <= state[0] + 1 && name[1] - name[0] >= 28, `472x533: the state is beside the name: ${JSON.stringify([name, state])}`);
+  await open(944, 533, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
+  const box = (lines) => browser.evaluate(`(()=>{const t=document.querySelector('.hps-shell textarea');t.value=${JSON.stringify('가\n'.repeat(lines - 1) + '가')};return [t.offsetHeight,t.scrollHeight>t.clientHeight]})()`);
+  const [one, three, nine] = [await box(1), await box(3), await box(9)];
+  assert.ok(one[0] === 44 && three[0] >= 60 && !three[1] && nine[0] <= three[0] + 4 && nine[1], `944x533: the message box: ${JSON.stringify([one, three, nine])}`);
+  cases += 2;
   // A mission without completion conditions, and a connection that is not confirmed: both stay readable at every size.
   const authored = structuredClone(withMission); delete authored.profile.lesson.content.learning.completion;
   authored.activity = { ...(authored.activity ?? { id: 'a', kind: 'classroom', workspace: '/tmp/w' }), name: '수업', verified: false };

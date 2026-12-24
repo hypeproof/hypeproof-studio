@@ -378,7 +378,7 @@ function ConversationActions({ compact, children }: { compact: boolean; children
 
 // Optional classroom controls must not compete with a working automation conversation.
 const TIP_ROW = ".hps-lesson-tip, .hps-lesson-tips-off";
-const SMALL_PANEL = "(max-width: 699px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
+const SMALL_PANEL = "(max-width: 899px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
 function useSmallPanel(beforeChange: () => void): boolean {
   const [small, setSmall] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(SMALL_PANEL).matches);
   useEffect(() => {
