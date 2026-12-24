@@ -875,7 +875,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-2));
 }
 .hps-btn-send:disabled, .hps-btn-roll:disabled { opacity: 0.5; cursor: default; }
-/* CGP-DS-D-028: the "Stop" label is the app surface on the error fill. Error colours are light in dark
+/* CGP-DS-D-028: the "멈추기" label is the app surface on the error fill. Error colours are light in dark
    themes and dark in light ones, the opposite of the app surface, so the pair holds in both (white on
    the dark-theme #F48771 was 2.5:1). */
 .hps-btn-stop {
@@ -1770,7 +1770,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-acceptance { order:9; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-activity { order:10; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-growth { order:11; flex:0 0 auto; }
-  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-jump { order:11; flex:0 0 auto; }
+  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission :is(.hp-mission-jump, .hp-mission-page) { order:11; flex:0 0 auto; }
 }
 /* At the 320 CSS px reflow width and below, wrapped mission text and the sticky composer
    otherwise leave less room than a complete learning caption (105 px at 240×500 on Linux).
@@ -1867,7 +1867,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   color: var(--hp-text-muted-default); background: none; border: 0; text-decoration: underline;
 }
 /* CGP-CHAT-R-023 — "지금 단계로": a quiet 44px button (hp-cta-quiet) at the 14px caption floor, not the foot's 12px. */
-.hp-mission-jump { font-size: var(--hp-font-caption); }
+:is(.hp-mission-jump, .hp-mission-page) { font-size: var(--hp-font-caption); }
 .hp-mission :focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 
 /* ── Region B's learning information — inside the coach rail, outside the message stream (SX-05) ──

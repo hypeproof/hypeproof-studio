@@ -228,6 +228,22 @@ test('test_tc_g218_delete_all_with_a_failed_fresh_read_sends_no_write_and_keeps_
   } finally { await c.unmount(); }
 });
 
+// TC-1301
+test('test_tc_1301_a_failed_fresh_read_keeps_showing_the_existing_items_with_the_error', async () => {
+  const c = await openSettings();
+  try {
+    await c.serve(); await c.open();
+    assert.ok(c.text().includes('그림을 좋아해요'));
+    c.h.world.offline = true;
+    await press(c.button('기억 모두 지우기')!); await press(c.button('모두 지우기 확인')!); await c.serve();
+    assert.ok(c.text().includes('기억을 모두 지우지 못했어요. 목록과 멈춤 상태를 다시 확인해 주세요.'));
+    assert.ok(c.text().includes('그림을 좋아해요'), 'the list is not emptied');
+    assert.ok(!c.text().includes('아직 저장된 기억이 없어요'));
+    assert.ok(c.button('다시 시도'));
+    assert.deepEqual(c.h.calls.filter(call => call.method !== 'GET'), []);
+  } finally { await c.unmount(); }
+});
+
 test('test_tc_1197_account_change_clears_list_confirmation_and_ignores_old_answers', async () => {
   const c = await openSettings();
   try {

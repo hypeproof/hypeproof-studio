@@ -27,28 +27,44 @@ export interface SkillCompletion {
   status?: number;
 }
 
+/** `/v1/messages` needs an answer limit; the structured answers asked for here are far shorter. */
+const SDK_ROUTE_MAX_TOKENS = 4096;
+
+/** The written text of a `/v1/messages` answer (a model may put thinking blocks before it), or undefined. */
+function messageText(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const text = content.filter(b => b?.type === "text" && typeof b.text === "string").map(b => b.text as string).join("");
+  return text || undefined;
+}
+
 /**
  * The host's one coach-route request for a skill run (`chatPanelProvider.completeSkill`), pure over
  * `fetchImpl` so a smoke drives the request it really sends: non-streaming, no `model` (the lesson
  * policy picks it), only the two run metadata headers forwarded, and the lesson binding when the
  * seat serves one (#751 U3).
+ *
+ * `sdkOnly`: the Service refuses a trial, invited or pass seat on `/v1/chat/completions` (409
+ * `trial_requires_sdk`, `sdkRequiredHelpers.ts`), so such a seat asks on `/v1/messages`, the route its
+ * coach turns use, under the same allowance. Everything else about the request is the same.
+ * That route answers 200 also when the model refused or ran into the limit (`stop_reason` "refusal",
+ * "max_tokens"), and such text can still parse. Only a finished answer (`end_turn`) counts.
  */
 export async function completeSkillRequest(
   fetchImpl: typeof fetch,
-  args: { proxyUrl: string; baseHeaders: Record<string, string>; binding: Record<string, string>; prompt: string; headers: Record<string, string> },
+  args: { proxyUrl: string; baseHeaders: Record<string, string>; binding: Record<string, string>; prompt: string; headers: Record<string, string>; sdkOnly?: boolean },
 ): Promise<SkillCompletion> {
   if (aiConsentRequired()) return { ok: false };
   const meta: Record<string, string> = {};
   for (const k of ["x-hps-skill", "x-hps-capability"]) if (typeof args.headers[k] === "string") meta[k] = args.headers[k]!;
   try {
-    const res = await fetchImpl(args.proxyUrl.replace(/\/+$/, "") + "/chat/completions", {
+    const res = await fetchImpl(args.proxyUrl.replace(/\/+$/, "") + (args.sdkOnly ? "/messages" : "/chat/completions"), {
       method: "POST",
       headers: { ...args.baseHeaders, accept: "application/json", ...args.binding, ...meta },
-      body: JSON.stringify({ stream: false, messages: [{ role: "user", content: args.prompt }] }),
+      body: JSON.stringify({ stream: false, ...(args.sdkOnly ? { max_tokens: SDK_ROUTE_MAX_TOKENS } : {}), messages: [{ role: "user", content: args.prompt }] }),
     });
     if (!res.ok) return { ok: false, status: res.status };
-    const json = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }> };
-    const content = json.choices?.[0]?.message?.content;
+    const json = (await res.json()) as { choices?: Array<{ message?: { content?: unknown } }>; content?: unknown; stop_reason?: unknown };
+    const content = args.sdkOnly ? (json.stop_reason === "end_turn" ? messageText(json.content) : undefined) : json.choices?.[0]?.message?.content;
     return { ok: typeof content === "string", text: typeof content === "string" ? content : undefined, model: res.headers.get("x-hps-model"), status: res.status };
   } catch {
     return { ok: false };
