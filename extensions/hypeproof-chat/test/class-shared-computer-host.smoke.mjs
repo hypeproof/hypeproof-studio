@@ -28,6 +28,7 @@ const SERVICE = `http://127.0.0.1:${server.address().port}/v1`;
 
 // The computer: keychain, app storage, and per folder the workspace state, as VS Code keeps them.
 const store = map => ({ keys: () => [...map.keys()], get: (k, d) => map.has(k) ? map.get(k) : d, update: async (k, v) => { if (v === undefined) map.delete(k); else map.set(k, v); } });
+const recent = new Set(); // the app's "recently opened" list, one for all windows
 const keychain = new Map(), appState = new Map(), folderState = new Map();
 const secrets = { keys: async () => [...keychain.keys()], get: async k => keychain.get(k), store: async (k, v) => { keychain.set(k, v); }, delete: async k => { keychain.delete(k); }, onDidChange: () => ({ dispose() {} }) };
 const stateOf = folder => { const key = folder ?? ''; if (!folderState.has(key)) folderState.set(key, new Map()); return store(folderState.get(key)); };
@@ -39,7 +40,7 @@ function openWindow(folder) {
   const known = {
     workspace: { get workspaceFolders() { return w.folder ? [{ uri: { fsPath: w.folder } }] : undefined; }, getConfiguration: () => ({ get: (key, fallback) => key === 'proxyUrl' ? SERVICE : fallback }) },
     window: { showOpenDialog: async () => w.dialog && [{ fsPath: w.dialog }], showInformationMessage: async () => undefined, showWarningMessage: async () => undefined },
-    commands: { executeCommand: async (name, uri) => { if (name === 'vscode.openFolder') { w.folder = fs.realpathSync(uri.fsPath); w.opened.push(w.folder); } else if (name === 'workbench.action.closeFolder') { w.folder = undefined; w.opened.push(undefined); } } },
+    commands: { executeCommand: async (name, uri) => { if (name === 'vscode.openFolder') { w.folder = fs.realpathSync(uri.fsPath); w.opened.push(w.folder); recent.add(w.folder); } else if (name === 'vscode.removeFromRecentlyOpened') { recent.delete(fs.realpathSync(uri.fsPath)); } else if (name === 'workbench.action.closeFolder') { w.folder = undefined; w.opened.push(undefined); } } },
     Uri: { file: fsPath => ({ fsPath }), parse: s => s },
   };
   const vscode = new Proxy(known, { get: (t, k) => k in t ? t[k] : anything() });
@@ -69,7 +70,7 @@ function openWindow(folder) {
     if (w.opened.length > before) await w.reload();
     return error;
   };
-  w.leave = async () => { const before = w.opened.length; await w.page.handle({ type: 'disconnectCourse' }); if (w.opened.length > before) await w.reload(); };
+  w.leave = async () => { const before = w.opened.length, was = w.folder; await w.page.handle({ type: 'disconnectCourse' }); if (w.opened.length > before) { assert.equal(recent.has(was), false, 'the folder of the learner who left is not under "recently opened"'); await w.reload(); } };
   return w;
 }
 const read = folder => fs.readFileSync(path.join(folder, 'index.html'), 'utf8');

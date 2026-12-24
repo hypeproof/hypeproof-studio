@@ -1279,8 +1279,12 @@ export class StartPage {
         await this.context.secrets.delete(TOKEN_KEY);
         this.candidate = undefined; this.chat.invalidateProfile(); this.error = undefined; this.started = false;
         this.chat.refreshConfig();
-        // REQ-STUDIO-CLASS-SHARED-COMPUTER — the files and open tabs of the learner who left are not the next one's to see. Nothing is deleted.
-        if (left?.kind === 'classroom' && !left.pass && vscode.workspace.workspaceFolders?.length) await vscode.commands.executeCommand('workbench.action.closeFolder');
+        // REQ-STUDIO-CLASS-SHARED-COMPUTER — the files and open tabs of the learner who left are not the next one's to see,
+        // and "recently opened" does not lead back to them. Nothing is deleted.
+        if (left?.kind === 'classroom' && !left.pass) {
+          for (const folder of vscode.workspace.workspaceFolders ?? []) await vscode.commands.executeCommand('vscode.removeFromRecentlyOpened', folder.uri);
+          if (vscode.workspace.workspaceFolders?.length) await vscode.commands.executeCommand('workbench.action.closeFolder');
+        }
       } catch (error) { this.error=entryError(error); } finally {
         this.busy = false; await this.chat.setConnectionChanging(false); await this.refresh();
       }
