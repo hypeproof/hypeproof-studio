@@ -124,10 +124,11 @@ console.log("profile-failure.smoke.mjs — all assertions passed");
 
 assert.match(classifyProfileFailure(403,errBody('trial_expired')).friendly,/체험 시간이 끝/);
 assert.equal(classifyProfileFailure(403,errBody('not_in_roster')).reason,'forbidden');
-// REQ-B6 — a class that is not open yet, one that is over and a missing roster entry each say so. The Service sends these as `type`.
-for (const [type, words] of [['session_inactive', /아직 수업이 열리지 않았어요/], ['session_window', /수업 시간이 끝났어요/], ['not_in_roster', /명단에 아직 없어요/]]) {
+// REQ-B6 — a class that is not open (not yet, or closed by the instructor: the same type), one that is over and a missing roster entry each say so. The Service sends these as `type`.
+for (const [type, words] of [['session_inactive', /지금은 수업이 열려 있지 않아요/], ['session_window', /수업 시간이 끝났어요/], ['not_in_roster', /명단에 아직 없어요/]]) {
   const f = classifyProfileFailure(403, JSON.stringify({ error: { type, message: 'x' } }));
   assert.equal(f.reason, 'forbidden'); assert.match(f.friendly, words, type); assert.doesNotMatch(f.friendly, /권한|세션/, type);
+  if (type === 'session_inactive') assert.equal(f.friendly, '지금은 수업이 열려 있지 않아요. 강사가 수업을 열면 다시 눌러 주세요.');
 }
 assert.match(classifyProfileFailure(403, JSON.stringify({ error: { type: 'something_else' } })).friendly, /권한이나 진행 중인 세션/);
 for (const junk of ['constructor', 'toString']) assert.equal(typeof classifyProfileFailure(403, JSON.stringify({ error: { type: junk } })).friendly, 'string');
