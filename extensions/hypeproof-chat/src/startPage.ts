@@ -1432,7 +1432,10 @@ export class StartPage {
       if (!entryPanel || this.panel!==entryPanel) return;
       // Preview only. Existing runtime and credential stay bound until workspace preparation succeeds.
       const running = await this.chat.ensureProfile(), connections = activityConnections(this.context);
-      const workspace = reentryWorkspace({ candidateActivity: p.activity_id, record: connections?.current ?? null, recordServiceMatches: !!connections?.matchesService, openFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, runningActivity: running?.activity_id });
+      const workspace = reentryWorkspace({ candidateActivity: p.activity_id, record: connections?.current ?? null, recordServiceMatches: !!connections?.matchesService, openFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, runningActivity: running?.activity_id })
+        // REQ-STUDIO-CLASS-SHARED-COMPUTER — another learner's activity holds the class folder: the next numbered one.
+        ?? await connections?.classWorkspace(p).catch(() => undefined);
+      if (this.panel !== entryPanel) return;
       if (continuation && !continuation()) return;
       this.candidate = { token, profile: p, proxyUrl, previousConnected: !!running, ...(workspace ? { workspace } : {}) };
       this.joinLink = undefined; // the code is confirmed; the preview card takes over

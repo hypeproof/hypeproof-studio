@@ -113,6 +113,8 @@ export function StartPage() {
   // A refused code is said directly under the code field, in the flow: not a toast, not the card's end.
   // Any other error (the host leaves `errorAt` unset) stays in the card's error area.
   const fieldError = codeForm && state.errorAt === "code" && !!state.error;
+  // On a small window the error area is below the edge: a press seemed to do nothing.
+  useEffect(() => { if (state.error && !state.checking) document.getElementById("connection-error")?.scrollIntoView?.({ block: "nearest" }); }, [state.error, state.checking]);
   const errorLine = (className: string) => <div className={className} id="connection-error" role="alert">{state.error}{(state.previousConnected ?? (!state.candidate && !!state.profile)) && <p>기존 활동 연결은 유지됩니다.</p>}</div>;
   const openCode = () => { setToken(""); setEntry("classroom"); setEditing(true); };
   // Leaving the link's form by any path drops the link on the host, so it never constrains another form.

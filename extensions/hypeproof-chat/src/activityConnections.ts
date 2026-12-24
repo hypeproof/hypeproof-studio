@@ -314,6 +314,30 @@ export class ActivityConnections {
     }
     return undefined;
   }
+  /**
+   * REQ-STUDIO-CLASS-SHARED-COMPUTER — two learners, one computer account. When another activity holds
+   * the class's own folder, the next learner gets the first numbered sibling (`<home>-2`, …): the one
+   * their activity already has, else one that is new or empty and nobody's. Nothing is taken over,
+   * moved or deleted. Undefined: the home is not held, or this is not a class seat.
+   */
+  async classWorkspace(p: ResolvedProfile): Promise<string | undefined> {
+    if (masDistribution() || p.activity_kind !== 'classroom' || p.pass || !/^[a-f0-9]{64}$/.test(p.activity_id ?? '')) return undefined;
+    const id = digest(JSON.stringify([activityService(this.service()), p.activity_id]));
+    const holders = (folder: string): unknown[] => this.bindingFiles(folder).map(f => JSON.parse(fs.readFileSync(f, 'utf8')).id);
+    const [home, ...siblings] = freeFolderCandidates(p);
+    try { if (!home || !holders(home).some(h => h !== id)) return undefined; } catch { return undefined; }
+    let empty: string | undefined;
+    for (const folder of siblings) {
+      if (danglingLink(folder)) continue;
+      try {
+        const held = holders(folder), exists = fs.existsSync(folder);
+        if (exists && !fs.statSync(folder).isDirectory()) continue;
+        if (held.length && held.every(h => h === id)) return folder;
+        if (!held.length && !empty && (!exists || fs.readdirSync(folder).every(n => n.startsWith('.')))) empty = folder;
+      } catch { /* an unreadable candidate is skipped, never fatal */ }
+    }
+    return empty;
+  }
   prepare(root:string,p:ResolvedProfile,prepare:()=>void,owners?:FolderOwners):void {
     if (!/^[a-f0-9]{64}$/.test(p.activity_id ?? '')) throw new ActivityConnectionError('활동 정보를 다시 확인해 주세요.');
     if (danglingLink(root)) throw new ActivityConnectionError(folderUnavailableMessage(root));
