@@ -111,6 +111,22 @@ try {
       assert.deepEqual(await browser.evaluate(inFold), { fold: w < 700 || h <= 640, buttons: TIP }, `${tag}: the tip keeps its buttons, in the fold where room is short`);
       cases++;
     }
+  // A mission without completion conditions, and a connection that is not confirmed: both stay readable at every size.
+  const authored = structuredClone(withMission); delete authored.profile.lesson.content.learning.completion;
+  authored.activity = { ...(authored.activity ?? { id: 'a', kind: 'classroom', workspace: '/tmp/w' }), name: '수업', verified: false };
+  const words = `(()=>{const r=e=>{if(!e)return null;const b=e.getBoundingClientRect(),c=getComputedStyle(e);return b.height>=12&&b.width>=60&&c.clipPath==='none'};return [r(document.querySelector('.hp-mission-sentence')),r(document.querySelector('.hp-mission-activity')),document.querySelector('.hp-mission-activity [role=status]')?.textContent??null]})()`;
+  for (const [size, less] of [[undefined, 0], ['xlarge', 1]]) for (const [w, h] of [[1200, 733], [600, 733], [944, 533], [472, 533]]) {
+    const tag = `${w}x${h} mission and connection line${size ? ' largest text' : ''}`;
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify({ ...authored, ...(size ? { textSize: size } : {}) })},false)`); await delay();
+    const [mission, activity, status] = await browser.evaluate(words);
+    assert.deepEqual([mission, activity], [true, true], tag); assert.match(status, /연결을 확인하지 못했습니다/, tag);
+    const m = await browser.evaluate(measure), seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
+    if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/m-${tag.replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+    console.log(`${tag}: ${Math.round(seen)}px`);
+    assert.ok(seen >= (less ? 60 : 95), `${tag}: ${seen}px of the conversation can be seen`);
+    assert.ok(m.footer.bottom <= m.vh + 1, `${tag}: the composer is whole`);
+    cases++;
+  }
   // By keyboard alone, beside a page: open the guidance, reach the tip, put it into the message.
   await open(600, 733, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
   const key = async (k, code, vk, text) => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && text ? { text } : {}) }); await delay(30); };
@@ -130,6 +146,16 @@ try {
   await browser.evaluate(`document.querySelector('.hps-lesson-tips-off button').click()`);
   await browser.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 733, deviceScaleFactor: 1, mobile: false }); await delay(250);
   assert.deepEqual(await browser.evaluate(inFold), { fold: false, buttons: TIP }, 'with room again the tip is above the message');
+  // The window changes size while a tip button has the focus: the focus goes with it, both ways.
+  const resize = async (width) => { await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 733, deviceScaleFactor: 1, mobile: false }); await delay(250); };
+  const held = `(()=>{const e=document.activeElement;return [e.className,!!e.closest('.hps-conversation-support[open]'),e.getBoundingClientRect().height>0]})()`;
+  await browser.evaluate(`document.querySelector('.hps-conversation-support').open=false;document.querySelector('.hps-lesson-tip-stop').focus()`);
+  const [button] = await browser.evaluate(held);
+  await resize(600); assert.deepEqual(await browser.evaluate(held), [button, true, true], 'smaller: the same button, in the opened guidance');
+  await resize(1200); assert.deepEqual(await browser.evaluate(held), [button, false, true], 'larger: the same button, above the message');
+  await browser.evaluate(`document.querySelector('.hps-conversation-support').open=false;document.querySelector('.hps-shell textarea').focus()`);
+  await resize(600); assert.equal(await browser.evaluate(`document.activeElement.tagName+document.querySelector('.hps-conversation-support').open`), 'TEXTAREAfalse', 'focus elsewhere: nothing opens');
+  await resize(1200);
   // Another lesson in the same panel: a former lesson's work block does not keep its rail open.
   const next = structuredClone(lesson); next.profile.lesson.sha256 = 'b'.repeat(64);
   await browser.evaluate(`mount(${JSON.stringify(withBlock)},false)`); await delay();

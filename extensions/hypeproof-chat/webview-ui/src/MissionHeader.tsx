@@ -138,7 +138,7 @@ export function MissionHeader(props: MissionHeaderProps) {
           the project folder) is still an open question, so this seat shows the activity
           line below and nothing invented above it. */}
       {content ? (
-        <h1 className="hp-mission-sentence">
+        <h1 className="hp-mission-sentence" data-placeholder={learning?.mission ? undefined : ""}>
           {learning?.mission ?? "미션이 정해지지 않았습니다."}
         </h1>
       ) : null}

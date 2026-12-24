@@ -1124,7 +1124,8 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 /* A page open beside the conversation halves the panel (600px in a 1200px window), and everything above wraps into more
  * rows. There a lesson without a mission of its own keeps
  * only the step buttons of its header (the words stay for screen readers; the folded guidance shows the condition; a
- * mission with completion conditions keeps the four parts of SX-01) and the tip line moves into the folded guidance.
+ * mission written by the instructor and the line "연결을 확인하지 못했습니다" always stay; one with completion conditions
+ * keeps the four parts of SX-01) and the tip line moves into the folded guidance.
  * A small class laptop (1024x600) has the width but not the height: the same rules hold there. */
 @media (min-width: 440px) and (max-width: 699px), (min-width: 440px) and (max-height: 640px) {
   .hps-shell[data-class-chat] > .hps-header { flex-wrap: wrap; padding-block: 0; }
@@ -1138,8 +1139,8 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   .hps-shell[data-class-chat] > .hps-input-area > .hps-conversation-settings:not([open]) { flex: 0 0 auto; }
 }
 @media (max-width: 699px), (max-height: 640px) {
-  .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) :is(.hp-mission-sentence, .hp-mission-remaining),
-  .hps-shell[data-class-chat] > .hp-mission :is(.hp-mission-activity, .hp-mission-acceptance, .hp-mission-completion-note) {
+  .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) :is(.hp-mission-sentence[data-placeholder], .hp-mission-remaining),
+  .hps-shell[data-class-chat] > .hp-mission :is(.hp-mission-activity:not(:has(> [role="status"])), .hp-mission-acceptance, .hp-mission-completion-note) {
     position: absolute; width: var(--ds-c-studio-chatdetails-size-3); height: var(--ds-c-studio-chatdetails-size-3); overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
 }

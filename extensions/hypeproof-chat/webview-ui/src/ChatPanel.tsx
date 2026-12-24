@@ -385,13 +385,14 @@ function ConversationActions({ compact, children }: { compact: boolean; children
 }
 
 // Optional classroom controls must not compete with a working automation conversation.
+const TIP_ROW = ".hps-lesson-tip, .hps-lesson-tips-off";
 const SMALL_PANEL = "(max-width: 699px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
-function useSmallPanel(): boolean {
+function useSmallPanel(beforeChange: () => void): boolean {
   const [small, setSmall] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(SMALL_PANEL).matches);
   useEffect(() => {
     const query = window.matchMedia?.(SMALL_PANEL);
     if (!query?.addEventListener) return;
-    const update = () => setSmall(query.matches);
+    const update = () => { beforeChange(); setSmall(query.matches); };
     update();
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
@@ -1163,7 +1164,22 @@ export function ChatPanel(props: Props) {
   if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current.seen = true;
   const classChat = !props.instructor && !personalWorkspace && !automationCompact && !config?.rehearsalSeat && !!railLesson && !workBlocks.current.seen;
   // Beside an open page, or in a low window, the tip would take the conversation's room: it moves into the folded guidance with all its buttons.
-  const tipFolded = useSmallPanel() && classChat;
+  // Moving it re-mounts it, so a button of the tip that holds the focus gets it back (in the fold, which then opens).
+  const tipFocus = useRef<number>(-1);
+  const smallPanel = useSmallPanel(() => {
+    const row = document.activeElement?.closest(TIP_ROW);
+    tipFocus.current = row ? [...row.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
+  });
+  const tipFolded = smallPanel && classChat;
+  useLayoutEffect(() => {
+    const index = tipFocus.current;
+    tipFocus.current = -1;
+    const row = index < 0 ? null : document.querySelector(TIP_ROW);
+    if (!row) return;
+    const fold = row.closest("details");
+    if (fold) fold.open = true;
+    row.querySelectorAll("button")[index]?.focus({ preventScroll: true });
+  }, [tipFolded]);
   // Sending is held (the draft stays) while the task's folder is missing.
   const folderMissing = personalWorkspace && !props.instructor && !!missingFolder;
   // CGP-CHAT-R-021 — the step the rail shows (the first before any is picked); no tip for the instructor console.
