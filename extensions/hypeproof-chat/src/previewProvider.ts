@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildPreviewShellCsp, PREVIEW_IFRAME_ALLOW, PREVIEW_IFRAME_SANDBOX } from "./cspBuilder";
 import { sanitizeArtifactEntry, ARTIFACT_FILES, applyPlaceholderDefaults } from "./previewArtifacts";
@@ -41,6 +42,16 @@ export interface PreviewReviewAction { action: "revert" | "keep" | "show"; turnI
 // worker/test/quest-result-contract.test.mjs 가 고정한다.
 import { sanitizeQuestResult } from "./questResultHelpers";
 export { sanitizeQuestResult } from "./questResultHelpers";
+
+/** The same file on the disk, also through a linked folder and with either spelling of a Korean name. */
+function sameFile(a: string, b: string): boolean {
+  const real = (p: string) => {
+    let dir = path.dirname(p);
+    try { dir = fs.realpathSync(dir); } catch { /* the folder went away with the revert */ }
+    return path.join(dir, path.basename(p)).normalize("NFC").toLowerCase();
+  };
+  return real(a) === real(b);
+}
 
 export class PreviewProvider {
   private panel: vscode.WebviewPanel | undefined;
@@ -99,8 +110,11 @@ export class PreviewProvider {
   private readonly openLinkEmitter = new vscode.EventEmitter<string>();
   readonly onOpenLink = this.openLinkEmitter.event;
 
-  /** Mirror the chat's turn review (null hides the bar). A revert result is shown once, as a toast. */
-  setReviewBar(bar: PreviewReviewBar | null): void {
+  /**
+   * Mirror the chat's turn review (null hides the bar). A revert result is shown once, as a toast. `restored`: the files that
+   * revert wrote or removed. When the page shown is not one of them it stays, with what was typed in it.
+   */
+  setReviewBar(bar: PreviewReviewBar | null, restored?: readonly string[]): void {
     const seq = ++this.reviewSeq;
     if (bar?.state === "restored") {
       if (this.toastedTurn === bar.turnId) bar = null;
@@ -109,10 +123,12 @@ export class PreviewProvider {
         // read again and shown is; a generated page, a removed file or a failed read is not.
         this.toastedTurn = bar.turnId;
         this.reviewBar = null;
-        const restored = bar;
-        void (this.watchedFile ? this.reloadWatched(true) : Promise.resolve(false)).then((reloaded) => {
+        const result = bar;
+        const file = this.watchedFile?.fsPath;
+        const untouched = !!file && !!restored && !restored.some((f) => sameFile(f, file));
+        void (untouched ? Promise.resolve(true) : file ? this.reloadWatched(true) : Promise.resolve(false)).then((reloaded) => {
           // A newer bar sent while the page was re-read wins; the late toast is dropped.
-          if (seq === this.reviewSeq && this.ready) void this.panel?.webview.postMessage({ type: "previewReviewState", bar: { ...restored, stale: !reloaded } });
+          if (seq === this.reviewSeq && this.ready) void this.panel?.webview.postMessage({ type: "previewReviewState", bar: { ...result, stale: !reloaded } });
         });
         return;
       }

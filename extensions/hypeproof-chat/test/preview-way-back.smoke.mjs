@@ -82,6 +82,13 @@ assert.equal(pages().length, typed, 'the same bytes are not drawn again');
 assert.equal(messages.filter((m) => m.type === 'previewReviewState').at(-1).bar.stale, false, 'and the page is the reverted one');
 write('<p>taken back</p>'); preview.setReviewBar({ turnId: 'r2', state: 'restored', count: 1 }); await new Promise((r) => setTimeout(r, 20));
 assert.match(pages().at(-1).html, /taken back/, 'a page that the revert changed is shown');
+// The page has a change nobody asked to see yet; another file is taken back: the page and what was typed in it stay.
+write('<p>waiting</p>'); const waiting = pages().length;
+preview.setReviewBar({ turnId: 'r3', state: 'restored', count: 1 }, ['/w/other.html']); await new Promise((r) => setTimeout(r, 20));
+assert.equal(pages().length, waiting, 'a revert of another file does not replace the page');
+assert.equal(messages.filter((m) => m.type === 'previewReviewState').at(-1).bar.stale, false);
+preview.setReviewBar({ turnId: 'r4', state: 'restored', count: 2 }, ['/w/other.html', '/w/index.html']); await new Promise((r) => setTimeout(r, 20));
+assert.match(pages().at(-1).html, /waiting/, 'a revert that covers the page shows it');
 
 preview.watchForReload({ fsPath: '/w/index.html' }, async () => { reads++; return disk; });
 
