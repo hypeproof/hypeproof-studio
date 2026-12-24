@@ -241,7 +241,8 @@ try {
     const fit = () => line.evaluate(el => ({ text: el.innerText, clipped: el.scrollWidth > el.clientWidth + 1 }));
     assert.deepEqual(await fit(), { text: 'AI 요청 3번 남음', clipped: false }, 'the remaining count is whole at 390px');
     await p.setViewportSize({ width: 1280, height: 900 });
-    assert.match((await fit()).text, /^AI 요청 3번 남음 · .+까지$/, 'positive control: a wide header shows the end time too');
+    // The page can still have the narrow layout right after the call above: wait for the wide one.
+    await expect.poll(async () => (await fit()).text, 'positive control: a wide header shows the end time too').toMatch(/^AI 요청 3번 남음 · .+까지$/);
     await p.setViewportSize({ width: 390, height: 900 });
     await host(p, { type: 'config', config: config(native, { taskWorkspace, activity: trialActivity(fresh) }) });
     await expect(line).toHaveText(/^AI 요청 40번 남음 · /);
@@ -268,7 +269,7 @@ try {
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'fits 390px');
     await p.screenshot({ path: path.join(out, 'US-05-personal-390.png') });
     await p.setViewportSize({ width: 1280, height: 900 });
-    assert.equal(await now.evaluate(el => el.innerText), 'AI 체험 · 합성 체험', 'a wide header shows the name too');
+    await expect.poll(() => now.evaluate(el => el.innerText), 'a wide header shows the name too').toBe('AI 체험 · 합성 체험');
     assert.equal(await clipped(now), false, 'the activity line is whole at 1280px');
     const tops = await Promise.all([heading.locator('h1'), now, heading.locator('.hps-trial-left')].map(async l => { const b = await l.boundingBox(); return Math.round(b.y + b.height / 2); }));
     assert.ok(Math.max(...tops) - Math.min(...tops) <= 4, `one header row: ${tops}`);
