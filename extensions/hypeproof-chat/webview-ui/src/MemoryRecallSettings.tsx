@@ -81,7 +81,7 @@ export function MemoryRecallSettings() {
     {opened && <div className="hps-memory-settings">
       <p className="hps-memory-settings-note">{COPY.scope}</p>
       {data && <>
-        <p role="status">{data.paused ? COPY.pausedState : '계정 기억이 켜져 있어요'}</p>
+        <p role="status">{data.off ? COPY.offState : data.paused ? COPY.pausedState : '계정 기억이 켜져 있어요'}</p>
         {data.items.length === 0 ? <p>{COPY.empty}</p> : <ul className="hps-memory-settings-list">{data.items.map(item => <li key={item.id}>
           {item.title && <h3>{item.title}</h3>}
           <dl>
@@ -90,7 +90,7 @@ export function MemoryRecallSettings() {
           </dl>
           <button type="button" className="hps-memory-settings-delete" disabled={busy} onClick={() => send('delete', item.id)}>{COPY.erase}</button>
         </li>)}</ul>}
-        <button type="button" className="hps-memory-settings-delete" disabled={busy} onClick={() => send(data.paused ? 'resume' : 'pause')}>{data.paused ? COPY.resume : COPY.pause}</button>
+        {!data.off && <button type="button" className="hps-memory-settings-delete" disabled={busy} onClick={() => send(data.paused ? 'resume' : 'pause')}>{data.paused ? COPY.resume : COPY.pause}</button>}
         {!confirming && <button type="button" className="hps-memory-settings-delete" disabled={busy} onClick={() => setConfirming(true)}>{COPY.eraseAll}</button>}
         {confirming && <div role="group" aria-labelledby="hps-memory-recall-confirm">
           <p id="hps-memory-recall-confirm">{COPY.confirmText}</p>

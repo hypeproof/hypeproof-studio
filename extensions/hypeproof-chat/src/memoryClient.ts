@@ -8,7 +8,8 @@ export interface MemoryCommand {
 }
 /** `title` is null when the Service sends none; the item is then shown without a title. */
 export interface MemoryItem { id: string; title: string | null; ownWords: string[]; interpretation: string }
-export interface MemoryView { items: MemoryItem[]; paused: boolean }
+/** `off` is true when the Service writes no memory for this account (mode 'off' or no consent). */
+export interface MemoryView { items: MemoryItem[]; paused: boolean; off?: boolean }
 export type MemoryReply =
   | { state: 'ready'; view: MemoryView }
   | { state: 'error'; message: string; view?: MemoryView }
@@ -18,7 +19,7 @@ export const MEMORY_COPY = {
   entry: 'Studio가 기억하는 나',
   scope: '계정에 저장된 기억이에요. 이 컴퓨터에 저장된 작업 기억은 여기서 바뀌지 않아요',
   ownWords: '내가 한 말', interpretation: 'Studio의 해석', empty: '아직 저장된 기억이 없어요',
-  pause: '기억 멈추기', resume: '다시 기억하기', pausedState: '계정 기억이 멈춰 있어요',
+  pause: '기억 멈추기', resume: '다시 기억하기', pausedState: '계정 기억이 멈춰 있어요', offState: '지금은 계정에 기억하지 않아요',
   paused: '계정에 저장하는 기억을 멈췄어요. 방금 나눈 대화는 조금 뒤 남을 수 있어요',
   resumed: '계정에 다시 기억해요',
   erase: '이 기억 지우기', erased: '지웠어요. 이 내용은 질문에 다시 쓰지 않아요',
@@ -44,6 +45,7 @@ const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
  */
 function readMemory(value: unknown): MemoryView {
   if (!record(value) || !Array.isArray(value.items) || (value.state !== 'on' && value.state !== 'none' && value.state !== 'paused')) throw Error('Invalid memory response');
+  if ((value.mode !== 'off' && value.mode !== 'team' && value.mode !== 'on') || typeof value.consent !== 'boolean') throw Error('Invalid memory response');
   const items = value.items.map(item => {
     if (!record(item) || typeof item.id !== 'string' || !item.id || (item.title !== null && item.title !== undefined && typeof item.title !== 'string')
       || !Array.isArray(item.own_words) || !item.own_words.every(word => typeof word === 'string')
@@ -51,7 +53,7 @@ function readMemory(value: unknown): MemoryView {
     return { id: item.id, title: typeof item.title === 'string' && item.title ? item.title : null, ownWords: [...item.own_words] as string[], interpretation: item.interpretation };
   });
   if (new Set(items.map(item => item.id)).size !== items.length) throw Error('Invalid memory response');
-  return { items, paused: value.state === 'paused' };
+  return { items, paused: value.state === 'paused', off: value.mode === 'off' || value.consent === false };
 }
 interface Binding { session: string; view: MemoryView; busy: boolean }
 
@@ -125,13 +127,13 @@ export class MemoryClient {
       } else if (action === 'deleteAll') {
         // Another device may have paused or resumed memory since the list loaded; only a fresh
         // read decides the final enable. If it fails nothing has been written yet.
-        let paused: boolean;
-        try { paused = readMemory(await request('GET')).paused; }
+        let paused: boolean, off: boolean | undefined;
+        try { ({ paused, off } = readMemory(await request('GET'))); }
         catch { return { state: 'error', message: MEMORY_COPY.deleteFailed }; }
         await request('PUT', { enabled: false });
         await request('DELETE', { pause: true });
         if (!paused) await request('PUT', { enabled: true });
-        view = { items: [], paused };
+        view = { items: [], paused, off };
       } else {
         await request('PUT', { enabled: action === 'resume' });
         view = { ...view, paused: action === 'pause' };
