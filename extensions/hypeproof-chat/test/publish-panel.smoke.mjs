@@ -52,6 +52,11 @@ const ok = (n) => { passed++; console.log(`✓ ${n}`); };
   assert.match(html, /data-testid="publish-refused"/); assert.match(text, /이 수업에서는 올리지 않아요/);
   for (const gone of [/publish-form/, /publish-submit/, /publish-qr/, /publish-link-url/, /링크 하나 더 만들기/, /링크 복사/]) assert.doesNotMatch(html, gone);
   assert.match(html, /data-testid="publish-revoke"/);
+  const two = structuredClone(experiments); two[0].links.push({ ...two[0].links[0], id: "b", share_url: "https://test.invalid/l/otherwxyz/" });
+  const both = await render(view({ experiments: two, new_link_refusal: "이 수업에서는 올리지 않아요." }));
+  const names = [...both.text.matchAll(/주소 끝 (\S+)/g)].map((m) => m[1]);
+  assert.equal(new Set(names).size, 2, `two links of one day are told apart: ${names}`); assert.ok(names.includes("wxyz"));
+  assert.doesNotMatch(both.html, /otherwxyz/, "the whole address is not shown");
   ok("REQ-STUDIO-PUBLISH-RIGHTS: a refused seat reads why, gets no way to a new link and can still switch an old one off");
 }
 for (const state of ["not_verified", "needs_recheck", "failed", "incomplete"]) {

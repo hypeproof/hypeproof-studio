@@ -330,6 +330,8 @@ export function PublishPanel(props: {
               {e.links.map((l) => (
                 <div className="hps-publish-link" key={l.id} data-testid="publish-link" data-state={l.state}>
                   <div>
+                    {/* Without the address two links of one day look the same: its last characters tell them apart (REQ-STUDIO-PUBLISH-RIGHTS). */}
+                    {refused && l.share_url && <>주소 끝 {l.share_url.replace(/\/+$/, "").slice(-4)} · </>}
                     {l.channel ?? "채널 이름 없음"} · {LINK_STATE[l.state === "live" && !activePublishLink(l, now) ? "expired" : l.state] ?? l.state} · {day(l.expires_at)}까지
                   </div>
                   {activePublishLink(l, now) && (
