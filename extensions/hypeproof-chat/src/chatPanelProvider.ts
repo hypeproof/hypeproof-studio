@@ -207,7 +207,7 @@ import { shellAllowedByFolderConsent, TASK_COMMAND_ALLOW_LABEL, TaskCommandAllow
 import { curriculumBase, extractTitle, galleryPublishAllowed, publishWorldConfirmed, resolveSiteBase, type GalleryRecord } from "./galleryPublish";
 import { readSessionSnapshot, sendSessionSnapshot, snapshotItems, snapshotRecipient } from "./spoolUploader";
 import { PublishSession } from "./publishSession";
-import { newLinkRefusal } from "./publishRights";
+import { newLinkRefusal, PUBLISH_RIGHTS_UNREAD } from "./publishRights";
 import { PublishNoticeLedger } from "./publishNotice";
 
 /** globalState key: CGP-ART-R-012 responsibility-notice acknowledgments, per owner digest per notice version. */
@@ -2949,7 +2949,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (view.available) { this.lastGoodPublish = { scope, at: Date.now(), view }; return view; }
     const last = this.lastGoodPublish;
     if (!view.read_failed || !last || last.scope !== scope) { if (!view.read_failed) this.lastGoodPublish = null; return view; }
-    return { ...last.view, read_failed: true, stale_at: last.at, reason: view.reason, notice: view.notice, publish_notice: view.publish_notice ?? null };
+    // The rows are old; whether this seat may make a link is decided now (REQ-STUDIO-PUBLISH-RIGHTS).
+    return { ...last.view, new_link_refusal: newLinkRefusal(this.cachedProfile), read_failed: true, stale_at: last.at, reason: view.reason, notice: view.notice, publish_notice: view.publish_notice ?? null };
   }
 
   /** CR-17 — the "Publish for user test" command: re-checks the served switch, then opens the panel. */
@@ -2967,6 +2968,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   /** One publish action from the panel, each behind the served switch (a message can be posted without the panel). */
   private async handlePublishMessage(msg: { type: "publishRefresh" } | { type: "publishClose" } | { type: "publishOpen"; manifest?: string[] } | { type: "publishSubmit"; form: import("./publishView").PublishForm } | { type: "publishLink"; experimentId: string; channel?: string; expiresInDays?: number; noticeVersion?: string } | { type: "publishRevoke"; linkId: string } | { type: "publishCopy"; versionId: string }): Promise<void> {
+    // Not loaded yet is not "switched off": wait for the profile, and say so when it cannot be read.
+    if (!this.isCurriculumRuntimeEnabled() && !this.cachedProfile && msg.type !== "publishClose" && !await this.ensureProfile() && await this.context.secrets.get(TOKEN_KEY)) {
+      await this.post({ type: "publishState", view: null, error: PUBLISH_RIGHTS_UNREAD });
+      return;
+    }
     if (!this.isCurriculumRuntimeEnabled()) {
       await this.postDenialNotice("lesson");
       await this.post({ type: "publishState", view: null, error: lessonFeatureOff("사용자 테스트 공개", this.getSeatAudience()) });
@@ -6462,6 +6468,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.cachedProfile = p;
         this.profileFetchPromise = null;
         this.syncPlanFirstWithProfile();
+        // REQ-STUDIO-PUBLISH-RIGHTS — an open panel drawn under another decision is drawn again.
+        if (this.publishReadGate?.canRefresh && this.lastGoodPublish && this.lastGoodPublish.view.new_link_refusal !== newLinkRefusal(p)) void this.postPublishState();
         // #278 — gate the "페이지를 코치에게" toolbar button to opted-in cohorts.
         void vscode.commands.executeCommand(
           "setContext",

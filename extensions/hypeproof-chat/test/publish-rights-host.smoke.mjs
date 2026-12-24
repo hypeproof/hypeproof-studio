@@ -37,7 +37,7 @@ vm.runInNewContext(bundle.outputFiles[0].text, {
     return served ? new Response(JSON.stringify(served), { status: 200 }) : new Response(JSON.stringify({ error: { code: "expired" } }), { status: 401 });
   }, crypto: globalThis.crypto, structuredClone, performance,
 });
-const { ChatPanelProvider, PublishSession, newLinkRefusal, PUBLISH_MINOR_REFUSAL, PUBLISH_RIGHTS_UNKNOWN } = mod.exports;
+const { ChatPanelProvider, PublishSession, newLinkRefusal, PUBLISH_MINOR_REFUSAL, PUBLISH_RIGHTS_UNKNOWN, PUBLISH_RIGHTS_UNREAD } = mod.exports;
 const memento = () => ({ get: () => undefined, update: async () => {}, keys: () => [] });
 const context = {
   subscriptions: [], extensionUri: { fsPath: "/ext" }, extensionPath: "/ext", extension: { packageJSON: {} },
@@ -58,18 +58,21 @@ const service = () => ({
   links: [{ id: "a", experiment_id: "e1", channel: null, state: "live", expires_at: Date.now() + DAY, share_url: "https://test.invalid/l/a/" }],
 });
 const page = fs.mkdtempSync(path.join(os.tmpdir(), "hps-rights-")); fs.writeFileSync(path.join(page, "index.html"), "<h1>내 화면</h1>");
-let requests = [], posted = [], atConfirm = () => {};
+let requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, offline = false, projectId = "p";
 const provider = new ChatPanelProvider(context, { setLabels() {} }, {});
 Object.assign(provider, { post: async (m) => { posted.push(m); return true; }, postPageNotice() {}, postDenialNotice: async () => {} });
 // The provider's own session keeps its own `switchOn` and `newLinkRefusal`; only the outside world is scripted.
 Object.assign(provider.publishSession.ports, {
   token: async () => "tok", base: () => "https://api.invalid/v1/curriculum", scopeKey: () => "s", root: () => page, entry: () => "index.html", previewVisitor: async () => true,
-  projectId: () => "p", setProjectId: async () => {}, events: async () => [], qr: () => "data:,",
+  projectId: () => projectId, setProjectId: async (id) => { projectId = id; }, events: async () => [], qr: () => "data:,",
   publishNotice: { acknowledged: () => true, record: async () => true },
   statsChanged() {}, // the background count read would draw the panel again at any moment
   confirmOutbound: async () => { await atConfirm(); return true; },
   fetchImpl: async (url, init) => {
     const method = init?.method ?? "GET"; requests.push(`${method} ${new URL(String(url)).pathname}`);
+    if (offline) throw new Error("offline");
+    if (method !== "GET") await atSent(sent().length);
+    if (/\/projects$/.test(String(url)) && method === "POST") return new Response(JSON.stringify({ project: { id: "p" } }), { status: 200 });
     if (method === "GET") return new Response(JSON.stringify(service()), { status: 200 });
     if (/\/experiments$/.test(String(url))) return new Response(JSON.stringify({ experiment: { id: "e2" } }), { status: 200 });
     return new Response(JSON.stringify({ share_url: "https://test.invalid/l/new/", test_origin: "https://test.invalid" }), { status: 200 });
@@ -92,7 +95,7 @@ for (const [name, profile, expected] of [
   ["adult", ADULT, null], ["minor cohort", YOUNG, PUBLISH_MINOR_REFUSAL], ["child seat", { ...ADULT, child_profile: true }, PUBLISH_MINOR_REFUSAL],
   ["children's tier", { ...ADULT, game: { template_tier: "kids-quest" } }, PUBLISH_MINOR_REFUSAL],
   ["age not stated", UNSTATED, PUBLISH_RIGHTS_UNKNOWN], ["age not a boolean", { ...ADULT, minor_cohort: "no" }, PUBLISH_RIGHTS_UNKNOWN],
-  ["no profile", null, PUBLISH_RIGHTS_UNKNOWN],
+  ["no profile", null, PUBLISH_RIGHTS_UNREAD],
 ]) assert.equal(newLinkRefusal(profile), expected, name);
 ok("R1 the decision: only a profile that states an adult cohort may; unknown is a no");
 
@@ -108,7 +111,7 @@ for (const [name, profile] of [["class", ADULT], ["own account", PERSONAL], ["pa
 }
 ok("R2 control: an adult in a class, on an own account and on a pass publishes and adds links as before");
 
-for (const [profile, refusal] of [[YOUNG, PUBLISH_MINOR_REFUSAL], [UNSTATED, PUBLISH_RIGHTS_UNKNOWN], [null, null]]) {
+for (const [profile, refusal] of [[YOUNG, PUBLISH_MINOR_REFUSAL], [UNSTATED, PUBLISH_RIGHTS_UNKNOWN], [null, PUBLISH_RIGHTS_UNREAD]]) {
   for (const msg of [LINK, SUBMIT]) {
     state = await act(profile, msg);
     assert.deepEqual(sent(), [], `${msg.type}: nothing sent`);
@@ -135,6 +138,32 @@ assert.equal(state.view.experiments[0].links[0].state, "live", "the existing lin
 await act(YOUNG, { type: "publishRevoke", linkId: "a" });
 assert.equal(sent().length, 1, "and can be switched off");
 ok("R5 existing links stay visible and can be switched off");
+
+// Every sending request of a first publication, with and without a project: the seat changes right after one, the next is not sent.
+for (const start of [undefined, "p"]) {
+  projectId = start; atSent = async () => {};
+  state = await act(ADULT, SUBMIT); const whole = sent();
+  assert.equal(state.shareUrl, "https://test.invalid/l/new/", String(state.error));
+  assert.equal(whole.includes("POST /v1/curriculum/projects"), !start); assert.ok(whole.length >= (start ? 3 : 4), String(whole));
+  for (let k = 1; k < whole.length; k++) for (const next of [YOUNG, null]) {
+    projectId = start; atSent = async (i) => { if (i === k) await seat(next); };
+    state = await act(ADULT, SUBMIT);
+    assert.deepEqual(sent(), whole.slice(0, k), `the seat changed after ${whole[k - 1]}`);
+    assert.ok(!state?.shareUrl);
+  }
+}
+projectId = "p"; atSent = async () => {};
+ok("R7 each sending request asks again: a seat that changes on the way sends nothing more");
+
+await act(ADULT, { type: "publishOpen" }); posted = [];
+await seat(YOUNG); for (let i = 0; i < 40 && !posted.some((m) => m.type === "publishState"); i++) await new Promise((r) => setTimeout(r, 5));
+assert.equal(posted.filter((m) => m.type === "publishState").at(-1)?.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "the open panel is drawn again");
+await act(ADULT, { type: "publishOpen" }); provider.publishReadGate.close(); await seat(YOUNG); provider.publishReadGate.open();
+offline = true; posted = []; await provider.handlePublishMessage({ type: "publishRefresh" }); offline = false;
+state = posted.filter((m) => m.type === "publishState").at(-1);
+assert.equal(state.view.read_failed, true); assert.equal(state.view.experiments.length, 1, "the old rows stay");
+assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "under the decision of now");
+ok("R8 an open panel and an old reading follow the seat's present decision");
 
 const ports = { ...provider.publishSession.ports }; delete ports.newLinkRefusal;
 await seat(ADULT); requests = [];

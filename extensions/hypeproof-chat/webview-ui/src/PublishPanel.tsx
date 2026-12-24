@@ -63,6 +63,14 @@ export function PublishNoticeSheet(props: { onAcknowledge(): void; onCancel(): v
   );
 }
 
+/** The last characters of a link's address: four, or as many as it takes to differ from the other links, never the whole address. */
+function linkTail(url: string, all: readonly (string | null)[]): string {
+  const end = (u: string, n: number) => u.replace(/\/+$/, "").slice(-n);
+  let n = 4;
+  while (n < 12 && all.some((u) => u && u !== url && end(u, n) === end(url, n))) n++;
+  return end(url, n);
+}
+
 export function PublishPanel(props: {
   view: PublishView;
   error: string | null;
@@ -135,7 +143,7 @@ export function PublishPanel(props: {
   const criteriaList = criteria.split("\n").map((s) => s.trim()).filter(Boolean);
   // REQ-STUDIO-PUBLISH-RIGHTS: the host decides and refuses on its own; here only the way to a new link is not drawn.
   const refused = view.new_link_refusal ?? null;
-  const canSubmit = !disabled && !refused && !!view.version.id && expiry !== null && !!question.trim() && criteriaList.length > 0 && (!!hypothesisId || !!hypothesis.trim());
+  const canSubmit = !disabled && !stale && !refused && !!view.version.id && expiry !== null && !!question.trim() && criteriaList.length > 0 && (!!hypothesisId || !!hypothesis.trim());
   // CGP-ART-R-012: a new link waits for the notice until this learner acknowledged its version.
   // The host refuses on its own; this only decides whether to show the sheet first.
   const [pendingNotice, setPendingNotice] = useState<{ kind: "submit" } | { kind: "link"; experimentId: string } | null>(null);
@@ -330,8 +338,8 @@ export function PublishPanel(props: {
               {e.links.map((l) => (
                 <div className="hps-publish-link" key={l.id} data-testid="publish-link" data-state={l.state}>
                   <div>
-                    {/* Without the address two links of one day look the same: its last characters tell them apart (REQ-STUDIO-PUBLISH-RIGHTS). */}
-                    {refused && l.share_url && <>주소 끝 {l.share_url.replace(/\/+$/, "").slice(-4)} · </>}
+                    {/* Without the address two links of one day look the same: its last characters tell them apart, more of them when four are the same (REQ-STUDIO-PUBLISH-RIGHTS). */}
+                    {refused && l.share_url && <>주소 끝 {linkTail(l.share_url, view.experiments.flatMap((x) => x.links.map((y) => y.share_url)))} · </>}
                     {l.channel ?? "채널 이름 없음"} · {LINK_STATE[l.state === "live" && !activePublishLink(l, now) ? "expired" : l.state] ?? l.state} · {day(l.expires_at)}까지
                   </div>
                   {activePublishLink(l, now) && (
@@ -349,7 +357,7 @@ export function PublishPanel(props: {
                 <div className="hps-publish-more">
                   <input value={more[e.id]?.channel ?? ""} onChange={(ev) => setMore((m) => ({ ...m, [e.id]: { channel: ev.target.value, expiry: m[e.id]?.expiry ?? null } }))} placeholder="다른 채널 이름 (예: 1:1 메시지)" aria-label="다른 채널" maxLength={40} />
                   <ExpiryPicker value={more[e.id]?.expiry ?? null} onChange={(v) => setMore((m) => ({ ...m, [e.id]: { channel: m[e.id]?.channel ?? "", expiry: v } }))} name={`publish-more-${e.id}`} />
-                  <button type="button" disabled={disabled || (more[e.id]?.expiry ?? null) === null} onClick={(ev) => (needsNotice ? askNotice({ kind: "link", experimentId: e.id }, ev.currentTarget) : props.onLink(e.id, more[e.id]?.channel ?? "", more[e.id]!.expiry!))}>
+                  <button type="button" disabled={disabled || stale || (more[e.id]?.expiry ?? null) === null} onClick={(ev) => (needsNotice ? askNotice({ kind: "link", experimentId: e.id }, ev.currentTarget) : props.onLink(e.id, more[e.id]?.channel ?? "", more[e.id]!.expiry!))}>
                     링크 하나 더 만들기
                   </button>
                   {pendingNotice?.kind === "link" && pendingNotice.experimentId === e.id && noticeSheet}

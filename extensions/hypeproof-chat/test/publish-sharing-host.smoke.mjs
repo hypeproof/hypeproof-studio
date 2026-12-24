@@ -45,7 +45,7 @@ let posted = [], denials = 0;
 const h = Object.create(ChatPanelProvider.prototype);
 Object.assign(h, {
   publishSession: session, publishReadGate: new PublishReadGate(), lastGoodPublish: null,
-  isCurriculumRuntimeEnabled: () => enabled, getSeatAudience: () => "personal",
+  isCurriculumRuntimeEnabled: () => enabled, cachedProfile: {}, getSeatAudience: () => "personal",
   postDenialNotice: async () => { denials++; },
   post: async (m) => { posted.push(m); return true; },
 });

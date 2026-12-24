@@ -57,6 +57,12 @@ const ok = (n) => { passed++; console.log(`✓ ${n}`); };
   const names = [...both.text.matchAll(/주소 끝 (\S+)/g)].map((m) => m[1]);
   assert.equal(new Set(names).size, 2, `two links of one day are told apart: ${names}`); assert.ok(names.includes("wxyz"));
   assert.doesNotMatch(both.html, /otherwxyz/, "the whole address is not shown");
+  two[0].links[1].share_url = two[0].links[0].share_url.replace(/(.)(.{5})(\/*)$/, (_m, c, end, slash) => (c === "Q" ? "R" : "Q") + end + slash);
+  const same = [...(await render(view({ experiments: two, new_link_refusal: "이 수업에서는 올리지 않아요." }))).text.matchAll(/주소 끝 (\S+)/g)].map((m) => m[1]);
+  assert.equal(new Set(same).size, 2, `the same last five characters: ${same}`); assert.ok(same.every((x) => x.length === 6), String(same));
+  // An old reading: the rows stay, making something new waits for a good one.
+  const old = await render(view({ experiments, new_link_refusal: null, read_failed: true, stale_at: Date.now(), reason: "공유 상태를 확인하지 못했어요." }));
+  assert.match(old.html, /<button[^>]*disabled[^>]*>\s*링크 하나 더 만들기/); assert.match(old.html, /data-testid="publish-submit"[^>]*disabled/);
   ok("REQ-STUDIO-PUBLISH-RIGHTS: a refused seat reads why, gets no way to a new link and can still switch an old one off");
 }
 for (const state of ["not_verified", "needs_recheck", "failed", "incomplete"]) {

@@ -5977,7 +5977,7 @@ Service link state, a Chalk list and the SX-41 policy flag, planned in `decision
 
 | ID | Requirement | Evidence |
 |---|---|---|
-| REQ-STUDIO-PUBLISH-RIGHTS | One decision on the host (`newLinkRefusal`, from the served profile) says whether a seat may make a new user-test link. A minor cohort, a child seat, a children's tier, and a seat whose profile is missing or does not state its cohort make none. The panel state carries the decision; the start of each publish action, copying, and each sending request ask it again. Such a seat still sees its existing links and can switch them off. Other parts of the curriculum runtime are unchanged. | `test/publish-rights-host.smoke.mjs`, `test/publish-panel.smoke.mjs` |
+| REQ-STUDIO-PUBLISH-RIGHTS | One decision on the host (`newLinkRefusal`, from the served profile) says whether a seat may make a new user-test link. A minor cohort, a child seat, a children's tier, and a seat whose profile is missing or does not state its cohort make none. The panel state carries the decision; the start of each publish action, copying, and each sending request ask it again. An open panel is drawn again when the decision changes, and an old reading (offline) is shown under the present decision with nothing new to press. "Not loaded" and "not stated" have words of their own. Such a seat still sees its existing links and can switch them off. Other parts of the curriculum runtime are unchanged. | `test/publish-rights-host.smoke.mjs`, `test/publish-panel.smoke.mjs` |
 
 ## Task activity summary (CGP-ART-R-020)
 
