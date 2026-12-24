@@ -2459,7 +2459,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const binding = lessonBindingHeader(profile?.lesson_binding?.enforced ? profile.lesson_binding.key : undefined);
     const funding = this.accessState?.selected;
     const baseHeaders = { ...buildProxyHeaders({ token }), ...(funding && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(funding) ? { "x-hps-funding-source": funding } : {}) };
-    const result = await completeSkillRequest(fetch, { proxyUrl: this.proxyUrl(), baseHeaders, binding, prompt, headers: {} });
+    const result = await completeSkillRequest(fetch, { proxyUrl: this.proxyUrl(), baseHeaders, binding, prompt, headers: {}, sdkOnly: profileRequiresSdk(profile) });
     return { text: result.ok ? result.text ?? null : null, model: result.model ?? null };
   }
   private async handleQuestIntake(msg: Extract<WebviewMessage, { type: "questIntakeRequest" | "questIntakeCreate" | "questIntakeDismiss" | "questIntakeStep" | "questIntakeShow" }>): Promise<void> {

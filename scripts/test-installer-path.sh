@@ -215,3 +215,85 @@ if ($errs -and $errs.Count) {
 Write-Host 'PASS: install.ps1 파싱 0 오류'
 PS1
 pwsh -NoProfile -File "$TMP" -ScriptPath "$SCRIPT"
+
+# --- computers without winget (Windows Server images, trimmed or old Windows 10) ------------------
+# Measured 2026-12-24 on a fresh windows-2022 machine: the bundle alone stops with 0x80073CF3 because
+# its frameworks are missing, and the installer then gave up although git and curl were present.
+cat > "$TMP" <<'PS1'
+param([string]$ScriptPath)
+$ErrorActionPreference = 'Stop'
+$full = (Resolve-Path -LiteralPath $ScriptPath).Path
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$null, [ref]$null)
+# Every function of the real installer, then stand-ins for what touches Windows or the network.
+foreach ($fn in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+Set-StrictMode -Version Latest
+foreach ($n in 'Write-Ok', 'Write-Info', 'Write-Warn2', 'Write-Err2', 'Write-Head', 'Update-ProcessPath', 'Invoke-ToolPost', 'Sync-ManifestVersions',
+    'Write-Receipt', 'Ensure-PosixShell', 'Configure-Git', 'Seed-Sdk') { Set-Item "function:$n" { } }
+function Get-GhHeaders { @{} }
+function Start-Sleep { }
+function Check($ok, $what) { if (-not $ok) { Write-Host "FAIL: $what"; exit 1 } }
+
+# Not the system temp folder: this script's own TMP variable replaces it on Windows.
+$root = Join-Path (Get-Location).Path ('.hps-winget-' + [guid]::NewGuid())
+try {
+    foreach ($a in 'x64', 'arm64') { New-Item -ItemType Directory -Path "$root/src/$a" | Out-Null; 'x' | Set-Content "$root/src/$a/Framework.$a.appx" }
+    $fixture = "$root/fixture.zip"
+    Compress-Archive -Path "$root/src/*" -DestinationPath $fixture
+
+    function Test-Command($n) { return $script:added }
+    # Found but not allowed to run: what an account without a licence for it gets.
+    function winget { if ($script:refuses) { throw 'No applicable app licenses found' }; $global:LASTEXITCODE = 0; 'v1' }
+    function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile)
+        if ($script:broken -and $Uri -match $script:broken) { throw 'download failed' }
+        if ($Uri -like '*.zip') { Copy-Item $fixture $OutFile } else { 'x' | Set-Content $OutFile } }
+    function Add-AppxProvisionedPackage { throw 'The requested operation requires elevation.' }
+    # Windows refuses the bundle when its frameworks are neither installed nor passed along.
+    function Add-AppxPackage { param($Path, $DependencyPath)
+        $script:tried++
+        if (-not $script:frameworksThere -and -not $DependencyPath) { throw '0x80073CF3' }
+        $script:gotDeps = @($DependencyPath); $script:added = $true }
+    function Invoke-RestMethod { if (-not $script:lookup) { throw '(403) Forbidden' }; [pscustomobject]@{ assets = @('App.msixbundle', 'x_License1.xml', 'DesktopAppInstaller_Dependencies.zip' |
+        ForEach-Object { [pscustomobject]@{ name = $_; browser_download_url = "https://example.invalid/$_" } }) } }
+    $script:refuses = $false; $script:lookup = $true; $script:WingetRelease = 'https://example.invalid/'
+    $n = 0
+    function Try-Winget($arch, $broken, $there) {
+        $script:added = $false; $script:tried = 0; $script:gotDeps = @(); $script:broken = $broken; $script:frameworksThere = $there
+        $script:n++; $script:TempRoot = "$root/t$($script:n)"; $env:PROCESSOR_ARCHITECTURE = $arch; $env:PROCESSOR_ARCHITEW6432 = ''
+        return (Ensure-Winget)
+    }
+    Check (Try-Winget 'AMD64' '' $false) 'winget was not provisioned although the release ships its frameworks'
+    Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.x64.appx') 'x64 must get only the x64 frameworks'
+    Check (Try-Winget 'ARM64' '' $false) 'winget was not provisioned on ARM64'
+    Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.arm64.appx') 'ARM64 must get only the arm64 frameworks'
+    Check (Try-Winget 'AMD64' 'Dependencies|License' $true) 'a failed side download must not stop the install for this account'
+    Check (-not (Try-Winget 'AMD64' 'Dependencies' $false) -and $script:tried -eq 1) 'without frameworks it is tried once and reported as no winget'
+
+    $script:lookup = $false
+    Check (Try-Winget 'AMD64' '' $false) 'a refused lookup at GitHub (one class, one address) must not stop it'
+    $script:lookup = $true; $script:refuses = $true
+    Check (-not (Try-Winget 'AMD64' '' $false)) 'a winget that refuses to run counts as no winget'
+
+    # The real Main, with and without the required tools.
+    function Read-Receipt { @{ installed = @{}; arch = ''; studio = $null } }
+    function Ensure-Winget { return $false }
+    function Get-ToolVersion($t) { $script:have[$t.id] }
+    function Install-WingetPackage { throw 'winget must not be called when there is none' }
+    function Install-Studio { $script:studio++ }
+    function Invoke-Doctor { return 0 }
+    $script:KitDir = $null; $script:HpsHome = 'test'; $script:ReceiptPath = 'test'; $script:HasWinget = $null
+    $DoctorOnly = $false; $NonInteractive = $true; $SkipStudio = $false; $ManifestUrl = ''
+    $EMBEDDED_MANIFEST = @{ tools = @(foreach ($t in @('git', '2.30', $true), @('curl', '', $true), @('node', '18.0', $false)) {
+        @{ id = $t[0]; cmd = $t[0]; min = $t[1]; required = $t[2]; winget = $t[0]; post = '' } }) }
+    foreach ($case in @(@{ git = 'git version 2.56.1'; curl = 'curl 8.21.0' }, 0, 1), @(@{ curl = 'curl 8.21.0' }, 2, 0),
+        @(@{ git = 'git version 2.56.1' }, 2, 0), @(@{ git = 'git version 2.10.0'; curl = 'curl 8.21.0' }, 2, 0)) {
+        $script:have = $case[0]; $script:ExitCode = -1; $script:studio = 0
+        Main 6>$null
+        Check ($script:ExitCode -eq $case[1] -and $script:studio -eq $case[2]) "no winget, tools '$($case[0].Values -join ', ')': exit $($script:ExitCode), Studio installs $($script:studio)"
+    }
+} finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
+Write-Host 'PASS: no winget: the right frameworks are passed along, side failures do not stop it, and present required tools are enough'
+exit 0
+PS1
+pwsh -NoProfile -File "$TMP" -ScriptPath "$SCRIPT"
