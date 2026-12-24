@@ -50,7 +50,7 @@ const measure = `(()=>{const q=s=>document.querySelector(s),r=e=>{if(!e)return n
   const a=[...document.querySelectorAll('.hps-msg-assistant')].at(-1);
   return {vh:innerHeight,messages:r(q('.hps-messages')),input:r(q('.hps-shell textarea')),footer:r(q('.hps-input-area')),answer:r(a),
     fold:q('.hps-conversation-support')?{open:q('.hps-conversation-support').open,h:r(q('.hps-conversation-support')).h,goal:!!q('.hps-conversation-support .hp-rail-goal'),lesson:!!q('.hps-conversation-support .hp-rail-lesson'),done:!!q('.hps-conversation-support .hps-lesson-done')}:null,
-    settings:!!q('.hps-conversation-settings'),goalText:q('.hps-goal-strip-text')?.getBoundingClientRect().width,undoBeside:q('.hps-undo-toast')?.getBoundingClientRect().left>q('.hps-goal-status')?.getBoundingClientRect().right,inboxInFold:!!q('.hps-conversation-support .hp-inbox[data-inbox-generation]'),inbox:!!q('.hp-inbox[data-inbox-generation]'),
+    settings:!!q('.hps-conversation-settings'),goalText:q('.hps-goal-strip-text')?.getBoundingClientRect().width,undoRoom:(()=>{const u=q('.hps-undo-toast'),f=q('.hps-input-area');if(!u)return 0;const a=f.offsetHeight,d=u.style.display;u.style.display='none';const b=f.offsetHeight;u.style.display=d;return a-b})(),inboxInFold:!!q('.hps-conversation-support .hp-inbox[data-inbox-generation]'),inbox:!!q('.hp-inbox[data-inbox-generation]'),
     small:[...document.querySelectorAll('.hps-conversation-support > summary,.hps-conversation-settings > summary')].filter(e=>e.getBoundingClientRect().height<43.9).length,
     wide:document.documentElement.scrollWidth>innerWidth}})()`;
 const open = (width, height, dark) => {
@@ -74,7 +74,7 @@ try {
     assert.ok(m.answer.top < m.messages.bottom - 40 && m.answer.bottom > m.messages.top + 40, `${tag}: the last answer is on screen: ${JSON.stringify(m.answer)}`);
     assert.ok(m.input.bottom <= m.vh + 1 && m.footer.bottom <= m.vh + 1, `${tag}: the composer is wholly on screen: ${JSON.stringify([m.input, m.footer])}`);
     assert.deepEqual([m.fold?.open, m.fold?.goal, m.fold?.lesson, m.fold?.done, m.settings, m.small, m.wide], [false, true, true, true, true, 0, false], `${tag}: guidance and settings are folded, whole and reachable`);
-    assert.ok(m.goalText >= 100 && !m.undoBeside, `${tag}: the own goal can be read, and the empty undo line takes none of its room: ${m.goalText}px, beside it: ${m.undoBeside}`);
+    assert.ok(m.goalText >= 100 && m.undoRoom === 0, `${tag}: the own goal can be read, and the empty undo line takes no room: ${m.goalText}px, ${m.undoRoom}px high`);
     // Open the guidance: it scrolls in itself and the conversation keeps a floor.
     await browser.evaluate(`document.querySelector('.hps-conversation-support').open=true`); await delay();
     const o = await browser.evaluate(measure);
@@ -107,6 +107,7 @@ try {
       await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},false)`); await delay();
       const m = await browser.evaluate(measure), seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
       if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/s-${tag.trim().replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+      console.log(`${tag}: ${Math.round(seen)}px, floor ${floor - less}`);
       assert.ok(seen >= floor - less, `${tag}: ${seen}px of the conversation can be seen`);
       assert.ok(m.input.bottom <= m.vh && m.footer.bottom <= m.vh + 1 && !m.wide && m.small === 0, `${tag}: composer whole, nothing cut: ${JSON.stringify([m.input, m.footer, m.wide, m.small])}`);
       assert.deepEqual(await browser.evaluate(inFold), { fold: w < 700 || h <= 640, buttons: TIP }, `${tag}: the tip keeps its buttons, in the fold where room is short`);
