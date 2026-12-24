@@ -2917,7 +2917,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const page = this.publishPage();
       if (!page) return null;
       const key = JSON.stringify([this.workScope(), this.liveServer.currentRoot() ?? null, this.liveProcessKey ?? null, page.path]);
-      return { key: crypto.createHash("sha256").update(key).digest("hex"), page: page.name };
+      return { key: createHash("sha256").update(key).digest("hex"), page: page.name };
     },
     events: async () => (await this.verifyRecorder())?.events() ?? [],
     projectId: () => this.crProjectMemory.projectId(),
@@ -13445,7 +13445,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         reduceMotion: reduceMotionForced(vscode.workspace.getConfiguration("workbench").get("reduceMotion")),
         textSize: normalizeTextSize(this.context.globalState?.get(TEXT_SIZE_KEY)),
         lessonTips: this.lessonTips.on(this.context.globalState?.get(LESSON_TIPS_KEY)),
-        ...(this.testLinksOffered() ? { testLinks: true as const } : {}),
+        ...(this.testLinksOffered?.() ? { testLinks: true as const } : {}),
         voiceSounds: this.voiceSounds.on(this.context.globalState?.get(VOICE_SOUNDS_KEY)),
         // CGP-VOICE-R-019 — only when a microphone was chosen: the default config is unchanged.
         ...(micInput ? { micInput } : {}),

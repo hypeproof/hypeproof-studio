@@ -42,7 +42,7 @@ async function main() {
   // REQ-STUDIO-SHARE-FROM-PREVIEW: with test links on, the running preview (never a shell task) offers the link by the name
   // the coach uses, and says why its own address is not one. Without the switch the card is unchanged (checked above).
   let shared = 0;
-  const share = () => { shared++; };
+  const share = (id: string) => { assert.equal(id, 'live:1'); shared++; };
   const sharing = render(<RunningProcessesPanel entries={registry.list()} onStop={() => {}} onShare={share} />);
   assert.equal(count(sharing, '>사용자 테스트용으로 공개하기</button>'), 1, 'one share button, on the preview card');
   assert.ok(sharing.indexOf('사용자 테스트용으로 공개하기') < sharing.indexOf('data-kind="shell"'));

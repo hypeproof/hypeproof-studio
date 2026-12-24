@@ -62,6 +62,7 @@ const service = () => ({
 const page = fs.mkdtempSync(path.join(os.tmpdir(), "hps-rights-")); fs.writeFileSync(path.join(page, "index.html"), "<h1>내 화면</h1>");
 let refuse = null, requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, offline = false, projectId = "p";
 const provider = new ChatPanelProvider(context, { setLabels() {} }, {});
+provider.liveServer = { currentUrl: () => undefined, currentRoot: () => undefined };
 Object.assign(provider, { post: async (m) => { posted.push(m); return true; }, postPageNotice() {}, postDenialNotice: async () => {} });
 // The provider's own session keeps its own `switchOn` and `newLinkRefusal`; only the outside world is scripted.
 Object.assign(provider.publishSession.ports, {
@@ -85,6 +86,8 @@ const sent = () => requests.filter((r) => !r.startsWith("GET"));
 // The seat's profile, read again from the Service through the provider's own loading.
 const seat = async (profile) => { served = profile; await provider.ensureProfile(true); };
 const act = async (profile, msg, confirm = () => {}) => {
+  // A form is filled in for the page its panel shows; the cases about another page set their own.
+  if (msg.type === "publishSubmit" && !("target" in msg.form)) msg = { ...msg, form: { ...msg.form, target: provider.publishSession.ports.target()?.key } };
   await seat(profile); atConfirm = confirm; requests = []; posted = []; clipboard.length = 0;
   provider.publishReadGate.open(); // the panel is open; a closed one draws nothing
   await provider.handlePublishMessage(msg);
@@ -166,7 +169,7 @@ for (const start of [undefined, "p"]) {
   }
 }
 projectId = "p"; atSent = async () => {};
-ok("R7 each sending request asks again: a seat that changes on the way sends nothing more");
+ok("R11 each sending request asks again: a seat that changes on the way sends nothing more");
 
 await act(ADULT, { type: "publishOpen" }); posted = [];
 await seat(YOUNG); for (let i = 0; i < 40 && !posted.some((m) => m.type === "publishState"); i++) await new Promise((r) => setTimeout(r, 5));
@@ -176,7 +179,52 @@ offline = true; posted = []; await provider.handlePublishMessage({ type: "publis
 state = posted.filter((m) => m.type === "publishState").at(-1);
 assert.equal(state.view.read_failed, true); assert.equal(state.view.experiments.length, 1, "the old rows stay");
 assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "under the decision of now");
-ok("R8 an open panel and an old reading follow the seat's present decision");
+ok("R12 an open panel and an old reading follow the seat's present decision");
+
+// REQ-STUDIO-SHARE-FROM-PREVIEW, with the provider's own `target` and page choice.
+const BASE = "http://127.0.0.1:43299/", tab = (path, title = path) => ({ url: BASE + path, title });
+const demo = tab("demo.html"), index = tab("index.html"), other = { url: "http://127.0.0.1:3000/x.html", title: "x" };
+let tabs = [demo], task = "a:1", folder = "/w";
+Object.assign(provider, { coachBrowserTabs: () => tabs, annotationScope: () => task, resolveCoachCwd: () => folder, liveProcessKey: "live:7",
+  liveServer: { currentUrl: () => BASE, currentRoot: () => "/w", servedBefore: () => true } });
+const show = (active, onTop = []) => { vscode.window.activeBrowserTab = active; vscode.window.tabGroups = { all: onTop.map((label) => ({ activeTab: { label } })) }; };
+provider.cachedProfile = ADULT;
+for (const [name, open, active, top, page] of [
+  ["the page in front", [index, demo], demo, [], "demo.html"], ["the only page", [demo, other], undefined, [], "demo.html"],
+  ["the one on top beside the chat", [index, demo], undefined, ["코치", "demo.html"], "demo.html"], ["two and none on top", [index, demo], undefined, [], null],
+  ["two on top", [index, demo], undefined, ["index.html", "demo.html"], null], ["another tool's tab in front", [demo, other], other, [], "demo.html"], ["no tab", [], undefined, [], "index.html"],
+]) { tabs = open; show(active, top); assert.equal(provider.publishSession.ports.target()?.page ?? null, page, name); }
+tabs = [index, demo]; show(undefined);
+assert.match(provider.publishSession.ports.entryProblem(), /여러 개/);
+ok("R7 the page is the one the learner looks at; when that is unclear none is chosen");
+
+tabs = [index, demo]; show(demo);
+const key = provider.publishSession.ports.target().key, submit = (target) => ({ ...SUBMIT, form: { ...SUBMIT.form, target } });
+for (const [name, change, back] of [
+  ["page", () => show(index), () => show(demo)], ["folder", () => { folder = "/other"; }, () => { folder = "/w"; }],
+  ["preview", () => { provider.liveProcessKey = "live:8"; }, () => { provider.liveProcessKey = "live:7"; }],
+]) {
+  provider.publishPanelScope = null; change(); state = await act(ADULT, submit(key)); back();
+  assert.deepEqual(sent(), [], `${name}: nothing is sent`); assert.match(state.error, /페이지가 바뀌어서/, name);
+}
+state = await act(ADULT, submit(null)); assert.match(state.error, /페이지가 바뀌어서/, "a submit that names no page");
+state = await act(ADULT, submit(key)); assert.doesNotMatch(state.error ?? "", /페이지가 바뀌어서/, "control: the same page passes this check");
+ok("R8 a form is sent only for the page, folder and preview it was filled in for");
+
+const notices = []; provider.postPageNotice = (t) => { notices.push(t); };
+assert.equal(await act(ADULT, { type: "publishOpen", preview: "live:3" }), undefined); assert.match(notices[0], /이미 꺼졌어요/);
+state = await act(ADULT, { type: "publishOpen", preview: "live:7" }); assert.equal(state.view.target.page, "demo.html");
+task = "a:2"; state = await act(ADULT, LINK); assert.equal(state.view, null); assert.deepEqual(requests, [], "an action from the former task");
+task = "a:1";
+ok("R9 the button opens its own preview only, and an open panel ends with its task");
+
+for (const [name, profile, seat, offered] of [["adult", ADULT, {}, true], ["minor cohort", YOUNG, {}, false], ["not stated", UNSTATED, {}, false],
+  ["real instructor seat", ADULT, { instructorSeat: true }, false], ["switch off", { ...ADULT, curriculum_runtime: { enabled: false } }, {}, false]]) {
+  Object.assign(provider, { instructorSeat: false }, seat); provider.cachedProfile = profile;
+  assert.equal(provider.testLinksOffered(), offered, name);
+}
+provider.instructorSeat = false;
+ok("R10 the button is offered by the same decision");
 
 const ports = { ...provider.publishSession.ports }; delete ports.newLinkRefusal;
 await seat(ADULT); requests = [];
