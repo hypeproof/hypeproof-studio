@@ -157,6 +157,25 @@ try {
   assert.equal((await browser.evaluate(measure)).fold.open, true, 'Enter opens the guidance');
   await tabTo('hps-lesson-tip-use'); await key('Enter', 'Enter', 13, '\r'); await delay();
   assert.equal(await browser.evaluate(`document.querySelector('.hps-shell textarea').value.includes(${JSON.stringify(lesson.profile.lesson.content.steps[0].hint.slice(0, 8))})`), true, 'the tip is in the message');
+  // A long mission in a low window: Tab stops at the header itself, and the arrow keys bring its first and last words and
+  // the connection line into sight. A header that shows everything is no stop.
+  const part = (sel, end) => `(()=>{const box=document.querySelector('.hp-mission').getBoundingClientRect(),r=document.createRange();r.selectNodeContents(document.querySelector('${sel}'));const l=[...r.getClientRects()].at(${end ? -1 : 0});return l.top>=box.top-1&&l.bottom<=box.bottom+1})()`;
+  for (const [size, w, h] of [['xlarge', 944, 533], ['xlarge', 472, 533], [undefined, 472, 400]]) {
+    const tag = `${w}x${h} ${size ?? 'normal'} text, header by keyboard`;
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify({ ...wordy, ...(size ? { textSize: size } : {}) })},false)`); await delay();
+    assert.equal(await browser.evaluate(`(()=>{const m=document.querySelector('.hp-mission');return m.scrollHeight>m.clientHeight+1})()`), true, `${tag}: it scrolls`);
+    await browser.evaluate(`document.activeElement?.blur()`);
+    for (let i = 0; i < 40 && !(await browser.evaluate(`document.activeElement===document.querySelector('.hp-mission')`)); i++) await key('Tab', 'Tab', 9);
+    assert.equal(await browser.evaluate(`document.activeElement===document.querySelector('.hp-mission')`), true, `${tag}: Tab reaches the header`);
+    assert.equal(await browser.evaluate(`document.activeElement.matches(':focus-visible')&&getComputedStyle(document.activeElement).outlineStyle`), 'solid', `${tag}: the ring shows it`);
+    const want = { 'first words': part('.hp-mission-sentence', false), 'last words': part('.hp-mission-sentence', true), 'connection line': part('.hp-mission-activity [role=status]', true) }, seen = new Set();
+    for (let i = 0; i < 40 && seen.size < 3; i++) { for (const [name, ask] of Object.entries(want)) if (await browser.evaluate(ask)) seen.add(name); await key('ArrowDown', 'ArrowDown', 40); await delay(60); }
+    assert.deepEqual([...seen].sort(), Object.keys(want).sort(), `${tag}: every part comes into sight`);
+    cases++;
+  }
+  await open(1200, 733, false); await browser.evaluate(`mount(${JSON.stringify(authored)},false)`); await delay();
+  assert.equal(await browser.evaluate(`document.querySelector('.hp-mission').hasAttribute('tabindex')`), false, 'a header that shows everything is no stop');
+  await open(600, 733, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
   // Stop and turn on again, both in the fold.
   await browser.evaluate(`document.querySelector('.hps-lesson-tip-stop').click()`); await delay();
   assert.equal(await browser.evaluate(`!!document.querySelector('.hps-conversation-support .hps-lesson-tips-off button')`), true, 'the way back to tips is in the fold too');
