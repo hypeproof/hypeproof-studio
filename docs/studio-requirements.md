@@ -3772,9 +3772,11 @@ turn's page (`index.html` first) through the card's own checked open. Test: `tes
 
 `REQ-STUDIO-PAGE-REOPEN` (2026-12-24, [#5108](https://github.com/hypeproof/hypeproof-studio/issues/5108); test walks: after Studio was
 closed and opened again nothing led to the page the learner had made): the last five page cards of a task are kept in the window's own
-storage on this computer (activity, task, folder, turn, page paths; never page content). After a restart the cards of the same activity, task and
-folder come back when their page is still a plain file there, so the class header's button and the result row offer it again. Nothing opens by
-itself, and a page that no turn of this activity made is not offered. Test: `test/page-card-reopen.test.mjs`.
+storage on this computer (a digest of the signed-in person, activity, task, folder, turn, page paths; never page content). After a restart the
+cards of the same person, activity, task and folder come back when their page is still a plain file there, so the class header's button and the
+result row offer it again, as the file is now. Nothing opens by itself, and a page that no turn of this activity made is not offered. On a shared
+computer another learner is offered none of them, also with the same activity id; a learner who left the class finds them again with their own
+code, like the conversation. Clearing the conversation or deleting the task removes them; the page files stay. Test: `test/page-card-reopen.test.mjs`.
 
 - **Source of truth.** The card comes from the same turn-end folder comparison as the review bar
   (REQ-STUDIO-TURN-RESTORE, `endTurnRestore`): files the turn added, then files it changed, whose
