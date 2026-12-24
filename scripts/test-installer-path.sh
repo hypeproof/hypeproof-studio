@@ -234,7 +234,8 @@ foreach ($n in 'Write-Ok', 'Write-Info', 'Write-Warn2', 'Write-Err2', 'Update-Pr
 function Start-Sleep { }
 function Check($ok, $what) { if (-not $ok) { Write-Host "FAIL: $what"; exit 1 } }
 
-$script:TempRoot = Join-Path ([IO.Path]::GetTempPath()) ('hps-winget-' + [guid]::NewGuid())
+# Not the system temp folder: this script's own TMP variable replaces it on Windows.
+$script:TempRoot = Join-Path (Get-Location).Path ('.hps-winget-' + [guid]::NewGuid())
 try {
     New-Item -ItemType Directory -Path (Join-Path $script:TempRoot 'src/x64'), (Join-Path $script:TempRoot 'src/arm64') | Out-Null
     'a' | Set-Content (Join-Path $script:TempRoot 'src/x64/Framework.x64.appx')

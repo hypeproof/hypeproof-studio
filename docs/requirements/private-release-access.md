@@ -112,8 +112,3 @@ launcher is not Git Bash. Against the previous implementation the user-scope and
 stub cases fail, which is the negative control. Whether winget's user-scope
 `Git.Git` actually lands in `%LOCALAPPDATA%\Programs\Git` is observed only by the
 manual `winget-git-user-scope` job in `private-installers.yml` on a Windows runner.
-
-Computers without winget (Windows Server images, trimmed Windows): `scripts/test-installer-path.sh`,
-last part. winget is provisioned with the framework packages of its own release, and when that fails the
-install goes on if every required tool (git, curl) is already there. The previous installer fails this
-control. Observed on a windows-2022 runner on 2026-12-24.
