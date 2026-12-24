@@ -23,7 +23,7 @@ import { fetchProfileResult } from './proxyClient';
 import { ClassroomHelpHost } from './classroomHelpHost';
 import { ClassroomOpsHost } from './classroomOpsHost';
 import { prepareWorkspaceDirectory } from './workspacePreparation';
-import { createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, type StudioFolder } from './studioFolderTrust';
+import { applyStudioFolderTrustSwitch, createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, TRUST_SETTING, TRUST_STUDIO_FOLDERS_BY_DEFAULT, type StudioFolder } from './studioFolderTrust';
 import { recordSecurityQuestion } from './downloadQuestion';
 import * as vscode from "vscode";
 import * as fs from "fs";
@@ -193,6 +193,11 @@ export async function activate(context: vscode.ExtensionContext) {
   configureDistribution(readDistribution(vscode.env?.appRoot, file => fs.readFileSync(file, "utf8")));
   if (masDistribution()) void vscode.commands.executeCommand("setContext", MAS_CONTEXT_KEY, true);
   registerAiConsent(context);
+  // REQ-STUDIO-TRUST-OWN-FOLDERS — before anything opens a folder: the core reads the setting when the next window starts.
+  await applyStudioFolderTrustSwitch(TRUST_STUDIO_FOLDERS_BY_DEFAULT, {
+    own: () => vscode.workspace.getConfiguration('hypeproofChat').inspect<boolean>(TRUST_SETTING)?.globalValue,
+    write: value => vscode.workspace.getConfiguration('hypeproofChat').update(TRUST_SETTING, value, vscode.ConfigurationTarget.Global),
+  }, context.globalState);
   // CGP-SHELL-R-035: first, while globalState still tells a fresh install from an updated profile.
   try { await recordWhatsNewBaseline(context.globalState, learnerNotes(LEARNER_RELEASE_NOTES)); }
   catch { console.warn('HypeProof: could not record the what\'s-new baseline.'); }
