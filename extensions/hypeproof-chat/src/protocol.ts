@@ -925,6 +925,8 @@ export type WebviewMessage = (
   | { type: "problemReportOfferAnswer"; reason: import("./problemReport").OfferReason; accept: boolean }
   /** REQ-STUDIO-DOCTOR — the quiet doctor line's answer (`fix` = its fix button) and the error card's 「진단하기」. */
   | { type: "doctorNoticeAnswer"; id: string; fix: boolean }
+  /** At least half of the quiet doctor line is on the screen. */
+  | { type: "doctorNoticeSeen"; id: string }
   | { type: "runDoctor" }
   | { type: "problemReportAutoSetting"; enabled: boolean }
   /** CONV-FUNNEL-R-003 — the person pressed the end card's escape (오늘은 여기까지); the webview closes the card. */

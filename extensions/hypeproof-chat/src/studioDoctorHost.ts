@@ -5,9 +5,10 @@
 // - after a failure the panel recorded (error card / failed turn), debounced;
 // - before a problem report is sent, for the 「진단 결과 첨부」 attachment.
 // Silent when everything passes. A failing check shows ONE quiet line in the chat (role=status, with its safe fix
-// button if any), at most once per check per day, and sends one content-free `doctor_<code>` signal through the
-// level-1 problem-signal path when the learner's auto-report switch is on. The command 「HypeProof Chat: 진단 실행」
-// and the error card's 「진단하기」 show the whole list for support.
+// button if any), at most once per check per day: a day counts only when the line was really on the screen. What is found
+// while no chat is open is checked again and said when one opens. A failing check also sends one content-free
+// `doctor_<code>` signal through the level-1 problem-signal path when the learner's auto-report switch is on. The command
+// 「HypeProof Chat: 진단 실행」 and the error card's 「진단하기」 show the whole list for support.
 import * as os from "node:os";
 import * as vscode from "vscode";
 import { openMacPrivacySettings } from "./macPrivacySettings";
@@ -117,13 +118,18 @@ export class StudioDoctorHost implements vscode.Disposable {
   /** Automatic run: silent on success; one quiet line and content-free signals for what is newly failing today. */
   async autoRun(): Promise<DoctorResult | null> {
     if (this.disposed) return null;
+    this.unread = false;
     try {
       const r = await this.run();
       const now = Date.now();
       const lineLog = this.context.globalState.get<DoctorDayLog>(LINE_LOG_KEY) ?? {};
-      const line = dueChecks(r, lineLog, now, true)[0];
-      if (line && (await this.showLine(line, now)) !== false)
-        await this.context.globalState.update(LINE_LOG_KEY, markShown(lineLog, [line], now));
+      const line = dueChecks(r, lineLog, now, true)[0], waiting = this.line;
+      if (line) await this.showLine(line, now);
+      else if (waiting && !waiting.seen && !r.checks.some((c) => c.id === waiting.check.id && (c.status === "fail" || c.status === "warn"))) {
+        // Nobody has read it yet and it is no longer true.
+        this.line = null;
+        await this.panel.showNotice(null);
+      }
       await this.sendSignals(r, now);
       return r;
     } catch (err) {
@@ -133,18 +139,30 @@ export class StudioDoctorHost implements vscode.Disposable {
   }
 
   // The line on screen belongs to the seat it was written for: a class seat gets other words and no button.
-  private line: { check: DoctorCheck; classSeat: boolean | null } | null = null;
+  // `seen`: it was really on the screen, so it has been said today.
+  private line: { check: DoctorCheck; classSeat: boolean | null; seen?: boolean } | null = null;
+  /** A line went away with its seat before anybody read it. */
+  private unread = false;
   private showLine(check: DoctorCheck, now: number): ReturnType<DoctorPanel["showNotice"]> {
     const classSeat = this.panel.classSeat();
     this.line = { check, classSeat };
     return this.panel.showNotice(doctorNotice(check, `doctor-${now.toString(36)}`, classSeat));
   }
+  /** The line is on the screen now. Only this uses up its day. */
+  lineSeen(): void {
+    if (!this.line || this.line.seen) return;
+    this.line.seen = true;
+    void this.context.globalState.update(LINE_LOG_KEY, markShown(this.context.globalState.get<DoctorDayLog>(LINE_LOG_KEY) ?? {}, [this.line.check], Date.now()));
+  }
+  /** A chat opened. A line nobody has seen yet may be hours old: check again, then say what is still true. */
+  chatOpened(): void { if (this.unread || (this.line && !this.line.seen)) void this.autoRun(); }
   /** The learner pressed the button or closed the line. */
-  lineAnswered(): void { this.line = null; }
+  lineAnswered(): void { this.lineSeen(); this.line = null; }
   /** The seat is leaving: take the line away. The AI tool belongs to the computer, so its line comes back in the next seat's words. */
   withdrawLine(): void {
     if (!this.line) return;
-    this.line = this.line.check.id === "sdk" ? { check: this.line.check, classSeat: null } : null;
+    if (!this.line.seen) this.unread = true;
+    this.line = this.line.check.id === "sdk" ? { ...this.line, classSeat: null } : null;
     void this.panel.showNotice(null);
   }
   /** The seat is known now (or turned out to be an instructor's): the tool's line is written again if it was for another kind. */
