@@ -97,7 +97,7 @@ const tokenSlot = { current: () => storedToken };
 const doctor = new StudioDoctorHost(
   { globalState: { get: () => undefined, update: async () => undefined }, extension: { packageJSON: { version: "0.0.0" } } },
   {
-    workFolder: () => tmp, sdkRequired: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
+    workFolder: () => tmp, sdkRequired: () => false, classSeat: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
     showNotice: async () => true,
     token: async () => tokenSlot.current(),
     reopenSignIn: () => accounts.reopenSignIn(),
@@ -128,6 +128,26 @@ await t("test_tc_0652_signed_in_screen_with_rejected_session_checks_session_and_
   assert.ok(aw.calls.some((p) => p.endsWith("/auth/device/start")), "Google sign-in started on the first tap");
   assert.equal(aw.opened.length, 1, "the browser opened once");
   assert.equal(accounts.view().status, "waiting");
+});
+
+await t("the automatic line of a broken tool: a class seat gets the teacher sentence and no button, another seat gets the fix", async () => {
+  const broken = path.join(tmp, process.platform === "win32" ? "tool.cmd" : "tool"); fs.writeFileSync(broken, process.platform === "win32" ? "@exit /b 1" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  settings.sdkBinaryPath = broken;
+  const lineFor = async (classSeat) => {
+    const shown = [];
+    const host = new StudioDoctorHost(
+      { globalState: { get: () => undefined, update: async () => undefined }, extension: { packageJSON: { version: "0.0.0" } } },
+      { workFolder: () => tmp, sdkRequired: () => false, classSeat: () => classSeat, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
+        showNotice: async (n) => { shown.push(n); return true; }, token: async () => undefined, reopenSignIn: async () => true },
+    );
+    await host.autoRun(); host.dispose();
+    return shown;
+  };
+  try {
+    const [inClass] = await lineFor(true), [alone] = await lineFor(false);
+    assert.equal(inClass.check, "sdk"); assert.match(inClass.text, /선생님께/); assert.equal(inClass.fix, undefined);
+    assert.equal(alone.check, "sdk"); assert.equal(alone.fix.id, "reseed_sdk");
+  } finally { delete settings.sdkBinaryPath; }
 });
 
 // The real Studio runtime for TC-0653: start page, activity connections (the SecretStorage read every chat turn
@@ -206,7 +226,7 @@ async function checkupSignInFix({ folder, refuseAccount }) {
     // As chatPanelProvider wires the check-up: the work folder, the activity token every turn reads, and the start page's sign-in.
     const checkup = new runtime.StudioDoctorHost(
       { globalState: ctx.globalState, extension: ctx.extension },
-      { workFolder: () => root, sdkRequired: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true, showNotice: async () => true,
+      { workFolder: () => root, sdkRequired: () => false, classSeat: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true, showNotice: async () => true,
         token: () => scoped.secrets.get("hypeproofChat.workshopToken"),
         reopenSignIn: async () => { await page.reopenSignInFromCheckup(); return true; } },
     );

@@ -4005,6 +4005,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.doctor = new StudioDoctorHost(context, {
       workFolder: () => this.lowDiskFolder(),
       sdkRequired: () => profileRequiresSdk(this.cachedProfile),
+      classSeat: () => !!this.cachedProfile && this.getSeatAudience() === "classroom",
       hasActiveStream: () => this.hasActiveStream(),
       refreshProfile: async () => !!(await this.refreshProfileAndConfig()),
       reopenSignIn: async () => { if (!this.checkupSignIn) return false; await this.checkupSignIn(); return true; },

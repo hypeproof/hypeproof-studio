@@ -33,6 +33,8 @@ const FAILURE_DEBOUNCE_MS = 5_000;
 export interface DoctorPanel {
   workFolder(): string | undefined;
   sdkRequired(): boolean;
+  /** A known class seat: an adult is in the room. False while the seat is unknown. */
+  classSeat(): boolean;
   hasActiveStream(): boolean;
   refreshProfile(): Promise<boolean>;
   /** Checks the stored session and starts Google sign-in; false when this install has no account sign-in. */
@@ -120,7 +122,7 @@ export class StudioDoctorHost implements vscode.Disposable {
       const now = Date.now();
       const lineLog = this.context.globalState.get<DoctorDayLog>(LINE_LOG_KEY) ?? {};
       const line = dueChecks(r, lineLog, now, true)[0];
-      if (line && (await this.panel.showNotice(doctorNotice(line, `doctor-${now.toString(36)}`))) !== false)
+      if (line && (await this.panel.showNotice(doctorNotice(line, `doctor-${now.toString(36)}`, this.panel.classSeat()))) !== false)
         await this.context.globalState.update(LINE_LOG_KEY, markShown(lineLog, [line], now));
       await this.sendSignals(r, now);
       return r;
