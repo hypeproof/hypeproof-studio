@@ -20,9 +20,10 @@
     What it does, in order:
       1. Detect OS / arch / existing tools.
       2. Ensure winget (App Installer); fallback to winget-cli msixbundle.
-      3. Install every REAL runtime dependency from the manifest via winget,
-         with direct-download fallbacks. Git.Git also ships Git Bash -> the
-         guaranteed POSIX shell so the bundled bash-based skills stop breaking.
+      3. Install every REAL runtime dependency from the manifest via winget.
+         Git is the exception: one that is here is used, else the portable
+         package of its maker is unpacked for this account. It brings Git Bash,
+         the POSIX shell of the bundled bash-based skills.
       4. Ensure a POSIX shell (Git Bash, else WSL) is present and on PATH.
       5. Configure git: core.autocrlf=false + core.longpaths=true.
       6. Download + install the Studio app (per-user, no admin, SmartScreen bypass).
@@ -372,7 +373,8 @@ function Read-Receipt {
         os         = (Get-ReceiptField $raw 'os' 'win32')
         arch       = (Get-ReceiptField $raw 'arch' $null)
         installed  = (ConvertTo-ReceiptMap (Get-ReceiptField $raw 'installed' $null))   # id -> version
-        path_edits = @(Get-ReceiptField $raw 'path_edits' @())                          # PATH fragments we have already added
+        path_edits = @(Get-ReceiptField $raw 'path_edits' @())                          # PATH fragments we have added
+        git        = (Get-ReceiptField $raw 'git' $null)                                # our own portable Git: version, path
         studio     = (Get-ReceiptField $raw 'studio' $null)                             # installed studio version
         sdk        = (Get-ReceiptField $raw 'sdk' $null)                                # seeded sdk version
     }
@@ -466,13 +468,8 @@ function Add-ToUserPath {
         return
     }
 
-    # Idempotency: skip if the receipt already recorded this edit.
-    if ($receipt.path_edits -contains $dir) {
-        Write-Info "PATH already recorded: $dir"
-        return
-    }
-
-    # grep-before-append against the persisted USER PATH.
+    # The account's real PATH decides, not the receipt: the receipt travels with a roaming profile to
+    # computers whose PATH never got the entry, and a PATH can be reset.
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (-not $userPath) { $userPath = '' }
     $parts = $userPath -split ';' | Where-Object { $_ -ne '' }
@@ -480,10 +477,11 @@ function Add-ToUserPath {
         $new = if ($userPath.TrimEnd(';')) { ($userPath.TrimEnd(';') + ';' + $dir) } else { $dir }
         [Environment]::SetEnvironmentVariable('Path', $new, 'User')
         Write-Ok "PATH += $dir (user)"
+        # Only what we added: an entry that was there is not ours to remove.
+        $receipt.path_edits = @($receipt.path_edits + $dir | Select-Object -Unique)
     } else {
         Write-Info "PATH already contains: $dir"
     }
-    $receipt.path_edits = @($receipt.path_edits + $dir | Select-Object -Unique)
 }
 
 # Refresh $env:Path from Machine+User so freshly-installed tools resolve.
@@ -619,7 +617,7 @@ function Get-GhHeaders {
 # 7. Install one tool via winget (with optional direct-download fallback)
 # ----------------------------------------------------------------------------
 function Install-WingetPackage {
-    param([string]$id, [switch]$ThisAccountOnly)
+    param([string]$id)
     # `--source winget` 은 선택이 아니라 필수다.
     #
     # 소스를 안 고르면 winget 은 등록된 소스를 **전부** 뒤진다. 기업망에서 TLS 를
@@ -660,7 +658,6 @@ function Install-WingetPackage {
     $code = $LASTEXITCODE
     # winget: 0 ok; -1978335189 == already installed / no applicable update.
     if ($code -eq 0 -or $code -eq -1978335189) { return $true }
-    if ($ThisAccountOnly) { return $false }
     # Retry without user scope (some packages are machine-scope only).
     # --source winget 은 여기서도 유지한다. 뺐다가는 재시도가 다시 msstore 를
     # 뒤져서, 첫 시도와 같은 인증서 오류로 죽는다.
@@ -679,57 +676,93 @@ function Get-MissingRequiredTools($manifest) {
     }
 }
 
-# Git for this account alone, from its own maker: winget may be missing, or need an administrator, on a
-# school or company computer. The portable package only unpacks into a folder of ours: no administrator
-# rights, no registry, no PATH change by itself, and no other Git is touched. Fixed version and checksum.
+# Git: one that is here and new enough is used. Otherwise the portable package of its maker, for this
+# account only, administrator or not. It only unpacks into a folder of ours: no registry, no PATH change
+# by itself, and no other Git is touched. Fixed version and checksum. To remove it, see docs/INSTALL.md.
 $script:GitDirect = @{
     base    = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/'
     version = '2.56.1.2'
     x64     = @{ name = 'PortableGit-2.56.1.2-64-bit.7z.exe'; sha256 = '61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391' }
     arm64   = @{ name = 'PortableGit-2.56.1.2-arm64.7z.exe'; sha256 = '6f417e0941afd7fb2db81ffea2984bb77b8df23e595cb183bc38fb3b6d43e30e' }
 }
-function Test-GitAt([string]$exe, [string]$min) {
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $false }
-    try { $v = (& $exe --version 2>$null | Out-String).Trim(); return [bool]($v -and (Test-VersionAtLeast $v $min)) } catch { return $false }
+# 'none' | 'old' | 'blocked' | 'ok'. A virus scanner can hold a new file for some seconds: asked three times.
+function Get-GitState([string]$exe, [string]$min) {
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return 'none' }
+    for ($i = 0; $i -lt 3; $i++) {
+        if ($i) { Start-Sleep -Seconds 2 }
+        try {
+            $v = (& $exe --version 2>$null | Out-String).Trim()
+            if ($v -match '\d+\.\d+') { if (Test-VersionAtLeast $v $min) { return 'ok' } else { return 'old' } }
+        } catch { }
+    }
+    return 'blocked'
+}
+# Our folder counts only with its marker, which is written before the folder gets its final name.
+function Test-OwnGit([string]$dir, [string]$min) {
+    return ((Test-Path -LiteralPath (Join-Path $dir '.hps-complete')) -and (Get-GitState (Join-Path (Join-Path $dir 'cmd') 'git.exe') $min) -eq 'ok')
+}
+function Move-Folder([string]$from, [string]$to) {
+    for ($i = 0; ; $i++) {
+        try { [System.IO.Directory]::Move($from, $to); return } catch { if ($i -ge 2) { throw }; Start-Sleep -Seconds 2 }
+    }
 }
 function Install-GitDirect {
     param([string]$min, $receipt)
-    # An older Git is somebody's choice, and one for all accounts comes before ours on PATH: it stays as it is.
-    $old = Resolve-ToolCommand 'git'
-    if ($old) {
-        Write-Err2 "Git 버전이 낮습니다($min 이상 필요): $($old.Source). Git을 업데이트하거나 컴퓨터 관리자에게 요청한 뒤 다시 실행하세요."
+    $blocked = 'Git을 지금 실행할 수 없습니다(백신 프로그램이 검사하는 중일 수 있습니다): {0}. 잠시 뒤 다시 실행하세요.'
+    # An older Git on PATH is somebody's choice, and one for all accounts comes before ours: it stays as it is.
+    $there = Resolve-ToolCommand 'git'
+    if ($there) {
+        switch (Get-GitState $there.Source $min) {
+            'ok'    { return $true }
+            'old'   { Write-Err2 "Git 버전이 낮습니다($min 이상 필요): $($there.Source). Git을 업데이트하거나 컴퓨터 관리자에게 요청한 뒤 다시 실행하세요." }
+            default { Write-Err2 ($blocked -f $there.Source) }
+        }
         return $false
     }
-    $file = $script:GitDirect[(Get-Arch)]
-    if (-not $file) { return $false }
+    $staging = $null
     try {
-        # Already there, only not on PATH: use it.
-        $exe = @(Get-GitBashCandidates) | ForEach-Object { $_ -replace '\\bin\\bash\.exe$', '\cmd\git.exe' } | Where-Object { Test-GitAt $_ $min } | Select-Object -First 1
+        # Here, only not on PATH: use it.
+        $exe = @(Get-GitBashCandidates) | ForEach-Object { $_ -replace '\\bin\\bash\.exe$', '\cmd\git.exe' } | Where-Object { (Get-GitState $_ $min) -eq 'ok' } | Select-Object -First 1
         if (-not $exe) {
+            $file = $script:GitDirect[(Get-Arch)]
+            if (-not $file) { throw "이 컴퓨터($(Get-Arch))에 맞는 Git 파일이 없습니다" }
             # Not in HpsHome: school networks copy the roaming folder at every sign-in.
-            $dir = $env:LOCALAPPDATA.TrimEnd('\') + '\HypeProof-Studio\git\' + $script:GitDirect.version
+            $base = $env:LOCALAPPDATA.TrimEnd('\') + '\HypeProof-Studio\git'
+            $dir = "$base\$($script:GitDirect.version)"
             $exe = Join-Path (Join-Path $dir 'cmd') 'git.exe'
-            # Written last, so a half unpacked folder is not taken for a finished one.
-            $done = Join-Path $dir '.hps-complete'
-            if (-not ((Test-Path -LiteralPath $done) -and (Test-GitAt $exe $min))) {
-                New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
+            if (-not (Test-OwnGit $dir $min)) {
+                New-Item -ItemType Directory -Force -Path $script:TempRoot, $base | Out-Null
+                # What an interrupted run left a day ago or earlier.
+                Get-ChildItem -LiteralPath $base -Directory -Filter 'new-*' | Where-Object { $_.CreationTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
                 $archive = Join-Path $script:TempRoot $file.name
                 Write-Info "Downloading $($file.name) (Git for this account) ..."
                 Invoke-WebRequest -UseBasicParsing -Uri ($script:GitDirect.base + $file.name) -OutFile $archive
-                if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $file.sha256) { throw 'the downloaded file is not the expected one' }
-                if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
-                $p = Start-Process -FilePath $archive -ArgumentList '-y', "-o`"$dir`"" -Wait -PassThru
-                if ($p.ExitCode -ne 0) { throw "unpacking ended with code $($p.ExitCode)" }
-                if (-not (Test-GitAt $exe $min)) { throw 'the unpacked Git does not run' }
-                Set-Content -LiteralPath $done -Value $script:GitDirect.version
+                if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $file.sha256) { throw '내려받은 파일이 원본과 다릅니다. 다시 실행하세요' }
+                # Two installs at the same time each unpack into their own folder; the first one that is ready stays.
+                $staging = "$base\new-" + [Guid]::NewGuid().ToString('N').Substring(0, 8)
+                $p = Start-Process -FilePath $archive -ArgumentList '-y', "-o`"$staging`"" -Wait -PassThru
+                if ($p.ExitCode -ne 0) { throw "압축을 풀지 못했습니다(코드 $($p.ExitCode))" }
+                $new = Join-Path (Join-Path $staging 'cmd') 'git.exe'
+                if ((Get-GitState $new $min) -ne 'ok') { throw ($blocked -f $new) }
+                Set-Content -LiteralPath (Join-Path $staging '.hps-complete') -Value $script:GitDirect.version
+                if (-not (Test-OwnGit $dir $min)) {
+                    try {
+                        # A folder without a finished Git: out of the way first, and deleted with the other leftovers.
+                        if (Test-Path -LiteralPath $dir) { Move-Folder $dir ("$base\new-" + [Guid]::NewGuid().ToString('N').Substring(0, 8)) }
+                        Move-Folder $staging $dir
+                    } catch { if (-not (Test-OwnGit $dir $min)) { throw } }
+                }
             }
+            $receipt.git = @{ version = $script:GitDirect.version; path = $dir }
         }
-        # Keeps -NoModifyPath, and the receipt records the entry.
+        # Keeps -NoModifyPath, and the receipt records the entry when it is new.
         Add-ToUserPath (Split-Path -Parent $exe) $receipt
         return $true
     } catch {
-        Write-Err2 "Git could not be installed for this account: $($_.Exception.Message)"
+        Write-Err2 "Git을 이 계정에 설치하지 못했습니다: $($_.Exception.Message)"
         return $false
+    } finally {
+        if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -754,16 +787,22 @@ function Ensure-Tool {
         return (-not $tool.required)
     }
 
+    # Git never comes from winget: that could need an administrator, or change a Git that is already here.
+    if ($tool.id -eq 'git') {
+        $ok = Install-GitDirect $tool.min $receipt
+        if ($ok) { $receipt.installed['git'] = Get-ToolVersion $tool }
+        elseif (-not $tool.required) { Write-Info 'Git 없이 계속합니다. 수업에는 필요하지 않습니다.' }
+        return ($ok -or -not $tool.required)
+    }
+
     if ($script:HasWinget -eq $false) {
         Write-Warn2 ("{0} skipped: not present, and there is no winget to install it." -f $tool.id)
         return (-not $tool.required)
     }
 
     Write-Info ("{0}: not present or below min {1} - installing {2}" -f $tool.id, $tool.min, $tool.winget)
-    # Git has a way without an administrator, so winget must not ask for one.
-    $ok = Install-WingetPackage $tool.winget -ThisAccountOnly:($tool.id -eq 'git')
+    $ok = Install-WingetPackage $tool.winget
     Update-ProcessPath
-    if (-not $ok -and $tool.id -eq 'git') { $ok = Install-GitDirect $tool.min $receipt }
     if (-not $ok) {
         Write-Err2 ("winget failed for {0} ({1})." -f $tool.id, $tool.winget)
         return (-not $tool.required)
@@ -876,7 +915,9 @@ function Ensure-PosixShell {
         return $true
     }
 
-    Write-Warn2 'Git Bash not found (Git.Git should have provided it).'
+    if ($script:KitDir) { Write-Info 'Git Bash 없이 계속합니다. 수업에는 필요하지 않습니다.'; return $true }
+
+    Write-Warn2 'Git Bash not found (Git should have provided it).'
     # WSL fallback - heavier; only if Git Bash truly unavailable.
     if (Test-Command 'wsl') {
         if (Test-WslDistro) {
@@ -1274,6 +1315,8 @@ function Invoke-Doctor {
         Write-Ok "POSIX shell: Git Bash ($gitBash)"
     } elseif (Test-WslDistro) {
         Write-Ok 'POSIX shell: WSL distro'
+    } elseif ($script:KitDir) {
+        Write-Warn2 'POSIX shell: not found (optional for a class)'
     } else {
         $fail += 'POSIX shell: no Git Bash and no WSL distro (wsl.exe without a distro is not a shell)'
     }
@@ -1386,6 +1429,8 @@ function Main {
         # for nothing else, so it is not fetched (it would need a GitHub login).
         Write-Head '수업 키트 확인'
         Use-ClassKit $manifest
+        # The coach answers, builds and shows pages without Git (its own programs do not need it); only skills with bash scripts do.
+        foreach ($tool in $manifest.tools) { if ($tool.id -eq 'git') { $tool.required = $false } }
     } else {
         Sync-ManifestVersions $manifest $ManifestUrl
     }
