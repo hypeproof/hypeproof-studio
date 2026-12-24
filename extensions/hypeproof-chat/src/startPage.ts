@@ -78,13 +78,15 @@ const isLegacyHistoryKey = (key: string): boolean =>
  * `replacesFree` (CONV-PURCHASE-R-005): the free seat's binding id this paid pass replaces in place.
  * `picked` (REQ-STUDIO-MAS-FREE-START): the empty folder just chosen in the open panel, for one entry.
  */
-type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; /** Studio chose the folder (not the person, not the open activity). */ numbered?: true; accountPass?: AccountPassBinding; replacesFree?: string; picked?: string };
+type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; /** Studio chose the folder (not the person, not the open activity). */ numbered?: true; accountPass?: AccountPassBinding; replacesFree?: string; picked?: string; /** Chosen from the saved activities. */ savedRef?: string };
 /** What a candidate's GitHub holds. Bound to one candidate: another code or a cancel retires it. */
 type GithubLook = { candidate: Candidate; classRoot: string; state: NonNullable<StartState["github"]>; login?: string; repos?: ClassRepo[] };
 type ReflectionEntry = { accountId?: string; sessionId?: string; activity?: string; workspace?: string; service: string; opening: boolean; waiting?: boolean; task?: string };
 
 /** App entry surface; authentication and cohort authority remain in Service. */
 export class StartPage {
+  /** What starts an activity or opens a folder; held while the folder of a left class seat is still open. */
+  private static readonly ENTRY = new Set(['connectCourse', 'selectActivity', 'beginCourse', 'openLocalFolder']);
   /** #117 — set by extension.ts: the same action as the "강사 모드 열기" command. */
   instructorModeOpener?: () => Promise<void>;
   private panel?: vscode.WebviewPanel;
@@ -996,6 +998,7 @@ export class StartPage {
       legacyConnection:await activityConnections(this.context)?.hasLegacyConnection(),
       legacyHistory,
       activities,
+      ...(!this.candidate && await activityConnections(this.context)?.leftFolderOpen() ? { leaving: true as const } : {}),
       checking: this.busy,
       personalReflectionPending: !!this.reflectionEntry,
       started: !this.candidate && this.started && !!p,
@@ -1218,6 +1221,13 @@ export class StartPage {
       if (msg.type === "connectCourse") this.refuseCode(turnRunning); else this.error = turnRunning;
       await this.refresh(); return;
     }
+    // REQ-STUDIO-CLASS-SHARED-COMPUTER — `busy` spans the look, so a second press cannot slip in beside it.
+    if (StartPage.ENTRY.has(msg.type) && connections) {
+      this.busy = true;
+      let held: boolean;
+      try { held = await connections.leftFolderOpen(); } finally { this.busy = false; }
+      if (held) { this.candidate = undefined; this.error = undefined; await this.refresh(); return; }
+    }
     if (msg.type === "openLocalFolder") {
       if (this.choosingFolder) return;
       this.choosingFolder = true;
@@ -1257,7 +1267,7 @@ export class StartPage {
         if (!record) throw new ActivityConnectionError('저장된 활동을 찾지 못했습니다.');
         const result = await fetchProfileResult({proxyUrl:record.service,token:record.token});
         if (!result.ok) {this.error=result.failure.friendly; return;}
-        this.candidate = {token:record.token,proxyUrl:record.service,profile:result.profile,workspace:record.workspace,previousConnected:!!connections?.current,...(record.accountPass?{accountPass:record.accountPass}:{})};
+        this.candidate = {token:record.token,proxyUrl:record.service,profile:result.profile,workspace:record.workspace,savedRef:record.ref,previousConnected:!!connections?.current,...(record.accountPass?{accountPass:record.accountPass}:{})};
         this.error = undefined;
       } catch (error) { this.error = entryError(error); }
       finally { this.busy=false; await this.refresh(); }
@@ -1276,16 +1286,18 @@ export class StartPage {
       try {
         await this.chat.setConnectionChanging(true);
         const left = connections?.current;
+        const classSeat = left ? left.kind === 'classroom' && !left.pass : await connections?.leftFolderOpen();
         await this.context.secrets.delete(TOKEN_KEY);
         this.candidate = undefined; this.chat.invalidateProfile(); this.error = undefined; this.started = false;
         this.chat.refreshConfig();
         // REQ-STUDIO-CLASS-SHARED-COMPUTER — the files and open tabs of the learner who left are not the next one's to see,
-        // and "recently opened" does not lead back to them. Nothing is deleted.
-        if (left?.kind === 'classroom' && !left.pass) {
+        // and "recently opened" does not lead back to them. Nothing is deleted. When one of the two steps fails, or closing is
+        // cancelled for unsaved work, the folder is still open: the card says so and offers the same button (`leaving`).
+        if (classSeat) {
           for (const folder of vscode.workspace.workspaceFolders ?? []) await vscode.commands.executeCommand('vscode.removeFromRecentlyOpened', folder.uri);
           if (vscode.workspace.workspaceFolders?.length) await vscode.commands.executeCommand('workbench.action.closeFolder');
         }
-      } catch (error) { this.error=entryError(error); } finally {
+      } catch (error) { this.error = await connections?.leftFolderOpen() ? undefined : entryError(error); } finally {
         this.busy = false; await this.chat.setConnectionChanging(false); await this.refresh();
       }
       return;
@@ -1297,6 +1309,11 @@ export class StartPage {
       let committed = false;
       let rollback: (() => Promise<void>) | undefined;
       let forgetPicked: (() => Promise<void>) | undefined;
+      let leftElsewhere = false;
+      const refuseIfLeft = async () => {
+        if (!candidate?.savedRef) return;
+        try { await connections?.refuseIfLeft(candidate.savedRef); } catch (error) { leftElsewhere = true; throw error; }
+      };
       // A pick counts for this one entry: a retry, or another folder chosen after a failure, asks.
       const picked = candidate?.picked;
       if (candidate) candidate.picked = undefined;
@@ -1313,6 +1330,7 @@ export class StartPage {
         }
         await this.chat.setConnectionChanging(true);
         await this.refresh();
+        await refuseIfLeft();
         // A connected card is not proof that the session is still live.
         if (candidate) {
           const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
@@ -1346,6 +1364,7 @@ export class StartPage {
             if (!root) throw new Error('작업 폴더를 선택해 주세요.');
             // REQ-L12 ⑫ — read who held this folder before the pass takes it over (carry-over offer).
             const previousHolder = carryoverAdvertised(profile) ? await connections.forWorkspace(root).catch(() => undefined) : undefined;
+            await refuseIfLeft();
             rollback = await connections.commit(candidate.token,profile!,root,candidate.accountPass,candidate.replacesFree ? { replacesFree: candidate.replacesFree } : undefined);
             if (reflection && this.reflectionEntry === reflection) { reflection.activity = connections.current?.id; reflection.workspace = connections.current?.workspace; }
             await this.recordCarryoverOffer(profile!, root, previousHolder, !!candidate.replacesFree && previousHolder?.id === candidate.replacesFree);
@@ -1399,7 +1418,7 @@ export class StartPage {
           await forgetPicked?.();
           this.chat.invalidateProfile();
         }
-        this.candidate = !restoreFailed && this.panel ? candidate : undefined;
+        this.candidate = !restoreFailed && !leftElsewhere && this.panel ? candidate : undefined;
         this.started = !restoreFailed && wasStarted;
         this.error = restoreFailed
           ? '활동 연결 복구를 완료하지 못했습니다. 파일은 삭제하지 않았습니다. 앱을 다시 열어 현재 활동을 확인해 주세요.'

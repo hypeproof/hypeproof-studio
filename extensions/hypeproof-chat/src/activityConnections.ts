@@ -22,6 +22,8 @@ function lockIsOlderThanGrace(lock:string):boolean {
 /** REQ-STUDIO-CLASS-SHARED-COMPUTER — the learner's own class folder was renamed, moved or deleted. */
 export const folderLostMessage = (folder: string) => `작업 폴더(${path.basename(folder)})를 찾을 수 없어요. 이름을 바꾸거나 옮겼다면 ‘다른 작업 폴더 선택’을 눌러 그 폴더를 골라 주세요.`;
 /** Another window took the folder between the card and the start: the card now names the next one. */
+/** A saved class seat that was left with 연결 해제, also in another window: only its code brings it back. */
+export const SEAT_LEFT_MESSAGE = '이 활동은 연결이 해제됐어요. 참여 코드를 다시 입력해 주세요.';
 export const folderMovedOnMessage = (folder: string) => `다른 창에서 그 폴더를 먼저 쓰기 시작했어요. 작업 폴더를 ${path.basename(folder)}(으)로 바꿨어요. 한 번 더 눌러 주세요.`;
 export const FOLDER_TAKEN_MESSAGE = '이 폴더는 다른 활동에 연결돼 있습니다. 다른 작업 폴더를 선택해 주세요.';
 /**
@@ -211,8 +213,19 @@ export class ActivityConnections {
   async candidate(ref: string): Promise<ActivityRecord> {
     const r = await this.read(ref);
     if (!r || r.service !== activityService(this.service())) throw new ActivityConnectionError('현재 서버의 저장된 활동이 아닙니다.');
+    if (r.left) throw new ActivityConnectionError(SEAT_LEFT_MESSAGE);
     if (r.accountPass) { const token = await this.accountToken?.(r.accountPass); if (!token) throw new ActivityConnectionError('Google로 다시 로그인해 주세요.'); return { ...r, token }; }
     return r;
+  }
+  /** The card of a saved activity can be older than a 연결 해제 in another window: asked again before the start. */
+  async refuseIfLeft(ref: string): Promise<void> {
+    if ((await this.read(ref))?.left) throw new ActivityConnectionError(SEAT_LEFT_MESSAGE);
+  }
+  /** The class seat of the open folder was left, but the folder is still open (unsaved work, or closing it failed). */
+  async leftFolderOpen(): Promise<boolean> {
+    const root = this.root();
+    if (!root || this.active) return false;
+    try { return (await this.forWorkspace(root))?.left === true; } catch { return false; }
   }
   async token(): Promise<string | undefined> {
     if (!this.matchesService || !this.active) return;

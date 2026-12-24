@@ -35,12 +35,12 @@ const stateOf = folder => { const key = folder ?? ''; if (!folderState.has(key))
 
 /** One Studio window. `reload()` is what VS Code does after vscode.openFolder and after a restart of the app. */
 function openWindow(folder) {
-  const w = { folder, opened: [], states: [], dialog: undefined };
+  const w = { folder, opened: [], states: [], dialog: undefined, refuses: undefined };
   const anything = () => new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => '' : k === 'prototype' ? t.prototype : k === 'then' ? undefined : anything(), apply: () => anything(), construct: () => ({}) });
   const known = {
     workspace: { get workspaceFolders() { return w.folder ? [{ uri: { fsPath: w.folder } }] : undefined; }, getConfiguration: () => ({ get: (key, fallback) => key === 'proxyUrl' ? SERVICE : fallback }) },
     window: { showOpenDialog: async () => w.dialog && [{ fsPath: w.dialog }], showInformationMessage: async () => undefined, showWarningMessage: async () => undefined },
-    commands: { executeCommand: async (name, uri) => { if (name === 'vscode.openFolder') { w.folder = fs.realpathSync(uri.fsPath); w.opened.push(w.folder); recent.add(w.folder); } else if (name === 'vscode.removeFromRecentlyOpened') { recent.delete(fs.realpathSync(uri.fsPath)); } else if (name === 'workbench.action.closeFolder') { w.folder = undefined; w.opened.push(undefined); } } },
+    commands: { executeCommand: async (name, uri) => { if (w.refuses === name) { if (name === 'workbench.action.closeFolder') return; throw new Error('refused'); } if (name === 'vscode.openFolder') { w.folder = fs.realpathSync(uri.fsPath); w.opened.push(w.folder); recent.add(w.folder); } else if (name === 'vscode.removeFromRecentlyOpened') { recent.delete(fs.realpathSync(uri.fsPath)); } else if (name === 'workbench.action.closeFolder') { w.folder = undefined; w.opened.push(undefined); } } },
     Uri: { file: fsPath => ({ fsPath }), parse: s => s },
   };
   const vscode = new Proxy(known, { get: (t, k) => k in t ? t[k] : anything() });
@@ -138,7 +138,48 @@ try {
   assert.equal(other.state().profile.workspace, `${room}-5`);
   assert.equal(await other.start(), undefined);
   assert.equal(other.folder, `${room}-5`);
-  console.log('PASS class on a shared computer: two learners in one window, restart, renamed folder, hidden files, two windows');
+
+  // Two windows: the list and the card of the other one are older than the 연결 해제 of the first child here.
+  for (const chosenBefore of [false, true]) {
+    assert.equal(await w.leave(), undefined);
+    assert.equal(await w.enter(seat(`fifth-token-${chosenBefore}`, '6'.repeat(64))), undefined);
+    const work = w.folder, elsewhere = await openWindow(undefined).reload();
+    const { ref } = elsewhere.state().activities.find(a => a.workspace === work);
+    if (chosenBefore) { await elsewhere.page.handle({ type: 'selectActivity', ref }); assert.equal(elsewhere.state().candidate, true); }
+    await w.leave();
+    if (!chosenBefore) await elsewhere.page.handle({ type: 'selectActivity', ref });
+    else assert.match(await elsewhere.start(), /연결이 해제됐어요/);
+    assert.match(elsewhere.state().error, /연결이 해제됐어요/);
+    assert.equal(elsewhere.state().candidate, false); assert.equal(elsewhere.folder, undefined, 'the folder of the child who left stays closed');
+    assert.equal(elsewhere.connections.current, undefined);
+    assert.equal(await w.enter(seat(`fifth-token-again-${chosenBefore}`, '6'.repeat(64))), undefined);
+    assert.equal(w.folder, work, 'the code brings it back');
+  }
+
+  // Closing is cancelled for unsaved work, or a step fails: nobody else gets in, the work stays, the same button ends it.
+  for (const step of ['workbench.action.closeFolder', 'vscode.removeFromRecentlyOpened']) {
+    const work = w.folder;
+    fs.writeFileSync(path.join(work, 'index.html'), 'fifth');
+    w.refuses = step;
+    await w.page.handle({ type: 'disconnectCourse' });
+    assert.equal(w.state().leaving, true, step); assert.equal(w.state().error, undefined); assert.equal(w.folder, work);
+    for (const again of [false, true]) {
+      if (again) await w.reload();
+      const code = seat('sixth-token-synthetic', '7'.repeat(64));
+      for (const m of [{ type: 'connectCourse', token: code }, { type: 'openLocalFolder' }, { type: 'beginCourse' }]) await w.page.handle(m);
+      assert.equal(w.state().leaving, true, `${step}: still held, also after a restart`);
+      assert.equal(w.state().candidate, false); assert.equal(w.connections.current, undefined); assert.equal(w.folder, work);
+    }
+    await w.page.handle({ type: 'disconnectCourse' });
+    assert.equal(w.state().leaving, true, 'refused a second time');
+    w.refuses = undefined;
+    await w.leave();
+    assert.equal(w.folder, undefined); assert.equal(w.state().leaving, undefined);
+    assert.equal(read(work), 'fifth', 'the work is kept');
+    assert.equal(await w.enter(seat(`fifth-token-back-${step}`, '6'.repeat(64))), undefined);
+    assert.equal(w.folder, work);
+  }
+  console.log('PASS class on a shared computer: two learners in one window, restart, renamed folder, hidden files, two windows, a folder that would not close');
 } finally {
   server.close(); server.closeAllConnections?.();
   fs.rmSync(tmp, { recursive: true, force: true });
