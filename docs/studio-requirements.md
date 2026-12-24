@@ -3770,6 +3770,12 @@ page's own activity, task and folder are the open ones; otherwise one line sends
 not open. The learner's own save in an editor still shows at once. The class header has "내가 만든 화면 열기" from the first page on; it opens the newest
 turn's page (`index.html` first) through the card's own checked open. Test: `test/preview-way-back.smoke.mjs`, `test/page-card.test.tsx`.
 
+`REQ-STUDIO-PAGE-REOPEN` (2026-12-24, [#5108](https://github.com/hypeproof/hypeproof-studio/issues/5108); test walks: after Studio was
+closed and opened again nothing led to the page the learner had made): the last five page cards of a task are kept in the window's own
+storage on this computer (activity, task, folder, turn, page paths; never page content). After a restart the cards of the same activity, task and
+folder come back when their page is still a plain file there, so the class header's button and the result row offer it again. Nothing opens by
+itself, and a page that no turn of this activity made is not offered. Test: `test/page-card-reopen.test.mjs`.
+
 - **Source of truth.** The card comes from the same turn-end folder comparison as the review bar
   (REQ-STUDIO-TURN-RESTORE, `endTurnRestore`): files the turn added, then files it changed, whose
   posix relative path ends in `.html`/`.htm` (any case) with no hidden segment, no `..` and no
@@ -3808,9 +3814,9 @@ turn's page (`index.html` first) through the card's own checked open. Test: `tes
 - **Placement.** The card is drawn right after the turn's last transcript row (the last
   non-`pending-` item of the turn's timeline, else the reply id). A card whose row is not in the
   shown transcript (another task, an older edit version) is not drawn.
-- **Not persisted.** Cards are held in host memory per task (newest 50), re-sent on `ready` and on
-  the panel's `pageCardsRequest`. Nothing new is written to the transcript or to disk, so a window
-  reload or an extension host restart shows no card for earlier turns.
+- **After a restart.** Cards are held in host memory per task (newest 50), re-sent on `ready` and on
+  the panel's `pageCardsRequest`. Nothing new is written to the transcript; the last five cards of a
+  task come back after a window reload or an extension host restart (REQ-STUDIO-PAGE-REOPEN).
 
 CGP-ART-D-010 adds a 16:10 lazy thumbnail, one-line page title, `판 {short id}` and
 icon plus text status (`확인됨`, `아직 확인 안 함`, `이전 판`). The card fills narrow chat
