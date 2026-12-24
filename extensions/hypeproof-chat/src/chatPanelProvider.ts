@@ -342,6 +342,7 @@ import { learnerToolLine, UNKNOWN_TOOL_LINE } from "./toolLineLabel";
 import { WriteApprovalRequest } from "./writeApprovalPrompt";
 import { isWriteToolName, writePathLine, writePathEntries, writeScopeKeys, writeTargetsFromPayload, type WritePathEntry } from "./writeApprovalPaths";
 import { asWriteEdit, existingFingerprint, readExistingText, writeChangeComparison, writeChangeView } from "./writeApprovalChange";
+import { pageErrorAsk, type PageError } from "./pageError";
 import { measurePreview, probePreviewPage, runPreviewRecoveryAction, type PreviewSignals } from "./previewFailure";
 import { BrowserControl, type BrowserToolCall, type CrBrowserOptions } from "./browserControl";
 import { BROWSER_SETTINGS_LOCK_KEY, browserSettingsLockFrom, browserSettingsLockOf, browserSettingsReverts, browserSettingsWritable, BROWSER_SETTINGS_REWRITE_MS, LinkOpenLimiter, linkHostDisplay, type LinkSource, learnerLinkPolicy, linkSeatKey, resolveBrowserSafety, routeExternalLink, SAVED_LINK_SAFETY_KEY, savedLinkSafetyFor, savedLinkSafetyFrom, savedLinkSafetyStale, type ExternalLinkRoute } from "./browserSafetyHelpers";
@@ -4064,6 +4065,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // REQ-CGP-AGENT-60 — the live-server entry follows the server; hosts built without one (tests) skip it.
     const liveChange = this.liveServer?.onChange?.(() => this.observeLiveProcess());
     if (liveChange) context.subscriptions.push(liveChange);
+    for (const surface of [this.liveServer, this.preview]) {
+      if (!surface) continue;
+      surface.onPageOpened = load => this.notePageOpened(load);
+      surface.onPageError = error => this.notePageError(error);
+    }
     // REQ-STUDIO-PREVIEW-RECOVERY — a browser tab opened, closed or changed address/title: measure the preview again.
     for (const event of [vscode.window.onDidChangeBrowserTabState, vscode.window.onDidOpenBrowserTab, vscode.window.onDidCloseBrowserTab]) {
       const d = event?.(() => this.schedulePreviewRecovery());
@@ -6140,9 +6146,40 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     await this.handleSend('다음 업무를 자동화하고 싶어요. 필요한 의도를 먼저 파악한 뒤 스킬을 저장하고, 연결과 실행은 하나씩 질문해 주세요. 실제 계정과 명단은 비공개 질문으로 받아 주세요.\n\n' + goal.slice(0, 2000), []);
   }
 
+  /**
+   * REQ-STUDIO-PAGE-ERROR — the last page opened in the preview, and the first error it threw. A newer page takes both
+   * away. While the coach works nothing is shown: a half-written page may throw and be whole a moment later.
+   */
+  private openPageLoad: string | null = null;
+  private pageError: PageError | null = null;
+  private countedPageError = "";
+  private notePageOpened(load: string | null): void {
+    this.openPageLoad = load;
+    if (this.pageError && this.pageAsk?.ask.id === this.pageError.load) this.setPageAsk(null);
+    this.pageError = null;
+  }
+  private notePageError(error: PageError): void {
+    if (error.load !== this.openPageLoad || this.pageError) return;
+    this.pageError = error;
+    this.showPageError();
+  }
+  private showPageError(): void {
+    const error = this.pageError;
+    if (!error || this.activeStreams.size > 0 || this.instructorSeat) return;
+    // One line at a time: a piece the coach just gave comes first, this one after the next answer.
+    if (this.pageAsk && this.pageAsk.scope === this.turnRequestScope() && this.pageAsk.ask.id !== error.load) return;
+    this.setPageAsk(pageErrorAsk(error));
+    // The count carries no page text. The same error on a page opened again is one problem, not two.
+    const same = JSON.stringify([error.name, error.text, error.file, error.line]);
+    if (same === this.countedPageError) return;
+    this.countedPageError = same;
+    this.spool?.recordWorkflow({ event: "page_error_shown", payload: { preview: error.load.split(":")[0], name: error.name } });
+  }
+
   /** CGP-ART-R-017 — the live preview follows file changes (따라 보기) only while a coach turn runs. */
   private syncCoachEditing(): void {
     this.liveServer?.setCoachEditing?.(this.activeStreams.size > 0);
+    this.showPageError();
   }
 
   hasActiveStream(): boolean { return !!this.attemptWrite || this.pendingSends > 0 || this.activeStreams.size > 0 || !!this.worldOpening || !!this.observationAssessment || (this.pendingApprovals?.size ?? 0) > 0; }
@@ -7408,9 +7445,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   /** The one line above the conversation that offers a ready sentence; it belongs to the task it came up in. */
   private pageAsk: { ask: PageAsk; scope: string } | null = null;
-  private setPageAsk(ask: Omit<PageAsk, "id"> | null): void {
+  private setPageAsk(ask: Omit<PageAsk, "id"> & { id?: string } | null): void {
     if (!ask && !this.pageAsk) return;
-    this.pageAsk = ask && { ask: { ...ask, id: randomId() }, scope: this.turnRequestScope() };
+    this.pageAsk = ask && { ask: { ...ask, id: ask.id ?? randomId() }, scope: this.turnRequestScope() };
     void this.post({ type: "pageAsk", ask: this.pageAsk?.ask ?? null });
   }
 
@@ -7602,6 +7639,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private liveProcessId: string | undefined;
   private liveProcessKey: string | undefined;
   private observeLiveProcess(): void {
+    if (this.openPageLoad?.startsWith("live:") && !this.liveServer?.isListening?.()) this.notePageOpened(null);
     const url = this.liveServer?.currentUrl?.();
     const listening = !!url && !!this.liveServer.isListening?.();
     if (listening && this.liveProcessId === url) return;

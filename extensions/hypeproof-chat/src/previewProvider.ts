@@ -1,9 +1,10 @@
+import { PAGE_ERROR_MESSAGE, readPageError, sandboxPageErrorSnippet, type PageError } from "./pageError";
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { buildPreviewShellCsp, PREVIEW_IFRAME_ALLOW, PREVIEW_IFRAME_SANDBOX } from "./cspBuilder";
 import { sanitizeArtifactEntry, ARTIFACT_FILES, applyPlaceholderDefaults } from "./previewArtifacts";
-import { injectBaseHref, injectInnerCsp, injectLinkRelay } from "./previewHtml";
+import { injectBaseHref, injectInnerCsp, injectFirst, injectLinkRelay } from "./previewHtml";
 import { noteHostWrite } from "./artifactProvenance";
 import type { PreviewReviewBar } from "./turnReviewView";
 
@@ -109,6 +110,9 @@ export class PreviewProvider {
   // rate limit); this panel only forwards a bounded http(s) string.
   private readonly openLinkEmitter = new vscode.EventEmitter<string>();
   readonly onOpenLink = this.openLinkEmitter.event;
+  // REQ-STUDIO-PAGE-ERROR — a page was shown, and the first error it threw (page text, shortened, only data).
+  onPageOpened?: (load: string) => void;
+  onPageError?: (error: PageError) => void;
 
   /**
    * Mirror the chat's turn review (null hides the bar). A revert result is shown once, as a toast. `restored`: the files that
@@ -338,6 +342,9 @@ export class PreviewProvider {
           this.reviewActionEmitter.fire({ action, turnId: bar.turnId });
         } else if (msg?.type === "preview_open_link") {
           if (typeof msg.href === "string" && msg.href.length <= 4096 && /^https?:\/\//i.test(msg.href)) this.openLinkEmitter.fire(msg.href);
+        } else if (msg?.type === "preview_page_error") {
+          const error = readPageError(msg.error, "sandbox");
+          if (error) this.onPageError?.(error);
         } else if (msg?.type === "preview_result") {
           this.resultEmitter.fire(sanitizeQuestResult(msg.result));
         }
@@ -375,7 +382,8 @@ export class PreviewProvider {
       ? injectBaseHref(html, String(this.panel.webview.asWebviewUri(effectiveBase)))
       : html;
     // CGP-SHELL-R-026 — the link relay goes in first, so the CSP meta (inserted at the head's start) precedes it.
-    const renderedHtml = injectInnerCsp(injectLinkRelay(baseAware), this.panel.webview.cspSource);
+    const renderedHtml = injectInnerCsp(injectFirst(injectLinkRelay(baseAware), sandboxPageErrorSnippet(this.previewRevision)), this.panel.webview.cspSource);
+    this.onPageOpened?.(`sandbox:${this.previewRevision}`);
 
     this.postAskState();
     if (this.ready) {
@@ -714,6 +722,10 @@ export class PreviewProvider {
         } else if (m.type === "hp:open-link" && typeof m.href === "string") {
           // CGP-SHELL-R-026: the host shows the confirm dialog and rate-limits; nothing opens from here.
           vscode.postMessage({ type: "preview_open_link", href: m.href.slice(0, 4096) });
+        } else if (m.type === "${PAGE_ERROR_MESSAGE}") {
+          // REQ-STUDIO-PAGE-ERROR: page text; the host checks and shortens it.
+          const cut = (v) => typeof v === "string" ? v.slice(0, 300) : "";
+          vscode.postMessage({ type: "preview_page_error", error: { load: m.load, name: cut(m.name), message: cut(m.message), file: cut(m.file), line: m.line } });
         } else if (m.type === "hp:result") {
           // kids-quest skeleton finished a round → let the coach/guest know.
           vscode.postMessage({ type: "preview_result", result: m });
