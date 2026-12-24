@@ -540,44 +540,68 @@ function Update-ProcessPath {
 # ----------------------------------------------------------------------------
 # 6. winget bootstrap (App Installer); fallback msixbundle
 # ----------------------------------------------------------------------------
+# Fixed addresses: GitHub's API answers only 60 questions an hour per internet address, and a class shares one.
+$script:WingetRelease = 'https://github.com/microsoft/winget-cli/releases/latest/download/'
+
+# There, and it runs: for an account without a licence for it, winget.exe is found but refuses to start.
+function Test-Winget {
+    if (-not (Test-Command 'winget')) { return $false }
+    try { $null = & winget --version 2>&1; return ($LASTEXITCODE -eq 0) } catch { return $false }
+}
+
+# The frameworks winget needs (Windows App Runtime, VCLibs) for this processor. The bundle does not carry
+# them: its release ships them in one zip, and without them Add-AppxPackage stops with 0x80073CF3.
+# Nothing here may stop the caller: Windows may already have them.
+function Get-WingetFrameworks {
+    try {
+        $zipPath = Join-Path $script:TempRoot 'DesktopAppInstaller_Dependencies.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri ($script:WingetRelease + 'DesktopAppInstaller_Dependencies.zip') -OutFile $zipPath
+        $depsDir = Join-Path $script:TempRoot 'winget-dependencies'
+        Expand-Archive -LiteralPath $zipPath -DestinationPath $depsDir -Force
+        return @(Get-ChildItem -LiteralPath (Join-Path $depsDir (Get-Arch)) -Filter '*.appx' -ErrorAction Stop | ForEach-Object { $_.FullName })
+    } catch {
+        Write-Warn2 "winget frameworks could not be prepared: $($_.Exception.Message)"
+        return @()
+    }
+}
+
 function Ensure-Winget {
-    if (Test-Command 'winget') {
+    if (Test-Winget) {
         Write-Ok ("winget present: " + ((winget --version) 2>&1))
         return $true
     }
     Write-Warn2 'winget (App Installer) not found - attempting to provision it.'
 
-    # Try the Store's App Installer first via a non-interactive appx add of the
-    # bundled framework deps, else pull the winget-cli GitHub release msixbundle.
     try {
-        $rel = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -Headers (Get-GhHeaders)
-        $bundle = $rel.assets | Where-Object { $_.name -like '*.msixbundle' } | Select-Object -First 1
-        $lic    = $rel.assets | Where-Object { $_.name -like '*License*.xml' } | Select-Object -First 1
-        if (-not $bundle) { throw 'no msixbundle asset in latest winget-cli release' }
-
         New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
-        $bundlePath = Join-Path $script:TempRoot $bundle.name
-        Write-Info "Downloading $($bundle.name) ..."
-        Invoke-WebRequest -UseBasicParsing -Uri $bundle.browser_download_url -OutFile $bundlePath
+        $bundleName = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
+        $bundlePath = Join-Path $script:TempRoot $bundleName
+        Write-Info "Downloading $bundleName ..."
+        Invoke-WebRequest -UseBasicParsing -Uri ($script:WingetRelease + $bundleName) -OutFile $bundlePath
 
-        # VCLibs + UI.Xaml framework dependencies (best-effort; usually present).
+        $deps = @(Get-WingetFrameworks)
+        $provisionDeps = @{}
+        $packageDeps = @{}
+        if ($deps.Count) { $provisionDeps['DependencyPackagePath'] = $deps; $packageDeps['DependencyPath'] = $deps }
+
+        # For all accounts: needs administrator rights, so it may fail. The step for this account follows anyway.
         try {
-            Add-AppxPackage -Path 'https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx' -ErrorAction SilentlyContinue
-        } catch { }
-
-        if ($lic) {
-            $licPath = Join-Path $script:TempRoot $lic.name
-            Invoke-WebRequest -UseBasicParsing -Uri $lic.browser_download_url -OutFile $licPath
-            Add-AppxProvisionedPackage -Online -PackagePath $bundlePath -LicensePath $licPath -ErrorAction SilentlyContinue | Out-Null
-        }
-        Add-AppxPackage -Path $bundlePath
+            $rel = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -Headers (Get-GhHeaders)
+            $lic = $rel.assets | Where-Object { $_.name -like '*License*.xml' } | Select-Object -First 1
+            if ($lic) {
+                $licPath = Join-Path $script:TempRoot $lic.name
+                Invoke-WebRequest -UseBasicParsing -Uri $lic.browser_download_url -OutFile $licPath
+                Add-AppxProvisionedPackage -Online -PackagePath $bundlePath -LicensePath $licPath @provisionDeps -ErrorAction SilentlyContinue | Out-Null
+            }
+        } catch { Write-Info "winget for all accounts: skipped ($($_.Exception.Message))" }
+        Add-AppxPackage -Path $bundlePath @packageDeps
         Start-Sleep -Seconds 2
         Update-ProcessPath
     } catch {
         Write-Err2 "Could not auto-install winget: $($_.Exception.Message)"
     }
 
-    if (Test-Command 'winget') {
+    if (Test-Winget) {
         Write-Ok 'winget provisioned.'
         return $true
     }
@@ -645,6 +669,15 @@ function Install-WingetPackage {
     return ($LASTEXITCODE -eq 0 -or $LASTEXITCODE -eq -1978335189)
 }
 
+# Ids of the required tools this computer does not have in a usable version.
+function Get-MissingRequiredTools($manifest) {
+    foreach ($tool in $manifest.tools) {
+        if (-not $tool.required) { continue }
+        $ver = Get-ToolVersion $tool
+        if (-not ($ver -and (Test-VersionAtLeast $ver $tool.min))) { $tool.id }
+    }
+}
+
 function Ensure-Tool {
     param($tool, $receipt)
 
@@ -663,6 +696,11 @@ function Ensure-Tool {
     if ([string]::IsNullOrWhiteSpace($tool.winget)) {
         if (Test-Command $tool.cmd) { Write-Ok ("{0} present." -f $tool.id); return $true }
         Write-Err2 ("{0} missing and no winget package defined." -f $tool.id)
+        return (-not $tool.required)
+    }
+
+    if ($script:HasWinget -eq $false) {
+        Write-Warn2 ("{0} skipped: not present, and there is no winget to install it." -f $tool.id)
         return (-not $tool.required)
     }
 
@@ -1298,10 +1336,16 @@ function Main {
     }
 
     Write-Head '설치 도구 준비 (winget)'
-    if (-not (Ensure-Winget)) {
-        Write-Err2 'winget 없이는 계속할 수 없습니다.'
-        $script:ExitCode = 2
-        return
+    $script:HasWinget = Ensure-Winget
+    if (-not $script:HasWinget) {
+        # winget only brings missing tools. A computer that has every required one can go on.
+        $missing = @(Get-MissingRequiredTools $manifest)
+        if ($missing.Count) {
+            Write-Err2 ("winget 없이는 계속할 수 없습니다. 없는 도구: {0}" -f ($missing -join ', '))
+            $script:ExitCode = 2
+            return
+        }
+        Write-Warn2 '꼭 필요한 도구는 이미 있어서 winget 없이 계속합니다.'
     }
 
     Write-Head '필요한 도구 확인과 설치'
@@ -1346,9 +1390,6 @@ function Main {
     # Fail-closed verify pass.
     $script:ExitCode = Invoke-Doctor $manifest $receipt
 
-    # Cleanup temp.
-    try { if (Test-Path $script:TempRoot) { Remove-Item -Recurse -Force $script:TempRoot -ErrorAction SilentlyContinue } } catch { }
-
     Write-Host ''
     if ($script:ExitCode -eq 0) {
         Write-Host 'HypeProof 준비가 끝났습니다. 시작 메뉴에서 "HypeProof Studio"를 여세요.' -ForegroundColor Green
@@ -1363,6 +1404,9 @@ try {
     Write-Err2 "Fatal: $($_.Exception.Message)"
     Write-Host $_.ScriptStackTrace -ForegroundColor DarkGray
     $script:ExitCode = 1
+} finally {
+    # Also after an early stop, or downloads pile up with every try.
+    try { if (Test-Path $script:TempRoot) { Remove-Item -Recurse -Force $script:TempRoot -ErrorAction SilentlyContinue } } catch { }
 }
 
 # See $script:OwnsProcess above: `exit` here would close the participant's
