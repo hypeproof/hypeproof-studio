@@ -215,7 +215,8 @@ import { EvidenceSession } from "./evidenceSession";
 import { MemorySession } from "./memorySession";
 import { SkillSession, completeSkillRequest, type SkillCompletion } from "./skillSession";
 import { answerPromptSources, answerProposal, answerSources, applyWikiProposal, archiveNotes, brainIntent, brainIntro, brainName, brainSummary, coachContext, defaultIngestSession, firstCoachTurn, ingestReport, initWiki, josa, jsonFromText, loadState, newState, productTitle, proposalPreview, readNotes, renderWikiPages, ro, saveState, sessionCount, sessionFocus, sessionHash, sessionLabel, turnsFromEvents, wikiDir, wikiPrompt, writeFiles, writeWiki, type BrainIntent, type LearningWikiPlan, type WikiProposal, type WikiState } from "./learningWiki";
-import { extractRenderableHtml, isWrappedScript, PIECE_KEPT_LINE, PIECE_NOT_MADE_LINE, PIECE_RUN_NOTICE, WHOLE_PAGE_REQUEST } from "./renderableHtml";
+import { extractRenderableHtml, isPagePiece } from "./renderableHtml";
+import { PIECE_ASK, type PageAsk } from "./pageAsk";
 import { applyDeckProposal, applySlideText, deckPrompt, deckReport, deckRepairPrompt, refusedSlides, renderDeck, slideTextItems, type DeckProposal, type DeckRun, type DeckTemplate } from "./deckGenerator";
 import { applySlidePatch, checkSlidePatch, slideChips, slideSuggestionPrompt } from "./slideSuggestion";
 import { slideStudioProposal, slideStudioView } from "./slideStudio";
@@ -5598,8 +5599,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const m = messages[i];
       if (m.role !== "assistant") continue;
       const html = extractRenderableHtml(m.content, { wrapJs: true });
-      // The newest code is only a piece: show the page as it is now, never an older one from the conversation.
-      if (html && pieceOverPage(html)) return savedPage();
+      if (html && pieceOverPage(html)) {
+        // The newest code is only a piece: show the page as it is now, never an older one from the conversation.
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, pages = root ? pagesInFolder(root) : "unknown";
+        return pages === "unknown" ? null : pages.index;
+      }
       if (html) return html;
     }
     return null;
@@ -7393,6 +7397,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** The one line above the conversation that offers a ready sentence; it belongs to the task it came up in. */
+  private pageAsk: { ask: PageAsk; scope: string } | null = null;
+  private setPageAsk(ask: Omit<PageAsk, "id"> | null): void {
+    if (!ask && !this.pageAsk) return;
+    this.pageAsk = ask && { ask: { ...ask, id: randomId() }, scope: this.turnRequestScope() };
+    void this.post({ type: "pageAsk", ask: this.pageAsk?.ask ?? null });
+  }
+
   /** Render the build in the live browser or sandbox. Only a home-page build saves to index.html. */
   async revealBuilt(
     html: string,
@@ -7413,16 +7425,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       engineJs?: string;
       /** false = save the page only; no preview opens and no "미리보기" line or event is recorded. */
       openPreview?: boolean;
+      /** The coach changed files itself in this turn: its code is an explanation, so a kept-away piece says nothing. */
+      quietPiece?: boolean;
     },
   ): Promise<boolean> {
+    // Every way to the preview and to index.html passes here (answer, browser loop, run button, "보여줘").
+    if (!opts?.writtenPage && pieceOverPage(html)) {
+      if (!opts?.quietPiece) this.setPageAsk(PIECE_ASK);
+      return false;
+    }
     const releasePower = workPower.acquire("preview-build");
     const openPreview = opts?.openPreview !== false;
     try {
-    // Every way to the preview and to index.html passes here (answer, browser loop, run button, "보여줘").
-    if (!opts?.writtenPage && pieceOverPage(html)) {
-      if (opts?.artifactSource === "manual_preview") void vscode.window.showInformationMessage(PIECE_RUN_NOTICE);
-      return false;
-    }
     // #359 — structural guard: auto-repair the known comment-close typo, and
     // refuse to reveal a still-broken document as if it succeeded. Returns
     // false when blocked so the streaming caller can let a corrected block retry.
@@ -9734,7 +9748,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "serviceStatusRequest": if (msg.mount === true) this.resetServiceStatus(); await this.refreshServiceStatus(); return;
       case "serviceStatusDismiss": await this.dismissServiceStatus(); return;
       case "missingTaskFolderRepick": await this.repickTaskFolder(); return;
-      case "previewRecoveryRequest": await this.postPreviewRecovery(); return;
+      case "previewRecoveryRequest":
+        if (this.pageAsk?.scope === this.turnRequestScope()) void this.post({ type: "pageAsk", ask: this.pageAsk.ask });
+        await this.postPreviewRecovery(); return;
       case "previewRecoveryAction": await this.runPreviewRecovery(msg.action); return;
       case "activityTrashRequest": await this.postActivityTrash(); return;
       case "activityTrashAction": await this.runActivityTrashAction(msg); return;
@@ -10684,7 +10700,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // AI's answers go as one fixed line (contextExclusion.ts). Every runtime below reads modelLines, never history.
     // Synchronous, so a send keeps its timing (no await before the credential read).
     const replay = replayHistory(history, this.materialMarks(), this.excludedMaterials());
-    let modelLines = replay.history;
+    const modelLines = replay.history;
     if (retryRoot && userId !== retryRoot.id) await this.appendHistory([{ ...retryRoot, visibleAttemptId: userId }, userLine(text)]);
     // Learning wiki called by name ("팀 브레인에 정리해 줘", "팀 브레인으로 덱 만들어 줘", "팀 브레인에
     // 뭐 있어?"): the App answers with the skill instead of a coach turn. Checked before the show
@@ -11010,6 +11026,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const accuracyScope = this.turnRequestScope();
     const ctrl = new AbortController();
     this.activeStreams.set(streamId, ctrl);
+    this.setPageAsk(null);
     this.finishNotifier.release(); // a new turn is sent from the chat: the learner has seen it
     this.syncCoachEditing();
 
@@ -11091,7 +11108,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const pendingReveals: Promise<unknown>[] = [];
     // UX W8 — mid-stream only a full document reveals: a js block that completes before an html fragment
     // behind it would otherwise save a page; the finished answer (`final`) may wrap a lone js block.
-    const tryReveal = (text: string, final = false) => {
+    const tryReveal = (text: string, final = false, quietPiece = false) => {
       if (generalBrowserRequest || revealed || plan.planning) return;
       const html = extractRenderableHtml(text, { wrapJs: final });
       if (!html) return;
@@ -11099,7 +11116,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       lastAttemptedHtml = html;
       revealed = true; // optimistic — stop later chunks from re-revealing
       // The page is saved for the learner's 미리보기 press; no tab opens by itself (openPreview: false).
-      pendingReveals.push(this.revealBuilt(html, { streamId, artifactSource: "assistant_response", openPreview: false }).then((ok) => {
+      pendingReveals.push(this.revealBuilt(html, { streamId, artifactSource: "assistant_response", openPreview: false, quietPiece }).then((ok) => {
         // #359 — a blocked (still-broken after repair) build didn't ship;
         // let a later, CORRECTED (different) HTML block in the same stream try.
         if (!ok) revealed = false;
@@ -11608,8 +11625,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // best-effort.
       await lowDiskCheck;
       await withCoachSeatLock(coachSeatKeyFor({ token: token ?? undefined, profile: profile ?? undefined }), async () => {
-      let askingWholePage = false;
-      const runModel = async () => {
       // #3608 — a learner turn never reads the release runner; an instructor turn re-checks a gate closed for no CLI or a failed login.
       if (this._instructorMode.isInstructor === true && shouldRecheckRelease(this.releaseGateReason)) await refreshReleaseGate(this as unknown as ReleaseGateHost, this.releaseGateInputs.isInstructor, this.releaseGateInputs.panelMode, true);
       const local = localRuntimeConfig(vscode.env.appName, proxyUrl) ?? instructorLocalRuntime(this._instructorMode.isInstructor === true, this.releaseRuntime) ?? (rehearsalSubscription ? await this.learnerRehearsalLocal(rehearsalSubscription) : null);
@@ -11796,10 +11811,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // notice). Not thrown: the notice and the words stay in the conversation exactly as shown, nothing is re-sent. The
           // failure is recorded ONCE here so closeTurn, the ops observation, the spool and the observation log all say the same.
           const ended = sdkTurnEndFailure(sdkEnd);
-          if (ended && !askingWholePage) { spoolStatus = "error"; spoolErrorKind = ended.errorKind; opsFailure = ended.failure; }
+          if (ended) { spoolStatus = "error"; spoolErrorKind = ended.errorKind; opsFailure = ended.failure; }
         } catch (err) {
-          // The extra whole-page request never falls back: the fallback starts over and would drop the finished first answer.
-          if (!(err instanceof SdkUnavailableError) || askingWholePage) throw err;
+          if (!(err instanceof SdkUnavailableError)) throw err;
           // D8: a store run never falls back to the proxy route, whatever the seat would otherwise do.
           // An accepted download that failed is this turn's one notice instead: it says why, and resending can help.
           if (this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) {
@@ -11866,38 +11880,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // #278 Phase 3 — browser loop for opted-in cohorts, else plain proxy.
         await runProxyRuntime();
       }
-      };
-      await runModel();
-      // REQ-STUDIO-PIECE-KEEPS-PAGE — the answer is a lone piece of code and a page exists: the page stays, and the coach is
-      // asked once, inside this same turn, for the whole changed page. Not after a turn that wrote a file itself.
-      const piece = extractRenderableHtml(assistantText);
-      if (!piece || !pieceOverPage(piece) || wroteOk || ctrl.signal.aborted || (spoolStatus as "ok" | "error") === "error"
-        || generalBrowserRequest || plan.planning || conversationOnly || temporaryTurn
-        || this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) return;
-      clearPending();
-      this.postToolLog(streamId, { id: randomId(), icon: "📄", label: PIECE_KEPT_LINE, state: "done" });
-      modelLines = [...modelLines, { id: userId, role: "user", content: userTextForModel, createdAt: Date.now() }, { id: messageId, role: "assistant", content: assistantText, createdAt: Date.now() }];
-      userTextForModel = WHOLE_PAGE_REQUEST;
-      effectiveImages = undefined;
-      const firstTotal = sdkTurnTotal.current, firstLength = assistantText.length;
-      askingWholePage = true;
-      onDelta("\n\n");
-      try {
-        // A turn that already fell back stays on that route: trying the SDK again would drop the first answer.
-        await (opsSdkFallback ? runProxyRuntime() : runModel());
-      } catch (error) {
-        if (ctrl.signal.aborted) throw error;
-        // The first answer is complete; only the extra request failed.
-        this.ensureLogChannel().appendLine(`[coach] whole page request failed: ${error instanceof Error ? error.name : "error"}`);
-      }
-      if (ctrl.signal.aborted) return;
-      const second = assistantText.slice(firstLength), secondPage = extractRenderableHtml(second);
-      const whole = wroteOk || (secondPage !== null && !isWrappedScript(secondPage));
-      if (!whole && (!second.trim() || secondPage)) this.postToolLog(streamId, { id: randomId(), icon: "📄", label: PIECE_NOT_MADE_LINE, state: "error" });
-      // Cost-first: a paid call records its model and why it ran.
-      this.spool?.recordWorkflow({ turnId: streamId, event: "whole_page_asked", payload: { reason: "code_piece_over_page", model, ok: whole } });
-      const both = sdkTurnTotal.current;
-      if (firstTotal && both && both !== firstTotal) sdkTurnTotal.current = addTurnTotals(firstTotal, both);
       });
       // On user-initiated stop the cancelStream handler already ended the stream
       // in the webview. Persist the frozen interrupted conversation in finally,
@@ -11942,7 +11924,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           offer: { scope: accuracyScope, messageId: answer.id }, text: assistantText, instructor: this._instructorMode.isInstructor === true };
         // Fallback reveal in case the stream completed but the per-chunk
         // probe missed it (e.g. the closing ``` was in the very last delta).
-        tryReveal(assistantText, true);
+        tryReveal(assistantText, true, wroteOk);
         if (!ctrl.signal.aborted) deferCompletion(streamId, ctrl.signal, (spoolStatus as "ok" | "error") === "error");
       }
     } catch (err) {
@@ -14030,28 +14012,31 @@ function stripMd(s: string): string {
 
 export { extractRenderableHtml };
 
-/** The work folder's index.html, the file saveGameToWorkspace writes; null when it is missing or empty. */
-function savedPage(): string | null {
-  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  if (!root) return null;
-  try { const page = fs.readFileSync(path.join(root, "index.html"), "utf8"); return page.trim() ? page : null; } catch { return null; }
+/** The folder's page: index.html as text, or else whether another page lies beside it or one folder below. */
+function pagesInFolder(root: string): { index: string | null; other: boolean } | "unknown" {
+  const isPage = (e: fs.Dirent) => e.isFile() && /\.html?$/i.test(e.name);
+  try {
+    let index: string | null = null;
+    // Only "it is not there" means there is no page. A page that cannot be read is still the learner's page.
+    try { index = fs.readFileSync(path.join(root, "index.html"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    if (index?.trim()) return { index, other: false };
+    const top = fs.readdirSync(root, { withFileTypes: true });
+    const other = top.some(e => isPage(e) && e.name !== "index.html")
+      || top.some(e => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules" && fs.readdirSync(path.join(root, e.name), { withFileTypes: true }).some(isPage));
+    return { index: null, other };
+  } catch { return "unknown"; }
 }
 
 /**
- * REQ-STUDIO-PIECE-KEEPS-PAGE: this is only a script that Studio wrapped, and the work folder already has a page. A
- * coach often answers "add a sound" with such a piece; shown or saved, it would take the finished page's place.
+ * REQ-STUDIO-PIECE-KEEPS-PAGE: this is only a piece of a page, and the work folder has a page already (or it cannot be
+ * told). A coach often answers "add a sound" with a piece; shown or saved, it would take the finished page's place.
  */
 function pieceOverPage(html: string): boolean {
-  if (!isWrappedScript(html)) return false;
-  const page = savedPage();
-  return page !== null && page !== html;
-}
-
-/** The usage of two model runs of one turn, as one total. */
-function addTurnTotals(a: { usage: Record<string, unknown>; totalCostUsd: number | null }, b: typeof a): typeof a {
-  const usage: Record<string, unknown> = { ...a.usage, ...b.usage };
-  for (const [key, value] of Object.entries(b.usage)) if (typeof value === "number" && typeof a.usage[key] === "number") usage[key] = value + (a.usage[key] as number);
-  return { usage, totalCostUsd: a.totalCostUsd === null || b.totalCostUsd === null ? null : a.totalCostUsd + b.totalCostUsd };
+  const root = vscode.workspace?.workspaceFolders?.[0]?.uri.fsPath;
+  if (!root || !isPagePiece(html)) return false;
+  const pages = pagesInFolder(root);
+  if (pages === "unknown") return true;
+  return pages.index !== null ? pages.index !== html : pages.other;
 }
 
 /** #3426 — the active editor tab as a kind for a problem report: a file by its extension only, a webview by its view type. */
