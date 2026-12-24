@@ -10154,6 +10154,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // REQ-STUDIO-DOCTOR — the quiet line's button runs the fix this host chose; 닫기 only hides the line.
         const shown = this.doctorShown;
         if (!shown || msg.id !== shown.id) return;
+        // Repairing the tool is for the adult at an own computer. The seat may be read again right now: ask for the present one first.
+        if (msg.fix === true && shown.fix?.id === "reseed_sdk") {
+          await this.ensureProfile();
+          if (this.doctorShown !== shown) return;
+          if (this.classLearnerSeat()) { this.doctor?.syncSeat?.(); return; }
+        }
         this.doctorShown = null;
         this.doctor?.lineAnswered?.();
         void this.post({ type: "doctorNotice", notice: null });

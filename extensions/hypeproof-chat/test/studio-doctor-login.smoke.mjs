@@ -182,6 +182,22 @@ await t("who gets the class words: a learner on a seat the Service named a class
   for (const call of ["withdrawLine?.()", "syncSeat?.()", "lineAnswered?.()"]) assert.ok(src.includes(`this.doctor?.${call}`), call);
 });
 
+await t("a repair button is asked again at the press: a seat that became a class one repairs nothing", async () => {
+  const src = fs.readFileSync(new URL("../src/chatPanelProvider.ts", import.meta.url), "utf8");
+  const body = src.match(/case "doctorNoticeAnswer": \{([\s\S]*?)\n      \}\n/)?.[1]; assert.ok(body);
+  const press = new Function("msg", `return (async () => {${body}\n})()`);
+  const notice = { id: "d1", check: "sdk", text: "t", fix: { id: "reseed_sdk", label: "l" } };
+  const go = async ({ shown = notice, next, during = () => {} }) => {
+    const log = [], self = { doctorShown: shown, seat: null, ensureProfile: async () => { self.seat = next; during(self); }, classLearnerSeat: () => self.seat === "class", post: async () => true,
+      doctor: { syncSeat: () => log.push("sync"), lineAnswered: () => log.push("answered"), fix: async (id) => log.push(id) } };
+    await press.call(self, { id: "d1", fix: true }); return log;
+  };
+  assert.deepEqual(await go({ next: "class" }), ["sync"], "the seat is still being read and turns out to be a class one: no repair, the class words instead");
+  assert.deepEqual(await go({ next: "own" }), ["answered", "reseed_sdk"]);
+  assert.deepEqual(await go({ next: "own", during: (s) => { s.doctorShown = null; } }), [], "the line went away while the seat was read");
+  assert.deepEqual(await go({ next: "class", shown: { ...notice, fix: { id: "reconnect", label: "l" } } }), ["answered", "reconnect"], "other fixes are not asked");
+});
+
 // The real Studio runtime for TC-0653: start page, activity connections (the SecretStorage read every chat turn
 // uses), account session, check-up host and the proxy chat request, in one bundle against one fake Studio service.
 const runtimeOut = path.join(tmp, "runtime.cjs");
