@@ -100,16 +100,21 @@ else
   C_RESET=""; C_BOLD=""; C_GREEN=""; C_YELLOW=""; C_RED=""; C_BLUE=""
 fi
 
-# The language of the messages: HPS_LANG=ko|en, else the language of the computer. English for every other language,
-# Korean where the computer does not say. Each message is written as "<Korean>" "<English>", side by side.
+# The language of the messages: HPS_LANG=ko|en, else Korean when Korean stands anywhere in the person's own language list
+# (many Koreans keep their computer in English) or when the computer does not say, else English.
+# Each message is written as "<Korean>" "<English>", side by side. The start scripts of the website have the same rule.
 ui_lang() {
   case "${HPS_LANG:-}" in ko|en) printf '%s' "$HPS_LANG"; return 0 ;; esac
   if [ "$(uname -s)" = "Darwin" ]; then
-    _lang="$(defaults read -g AppleLanguages 2>/dev/null | sed -n '2s/[^A-Za-z-]//gp')" || _lang=""
+    _langs="$(defaults read -g AppleLanguages 2>/dev/null | tr -d '",()')" || _langs=""
   else
-    _lang="${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}"
+    _langs="$(printf '%s' "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}:${LANGUAGE:-}" | tr ':' ' ')"
   fi
-  case "$_lang" in ''|C|C.*|POSIX|ko*) printf ko ;; *) printf en ;; esac
+  _found=ko
+  for _lang in $_langs; do
+    case "$_lang" in ko|ko[-_.@]*) _found=ko; break ;; C|C.*|POSIX) ;; *) _found=en ;; esac
+  done
+  printf '%s' "$_found"
 }
 UI_LANG="$(ui_lang)"
 # msg "<Korean>" ["<English>"]: the one for this computer. A text given alone is shown in both languages.

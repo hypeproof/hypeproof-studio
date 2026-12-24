@@ -238,7 +238,7 @@ flowchart TD
 PATH를 반영하고 재실행", "설치기 재실행(idempotent)", "`gh auth login`")을 출력하고
 non-zero로 종료한다. 성공하면 `점검(doctor): 모든 항목 통과`.
 학생이 답하는 질문과 단계 제목, doctor 판정은 두 설치기 모두 한국어다(PRA-13,
-`scripts/check-installer-korean.py`). 컴퓨터 언어가 한국어가 아니면 같은 문장이 영어로 나오고, `HPS_LANG=ko` 또는 `en`으로 정할 수도 있다. 패키지 관리자 출력과 진단 로그는 그대로 둔다.
+`scripts/check-installer-korean.py`). 컴퓨터의 언어 목록 어디에도 한국어가 없으면(Windows는 키보드도 포함) 같은 문장이 영어로 나오고, `HPS_LANG=ko` 또는 `en`으로 정할 수도 있다. 패키지 관리자 출력과 진단 로그는 그대로 둔다.
 
 > **경계선.** doctor는 gh **인증 상태** 같은 항목은 warn으로만 둔다. SDK seed 누락은
 > macOS(`install.sh`)와 Windows(`install.ps1`) 설치기에서 하드 fail이다 — Studio에는 SDK를 스스로 받는 기능이 없다(2026-10-18, I7). Linux는 Studio 앱을 설치하지 않으므로 warn으로 남는다. 하드 fail은 "이게 없으면 harness 스크립트가 못

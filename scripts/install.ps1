@@ -120,9 +120,18 @@ $script:TempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('hps-install-' +
 # ----------------------------------------------------------------------------
 # 1. Logging / progress helpers
 # ----------------------------------------------------------------------------
-# The language of the messages: HPS_LANG=ko|en, else the language of this Windows. English for every other language.
-# Each message is written as '<Korean>' '<English>', side by side.
-$script:English = if ($env:HPS_LANG -in @('ko', 'en')) { $env:HPS_LANG -eq 'en' } else { -not (Get-UICulture).Name.StartsWith('ko') }
+# The language of the messages: HPS_LANG=ko|en, else Korean when Korean stands anywhere in the person's own language list,
+# as a language or as a keyboard (0412), or when Windows does not say, else English.
+# Each message is written as '<Korean>' '<English>', side by side. The start scripts of the website have the same rule.
+function Get-MessageLanguage {
+    if ($env:HPS_LANG -in @('ko', 'en')) { return $env:HPS_LANG }
+    $list = @((Get-UICulture).Name)
+    # Not on every Windows; without it the display language decides alone.
+    try { $list += @(Get-WinUserLanguageList -ErrorAction Stop | ForEach-Object { $_.LanguageTag; if ($_.InputMethodTips -match '^0412:') { 'ko' } }) } catch { }
+    $list = @($list | Where-Object { $_ })
+    if (-not $list.Count -or ($list -match '^ko(-|$)')) { 'ko' } else { 'en' }
+}
+$script:English = (Get-MessageLanguage) -eq 'en'
 # A text given alone is shown in both languages.
 function Select-Text([string]$ko, [string]$en) {
     if ($script:English -and $en) { $en } else { $ko }
