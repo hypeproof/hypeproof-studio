@@ -1099,3 +1099,46 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   .hps-shell[data-chat-detail="personal"] .hps-input { background-image: var(--hp-glass-fill-strong); }
   .hps-shell[data-chat-detail="personal"] .hps-input .hps-btn-send { background-color: var(--tw-lime); background-image: var(--tw-lime-fill); color: var(--tw-lime-ink); box-shadow: inset 0 var(--ds-c-studio-chatdetails-size-3) 0 var(--tw-lime-sheen); }
 }
+
+/* Class seat with a lesson (REQ-STUDIO-CLASS-CHAT-VISIBLE): the lesson rail and the conversation settings are folded
+ * (ChatPanel ConversationSupport / ConversationSettings), the mission header wraps in rows and the composer shares one
+ * row, so at 1280x800 the conversation is the largest region. Without this the rail pushed it below the window: 24px
+ * of messages, 650px under the edge. The conversation scrolls, not the shell; on a very low window the shell scrolls
+ * and the conversation keeps a floor. Hit targets keep --hp-control-min. */
+.hps-shell[data-class-chat] > .hps-messages { flex: 1 0 var(--ds-c-studio-chatdetails-size-27); min-height: var(--ds-c-studio-chatdetails-size-27); }
+.hps-shell[data-class-chat] > .hps-messages > * { flex-shrink: 0; }
+.hps-shell[data-class-chat] > :is(.hps-header, .hps-conversation-support) { flex-shrink: 0; }
+.hps-shell[data-class-chat] > .hps-conversation-support > summary,
+.hps-shell[data-class-chat] .hps-conversation-settings > summary { box-sizing: border-box; min-height: var(--hp-control-min); padding-block: calc((var(--hp-control-min) - 1lh) / 2); }
+.hps-shell[data-class-chat] > .hps-conversation-support[open] { max-height: 45%; }
+.hps-shell[data-class-chat] > .hp-mission { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--hp-space-3); padding: var(--hp-space-1) var(--hp-space-3); }
+.hps-shell[data-class-chat] > .hp-mission > * { margin: 0; }
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end;
+  gap: var(--hp-space-2); padding: var(--hp-space-2);
+}
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > * { grid-column: 1 / -1; }
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > .hps-composer-tools { grid-column: 1; }
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > textarea { grid-column: 2; }
+.hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > .hps-input-buttons { grid-column: 3; justify-self: end; }
+/* A page open beside the conversation halves the panel (600px in a 1200px window), and everything above wraps into more
+ * rows. There a lesson without a mission of its own keeps
+ * only the step buttons of its header (the words stay for screen readers; the folded guidance shows the condition; a
+ * mission with completion conditions keeps the four parts of SX-01) and the tip line waits until the page is closed. */
+@media (min-width: 481px) and (max-width: 699px) {
+  .hps-shell[data-class-chat] > .hps-header { flex-wrap: wrap; padding-block: 0; }
+  .hps-shell[data-class-chat] > .hps-header > .hps-coach-name { flex: 1 1 0; }
+}
+@media (max-width: 699px) {
+  .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) :is(.hp-mission-sentence, .hp-mission-remaining),
+  .hps-shell[data-class-chat] > .hp-mission :is(.hp-mission-activity, .hp-mission-acceptance, .hp-mission-completion-note) {
+    position: absolute; width: var(--ds-c-studio-chatdetails-size-3); height: var(--ds-c-studio-chatdetails-size-3); overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .hps-shell[data-class-chat] .hps-lesson-tip { display: none; }
+}
+/* The learner's own goal, opened above the composer, scrolls in its own box instead of covering the conversation. */
+@media (min-width: 700px) { .hps-shell[data-class-chat] .hps-goal-expanded { max-height: 18vh; overflow-y: auto; } }
+/* A notice line above the shell takes its height from the shell, instead of pushing the composer under the window. */
+#root:has(> .hps-problem-offer):has(> .hps-shell[data-class-chat]) { display: flex; flex-direction: column; }
+#root:has(> .hps-problem-offer) > .hps-shell[data-class-chat] { flex: 1 1 0; min-height: 0; height: auto; }
+#root:has(> .hps-shell[data-class-chat]) > .hps-problem-offer { flex: none; }

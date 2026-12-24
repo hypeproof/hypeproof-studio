@@ -1,0 +1,102 @@
+// REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson keeps the conversation on the screen. Measured in
+// the released app (v2026.1223.0, "창업 레인", 1280x800 window): the lesson rail stood 1,250px tall between the header and
+// the transcript, so the transcript was 24px high and 650px under the window's edge, and no answer could be read.
+// Mounted ChatPanel, shipped stylesheet, headless Chromium, with every rail block the class seat draws.
+// Fails under FOCUS_REQUIRE_BROWSER=1 without a browser; prints NOT RUN otherwise.
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { chatConfig, chatPanelProps } from './sx-screen-fixtures.mjs';
+import { THEMES } from './lib/vscode-default-themes.mjs';
+import { findChromium, launch } from './lib/headless-chromium.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const messages = [
+  { id: 'u1', role: 'user', content: '치과 예약을 받는 간단한 페이지를 만들어줘', createdAt: 1 },
+  { id: 'a1', role: 'assistant', content: '첫 화면을 만들었어요. 날짜와 시간을 고르고 신청해 보세요. '.repeat(6), createdAt: 2 },
+];
+const props = chatPanelProps({ messages });
+const callbacks = Object.entries(props).filter(([, v]) => typeof v === 'function').map(([k]) => `${k}:()=>{}`).join(',');
+const data = Object.fromEntries(Object.entries(props).filter(([, v]) => typeof v !== 'function'));
+const asset = await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bundle: true, write: false, outdir: 'out', loader: { '.svg': 'dataurl' }, logLevel: 'silent' });
+const css = asset.outputFiles.find((f) => f.path.endsWith('.css')).text;
+const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';import{DoctorNoticeLine}from'./src/ProblemReportDialog';
+const root=createRoot(document.getElementById('root'));const data=${JSON.stringify(data)};
+window.mount=(config,notice)=>root.render(<>{notice&&<DoctorNoticeLine notice={{id:'n',code:'sdk_missing',text:'알림',fix:{label:'다시 받기'}}} onAnswer={()=>{}}/>}<ChatPanel {...data} {...{${callbacks}}} config={config}/></>);`, loader: 'tsx', resolveDir: `${root}/webview-ui` }, bundle: true, write: false, loader: { '.svg': 'dataurl', '.css': 'empty' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent' })).outputFiles[0].text;
+
+const bin = findChromium();
+if (!bin) { if (process.env.FOCUS_REQUIRE_BROWSER === '1') throw Error('Chromium required'); console.log('NOT RUN: class chat layout browser unavailable'); process.exit(0); }
+const browser = await launch(bin), evidence = process.env.CLASS_CHAT_EVIDENCE;
+if (evidence) mkdirSync(evidence, { recursive: true });
+const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+const lesson = chatConfig(3, { aiCapabilities: [{ id: 'file.write', label: '파일 만들기', allowed: true }, { id: 'shell', label: '명령 실행', allowed: false }], effort: undefined });
+// A step's work block (its `ui`) is the learner's work and keeps the open rail; the fold is for lessons without one.
+const withBlock = structuredClone(lesson);
+for (const step of lesson.profile.lesson.content.steps) delete step.ui;
+assert.ok(withBlock.profile.lesson.content.steps[0].ui, 'the fixture\'s first step has a work block');
+// The class templates have steps but no mission of their own (`learning`); a course with completion conditions has a taller header.
+const withMission = structuredClone(lesson);
+delete lesson.profile.lesson.content.learning;
+assert.ok(withMission.profile.lesson.content.learning, 'the fixture has a mission');
+const { course_id, version, sha256 } = lesson.profile.lesson;
+lesson.studentGoal = { lesson: { course_id, version, sha256 }, activity: lesson.activity?.id ?? null, goal: '환자가 혼자 예약을 마친다', criteria: ['한 명이 해 본다'], revision: 1, status: 'active' };
+const friends = ['초코', '나비', '붕붕', '뽀로', '찍찍', '햄찌', '앵무', '도토', '라쿤'].map((guest, i) => ({ id: `w${i}`, guest, emoji: '🐕', chip: guest, aliases: [] }));
+const card = { object_id: 'o1', revision: 1, kind: 'notice', title: '오늘 공지', body: '3시에 다시 모여요', links: [], received_at: 1, is_new: true, withdrawn: false };
+const inbox = { run: 'r', student: 's', generation: 1, ended: false, offline: false, cards: [card], unread: 1 };
+const measure = `(()=>{const q=s=>document.querySelector(s),r=e=>{if(!e)return null;const b=e.getBoundingClientRect();return {top:b.top,bottom:b.bottom,h:b.height}};
+  const a=[...document.querySelectorAll('.hps-msg-assistant')].at(-1);
+  return {vh:innerHeight,messages:r(q('.hps-messages')),input:r(q('.hps-shell textarea')),footer:r(q('.hps-input-area')),answer:r(a),
+    fold:q('.hps-conversation-support')?{open:q('.hps-conversation-support').open,h:r(q('.hps-conversation-support')).h,goal:!!q('.hps-conversation-support .hp-rail-goal'),lesson:!!q('.hps-conversation-support .hp-rail-lesson'),done:!!q('.hps-conversation-support .hps-lesson-done')}:null,
+    settings:!!q('.hps-conversation-settings'),inboxInFold:!!q('.hps-conversation-support .hp-inbox[data-inbox-generation]'),inbox:!!q('.hp-inbox[data-inbox-generation]'),
+    small:[...document.querySelectorAll('.hps-conversation-support > summary,.hps-conversation-settings > summary')].filter(e=>e.getBoundingClientRect().height<43.9).length,
+    wide:document.documentElement.scrollWidth>innerWidth}})()`;
+const open = (width, height, dark) => {
+  const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
+  return browser.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}" style="margin:0"><div id="root"></div><script>window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState:()=>{}});</script><script>${js}</script></body></html>`, { width, height, dark });
+};
+let cases = 0;
+try {
+  for (const dark of [false, true]) for (const [width, height, floor] of [[1200, 733, 240], [1470, 805, 300], [800, 733, 240], [600, 733, 180]]) for (const notice of [false, true]) {
+    const tag = `${dark ? 'dark' : 'light'} ${width}x${height}${notice ? ' with a notice above' : ''}`;
+    await open(width, height, dark);
+    // 600px: a page is open beside the conversation (half of a 1200px window), here with the nine friends of the children's class.
+    const seat = width === 600 ? { ...lesson, profile: { ...lesson.profile, worlds: friends } } : lesson;
+    await browser.evaluate(`mount(${JSON.stringify(seat)},${notice})`); await delay();
+    const m = await browser.evaluate(measure);
+    if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/${tag.replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+    // What counts is the part the composer does not cover (it sticks to the lower edge over the conversation).
+    const seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
+    assert.ok(seen >= (notice ? floor - 90 : floor), `${tag}: ${seen}px of the conversation can be seen`);
+    assert.ok(m.messages.top >= 0 && m.messages.bottom <= m.vh + 1, `${tag}: the conversation is inside the window: ${JSON.stringify(m.messages)}`);
+    assert.ok(m.answer.top < m.messages.bottom - 40 && m.answer.bottom > m.messages.top + 40, `${tag}: the last answer is on screen: ${JSON.stringify(m.answer)}`);
+    assert.ok(m.input.bottom <= m.vh + 1 && m.footer.bottom <= m.vh + 1, `${tag}: the composer is wholly on screen: ${JSON.stringify([m.input, m.footer])}`);
+    assert.deepEqual([m.fold?.open, m.fold?.goal, m.fold?.lesson, m.fold?.done, m.settings, m.small, m.wide], [false, true, true, true, true, 0, false], `${tag}: guidance and settings are folded, whole and reachable`);
+    // Open the guidance: it scrolls in itself and the conversation keeps a floor.
+    await browser.evaluate(`document.querySelector('.hps-conversation-support').open=true`); await delay();
+    const o = await browser.evaluate(measure);
+    assert.ok(o.messages.h >= 200, `${tag}: with the guidance open the conversation keeps ${o.messages.h}px`);
+    cases++;
+    if (notice) continue;
+    // Open the learner's own goal above the composer: it scrolls in its own box, the conversation stays.
+    await browser.evaluate(`document.querySelector('.hps-conversation-support').open=false;document.querySelector('.hps-goal-strip').click()`); await delay();
+    const g = await browser.evaluate(measure);
+    if (width >= 1000) assert.ok(g.messages.h >= 200 && g.footer.top - g.messages.top >= 20, `${tag}: with the own goal open the conversation is still seen: ${JSON.stringify([g.messages, g.footer])}`);
+    await browser.evaluate(`document.querySelector('.hps-goal-strip').click()`); await delay();
+    // An instructor's message is drawn above the fold, never inside it.
+    await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'inboxState',inbox:${JSON.stringify(inbox)}}}))`); await delay();
+    const i = await browser.evaluate(measure);
+    assert.deepEqual([i.inbox, i.inboxInFold], [true, false], `${tag}: the instructor's message is outside the fold`);
+  }
+  for (const [width, floor] of [[1200, 180], [600, 60]]) {
+    await open(width, 733, false); await browser.evaluate(`mount(${JSON.stringify(withMission)},false)`); await delay();
+    const h = await browser.evaluate(measure), seen = h.footer.top - h.messages.top;
+    assert.ok(seen >= floor, `${width}px, a course with completion conditions: ${seen}px of the conversation can be seen`);
+  }
+  // The rehearsal seat and the instructor console keep their own layouts.
+  await browser.evaluate(`mount(${JSON.stringify({ ...lesson, rehearsalSeat: true })},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold, null, 'rehearsal seat: no fold');
+  await browser.evaluate(`mount(${JSON.stringify(withBlock)},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold, null, 'a lesson with a work block: no fold');
+  console.log(`PASS class-chat-visible-layout: ${cases} theme/size cases, conversation and composer on screen, guidance and settings folded, instructor message outside the fold`);
+} finally { await browser.close(); }
