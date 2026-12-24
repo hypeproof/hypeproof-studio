@@ -303,14 +303,34 @@ try {
         Main 6>$null
         Check ($script:ExitCode -eq 0 -and $script:studio -eq 1 -and $script:gitTried -eq 1) "Git directly, winget ${winget}: exit $($script:ExitCode), tried $($script:gitTried)"
     }
-    # The real download step: a wrong file is never run; a right one is, for this account's own folder.
-    . ([scriptblock]::Create(($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Install-GitDirect' }, $true) | Select-Object -First 1).Extent.Text))
-    $script:broken = ''; $script:TempRoot = "$root/git"; $env:LOCALAPPDATA = "$root/local"; $env:PROCESSOR_ARCHITECTURE = 'AMD64'; $script:ran = @()
-    function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) $script:ran += "$FilePath $ArgumentList"; [pscustomobject]@{ ExitCode = 0 } }
-    $script:GitDirect = @{ base = 'https://example.invalid/'; x64 = @{ name = 'Git.exe'; sha256 = 'bad' } }
-    Check (-not (Install-GitDirect) -and $script:ran.Count -eq 0) 'a Git file with another checksum was run'
-    'x' | Set-Content "$root/x"; $script:GitDirect.x64.sha256 = (Get-FileHash "$root/x" -Algorithm SHA256).Hash
-    Check ((Install-GitDirect) -and $script:ran.Count -eq 1 -and $script:ran[0] -like '*Programs\Git*') 'the right Git file was not installed for this account'
+    # The real step. A wrong file is never run, a right one only unpacks into our folder, and no other Git is touched.
+    foreach ($n in 'Install-GitDirect', 'Test-GitAt') { . ([scriptblock]::Create(($ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $x.Name -eq $n }, $true) | Select-Object -First 1).Extent.Text)) }
+    $script:broken = ''; $script:TempRoot = "$root/git"; $script:HpsHome = "$root/홍 길동/hps"; $script:ran = @(); $script:paths = @(); $script:onPath = $null; $script:known = @(); $script:runs = $true
+    function Resolve-ToolCommand { $script:onPath }
+    function Get-GitBashCandidates { $script:known }
+    function Add-ToUserPath($dir, $receipt) { $script:paths += $dir }
+    # Stands for a git.exe: says its version when its file holds one.
+    function Test-GitAt($exe, $min) { (Test-Path -LiteralPath $exe) -and (Test-VersionAtLeast "$(Get-Content -Raw -LiteralPath $exe)".Trim() $min) }
+    function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait, [switch]$PassThru) $script:ran += "$FilePath $ArgumentList"
+        $to = ($ArgumentList[1] -replace '^-o', '').Trim('"'); New-Item -ItemType Directory -Force -Path "$to/cmd" | Out-Null
+        if ($script:runs) { 'git version 2.56.1' | Set-Content -LiteralPath "$to/cmd/git.exe" }; [pscustomobject]@{ ExitCode = 0 } }
+    'x' | Set-Content "$root/x"; $good = (Get-FileHash "$root/x" -Algorithm SHA256).Hash
+    foreach ($arch in @('AMD64', 'x64'), @('ARM64', 'arm64')) {
+        $env:PROCESSOR_ARCHITECTURE = $arch[0]; $script:ran = @(); $script:paths = @(); Remove-Item -Recurse -Force $script:HpsHome -ErrorAction SilentlyContinue
+        $script:GitDirect = @{ base = 'https://example.invalid/'; version = '1'; x64 = @{ name = 'x64.exe'; sha256 = 'bad' }; arm64 = @{ name = 'arm64.exe'; sha256 = 'bad' } }
+        Check (-not (Install-GitDirect '2.30' @{}) -and $script:ran.Count -eq 0) 'a Git file with another checksum was run'
+        $script:GitDirect[$arch[1]].sha256 = $good; $script:runs = $false
+        Check (-not (Install-GitDirect '2.30' @{}) -and $script:paths.Count -eq 0) 'a Git that does not run was reported as installed'
+        $script:runs = $true; $script:ran = @()
+        Check ((Install-GitDirect '2.30' @{}) -and $script:ran.Count -eq 1 -and $script:ran[0] -like "*$($arch[1]).exe -y -o*홍 길동*" -and $script:paths.Count -eq 1) "$($arch[1]): Git was not unpacked into our folder and put on PATH"
+        Check ((Install-GitDirect '2.30' @{}) -and $script:ran.Count -eq 1) 'a second run unpacked Git again'
+        Remove-Item -Force -LiteralPath "$script:HpsHome/git/1/.hps-complete"
+        Check ((Install-GitDirect '2.30' @{}) -and $script:ran.Count -eq 2) 'a half unpacked folder was taken for a finished one'
+    }
+    $script:ran = @(); $script:onPath = [pscustomobject]@{ Source = 'C:\Program Files\Git\cmd\git.exe' }
+    Check (-not (Install-GitDirect '2.30' @{}) -and $script:ran.Count -eq 0) 'an older Git on PATH must stay and be reported'
+    $script:onPath = $null; Remove-Item -Recurse -Force $script:HpsHome; 'git version 2.40.0' | Set-Content "$root/own.exe"; $script:known = @("$root/own.exe"); $script:paths = @()
+    Check ((Install-GitDirect '2.30' @{}) -and $script:ran.Count -eq 0 -and $script:paths.Count -eq 1) 'a Git that is there but not on PATH was not used'
 } finally { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
 Write-Host 'PASS: no winget: the right frameworks are passed along, side failures do not stop it, and present required tools are enough'
 exit 0

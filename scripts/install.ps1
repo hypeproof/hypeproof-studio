@@ -567,7 +567,7 @@ function Get-WingetFrameworks {
 
 function Ensure-Winget {
     if (Test-Winget) {
-        Write-Ok ("winget present: " + ((winget --version) 2>&1))
+        Write-Ok 'winget present.'
         return $true
     }
     Write-Warn2 'winget (App Installer) not found - attempting to provision it.'
@@ -619,7 +619,7 @@ function Get-GhHeaders {
 # 7. Install one tool via winget (with optional direct-download fallback)
 # ----------------------------------------------------------------------------
 function Install-WingetPackage {
-    param([string]$id)
+    param([string]$id, [switch]$ThisAccountOnly)
     # `--source winget` 은 선택이 아니라 필수다.
     #
     # 소스를 안 고르면 winget 은 등록된 소스를 **전부** 뒤진다. 기업망에서 TLS 를
@@ -660,6 +660,7 @@ function Install-WingetPackage {
     $code = $LASTEXITCODE
     # winget: 0 ok; -1978335189 == already installed / no applicable update.
     if ($code -eq 0 -or $code -eq -1978335189) { return $true }
+    if ($ThisAccountOnly) { return $false }
     # Retry without user scope (some packages are machine-scope only).
     # --source winget 은 여기서도 유지한다. 뺐다가는 재시도가 다시 msstore 를
     # 뒤져서, 첫 시도와 같은 인증서 오류로 죽는다.
@@ -679,25 +680,51 @@ function Get-MissingRequiredTools($manifest) {
 }
 
 # Git for this account alone, from its own maker: winget may be missing, or need an administrator, on a
-# school or company computer. Fixed version and checksum; the installer asks for no administrator rights.
+# school or company computer. The portable package only unpacks into a folder of ours: no administrator
+# rights, no registry, no PATH change by itself, and no other Git is touched. Fixed version and checksum.
 $script:GitDirect = @{
-    base  = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/'
-    x64   = @{ name = 'Git-2.56.1.2-64-bit.exe'; sha256 = '4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f' }
-    arm64 = @{ name = 'Git-2.56.1.2-arm64.exe'; sha256 = '5ff5bb442ad5cfead030b4a3e490dc7e7d74b83f3a6b1ed85c8e66529c36cbff' }
+    base    = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/'
+    version = '2.56.1.2'
+    x64     = @{ name = 'PortableGit-2.56.1.2-64-bit.7z.exe'; sha256 = '61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391' }
+    arm64   = @{ name = 'PortableGit-2.56.1.2-arm64.7z.exe'; sha256 = '6f417e0941afd7fb2db81ffea2984bb77b8df23e595cb183bc38fb3b6d43e30e' }
+}
+function Test-GitAt([string]$exe, [string]$min) {
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return $false }
+    try { $v = (& $exe --version 2>$null | Out-String).Trim(); return [bool]($v -and (Test-VersionAtLeast $v $min)) } catch { return $false }
 }
 function Install-GitDirect {
+    param([string]$min, $receipt)
+    # An older Git is somebody's choice, and one for all accounts comes before ours on PATH: it stays as it is.
+    $old = Resolve-ToolCommand 'git'
+    if ($old) {
+        Write-Err2 "Git 버전이 낮습니다($min 이상 필요): $($old.Source). Git을 업데이트하거나 컴퓨터 관리자에게 요청한 뒤 다시 실행하세요."
+        return $false
+    }
     $file = $script:GitDirect[(Get-Arch)]
     if (-not $file) { return $false }
     try {
-        New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
-        $exe = Join-Path $script:TempRoot $file.name
-        Write-Info "Downloading $($file.name) (Git for this account) ..."
-        Invoke-WebRequest -UseBasicParsing -Uri ($script:GitDirect.base + $file.name) -OutFile $exe
-        if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $file.sha256) { throw 'the downloaded file is not the expected one' }
-        $dir = $env:LOCALAPPDATA.TrimEnd('\') + '\Programs\Git'
-        $p = Start-Process -FilePath $exe -ArgumentList '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', "/DIR=`"$dir`"" -Wait -PassThru
-        if ($p.ExitCode -ne 0) { throw "its installer ended with code $($p.ExitCode)" }
-        Update-ProcessPath
+        # Already there, only not on PATH: use it.
+        $exe = @(Get-GitBashCandidates) | ForEach-Object { $_ -replace '\\bin\\bash\.exe$', '\cmd\git.exe' } | Where-Object { Test-GitAt $_ $min } | Select-Object -First 1
+        if (-not $exe) {
+            $dir = Join-Path (Join-Path $script:HpsHome 'git') $script:GitDirect.version
+            $exe = Join-Path (Join-Path $dir 'cmd') 'git.exe'
+            # Written last, so a half unpacked folder is not taken for a finished one.
+            $done = Join-Path $dir '.hps-complete'
+            if (-not ((Test-Path -LiteralPath $done) -and (Test-GitAt $exe $min))) {
+                New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
+                $archive = Join-Path $script:TempRoot $file.name
+                Write-Info "Downloading $($file.name) (Git for this account) ..."
+                Invoke-WebRequest -UseBasicParsing -Uri ($script:GitDirect.base + $file.name) -OutFile $archive
+                if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $file.sha256) { throw 'the downloaded file is not the expected one' }
+                if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+                $p = Start-Process -FilePath $archive -ArgumentList '-y', "-o`"$dir`"" -Wait -PassThru
+                if ($p.ExitCode -ne 0) { throw "unpacking ended with code $($p.ExitCode)" }
+                if (-not (Test-GitAt $exe $min)) { throw 'the unpacked Git does not run' }
+                Set-Content -LiteralPath $done -Value $script:GitDirect.version
+            }
+        }
+        # Keeps -NoModifyPath, and the receipt records the entry.
+        Add-ToUserPath (Split-Path -Parent $exe) $receipt
         return $true
     } catch {
         Write-Err2 "Git could not be installed for this account: $($_.Exception.Message)"
@@ -732,15 +759,20 @@ function Ensure-Tool {
     }
 
     Write-Info ("{0}: not present or below min {1} - installing {2}" -f $tool.id, $tool.min, $tool.winget)
-    $ok = Install-WingetPackage $tool.winget
+    # Git has a way without an administrator, so winget must not ask for one.
+    $ok = Install-WingetPackage $tool.winget -ThisAccountOnly:($tool.id -eq 'git')
     Update-ProcessPath
-    if (-not $ok -and $tool.id -eq 'git') { $ok = Install-GitDirect }
+    if (-not $ok -and $tool.id -eq 'git') { $ok = Install-GitDirect $tool.min $receipt }
     if (-not $ok) {
         Write-Err2 ("winget failed for {0} ({1})." -f $tool.id, $tool.winget)
         return (-not $tool.required)
     }
 
     $ver2 = Get-ToolVersion $tool
+    if ($ver2 -and -not (Test-VersionAtLeast $ver2 $tool.min)) {
+        Write-Err2 ("{0}: still {1}, below min {2}" -f $tool.id, (($ver2 -split "`n")[0]).Trim(), $tool.min)
+        return (-not $tool.required)
+    }
     if ($ver2) {
         Write-Ok ("{0} installed ({1})" -f $tool.id, (($ver2 -split "`n")[0]).Trim())
         $receipt.installed[$tool.id] = (($ver2 -split "`n")[0]).Trim()
@@ -1368,7 +1400,8 @@ function Main {
     if (-not $script:HasWinget) {
         # winget only brings missing tools. A computer that has every required one can go on.
         $missing = @(Get-MissingRequiredTools $manifest)
-        if ($missing -contains 'git' -and (Install-GitDirect)) { $missing = @(Get-MissingRequiredTools $manifest) }
+        $git = $manifest.tools | Where-Object { $_.id -eq 'git' } | Select-Object -First 1
+        if ($missing -contains 'git' -and (Install-GitDirect $git.min $receipt)) { $missing = @(Get-MissingRequiredTools $manifest) }
         if ($missing.Count) {
             Write-Err2 ("winget 없이는 계속할 수 없습니다. 없는 도구: {0}" -f ($missing -join ', '))
             $script:ExitCode = 2
