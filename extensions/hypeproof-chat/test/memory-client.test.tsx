@@ -214,6 +214,48 @@ test('test_tc_g218_delete_all_sends_no_write_when_the_fresh_read_fails_is_malfor
   }
 });
 
+// TC-1298
+test('test_tc_1298_delete_all_with_a_failed_fresh_read_answers_the_error_with_the_previous_items', async () => {
+  const h = memoryHarness(); const { message, reply: loaded } = await h.load();
+  if (loaded.state !== 'ready') throw Error('Expected a loaded list');
+  h.world.offline = true;
+  const reply = await h.client.handle(h.command('deleteAll', message.requestId));
+  assert.equal(reply.state, 'error');
+  if (reply.state !== 'error') throw Error('Expected an error');
+  assert.equal(reply.message, '기억을 모두 지우지 못했어요. 목록과 멈춤 상태를 다시 확인해 주세요.');
+  assert.deepEqual(reply.view?.items.map(i => i.id), [ID_A, ID_B]);
+  assert.deepEqual(reply.view, loaded.view);
+});
+
+// TC-1299
+test('test_tc_1299_a_failed_fresh_read_sends_no_write_and_keeps_the_binding_view_for_a_retry', async () => {
+  const h = memoryHarness(); const { message } = await h.load();
+  h.world.offline = true;
+  await h.client.handle(h.command('deleteAll', message.requestId));
+  assert.deepEqual(h.calls.slice(1), [READ], 'only the failed fresh read: no PUT, no DELETE');
+  h.world.offline = false;
+  const retry = await h.client.handle(h.command('deleteAll', message.requestId));
+  assert.equal(retry.state, 'ready', 'the same binding still works without a new load');
+  assert.deepEqual(h.calls.slice(2), [READ, PUT_OFF, ERASE, PUT_ON]);
+  h.world.offline = true;
+  const again = await h.client.handle(h.command('deleteAll', message.requestId));
+  assert.equal(again.state, 'error');
+  assert.ok('view' in again && again.view, 'the binding view is still there');
+});
+
+// TC-1300
+test('test_tc_1300_delete_all_on_an_account_paused_elsewhere_never_sends_enabled_true', async () => {
+  const h = memoryHarness(serviceMemory('on')); const { message } = await h.load();
+  h.world.response.state = 'paused';
+  const reply = await h.client.handle(h.command('deleteAll', message.requestId));
+  assert.deepEqual(h.calls.slice(1), [READ, PUT_OFF, ERASE]);
+  assert.ok(!h.calls.some(call => call.method === 'PUT' && (call.body as any)?.enabled === true));
+  assert.equal(reply.state, 'ready');
+  if (reply.state !== 'ready') throw Error('Expected completion');
+  assert.equal(reply.view.paused, true);
+  assert.equal(reply.view.items.length, 0);
+});
+
 test('test_tc_1197_shared_session_blocks_old_mutations_late_reads_and_remaining_steps', async () => {
   for (const action of ['delete', 'deleteAll', 'pause', 'resume'] as const) {
     const h = memoryHarness(); const { message } = await h.load();
