@@ -1,8 +1,8 @@
 /**
  * REQ-STUDIO-BOLD-KOREAN: bold text that Markdown leaves as raw stars. CommonMark ends `**` only when what follows is a space
  * or a mark, if the bold text itself ends in a mark. Korean puts its particle directly there (`**"눌러!"**라는`, `**100%**가`),
- * so a learner read the stars. This pairs the `**` that the parser left over in the text of one block; everything the parser
- * understood stays as it is.
+ * so a learner read the stars. This pairs the `**` that the parser left over in the text of one block, and only where Hangul
+ * stands directly at the stars: `f(**kwargs)과 g(**opts)` is no bold text. Everything the parser understood stays as it is.
  */
 type Node = { type: string; value?: string; children?: Node[]; position?: { start?: { offset?: number }; end?: { offset?: number } } };
 const STARS = '**';
@@ -17,15 +17,17 @@ function starsAt(text: string, from: number): number {
   return -1;
 }
 const filled = (c: string | undefined) => c !== undefined && !/\s/.test(c);
+const hangul = (c: string | undefined) => c !== undefined && /[가-힣ㄱ-ㅣ]/.test(c);
 
-/** The first closing `**` with the nearest opening one before it, as [open child, place, close child, place]. */
+/** The first closing `**` with the nearest opening one before it, Hangul before the one or after the other, as [open child, place, close child, place]. */
 function pairIn(children: Node[], usable: (n: Node) => boolean): [number, number, number, number] | null {
   let open: [number, number] | null = null;
   for (let i = 0; i < children.length; i++) {
     if (!usable(children[i])) continue;
     const text = children[i].value!;
     for (let at = starsAt(text, 0); at >= 0; at = starsAt(text, at + 2)) {
-      if (open && (at > 0 ? filled(text[at - 1]) : i > open[0])) return [...open, i, at];
+      const ends = at > 0 ? filled(text[at - 1]) && !'([{'.includes(text[at - 1]) : open !== null && i > open[0];
+      if (open && ends && (hangul(text[at + 2]) || hangul(children[open[0]].value![open[1] - 1]))) return [...open, i, at];
       if (at + 2 < text.length ? filled(text[at + 2]) : i + 1 < children.length) open = [i, at];
     }
   }

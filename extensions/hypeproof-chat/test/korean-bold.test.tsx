@@ -20,12 +20,18 @@ assert.match(html('**보기 [글](https://a.example)**는'), /^<p><strong>보기
 
 same('별**은 하나 **"둘"**은', '<p>별**은 하나 <strong>"둘"</strong>은</p>'); // a stray pair of stars before it
 
+same('이건**"중요"** 해요', '<p>이건<strong>"중요"</strong> 해요</p>'); // Hangul before the opening stars is enough
+
 // What Markdown understands, or what is meant as stars, stays.
+same('f(**kwargs)과 g(**opts)를 써요', '<p>f(**kwargs)과 g(**opts)를 써요</p>'); // no Hangul at either pair of stars
+same('f(**kwargs)과 g(**옵션)을 써요', '<p>f(**kwargs)과 g(**옵션)을 써요</p>'); // bold text never ends in an open bracket
+same('A**"b"**C', '<p>A**"b"**C</p>');
 same('**저장**을 누르고 **"끝"** 이라고', '<p><strong>저장</strong>을 누르고 <strong>"끝"</strong> 이라고</p>');
 same('\\*\\*"그대로"\\*\\*예요', '<p>**"그대로"**예요</p>');
 same('2 ** 3 ** 4', '<p>2 ** 3 ** 4</p>');
 same('`**"가"**는`', '<p><code>**"가"**는</code></p>');
 same('***"가"***는 그대로', '<p>***"가"***는 그대로</p>');
+same('***"가"**는 그대로', '<p>***"가"**는 그대로</p>');
 same('쓰는 중 **"아직', '<p>쓰는 중 **"아직</p>'); // an answer that is still arriving
 same('**"가\n\n나"**는', '<p>**"가</p>\n<p>나"**는</p>'); // never across two paragraphs
 assert.doesNotMatch(html('**<img src=x onerror=alert(1)>"**라는'), /<img/i, 'bold text is not a way for HTML to come in');
