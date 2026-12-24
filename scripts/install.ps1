@@ -540,15 +540,22 @@ function Update-ProcessPath {
 # ----------------------------------------------------------------------------
 # 6. winget bootstrap (App Installer); fallback msixbundle
 # ----------------------------------------------------------------------------
+# Fixed addresses: GitHub's API answers only 60 questions an hour per internet address, and a class shares one.
+$script:WingetRelease = 'https://github.com/microsoft/winget-cli/releases/latest/download/'
+
+# There, and it runs: for an account without a licence for it, winget.exe is found but refuses to start.
+function Test-Winget {
+    if (-not (Test-Command 'winget')) { return $false }
+    try { $null = & winget --version 2>&1; return ($LASTEXITCODE -eq 0) } catch { return $false }
+}
+
 # The frameworks winget needs (Windows App Runtime, VCLibs) for this processor. The bundle does not carry
 # them: its release ships them in one zip, and without them Add-AppxPackage stops with 0x80073CF3.
 # Nothing here may stop the caller: Windows may already have them.
-function Get-WingetFrameworks($rel) {
+function Get-WingetFrameworks {
     try {
-        $zip = $rel.assets | Where-Object { $_.name -eq 'DesktopAppInstaller_Dependencies.zip' } | Select-Object -First 1
-        if (-not $zip) { return @() }
-        $zipPath = Join-Path $script:TempRoot $zip.name
-        Invoke-WebRequest -UseBasicParsing -Uri $zip.browser_download_url -OutFile $zipPath
+        $zipPath = Join-Path $script:TempRoot 'DesktopAppInstaller_Dependencies.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri ($script:WingetRelease + 'DesktopAppInstaller_Dependencies.zip') -OutFile $zipPath
         $depsDir = Join-Path $script:TempRoot 'winget-dependencies'
         Expand-Archive -LiteralPath $zipPath -DestinationPath $depsDir -Force
         return @(Get-ChildItem -LiteralPath (Join-Path $depsDir (Get-Arch)) -Filter '*.appx' -ErrorAction Stop | ForEach-Object { $_.FullName })
@@ -559,38 +566,34 @@ function Get-WingetFrameworks($rel) {
 }
 
 function Ensure-Winget {
-    if (Test-Command 'winget') {
+    if (Test-Winget) {
         Write-Ok ("winget present: " + ((winget --version) 2>&1))
         return $true
     }
     Write-Warn2 'winget (App Installer) not found - attempting to provision it.'
 
-    # Try the Store's App Installer first via a non-interactive appx add of the
-    # bundled framework deps, else pull the winget-cli GitHub release msixbundle.
     try {
-        $rel = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -Headers (Get-GhHeaders)
-        $bundle = $rel.assets | Where-Object { $_.name -like '*.msixbundle' } | Select-Object -First 1
-        $lic    = $rel.assets | Where-Object { $_.name -like '*License*.xml' } | Select-Object -First 1
-        if (-not $bundle) { throw 'no msixbundle asset in latest winget-cli release' }
-
         New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
-        $bundlePath = Join-Path $script:TempRoot $bundle.name
-        Write-Info "Downloading $($bundle.name) ..."
-        Invoke-WebRequest -UseBasicParsing -Uri $bundle.browser_download_url -OutFile $bundlePath
+        $bundleName = 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe.msixbundle'
+        $bundlePath = Join-Path $script:TempRoot $bundleName
+        Write-Info "Downloading $bundleName ..."
+        Invoke-WebRequest -UseBasicParsing -Uri ($script:WingetRelease + $bundleName) -OutFile $bundlePath
 
-        $deps = @(Get-WingetFrameworks $rel)
+        $deps = @(Get-WingetFrameworks)
         $provisionDeps = @{}
         $packageDeps = @{}
         if ($deps.Count) { $provisionDeps['DependencyPackagePath'] = $deps; $packageDeps['DependencyPath'] = $deps }
 
         # For all accounts: needs administrator rights, so it may fail. The step for this account follows anyway.
-        if ($lic) {
-            try {
+        try {
+            $rel = Invoke-RestMethod -UseBasicParsing -Uri 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -Headers (Get-GhHeaders)
+            $lic = $rel.assets | Where-Object { $_.name -like '*License*.xml' } | Select-Object -First 1
+            if ($lic) {
                 $licPath = Join-Path $script:TempRoot $lic.name
                 Invoke-WebRequest -UseBasicParsing -Uri $lic.browser_download_url -OutFile $licPath
                 Add-AppxProvisionedPackage -Online -PackagePath $bundlePath -LicensePath $licPath @provisionDeps -ErrorAction SilentlyContinue | Out-Null
-            } catch { Write-Info "winget for all accounts: skipped ($($_.Exception.Message))" }
-        }
+            }
+        } catch { Write-Info "winget for all accounts: skipped ($($_.Exception.Message))" }
         Add-AppxPackage -Path $bundlePath @packageDeps
         Start-Sleep -Seconds 2
         Update-ProcessPath
@@ -598,7 +601,7 @@ function Ensure-Winget {
         Write-Err2 "Could not auto-install winget: $($_.Exception.Message)"
     }
 
-    if (Test-Command 'winget') {
+    if (Test-Winget) {
         Write-Ok 'winget provisioned.'
         return $true
     }

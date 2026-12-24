@@ -243,7 +243,8 @@ try {
     Compress-Archive -Path "$root/src/*" -DestinationPath $fixture
 
     function Test-Command($n) { return $script:added }
-    function winget { 'v1' }
+    # Found but not allowed to run: what an account without a licence for it gets.
+    function winget { if ($script:refuses) { throw 'No applicable app licenses found' }; $global:LASTEXITCODE = 0; 'v1' }
     function Invoke-WebRequest { param([switch]$UseBasicParsing, $Uri, $OutFile)
         if ($script:broken -and $Uri -match $script:broken) { throw 'download failed' }
         if ($Uri -like '*.zip') { Copy-Item $fixture $OutFile } else { 'x' | Set-Content $OutFile } }
@@ -253,8 +254,9 @@ try {
         $script:tried++
         if (-not $script:frameworksThere -and -not $DependencyPath) { throw '0x80073CF3' }
         $script:gotDeps = @($DependencyPath); $script:added = $true }
-    function Invoke-RestMethod { [pscustomobject]@{ assets = @('App.msixbundle', 'x_License1.xml', 'DesktopAppInstaller_Dependencies.zip' |
+    function Invoke-RestMethod { if (-not $script:lookup) { throw '(403) Forbidden' }; [pscustomobject]@{ assets = @('App.msixbundle', 'x_License1.xml', 'DesktopAppInstaller_Dependencies.zip' |
         ForEach-Object { [pscustomobject]@{ name = $_; browser_download_url = "https://example.invalid/$_" } }) } }
+    $script:refuses = $false; $script:lookup = $true; $script:WingetRelease = 'https://example.invalid/'
     $n = 0
     function Try-Winget($arch, $broken, $there) {
         $script:added = $false; $script:tried = 0; $script:gotDeps = @(); $script:broken = $broken; $script:frameworksThere = $there
@@ -267,6 +269,11 @@ try {
     Check ($script:gotDeps.Count -eq 1 -and $script:gotDeps[0] -like '*Framework.arm64.appx') 'ARM64 must get only the arm64 frameworks'
     Check (Try-Winget 'AMD64' 'Dependencies|License' $true) 'a failed side download must not stop the install for this account'
     Check (-not (Try-Winget 'AMD64' 'Dependencies' $false) -and $script:tried -eq 1) 'without frameworks it is tried once and reported as no winget'
+
+    $script:lookup = $false
+    Check (Try-Winget 'AMD64' '' $false) 'a refused lookup at GitHub (one class, one address) must not stop it'
+    $script:lookup = $true; $script:refuses = $true
+    Check (-not (Try-Winget 'AMD64' '' $false)) 'a winget that refuses to run counts as no winget'
 
     # The real Main, with and without the required tools.
     function Read-Receipt { @{ installed = @{}; arch = ''; studio = $null } }
