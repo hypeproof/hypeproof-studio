@@ -544,12 +544,6 @@ function userPromptBefore(messages: ChatMessage[], assistantId: string): ChatMes
   return null;
 }
 
-/** With the guidance open a class chat is taller than the window, and its composer covers the end of the conversation: go to the panel's end. */
-function uncoverConversation(messages: HTMLElement) {
-  const panel = messages.closest(".hps-shell[data-class-chat]");
-  if (panel) panel.scrollTop = panel.scrollHeight;
-}
-
 export function ChatPanel(props: Props) {
   const accuracyOffer = useAccuracyEducation(props.config, props.instructor === true);
   const { config, messages, streaming, streamingId, error, incomingImage } = props;
@@ -1274,7 +1268,36 @@ export function ChatPanel(props: Props) {
   // Keep this separate from history loads and failed/stopped attempts.
   const replyTransition = useRef({ streaming, scope: `${activityId ?? ""}/${taskId ?? ""}` });
   const completedReply = useRef<string | null>(null);
-  const sentHere = useRef(false); // a chat just opened keeps its header in sight; from the first message on, the newest one leads
+  // With the guidance open a class chat is taller than the window, and its composer covers the end of the conversation. An own
+  // message goes to the panel's end; later updates only follow while the panel still stands where this put it (a learner may
+  // have gone back up to the guidance). Not for less than the title row: that would cut the row in half.
+  const ownMessage = useRef(false);
+  const panelEnd = useRef(0);
+  const uncoverConversation = (own: boolean) => {
+    const panel = scrollRef.current?.closest(".hps-shell[data-class-chat]");
+    if (!panel) return;
+    const end = panel.scrollHeight - panel.clientHeight, title = panel.querySelector<HTMLElement>(".hps-header")?.offsetHeight ?? 0;
+    if (!own && (!panelEnd.current || panel.scrollTop < Math.min(panelEnd.current, end) - 1)) return;
+    panelEnd.current = end >= title ? end : 0;
+    panel.scrollTop = panelEnd.current;
+  };
+  // Outside the personal workspace: a reader who scrolled up stays there until the next own message or "최신 메시지".
+  // Up is a step back in a conversation of the same height; when its height changes the browser moves the place itself.
+  const reader = useRef({ top: 0, height: 0, up: false });
+  const [readerUp, setReaderUp] = useState(false);
+  const readerPlace = (up: boolean) => { reader.current = { top: scrollRef.current?.scrollTop ?? 0, height: scrollRef.current?.scrollHeight ?? 0, up }; };
+  const readerAt = (up: boolean) => { readerPlace(up); setReaderUp(up); };
+  const onTranscriptScroll = () => {
+    viewport.onScroll();
+    const node = scrollRef.current;
+    if (personalWorkspace || !node) return;
+    const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
+    readerAt(!atEnd && (reader.current.up || (node.scrollHeight === reader.current.height && node.scrollTop < reader.current.top - 1)));
+  };
+  const toNewest = () => {
+    readerAt(false);
+    if (scrollRef.current) { scrollRef.current.scrollTop = scrollRef.current.scrollHeight; uncoverConversation(true); }
+  };
   const headingSlot = useContext(HeadingSlotContext);
   // CGP-KNOW-R-002: inside a task workspace whose rail has the 자료 view, the list lives there, not here.
   const { materialsHome } = useContext(ActivityHomeContext);
@@ -1400,16 +1423,19 @@ export function ChatPanel(props: Props) {
     const disconnect = () => observer.disconnect();
     return disconnect;
   }, [props.questionId, !!props.questionPanel]);
+  useEffect(() => { readerAt(false); }, [activityId, taskId]);
   useEffect(() => {
-    const scroller = scrollRef.current;
+    const scroller = scrollRef.current, own = ownMessage.current;
     if (!scroller) return;
+    ownMessage.current = false;
     if (props.questionPanel && questionRef.current) {
       // Keep a new question's beginning visible instead of jumping to its last button.
       const top = questionRef.current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       scroller.scrollTo({ top, behavior: "instant" });
-    } else if (!personalWorkspace && !completedReply.current) {
+      readerAt(false);
+    } else if (!personalWorkspace && !completedReply.current && !reader.current.up) {
       scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
-      if (sentHere.current) uncoverConversation(scroller);
+      uncoverConversation(own);
     }
   }, [messages.length, streaming, personalWorkspace, props.questionId, !!props.questionPanel]);
 
@@ -1441,7 +1467,8 @@ export function ChatPanel(props: Props) {
     if (!reserveRecovery(value, pendingImages, mode)) return false;
     // The place kept at the beginning of the last answer ends with the next message; without this the effect above skips it.
     completedReply.current = null;
-    sentHere.current = true;
+    ownMessage.current = true;
+    readerAt(false);
     if (personalWorkspace) viewport.toLatest();
     // `text` given = the PARKED message going out when the turn ended (#416). It is its own message: it never contained the
     // prompt the learner imported into the draft meanwhile, so it carries no import reference — and the draft typed while
@@ -1712,13 +1739,14 @@ export function ChatPanel(props: Props) {
     const scroller = scrollRef.current;
     const row = answer && [...(scroller?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])]
       .find(element => element.getAttribute('data-message-id') === answer.id)?.querySelector<HTMLElement>('.hps-msg-body');
-    if (!scroller || !row || props.questionPanel) return;
+    if (!scroller || !row || props.questionPanel || reader.current.up) return;
     completedReply.current = answer!.id;
     // Pause the existing observer before positioning, so late result/thumbnail updates cannot
     // pull a long reply back to its last line. No wrapper or positioned ancestor changes the gutter.
     viewport.pauseFollowing();
     scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
-    uncoverConversation(scroller);
+    uncoverConversation(false);
+    readerPlace(false); // this step back to the answer's first line is not the reader's own
   }, [streaming, messages, props.lastOutcome, activityId, taskId]);
 
   // A host card can anchor to the final tool row. Find the last answer within that request,
@@ -2450,7 +2478,7 @@ export function ChatPanel(props: Props) {
 
       {/* CGP-CHAT-R-027: Cmd/Ctrl+F find bar, right above the conversation. */}
       <PanelBoundary panel="chat-find">{() => <ChatFindBar scrollRef={scrollRef} scope={`${activityId ?? ""}/${taskId ?? ""}`} onReading={viewport.pauseFollowing} />}</PanelBoundary>
-      <div className="hps-messages" ref={scrollRef} onScroll={viewport.onScroll}>
+      <div className="hps-messages" ref={scrollRef} onScroll={onTranscriptScroll}>
         {props.aiNotice && (
           // #320 — AI disclosure (Anthropic Usage Policy / ToS §D.3). Compact
           // and unobtrusive; sits at the top of the conversation so it reads
@@ -2746,8 +2774,8 @@ export function ChatPanel(props: Props) {
         )}
       </div>
 
-      {personalWorkspace && viewport.away && <div className="hps-catchup">
-        <button type="button" onClick={viewport.toLatest}><ChatIcon kind="down" />최신 메시지</button>
+      {(personalWorkspace ? viewport.away : readerUp) && <div className="hps-catchup">
+        <button type="button" onClick={personalWorkspace ? viewport.toLatest : toNewest}><ChatIcon kind="down" />최신 메시지</button>
       </div>}
 
       {rollExpand !== null && (

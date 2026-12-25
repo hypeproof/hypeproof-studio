@@ -1114,6 +1114,8 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 .hps-shell[data-class-chat] .hps-rehearsal-seat-label:has(+ .hps-rehearsal-notes) { flex: 0 0 auto; padding-block: calc((var(--hp-control-min) - 1lh) / 2); }
 .hps-rehearsal-notes { flex: 1 1 0; min-width: 0; max-height: 40vh; overflow-y: auto; font-size: var(--hp-font-caption); }
 .hps-rehearsal-notes > summary { box-sizing: border-box; min-height: var(--hp-control-min); padding-block: calc((var(--hp-control-min) - 1lh) / 2); cursor: pointer; color: var(--hp-text-muted-default); }
+/* "최신 메시지" floats over the end of the conversation, above the composer: it takes no height from a low window. */
+.hps-shell[data-class-chat] > .hps-catchup { position: sticky; inset-block-end: var(--hps-edge-bottom, 0); z-index: 1; block-size: 0; padding-block: 0; align-items: flex-end; }
 /* Idle live regions stay announced but take no flex gap, as in the automation footer (styles.css). */
 .hps-shell[data-class-chat] > .hps-input-area > :is(.hps-undo-toast[data-shown="false"], .hps-attachment-error-summary:empty) { position: absolute; }
 .hps-shell[data-class-chat] > .hps-conversation-support > summary,
