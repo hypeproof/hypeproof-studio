@@ -34,25 +34,31 @@ export function userDataOf(globalStorage: string, at: path.PlatformPath = path):
 
 // ── May it run? ──────────────────────────────────────────────────────────────────────────────────────────────────────
 const RECORD = 'hps.activity.credential.';
-/** Saved keys that say nothing about a person: a counter's id, a class connection, dates left by a teacher who is gone. */
+/** globalState: an account was signed in on this computer once. Never taken back, except by clearing the whole computer. */
+export const ACCOUNT_SEEN_KEY = 'hypeproofChat.accountSeen.v1';
+/** What an account leaves in Studio's own state, also in versions that did not write the mark above. */
+const ACCOUNT_TRACE = /^(hypeproof\.(productEvents|productEventsPaused|questionFocus|memberApproval\.v1)\.|hypeproofChat\.(accountSeen\.v1|instructorSeatAccount\.v1)$)/;
+export const accountWasHere = (stateKeys: ReadonlyArray<string>): boolean => stateKeys.some(key => ACCOUNT_TRACE.test(key));
+/** Saved keys that say nothing about a person: a counter's id, a class connection, a report that was sent. */
 const HARMLESS: ReadonlySet<string> = new Set([
   'hypeproofChat.installId.v1', 'hypeproof.classroomOps.credential', 'chalk.rehearsal.reportSent',
-  'hypeproofChat.instructorAccountIssuer.exp.v1', 'hypeproofChat.instructorAccountIssuer.sha256.v1', 'hypeproofChat.instructorAccountIssuer.manualAt.v1',
-  'hypeproofChat.instructorAccountIssuer.backgroundAt.v1', 'hypeproofChat.instructorAccountIssuer.accountId.v1',
 ]);
 const TEACHER: ReadonlySet<string> = new Set(['hypeproofChat.issuerToken', 'chalk.rehearsal.returnIssuer', 'chalk.rehearsal.seat']);
-export type ClearRefusal = 'account' | 'personal' | 'teacher' | 'unknown' | 'none';
+export type ClearRefusal = 'account' | 'accountBefore' | 'personal' | 'teacher' | 'unknown' | 'none';
 export interface ClassSeat { id: string; name: string; workspace: string }
 /**
  * Every saved thing must be a class seat. The list of what may be there is closed: a key this version does not know
  * refuses, so that a later kind of activity is not deleted by a button that has never heard of it.
  */
-export function classSeats(secrets: ReadonlyArray<{ key: string; value: string | undefined }>, bindings: ReadonlyArray<unknown>, rehearsalRoot: string): { seats: ClassSeat[] } | { refuse: ClearRefusal } {
+export function classSeats(secrets: ReadonlyArray<{ key: string; value: string | undefined }>, bindings: ReadonlyArray<unknown>, rehearsalRoot: string, stateKeys: ReadonlyArray<string> = []): { seats: ClassSeat[] } | { refuse: ClearRefusal } {
   const seats = new Map<string, ClassSeat>();
   const found = new Set<ClearRefusal>();
+  // Signed out is not gone: that person's work can still be here, and nothing says which it is.
+  if (accountWasHere(stateKeys)) found.add('accountBefore');
   for (const { key, value } of secrets) {
     if (HARMLESS.has(key)) continue;
     if (key === 'hypeproofChat.personalAccount.v1') { found.add('account'); continue; }
+    if (key.startsWith('hypeproofChat.instructorAccountIssuer.')) { found.add('accountBefore'); continue; }
     if (TEACHER.has(key)) { found.add('teacher'); continue; }
     if (/^hps\.(google|email-automation)\./.test(key) || key.includes('.hps.google.') || key === 'hypeproofChat.pendingPurchase') { found.add('personal'); continue; }
     if (!key.startsWith(RECORD)) { found.add('unknown'); continue; }
@@ -70,7 +76,7 @@ export function classSeats(secrets: ReadonlyArray<{ key: string; value: string |
     if (bound.free === true) found.add('personal');
     else if (typeof bound.id !== 'string' || !known.has(bound.id)) found.add('unknown');
   }
-  for (const why of ['account', 'personal', 'teacher', 'unknown'] as const) if (found.has(why)) return { refuse: why };
+  for (const why of ['account', 'personal', 'teacher', 'accountBefore', 'unknown'] as const) if (found.has(why)) return { refuse: why };
   return seats.size ? { seats: [...seats.values()] } : { refuse: 'none' };
 }
 
@@ -96,7 +102,7 @@ export interface ClearPlan {
   /** Class folders Studio made itself: path and creation time are on record. They go. */
   folders: ClearFolder[];
   shown: PlannedFolder[];
-  /** Folders of a class seat, or made by Studio, without a matching pair. They stay and are named. */
+  /** Class folders that nothing on record explains: they stay and are named, so that nobody takes the computer for empty. */
   stay: string[];
   unsent: number; unsaved: number;
 }
@@ -113,6 +119,30 @@ export function planFolders(seats: ClassSeat[], created: ClearFolder[], exists: 
   }
   for (const made of created) if (exists(made.path) && !workspaces.some(w => same(w, made.path))) stay.push(made.path);
   return { folders, shown, stay };
+}
+/**
+ * Class folders that Studio does not remember (its data was cleared by hand, or an older version made them): the numbered
+ * neighbours of a seat's folder, and folders in the home folder with a name Studio gives. Only named, never deleted.
+ */
+export function forgottenFolders(seats: ClassSeat[], home: string, known: ReadonlyArray<string>): string[] {
+  const names = new Map<string, RegExp[]>([[home, [/^HypeProof[A-Z][A-Za-z]*(-\d+)?$/]]]);
+  for (const { workspace } of seats) {
+    const base = path.basename(workspace).replace(/-\d+$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), dir = path.dirname(workspace);
+    names.set(dir, [...names.get(dir) ?? [], new RegExp(`^${base}(-\\d+)?$`, 'i')]);
+  }
+  const found: string[] = [];
+  for (const [dir, patterns] of names) {
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (!e.isDirectory() || !patterns.some(p => p.test(e.name.normalize('NFC'))) || [...known, ...found].some(k => same(k, full))) continue;
+      // An empty folder holds nobody's work; one that cannot be read may.
+      try { if (!fs.readdirSync(full).length) continue; } catch { /* named */ }
+      found.push(full);
+    }
+  }
+  return found;
 }
 /** Class records on this computer that carry no "sent" mark. A class that never sends its records has them too. */
 export function unsentRecords(sessions: string, sentMark: string): number {

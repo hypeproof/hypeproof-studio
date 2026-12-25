@@ -390,7 +390,7 @@ try {
     const cmd0 = shown.commands.length;
     const previewSource = { root: work, secrets: [TOKEN], tasks: [], current: () => true };
     const told = []; pick = async () => undefined; await mod.exports.runWorkExport({ ...previewSource, written: n => told.push(n) }); assert.deepEqual(told, [], 'no zip, nothing told'); pick = async () => [{ scheme: 'file', fsPath: dest }];
-    const incomplete = await mod.exports.runWorkExport({ ...previewSource, written: n => told.push(n) }); assert.deepEqual(told, [3], 'the caller hears how many files the zip leaves out');
+    const incomplete = await mod.exports.runWorkExport({ ...previewSource, written: n => told.push(n) }); assert.deepEqual(told.map(files => Array.from(files, f => `${f.name} ${f.login}`).sort()), [[' false', 'credentials.txt true', `${report} true`]], 'the caller hears which files the zip leaves out; a hidden name stays hidden');
     assert.equal(shown.info.length, info0, 'an incomplete HTML export shows a warning instead of a success message');
     const warning = shown.warn.at(-1);
     assert.match(warning, /ZIP은 저장했지만 HTML 파일 2개가 빠졌어요/);

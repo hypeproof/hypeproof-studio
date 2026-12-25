@@ -96,6 +96,7 @@ import { LiveServer } from "./liveServer";
 import { canonicalizeExistingPath, decideWorkspaceSwitch, isSameLocation } from "./workspaceRouting";
 import { SessionSpool, resolveSpoolSessionsRoot, spoolIdentityFromToken } from "./sessionSpool";
 import { uploadAllPending, scanUploadableSessions, UPLOADED_MARKER } from "./spoolUploader";
+import { ACCOUNT_SEEN_KEY } from "./clearComputer";
 import { CLEAR_COMPUTER_COMMAND, clearComputer, clearResultAtStart } from "./clearComputerHost";
 import type { ResolvedProfile } from "./protocol";
 import { changeFolderConsent } from "./folderConsentHost";
@@ -408,7 +409,11 @@ export async function activate(context: vscode.ExtensionContext) {
     createReturnUri: async state => (await vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://hypeproof.hypeproof-chat/account-return?state=${state}`))).toString(true),
     returned: async () => { await startPage.show(); },
     signedIn: async () => { await startPage.finishAccountSignIn(); },
-    changed: () => { startPage.accountChanged(); void onAccountChanged(); },
+    changed: () => {
+      // REQ-STUDIO-CLEAR-CLASS-COMPUTER: a computer where an account was signed in is never cleared by the class button.
+      if (accounts?.view().status === 'signedIn' && !context.globalState.get(ACCOUNT_SEEN_KEY)) void context.globalState.update(ACCOUNT_SEEN_KEY, true);
+      startPage.accountChanged(); void onAccountChanged();
+    },
     lock: accountLock(context.globalStorageUri.fsPath),
     freeCredential: (): Promise<string | undefined> => startPage.freeSignInCredential(),
     invalidated: async sessionId => {

@@ -10468,26 +10468,28 @@ that the next learner finds nothing of the one before. It is for the teacher, af
   Store build has no such button.
 - **When it refuses.** It runs only where everything saved is a class seat. A signed-in account, a personal or trial
   activity, a pass, a teacher's key, a rehearsal seat or any saved key the code does not know: it says which, and nothing is
-  deleted. It also refuses while an answer runs, a message waits, a file is not saved, or an update is being installed.
+  deleted. An account that was signed in once and signed out again also refuses (`hypeproofChat.accountSeen.v1`, and what
+  earlier versions leave), because that person's work can still be there. It also refuses while an answer runs, a message waits, a file is not saved, or an update is being installed.
 - **What goes.** Every entry of Studio's own places that is not on a keep-list: the app's data folder, `~/.hypeproof-studio`,
   the `HypeProof-Studio` folder and the pictures waiting in the temporary folder. Kept: the coach program (`sdk`) and, on
   Windows, the Git that Studio installed (`git`). An entry added later goes unless somebody puts it on the list.
 - **Class folders.** A folder outside those places goes only when it belongs to a seat and the record of folders that Studio
-  made (REQ-STUDIO-TRUST-OWN-FOLDERS) names this path with this creation time. Any other class folder stays and is named.
+  made (REQ-STUDIO-TRUST-OWN-FOLDERS) names this path with this creation time. Any other class folder stays and is named,
+  also one that Studio does not remember: a numbered neighbour of a seat's folder, or a folder with a Studio name in home.
   The home folder, Documents, Desktop, Downloads, a drive's root, and a folder that holds one of these or another recorded
   folder are never deleted. A link is removed; what it points to is not touched. All of this is checked again directly
   before the deletion.
 - **Two steps.** First a question with the number of seats, folders and files, the records not sent yet, and
   "작품을 파일로 저장했는지 먼저 확인해 주세요." with "파일로 저장하기". After saving, the question comes again and says which
-  folder has no file yet, how many files a ZIP leaves out (CGP-SHELL-R-028: a page that looks as if it carried a login), and
-  that only the open activity's conversation is in it. Then the word "비우기" has to be typed.
+  folder has no file yet, which files a ZIP leaves out, five by name with their folder (CGP-SHELL-R-028: a page that looks as
+  if it carried a login; when the class header offers that page, REQ-STUDIO-PAGE-FILE can save it), and that only the open activity's conversation is in it. Then the word "비우기" has to be typed.
 - **How.** Studio cannot delete what it holds open. A small program (`dist/clearComputer.js`, run by Studio's own runtime)
   waits until Studio has quit, moves every place aside, deletes, looks again, writes the result and opens Studio. If Studio
   does not quit within a minute, or another program holds a place, everything is as before. A waiting update is dropped; the
   next check offers it again.
 - **What it says.** "다 비웠어요" only when the second look found nothing and no class folder stayed. Otherwise the next start
   names what is left or in use, and offers "다시 비우기" where that helps. It also says what it does not reach: backups, the
-  class records on the server, links that were made, and the history of commands typed in a terminal.
+  class records on the server, links that were made, files saved elsewhere, and the history of commands typed in a terminal.
 - No model call, no request to the Service.
 
 Code: `clearComputer.ts` (what goes, when it refuses), `clearComputerWords.ts`, `clearComputerHost.ts` (dialogs),

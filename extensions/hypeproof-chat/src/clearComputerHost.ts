@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { classSeats, clearRoots, planFolders, unsavedFiles, unsentRecords, userDataOf, type ClassSeat, type ClearPlan } from './clearComputer.ts';
+import { classSeats, clearRoots, forgottenFolders, planFolders, unsavedFiles, unsentRecords, userDataOf, type ClassSeat, type ClearPlan } from './clearComputer.ts';
 import { CLEAR_COPY as C, CLEAR_REFUSED, CLEAR_WORD, clearDetail, clearNotice, type SavedFolder } from './clearComputerWords.ts';
 import { finishClearing, writeResult, type ClearJob, type ClearResult } from './clearComputerHelper.ts';
 import { startClearing } from './clearComputerLaunch.ts';
@@ -46,7 +46,7 @@ async function seatsHere(context: vscode.ExtensionContext, host: Pick<ClearHost,
   try { names = fs.readdirSync(dir).filter(n => n.endsWith('.json')); } catch { /* no folder was ever bound */ }
   let rehearsal = path.join(store, 'rehearsal-seat');
   try { rehearsal = fs.realpathSync(rehearsal); } catch { /* never used */ }
-  return classSeats(secrets, names.map(n => readJson(path.join(dir, n))), rehearsal);
+  return classSeats(secrets, names.map(n => readJson(path.join(dir, n))), rehearsal, context.globalState.keys());
 }
 /** The settings sheet draws the button only where a class seat is, or was left, on this computer. */
 export async function clearComputerOffered(context: vscode.ExtensionContext, secrets: ClearHost['secrets']): Promise<boolean> {
@@ -78,6 +78,7 @@ async function ask(context: vscode.ExtensionContext, host: ClearHost): Promise<v
     const found = await seatsHere(context, host);
     if ('refuse' in found) return CLEAR_REFUSED[found.refuse];
     const folders = planFolders(found.seats, studioFolderRecordOf(context.globalState.get(STUDIO_FOLDERS_KEY)).folders);
+    folders.stay.push(...forgottenFolders(found.seats, os.homedir(), [...folders.folders.map(f => f.path), ...folders.stay]));
     return { seats: found.seats, plan: { ...folders, seats: new Set(found.seats.map(s => s.id)).size, unsent: unsentRecords(path.join(path.dirname(result), 'logs', 'sessions'), host.sentMark), unsaved: unsavedFiles(userData) } };
   };
   let seen = await look();

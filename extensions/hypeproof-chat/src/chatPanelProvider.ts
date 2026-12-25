@@ -28,7 +28,7 @@ import { runShowWhatIMade } from "./showWhatIMadeHost";
 import { captureShowPage } from "./showWhatIMade";
 import { runWorkExport } from "./workExportHost";
 import { PageFileSaver } from "./pageFileHost";
-import { heldSecretValues } from "./workExport";
+import { heldSecretValues, type LeftOutFile } from "./workExport";
 import { runTendencies } from "./tendenciesClient";
 import { MemoryClient } from "./memoryClient";
 import { DATA_DELETION_COPY,dataDeletionOffered, readDeletionRequest, sendDeletionRequest } from "./dataDeletionRequest";
@@ -13974,7 +13974,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * Every seat with a work folder; no Service or token check, so it works offline and after a pass ends.
    * Refused while a turn runs; the turn scope and folder are bound before the picker opens.
    */
-  async exportMyWork(written?: (leftOut: number) => void): Promise<string | undefined> {
+  async exportMyWork(written?: (leftOut: LeftOutFile[]) => void): Promise<string | undefined> {
     if (this.exportBusy) return undefined;
     const root = this.resolveCoachCwd();
     if (!root) { void vscode.window.showInformationMessage('내보낼 작업 폴더가 아직 없어요. 작업 폴더를 연 뒤 다시 눌러 주세요.'); return undefined; }
@@ -13999,8 +13999,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * export with its conversation; the conversations of the others live in stores that only their own window opens.
    * Says what the zip holds, because the originals are deleted next; undefined when no zip was written.
    */
-  async exportClassFolder(folder: string): Promise<{ leftOut: number; chat: boolean } | undefined> {
-    let saved: { leftOut: number; chat: boolean } | undefined;
+  async exportClassFolder(folder: string): Promise<{ leftOut: LeftOutFile[]; chat: boolean } | undefined> {
+    let saved: { leftOut: LeftOutFile[]; chat: boolean } | undefined;
     if (this.resolveCoachCwd() === folder) { await this.exportMyWork(leftOut => { saved = { leftOut, chat: true }; }); return saved; }
     if (this.exportBusy) return undefined;
     this.exportBusy = true;
