@@ -200,6 +200,7 @@ export function PublishPanel(props: {
     const part = (name: string) => shell && Array.from(shell.children).find((child) => child.classList.contains(name));
     const box = part("hps-input-area"), head = part("hp-mission");
     if (!el || !list || !shell || !box || typeof ResizeObserver !== "function") return;
+    // layout-loop-ok: no React state; it moves only what is inside the talk, never one of the boxes it measures.
     const measure = () => {
       const talk = list.getBoundingClientRect(), top = Math.max(talk.top, head?.getBoundingClientRect().bottom ?? 0), end = Math.min(talk.bottom, box.getBoundingClientRect().top);
       el.style.setProperty("--hps-covered", `${Math.max(0, Math.ceil(talk.bottom - end))}px`);
