@@ -1087,18 +1087,20 @@ export function ChatPanel(props: Props) {
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
   const [answerQuote, dropAnswerQuote] = useAnswerQuote(!unavailable);
+  /** Studio just put words into the message box: the learner's own words go after them. A bare focus leaves the caret at the start. */
+  const continueInComposer = () => requestAnimationFrame(() => {
+    const editor = textareaRef.current;
+    if (!editor?.isConnected) return;
+    editor.focus({ preventScroll: true });
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+  });
   const quoteAnswer = (quote: AnswerQuote) => {
     if (unavailable || composing) return;
     lastReplyChoice.current = null;
     setDraftParts(previous => withQuote(previous, quote.block, ++pasteId.current));
     dropAnswerQuote();
     document.getSelection?.()?.removeAllRanges?.();
-    requestAnimationFrame(() => {
-      const editor = textareaRef.current;
-      if (!editor?.isConnected) return;
-      editor.focus({ preventScroll: true });
-      editor.setSelectionRange(editor.value.length, editor.value.length);
-    });
+    continueInComposer();
   };
   // Escape: the button goes away, so focus returns to the composer (draft and caret untouched), not <body>.
   const dismissQuote = () => { dropAnswerQuote(); document.getSelection?.()?.removeAllRanges?.(); recoverToComposer(undefined); };
@@ -1528,7 +1530,7 @@ export function ChatPanel(props: Props) {
     setLastImport({ before, after: merged.draft, object_id: card.object_id, revision: card.revision });
     setImports((refs) => addImportRef(refs, { object_id: card.object_id, revision: card.revision, hash16: (card.content_hash ?? "").slice(0, 16).padEnd(16, "0") }));
     setImportNote(null);
-    setTimeout(() => textareaRef.current?.focus(), 0);
+    continueInComposer();
   };
   /** Only while the draft is byte-identical to the just-imported state; after one keystroke it is the learner's text. */
   const undoImport = () => {
@@ -1892,16 +1894,19 @@ export function ChatPanel(props: Props) {
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
-  const handleReplyChoice = (answer: string, focusComposer = true) => {
-    if (streaming || frozen || unavailable || props.sendLocked || props.sendPending) return;
-    // A choice prepares an editable reply, never sends or replaces an existing draft.
+  /** Studio's sentence goes into the message box: never sent, on a line of its own after the learner's words, and only a sentence nobody touched since is replaced by the next one. */
+  const prepareReply = (answer: string, focusComposer = true) => {
     const messageId = messages.filter(message => message.role !== 'tool').at(-1)?.id ?? '';
     const previous = lastReplyChoice.current;
     setDraft(current => previous?.messageId === messageId && current.endsWith(previous.answer)
       ? current.slice(0, -previous.answer.length) + answer
       : current.trim() ? `${current}\n${answer}` : answer);
     lastReplyChoice.current = { messageId, answer };
-    if (focusComposer) requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    if (focusComposer) continueInComposer();
+  };
+  const handleReplyChoice = (answer: string, focusComposer = true) => {
+    if (streaming || frozen || unavailable || props.sendLocked || props.sendPending) return;
+    prepareReply(answer, focusComposer);
   };
 
   /** One click on a question option sends its text as the learner's message; the draft is left alone. */
@@ -1916,11 +1921,9 @@ export function ChatPanel(props: Props) {
 
   const handleChip = (chip: SuggestionChip) => {
     if (chip.style === "weak") return;       // contrast-only chips are not clickable
-    // Personal starters share the editable-choice ownership rule: keep manual text.
-    if (personalWorkspace) { handleReplyChoice(chip.text); return; }
-    // Drop the chip text into draft and focus textarea so kid can append/edit.
-    setDraft(chip.text);
-    setTimeout(() => textareaRef.current?.focus(), 0);
+    // On every seat the learner's own words stay. A chip only fills the box, so it also works while an answer or a test runs.
+    if (unavailable || props.sendPending) return;
+    prepareReply(chip.text);
   };
 
   /**
@@ -2114,7 +2117,7 @@ export function ChatPanel(props: Props) {
           onUse={() => {
             if (streaming || frozen || unavailable || props.sendLocked || props.sendPending || folderMissing) return;
             setDraft(current => prefillWithTip(current, lessonTip.text));
-            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+            continueInComposer();
           }}
           onStopTips={() => {
             setTipsOffNote(true);
