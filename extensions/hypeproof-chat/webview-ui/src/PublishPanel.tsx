@@ -337,7 +337,7 @@ export function PublishPanel(props: {
       </div>
     </div>
   );
-  const switchOff = (l: PublishLinkView) => <button type="button" disabled={disabled} data-testid="publish-old-off" onClick={() => props.onRevoke(l.id)}>고치기 전 링크 끄기</button>;
+  const switchOff = (l: PublishLinkView) => <button type="button" className="hp-cta-quiet" disabled={disabled} data-testid="publish-old-off" onClick={() => props.onRevoke(l.id)}>고치기 전 링크 끄기</button>;
   const earlier = shown && !shown.old ? earlierLinks(view, now) : [];
 
   return (
@@ -374,10 +374,11 @@ export function PublishPanel(props: {
               <div>
                 <strong role="status">{readyTitle}</strong>
                 <button type="button" className="hp-cta-quiet" data-testid="publish-ready-copy" onClick={() => props.onCopy?.(shown.versionId, shown.link.id)}>링크 복사</button>
+                {shown.old && switchOff(shown.link)}
                 <div data-testid="publish-share-url"><code>{shown.link.share_url}</code></div>
               </div>
               <small role="status">{props.copied === shown.link.id ? "복사했어요. 메신저나 메일에 붙여 넣으면 돼요." : `${day(shown.link.expires_at)}까지 열려요. 끄기는 아래 ‘공유 설정’에 있어요.`}</small>
-              {shown.old && <p data-testid="publish-ready-old">이 링크는 고치기 전 화면을 그대로 보여 줘요. 고친 화면을 보여 주려면 아래에서 새 링크를 만들어 주세요. {switchOff(shown.link)}</p>}
+              {shown.old && <p data-testid="publish-ready-old">이 링크는 고치기 전 화면을 그대로 보여 줘요. 고친 화면을 보여 주려면 아래에서 새 링크를 만들어 주세요.</p>}
               {earlier.length > 0 && <div data-testid="publish-earlier">
                 <p>고치기 전 화면을 보여 주는 링크가 아직 열려 있어요. 이미 받은 사람은 그 화면을 계속 봐요. 그대로 두어도 되고, 꺼도 돼요.</p>
                 {earlier.slice(0, 3).map((l) => <p key={l.id}>주소 끝 {linkTail(l.share_url!, view.experiments.flatMap((e) => e.links.map((x) => x.share_url)))} · {day(l.expires_at)}까지 {switchOff(l)}</p>)}

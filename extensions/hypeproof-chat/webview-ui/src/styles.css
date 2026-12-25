@@ -2425,6 +2425,9 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-publish-form small { color: var(--hp-text-muted-default); }
 .hps-publish-lead { margin: 0; }
 .hps-publish, .hps-publish-ready { scroll-margin-block: var(--ds-c-studio-styles-space-2); }
+/* The computer may be dark while the app is light: an empty round mark would then look filled. */
+body.vscode-light .hps-publish { color-scheme: light; }
+body.vscode-dark .hps-publish { color-scheme: dark; }
 /* The period: four large choices, each with the day it ends. */
 .hps-publish-expiry { display: grid; grid-template-columns: repeat(auto-fit, minmax(11em, 1fr)); gap: var(--ds-c-studio-styles-space-13); }
 .hps-publish-expiry > span { grid-column: 1 / -1; }
@@ -2433,7 +2436,8 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-publish-expiry label:has(:checked) { border-color: var(--hp-text-primary-default); }
 .hps-publish-expiry label > span > :is(strong, small) { display: block; }
 /* The press and what it waits for stay in sight while the lines above are read. */
-.hps-publish-send { position: sticky; bottom: 0; padding-block: var(--ds-c-studio-styles-space-13); background: var(--vscode-editor-background); }
+.hps-publish-send { position: sticky; bottom: 0; padding-block: var(--ds-c-studio-styles-space-13); background: var(--vscode-sideBar-background, var(--ds-c-studio-styles-surface-7)); }
+.hps-publish-form :is(input, select, textarea, summary) { scroll-margin-block-end: 8em; }
 .hps-publish-form [data-testid="publish-submit"]:disabled { opacity: .55; cursor: default; }
 .hps-publish-link { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); align-items: flex-start; }
 .hps-publish-link code { word-break: break-all; user-select: all; }

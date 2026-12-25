@@ -50,6 +50,7 @@ try {
   for (const [w, h] of [[390, 733], [533, 733], [1280, 733]]) {
     const at = `${w}x${h}`;
     await b.load(`<html style="${vars}"><style>${css}</style><body class="vscode-light" style="margin:0"><div id="root"></div><script>window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState(){}})</script><script>${js.replaceAll('</script', '<\\/script')}</script></body></html>`, { width: w, height: h });
+    await until(`${at}: the screen listens`, "posted.some(m=>m.type==='ready')"); // a loaded host mounts later than the first message
     await host({ type: 'config', config });
     await host({ type: 'history', messages: [{ id: 'u1', role: 'user', content: '예약 앱을 만들어줘', createdAt: 1 }, { id: 'a1', role: 'assistant', content: '첫 화면을 만들었어요. '.repeat(40), createdAt: 2 }] });
     assert.equal(await b.evaluate("document.querySelector('.hp-mission-link')"), null, `${at}: no button before there is a page`);
@@ -60,6 +61,7 @@ try {
 
     await host({ type: 'publishState', view: view(), opened: true });
     await seen(`${at}, the form`, ['.hps-publish > header', '.hps-publish-lead', '[data-testid="publish-submit"]', '[data-testid="publish-missing"]']);
+    await shot(`${at}-1-form`);
     // The four lines stand open: a proposal the person can change, never behind a fold (D356).
     for (const name of ['가설', '질문', '방법', '성공 기준']) assert.ok(await b.evaluate(`(()=>{const e=document.querySelector('.hps-publish-words [aria-label="${name}"]');return !!e&&!!e.value&&!e.closest('details')&&!e.disabled&&e.getBoundingClientRect().height>0})()`), `${at}: ${name}`);
     assert.match(await b.evaluate("document.querySelector('.hps-publish-words').textContent"), /고쳐도 돼요/);
@@ -71,7 +73,6 @@ try {
     await seen(`${at}, the period`, ['[data-testid="publish-expiry-1"]', '[data-testid="publish-submit"]']);
     await shot(`${at}-1b-period`);
     assert.equal(await b.evaluate("document.querySelector('.hps-publish').contains(document.activeElement)"), true, `${at}: the keyboard goes along`);
-    await shot(`${at}-1-form`);
     const submit = '[data-testid="publish-submit"]';
     assert.equal(await b.evaluate(`document.querySelector('${submit}').disabled`), true, 'no period is chosen for the person (CR-19)');
     await press('[data-testid="publish-expiry-1"]');

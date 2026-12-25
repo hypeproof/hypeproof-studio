@@ -266,6 +266,17 @@ for (const [name, profile, expected] of [
   assert.equal(config.testLinks, expected, name);
 }
 ok("R11 only a seat that may make a new link is told to draw the button");
+// The Service's own answers, word for word, when a file with them is given: SERVICE_ANSWERS=<json: { profileId: GET /v1/profile body }>.
+if (process.env.SERVICE_ANSWERS) {
+  const answers = JSON.parse(fs.readFileSync(process.env.SERVICE_ANSWERS, "utf8"));
+  const told = async (profile) => { await seat(profile); posted = []; await provider.postConfig(); return posted.filter((m) => m.type === "config").at(-1).config.testLinks; };
+  for (const [id, answer] of Object.entries(answers)) {
+    assert.equal(await told(answer), id === "template-founder-lane-s1" ? true : undefined, id);
+    const { test_links: _, ...older } = answer.curriculum_runtime;
+    assert.equal(await told({ ...answer, curriculum_runtime: older }), undefined, `${id}: an older Service, which does not say it`);
+  }
+  ok(`R11b the Service's own answers: ${Object.keys(answers).join(", ")}`);
+}
 
 fs.writeFileSync(path.join(page, "game.html"), "<h1>고친 화면</h1>");
 fs.writeFileSync(path.join(page, "brief.md"), "# 예약 앱\n\n## 오늘 확인할 가설 (하나)\n정원이 6명일 때 남은 자리가 맞게 줄어든다.\n");
