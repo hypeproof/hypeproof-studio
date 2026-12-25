@@ -88,6 +88,8 @@ function seat() {
     post: async () => true, postDenialNotice: async () => {}, resolveCoachCwd: () => work,
     provenanceRecorder: () => ({ unobserved: () => {} }), ensureProfile: async () => null,
     contractSync: Promise.resolve(), contractView: {},
+    // Class fields do not exist on an Object.create instance.
+    decisionGeneration: 0,
   });
   const bus = { registerCommand: () => ({ dispose() {} }), executeCommand: async (id, ...args) => { commands.push([id, ...args]); return id === ACTIVATE ? { ok: true } : undefined; } };
   const runner = { available: () => true, executorModel: () => undefined, run: async () => {}, previewOpen: async () => {} };
