@@ -10430,7 +10430,8 @@ automation seat, and not a lesson with a work block, a step's `ui`: that block i
   also with a notice line above the chat (150px then). On a lower window the shell scrolls.
 - A notice line above the chat (something missing on the computer, the offer to report a problem) takes its height from the
   panel on every seat, also with a work block or without a lesson: the page is never taller than the window, and the
-  conversation keeps its 220px.
+  conversation keeps its 220px. On a personal and a trial seat the line takes its height from the frame
+  in the same way (`test/line-above-every-seat.smoke.mjs`).
 - Where the panel scrolls, a control that gets the keyboard focus comes to rest between the sticky header and the sticky
   composer, wholly in sight (`stickyEdges.ts`). A work block in a window of 600px height leaves no room for that.
 - With a page open beside the conversation (600px wide) at least 260px of it stay in view, also with the nine friends of the
