@@ -168,7 +168,8 @@ function rehearsalSeatHostFor(context: vscode.ExtensionContext, connections: Act
     },
     makeFolder: () => undefined,
     openFolder: async (folder) => {
-      await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceReuseWindow: true });
+      if (folder) await vscode.commands.executeCommand("vscode.openFolder", vscode.Uri.file(folder), { forceReuseWindow: true });
+      else await vscode.commands.executeCommand("workbench.action.closeFolder");
     },
     bindStudentToken: async (token) => {
       // Through the activity wrap: this stores the token as the rehearsal folder's activity.
