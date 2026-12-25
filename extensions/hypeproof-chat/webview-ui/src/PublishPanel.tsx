@@ -179,8 +179,39 @@ export function PublishPanel(props: {
   const show = (el: HTMLElement | null) => {
     el?.focus?.({ preventScroll: true });
     const list = el?.closest?.<HTMLElement>(".hps-messages");
-    if (el && list) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
+    if (!el || !list) return;
+    const place = () => {
+      const off = el.getBoundingClientRect().top - list.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
+      if (Math.abs(off) > 1) list.scrollTo?.({ top: list.scrollTop + off, behavior: "instant" });
+    };
+    place();
+    // The talk may still glide to its newest message (ChatPanel) and would take the form along: hold the place for a moment,
+    // until the person scrolls or types.
+    const until = performance.now() + 800, own = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    let held = true;
+    const release = () => { held = false; for (const type of own) window.removeEventListener(type, release, true); };
+    for (const type of own) window.addEventListener(type, release, true);
+    const hold = () => { if (!held) return; if (performance.now() > until || !el.isConnected) return release(); place(); requestAnimationFrame(hold); };
+    requestAnimationFrame(hold);
   };
+  // In a low window the message box lies over the end of the talk (.hps-input-area is sticky): the row with the press stands above it.
+  useLayoutEffect(() => {
+    const el = panel.current, list = el?.closest?.<HTMLElement>(".hps-messages"), shell = list?.parentElement;
+    const part = (name: string) => shell && Array.from(shell.children).find((child) => child.classList.contains(name));
+    const box = part("hps-input-area"), head = part("hp-mission");
+    if (!el || !list || !shell || !box || typeof ResizeObserver !== "function") return;
+    const measure = () => {
+      const talk = list.getBoundingClientRect(), top = Math.max(talk.top, head?.getBoundingClientRect().bottom ?? 0), end = Math.min(talk.bottom, box.getBoundingClientRect().top);
+      el.style.setProperty("--hps-covered", `${Math.max(0, Math.ceil(talk.bottom - end))}px`);
+      // In a strip of a talk a row that stays would cover the very fields it waits for: there it stands at the end of the form.
+      if (end - top < 160) el.setAttribute("data-low", ""); else el.removeAttribute("data-low");
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    for (const each of [list, box, shell]) watch.observe(each);
+    shell.addEventListener("scroll", measure, { passive: true });
+    return () => { watch.disconnect(); shell.removeEventListener("scroll", measure); };
+  }, []);
   useLayoutEffect(() => { if (props.opened) show(panel.current); }, [props.opened]);
   useEffect(() => {
     if (!props.shareUrl) return;
@@ -332,8 +363,8 @@ export function PublishPanel(props: {
             {shown?.old ? "고친 화면으로 새 링크 만들기" : "공개하고 테스트 시작"}
           </button>
           {sharingPill}
+          {props.busy ? <small role="status">코치가 답을 마치면 누를 수 있어요.</small> : !!view.version.id && missing.length > 0 && <small role="status" data-testid="publish-missing">아직 정하지 않은 것: {missing.join(", ")}</small>}
         </div>
-        {props.busy ? <small role="status">코치가 답을 마치면 누를 수 있어요.</small> : !!view.version.id && missing.length > 0 && <small role="status" data-testid="publish-missing">아직 정하지 않은 것: {missing.join(", ")}</small>}
       </div>
     </div>
   );
@@ -370,15 +401,18 @@ export function PublishPanel(props: {
         <>
           {shown && (
             <div className="hps-publish-ready" data-testid="publish-ready" data-old={shown.old ? "true" : undefined} role="group" aria-label={readyTitle} ref={ready} tabIndex={-1}>
-              {shown.link.qr && <img src={shown.link.qr} alt="링크 QR 코드" width={140} height={140} data-testid="publish-ready-qr" />}
+              {/* Of a repaired page the old code is not drawn here: it would be the largest thing on the screen, and the wrong one to pass on. */}
+              {shown.link.qr && !shown.old && <img src={shown.link.qr} alt="링크 QR 코드" width={140} height={140} data-testid="publish-ready-qr" />}
               <div>
                 <strong role="status">{readyTitle}</strong>
-                <button type="button" className="hp-cta-quiet" data-testid="publish-ready-copy" onClick={() => props.onCopy?.(shown.versionId, shown.link.id)}>링크 복사</button>
-                {shown.old && switchOff(shown.link)}
+                {shown.old && <p data-testid="publish-ready-old">이 링크는 고치기 전 화면을 그대로 보여 줘요. 고친 화면을 보여 주려면 아래에서 새 링크를 만들어 주세요.</p>}
+                <div className="hps-publish-actions">
+                  <button type="button" className="hp-cta-quiet" data-testid="publish-ready-copy" onClick={() => props.onCopy?.(shown.versionId, shown.link.id)}>링크 복사</button>
+                  {shown.old && switchOff(shown.link)}
+                </div>
                 <div data-testid="publish-share-url"><code>{shown.link.share_url}</code></div>
               </div>
-              <small role="status">{props.copied === shown.link.id ? "복사했어요. 메신저나 메일에 붙여 넣으면 돼요." : `${day(shown.link.expires_at)}까지 열려요. 끄기는 아래 ‘공유 설정’에 있어요.`}</small>
-              {shown.old && <p data-testid="publish-ready-old">이 링크는 고치기 전 화면을 그대로 보여 줘요. 고친 화면을 보여 주려면 아래에서 새 링크를 만들어 주세요.</p>}
+              <small role="status">{props.copied === shown.link.id ? "복사했어요. 메신저나 메일에 붙여 넣으면 돼요." : `${day(shown.link.expires_at)}까지 열려요. ${shown.old ? "QR 코드는" : "끄기는"} 아래 ‘공유 설정’에 있어요.`}</small>
               {earlier.length > 0 && <div data-testid="publish-earlier">
                 <p>고치기 전 화면을 보여 주는 링크가 아직 열려 있어요. 이미 받은 사람은 그 화면을 계속 봐요. 그대로 두어도 되고, 꺼도 돼요.</p>
                 {earlier.slice(0, 3).map((l) => <p key={l.id}>주소 끝 {linkTail(l.share_url!, view.experiments.flatMap((e) => e.links.map((x) => x.share_url)))} · {day(l.expires_at)}까지 {switchOff(l)}</p>)}

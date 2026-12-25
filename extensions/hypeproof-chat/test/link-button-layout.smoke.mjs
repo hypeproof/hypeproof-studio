@@ -47,9 +47,12 @@ try {
       return [Math.round(Math.max(r('.hp-mission').bottom,l.top)),Math.round(Math.min(r('.hps-input-area').top,l.bottom)),all]})()`);
     for (const [name, a, z, h] of parts) assert.ok(h > 0 && a >= top - 1 && z <= bottom + 1, `${what}: ${name} stands from ${a} to ${z}, free from ${top} to ${bottom}`);
   };
-  for (const [w, h] of [[390, 733], [533, 733], [1280, 733]]) {
+  // The window of a class laptop is 1280x733; the app's own title and tab rows leave 666 px, and with a goal row and a
+  // tip the message box is 267 px high and lies over the end of the talk (measured in the built app).
+  for (const [w, h] of [[390, 733], [533, 733], [1280, 733], [1280, 666]]) {
     const at = `${w}x${h}`;
     await b.load(`<html style="${vars}"><style>${css}</style><body class="vscode-light" style="margin:0"><div id="root"></div><script>window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState(){}})</script><script>${js.replaceAll('</script', '<\\/script')}</script></body></html>`, { width: w, height: h });
+    if (h === 666) await b.evaluate("document.head.append(Object.assign(document.createElement('style'),{textContent:'.hps-shell .hps-input-area{min-height:267px;box-sizing:border-box}'}))");
     await until(`${at}: the screen listens`, "posted.some(m=>m.type==='ready')"); // a loaded host mounts later than the first message
     await host({ type: 'config', config });
     await host({ type: 'history', messages: [{ id: 'u1', role: 'user', content: '예약 앱을 만들어줘', createdAt: 1 }, { id: 'a1', role: 'assistant', content: '첫 화면을 만들었어요. '.repeat(40), createdAt: 2 }] });
@@ -61,15 +64,19 @@ try {
 
     await host({ type: 'publishState', view: view(), opened: true });
     await seen(`${at}, the form`, ['.hps-publish > header', '.hps-publish-lead', '[data-testid="publish-submit"]', '[data-testid="publish-missing"]']);
+    if (h === 666) assert.ok(await b.evaluate("document.querySelector('.hps-messages').getBoundingClientRect().bottom-document.querySelector('.hps-input-area').getBoundingClientRect().top") > 20, 'the case is real: the message box lies over the talk');
     await shot(`${at}-1-form`);
     // The four lines stand open: a proposal the person can change, never behind a fold (D356).
     for (const name of ['가설', '질문', '방법', '성공 기준']) assert.ok(await b.evaluate(`(()=>{const e=document.querySelector('.hps-publish-words [aria-label="${name}"]');return !!e&&!!e.value&&!e.closest('details')&&!e.disabled&&e.getBoundingClientRect().height>0})()`), `${at}: ${name}`);
+    assert.ok(await b.evaluate("(()=>{const r=s=>document.querySelector(s).getBoundingClientRect(),end=Math.min(r('.hps-messages').bottom,r('.hps-input-area').top);return end-r('.hps-publish-send').bottom<=1})()"), `${at}: no line of the form shows under the row with the press`);
+    await seen(`${at}, the first proposed line`, w > 600 ? ['.hps-publish-words [aria-label="가설"]'] : []);
+    assert.ok(await b.evaluate("(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return r('.hps-publish-send').top-r('.hps-publish-words [aria-label=\"가설\"]').top>=16})()"), `${at}: the first proposed line is not under the row with the press`);
     assert.match(await b.evaluate("document.querySelector('.hps-publish-words').textContent"), /고쳐도 돼요/);
     assert.equal(await b.evaluate("document.querySelector('[data-testid=publish-missing]').textContent"), '아직 정하지 않은 것: 링크 기간');
     assert.equal(await b.evaluate("document.querySelectorAll('[name=publish-expiry]:checked').length"), 0, 'no period is set for the person');
     assert.equal(await b.evaluate("[...document.querySelectorAll('.hps-publish-form .hps-publish-expiry small')].filter(e=>/월.*일.*시까지$/.test(e.textContent)).length"), 4, 'each period names the day it ends');
     assert.equal(await b.evaluate("document.querySelector('.hps-publish').scrollWidth<=document.querySelector('.hps-publish').clientWidth"), true, `${at}: nothing is wider than the form`);
-    await b.evaluate("(()=>{const l=document.querySelector('.hps-messages');l.scrollTop+=document.querySelector('.hps-publish-form .hps-publish-expiry').getBoundingClientRect().top-l.getBoundingClientRect().top-8})()"); await wait();
+    await b.evaluate("(()=>{window.dispatchEvent(new Event('wheel'));const l=document.querySelector('.hps-messages');l.scrollTop+=document.querySelector('.hps-publish-form .hps-publish-expiry').getBoundingClientRect().top-l.getBoundingClientRect().top-8})()"); await wait();
     await seen(`${at}, the period`, ['[data-testid="publish-expiry-1"]', '[data-testid="publish-submit"]']);
     await shot(`${at}-1b-period`);
     assert.equal(await b.evaluate("document.querySelector('.hps-publish').contains(document.activeElement)"), true, `${at}: the keyboard goes along`);
@@ -101,7 +108,8 @@ try {
     assert.match(await b.evaluate("document.querySelector('[data-testid=publish-ready-old]').textContent"), /고치기 전 화면을 그대로 보여 줘요/);
     assert.doesNotMatch(await b.evaluate("document.querySelector('[data-testid=publish-ready]').textContent"), /링크를 만들었어요/);
     assert.equal(await b.evaluate(`document.querySelector('${submit}').textContent`), '고친 화면으로 새 링크 만들기');
-    await seen(`${at}, the old link`, ['[data-testid="publish-old-off"]']);
+    await seen(`${at}, the old link`, ['[data-testid="publish-ready-old"]', '[data-testid="publish-old-off"]']);
+    assert.equal(await b.evaluate("document.querySelector('[data-testid=publish-ready-qr]')"), null, `${at}: the code of the old page is not the one held up`);
     await shot(`${at}-3-repaired`);
     await press('[data-testid="publish-expiry-3"]'); await press(submit);
     assert.deepEqual((({ hypothesis_id, question, success_criteria }) => ({ hypothesis_id, question, success_criteria }))((await sent('publishSubmit')).at(-1).form), { hypothesis_id: 'h1', question: 'q', success_criteria: ['c'] });
@@ -122,5 +130,27 @@ try {
     assert.equal(await b.evaluate("document.querySelector('[data-testid=publish-ready]')"), null);
     await shot(`${at}-4-refusal`);
   }
+
+  // The talk still glides to its newest message when the form is asked for (a slow computer, a quick press): the form wins.
+  for (const gap of [0, 40, 120, 250]) {
+    await b.load(`<html style="${vars}"><style>${css}</style><body class="vscode-light" style="margin:0"><div id="root"></div><script>window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState(){}})</script><script>${js.replaceAll('</script', '<\\/script')}</script></body></html>`, { width: 390, height: 733 });
+    await until('the screen listens', "posted.some(m=>m.type==='ready')");
+    await host({ type: 'config', config });
+    const talk = Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', content: '첫 화면을 만들었어요. '.repeat(30), createdAt: i }));
+    await b.evaluate(`(async()=>{const say=data=>window.dispatchEvent(new MessageEvent('message',{data}));say(${JSON.stringify({ type: 'history', messages: talk })});await new Promise(r=>setTimeout(r,${gap}));say(${JSON.stringify({ type: 'publishState', view: view(), opened: true })})})()`);
+    await wait(gap + 1500);
+    await seen(`the form, asked for ${gap} ms after a message`, ['.hps-publish > header']);
+    await b.evaluate("(()=>{window.dispatchEvent(new Event('wheel'));const l=document.querySelector('.hps-messages');l.scrollTop=0})()"); await wait(300);
+    assert.equal(await b.evaluate("document.querySelector('.hps-messages').scrollTop"), 0, 'afterwards the talk scrolls freely');
+  }
+
+  // Other panels leave a strip of the talk: the row with the press does not lie over the period it waits for.
+  await b.evaluate("document.head.append(Object.assign(document.createElement('style'),{textContent:'.hps-shell .hps-input-area{min-height:400px;box-sizing:border-box}'}))"); await wait(300);
+  const free = await b.evaluate("document.querySelector('.hps-input-area').getBoundingClientRect().top-document.querySelector('.hps-messages').getBoundingClientRect().top");
+  assert.ok(free > 20 && free < 160, `the case is real: ${free} px of the talk are free`);
+  await b.evaluate(`(()=>{const l=document.querySelector('.hps-messages'),e=document.querySelector('[data-testid="publish-expiry-3"]');l.scrollTop+=e.getBoundingClientRect().bottom-document.querySelector('.hps-input-area').getBoundingClientRect().top+8})()`); await wait(200);
+  const [hit, there] = await b.evaluate(`(()=>{const q=s=>document.querySelector(s),y=s=>{const r=q(s).getBoundingClientRect();return [s,Math.round(r.top),Math.round(r.bottom)]},e=q('[data-testid="publish-expiry-3"]'),r=e.getBoundingClientRect(),h=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+    return [h===e||!!h?.closest('label')?.contains(e),JSON.stringify([h?.className,q('.hps-publish').hasAttribute('data-low'),q('.hps-publish').style.cssText,...['[data-testid="publish-expiry-3"]','.hps-publish-send','.hps-messages','.hps-input-area','.hp-mission','.hps-shell'].map(y),q('.hps-shell').scrollTop])]})()`);
+  assert.ok(hit, `the period can be pressed in a strip of the talk: ${there}`);
 } finally { await b.close(); }
-console.log(`PASS link button layout: from the button to a link on the screen at three sizes${shots ? `, ${shots} pictures` : ''}`);
+console.log(`PASS link button layout: from the button to a link on the screen at four sizes${shots ? `, ${shots} pictures` : ''}`);
