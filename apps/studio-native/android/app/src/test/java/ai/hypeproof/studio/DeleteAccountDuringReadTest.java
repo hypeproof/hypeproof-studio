@@ -121,6 +121,22 @@ public class DeleteAccountDuringReadTest {
         finishOne();model.refresh();finishOne();
         assertEquals(List.of("GET /me/reflection bearer","GET /me/reflection B-bearer"),calls);assertEquals(0,deleted);assertNotNull(model.credentials);
     }
+    @Test public void aSignOutWhileTheDeletionIsOnItsWaySaysThatItsEndIsUnknownAndHoldsNothingUp()throws Exception {
+        NativeDeviceSignIn.Credentials signedIn=model.credentials;
+        deletion=new NativeDeviceSignIn.Reply(500,Map.of("error","unavailable"));press();assertEquals(RUNS,model.deletion);
+        model.logout();finishOne();
+        String words="계정이 삭제됐는지 확인하지 못했어요. 다시 연결하면 확인할 수 있어요.";
+        assertNull(model.credentials);assertEquals(0,deleted);assertFalse(model.deletionOpen());assertEquals(words,model.displayError());
+        // The same person signs in again: reading goes on, and a new press deletes.
+        model.credentials=signedIn;model.state=new ReflectionState("A");calls.clear();
+        model.refresh();finishOne();assertEquals(List.of("GET /me/reflection bearer"),calls);assertEquals("",model.displayError());
+        deletion=new NativeDeviceSignIn.Reply(200,Map.of("ok",true));press();finishOne();
+        assertEquals(List.of("GET /me/reflection bearer","DELETE /me bearer"),calls);assertEquals(1,deleted);assertNull(model.credentials);
+    }
+    @Test public void aDeletionThatIsConfirmedAfterTheSignOutIsStillSaid() {
+        press();model.logout();assertEquals("계정이 삭제됐는지 확인하지 못했어요. 다시 연결하면 확인할 수 있어요.",model.displayError());
+        finishOne();assertEquals(1,deleted);assertEquals("",model.displayError());assertEquals("계정을 삭제했어요.",model.notice);
+    }
     @Test public void aRefusedDeletionKeepsTheAccountAndItsWordsStayThroughTheNextRead() {
         deletion=new NativeDeviceSignIn.Reply(500,Map.of("error","unavailable"));
         model.refresh();press();finishOne();finishOne();

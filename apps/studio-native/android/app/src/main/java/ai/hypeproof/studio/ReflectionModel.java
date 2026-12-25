@@ -144,9 +144,10 @@ final class ReflectionModel {
     private void revoke(NativeDeviceSignIn.Credentials c){java.util.concurrent.CompletableFuture.runAsync(()->auth.logout(c.bearer()));}
     void logout(){
         if(state!=null&&!draft.equals(state.draft)&&!save(next->{})){changed.run();return;}
-        NativeDeviceSignIn.Credentials old=credentials;invalidate();
+        NativeDeviceSignIn.Credentials old=credentials;boolean deletionSent=deletionOpen()&&queuedDeletion==null;invalidate();
         try{store.forgetCredentials();credentials=null;state=null;draft=guestDraft;readOnly=false;error="";if(old!=null)revoke(old);}
         catch(Exception e){error="기기의 계정 연결을 지우지 못했어요. 다시 시도해 주세요.";}
+        if(deletionSent)error=(error+" 계정이 삭제됐는지 확인하지 못했어요. 다시 연결하면 확인할 수 있어요.").trim();
         changed.run();
     }
     /**
@@ -191,7 +192,7 @@ final class ReflectionModel {
                 if(Objects.equals(current.account(),account())){
                     invalidate();try{store.forgetCredentials();}catch(Exception ignored){}
                     credentials=null;state=null;draft=guestDraft;readOnly=false;error="";notice="계정을 삭제했어요.";
-                }
+                }else if(credentials==null&&!busy){error="";notice="계정을 삭제했어요.";} // Signed out while it was on its way.
                 deleted.run();changed.run();
             });
         });
