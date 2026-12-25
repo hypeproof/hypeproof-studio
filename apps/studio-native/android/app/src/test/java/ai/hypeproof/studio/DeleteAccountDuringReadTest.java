@@ -95,14 +95,16 @@ public class DeleteAccountDuringReadTest {
     }
     @Test public void aConversationFileThatCannotBeReadDoesNotKeepTheAccount() {
         store.records.put("A","not a conversation");model.restore();assertTrue(model.readOnly);
-        deletion=new NativeDeviceSignIn.Reply(500,Map.of("error","unavailable"));press();finishOne();
+        deletion=new NativeDeviceSignIn.Reply(403,Map.of("error","refused"));press();finishOne();
         assertEquals("not a conversation",store.records.get("A"));assertTrue(model.readOnly);
         assertTrue(model.displayError(),model.displayError().startsWith("계정을 삭제하지 못했어요.")&&model.displayError().contains("대화 파일을 읽지 못했어요."));
         deletion=new NativeDeviceSignIn.Reply(200,Map.of("ok",true));press();finishOne();
         assertEquals(1,deleted);assertFalse(store.records.containsKey("A"));assertEquals("계정을 삭제했어요.",model.notice);assertEquals("",model.displayError());
     }
     @Test public void aLostAnswerIsNotCalledARefusal() {
-        for(NativeDeviceSignIn.Reply answer:new NativeDeviceSignIn.Reply[]{null,new NativeDeviceSignIn.Reply(401,Map.of("error","authentication_required"))}){
+        for(NativeDeviceSignIn.Reply answer:new NativeDeviceSignIn.Reply[]{null,new NativeDeviceSignIn.Reply(401,Map.of("error","authentication_required")),
+                new NativeDeviceSignIn.Reply(200,Map.of("ok",false)),new NativeDeviceSignIn.Reply(408,Map.of()),new NativeDeviceSignIn.Reply(500,Map.of("error","internal")),
+                new NativeDeviceSignIn.Reply(502,Map.of()),new NativeDeviceSignIn.Reply(503,Map.of()),new NativeDeviceSignIn.Reply(504,Map.of())}){
             deletion=answer;press();finishOne();
             assertEquals("계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요.",model.displayError());
             assertNotNull(model.credentials);assertEquals(0,deleted);assertFalse(model.deletionOpen());
@@ -138,7 +140,7 @@ public class DeleteAccountDuringReadTest {
         finishOne();assertEquals(1,deleted);assertEquals("",model.displayError());assertEquals("계정을 삭제했어요.",model.notice);
     }
     @Test public void aRefusedDeletionKeepsTheAccountAndItsWordsStayThroughTheNextRead() {
-        deletion=new NativeDeviceSignIn.Reply(500,Map.of("error","unavailable"));
+        deletion=new NativeDeviceSignIn.Reply(409,Map.of("error","expected_account_mismatch"));
         model.refresh();press();finishOne();finishOne();
         String words="계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요.";
         assertEquals(words,model.displayError());assertEquals("",model.deletion);assertNotNull(model.credentials);assertEquals(0,deleted);

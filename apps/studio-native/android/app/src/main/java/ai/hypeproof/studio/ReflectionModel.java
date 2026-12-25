@@ -36,6 +36,9 @@ final class ReflectionModel {
     private record QueuedDeletion(String account,Runnable deleted) {}
     /** A confirmed deletion until its request goes out. In memory only: a new start never deletes. */
     private QueuedDeletion queuedDeletion;
+    /** A press made during a read of the conversation. It acts once, when that read has ended. In memory only. */
+    private record QueuedPress(NativeDeviceSignIn.Credentials credentials,Consumer<NativeDeviceSignIn.Credentials> action,Consumer<String> say) {}
+    private QueuedPress queuedPress;
     private static final class QueuedSend {
         final NativeDeviceSignIn.Credentials credentials;final long ticket;final String id,text;
         QueuedSend(NativeDeviceSignIn.Credentials credentials,long ticket,JSONObject request){
@@ -62,7 +65,7 @@ final class ReflectionModel {
     private String keptError="";
     ReflectionModel(Store store,NativeDeviceSignIn auth,NativeDeviceSignIn.Transport http,ExecutorService worker,Consumer<Runnable> ui,Runnable changed){this.store=store;this.auth=auth;this.http=http;this.worker=worker;this.ui=ui;
         // Posted, so that whatever has just ended first finishes its own words.
-        this.changed=()->{changed.run();if(queuedDeletion!=null&&!busy)ui.accept(this::runQueuedDeletion);};
+        this.changed=()->{changed.run();if(queuedDeletion!=null&&!busy)ui.accept(this::runQueuedDeletion);if(queuedPress!=null&&!refreshing)ui.accept(this::runQueuedPress);};
     }
     void restore(){
         try{guestDraft=store.loadGuestDraft();draft=guestDraft;}
@@ -183,7 +186,9 @@ final class ReflectionModel {
             NativeDeviceSignIn.Reply answer=null;try{answer=http.deleteAccount(current.bearer(),operation);}catch(Exception ignored){}
             boolean erased=answer!=null&&answer.status()==200&&Boolean.TRUE.equals(answer.body().get("ok"));
             // Without an answer, or with a sign-in the Service no longer knows, the account may be gone already.
-            String words=answer==null||answer.status()==401?"계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요.":"계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요.";
+            // Neither has a server error said so: it can come after the deletion, or from a gateway in between.
+            boolean refused=answer!=null&&answer.status()>=400&&answer.status()<500&&answer.status()!=401&&answer.status()!=408;
+            String words=!refused?"계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요.":"계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요.";
             ui.accept(()->{
                 if(!erased){if(live(ticket,current.account())){busy=false;deletion="";notice="";error=keptError=words+(readOnly?" "+UNREADABLE:"");changed.run();}return;}
                 // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.
@@ -223,6 +228,31 @@ final class ReflectionModel {
             &&state!=null&&!state.outstanding()&&!draft.trim().isEmpty()&&(!busy||refreshing);
     }
     void withCurrentAccount(Consumer<NativeDeviceSignIn.Credentials> action){authorized(()->{if(credentials!=null)action.accept(credentials);});}
+    /**
+     * The one way for a press that needs the sign-in. The app reads the conversation every few seconds, so a press
+     * often lands in a read: it then acts once, right after it. When it cannot act, the person hears at once why.
+     * Nothing is said when it acts at once.
+     */
+    void press(Consumer<NativeDeviceSignIn.Credentials> action,Consumer<String> say){
+        if(closed)return;
+        String refusal=pressRefusal();
+        if(!refusal.isEmpty()){say.accept(refusal);return;}
+        if(!busy){withCurrentAccount(action);return;}
+        if(queuedPress!=null){say.accept("앞서 누른 것을 먼저 할게요. 대화를 확인하고 있어요.");return;}
+        queuedPress=new QueuedPress(credentials,action,say);say.accept("대화를 확인한 뒤 바로 할게요.");
+    }
+    private String pressRefusal(){
+        if(credentials==null)return "로그인이 끊겨서 하지 못했어요. 다시 로그인해 주세요.";
+        if(readOnly)return UNREADABLE;
+        if(!deletion.isEmpty())return "계정을 삭제하는 중이라 지금은 할 수 없어요.";
+        return busy&&!refreshing?"다른 일을 처리하고 있어 하지 못했어요. 끝난 뒤 다시 눌러 주세요.":"";
+    }
+    private void runQueuedPress(){
+        if(closed||queuedPress==null||refreshing)return;
+        QueuedPress press=queuedPress;queuedPress=null;
+        String refusal=credentials!=null&&!NativeTeamModel.same(press.credentials(),credentials)?"계정이 바뀌어서 하지 못했어요. 다시 눌러 주세요.":pressRefusal();
+        if(refusal.isEmpty())withCurrentAccount(press.action());else press.say().accept(refusal);
+    }
     boolean send(){
         if(!canSend())return false;
         if(!save(ReflectionState::enqueue)){changed.run();return false;}
@@ -323,7 +353,7 @@ final class ReflectionModel {
         });
     }
     void abandon(){authorized(()->{
-        if(state==null||!Set.of("running","pending").contains(state.status()))return;
+        if(state==null||!Set.of("running","pending").contains(state.status())){notice="기다리는 답변이 없어요. 대화를 확인해 주세요.";changed.run();return;}
         request("/me/reflection/turns/"+state.request.optString("id")+"/abandon",Map.of(),false);
     });}
     private void request(String path,Map<String,String> body,boolean sending){
