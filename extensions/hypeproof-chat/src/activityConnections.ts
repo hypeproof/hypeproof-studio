@@ -7,6 +7,7 @@ import type { AccountPassBinding } from './accountSession';
 import type { ResolvedProfile } from './protocol';
 import type { ActivitySummary } from './startPageProtocol';
 import { FREE_FOLDER_COUNT, isFreeSeat } from './seatVocabulary';
+import { holdsNoWork } from './starterPage';
 import { masDistribution } from './distribution';
 export type { ActivitySummary } from './startPageProtocol';
 
@@ -85,13 +86,13 @@ function isHome(p: Pick<ResolvedProfile, 'workspace_root'>, root: string): boole
   if (!home) return false;
   try { return canonicalLoose(home) === canonicalLoose(root); } catch { return false; }
 }
-/** What the system itself puts into a folder: a folder with only these is empty. Any other hidden file is somebody's. */
-const OS_FILES: ReadonlySet<string> = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini']);
+/** How many learners of one class can each have a folder on one computer account. */
+const CLASS_FOLDER_COUNT = 200;
 /** The free seat's home and its numbered siblings (`~/HypeProofTrial-2`, `-3`, …): where a free seat may work. */
-export function freeFolderCandidates(p: Pick<ResolvedProfile, 'workspace_root'>): string[] {
+export function freeFolderCandidates(p: Pick<ResolvedProfile, 'workspace_root'>, count = FREE_FOLDER_COUNT): string[] {
   const home = expandHome(p);
   if (!home) return [];
-  return [home, ...Array.from({ length: FREE_FOLDER_COUNT - 1 }, (_, i) => `${home}-${i + 2}`)];
+  return [home, ...Array.from({ length: count - 1 }, (_, i) => `${home}-${i + 2}`)];
 }
 function isFreeFolder(p: Pick<ResolvedProfile, 'workspace_root'>, root: string): boolean {
   let r: string;
@@ -337,9 +338,9 @@ export class ActivityConnections {
   }
   /**
    * REQ-STUDIO-CLASS-SHARED-COMPUTER — two learners, one computer account. The folder for a class code:
-   * the one this activity already has, else, when another activity holds the class's own folder, the
-   * first numbered sibling (`<home>-2`, …) that is new or empty and nobody's. Nothing is taken over,
-   * moved or deleted. A folder of this activity that is gone (renamed, moved) is still the answer:
+   * the one this activity already has, else, when the class's own folder is not free, the first numbered
+   * sibling (`<home>-2`, …) that is. Not free: another activity holds it, or nothing remembers it and it
+   * holds work (left from an earlier class). Nothing is taken over, moved or deleted. A folder of this activity that is gone (renamed, moved) is still the answer:
    * `folderLost` then stops the start, instead of an empty folder in the place of the learner's work.
    * Undefined: the class's own folder, or not a class seat.
    */
@@ -348,8 +349,11 @@ export class ActivityConnections {
     if (!id) return undefined;
     const holders = (folder: string): unknown[] => this.bindingFiles(folder).map(f => JSON.parse(fs.readFileSync(f, 'utf8')).id);
     const mine = (folder: string) => { try { const held = holders(folder); return !!held.length && held.every(h => h === id); } catch { return false; } };
-    const [home, ...siblings] = freeFolderCandidates(p);
-    try { if (!home || !(holders(home).some(h => h !== id) || this.folderLost(p, home))) return undefined; } catch { return undefined; }
+    // More numbers than a free seat has: running out would put a learner into a folder with somebody's work.
+    const [home, ...siblings] = freeFolderCandidates(p, CLASS_FOLDER_COUNT);
+    const isFolder = (folder: string) => { try { return fs.statSync(folder).isDirectory(); } catch { return false; } };
+    const olderWork = (folder: string) => !holders(folder).length && isFolder(folder) && !holdsNoWork(folder, p);
+    try { if (!home || !(holders(home).some(h => h !== id) || this.folderLost(p, home) || olderWork(home) || (!holders(home).length && siblings.some(mine)))) return undefined; } catch { return undefined; }
     const saved: ActivityRecord[] = [];
     for (const ref of await this.raw.secrets.keys()) {
       try { const r = await this.read(ref); if (r?.id === id && mine(r.workspace)) saved.push(r); } catch { /* an unreadable record names no folder */ }
@@ -360,7 +364,7 @@ export class ActivityConnections {
     for (const folder of siblings) {
       if (danglingLink(folder)) continue;
       try {
-        if (!holders(folder).length && (!fs.existsSync(folder) || (fs.statSync(folder).isDirectory() && fs.readdirSync(folder).every(n => OS_FILES.has(n))))) return folder;
+        if (!holders(folder).length && (!fs.existsSync(folder) || (isFolder(folder) && holdsNoWork(folder, p)))) return folder;
       } catch { /* an unreadable candidate is skipped, never fatal */ }
     }
     return undefined;

@@ -22,6 +22,7 @@ import { ActivityConnectionError, ActivityConnections, activityConnections, cano
 import { fetchProfileResult } from './proxyClient';
 import { ClassroomHelpHost } from './classroomHelpHost';
 import { ClassroomOpsHost } from './classroomOpsHost';
+import { starterIndexHtml } from "./starterPage";
 import { prepareWorkspaceDirectory } from './workspacePreparation';
 import { applyStudioFolderTrustSwitch, createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, TRUST_SETTING, TRUST_STUDIO_FOLDERS_BY_DEFAULT, type StudioFolder } from './studioFolderTrust';
 import { recordSecurityQuestion } from './downloadQuestion';
@@ -38,8 +39,6 @@ import { accountLock } from "./accountLock";
 import { ChatPanelProvider } from "./chatPanelProvider";
 import {
   labelsForProfile,
-  appToneOf,
-  TONE_LABELS,
   extractCohortIdUnverified,
   coachKeyForCohort,
   coachRitualDoneKeyForCohort,
@@ -1305,45 +1304,6 @@ async function clearWorkspaceSwitchAttempt(context?: vscode.ExtensionContext): P
  * we would switch away from the folder we are already in, forever.
  */
 const canonicalizeFsPath = canonicalizeExistingPath;
-
-// Per-tone background for the throwaway starter index.html. The title/subtitle
-// come from the single source of truth (TONE_LABELS.aboutTitle/aboutSubtitle),
-// so game / search-webapp / website each get copy matching their chat panel.
-const STARTER_BG: Record<string, string> = {
-  game: "#1b1b2a",
-  search: "#0b1f2a",
-  site: "#0f172a",
-};
-
-/**
- * The placeholder index.html seeded into a fresh workspace. Uses the cohort's
- * tone (appToneOf) so a website cohort never sees a "🎮 게임" starter (#422).
- * It's a throwaway — the coach overwrites it on the first build.
- */
-function starterIndexHtml(profile?: ResolvedProfile | null): string {
-  const tone = appToneOf(profile ?? undefined);
-  const { aboutTitle, aboutSubtitle } = TONE_LABELS[tone];
-  const bg = STARTER_BG[tone] ?? STARTER_BG.game;
-  return `<!doctype html>
-<html lang="ko">
-<head>
-  <meta charset="utf-8" />
-  <title>${aboutTitle}</title>
-  <style>
-    body { margin:0; height:100vh; display:flex; align-items:center;
-           justify-content:center; background:${bg}; color:#fff;
-           font-family:-apple-system,sans-serif; text-align:center; }
-  </style>
-</head>
-<body>
-  <div>
-    <h1>${aboutTitle}</h1>
-    <p>${aboutSubtitle}</p>
-  </div>
-</body>
-</html>
-`;
-}
 
 /**
  * Resolve a profile's `workspace_root` to an absolute path. Expands a leading
