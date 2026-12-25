@@ -116,16 +116,29 @@ try {
     // A reader who scrolls up while an answer is written keeps the place; "최신 메시지" leads to the answer.
     const slow = await send('알람도 넣어 줘');
     // The message the learner reads, by its place on the screen: rows above it may still change their height.
-    const read = () => run(`(()=>{const m=document.querySelector('.hps-messages').getBoundingClientRect();window.read??=[...document.querySelectorAll('.hps-msg-body')].find(e=>e.getBoundingClientRect().bottom>m.top+8);return Math.round(window.read.getBoundingClientRect().top)})()`);
+    const read = () => run(`(()=>{const m=document.querySelector('.hps-messages').getBoundingClientRect();window.read??=[...document.querySelectorAll('.hps-msg-body')].find(e=>e.getBoundingClientRect().bottom>m.top+8);return window.read.isConnected?Math.round(window.read.getBoundingClientRect().top):'the row is gone'})()`);
+    // What the reader reads may settle by two small steps when the answer ends, never jump (hundreds of px): in a narrow window the hint in the
+    // message box goes from two lines to one (24px), and an older answer at the upper edge gets its row of buttons back (24px, 28px in CI).
+    const stays = (before, now, what) => assert.ok(Math.abs(now - before) <= 60, `${w}x${h}: ${what}: ${before} -> ${now}`);
     await host({ type: 'streamStart', streamId: 'slow', messageId: 'slow', userMessageId: slow.userMessageId }); await wait(500);
     const m = await run(`(()=>{const m=document.querySelector('.hps-messages').getBoundingClientRect(),f=document.querySelector('.hps-input-area').getBoundingClientRect();return {x:m.left+m.width/2,y:(m.top+Math.min(m.bottom,f.top))/2}})()`);
     await browser.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...m, deltaX: 0, deltaY: -260 }); await wait(400);
-    const place = await read();
+    await run(`delete window.read;0`); const place = await read(); // a new row in every window: the page object outlives the page
+    assert.equal(typeof place, 'number', `${w}x${h}: a row that is on the page is read`);
     await host({ type: 'streamChunk', streamId: 'slow', delta: answer }); await host({ type: 'streamEnd', streamId: 'slow' }); await wait(700);
-    assert.equal(await read(), place, `${w}x${h}: a reader who scrolled up is not pulled away by the answer`);
+    stays(place, await read(), 'a reader who scrolled up is not pulled away by the answer');
     await press('.hps-catchup button'); await wait(200);
     const back = (await look()).answer;
     assert.ok(back.seen >= Math.min(back.h, floor) - 1 && !(await run(`!!document.querySelector('.hps-catchup')`)), `${w}x${h}: the way to the newest answer: ${JSON.stringify(back)}`);
+    // The same with one turn of the wheel while the answer grows line by line, as in the app: no moment with an unchanged height.
+    const grown = await send('더 길게 말해 줘');
+    await host({ type: 'streamStart', streamId: 'grown', messageId: 'grown', userMessageId: grown.userMessageId }); await wait(300);
+    await run(`window.grow=setInterval(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'streamChunk',streamId:'grown',delta:'한 줄이 더 왔어요.\\n\\n'}})),16);0`); await wait(900);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseWheel', ...m, deltaX: 0, deltaY: -260 }); await wait(500);
+    await run(`clearInterval(window.grow);delete window.read;0`); const midway = await read(); assert.equal(typeof midway, 'number', `${w}x${h}: a row that is on the page is read`);
+    await host({ type: 'streamEnd', streamId: 'grown' }); await wait(700);
+    stays(midway, await read(), 'one turn of the wheel while the answer grows: the place is kept when it ends');
+    await press('.hps-catchup button'); await wait(200);
     // The same for the guidance above the conversation, read while the answer comes.
     await press('.hps-conversation-support > summary');
     const guided = await send('색도 바꿔 줘');
