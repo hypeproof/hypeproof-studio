@@ -779,7 +779,8 @@ export function scheduleUpdateChecks(deps: SchedulerDeps): vscode.Disposable {
       // version where new builds come from instead of failing silently
       // (REQ-I14). Transient failures stay silent (REQ-I11), and so does a
       // rate-limited anonymous public check (D19): the next 24h check retries.
-      if (!disposed && isUpdateAccessError(error)) await noticeHomepageUpdateOnce(deps);
+      // In a class it waits: the popup lay over the line a child was writing in. The version is not marked as told.
+      if (!disposed && isUpdateAccessError(error)) { if (deps.classHeld?.() !== true) await noticeHomepageUpdateOnce(deps); }
       else if (!disposed && !retry && !isUpdateDeferredError(error) && retries < MAX_RETRIES_PER_CYCLE) {
         retries++;
         retry = setTimeout(() => { retry = null; void run(); }, RETRY_AFTER_FAILURE_MS);

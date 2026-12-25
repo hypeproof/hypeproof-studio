@@ -139,6 +139,9 @@ export function promptIdFor(messages: readonly ChatMessage[], messageId: string)
   return undefined;
 }
 
+/** A Studio message that asks something (ends with ? or ？ once trailing whitespace is trimmed). */
+export const endsWithQuestion = (text: string): boolean => /[?？]$/.test(text.trimEnd());
+
 /**
  * The assistant lines that offer a verdict: the LAST answer bubble of each finished turn (a turn
  * with tool lines splits its answer into several bubbles; the learner judges the answer once), with

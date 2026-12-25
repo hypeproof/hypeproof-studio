@@ -37,10 +37,8 @@ const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u;
 const UNSAFE_PATH = /[\\:]/;
 
 // --- credential shapes ----------------------------------------------------------------------------
-// Owner decision (fix 2): scan broadly and fail closed. Every file is searched, binaries included, and a
-// match leaves the whole file out (listed in the notice). False positives are accepted; they are listed,
-// never dropped silently. Raw shapes are replaced whole in the transcript.
-const RAW_CREDENTIALS: readonly RegExp[] = [
+/** Keys of known services and private key blocks: known by their own form, whatever the text around them says. */
+const SERVICE_KEYS: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
   /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
   /\bsk-(?:proj-|svcacct-|admin-|live-|test-)?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{16,}/g,
@@ -51,6 +49,12 @@ const RAW_CREDENTIALS: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,
   // Studio's own token shapes (hps_…, hpa_…): a digit is required so identifiers like hps_request_id stay.
   /\bhp[a-z]_(?=[A-Za-z0-9_]*\d)[A-Za-z0-9_]{12,}/g,
+];
+// Owner decision (fix 2): scan broadly and fail closed. Every file is searched, binaries included, and a
+// match leaves the whole file out (listed in the notice). False positives are accepted; they are listed,
+// never dropped silently. Raw shapes are replaced whole in the transcript.
+const RAW_CREDENTIALS: readonly RegExp[] = [
+  ...SERVICE_KEYS,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   // URL userinfo: scheme://user:password@host.
   /\b[A-Za-z][A-Za-z0-9+.-]{1,20}:\/\/[^\s/:@"'<>]+:[^\s/@"'<>]+@/g,
@@ -208,6 +212,19 @@ export function carriesCredential(bytes: Buffer, secrets: readonly string[]): bo
   if (secretNeedles(secrets).some(needle => bytes.includes(needle))) return true;
   const known = knownPatterns(secrets);
   return textViews(bytes).some(view => viewHasKnown(view, known) || matchesShape(view));
+}
+
+/**
+ * True when the bytes carry a known secret or a key by its own form; a name like `const KEY = 'my-game'` is none.
+ * For the page a learner takes home as one file (pageFile.ts): there the wide rule above would keep back every third
+ * game that saves its score. The export of the whole folder keeps the wide rule.
+ */
+export function carriesServiceKey(bytes: Buffer, secrets: readonly string[]): boolean {
+  if (secretNeedles(secrets).some(needle => bytes.includes(needle))) return true;
+  const known = knownPatterns(secrets);
+  // `sk-folding-cube-item-2` and `hpx_bar_player_2` are names a page gives itself: joined words without a capital letter.
+  const words = (hit: string) => /^(?:sk-.*-|hp[a-z]_.*_)/.test(hit) && !/[A-Z]/.test(hit);
+  return textViews(bytes).some(view => viewHasKnown(view, known) || SERVICE_KEYS.some(re => (view.match(re) ?? []).some(hit => !words(hit))));
 }
 
 /** A file or folder name that carries a known secret or a credential shape. */

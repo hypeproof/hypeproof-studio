@@ -646,10 +646,11 @@ private struct SharedCacheFile: Codable {
     /// A pending save belongs to its captured conversation, independent of screen lifetime.
     @discardableResult func refreshInlineQuestion(forEntry: Bool = false) async -> Bool {
         guard signedIn, !loggingOut, !questionReading, let saver = questionSaver, let current = account, let conversation = selected else {
-            return inlineQuestion != nil
+            return visibleInlineQuestion != nil
         }
         // A card that is open, saving or showing its error is not replaced by a read.
-        if saver.view.saving || (saver.view.draft != nil && !saver.recovering) { return true }
+        // It answers "shown here" only when it belongs to the conversation on screen.
+        if saver.view.saving || (saver.view.draft != nil && !saver.recovering) { return saver.draft(in: conversation) != nil }
         let scope = epoch
         let entryGeneration = forEntry ? questions.controller?.entryReadGeneration : nil
         questionReading = true; defer { questionReading = false }
@@ -658,7 +659,7 @@ private struct SharedCacheFile: Codable {
             let remote = try await teamService.accountQuestion(token)
             guard epoch == scope, account?.accountID == current.accountID, !loggingOut, questionSaver === saver else { return false }
             saver.reconcile(offered: remote)
-            if saver.view.draft != nil { return true }
+            if saver.view.draft != nil { return saver.draft(in: conversation) != nil }
             guard let card = remote, card.kind == "qe:question" else {
                 if let entryGeneration {
                     questions.controller?.useEntryRead(remote, for: .init(accountID: current.accountID, sessionID: current.tokens.session_id), generation: entryGeneration)
@@ -672,9 +673,19 @@ private struct SharedCacheFile: Codable {
             _ = try? await teamService.accountQuestionAction(card.key, action: "shown", body: ["surface": "mobile"], token: token)
             return true
         } catch {
-            return inlineQuestion != nil
+            return visibleInlineQuestion != nil
         }
     }
+#if DEBUG
+    /// Journey fixture only: a card that is already open in another conversation.
+    func arriveQuestionElsewhere() {
+        let object: [String: Any] = ["schema": "hps-card/1", "key": "q-elsewhere", "kind": "qe:question", "attempt": 1, "prompt": "다른 대화의 질문이에요.",
+            "select": "pick", "segments": [], "choices": [["id": "small", "label": "작게 해 보기"]], "actions": [], "skip": "이번에는 넘기기"]
+        guard let saver = questionSaver, let data = try? JSONSerialization.data(withJSONObject: object),
+              let card = try? JSONDecoder().decode(AccountQuestion.self, from: data) else { return }
+        saver.arrive(card, conversation: "another-conversation", anchor: "")
+    }
+#endif
     // Notification routing reads its own destination: a card that is not qe:question stays in the existing sheet.
     func inlineQuestionNotification() async -> Bool {
         guard let current = account, signedIn, !loggingOut else { return false }

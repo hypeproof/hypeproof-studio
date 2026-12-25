@@ -110,6 +110,64 @@ final class VoiceTurnTests: XCTestCase {
         XCTAssertFalse(session.advance(token, from: [.authorizing], to: .listening))
         XCTAssertEqual(session.phase, .ready)
     }
+    func test_tc_0758_reading_ends_idle_without_capture_after_finish_stop_background_and_conversation_change() {
+        let voices = ["ko-KR", "en-US"]
+        for event in [ReadAloud.Event.finished, .stopPressed, .background, .conversationChanged] {
+            var reading = ReadAloud()
+            XCTAssertTrue(reading.start(answers: ["A"], selected: 0, voiceLanguages: voices))
+            XCTAssertEqual(reading.state, .reading)
+            XCTAssertEqual(reading.notice, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
+            XCTAssertFalse(reading.listens)
+            reading.handle(event)
+            XCTAssertEqual(reading.state, .idle, "\(event) must end the reading")
+            XCTAssertNil(reading.notice)
+            XCTAssertFalse(reading.listens, "\(event) must not start capture")
+            // The turn that carries the reading never listens, never continues, and a late completion is refused.
+            var turn = VoiceTurn()
+            let token = turn.startReading(projectID: "one")
+            XCTAssertFalse(turn.listens)
+            XCTAssertFalse(turn.continuesAfterReply)
+            XCTAssertFalse(turn.advance(token, from: [.authorizing, .listening, .finalizing], to: .listening))
+            XCTAssertTrue(turn.advance(token, from: [.waiting], to: .speaking))
+            if event == .finished {
+                XCTAssertTrue(turn.advance(token, from: [.speaking], to: .ready))
+            } else {
+                turn.stop()
+                XCTAssertEqual(turn.phase, .idle)
+                XCTAssertFalse(turn.advance(token, from: [.speaking], to: .ready), "A late completion changes nothing.")
+                XCTAssertEqual(turn.phase, .idle)
+            }
+        }
+        var talking = VoiceTurn()
+        talking.start(projectID: "one", mode: .conversation)
+        XCTAssertTrue(talking.listens)
+        XCTAssertTrue(talking.continuesAfterReply)
+        var turn = VoiceTurn()
+        let first = turn.startReading(projectID: "one")
+        let second = turn.startReading(projectID: "two")
+        XCTAssertFalse(turn.advance(first, from: [.waiting], to: .speaking), "The earlier conversation's reading is refused.")
+        XCTAssertTrue(turn.advance(second, from: [.waiting], to: .speaking))
+    }
+    func test_tc_0759_reading_without_a_korean_voice_stays_idle_and_says_why() {
+        var reading = ReadAloud()
+        let draft = "내일 숙제"
+        XCTAssertFalse(reading.start(answers: ["A"], selected: 0, voiceLanguages: ["en-US"]))
+        XCTAssertEqual(reading.state, .idle)
+        XCTAssertEqual(reading.notice, "한국어 읽기 음성을 사용할 수 없어요. 답변을 화면에서 확인해 주세요.")
+        XCTAssertNil(reading.utterance)
+        XCTAssertFalse(reading.listens)
+        XCTAssertEqual(draft, "내일 숙제")
+    }
+    func test_tc_0760_reading_one_answer_speaks_only_its_text() {
+        var reading = ReadAloud()
+        let draft = "내일 숙제"
+        XCTAssertTrue(reading.start(answers: ["A 답변", "B 답변"], selected: 1, voiceLanguages: ["ko-KR"]))
+        XCTAssertEqual(reading.utterance, "B 답변")
+        XCTAssertFalse(reading.start(answers: ["A 답변"], selected: 3, voiceLanguages: ["ko-KR"]), "A missing answer reads nothing.")
+        XCTAssertNil(reading.utterance)
+        XCTAssertEqual(reading.state, .idle)
+        XCTAssertEqual(draft, "내일 숙제")
+    }
     func testVoiceTimelineKeepsOnlyBoundedEnumEventsAndRelativeMonotonicTimes() {
         var timeline = VoiceTimeline()
         timeline.record(.playbackFinished, phase: .speaking, now: 10_000)

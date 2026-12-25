@@ -14,6 +14,7 @@ import { TaskWorkspaceStore } from '../src/taskWorkspaceStore';
 let App: any;
 const posted: any[] = [];
 (globalThis.window as any).acquireVsCodeApi = () => ({ postMessage: (m: any) => posted.push(m), getState() {}, setState() {} });
+import { coachDegradedNotice, degradedLineId } from '../src/coachIdentity';
 import { shellPresentation } from '../src/shellPresentation';
 import { THEMES, KIND_CLASS } from './lib/vscode-default-themes.mjs';
 import { findChromium, launch } from './lib/headless-chromium.mjs';
@@ -451,6 +452,26 @@ async function test_tc_1173_live_single_shell_step_is_collapsed_and_updates_in_p
   }
 }
 
+// The missing-tool notice (REQ-M30) is a plain line: the turn went on without the tool, so nothing in it failed.
+async function test_missing_tool_notice_is_a_plain_line_and_no_failed_step() {
+  const notice = coachDegradedNotice('HypeProof', 'classroom');
+  const line = (extra: Record<string, unknown>) => ({ id: degradedLineId('s1'), role: 'tool', content: '', createdAt: 2, tool: { icon: '', label: notice, state: 'done', ...extra } });
+  const u1 = { id: 'u1', role: 'user', content: '만들어 줘', createdAt: 1 };
+  const alone = await mount([u1, line({}), say('a1', '만들었어요.', 9)]);
+  assert.equal(alone.host.querySelectorAll('details.hps-tool-group').length, 0, 'a turn with only the notice has no group of steps');
+  assert.deepEqual(alone.host.querySelectorAll('.hps-context-note').map((e: any) => e.textContent), [notice], 'one plain line with the whole text');
+  assert.equal(alone.host.querySelectorAll('.hps-tool-log-line').length, 0, 'no tool row and no mark');
+  assert.ok(!alone.host.textContent.includes('실패'), 'nothing says that something failed');
+  await act(async () => alone.root.unmount());
+  const steps = await mount([u1, line({}), step('s0', '파일 고치기 index.html', 3), say('a1', '고쳤어요.', 9)]);
+  assert.equal(steps.host.querySelector('.hps-tool-group-summary').textContent.trim(), '파일 1개 고침', 'the notice is not counted as a step');
+  assert.equal(steps.host.querySelectorAll('.hps-context-note').length, 1);
+  await act(async () => steps.root.unmount());
+  const failed = await mount([u1, line({}), step('s0', '파일 고치기 index.html', 3, { state: 'error' }), say('a1', '못 고쳤어요.', 9)]);
+  assert.equal(failed.host.querySelector('.hps-tool-group-summary').textContent.trim(), '파일 1개 고침 · 실패한 단계 있음', 'control: a step that did fail still says so');
+  await act(async () => failed.root.unmount());
+}
+
 async function main() {
   ({ App } = await import('../webview-ui/src/App'));
   for (const test of [
@@ -462,6 +483,7 @@ async function main() {
     test_tc_0678_ten_step_turn_is_one_collapsed_group_with_one_copy,
     test_tc_0679_shell_step_shows_plain_line_before_command,
     test_tc_0681_copy_gives_the_original_command,
+    test_missing_tool_notice_is_a_plain_line_and_no_failed_step,
     test_tc_0816_group_and_command_copy_buttons_stay_visible_by_computed_style,
   ]) { const result = await test(); if (result !== false) console.log(`${test.name}: PASS`); }
 }

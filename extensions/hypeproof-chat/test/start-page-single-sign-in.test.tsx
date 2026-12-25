@@ -164,9 +164,16 @@ async function main(){
    if ((state as any).github) assert.equal(buttons('GitHub에서 이어하기').length,1,`${name}: GitHub 이어하기 is offered`);
    if ((state as any).questionCard?.status==='answered') assert.equal(buttons('다음 질문 보기').length,1,`${name}: 다음 질문 보기 is offered`);
    if ((state as any).update) assert(document.querySelector('.studio-update-install'),`${name}: the update offer is shown`);
+   if ((state as any).questionCard?.card) {
+    assert.deepEqual(primaries().map(label),['답하기'],`${name}: 답하기 is the only filled primary while the question card is shown`);
+    assert.equal(buttons('나의 질문').length,0,`${name}: no 나의 질문 button beside the question card`);
+    const link=buttons('하던 대화 이어가기'); assert.equal(link.length,1,`${name}: one 하던 대화 이어가기 link`);
+    assert(!link[0]!.classList.contains('studio-primary'),`${name}: the link is not primary`);
+   } else {
    const mine=buttons('나의 질문'); assert.equal(mine.length,1,`${name}: one 나의 질문`);
    assert(mine[0]!.classList.contains('studio-primary'),`${name}: 나의 질문 is the filled primary button`);
    assert.deepEqual(primaries().map(label),[label(mine[0]!)],`${name}: no other filled primary button on the start page`);
+   }
    const approval=document.querySelector('[data-testid="member-approval-entry"]');
    if ((state as any).memberApprovals) { assert(approval,`${name}: the approval request is shown`); assert(!approval!.classList.contains('studio-primary'),`${name}: it is not a primary button`); }
   }
@@ -203,6 +210,11 @@ async function main(){
   for (const [name,state] of [['signed in',signedIn],...signedInWithCardActions(signedIn),['refresh back to plain',signedIn]] as [string,any][]) {
    await update(state);
    assert(document.querySelector('.studio-course'),`${name}: the card shows the linked activity`);
+   if ((state as any).questionCard?.card) {
+    assert.deepEqual(primaries().map(label),['답하기'],`${name}: only 답하기 is filled primary while the question card is shown`);
+    assert.equal(buttons('나의 질문').length,0,`${name}: no 나의 질문 button`);
+    continue;
+   }
    const mine=buttons('나의 질문'); assert.equal(mine.length,1,`${name}: one 나의 질문`);
    assert.deepEqual(primaries(),[mine[0]],`${name}: only 나의 질문 is filled primary, saw ${primaries().map(label).join(' | ')}`);
   }
@@ -217,6 +229,72 @@ async function main(){
  }
  await test_sign_in_from_saved_activity_keeps_one_primary_through_late_updates();
  console.log('PASS signing in from a saved activity keeps 나의 질문 the one filled primary (Scenario review:35694:REQ-0988:1)');
+
+ const questionState=(text:any=null,actions:any[]=[{id:'go',label:'답하기',primary:true,needs_answer:false}])=>({...out,freeStart:undefined,account:{status:'signedIn',...member},questionCard:{status:'ready',binding:'b-q',busy:false,card:{key:'q.synthetic',prompt:'오늘 무엇을 바꿔 볼까요?',segments:[],choices:[],text,actions,skip:null,note:null,select:'tap'}}});
+ const typeInto=async(el:Element,value:string)=>act(async()=>{
+  const setter=Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype,'value')!.set!;
+  setter.call(el,value); el.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
+ });
+ const answerBox={label:'답',value:'',max:300,placeholder:'여기에 적어요'};
+
+ // TC-1236
+ async function test_tc_1236_question_card_shows_answer_as_only_primary(){
+  await update(questionState());
+  assert.deepEqual(primaries().map(label),['답하기'],'답하기 is the only primary');
+  assert.equal(buttons('나의 질문').length,0,'no 나의 질문 button');
+ }
+ await test_tc_1236_question_card_shows_answer_as_only_primary();
+ console.log('PASS question card: 답하기 is the only primary (TC-1236)');
+
+ // TC-1237
+ async function test_tc_1237_continue_link_is_not_primary_and_opens_reflection(){
+  await update(questionState());
+  const link=buttons('하던 대화 이어가기'); assert.equal(link.length,1,'one link');
+  assert(!link[0]!.classList.contains('studio-primary'),'not primary');
+  const before=posted.length; await act(async()=>(link[0] as HTMLButtonElement).click());
+  assert(posted.slice(before).some(m=>m.type==='openPersonalReflection'),'posts openPersonalReflection');
+ }
+ await test_tc_1237_continue_link_is_not_primary_and_opens_reflection();
+ console.log('PASS 하던 대화 이어가기 link opens the personal reflection (TC-1237)');
+
+ // TC-1238
+ async function test_tc_1238_my_question_is_only_primary_without_question_card(){
+  await update({...questionState(),questionCard:undefined}); await leaveAccountView();
+  assert.deepEqual(primaries().map(label),['나의 질문'],'나의 질문 is the only primary');
+  assert.equal(buttons('하던 대화 이어가기').length,0,'no continue link');
+ }
+ await test_tc_1238_my_question_is_only_primary_without_question_card();
+ console.log('PASS no question card: 나의 질문 is the only primary (TC-1238)');
+
+ // TC-1239
+ async function test_tc_1239_typed_answer_is_kept_or_confirmed_before_leaving(){
+  await leaveAccountView();
+  await update(questionState(answerBox,[{id:'go',label:'답하기',primary:true,needs_answer:true}]));
+  const box=()=>document.querySelector('[data-testid="account-question-card"] textarea') as HTMLTextAreaElement;
+  // An empty box asks nothing.
+  let before=posted.length; await act(async()=>(buttons('하던 대화 이어가기')[0] as HTMLButtonElement).click());
+  assert(posted.slice(before).some(m=>m.type==='openPersonalReflection'),'an empty answer leaves at once');
+  await leaveAccountView(); await update(questionState(answerBox,[{id:'go',label:'답하기',primary:true,needs_answer:true}]));
+  await typeInto(box(),'발표가 걱정돼요');
+  assert.equal(box().value,'발표가 걱정돼요');
+  before=posted.length; await act(async()=>(buttons('하던 대화 이어가기')[0] as HTMLButtonElement).click());
+  assert(!posted.slice(before).some(m=>m.type==='openPersonalReflection'),'nothing opens before the person confirms');
+  assert.equal(box().value,'발표가 걱정돼요','the typed text stays');
+  assert.equal(buttons('이동하기').length,1,'a confirmation step is shown');
+  assert.deepEqual(primaries().map(label),['답하기'],'the confirmation adds no primary');
+  // Cancel: stays, nothing posted.
+  await act(async()=>(buttons('계속 쓰기')[0] as HTMLButtonElement).click());
+  assert(!posted.slice(before).some(m=>m.type==='openPersonalReflection'),'cancel sends nothing');
+  assert.equal(box().value,'발표가 걱정돼요','the text stays after cancel');
+  assert.equal(buttons('이동하기').length,0,'the confirmation is closed');
+  // Confirm.
+  await act(async()=>(buttons('하던 대화 이어가기')[0] as HTMLButtonElement).click());
+  await act(async()=>(buttons('이동하기')[0] as HTMLButtonElement).click());
+  assert(posted.slice(before).some(m=>m.type==='openPersonalReflection'),'after confirming it opens');
+  await leaveAccountView();
+ }
+ await test_tc_1239_typed_answer_is_kept_or_confirmed_before_leaving();
+ console.log('PASS typed answer is not dropped silently (TC-1239)');
 
  // TC-1024
  async function test_tc_1024_help_text_is_at_least_13px_with_start_css(){
@@ -234,6 +312,18 @@ async function main(){
  }
  await test_tc_1024_help_text_is_at_least_13px_with_start_css();
  console.log('PASS start.css helper text is at least 13px (TC-1024)');
+
+ // REQ-STUDIO-CLASS-SHARED-COMPUTER — the folder of a left class seat is still open: only the same button, no way in.
+ for (const account of [{status:'signedOut'},{status:'signedIn',...member}]) {
+  await update({...out,account,leaving:true,activities:[{ref:'r',id:'i',name:'Saved',kind:'classroom',workspace:'/tmp/saved'}]});
+  const main=[...document.querySelectorAll('.studio-main button')].map(label);
+  assert.deepEqual(main.filter(t=>t!=='강사 모드 열기'),['연결 해제']);
+  assert.equal(document.querySelectorAll('#course-code').length,0);
+  assert.equal((buttons('작업 폴더 열기')[0] as HTMLButtonElement).disabled,true);
+  const before=posted.length; await act(async()=>(buttons('연결 해제')[0] as HTMLButtonElement).click());
+  assert.deepEqual(posted.slice(before),[{type:'disconnectCourse'}]);
+ }
+ console.log('PASS a class folder that is still open offers only 연결 해제');
 
  await act(async()=>root.unmount()); dom.window.close();
 }

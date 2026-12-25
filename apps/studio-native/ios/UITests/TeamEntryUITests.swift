@@ -812,11 +812,18 @@ final class TeamEntryUITests: XCTestCase {
         let shot=XCTAttachment(screenshot:app.screenshot());shot.name="hidden-request-explicit-reopen";shot.lifetime = .keepAlways;add(shot)
     }
 
+    // TC-0778
     @MainActor func testRelatedCancelUnknownRecoveryOriginalAndUnlink() throws{
         let app=githubApp(["HP_TEAM_RELATED":"1","HP_TEAM_RELATED_UNKNOWN":"1"]),target="trq_"+String(repeating:"b",count:32)
         let entry=app.buttons["teamRelationsEntry"];githubReveal(app,entry);entry.tap()
         let choose=app.buttons["teamRelatedSelect-"+target];XCTAssertTrue(choose.waitForExistence(timeout:10));githubReveal(app,choose);choose.tap()
-        let reason=app.textViews["teamRelatedReason"];githubReveal(app,reason);reason.tap();reason.typeText("Same symptom, separate original")
+        let reason=app.textViews["teamRelatedReason"];githubReveal(app,reason);reason.tap();reason.typeText("Same symptom, separate origina")
+        // One typed character publishes the related state at most once (it rose by 31 for 31 characters plus extra renders before).
+        let publishedBefore=try relatedTrace(app).render?["pub.related"] ?? 0
+        reason.typeText("l")
+        let publishedAfter=try relatedTrace(app).render?["pub.related"]
+        XCTAssertNotNil(publishedAfter,"The related trace must carry pub.related.")
+        XCTAssertLessThanOrEqual((publishedAfter ?? Int.max)-publishedBefore, 1)
         let send=app.buttons["teamRelatedSend"];githubReveal(app,send);send.tap();app.alerts.buttons["취소"].tap()
         XCTAssertEqual(try relatedTrace(app).relationPosts, 0)
         githubReveal(app,send);send.tap();app.alerts.buttons["저장"].tap()

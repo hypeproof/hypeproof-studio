@@ -47,6 +47,26 @@ public class ConversationHistoryTest {
     // Counts menu() reaching dialog.show(), from QuestionActivity's "shown" observation.
     private final AtomicInteger menuShown=new AtomicInteger();
 
+    // Touches the "latest" button received and every scroll of the conversation, newest last.
+    // A failure then tells a press that never arrived from a jump that was undone.
+    private final ArrayDeque<String> timelineEvents=new ArrayDeque<>();
+    private synchronized void observeTimeline(String event){if(timelineEvents.size()>=64)timelineEvents.removeFirst();timelineEvents.addLast(SystemClock.uptimeMillis()+" "+event);}
+    private synchronized JSONArray timelineEvidence(){return new JSONArray(new ArrayList<>(timelineEvents));}
+    private void watchTimeline(){
+        app.onActivity(a->{
+            View latest=(View)UiSync.field(a,"latest"),timeline=(View)UiSync.field(a,"timeline");
+            latest.setOnTouchListener((v,event)->{observeTimeline("latest touch "+MotionEvent.actionToString(event.getActionMasked())+" pressed="+v.isPressed());return false;});
+            timeline.setOnScrollChangeListener((v,x,y,oldX,oldY)->observeTimeline("scroll "+oldY+" to "+y));
+        });
+    }
+    private static JSONObject timelineState(QuestionActivity activity)throws JSONException{
+        android.widget.ScrollView timeline=(android.widget.ScrollView)UiSync.field(activity,"timeline");View latest=(View)UiSync.field(activity,"latest");
+        return new JSONObject().put("scroll_y",timeline.getScrollY()).put("content_height",timeline.getChildAt(0).getHeight()).put("height",timeline.getHeight())
+            .put("following",UiSync.field(timeline,"following")).put("pending",String.valueOf(UiSync.field(timeline,"pending")!=null))
+            .put("layout_requested",timeline.isLayoutRequested()).put("parent_layout_requested",timeline.getParent().isLayoutRequested())
+            .put("latest_visibility",latest.getVisibility()).put("latest_pressed",latest.isPressed());
+    }
+
     private synchronized void observeRefresh(String phase,JSONObject details) {
         if(refreshObservations.length()>=128)return;
         try {refreshObservations.put(new JSONObject().put("phase",phase).put("test_phase",refreshPhase)
@@ -81,7 +101,8 @@ public class ConversationHistoryTest {
                     state.put("activity",activity.getClass().getName()).put("activity_destroyed",activity.isDestroyed())
                         .put("activity_finishing",activity.isFinishing()).put("window_focus",activity.hasWindowFocus())
                         .put("decor_visible",activity.getWindow().getDecorView().getVisibility())
-                        .put("ime",imeState(activity)).put("ime_observations",imeObservations);
+                        .put("ime",imeState(activity)).put("ime_observations",imeObservations)
+                        .put("timeline",timelineState(activity)).put("timeline_events",timelineEvidence());
                 }catch(Exception problem){throw new RuntimeException(problem);}});
             }catch(Throwable problem){state.put("activity_observation_error",problem.getClass().getName());}
             writeFailureJson("failure.json",state);
@@ -175,7 +196,7 @@ public class ConversationHistoryTest {
             if(context!=null)Espresso.setFailureHandler(new DefaultFailureHandler(context));
         }
     }
-    private void launch()throws Exception{app=ActivityScenario.launch(QuestionActivity.class);ready();}
+    private void launch()throws Exception{app=ActivityScenario.launch(QuestionActivity.class);ready();watchTimeline();}
     private void ready()throws Exception{
         for(int i=0;i<100;i++){AtomicBoolean busy=new AtomicBoolean();app.onActivity(a->{try{var field=QuestionActivity.class.getDeclaredField("model");field.setAccessible(true);busy.set(((ReflectionModel)field.get(a)).busy);}catch(Exception e){throw new AssertionError(e);}});if(!busy.get()){InstrumentationRegistry.getInstrumentation().waitForIdleSync();return;}Thread.sleep(50);}throw new AssertionError("response did not settle");
     }
@@ -458,6 +479,29 @@ public class ConversationHistoryTest {
             assertTrue("key moves earlier immediately",scroll.getScrollY()<before);moved.set(readingIn(a.getWindow().getDecorView()));
         }catch(Exception e){throw new AssertionError(e);}});
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();assertReading(moved.get());onView(withText("최신 메시지")).check(matches(isCompletelyDisplayed()));assertEquals(0,posts.get());screenshot("android-history-keyboard-scroll");
+    }
+    @Test public void latestPressDuringAGlideStaysAtTheLatestMessage()throws Exception{
+        launch();onView(withText(words(79))).check(matches(isDisplayed()));
+        CountDownLatch pressed=new CountDownLatch(1);AtomicReference<String> glide=new AtomicReference<>("");
+        app.onActivity(a->{
+            android.widget.ScrollView timeline=(android.widget.ScrollView)UiSync.field(a,"timeline");View latest=(View)UiSync.field(a,"latest");
+            timeline.fling(-(int)(6000*a.getResources().getDisplayMetrics().density));
+            // Press between two frames of the glide, once it moved in two frames in a row.
+            timeline.postOnAnimation(new Runnable(){
+                private int last=timeline.getScrollY(),moves,frames;
+                @Override public void run(){
+                    int y=timeline.getScrollY();moves=y<last?moves+1:0;last=y;
+                    if(moves>=2&&latest.isShown()){glide.set("moving");latest.performClick();pressed.countDown();}
+                    else if(++frames<240)timeline.postOnAnimation(this);
+                    else pressed.countDown();
+                }
+            });
+        });
+        try{
+            assertTrue("the glide was watched to its press",pressed.await(20,TimeUnit.SECONDS));assertEquals("pressed while the conversation still glides","moving",glide.get());
+            awaitScrollSettled();onView(withText(words(79))).check(matches(isDisplayed()));onView(withText("최신 메시지")).check(matches(withEffectiveVisibility(Visibility.GONE)));
+        }catch(Throwable failure){captureFailure(failure);ConversationHistoryTest.<Exception>rethrowOriginal(failure);}
+        assertEquals(0,posts.get());
     }
     @Test public void latestActionAndDraftStayUsableAboveKeyboard()throws Exception{
         if(InstrumentationRegistry.getArguments().getString("largeDark", "false").equals("true")){assertTrue(context.getResources().getConfiguration().fontScale>=1.9f);assertEquals(android.content.res.Configuration.UI_MODE_NIGHT_YES,context.getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK);}

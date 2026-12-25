@@ -74,6 +74,26 @@ export async function removeProfile(profile, original, remove = rmSync) {
   }
 }
 
+// What outlives this Node process: a shell that waits on a pipe. The pipe closes however Node ends, also after a thrown error,
+// process.exit or SIGKILL. Then the browser ends and its profile goes, if the normal close has not done both already. The process
+// is ours only while its command line names this private profile; a number alone can belong to somebody else by then.
+const KEEPER = `cat >/dev/null
+ours() { ps -ww -o args= -p "$1" 2>/dev/null | grep -qF -- "--user-data-dir=$2/"; }
+if ours "$1" "$2"; then kill "$1"; fi
+n=0; while ours "$1" "$2" && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+if ours "$1" "$2"; then kill -9 "$1"; sleep 0.2; fi
+n=0; until rm -rf "$2" 2>/dev/null || [ $n -ge 8 ]; do sleep 0.2; n=$((n+1)); done`;
+
+export function keep(child, profile) {
+  if (!child.pid || process.platform === 'win32') return;
+  // Its own session: a runner that kills the whole group of the smoke leaves the keeper, which ends by itself right after.
+  const keeper = spawn('/bin/sh', ['-c', KEEPER, 'hp-headless-keeper', String(child.pid), profile], { stdio: ['pipe', 'ignore', 'ignore'], detached: true });
+  keeper.on('error', () => { /* no shell: only the normal close is left */ });
+  keeper.stdin.on('error', () => { /* gone */ });
+  keeper.unref();
+  return keeper;
+}
+
 async function sourceSession(bin, flags) {
   // The browser's singleton socket goes under TMPDIR. Keep it private and
   // short enough for the Linux Unix-domain socket path.
@@ -81,16 +101,18 @@ async function sourceSession(bin, flags) {
   const profile = mkdtempSync(join(root, 'hp-headless-'));
   const data = join(profile, 'data');
   const original = lstatSync(profile, { bigint: true });
-  let child;
+  let child, keeper;
   async function close() {
     if (child) await stopHeadless(child);
     await removeProfile(profile, original);
+    keeper?.stdin.end();
   }
   try {
     mkdirSync(data);
     child = spawn(bin, [...flags, '--user-data-dir=' + data, 'about:blank'], {
       stdio: 'ignore', env: { ...process.env, TMPDIR: profile },
     });
+    keeper = keep(child, profile);
     await once(child, 'spawn');
     for (let i = 0; i < 300; i++) {
       await new Promise(resolve => setTimeout(resolve, 100));
