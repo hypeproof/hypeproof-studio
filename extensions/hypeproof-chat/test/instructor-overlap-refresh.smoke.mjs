@@ -101,38 +101,68 @@ const refreshInput = (seatGen) => ({ token: undefined, issuerToken: ISSUER, prof
 let passed = 0;
 async function t(name, fn) { reset(); await fn(); passed++; console.log(`ok   ${name}`); }
 
-// Two overlapping refreshes, the whoami body held open; `order` is the order in which they finish.
+// Two overlapping refreshes, each with its own whoami body held open; `order` is the order in which they finish.
+// A asks first and its body is held; B starts in that gap (after A stored the positive verdict, before A stored the
+// token) and asks its own whoami, whose body is held too. Then the bodies are released ONE AT A TIME: the first
+// refresh in `order` gets its body and runs to its end (including its closing reset()) while the other one is still
+// waiting for its body; only then is the second body released.
 async function overlap(order) {
   const h = seat();
   h.instructorSeatGen = 2;
-  const a = h.refreshInstructorSeat(refreshInput(1));
-  await until(() => whoami.held.length >= 1, 'refresh A whoami');
-  const b = h.refreshInstructorSeat(refreshInput(2));
-  await tick(30);
-  // Release every held body, then let the refreshes finish in the requested order.
-  const done = { A: a, B: b };
+  const mgr = h._instructorMode;
+  const resets = [];
+  const realReset = mgr.reset.bind(mgr);
+  mgr.reset = () => { resets.push(whoami.held.filter(w => !w.released).map(w => w.who)); realReset(); };
   const results = {};
-  const finish = (k) => done[k].then(r => { results[k] = r; });
-  const first = order[0];
-  // The held bodies are released together; the first refresh in `order` is awaited first.
-  for (const w of whoami.held) w.release();
-  await finish(first);
-  await finish(order[1]);
-  return { h, results };
+  const settled = {};
+  const a = h.refreshInstructorSeat(refreshInput(1)).then(r => { results.A = r; settled.A = true; });
+  await until(() => whoami.held.length === 1, 'refresh A whoami');
+  whoami.held[0].who = 'A';
+  const b = h.refreshInstructorSeat(refreshInput(2)).then(r => { results.B = r; settled.B = true; });
+  await until(() => whoami.held.length === 2, 'refresh B whoami');
+  whoami.held[1].who = 'B';
+  const done = { A: a, B: b };
+  const body = { A: whoami.held[0], B: whoami.held[1] };
+  const [first, second] = order;
+  resets.length = 0; // only the resets after the first body is released count below
+  body[first].released = true;
+  body[first].release();
+  await done[first];
+  // The first refresh has finished, and its closing reset() ran while the other refresh still waited for its body.
+  assert.equal(settled[second], undefined, `refresh ${second} must still be waiting for its whoami body`);
+  assert.ok(resets.some(waiting => waiting.includes(second)), `refresh ${first} reset the shared manager while ${second} waited for its body`);
+  assert.equal(mgr.isInstructor, null, `the shared manager is empty after ${first} finished`);
+  body[second].released = true;
+  body[second].release();
+  await done[second];
+  return { h, results, finished: [first, second] };
 }
 
-for (const [id, order] of [['tc_1315', ['A', 'B']], ['tc_1316', ['B', 'A']]]) {
-  // TC-1315 TC-1316
-  await t(`test_${id}_overlapping_refreshes_both_decide_instructor_${order.join('')}`, async () => {
-    const { h, results } = await overlap(order);
-    for (const k of ['A', 'B']) {
-      assert.equal(results[k].panelMode, 'instructor', `refresh ${k} panel mode`);
-      assert.equal(results[k].instructorSeat, true, `refresh ${k} decided a learner`);
-    }
-    assert.equal(h.instructorSeat, true, 'the window seat is the instructor');
-    assert.equal(h.whoamiRecord.read(), 'ok', 'the newest whoami record is ok');
-  });
+function bothInstructor({ h, results }) {
+  for (const k of ['A', 'B']) {
+    assert.equal(results[k].panelMode, 'instructor', `refresh ${k} panel mode`);
+    assert.equal(results[k].instructorSeat, true, `refresh ${k} decided a learner`);
+  }
+  assert.equal(h.instructorSeat, true, 'the window seat is the instructor');
+  assert.equal(h.whoamiRecord.read(), 'ok', 'the newest whoami record is ok');
 }
+
+// TC-1315
+await t('test_tc_1315_overlapping_refreshes_both_decide_instructor_when_a_finishes_first', async () => {
+  const run = await overlap(['A', 'B']);
+  assert.deepEqual(run.finished, ['A', 'B']);
+  bothInstructor(run);
+});
+
+// TC-1316
+// Scenario review:55704:TC-1316:1
+await t('test_tc_1316_overlapping_refreshes_both_decide_instructor_when_b_finishes_and_resets_before_a_body', async () => {
+  // B's body arrives first; B's refresh runs to its end and calls reset() while A still waits for its body.
+  // Only then does A's body arrive. Before the fix A came back empty and decided a learner.
+  const run = await overlap(['B', 'A']);
+  assert.deepEqual(run.finished, ['B', 'A']);
+  bothInstructor(run);
+});
 
 // TC-1317
 await t('test_tc_1317_check_waiting_for_body_still_says_instructor_when_reset_is_called', async () => {
