@@ -2,6 +2,7 @@ import { StoreClient } from "./skillStore";
 import * as vscode from "vscode";
 import { AccountError, accountProductionEnabled, ACCOUNT_DELETE_COPY, ACCOUNTS_ENABLED_DEFAULT, type AccountSession, type AccountPassBinding } from "./accountSession";
 import { ChatPanelProvider } from "./chatPanelProvider";
+import { CLEAR_COMPUTER_COMMAND, clearComputerOffered } from "./clearComputerHost";
 import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, folderLostMessage, folderMovedOnMessage, freeFolderCandidates, passTakesOver } from "./activityConnections";
 import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, validOffer } from "./trialCarryoverHelpers";
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
@@ -1072,7 +1073,12 @@ export class StartPage {
       tips: this.chat.lessonTipsState?.(),
       profileMinor: p ? isMinorProfile(p) : null,
       age: this.context.globalState?.get<unknown>(AGE_KEY),
+      clearComputer: await this.clearComputerOffered(),
     });
+  }
+  private async clearComputerOffered(): Promise<boolean> {
+    const connections = activityConnections(this.context);
+    try { return !!connections && await clearComputerOffered(this.context, connections.heldSecrets()); } catch { return false; }
   }
 
   private async openUnboundFolder(folder: vscode.Uri): Promise<void> {
@@ -1196,6 +1202,7 @@ export class StartPage {
     // CGP-SHELL-R-014 — the sheet's 내 작업 내보내기 row runs the shipped export (CGP-SHELL-R-028) through the same host
     // function as the chat settings entry, so the same guards apply (work folder, no running turn, one at a time).
     if (msg.type === "startExportMyWork") { await this.chat.exportMyWork?.(); return; }
+    if (msg.type === "startClearComputer") { await vscode.commands.executeCommand(CLEAR_COMPUTER_COMMAND); return; }
     if (msg.type === "startSetting") {
       const write = parseStartSettingWrite(msg);
       if (!write) return;

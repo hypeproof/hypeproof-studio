@@ -618,6 +618,13 @@ body.vscode-high-contrast .studio-connect { border-color: currentColor; }
   font-family:inherit;
   text-decoration:underline;
   cursor:pointer}
+/* REQ-STUDIO-CLEAR-CLASS-COMPUTER: for the teacher, set apart from the learner's rows. */
+.studio-start .studio-settings .studio-settings-teacher {
+  margin-top:var(--hp-space-5)}
+.studio-start .studio-settings .studio-settings-teacher h3 {
+  margin:0;
+  font-size:var(--hp-font-caption);
+  font-weight:var(--hp-weight-regular)}
 /* Account cards reuse the branded start surface and shared control roles.
  * Scope the card container to section: the older age question is a plain p. */
 section.studio-question { margin: var(--hp-space-5) 0; padding: var(--hp-space-5); border: var(--ds-c-studio-start-size-3) solid var(--hp-border-divider-default); border-radius: var(--hp-radius-16); background: var(--hp-bg-panel-default); font-size: var(--hp-font-body); }

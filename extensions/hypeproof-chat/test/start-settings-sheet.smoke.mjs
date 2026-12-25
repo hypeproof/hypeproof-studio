@@ -26,10 +26,10 @@ try {
   const cases = [];
   for (const dark of [true, false]) for (const width of [320, 800, 1420]) cases.push({ dark, width, forced: false });
   cases.push({ dark: true, width: 800, forced: true });
-  for (const { dark, width, forced } of cases) for (const seat of ['adult', 'minor']) {
+  for (const { dark, width, forced } of cases) for (const seat of ['adult', 'minor', 'class']) {
     const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
     await b.load(`<!doctype html><html data-surface="start" style="${vars}"><style>${css}</style><style>/* a classic 15px scrollbar, as on Linux CI: macOS overlay bars hid #3091 */html{overflow-y:scroll}::-webkit-scrollbar{width:15px}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>window.sent=[];window.acquireVsCodeApi=()=>({postMessage(m){window.sent.push(m)},getState(){},setState(){}});</script><script>${js}</script></body></html>`, { width, height: 900, dark, forcedColors: forced, appReady: 'start' });
-    const view = seat === 'adult' ? adultView : { ...adultView, advanced: false };
+    const view = seat === 'adult' ? adultView : { ...adultView, advanced: false, clearComputer: seat === 'class' };
     await b.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'startState',state:{checking:false,version:'1.0.0',settings:${JSON.stringify(view)}}}}))`);
     const label = `${width}px ${dark ? 'dark' : 'light'}${forced ? ' forced' : ''} ${seat}`;
     await until(b, `[...document.querySelectorAll('.studio-nav button')].some(x=>x.textContent==='설정')`, 'nav');
@@ -62,7 +62,7 @@ try {
     assert.equal(m.exportRows.length, 1, '내 작업 내보내기 is one action row for every seat: ' + L);
     assert.match(m.exportRows[0].desc ?? '', /ZIP/, 'the export row is described: ' + L);
     assert.ok(m.rows.length + m.exportRows.length <= 6, 'at most six setting rows: ' + L);
-    assert.equal(m.geo.length, m.rows.length + m.exportRows.length + m.advanced, 'every setting, the export action and 고급 설정 is a row: ' + L);
+    assert.equal(m.geo.length, m.rows.length + m.exportRows.length + m.advanced + (seat === 'class' ? 1 : 0), 'every setting, the export action, 고급 설정 and 이 컴퓨터 비우기 is a row: ' + L);
     for (const g of m.geo) {
       assert.ok(g.h >= 47.5 && g.h <= 48.5, `48px row ${g.t}: ` + L);
       assert.ok(g.inRow && g.sameLine, `row name and control on one line ${g.t}: ` + L);
@@ -93,6 +93,16 @@ try {
     await until(b, `!document.querySelector('dialog.studio-settings')`, '내 작업 내보내기 closes the sheet');
     await b.evaluate(`[...document.querySelectorAll('.studio-nav button')].find(x=>x.textContent==='설정').click()`);
     await until(b, `document.querySelector('dialog.studio-settings')?.open`, 'sheet reopens after export');
+    // REQ-STUDIO-CLEAR-CLASS-COMPUTER: last in the sheet, under its own heading, only where the host says so; one press asks the host.
+    const teacher = JSON.parse(await b.evaluate(`(()=>{const s=document.querySelector('.studio-settings-teacher');if(!s)return 'null';const x=s.querySelector('button'),all=[...document.querySelectorAll('dialog.studio-settings button')];return JSON.stringify({name:x.textContent,desc:document.getElementById(x.getAttribute('aria-describedby'))?.textContent,head:document.getElementById(s.getAttribute('aria-labelledby'))?.textContent,last:all.at(-1)===x,inRows:!!x.closest('fieldset')})})()`));
+    assert.deepEqual(teacher, seat === 'class' ? { name: '이 컴퓨터 비우기', desc: '수업이 끝난 뒤, 이 컴퓨터에 남은 글과 작품을 모두 지워요.', head: '수업 컴퓨터 · 선생님용', last: true, inRows: false } : null, 'the teacher section: ' + label);
+    if (teacher) {
+      await b.evaluate(`window.sent=[];document.querySelector('.studio-settings-teacher button').click()`);
+      assert.deepEqual(JSON.parse(await b.evaluate(`JSON.stringify(window.sent)`)), [{ type: 'startClearComputer' }], 'one message, no question in the sheet: ' + label);
+      await until(b, `!document.querySelector('dialog.studio-settings')`, '이 컴퓨터 비우기 closes the sheet');
+      await b.evaluate(`[...document.querySelectorAll('.studio-nav button')].find(x=>x.textContent==='설정').click()`);
+      await until(b, `document.querySelector('dialog.studio-settings')?.open`, 'sheet reopens');
+    }
     if (seat === 'adult') {
       await b.evaluate(`window.sent=[];[...document.querySelectorAll('dialog.studio-settings button')].find(x=>x.textContent==='고급 설정').click()`);
       assert.deepEqual(JSON.parse(await b.evaluate(`JSON.stringify(window.sent)`)), [{ type: 'openAdvancedSettings' }], label);

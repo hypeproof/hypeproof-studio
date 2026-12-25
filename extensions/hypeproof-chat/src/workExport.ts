@@ -513,11 +513,15 @@ export async function writeExclusive(directory: string, name: string, bytes: Buf
 
 const HTML_EXTENSION = /\.html?$/i;
 
+/** One file the zip leaves out. `name` is '' where the notice inside the zip does not show it either; `login`: it looks as if it carried one. */
+export interface LeftOutFile { name: string; login: boolean }
+
 export interface WorkExportResult {
   file: string;
   files: number;
   tasks: number;
   skipped: number;
+  leftOut: LeftOutFile[];
   htmlIncluded: number;
   htmlSkipped: number;
 }
@@ -543,6 +547,7 @@ export async function exportWork(input: { root: string; destination: string; sec
     files: collection.files.length,
     tasks: input.tasks.length,
     skipped: collection.skipped.length,
+    leftOut: collection.skipped.map(item => ({ name: item.reason === 'unsafe_name' || item.reason === 'secret_name' ? '' : item.path, login: item.reason === 'credential' })),
     htmlIncluded: collection.files.filter(({ name }) => HTML_EXTENSION.test(name)).length,
     htmlSkipped: collection.skipped.filter(item => !item.isDirectory && HTML_EXTENSION.test(item.path)).length,
   };

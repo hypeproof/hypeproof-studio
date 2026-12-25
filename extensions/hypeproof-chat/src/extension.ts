@@ -74,6 +74,7 @@ import {
   installStagedUpdate,
   autoUpdateEnabled,
   announceAutoUpdate,
+  startInsteadOfUpdate,
   scheduleIdleApply,
   windowPresence,
   dismissVersion,
@@ -94,7 +95,10 @@ import { isMinorProfile } from "./sdkCoachHelpers";
 import { LiveServer } from "./liveServer";
 import { canonicalizeExistingPath, decideWorkspaceSwitch, isSameLocation } from "./workspaceRouting";
 import { SessionSpool, resolveSpoolSessionsRoot, spoolIdentityFromToken } from "./sessionSpool";
-import { uploadAllPending, scanUploadableSessions } from "./spoolUploader";
+import { uploadAllPending, scanUploadableSessions, UPLOADED_MARKER } from "./spoolUploader";
+import { ACCOUNT_SEEN_KEY } from "./clearComputer";
+import { readClassSession } from "./proxyClient";
+import { CLEAR_COMPUTER_COMMAND, clearComputer, clearResultAtStart } from "./clearComputerHost";
 import type { ResolvedProfile } from "./protocol";
 import { changeFolderConsent } from "./folderConsentHost";
 import { FOLDER_CONSENT_COMMAND } from "./folderConsent.ts";
@@ -406,7 +410,11 @@ export async function activate(context: vscode.ExtensionContext) {
     createReturnUri: async state => (await vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://hypeproof.hypeproof-chat/account-return?state=${state}`))).toString(true),
     returned: async () => { await startPage.show(); },
     signedIn: async () => { await startPage.finishAccountSignIn(); },
-    changed: () => { startPage.accountChanged(); void onAccountChanged(); },
+    changed: () => {
+      // REQ-STUDIO-CLEAR-CLASS-COMPUTER: a computer where an account was signed in is never cleared by the class button.
+      if (accounts?.view().status === 'signedIn' && !context.globalState.get(ACCOUNT_SEEN_KEY)) void context.globalState.update(ACCOUNT_SEEN_KEY, true);
+      startPage.accountChanged(); void onAccountChanged();
+    },
     lock: accountLock(context.globalStorageUri.fsPath),
     freeCredential: (): Promise<string | undefined> => startPage.freeSignInCredential(),
     invalidated: async sessionId => {
@@ -609,6 +617,16 @@ export async function activate(context: vscode.ExtensionContext) {
   }
   let initialSurfaceReady: Promise<void> = Promise.resolve();
   context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.start", () => startPage.show()));
+  // REQ-STUDIO-CLEAR-CLASS-COMPUTER: internal (the settings sheet's button); it is not in the palette.
+  context.subscriptions.push(vscode.commands.registerCommand(CLEAR_COMPUTER_COMMAND, () => clearComputer(context, {
+    secrets: connections.heldSecrets(),
+    session: readClassSession,
+    activity: () => provider.quitGuardActivity(),
+    save: folder => provider.exportClassFolder(folder),
+    handoff: start => startInsteadOfUpdate(context, start),
+    sentMark: UPLOADED_MARKER,
+  })));
+  if (!isTestRun) void clearResultAtStart(context);
   // "프로젝트 변경": open the picked project's folder as this activity's workspace, the same way
   // the start page enters a folder (activity commit, then ensureWorkspace switches and reloads).
   provider.setProjectOpener(async (folder) => {

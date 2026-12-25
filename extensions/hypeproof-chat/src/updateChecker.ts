@@ -201,6 +201,28 @@ function stagedIsNewer(version: string): boolean {
   return isUpdateVersion(currentBundleVersion()) && compareVersions(version, currentBundleVersion()) > 0;
 }
 
+/** Removes the temporary folder of a download that will not be installed. */
+function removeUpdateDownload(script: string): void {
+  const dir = path.dirname(script);
+  if (path.dirname(dir) !== os.tmpdir() || !path.basename(dir).startsWith("hps-update-")) return;
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
+}
+
+/**
+ * REQ-STUDIO-CLEAR-CLASS-COMPUTER: start a program that needs Studio closed and no installer beside it. The waiting
+ * update is dropped only when the program really started; it is offered again at the next check.
+ */
+export async function startInsteadOfUpdate(context: vscode.ExtensionContext, start: () => Promise<number | undefined>): Promise<number | undefined | "busy"> {
+  const update = stagedUpdate(context);
+  let pid: number | undefined;
+  const result = await update.handoff(async () => {
+    pid = await start();
+    if (pid !== undefined) { const script = update.drop(); if (script) removeUpdateDownload(script); }
+    return pid;
+  });
+  return result === "busy" ? "busy" : pid;
+}
+
 export async function installStagedUpdate(context: vscode.ExtensionContext, allowed: () => boolean): Promise<boolean> {
   // REQ-STUDIO-MAS-DISTRIBUTION — the App Store updates a Mac App Store build; it never installs itself.
   if (masDistribution()) return false;
@@ -257,11 +279,7 @@ export function stageUpdateInBackground(info: UpdateInfo, context: vscode.Extens
     } else {
       await prepareWindowsUpdate(info, context, silent);
     }
-    const previousDir = previous ? path.dirname(previous) : null;
-    if (previousDir && path.dirname(previousDir) === os.tmpdir() && path.basename(previousDir).startsWith("hps-update-") &&
-        stagedUpdate(context).stagedScript() !== previous) {
-      try { fs.rmSync(previousDir, { recursive: true, force: true }); } catch { /* best effort */ }
-    }
+    if (previous && stagedUpdate(context).stagedScript() !== previous) removeUpdateDownload(previous);
     const notice: AutoUpdateNotice = { version: info.version, releaseUrl: info.releaseUrl };
     await context.globalState.update(AUTO_UPDATE_NOTICE_KEY, notice);
     return true;
