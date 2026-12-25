@@ -186,6 +186,19 @@ public struct AccountTokens: Codable, Sendable {
     public let expires_in: Double
     public let session_id: String
 }
+/// What the person hears when an account deletion did not end with the Service's confirmation.
+public enum AccountDeletionFailure {
+    /// Only a clear refusal proves that the account is still there. A lost answer, a server or gateway error, and a
+    /// sign-in the Service no longer knows can all come after the deletion.
+    public static func message(requestSent: Bool, error: Error) -> String {
+        if !requestSent || refused(error) { return "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요." }
+        return "계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요."
+    }
+    private static func refused(_ error: Error) -> Bool {
+        guard case SyncFailure.http(let status, _) = error else { return false }
+        return (400..<500).contains(status) && status != 401 && status != 408
+    }
+}
 public enum SyncFailure: Error, LocalizedError {
     case http(Int, String), invalidResponse
     public var errorDescription: String? {

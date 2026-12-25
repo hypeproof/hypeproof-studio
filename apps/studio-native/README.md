@@ -165,8 +165,10 @@ server sharing deletion and original desktop task deletion remain distinct.
 **Account deletion (App Store 5.1.1(v)).** Settings → **계정 삭제** asks once
 (**계정 영구 삭제**) and then calls the Service's `DELETE /v1/me` with
 `{"confirmation":"DELETE"}` and the account bearer. Only a `{"ok":true}` answer
-counts; on any failure the account and this device's copies stay and the person
-can retry. After success the app turns push off, removes the Keychain credential,
+counts; without it this device's copies stay and the person can retry. Only a
+clear refusal is called "the account is still there"; after a lost answer or a
+server error the app says that the end is unknown. The question before it names a
+conversation file that the app could not read, because its original goes too. After success the app turns push off, removes the Keychain credential,
 the Lab connection and this account's device cache, and returns to signed out.
 The Service erases the account, its conversations, consents and sessions.
 Test: `Tests/StudioCoreTests/AccountDeletionTests.swift`.
