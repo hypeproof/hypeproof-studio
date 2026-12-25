@@ -773,6 +773,7 @@
       "workbench.editor.showIcons": false,
       "workbench.editor.editorActionsLocation": "hidden",
       "workbench.tips.enabled": false,
+      "workbench.browser.dataStorage": "workspace",
       "files.exclude": {
         "**/.git": true,
         "**/.svn": true,
