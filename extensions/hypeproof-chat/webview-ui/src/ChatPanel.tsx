@@ -1282,8 +1282,11 @@ export function ChatPanel(props: Props) {
     panel.scrollTop = panelEnd.current;
   };
   // Outside the personal workspace: a reader who scrolled up stays there until the next own message or "최신 메시지".
-  // Up is a step back in a conversation of the same height; when its height changes the browser moves the place itself.
+  // Up is a step back by the reader's own hand (wheel, touch, scroll bar, key), also while an answer grows, or any step back in a
+  // conversation of the same height; when only its height changes the browser moves the place itself.
   const reader = useRef({ top: 0, height: 0, up: false });
+  const readerHand = useRef(-Infinity);
+  const onReaderHand = () => { readerHand.current = performance.now(); };
   const [readerUp, setReaderUp] = useState(false);
   const readerPlace = (up: boolean) => { reader.current = { top: scrollRef.current?.scrollTop ?? 0, height: scrollRef.current?.scrollHeight ?? 0, up }; };
   const readerAt = (up: boolean) => { readerPlace(up); setReaderUp(up); };
@@ -1292,7 +1295,7 @@ export function ChatPanel(props: Props) {
     const node = scrollRef.current;
     if (personalWorkspace || !node) return;
     const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
-    readerAt(!atEnd && (reader.current.up || (node.scrollHeight === reader.current.height && node.scrollTop < reader.current.top - 1)));
+    readerAt(!atEnd && (reader.current.up || ((node.scrollHeight === reader.current.height || performance.now() - readerHand.current < 1000) && node.scrollTop < reader.current.top - 1)));
   };
   const toNewest = () => {
     readerAt(false);
@@ -2478,7 +2481,7 @@ export function ChatPanel(props: Props) {
 
       {/* CGP-CHAT-R-027: Cmd/Ctrl+F find bar, right above the conversation. */}
       <PanelBoundary panel="chat-find">{() => <ChatFindBar scrollRef={scrollRef} scope={`${activityId ?? ""}/${taskId ?? ""}`} onReading={viewport.pauseFollowing} />}</PanelBoundary>
-      <div className="hps-messages" ref={scrollRef} onScroll={onTranscriptScroll}>
+      <div className="hps-messages" ref={scrollRef} onScroll={onTranscriptScroll} onWheel={onReaderHand} onTouchMove={onReaderHand} onPointerDown={onReaderHand} onKeyDown={onReaderHand}>
         {props.aiNotice && (
           // #320 — AI disclosure (Anthropic Usage Policy / ToS §D.3). Compact
           // and unobtrusive; sits at the top of the conversation so it reads

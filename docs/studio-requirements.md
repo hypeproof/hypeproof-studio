@@ -10447,7 +10447,8 @@ automation seat, and not a lesson with a work block, a step's `ui`: that block i
   class) and "끝내고 돌아가기". The guidance row names "리허설 결과 보내기", which is inside it. Before 2026-12-25 the rehearsal
   showed nothing of the conversation without scrolling, also after a message (`test/rehearsal-conversation-browser.smoke.mjs`).
 - An own message goes to the newest place, and its answer opens at its first line. A learner who has scrolled up to read, in the
-  conversation or to the guidance above it, stays there when an answer begins or ends; "최신 메시지" leads back (same test).
+  conversation or to the guidance above it, stays there when an answer begins or ends, also after one turn of the wheel while the answer
+  grows; "최신 메시지" leads back (same test).
 - Where the panel scrolls, a control that gets the keyboard focus comes to rest between the sticky header and the sticky
   composer, wholly in sight (`stickyEdges.ts`). A work block in a window of 600px height leaves no room for that.
 - With a page open beside the conversation (600px wide) at least 260px of it stay in view, also with the nine friends of the
