@@ -13,11 +13,13 @@ export function useStickyEdges(): RefObject<HTMLDivElement> {
   useLayoutEffect(() => {
     const el = panel.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const head = el.querySelector<HTMLElement>(":scope > .hp-mission"), foot = el.querySelector<HTMLElement>(":scope > .hps-input-area");
+    const child = (name: string) => (Array.from(el.children) as HTMLElement[]).find((e) => e.classList.contains(name)) ?? null;
+    const head = child("hp-mission"), foot = child("hps-input-area");
     const parts = [el, head, foot];
     if (watched.current.watch && parts.every((p, i) => p === watched.current.parts[i])) return;
     watched.current.watch?.disconnect();
     const covers = (e: HTMLElement | null) => `${e && getComputedStyle(e).position === "sticky" ? e.offsetHeight : 0}px`;
+    // layout-loop-ok: writes a style value on the element, no React state; the space for scrolling to a control changes no size.
     const fit = () => {
       el.style.setProperty("--hps-edge-top", covers(head));
       el.style.setProperty("--hps-edge-bottom", covers(foot));

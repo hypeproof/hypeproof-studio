@@ -1178,4 +1178,4 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 #root:has(> .hps-problem-offer) > .hps-shell > .hps-messages { min-height: var(--ds-c-studio-chatdetails-size-27); }
 #root:has(> .hps-problem-offer) > .hps-shell > .hps-input-area { position: sticky; bottom: 0; z-index: 2; background: var(--vscode-editor-background, var(--ds-c-studio-styles-surface-123)); }
 /* A control that gets the keyboard focus comes to rest between the two edges that stick, not under them (stickyEdges.ts). */
-.hps-shell { scroll-padding-block: var(--hps-edge-top, 0px) var(--hps-edge-bottom, 0px); }
+.hps-shell { scroll-padding-block: var(--hps-edge-top, 0) var(--hps-edge-bottom, 0); }
