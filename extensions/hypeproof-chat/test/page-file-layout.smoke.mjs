@@ -71,7 +71,7 @@ try {
   const three = `(()=>{const box=e=>e.getBoundingClientRect(),all=[...document.querySelectorAll('.hp-mission-pages button')],group=box(document.querySelector('.hp-mission-pages')),top=box(document.querySelector('.hps-messages')).top;
     return {names:all.map(e=>[...e.childNodes].filter(n=>n.nodeType===3||box(n).width>1).map(n=>n.textContent).join('').trim()),room:Math.round(Math.min(box(document.querySelector('.hps-messages')).bottom,box(document.querySelector('.hps-input-area')).top)-top),
       small:Math.min(...all.flatMap(e=>[box(e).width,box(e).height])),cut:all.some(e=>e.scrollWidth>e.clientWidth)||box(all.at(-1)).right>group.right+1||document.documentElement.scrollWidth>innerWidth}})()`;
-  const NAMES = ['화면 열기 | 파일로 저장 | 링크 만들기', '화면 열기 | 저장 | 링크 만들기', '열기 | 저장 | 링크'], seenNames = new Set();
+  const NAMES = ['화면 열기 | 파일로 저장 | 보여 줄 링크 만들기', '화면 열기 | 파일로 저장 | 링크 만들기', '화면 열기 | 저장 | 링크 만들기', '열기 | 저장 | 링크'], seenNames = new Set();
   const SIZES = [[320, 733], [350, 733], [390, 733], [390, 600], [420, 733], [448, 733], [472, 533], [512, 600], [560, 733], [600, 733], [606, 733], [643, 701], [650, 733], [690, 733], [735, 733], [800, 733], [900, 733], [944, 533], [1024, 600], [1200, 733], [1286, 701], [1470, 805]];
   for (const [name, config] of Object.entries({ plain, mission, before })) for (const [w, h] of SIZES) for (const [size, hangul] of [['base', 0], ['base', 0.8], ['base', 1], ['large', 0], ['xlarge', 0]]) {
     const at = `${name} ${w}x${h} ${size}${hangul ? ` letters of ${hangul} em` : ''}`;
@@ -106,7 +106,7 @@ try {
   await b.evaluate(`mount(${JSON.stringify({ ...mission, textSize: 'base', testLinks: true })})`);
   await until('the link button', "!!document.querySelector('.hp-mission-link')");
   const withLink = (await b.send('Accessibility.getFullAXTree')).nodes.filter((n) => n.role?.value === 'button').map((n) => n.name?.value);
-  assert.ok(withLink.includes('다른 사람에게 보여 줄 링크 만들기'), JSON.stringify(withLink));
+  assert.ok(withLink.includes('보여 줄 링크 만들기'), JSON.stringify(withLink));
   await b.evaluate("posted.length=0;document.querySelector('.hp-mission-link').click()");
   assert.deepEqual(await b.evaluate("posted.filter(m=>m.type.startsWith('publish')).map(({type,page})=>({type,page}))"), [{ type: 'publishOpen', page: { turnId: 't1', path: 'index.html' } }]);
 

@@ -29,8 +29,8 @@ const V = (c) => `sha256:${c.repeat(64)}`, DAY = 86_400_000, NOW = Date.now();
 const url = (c) => `https://prj-0123456789abcdef-try.hypeproof.test/l/${c.repeat(22)}/`;
 const test = (version, c, current) => ({ id: `e${c}`, week: 1, question: 'q', method: 'task_test', success_criteria: ['c'], hypothesis: 'h', product_version_id: version, current_version: current, status: 'running', sessions: null,
   links: [{ id: `l${c}`, channel: null, share_url: url(c), qr: qrDataUrl(url(c)), expires_at: NOW + DAY, state: 'live' }] });
-const view = (over = {}) => ({ available: true, reason: null, new_link_refusal: null, project: { id: 'p', title: 't' }, version: { id: V('a'), page: 'index.html', files: [{ path: 'index.html', bytes: 9 }], manifest_added: [], refusal: null, refusal_lines: [] },
-  verification: { state: 'not_verified', open: [] }, hypotheses: [], experiments: [], timing: null, notice: null, publish_notice: { version: '1', acknowledged: true }, start: publishStart({ week: 1, experiments: [], hypotheses: [], brief: '## 가설\n정원이 6명인 수업에서 같은 별칭으로 두 번 신청해도 남은 자리는 한 개만 줄어든다.' }), ...over });
+const view = (over = {}) => ({ available: true, reason: null, new_link_refusal: null, project: { id: 'p', title: 't' }, version: { id: V('a'), files: [{ path: 'index.html', bytes: 9 }], manifest_added: [], refusal: null, refusal_lines: [] },
+  verification: { state: 'not_verified', open: [] }, hypotheses: [], experiments: [], timing: null, notice: null, target: { key: 'k', page: 'index.html' }, publish_notice: { version: '1', acknowledged: true }, start: publishStart({ week: 1, experiments: [], hypotheses: [], brief: '## 가설\n정원이 6명인 수업에서 같은 별칭으로 두 번 신청해도 남은 자리는 한 개만 줄어든다.' }), ...over });
 
 const vars = Object.entries(THEMES['Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
 const b = await launch(bin), wait = (ms = 80) => new Promise((r) => setTimeout(r, ms));
@@ -59,7 +59,17 @@ try {
     assert.deepEqual((await sent('publishOpen')).map((m) => m.page), [{ turnId: 't1', path: 'index.html' }]);
 
     await host({ type: 'publishState', view: view(), opened: true });
-    await seen(`${at}, the form`, ['.hps-publish > header', '.hps-publish-lead']);
+    await seen(`${at}, the form`, ['.hps-publish > header', '.hps-publish-lead', '[data-testid="publish-submit"]', '[data-testid="publish-missing"]']);
+    // The four lines stand open: a proposal the person can change, never behind a fold (D356).
+    for (const name of ['가설', '질문', '방법', '성공 기준']) assert.ok(await b.evaluate(`(()=>{const e=document.querySelector('.hps-publish-words [aria-label="${name}"]');return !!e&&!!e.value&&!e.closest('details')&&!e.disabled&&e.getBoundingClientRect().height>0})()`), `${at}: ${name}`);
+    assert.match(await b.evaluate("document.querySelector('.hps-publish-words').textContent"), /고쳐도 돼요/);
+    assert.equal(await b.evaluate("document.querySelector('[data-testid=publish-missing]').textContent"), '아직 정하지 않은 것: 링크 기간');
+    assert.equal(await b.evaluate("document.querySelectorAll('[name=publish-expiry]:checked').length"), 0, 'no period is set for the person');
+    assert.equal(await b.evaluate("[...document.querySelectorAll('.hps-publish-form .hps-publish-expiry small')].filter(e=>/월.*일.*시까지$/.test(e.textContent)).length"), 4, 'each period names the day it ends');
+    assert.equal(await b.evaluate("document.querySelector('.hps-publish').scrollWidth<=document.querySelector('.hps-publish').clientWidth"), true, `${at}: nothing is wider than the form`);
+    await b.evaluate("(()=>{const l=document.querySelector('.hps-messages');l.scrollTop+=document.querySelector('.hps-publish-form .hps-publish-expiry').getBoundingClientRect().top-l.getBoundingClientRect().top-8})()"); await wait();
+    await seen(`${at}, the period`, ['[data-testid="publish-expiry-1"]', '[data-testid="publish-submit"]']);
+    await shot(`${at}-1b-period`);
     assert.equal(await b.evaluate("document.querySelector('.hps-publish').contains(document.activeElement)"), true, `${at}: the keyboard goes along`);
     await shot(`${at}-1-form`);
     const submit = '[data-testid="publish-submit"]';
@@ -90,6 +100,7 @@ try {
     assert.match(await b.evaluate("document.querySelector('[data-testid=publish-ready-old]').textContent"), /고치기 전 화면을 그대로 보여 줘요/);
     assert.doesNotMatch(await b.evaluate("document.querySelector('[data-testid=publish-ready]').textContent"), /링크를 만들었어요/);
     assert.equal(await b.evaluate(`document.querySelector('${submit}').textContent`), '고친 화면으로 새 링크 만들기');
+    await seen(`${at}, the old link`, ['[data-testid="publish-old-off"]']);
     await shot(`${at}-3-repaired`);
     await press('[data-testid="publish-expiry-3"]'); await press(submit);
     assert.deepEqual((({ hypothesis_id, question, success_criteria }) => ({ hypothesis_id, question, success_criteria }))((await sent('publishSubmit')).at(-1).form), { hypothesis_id: 'h1', question: 'q', success_criteria: ['c'] });
@@ -97,6 +108,12 @@ try {
     await seen(`${at}, the link of the repaired page`, READY);
     assert.equal(await b.evaluate("document.querySelector('[data-testid=publish-share-url]').textContent"), url('y'));
     assert.equal(await b.evaluate("document.querySelector('[data-testid=publish-ready-old]')"), null);
+    // The old one goes on until the person switches it off, in the same place.
+    assert.match(await b.evaluate("document.querySelector('[data-testid=publish-earlier]').textContent"), /아직 열려 있어요.*xxxx/s);
+    await shot(`${at}-3b-both`);
+    assert.deepEqual(await sent('publishRevoke'), [], 'nothing is switched off by itself');
+    await press('[data-testid="publish-old-off"]');
+    assert.deepEqual((await sent('publishRevoke')).map((m) => m.linkId), ['lx']);
 
     // The Service said no: the reason stands in the form that was sent.
     await host({ type: 'publishState', view: view(), error: '공개 주소가 아직 준비되지 않았어요. 강사에게 알려 주세요.', opened: true });

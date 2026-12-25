@@ -26,13 +26,17 @@ const LINK_STATE: Record<string, string> = { live: "열림", revoked: "꺼짐", 
 const shortId = (id: string | null) => (id ? id.replace(/^sha256:/, "").slice(0, 8) : "—");
 const day = (ms: number) => new Date(ms).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
-function ExpiryPicker(props: { value: number | null; onChange(v: number): void; name: string }) {
+/** The day and hour a link of `days` made now ends, written out. */
+const endOf = (days: number, now: number) => new Date(now + days * 86_400_000).toLocaleString("ko-KR", { month: "long", day: "numeric", weekday: "short", hour: "numeric" });
+
+function ExpiryPicker(props: { value: number | null; now: number; onChange(v: number): void; name: string }) {
   return (
     <div className="hps-publish-expiry" role="radiogroup" aria-label="링크 기간">
-      <span>링크 기간</span>
+      <span>링크를 언제까지 열어 둘까요?</span>
       {EXPIRY_CHOICES.map((d) => (
         <label key={d}>
-          <input type="radio" name={props.name} checked={props.value === d} onChange={() => props.onChange(d)} data-testid={`${props.name}-${d}`} /> {d}일
+          <input type="radio" name={props.name} checked={props.value === d} onChange={() => props.onChange(d)} data-testid={`${props.name}-${d}`} />
+          <span><strong>{d}일 동안</strong> <small>{endOf(d, props.now)}까지</small></span>
         </label>
       ))}
     </div>
@@ -82,9 +86,17 @@ export function linkToShow(view: PublishView, made: string | null, now: number):
   return live.find((l) => made !== null && l.link.share_url === made) ?? live.find((l) => !l.old) ?? live[0] ?? null;
 }
 
-const START_NOTE: Partial<Record<PublishStart["source"], string>> = {
-  brief: "brief.md에 적은 가설이에요. 바꿔도 돼요.",
-  studio: "Studio가 적어 둔 문장이에요. 바꿔도 돼요.",
+/** The links that still show an earlier version, newest first. They stay as they are until the person switches one off. */
+export function earlierLinks(view: PublishView, now: number): PublishLinkView[] {
+  return view.experiments.filter((e) => !!view.version.id && e.product_version_id !== view.version.id).flatMap((e) => [...e.links].reverse().filter((l) => activePublishLink(l, now)));
+}
+
+/** Whose words the form starts with. Always a proposal: every line can be changed. */
+const START_NOTE: Record<PublishStart["source"], string> = {
+  test: "지난번 테스트에 적은 문장이에요.",
+  hypothesis: "가설은 전에 적은 것이고, 나머지는 Studio의 제안이에요.",
+  brief: "가설은 brief.md에 적은 것이고, 나머지는 Studio의 제안이에요.",
+  studio: "Studio가 제안하는 문장이에요.",
 };
 const NO_START: PublishStart = { source: "studio", hypothesis_id: "", hypothesis: "", question: "", method: METHOD_CHOICES[0].id, criteria: "" };
 
@@ -153,7 +165,6 @@ export function PublishPanel(props: {
   const { hypothesis_id: hypothesisId, hypothesis, question, method, criteria } = { ...start, ...typed };
   const type = (field: keyof typeof typed) => (value: string) => setTyped((now) => ({ ...now, [field]: value }));
   const [setHypothesisId, setHypothesis, setQuestion, setMethod, setCriteria] = [type("hypothesis_id"), type("hypothesis"), type("question"), type("method"), type("criteria")];
-  const checking = view.hypotheses.find((h) => h.id === hypothesisId)?.statement ?? hypothesis.trim();
   const [channel, setChannel] = useState("");
   const [expiry, setExpiry] = useState<number | null>(null);
   const [extraFile, setExtraFile] = useState("");
@@ -164,7 +175,12 @@ export function PublishPanel(props: {
   // The form comes into view when it is asked for, the new link as soon as it is made; the keyboard goes along.
   const ready = useRef<HTMLDivElement>(null);
   const [made, setMade] = useState<string | null>(null);
-  const show = (el: HTMLElement | null) => { el?.focus?.({ preventScroll: true }); el?.scrollIntoView?.({ block: "start" }); };
+  // Only the talk scrolls: scrollIntoView would move the window around it too.
+  const show = (el: HTMLElement | null) => {
+    el?.focus?.({ preventScroll: true });
+    const list = el?.closest?.<HTMLElement>(".hps-messages");
+    if (el && list) list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top - (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
+  };
   useLayoutEffect(() => { if (props.opened) show(panel.current); }, [props.opened]);
   useEffect(() => {
     if (!props.shareUrl) return;
@@ -178,6 +194,8 @@ export function PublishPanel(props: {
   // REQ-STUDIO-PUBLISH-RIGHTS: the host decides and refuses on its own; here only the way to a new link is not drawn.
   const refused = view.new_link_refusal ?? null;
   const canSubmit = !disabled && !stale && !refused && !!view.version.id && expiry !== null && !!question.trim() && criteriaList.length > 0 && (!!hypothesisId || !!hypothesis.trim());
+  // The closed button says what it waits for, in the fields' own names.
+  const missing = [!hypothesisId && !hypothesis.trim() && "가설", !question.trim() && "알고 싶은 것", !criteriaList.length && "성공 기준", expiry === null && "링크 기간"].filter(Boolean);
   // CGP-ART-R-012: a new link waits for the notice until this learner acknowledged its version.
   // The host refuses on its own; this only decides whether to show the sheet first.
   const [pendingNotice, setPendingNotice] = useState<{ kind: "submit" } | { kind: "link"; experimentId: string } | null>(null);
@@ -219,17 +237,19 @@ export function PublishPanel(props: {
       ...(repeatedUse ? { repeated_use: true } : {}),
       ...(labels.trim() ? { labels: labels.split("\n").map((s) => s.trim()).filter(Boolean) } : {}),
       manifest: view.version.manifest_added,
+      ...(view.target ? { target: view.target.key } : {}),
       ...(noticeVersion ? { notice_version: noticeVersion } : {}),
     });
 
   const readyTitle = shown?.old ? "고치기 전 화면의 링크" : shown?.link.share_url === made ? "링크를 만들었어요" : "보여 줄 링크";
+  // The results are measured against these lines, so they stand open and say whose words they are (D356).
   const words = (
-    <details className="hps-publish-words" data-testid="publish-words">
-      <summary>확인할 것: {checking || "아직 적지 않았어요"}</summary>
-      {typed.hypothesis === undefined && typed.hypothesis_id === undefined && START_NOTE[start.source] && !!checking && <small>{START_NOTE[start.source]}</small>}
+    <div className="hps-publish-words" data-testid="publish-words" role="group" aria-label="이번에 확인할 것">
+      <strong>이번에 확인할 것</strong>
+      <small>{Object.keys(typed).length === 0 && !!view.start && `${START_NOTE[start.source]} `}그대로 써도 되고 고쳐도 돼요. 나중에 결과를 이 문장과 견줘 봐요. 링크를 받은 사람에게는 보이지 않아요.</small>
       {view.hypotheses.length > 0 && (
         <label>
-          가설
+          <span>가설 고르기</span>
           <select value={hypothesisId} onChange={(e) => setHypothesisId(e.target.value)} aria-label="가설 고르기">
             <option value="">새 가설 적기</option>
             {view.hypotheses.map((h) => (
@@ -238,20 +258,21 @@ export function PublishPanel(props: {
           </select>
         </label>
       )}
-      {!hypothesisId && <textarea value={hypothesis} onChange={(e) => setHypothesis(e.target.value)} placeholder="이 테스트로 확인하려는 가설 (예: 처음 쓰는 사람도 혼자 주문할 수 있다)" aria-label="가설" rows={2} />}
-      <input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="알고 싶은 것 (예: 도움 없이 주문을 마칠 수 있나?)" aria-label="질문" />
-      <select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="방법">
-        {METHOD_CHOICES.map((m) => (
-          <option key={m.id} value={m.id}>{m.label}</option>
-        ))}
-      </select>
-      <textarea value={criteria} onChange={(e) => setCriteria(e.target.value)} placeholder={"성공 기준, 한 줄에 하나 (예: 5명 중 3명이 주문 완료)"} aria-label="성공 기준" rows={2} />
-      <input value={channel} onChange={(e) => setChannel(e.target.value)} placeholder="어디에 나눠 주나요? (예: 학교 게시판) — 비워 둬도 돼요" aria-label="채널" maxLength={40} />
-    </details>
+      {!hypothesisId && <label><span>가설</span><textarea value={hypothesis} onChange={(e) => setHypothesis(e.target.value)} placeholder="이 테스트로 확인하려는 가설 (예: 처음 쓰는 사람도 혼자 주문할 수 있다)" aria-label="가설" rows={2} /></label>}
+      <label><span>알고 싶은 것</span><input value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="예: 도움 없이 주문을 마칠 수 있나?" aria-label="질문" /></label>
+      <label>
+        <span>방법</span>
+        <select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="방법">
+          {METHOD_CHOICES.map((m) => (
+            <option key={m.id} value={m.id}>{m.label}</option>
+          ))}
+        </select>
+      </label>
+      <label><span>성공 기준</span><textarea value={criteria} onChange={(e) => setCriteria(e.target.value)} placeholder={"한 줄에 하나 (예: 5명 중 3명이 주문 완료)"} aria-label="성공 기준" rows={Math.min(4, Math.max(1, criteriaList.length))} /></label>
+      <label><span>나눠 줄 곳</span><input value={channel} onChange={(e) => setChannel(e.target.value)} placeholder="예: 학교 게시판 (비워 둬도 돼요)" aria-label="채널" maxLength={40} /></label>
+    </div>
   );
   const declare = (
-    <details>
-      <summary>카메라·마이크를 쓰거나 기록할 것이 있나요?</summary>
       <fieldset className="hps-publish-declare" data-testid="publish-declare">
         <legend>제품이 쓰는 것 (쓰지 않으면 비워 두세요)</legend>
         <label>
@@ -267,7 +288,6 @@ export function PublishPanel(props: {
         <textarea value={labels} onChange={(e) => setLabels(e.target.value)} placeholder={"앱이 기록할 과제 이름, 한 줄에 하나 (예: 주문)"} aria-label="기록할 과제 이름" rows={2} data-testid="publish-labels" />
         <small>여기 적은 이름만 기록돼요.</small>
       </fieldset>
-    </details>
   );
   const version = (
     <div className="hps-publish-version" data-testid="publish-version" data-version={view.version.id ?? ""}>
@@ -275,7 +295,7 @@ export function PublishPanel(props: {
         {VERIFIED_LINE[view.verification.state]}
       </div>
       <div>
-        공개할 버전 {shortId(view.version.id)} · 파일 {view.version.files.length}개{view.version.page && view.version.page !== "index.html" ? ` · 첫 화면 ${view.version.page}` : ""}
+        공개할 버전 {shortId(view.version.id)} · 파일 {view.version.files.length}개
       </div>
       <details>
         <summary>올라갈 파일 보기</summary>
@@ -295,25 +315,30 @@ export function PublishPanel(props: {
       </details>
     </div>
   );
-  // Only the period is asked of the person (CR-19 sets none for them); everything else has a first value or waits in a fold.
+  // Only the period is asked of the person (CR-19 sets none for them). It comes after the lines and the boxes, so nobody can
+  // press before passing them; the press itself stays in sight and says what it waits for.
   const form = (
     <div className="hps-publish-form" data-testid="publish-form">
-      <p className="hps-publish-lead">{shown?.old ? "고친 화면을 보여 줄 새 링크를 만들어요." : "링크를 받은 사람은 Studio 없이 휴대폰에서도 이 화면을 써 볼 수 있어요."}</p>
+      <p className="hps-publish-lead">{view.target && <>공개할 페이지 <strong data-testid="publish-page">{view.target.page}</strong>. </>}{shown?.old ? "고친 화면을 보여 줄 새 링크를 만들어요." : "링크를 받은 사람은 Studio 없이 휴대폰에서도 이 화면을 써 볼 수 있어요."}</p>
       {view.version.refusal && <div className="hps-publish-refusal" data-testid="publish-refusal">{view.version.refusal}{view.version.refusal_lines.length > 0 && <ul>{view.version.refusal_lines.map((l) => <li key={l}>{l}</li>)}</ul>}</div>}
-      <ExpiryPicker value={expiry} onChange={setExpiry} name="publish-expiry" />
-      <div className="hps-publish-actions">
-        <button type="button" className="hp-cta-quiet" data-testid="publish-submit" disabled={!canSubmit} onClick={(ev) => (needsNotice ? askNotice({ kind: "submit" }, ev.currentTarget) : submit())}>
-          {shown?.old ? "고친 화면으로 새 링크 만들기" : "공개하고 테스트 시작"}
-        </button>
-        {sharingPill}
-      </div>
-      {props.busy ? <small>코치가 답을 마치면 누를 수 있어요.</small> : expiry === null && !!view.version.id && <small>링크 기간을 고르면 누를 수 있어요.</small>}
-      {pendingNotice?.kind === "submit" && noticeSheet}
       {words}
       {declare}
       {version}
+      <ExpiryPicker value={expiry} onChange={setExpiry} now={now} name="publish-expiry" />
+      <div className="hps-publish-send">
+        {pendingNotice?.kind === "submit" && noticeSheet}
+        <div className="hps-publish-actions">
+          <button type="button" className="hp-cta-quiet" data-testid="publish-submit" disabled={!canSubmit} onClick={(ev) => (needsNotice ? askNotice({ kind: "submit" }, ev.currentTarget) : submit())}>
+            {shown?.old ? "고친 화면으로 새 링크 만들기" : "공개하고 테스트 시작"}
+          </button>
+          {sharingPill}
+        </div>
+        {props.busy ? <small role="status">코치가 답을 마치면 누를 수 있어요.</small> : !!view.version.id && missing.length > 0 && <small role="status" data-testid="publish-missing">아직 정하지 않은 것: {missing.join(", ")}</small>}
+      </div>
     </div>
   );
+  const switchOff = (l: PublishLinkView) => <button type="button" disabled={disabled} data-testid="publish-old-off" onClick={() => props.onRevoke(l.id)}>고치기 전 링크 끄기</button>;
+  const earlier = shown && !shown.old ? earlierLinks(view, now) : [];
 
   return (
     <section ref={panel} className="hps-publish" tabIndex={-1} data-testid="publish-panel" aria-label="사용자 테스트용으로 공개">
@@ -352,7 +377,12 @@ export function PublishPanel(props: {
                 <div data-testid="publish-share-url"><code>{shown.link.share_url}</code></div>
               </div>
               <small role="status">{props.copied === shown.link.id ? "복사했어요. 메신저나 메일에 붙여 넣으면 돼요." : `${day(shown.link.expires_at)}까지 열려요. 끄기는 아래 ‘공유 설정’에 있어요.`}</small>
-              {shown.old && <p data-testid="publish-ready-old">이 링크는 고치기 전 화면을 그대로 보여 줘요. 고친 화면을 보여 주려면 아래에서 새 링크를 만들어 주세요.</p>}
+              {shown.old && <p data-testid="publish-ready-old">이 링크는 고치기 전 화면을 그대로 보여 줘요. 고친 화면을 보여 주려면 아래에서 새 링크를 만들어 주세요. {switchOff(shown.link)}</p>}
+              {earlier.length > 0 && <div data-testid="publish-earlier">
+                <p>고치기 전 화면을 보여 주는 링크가 아직 열려 있어요. 이미 받은 사람은 그 화면을 계속 봐요. 그대로 두어도 되고, 꺼도 돼요.</p>
+                {earlier.slice(0, 3).map((l) => <p key={l.id}>주소 끝 {linkTail(l.share_url!, view.experiments.flatMap((e) => e.links.map((x) => x.share_url)))} · {day(l.expires_at)}까지 {switchOff(l)}</p>)}
+                {earlier.length > 3 && <p>나머지 {earlier.length - 3}개는 아래 ‘공유 설정’에 있어요.</p>}
+              </div>}
             </div>
           )}
           {/* With a link of this very page there is nothing more to make: the form for another test waits in a fold. */}
@@ -419,7 +449,7 @@ export function PublishPanel(props: {
               {e.status === "running" && !refused && (
                 <div className="hps-publish-more">
                   <input value={more[e.id]?.channel ?? ""} onChange={(ev) => setMore((m) => ({ ...m, [e.id]: { channel: ev.target.value, expiry: m[e.id]?.expiry ?? null } }))} placeholder="다른 채널 이름 (예: 1:1 메시지)" aria-label="다른 채널" maxLength={40} />
-                  <ExpiryPicker value={more[e.id]?.expiry ?? null} onChange={(v) => setMore((m) => ({ ...m, [e.id]: { channel: m[e.id]?.channel ?? "", expiry: v } }))} name={`publish-more-${e.id}`} />
+                  <ExpiryPicker value={more[e.id]?.expiry ?? null} onChange={(v) => setMore((m) => ({ ...m, [e.id]: { channel: m[e.id]?.channel ?? "", expiry: v } }))} now={now} name={`publish-more-${e.id}`} />
                   <button type="button" disabled={disabled || stale || (more[e.id]?.expiry ?? null) === null} onClick={(ev) => (needsNotice ? askNotice({ kind: "link", experimentId: e.id }, ev.currentTarget) : props.onLink(e.id, more[e.id]?.channel ?? "", more[e.id]!.expiry!))}>
                     링크 하나 더 만들기
                   </button>

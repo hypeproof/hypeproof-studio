@@ -116,6 +116,19 @@ else {
    await browser.evaluate('document.querySelector("details").open=true; window.scrollTo(0,0)');
    await shot(`${forced?'forced-':''}${dark?'dark':'light'}-${width}`);
   }
+  // 6. Beside the chat on a small laptop (530 wide) both buttons are in the window from the top on,
+  //    and the whole frame can still be scrolled clear of them.
+  for(const [width,height] of [[530,600],[320,600]]){
+   await fresh(render(server.url,{fallbackMs:60_000,audience:'사용자 테스트 · api.invalid · 프로젝트 구성원 나 · 링크를 받은 사람 (다시 공유 가능)'}),{width,height});
+   // A browser scrolls to the autofocused button; the view inside Studio does not. Look from the top, as a person there does.
+   await browser.evaluate('window.scrollTo(0,0)');await wait(50);
+   await shot(`beside-the-chat-${width}`);
+   const seen=await browser.evaluate('(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return {next:r("#next").bottom,cancel:r("#cancel").bottom,window:innerHeight,tall:document.documentElement.scrollHeight>innerHeight}})()');
+   assert.ok(seen.tall,`control: the page is longer than the window (${JSON.stringify(seen)})`);
+   assert.ok(seen.next<=seen.window&&seen.cancel<=seen.window,`both buttons in the window at ${width} x ${height} (${JSON.stringify(seen)})`);
+   await browser.evaluate('window.scrollTo(0,document.documentElement.scrollHeight)');await wait(50);
+   assert.ok(await browser.evaluate('document.querySelector("iframe").getBoundingClientRect().bottom<=document.querySelector("footer").getBoundingClientRect().top+1'),'the end of the frame is not under the buttons');
+  }
   console.log('PASS visitor preview: next waits for load+served (spoof ignored), fallback, frame-src, .mjs, 44px next/cancel/summary, focus rings, forced colours, 320/800/1420 dark/light, unbroken audience wraps');
  }finally{await browser?.close();server.close();outside.closeAllConnections();outside.close();hanging.closeAllConnections();hanging.close();panelHost.close()}
 }

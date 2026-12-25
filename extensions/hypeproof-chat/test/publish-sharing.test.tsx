@@ -2,7 +2,7 @@ import { mountPoint } from './fixtures/mini-dom.mjs';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import assert from 'node:assert/strict';
-import { PublishPanel } from '../webview-ui/src/PublishPanel';
+import { PublishPanel, earlierLinks, linkToShow } from '../webview-ui/src/PublishPanel';
 import { activePublishLink, publishSharing } from '../src/publishSharing';
 import { PublishReadGate } from '../src/publishReadGate';
 import { PublishSession } from '../src/publishSession';
@@ -95,6 +95,14 @@ const click = async (el: any) => act(() => el.dispatchEvent({ type: 'click', bub
   const mutating = gate.read(() => new Promise<string>(r => { resolve = r; }), post);
   gate.beginAction(); assert.equal(gate.canRefresh, false); resolve('pre-revoke'); await mutating;
   assert.deepEqual(posted, ['revoked']); gate.endAction(); assert.equal(gate.canRefresh, true);
+  // The link on top of the form: the one just made while it works; with a changed page it says so, and an ended one goes.
+  const kept = (id: string, l: any = link('made')) => ({ ...view, available: true, read_failed: false, new_link_refusal: null, version: { ...view.version, id }, experiments: [exp('kept', 'v1', [link('first'), l])] }) as any;
+  const url = link('made').share_url!;
+  assert.deepEqual([linkToShow(kept('v1'), url, now)?.link.id, linkToShow(kept('v1'), url, now)?.old], ['made', false], 'the refresh after a publish keeps the new link on screen');
+  assert.equal(linkToShow(kept('v1', link('made', { state: 'revoked' })), url, now)?.link.id, 'first', 'a link that was switched off goes');
+  assert.equal(linkToShow(kept('v2'), url, now)?.old, true, 'the page changed: the link shows the former version and is named so');
+  assert.equal(linkToShow(kept('v1'), url, link('made').expires_at), null, "the panel's own clock ends it without a new answer");
+  assert.equal(earlierLinks(kept('v1'), now).length, 0); assert.deepEqual(earlierLinks(kept('v2'), now).map(l => l.id), ['made', 'first']);
   Date.now = originalNow; globalThis.setInterval = originalSet; globalThis.clearInterval = originalClear;
   console.log('PASS publish sharing: mounted labels, expiry, revoke, version grouping, copy and fresh host guards');
   process.exit(0);

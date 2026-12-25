@@ -956,7 +956,7 @@ export function App() {
           dispatch({ type: "fileAttachment", attachment: null });
           postToHost({ type: "removeFileContext", ...(undoId ? { undoId } : {}) });
         }}
-        verifyPanel={runningProcesses.length || carryoverPanel || verifyPanel || publishPanel || evidencePanel || memoryPanel || skillsPanel || reviewPanel ? <><RunningProcessesPanel entries={runningProcesses} onStop={id => postToHost({ type: "stopRunningProcess", id })} compact={state.config?.profile?.ux?.coach_layout === "compact"} />{carryoverPanel}{verifyPanel}{publishPanel}{evidencePanel}{memoryPanel}{skillsPanel}{reviewPanel}</> : null}
+        verifyPanel={runningProcesses.length || carryoverPanel || verifyPanel || publishPanel || evidencePanel || memoryPanel || skillsPanel || reviewPanel ? <><RunningProcessesPanel entries={runningProcesses} onStop={id => postToHost({ type: "stopRunningProcess", id })} onShare={state.config?.testLinks === true ? id => postToHost({ type: "publishOpen", preview: id }) : undefined} shareOpen={!!state.testPublish} compact={state.config?.profile?.ux?.coach_layout === "compact"} />{carryoverPanel}{verifyPanel}{publishPanel}{evidencePanel}{memoryPanel}{skillsPanel}{reviewPanel}</> : null}
         questionId={automationQuestion?.id}
         questionPanel={state.config?.profile?.automations?.enabled && automationQuestion ? <UserQuestionCard key={`${state.config.activity?.id ?? 'activity'}:${automationQuestion.id}`} question={automationQuestion} onAnswer={answer => postToHost({ ...answer, activityId: state.config?.activity?.id })} /> : null}
         sendLocked={!!state.verify?.running || !!workspace?.error || !!automationQuestion}

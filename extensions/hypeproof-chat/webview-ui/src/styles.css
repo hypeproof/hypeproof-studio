@@ -1884,12 +1884,13 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 @container page-buttons (width < 17.5em) { .hp-mission-open > span:first-child { position: absolute; width: 0; height: 0; overflow: hidden; } }
 @container page-buttons (width < 25em) { .hp-mission-save > span:first-child { position: absolute; width: 0; height: 0; overflow: hidden; } }
 @container page-buttons (width < 13em) { .hp-mission-save > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
-/* With the link button there are three: "화면 열기 · 파일로 저장 · 링크 만들기" where there is room, "열기 · 저장 · 링크" in the narrowest
+/* With the link button there are three: "화면 열기 · 파일로 저장 · 보여 줄 링크 만들기" where there is room, "열기 · 저장 · 링크" in the narrowest
    header. The whole names stay for a screen reader. */
 .hp-mission-pages[data-link] { min-width: calc(3 * var(--ds-c-studio-styles-size-8) + 2 * var(--ds-c-studio-styles-space-13)); }
 .hp-mission-foot:has(> [data-link]) { column-gap: var(--ds-c-studio-styles-space-15); }
 .hp-mission-pages[data-link] > span { gap: var(--ds-c-studio-styles-space-13); }
-.hp-mission-pages[data-link] .hp-mission-page > span:first-child { position: absolute; width: 0; height: 0; overflow: hidden; }
+.hp-mission-pages[data-link] .hp-mission-page:not(.hp-mission-link) > span:first-child { position: absolute; width: 0; height: 0; overflow: hidden; }
+@container page-buttons (width < 25em) { .hp-mission-link > span:first-child { position: absolute; width: 0; height: 0; overflow: hidden; } }
 @container page-buttons (width < 20em) { .hp-mission-pages[data-link] .hp-mission-save > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
 @container page-buttons (width < 16em) { .hp-mission-pages[data-link] .hp-mission-page > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
 .hp-mission-save[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
@@ -2406,24 +2407,33 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-publish-error, .hps-publish-refusal { color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
 .hps-publish-version, .hps-publish-form, .hps-publish-experiment { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); }
 .hps-publish-form input:not([type="radio"], [type="checkbox"]), .hps-publish-form textarea, .hps-publish-form select { width: 100%; box-sizing: border-box; border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); }
-.hps-publish-manifest, .hps-publish-more, .hps-publish-expiry { display: flex; gap: var(--ds-c-studio-styles-space-13); align-items: center; flex-wrap: wrap; }
-.hps-publish-manifest input, .hps-publish-more input { flex: 1 1 var(--ds-c-studio-styles-size-54); min-width: 0; }
+.hps-publish-manifest, .hps-publish-more { display: flex; gap: var(--ds-c-studio-styles-space-13); align-items: center; flex-wrap: wrap; }
+.hps-publish-manifest input, .hps-publish-more > input { flex: 1 1 var(--ds-c-studio-styles-size-54); min-width: 0; }
 .hps-publish [data-state="verified"] { color: var(--hp-text-primary-default); font-weight: var(--ds-c-studio-styles-typography-7); }
 .hps-publish-experiment { border-top: var(--ds-c-studio-styles-size-3) solid var(--vscode-panel-border, var(--ds-c-studio-styles-boundary-44)); padding-top: var(--ds-c-studio-styles-space-15); }
 /* REQ-STUDIO-LINK-BUTTON: the QR code beside the link, so that both and the copy button stand in a low chat strip at once. */
 .hps-publish-ready { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ds-c-studio-styles-space-2); align-items: start; }
 .hps-publish-ready > img { background: var(--ds-c-studio-styles-surface-19); padding: var(--ds-c-studio-styles-space-13); box-sizing: border-box; }
 .hps-publish-ready > div { display: flex; flex-direction: column; align-items: flex-start; gap: var(--ds-c-studio-styles-space-13); grid-column: 2; }
-.hps-publish-ready > :is(small, p) { grid-column: 1 / -1; margin: 0; }
+.hps-publish-ready > :is(small, p, [data-testid="publish-earlier"]) { grid-column: 1 / -1; margin: 0; }
+.hps-publish-ready [data-testid="publish-earlier"] p { margin: 0; }
 .hps-publish-ready code { word-break: break-all; user-select: all; font-size: var(--hp-font-caption); }
 .hps-publish-ready button, .hps-publish-new > summary, .hps-publish-form details > summary { min-height: var(--ds-c-studio-tokens-control-md); }
-.hps-publish-form details > :is(input, textarea, select, label, small) { margin-block-start: var(--ds-c-studio-styles-space-13); }
+.hps-publish-words, .hps-publish-send { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); }
+.hps-publish-words > label { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: var(--ds-c-studio-styles-space-13); align-items: center; }
 .hps-publish-form summary, .hps-publish-new > summary { cursor: pointer; }
 .hps-publish-form small { color: var(--hp-text-muted-default); }
 .hps-publish-lead { margin: 0; }
 .hps-publish, .hps-publish-ready { scroll-margin-block: var(--ds-c-studio-styles-space-2); }
-.hps-publish-form .hps-publish-expiry { column-gap: var(--ds-c-studio-styles-space-2); }
-.hps-publish-expiry label { display: inline-flex; align-items: center; gap: var(--ds-c-studio-styles-space-13); min-height: var(--ds-c-studio-tokens-control-md); }
+/* The period: four large choices, each with the day it ends. */
+.hps-publish-expiry { display: grid; grid-template-columns: repeat(auto-fit, minmax(11em, 1fr)); gap: var(--ds-c-studio-styles-space-13); }
+.hps-publish-expiry > span { grid-column: 1 / -1; }
+.hps-publish-expiry label { display: flex; align-items: center; gap: var(--ds-c-studio-styles-space-15); min-height: var(--ds-c-studio-tokens-control-md); padding: var(--ds-c-studio-styles-space-13) var(--ds-c-studio-styles-space-15); box-sizing: border-box; border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); cursor: pointer; }
+.hps-publish-expiry label:hover { background-color: var(--hp-bg-control-hover); }
+.hps-publish-expiry label:has(:checked) { border-color: var(--hp-text-primary-default); }
+.hps-publish-expiry label > span > :is(strong, small) { display: block; }
+/* The press and what it waits for stay in sight while the lines above are read. */
+.hps-publish-send { position: sticky; bottom: 0; padding-block: var(--ds-c-studio-styles-space-13); background: var(--vscode-editor-background); }
 .hps-publish-form [data-testid="publish-submit"]:disabled { opacity: .55; cursor: default; }
 .hps-publish-link { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); align-items: flex-start; }
 .hps-publish-link code { word-break: break-all; user-select: all; }

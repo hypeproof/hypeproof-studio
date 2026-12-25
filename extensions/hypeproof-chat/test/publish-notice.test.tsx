@@ -38,6 +38,7 @@ const fill = async () => {
   await render(); await fill();
   assert.equal(q('publish-notice'), null, 'closed until the learner presses publish');
   assert.equal(q('publish-submit').hasAttribute('disabled'), false, 'form complete');
+  assert.ok(!q('publish-missing'), 'nothing is named as missing once the form is complete');
   await fire(q('publish-submit'), 'click');
   assert.ok(q('publish-notice'), 'the sheet opens');
   assert.deepEqual(submits, [], 'nothing sent before 알겠어요');

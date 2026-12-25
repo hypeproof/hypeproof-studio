@@ -35,7 +35,7 @@ export interface PublishView {
   reason: string | null;
   project: { id: string; title: string } | null;
   /** The version in the preview now, as it would be published (R4 set plus manifest). */
-  version: { id: string | null; /** The page the link opens. */ page?: string | null; files: Array<{ path: string; bytes: number }>; manifest_added: string[]; refusal: string | null; refusal_lines: string[] };
+  version: { id: string | null; files: Array<{ path: string; bytes: number }>; manifest_added: string[]; refusal: string | null; refusal_lines: string[] };
   /** CR-81: read from the record's events for exactly `version.id`; never set here. */
   verification: ProductVerification;
   hypotheses: Array<{ id: string; statement: string }>;
@@ -49,6 +49,8 @@ export interface PublishView {
   new_link_refusal?: string | null;
   /** The Service read failed: the sharing state is unknown (never a failed publish). Set with a read-specific `reason`. */
   read_failed?: boolean;
+  /** The page the panel stands for: what the host read from the preview, and the key a submit has to carry back. */
+  target?: { key: string; page: string } | null;
   /** With `read_failed`: the rows above are the last good read, taken at this time. Absent when there was none. */
   stale_at?: number | null;
   /** CGP-ART-R-012: the responsibility notice for the signed-in learner; absent when no one is signed in. */
@@ -74,6 +76,8 @@ export const SHARING_UNKNOWN = "공유 상태를 확인하지 못했어요";
 
 /** What the student fills in to start a test (CR-39 fields the student owns). */
 export interface PublishForm {
+  /** `PublishView.target.key` of the panel this form was filled in; another page, task or folder by now refuses it. */
+  target?: string;
   title?: string;
   /** Curriculum week (1–6 for the v5 course); the lesson's week when the panel knows it. */
   week?: number;

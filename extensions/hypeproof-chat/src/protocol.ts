@@ -184,6 +184,8 @@ export interface ChatConfig {
   textSize?: import('./textSize').TextSize;
   /** CGP-SHELL-R-019: lesson tips are shown on this device (false only after 팁 그만 보기). */
   lessonTips?: boolean;
+  /** REQ-STUDIO-PUBLISH-RIGHTS: the host's decision that this seat may make a test link; true only, absent means no. The class header and the running preview's card show their button for it. */
+  testLinks?: true;
   /** CGP-VOICE-R-018 — this seat's 시작·끝 소리 switch (start and end sounds of dictation and the voice conversation). Off when absent. */
   voiceSounds?: boolean;
   /**
@@ -248,8 +250,6 @@ export interface ChatConfig {
   workTakeawayEnabled?: boolean;
   /** GRD-24 — host-computed (childProfile.ts): the always-visible guardian notice on a child seat. */
   guardianNotice?: string;
-  /** REQ-STUDIO-LINK-BUTTON: this seat may make new test links now (the host's decision, publishRights.ts). */
-  testLinks?: true;
   coach: CoachInfo;
   profile: ResolvedProfile | null;
   update?: UpdateOffer | null;             // #72 — auto-update banner state
@@ -820,8 +820,8 @@ export type WebviewMessage = (
   /** The learner pressed the same button again: hand the parked turn back once, unrecorded. */
   | { type: "verifyResume"; requestId: string }
   // cr-publish — "Publish for user test" (CR-17–CR-22, CR-39, CR-73; CR switch only, re-checked by the host).
-  /** `page`: the page of the newest page card, pressed in the class header (REQ-STUDIO-LINK-BUTTON). */
-  | { type: "publishOpen"; manifest?: string[]; page?: { turnId: string; path: string } }
+  /** `page`: the page of the newest page card, pressed in the class header. `preview`: the running preview whose card was pressed (`RunningProcess.id`). */
+  | { type: "publishOpen"; manifest?: string[]; page?: { turnId: string; path: string }; preview?: string }
   | { type: "publishRefresh" }
   | { type: "publishClose" }
   | { type: "publishCopy"; versionId: string; linkId?: string }
