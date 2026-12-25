@@ -216,5 +216,39 @@ await t('test_tc_1320_start_without_ready_keeps_instructor_seat_and_open_verdict
   assert.equal(verdict.ok, true, `open verdict: ${JSON.stringify(verdict)}`);
 });
 
+// #5198 — the cohort list follows the same rule as the verdict: each refresh takes its own whoami answer. Chalk shows
+// the course picker only when activate carries cohorts, and replaces the list on every activate.
+const activations = () => commands.filter(c => c[0] === ACTIVATE).map(c => c[1]);
+const assertEveryActivateHasCohorts = (what) => {
+  const acts = activations();
+  assert.ok(acts.length >= 1, `${what}: at least one activate`);
+  acts.forEach((a, i) => assert.deepEqual(a?.cohorts, ['cohort-fixture'], `${what}: activate ${i + 1} of ${acts.length} carries the whoami cohorts`));
+};
+
+await t('test_overlapping_refreshes_keep_the_cohorts_when_a_finishes_first', async () => {
+  const run = await overlap(['A', 'B']);
+  await run.h.contractSync;
+  assertEveryActivateHasCohorts('A finishes first');
+});
+
+await t('test_overlapping_refreshes_keep_the_cohorts_when_b_finishes_first', async () => {
+  const run = await overlap(['B', 'A']);
+  await run.h.contractSync;
+  assertEveryActivateHasCohorts('B finishes first');
+});
+
+await t('test_return_start_pair_keeps_the_cohorts', async () => {
+  const h = seat();
+  const first = h.postConfig();
+  await until(() => whoami.held.length >= 1, 'whoami asked');
+  const second = h.refreshAfterReturn();
+  await tick(30);
+  for (const w of whoami.held) w.release();
+  await Promise.all([first, second]);
+  await tick(100);
+  await h.contractSync;
+  assertEveryActivateHasCohorts('return start pair');
+});
+
 console.log(`\n${passed} passed`);
 process.exit(0);
