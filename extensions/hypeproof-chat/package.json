@@ -759,6 +759,7 @@
       }
     ],
     "configurationDefaults": {
+      "window.title": "${appName}",
       "update.showReleaseNotes": false,
       "chat.disableAIFeatures": true,
       "workbench.colorTheme": "HypeProof Studio",
