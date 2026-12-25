@@ -149,7 +149,7 @@ import { ReadAloudVoiceSetting } from "./ReadAloudVoiceSetting";
 import { VoiceEarcons, VoiceSoundsSetting } from "./VoiceEarcons";
 import { WhatsNewPanel, WhatsNewSheet, useWhatsNew } from "./WhatsNew";
 import { LESSON_TIP_STATE_KEY, lessonTipFor, prefillWithTip, readDismissed, withDismissed } from "./lessonTipModel";
-import { CHECKLIST_EMPTY, CHECKLIST_TITLE, INSERT_BUTTON, NOTE_HINT, REHEARSAL_CHECKLIST_NOTE_MAX, ROUTE_TITLE, VERDICT_FITS, VERDICT_FIX, checklistVersion, getChecklistEntry, routeLines, setChecklistNote, setChecklistVerdict, subscribeChecklist } from "./rehearsalChecklist";
+import { CHECKLIST_EMPTY, CHECKLIST_TITLE, INSERT_BUTTON, NOTE_HINT, REHEARSAL_CHECKLIST_NOTE_MAX, MODEL_DIFFERS_SHORT, ROUTE_TITLE, VERDICT_FITS, VERDICT_FIX, checklistVersion, getChecklistEntry, routeLines, setChecklistNote, setChecklistVerdict, subscribeChecklist } from "./rehearsalChecklist";
 export type RehearsalPanel = NonNullable<import("../../src/protocol").ChatConfig["rehearsalPanel"]>;
 import { PLAN_WAITING_LABEL, PlanCard, PlanFirstChip, PlanSwitchedOffNotice, SelectedPlanFirst, usePlanFirst } from "./PlanFirst";
 import { QuestCard, QuestOfferCard, useQuestIntake } from "./QuestIntake";
@@ -394,8 +394,8 @@ function useSmallPanel(beforeChange: () => void): boolean {
   }, []);
   return small;
 }
-function ConversationSupport({ compact, children }: { compact: boolean; children: ReactNode }) {
-  return compact ? <details className="hps-conversation-support"><summary>수업 안내 · 도움</summary>{children}</details> : <>{children}</>;
+function ConversationSupport({ compact, rehearsal, children }: { compact: boolean; rehearsal: boolean; children: ReactNode }) {
+  return compact ? <details className="hps-conversation-support"><summary>{rehearsal ? "수업 안내 · 도움 · 리허설 결과 보내기" : "수업 안내 · 도움"}</summary>{children}</details> : <>{children}</>;
 }
 
 function ConversationSettings({ compact, required, questionId, usage = true, children }: { compact: boolean; required: boolean; questionId?: string; /** False when the usage panel is not inside (compact layout): the summary must not promise it. */ usage?: boolean; children: ReactNode }) {
@@ -1159,7 +1159,7 @@ export function ChatPanel(props: Props) {
   // Optional classroom controls must not compete with a working automation conversation.
   const automationCompact = config?.profile?.automations?.enabled === true;
   // REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson: the lesson rail and the conversation settings
-  // fold to one row each, so the conversation keeps the screen. The rehearsal seat keeps its own checklist layout, and a
+  // fold to one row each, so the conversation keeps the screen. A rehearsal seat folds too: the instructor tries what the learner will see. A
   // lesson with a work block (a step's `ui`) keeps the open rail: that block is the learner's work, not guidance. Once this
   // panel has shown such a block it stays open for that course, whatever version follows: folding would re-mount the rail and
   // lose which cards are open.
@@ -1168,7 +1168,7 @@ export function ChatPanel(props: Props) {
   const workBlocks = useRef<{ lesson: string | null; seen: boolean }>({ lesson: null, seen: false });
   if (railLessonId && workBlocks.current.lesson !== railLessonId) workBlocks.current = { lesson: railLessonId, seen: false };
   if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current.seen = true;
-  const classChat = !props.instructor && !personalWorkspace && !automationCompact && !config?.rehearsalSeat && !!railLesson && !workBlocks.current.seen;
+  const classChat = !props.instructor && !personalWorkspace && !automationCompact && !!railLesson && !workBlocks.current.seen;
   // Beside an open page, or in a low window, the tip would take the conversation's room: it moves into the folded guidance with all its buttons.
   // Moving it re-mounts it, so a button of the tip that holds the focus gets it back (in the fold, which then opens).
   const tipFocus = useRef<number>(-1);
@@ -1268,6 +1268,36 @@ export function ChatPanel(props: Props) {
   // Keep this separate from history loads and failed/stopped attempts.
   const replyTransition = useRef({ streaming, scope: `${activityId ?? ""}/${taskId ?? ""}` });
   const completedReply = useRef<string | null>(null);
+  // With the guidance open a class chat is taller than the window, and its composer covers the end of the conversation. An own
+  // message goes to the panel's end; later updates only follow while the panel still stands where this put it (a learner may
+  // have gone back up to the guidance). Not for less than the title row: that would cut the row in half.
+  const ownMessage = useRef(false);
+  const panelEnd = useRef(0);
+  const uncoverConversation = (own: boolean) => {
+    const panel = scrollRef.current?.closest(".hps-shell[data-class-chat]");
+    if (!panel) return;
+    const end = panel.scrollHeight - panel.clientHeight, title = panel.querySelector<HTMLElement>(".hps-header")?.offsetHeight ?? 0;
+    if (!own && (!panelEnd.current || panel.scrollTop < Math.min(panelEnd.current, end) - 1)) return;
+    panelEnd.current = end >= title ? end : 0;
+    panel.scrollTop = panelEnd.current;
+  };
+  // Outside the personal workspace: a reader who scrolled up stays there until the next own message or "최신 메시지".
+  // Up is a step back in a conversation of the same height; when its height changes the browser moves the place itself.
+  const reader = useRef({ top: 0, height: 0, up: false });
+  const [readerUp, setReaderUp] = useState(false);
+  const readerPlace = (up: boolean) => { reader.current = { top: scrollRef.current?.scrollTop ?? 0, height: scrollRef.current?.scrollHeight ?? 0, up }; };
+  const readerAt = (up: boolean) => { readerPlace(up); setReaderUp(up); };
+  const onTranscriptScroll = () => {
+    viewport.onScroll();
+    const node = scrollRef.current;
+    if (personalWorkspace || !node) return;
+    const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
+    readerAt(!atEnd && (reader.current.up || (node.scrollHeight === reader.current.height && node.scrollTop < reader.current.top - 1)));
+  };
+  const toNewest = () => {
+    readerAt(false);
+    if (scrollRef.current) { scrollRef.current.scrollTop = scrollRef.current.scrollHeight; uncoverConversation(true); }
+  };
   const headingSlot = useContext(HeadingSlotContext);
   // CGP-KNOW-R-002: inside a task workspace whose rail has the 자료 view, the list lives there, not here.
   const { materialsHome } = useContext(ActivityHomeContext);
@@ -1393,14 +1423,20 @@ export function ChatPanel(props: Props) {
     const disconnect = () => observer.disconnect();
     return disconnect;
   }, [props.questionId, !!props.questionPanel]);
+  useEffect(() => { readerAt(false); }, [activityId, taskId]);
   useEffect(() => {
-    const scroller = scrollRef.current;
+    const scroller = scrollRef.current, own = ownMessage.current;
     if (!scroller) return;
+    ownMessage.current = false;
     if (props.questionPanel && questionRef.current) {
       // Keep a new question's beginning visible instead of jumping to its last button.
       const top = questionRef.current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       scroller.scrollTo({ top, behavior: "instant" });
-    } else if (!personalWorkspace && !completedReply.current) scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
+      readerAt(false);
+    } else if (!personalWorkspace && !completedReply.current && !reader.current.up) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
+      uncoverConversation(own);
+    }
   }, [messages.length, streaming, personalWorkspace, props.questionId, !!props.questionPanel]);
 
   // NOTE: the early return into the naming card sits **below this component's last
@@ -1429,6 +1465,10 @@ export function ChatPanel(props: Props) {
     if ((!value && pendingImages.length === 0 && stagedPhotos.length === 0) || streaming || unavailable || props.sendLocked || props.sendPending) return false;
     if (stagedPhotos.some((p) => !p.ready)) { setImgNote("사진을 준비하는 중이에요. 잠시 뒤에 다시 보내 주세요."); return false; }
     if (!reserveRecovery(value, pendingImages, mode)) return false;
+    // The place kept at the beginning of the last answer ends with the next message; without this the effect above skips it.
+    completedReply.current = null;
+    ownMessage.current = true;
+    readerAt(false);
     if (personalWorkspace) viewport.toLatest();
     // `text` given = the PARKED message going out when the turn ended (#416). It is its own message: it never contained the
     // prompt the learner imported into the draft meanwhile, so it carries no import reference — and the draft typed while
@@ -1699,12 +1739,14 @@ export function ChatPanel(props: Props) {
     const scroller = scrollRef.current;
     const row = answer && [...(scroller?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])]
       .find(element => element.getAttribute('data-message-id') === answer.id)?.querySelector<HTMLElement>('.hps-msg-body');
-    if (!scroller || !row || props.questionPanel) return;
+    if (!scroller || !row || props.questionPanel || reader.current.up) return;
     completedReply.current = answer!.id;
     // Pause the existing observer before positioning, so late result/thumbnail updates cannot
     // pull a long reply back to its last line. No wrapper or positioned ancestor changes the gutter.
     viewport.pauseFollowing();
     scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    uncoverConversation(false);
+    readerPlace(false); // this step back to the answer's first line is not the reader's own
   }, [streaming, messages, props.lastOutcome, activityId, taskId]);
 
   // A host card can anchor to the final tool row. Find the last answer within that request,
@@ -1770,7 +1812,7 @@ export function ChatPanel(props: Props) {
   // #4052 — the rehearsal band rides in the same slot as the update banner. Without the signal that slot is exactly the
   // one main renders, so no sibling's tree position (and no React useId) moves. A new sibling would shift them.
   const updateBanner = config?.rehearsalSeat ? (
-    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} /></>
+    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} folded={classChat} /></>
   ) : updateBannerCore;
   // #1298 — config null means postConfig not yet received; show loading regardless of instructor role.
   // Once config arrives, an instructor may render without a profile or activity.
@@ -2317,7 +2359,7 @@ export function ChatPanel(props: Props) {
       {updateBanner}
 
       {classChat && instructorInbox}
-      <ConversationSupport compact={automationCompact || classChat}>
+      <ConversationSupport compact={automationCompact || classChat} rehearsal={config?.rehearsalSeat === true}>
         {tipFolded && lessonTipRow}
       {/* AE-01 (#554) — "내 목표": the learner's own goal and completion criteria, in the rail right under region A.
           Region A keeps drawing the lesson's own criteria from the design file; this block never touches them.
@@ -2436,7 +2478,7 @@ export function ChatPanel(props: Props) {
 
       {/* CGP-CHAT-R-027: Cmd/Ctrl+F find bar, right above the conversation. */}
       <PanelBoundary panel="chat-find">{() => <ChatFindBar scrollRef={scrollRef} scope={`${activityId ?? ""}/${taskId ?? ""}`} onReading={viewport.pauseFollowing} />}</PanelBoundary>
-      <div className="hps-messages" ref={scrollRef} onScroll={viewport.onScroll}>
+      <div className="hps-messages" ref={scrollRef} onScroll={onTranscriptScroll}>
         {props.aiNotice && (
           // #320 — AI disclosure (Anthropic Usage Policy / ToS §D.3). Compact
           // and unobtrusive; sits at the top of the conversation so it reads
@@ -2732,8 +2774,8 @@ export function ChatPanel(props: Props) {
         )}
       </div>
 
-      {personalWorkspace && viewport.away && <div className="hps-catchup">
-        <button type="button" onClick={viewport.toLatest}><ChatIcon kind="down" />최신 메시지</button>
+      {(personalWorkspace ? viewport.away : readerUp) && <div className="hps-catchup">
+        <button type="button" onClick={personalWorkspace ? viewport.toLatest : toNewest}><ChatIcon kind="down" />최신 메시지</button>
       </div>}
 
       {rollExpand !== null && (
@@ -3665,18 +3707,31 @@ export function RehearsalResultLine({ seat, result }: { seat: boolean; result: {
 }
 
 /** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing. */
-export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void }) {
+export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, folded = false }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void; /** The route lines and the checklist are one closed row of the band, so the conversation keeps the screen. */ folded?: boolean }) {
   // Hooks run before the early return so the render stays the same without the signal.
   useSyncExternalStore(subscribeChecklist, checklistVersion, checklistVersion);
   if (!visible) return null;
+  const route = panel?.route ? <RehearsalRoute route={panel.route} /> : null, checklist = panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null;
+  // Folded: one row. Only the label is the live region, so a mark in the opened checklist is not announced as a status. The closed
+  // row still says that the class will use another model; what the instructor works with, the checklist, comes first in it.
+  if (folded && panel) {
+    const title = [panel.stucks.length ? `${CHECKLIST_TITLE} ${panel.stucks.length}개` : "", panel.route ? (routeLines(panel.route).difference ? MODEL_DIFFERS_SHORT : ROUTE_TITLE) : ""].filter(Boolean).join(" · ") || CHECKLIST_TITLE;
+    return (
+      <div className="hps-rehearsal-seat">
+        <span className="hps-rehearsal-seat-label" role="status">리허설 중</span>
+        <details className="hps-rehearsal-notes"><summary>{title}</summary>{checklist}{route}</details>
+        <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
+      </div>
+    );
+  }
   return (
     <>
       <div className="hps-rehearsal-seat" role="status">
         <span className="hps-rehearsal-seat-label">리허설 중</span>
         <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
       </div>
-      {panel?.route ? <RehearsalRoute route={panel.route} /> : null}
-      {panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null}
+      {route}
+      {checklist}
     </>
   );
 }

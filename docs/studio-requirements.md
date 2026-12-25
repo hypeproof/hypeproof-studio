@@ -10419,7 +10419,7 @@ Electron app and a deployed Service; both are NOT RUN in this slice.
 `REQ-STUDIO-CLASS-CHAT-VISIBLE` (2026-12-24; test walks of v2026.1223.0 on the 창업 레인 class in a 1280x800 window: the
 transcript was 24px high and 650px below the window's edge; one of two learners never saw an answer, the other read them one
 line at a time). On a learner's
-class seat that serves a lesson (`data-class-chat` on the shell; not the instructor console, the rehearsal seat or an
+class seat that serves a lesson, and in an instructor's rehearsal of it (`data-class-chat` on the shell; not an
 automation seat, and not a lesson with a work block, a step's `ui`: that block is the learner's work and stays open):
 
 - The lesson rail (own goal, step guidance, step work, "이 단계를 마쳤어요", AI abilities, materials, help request, result
@@ -10443,6 +10443,11 @@ automation seat, and not a lesson with a work block, a step's `ui`: that block i
   panel on every seat, also with a work block or without a lesson: the page is never taller than the window, and the
   conversation keeps its 220px. On a personal and a trial seat the line takes its height from the frame
   in the same way (`test/line-above-every-seat.smoke.mjs`).
+- In a rehearsal the band is one row: "리허설 중", the closed notes (the expected-stuck checklist and the differences from the
+  class) and "끝내고 돌아가기". The guidance row names "리허설 결과 보내기", which is inside it. Before 2026-12-25 the rehearsal
+  showed nothing of the conversation without scrolling, also after a message (`test/rehearsal-conversation-browser.smoke.mjs`).
+- An own message goes to the newest place, and its answer opens at its first line. A learner who has scrolled up to read, in the
+  conversation or to the guidance above it, stays there when an answer begins or ends; "최신 메시지" leads back (same test).
 - Where the panel scrolls, a control that gets the keyboard focus comes to rest between the sticky header and the sticky
   composer, wholly in sight (`stickyEdges.ts`). A work block in a window of 600px height leaves no room for that.
 - With a page open beside the conversation (600px wide) at least 260px of it stay in view, also with the nine friends of the
