@@ -13974,7 +13974,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * Every seat with a work folder; no Service or token check, so it works offline and after a pass ends.
    * Refused while a turn runs; the turn scope and folder are bound before the picker opens.
    */
-  async exportMyWork(): Promise<string | undefined> {
+  async exportMyWork(written?: (leftOut: number) => void): Promise<string | undefined> {
     if (this.exportBusy) return undefined;
     const root = this.resolveCoachCwd();
     if (!root) { void vscode.window.showInformationMessage('내보낼 작업 폴더가 아직 없어요. 작업 폴더를 연 뒤 다시 눌러 주세요.'); return undefined; }
@@ -13989,9 +13989,25 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const tasks = store && view && !view.error ? [...view.tasks, ...view.archived ?? []].map(task => ({ title: task.title, messages: store.getHistory(task.id) }))
         : [{ title: '이 활동의 대화', messages: this.getHistory() }];
       if (!current()) return undefined;
-      return await runWorkExport({ root, secrets, tasks, current });
+      return await runWorkExport({ root, secrets, tasks, current, written });
     } catch { void vscode.window.showWarningMessage('내 작업을 내보내지 못했어요. 원본은 그대로 있어요. 저장할 폴더와 권한을 확인해 주세요.'); return undefined; }
     finally { this.exportBusy = false; }
+  }
+
+  /**
+   * REQ-STUDIO-CLEAR-CLASS-COMPUTER: 파일로 저장하기 for a class folder of this computer. The open folder takes the whole
+   * export with its conversation; the conversations of the others live in stores that only their own window opens.
+   * Says what the zip holds, because the originals are deleted next; undefined when no zip was written.
+   */
+  async exportClassFolder(folder: string): Promise<{ leftOut: number; chat: boolean } | undefined> {
+    let saved: { leftOut: number; chat: boolean } | undefined;
+    if (this.resolveCoachCwd() === folder) { await this.exportMyWork(leftOut => { saved = { leftOut, chat: true }; }); return saved; }
+    if (this.exportBusy) return undefined;
+    this.exportBusy = true;
+    try { await runWorkExport({ root: folder, secrets: await this.heldCredentials(), tasks: [], current: () => true, written: leftOut => { saved = { leftOut, chat: false }; } }); }
+    catch { void vscode.window.showWarningMessage('작업 폴더를 저장하지 못했어요. 원본은 그대로 있어요. 저장할 폴더와 권한을 확인해 주세요.'); }
+    finally { this.exportBusy = false; }
+    return saved;
   }
 
   private getHistory(): ChatMessage[] {

@@ -5,7 +5,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { exportWork, isInside, redactCredentials, WorkExportTooLarge, type TranscriptTask } from './workExport';
 
-export interface WorkExportSource { root: string; secrets: string[]; tasks: TranscriptTask[]; current(): boolean }
+/** `written` hears how many files the zip leaves out, for a caller that goes on to delete the originals. */
+export interface WorkExportSource { root: string; secrets: string[]; tasks: TranscriptTask[]; current(): boolean; written?(leftOut: number): void }
 
 export const WORK_EXPORT_COPY = {
   pickTitle: '내 작업을 저장할 폴더 선택',
@@ -55,6 +56,7 @@ export async function runWorkExport(source: WorkExportSource): Promise<string | 
     return undefined;
   }
   if (result === 'stale') { void vscode.window.showWarningMessage(WORK_EXPORT_COPY.stale); return undefined; }
+  source.written?.(result.skipped);
   let notification: Thenable<string | undefined>;
   if (result.htmlSkipped) {
     notification = vscode.window.showWarningMessage(WORK_EXPORT_COPY.htmlMissing(result.htmlSkipped), WORK_EXPORT_COPY.openFolder);

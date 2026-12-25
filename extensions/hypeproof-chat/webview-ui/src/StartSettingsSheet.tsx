@@ -73,5 +73,12 @@ export function StartSettingsSheet({ open, onClose, opener, view }: { open: bool
       <p id="studio-settings-export-hint" className="studio-settings-hint">{C.exportHint}</p>
     </>}
     {v.advanced && <button type="button" className="studio-settings-row studio-settings-advanced" onClick={() => { onClose(); postToHost({ type: "openAdvancedSettings" }); }}>{C.advanced}</button>}
+    {/* REQ-STUDIO-CLEAR-CLASS-COMPUTER: for the teacher, below the learner's rows, only where a class seat is on this computer. */}
+    {v.clearComputer && <section className="studio-settings-teacher" aria-labelledby="studio-settings-teacher">
+      <h3 id="studio-settings-teacher">{C.clearSection}</h3>
+      <button type="button" className="studio-settings-row studio-settings-action" aria-describedby="studio-settings-clear-hint"
+        onClick={() => { onClose(); postToHost({ type: "startClearComputer" }); }}>{C.clearButton}</button>
+      <p id="studio-settings-clear-hint" className="studio-settings-hint">{C.clearHint}</p>
+    </section>}
   </ChatPreferences>;
 }
