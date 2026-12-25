@@ -1894,9 +1894,8 @@ export function ChatPanel(props: Props) {
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
-  const handleReplyChoice = (answer: string, focusComposer = true) => {
-    if (streaming || frozen || unavailable || props.sendLocked || props.sendPending) return;
-    // A choice prepares an editable reply, never sends or replaces an existing draft.
+  /** Studio's sentence goes into the message box: never sent, on a line of its own after the learner's words, and only a sentence nobody touched since is replaced by the next one. */
+  const prepareReply = (answer: string, focusComposer = true) => {
     const messageId = messages.filter(message => message.role !== 'tool').at(-1)?.id ?? '';
     const previous = lastReplyChoice.current;
     setDraft(current => previous?.messageId === messageId && current.endsWith(previous.answer)
@@ -1904,6 +1903,10 @@ export function ChatPanel(props: Props) {
       : current.trim() ? `${current}\n${answer}` : answer);
     lastReplyChoice.current = { messageId, answer };
     if (focusComposer) continueInComposer();
+  };
+  const handleReplyChoice = (answer: string, focusComposer = true) => {
+    if (streaming || frozen || unavailable || props.sendLocked || props.sendPending) return;
+    prepareReply(answer, focusComposer);
   };
 
   /** One click on a question option sends its text as the learner's message; the draft is left alone. */
@@ -1918,11 +1921,9 @@ export function ChatPanel(props: Props) {
 
   const handleChip = (chip: SuggestionChip) => {
     if (chip.style === "weak") return;       // contrast-only chips are not clickable
-    // Personal starters share the editable-choice ownership rule: keep manual text.
-    if (personalWorkspace) { handleReplyChoice(chip.text); return; }
-    // Drop the chip text into draft and focus textarea so kid can append/edit.
-    setDraft(chip.text);
-    continueInComposer();
+    // On every seat the learner's own words stay. A chip only fills the box, so it also works while an answer or a test runs.
+    if (unavailable || props.sendPending) return;
+    prepareReply(chip.text);
   };
 
   /**

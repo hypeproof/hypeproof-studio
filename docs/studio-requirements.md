@@ -7447,8 +7447,10 @@ check; a seat-blind control fails it).
 
 `REQ-STUDIO-OWN-WORDS-AFTER` (2026-12-25; a test walk on a class seat sent "...지금 만들어줘게임을 만들고 싶어요"): when a press puts
 Studio's words into the message box (a starter, a follow-up sentence, a tip, a reply choice, an instructor's prompt), the box
-has the focus and the caret stands after them, so what the learner types next follows. Words already in the box stay in front.
-Code: `ChatPanel.tsx` `continueInComposer`. Test: `test/own-words-after-starter.smoke.mjs`.
+has the focus and the caret stands after them, so what the learner types next follows. Words already in the box stay in front,
+on class seats too: a starter goes on a line of its own after them, and the next starter replaces the last one only while nobody
+has touched it (a press on a class seat replaced everything the learner had typed).
+Code: `ChatPanel.tsx` `continueInComposer`, `prepareReply`. Test: `test/own-words-after-starter.smoke.mjs`.
 
 ## Find in chat (CGP-CHAT-R-027)
 
