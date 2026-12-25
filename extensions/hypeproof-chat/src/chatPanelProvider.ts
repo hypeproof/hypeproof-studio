@@ -27,6 +27,7 @@ import { runWorkTakeaway } from "./workTakeawayHost";
 import { runShowWhatIMade } from "./showWhatIMadeHost";
 import { captureShowPage } from "./showWhatIMade";
 import { runWorkExport } from "./workExportHost";
+import { PageFileSaver } from "./pageFileHost";
 import { heldSecretValues } from "./workExport";
 import { runTendencies } from "./tendenciesClient";
 import { MemoryClient } from "./memoryClient";
@@ -328,7 +329,7 @@ import { ArtifactProvenanceRecorder, noteHostWrite, setHostWriteSink, type HostW
 import { previewReviewBar, type TurnReviewView } from "./turnReviewView";
 import type { PreviewReviewAction } from "./previewProvider";
 import { capturePageResult, pageResultState } from "./pageCardPresentation";
-import { buildPageCard, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, SAVED_PAGE_CARDS_KEY, savedPageCards, withoutSavedPageCards, withSavedPageCard, type PageCardMessage, type PageCardPlace } from "./pageCardHost";
+import { buildPageCard, cardPage, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, SAVED_PAGE_CARDS_KEY, savedPageCards, withoutSavedPageCards, withSavedPageCard, type PageCardMessage, type PageCardPlace } from "./pageCardHost";
 import { DECK_PDF_COPY, exportDeckPdf, type CdpSend } from "./deckPdf";
 import { PAGE_PDF_COPY, exportPagePdf, pdfNameFor } from "./pagePdf";
 import type { StudentGoalView } from "./studentGoal";
@@ -6166,6 +6167,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private countedPageError = "";
   private notePageOpened(load: string | null): void {
     this.openPageLoad = load;
+    this.pageFileSaver?.clear();
     if (this.pageError && this.pageAsk?.ask.id === this.pageError.load) this.setPageAsk(null);
     this.pageError = null;
   }
@@ -6190,6 +6192,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** CGP-ART-R-017 — the live preview follows file changes (따라 보기) only while a coach turn runs. */
   private syncCoachEditing(): void {
     this.liveServer?.setCoachEditing?.(this.activeStreams.size > 0);
+    // A new message: the learner has read the answer to the button. The end of a turn takes only "코치가 아직 고치고 있어요" away.
+    this.pageFileSaver?.clear(this.activeStreams.size > 0 ? undefined : "busy");
     this.showPageError();
   }
 
@@ -9052,6 +9056,23 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.postPageCards();
   }
 
+  /** REQ-STUDIO-PAGE-FILE — created on first use, like removedFile: the test harness skips field initializers. */
+  private pageFileSaver?: PageFileSaver;
+  private get pageFiles(): PageFileSaver {
+    return this.pageFileSaver ??= new PageFileSaver({
+      page: (turnId, rel) => cardPage(this.pageCards, this.turnRestoreTaskKey(), turnId, rel, this.resolveCoachCwd()),
+      busy: () => this.hasActiveStream(),
+      scope: () => this.turnRequestScope(),
+      inClass: () => this.getSeatAudience() === "classroom",
+      held: async () => {
+        const token = activityConnections(this.context)?.current?.token ?? await this.context.secrets.get(TOKEN_KEY), account = this.reflectionAccounts?.view().account;
+        const person = [token && decodeTokenPayloadUnverified(token)?.u, account?.display_name, account?.email, this.storedLearnerNickname()];
+        return { secrets: await this.heldCredentials(), person: person.filter((v): v is string => typeof v === "string") };
+      },
+      post: (view, saving) => void this.post({ type: "pageFileState", view, saving }),
+    });
+  }
+
   /** Before a coach turn: record the work folder. Never throws; a failure is one visible line and the turn runs without a revert. */
   private async beginTurnRestore(streamId: string): Promise<TurnRestoreHandle | null> {
     const pageCardScope = this.pageCardScope();
@@ -9867,6 +9888,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "missingTaskFolderRepick": await this.repickTaskFolder(); return;
       case "previewRecoveryRequest":
         if (this.pageAsk?.scope === this.turnRequestScope()) void this.post({ type: "pageAsk", ask: this.pageAsk.ask });
+        this.pageFileSaver?.repost();
         await this.postPreviewRecovery(); return;
       case "previewRecoveryAction": await this.runPreviewRecovery(msg.action); return;
       case "activityTrashRequest": await this.postActivityTrash(); return;
@@ -9888,6 +9910,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "pageCardReveal":
         await this.handlePageCardMessage(msg);
         return;
+      case "pageFileSave": if (!ChatPanelProvider.learnerClosed(this)) await this.pageFiles.save(msg.turnId, msg.path); return;
+      case "pageFilePress": await this.pageFileSaver?.press(msg.id, msg.action); return;
       case "downloadLineAction": await this.handleDownloadLineAction(msg); return;
       case "turnRevert":
       case "turnKeep":
@@ -13932,6 +13956,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     finally { this.takeawayBusy = false; }
   }
 
+  /**
+   * Every credential the extension holds: the current and every saved activity's token, the personal account session,
+   * classroom-ops credentials, pending orders and any other SecretStorage value. No file the learner takes along may carry one.
+   */
+  private async heldCredentials(): Promise<string[]> {
+    const connections = activityConnections(this.context), activity = connections?.current;
+    const held = await heldSecretValues([this.context.secrets, ...(connections ? [connections.heldSecrets()] : [])],
+      [TOKEN_KEY, ISSUER_TOKEN_KEY, REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY, ACCOUNT_SECRET_KEY, CLASSROOM_OPS_CREDENTIAL_KEY, PENDING_PURCHASE_KEY]);
+    return [activity?.token, ...held, await resolveInstructorTokenFromSecrets(this.context.secrets)]
+      .filter((value): value is string => typeof value === 'string' && !!value);
+  }
+
   private exportBusy = false;
   /**
    * CGP-SHELL-R-028 — "내 작업 내보내기": a zip of the work folder and the local transcript.
@@ -13947,13 +13983,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const current = () => !this.hasActiveStream() && this.turnRequestScope() === scope && this.resolveCoachCwd() === root;
     this.exportBusy = true;
     try {
-      // Every credential the extension holds is redacted: the current and every saved activity's token, the
-      // personal account session, classroom-ops credentials, pending orders and any other SecretStorage value.
-      const connections = activityConnections(this.context), activity = connections?.current;
-      const held = await heldSecretValues([this.context.secrets, ...(connections ? [connections.heldSecrets()] : [])],
-        [TOKEN_KEY, ISSUER_TOKEN_KEY, REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY, ACCOUNT_SECRET_KEY, CLASSROOM_OPS_CREDENTIAL_KEY, PENDING_PURCHASE_KEY]);
-      const secrets = [activity?.token, ...held, await resolveInstructorTokenFromSecrets(this.context.secrets)]
-        .filter((value): value is string => typeof value === 'string' && !!value);
+      const secrets = await this.heldCredentials();
       const store = this.currentTaskStore();
       const view = store?.getView();
       const tasks = store && view && !view.error ? [...view.tasks, ...view.archived ?? []].map(task => ({ title: task.title, messages: store.getHistory(task.id) }))

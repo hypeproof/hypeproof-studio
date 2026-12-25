@@ -156,6 +156,8 @@ import { QuestCard, QuestOfferCard, useQuestIntake } from "./QuestIntake";
 import { questChoicesAllowed } from "../../src/questIntake";
 import { extractRunnableHtml } from "../../src/renderableHtml";
 import type { PageAsk } from "../../src/pageAsk";
+import type { PageFileView } from "../../src/pageFileView";
+import { PageFileNotice } from "./PageFileNotice";
 import { PageAskNotice } from "./PageAskNotice";
 import { ProjectIdeas } from "./ProjectIdeas";
 import { PROJECT_IDEAS, PROJECT_IDEAS_MAX, PROJECT_IDEAS_STATE_KEY, ideaOfferFor, ideaOfferKey, readIdeaDismissals, withIdeaDismissal } from "./projectIdeasModel";
@@ -1002,6 +1004,9 @@ export function ChatPanel(props: Props) {
   const [answeredAsk, setAnsweredAsk] = useState<string | null>(null);
   useEffect(() => onHostMessage((msg) => { if (msg.type === "pageAsk") setPageAsk(msg.ask); }), []);
   useEffect(() => setPageAsk(null), [activityId, taskId]);
+  const [pageFile, setPageFile] = useState<{ view: PageFileView | null; saving: boolean }>({ view: null, saving: false });
+  useEffect(() => onHostMessage((msg) => { if (msg.type === "pageFileState") setPageFile({ view: msg.view, saving: msg.saving }); }), []);
+  useEffect(() => setPageFile((now) => ({ ...now, view: null })), [activityId, taskId]);
   useEffect(() => {
     const off = onHostMessage((msg) => {
       if (msg.type !== "previewRecovery") return;
@@ -2282,6 +2287,8 @@ export function ChatPanel(props: Props) {
         onSelectStep={pickStep}
         onJumpToStep={jumpToStep}
         onOpenPage={newestPage ? () => postToHost({ type: "pageCardOpen", ...newestPage }) : null}
+        onSavePage={newestPage ? () => postToHost({ type: "pageFileSave", ...newestPage }) : null}
+        savingPage={pageFile.saving}
         onStartStep={(step) => {
           pickStep(step.id);
           const lesson = config?.profile?.lesson;
@@ -2418,7 +2425,10 @@ export function ChatPanel(props: Props) {
         let sent = false;
         try { postToHost({ type: "previewRecoveryAction", action }); sent = true; } finally { if (!sent) setPreviewBusy(false); }
       }} /></PanelBoundary>}
-      {pageAsk && pageAsk.id !== answeredAsk && !previewView && !streaming && <PanelBoundary panel="page-ask"><PageAskNotice ask={pageAsk} onWrite={() => {
+      {/* One line at a time: a preview that does not come first, then the answer to the learner's own press, then the page's own line. */}
+      {pageFile.view && !previewView && <PanelBoundary panel="page-file"><PageFileNotice view={pageFile.view}
+        onPress={(id, action) => postToHost({ type: "pageFilePress", id, action })} /></PanelBoundary>}
+      {pageAsk && pageAsk.id !== answeredAsk && !previewView && !pageFile.view && !streaming && <PanelBoundary panel="page-ask"><PageAskNotice ask={pageAsk} onWrite={() => {
         insertExpected(pageAsk.sentence); setAnsweredAsk(pageAsk.id);
       }} /></PanelBoundary>}
       {/* CGP-CHAT-D-001: stable, invisible response announcements live outside the scrolling message list. */}
