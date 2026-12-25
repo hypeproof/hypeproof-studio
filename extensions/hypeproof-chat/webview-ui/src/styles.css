@@ -1867,6 +1867,8 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
    fit is hidden from the eye only; the name a screen reader says stays whole.
    Widths in em: 화면 열기 4.1, the whole name 8.5; 저장 1.9, 파일로 저장 5, the whole name 11.5 (12 in a font with full-width letters); the edges at most 3.2. */
 .hp-mission-pages { display: grid; flex: 1 1 auto; font-size: var(--hp-font-caption); max-width: calc(26 * var(--hp-font-caption)); }
+/* From 1200px the first button keeps its whole name (the container query below): printed class papers name it. */
+@media (min-width:1200px) { .hp-mission-pages { min-width: calc(17.5 * var(--hp-font-caption)); } }
 .hp-mission-pages::before { content: attr(data-size); grid-area: 1 / 1; height: 0; visibility: hidden; white-space: nowrap; padding: 0 calc(var(--ds-c-studio-styles-space-19) + var(--ds-c-studio-styles-size-3)); }
 .hp-mission-pages > span { grid-area: 1 / 1; container: page-buttons / inline-size; display: flex; gap: var(--ds-c-studio-styles-space-2); }
 .hp-mission-pages .hp-mission-page { flex: 1 1 auto; box-sizing: border-box; min-width: var(--ds-c-studio-styles-size-8); padding-inline: var(--ds-c-studio-styles-space-2); white-space: nowrap; }

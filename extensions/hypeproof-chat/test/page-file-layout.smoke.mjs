@@ -61,13 +61,15 @@ try {
     const out={page:seen(page),save:seen(save),height:Math.min(box(page).height,box(save).height),width:Math.min(box(page).width,box(save).width),
       cut:[page,save].some(e=>e.scrollWidth>e.clientWidth)||box(save).right>box(q('.hp-mission-pages')).right+1||document.documentElement.scrollWidth>innerWidth,together:box(save).right>box(page).right||box(save).top>box(page).top,with:room()};
     const pair=q('.hp-mission-pages'),alone=document.createElement('button');alone.className='hp-cta-quiet hp-mission-page';alone.textContent=page.textContent;
+    // From 1200px the pair asks for the width of the first button's whole name; the one button is given the same, or it would fit where the pair does not.
+    alone.style.minWidth=getComputedStyle(q('.hp-mission-pages')).minWidth;
     pair.replaceWith(alone);out.without=room();out.alone=box(alone).width;alone.replaceWith(pair);return out})()`;
 
   // The pair takes the room of the one button that stood there before, so the header breaks its lines at the same places and the
   // conversation keeps every pixel: at each size, and with narrow and wide Korean letters, since the fonts of a class computer are
   // not the fonts of this host (CI lost 16 px at 800 where another host lost none, 2026-12-25).
   const lost = [];
-  const SIZES = [[320, 733], [350, 733], [390, 733], [390, 600], [420, 733], [448, 733], [472, 533], [512, 600], [560, 733], [600, 733], [606, 733], [643, 701], [650, 733], [690, 733], [735, 733], [800, 733], [900, 733], [944, 533], [1024, 600], [1200, 733], [1286, 701], [1470, 805], [2400, 1000]];
+  const SIZES = [[320, 733], [350, 733], [390, 733], [390, 600], [420, 733], [448, 733], [472, 533], [512, 600], [560, 733], [600, 733], [606, 733], [643, 701], [650, 733], [690, 733], [735, 733], [800, 733], [900, 733], [944, 533], [1024, 600], [1200, 733], [1280, 733], [1286, 701], [1366, 700], [1440, 830], [1470, 805], [1728, 1000]];
   for (const [name, config] of Object.entries({ plain, mission, before })) for (const [w, h] of SIZES) for (const [size, hangul] of [['base', 0], ['base', 0.8], ['base', 1], ['large', 0], ['xlarge', 0]]) {
     const at = `${name} ${w}x${h} ${size}${hangul ? ` letters of ${hangul} em` : ''}`;
     await open(config, w, h, size, hangul);
@@ -75,8 +77,9 @@ try {
     if (evidence) console.log(at, JSON.stringify(m));
     if (m.with !== m.without) lost.push(`${at}: ${m.without} to ${m.with} px`);
     assert.ok(['화면 열기', '내가 만든 화면 열기'].includes(m.page) && ['저장', '파일로 저장', '내가 만든 화면 파일로 저장'].includes(m.save), `${at}: ${m.page} | ${m.save}`);
-    // 1470px was enough on some computers only: where the last line fits beside the rest (narrower letters), the names are the short ones.
-    if (w === 2400 && size === 'base' && name === 'plain') assert.deepEqual([m.page, m.save], ['내가 만든 화면 열기', '내가 만든 화면 파일로 저장'], `${at}: the whole names where there is room`);
+    if (w === 1470 && size === 'base' && !hangul && name === 'plain') assert.deepEqual([m.page, m.save], ['내가 만든 화면 열기', '내가 만든 화면 파일로 저장'], `${at}: the whole names where there is room`);
+    // Printed class papers tell a learner to press this name.
+    if (w >= 1200) assert.equal(m.page, '내가 만든 화면 열기', `${at}: the first button keeps its whole name`);
     assert.ok(m.height >= 43.9 && m.width >= 43.9 && !m.cut && m.together, `${at}: ${JSON.stringify(m)}`);
     if (size === 'base' && !hangul && name !== 'before' && [390, 606, 800, 1024].includes(w)) await shot(`${name}-${w}x${h}`);
     sizes++;
