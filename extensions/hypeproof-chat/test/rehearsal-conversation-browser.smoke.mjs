@@ -38,15 +38,22 @@ const press = async selector => { // a real press in the middle of the control, 
   for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
   await wait(150);
 };
+// The open notes scroll in a box of their own (a small window, the letters of Linux): the wheel over them brings a control into the box.
+const wheelTo = async selector => {
+  const m = await run(`(()=>{const n=document.querySelector('.hps-rehearsal-notes').getBoundingClientRect(),r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();return {x:n.left+n.width/2,y:n.top+n.height/2,by:r.bottom>n.bottom?r.bottom-n.bottom+8:r.top<n.top?r.top-n.top-8:0}})()`);
+  if (m.by) { await browser.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: m.x, y: m.y, deltaX: 0, deltaY: m.by }); await wait(400); }
+};
 const posted = type => run(`JSON.stringify(window.posted.filter(m=>m.type===${JSON.stringify(type)}))`).then(JSON.parse);
 const look = () => run(`(()=>{const r=s=>document.querySelector(s)?.getBoundingClientRect(),m=r('.hps-messages'),f=r('.hps-input-area'),h=r('.hp-mission'),b=r('.hps-input-area .hps-btn-send'),s=r('.hps-shell'),band=r('.hps-rehearsal-seat')??h,title=r('.hps-header'),
   top=Math.max(m.top,s.top,h.top<s.top+60?h.bottom:0),bottom=Math.min(m.bottom,f.top),a=[...document.querySelectorAll('.hps-msg-assistant .hps-msg-body')].at(-1)?.getBoundingClientRect();
   return {seen:Math.round(bottom-top),send:[b.top,b.bottom],band:[band.top,band.bottom],title:[title.top,title.bottom],page:document.scrollingElement.scrollHeight,answer:a?{h:Math.round(a.height),seen:Math.round(Math.min(a.bottom,bottom)-Math.max(a.top,top))}:null,wide:document.documentElement.scrollWidth>innerWidth}})()`);
 
+// The header of a lesson with a mission is taller in the letters of Linux (210px measured); on a Mac the 220px hold.
+const WITH_MISSION = process.platform === 'darwin' ? 220 : 205;
 let cases = 0;
 try {
   // width, height, least height of the conversation, lesson, rows of the checklist. Half a small window holds 173px in the letters of Linux, 196px in those of macOS.
-  for (const [w, h, floor, lesson, rows] of [[1440, 830, 300, profile, OURS], [1280, 733, 220, profile, OURS], [720, 790, 220, profile, OURS], [944, 533, 180, profile, OURS], [472, 533, 165, profile, OURS], [1280, 733, 220, withMission, OURS], [1280, 733, 220, profile, MOST], [472, 533, 165, profile, MOST],
+  for (const [w, h, floor, lesson, rows] of [[1440, 830, 300, profile, OURS], [1280, 733, 220, profile, OURS], [720, 790, 220, profile, OURS], [944, 533, 180, profile, OURS], [472, 533, 165, profile, OURS], [1280, 733, WITH_MISSION, withMission, OURS], [1280, 733, 220, profile, MOST], [472, 533, 165, profile, MOST],
     [1280, 733, 220, profile, LEARNER], [944, 533, 180, profile, LEARNER], [472, 533, 165, profile, LEARNER]]) {
     const mission = lesson === withMission, learner = rows === LEARNER;
     await browser.load(`<html lang="ko"><style>${css}</style><body class="vscode-dark" style="margin:0"><div id="root"></div><script>
@@ -92,8 +99,7 @@ try {
       assert.ok(was.every((v, i) => Math.abs(v - now[i]) <= (i % 2 ? 0 : i === 2 ? 30 : 15)), `${w}x${h}: opening the notes moves neither their row nor the way back: ${was} -> ${now}`);
       await press('.hps-rehearsal-check-row button');
       assert.equal(await run(`document.querySelector('.hps-input textarea').value`), stuck(1).expected_stuck, `${w}x${h}: the expected words are in the message box`);
-      await press('.hps-rehearsal-check-row button[aria-pressed]');
-      await press('.hps-rehearsal-notes > summary');
+      for (const control of ['.hps-rehearsal-check-row button[aria-pressed]', '.hps-rehearsal-notes > summary']) { await wheelTo(control); await press(control); }
     }
     // A longer talk, read from its beginning with the guidance open: what the learner sends next, and its answer, are on the screen.
     await run(`document.querySelector('.hps-input textarea').select()`); await browser.send('Input.insertText', { text: '' });
