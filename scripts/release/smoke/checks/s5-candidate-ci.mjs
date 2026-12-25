@@ -21,6 +21,8 @@ const BAD = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'st
 export const RELEASE_MACHINERY = new Set(['release-auto.yml', 'release-promote.yml', 'release-cut.yml', 'verify-unified-release.yml',
   'studio-native-nightly-stale.yml']);
 const machinery = path => typeof path === 'string' && RELEASE_MACHINERY.has(path.replace(/@.*$/, '').split('/').pop());
+// The daily TestFlight starter only starts an upload and writes its issue; the upload itself still counts.
+RELEASE_MACHINERY.add('studio-testflight-daily.yml');
 
 const runIdOf = run => (typeof run?.url === 'string' && run.url.match(/\/actions\/runs\/(\d+)\//)?.[1]) || null;
 

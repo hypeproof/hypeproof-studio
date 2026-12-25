@@ -5,19 +5,18 @@ name: Studio TestFlight daily
 # Stop it: gh variable set STUDIO_TESTFLIGHT_DAILY --body off --repo hypeproof/hypeproof-studio
 on:
   schedule:
-    - cron: '23 9 * * *'   # 18:23 KST, when a Mac is free more often; GitHub may start it hours later
+    # 12:23 and 18:23 KST, when a Mac is free more often; GitHub may start it hours later. One upload in 20 hours: the
+    # other start mostly only looks how the last upload ended.
+    - cron: '23 3,9 * * *'
   workflow_dispatch:
-  workflow_run:   # the end of an upload: a failed one is written on one issue, a good one closes it
-    workflows: ['Studio Apple TestFlight']
-    types: [completed]
 permissions:
   contents: read
 concurrency:
-  group: studio-testflight-daily-${{ github.event_name == 'workflow_run' && 'report' || 'start' }}
+  group: studio-testflight-daily
   cancel-in-progress: false
 jobs:
   start:
-    if: github.event_name != 'workflow_run' && github.ref == 'refs/heads/main' && vars.STUDIO_TESTFLIGHT_DAILY != 'off'
+    if: github.ref == 'refs/heads/main' && vars.STUDIO_TESTFLIGHT_DAILY != 'off'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -31,8 +30,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 apps/studio-native/scripts/testflight-daily.py start
+  # Not on `workflow_run`: GitHub sent no such event for our runs that the workflow token had started, and `start` uses it.
+  # Runs also when the start is switched off, so that an open issue still closes.
   report:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -40,11 +41,10 @@ jobs:
       contents: read
       issues: write   # the one issue
     steps:
-      - uses: actions/checkout@v4   # workflow_run checks out main, never the run's own source
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Write or close the one issue
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-        run: python3 apps/studio-native/scripts/testflight-daily.py report "$RUN_ID"
+        run: python3 apps/studio-native/scripts/testflight-daily.py report

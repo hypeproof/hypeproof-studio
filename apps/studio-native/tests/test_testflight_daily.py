@@ -75,30 +75,48 @@ class Decide(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
-    def report(self, run, jobs, open_issues):
+    def report(self, runs, jobs, issues):
         calls = []
-        run = {**run, 'path': f'.github/workflows/{daily.UPLOAD}@refs/heads/main'}
 
         def gh(*args):
             calls.append(args)
-            return daily.json.dumps(open_issues)
+            return daily.json.dumps(issues)
         keep = daily.api, daily.gh
-        daily.api, daily.gh = lambda path: {'jobs': jobs} if path.endswith('per_page=100') else run, gh
+        daily.api, daily.gh = lambda path: {'jobs': jobs}, gh
         try:
-            daily.report('7')
+            daily.report(runs if isinstance(runs, list) else [runs])
         finally:
             daily.api, daily.gh = keep
         return [' '.join(c[:3]) if c[1] != 'create' else 'issue create' for c in calls if c[1] != 'list']
 
     def test_one_issue_for_failures_closed_by_a_success(self):
-        ours = [{'number': 9, 'title': daily.TITLE, 'body': daily.MARKER}]
+        ours = [{'number': 9, 'title': daily.TITLE, 'body': daily.MARKER, 'state': 'OPEN', 'comments': []}]
         failed = upload(7, 'failure', title=DAILY)
         self.assertEqual(self.report(failed, [REFUSED], []), ['issue create'])
         self.assertEqual(self.report(failed, [REFUSED], ours), ['issue comment 9'])
-        self.assertEqual(self.report(failed, [REFUSED], [{'number': 8, 'title': daily.TITLE, 'body': 'by hand'}]), ['issue create'])
+        self.assertEqual(self.report(failed, [REFUSED], [{'number': 8, 'title': daily.TITLE, 'body': 'by hand', 'state': 'OPEN', 'comments': []}]), ['issue create'])
         self.assertEqual(self.report(upload(7), [], ours), ['issue close 9'])
         self.assertEqual(self.report(upload(7), [], []), [])
         self.assertEqual(self.report(upload(7, 'failure', title='by hand'), [REFUSED], ours), [])
+        self.assertEqual(self.report([], [], ours), [])
+
+    def test_the_last_finished_upload_is_written_once(self):
+        failed = upload(7, 'failure', title=DAILY)
+        text = daily.report_text(failed, [REFUSED])
+        issue = {'number': 9, 'title': daily.TITLE, 'body': text, 'state': 'OPEN', 'comments': []}
+        self.assertEqual(self.report(failed, [REFUSED], [issue]), [])
+        self.assertEqual(self.report(failed, [REFUSED], [{**issue, 'body': daily.MARKER, 'comments': [{'body': text}]}]), [])
+        self.assertEqual(self.report(failed, [REFUSED], [{**issue, 'state': 'CLOSED'}]), [])  # closed by somebody: not opened again
+        self.assertEqual(self.report(upload(70, 'failure', title=DAILY), [REFUSED], [issue]), ['issue comment 9'])  # 70 is not 7
+        self.assertEqual(self.report(upload(70, 'failure', title=DAILY), [REFUSED], [{**issue, 'state': 'CLOSED'}]), ['issue create'])
+        self.assertEqual(self.report(upload(70), [], [{**issue, 'state': 'CLOSED'}]), [])
+
+    def test_which_upload_counts_as_the_last(self):
+        failed = upload(7, 'failure', title=DAILY)
+        for newer in (upload(8, None, 'in_progress', title=DAILY), upload(8, 'failure', title='by hand')):
+            self.assertEqual(daily.last_finished([newer, failed])['id'], 7)
+        self.assertEqual(daily.last_finished([upload(8, title='by hand'), failed])['id'], 8)
+        self.assertIsNone(daily.last_finished([]))
 
     def test_the_text_says_what_happens_next(self):
         self.assertIn('not tried again', daily.report_text(upload(7, 'failure', title=DAILY), [REFUSED]))
@@ -125,9 +143,9 @@ class Request(unittest.TestCase):
             self.assertIn(f'      {field}:', flow)
         self.assertIn("name: studio-testflight-${{ matrix.platform }}-${{ inputs.expected_sha || github.sha }}", flow)
         self.assertIn("format('studio-testflight:{0}:{1}', inputs.operation_id", flow)
-        self.assertTrue(flow.startswith('name: Studio Apple TestFlight\n'))
         ours = (ROOT / '.github/workflows/studio-testflight-daily.yml').read_text()
-        self.assertIn("workflows: ['Studio Apple TestFlight']", ours)
+        self.assertNotIn('\n  workflow_run:', ours)  # not sent for a run the workflow token started
+        self.assertIn('testflight-daily.py report\n', ours)
         self.assertNotIn('secrets.', ours)
 
 

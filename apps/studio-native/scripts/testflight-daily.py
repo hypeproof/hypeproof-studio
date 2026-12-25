@@ -13,13 +13,13 @@ It starts an upload only when all of this holds:
   - this script started no upload in the last DAY_HOURS hours;
   - no upload job of this source ran and failed: when Apple refuses a build, it refuses it again. A try that never got a
     Mac may be repeated, MAX_TRIES times in all.
-A failed upload is reported on one open issue (`report`, started when the upload workflow ends), and the next successful
-upload closes it. The next change of the app is a new source and is tried again.
+How the last upload ended is read at the next daily start (`report`): a failed one goes on one open issue, once, and the
+next successful upload closes it. The next change of the app is a new source and is tried again.
 Anything it cannot read stops it with an error; it never guesses.
 
   GH_TOKEN=... python3 testflight-daily.py plan    # reads only
   GH_TOKEN=... python3 testflight-daily.py start   # the same decision, then the start
-  GH_TOKEN=... python3 testflight-daily.py report <upload run id>   # writes or closes the one issue
+  GH_TOKEN=... python3 testflight-daily.py report  # the last finished upload: writes or closes the one issue
 """
 from __future__ import annotations
 import datetime
@@ -135,9 +135,7 @@ def request(source, workflow):
 
 
 def report_text(run, jobs):
-    """Pure. The text for the one issue, or None when there is nothing to report."""
-    if run.get('conclusion') == 'success' or not is_daily(run):
-        return None
+    """Pure. The text for the one issue."""
     what = {'refused': 'The upload job ran and failed. This source is not tried again; the next change of the app is.',
             'no-mac': f'The upload never got a Mac. It is tried again on the next days, {MAX_TRIES} times in all.',
             'not-started': f'The checks before the upload did not pass. Tried {MAX_TRIES} times in all.'}[upload_job(jobs)]
@@ -148,36 +146,43 @@ def gh(*args):
     return subprocess.check_output(['gh', *args], text=True)
 
 
-def report(run_id):
-    if not re.fullmatch('[0-9]+', run_id):
-        raise SystemExit('the run id must be a number')
-    run = api(f'actions/runs/{run_id}')
-    if run.get('path', '').split('@')[0] != f'.github/workflows/{UPLOAD}' or run.get('status') != 'completed':
-        raise Unreadable('not a finished run of the upload workflow')
+def last_finished(uploads):
+    """The newest finished upload that counts: any success, or our own failure. A failure by hand is its starter's."""
+    return next((run for run in uploads if run.get('status') == 'completed'
+                 and (run.get('conclusion') == 'success' or is_daily(run))), None)
+
+
+def report(uploads):
+    run = last_finished(uploads)
+    if run is None:
+        return
     # Only the issue this script opened: by its marker and by the author it has here. A user cannot set that author.
-    found = json.loads(gh('issue', 'list', '--repo', REPOSITORY, '--state', 'open', '--author', 'app/github-actions',
-                          '--search', f'"{TITLE}" in:title', '--limit', '20', '--json', 'number,title,body'))
-    ours = [i['number'] for i in found if i['title'] == TITLE and MARKER in i['body']]
+    found = json.loads(gh('issue', 'list', '--repo', REPOSITORY, '--state', 'all', '--author', 'app/github-actions',
+                          '--search', f'"{TITLE}" in:title', '--limit', '20', '--json', 'number,title,body,state,comments'))
+    ours = [i for i in found if i['title'] == TITLE and MARKER in i['body']]
+    open_ones = [i['number'] for i in ours if i['state'] == 'OPEN']
     if run['conclusion'] == 'success':
-        for number in ours:
+        for number in open_ones:
             gh('issue', 'close', str(number), '--repo', REPOSITORY, '--comment', f"A later upload succeeded: {run['html_url']}")
         return
-    text = report_text(run, api(f'actions/runs/{run_id}/jobs?per_page=100')['jobs'])
-    if text is None:
+    # The same run is read at every start until the next upload. Written once, also when somebody closed the issue since.
+    line = f"Run: {run['html_url']}\n"
+    if any(line in text + '\n' for i in ours for text in (i['body'], *(c['body'] for c in i['comments']))):
         return
-    if ours:
-        gh('issue', 'comment', str(ours[0]), '--repo', REPOSITORY, '--body', text)
+    text = report_text(run, api(f"actions/runs/{run['id']}/jobs?per_page=100")['jobs'])
+    if open_ones:
+        gh('issue', 'comment', str(open_ones[0]), '--repo', REPOSITORY, '--body', text)
     else:
         gh('issue', 'create', '--repo', REPOSITORY, '--title', TITLE, '--body', text)
 
 
 def main(argv):
-    if len(argv) == 2 and argv[0] == 'report':
-        return report(argv[1])
-    if argv not in (['plan'], ['start']):
-        raise SystemExit('usage: testflight-daily.py plan|start|report <run id>')
-    greens = api(f'actions/workflows/{NATIVE}/runs?branch=main&event=push&status=success&per_page=1')['workflow_runs']
+    if argv not in (['plan'], ['start'], ['report']):
+        raise SystemExit('usage: testflight-daily.py plan|start|report')
     uploads = api(f'actions/workflows/{UPLOAD}/runs?per_page=50')['workflow_runs']
+    if argv == ['report']:
+        return report(uploads)
+    greens = api(f'actions/workflows/{NATIVE}/runs?branch=main&event=push&status=success&per_page=1')['workflow_runs']
     source, reason = decide(
         greens[0] if greens else None, uploads,
         lambda run: [a['name'] for a in api(f'actions/runs/{run}/artifacts?per_page=100')['artifacts']],
