@@ -62,8 +62,13 @@ try {
     await once(`${tag}, not checked yet`, false);
     await host(top('sdk_missing', true));
     await scroll(0); const m = await once(`${tag}, line above`, true);
-    // Where the page is taller than the window, the line above can be scrolled away; it comes back with the page.
-    if (m.room > m.top.bottom) { scrolledAway++; await scroll(1e6); await once(`${tag}, scrolled away`, false); await scroll(0); await once(`${tag}, scrolled back`, true); }
+    // The line takes its height from the panel (REQ-STUDIO-CLASS-CHAT-VISIBLE), so the page is not taller than the window. Should
+    // it be one day, the line above can be scrolled away and comes back with the page: here the test makes the page taller.
+    assert.equal(m.room, 0, `${tag}: the page is no taller than the window`);
+    await browser.evaluate(`document.body.style.paddingBottom='1200px'`); await delay();
+    assert.ok((await look()).room > m.top.bottom, `${tag}: the page can be scrolled now`);
+    scrolledAway++; await scroll(1e6); await once(`${tag}, scrolled away`, false); await scroll(0); await once(`${tag}, scrolled back`, true);
+    await browser.evaluate(`document.body.style.paddingBottom=''`); await delay();
     // The report form takes the place of the line above.
     await host({ type: 'problemReportForm', form: { id: 'f1', reason: 'manual', details: [], contactPrompt: '연락처', contactPlaceholder: '', recentTurns: 0, autoReport: true, logs: { available: false, checked: false, errorCount: 0 } } });
     assert.equal((await look()).top, null, `${tag}: the form is open`); await once(`${tag}, report form open`, false);
@@ -73,7 +78,7 @@ try {
     assert.equal((await look()).top, null, `${tag}: the line above is closed`); await once(`${tag}, line above closed`, false);
     cases++;
   }
-  assert.ok(scrolledAway > 0, 'at least one seat and window let the line above be scrolled away');
+  assert.equal(scrolledAway, cases, 'the line above was scrolled away at every seat and window');
 
   // Another finding above the chat says nothing about the tool: the line in the conversation stands.
   await open(folded, DOCTOR_CLASS_SDK_TEXT, 1200, 800);

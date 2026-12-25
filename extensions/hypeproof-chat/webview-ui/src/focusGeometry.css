@@ -33,6 +33,7 @@ html body :is(
   .hps-codeblock[data-wrap="off"] > pre,
   .hps-shell:has(> .hp-mission .hp-mission-sentence),
   .hps-shell:has(.hps-effort:not(:empty)),
+  #root:has(> .hps-problem-offer) > .hps-shell,
   .hps-shell[data-chat-detail="personal"] .hps-input textarea,
   .hps-shell .hps-input[data-file-context] > textarea,
   .hps-shell[data-chat-detail="personal"] .hps-input[data-file-context] > textarea,

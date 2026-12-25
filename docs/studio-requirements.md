@@ -10416,14 +10416,22 @@ automation seat, and not a lesson with a work block, a step's `ui`: that block i
   is required.
 - A message from the instructor is drawn above the closed row, never inside it.
 - The mission header wraps into rows, and tools, text and send share one composer row. Every control keeps 44px.
-- With a page open beside it (below 700px), or in a low window (640px or less, a 1024x600 laptop), the chat header keeps
+- With a page open beside it (below 900px: half of a window up to about 1800px, so also a 13 or 14 inch laptop), or in a
+  low window (640px or less, a 1024x600 laptop), the chat header keeps
   "AI 안내" in its one row (from 440px), the closed goal and the closed settings share one row, and the lesson tip with all
   its buttons moves into the closed guidance row. A tip button that has the keyboard focus keeps it through the move.
-- On a 1024x600 laptop at least 205px of the transcript stays, whole or beside a page; with larger text or long lesson texts
-  at least 95px.
+- On a 1024x600 laptop at least 220px of the transcript stays, whole or beside a page; with larger text or long lesson texts
+  at least 95px. There the empty message box is one line and grows to three with the text.
+- Beside a page in a 1440x900 window (720px wide) at least 440px of the transcript stays (260 to 310px before 2026-12-25, when
+  the narrow rules ended at 699px).
 - A lesson with a work block keeps its open rail for that lesson only; the next lesson in the same panel is folded again.
 - At 1280x800 at least 240px of the transcript (not counting what the composer covers) and the whole composer are on screen,
   also with a notice line above the chat (150px then). On a lower window the shell scrolls.
+- A notice line above the chat (something missing on the computer, the offer to report a problem) takes its height from the
+  panel on every seat, also with a work block or without a lesson: the page is never taller than the window, and the
+  conversation keeps its 220px.
+- Where the panel scrolls, a control that gets the keyboard focus comes to rest between the sticky header and the sticky
+  composer, wholly in sight (`stickyEdges.ts`). A work block in a window of 600px height leaves no room for that.
 - With a page open beside the conversation (600px wide) at least 260px of it stay in view, also with the nine friends of the
   children's class: the header keeps the step buttons, its words stay for screen readers. A mission the instructor wrote and
   the line about an unconfirmed connection are never hidden, and the conversation keeps at least 95px beside them. A mission

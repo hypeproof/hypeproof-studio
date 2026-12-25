@@ -100,6 +100,7 @@ import { RefusalBanner } from "./RefusalBanner";
 import { errorBannerPresentation } from "./errorBannerPresentation";
 import {NativeObservationPanel} from './NativeObservationPanel';
 import { MissionHeader } from './MissionHeader';
+import { useStickyEdges } from "./stickyEdges";
 import { recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { CompletionGate } from './CompletionGate';
@@ -378,7 +379,7 @@ function ConversationActions({ compact, children }: { compact: boolean; children
 
 // Optional classroom controls must not compete with a working automation conversation.
 const TIP_ROW = ".hps-lesson-tip, .hps-lesson-tips-off";
-const SMALL_PANEL = "(max-width: 699px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
+const SMALL_PANEL = "(max-width: 899px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
 function useSmallPanel(beforeChange: () => void): boolean {
   const [small, setSmall] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(SMALL_PANEL).matches);
   useEffect(() => {
@@ -1171,6 +1172,7 @@ export function ChatPanel(props: Props) {
     tipFocus.current = row ? [...row.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
   });
   const tipFolded = smallPanel && classChat;
+  const stickyEdges = useStickyEdges();
   useLayoutEffect(() => {
     const index = tipFocus.current;
     tipFocus.current = -1;
@@ -2136,6 +2138,7 @@ export function ChatPanel(props: Props) {
 
   return (
     <CopyFeedbackRegion><div
+      ref={stickyEdges}
       className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}${config?.rehearsalSeat ? " hps-shell-rehearsal" : ""}`}
       data-chat-detail={personalWorkspace ? 'personal' : undefined}
       data-coach-layout={compactLayout ? 'compact' : undefined}
