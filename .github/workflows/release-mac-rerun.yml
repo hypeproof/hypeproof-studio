@@ -1,0 +1,79 @@
+name: release-mac-rerun
+# Every four hours: when the commit the next release cut would take is red only because GitHub had no Mac for a job,
+# start those runs again (scripts/release/mac-rerun.mjs says exactly when). A test that ran and failed is never rerun.
+# Before a rerun the attempt's artifacts are saved here for 14 days, because GitHub deletes them (Harness docs/CI-RERUN.md).
+# Stop it: gh variable set RELEASE_MAC_RERUN --body off --repo hypeproof/hypeproof-studio
+on:
+  schedule:
+    - cron: '23 1,5,9,13,17,21 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-mac-rerun
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && vars.RELEASE_MAC_RERUN != 'off'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    outputs:
+      runs: ${{ steps.plan.outputs.runs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Controls
+        run: node --test scripts/release/test/mac-rerun.test.mjs
+      - name: Find runs whose only fault is a missing Mac
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/mac-rerun.mjs plan
+  rerun:
+    needs: plan
+    if: needs.plan.outputs.runs != '' && needs.plan.outputs.runs != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.plan.outputs.runs) }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_ID: ${{ matrix.run.id }}
+      RUN_ATTEMPT: ${{ matrix.run.attempt }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # A failed download stops the job, so nothing is started again before the evidence is safe.
+      - name: Save the attempt's artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/saved"
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" --jq '.total_count')
+          if [[ "$count" != 0 ]]; then gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/saved"; fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/saved/jobs.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: before-rerun-${{ matrix.run.id }}-${{ matrix.run.attempt }}
+          path: ${{ runner.temp }}/saved/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Start all jobs of the run again
+        run: node scripts/release/mac-rerun.mjs rerun --run "$RUN_ID" --attempt "$RUN_ATTEMPT"
