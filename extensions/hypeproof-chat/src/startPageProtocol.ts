@@ -55,6 +55,10 @@ export interface StartState {
   purchase?: import("./passPurchase").PurchaseView;
   /** TUX-SP-12 — the trial entry mode and allowance the Service advertises. Absent: not advertised. */
   trialOffer?: import("./trialOffer").TrialOffer;
+  /** #4287 — the offer could not be read (no internet, Service down): the page shows the code field and says so. */
+  offerUnreadable?: true;
+  /** #4287 — no answer yet (slow network): the code field without that sentence, and no trial choice. */
+  offerPending?: true;
   /**
    * TUX-SP-14/15/16 — free start, present only while the Service advertises it (and the local
    * setting is not "off"). Presentation only: the install id and the issued token stay in the host.

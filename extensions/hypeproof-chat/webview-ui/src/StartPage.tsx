@@ -28,7 +28,7 @@ export function shortWorkspace(path: string): string {
 }
 
 export function StartPage() {
-  const [state, setState] = useState<StartState>({ checking: true, version: "" });
+  const [state, setState] = useState<StartState>({ checking: true, version: "", offerPending: true });
   const [token, setToken] = useState("");
   const [editing, setEditing] = useState(false);
   const [entry, setEntry] = useState<"trial" | "classroom" | "account" | null>(null);
@@ -53,6 +53,13 @@ export function StartPage() {
     postToHost({ type: "startReady" });
     return off;
   }, []);
+  // #4287 — the offer could not be read: when the network is back, the host reads it again.
+  useEffect(() => {
+    if (!state.offerUnreadable) return;
+    const again = () => postToHost({ type: "startReady" });
+    window.addEventListener("online", again);
+    return () => window.removeEventListener("online", again);
+  }, [state.offerUnreadable]);
   // REQ-STUDIO-JOIN-LINK — a class join link opens the class code form with the class named and the
   // code field empty and focused. Each link press (a new seq) reopens it; the code is never prefilled.
   const joinSeq = state.joinLink?.seq;
@@ -109,7 +116,10 @@ export function StartPage() {
   // The class a join link named, shown only on the class code form.
   const joinClass = entry === "classroom" ? state.joinLink?.classId : undefined;
   // DES-SHELL-04 — the code form is the last branch of the card chain below (same conditions, same order).
-  const codeForm = !(accountEntry && state.account) && !freeCard && !(state.profile && !editing) && entry !== null;
+  // #4287 — no answer about the offer (yet): the code field stands there at once, without a trial that may not exist.
+  // Typing makes it the ordinary code form, so an answer that arrives meanwhile never takes the field away.
+  const codeFirst = (!!state.offerUnreadable || !!state.offerPending) && state.codeEntry !== false && !free && (entry === null || entry === "classroom");
+  const codeForm = !(accountEntry && state.account) && !freeCard && !(state.profile && !editing) && (entry !== null || codeFirst);
   // A refused code is said directly under the code field, in the flow: not a toast, not the card's end.
   // Any other error (the host leaves `errorAt` unset) stays in the card's error area.
   const fieldError = codeForm && state.errorAt === "code" && !!state.error;
@@ -199,8 +209,8 @@ export function StartPage() {
         <button className="studio-primary" disabled={state.checking} onClick={() => postToHost({ type: "disconnectCourse" })}>연결 해제</button>
       </section> : <section className="studio-connect" aria-labelledby="connect-title" aria-busy={state.checking}>
         <div className="studio-card-top"><span className="studio-step">시작하기</span><span className="studio-dot"/></div>
-        <h2 id="connect-title">{accountEntry ? "내 계정으로 시작하기" : freeCard ? (state.account ? "내 계정 또는 무료로 시작하기" : freeTitle) : showProfile && ended ? ended.title : showProfile ? (state.started ? copy.startedTitle : state.candidate ? "이 활동으로 시작할까요?" : "이어서 시작할까요?") : entry === "trial" ? "내 삶에 AI 더하기" : entry === "classroom" ? (free ? "참여 코드로 시작하기" : "수업에 참여하기") : "어떻게 시작할까요?"}</h2>
-        <p className="studio-card-description">{accountEntry ? accountDescription : freeCard ? (freeBlocked ? FREE_START_COPY.under14Body : freeEnded ? freeEndedBody(free?.refillsAt) : freeCalm ? "" : (state.account ? (allowActivation ? "받은 이용권이 있다면 Google로 로그인하세요." : accountDescription) : FREE_START_COPY.readyBody)) : showProfile && ended ? ended.description : showProfile ? (state.started ? copy.startedDescription : state.candidate ? (state.previousConnected ? "작업 폴더를 준비한 뒤 연결합니다. 시작 전에는 기존 활동이 유지됩니다." : "사용할 작업 폴더를 확인한 뒤 시작하세요.") : "연결된 활동을 확인한 뒤 이어서 시작하세요.") : entry === "trial" ? "일상의 고민부터 만들고 싶은 것까지, AI와 함께 시작해보세요. 지금은 발급받은 체험 코드가 필요합니다." : entry === "classroom" ? (free ? "받은 참여 코드를 입력하세요." : "발급받은 참여 코드로 수업을 확인하세요.") : "혼자 AI를 체험하거나, 참여한 수업을 이어갈 수 있습니다."}</p>
+        <h2 id="connect-title">{accountEntry ? "내 계정으로 시작하기" : freeCard ? (state.account ? "내 계정 또는 무료로 시작하기" : freeTitle) : showProfile && ended ? ended.title : showProfile ? (state.started ? copy.startedTitle : state.candidate ? "이 활동으로 시작할까요?" : "이어서 시작할까요?") : codeFirst ? "참여 코드로 시작하기" : entry === "trial" ? "내 삶에 AI 더하기" : entry === "classroom" ? (free ? "참여 코드로 시작하기" : "수업에 참여하기") : "어떻게 시작할까요?"}</h2>
+        <p className="studio-card-description">{accountEntry ? accountDescription : freeCard ? (freeBlocked ? FREE_START_COPY.under14Body : freeEnded ? freeEndedBody(free?.refillsAt) : freeCalm ? "" : (state.account ? (allowActivation ? "받은 이용권이 있다면 Google로 로그인하세요." : accountDescription) : FREE_START_COPY.readyBody)) : showProfile && ended ? ended.description : showProfile ? (state.started ? copy.startedDescription : state.candidate ? (state.previousConnected ? "작업 폴더를 준비한 뒤 연결합니다. 시작 전에는 기존 활동이 유지됩니다." : "사용할 작업 폴더를 확인한 뒤 시작하세요.") : "연결된 활동을 확인한 뒤 이어서 시작하세요.") : codeFirst ? (state.offerUnreadable ? "지금 연결이 되지 않아요. 인터넷을 확인한 뒤 받은 참여 코드를 입력해 주세요." : "받은 참여 코드를 입력하세요.") : entry === "trial" ? "일상의 고민부터 만들고 싶은 것까지, AI와 함께 시작해보세요. 지금은 발급받은 체험 코드가 필요합니다." : entry === "classroom" ? (free ? "받은 참여 코드를 입력하세요." : "발급받은 참여 코드로 수업을 확인하세요.") : "혼자 AI를 체험하거나, 참여한 수업을 이어갈 수 있습니다."}</p>
         {accountEntry && state.account ? <><div data-personal-question-flow><AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} /></div><button className="studio-text-button" onClick={() => { setEntry(null); setEditing(false); }}>돌아가기</button></> : freeCard ? <>{state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}<FreeStartCard accountAvailable={!!state.account} free={free!} checking={state.checking} calm={freeCalm} error={freeError} onCode={state.codeEntry === false ? undefined : openCode} onBack={state.profile && !freeEntering ? () => setEditing(false) : undefined} /></>
         : state.profile && !editing ? <>
           <div className="studio-course"><span className="studio-verified">{activity}</span><h3>{state.profile.name}</h3><dl><div><dt>{copy.coachRowLabel}</dt><dd>{state.profile.coach}</dd></div>{state.profile.kind !== "trial" && state.profile.kind !== "personal" && <div><dt>회차</dt><dd>{state.profile.series}</dd></div>}{passLeft && <div><dt>남은 이용</dt><dd>{passLeft}</dd></div>}{ended ? <div><dt>{freeSeat ? "무료 사용" : "체험"}</dt><dd>{ended.row}</dd></div> : trialLeft && <div><dt>{state.candidate ? (freeSeat ? "무료 사용량" : "체험 한도") : (freeSeat ? "남은 무료 사용" : "남은 체험")}</dt><dd>{trialLeft}</dd></div>}<div><dt>작업 폴더</dt><dd>{state.profile.workspace}</dd></div></dl></div>
@@ -214,7 +224,7 @@ export function StartPage() {
           {!state.candidate && <InstructorInbox inbox={state.inbox ?? null} post={postToHost} quiet />}
           {state.candidate && !ghChoice && !ended && <button className="studio-text-button" disabled={state.checking || ghBusy} onClick={() => postToHost({type:"chooseActivityFolder"})}>다른 작업 폴더 선택</button>}
           <div className="studio-course-actions"><button className="studio-text-button" onClick={() => { setEditing(true); setEntry(null); setToken(""); }} disabled={state.checking}>다른 활동 선택</button><button className="studio-text-button" onClick={() => postToHost({ type: state.candidate ? "cancelCandidate" : "disconnectCourse" })} disabled={state.checking}>{state.candidate ? "선택 취소" : "연결 해제"}</button></div>
-        </> : entry === null ? <div className="studio-entry-options" role="group" aria-label="시작 방법 고르기">
+        </> : entry === null && !codeFirst ? <div className="studio-entry-options" role="group" aria-label="시작 방법 고르기">
           {state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}
           {/* SX-04 — these two are **peer choices**. They both used to be Lime Primary,
               which puts two emphasized buttons on one screen. The requirement names this
@@ -231,25 +241,25 @@ export function StartPage() {
         </div> : state.codeEntry === false ? <div className="studio-entry-options">
           <p className="studio-help">{MAS_REFUSAL.code}</p>
           <button className="studio-text-button" type="button" onClick={() => { dropJoin(); setEntry(null); setToken(""); }}>시작 방법 다시 선택</button>
-        </div> : <form onSubmit={connect}>
+        </div> : <>{codeFirst && state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}<form onSubmit={connect}>
           {joinClass && <div className="studio-join-link" id="join-link-note">
             <p className="studio-join-class"><span>참여 링크로 연 수업</span><strong>{joinClass}</strong></p>
             <p className="studio-join-help">링크에는 참여 코드가 들어 있지 않아요. 선생님께 받은 코드를 직접 입력해 주세요.</p>
           </div>}
-          <label htmlFor="course-code">{free ? FREE_START_COPY.codeLabel : entry === "trial" ? "체험 참여 코드" : "수업 참여 코드"}</label>
+          <label htmlFor="course-code">{free || codeFirst ? FREE_START_COPY.codeLabel : entry === "trial" ? "체험 참여 코드" : "수업 참여 코드"}</label>
           {/* DES-SHELL-04 — type=password is what keeps the Korean IME out of the code: Chromium (Electron, the
               VS Code webview) gives password fields ASCII-only input on macOS and no IME on Windows and Linux.
               inputmode has no "latin" value and only steers on-screen keyboards; lang and autocapitalize do
               not switch a desktop IME. Paste is never blocked. If a composition is open anyway (an IME
               that ignores the field type), Enter belongs to it (CGP-DS-R-027) and never submits the code. */}
-          <input ref={input} id="course-code" type="password" value={token} onChange={e => setToken(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && imeComposing(e)) e.preventDefault(); }} placeholder="받은 코드를 여기에 붙여넣으세요" autoComplete="off" spellCheck={false} disabled={state.checking} aria-invalid={fieldError || undefined} aria-describedby={joinClass ? "join-link-note code-help connection-error" : "code-help connection-error"}/>
+          <input ref={input} id="course-code" type="password" value={token} onChange={e => { setToken(e.target.value); if (codeFirst && entry === null) setEntry("classroom"); }} onKeyDown={e => { if (e.key === "Enter" && imeComposing(e)) e.preventDefault(); }} placeholder="받은 코드를 여기에 붙여넣으세요" autoComplete="off" spellCheck={false} disabled={state.checking} aria-invalid={fieldError || undefined} aria-describedby={joinClass ? "join-link-note code-help connection-error" : "code-help connection-error"}/>
           {fieldError && errorLine("studio-error studio-field-error")}
           <p id="code-help" className="studio-help">코드는 이 기기에 안전하게 저장됩니다.</p>
           <button className={primary} disabled={state.checking || !token.trim()} type="submit">{state.checking ? "코드 확인 중…" : "코드 확인하기"}<span aria-hidden="true">→</span></button>
           {state.profile && <button className="studio-text-button" type="button" onClick={() => { dropJoin(); setEditing(false); }}>기존 활동으로 돌아가기</button>}
           {joinClass && <button className="studio-text-button" type="button" disabled={state.checking} onClick={() => postToHost({ type: "joinLinkDismiss" })}>링크 닫기</button>}
-          <button className="studio-text-button" type="button" disabled={state.checking} onClick={() => { dropJoin(); setEntry(null); setToken(""); }}>{free ? "돌아가기" : "시작 방법 다시 선택"}</button>
-        </form>}
+          {!codeFirst && <button className="studio-text-button" type="button" disabled={state.checking} onClick={() => { dropJoin(); setEntry(null); setToken(""); }}>{free ? "돌아가기" : "시작 방법 다시 선택"}</button>}
+        </form></>}
         {!!state.activities?.length && !state.candidate && <nav aria-label="저장된 활동" className="studio-saved-activities"><h3>저장된 활동</h3>{state.activities.map(a => { const label = `${activityLabel(a.kind, a.pass, undefined, !!a.free)} · ${a.name}`; return <button className="studio-text-button studio-saved-activity" key={a.ref} disabled={state.checking} title={a.workspace} aria-label={`${label}, ${a.workspace}`} onClick={() => postToHost({type:"selectActivity",ref:a.ref})}><span className="studio-saved-activity-name">{label}</span><small>{shortWorkspace(a.workspace)}</small></button>; })}</nav>}
         {state.legacyConnection && !state.profile && <p className="studio-help">이전 연결은 이 기기에 보관돼 있습니다. 사용할 서버의 참여 코드를 다시 입력해 주세요.</p>}
         {state.legacyHistory && <button className="studio-text-button" disabled={state.checking} onClick={()=>postToHost({type:'exportLegacyHistory'})}>이전 기록 내보내기</button>}
