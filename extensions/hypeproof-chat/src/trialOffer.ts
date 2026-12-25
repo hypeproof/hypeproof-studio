@@ -87,10 +87,23 @@ export function trialEntryNote(offer: TrialOffer | null | undefined): TrialEntry
   return note;
 }
 
-/** One unauthenticated read. Unreachable, unconfigured or malformed → `null` (not advertised). */
-export async function fetchTrialOffer(proxyUrl: string, fetchImpl: typeof fetch = fetch): Promise<TrialOffer | null> {
+/** How long the read may hang (a dead network can hold a request for minutes) before it counts as unreadable. */
+const OFFER_TIMEOUT_MS = 5000;
+
+/**
+ * One unauthenticated read. `null`: the Service answered and offers nothing. `"unreadable"`: no usable answer came
+ * (no internet, a sign-in page of the network, the Service down), so nothing is known about the offer (#4287).
+ */
+export async function readTrialOffer(proxyUrl: string, fetchImpl: typeof fetch = fetch): Promise<TrialOffer | null | "unreadable"> {
   try {
-    const r = await fetchImpl(`${proxyUrl.replace(/\/+$/, "")}/trial/offer`, { headers: { accept: "application/json" } });
-    return r.ok ? parseTrialOffer(await r.json()) : null;
-  } catch { return null; }
+    const r = await fetchImpl(`${proxyUrl.replace(/\/+$/, "")}/trial/offer`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(OFFER_TIMEOUT_MS) });
+    if (r.status === 404) return null;
+    return r.ok ? parseTrialOffer(await r.json()) : "unreadable";
+  } catch { return "unreadable"; }
+}
+
+/** The same read for callers that only need the offer. Unreachable, unconfigured or malformed → `null`. */
+export async function fetchTrialOffer(proxyUrl: string, fetchImpl: typeof fetch = fetch): Promise<TrialOffer | null> {
+  const read = await readTrialOffer(proxyUrl, fetchImpl);
+  return read === "unreadable" ? null : read;
 }

@@ -3399,8 +3399,13 @@ Three per-cohort switches the 2026-10-17 dental seminar turns on through `/v1/pr
 "AI 체험하기" choice, before it is chosen, that an issued code is needed today, plus the
 allowance the Service advertises. The allowance is never hard-coded: Studio reads
 `GET /v1/trial/offer` (`{ entry: "code" | "open", duration_hours?, request_limit? }`) once per
-window without a credential, so the read cannot start a trial clock. No answer (the Service
-does not serve the route yet, offline, malformed) → the code sentence only, no numbers.
+window without a credential, so the read cannot start a trial clock. The Service does not serve the
+route (404) → the code sentence only, no numbers.
+No usable answer (no internet, a network's sign-in page, the Service down, nothing within 5 seconds) → no
+trial choice and no trial code: the ordinary "참여 코드" field stands there with one sentence that the
+connection failed and what to do (#4287). The offer is read again when the network is back or the page
+becomes active; a code being typed stays, and works without a restart. A Mac App Store build has no code
+entry and is unchanged. Until the answer comes, the same field stands there without that sentence.
 This build implements only code entry, so it keeps the code sentence even for `entry: "open"`: hiding it would
 contradict the code screen the choice leads to. The change that ships the open-entry path removes it in the same build. Addresses trial diagnosis A6/H-02 and U3.
 The Service route is a separate change; until it ships the card shows the code sentence only.
