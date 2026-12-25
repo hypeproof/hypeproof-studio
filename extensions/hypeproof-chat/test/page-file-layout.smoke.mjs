@@ -38,6 +38,7 @@ delete before.studentGoal;
 const vars = Object.entries(THEMES['Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
 const b = await launch(bin), wait = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 let sizes = 0;
+const traded = [];
 try {
   const until = async (what, js) => { for (let i = 0; i < 100; i++) { if (await b.evaluate(js)) return; await wait(); } throw Error(`never happened: ${what}`); };
   const host = (message) => b.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(message)}}))`);
@@ -63,7 +64,10 @@ try {
     const pair=q('.hp-mission-pages'),alone=document.createElement('button');alone.className='hp-cta-quiet hp-mission-page';alone.textContent=page.textContent;
     // From 1200px the pair asks for the width of the first button's whole name; the one button is given the same, or it would fit where the pair does not.
     alone.style.minWidth=getComputedStyle(q('.hp-mission-pages')).minWidth;
-    pair.replaceWith(alone);out.without=room();out.alone=box(alone).width;alone.replaceWith(pair);return out})()`;
+    pair.replaceWith(alone);out.without=room();out.alone=box(alone).width;alone.replaceWith(pair);
+    // The header as it was before the link "나의 변화 기록" left it (#5216): the link back at the end, no width of its own for the pair.
+    const link=document.createElement('button');link.textContent='나의 변화 기록 ›';link.style.cssText='font:inherit;padding:var(--ds-c-studio-styles-space-15) 0;min-height:var(--hp-control-min);background:none;border:0;order:11';
+    q('.hp-mission-foot').append(link);pair.style.minWidth='auto';out.old=room();out.oldPage=seen(page);link.remove();pair.style.minWidth='';return out})()`;
 
   // The pair takes the room of the one button that stood there before, so the header breaks its lines at the same places and the
   // conversation keeps every pixel: at each size, and with narrow and wide Korean letters, since the fonts of a class computer are
@@ -75,6 +79,8 @@ try {
     await open(config, w, h, size, hangul);
     const m = await b.evaluate(measure);
     if (evidence) console.log(at, JSON.stringify(m));
+    // Never lower than with the old link, except where that header cut the name the class papers print (measured on Linux: 1366x700, no own goal, letters of 0.8 em, 274 for 318px).
+    if (m.with < m.old) { assert.ok(w >= 1200 && m.oldPage !== '내가 만든 화면 열기', `${at}: ${m.old} to ${m.with} px against the header with the link`); traded.push(at); }
     if (m.with !== m.without) lost.push(`${at}: ${m.without} to ${m.with} px`);
     assert.ok(['화면 열기', '내가 만든 화면 열기'].includes(m.page) && ['저장', '파일로 저장', '내가 만든 화면 파일로 저장'].includes(m.save), `${at}: ${m.page} | ${m.save}`);
     if (w === 1470 && size === 'base' && !hangul && name === 'plain') assert.deepEqual([m.page, m.save], ['내가 만든 화면 열기', '내가 만든 화면 파일로 저장'], `${at}: the whole names where there is room`);
@@ -138,4 +144,4 @@ try {
     await shot(`line-${name}-${w}x${h}-${kind}`);
   }
 } finally { await b.close(); }
-console.log(`page file layout: ${sizes} sizes without a lost pixel, the lines and the press passed`);
+console.log(`page file layout: ${sizes} sizes without a lost pixel, the lines and the press passed; lower than with the old link, for the whole name: ${traded.join(', ') || 'none'}`);
