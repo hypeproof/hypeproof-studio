@@ -2406,7 +2406,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-publish > header button { margin-left: auto; background: none; border: none; cursor: pointer; color: inherit; }
 .hps-publish-error, .hps-publish-refusal { color: var(--vscode-errorForeground, var(--ds-c-status-chip-danger)); }
 .hps-publish-version, .hps-publish-form, .hps-publish-experiment { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); }
-.hps-publish-form input:not([type="radio"], [type="checkbox"]), .hps-publish-form textarea, .hps-publish-form select { width: 100%; box-sizing: border-box; border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); }
+.hps-publish-form input, .hps-publish-form textarea, .hps-publish-form select { width: 100%; box-sizing: border-box; border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); }
 .hps-publish-manifest, .hps-publish-more { display: flex; gap: var(--ds-c-studio-styles-space-13); align-items: center; flex-wrap: wrap; }
 .hps-publish-manifest input, .hps-publish-more > input { flex: 1 1 var(--ds-c-studio-styles-size-54); min-width: 0; }
 .hps-publish [data-state="verified"] { color: var(--hp-text-primary-default); font-weight: var(--ds-c-studio-styles-typography-7); }
@@ -2433,7 +2433,9 @@ body.vscode-dark .hps-publish { color-scheme: dark; }
 .hps-publish-expiry > span { grid-column: 1 / -1; }
 .hps-publish-expiry label { display: flex; align-items: center; gap: var(--ds-c-studio-styles-space-15); min-height: var(--ds-c-studio-tokens-control-md); padding: var(--ds-c-studio-styles-space-13) var(--ds-c-studio-styles-space-15); box-sizing: border-box; border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); cursor: pointer; }
 .hps-publish-expiry label:hover { background-color: var(--hp-bg-control-hover); }
+.hps-publish-expiry label:active { background-color: var(--hp-bg-control-pressed); }
 .hps-publish-expiry label:has(:checked) { border-color: var(--hp-text-primary-default); }
+.hps-publish-form input:is([type="radio"], [type="checkbox"]) { width: auto; flex: none; }
 .hps-publish-expiry label > span > :is(strong, small) { display: block; }
 /* The press and what it waits for stay in sight while the lines above are read. */
 .hps-publish-send { position: sticky; bottom: 0; padding-block: var(--ds-c-studio-styles-space-13); background: var(--vscode-sideBar-background, var(--ds-c-studio-styles-surface-7)); }
