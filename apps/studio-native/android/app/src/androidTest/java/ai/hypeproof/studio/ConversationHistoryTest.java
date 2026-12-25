@@ -480,21 +480,6 @@ public class ConversationHistoryTest {
         }catch(Exception e){throw new AssertionError(e);}});
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();assertReading(moved.get());onView(withText("최신 메시지")).check(matches(isCompletelyDisplayed()));assertEquals(0,posts.get());screenshot("android-history-keyboard-scroll");
     }
-    // TEMPORARY MEASUREMENT, removed before review: how often a tap on the button does not end at the latest message.
-    @Test public void measureLatestTaps()throws Exception{
-        launch();onView(withContentDescription("질문 대화 입력")).perform(click());awaitIme();
-        int tries=0,lost=0;long end=SystemClock.uptimeMillis()+230000;
-        while(SystemClock.uptimeMillis()<end){
-            tries++;onView(withContentDescription("대화 기록")).perform(swipeDown(),swipeDown());awaitScrollSettled();
-            synchronized(this){timelineEvents.clear();}
-            observeTimeline("tap asked");onView(withText("최신 메시지")).perform(click());
-            AtomicReference<JSONObject> state=new AtomicReference<>();AtomicBoolean ok=new AtomicBoolean();
-            app.onActivity(a->{try{JSONObject s=timelineState(a);state.set(s);ok.set(s.getInt("scroll_y")>=s.getInt("content_height")-s.getInt("height")-2);}catch(JSONException e){throw new AssertionError(e);}});
-            if(!ok.get()){lost++;Log.w("G7MEASURE","tap without jump at try "+tries+" "+state.get()+" "+timelineEvidence());
-                onView(withText("최신 메시지")).perform(click());}
-        }
-        throw new AssertionError("G7MEASURE latest: tries "+tries+" lost "+lost);
-    }
     @Test public void latestPressDuringAGlideStaysAtTheLatestMessage()throws Exception{
         launch();onView(withText(words(79))).check(matches(isDisplayed()));
         CountDownLatch pressed=new CountDownLatch(1);AtomicReference<String> glide=new AtomicReference<>("");

@@ -136,7 +136,6 @@ if [[ -n "${HPS_ANDROID_FAILURE_PROBE:-}" ]]; then
   fi
   instrumentation_args=(-e class ai.hypeproof.studio.StudioJourneyTest#reflectionIsOptionalPersistentAndExcludedFromAIContext -e hpsFailureProbe before-teardown)
 fi
-instrumentation_args=(-e class ai.hypeproof.studio.ConversationHistoryTest#latestPressDuringAGlideStaysAtTheLatestMessage,ai.hypeproof.studio.StudioJourneyTest#measureWindowOpenedFromAMenuItem,ai.hypeproof.studio.ConversationHistoryTest#measureLatestTaps)
 adb -s "$ANDROID_SERIAL" shell am instrument -w -r ${instrumentation_args[@]+"${instrumentation_args[@]}"} ai.hypeproof.studio.mobile.preview.test/androidx.test.runner.AndroidJUnitRunner > "$evidence/native-ui.log" 2>&1
 python3 - "$evidence/native-ui.log" <<'PY'
 import re,sys

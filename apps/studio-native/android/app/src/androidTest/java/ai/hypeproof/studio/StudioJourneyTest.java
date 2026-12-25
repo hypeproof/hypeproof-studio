@@ -174,47 +174,6 @@ public class StudioJourneyTest {
         assertEquals("버스를 기다리는 사람",notebook().find(second).getJSONObject("reflection").getString("audience"));
         assertFalse(notebook().conversation(second).toString().contains("버스를"));
     }
-    // TEMPORARY MEASUREMENT, removed before review: how often a window opened from a menu item gets no focus.
-    private static android.view.View focusedRoot(boolean dialog){
-        java.util.concurrent.atomic.AtomicReference<android.view.View> found=new java.util.concurrent.atomic.AtomicReference<>();
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{for(android.view.View root:android.view.inspector.WindowInspector.getGlobalWindowViews()){
-            int type=((android.view.WindowManager.LayoutParams)root.getLayoutParams()).type;
-            if(root.hasWindowFocus()&&(type==android.view.WindowManager.LayoutParams.TYPE_APPLICATION)==dialog)found.set(root);}});
-        return found.get();
-    }
-    private static long focusAfter(boolean dialog,long limit){
-        long start=SystemClock.uptimeMillis();
-        while(focusedRoot(dialog)==null){if(SystemClock.uptimeMillis()-start>limit)return -1;SystemClock.sleep(15);}
-        return SystemClock.uptimeMillis()-start;
-    }
-    @Test public void measureWindowOpenedFromAMenuItem() throws Exception {
-        begin();onView(withText("생각 정리")).perform(scrollTo(),click());
-        onView(withContentDescription("직접 본 것은 무엇인가요?")).perform(scrollTo(),replaceText("저장된 관찰"),closeSoftKeyboard());
-        File blocker=new File(context.getCacheDir(),"reflection-save-blocker");
-        try(FileOutputStream output=new FileOutputStream(blocker)){output.write(1);}
-        app.onActivity(activity->{try{
-            java.lang.reflect.Field field=MainActivity.class.getDeclaredField("records");field.setAccessible(true);
-            field.set(activity,new android.util.AtomicFile(new File(blocker,"notebook.json")));
-        }catch(Exception e){throw new AssertionError(e);}});
-        onView(withContentDescription("직접 본 것은 무엇인가요?")).perform(replaceText("저장 실패 후에도 지킬 관찰"),closeSoftKeyboard());
-        onView(withText("닫기")).perform(click());
-        int tries=0,lost=0,never=0;long slowest=0,end=SystemClock.uptimeMillis()+230000;
-        while(SystemClock.uptimeMillis()<end){
-            tries++;
-            onView(withText("메뉴")).perform(click());onView(withText("나의 질문으로")).perform(click());
-            long took=focusAfter(true,3000);
-            if(took>=0){slowest=Math.max(slowest,took);onView(withText("계속 적기")).perform(click());continue;}
-            lost++;long late=focusAfter(true,9000);if(late<0)never++;
-            Log.w("G7MEASURE","dialog without focus at try "+tries+", arrived later "+late);
-            if(late>=0){onView(withText("계속 적기")).perform(click());continue;}
-            InstrumentationRegistry.getInstrumentation().runOnMainSync(()->{for(android.view.View root:android.view.inspector.WindowInspector.getGlobalWindowViews()){
-                android.view.View button=root.findViewById(android.R.id.button2);if(button!=null)button.performClick();}});
-            long back=focusAfter(false,5000);Log.w("G7MEASURE","activity focus after closing it "+back);
-            if(back<0)break;
-        }
-        blocker.delete();
-        throw new AssertionError("G7MEASURE dialog: tries "+tries+" lost "+lost+" never "+never+" slowest "+slowest+" ms");
-    }
     @Test public void failedReflectionSaveKeepsVisibleAndExportableTextUntilNextSave() throws Exception {
         begin();onView(withText("생각 정리")).perform(scrollTo(),click());
         onView(withContentDescription("직접 본 것은 무엇인가요?")).perform(scrollTo(),replaceText("저장된 관찰"),closeSoftKeyboard());
