@@ -1032,6 +1032,21 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertFalse(card.exists)
         XCTAssertTrue(bubble.exists)
     }
+    // TC-0790
+    @MainActor func testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne() throws {
+        let app = launch("inline-question")
+        tapComposerTargetOnce("linkDesktop", app: app)
+        let timeline = app.scrollViews["conversationTimeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(timeline.staticTexts["sharedReply"].waitForExistence(timeout: 10))
+        // A card is open in another conversation (B); this screen shows conversation A.
+        enabled(app.buttons["questionFixtureArriveElsewhere"]); app.buttons["questionFixtureArriveElsewhere"].tap()
+        XCTAssertFalse(timeline.otherElements["conversation-server-card"].exists, "B's card must not be drawn in A.")
+        let entry = app.buttons["accountQuestionsEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10), "Tapping 도착한 질문 must open the question list sheet.")
+        XCTAssertFalse(timeline.otherElements["conversation-server-card"].exists)
+    }
     // TC-0490
     @MainActor func testEditLastMessageReplacesTurnBeforeNewReplyArrives() throws {
         let app = launch("edit-message")
@@ -1103,6 +1118,49 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(saved.isHittable)
         try evidence("journey-markdown-reply-restored", app: app)
     }
+    // TC-0757
+    @MainActor func testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to make time for learning")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
+        let draft = field(app); draft.tap(); draft.typeText("내일 숙제")
+        valueContains(draft, "내일 숙제")
+        let sendBefore = app.buttons["sharedSend"].isEnabled
+        let snapshot = try trace(app)
+        let pathsBefore = try XCTUnwrap(snapshot["paths"] as? [String])
+        let capturesBefore = try XCTUnwrap(snapshot["speech_captures"] as? Int)
+        XCTAssertFalse(app.buttons["readAloudReply"].exists, "소리 내어 읽기 must not show before the long press.")
+        reply.press(forDuration: 1.2)
+        let read = app.buttons["readAloudReply"].firstMatch
+        let choosable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "소리 내어 읽기"), object: read)
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer 소리 내어 읽기.")
+        read.tap()
+        let status = app.staticTexts["sharedVoiceStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
+        // The synthetic reading must outlast the fixture's 0.4 s playback so the notice can be read and 멈춤 tapped.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertEqual(status.label, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
+        let stop = app.buttons["sharedVoiceStop"]
+        XCTAssertTrue(stop.exists, "멈춤 must be offered while the reply is read.")
+        let during = try trace(app)
+        XCTAssertEqual(during["speech_captures"] as? Int, capturesBefore, "Reading must not start microphone capture.")
+        // The periodic reads (GET) continue by themselves; reading must add no request that writes.
+        let writesBefore = pathsBefore.filter { !$0.hasPrefix("GET ") }
+        XCTAssertEqual((during["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "Reading must send no request.")
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["답변을 읽고 있어요. 마이크는 꺼져 있어요."].exists, "The notice must go after 멈춤.")
+        XCTAssertFalse(status.exists && status.label.contains("읽고 있어요"))
+        let after = try trace(app)
+        XCTAssertEqual(after["speech_captures"] as? Int, capturesBefore, "멈춤 must not restart capture.")
+        XCTAssertEqual((after["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "No request was sent.")
+        valueContains(field(app), "내일 숙제")
+        XCTAssertEqual(app.buttons["sharedSend"].isEnabled, sendBefore, "The send state must not change.")
+    }
     // TC-0275
     @MainActor func testLongPressedCoachReplyShowsCopyInItsMenu() throws {
         let app = launch("copy-reply"); signIn(app)
@@ -1110,15 +1168,15 @@ final class StudioJourneyTests: XCTestCase {
         tapComposerTargetOnce("sharedSend", app: app)
         let reply = app.staticTexts["sharedReply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
-        XCTAssertFalse(app.buttons["복사"].exists, "복사 must not show before the long press.")
+        XCTAssertFalse(app.buttons["답변 복사"].exists, "답변 복사 must not show before the long press.")
         reply.press(forDuration: 1.2)
         // copyReply is the menu action. A label query also matched the system edit
         // menu's "복사", which existed before it could be chosen (runs 48290777159, 48299159646).
         let copy = app.buttons["copyReply"].firstMatch
         let choosable = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "복사"),
+            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "답변 복사"),
             object: copy)
-        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 복사.")
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 답변 복사.")
     }
     // TC-0276
     @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
@@ -1130,8 +1188,8 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(reply.label, "HP Studio의 답변. 첫 줄\n둘째 줄")
         reply.press(forDuration: 1.2)
         let copy = app.buttons["copyReply"].firstMatch
-        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 복사 in its menu.")
-        XCTAssertEqual(copy.label, "복사")
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 답변 복사 in its menu.")
+        XCTAssertEqual(copy.label, "답변 복사")
         copy.tap()
         // The runner process may not read another app's pasteboard (Operation not authorized), so
         // paste what the app put on UIPasteboard.general into the composer and read it back.
@@ -1141,6 +1199,93 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(paste.waitForExistence(timeout: 5), "The copied reply must be pasteable.")
         paste.tap()
         XCTAssertEqual(field(app).value as? String, "첫 줄\n둘째 줄")
+    }
+    // Scenario review:49136:REQ-0745:1
+    // Scenario review:49136:TC-0750:1
+    // TC-0750
+    // TC-0802
+    // TC-0803
+    // TC-0804
+    // TC-0813
+    // TC-0814
+    // TC-0815
+    @MainActor func testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let original = "첫 줄\n둘째 줄"
+        let input = field(app); input.tap(); input.typeText("One small experiment")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        // Start the copy only when no sync is still reading: the log must not change for 1.5 seconds. A list
+        // read skipped because one was in flight leaves a SYNC without a read; with the log quiet, that SYNC can
+        // no longer be mistaken for the owner of a list read the copy causes (counted below, one read per SYNC).
+        var snapshot = try trace(app)
+        var settled = false
+        for _ in 0..<10 {
+            let settle = XCTestExpectation(description: "log quiet"); settle.isInverted = true
+            _ = XCTWaiter.wait(for: [settle], timeout: 1.5)
+            let next = try trace(app)
+            let stable = (next["sync_request_log"] as? [String]) == (snapshot["sync_request_log"] as? [String])
+            snapshot = next
+            if stable { settled = true; break }
+        }
+        guard settled else {
+            XCTFail("sync_request_log did not settle: it still changed between two reads 1.5 seconds apart on each of 10 attempts, so the copy was not started.")
+            return
+        }
+        let before = try XCTUnwrap(snapshot["paths"] as? [String])
+        let logBefore = try XCTUnwrap(snapshot["sync_request_log"] as? [String])
+        XCTAssertTrue(logBefore.contains("GET /v1/me/reflection"), "The log must already hold the reads that showed the reply.")
+        reply.press(forDuration: 1.2)
+        let copy = app.buttons["copyReply"].firstMatch
+        let report = app.buttons["reportReply"].firstMatch
+        for (item, label) in [(copy, "답변 복사"), (report, "이 답변 신고")] {
+            let choosable = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", label), object: item)
+            XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer \(label).")
+        }
+        copy.tap()
+        XCTAssertFalse(app.textViews["feedbackText"].exists)
+        XCTAssertFalse(app.navigationBars["의견·문제 보내기"].exists)
+        let composer = field(app)
+        composer.tap(); composer.press(forDuration: 1.2)
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN {'붙여넣기', 'Paste'}")).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        paste.tap()
+        XCTAssertEqual(field(app).value as? String, original, "Paste must equal the whole reply without the accessibility prefix.")
+        XCTAssertFalse(app.textViews["feedbackText"].exists)
+        let after = try trace(app)
+        let afterPaths = try XCTUnwrap(after["paths"] as? [String])
+        XCTAssertEqual(Array(afterPaths.prefix(before.count)), before)
+        let log = try XCTUnwrap(after["sync_request_log"] as? [String])
+        XCTAssertEqual(Array(log.prefix(logBefore.count)), logBefore)
+        // Only GET /v1/me/cards (the periodic card sync) is ignored. Every answer read (GET /v1/me/reflection) and
+        // list read (GET /v1/me/conversations) recorded during the copy must belong to a sync that started before
+        // the long-press or to the visible screen's 4-second automatic sync. A read no sync sent (the copy reading
+        // the answer again), a manual sync (the copy calling refresh), and any other request or POST all fail.
+        let syncReads: Set<String> = ["GET /v1/me/reflection", "GET /v1/me/conversations"]
+        // Each SYNC entry owns at most one answer read and one list read, and a read consumes its own SYNC
+        // entry, so one SYNC cannot cover two reads. The log was quiet before the copy, so SYNC entries from
+        // before it (including one whose list read was skipped) own nothing during the copy.
+        var owners: [String: [String]] = [:]
+        var causedByCopy: [String] = []
+        for (index, entry) in log.enumerated() {
+            let inCopy = index >= logBefore.count
+            if index == logBefore.count { owners = [:] }
+            if entry.hasPrefix("SYNC ") {
+                let kind = String(entry.dropFirst(5))
+                for read in syncReads { owners[read, default: []].append(kind) }
+                if inCopy && kind != "automatic" { causedByCopy.append(entry) }
+            } else if syncReads.contains(entry) {
+                let sync = owners[entry]?.isEmpty == false ? owners[entry]!.removeFirst() : nil
+                if inCopy, sync != "automatic" {
+                    causedByCopy.append(entry + " (no automatic sync sent it)")
+                }
+            } else if inCopy && entry != "GET /v1/me/cards" {
+                causedByCopy.append(entry)
+            }
+        }
+        XCTAssertEqual(causedByCopy, [], "Copy must add no report, feedback, answer fetch, list fetch or POST request.")
     }
     @MainActor private func waitForTraceCount(_ key: String, atLeast count: Int, in app: XCUIApplication) throws -> [String: Any] {
         let node = diagnostic("nativeJourneyTrace", in: app)
@@ -3053,11 +3198,21 @@ final class StudioTendenciesTests: XCTestCase {
         app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_TENDENCIES"] = mode
         app.launch()
         let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
+        enterTendencies(app)
+        return app
+    }
+    /// 대화 설정 > Studio가 배운 나의 대화 방식: the member action that opens the sheet.
+    @MainActor private func enterTendencies(_ app: XCUIApplication) {
         let settings = app.buttons["conversationSettings"]; XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
         let entry = app.buttons["tendenciesSettings"]; XCTAssertTrue(entry.waitForExistence(timeout: 10))
         for _ in 0..<6 where !entry.isHittable { app.swipeUp() }
         XCTAssertEqual(entry.label, "Studio가 배운 나의 대화 방식"); entry.tap()
-        return app
+    }
+    /// Waits until the synthetic Service has counted `count` tendency reads (at most 10 s), then asserts it.
+    @MainActor private func waitReads(_ app: XCUIApplication, _ count: Int, line: UInt = #line) throws {
+        let end = Date().addingTimeInterval(10)
+        while (try trace(app)["tendencyReads"] as? Int) != count, Date() < end { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, count, line: line)
     }
     @MainActor private func rows(_ app: XCUIApplication) -> Int {
         app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'tendencyRow.'")).count
@@ -3146,6 +3301,8 @@ final class StudioTendenciesTests: XCTestCase {
     }
 
     // REQ-0441
+    // TC-0783
+    // TC-0784
     @MainActor func testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt() throws {
         continueAfterFailure = false
         let app = openTendencies("seeded")
@@ -3153,19 +3310,40 @@ final class StudioTendenciesTests: XCTestCase {
         let length = app.staticTexts["tendencyRow.length"], tone = app.staticTexts["tendencyRow.tone"]
         wait(length); XCTAssertEqual(length.label, "답 길이: 짧게"); XCTAssertEqual(tone.label, "말투: 편하게")
         let lengthEdit = app.segmentedControls["tendencyEdit.length"]; wait(lengthEdit)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
+        // Loaded and idle: every control is usable and no status or error line appeared on its own.
+        waitEnabled(lengthEdit)
+        XCTAssertTrue(app.segmentedControls["tendencyEdit.tone"].isEnabled)
+        XCTAssertTrue(app.switches["tendencyStopLearning"].isEnabled); XCTAssertTrue(app.buttons["tendencyDeleteAll"].isEnabled)
+        XCTAssertFalse(app.staticTexts["tendencyStatus"].exists); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
         pickSegment(lengthEdit, "길게", app)
         waitLabel(length, "답 길이: 길게")
         wait(app.staticTexts["답 길이를 고쳤어요: 길게"])
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long"])
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1, "no unprompted reload after the tap")
+        XCTAssertTrue(lengthEdit.isEnabled); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
         let toneEdit = app.segmentedControls["tendencyEdit.tone"]; wait(toneEdit)
+        XCTAssertTrue(toneEdit.isEnabled)
         for _ in 0..<3 where !toneEdit.isHittable { app.swipeUp() }
         pickSegment(toneEdit, "정중하게", app)
         waitLabel(tone, "말투: 정중하게")
         XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "tone:polite"])
         XCTAssertEqual(length.label, "답 길이: 길게"); XCTAssertEqual(rows(app), 3)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
         // A fresh read from the Service returns the corrected codes.
         app.buttons["다시 불러오기"].tap()
         waitLabel(tone, "말투: 정중하게"); XCTAssertEqual(length.label, "답 길이: 길게")
+        try waitReads(app, 2)
+        // Closing the sheet and choosing the entry again is one more opening: exactly one more read.
+        app.buttons["닫기"].firstMatch.tap()
+        XCTAssertTrue(length.waitForNonExistence(timeout: 10))
+        enterTendencies(app)
+        try waitReads(app, 3)
+        waitEnabled(lengthEdit)
+        waitLabel(length, "답 길이: 길게"); XCTAssertEqual(tone.label, "말투: 정중하게")
+        XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 3)
     }
 
     // TC-0482

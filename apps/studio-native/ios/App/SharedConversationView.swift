@@ -490,7 +490,8 @@ struct SharedConversationView: View {
         case .experience:
             if model.signedIn && !model.loggingOut { showExperience = true }
         case .tendencies:
-            if model.signedIn && !model.loggingOut { showTendencies = true }
+            // The sheet's one opening read belongs to this member choice, never to the sheet's view lifetime (#4851).
+            if model.signedIn && !model.loggingOut { showTendencies = true; Task { await model.tendencies.controller?.refresh() } }
         case .approvals:
             if model.signedIn && model.approvalEntryVisible && !model.loggingOut { showApprovals = true }
         case .context:
@@ -626,20 +627,24 @@ struct SharedConversationView: View {
                             // Long press opens only this menu. textSelection on the same Text
                             // also installs the system edit menu, and that menu's "복사" exists
                             // while its activation point is still invalid (main run 48290777159
-                            // and #4091 run 48299159646: isHittable stayed false). "복사" here
-                            // copies the whole reply. The person's own message stays selectable.
+                            // and #4091 run 48299159646: isHittable stayed false). "답변 복사"
+                            // here copies the whole reply. The person's own message stays selectable.
                             let formatted = CoachReplyFormatter.format(message.content)
                             Text(formatted).lineSpacing(5)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                 .accessibilityIdentifier("sharedReply")
                                 .accessibilityLabel("HP Studio의 답변. \(String(formatted.characters))")
                                 .contextMenu {
-                                    Button("복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.content }
+                                    Button("답변 복사", systemImage: "doc.on.doc") { copyReply(message.content) }
                                         .accessibilityIdentifier("copyReply")
+                                    Button("소리 내어 읽기", systemImage: "speaker.wave.2") { readAloud(message.content) }
+                                        .accessibilityIdentifier("readAloudReply")
                                     // App Review 1.2 / AI content: report one AI reply through the existing feedback form.
                                     Button("이 답변 신고", systemImage: "flag") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                                         .accessibilityIdentifier("reportReply")
                                 }
+                                .accessibilityAction(named: "답변 복사") { copyReply(message.content) }
+                                .accessibilityAction(named: "소리 내어 읽기") { readAloud(message.content) }
                                 .accessibilityAction(named: "이 답변 신고") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                         }
                         questionBubbles(after: message.id)
@@ -1003,6 +1008,7 @@ struct SharedConversationView: View {
                 if NativeJourneyFixture.inlineQuestions {
                     if model.signedIn {
                         Button("질문 도착") { NativeJourneyFixture.questionEvent("arrive"); model.refresh() }.accessibilityIdentifier("questionFixtureArrive")
+                        Button("다른 대화 질문") { model.arriveQuestionElsewhere() }.accessibilityIdentifier("questionFixtureArriveElsewhere")
                     }
                     TimelineView(.periodic(from: .now, by: 0.2)) { _ in
                         journeyDiagnostic("inlineQuestionTrace", label: "Question fixture trace", value: model.inlineQuestionTrace)
@@ -1037,6 +1043,15 @@ struct SharedConversationView: View {
             .accessibilityLabel(label).accessibilityValue(value).accessibilityIdentifier(id)
     }
 #endif
+    /// The menu item and the VoiceOver action both copy the source text (line breaks and Markdown kept).
+    /// The clipboard is local: no request, no feedback form.
+    private func copyReply(_ content: String) { UIPasteboard.general.string = content }
+    /// Reads only this reply aloud. The draft and send state are not touched, nothing is sent and
+    /// the microphone stays off.
+    private func readAloud(_ content: String) {
+        voiceRequestID = nil; voiceCompletionWaitStarted = nil
+        voice.readAloud(String(CoachReplyFormatter.format(content).characters), projectID: model.selected ?? "local-first-thought")
+    }
     private func startLogin() {
 #if DEBUG
         // Tap → voice.stop → busy → signed in, as uptime marks (#4432 F23). Diagnostics only.

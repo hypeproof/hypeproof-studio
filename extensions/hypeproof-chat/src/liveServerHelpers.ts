@@ -1,3 +1,4 @@
+import { livePageErrorSnippet } from "./pageError.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { validateAndRepairHtml } from "./htmlStructure.ts";
@@ -73,8 +74,10 @@ export function resolveWithinRoot(root: string, urlPath: string): string | null 
  * DOM primitives it uses before the page can replace them. Served HTML is sent with
  * `charset=utf-8` in the header, so moving a `<meta charset>` past the first 1024 bytes is harmless.
  */
-export function injectLiveReload(html: string, state: FollowState = FOLLOW_IDLE, token = ""): string {
-  const snippet = followSnippet(LIVERELOAD_PATH, state, token);
+export function injectLiveReload(html: string, state: FollowState = FOLLOW_IDLE, token = "", load?: number): string {
+  const follow = followSnippet(LIVERELOAD_PATH, state, token);
+  // REQ-STUDIO-PAGE-ERROR — only a page opened in a tab (`load`) reports its first error; its line numbers skip ours.
+  const snippet = load === undefined ? follow : livePageErrorSnippet(load, token, follow.split("\n").length - 1) + follow;
   const lead = /^\uFEFF?\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(html);
   return lead ? lead[0] + snippet + html.slice(lead[0].length) : snippet + html;
 }
@@ -112,7 +115,7 @@ export function staticResponseHeaders(contentType: string): Record<string, strin
  * to `index.html`; HTML gets the live-reload snippet injected. Returns a
  * 403 on traversal, 404 on miss. Pure + synchronous (real fs), no http/vscode.
  */
-export function serveStatic(root: string, urlPath: string, state: FollowState = FOLLOW_IDLE, token = ""): ServeResult {
+export function serveStatic(root: string, urlPath: string, state: FollowState = FOLLOW_IDLE, token = "", load?: number): ServeResult {
   if (urlPath.split("?")[0] === "/__hp_viewport") return serveViewport(root, urlPath);
   const resolved = resolveWithinRoot(root, urlPath);
   if (!resolved) {
@@ -140,7 +143,7 @@ export function serveStatic(root: string, urlPath: string, state: FollowState = 
       const checked = validateAndRepairHtml(html);
       html = checked.blocked ? blockedPage(checked.issues) : checked.html;
     }
-    buf = Buffer.from(injectLiveReload(html, state, token), "utf8");
+    buf = Buffer.from(injectLiveReload(html, state, token, load), "utf8");
   }
   const charset = type.startsWith("text/") || type === "image/svg+xml" ? "; charset=utf-8" : "";
   return { status: 200, contentType: type + charset, body: buf };

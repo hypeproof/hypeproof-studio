@@ -56,14 +56,14 @@ jobs:
               esac
               case "$f" in
                 chalk/*|extensions/hypeproof-chat/*|scripts/classroom-*.mjs|e2e/classroom/*|e2e/package*.json|\
-                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh)
+                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh|scripts/studio-browser-guard/*)
                   classroom=true ;;
               esac
               case "$f" in
                 assets/brand/*|extensions/hypeproof-chat/*|e2e/start-page/*|e2e/trial-ux/*|e2e/service-provenance.mjs|\
                 e2e/voice-conversation/*|e2e/sx/goal-browser.mjs|e2e/curriculum-runtime/workshop-element-trial.mjs|\
                 e2e/curriculum-runtime/fixtures/dental-element-trial/*|e2e/package*.json|\
-                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh)
+                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh|scripts/studio-browser-guard/*)
                   start_page=true ;;
               esac
               case "$f" in

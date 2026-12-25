@@ -11,6 +11,7 @@ import { confirmOutbound } from "./outboundConsentHost.ts";
 import { registerAiConsent } from "./aiConsentHost.ts";
 import { withdrawAiConsent } from "./aiConsent.ts";
 import { restoreInitialSurface } from "./initialSurface";
+import { registerCoachWayBack } from "./coachWayBack";
 export { resolveActivateBranch } from "./initialSurface";
 import { registerExternalSkillCommands } from './externalSkillCommands';
 import { configureGuardianSwitch, configureChildSeat, GUARDIAN_SETTING } from './childProfile';
@@ -22,7 +23,8 @@ import { fetchProfileResult } from './proxyClient';
 import { ClassroomHelpHost } from './classroomHelpHost';
 import { ClassroomOpsHost } from './classroomOpsHost';
 import { prepareWorkspaceDirectory } from './workspacePreparation';
-import { createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, type StudioFolder } from './studioFolderTrust';
+import { applyStudioFolderTrustSwitch, createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, TRUST_SETTING, TRUST_STUDIO_FOLDERS_BY_DEFAULT, type StudioFolder } from './studioFolderTrust';
+import { recordSecurityQuestion } from './downloadQuestion';
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
@@ -191,6 +193,11 @@ export async function activate(context: vscode.ExtensionContext) {
   configureDistribution(readDistribution(vscode.env?.appRoot, file => fs.readFileSync(file, "utf8")));
   if (masDistribution()) void vscode.commands.executeCommand("setContext", MAS_CONTEXT_KEY, true);
   registerAiConsent(context);
+  // REQ-STUDIO-TRUST-OWN-FOLDERS — before anything opens a folder: the core reads the setting when the next window starts.
+  await applyStudioFolderTrustSwitch(TRUST_STUDIO_FOLDERS_BY_DEFAULT, {
+    own: () => vscode.workspace.getConfiguration('hypeproofChat').inspect<boolean>(TRUST_SETTING)?.globalValue,
+    write: value => vscode.workspace.getConfiguration('hypeproofChat').update(TRUST_SETTING, value, vscode.ConfigurationTarget.Global),
+  }, context.globalState);
   // CGP-SHELL-R-035: first, while globalState still tells a fresh install from an updated profile.
   try { await recordWhatsNewBaseline(context.globalState, learnerNotes(LEARNER_RELEASE_NOTES)); }
   catch { console.warn('HypeProof: could not record the what\'s-new baseline.'); }
@@ -499,7 +506,11 @@ export async function activate(context: vscode.ExtensionContext) {
       if (returnedOrder) { await startPage.purchaseReturned(returnedOrder); return; }
       if (!accounts) return;
       // Web-to-app sign-in handoff: the Lab invite done page's "Studio 열기". Exact shape only.
-      if (await openAccountHandoff(accounts, uri)) return;
+      if (await openAccountHandoff(accounts, uri)) {
+        // #4810 — the app's question to open this link came before it; counted up to the first reply.
+        await recordSecurityQuestion(context.globalState, { kind: 'uri-open' });
+        return;
+      }
       if (uri.scheme !== vscode.env.uriScheme || uri.authority !== 'hypeproof.hypeproof-chat' || uri.path !== '/account-return' || uri.fragment) return;
       const query = new URLSearchParams(uri.query);
       if ([...query.keys()].some(key => key !== 'state' && key !== 'windowId') || query.getAll('state').length !== 1) return;
@@ -1193,6 +1204,17 @@ export async function activate(context: vscode.ExtensionContext) {
     const intent = reflectionResume; reflectionResume = undefined;
     if (intent) await startPage.resumePersonalReflection(intent);
   });
+
+  // REQ-STUDIO-COACH-WAY-BACK: while the conversation is closed, one tab leads back to it. It never opens by itself.
+  const wayBack = registerCoachWayBack(vscode, {
+    coachOpen: () => provider.coachOnScreen() || startPage.isOpen,
+    allowed: () => provider.coachMayOpen(),
+    connected: () => provider.connectedToActivity,
+    open: makeRoom => startPage.openCoach(makeRoom),
+    ready: initialSurfaceReady,
+  });
+  provider.onCoachSurfaceChanged = () => wayBack.changed();
+  context.subscriptions.push(wayBack, context.secrets.onDidChange(() => wayBack.changed()));
 
   // E2E backdoor for REQ-E1/E2 manual-approve modal. Fires a synthetic
   // actionRequest after the panel mounts and writes the approve/deny result

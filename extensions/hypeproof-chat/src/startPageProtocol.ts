@@ -28,6 +28,8 @@ export interface StartState {
   /** REQ-STUDIO-MAS-AI-CONSENT, REQ-STUDIO-MAS-ACCOUNT-DELETION: present only in a Mac App Store build. */
   aiConsent?: "agreed" | "needed";
   activities?: ActivitySummary[];
+  /** REQ-STUDIO-CLASS-SHARED-COMPUTER — a class seat was left and its folder is still open: nobody else starts before it is closed. */
+  leaving?: true;
   legacyConnection?: boolean;
   legacyHistory?: boolean;
   checking: boolean;

@@ -97,7 +97,7 @@ const tokenSlot = { current: () => storedToken };
 const doctor = new StudioDoctorHost(
   { globalState: { get: () => undefined, update: async () => undefined }, extension: { packageJSON: { version: "0.0.0" } } },
   {
-    workFolder: () => tmp, sdkRequired: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
+    workFolder: () => tmp, sdkRequired: () => false, classSeat: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
     showNotice: async () => true,
     token: async () => tokenSlot.current(),
     reopenSignIn: () => accounts.reopenSignIn(),
@@ -128,6 +128,74 @@ await t("test_tc_0652_signed_in_screen_with_rejected_session_checks_session_and_
   assert.ok(aw.calls.some((p) => p.endsWith("/auth/device/start")), "Google sign-in started on the first tap");
   assert.equal(aw.opened.length, 1, "the browser opened once");
   assert.equal(accounts.view().status, "waiting");
+});
+
+await t("the automatic line of a broken tool: a class seat gets the teacher sentence and no button, another seat gets the fix", async () => {
+  const broken = path.join(tmp, process.platform === "win32" ? "tool.cmd" : "tool"); fs.writeFileSync(broken, process.platform === "win32" ? "@exit /b 1" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  settings.sdkBinaryPath = broken;
+  const lineFor = async (classSeat) => {
+    const shown = [];
+    const host = new StudioDoctorHost(
+      { globalState: { get: () => undefined, update: async () => undefined }, extension: { packageJSON: { version: "0.0.0" } } },
+      { workFolder: () => tmp, sdkRequired: () => false, classSeat: () => classSeat, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
+        showNotice: async (n) => { shown.push(n); return true; }, token: async () => undefined, reopenSignIn: async () => true },
+    );
+    await host.autoRun(); host.dispose();
+    return shown;
+  };
+  try {
+    const [inClass] = await lineFor(true), [alone] = await lineFor(false);
+    assert.equal(inClass.check, "sdk"); assert.match(inClass.text, /선생님께/); assert.equal(inClass.fix, undefined);
+    assert.equal(alone.check, "sdk"); assert.equal(alone.fix.id, "reseed_sdk");
+  } finally { delete settings.sdkBinaryPath; }
+});
+
+await t("the line follows the seat: withdrawn with it, written again in the next seat's words, gone after an answer", async () => {
+  const broken = path.join(tmp, process.platform === "win32" ? "tool2.cmd" : "tool2"); fs.writeFileSync(broken, process.platform === "win32" ? "@exit /b 1" : "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  settings.sdkBinaryPath = broken;
+  const shown = []; let inClass = false;
+  const host = new StudioDoctorHost(
+    { globalState: { get: () => undefined, update: async () => undefined }, extension: { packageJSON: { version: "0.0.0" } } },
+    { workFolder: () => tmp, sdkRequired: () => false, classSeat: () => inClass, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true,
+      showNotice: async (n) => { shown.push(n); return true; }, token: async () => undefined, reopenSignIn: async () => true },
+  );
+  try {
+    host.withdrawLine(); host.syncSeat(); assert.equal(shown.length, 0, "no line, nothing to do");
+    await host.autoRun(); assert.equal(shown.at(-1).fix.id, "reseed_sdk");
+    host.syncSeat(); assert.equal(shown.length, 1, "the same kind of seat: the line stays as it is");
+    const old = shown.at(-1).id;
+    host.withdrawLine(); assert.equal(shown.at(-1), null, "the old seat's button is gone");
+    inClass = true; await new Promise((r) => setTimeout(r, 2)); host.syncSeat();
+    assert.match(shown.at(-1).text, /선생님께/); assert.equal(shown.at(-1).fix, undefined); assert.notEqual(shown.at(-1).id, old, "a late press on the old button fits nothing");
+    inClass = false; host.syncSeat(); assert.equal(shown.at(-1).fix.id, "reseed_sdk", "an instructor recognised later gets the fix back");
+    host.lineAnswered(); const n = shown.length; host.withdrawLine(); inClass = true; host.syncSeat(); assert.equal(shown.length, n, "an answered line does not come back");
+  } finally { host.dispose(); delete settings.sdkBinaryPath; }
+});
+
+await t("who gets the class words: a learner on a seat the Service named a class, nobody else", () => {
+  const src = fs.readFileSync(new URL("../src/chatPanelProvider.ts", import.meta.url), "utf8");
+  const body = src.match(/private classLearnerSeat\(\): boolean \{([\s\S]*?)\n  \}/)?.[1]; assert.ok(body);
+  const ask = (profile, closed = false) => new Function("ChatPanelProvider", body).call({ cachedProfile: profile }, { learnerClosed: () => closed });
+  assert.equal(ask({ activity_kind: "classroom" }), true);
+  assert.equal(ask({ activity_kind: "classroom" }, true), false, "instructor");
+  for (const p of [null, {}, { activity_kind: "trial" }, { activity_kind: "personal" }, { activity_kind: "classroom", pass: {} }]) assert.equal(ask(p), false, JSON.stringify(p));
+  for (const call of ["withdrawLine?.()", "syncSeat?.()", "lineAnswered?.()"]) assert.ok(src.includes(`this.doctor?.${call}`), call);
+});
+
+await t("a repair button is asked again at the press: a seat that became a class one repairs nothing", async () => {
+  const src = fs.readFileSync(new URL("../src/chatPanelProvider.ts", import.meta.url), "utf8");
+  const body = src.match(/case "doctorNoticeAnswer": \{([\s\S]*?)\n      \}\n/)?.[1]; assert.ok(body);
+  const press = new Function("msg", `return (async () => {${body}\n})()`);
+  const notice = { id: "d1", check: "sdk", text: "t", fix: { id: "reseed_sdk", label: "l" } };
+  const go = async ({ shown = notice, next, during = () => {} }) => {
+    const log = [], self = { doctorShown: shown, seat: null, ensureProfile: async () => { self.seat = next; during(self); }, classLearnerSeat: () => self.seat === "class", post: async () => true,
+      doctor: { syncSeat: () => log.push("sync"), lineAnswered: () => log.push("answered"), fix: async (id) => log.push(id) } };
+    await press.call(self, { id: "d1", fix: true }); return log;
+  };
+  assert.deepEqual(await go({ next: "class" }), ["sync"], "the seat is still being read and turns out to be a class one: no repair, the class words instead");
+  assert.deepEqual(await go({ next: "own" }), ["answered", "reseed_sdk"]);
+  assert.deepEqual(await go({ next: "own", during: (s) => { s.doctorShown = null; } }), [], "the line went away while the seat was read");
+  assert.deepEqual(await go({ next: "class", shown: { ...notice, fix: { id: "reconnect", label: "l" } } }), ["answered", "reconnect"], "other fixes are not asked");
 });
 
 // The real Studio runtime for TC-0653: start page, activity connections (the SecretStorage read every chat turn
@@ -206,7 +274,7 @@ async function checkupSignInFix({ folder, refuseAccount }) {
     // As chatPanelProvider wires the check-up: the work folder, the activity token every turn reads, and the start page's sign-in.
     const checkup = new runtime.StudioDoctorHost(
       { globalState: ctx.globalState, extension: ctx.extension },
-      { workFolder: () => root, sdkRequired: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true, showNotice: async () => true,
+      { workFolder: () => root, sdkRequired: () => false, classSeat: () => false, hasActiveStream: () => false, refreshProfile: async () => true, reseedSdk: async () => true, showNotice: async () => true,
         token: () => scoped.secrets.get("hypeproofChat.workshopToken"),
         reopenSignIn: async () => { await page.reopenSignInFromCheckup(); return true; } },
     );

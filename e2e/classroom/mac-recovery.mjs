@@ -133,7 +133,7 @@ const pairing = async () => (await local.request(local.base + '/pairings', 'POST
 const connectSeat = async (w) => { await palette(w, '수업 연결 (강사가 준 코드 입력)', await pairing()); await wait(async () => (await toasts(w)).some((t) => t.includes('수업에 연결했습니다')), 'connected'); };
 const db = (sql, ...a) => local.db.prepare(sql).all(...a).map((r) => ({ ...r }));
 const ask = async (chat, text, mark, ms = 120000) => { const n = providerCalls.length; await setDraft(chat, text); await pressEnter(chat); await wait(() => providerCalls.slice(n).some((c) => c.mark === mark), 'the provider was called for ' + mark, ms); };
-const stopShown = (chat) => chat.evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Stop')");
+const stopShown = (chat) => chat.evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='멈추기')");
 const seatNow = async (id) => (await local.request(local.base + '/status', 'GET', undefined, teacherToken)).json.seats.find((s) => s.seat_id === id);
 const lastCommand = (action) => db("SELECT c.id,t.state,t.result_code FROM ops_commands c JOIN ops_command_targets t ON t.command_id=c.id WHERE c.action=? AND t.seat_id='A1' ORDER BY c.created_at DESC LIMIT 1", action)[0];
 const followups = (id) => db("SELECT disposition,payload_json FROM ops_events WHERE kind='recovery' AND seat_id='A1' ORDER BY received_at,seq").map((r) => ({ disposition: r.disposition, ...JSON.parse(r.payload_json) })).filter((r) => r.command_id === id);

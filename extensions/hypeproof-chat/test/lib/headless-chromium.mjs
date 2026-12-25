@@ -113,6 +113,14 @@ async function attach(ws, port, close) {
     // The DevTools port: a test can open the browser-level endpoint too (CGP-SHELL-R-026 root-session popups).
     port,
     onEvent(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    // For a test whose page holds a sandboxed iframe, once before the first load(). A document written into about:blank has
+    // no site, and Chrome 159 ends as a whole at such an iframe, even an empty one ("Check failed: has_site_"); the headless
+    // shell and Chrome up to 156 do not. Seen as "headless browser disconnected" on the CI runner only (#5109).
+    async leaveBlank() {
+      const loaded = waitForEvent((m) => m.method === 'Page.loadEventFired', 'the empty start page');
+      await send('Page.navigate', { url: 'data:text/html,' });
+      await loaded;
+    },
     // One document at a time. `forcedColors` and `dark` are media emulation, not class names.
     // `appReady` (true or 'app' for the App, 'start' for StartPage, whose listener posts `startReady` in the same effect):
     // the page mounts the surface (webview-ui/src/main.tsx) and the test then sends it host messages. The App
