@@ -28,6 +28,7 @@ import { ChatIcon } from "./ChatDetails";
 import type { ResolvedProfile } from "../../src/protocol";
 import { STEP_JUMP_LABEL } from "../../src/lessonStepMarks";
 import { PAGE_CARD_COPY } from "../../src/pageCard";
+import { PAGE_FILE_COPY } from "../../src/pageFileView";
 import { actionsFrom, completionMet, resumeStepOf, stepsRemaining, type LessonStep as Step } from "./missionHeaderLogic";
 
 type Lesson = NonNullable<ResolvedProfile["lesson"]>;
@@ -79,6 +80,9 @@ export interface MissionHeaderProps {
   onJumpToStep?: (() => void) | null;
   /** REQ-STUDIO-PAGE-WAY-BACK — opens the newest page this learner made. Absent or null: none yet, no button. */
   onOpenPage?: (() => void) | null;
+  /** REQ-STUDIO-PAGE-FILE — saves that page as one file; null while there is no page. `savingPage`: the save window is open. */
+  onSavePage?: (() => void) | null;
+  savingPage?: boolean;
 }
 
 export function MissionHeader(props: MissionHeaderProps) {
@@ -141,7 +145,7 @@ export function MissionHeader(props: MissionHeaderProps) {
           this line collapsed them into one sentence:
 
             SX-01 부정  design file present, mission empty
-                        -> "미션이 정해지지 않았습니다" (not an empty header)
+                        -> the lesson's title; "미션이 정해지지 않았습니다" without a title (not an empty header)
             SX-02 부정  no design file at all
                         -> "'지난번 이어서'만 보이고 진행률 카드로 대체하지 않는다"
 
@@ -160,7 +164,8 @@ export function MissionHeader(props: MissionHeaderProps) {
           line below and nothing invented above it. */}
       {content ? (
         <h1 className="hp-mission-sentence" data-placeholder={learning?.mission ? undefined : ""}>
-          {learning?.mission ?? "미션이 정해지지 않았습니다."}
+          {/* A child read "미션이 정해지지 않았습니다" as an own mistake, so the lesson's title comes first. */}
+          {learning?.mission ?? (content.title?.trim() || "미션이 정해지지 않았습니다.")}
         </h1>
       ) : null}
 
@@ -255,8 +260,17 @@ export function MissionHeader(props: MissionHeaderProps) {
 
       <p className="hp-mission-foot">
         {steps.length ? <span className="hp-mission-remaining">남은 단계 {remaining}</span> : null}
-        {props.onOpenPage ? (
-          <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}>{PAGE_CARD_COPY.openLatest}</button>
+        {/* REQ-STUDIO-PAGE-FILE — the same page as one file. Together the two buttons ask for the width the first one had
+            alone (data-size, styles.css), so the header breaks its lines as before. While the computer's save window is open
+            a press does nothing; the button stays, so the keyboard comes back to it. */}
+        {props.onOpenPage && props.onSavePage ? (
+          <span className="hp-mission-pages" data-size={PAGE_CARD_COPY.openLatest.join("")}><span>
+            <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}><span>{PAGE_CARD_COPY.openLatest[0]}</span>{PAGE_CARD_COPY.openLatest[1]}</button>
+            <button type="button" className="hp-cta-quiet hp-mission-page hp-mission-save" aria-disabled={props.savingPage || undefined}
+              onClick={props.savingPage ? undefined : props.onSavePage}><span>{PAGE_FILE_COPY.button[0]}</span><span>{PAGE_FILE_COPY.button[1]}</span>{PAGE_FILE_COPY.button[2]}</button>
+          </span></span>
+        ) : props.onOpenPage ? (
+          <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}>{PAGE_CARD_COPY.openLatest.join("")}</button>
         ) : null}
         {props.onJumpToStep ? (
           <button type="button" className="hp-cta-quiet hp-mission-jump" onClick={props.onJumpToStep}>{STEP_JUMP_LABEL}</button>

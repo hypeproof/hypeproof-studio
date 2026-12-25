@@ -100,6 +100,7 @@ import { RefusalBanner } from "./RefusalBanner";
 import { errorBannerPresentation } from "./errorBannerPresentation";
 import {NativeObservationPanel} from './NativeObservationPanel';
 import { MissionHeader } from './MissionHeader';
+import { useStickyEdges } from "./stickyEdges";
 import { recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { CompletionGate } from './CompletionGate';
@@ -155,6 +156,8 @@ import { QuestCard, QuestOfferCard, useQuestIntake } from "./QuestIntake";
 import { questChoicesAllowed } from "../../src/questIntake";
 import { extractRunnableHtml } from "../../src/renderableHtml";
 import type { PageAsk } from "../../src/pageAsk";
+import type { PageFileView } from "../../src/pageFileView";
+import { PageFileNotice } from "./PageFileNotice";
 import { PageAskNotice } from "./PageAskNotice";
 import { ProjectIdeas } from "./ProjectIdeas";
 import { PROJECT_IDEAS, PROJECT_IDEAS_MAX, PROJECT_IDEAS_STATE_KEY, ideaOfferFor, ideaOfferKey, readIdeaDismissals, withIdeaDismissal } from "./projectIdeasModel";
@@ -165,7 +168,7 @@ import { DelegationGroup } from "./DelegationGroup";
 import { guardHostPayload, PanelBoundary } from "./PanelBoundary";
 import { CONTEXT_COMPACT_NOTE, CONTEXT_TRIM_NOTE, isCompactionLine, trimMarkerIndex } from "../../src/contextTrim";
 import { currentDividerId, stepDividerLabel, stepDividers, type LessonStepMarks } from "../../src/lessonStepMarks";
-import { composerLabel, copulaParticle, resolveCoachIdentity } from "../../src/coachIdentity";
+import { composerLabel, copulaParticle, isDegradedLine, resolveCoachIdentity } from "../../src/coachIdentity";
 import { errorIdTitle, profileAudience, reportButtonTitle, seatAudience, type SeatAudience } from "../../src/seatVocabulary";
 import { classroomPanelsShown } from "../../src/classroomPanels";
 import { servedApprovalPreset } from "../../src/approvalPreset";
@@ -230,6 +233,8 @@ interface Props {
    */
   messages: ChatMessage[];
   pageNoticeAction?: import("../../src/protocol").PageNoticeAction; // CGP-ART-R-023 — e.g. the deck PDF's 폴더에서 보기
+  /** The sentence that can be read above the chat right now (REQ-STUDIO-DOCTOR). A missing-tool line with the same words waits until it is gone. */
+  noticeAbove?: string;
   pageNotice: string | null;           // #308 — inline notice for "페이지를 코치에게"
   /** CR-09 — the picked element queued for the next turn (Curriculum Runtime only). */
   annotationsEnabled?: boolean;
@@ -376,7 +381,7 @@ function ConversationActions({ compact, children }: { compact: boolean; children
 
 // Optional classroom controls must not compete with a working automation conversation.
 const TIP_ROW = ".hps-lesson-tip, .hps-lesson-tips-off";
-const SMALL_PANEL = "(max-width: 699px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
+const SMALL_PANEL = "(max-width: 899px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
 function useSmallPanel(beforeChange: () => void): boolean {
   const [small, setSmall] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(SMALL_PANEL).matches);
   useEffect(() => {
@@ -999,6 +1004,9 @@ export function ChatPanel(props: Props) {
   const [answeredAsk, setAnsweredAsk] = useState<string | null>(null);
   useEffect(() => onHostMessage((msg) => { if (msg.type === "pageAsk") setPageAsk(msg.ask); }), []);
   useEffect(() => setPageAsk(null), [activityId, taskId]);
+  const [pageFile, setPageFile] = useState<{ view: PageFileView | null; saving: boolean }>({ view: null, saving: false });
+  useEffect(() => onHostMessage((msg) => { if (msg.type === "pageFileState") setPageFile({ view: msg.view, saving: msg.saving }); }), []);
+  useEffect(() => setPageFile((now) => ({ ...now, view: null })), [activityId, taskId]);
   useEffect(() => {
     const off = onHostMessage((msg) => {
       if (msg.type !== "previewRecovery") return;
@@ -1085,18 +1093,20 @@ export function ChatPanel(props: Props) {
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
   const [answerQuote, dropAnswerQuote] = useAnswerQuote(!unavailable);
+  /** Studio just put words into the message box: the learner's own words go after them. A bare focus leaves the caret at the start. */
+  const continueInComposer = () => requestAnimationFrame(() => {
+    const editor = textareaRef.current;
+    if (!editor?.isConnected) return;
+    editor.focus({ preventScroll: true });
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+  });
   const quoteAnswer = (quote: AnswerQuote) => {
     if (unavailable || composing) return;
     lastReplyChoice.current = null;
     setDraftParts(previous => withQuote(previous, quote.block, ++pasteId.current));
     dropAnswerQuote();
     document.getSelection?.()?.removeAllRanges?.();
-    requestAnimationFrame(() => {
-      const editor = textareaRef.current;
-      if (!editor?.isConnected) return;
-      editor.focus({ preventScroll: true });
-      editor.setSelectionRange(editor.value.length, editor.value.length);
-    });
+    continueInComposer();
   };
   // Escape: the button goes away, so focus returns to the composer (draft and caret untouched), not <body>.
   const dismissQuote = () => { dropAnswerQuote(); document.getSelection?.()?.removeAllRanges?.(); recoverToComposer(undefined); };
@@ -1167,6 +1177,7 @@ export function ChatPanel(props: Props) {
     tipFocus.current = row ? [...row.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
   });
   const tipFolded = smallPanel && classChat;
+  const stickyEdges = useStickyEdges();
   useLayoutEffect(() => {
     const index = tipFocus.current;
     tipFocus.current = -1;
@@ -1526,7 +1537,7 @@ export function ChatPanel(props: Props) {
     setLastImport({ before, after: merged.draft, object_id: card.object_id, revision: card.revision });
     setImports((refs) => addImportRef(refs, { object_id: card.object_id, revision: card.revision, hash16: (card.content_hash ?? "").slice(0, 16).padEnd(16, "0") }));
     setImportNote(null);
-    setTimeout(() => textareaRef.current?.focus(), 0);
+    continueInComposer();
   };
   /** Only while the draft is byte-identical to the just-imported state; after one keystroke it is the learner's text. */
   const undoImport = () => {
@@ -1890,16 +1901,19 @@ export function ChatPanel(props: Props) {
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
-  const handleReplyChoice = (answer: string, focusComposer = true) => {
-    if (streaming || frozen || unavailable || props.sendLocked || props.sendPending) return;
-    // A choice prepares an editable reply, never sends or replaces an existing draft.
+  /** Studio's sentence goes into the message box: never sent, on a line of its own after the learner's words, and only a sentence nobody touched since is replaced by the next one. */
+  const prepareReply = (answer: string, focusComposer = true) => {
     const messageId = messages.filter(message => message.role !== 'tool').at(-1)?.id ?? '';
     const previous = lastReplyChoice.current;
     setDraft(current => previous?.messageId === messageId && current.endsWith(previous.answer)
       ? current.slice(0, -previous.answer.length) + answer
       : current.trim() ? `${current}\n${answer}` : answer);
     lastReplyChoice.current = { messageId, answer };
-    if (focusComposer) requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    if (focusComposer) continueInComposer();
+  };
+  const handleReplyChoice = (answer: string, focusComposer = true) => {
+    if (streaming || frozen || unavailable || props.sendLocked || props.sendPending) return;
+    prepareReply(answer, focusComposer);
   };
 
   /** One click on a question option sends its text as the learner's message; the draft is left alone. */
@@ -1914,11 +1928,9 @@ export function ChatPanel(props: Props) {
 
   const handleChip = (chip: SuggestionChip) => {
     if (chip.style === "weak") return;       // contrast-only chips are not clickable
-    // Personal starters share the editable-choice ownership rule: keep manual text.
-    if (personalWorkspace) { handleReplyChoice(chip.text); return; }
-    // Drop the chip text into draft and focus textarea so kid can append/edit.
-    setDraft(chip.text);
-    setTimeout(() => textareaRef.current?.focus(), 0);
+    // On every seat the learner's own words stay. A chip only fills the box, so it also works while an answer or a test runs.
+    if (unavailable || props.sendPending) return;
+    prepareReply(chip.text);
   };
 
   /**
@@ -2112,7 +2124,7 @@ export function ChatPanel(props: Props) {
           onUse={() => {
             if (streaming || frozen || unavailable || props.sendLocked || props.sendPending || folderMissing) return;
             setDraft(current => prefillWithTip(current, lessonTip.text));
-            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+            continueInComposer();
           }}
           onStopTips={() => {
             setTipsOffNote(true);
@@ -2131,6 +2143,7 @@ export function ChatPanel(props: Props) {
 
   return (
     <CopyFeedbackRegion><div
+      ref={stickyEdges}
       className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}${config?.rehearsalSeat ? " hps-shell-rehearsal" : ""}`}
       data-chat-detail={personalWorkspace ? 'personal' : undefined}
       data-coach-layout={compactLayout ? 'compact' : undefined}
@@ -2274,6 +2287,8 @@ export function ChatPanel(props: Props) {
         onSelectStep={pickStep}
         onJumpToStep={jumpToStep}
         onOpenPage={newestPage ? () => postToHost({ type: "pageCardOpen", ...newestPage }) : null}
+        onSavePage={newestPage ? () => postToHost({ type: "pageFileSave", ...newestPage }) : null}
+        savingPage={pageFile.saving}
         onStartStep={(step) => {
           pickStep(step.id);
           const lesson = config?.profile?.lesson;
@@ -2410,7 +2425,10 @@ export function ChatPanel(props: Props) {
         let sent = false;
         try { postToHost({ type: "previewRecoveryAction", action }); sent = true; } finally { if (!sent) setPreviewBusy(false); }
       }} /></PanelBoundary>}
-      {pageAsk && pageAsk.id !== answeredAsk && !previewView && !streaming && <PanelBoundary panel="page-ask"><PageAskNotice ask={pageAsk} onWrite={() => {
+      {/* One line at a time: a preview that does not come first, then the answer to the learner's own press, then the page's own line. */}
+      {pageFile.view && !previewView && <PanelBoundary panel="page-file"><PageFileNotice view={pageFile.view}
+        onPress={(id, action) => postToHost({ type: "pageFilePress", id, action })} /></PanelBoundary>}
+      {pageAsk && pageAsk.id !== answeredAsk && !previewView && !pageFile.view && !streaming && <PanelBoundary panel="page-ask"><PageAskNotice ask={pageAsk} onWrite={() => {
         insertExpected(pageAsk.sentence); setAnsweredAsk(pageAsk.id);
       }} /></PanelBoundary>}
       {/* CGP-CHAT-D-001: stable, invisible response announcements live outside the scrolling message list. */}
@@ -2452,7 +2470,7 @@ export function ChatPanel(props: Props) {
           // Keep the memory ID type guard last: its false branch narrows a string ID to never.
           const plan = planToolGroups(shown.items, m => folded.hidden.has(m.id) || delegations.grouped.has(m.id) || delegations.rows.has(m.id)
             || (m.tool?.state === "error" && !!storedDenialNotice(m.tool.label)) || m.id.startsWith('download-')
-            || m.id.startsWith('pending-') || !!m.tool?.thinking || /^think-\d+(?:@.+)?$/.test(m.id) || isCompactionLine(m)
+            || m.id.startsWith('pending-') || !!m.tool?.thinking || /^think-\d+(?:@.+)?$/.test(m.id) || isCompactionLine(m) || isDegradedLine(m)
             || isMemoryWriteId(m.id), streaming,
             streaming && liveToolTurn.current.boundary && liveToolTurn.current.boundary.streamId === props.runningStreamId
               ? liveToolTurn.current.boundary.before : undefined);
@@ -2465,6 +2483,8 @@ export function ChatPanel(props: Props) {
             <ToolLine message={m} onReport={props.onReportProblem} />
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
+          ) : isDegradedLine(m) ? (
+            m.tool?.label === props.noticeAbove ? null : <ContextNote text={m.tool?.label ?? ""} />
           ) : m.role === "tool" && delegations.rows.has(m.id) ? (
             helperGroups.has(m.id) ? <PanelBoundary panel="delegation"><DelegationGroup
               views={helperGroups.get(m.id)!}

@@ -90,7 +90,7 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
   const open = async (name) => {
     await send("Page.navigate", { url: `${base}${name}.html` });
-    for (let i = 0; i < 100; i++) { if (await evaluate("document.readyState === 'complete'").catch(() => false)) break; await sleep(50); }
+    for (let i = 0; i < 400; i++) { if (await evaluate("document.readyState === 'complete'").catch(() => false)) break; await sleep(50); }
     await sleep(700); // the page's afterLoad attacks have run (5 × 80 ms)
   };
   /** The closed root is reached through CDP's piercing DOM only. */

@@ -81,3 +81,38 @@ export async function syncStudioFolderRecord(store: StudioFolderStore, created?:
   try { await store.update(STUDIO_FOLDERS_KEY, withStudioFolder(store.get(STUDIO_FOLDERS_KEY), created)); }
   catch { /* the folder simply keeps the normal trust prompt */ }
 }
+
+/**
+ * The one switch for the rule above, for every laptop at once. The core believes only the person's own setting
+ * (`hypeproofChat.trustStudioFolders`), and nobody turns that on by hand on a class laptop, so while this is `true`
+ * the app writes it, once. Off until a clean Mac and a Windows laptop have shown it (REQ-STUDIO-TRUST-OWN-FOLDERS).
+ */
+export const TRUST_STUDIO_FOLDERS_BY_DEFAULT = false;
+export const TRUST_SETTING = 'trustStudioFolders';
+/** Set while the value in the person's settings is ours, so that a later release with the switch off takes it back. */
+export const TRUST_SETTING_WRITTEN_KEY = 'hypeproofChat.trustStudioFoldersWritten';
+
+export interface TrustSettingAccess {
+  /** What stands in the person's own settings; undefined when nothing does. */
+  own(): unknown;
+  /** Writes the person's own setting; undefined removes it. */
+  write(value: true | undefined): PromiseLike<void>;
+}
+
+/**
+ * On: writes `true` where the person has no value of their own. A `false` they chose stays, and a value they removed
+ * after we wrote it is not written again. Off: removes only what this wrote. Never throws: the normal question is the
+ * worst that can happen.
+ */
+export async function applyStudioFolderTrustSwitch(on: boolean, setting: TrustSettingAccess, store: StudioFolderStore): Promise<void> {
+  try {
+    const written = store.get(TRUST_SETTING_WRITTEN_KEY) === true;
+    if (on && !written && setting.own() === undefined) {
+      await store.update(TRUST_SETTING_WRITTEN_KEY, true);
+      try { await setting.write(true); } catch { await store.update(TRUST_SETTING_WRITTEN_KEY, undefined); }
+    } else if (!on && written) {
+      if (setting.own() === true) await setting.write(undefined);
+      await store.update(TRUST_SETTING_WRITTEN_KEY, undefined);
+    }
+  } catch { /* the folder simply keeps the normal trust prompt */ }
+}

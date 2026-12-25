@@ -1123,17 +1123,19 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 .hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > .hps-composer-tools { grid-column: 1; }
 .hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > textarea { grid-column: 2; }
 .hps-shell[data-class-chat] .hps-input-area .hps-input:not([data-file-context]) > .hps-input-buttons { grid-column: 3; justify-self: end; }
-/* A page open beside the conversation halves the panel (600px in a 1200px window), and everything above wraps into more
- * rows. There a lesson without a mission of its own keeps
+/* A page open beside the conversation halves the panel (600px in a 1200px window, 720 to 756px on a 13 or 14 inch
+ * laptop, 840px in a 1680px window), and everything above wraps into more rows. There a lesson without a mission of its own keeps
  * only the step buttons of its header (the words stay for screen readers; the folded guidance shows the condition; a
  * mission written by the instructor and the line "연결을 확인하지 못했습니다" always stay; one with completion conditions
  * keeps the four parts of SX-01) and the tip line moves into the folded guidance.
  * A small class laptop (1024x600) has the width but not the height: the same rules hold there. */
-@media (min-width: 440px) and (max-width: 699px), (min-width: 440px) and (max-height: 640px) {
+@media (min-width: 440px) and (max-width: 899px), (min-width: 440px) and (max-height: 640px) {
   .hps-shell[data-class-chat] > .hps-header { flex-wrap: wrap; padding-block: 0; }
   .hps-shell[data-class-chat] > .hps-header > .hps-coach-name { flex: 1 1 0; }
   /* "AI 안내" takes a row of its own on a narrow header elsewhere (styles.css); here the name, the state and the controls share one. */
   .hps-shell[data-class-chat] > .hps-header > .hp-capability-reopen { flex: 0 0 auto; }
+  /* The state keeps its place in that row; below 480px it hung under the name (coachRunState.css), over the word itself. */
+  .hps-shell[data-class-chat] > .hps-header:has(> .hps-run-state) > .hps-run-state { position: static; }
   /* The closed goal and the closed settings share one row; opened, each takes the full width again. */
   .hps-shell[data-class-chat] > .hps-input-area { flex-flow: row wrap; }
   .hps-shell[data-class-chat] > .hps-input-area > * { flex: 1 1 100%; min-width: 0; }
@@ -1144,7 +1146,7 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   /* What is folded away still counts for the width of its box, and left the goal a few letters wide. */
   .hps-shell[data-class-chat] > .hps-input-area > .hps-conversation-settings:not([open]) > :not(summary) { display: none; }
 }
-@media (max-width: 699px), (max-height: 640px) {
+@media (max-width: 899px), (max-height: 640px) {
   .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) :is(.hp-mission-sentence[data-placeholder], .hp-mission-remaining),
   .hps-shell[data-class-chat] > .hp-mission :is(.hp-mission-activity:not(:has(> [role="status"])), .hp-mission-acceptance, .hp-mission-completion-note) {
     position: absolute; width: var(--ds-c-studio-chatdetails-size-3); height: var(--ds-c-studio-chatdetails-size-3); overflow: hidden; clip-path: inset(50%); white-space: nowrap;
@@ -1159,12 +1161,21 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   /* A written mission and the connection line shrink and wrap instead of running out of the header; only the buttons keep their width. */
   .hps-shell[data-class-chat] > .hp-mission:not(:has(.hp-mission-completion)) > :is(.hp-mission-sentence:not([data-placeholder]), .hp-mission-activity:has(> [role="status"])) { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
   /* A long mission keeps every word in the header's own scroll instead of taking the conversation's room. */
-  .hps-shell[data-class-chat]:has(> .hp-mission .hp-mission-sentence) > .hp-mission:not(:has(.hp-mission-completion)) { max-height: 30%; }
-  .hps-shell[data-class-chat] .hps-input-area textarea { min-height: var(--hp-control-min); }
+  .hps-shell[data-class-chat]:has(> .hp-mission .hp-mission-sentence) > .hp-mission:not(:has(.hp-mission-completion)) { max-height: 30%; padding: var(--hp-space-1) var(--hp-space-3); }
+  .hps-shell[data-class-chat]:has(> .hp-mission .hp-mission-sentence) > .hp-mission:not(:has(.hp-mission-completion)) .hp-mission-actions { margin: 0; }
+  /* Its own line height: Korean letters come from a second, taller font, and `lh` would count the first one's line. */
+  .hps-shell[data-class-chat] .hps-input-area textarea { field-sizing: content; line-height: var(--hp-leading-label); min-height: var(--hp-control-min); max-height: calc(3lh + 2 * var(--ds-c-studio-styles-space-15) + 2 * var(--ds-c-studio-styles-size-3)); }
 }
 /* The learner's own goal, opened above the composer, scrolls in its own box instead of covering the conversation. */
 @media (min-width: 700px) { .hps-shell[data-class-chat] .hps-goal-expanded { max-height: 18vh; overflow-y: auto; } }
-/* A notice line above the shell takes its height from the shell, instead of pushing the composer under the window. */
-#root:has(> .hps-problem-offer):has(> .hps-shell[data-class-chat]) { display: flex; flex-direction: column; }
-#root:has(> .hps-problem-offer) > .hps-shell[data-class-chat] { flex: 1 1 0; min-height: 0; height: auto; }
-#root:has(> .hps-shell[data-class-chat]) > .hps-problem-offer { flex: none; }
+/* A notice line above the shell takes its height from the shell, instead of pushing the composer under the window: on every
+ * seat, also one with a work block or without a lesson (the page was 78px too tall there). Where the shell is then too low
+ * for all its rows, it scrolls, the composer stays and the conversation keeps the floor of a class seat (it fell to 24px, less
+ * than one button, on a seat without a lesson beside a page). */
+#root:has(> .hps-problem-offer):has(> :is(.hps-shell, .tw-workspace)) { display: flex; flex-direction: column; }
+#root:has(> :is(.hps-shell, .tw-workspace)) > .hps-problem-offer { flex: none; }
+#root:has(> .hps-problem-offer) > .hps-shell { overflow-y: auto; }
+#root:has(> .hps-problem-offer) > .hps-shell > .hps-messages { min-height: var(--ds-c-studio-chatdetails-size-27); }
+#root:has(> .hps-problem-offer) > .hps-shell > .hps-input-area { position: sticky; bottom: 0; z-index: 2; background: var(--vscode-editor-background, var(--ds-c-studio-styles-surface-123)); }
+/* A control that gets the keyboard focus comes to rest between the two edges that stick, not under them (stickyEdges.ts). */
+.hps-shell { scroll-padding-block: var(--hps-edge-top, 0) var(--hps-edge-bottom, 0); }

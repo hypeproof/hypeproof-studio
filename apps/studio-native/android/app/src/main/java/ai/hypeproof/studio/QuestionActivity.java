@@ -314,12 +314,14 @@ public final class QuestionActivity extends Activity {
         NativePush.Open reference=pendingPush;pendingPush=null;
         model.withCurrentAccount(c->push.open(reference,approvals->{if(!isDestroyed()){pendingPushDestination=approvals;pendingPushAccount=model.credentials;handler.post(this::openPendingPush);}}));
     }
+    // The three windows behind the menu open during a read of the conversation too. The visible app starts such
+    // a read every four seconds and the menu has closed by then, so a refused press would be lost without a word.
     private void openExperience(){
-        if(model.credentials==null||model.busy)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);experienceContent=column();experienceContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(experienceContent);
-        experienceDialog=new AlertDialog.Builder(this).setTitle("사용 경험 공유").setView(scroll).setNegativeButton("닫기",null).create();experienceDialog.setOnDismissListener(d->{experienceDialog=null;experienceContent=null;});experienceDialog.show();renderExperience();model.withCurrentAccount(experience::refresh);
+        if(model.credentials==null)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);experienceContent=column();experienceContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(experienceContent);
+        experienceDialog=new AlertDialog.Builder(this).setTitle("사용 경험 공유").setView(scroll).setNegativeButton("닫기",null).create();experienceDialog.setOnDismissListener(d->{experienceDialog=null;experienceContent=null;});experienceDialog.show();renderExperience();if(model.busy)experience.refresh(model.credentials);else model.withCurrentAccount(experience::refresh);
     }
     private void openTendencies(){
-        if(model.credentials==null||model.busy)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);tendenciesContent=column();tendenciesContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(tendenciesContent);
+        if(model.credentials==null)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);tendenciesContent=column();tendenciesContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(tendenciesContent);
         tendenciesDialog=new AlertDialog.Builder(this).setTitle("Studio가 배운 나의 대화 방식").setView(scroll).setNegativeButton("닫기",null).create();tendenciesDialog.setOnDismissListener(d->{tendenciesDialog=null;tendenciesContent=null;});tendenciesDialog.show();renderTendencies();tendencies.refresh(model.credentials);
     }
     private void renderTendencies(){
@@ -333,7 +335,7 @@ public final class QuestionActivity extends Activity {
         Button again=button("다시 확인",()->tendencies.refresh(model.credentials));again.setEnabled(idle);tendenciesContent.addView(again);
     }
     private void openMemory(){
-        if(model.credentials==null||model.busy)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);memoryContent=column();memoryContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(memoryContent);
+        if(model.credentials==null)return;stopVoice();composer.clearFocus();ScrollView scroll=new ScrollView(this);memoryContent=column();memoryContent.setPadding(dp(20),dp(8),dp(20),dp(12));scroll.addView(memoryContent);
         memory.invalidate();AlertDialog shown=new AlertDialog.Builder(this).setTitle("Studio가 기억하는 나").setView(scroll).setNegativeButton("닫기",null).create();memoryDialog=shown;
         shown.setOnDismissListener(d->{if(memoryDialog!=shown)return;memoryDialog=null;memoryContent=null;memory.invalidate();});shown.show();renderMemory();memory.refresh(model.credentials);
     }

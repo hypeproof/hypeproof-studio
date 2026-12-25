@@ -1470,7 +1470,7 @@ export class StartPage {
       await this.refresh();
       const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
       const result = await fetchProfileResult({ proxyUrl, token });
-      if (!result.ok) { this.refuseCode(result.failure.friendly); return; }
+      if (!result.ok) { this.refuseCode(result.failure.atCode ?? result.failure.friendly); return; }
       const p = result.profile;
       if (!p?.profile_id || !p.display_name || !p.ux?.coach || !p.welcome) {
         this.refuseCode("수업 정보 응답을 읽지 못했습니다. 잠시 후 다시 연결하세요."); return;

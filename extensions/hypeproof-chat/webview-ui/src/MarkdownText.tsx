@@ -8,6 +8,7 @@ import './mathRender.css';
 import { MATH_TAG, installMathCopy, mathElement, mathVersion, rehypeAnswerMath, subscribeMath } from './mathRender';
 import { postToHost } from './vscode';
 import { CodeBlock } from './CodeBlock';
+import { remarkKoreanStrong } from './koreanStrong';
 
 type HastNode = { type: string; value?: string; children?: HastNode[]; position?: { start?: { offset?: number } } };
 /** The raw text of a hast subtree: exactly what the block shows, without a trailing newline. */
@@ -52,7 +53,7 @@ export const MarkdownText = memo(function MarkdownText({ text }: { text: string 
   return (
     <div className="hps-prose">
       <Markdown
-        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath]}
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkMath, remarkKoreanStrong]}
         rehypePlugins={[rehypeAnswerMath]}
         components={components}
       >{text}</Markdown>

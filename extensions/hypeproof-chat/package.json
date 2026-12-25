@@ -575,7 +575,7 @@
         },
         "hypeproofChat.trustStudioFolders": {
           "type": "boolean", "default": false, "scope": "machine",
-          "description": "스튜디오가 직접 만든 작업 폴더만 '이 폴더의 작성자를 신뢰합니까?' 확인 없이 엽니다. 직접 연 다른 폴더는 그대로 확인을 묻습니다. 기본은 꺼짐입니다."
+          "description": "스튜디오가 직접 만든 작업 폴더만 '이 폴더의 작성자를 신뢰합니까?' 확인 없이 엽니다. 직접 연 다른 폴더는 그대로 확인을 묻습니다. 끄면 모든 폴더에서 확인을 묻습니다."
         },
         "hypeproofChat.osTaskNotices": {
           "type": "boolean", "default": false,

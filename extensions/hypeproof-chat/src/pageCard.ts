@@ -38,7 +38,8 @@ export const PAGE_CARD_COPY = {
   added: "새로 만듦",
   changed: "바뀜",
   open: "열기",
-  openLatest: "내가 만든 화면 열기",
+  /** One name in two parts: beside "내가 만든 화면 파일로 저장" a narrow header draws only the second (styles.css). */
+  openLatest: ["내가 만든 ", "화면 열기"],
   reveal: "폴더에서 보기",
   more: (n: number) => `외 ${n}개`,
   refused: "이 페이지를 열 수 없어요. 작업 폴더 안에 그대로 있는지 확인해 주세요.",
