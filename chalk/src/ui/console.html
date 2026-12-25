@@ -538,7 +538,7 @@ function renderMinter(scope, state) {
         });
         results = body.results.map((r) => ({ u: r.handle, token: r.token, error: r.error }));
         boardNotice = body.board
-          ? '<div class="banner ok">학생 토큰을 <a href="https://hypeproof-ai.xyz/live/boa#token" target="_blank" rel="noopener noreferrer">내 토큰 받기</a>에 올렸습니다.</div>'
+          ? '<div class="banner ok">학생 토큰을 배부 보드에 올렸습니다. 수업 코드 <b>' + esc(body.board.code) + '</b> · 학생에게 이 <a href="https://hypeproof-ai.xyz/live/boa#code=' + encodeURIComponent(body.board.code) + '" target="_blank" rel="noopener noreferrer">수업 링크</a>를 보내세요. 열면 보드가 바로 보입니다.</div>'
           : body.boardError ? '<div class="banner err">' + esc(body.boardError) + '</div>' : "";
       } catch (err) {
         btn.disabled = false; btn.textContent = "일괄 발급 →";
