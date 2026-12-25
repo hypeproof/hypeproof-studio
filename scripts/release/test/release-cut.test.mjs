@@ -197,13 +197,18 @@ test('S5 leaves out the release machinery own workflows (release-auto stopped rc
   assert.equal(judge([run('.github/workflows/release-auto.yml', 'auto', 'success', 500)]).result, 'NOT_RUN');
 });
 
-test('S5 leaves out the daily TestFlight starter, not the upload it starts', () => {
+test('S5 leaves out the iPhone upload and its daily start, not the phone tests', () => {
   const run = (file, conclusion, id) => ({id, workflowId: id, runNumber: 1, runAttempt: 1, name: 'job', status: 'completed', conclusion,
     event: 'schedule', workflowPath: `.github/workflows/${file}`, url: `https://github.com/o/r/actions/runs/${id}/job/1`});
   const ci = run('studio-pr-ci.yml', 'success', 100);
-  assert.ok(fs.existsSync(new URL('../../../.github/workflows/studio-testflight-daily.yml', import.meta.url)));
-  assert.equal(judge([ci, run('studio-testflight-daily.yml', 'failure', 200)]).result, 'PASS');
-  assert.equal(judge([ci, run('studio-apple-testflight.yml', 'failure', 201)]).result, 'FAIL');
+  for (const file of ['studio-testflight-daily.yml', 'studio-apple-testflight.yml']) {
+    assert.ok(fs.existsSync(new URL(`../../../.github/workflows/${file}`, import.meta.url)));
+    for (const bad of ['failure', 'cancelled']) assert.equal(judge([ci, run(file, bad, 200)]).result, 'PASS');
+  }
+  for (const file of ['studio-native-mobile.yml', 'studio-native-mobile-nightly.yml']) {
+    assert.ok(fs.existsSync(new URL(`../../../.github/workflows/${file}`, import.meta.url)));
+    assert.equal(judge([ci, run(file, 'failure', 201)]).result, 'FAIL');
+  }
 });
 
 test('S5 leaves out the nightly staleness alert: a failed #alerts post on main\'s head never stops a cut (review g172)', () => {

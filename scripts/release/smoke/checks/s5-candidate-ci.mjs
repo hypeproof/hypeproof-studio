@@ -21,8 +21,10 @@ const BAD = new Set(['failure', 'timed_out', 'cancelled', 'action_required', 'st
 export const RELEASE_MACHINERY = new Set(['release-auto.yml', 'release-promote.yml', 'release-cut.yml', 'verify-unified-release.yml',
   'studio-native-nightly-stale.yml']);
 const machinery = path => typeof path === 'string' && RELEASE_MACHINERY.has(path.replace(/@.*$/, '').split('/').pop());
-// The daily TestFlight starter only starts an upload and writes its issue; the upload itself still counts.
-RELEASE_MACHINERY.add('studio-testflight-daily.yml');
+// The iPhone upload ships a build of the phone app and tests nothing of a candidate; its daily start writes a failure on one
+// issue. Now that it runs every day, a Mac missing at noon must not stop the cut in the evening. The phone tests
+// (studio-native-mobile.yml and its nightly) keep counting.
+for (const file of ['studio-testflight-daily.yml', 'studio-apple-testflight.yml']) RELEASE_MACHINERY.add(file);
 
 const runIdOf = run => (typeof run?.url === 'string' && run.url.match(/\/actions\/runs\/(\d+)\//)?.[1]) || null;
 
