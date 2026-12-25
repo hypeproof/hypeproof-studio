@@ -219,6 +219,20 @@ export interface SeatOutcome {
   cohorts?: string[];
 }
 
+/** What a refresh found out about the person: an instructor, a learner, or not decided. */
+export type DecidedSeat = "instructor" | "learner" | "undecided";
+
+/**
+ * The decided seat of one refresh. "learner" needs a reason: no instructor credential on this computer, one that the
+ * Service refused, or the learner seat picked while the account is known. An unreachable whoami, or an account state
+ * that is not known yet, decides nothing where a credential was given.
+ */
+export function decidedSeat(outcome: Pick<SeatOutcome, "panelMode" | "whoami">, seen: { instructor: boolean; issuerGiven: boolean; accountKnown: boolean }): DecidedSeat {
+  if (seen.instructor) return "instructor";
+  if (!seen.issuerGiven || outcome.whoami === "rejected") return "learner";
+  return seen.accountKnown && outcome.whoami === null && outcome.panelMode === "student" ? "learner" : "undecided";
+}
+
 /**
  * The seat for one refresh. The instructor seat is tried only with an issuer in the slot. A rejected issuer gets one
  * silent renewal; if that fails the learner seat wins, the choice becomes learner, and no later refresh tries again.

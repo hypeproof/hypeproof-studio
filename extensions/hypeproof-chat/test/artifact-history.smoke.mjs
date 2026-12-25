@@ -64,7 +64,7 @@ try {
   const module = { exports: {} };
   vm.runInNewContext(bundle.outputFiles[0].text, { module, exports: module.exports, require: id => id === 'vscode' ? native : require(id), console, Buffer, process, setTimeout, clearTimeout, setInterval, clearInterval, AbortSignal, URL, TextEncoder, TextDecoder, crypto: webcrypto });
   const host = Object.create(module.exports.ChatPanelProvider.prototype);
-  Object.assign(host, { resolveCoachCwd: () => root, _instructorMode: { isInstructor: false }, cachedProfile: { activity_kind: "classroom", minor_cohort: true }, hasActiveStream: () => false, pendingSends: 0, taskChanging: false, connectionChanging: false, clearingHistory: false, turnRestoreBusy: false, profileGeneration: 0, turnRestoreTaskKey: () => 'default', context: { globalStorageUri: { fsPath: path.join(tmp, 'state') } }, folderWriteRefusalFor: () => null, provenanceRecorder: () => ({ unobserved: async () => {} }) });
+  Object.assign(host, { resolveCoachCwd: () => root, _instructorMode: { isInstructor: false }, decidedSeat: 'learner', cachedProfile: { activity_kind: "classroom", minor_cohort: true }, hasActiveStream: () => false, pendingSends: 0, taskChanging: false, connectionChanging: false, clearingHistory: false, turnRestoreBusy: false, profileGeneration: 0, turnRestoreTaskKey: () => 'default', context: { globalStorageUri: { fsPath: path.join(tmp, 'state') } }, folderWriteRefusalFor: () => null, provenanceRecorder: () => ({ unobserved: async () => {} }) });
   // Cancel leaves disk unchanged, independent of any seat-age flag.
   native.window.showWarningMessage = async () => undefined;
   await host.showArtifactHistory(file); assert.deepEqual(await fs.readFile(file), two);
@@ -104,9 +104,9 @@ try {
     host.cachedProfile = profile;
     assert.equal(host.artifactHistoryEnabled(), !!profile);
   }
-  host._instructorMode.isInstructor = true; assert.equal(host.artifactHistoryEnabled(),false);
-  host._instructorMode.isInstructor = null; assert.equal(host.artifactHistoryEnabled(),false);
-  host._instructorMode.isInstructor = false;
+  host.decidedSeat = 'instructor'; assert.equal(host.artifactHistoryEnabled(),false);
+  host.decidedSeat = 'undecided'; assert.equal(host.artifactHistoryEnabled(),false);
+  host.decidedSeat = 'learner';
   host.connectionChanging = true; assert.equal(host.artifactHistoryEnabled(),false); host.connectionChanging=false;
   // Recorder automatic history is off by default; enabling retains only measured writes.
   const { ArtifactProvenanceRecorder } = await import('../src/artifactProvenance.ts');
@@ -229,7 +229,7 @@ try {
     const view={column,html:'',messages:[],webview:{set html(value){view.html=value;},onDidReceiveMessage(fn){view.receive=fn;},postMessage(m){view.messages.push(m);return Promise.resolve(true);}},onDidDispose(){}};
     panelViews.push(view);return view;
   };
-  host.cachedProfile={activity_kind:'classroom',minor_cohort:true};host._instructorMode.isInstructor=false;
+  host.cachedProfile={activity_kind:'classroom',minor_cohort:true};host.decidedSeat='learner';
   host.profileGeneration=0;host.turnRestoreBusy=false;enabled=false;
   await host.openArtifactHistoryPanel(fileB);assert.equal(panelViews.length,0);assert.match(notices.at(-1),/설정에서 켠 활동/);
   enabled=true;host.pendingSends=1;await host.openArtifactHistoryPanel(fileB);assert.equal(panelViews.length,0);assert.match(notices.at(-1),/진행 중인 작업/);host.pendingSends=0;

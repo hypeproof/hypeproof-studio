@@ -196,7 +196,7 @@ try {
     put(work, 'color.md', '좋아하는 색은 초록이에요.');
     const view = await list();
     assert.equal(view.folder, '.hypeproof/memory/');
-    assert.equal(view.scope, h.activityTrashBinding.scope);
+    assert.equal(view.scope, h.activityMemoryBinding.scope);
     assert.deepEqual(view.entries.map(e => [e.name, e.text]), [['color.md', '좋아하는 색은 초록이에요.']]);
   });
 
