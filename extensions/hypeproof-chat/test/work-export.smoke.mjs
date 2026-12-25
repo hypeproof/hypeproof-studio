@@ -363,7 +363,7 @@ try {
   await new Promise(r => setTimeout(r, 0));
   assert.equal(shown.progress, 1, 'progress shown');
   assert.match(shown.info[0][0], new RegExp('^저장했어요: ' + dest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' · 내-작업-source-'));
-  assert.match(shown.info[0][0], /작업 파일 5개 · 대화 2개 · HTML 파일 1개 포함 · 넣지 않은 파일 \d+개는 zip 안 내보내기-안내.txt에 적었어요/);
+  assert.match(shown.info[0][0], /작업 파일 5개 · 대화 2개 · HTML 파일 1개 포함 · 넣지 않은 파일 \d+개: .+라서예요\. 자세한 이유는 zip 안 내보내기-안내.txt에 적었어요/);
   assert.deepEqual(shown.info[0][1], ['폴더 열기']);
   assert.deepEqual(shown.commands[0][0], 'revealFileInOS', '폴더 열기 reveals the zip');
   assert.equal(shown.commands[0][1].fsPath, written);
@@ -395,7 +395,9 @@ try {
     const warning = shown.warn.at(-1);
     assert.match(warning, /ZIP은 저장했지만 HTML 파일 2개가 빠졌어요/);
     assert.match(warning, /공유하기 전에 .*내보내기-안내\.txt.*다시 내보낼/);
-    assert.ok(!warning.includes(report) && !warning.includes(unsafeName) && !warning.includes(TOKEN));
+    // The person sees which files are missing and one reason, the pages first; a name that is not shown stays hidden.
+    assert.ok(warning.includes(`넣지 않은 파일 3개: ${report}, credentials.txt, (이름을 표시하지 않음). 비밀번호·토큰 같은 정보가 있을 수 있거나, 그대로 담을 수 없는 파일이라서예요.`), warning);
+    assert.ok(!warning.includes('private') && !warning.includes(TOKEN));
     assert.equal(shown.commands[cmd0][1].fsPath, incomplete, 'the warning still offers to reveal the archive');
     const entries = readZip(incomplete);
     assert.ok(entries.has('작업 폴더/index.html') && !entries.has('작업 폴더/' + report));
@@ -411,11 +413,19 @@ try {
     const complete = await mod.exports.runWorkExport(previewSource);
     assert.equal(shown.warn.length, warn0, 'unrelated credential exclusions do not produce an HTML warning');
     const success = shown.info.at(-1)[0];
-    assert.match(success, /HTML 파일 2개 포함/);
+    assert.match(success, /HTML 파일 2개 포함 · 넣지 않은 파일 1개: credentials\.txt\. 비밀번호·토큰 같은 정보가 있을 수 있어서예요\. 자세한 이유는/);
     assert.ok(!success.includes(TOKEN), 'the destination display also redacts held credentials');
     const reexported = readZip(complete);
     assert.deepEqual(reexported.get('작업 폴더/' + report), Buffer.from(after));
     assert.ok(!reexported.has('작업 폴더/credentials.txt'), 'the credential filter still excludes the real secret');
+  }
+
+  // A file left out only because its name carries a key gets the same reason as one with a key inside, without the name.
+  {
+    const work = path.join(base, 'secret-name'); put(work, 'a.txt', 'a'); put(work, 'ghp_' + 'a1'.repeat(12) + '.txt', 'x');
+    pick = async () => [{ scheme: 'file', fsPath: dest }];
+    await mod.exports.runWorkExport({ root: work, secrets: [], tasks: [], current: () => true });
+    assert.match(shown.info.at(-1)[0], /넣지 않은 파일 1개: \(이름을 표시하지 않음\)\. 비밀번호·토큰 같은 정보가 있을 수 있어서예요\./);
   }
 
   // --- DES-SHELL-27 (CGP-SHELL-D-027): progress while it runs, and a result line that shows the real
@@ -453,6 +463,14 @@ try {
     assert.deepEqual(items, ['폴더 열기']);
     assert.equal(shown.commands[cmd0][0], 'revealFileInOS');
     assert.equal(shown.commands[cmd0][1].fsPath, zip, '폴더 열기 reveals the real file, not the display copy');
+    assert.ok(!line.includes('넣지 않은') && !line.includes('안내'), 'nothing left out: no extra line');
+    // Names of left-out files are untrusted too: no link, no hidden mark, five at most, and the message is not cut.
+    const say = mod.exports.leftOutLine, out = name => ({ name, login: false });
+    assert.equal(say([out('a.txt')], []), '넣지 않은 파일 1개: a.txt. 그대로 담을 수 없는 파일이라서예요.');
+    const names = say([out(''), out('b\u202e.txt'), out(commandFolder), out('d'.repeat(900)), ...['e', 'f', 'g', 'z/page.htm'].map(out)], []);
+    assert.ok(names.startsWith('넣지 않은 파일 8개: z/page.htm, b\ufffd.txt, ［열기］(command:'), names);
+    assert.ok(names.includes(' 외 3개. ') && !LINK.test(names) && Array.from(names).length < 400, names);
+    assert.ok(!say([out('x/' + ACTIVITY_TOKEN + '.txt')], [ACTIVITY_TOKEN]).includes(ACTIVITY_TOKEN), 'a held secret in a path is hidden');
     // A long folder keeps its start and end, so the file name and counts are never cut by the 1000 limit.
     const long = mod.exports.displayFolder('/Users/학생/' + 'x'.repeat(2000) + '/끝 폴더');
     assert.equal(Array.from(long).length, 120); assert.ok(long.startsWith('/Users/학생/x') && long.endsWith('x/끝 폴더') && long.includes('…'), long);

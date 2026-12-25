@@ -8901,7 +8901,10 @@ command (kept out of the palette, like the other learner commands). It writes on
    The result includes the count of HTML files in the ZIP when present. If any encountered `.html` or
    `.htm` file is left out, including in a subfolder, a warning says how many HTML files are missing,
    points to `내보내기-안내.txt` and asks the learner to review the original and export again before sharing.
-   This warning reveals no omitted names or contents and still offers "폴더 열기".
+   Whenever a file is left out, the result names it: pages first, five names at most and then the count of the
+   others, with one plain reason. A name that itself may carry a secret or hidden characters shows as
+   "(이름을 표시하지 않음)", names get the same treatment as the folder below, and no contents are shown. An
+   export with nothing left out has no such line. The message still offers "폴더 열기".
    The entry is a 44px target with ≥14px text, a focus ring and a forced-colours border (DES-SHELL-27).
    The progress notification opens as soon as the export starts and counts files read every 50
    ("파일 50개 담는 중"). The folder in the result line is a display copy (DES-SHELL-27, CGP-SHELL-D-027):

@@ -13,7 +13,11 @@ export const WORK_EXPORT_COPY = {
   pickLabel: '여기에 저장',
   progress: '내 작업을 내보내는 중이에요',
   saved: (folder: string) => `저장했어요: ${folder}`,
-  htmlMissing: (count: number) => `ZIP은 저장했지만 HTML 파일 ${count}개가 빠졌어요. 공유하기 전에 ZIP 안의 내보내기-안내.txt에서 이유를 확인해 주세요. 원본을 점검한 뒤 다시 내보낼 수 있어요.`,
+  htmlMissing: (count: number, left: string) => `ZIP은 저장했지만 HTML 파일 ${count}개가 빠졌어요. ${left} 공유하기 전에 ZIP 안의 내보내기-안내.txt에서 이유를 확인해 주세요. 원본을 점검한 뒤 다시 내보낼 수 있어요.`,
+  leftOut: (count: number, names: string, why: string) => `넣지 않은 파일 ${count}개: ${names}. ${why}`,
+  nameless: '(이름을 표시하지 않음)',
+  why: { login: '비밀번호·토큰 같은 정보가 있을 수 있어서예요.', other: '그대로 담을 수 없는 파일이라서예요.',
+    both: '비밀번호·토큰 같은 정보가 있을 수 있거나, 그대로 담을 수 없는 파일이라서예요.' },
   openFolder: '폴더 열기',
   inside: '작업 폴더 밖의 폴더를 골라 주세요. 작업 폴더 안에 두면 다음 내보내기에 섞여 들어가요.',
   remote: '이 컴퓨터의 폴더만 고를 수 있어요.',
@@ -27,11 +31,20 @@ export const WORK_EXPORT_COPY = {
  *  past 1000 characters; a picked folder name is untrusted. Those characters become U+FFFD, brackets
  *  before `(` become full-width so no link forms, and a long path keeps its start and end. 폴더 열기 still
  *  reveals the real file. */
-export function displayFolder(folder: string): string {
+export function displayFolder(folder: string, max = 120): string {
   let text = folder.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060\u2066-\u2069\ufeff]/gu, '\ufffd');
   if (/\]\s*\(/u.test(text)) text = text.replace(/\[/g, '\uff3b').replace(/\]/g, '\uff3d');
-  const chars = Array.from(text);
-  return chars.length > 120 ? chars.slice(0, 40).join('') + '…' + chars.slice(-79).join('') : text;
+  const chars = Array.from(text), head = Math.floor(max / 3);
+  return chars.length > max ? chars.slice(0, head).join('') + '…' + chars.slice(head + 1 - max).join('') : text;
+}
+
+const PAGE = /\.html?$/i;
+/** Which files the zip leaves out, pages first, and one plain reason. A name is as untrusted as the folder. */
+export function leftOutLine(files: readonly LeftOutFile[], secrets: readonly string[]): string {
+  const sorted = [...files].sort((a, b) => Number(PAGE.test(b.name)) - Number(PAGE.test(a.name)) || Number(!!b.name) - Number(!!a.name));
+  const names = sorted.slice(0, 5).map(f => f.name ? displayFolder(redactCredentials(f.name, secrets), 60) : WORK_EXPORT_COPY.nameless).join(', ');
+  const why = files.every(f => f.login) ? 'login' : files.some(f => f.login) ? 'both' : 'other';
+  return WORK_EXPORT_COPY.leftOut(files.length, names + (files.length > 5 ? ` 외 ${files.length - 5}개` : ''), WORK_EXPORT_COPY.why[why]);
 }
 
 /** Returns the zip path written, or undefined when cancelled, refused or failed (each says why). */
@@ -59,13 +72,13 @@ export async function runWorkExport(source: WorkExportSource): Promise<string | 
   source.written?.(result.leftOut);
   let notification: Thenable<string | undefined>;
   if (result.htmlSkipped) {
-    notification = vscode.window.showWarningMessage(WORK_EXPORT_COPY.htmlMissing(result.htmlSkipped), WORK_EXPORT_COPY.openFolder);
+    notification = vscode.window.showWarningMessage(WORK_EXPORT_COPY.htmlMissing(result.htmlSkipped, leftOutLine(result.leftOut, source.secrets)), WORK_EXPORT_COPY.openFolder);
   } else {
     // A non-modal message shows no `detail`, so the one line carries the file and the counts.
     const folder = displayFolder(redactCredentials(path.dirname(result.file), source.secrets));
     const line = [WORK_EXPORT_COPY.saved(folder), path.basename(result.file), `작업 파일 ${result.files}개 · 대화 ${result.tasks}개`,
       ...(result.htmlIncluded ? [`HTML 파일 ${result.htmlIncluded}개 포함`] : []),
-      ...(result.skipped ? [`넣지 않은 파일 ${result.skipped}개는 zip 안 내보내기-안내.txt에 적었어요`] : [])].join(' · ');
+      ...(result.skipped ? [`${leftOutLine(result.leftOut, source.secrets)} 자세한 이유는 zip 안 내보내기-안내.txt에 적었어요`] : [])].join(' · ');
     notification = vscode.window.showInformationMessage(line, WORK_EXPORT_COPY.openFolder);
   }
   void notification.then(answer => {
