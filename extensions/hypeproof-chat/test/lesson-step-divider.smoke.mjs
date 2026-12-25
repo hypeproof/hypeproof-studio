@@ -301,9 +301,7 @@ ok("real provider turns (agent-sdk and proxy) stamp the served step; reload, ret
   const none = render(chatPanelProps({ messages }));
   assert.equal(count(none, "hps-step-divider"), 0);
   assert.equal(count(none, "지금 단계 대화 보기"), 0);
-  // Instructor seat and the personal workspace draw neither.
-  const instructor = render(chatPanelProps({ messages, stepMarks, instructor: true }));
-  assert.equal(count(instructor, "hps-step-divider"), 0, "instructor: no dividers");
+  // The personal workspace draws neither.
   const personalConfig = chatConfig(3, { profile: { ...chatConfig().profile, lesson: null }, taskWorkspace: { scope: "s", revision: 1, activeTaskId: "t1", tasks: [{ id: "t1", title: "작업", createdAt: 1, updatedAt: 1, messageCount: 0 }], sourceSelection: null } });
   const personal = render(chatPanelProps({ config: personalConfig, messages, stepMarks }));
   assert.equal(count(personal, "hps-step-divider"), 0, "personal (no lesson): no dividers");

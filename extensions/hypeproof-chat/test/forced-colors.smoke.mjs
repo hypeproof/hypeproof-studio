@@ -72,7 +72,6 @@ const INVENTORY = [
   // CGP-DS-R-006: every status chip (verify state, task run, delegation, help, source state) is one
   // `.hp-status-chip`; forced colors keeps its per-intent edge style and paints it CanvasText.
   { file: "styles.css", sel: ".hp-status-chip[data-intent]", why: "status chip: tinted background per intent", ok: (d) => value(d, "border-color") === "CanvasText" },
-  { file: "styles.css", sel: ".hps-instructor-badge", why: "instructor badge: tinted background only", ok: isBorder },
   { file: "styles.css", sel: ".hps-msg-user .hps-msg-body", why: "user bubble: background only (DES-CGP-DS-17)", ok: (d) => /CanvasText/.test(value(d, "border") ?? "") },
 ];
 // Citation trust tiers 1-4 differ only by border colour: forced colors gives each its own line style.

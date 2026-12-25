@@ -246,7 +246,7 @@ const stackChecks = {
 
 // ─── 4. boundaries that identify a control ──────────────────────────────────────────────────────
 const lastCompound = (s) => splitTop(s.replace(/\s*([>+~])\s*/g, " "), " ").pop() ?? "";
-const CONTROL = /^(button|input|textarea|select)\b|\.(hp-cta-quiet|hps-btn-[\w-]+|hps-input|hps-chip|hps-cit-chip|hps-msg-retry|hps-naming-input|hps-naming-btn-ghost|hps-codepill-toggle|hps-error-banner-(report|dismiss)|hps-safety-dismiss|hps-fatal-btn-ghost|hps-update-banner-dismiss|hps-delegation-stop|hps-notify-optin-(input|submit)|hps-queued-send|hps-voice-retry|hps-world|hps-panel-fallback-retry|hps-instructor-model-input|tw-new|tw-quiet|studio-(secondary|choice|plan))(?![\w-])/;
+const CONTROL = /^(button|input|textarea|select)\b|\.(hp-cta-quiet|hps-btn-[\w-]+|hps-input|hps-chip|hps-cit-chip|hps-msg-retry|hps-naming-input|hps-naming-btn-ghost|hps-codepill-toggle|hps-error-banner-(report|dismiss)|hps-safety-dismiss|hps-fatal-btn-ghost|hps-update-banner-dismiss|hps-delegation-stop|hps-notify-optin-(input|submit)|hps-queued-send|hps-voice-retry|hps-world|hps-panel-fallback-retry|tw-new|tw-quiet|studio-(secondary|choice|plan))(?![\w-])/;
 const STATE_SEL = /:(hover|active|focus|focus-visible|focus-within|checked|disabled)|\[aria-(checked|pressed|current|expanded|selected|invalid)|\[data-(drag|expanded)|-drag\b/;
 const boundaryColour = (v) => noImportant(v).replace(/^(?:var\(--ds-[\w-]+\)|[\d.]+px|0)\s+/, "").replace(/^(solid|dashed|dotted|double)\s+/, "").trim();
 // Allowed resting boundaries besides the control token: none at all (a ghost control is named by its

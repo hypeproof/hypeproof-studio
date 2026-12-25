@@ -175,8 +175,7 @@ await t("S6 static: the choice module stores only the plain key, names no secret
 
 // S7 matches source text only. The path itself is watched by the render test test/instructor-notice-return.test.tsx
 // (#4936: the band reaches the 강사 모드 tab through ChatPanel) and by test/instructor-return-band.smoke.mjs.
-// #4967 — the band is ChatPanel's InstructorSeatBand. InstructorChatPanel is drawn only when config.isInstructor is
-// true, and C-5 never sends that, so its old return button was unreachable and is gone.
+// #4967 — the band is ChatPanel's InstructorSeatBand and the only one: the old instructor view is gone (#5155).
 await t("S7 wiring: the band shows the seat and a 학생 모드로 돌아가기 button that posts returnToLearnerSeat; the command is registered", () => {
   const chatPanel = readFileSync(`${process.cwd()}/webview-ui/src/ChatPanel.tsx`, "utf8");
   const start = chatPanel.indexOf("function InstructorSeatBand(");
@@ -188,10 +187,8 @@ await t("S7 wiring: the band shows the seat and a 학생 모드로 돌아가기 
   // The … menu's item is the second live return control (instructor-notice-return.test.tsx clicks both).
   assert.match(band, /<HeaderActions personal>\s*<button type="button" onClick=\{returnToLearner\}>학생 모드로 돌아가기<\/button>\s*<\/HeaderActions>/, "the … menu item posts returnToLearnerSeat");
   assert.equal((band.match(/onClick=\{returnToLearner\}/g) ?? []).length, 2, "the band button and the … menu item both call returnToLearner");
-  const panel = readFileSync(`${process.cwd()}/webview-ui/src/InstructorChatPanel.tsx`, "utf8");
-  assert.doesNotMatch(panel, /onReturnToLearner|data-testid="return-to-learner"/, "no second, unreachable return button");
   const app = readFileSync(`${process.cwd()}/webview-ui/src/App.tsx`, "utf8");
-  assert.doesNotMatch(app, /onReturnToLearner/, "App passes no return handler to InstructorChatPanel");
+  assert.doesNotMatch(app, /onReturnToLearner/, "App passes no return handler");
   const ext = readFileSync(`${process.cwd()}/src/extension.ts`, "utf8");
   assert.match(ext, /registerCommand\("hypeproof-chat\.returnToLearnerSeat"/);
   const pkg = readFileSync(`${process.cwd()}/package.json`, "utf8");

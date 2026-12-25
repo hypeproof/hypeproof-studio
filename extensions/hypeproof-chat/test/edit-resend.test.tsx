@@ -70,7 +70,6 @@ for (const [mode, config] of [["personal", personal], ["classroom", classroom()]
     ok(count(render(parked, { messages: plain }), EDIT) === 0, "parked");
     const recovered = { ...config, activityDraft: { text: "", images: [], queued: null, recovered: [{ text: "못 보낸 질문", toolMode: "auto", images: [] }] } } as ChatConfig;
     ok(count(render(recovered, { messages: plain }), EDIT) === 0, "recovered");
-    ok(count(renderToStaticMarkup(<ChatPanel {...PROPS} config={config} messages={plain} instructor={true} />), EDIT) === 0, "instructor");
     ok(count(render(config, { messages: plain, onEditResend: undefined }), EDIT) === 0, "no handler");
   });
   t(`${mode}: an edited prompt draws only its latest version with the pager 2/2`, () => {

@@ -206,7 +206,7 @@ const wiring = [
   ['proxyClient.ts', /profile: applyChildPosture\(\(await res\.json\(\)\) as ResolvedProfile\)/],
 ];
 for (const [file, re] of wiring) assert.match(src(file), re, `${file}: ${re}`);
-assert.match(readFileSync(fileURLToPath(new URL('../webview-ui/src/ChatPanel.tsx', import.meta.url)), 'utf8'), /<><ClassWindowNotice window=\{config\.classWindow\} \/>\{config\.guardianNotice && <p className="hps-class-window" role="note" data-testid="guardian-notice">/, 'GRD-24: the chat panel draws the notice with no close button');
+assert.match(readFileSync(fileURLToPath(new URL('../webview-ui/src/ChatPanel.tsx', import.meta.url)), 'utf8'), /<ClassWindowNotice window=\{config\.classWindow\} \/>\n\s+\{config\.guardianNotice && <p className="hps-class-window" role="note" data-testid="guardian-notice">/, 'GRD-24: the chat panel draws the notice with no close button');
 
 // ── Manifest: the switch exists, machine-scoped, default off ─────────────────────
 {

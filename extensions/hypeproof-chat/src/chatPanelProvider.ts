@@ -10129,21 +10129,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         await this.postConfig();
         return;
       }
-      // #1298 — instructor-only: free-form model id. Saved immediately; the first
-      // turn that runs with this model validates it (server rejects unknown models,
-      // CLI errors on first turn). revertModelOnTurnError() restores prevChoice.
-      case "selectModelDirect": {
-        if (!this._instructorMode.isInstructor) return;
-        const modelId = msg.modelId.trim();
-        if (!modelId) { await this.postConfig(); return; }
-        await this._instructorMode.selectModel(
-          modelId,
-          () => this.context.workspaceState.get('hps.modelChoice'),
-          c => Promise.resolve(this.context.workspaceState.update('hps.modelChoice', c)),
-        );
-        await this.postConfig();
-        return;
-      }
       case "sendMessage":
         if (this.reflectionBinding()) { await this.sendPersonalReflection(msg); return; }
         // REQ-STUDIO-PROBLEM-REPORT level 3 — a frustrated message offers the report form; it sends nothing.
@@ -13509,14 +13494,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         else this.onIssuerAutoRejected?.();
       }
     }
-    const instructorBrief = (isInstructor && issuerToken)
-      ? await this._instructorMode.fetchInstructorBrief(issuerToken, proxyUrl)
-      : undefined;
-    const instructorConnection = isInstructor
-      ? (local?.provider === "claude" ? "내 Claude 구독"
-        : local?.provider === "codex" ? "내 Codex 구독"
-        : "서버")
-      : undefined;
     // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
     const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState, this.accountIdSource?.()) });
     await this.prepareTaskWorkspace?.(isInstructor);
@@ -13632,14 +13609,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // CGP-SHELL-R-027 — the deletion request row, only where the Service advertises it (default off).
         ...(!local && !isInstructor && dataDeletionOffered(profile) ? { dataDeletion: true as const } : {}),
         ...(this.sitePublisher().available() ? { sitePublish: true } : {}),
-        ...(isInstructor ? { isInstructor: true } : {}),
-        ...(instructorBrief ? { instructorBrief } : {}),
-        ...(instructorConnection ? { instructorConnection } : {}),
         // #4936 — the band comes from the seat decision: `isInstructor` is cleared before this config (C-5).
         ...(instructorSeat ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR, instructorReturn: true as const } : {}),
         ...(learnerSeatLabel ? { learnerSeatLabel } : {}),
         accountSignedIn: openInstructorEntryVisible({ signedIn: this.accountSignedInSource?.() === true }),
-        ...(isInstructor && local ? { instructorModelChoices: localModelSelection(local).choices } : {}),
       },
     });
     // CGP-ART-R-007 — a config for another activity or task resets the webview's state; queued page
@@ -14113,7 +14086,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const binding = this.reflectionBinding();
       const view = msg.config.taskWorkspace;
       const here = !!binding && !!view && binding.workspace === view.scope && binding.task === view.activeTaskId;
-      msg = { ...msg, config: { ...msg.config, personalMaking: binding && this.reflectionAccounts && !msg.config.isInstructor
+      msg = { ...msg, config: { ...msg.config, personalMaking: binding && this.reflectionAccounts
         && view && binding.workspace === view.scope && binding.task === view.activeTaskId
         ? { scope: binding.workspace, taskId: binding.task } : undefined,
         // The host's own verdict, independent of the account: the view hides edit and attach whenever the host would refuse them.

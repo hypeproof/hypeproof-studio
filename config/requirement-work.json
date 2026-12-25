@@ -4174,7 +4174,6 @@
         "extensions/hypeproof-chat/webview-ui/src/ReviewPanel.tsx",
         "extensions/hypeproof-chat/webview-ui/src/reviewPanelState.ts",
         "extensions/hypeproof-chat/webview-ui/src/App.tsx",
-        "extensions/hypeproof-chat/webview-ui/src/InstructorChatPanel.tsx",
         "extensions/hypeproof-chat/webview-ui/src/MemoryPanel.tsx"
       ],
       "verification_inputs": [
