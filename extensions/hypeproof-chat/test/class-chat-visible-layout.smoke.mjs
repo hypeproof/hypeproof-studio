@@ -242,9 +242,11 @@ try {
   assert.equal((await browser.evaluate(measure)).fold, null, 'the lesson with a work block keeps its rail');
   await browser.evaluate(`mount(${JSON.stringify(next)},false)`); await delay();
   assert.equal((await browser.evaluate(measure)).fold?.open, false, 'the next lesson without one is folded');
-  // The rehearsal seat and the instructor console keep their own layouts.
+  // An instructor's rehearsal of the lesson folds as the learner's seat does; with a work block it keeps the open rail.
   await browser.evaluate(`mount(${JSON.stringify({ ...lesson, rehearsalSeat: true })},false)`); await delay();
-  assert.equal((await browser.evaluate(measure)).fold, null, 'rehearsal seat: no fold');
+  assert.equal((await browser.evaluate(measure)).fold?.open, false, 'rehearsal seat: folded');
+  await browser.evaluate(`mount(${JSON.stringify({ ...withBlock, rehearsalSeat: true })},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold, null, 'rehearsal seat, a lesson with a work block: no fold');
   await browser.evaluate(`mount(${JSON.stringify(withBlock)},false)`); await delay();
   assert.equal((await browser.evaluate(measure)).fold, null, 'a lesson with a work block: no fold');
   console.log(`PASS class-chat-visible-layout: ${cases} theme/size cases, conversation and composer on screen, guidance and settings folded, instructor message outside the fold`);

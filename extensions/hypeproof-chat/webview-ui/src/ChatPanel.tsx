@@ -149,7 +149,7 @@ import { ReadAloudVoiceSetting } from "./ReadAloudVoiceSetting";
 import { VoiceEarcons, VoiceSoundsSetting } from "./VoiceEarcons";
 import { WhatsNewPanel, WhatsNewSheet, useWhatsNew } from "./WhatsNew";
 import { LESSON_TIP_STATE_KEY, lessonTipFor, prefillWithTip, readDismissed, withDismissed } from "./lessonTipModel";
-import { CHECKLIST_EMPTY, CHECKLIST_TITLE, INSERT_BUTTON, NOTE_HINT, REHEARSAL_CHECKLIST_NOTE_MAX, ROUTE_TITLE, VERDICT_FITS, VERDICT_FIX, checklistVersion, getChecklistEntry, routeLines, setChecklistNote, setChecklistVerdict, subscribeChecklist } from "./rehearsalChecklist";
+import { CHECKLIST_EMPTY, CHECKLIST_TITLE, INSERT_BUTTON, NOTE_HINT, REHEARSAL_CHECKLIST_NOTE_MAX, MODEL_DIFFERS_SHORT, ROUTE_TITLE, VERDICT_FITS, VERDICT_FIX, checklistVersion, getChecklistEntry, routeLines, setChecklistNote, setChecklistVerdict, subscribeChecklist } from "./rehearsalChecklist";
 export type RehearsalPanel = NonNullable<import("../../src/protocol").ChatConfig["rehearsalPanel"]>;
 import { PLAN_WAITING_LABEL, PlanCard, PlanFirstChip, PlanSwitchedOffNotice, SelectedPlanFirst, usePlanFirst } from "./PlanFirst";
 import { QuestCard, QuestOfferCard, useQuestIntake } from "./QuestIntake";
@@ -394,8 +394,8 @@ function useSmallPanel(beforeChange: () => void): boolean {
   }, []);
   return small;
 }
-function ConversationSupport({ compact, children }: { compact: boolean; children: ReactNode }) {
-  return compact ? <details className="hps-conversation-support"><summary>수업 안내 · 도움</summary>{children}</details> : <>{children}</>;
+function ConversationSupport({ compact, rehearsal, children }: { compact: boolean; rehearsal: boolean; children: ReactNode }) {
+  return compact ? <details className="hps-conversation-support"><summary>{rehearsal ? "수업 안내 · 도움 · 리허설 결과 보내기" : "수업 안내 · 도움"}</summary>{children}</details> : <>{children}</>;
 }
 
 function ConversationSettings({ compact, required, questionId, usage = true, children }: { compact: boolean; required: boolean; questionId?: string; /** False when the usage panel is not inside (compact layout): the summary must not promise it. */ usage?: boolean; children: ReactNode }) {
@@ -1159,7 +1159,7 @@ export function ChatPanel(props: Props) {
   // Optional classroom controls must not compete with a working automation conversation.
   const automationCompact = config?.profile?.automations?.enabled === true;
   // REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson: the lesson rail and the conversation settings
-  // fold to one row each, so the conversation keeps the screen. The rehearsal seat keeps its own checklist layout, and a
+  // fold to one row each, so the conversation keeps the screen. A rehearsal seat folds too: the instructor tries what the learner will see. A
   // lesson with a work block (a step's `ui`) keeps the open rail: that block is the learner's work, not guidance. Once this
   // panel has shown such a block it stays open for that course, whatever version follows: folding would re-mount the rail and
   // lose which cards are open.
@@ -1168,7 +1168,7 @@ export function ChatPanel(props: Props) {
   const workBlocks = useRef<{ lesson: string | null; seen: boolean }>({ lesson: null, seen: false });
   if (railLessonId && workBlocks.current.lesson !== railLessonId) workBlocks.current = { lesson: railLessonId, seen: false };
   if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current.seen = true;
-  const classChat = !props.instructor && !personalWorkspace && !automationCompact && !config?.rehearsalSeat && !!railLesson && !workBlocks.current.seen;
+  const classChat = !props.instructor && !personalWorkspace && !automationCompact && !!railLesson && !workBlocks.current.seen;
   // Beside an open page, or in a low window, the tip would take the conversation's room: it moves into the folded guidance with all its buttons.
   // Moving it re-mounts it, so a button of the tip that holds the focus gets it back (in the fold, which then opens).
   const tipFocus = useRef<number>(-1);
@@ -1770,7 +1770,7 @@ export function ChatPanel(props: Props) {
   // #4052 — the rehearsal band rides in the same slot as the update banner. Without the signal that slot is exactly the
   // one main renders, so no sibling's tree position (and no React useId) moves. A new sibling would shift them.
   const updateBanner = config?.rehearsalSeat ? (
-    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} /></>
+    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} folded={classChat} /></>
   ) : updateBannerCore;
   // #1298 — config null means postConfig not yet received; show loading regardless of instructor role.
   // Once config arrives, an instructor may render without a profile or activity.
@@ -2317,7 +2317,7 @@ export function ChatPanel(props: Props) {
       {updateBanner}
 
       {classChat && instructorInbox}
-      <ConversationSupport compact={automationCompact || classChat}>
+      <ConversationSupport compact={automationCompact || classChat} rehearsal={config?.rehearsalSeat === true}>
         {tipFolded && lessonTipRow}
       {/* AE-01 (#554) — "내 목표": the learner's own goal and completion criteria, in the rail right under region A.
           Region A keeps drawing the lesson's own criteria from the design file; this block never touches them.
@@ -3665,18 +3665,31 @@ export function RehearsalResultLine({ seat, result }: { seat: boolean; result: {
 }
 
 /** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing. */
-export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void }) {
+export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, folded = false }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void; /** The route lines and the checklist are one closed row of the band, so the conversation keeps the screen. */ folded?: boolean }) {
   // Hooks run before the early return so the render stays the same without the signal.
   useSyncExternalStore(subscribeChecklist, checklistVersion, checklistVersion);
   if (!visible) return null;
+  const route = panel?.route ? <RehearsalRoute route={panel.route} /> : null, checklist = panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null;
+  // Folded: one row. Only the label is the live region, so a mark in the opened checklist is not announced as a status. The closed
+  // row still says that the class will use another model; what the instructor works with, the checklist, comes first in it.
+  if (folded && panel) {
+    const title = [panel.stucks.length ? `${CHECKLIST_TITLE} ${panel.stucks.length}개` : "", panel.route ? (routeLines(panel.route).difference ? MODEL_DIFFERS_SHORT : ROUTE_TITLE) : ""].filter(Boolean).join(" · ") || CHECKLIST_TITLE;
+    return (
+      <div className="hps-rehearsal-seat">
+        <span className="hps-rehearsal-seat-label" role="status">리허설 중</span>
+        <details className="hps-rehearsal-notes"><summary>{title}</summary>{checklist}{route}</details>
+        <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
+      </div>
+    );
+  }
   return (
     <>
       <div className="hps-rehearsal-seat" role="status">
         <span className="hps-rehearsal-seat-label">리허설 중</span>
         <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
       </div>
-      {panel?.route ? <RehearsalRoute route={panel.route} /> : null}
-      {panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null}
+      {route}
+      {checklist}
     </>
   );
 }

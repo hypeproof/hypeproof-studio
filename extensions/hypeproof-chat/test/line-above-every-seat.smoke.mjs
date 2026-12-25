@@ -22,6 +22,7 @@ const host = data => browser.evaluate(`window.dispatchEvent(new MessageEvent('me
 
 const base = chatConfig(3), noLesson = { ...base.profile, lesson: null };
 const guided = structuredClone(base.profile); for (const step of guided.lesson.content.steps) delete step.ui;
+delete guided.lesson.content.learning; // as the class templates: no mission of their own, so no tall header
 const taskWorkspace = { scope: 's', revision: 1, activeTaskId: 'a', sourceSelection: null, tasks: [{ id: 'a', title: '작업', createdAt: 1, updatedAt: 1, messageCount: 2 }] };
 const personal = { id: 'p', kind: 'personal', name: '개인 활동', workspace: '/s/p', verified: true };
 const trial = { ...personal, kind: 'trial', trial: { state: 'active', ends_at: new Date(Date.now() + 36e5).toISOString(), request_limit: 40, requests_used: 3 } };
@@ -30,8 +31,7 @@ const seats = {
   personal: [chatConfig(3, { profile: noLesson, activity: personal, taskWorkspace }), 60],
   trial: [chatConfig(3, { profile: noLesson, activity: trial, taskWorkspace }), 60],
   'class without a lesson': [chatConfig(3, { profile: noLesson }), 60],
-  // The rehearsal seat scrolls as a whole and shows nothing of the conversation at first; only its page and message box are held here.
-  rehearsal: [chatConfig(3, { rehearsalSeat: true, profile: guided }), 0],
+  rehearsal: [chatConfig(3, { rehearsalSeat: true, profile: guided }), 60],
   'rehearsal with a work block': [chatConfig(3, { rehearsalSeat: true }), 0],
   automation: [chatConfig(3, { profile: { ...noLesson, automations: { enabled: true } } }), 60],
 };

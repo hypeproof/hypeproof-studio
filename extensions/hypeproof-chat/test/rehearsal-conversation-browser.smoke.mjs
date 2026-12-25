@@ -1,0 +1,91 @@
+// REQ-STUDIO-CLASS-CHAT-VISIBLE: an instructor who tries a lesson in the rehearsal seat sees the conversation as the learner will: before and
+// after a message, without scrolling. The rehearsal's own controls stay in reach. The shipped App, real host messages, synthetic data.
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { chatConfig } from './sx-screen-fixtures.mjs';
+import { findChromium, launch } from './lib/headless-chromium.mjs';
+
+const bin = findChromium();
+if (!bin) {
+  if (process.env.FOCUS_REQUIRE_BROWSER === '1') throw Error('Chromium required');
+  console.log('NOT RUN rehearsal-conversation: no Chromium');
+  process.exit(0);
+}
+const root = fileURLToPath(new URL('../webview-ui/', import.meta.url));
+const app = await build({ entryPoints: [root + 'src/main.tsx'], bundle: true, platform: 'browser', format: 'iife', outdir: 'rehearsal-assets', write: false, loader: { '.svg': 'dataurl' }, logLevel: 'silent' });
+const css = app.outputFiles.find(f => f.path.endsWith('.css')).text, script = app.outputFiles.find(f => f.path.endsWith('.js')).text;
+const evidence = process.env.REHEARSAL_EVIDENCE; if (evidence) mkdirSync(evidence, { recursive: true });
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// The class templates have steps without a work block and no mission of their own (`learning`); a course with a mission has a taller header.
+const withMission = structuredClone(chatConfig(3).profile); for (const step of withMission.lesson.content.steps) delete step.ui;
+const profile = structuredClone(withMission); delete profile.lesson.content.learning;
+const stuck = n => ({ id: 's' + n, expected_stuck: `예상 막힘 ${n}: 학생이 이 단계에서 멈추는 이유를 한 줄로 적은 문장입니다.` });
+const rehearsalPanel = { stucks: [stuck(1), stuck(2)], route: { rehearsalModel: '모델 가', lessonModel: '모델 나', minor: true } };
+const seat = lesson => chatConfig(3, { rehearsalSeat: true, rehearsalPanel, profile: { ...lesson, rehearsal: { version: 'm1', judged: false } } });
+const answer = '좋아요. 먼저 누가 언제 불편한지 정해 봐요. '.repeat(3);
+
+const browser = await launch(bin);
+const run = code => browser.evaluate(code);
+const host = data => run(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}))`);
+const press = async selector => { // a real press in the middle of the control, only where it can be hit
+  const at = await run(`(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;return {x,y,hit:!!document.elementFromPoint(x,y)&&(e===document.elementFromPoint(x,y)||e.contains(document.elementFromPoint(x,y)))}})()`);
+  assert.ok(at.hit, `${selector} can be pressed`);
+  for (const type of ['mousePressed', 'mouseReleased']) await browser.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  await wait(150);
+};
+const posted = type => run(`JSON.stringify(window.posted.filter(m=>m.type===${JSON.stringify(type)}))`).then(JSON.parse);
+const look = () => run(`(()=>{const r=s=>document.querySelector(s)?.getBoundingClientRect(),m=r('.hps-messages'),f=r('.hps-input-area'),h=r('.hp-mission'),b=r('.hps-input-area .hps-btn-send'),s=r('.hps-shell'),band=r('.hps-rehearsal-seat'),
+  top=Math.max(m.top,s.top,h.top<s.top+60?h.bottom:0),bottom=Math.min(m.bottom,f.top),a=[...document.querySelectorAll('.hps-msg-assistant')].at(-1)?.getBoundingClientRect();
+  return {seen:Math.round(bottom-top),send:[b.top,b.bottom],band:[band.top,band.bottom],page:document.scrollingElement.scrollHeight,answer:a?{h:Math.round(a.height),seen:Math.round(Math.min(a.bottom,bottom)-Math.max(a.top,top))}:null,wide:document.documentElement.scrollWidth>innerWidth}})()`);
+
+let cases = 0;
+try {
+  // width, height, least height of the conversation, lesson
+  for (const [w, h, floor, lesson] of [[1440, 830, 300, profile], [1280, 733, 220, profile], [720, 790, 220, profile], [944, 533, 180, profile], [472, 533, 180, profile], [1280, 733, 220, withMission]]) {
+    const mission = lesson === withMission;
+    await browser.load(`<html lang="ko"><style>${css}</style><body class="vscode-dark" style="margin:0"><div id="root"></div><script>
+      if(!crypto.randomUUID){let n=0;crypto.randomUUID=()=>'00000000-0000-4000-8000-'+String(++n).padStart(12,'0');}window.posted=[];
+      window.acquireVsCodeApi=()=>({postMessage(m){posted.push(m)},getState:()=>undefined,setState(){}});</script><script>${script}</script></body></html>`, { width: w, height: h, dark: true, appReady: true });
+    await host({ type: 'config', config: seat(lesson) }); await wait(350);
+    const check = async when => {
+      const m = await look(), tag = `${w}x${h}${mission ? ', a lesson with a mission' : ''}, ${when}`;
+      console.log(`${tag}: conversation ${m.seen}px${m.answer ? `, answer ${m.answer.seen} of ${m.answer.h}px` : ''}`);
+      assert.ok(m.seen >= floor, `${tag}: ${m.seen}px of the conversation can be seen`);
+      assert.ok(m.send[0] >= 0 && m.send[1] <= h && m.page <= h, `${tag}: the send button is on the screen: ${JSON.stringify(m)}`);
+      assert.ok(m.band[0] >= 0 && m.band[1] <= h && !m.wide, `${tag}: the rehearsal band is on the screen`);
+      return m;
+    };
+    await check('before a message');
+    await run(`document.querySelector('.hps-input textarea').focus()`); await browser.send('Input.insertText', { text: '동생이 준비물을 자꾸 까먹어요' });
+    for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) });
+    await wait(150);
+    const [sent] = await posted('sendMessage'); assert.ok(sent, `${w}x${h}: the message is sent`);
+    await host({ type: 'streamStart', streamId: 's', messageId: 'a', userMessageId: sent.userMessageId }); await host({ type: 'streamChunk', streamId: 's', delta: answer }); await host({ type: 'streamEnd', streamId: 's' }); await wait(700);
+    const after = await check('after an answer');
+    assert.ok(after.answer?.h > 20 && after.answer.seen >= Math.min(after.answer.h, floor) - 1, `${w}x${h}: the answer is read without scrolling: ${JSON.stringify(after.answer)}`);
+    if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/${w}x${h}.png`, Buffer.from(shot.data, 'base64')); }
+
+    // The checklist: opened, its button puts the learner's words into the message box, and a mark is kept.
+    assert.equal(await run(`document.querySelector('.hps-rehearsal-notes').open`), false, 'the notes start closed');
+    assert.match(await run(`document.querySelector('.hps-rehearsal-notes > summary').textContent`), /^예상 막힘 점검 2개 · 수업과 다른 모델$/, 'the closed row says what waits in it, and that the models differ');
+    await press('.hps-rehearsal-notes > summary');
+    await press('.hps-rehearsal-check-row button');
+    assert.equal(await run(`document.querySelector('.hps-input textarea').value`), stuck(1).expected_stuck, `${w}x${h}: the expected words are in the message box`);
+    await press('.hps-rehearsal-check-row button[aria-pressed]');
+    await press('.hps-rehearsal-notes > summary');
+    // The report: under the row that names it, and it still says what was drawn.
+    assert.match(await run(`document.querySelector('.hps-conversation-support > summary').textContent`), /리허설 결과 보내기/);
+    await press('.hps-conversation-support > summary');
+    await run(`document.querySelector('[data-rehearsal-send]').scrollIntoView({block:'center'})`); await press('[data-rehearsal-send]');
+    const [report] = await posted('rehearsalSend');
+    assert.equal(report.steps.length, 1); assert.ok(report.steps[0].visited && (!mission || report.mission.completion.length > 0), `${w}x${h}: ${JSON.stringify(report)}`);
+    assert.deepEqual(report.checklist, [{ id: 's1', verdict: 'fits' }]);
+    await run(`document.querySelector('.hps-conversation-support').open=false;document.querySelector('.hps-shell').scrollTop=0`); await wait(100);
+    await press('.hps-rehearsal-seat > button'); assert.equal((await posted('rehearsalSeatEnd')).length, 1, `${w}x${h}: the way back`);
+    cases++;
+  }
+} finally { await browser.close(); }
+console.log(`PASS rehearsal-conversation: ${cases} windows, the conversation and the answer are on the screen, checklist, report and way back in reach`);
