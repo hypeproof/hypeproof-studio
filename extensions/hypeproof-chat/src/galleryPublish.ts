@@ -240,6 +240,13 @@ const CURRICULUM_MESSAGES: Record<string, string> = {
   invalid_experiment: "질문, 방법, 성공 기준을 모두 적어 주세요.",
   test_origin_unavailable: "공개 주소가 아직 준비되지 않았어요. 강사에게 알려 주세요.",
   experiment_not_running: "끝난 실험에는 새 링크를 만들 수 없어요.",
+  // REQ-STUDIO-LINK-BUTTON — the Service's limits. Each line says what the person can still do.
+  link_limit: "이 테스트에는 링크를 더 만들 수 없어요. 이미 만든 링크를 쓰거나 새 테스트를 시작해 주세요.",
+  version_limit: "이 프로젝트에는 고친 화면을 더 올릴 수 없어요. 이미 만든 링크는 그대로예요. 강사에게 알려 주세요.",
+  experiment_limit: "이 프로젝트에는 테스트를 더 만들 수 없어요. 이미 만든 링크는 그대로예요. 강사에게 알려 주세요.",
+  project_limit: "프로젝트를 더 만들 수 없어요. 강사에게 알려 주세요.",
+  hypothesis_limit: "이 프로젝트에는 가설을 더 적을 수 없어요. 전에 적은 가설에서 골라 주세요.",
+  experiment_data_deleted: "기록을 지운 테스트에는 새 링크를 만들 수 없어요. 새 테스트를 시작해 주세요.",
   revoked: "이 참여 코드는 더 이상 쓸 수 없어요. 강사에게 새 코드를 받아 주세요.",
   not_in_roster: "등록된 참가자가 아니에요. 강사에게 알려 주세요.",
   cohort_profile_mismatch: "이 참여 코드로는 이 수업에 공개할 수 없어요. 강사에게 알려 주세요.",

@@ -330,7 +330,8 @@ import { ArtifactProvenanceRecorder, noteHostWrite, setHostWriteSink, type HostW
 import { previewReviewBar, type TurnReviewView } from "./turnReviewView";
 import type { PreviewReviewAction } from "./previewProvider";
 import { capturePageResult, pageResultState } from "./pageCardPresentation";
-import { buildPageCard, cardPage, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, SAVED_PAGE_CARDS_KEY, savedPageCards, withoutSavedPageCards, withSavedPageCard, type PageCardMessage, type PageCardPlace } from "./pageCardHost";
+import { PAGE_CARD_COPY } from "./pageCard";
+import { buildPageCard, cardPage, handlePageCardAction, PageCardRegistry, readFileInFolder, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, SAVED_PAGE_CARDS_KEY, savedPageCards, withoutSavedPageCards, withSavedPageCard, type PageCardMessage, type PageCardPlace } from "./pageCardHost";
 import { DECK_PDF_COPY, exportDeckPdf, type CdpSend } from "./deckPdf";
 import { PAGE_PDF_COPY, exportPagePdf, pdfNameFor } from "./pagePdf";
 import type { StudentGoalView } from "./studentGoal";
@@ -2934,10 +2935,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     audience: () => this.getSeatAudience(),
     token: () => this.crProjectMemory.refresh(),
     base: () => curriculumBase(vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1")),
-    root: () => this.liveServer.currentRoot() ?? null,
+    root: () => this.pageToPublish()?.root ?? this.liveServer.currentRoot() ?? null,
     entry: () => {
+      const page = this.pageToPublish();
+      if (page) return `/${page.rel.split("/").map(encodeURIComponent).join("/")}`;
       const base = this.liveServer.currentUrl();
       return base ? new URL(base).pathname || "/" : null;
+    },
+    brief: (root) => {
+      const read = readFileInFolder(root, "brief.md");
+      return read.ok ? read.bytes.toString("utf8") : null;
     },
     events: async () => (await this.verifyRecorder())?.events() ?? [],
     projectId: () => this.crProjectMemory.projectId(),
@@ -2956,8 +2963,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private readonly publishReadGate = new PublishReadGate();
 
+  /** REQ-STUDIO-LINK-BUTTON — the page the class header's button named. Without one the form publishes what the preview serves. */
+  private publishPage: { task: string; cwd: string; root: string; rel: string } | null = null;
+  /** Only while its own task and folder are the open ones: a page of another activity is never sent. */
+  private pageToPublish(): { root: string; rel: string } | null {
+    const page = this.publishPage;
+    return page && page.task === this.turnRestoreTaskKey() && page.cwd === this.resolveCoachCwd() ? page : null;
+  }
+
   /** Post the publish panel state (null hides it with the switch off). */
-  private async postPublishState(extra: { error?: string; errorLines?: string[]; shareUrl?: string } = {}): Promise<void> {
+  private async postPublishState(extra: { error?: string; errorLines?: string[]; shareUrl?: string; opened?: true; copied?: string } = {}): Promise<void> {
     if (masDistribution() || !this.isCurriculumRuntimeEnabled()) {
       await this.post({ type: "publishState", view: null, ...extra });
       return;
@@ -2987,9 +3002,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     const refusal = masRefusal("publish");
     if (refusal) { this.postPageNotice(refusal, "lesson"); return; }
-    await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
+    // A chat open as a tab is the one the person works in: opening the side panel as well showed the form twice.
+    if (this.editorChat?.visible) this.editorChat.reveal(); else await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
+    this.publishPage = null;
     this.publishReadGate.open();
-    await this.postPublishState();
+    await this.postPublishState({ opened: true });
   }
 
   /**
@@ -3004,7 +3021,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   /** One publish action from the panel, each behind the served switch (a message can be posted without the panel). */
-  private async handlePublishMessage(msg: { type: "publishRefresh" } | { type: "publishClose" } | { type: "publishOpen"; manifest?: string[] } | { type: "publishSubmit"; form: import("./publishView").PublishForm } | { type: "publishLink"; experimentId: string; channel?: string; expiresInDays?: number; noticeVersion?: string } | { type: "publishRevoke"; linkId: string } | { type: "publishCopy"; versionId: string }): Promise<void> {
+  private async handlePublishMessage(msg: { type: "publishRefresh" } | { type: "publishClose" } | { type: "publishOpen"; manifest?: string[]; page?: { turnId: string; path: string } } | { type: "publishSubmit"; form: import("./publishView").PublishForm } | { type: "publishLink"; experimentId: string; channel?: string; expiresInDays?: number; noticeVersion?: string } | { type: "publishRevoke"; linkId: string } | { type: "publishCopy"; versionId: string; linkId?: string }): Promise<void> {
     if (!this.isCurriculumRuntimeEnabled()) {
       await this.postDenialNotice("lesson");
       await this.post({ type: "publishState", view: null, error: lessonFeatureOff("사용자 테스트 공개", this.getSeatAudience()) });
@@ -3017,21 +3034,26 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.publishReadGate.close();
       return;
     }
-    if (msg.type === "publishClose") { this.publishReadGate.close(); return; }
+    if (msg.type === "publishClose") { this.publishPage = null; this.publishReadGate.close(); return; }
     if (msg.type === "publishRefresh") {
       if (this.publishReadGate.canRefresh) await this.postPublishState();
       return;
+    }
+    if (msg.type === "publishOpen" && msg.page) {
+      const cwd = this.resolveCoachCwd(), page = cardPage(this.pageCards, this.turnRestoreTaskKey(), String(msg.page.turnId ?? ""), String(msg.page.path ?? ""), cwd);
+      if (!page || !cwd) { this.postPageNotice(PAGE_CARD_COPY.refused, "lesson"); return; }
+      this.publishPage = { task: this.turnRestoreTaskKey(), cwd, root: page.root, rel: page.rel };
     }
     if (msg.type === "publishOpen") this.publishReadGate.open();
     this.publishReadGate.beginAction();
     try {
       if (msg.type === "publishOpen") {
         if (msg.manifest !== undefined) this.publishSession.setManifest(msg.manifest);
-        return this.postPublishState();
+        return this.postPublishState(msg.page ? { opened: true } : {});
       }
       if (msg.type === "publishCopy") {
-        const error = await this.publishSession.copyLink(String(msg.versionId ?? ""), url => vscode.env.clipboard.writeText(url));
-        return this.postPublishState(error ? { error } : {});
+        const error = await this.publishSession.copyLink(String(msg.versionId ?? ""), url => vscode.env.clipboard.writeText(url), typeof msg.linkId === "string" ? msg.linkId : undefined);
+        return this.postPublishState(error ? { error } : typeof msg.linkId === "string" ? { copied: msg.linkId } : {});
       }
       if (msg.type === "publishSubmit") {
         const r = await this.publishSession.submit(msg.form ?? ({} as import("./publishView").PublishForm));
@@ -13580,6 +13602,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         workTakeawayEnabled: vscode.workspace.getConfiguration('hypeproofChat').get<boolean>('workTakeawayEnabled', false),
         // GRD-24 — the always-visible guardian notice on a child seat.
         ...(childGuardianNotice(profile) ? { guardianNotice: childGuardianNotice(profile) } : {}),
+        // REQ-STUDIO-LINK-BUTTON — the same decision every publish action asks (REQ-STUDIO-PUBLISH-RIGHTS).
+        ...(!isInstructor && !masDistribution() && isCurriculumRuntimeEnabled(profile) && newLinkRefusal(profile) === null ? { testLinks: true as const } : {}),
         ...(taskView ? { taskWorkspace: taskView } : {}),
         // CGP-KNOW-R-029 — whether this seat may open a "기록 없이 묻기" task (fail closed: adult personal seats only).
         ...(!isInstructor ? { temporaryTask: { allowed: this.temporaryTaskAllowed(profile) } } : {}),

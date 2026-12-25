@@ -63,6 +63,7 @@ const page = fs.mkdtempSync(path.join(os.tmpdir(), "hps-rights-")); fs.writeFile
 let refuse = null, requests = [], posted = [], atConfirm = () => {}, atSent = async () => {}, atRead = async () => {}, atToken = async () => {}, offline = false, projectId = "p";
 const provider = new ChatPanelProvider(context, { setLabels() {} }, {});
 Object.assign(provider, { post: async (m) => { posted.push(m); return true; }, postPageNotice() {}, postDenialNotice: async () => {} });
+const own = { root: provider.publishSession.ports.root, entry: provider.publishSession.ports.entry };
 // The provider's own session keeps its own `switchOn` and `newLinkRefusal`; only the outside world is scripted.
 Object.assign(provider.publishSession.ports, {
   token: async () => { await atToken(); return "tok"; }, base: () => "https://api.invalid/v1/curriculum", scopeKey: () => "s", root: () => page, entry: () => "index.html", previewVisitor: async () => true,
@@ -196,6 +197,65 @@ for (const [profile, expected] of [[ADULT, ["POST /v1/curriculum/experiments/e1/
   assert.ok(!posted.some((m) => m.error === PUBLISH_RIGHTS_UNREAD), "it is waited for, not refused as unread");
 }
 ok("R10 before the profile is loaded the panel waits for it and then follows it");
+
+// REQ-STUDIO-LINK-BUTTON — the button in the class header: who is told that it may be drawn, and which page it publishes.
+for (const [name, profile, expected] of [
+  ["adult class", ADULT, true], ["links on", LINKS(true), true], ["minor cohort", YOUNG, undefined], ["links on in a minors' class", { ...LINKS(true), minor_cohort: true }, undefined],
+  ["child seat", { ...ADULT, child_profile: true }, undefined], ["links off", LINKS(false), undefined], ["age not stated", UNSTATED, undefined],
+  ["no test links in this course", { ...ADULT, curriculum_runtime: { enabled: false } }, undefined],
+]) {
+  await seat(profile); posted = [];
+  provider.preview = new Proxy({}, inert);
+  await provider.postConfig();
+  const config = posted.filter((m) => m.type === "config").at(-1)?.config;
+  assert.ok(config, `${name}: the screen gets its settings`);
+  assert.equal(config.testLinks, expected, name);
+}
+ok("R11 only a seat that may make a new link is told to draw the button");
+
+fs.writeFileSync(path.join(page, "game.html"), "<h1>고친 화면</h1>");
+fs.writeFileSync(path.join(page, "brief.md"), "# 예약 앱\n\n## 오늘 확인할 가설 (하나)\n정원이 6명일 때 남은 자리가 맞게 줄어든다.\n");
+let preview = null, task = "t", notices = [];
+const PRESS = { type: "publishOpen", page: { turnId: "turn", path: "game.html" } };
+Object.assign(provider, {
+  liveServer: { currentRoot: () => preview ?? undefined, currentUrl: () => (preview ? "http://127.0.0.1:4100/" : undefined) },
+  resolveCoachCwd: () => page, turnRestoreTaskKey: () => task, postPageNotice: (t) => { notices.push(t); },
+});
+Object.assign(provider.publishSession.ports, own);
+provider.pageCards.add("t", fs.realpathSync(page), { turnId: "turn", anchorId: "a", pages: [{ path: "game.html", kind: "changed" }] });
+state = await act(ADULT, PRESS);
+assert.equal(state.opened, true); assert.equal(state.view.version.page, "game.html", "no preview is running and none is needed");
+assert.equal(state.view.start.hypothesis, "정원이 6명일 때 남은 자리가 맞게 줄어든다."); assert.equal(state.view.start.source, "brief");
+const pressed = state.view.version.id; assert.ok(pressed);
+preview = page; // the preview serves index.html of the same folder
+state = await act(ADULT, { type: "publishRefresh" });
+assert.equal(state.view.version.id, pressed, "the form keeps the page the person pressed the button for"); assert.equal(state.opened, undefined, "a refresh does not move the screen");
+fs.writeFileSync(path.join(page, "game.html"), "<h1>또 고친 화면</h1>");
+state = await act(ADULT, { type: "publishRefresh" });
+assert.equal(state.view.version.page, "game.html"); assert.notEqual(state.view.version.id, pressed, "a repair is a new version");
+task = "other"; state = await act(ADULT, { type: "publishRefresh" });
+assert.equal(state.view.version.page, "index.html", "in another task the pressed page is forgotten"); task = "t";
+await provider.handleMessage({ type: "publishClose" });
+await act(ADULT, { type: "publishOpen" }); state = posted.filter((m) => m.type === "publishState").at(-1);
+assert.equal(state.view.version.page, "index.html", "without a press the form publishes what the preview shows, as before");
+preview = null;
+for (const wrong of [{ turnId: "turn", path: "secret.html" }, { turnId: "none", path: "game.html" }, { turnId: "turn", path: "../game.html" }]) {
+  notices = []; assert.equal(await act(ADULT, { type: "publishOpen", page: wrong }), undefined, "no form for a page that is not on a card"); assert.equal(notices.length, 1);
+}
+state = await act(YOUNG, PRESS);
+assert.equal(state.view.new_link_refusal, PUBLISH_MINOR_REFUSAL, "a posted message opens no way to a link in a minors' class");
+await act(YOUNG, SUBMIT); assert.deepEqual(sent(), []);
+state = await act(ADULT, { type: "publishCopy", versionId: "v1", linkId: "a" });
+assert.deepEqual(clipboard, ["https://test.invalid/l/a/"]); assert.equal(state.copied, "a");
+state = await act(ADULT, { type: "publishCopy", versionId: "v1", linkId: "gone" });
+assert.deepEqual(clipboard, [], "a link that is gone is not replaced by another"); assert.match(state.error, /복사할 수 없어요/); assert.equal(state.copied, undefined);
+let focused = 0, revealed = 0; const run = vscode.commands.executeCommand;
+vscode.commands.executeCommand = async (id) => { if (id === "hypeproof-chat.panel.focus") focused++; };
+await seat(ADULT); provider.editorChat = { visible: true, reveal: () => { revealed++; }, webview: {} };
+focused = 0; await provider.publishTestVersion(); assert.deepEqual([focused, revealed], [0, 1], "a chat open as a tab is used, no second one beside it");
+provider.editorChat = undefined; await provider.publishTestVersion(); assert.deepEqual([focused, revealed], [1, 1], "without one the side panel opens as before");
+vscode.commands.executeCommand = run;
+ok("R12 the button publishes the page it stands for, also without a preview, and opens one form");
 
 const ports = { ...provider.publishSession.ports }; delete ports.newLinkRefusal;
 await seat(ADULT); requests = [];

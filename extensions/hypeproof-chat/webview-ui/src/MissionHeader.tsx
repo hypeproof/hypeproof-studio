@@ -83,6 +83,8 @@ export interface MissionHeaderProps {
   /** REQ-STUDIO-PAGE-FILE — saves that page as one file; null while there is no page. `savingPage`: the save window is open. */
   onSavePage?: (() => void) | null;
   savingPage?: boolean;
+  /** REQ-STUDIO-LINK-BUTTON — opens the form that makes a test link of that page. Null where the host allows no new link. */
+  onMakeLink?: (() => void) | null;
 }
 
 export function MissionHeader(props: MissionHeaderProps) {
@@ -264,10 +266,12 @@ export function MissionHeader(props: MissionHeaderProps) {
             alone (data-size, styles.css), so the header breaks its lines as before. While the computer's save window is open
             a press does nothing; the button stays, so the keyboard comes back to it. */}
         {props.onOpenPage && props.onSavePage ? (
-          <span className="hp-mission-pages" data-size={PAGE_CARD_COPY.openLatest.join("")}><span>
-            <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}><span>{PAGE_CARD_COPY.openLatest[0]}</span>{PAGE_CARD_COPY.openLatest[1]}</button>
+          <span className="hp-mission-pages" data-link={props.onMakeLink ? "" : undefined} data-size={PAGE_CARD_COPY.openLatest.join("")}><span>
+            <button type="button" className="hp-cta-quiet hp-mission-page hp-mission-open" onClick={props.onOpenPage}><span>{PAGE_CARD_COPY.openLatest[0]}</span><span>{PAGE_CARD_COPY.openLatest[1]}</span>{PAGE_CARD_COPY.openLatest[2]}</button>
             <button type="button" className="hp-cta-quiet hp-mission-page hp-mission-save" aria-disabled={props.savingPage || undefined}
               onClick={props.savingPage ? undefined : props.onSavePage}><span>{PAGE_FILE_COPY.button[0]}</span><span>{PAGE_FILE_COPY.button[1]}</span>{PAGE_FILE_COPY.button[2]}</button>
+            {/* REQ-STUDIO-LINK-BUTTON — a third name takes no more room: all three grow into the width the first one had. */}
+            {props.onMakeLink ? <button type="button" className="hp-cta-quiet hp-mission-page hp-mission-link" onClick={props.onMakeLink}><span>{PAGE_CARD_COPY.link[0]}</span>{PAGE_CARD_COPY.link[1]}<span>{PAGE_CARD_COPY.link[2]}</span></button> : null}
           </span></span>
         ) : props.onOpenPage ? (
           <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}>{PAGE_CARD_COPY.openLatest.join("")}</button>

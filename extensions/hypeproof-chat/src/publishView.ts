@@ -35,10 +35,12 @@ export interface PublishView {
   reason: string | null;
   project: { id: string; title: string } | null;
   /** The version in the preview now, as it would be published (R4 set plus manifest). */
-  version: { id: string | null; files: Array<{ path: string; bytes: number }>; manifest_added: string[]; refusal: string | null; refusal_lines: string[] };
+  version: { id: string | null; /** The page the link opens. */ page?: string | null; files: Array<{ path: string; bytes: number }>; manifest_added: string[]; refusal: string | null; refusal_lines: string[] };
   /** CR-81: read from the record's events for exactly `version.id`; never set here. */
   verification: ProductVerification;
   hypotheses: Array<{ id: string; statement: string }>;
+  /** REQ-STUDIO-LINK-BUTTON: what the form starts with (publishStart.ts). */
+  start?: PublishStart;
   experiments: PublishExperimentView[];
   /** The last publish's timing (CR-64): under 10 s, or a recorded miss with its cause. */
   timing: { ms: number; ok: boolean; cause: string | null } | null;
@@ -53,6 +55,18 @@ export interface PublishView {
   publish_notice?: PublishNoticeView | null;
   /** CGP-ART-R-013: per shown version, sessions opened and finished in the last 7 days against the 7 before. */
   stats?: Record<string, VersionStats>;
+}
+
+/** The form's first values. `source`: whose words the hypothesis is; "studio" is a ready sentence nobody of the class wrote. */
+export interface PublishStart {
+  source: "test" | "hypothesis" | "brief" | "studio";
+  /** One of the project's hypotheses, or "" with the text in `hypothesis`. */
+  hypothesis_id: string;
+  hypothesis: string;
+  question: string;
+  method: string;
+  /** One criterion on each line. */
+  criteria: string;
 }
 
 /** CGP-ART-R-011: what the panel says when the sharing state could not be read. */

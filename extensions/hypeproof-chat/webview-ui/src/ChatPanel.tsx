@@ -2289,6 +2289,7 @@ export function ChatPanel(props: Props) {
         onOpenPage={newestPage ? () => postToHost({ type: "pageCardOpen", ...newestPage }) : null}
         onSavePage={newestPage ? () => postToHost({ type: "pageFileSave", ...newestPage }) : null}
         savingPage={pageFile.saving}
+        onMakeLink={newestPage && config?.testLinks ? () => { viewport.pauseFollowing(); postToHost({ type: "publishOpen", page: newestPage }); } : null}
         onStartStep={(step) => {
           pickStep(step.id);
           const lesson = config?.profile?.lesson;

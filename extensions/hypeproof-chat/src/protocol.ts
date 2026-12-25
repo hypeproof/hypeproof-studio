@@ -248,6 +248,8 @@ export interface ChatConfig {
   workTakeawayEnabled?: boolean;
   /** GRD-24 — host-computed (childProfile.ts): the always-visible guardian notice on a child seat. */
   guardianNotice?: string;
+  /** REQ-STUDIO-LINK-BUTTON: this seat may make new test links now (the host's decision, publishRights.ts). */
+  testLinks?: true;
   coach: CoachInfo;
   profile: ResolvedProfile | null;
   update?: UpdateOffer | null;             // #72 — auto-update banner state
@@ -818,10 +820,11 @@ export type WebviewMessage = (
   /** The learner pressed the same button again: hand the parked turn back once, unrecorded. */
   | { type: "verifyResume"; requestId: string }
   // cr-publish — "Publish for user test" (CR-17–CR-22, CR-39, CR-73; CR switch only, re-checked by the host).
-  | { type: "publishOpen"; manifest?: string[] }
+  /** `page`: the page of the newest page card, pressed in the class header (REQ-STUDIO-LINK-BUTTON). */
+  | { type: "publishOpen"; manifest?: string[]; page?: { turnId: string; path: string } }
   | { type: "publishRefresh" }
   | { type: "publishClose" }
-  | { type: "publishCopy"; versionId: string }
+  | { type: "publishCopy"; versionId: string; linkId?: string }
   | { type: "publishSubmit"; form: import("./publishView").PublishForm }
   | { type: "publishLink"; experimentId: string; channel?: string; expiresInDays?: number; noticeVersion?: string }
   | { type: "publishRevoke"; linkId: string }
@@ -1288,7 +1291,7 @@ export type HostMessage = (
   | { type: "verifyState"; view: import("./verifyView").VerifyView | null; sendText?: string; requestId?: string; error?: string }
   // cr-publish — the "사용자 테스트용으로 공개" panel (null = hidden). `error`/`errorLines`: why the
   // last action was refused (the file and line of a refused set); `shareUrl`: the link just made.
-  | { type: "publishState"; view: import("./publishView").PublishView | null; error?: string; errorLines?: string[]; shareUrl?: string }
+  | { type: "publishState"; view: import("./publishView").PublishView | null; error?: string; errorLines?: string[]; shareUrl?: string; /** The person asked for the form just now: bring it into view. */ opened?: true; /** The link that was just copied. */ copied?: string }
   // cr-evidence — the "실험 증거" panel (null = hidden). `error`: why the last action was refused; `done`: what it did.
   | { type: "evidenceState"; view: import("./evidenceView").EvidenceView | null; error?: string; done?: string }
   | { type: "memoryState"; view: import("./memoryView").MemoryView | null; error?: string; done?: string }

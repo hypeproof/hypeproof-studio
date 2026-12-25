@@ -389,6 +389,7 @@ const STEPS: Step[] = [
       const version = (await chat.locator('[data-testid="publish-version"]').getAttribute("data-version"))!;
       expect(version).toBe(L.seen.v0prime);
       const form = chat.locator('[data-testid="publish-form"]');
+      await form.locator('[data-testid="publish-words"] > summary').click();
       await form.locator('textarea[aria-label="가설"]').fill(HYPOTHESIS);
       await form.locator('input[aria-label="질문"]').fill("도움 없이 주문을 마칠 수 있나?");
       await form.locator('textarea[aria-label="성공 기준"]').fill("5명 중 3명이 도움 없이 주문 완료");
