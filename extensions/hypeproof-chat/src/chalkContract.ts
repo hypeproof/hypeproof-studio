@@ -425,7 +425,7 @@ export class ChalkContractHost {
   }
 }
 
-export interface ContractView { token?: string; url?: string; connection?: ConnectionKind }
+export interface ContractView { token?: string; url?: string; connection?: ConnectionKind; cohorts?: string[] }
 
 export interface ContractWant {
   isInstructor: boolean;
@@ -437,17 +437,24 @@ export interface ContractWant {
   cohorts?: string[];
 }
 
+// An empty list and no list are the same: activate sends cohorts only when the list has an entry.
+function sameCohorts(a: string[] | undefined, b: string[] | undefined): boolean {
+  const x = a ?? [], y = b ?? [];
+  return x.length === y.length && x.every((c, i) => c === y[i]);
+}
+
 // Keeps the Chalk session in step with the instructor verdict (#2556). A new server address
 // re-activates over the existing session; a new token or connection ends the old one first.
+// #5198 — a changed cohort list re-activates over the existing session too: Chalk replaces its list on each activate.
 export async function syncInstructorSession(host: ChalkContractHost, current: ContractView, want: ContractWant): Promise<ContractView> {
   if (want.isInstructor && want.issuerToken) {
     const sameSession = current.token === want.issuerToken && current.connection === want.connection;
-    if (host.active && sameSession && current.url === want.url) return current;
+    if (host.active && sameSession && current.url === want.url && sameCohorts(current.cohorts, want.cohorts)) return current;
     if (host.active && !sameSession) await host.deactivate("superseded").catch(() => undefined);
     // Models are not part of sameSession: the local model is fixed while the app runs (#3564).
     const reply = await host.activate({ issuerToken: want.issuerToken, verifiedServerUrl: want.url, connection: want.connection, models: want.models, cohorts: want.cohorts })
       .catch(() => ({ ok: false }));
-    return reply.ok ? { token: want.issuerToken, url: want.url, connection: want.connection } : {};
+    return reply.ok ? { token: want.issuerToken, url: want.url, connection: want.connection, cohorts: want.cohorts } : {};
   }
   if (host.active) {
     const reason: DeactivateReason = want.panelMode !== "instructor" ? "studentSlotWins" : want.issuerToken ? "rejected" : "issuerRemoved";

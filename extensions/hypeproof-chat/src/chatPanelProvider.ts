@@ -13373,7 +13373,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           const answer = await this._instructorMode.checkWhoami?.(issuer, proxyUrl);
           if (answer && typeof answer === "object" && "ok" in answer) return answer;
           const ok = await this._instructorMode.checkInstructorMode(issuer, proxyUrl);
-          return { ok, status: this._instructorMode.lastWhoamiStatus };
+          return { ok, status: this._instructorMode.lastWhoamiStatus, cohorts: this._instructorMode.cohorts };
         },
         renew: async () => ((await this.issuerRenewal?.()) ? await resolveInstructorTokenFromSecrets(this.context.secrets) : undefined),
         setChoice: (choice) => writeSeatChoice(this.context.globalState, choice, this.accountIdSource?.()),
@@ -13404,8 +13404,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.
     const chalkInstructorTab = chalkInstructorTabField(isInstructor);
     // C-5: the Chalk contract is the one instructor runtime. Studio keeps no legacy instructor turn.
-    // #4936 — the whoami cohorts are read before the reset below clears them; the contract takes them for the Chalk tab's course list.
-    this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl, cohorts: this._instructorMode.cohorts });
+    // #4936 — the contract takes the whoami cohorts for the Chalk tab's course list. #5198 — from this refresh's own
+    // outcome: an overlapping refresh may have reset the shared manager, which would leave its field empty.
+    this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl, cohorts: isInstructor ? outcome.cohorts : undefined });
     (this.whoamiRecord ??= new WhoamiDecisionRecord()).settle(this.decisionGeneration, outcome.whoami);
     this._instructorMode.reset();
     isInstructor = false;
