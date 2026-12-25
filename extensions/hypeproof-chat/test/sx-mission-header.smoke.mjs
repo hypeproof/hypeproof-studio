@@ -33,7 +33,6 @@ const homeProps = {
   currentStepId: null,
   onSelectStep: noop,
   onStartStep: noop,
-  onOpenGrowth: noop,
   busy: false,
   activity: { label: "수업", name: "GlobalBuddy", verified: true },
 };
@@ -100,17 +99,14 @@ const text = visibleText(html);
 }
 
 {
-  // SX-03 — the growth-record entry is a single link, sits **below** the actions, and
-  // does not use the Primary style. Position is judged by markup order.
-  const growthAt = html.indexOf("hp-mission-growth");
-  const actionsAt = html.indexOf("hp-mission-actions");
-  assert.ok(growthAt > 0, "변화 기록 진입이 없다");
-  assert.ok(actionsAt > 0 && growthAt > actionsAt, "변화 기록 링크가 action 보다 위에 있다");
-  const growthTag = /<button[^>]*hp-mission-growth[^>]*>/.exec(html);
-  assert.ok(growthTag && !/hp-cta-primary/.test(growthTag[0]), "변화 기록이 Primary 스타일이다");
-  assert.ok(text.includes("나의 변화 기록"), "화면 이름은 '나의 변화 기록' 이다(요구 §용어)");
-  assert.doesNotMatch(text, /변화 기록[^\n]*\d/, "링크에 카운트 배지가 붙었다(SX-03 부정)");
-  console.log("ok SX-03: 변화 기록은 action 아래의 작은 링크 하나이고 카운트가 없다");
+  // SX-03 — no entry to the growth record in this header: nothing in the chat opens it, so a link here was a press without
+  // an answer (seen in the app, 2026-12-25). The start page keeps the one that works (start-page-single-sign-in.test.tsx).
+  assert.ok(text.includes("남은 단계"), "the foot is not drawn, so the check below proves nothing");
+  assert.ok(!text.includes("변화 기록"), "미션 헤더에 열리지 않는 변화 기록 진입이 있다");
+  // Every press of the header reaches a handler: no button is drawn for a missing one.
+  const chat = readFileSync(new URL("../webview-ui/src/ChatPanel.tsx", import.meta.url), "utf8");
+  assert.ok(!chat.includes("openLocalReview"), "the chat sends a message that only the start page answers");
+  console.log("ok SX-03: the mission header has no entry to the growth record");
 }
 
 {

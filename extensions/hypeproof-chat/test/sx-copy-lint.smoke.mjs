@@ -144,7 +144,7 @@ if (!status.available) {
   const noop = () => {};
   const text = visibleText(await renderComponent("MissionHeader", {
     lesson: { course_id: "globalbuddy", version: "m2026.09.20-1", sha256: "f".repeat(64), content: week3 },
-    currentStepId: null, onSelectStep: noop, onStartStep: noop, onOpenGrowth: noop,
+    currentStepId: null, onSelectStep: noop, onStartStep: noop,
     busy: false, activity: { label: "수업", name: "GlobalBuddy", verified: true },
   }));
   const r = lintCopy(text, { minLength: 60 });
@@ -156,7 +156,7 @@ if (!status.available) {
       course_id: "globalbuddy", version: "m2026.09.20-1", sha256: "f".repeat(64),
       content: { ...week3, learning: { ...week3.learning, mission: "당신은 검증에 약한 사람이군요." } },
     },
-    currentStepId: null, onSelectStep: noop, onStartStep: noop, onOpenGrowth: noop,
+    currentStepId: null, onSelectStep: noop, onStartStep: noop,
     busy: false, activity: null,
   }));
   assert.equal(lintCopy(planted, { minLength: 60 }).ok, false, "심은 평가 문형이 통과했다 — 이 화면의 lint 가 아무것도 세지 않는다");

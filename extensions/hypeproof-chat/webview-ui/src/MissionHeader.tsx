@@ -6,8 +6,8 @@
 // This screen does one thing: **keep you from losing track of what to do right now.**
 // So top to bottom it is week → one mission sentence → the 1–3 actions to do now →
 // completion conditions → "지난번 이어서" when an earlier session left the task mid-way
-// (SX-02) → the learner's own goal when they wrote one (AE-01) → steps remaining, and the
-// growth-record entry sits **below that, at link size** (SX-03).
+// (SX-02) → the learner's own goal when they wrote one (AE-01) → steps remaining. No entry to
+// the growth record: the chat has no way to open it, the start page has (SX-03).
 // The largest type is the mission sentence — the 5-second recall test (SX-T01) looks at it.
 //
 // What is not here, and why:
@@ -48,8 +48,6 @@ export interface MissionHeaderProps {
   onSelectStep: (stepId: string) => void;
   /** Feeds the current step's task to the coach. The screen's only Primary CTA (SX-04). */
   onStartStep: (step: Step) => void;
-  /** To the growth record. A single small link (SX-03). */
-  onOpenGrowth: () => void;
   /**
    * While streaming the Primary goes busy and no second Primary appears (SX-04). ChatPanel also
    * holds it busy on a task-flow seat until the host's learning state has shown the task's record
@@ -237,7 +235,7 @@ export function MissionHeader(props: MissionHeaderProps) {
       ) : null}
 
       {/* SX-02 — "지난번 이어서": below the actions and the completion conditions, above the
-          growth-record link (PROJECT_RULES order). A quiet button, never a Primary (SX-04): the
+          steps remaining (PROJECT_RULES order). A quiet button, never a Primary (SX-04): the
           one emphasized action stays the step to do now. No date, count or progress figure
           (SX-51) — the step's own title is the whole entry. */}
       {resumeStep ? (
@@ -258,7 +256,7 @@ export function MissionHeader(props: MissionHeaderProps) {
         </p>
       ) : null}
 
-      <p className="hp-mission-foot">
+      {steps.length || props.onOpenPage || props.onJumpToStep ? <p className="hp-mission-foot">
         {steps.length ? <span className="hp-mission-remaining">남은 단계 {remaining}</span> : null}
         {/* REQ-STUDIO-PAGE-FILE — the same page as one file. Together the two buttons ask for the width the first one had
             alone (data-size, styles.css), so the header breaks its lines as before. While the computer's save window is open
@@ -275,10 +273,7 @@ export function MissionHeader(props: MissionHeaderProps) {
         {props.onJumpToStep ? (
           <button type="button" className="hp-cta-quiet hp-mission-jump" onClick={props.onJumpToStep}>{STEP_JUMP_LABEL}</button>
         ) : null}
-        <button type="button" className="hp-mission-growth" onClick={props.onOpenGrowth}>
-          나의 변화 기록 ›
-        </button>
-      </p>
+      </p> : null}
     </header>
   );
 }

@@ -1425,7 +1425,7 @@ interactive element's hit target is at least 44×44 px. The audit on origin/main
 under that size, and each now takes `var(--hp-control-min)` at its own rule: the classroom header
 actions (활동 변경, 대화 지우기, 설정; the header keeps one `--hp-space` above and below them), the
 classroom answer Run and retry, the code disclosure (the personal rule's later 32px had overridden
-its own 44px floor), 나의 변화 기록 ›, the lesson step fields and help-mode labels, the classroom
+its own 44px floor), the lesson step fields and help-mode labels, the classroom
 composer's 보내기 and Stop, the skip link, the task search field, the task title button's width,
 the start page's top navigation, 작업 폴더 열기 and its text buttons (시작 방법 다시 선택, 다른
 활동 선택, 연결 해제), the classroom photo's remove × (a 44px round target in the thumbnail corner

@@ -694,7 +694,7 @@
       "inline_prefixes": [
         "SX"
       ],
-      "sha256": "6f07331f6c575d431e105f208c6012e9d359dfd3b9e13055b0699496008bc3d2",
+      "sha256": "e4a2ea61ebd41f51b147ccb76186b9d0c530da5e40eef3aeeb53fa2531e0f797",
       "owner": "jayleekr",
       "intent": "docs/intents/studio-learning-experience.md",
       "design": "docs/design/studio-learning-experience.md",

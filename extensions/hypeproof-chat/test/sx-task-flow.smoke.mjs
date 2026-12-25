@@ -856,7 +856,6 @@ if (!status.available) {
       currentStepId: null,
       onSelectStep: noop,
       onStartStep: noop,
-      onOpenGrowth: noop,
       busy: false,
       activity: { label: "수업", name: "GlobalBuddy", verified: true },
     });
