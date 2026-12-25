@@ -10442,6 +10442,20 @@ automation seat, and not a lesson with a work block, a step's `ui`: that block i
 Works with or without `ux.coach_layout: 'compact'`. Code: `ChatPanel.tsx` `classChat`, `chatDetails.css` (closing block).
 Test: `test/class-chat-visible-layout.smoke.mjs`.
 
+## Clearing the chat says what stays (REQ-STUDIO-CLEAR-CHAT-WORDS)
+
+"대화 지우기" empties the chat window (the stored messages of the open task or class seat). It does not touch the session
+record (REQ-Q1), the coach program's own transcript (REQ-M37) or the work folder. The dialog says so before it clears:
+
+- Question, everywhere: "이 대화를 대화창에서 지울까요?"
+- Class seat and personal task: "지운 대화는 되돌릴 수 없어요. 주고받은 글은 이 컴퓨터에 기록으로 남아요. 만든 파일도
+  그대로예요."
+- "기록 없이 묻기" task (REQ-KNOW-47): "지운 대화는 되돌릴 수 없어요. 이 대화는 이 컴퓨터에 기록으로 남지 않아요. 만든
+  파일은 그대로예요."
+- The kinds of record are not named: which ones exist depends on the activity's runtime.
+
+Code: `clearChatWords.ts`, `chatPanelProvider.ts` `clearHistory`. Test: `test/clear-history.smoke.mjs`.
+
 ## Compact coach layout: `ux.coach_layout` (REQ-STUDIO-COACH-LAYOUT-COMPACT)
 
 `REQ-STUDIO-COACH-LAYOUT-COMPACT` (2026-11-12; instructor feedback from a dental-seminar test on a 761px-tall

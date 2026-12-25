@@ -142,6 +142,7 @@ import { TaskActivityTurns, type TaskActivityEvent } from "./taskActivityHost";
 import {createHash} from 'node:crypto';
 import { TaskWorkspaceStore, TaskWorkspaceStoreError } from './taskWorkspaceStore';
 import { TEMPORARY_TASK_NO_IMAGES, TEMPORARY_TASK_NO_WRITE, TEMPORARY_TASK_UNAVAILABLE, temporaryTaskProfile } from './temporaryTask';
+import { CLEAR_CHAT_QUESTION, clearChatDetail } from "./clearChatWords";
 import { STORE_RUN_NEEDS_SERVICE } from './skillStore';
 import { DIFFERENT_QUESTION_REQUEST } from './questionConversation';
 const STORE_RUN_TASKS_KEY = 'hps.store.runTasks.v1';
@@ -6296,9 +6297,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const taskStore = this.currentTaskStore?.();
     const taskId = taskStore?.getView().activeTaskId;
     try {
+      // REQ-STUDIO-CLEAR-CHAT-WORDS: this empties the chat window only, so the dialog says what stays on the computer.
       const choice = await vscode.window.showWarningMessage(
-        "이 대화 기록을 지울까요?",
-        { modal: true, detail: "채팅 기록은 되돌릴 수 없습니다. 작업 파일과 내 작업 돌아보기의 관찰 기록은 그대로 남습니다." },
+        CLEAR_CHAT_QUESTION,
+        { modal: true, detail: clearChatDetail(this.inTemporaryTask?.() === true) },
         "대화 지우기",
       );
       if (choice !== "대화 지우기" || this.hasActiveStream() || key !== this.historyKey()) return;
