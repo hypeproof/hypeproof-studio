@@ -147,6 +147,31 @@ use the instructor's own Claude subscription. They use no company model cost.
 - [ ] When you are done, set `hypeproofChat.instructorSubscription` back to its value before
       the check.
 
+Learner-conditions rehearsal (Chalk, same window). Do these steps after the subscription
+checks above. They need the rc App screen, so no smoke script runs them. Never show, copy or
+paste the rehearsal code during these steps. Use a synthetic learner ID.
+
+- [ ] Step 0, prepare: make one practice course and freeze a version. If its starter field is
+      empty, the App refuses the freeze and cannot fill it. Fill "시작 예제·자료" in the web
+      authoring screen and save first.
+- [ ] Step 1, enter: in the course list, press "학생 조건으로 리허설", then pick the version and
+      the learner ID. The code box is drawn at the end of the list, so scroll down. Do not leave
+      the list tab until the box is visible: leaving it removes the box, and opening it again
+      makes another code. If the notification has gone, open it again with "알림: 알림 표시".
+      Press "이 창에서 학생 조건으로 들어가기". Make sure that the window reopens under learner
+      conditions with the "리허설 중" band and "끝내고 돌아가기".
+- [ ] Step 2, return after a report: send the rehearsal report. At "리허설 보고를 보냈습니다.
+      강사로 돌아갈까요?" press "돌아가기". Make sure that the instructor seat, the original
+      folder and Chalk instructor mode come back.
+- [ ] Step 3, return without a report: enter again. Press "끝내고 돌아가기" without a report. At
+      "리허설 보고를 보내지 않았습니다. 그래도 강사로 돌아갈까요?" press "돌아가기". Make sure that
+      the result is the same as step 2.
+- [ ] Step 4, restart: enter again, quit the App and start it again. Make sure that it asks
+      "리허설 중에 앱이 닫혔습니다. 리허설을 이어갈까요, 끝내고 강사로 돌아갈까요?". Press "끝내고
+      돌아가기". Make sure that the result is the same as step 2.
+- [ ] Record the cost: zero or one learner turn, no company model cost. Mark each item as in
+      this section: `checked`, `could not check — <reason>`, or `problem → #<issue>`.
+
 ## 5. Approval and publication
 
 1. Approve the release PR. Use an account with write access.
