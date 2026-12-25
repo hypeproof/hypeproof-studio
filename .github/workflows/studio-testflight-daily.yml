@@ -1,0 +1,50 @@
+name: Studio TestFlight daily
+# Once a day, sends the newest green iPhone source on main to TestFlight for internal testers, when the app changed since
+# the last upload (apps/studio-native/scripts/testflight-daily.py says exactly when). It holds no signing key: it only
+# starts studio-apple-testflight.yml, which keeps all its own checks. Never external testers, never the App Store.
+# Stop it: gh variable set STUDIO_TESTFLIGHT_DAILY --body off --repo hypeproof/hypeproof-studio
+on:
+  schedule:
+    - cron: '23 9 * * *'   # 18:23 KST, when a Mac is free more often; GitHub may start it hours later
+  workflow_dispatch:
+  workflow_run:   # the end of an upload: a failed one is written on one issue, a good one closes it
+    workflows: ['Studio Apple TestFlight']
+    types: [completed]
+permissions:
+  contents: read
+concurrency:
+  group: studio-testflight-daily-${{ github.event_name == 'workflow_run' && 'report' || 'start' }}
+  cancel-in-progress: false
+jobs:
+  start:
+    if: github.event_name != 'workflow_run' && github.ref == 'refs/heads/main' && vars.STUDIO_TESTFLIGHT_DAILY != 'off'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write   # starts the upload workflow
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Upload the newest green iPhone source when the app changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 apps/studio-native/scripts/testflight-daily.py start
+  report:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write   # the one issue
+    steps:
+      - uses: actions/checkout@v4   # workflow_run checks out main, never the run's own source
+        with:
+          persist-credentials: false
+      - name: Write or close the one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 apps/studio-native/scripts/testflight-daily.py report "$RUN_ID"
