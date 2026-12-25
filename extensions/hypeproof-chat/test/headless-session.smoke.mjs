@@ -102,6 +102,8 @@ while :; do sleep 1; done
     const plain = standIn('stand-in');
     const runs = await Promise.allSettled([...middle.map(end => ends('stand-in', plain, end)),
       ends('a browser that does not listen', standIn('deaf', "trap '' TERM"), middle[0]),
+      // A helper of the browser writes once more after the browser ended.
+      ends('a browser with a late helper', standIn('late', '(trap "" TERM HUP; while kill -0 $$ 2>/dev/null; do sleep 0.05; done; sleep 0.5; mkdir -p "$TMPDIR/data/late") &'), middle[0]),
       // The browser ends by itself and nobody closes it: the smoke ends too, as before.
       ends('a browser that quit', standIn('quits', '(sleep 1; kill $$) &'), '')]);
     for (const run of runs) if (run.status === 'rejected') throw run.reason;

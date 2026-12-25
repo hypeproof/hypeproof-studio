@@ -77,12 +77,14 @@ export async function removeProfile(profile, original, remove = rmSync) {
 // What outlives this Node process: a shell that waits on a pipe. The pipe closes however Node ends, also after a thrown error,
 // process.exit or SIGKILL. Then the browser ends and its profile goes, if the normal close has not done both already. The process
 // is ours only while its command line names this private profile; a number alone can belong to somebody else by then.
+// A helper of the browser can write once more after the browser ended and so make the folder again: it has to stay away for a second.
 const KEEPER = `cat >/dev/null
 ours() { ps -ww -o args= -p "$1" 2>/dev/null | grep -qF -- "--user-data-dir=$2/"; }
 if ours "$1" "$2"; then kill "$1"; fi
 n=0; while ours "$1" "$2" && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
 if ours "$1" "$2"; then kill -9 "$1"; sleep 0.2; fi
-n=0; until rm -rf "$2" 2>/dev/null || [ $n -ge 8 ]; do sleep 0.2; n=$((n+1)); done`;
+n=0; gone=0; while [ $gone -lt 5 ] && [ $n -lt 40 ]; do
+if [ -e "$2" ]; then gone=0; rm -rf "$2" 2>/dev/null; else gone=$((gone+1)); fi; sleep 0.2; n=$((n+1)); done`;
 
 export function keep(child, profile) {
   if (!child.pid || process.platform === 'win32') return;
