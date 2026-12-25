@@ -37,6 +37,7 @@
   button.ghost { background: transparent; color: var(--muted); border: var(--ds-c-chalk-console-size-3) solid var(--hp-control-line); }
   button.danger { background: var(--ds-c-chalk-console-surface-95); }
   .banner { padding: var(--ds-c-chalk-console-space-1) var(--ds-c-chalk-console-space-19); border-radius: var(--ds-c-chalk-console-radius-10); font-size: var(--ds-c-chalk-console-type-9); margin-bottom: var(--ds-c-chalk-console-space-20); }
+  button + div > .banner { margin-top: var(--ds-c-chalk-console-space-2); }
   .banner.ok { background: var(--ds-c-chalk-console-surface-101); border: var(--ds-c-chalk-console-size-3) solid var(--ds-c-chalk-console-boundary-69); }
   .banner.warn { background: var(--ds-c-chalk-console-surface-102); border: var(--ds-c-chalk-console-size-3) solid var(--ds-c-chalk-console-boundary-70); color: var(--ds-c-chalk-console-ink-86); }
   .banner.err { background: var(--ds-c-chalk-console-surface-91); border: var(--ds-c-chalk-console-size-3) solid var(--ds-c-chalk-console-boundary-65); color: var(--warn); }
@@ -500,6 +501,12 @@ function startCountdowns() {
   countdownTimer = setInterval(tick, 1000);
 }
 
+// The class code of the Lab seat board. The link is only for a class whose pupils have a board page (distributionTargets).
+function classLine(cohort, code) {
+  return '수업 코드 <b>' + esc(code) + '</b>' + (distributionTargets.some((target) => target.cohort === cohort)
+    ? ' · 학생에게 이 <a href="https://hypeproof-ai.xyz/live/boa#code=' + encodeURIComponent(code) + '" target="_blank" rel="noopener noreferrer">수업 링크</a>를 보내세요. 열면 보드가 바로 보입니다.' : '');
+}
+
 function renderMinter(scope, state) {
   if (document.getElementById("mint-" + scope.cohort)) return;
   const maxTokH = state.scope ? state.scope.max_hours : 12;
@@ -538,7 +545,7 @@ function renderMinter(scope, state) {
         });
         results = body.results.map((r) => ({ u: r.handle, token: r.token, error: r.error }));
         boardNotice = body.board
-          ? '<div class="banner ok">학생 토큰을 배부 보드에 올렸습니다. 수업 코드 <b>' + esc(body.board.code) + '</b> · 학생에게 이 <a href="https://hypeproof-ai.xyz/live/boa#code=' + encodeURIComponent(body.board.code) + '" target="_blank" rel="noopener noreferrer">수업 링크</a>를 보내세요. 열면 보드가 바로 보입니다.</div>'
+          ? '<div class="banner ok">학생 토큰을 배부 보드에 올렸습니다. ' + classLine(scope.cohort, body.board.code) + '</div>'
           : body.boardError ? '<div class="banner err">' + esc(body.boardError) + '</div>' : "";
       } catch (err) {
         btn.disabled = false; btn.textContent = "일괄 발급 →";
@@ -738,7 +745,7 @@ function renderLabTokens(scope) {
   const wrap = document.createElement('fieldset');
   wrap.dataset.labTokens = scope.cohort;
   wrap.innerHTML = '<legend>④ Lab에서 발급한 학생 토큰 — ' + esc(scope.cohort) + '</legend>' +
-    '<div class="help">현재 Lab 배부 보드의 토큰을 조회합니다. 이미 가져간 학생의 토큰도 담당 강사 권한으로 확인할 수 있어요. 만료되어 사라진 보드의 과거 토큰은 표시하지 않습니다.</div>' +
+    '<div class="help">현재 Lab 배부 보드의 토큰을 조회합니다. 이미 가져간 학생의 토큰도 담당 강사 권한으로 확인할 수 있어요. 수업 코드도 여기서 다시 볼 수 있어요. 만료되어 사라진 보드의 과거 토큰은 표시하지 않습니다.</div>' +
     '<button type="button" data-load-lab-tokens>Lab 학생 토큰 불러오기</button>' +
     '<div data-lab-token-results aria-live="polite"></div>';
   $('minter').appendChild(wrap);
@@ -751,12 +758,13 @@ function renderLabTokens(scope) {
       if (!body.board) { out.textContent = '현재 Lab 배부 보드가 없습니다. 아직 발급하지 않았거나 보드가 만료됐습니다.'; return; }
       const students = body.board.students;
       if (!Array.isArray(students)) throw new Error('Lab 조회 응답을 확인하지 못했습니다.');
-      out.innerHTML = students.length ? students.map((student, i) =>
+      out.innerHTML = (body.board.code ? '<div class="banner ok">' + classLine(scope.cohort, body.board.code) + '</div>' : '') +
+        (students.length ? students.map((student, i) =>
         '<div class="tok-line"><div class="name">' + esc(student.handle) + '</div>' +
         '<div class="help">' + (student.claimedBy ? '가져감 · ' + esc(student.claimedBy) : '아직 가져가지 않음') +
         (student.expiresAt ? ' · 만료 ' + esc(new Date(student.expiresAt).toLocaleString()) : '') + '</div>' +
         '<div class="token">' + esc(student.token) + '</div>' +
-        '<button type="button" data-copy-lab="' + i + '">이 토큰만 복사</button></div>').join('') : '발급된 학생 토큰이 없습니다.';
+        '<button type="button" data-copy-lab="' + i + '">이 토큰만 복사</button></div>').join('') : '발급된 학생 토큰이 없습니다.');
       out.querySelectorAll('[data-copy-lab]').forEach(button => {
         button.onclick = () => window.chalkCopyFeedback(button, () => students[Number(button.dataset.copyLab)].token);
       });
