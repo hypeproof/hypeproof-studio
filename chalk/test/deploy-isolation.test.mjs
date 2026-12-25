@@ -6,8 +6,9 @@
 //   1. Static — the c* train cannot reach the Service. chalk/wrangler.toml
 //      names a different Worker; deploy-chalk.yml deploys from chalk/ only,
 //      injects HPS_CHALK_VERSION and never HPS_WORKER_VERSION; no other
-//      workflow's tag trigger matches a c* tag; deploy-worker.yml knows
-//      nothing of chalk. (deploy-chalk.yml additionally OBSERVES the live
+//      workflow's tag trigger matches a c* tag. Studio has no Service
+//      workflow: the Service deploys from hypeproof/hypeproof-service since
+//      2026-10-19. (deploy-chalk.yml additionally OBSERVES the live
 //      Service version before and after every real deploy and fails if it
 //      moved — this file pins that step exists.)
 //   2. Runtime — each worker reports its own identifier from its own env;
@@ -59,14 +60,6 @@ assert.match(deploySteps[0], /working-directory:\s*chalk\b/, "the deploy step ru
 assert.match(deploySteps[0], /HPS_CHALK_VERSION/, "the deploy step injects HPS_CHALK_VERSION");
 assert.match(chalkWf, /Service version unchanged/, "the workflow observes the live Service version before/after (task F positive control)");
 assert.match(chalkWf, /\/v1\/health/, "…by reading GET /v1/health, task C's identifier");
-
-const workerWf = stripComments(read(".github/workflows/deploy-worker.yml"));
-const serviceOnly = y => !/HPS_CHALK_VERSION|working-directory:\s*["']?chalk\b|(?:--cwd|--config)\s+["']?chalk\//i.test(y);
-assert.ok(serviceOnly(workerWf), "Service workflow never targets the Chalk artifact; a Service migration may be named chalk-authoring");
-assert.ok(serviceOnly('working-directory: worker\nrun: npx wrangler d1 execute db --file=migrations/0002-chalk-authoring.sql'));
-assert.equal(serviceOnly('working-directory: chalk\nrun: npx wrangler deploy'), false);
-assert.equal(serviceOnly('run: npx wrangler deploy --config chalk/wrangler.toml'), false);
-assert.ok(!/^\s*tags:/m.test(workerWf), "deploy-worker.yml has no tag trigger at all (dispatch only) — a c* tag cannot start it");
 
 // No other tag-triggered workflow can be started by a c* tag.
 for (const wf of [".github/workflows/build-mac.yml", ".github/workflows/build-windows.yml"]) {

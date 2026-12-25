@@ -1,3 +1,4 @@
+import { masDistribution, masRefusal } from "./distribution.ts";
 import type { VisitorPreview } from "./visitorPreview.ts";
 import { activePublishLink, publishSharing } from "./publishSharing.ts";
 import { memoryOutboundPath, privateOutboundPath, contentBytes, type OutboundConfirmation } from "./outboundConsent.ts";
@@ -22,12 +23,19 @@ import { productVerification } from "@hypeproof/measurement-core/verification";
 import type { ObservationEvent } from "@hypeproof/measurement-core/legacy-observation";
 import { buildPublishSet, publishSetRefusalText, type PublishSet } from "./publishSet.ts";
 import { curriculumRequest, publishTestVersion, type CurriculumResult } from "./galleryPublish.ts";
+import { PUBLISH_NOTICE_NOT_SAVED, PUBLISH_NOTICE_REQUIRED, PUBLISH_NOTICE_VERSION, type PublishNoticePort } from "./publishNotice.ts";
+import { versionStats, type StatSession, type VersionStats } from "./versionStats.ts";
 import { SHARING_UNKNOWN, type PublishExperimentView, type PublishForm, type PublishLinkView, type PublishView } from "./publishView.ts";
 
 export interface PublishPorts {
   // Required key (REQ-KNOW-63): a caller that forgets the wiring fails to compile, not closed at run time.
   previewVisitor: VisitorPreview;
   confirmOutbound?: OutboundConfirmation;
+  /**
+   * CGP-ART-R-012: the responsibility-notice record. Required, and a missing one at run time
+   * refuses every new link (fail closed): no link is made before the learner read the notice.
+   */
+  publishNotice: PublishNoticePort;
   scopeKey?(): string;
   privateDirectories?(): string[];
   switchOn(): boolean;
@@ -47,6 +55,8 @@ export interface PublishPorts {
   /** The project's test origin as last read from the Service, kept with the project id (CR-11 after a restart). */
   rememberedOrigin?(): string | null;
   rememberOrigin?(origin: string | null): Promise<void>;
+  /** CGP-ART-R-013: counts arrived in the background; the host draws a new view if the panel is still open. */
+  statsChanged?(): void;
   /** The lesson's curriculum week, when the profile names one. */
   week(): number | null;
   defaultTitle(): string;
@@ -67,6 +77,8 @@ export function publishTiming(startedAt: number, endedAt: number, phases: Record
 }
 
 type Client = { base: string; token: string; fetchImpl?: typeof fetch };
+/** CGP-ART-R-013: how long an experiment's evidence read is reused, and how many new reads one panel view may make. */
+export const STATS_TTL_MS = 60_000, STATS_MAX_READS = 6, STATS_TIMEOUT_MS = 4_000, STATS_RETRY_MS = 30_000;
 
 type ProjectState = {
   project: { id: string; title: string; members?: string[] };
@@ -101,6 +113,15 @@ export class PublishSession {
     this.ports = ports;
   }
 
+  /** Distribution is a host boundary, even if a served profile or caller enables CR. */
+  private publishingEnabled(): boolean {
+    return !masDistribution() && this.ports.switchOn();
+  }
+
+  private publishingRefusal(): string {
+    return masRefusal("publish") ?? lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.());
+  }
+
   private now(): number {
     return this.ports.now?.() ?? Date.now();
   }
@@ -108,7 +129,7 @@ export class PublishSession {
   /** CR-11: the published test origin of the student's own Project (none until known). */
   publishedOrigins(): string[] {
     const origin = this.origin ?? this.ports.rememberedOrigin?.() ?? null;
-    return this.ports.switchOn() && this.ports.projectId() && origin ? [origin] : [];
+    return this.publishingEnabled() && this.ports.projectId() && origin ? [origin] : [];
   }
 
   private async client(): Promise<Client | null> {
@@ -250,9 +271,11 @@ export class PublishSession {
 
   private async readView(notice: string | null): Promise<PublishView> {
     const empty = this.emptyView(notice);
-    if (!this.ports.switchOn()) return { ...empty, reason: lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.()) };
+    if (!this.publishingEnabled()) return { ...empty, reason: this.publishingRefusal() };
     const client = await this.client();
     if (!client) return { ...empty, reason: SIGN_IN };
+    const publishNotice = { version: PUBLISH_NOTICE_VERSION, acknowledged: this.ports.publishNotice?.acknowledged(client.token, PUBLISH_NOTICE_VERSION) === true };
+    empty.publish_notice = publishNotice;
     const resolved = await this.resolveProject(client);
     const state = resolved.ok ? resolved.state : null;
     if (!resolved.ok) notice ??= resolved.message;
@@ -284,9 +307,11 @@ export class PublishSession {
         sessions: counts ? (counts[e.id] ?? { channels: {}, unlabelled: 0, unknown: 0 }) : null,
       });
     }
+    const stats = this.statsFor(client, [...new Set([version.id, ...experiments.map((e) => e.product_version_id)])].filter((v): v is string => !!v), experiments);
     return {
       ...empty,
       available: true,
+      stats,
       project: state ? { id: state.project.id, title: state.project.title } : null,
       version,
       verification,
@@ -294,6 +319,62 @@ export class PublishSession {
       experiments: experiments.reverse(),
       notice,
     };
+  }
+
+  /** CGP-ART-R-013: experiment id → its sessions as last read, for one token, at most STATS_TTL_MS old. Never a pseudonym. */
+  private readonly sessionsRead = new Map<string, { at: number; token: string; sessions: StatSession[] }>();
+  /** Experiment ids whose read is in flight, and those whose last read failed (remembered STATS_RETRY_MS, then retried). */
+  private readonly statsLoading = new Set<string>();
+  private readonly statsFailed = new Map<string, number>();
+  /** Test seam: what the stats cache holds, as JSON. */
+  statsCacheJson(): string { return JSON.stringify([...this.sessionsRead]); }
+  /**
+   * The counts of each shown version, drawn from what is already in hand: it never waits for the Service, so a slow
+   * evidence read can never hold back the sharing state. Missing reads start in the background (in parallel, each with a
+   * STATS_TIMEOUT_MS limit, at most STATS_MAX_READS per view); when they settle, `statsChanged` asks for a new view.
+   * A version waiting for a read says loading; one whose read failed says unknown, never 0.
+   */
+  private statsFor(client: Client, versions: string[], experiments: PublishExperimentView[]): Record<string, VersionStats> {
+    const now = this.now(), out: Record<string, VersionStats> = {}, wanted: string[] = [];
+    const fresh = (id: string) => { const hit = this.sessionsRead.get(id); return hit && hit.token === client.token && now - hit.at < STATS_TTL_MS ? hit.sessions : null; };
+    const failed = (id: string) => { const at = this.statsFailed.get(id); return at !== undefined && now - at < STATS_RETRY_MS; };
+    for (const v of versions) {
+      const mine = experiments.filter((e) => e.product_version_id === v);
+      if (!mine.length) continue;
+      const got = mine.map((e) => ({ id: e.id, product_version_id: e.product_version_id, sessions: fresh(e.id) }));
+      if (got.every((g) => g.sessions)) { out[v] = versionStats(v, got, now); continue; }
+      if (mine.some((e) => !fresh(e.id) && failed(e.id))) { out[v] = { state: "unknown" }; continue; }
+      out[v] = { state: "loading" };
+      for (const g of got) if (!g.sessions && !this.statsLoading.has(g.id) && !wanted.includes(g.id)) wanted.push(g.id);
+    }
+    if (wanted.length) void this.loadStats(client, wanted.slice(0, STATS_MAX_READS));
+    return out;
+  }
+  private async loadStats(client: Client, ids: string[]): Promise<void> {
+    for (const id of ids) this.statsLoading.add(id);
+    const base = client.fetchImpl ?? fetch;
+    const timed: Client = { ...client, fetchImpl: (url, init) => base(url, { ...init, signal: AbortSignal.timeout(STATS_TIMEOUT_MS) }) };
+    await Promise.all(ids.map(async (id) => {
+      let sessions: StatSession[] | null = null;
+      try {
+        const r = await curriculumRequest<{ evidence?: { sessions?: unknown } }>(timed, "GET", `/experiments/${encodeURIComponent(id)}/evidence`);
+        const raw = r.ok && Array.isArray(r.body.evidence?.sessions) ? r.body.evidence!.sessions as Array<Record<string, unknown>> : null;
+        // Only what the counts and the source list need: no pseudonym or any other participant field is kept (CR-65).
+        sessions = raw ? raw.filter((x) => x && typeof x.session_id === "string" && typeof x.at === "number").map((x) => ({
+          session_id: x.session_id as string, at: x.at as number, product_version: typeof x.product_version === "string" ? x.product_version : null,
+          tasks: x.tasks && typeof x.tasks === "object" ? x.tasks as StatSession["tasks"] : {}, pages: Number(x.pages) || 0, clicks: Number(x.clicks) || 0,
+        })) : null;
+      } catch { sessions = null; }
+      this.statsLoading.delete(id);
+      // A read for a learner who has since signed out or changed is dropped, never shown to the next one. A token lookup
+      // that throws proves nothing about who is signed in: the read is not kept and the version says unknown.
+      let same = false;
+      try { same = (await this.ports.token()) === client.token; } catch { same = false; this.statsFailed.set(id, this.now()); return; }
+      if (!same) return;
+      if (sessions) { this.sessionsRead.set(id, { at: this.now(), token: client.token, sessions }); this.statsFailed.delete(id); }
+      else this.statsFailed.set(id, this.now());
+    }));
+    this.ports.statsChanged?.();
   }
 
   private linkView(l: ProjectState["links"][number]): PublishLinkView {
@@ -305,9 +386,9 @@ export class PublishSession {
   /** Re-read before copying: another window may have revoked the link. No URL from the webview is trusted. */
   async copyLink(versionId: string, write: (url: string) => PromiseLike<void>): Promise<string | null> {
     const scope = this.activityKey(), base = this.ports.base(), token = await this.ports.token();
-    if (!this.ports.switchOn() || !token) return "공유 상태를 확인할 수 없어요.";
+    if (!this.publishingEnabled() || !token) return "공유 상태를 확인할 수 없어요.";
     const view = await this.view();
-    if (!view.available || this.activityKey() !== scope || this.ports.base() !== base || await this.ports.token() !== token || !this.ports.switchOn()) return "공유 상태를 다시 확인해 주세요.";
+    if (!view.available || this.activityKey() !== scope || this.ports.base() !== base || await this.ports.token() !== token || !this.publishingEnabled()) return "공유 상태를 다시 확인해 주세요.";
     const sharing = publishSharing(versionId, view.experiments, this.now());
     if (!sharing.url) return sharing.reason;
     await write(sharing.url);
@@ -342,14 +423,16 @@ export class PublishSession {
 
   private async submitOnce(form: PublishForm): Promise<{ ok: true; share_url: string } | { ok: false; message: string; lines?: string[] }> {
     form = structuredClone(form);
-    if (!this.ports.switchOn()) return { ok: false, message: lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.()) };
+    if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
     const client = await this.client();
     if (!client) return { ok: false, message: SIGN_IN };
+    const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
+    if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.ports.switchOn() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });
@@ -419,6 +502,21 @@ export class PublishSession {
     return { ok: true, share_url: link.body.share_url };
   }
 
+  /**
+   * CGP-ART-R-012: no new link before the signed-in learner acknowledged the current notice. An
+   * acknowledgment that came with this request is recorded first, and only for the current
+   * version (a panel drawn for an older notice must show the new one). Null lets the request on.
+   */
+  private async noticeGate(token: string, acknowledgedNow: unknown): Promise<{ ok: false; message: string } | null> {
+    const port = this.ports.publishNotice;
+    if (!port) return { ok: false, message: PUBLISH_NOTICE_REQUIRED };
+    if (acknowledgedNow !== undefined) {
+      if (acknowledgedNow !== PUBLISH_NOTICE_VERSION) return { ok: false, message: PUBLISH_NOTICE_REQUIRED };
+      if (!await port.record(token, PUBLISH_NOTICE_VERSION)) return { ok: false, message: PUBLISH_NOTICE_NOT_SAVED };
+    }
+    return port.acknowledged(token, PUBLISH_NOTICE_VERSION) ? null : { ok: false, message: PUBLISH_NOTICE_REQUIRED };
+  }
+
   private issue(client: Client, experimentId: string, channel: string | undefined, days: number, expiresAt = this.now() + days * DAY) {
     return curriculumRequest<{ share_url: string; test_origin: string }>(client, "POST", `/experiments/${encodeURIComponent(experimentId)}/links`, {
       expires_at: expiresAt,
@@ -432,22 +530,24 @@ export class PublishSession {
   }
 
   /** Another channel's link for a running experiment (CR-73). */
-  async link(experimentId: string, form: { channel?: string; expires_in_days?: number }) {
+  async link(experimentId: string, form: { channel?: string; expires_in_days?: number; notice_version?: string }) {
     if (this.outboundBusy) return { ok: false as const, message: "이미 보내기를 확인하고 있어요." };
     this.outboundBusy = true;
     try { return await this.linkOnce(experimentId, form); } finally { this.outboundBusy = false; }
   }
 
-  private async linkOnce(experimentId: string, form: { channel?: string; expires_in_days?: number }): Promise<{ ok: true; share_url: string } | { ok: false; message: string }> {
+  private async linkOnce(experimentId: string, form: { channel?: string; expires_in_days?: number; notice_version?: string }): Promise<{ ok: true; share_url: string } | { ok: false; message: string }> {
     form = structuredClone(form);
-    if (!this.ports.switchOn()) return { ok: false, message: lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.()) };
+    if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
     const client = await this.client();
     if (!client) return { ok: false, message: SIGN_IN };
+    const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
+    if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.ports.switchOn() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });
@@ -467,7 +567,7 @@ export class PublishSession {
 
   /** Turn a link off for good (CR-19). Other links of the experiment keep serving (CR-73). */
   async revoke(linkId: string): Promise<{ ok: true } | { ok: false; message: string }> {
-    if (!this.ports.switchOn()) return { ok: false, message: lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.()) };
+    if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
     const client = await this.client();
     if (!client) return { ok: false, message: SIGN_IN };
     const r = await curriculumRequest(client, "POST", `/links/${encodeURIComponent(linkId)}/revoke`, {});

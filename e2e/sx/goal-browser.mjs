@@ -1,4 +1,4 @@
-// AE-01 (#554) — "내 목표" over time, in the BUILT webview in Chromium (CI: the start-page workflow).
+// AE-01 (#554) — "내 목표" over time, in the BUILT webview in Chromium (CI: classroom-ops, `classroom / browser`).
 //
 // Real here: the built webview (webview-ui/dist: App, ChatPanel, region A's MissionHeader and the goal block) in
 // Chromium, with React's effects, re-renders and remount keys as they run in the App. Controlled here: the extension

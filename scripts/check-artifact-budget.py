@@ -42,6 +42,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('paths', nargs='+')
     args = parser.parse_args()
+    crate = Path(__file__).resolve().with_name('studio-artifact-budget')
+    native = crate / 'target/release/studio-artifact-budget'
+    if native.is_file() and not native.is_symlink() and all(
+        (crate / name).stat().st_mtime_ns <= native.stat().st_mtime_ns
+        for name in ('Cargo.lock', 'Cargo.toml', 'src/main.rs')
+    ):
+        os.execv(native, [str(native), '--', *args.paths])
     try:
         count, total = check(args.paths)
         print(f'Evidence budget OK: {count} files, {total} accounted bytes / {MAX_BYTES}')

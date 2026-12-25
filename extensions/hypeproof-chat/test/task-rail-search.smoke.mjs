@@ -70,9 +70,14 @@ let states = 0;
 try {
   for (const dark of [true, false]) for (const width of [1420, 800]) {
     const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
-    await b.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>window.__posted=[];window.acquireVsCodeApi=()=>({postMessage:(m)=>window.__posted.push(m),getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height: 900, dark });
+    await b.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>window.__posted=[];window.acquireVsCodeApi=()=>({postMessage:(m)=>window.__posted.push(m),getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height: 900, dark, appReady: true });
     await send({ type: 'config', config: configFor(workspaceA, 'activity-a') });
     await send({ type: 'history', messages: [] });
+    // Below 900px the rail starts collapsed; the learner opens it with the rail toggle.
+    if (width < 900) {
+      assert.equal(await b.evaluate(`document.querySelector('.tw-rail-toggle').getAttribute('aria-expanded')`), 'false', `the rail starts collapsed at ${width}px`);
+      await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await settle(120);
+    }
     assert.deepEqual(await titles(), allA, 'the rail lists the activity\'s tasks');
     assert.equal(await emptyNote(), null, 'no "not found" line before a search');
     const posted = await b.evaluate(`window.__posted.length`);
@@ -162,6 +167,11 @@ try {
     const shown = await titles();
     assert.deepEqual(shown, ['고양이 퀴즈', '우주 이야기'], 'the other activity\'s full list');
     for (const title of allA) assert.ok(!shown.includes(title), `activity A task never appears in B: ${title}`);
+    // Below 900px an activity change collapses the rail again; the toggle reopens it.
+    if (width < 900) {
+      assert.equal(await b.evaluate(`document.querySelector('.tw-rail-toggle').getAttribute('aria-expanded')`), 'false', `the rail collapses again with the activity at ${width}px`);
+      await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`); await settle(120);
+    }
     await typeCommitted('고양');
     assert.deepEqual(await titles(), ['고양이 퀴즈'], 'search in B never surfaces A\'s 고양이 페이지');
 

@@ -5,20 +5,57 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {pathToFileURL, fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-const hash = value => createHash('sha256').update(value).digest('hex');
+import {nativeBuildCheck} from './studio-build-health/adapter.mjs';
+
+const limit = 50 * 1024 * 1024;
+
+function fileHash(file, size, buffer) {
+  if (size > limit) throw Error('Oversized SDK vendor file');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) throw Error('Unsupported vendor file type');
+    const digest = createHash('sha256');
+    let total = 0;
+    for (;;) {
+      const n = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (!n) break;
+      total += n;
+      if (total > limit) throw Error('Oversized SDK vendor file');
+      digest.update(buffer.subarray(0, n));
+    }
+    if (total !== size || total !== stat.size) throw Error('SDK vendor file size changed');
+    return digest.digest('hex');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 export function vendorManifest(root) {
-  const files = [];
-  const visit = (dir) => { for (const name of fs.readdirSync(dir).sort()) {
-    const file = path.join(dir, name), stat = fs.lstatSync(file);
+  const result = nativeBuildCheck('vendor-manifest', path.resolve(root));
+  if (result !== null) {
+    const {sha256, file_count} = JSON.parse(result);
+    if (typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) ||
+        !Number.isSafeInteger(file_count) || file_count < 0) throw Error('Invalid vendor manifest');
+    return {sha256, file_count};
+  }
+  // Source checkouts use the same bounded reads and serialize one row at a time.
+  const digest = createHash('sha256').update('[');
+  const buffer = Buffer.allocUnsafe(64 * 1024);
+  let count = 0;
+  const visit = file => {
+    const stat = fs.lstatSync(file);
     if (stat.isSymbolicLink()) throw Error('Vendor symlinks are not accepted');
-    if (stat.isDirectory()) visit(file);
-    else if (stat.isFile()) {
-      if (stat.size > 50 * 1024 * 1024) throw Error('Oversized SDK vendor file');
-      files.push([path.relative(root, file).split(path.sep).join('/'), hash(fs.readFileSync(file))]);
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(file).sort()) visit(path.join(file, name));
+    } else if (stat.isFile() && file !== root) {
+      if (count++) digest.update(',');
+      const name = path.relative(root, file).split(path.sep).join('/');
+      digest.update(JSON.stringify([name, fileHash(file, stat.size, buffer)]));
     } else throw Error('Unsupported vendor file type');
-  }};
+  };
   visit(root);
-  return {sha256: hash(JSON.stringify(files)), file_count: files.length};
+  return {sha256: digest.update(']').digest('hex'), file_count: count};
 }
 export async function prepareVendor(extension, destination) {
   if (fs.existsSync(destination)) throw Error('New owned vendor directory required');
@@ -59,7 +96,15 @@ export async function prepareVendor(extension, destination) {
   if (typeof sdk.query !== 'function' || typeof sdk.createSdkMcpServer !== 'function' || typeof zod.z?.object !== 'function') throw Error('Incomplete vendored SDK/MCP runtime');
   return {schema: 'hps-dev-sdk-vendor/1', packages: Object.fromEntries(copied), ...vendorManifest(destination)};
 }
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// The installed current link can spell argv[1] differently from import.meta.url.
+function isEntryPoint() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!process.argv[1]) return false;
+  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+}
+
+if (isEntryPoint()) {
   const [extension, destination, receipt] = process.argv.slice(2);
   if (![extension, destination, receipt].every(value => value && path.isAbsolute(value))) throw Error('Explicit absolute source, destination and receipt required');
   fs.writeFileSync(receipt, JSON.stringify(await prepareVendor(extension, destination), null, 2));

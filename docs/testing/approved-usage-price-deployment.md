@@ -24,6 +24,10 @@ If the serving version, split, paid flag, approval list or canonical bindings ha
 
 ## Reviewable normal workflow inputs
 
+Historical: the Service deploy moved to `hypeproof/hypeproof-service` on 2026-10-19 and
+Studio's `deploy-worker` workflow was removed on 2026-12-03. This section records the
+October procedure; it is not a current operator instruction.
+
 Only the authorized deployment operator dispatches `deploy-worker` at the reviewed merged Studio ref. For this operation use `dry_run=false`, `verify_prod=true`, `publish_approved_usage_price=true`. Existing live-class freeze, compatibility checks, migration probes and other inputs retain their normal gates; this option grants no skip or override. The input defaults to false. `dry_run=true` runs local checks but neither deploys nor publishes.
 
 Before deployment, the local document is checked against the exact approved digest, dimensions, UTC interval, rational rates and bounds. Tests also load the pinned canonical Service validator/digest and exercise the actual Hono route against in-memory SQLite. After normal deployment, the existing GitHub HPS_ADMIN_PASSWORD authenticates exactly one POST to `/admin/access/usage/prices`. The deploy adds only `--var HPS_USAGE_APPROVED_PRICE_DIGESTS:<exact-digest>` alongside the normal version var. It does not set HPS_ACCESS_CONTRACTS or any isolated-test binding.

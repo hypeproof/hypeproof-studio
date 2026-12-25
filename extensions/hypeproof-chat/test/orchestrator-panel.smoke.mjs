@@ -209,6 +209,8 @@ const CLASS_FUNDED = { status: "ready", selected: "class-1", view: { schema: "hp
   allowed: { models: [], efforts: [], features: [], runtimes: [] }, resources: [{ meter: "requests:count", remaining: 37, held: 3, unresolved: 2, spent: 10, limit: 50, overrun: 0, shared: false }] }] } };
 /** name → props: every screen whose markup must not move for an old profile. */
 const OLD_SCREENS = {
+  // Re-recorded for CGP-ART-D-008 (TZ=UTC): ChatPanel gained two state hooks for the blocked-link notice, which shifts
+  // React useId values (:R24l: -> :R24n:). With ids normalized the six markups equal main byte for byte (HPS_A5_DUMP_DIR).
   "ChatPanel/adult-plain": () => ["ChatPanel", chatPanelProps({ config: adultConfig() })],
   "ChatPanel/adult-effort-observed": () => ["ChatPanel", chatPanelProps({ config: adultConfig({ effort: POLICY, effortResult: { state: "observed", requests: ROWS } }) })],
   "ChatPanel/adult-timeline": () => ["ChatPanel", chatPanelProps({ config: adultConfig(), messages: TOOL_LINES })],
@@ -221,6 +223,9 @@ const OLD_SCREENS = {
   // DEC-35 class seats (Jay 2026-10-19: the remaining count applies to pass and class seats): a
   // classroom with Service class funding shows the class line in its header, and an unreachable
   // Service shows 남은 요청 미확인. Recorded on this branch (CGP-SHELL-R-029); not main before A5.
+  // Re-recorded (TZ=UTC) for the email-automation chat (#1604): its compact header/rail wrappers shift React's
+  // useId values in every ChatPanel screen; with ids normalised the markup is byte for byte main's (diffed
+  // with HPS_A5_DUMP_DIR). The EffortControl digests are unchanged.
   "ChatPanel/classroom-class-funded": () => ["ChatPanel", chatPanelProps({ config: adultConfig({ access: CLASS_FUNDED }) })],
   "ChatPanel/classroom-access-unknown": () => ["ChatPanel", chatPanelProps({ config: adultConfig({ access: { status: "unknown", selected: "class-1", notice: "사용량 미확인 · 새로고침해 주세요." } }) })],
 };
@@ -248,6 +253,8 @@ const OLD_SCREENS = {
 // CGP-DS-D-015: only ChatPanel/adult-timeline was re-taken; the `dots` icon is now three filled circles
 // (<g fill="currentColor" stroke="none"> with three <circle r="1.5">) instead of a 2.6-stroke <path>.
 // The dumps of main and this branch differ only in that one element (diffed with HPS_A5_DUMP_DIR).
+// REQ-STUDIO-CLASS-CHAT-VISIBLE: the six ChatPanel digests were re-taken (TZ=UTC); the instructor inbox is built before the
+// return, so React's useId values (:R…:) shift. With ids normalized the dumps of main and this branch are byte-identical.
 // CGP-SHELL-R-006: only the effort labels change to Korean in five affected renders.
 // CGP-DS-D-022: the six ChatPanel digests were re-taken (TZ=UTC) because the footer now always mounts one
 // empty polite status region and one empty assertive region so copy results are announced. The dumps of
@@ -275,11 +282,23 @@ const OLD_SCREENS = {
 // CGP-LEARN-D-002: the six ChatPanel digests were re-taken (TZ=UTC) because the criterion card's thumbnail icon is now
 // `flag` instead of `check-square` (no check mark inside a block). Putting main's check-square <svg> back in place of the
 // flag <svg> in the HPS_A5_DUMP_DIR dumps gives main's markup byte for byte; the five EffortControl digests are unchanged.
+// CGP-LEARN-R-010: the six ChatPanel digests were re-taken (TZ=UTC) because the week-3 criterion block now draws its reset and
+// undo buttons (div.hp-block-history[role=group][aria-label="고친 것 되돌리기"] with two disabled button.hp-cta-quiet, 처음으로 and
+// 되돌리기, after 기준 저장) and its controls help sentence names them. Removing that div and the appended help sentence from the
+// HPS_A5_DUMP_DIR dumps gives main's (b9b869d5e) markup byte for byte; nothing outside the block changed; the five
+// EffortControl digests are unchanged.
+// Re-recorded for CGP-SHELL-R-026 (TZ=UTC): ChatPanel lost the blocked-link banner's state hooks, so React's useId
+// counters (:R…:) shift by two. With the ids normalized every ChatPanel render is byte-identical to main's; the
+// EffortControl digests are unchanged.
 const BASE = {
-  "ChatPanel/adult-plain": "427f0c868f9d2e001363b83c5190c5a5729e94f8a0cf114d141d28317f3a9559",
-  "ChatPanel/adult-effort-observed": "b8e77396817764c7e48fde595175c028c1379ce20c1faeda67b0cae8a4dc26a8",
-  "ChatPanel/adult-timeline": "746ff8aba3c47e0b4ec57cd3337d043b29a27b3ab23ac4c1c4bc53dcfedded1b",
-  "ChatPanel/kids": "18e9f1e42d8f055b519aaa791866ff81625543b31406f0d12b0d83c53ab93122",
+  // Re-recorded for CGP-CHAT-R-004 (TZ=UTC): a non-personal ChatPanel draws the 계획 먼저 chip in the composer's button row;
+  // that button is the only markup change, so the composer height is unchanged (the personal seat uses the tools menu).
+  "ChatPanel/adult-plain": "0f6ca7f5e6b7645d56b9603a0bf881b3deaae01d2fda14337eabd0856b94bb94",
+  "ChatPanel/adult-effort-observed": "0694d1e2fd0988f134f5b3af239e0aa9157842b288d9c37a267d20b4eceb92a2",
+  // UX W12 groups steps belonging to a user turn. TOOL_LINES has no question, so these legacy
+  // records retain their standalone presentation and the original main digest.
+  "ChatPanel/adult-timeline": "82b6ddc627720d12d9d32681b4b827b10d78118bf89a136dc72fc1a5abf02c1c",
+  "ChatPanel/kids": "ac02128a90adff7b4a19af86bcdb9f67c6f36743db6c3dc3e1d6c24aecfa54a9",
   "EffortControl/policy-observed": "0a4702c02aad246ce9e4111da47883d0ce562ad70b752c373defb87000f03895",
   "EffortControl/policy-loading": "b25cf34b92c35339417db49ebb142b5ef6dbce91b05afd563aa4c8ed6a6074d6",
   "EffortControl/unknown": "609bf49f1ec2494fba2b6e00acb2a52c15fee9d01269a0e0f68af80525d20dce",
@@ -299,21 +318,51 @@ const BASE = {
   // Re-recorded for CGP-CHAT-R-021 (TZ=UTC): the six ChatPanel screens serve a lesson whose first step
   // has a hint, so the lesson tip row now renders above the composer. Removing that one block gives
   // the earlier markup byte for byte (diffed with HPS_A5_DUMP_DIR); the five EffortControl digests are unchanged.
-  "ChatPanel/classroom-class-funded": "61420c8f9534433a714f3c8fb97b580e2a7c1ecd5d2f7d1d358fb2b0f4a22dcc",
-  "ChatPanel/classroom-access-unknown": "fd91be632341e1d826f3c03ffd69d8ee3b803a9fac10b1e9d355e6f16e15cf87",
+  // Re-recorded for CGP-SHELL-R-019 (#4086, TZ=UTC): the six ChatPanel screens' lesson tip row now also draws the
+  // 팁 그만 보기 button. Diffed against origin/main 7e8e1fafb with HPS_A5_DUMP_DIR: that one added element is the
+  // only change on each screen; the five EffortControl digests are unchanged.
+  "ChatPanel/classroom-class-funded": "4327e1f93ef27fd36b00ccf38b7311e1c456133e5ca8d80f0ad1ec43718c601f",
+  "ChatPanel/classroom-access-unknown": "73ed10065ebba38603728d985bde9e48bdf19a72a22f51e169ed0042a23a68b7",
 };
+
+async function test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question() {
+  const [component, props] = OLD_SCREENS['ChatPanel/adult-timeline']();
+  const legacy = await render(component, props);
+  assert.equal(sha(withoutEmptyRecovery(legacy)), BASE['ChatPanel/adult-timeline'], 'the questionless legacy screen keeps its recorded digest');
+  assert.doesNotMatch(legacy, /class="hps-tool-group"/);
+  const t0 = { id: 't0', role: 'tool', content: '', createdAt: 1, tool: { icon: '', label: '파일 읽기 legacy.txt', state: 'done' } };
+  const t1 = { id: 't1', role: 'tool', content: '', createdAt: 3, tool: { icon: '', label: '파일 읽기 current.txt', state: 'done' } };
+  const html = await render('ChatPanel', { ...props, messages: [t0,
+    { id: 'u1', role: 'user', content: '현재 파일을 확인해 줘', createdAt: 2 }, t1] });
+  const groups = html.split('<details class="hps-tool-group">');
+  assert.equal(groups.length, 2, 'only the question-owned step has a collapsed group');
+  const labels = markup => [...markup.matchAll(/<span class="hps-tool-label">([^<]*)<\/span>/g)].map(match => match[1]);
+  assert.deepEqual(labels(groups[0]), ['파일 읽기 legacy.txt'], 't0 remains a standalone row before u1');
+  assert.deepEqual(labels(groups[1].split('</details>')[0]), ['파일 읽기 current.txt'], 'only t1 belongs to the group');
+  assert.match(groups[1], /파일 1개 확인/);
+}
 
 const status = rendererStatus();
 if (!status.available) {
   // CI installs the webview's dependencies before the smokes (pr-ci.yml, `extension / smoke`).
   console.log(`NOT RUN orchestrator panel renders — ${status.detail}`);
 } else {
+  await test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question();
+  ok(test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question.name);
   const digests = {};
   // HPS_A5_DUMP_DIR=<dir> also writes each markup there, to diff a failing screen by eye.
   const dumpDir = process.env.HPS_A5_DUMP_DIR;
   for (const [name, make] of Object.entries(OLD_SCREENS)) {
     const [component, props] = make();
     const html = await render(component, props);
+    if (name === "ChatPanel/adult-timeline") {
+      assert.doesNotMatch(html, /class="hps-tool-group"/, "legacy tools without a question must not acquire a turn group");
+      assert.deepEqual(
+        [...html.matchAll(/<span class="hps-tool-label">([^<]*)<\/span>/g)].map(match => match[1]),
+        TOOL_LINES.map(line => line.tool.label),
+        "all three legacy tool labels remain visible in their saved order",
+      );
+    }
     digests[name] = sha(withoutEmptyRecovery(html));
     if (dumpDir) {
       const fs = await import("node:fs");

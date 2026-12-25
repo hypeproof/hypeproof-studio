@@ -2,6 +2,8 @@
 # 문구는 2026-10-20 main(f9bde411)의 소스에서 그대로 옮겼다. 출처 파일은 extensions/hypeproof-chat 기준.
 # {버전} {금액} {n} {d} 처럼 중괄호로 쓴 부분은 실행 때 실제 값으로 바뀐다.
 # 형식 검사와 PyYAML 대조: node --test scripts/release/test/select-cases.test.mjs
+# CUJ-8 quotes apps/studio-native/ios/App and Sources/StudioCore at the #3771/#3784 fix.
+# Omitted targets means desktop. Native simulator coverage does not retire an active case.
 
 cases:
   # ── CUJ-1 처음 설치 → 무료로 첫 결과물 ────────────────────────────────────────────
@@ -9,6 +11,7 @@ cases:
   - id: BB-001
     journey: CUJ-1
     priority: P0
+    gate: human
     title: 한 줄 설치가 끝나고 Studio 가 macOS 차단 없이 열린다
     requirements: [US-01, TUX-COND-02]
     steps:
@@ -67,25 +70,27 @@ cases:
   - id: BB-004
     journey: CUJ-1
     priority: P0
-    title: 처음 열면 코드·로그인 없이 바로 시작 카드가 나온다
-    requirements: [REQ-STUDIO-FREE-START, TUX-SP-14, US-04, US-19]
+    gate: human
+    title: 처음 열면 코드 없이 시작 카드가 나오고, 로그인 없이 무료로 시작할 수 있다
+    requirements: [REQ-STUDIO-FREE-START, TUX-SP-14, TUX-SP-17, US-04, US-19]
     steps:
       - 새 프로필로 Studio 를 처음 연다 (인터넷 연결됨)
       - 시작 카드를 읽는다
       - 네, 만 14세 이상입니다 를 누른다
     expect:
-      - 제목 바로 시작할 수 있습니다, 본문 로그인 없이 바로 시작합니다., 질문 만 14세 이상인가요? 가 보인다 (src/freeStart.ts)
-      - 아래쪽 링크로 참여 코드가 있어요 와 이용권으로 시작하기 가 있다. Google 버튼은 없다
+      - 제목 내 계정 또는 무료로 시작하기, 본문 받은 이용권이 있다면 Google로 로그인하세요., 질문 만 14세 이상인가요? 가 보인다 (webview-ui/src/StartPage.tsx; 계정 기능이 꺼진 빌드는 바로 시작할 수 있습니다 / 로그인 없이 바로 시작합니다. — src/freeStart.ts)
+      - Google 로그인 버튼(계정 항목)이 있고, 나이 답 뒤 버튼은 로그인 없이 무료로 시작하기 다. 아래쪽 링크로 참여 코드가 있어요 가 있다
       - 화면 어디에도 체험 이라는 말과 남은 횟수가 없다
       - 누르면 작업 공간을 준비하고 있습니다. 가 잠깐 보이고, 미리보기·폴더 선택 없이 채팅이 작업 폴더(~/HypeProofTrial 또는 -2, -3)에서 열린다
     origin:
       kind: design
     automated_by: e2e/trial-ux/run.mjs
-    notes: e2e/trial-ux 는 호스트를 흉내 낸 브라우저 하네스다. 실제 Service 의 /v1/free/claim 과 패키징된 앱은 이 케이스만 본다.
+    notes: "e2e/trial-ux 는 호스트를 흉내 낸 브라우저 하네스다. 실제 Service 의 /v1/free/claim 과 패키징된 앱은 이 케이스만 본다. #3386(2026-11-02)부터 계정 기능이 켜진 빌드의 첫 카드는 이 문구다."
 
   - id: BB-005
     journey: CUJ-1
     priority: P0
+    gate: human
     title: 무료 시작이 수업이 묶은 폴더에서 멈추지 않고 다음 번호 폴더로 들어간다
     requirements: [REQ-STUDIO-FREE-START, US-09]
     steps:
@@ -124,6 +129,7 @@ cases:
   - id: BB-007
     journey: CUJ-1
     priority: P0
+    gate: human
     title: 무료 채팅의 첫 요청이 페이지를 만들고 카드에서 열린다
     requirements: [REQ-STUDIO-PAGE-CARD, CGP-ART-R-010]
     steps:
@@ -131,6 +137,7 @@ cases:
       - 답이 끝날 때까지 기다린다
       - 카드의 열기 를 누른다
     expect:
+      - 첫 답이 내용을 되묻는 질문만으로 끝나지 않고 바로 페이지 만들기를 시작한다 (예시 내용으로 만들고, 채울 내용은 결과 뒤에 묻는다). 질문만 하고 멈추면 실패다
       - 답 아래에 이번 답에서 바뀐 페이지 카드가 나오고 행에 새로 만듦 이 있다 (src/pageCard.ts)
       - 카드에 열기 와 폴더에서 보기 가 있다
       - 열기 를 누르면 Studio 안 미리보기로 페이지가 열리고, 파일이 작업 폴더에 있다
@@ -188,92 +195,163 @@ cases:
 
   - id: BB-026
     journey: CUJ-1
-    priority: P1
-    title: Windows x64 설치본도 무료 시작 카드까지 간다
-    requirements: [PRA-09, REQ-STUDIO-FREE-START, TUX-SP-14]
+    priority: P0
+    gate: human
+    title: 깨끗한 Windows 에서 공개 설치 명령으로 첫 답변과 결과물까지 만든다
+    requirements: [PRA-09, PRA-16, REQ-STUDIO-FREE-START, TUX-SP-14]
     steps:
-      - Windows 11 x64 PC 에서 rc 릴리스의 Windows x64 설치 파일(UserSetup x64 .exe)을 받아 실행한다
+      - Studio 와 SDK 캐시가 없는 Windows 11 x64 사용자 프로필에서 rc 릴리스 안내의 update-windows.cmd 명령을 실행한다. SDK 사전 주입은 하지 않는다
       - SmartScreen 경고가 뜨면 추가 정보 → 실행 을 누르고 설치를 마친다
       - 시작 메뉴에서 HypeProof Studio 를 연다
+      - 무료 시작 또는 승인된 테스트 계정으로 첫 답변을 받고 파일 결과물을 저장한 뒤 미리보기를 연다
     expect:
       - 설치가 끝나고 Studio 가 열린다
-      - BB-004 와 같은 시작 카드(바로 시작할 수 있습니다, 로그인 없이 바로 시작합니다., 만 14세 이상인가요?)가 나온다
+      - BB-004 와 같은 시작 카드(내 계정 또는 무료로 시작하기, 받은 이용권이 있다면 Google로 로그인하세요., 만 14세 이상인가요?)가 나온다
       - 네, 만 14세 이상입니다 를 누르면 채팅이 작업 폴더에서 열린다
+      - SDK 를 별도로 설치하지 않아도 첫 답변, 결과물 저장, 미리보기가 모두 성공한다
     origin:
       kind: design
-    notes: Windows 는 2026-10-20(#2139)부터 다시 출시한다. 설치 파일은 서명되지 않아 SmartScreen 경고가 정상이다(scripts/install-win.ps1). 사전 테스터는 Mac 에서만 돌므로 사람이 한다.
+    notes: 'OS, 소스 SHA, 설치 파일과 SDK 해시, 빈 프로필 여부, 설치 명령과 결과를 기록한다. SDK 사전 주입 runner 나 합성 설치 테스트는 이 케이스의 PASS 가 아니다. 실제 Windows 호스트가 없으면 NOT RUN 으로 남긴다. #3865'
 
-  # ── CUJ-2 무료 사용량 소진 → Google 로그인으로 이용권 구매 ────────────────────────
+  - id: BB-038
+    journey: CUJ-4
+    priority: P0
+    gate: human
+    title: Windows 이전 릴리스에서 업데이트한 뒤 기존 작업과 새 결과물이 모두 열린다
+    requirements: [PRA-16]
+    steps:
+      - Windows 11 x64 에 직전 공개 릴리스를 설치하고 대화와 파일을 만든다. 이전 패키지 해시를 기록한다
+      - Studio 를 닫고 새 rc 릴리스 안내의 update-windows.cmd 명령으로 업데이트한다
+      - 기존 대화와 파일을 열고 새 요청의 답변을 받은 뒤 결과물을 저장하고 미리보기를 연다
+    expect:
+      - 기존 대화와 파일이 유지되고 새 답변, 저장, 미리보기가 성공한다
+      - 새 App 과 SDK 버전 및 해시가 후보 릴리스와 일치한다
+    origin:
+      kind: design
+    notes: '이전 패키지와 새 패키지는 달라야 한다. 이전 SDK 캐시를 지운 깨끗한 설치만으로 업그레이드 PASS 를 대신할 수 없다. 실제 Windows 호스트에서 수행하고 이전/현재 해시와 결과를 함께 기록한다. #3865'
+
+  - id: BB-027
+    journey: CUJ-1
+    priority: P0
+    gate: human
+    title: Windows 에서 긴 한국어 글을 쓰며 창 너비를 바꿔도 채팅이 멈추지 않는다
+    requirements: [REQ-STUDIO-COMPOSER-GEOMETRY]
+    steps:
+      - Windows 11 x64 의 rc 설치본에서 채팅을 연다
+      - 입력창에 한국어로 두세 줄 되는 긴 글을 쓴다 (보내지 않는다)
+      - 창 가장자리를 끌어 채팅 너비를 천천히 좁혔다 넓혔다 한다 (약 300~520px 구간)
+      - Studio 를 닫고 다시 연다
+    expect:
+      - 화면을 그리다가 멈췄어요 카드가 한 번도 나오지 않는다
+      - 다시 열어도 쓰던 글이 입력창에 그대로 있고, 카드 없이 열린다
+    origin:
+      kind: escaped-bug
+      date: "2026-11-02"
+      ref: "#3399"
+    automated_by: extensions/hypeproof-chat/test/composer-expand-oscillation-browser.smoke.mjs
+    notes: 'v2026.1029.0 Windows 에서 입력창 자동 높이가 특정 너비에서 끝없이 바뀌어 React #185 로 멈췄고, 저장된 글 때문에 다시 열 때마다 또 멈췄다. 자동 검사는 헤드리스 Chromium 의 폭 sweep 과 Windows 릴리스 게이트(#3403)이고, 실제 Windows 글꼴·스크롤바는 사람만 본다.'
+
+  - id: BB-028
+    journey: CUJ-4
+    priority: P0
+    gate: after-publish
+    title: 이전 버전이 손대지 않아도 새 버전으로 올라간다
+    requirements: [REQ-STUDIO-AUTO-UPDATE]
+    steps:
+      - 이전 rc(자동 업데이트가 들어간 버전)를 설치해 채팅을 한 번 쓰고, 입력창을 비운 채 창을 30분 넘게 뒤로 둔다 (또는 앱을 닫는다)
+      - 새 rc 를 공개 위치에 둔다 (릴리스 관리자가 rc 두 개로 시험한다)
+      - 앱을 다시 앞으로 가져오거나 연다
+    expect:
+      - 사용자가 아무것도 누르지 않아도 새 버전으로 바뀌어 있다
+      - 한 번 Studio를 v{버전}(으)로 자동 업데이트했어요. 줄이 보인다
+      - AI 가 답하는 도중에는 재시작하지 않는다
+      - 활동·파일·대화가 그대로다
+    origin:
+      kind: escaped-bug
+      date: "2026-11-02"
+      ref: "#3414"
+    notes: v2026.1029.0 은 업데이트 배너를 채팅 패널 안에만 띄워서 Windows 회원이 멈추는 버전에 남았다(2026-11-02). 첫 자동 업데이트는 이 기능이 든 버전부터만 가능하다.
+
+  - id: BB-029
+    journey: CUJ-5
+    priority: P0
+    gate: human
+    title: 코치가 사용자의 localhost 미리보기를 직접 보고 어떤 파일인지 말한다
+    requirements: [REQ-STUDIO-PREVIEW-FOLLOW]
+    steps:
+      - 작업 폴더에 index.html 이 아닌 다른 이름의 페이지(예 site/main.html)와 섹션이 많은 백업 파일을 둔다
+      - 채팅에서 이 페이지를 9000번 포트로 띄워 달라고 한다
+      - 지금 9000번에서 보이는 섹션이 뭐야? 라고 묻는다
+    expect:
+      - 코치가 브라우저 도구로 http://localhost:9000 을 열어 본 결과로 답한다. 못 연다고 하거나 화면을 설명해 달라고 되묻지 않는다
+      - 코치가 그 서버가 보여 주는 폴더와 파일 이름을 말한다
+      - 백업으로 바꾸자고 하면 계획을 먼저 보여 주고 승인 뒤에만 파일을 바꾼다
+    origin:
+      kind: escaped-bug
+      date: "2026-11-03"
+      ref: "#3425"
+    notes: 회원 신고 rep_rhvi47wrv7zte. 코치가 브라우저 도구는 9000번을 열지 못합니다 라고 하고 어느 파일이 서빙되는지 몰라 사용자에게 되물었다. 고친 PR 의 실제 문구로 expect 를 다듬는다.
+
+  - id: BB-030
+    journey: CUJ-6
+    priority: P0
+    gate: human
+    title: 대화 메뉴의 의견·문제 보내기로 보낸 신고에 원인 줄이 남는다
+    requirements: [REQ-STUDIO-FEEDBACK-ENTRY, REQ-STUDIO-REPORT-LOGS]
+    steps:
+      - 채팅의 대화 메뉴를 열고 의견·문제 보내기 를 누른다
+      - 아무것도 적지 않고 보낸다
+      - 릴리스 관리자가 운영 DB 의 reports 에서 방금 신고를 연다
+    expect:
+      - 메뉴를 연 뒤 한 번 더 눌러 양식이 열린다. 제목이 의견·문제 보내기 다
+      - 신고에 Studio 버전·OS 와 앱 기록이 붙어 있다
+      - 붙은 확장 기록이 같은 경고 한 줄의 반복으로 채워져 있지 않고, Studio 확장 자체의 줄이 보인다
+    origin:
+      kind: escaped-bug
+      date: "2026-11-03"
+      ref: "#3426"
+    notes: 2026-11-03 회원 신고의 확장 기록 64KB 가 i18n 경고 542줄뿐이라 원인을 볼 수 없었다. 설명이 빈 신고도 받는다.
+
+  - id: BB-031
+    journey: CUJ-6
+    priority: P1
+    title: Studio 진단이 막힌 작업 폴더를 조용한 한 줄로 알리고 신고에 결과 코드만 붙인다
+    requirements: [REQ-STUDIO-DOCTOR, REQ-H16, REQ-H11]
+    steps:
+      - Mac 에서 시스템 설정 › 개인정보 보호 및 보안 › 파일 및 폴더 에서 HypeProof Studio 의 문서 폴더 접근을 끈다. 작업 폴더를 ~/Documents 아래 폴더로 연다
+      - Studio 를 열고 1분 넘게 기다린다
+      - 명령 팔레트에서 HypeProof Chat 진단 실행 을 고른다
+      - 채팅의 대화 메뉴에서 의견·문제 보내기 를 열고 보낸다. 보내기 확인 창의 항목을 읽는다
+      - 같은 날 Studio 를 다시 열고 1분 기다린다
+    expect:
+      - 채팅에 대화 상자가 아닌 한 줄로 Mac 개인정보 보호 설정이 Studio의 이 폴더 접근을 막고 있어요. 설정에서 HypeProof Studio를 켜 주세요. 와 Mac 설정 열기 · 닫기 버튼이 나온다. Mac 설정 열기 는 시스템 설정의 파일 및 폴더 화면을 연다
+      - 진단 실행 목록 제목이 진단 실행 — 확인할 것이 1개 있어요. 처럼 나오고, 작업 폴더 줄에 ⚠ 가, 나머지 줄에 ✓ 가 있다
+      - 양식에 진단 결과 첨부 가 켜진 채 있고, 보내기 확인 창에 진단 결과 (확인한 항목과 결과 코드) 줄이 있다. 운영 DB 의 그 신고 attachments.doctor 에 workfolder 의 folder_mac_privacy 가 있고 폴더 경로는 없다
+      - 같은 날 두 번째 실행에서는 그 한 줄이 다시 나오지 않는다
+      - 모든 설정을 되돌린 깨끗한 Mac 에서는 1분이 지나도 진단 줄이 나오지 않는다
+    origin:
+      kind: design
+    notes: test/studio-doctor.smoke.mjs 가 판정 규칙(EPERM 분류, 하루 한 번, 첨부 정리)을 재지만 실제 macOS 개인정보 보호 거절과 시스템 설정 화면 열림은 이 케이스만 본다. 신호 집계(doctor_folder_mac_privacy)는 Service 의 problem_signal_counts 에서 본다.
+
+  # ── CUJ-2 초대 → Google 로그인 → 첫 답변 ────────────────────────────────────────
 
   - id: BB-011
     journey: CUJ-2
     priority: P0
-    title: 무료 사용량이 끝나면 파일이 남아 있다고 알리고 이용권은 사람이 열게 한다
-    requirements: [TUX-COND-07, REQ-L12, AB-13]
+    gate: human
+    title: 초대, Google 로그인, 첫 답변
+    requirements: [REQ-STUDIO-FREE-START, TUX-SP-17]
     steps:
-      - 무료 좌석에서 무료 사용량을 다 쓴다 (허용량이 작은 검증용 Service 또는 실제 소진)
-      - 채팅에 나온 카드를 읽는다
-    expect:
-      - 카드 제목 만든 작업을 그대로 이어서 할 수 있어요 (src/trialEndCard.ts, CONV-ENDCARD-R-002)
-      - 본문 순서 만든 파일은 작업 폴더에, 대화는 이 채팅에 그대로 있어요. 이용권이 있으면 이 작업을 이어서 할 수 있어요. / 추천 이용권의 이름·기간·금액 / 한 번만 결제하고, 자동으로 다시 결제되지 않아요. / 무료로 쓸 수 있는 AI 요청은 모두 썼어요. (시간 만료면 무료 사용 시간은 끝났어요.)
-      - 남은·쓴 횟수, 카운트다운, 지금 바로·마감 같은 압박 문구가 없다
-      - 버튼 이용권 살펴보기 와 오늘은 여기까지. 이용권 화면이 저절로 열리지 않는다
-      - 작업 폴더의 파일이 그대로 있다
-    origin:
-      kind: design
-    automated_by: e2e/trial-ux/run.mjs
-
-  - id: BB-012
-    journey: CUJ-2
-    priority: P0
-    title: 로그인하지 않은 무료 좌석의 이용권 목록은 Google 로그인만 앞에 둔다
-    requirements: [TUX-SP-17, REQ-L12, REQ-STUDIO-FREE-START]
-    steps:
-      - BB-011 카드에서 이용권 살펴보기 를 누른다
-    expect:
-      - 제목 어떤 이용권으로 시작할까요? 와 AI 요청 {n}번 · {d}일 동안 행, 추천 표시가 보인다
-      - 목록 아래 이용권을 사려면 Google로 로그인해 주세요. 와 주 버튼 Google로 시작하기 하나만 있다 (src/passPurchase.ts)
-      - 결제하러 가기 버튼과 결제하는 분이 만 19세 이상인가요? 질문이 아직 없다
-      - 나가는 링크는 돌아가기 다 (시작 방법 다시 선택 이 아니다)
-    origin:
-      kind: design
-    automated_by: e2e/trial-ux/run.mjs
-    notes: 계정 기능이 꺼진 빌드나 Service 에서는 결제는 Google 로그인과 함께 열려요. 잠시 뒤 다시 확인해 주세요. 가 나오고 익명 결제로 넘어가지 않아야 한다.
-
-  - id: BB-013
-    journey: CUJ-2
-    priority: P0
-    title: Google 로그인 → 결제 → 돌아오면 같은 작업 폴더에서 이용권으로 이어진다
-    requirements: [TUX-SP-17, REQ-L12, AB-14]
-    steps:
-      - BB-012 에서 Google로 시작하기 를 누르고 브라우저에서 Google 로그인과 Studio 연결 승인을 마친다
-      - 결제하는 분이 만 19세 이상인가요? 에 네 를 누르고 {금액} 결제하러 가기 를 누른다
-      - 브라우저에서 결제를 마치고 Studio 로 돌아온다
-      - 채팅에 요청 하나를 보낸다
+      - 초대를 받은 사람이 Studio 를 처음 연다
+      - 내 계정 항목에서 Google로 로그인하고 브라우저에서 Studio 연결 승인을 마친다
+      - 채팅에 첫 질문 하나를 보낸다
     expect:
       - 로그인 중 브라우저에서 Google 로그인 후 이 Studio 연결을 승인해 주세요. 가 보인다 (src/accountSession.ts)
-      - 결제 중 브라우저에서 결제를 기다리고 있어요, 결제 뒤 결제를 확인했어요. 이용권을 넣고 있어요. 가 보인다
-      - 같은 작업 폴더와 대화로 돌아오고 예전 파일이 있다. 요청이 처리된다
-      - 브라우저에서 돌아온 것만으로 이용권이 생기지 않는다 (결제 확인 뒤에만 연결)
+      - 승인 뒤 Studio 로 돌아오면 채팅이 열리고 첫 질문에 답이 온다
+      - 화면 어디에도 이용권 둘러보기·가격·결제 버튼이 없다
     origin:
       kind: design
-    notes: 실제 Google 계정과 결제가 필요하다. 사전 테스터는 Google 로그인 화면에서 멈추고 BLOCKED 로 적는다.
-
-  - id: BB-014
-    journey: CUJ-2
-    priority: P1
-    title: 결제를 기다리는 중에 Studio 를 닫아도 주문이 남는다
-    requirements: [REQ-L12]
-    steps:
-      - BB-013 의 브라우저에서 결제를 기다리고 있어요 화면에서 Studio 를 종료한다
-      - 브라우저에서 결제를 마친다
-      - Studio 를 다시 연다
-    expect:
-      - 시작 화면에 결제 중인 이용권 이어서 보기 · {이용권 이름} 이 있거나 이용권으로 바로 연결된다
-      - 결제된 주문에 결제하지 못했어요. 카드에서 돈이 나가지 않았어요. 가 나오지 않는다
-    origin:
-      kind: design
-    notes: e2e/paid-pass-recovery 가 재시작·오프라인 복구를 재지만 수동 실행(verify-paid-pass-recovery.yml)이고 Google 로그인 단계는 없다.
+    notes: 실제 Google 계정과 초대가 필요하다. 사전 테스터는 Google 로그인 화면에서 멈추고 BLOCKED 로 적는다. 월간 허용량을 다 쓰면 작업이 보존된다는 말과 다시 열리는 때(없으면 다음 달)가 나오는 카드는 test/trial-end-card-host.smoke.mjs 가 잰다.
 
   - id: BB-015
     journey: CUJ-2
@@ -284,7 +362,7 @@ cases:
       - 무료 사용이 끝난 좌석에서 Studio 를 종료하고 다시 연다
     expect:
       - 카드 제목 무료 사용이 끝났습니다 와 무료 사용 시간이 끝났습니다. 만든 파일은 작업 폴더에 그대로 있습니다. 가 보인다 (사용량 소진이면 해당 문구)
-      - 이어서 하려면 이용권으로 시작하기 (이용권 판매 중일 때)와 참여 코드가 있어요 가 있다
+      - 이어서 하려면 참여 코드가 있어요 가 있다
       - 바로 시작하기 와 무료 허용량 줄이 없고, 오류 문구가 겹쳐 나오지 않는다
     origin:
       kind: design
@@ -299,7 +377,7 @@ cases:
       - Service 의 하루 무료 한도가 찬 상태에서 새 프로필로 무료 시작을 누른다
     expect:
       - 제목 밤 12시 이후에 시작할 수 있습니다 와 본문 오늘 준비한 무료 사용량이 모두 소진되었습니다. 밤 12시(한국 시간) 이후에 다시 시작할 수 있습니다. 가 보인다
-      - 빨간 오류가 아니고, 참여 코드가 있어요 와 이용권으로 시작하기 링크는 남아 있다
+      - 빨간 오류가 아니고, 참여 코드가 있어요 링크는 남아 있다
     origin:
       kind: design
     automated_by: e2e/trial-ux/run.mjs
@@ -309,6 +387,8 @@ cases:
   - id: BB-017
     journey: CUJ-3
     priority: P0
+    gate: auto
+    gate_evidence: ["acceptance:public-classroom"]
     title: 참여 코드로 수업 활동에 들어간다
     requirements: [US-03, US-04, TUX-SP-14]
     steps:
@@ -327,6 +407,7 @@ cases:
   - id: BB-018
     journey: CUJ-3
     priority: P0
+    gate: human
     title: 다시 열면 같은 활동·대화·파일로 이어서 한다
     requirements: [US-10, US-07]
     steps:
@@ -388,6 +469,7 @@ cases:
   - id: BB-022
     journey: CUJ-4
     priority: P0
+    gate: after-publish
     title: 앱 안 업데이트 뒤에도 활동·파일·대화가 그대로다
     requirements: [REQ-I2, REQ-I4, REQ-I13, US-10]
     steps:
@@ -442,3 +524,230 @@ cases:
     origin:
       kind: design
     automated_by: e2e/update-check/run.mjs
+
+  - id: BB-032
+    journey: CUJ-7
+    priority: P0
+    gate: human
+    title: 파일이 아주 많은 작업 폴더에서도 AI 요청을 되돌릴 수 있다
+    requirements: [REQ-STUDIO-TURN-RESTORE]
+    steps:
+      - '파일이 2만 개 넘는 폴더를 작업 폴더로 연다 (예: 터미널에서 mkdir -p big && cd big && for d in $(seq 1 210); do mkdir c$d; for f in $(seq 1 100); do echo $d $f > c$d/n$f.md; done; done 로 만든 폴더)'
+      - 채팅에 c1/n1.md 와 c2/n2.md 두 파일 끝에 한 줄씩 덧붙이고, 보고서/report.html 을 새로 만들어 줘 라고 보낸다
+      - 요청이 끝나면 되돌리기 를 누르고 확인 창에서 되돌리기 를 누른다
+    expect:
+      - 요청 중에 작업 폴더에 파일이 너무 많아서 이번 요청은 되돌리기를 쓸 수 없어요. 줄이 나오지 않는다
+      - 요청 뒤 AI가 이번에 바꾼 파일 3개 와 되돌리기 · 이대로 둘게요 가 나온다. 목록은 c1/n1.md, c2/n2.md (바뀜)와 보고서/report.html (새로 만듦)이다
+      - 되돌린 뒤 c1/n1.md 와 c2/n2.md 는 요청 전 내용이고, 보고서 폴더와 report.html 은 없다. 다른 파일은 그대로다
+      - 같은 폴더에서 AI 가 명령을 실행한 요청이 끝나면 작업 폴더가 커서 이번 요청은 AI가 쓰거나 고친 파일만 보관했어요. 명령 실행으로 바뀐 파일은 되돌릴 수 없어요. 가 나온다
+    origin:
+      kind: escaped-bug
+      date: "2026-11-03"
+      ref: "#3456"
+    automated_by: extensions/hypeproof-chat/test/turn-restore-large.smoke.mjs
+    notes: 2026-11-03 회원 신고(이슈 3394, 3427). 작업 폴더가 2만 항목을 넘자 모든 요청에서 되돌리기가 꺼졌고, 회원이 폴더를 쪼개서 피했다. 큰 폴더는 이제 AI 파일 도구가 쓰기 직전에 그 파일만 보관한다. 자동 테스트는 모듈과 연결만 보고 실제 앱 화면은 사람이 본다. 명령 실행 줄은 셸 권한이 있는 좌석에서만 볼 수 있다.
+
+  - id: BB-033
+    journey: CUJ-8
+    targets: [ios]
+    priority: P0
+    title: iPhone 첫 화면에서 적은 생각이 로그인과 실패를 지나 첫 답변으로 이어진다
+    requirements: [MFR-01, MFR-02, MFR-05]
+    steps:
+      - 테스트할 iPhone 앱 버전·빌드·소스와 iOS 버전을 기록한다. 기존 사용 기록은 지우지 말고 별도 테스트 계정의 첫 설치 상태를 준비한다. 컴퓨터의 Studio 는 꺼 둔다
+      - 첫 화면의 메시지 입력창에 생각을 적은 뒤 로그인 을 누른다. 같은 iPhone 에서 인증하고 보존된 글을 직접 보낸다. AI 이용 권한이 있는 테스트 계정을 쓴다
+      - 별도 로그인 시도에서 인증을 취소하고 앱을 종료·다시 열어 글을 확인한다. 다른 시도에서는 로그인을 만료시켜 같은 보존을 확인한다. 만료를 재현할 수 없으면 그 확인은 BLOCKED 로 기록한다
+      - 이 iPhone 에서 로그인해 계정 초안을 적고 로그아웃한다. 다른 로그인 전 글을 적은 뒤 같은 계정으로 로그인한다. 기존 계정 글이 보이고 가져오기 가 비활성인지 확인한다. 재실행해도 두 글이 남아야 하며, 계정 글을 명시적으로 비운 뒤 가져오기 를 눌러도 자동 전송하지 않는다
+      - 다크 모드와 접근성 최대 글자 크기에서 다섯 줄을 입력한다. 키보드 위 입력창과 로그인 동작이 가려지지 않는지 실제 화면을 확인한다
+      - VoiceOver 로 내 메시지와 AI 답변을 차례로 읽어 작성자를 구분할 수 있는지 듣는다. 실행하지 못하면 이 항목은 NOT RUN 으로 남긴다
+      - Compare a verified expired callback with a separate browser network timeout; both retain the draft and end waiting without credential exchange or POST.
+    expect:
+      - 요즘 어떤 일에 시간을 많이 쓰세요? 와 입력창이 로그인 전에 보인다. 보내기 전에는 글이 기기에 남고, 보낸 대화의 계정 저장·AI 전달 안내가 있다. 다른 기기에 코드를 옮겨 적지 않고 앱으로 돌아온다 (App/SharedConversationView.swift)
+      - 로그인 직후에는 전송하지 않는다. 직접 보낸 뒤 내 말풍선과 구별되는 AI 본문 답변이 생긴다. VoiceOver 는 작성자를 구분한다. 컴퓨터 실행은 요구하지 않는다. 로그인 성공만으로 AI 이용 권한이 있다고 간주하지 않는다
+      - 취소하면 대기가 끝나 다시 시작할 수 있다. 만료하면 로그인 시간이 지났어요. 다시 시작해 주세요. 가 보이고 무한 대기하거나 자동 재인증하지 않는다 (Sources/StudioCore/NativeAccountAuth.swift)
+      - Only the verified expiry shows expired-login copy; a transport timeout cannot be mislabeled as expiry.
+    origin:
+      kind: escaped-bug
+      date: "2026-11-12"
+      ref: "#3771, #3784, #3937, #3941"
+    status: active
+    automated_by: apps/studio-native/ios/UITests/StudioShellTests.swift
+    notes: StudioJourneyTests.testFirstInstallSignInToFirstAnswerWithoutDesktop, testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking, testCancelLoginKeepsFirstThoughtWithoutExchangeOrSend, testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice, testFirstUseLargeTextDarkAndKeyboardKeepComposerReachable 가 실제 앱 저장·화면과 합성 인증·HTTP 경계를 검사한다. 실제 브라우저 로그인, 물리 기기의 첫 답변과 VoiceOver 수용은 별도 증거가 필요하다. StudioJourneyTests.testSignInNetworkTimeoutIsNotPresentedAsExpiredLogin complements the actual state-validated expiry callback test. These synthetic boundaries do not prove physical OAuth. 시뮬레이터 자동 테스트는 합성 Service 와 합성 브라우저 콜백이다. StudioSignInBoundaryTests 는 실제 시스템 브라우저가 실제 Lab 로그인 페이지를 여는 데까지만 보며, 계정이 필요한 Lab 폼 POST·콜백·교환은 NOT_RUN 이라 이 케이스의 automated_by 로 올리지 않는다. 로그인 여정 결과가 PASS 가 아니면 외부 테스터 배포는 막힌다.
+
+  - id: BB-034
+    journey: CUJ-8
+    targets: [ios]
+    priority: P0
+    title: 말로 적은 초안과 동기화 중 끝난 음성이 각각 한 번 전송된다
+    requirements: [MFR-02, MFR-03, MFR-05]
+    steps:
+      - 컴퓨터의 Studio 를 끈 상태로 나의 질문 화면을 연다. 기존 초안을 적고 말로 적기 로 한 문장을 덧붙인다
+      - 인식이 끝나면 글을 확인·수정하고 대화 보내기 를 한 번 누른다
+      - 초안이 없는 상태에서 대화 설정 → 새로 고침 을 누른다. 대화 확인 중 이 보일 때 음성 대화 를 눌러 말하고 기다린다. 동기화와 음성 종료의 겹침을 재현하지 못하면 이 확인은 BLOCKED 로 남긴다
+      - 대화 설정 → 이 기기의 기록 으로 옮겨 저장 버튼과 안내를 확인한다
+      - Hold desktop discovery after personal history succeeds; explicitly Send once. Separately inject a personal-read timeout, wait beyond one poll interval and tap Retry; also exercise a cancelled read.
+    expect:
+      - 말로 적기 는 기존 초안을 보존하고 인식한 글을 더한다. 대화 보내기 전에는 AI 요청을 보내지 않고, 보낸 뒤에는 AI 본문에 답변이 한 번 생긴다 (App/SharedConversationView.swift)
+      - 동기화 중 전송이 대기하면 보낸 말을 저장했어요. 대화 확인이 끝나면 전송해요. 가 보인다. 동기화 뒤 중복 없이 답변이 생기고 다음 말을 기다린다 (App/SharedConversationModel.swift)
+      - 기기 기록 의 버튼은 기록만 저장 이며, 이 기록은 이 기기에 보관돼요. 계정 대화는 ‘대화로 돌아가기’에서 이어갈 수 있어요. 라고 안내한다. 보관만 하고 답변이 생성된 것처럼 표시하지 않는다 (App/HPStudioApp.swift)
+      - Personal readiness and Send do not await desktop discovery. A real read failure retains the account/draft and pauses polling until explicit recovery; cancellation still permits the next poll. No automatic POST occurs.
+    origin:
+      kind: escaped-bug
+      date: "2026-11-12"
+      ref: "#3771, #3784"
+    status: active
+    automated_by: apps/studio-native/ios/UITests/StudioShellTests.swift
+    notes: StudioJourneyTests.testDictationEditsDraftThenSendGetsReplyWithoutDesktop 와 testVoiceFinishingDuringHistorySyncSendsOnceAndResumesListening. 후자는 지연된 합성 이력 응답 중 음성이 실제 종료됐는지와 요청 한 건을 검사한다. 단순 대기 뒤 화면이 보인 것만으로 겹침을 통과시키지 않는다. 실제 한국어 음성 인식은 별도 확인한다. StudioJourneyTests.testPersonalQuestionReadyAndSendWhileDesktopListIsHeld, testHistoryTimeoutWaitsForExplicitRetryAndPreservesDraft and testCancelledHistoryStillAllowsTheNextOrdinaryPoll observe actual model/URLProtocol counters. Cancellation coverage is transport-only, not physical scene timing.
+
+  - id: BB-035
+    journey: CUJ-8
+    targets: [ios]
+    priority: P0
+    title: 한 번 시작한 음성 대화가 답변 뒤 이어지고 음성 멈춤 으로 멈춘다
+    requirements: [MFR-03, MFR-04]
+    steps:
+      - 나의 질문 화면에서 음성 대화 를 누르고 처음 필요한 iOS 마이크·음성 인식 권한을 허용한다
+      - 자신의 고민을 말하고 잠시 쉰다. 답변을 실제 한국어 음성으로 읽은 뒤 마이크 표시가 돌아오는지 확인하고 두 번째 말을 시작한다. 합성 재생 완료나 시뮬레이터 마이크 대체만으로 물리 기기 성공을 기록하지 않는다
+      - 별도 실행에서 답변을 읽는 동안 다음 생각을 입력한다. 재생이 끝나도 이 글을 지우거나 새 녹음을 시작하지 않고 이유를 안내하는지 확인한다
+      - 두 번째 말을 보내기 전에 음성 멈춤 을 누르고 기다린다. 앱을 다시 열어도 임의로 음성이 재시작하지 않는지 확인한다
+      - 별도 실행에서 첫 응답이 전송 중일 때 답변 중지 를 누른다. 별도 초안을 적고 앱을 다시 연다
+      - In the isolated speech fixture, deliver partial words followed by an empty final, then empty captures and recovered speech. Stop after a recapture delay is scheduled.
+      - 별도 합성 실행에서 첫 답변 뒤 주기적 이력 GET을 보류하고 두 번째 최종 인식 이벤트를 전달한다. 두 번째 전송 완료와 세 번째 듣기를 확인한 뒤 중지한다.
+    expect:
+      - 듣고 있어요 가 보이고, 매 차례 앱의 별도 동의·말 끝내기·다음 차례 버튼 없이 첫 말의 답변 뒤 다음 말을 듣는다. 필요한 최초 OS 권한은 생략하지 않는다
+      - 음성 멈춤 뒤에는 녹음·재생이 멈추고 두 번째 말이나 빈 말을 뒤늦게 전송하지 않는다. 아직 보내지 않은 인식 글은 초안에 남는다 (App/SharedConversationView.swift)
+      - 전송 중에도 44pt 이상의 중지 버튼을 사용할 수 있다. 같은 요청의 서버 확인 뒤에만 중지로 표시하며 원래 글과 별도 초안을 남긴다. 뒤늦은 응답이나 앱 재실행이 음성·전송을 재시작하지 않는다. 이미 실행된 AI 비용은 발생할 수 있다
+      - Empty recognition preserves prior words and never sends an empty turn. At most two automatic recaptures occur; useful speech or deliberate restart resets the budget. Stop cancels pending continuation.
+      - 준비된 대화의 주기적 조회는 대화 확인 중을 반복해 표시하지 않는다. 두 번째 요청 ID는 첫 번째와 다르고 중지는 세 번째 초안을 보존한다. 실제 한국어 음성 수용은 별도이다.
+    origin:
+      kind: escaped-bug
+      date: "2026-11-12"
+      ref: "#3771, #3784, #4024"
+    status: active
+    automated_by: apps/studio-native/ios/UITests/StudioShellTests.swift
+    notes: StudioJourneyTests.testSecondSpokenTurnSendsThroughQuietPeriodicHistoryAndStopKeepsTheNextDraft 는 주기 이력 조회 중 두 번째 발화의 전송과 세 번째 듣기 시작, 중지 후 초안 보존을 검사한다. StudioJourneyTests.testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch 는 진행 중 전송과 중지 확인의 경합, 원래 글과 별도 초안의 재실행 보존을 검사한다. StudioJourneyTests.testHandsFreeReplyStartsNextTurnAndStopPreventsSecondSend 는 합성 음성 이벤트·재생 완료를 실제 VoiceTurn 경로에 전달한다. testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop 와 testPlaybackEndPreservesTypedDraftAndExplainsWhyListeningStopped 는 조건 주도 delegate·Stop·입력 중 초안 경계를 검사한다. testRealKoreanPlaybackCompletionReachesNextCaptureBoundary 는 실제 OS 한국어 재생 완료를 확인하되 다음 마이크는 합성이다. 한국어 음성이나 실제 완료 callback 이 없으면 실패로 남기며 대체하지 않는다. 물리 iPhone 의 마이크 표시, 한국어 인식, 오디오 중단과 5–10차례 대화 수용은 별도 증거이며 자동으로 PASS 가 되지 않는다. StudioJourneyTests.testEmptyRecognitionPreservesWordsRecoversWithinBudgetAndStopCancelsRetry exercises the real controller with synthetic speech. Its deterministic controller Stop proves timer cancellation, not a user tap; existing UI Stop and physical Korean audio remain separate.
+
+  - id: BB-036
+    journey: CUJ-8
+    targets: [ios]
+    priority: P0
+    title: 앱을 나가거나 전송에 실패해도 초안과 다시 보낼 말이 남는다
+    requirements: [MFR-02, MFR-04, MFR-05]
+    steps:
+      - 나의 질문 화면에서 말로 적기 를 시작해 글이 생긴 뒤 홈 화면으로 나간다. 돌아온 뒤 앱을 종료·다시 열어 초안을 확인한다
+      - 별도 테스트 글을 준비하고 네트워크를 끊어 대화 보내기 를 누른다. 앱을 종료·다시 열고 네트워크를 복구한다
+      - 실패한 글과 오류가 남아 있는지 확인하고 다시 보내기 를 한 번 누른다
+      - 별도 합성 실패 환경에서 서버에 글과 실패 상태가 기록된 요청을 준비한다. 앱을 다시 열고 입력란에 가져오기 를 누른 뒤 다시 종료·열어 가져온 글을 확인한다
+      - 가져오기와 앱 재시작만으로 요청이 생기지 않는지 확인한 뒤 보내기 를 한 번 누른다. 별도 실행에서는 실패 후 다른 초안을 쓰고 가져오기 가 비활성인지 확인한다
+      - 긴 대화를 저장한 계정으로 앱을 다시 연다. 같은 메시지 수의 다른 대화를 먼저 열어 위쪽 기록을 읽다가 원래 대화로 돌아온다. 별도 합성 계정으로 바꾼다
+      - 최근 80개가 표시된 대화의 끝에서 다른 기기의 새 답변을 확인한다. 위쪽 기록을 읽는 동안 다시 새 답변을 받되 읽던 위치가 유지되는지 확인한 뒤 최신 메시지 를 누른다. 작성·전송으로 다음 질문을 이어간다
+      - 합성 HTTP 로 이력 조회를 보류하고 보내기 후 로그아웃을 한 번 누른다. 조회만 해제한 뒤 재실행하고 다른 계정과 원래 계정을 차례로 연다
+    expect:
+      - 배경 전환으로 녹음이 멈추며, 재시작 후 보내지 않은 초안이 남는다. 복귀만으로 자동 녹음·전송하지 않는다
+      - 실패한 글과 다시 보내기 가 남는다. 이력 조회의 성공이나 앱 재시작만으로 실패가 사라지지 않는다. 명시적 재시도 뒤 원래 글에 답변이 한 번만 생긴다 (App/SharedConversationModel.swift)
+      - 기록된 실패는 같은 요청을 다시 실행하지 않는다. 명시적 가져오기는 원래 글·실패 이력을 보존하고 빈 입력란에만 글을 복사한다. 명시적 보내기 에서만 새 요청 ID 로 한 번 실행한다
+      - 다른 초안이 있으면 공백만 있어도 덮어쓰지 않는다. 완료 여부를 모르는 요청이나 진행 중 요청에는 새 요청 복구 동작을 제공하지 않는다
+      - 캐시 복원·계정 전환·같은 개수의 대화 전환에서는 해당 대화의 최신 답변이 보인다. 최근 80개 창의 끝 ID 가 바뀌어도 맨 아래를 보던 사람은 새 답변을 따라간다
+      - 이전 글을 읽는 동안 새 답변 때문에 화면을 강제로 옮기지 않는다. 최신 메시지 는 44pt 이상으로 누를 수 있고 입력란은 키보드 위에서 계속 사용할 수 있다. 기록 열기·동기화만으로 전송하지 않는다
+      - 로그아웃은 진행 중인 계정 갱신·조회를 마친 뒤 한 번만 실행된다. 대기 중 새 맥락 편집·전송은 막고, 기존 요청 ID 와 글은 원래 계정 캐시에 남긴다. 다른 계정으로 옮기거나 재실행할 때 자동 전송하지 않는다
+    origin:
+      kind: escaped-bug
+      date: "2026-11-12"
+      ref: "#3771, #3784, #3959, #3962"
+    status: active
+    automated_by: apps/studio-native/ios/UITests/StudioShellTests.swift
+    notes: StudioJourneyTests.testBackgroundStopsCaptureAndPreservesUnsentDraftAcrossRelaunch 와 testFailedSendRetainsOutboxAndRetriesSameRequestAfterRelaunch. testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID 와 testRecordedFailureCannotReplaceExistingDraft 는 기록된 실패를 빈 초안으로 가져온 뒤 명시적으로 새 ID 를 보내는 흐름과 초안 충돌을 검사한다. 합성 전송 실패·앱 재실행의 같은 ID 재시도와 서버에 기록된 실패의 새 ID 재전송을 구분한다. testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch 와 testEightyMessageWindowFollowsNewTailWithoutInterruptingReading 은 실제 App 의 긴 기록·화면 위치·명시적 후속 질문을 합성 HTTP 로 검사한다. testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords 는 실제 App 의 이력 조회 중 명시적 로그아웃과 원래 요청 보존·계정 분리를 합성 HTTP 로 검사한다. 실제 네트워크 단절·마이크 중단과 서버 중복 방지는 그 실행 환경의 별도 관측으로 기록한다.
+
+  - id: BB-037
+    journey: CUJ-8
+    targets: [ios]
+    priority: P0
+    title: 로그인 후 AI 권한이 없어도 실패 이유와 보낸 말을 잃지 않는다
+    requirements: [MFR-01, MFR-02, MFR-05]
+    steps:
+      - 정상 로그인할 수 있지만 AI 이용 권한이 없는 별도 테스트 계정으로 나의 질문 화면에서 글을 보낸다. 운영 계정의 권한을 테스트 목적으로 바꾸지 않는다
+      - 오류를 확인한 뒤 대화 설정 → 새로 고침 을 누르고 앱을 종료·다시 연다
+      - 서버에 기록된 실패의 입력란에 가져오기 를 명시적으로 누르고 다시 앱을 열어 같은 초안을 확인한다
+      - 별도 합성 실행에서 전송 중 답변 중지 와 이용 권한 거절 응답을 겹치게 한 뒤 앱을 다시 연다
+    expect:
+      - 이 계정의 AI 이용 권한을 확인해 주세요. 보낸 이야기와 기록은 남아 있어요. 가 보인다 (Sources/StudioCore/ConversationSync.swift)
+      - 이력 조회 성공과 앱 재시작 뒤에도 권한 오류와 원래 글이 남는다. 로그인을 무료 AI 승인으로 바꾸거나 임의의 다른 제공자로 우회하지 않는다
+      - 실패한 사용자 글과 요청 ID 는 계정 기록에 남는다. 다시 보내기 로 같은 실패 ID 를 실행하지 않는다. 초안 가져오기·재시작만으로 새 AI 요청이나 브라우저 로그인을 만들지 않는다
+      - 중지와 거절이 겹쳐도 같은 요청의 구체적인 이용 권한 오류가 남는다. 실패를 중지 완료로 바꾸거나 다른 요청·계정의 오류로 덮어쓰지 않는다
+    origin:
+      kind: escaped-bug
+      date: "2026-11-12"
+      ref: "#3771, #3784"
+    status: active
+    automated_by: apps/studio-native/ios/UITests/StudioShellTests.swift
+    notes: StudioJourneyTests.testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch 는 중지와 실패 응답의 경합 이후 구체적 오류의 보존을 검사한다. StudioJourneyTests.testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch 는 POST 403 뒤 GET 성공을 재현한다. 실제 계정의 이용 자격과 운영 정책은 합성 응답 검사와 별개다. 적합한 테스트 계정이 없으면 BLOCKED 로 남긴다.
+
+  - id: BB-039
+    journey: CUJ-8
+    targets: [desktop, ios, android]
+    priority: P0
+    gate: human
+    title: 내 계정 인사와 질문을 보고 기존 대화와 승인 요청을 구분한다
+    requirements: [MENT-01, MENT-02, MENT-03, MENT-04, MENT-05, MENT-06]
+    steps:
+      - 해당 버전 앱에서 자신의 계정으로 로그인하고 서버에 저장된 이름 인사를 확인한다
+      - 도착한 질문 또는 시작 선택을 열고 한 가지 답을 선택한다. 기존 대화의 보내지 않은 초안은 별도로 남겨 둔다
+      - 질문 준비 응답이 유실된 통제된 실행에서 앱을 닫고 다시 열어 같은 선택을 확인한다
+      - 로그아웃하고 다른 계정으로 들어간다. 사용 경험 수집을 거절하거나 중지하고 질문을 계속 사용한다
+      - 통제된 실행에서 기능 메타데이터가 없는 서버와 수집을 거절한 사용자를 각각 확인한다. 알림 설정을 한 번 눌러 열고 미설정 상태를 확인한다
+      - 통제된 iOS 실행에서 알림 등록 응답을 보류하고 질문 알림을 받은 뒤 등록 응답을 완료한다. 추가 탭이나 새로고침 없이 도착한 질문이 열리는지 확인한다
+      - 실제 푸시가 구성된 별도 기기에서 알림 허용·해제·계정 전환 중 토큰 응답과 알림 열기를 확인한다. 미구성 환경에서는 이 항목을 NOT RUN으로 남긴다
+    expect:
+      - 현재 계정의 이름과 질문만 보이며 이전 계정의 늦은 응답이 나타나지 않는다
+      - 질문 선택으로 GitHub 승인이나 대화 전송이 발생하지 않고 기존 초안이 유지된다
+      - 유실된 요청은 같은 저장된 ID로 확인하며 잘못된 응답은 확인 완료로 처리하지 않는다
+      - 수집 거절은 대화와 승인함 이용을 막지 않고 대화 원문은 분석 이벤트에 포함되지 않는다
+      - 서버 기능이 준비되지 않으면 시작 선택을 노출하거나 제출하지 않지만 초안과 대기 의도는 남는다. 서버 기능이 준비되면 수집 거절 여부와 무관하게 질문을 선택할 수 있다
+      - 미설정 알림은 이용 가능으로 표시하지 않는다. 실제 알림 열기는 현재 계정의 서버 권한을 다시 확인하며 이전 계정의 등록이나 자동 승인을 만들지 않는다
+      - 등록 중 받은 질문 알림은 등록이 끝나면 한 번만 열리고 등록과 열림 기록도 각각 한 번만 남는다. 질문 답변이나 대화는 자동 전송되지 않는다
+    origin:
+      kind: design
+      ref: "#4111, #3767"
+    status: active
+    notes: TeamEntryUITests.testSignedInHomeOpensVerifiedInboxWithoutSettingsOrSendingDraft, testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent, testExperienceConsentUsesExplicitSettingsAndDecliningKeepsQuestionEntry, testNotificationReceivedDuringRegistrationOpensOnceWhenRegistrationFinishes 를 실제 XCTest 기록으로 수집한다. 통제된 HTTP·화면·저장소 검증과 실제 로그인·설치 앱·운영 서버 수용은 구분한다. 등록 대기 알림 테스트는 합성 알림을 사용하며 실제 푸시 수신을 증명하지 않는다. iOS 앱 또는 실제 푸시가 실행되지 않았다면 해당 항목은 NOT RUN으로 남긴다.
+
+  - id: BB-040
+    journey: CUJ-4
+    priority: P0
+    gate: after-publish
+    title: Windows 에서 앱 안 업데이트를 누르면 설치되고 Studio 가 새 버전으로 다시 열린다
+    requirements: [REQ-STUDIO-AUTO-UPDATE, REQ-I2]
+    steps:
+      - Windows 11 새 PC 에 직전 안정 버전을 그 버전의 한 줄 설치로 깐다
+      - 새 안정 버전이 공개된 뒤 업데이트 배너에서 업데이트 를 누르고 재시작하고 업데이트 를 누른다
+      - 같은 PC 에서 한 번 더, 업데이트 배너를 누르지 않고 Studio 를 직접 닫아 닫을 때 설치(또는 30분 넘게 뒤로 둔 자동 업데이트)를 확인한다
+      - 두 경우 모두 설치 폴더의 버전과 %TEMP% 아래 hps-update-* 폴더를 확인한다
+    expect:
+      - Studio 가 닫혔다가 새 버전으로 다시 열리고 같은 활동·파일·대화가 그대로다 (닫을 때 설치는 닫힌 채로 남고, 다음에 열면 새 버전이다)
+      - hps-update-* 폴더의 설치 파일 이름이 .exe 로 끝난다 (예 HypeProof.StudioUserSetup-x64-<엔진 버전>.exe). 숫자만 있는 이름이 아니다
+      - 설치가 시작되지 못하면 Studio 가 닫힌 채로 끝나지 않고 다시 열리며, %TEMP%\hps-update-failure.log 에 이유가 남는다
+    origin:
+      kind: escaped-bug
+      date: "2026-11-16"
+      ref: "#4298"
+    notes: v2026.1109.0 -> v2026.1115.0 Windows 새 설치 두 대에서 업데이트 설치 파일이 확장자 없는 숫자 이름(릴리스 자산 id)으로 저장되어 설치가 시작되지 않았고 Studio 만 닫혔다(#1585 이후 모든 Windows 빌드). 자동 검사는 파일 이름과 PowerShell 실행 파일 검사(update-windows-installer.smoke.mjs, auto-update.smoke.mjs, 그리고 platform / windows-latest fixtures 의 update-windows-wrapper.smoke.mjs)까지만이며 진짜 설치 프로그램과 다시 열림은 사람이 Windows 에서 본다. 그래서 automated_by 는 적지 않는다. 이미 멈춘 빌드는 자기 업데이터로 고칠 수 없어 수동 재설치가 필요하다(#4298).
+
+  - id: BB-041
+    journey: CUJ-1
+    priority: P0
+    gate: human
+    title: 같은 컴퓨터를 쓰는 두 번째 학생이 자기 코드로 수업을 시작한다
+    requirements: [REQ-STUDIO-CLASS-SHARED-COMPUTER]
+    steps:
+      - 준비 — 첫 학생의 코드로 수업을 시작해 파일 하나를 만든다
+      - 활동 변경 → 연결 해제 를 누르고, 같은 수업의 다른 학생 코드를 넣은 뒤 이 활동 시작하기 를 누른다
+    expect:
+      - 확인 카드의 작업 폴더가 첫 학생의 폴더 이름 뒤에 -2 를 붙인 이름이다
+      - 채팅이 그 폴더에서 열리고, 첫 학생의 대화와 파일은 보이지 않는다. 앱을 껐다 켜도 같다
+      - 첫 학생의 폴더와 파일은 그대로 있고, 첫 학생의 코드를 다시 넣으면 대화와 파일이 돌아온다
+    origin:
+      kind: escaped-bug
+      date: "2026-12-24"
+      ref: "#5090"
+    automated_by: extensions/hypeproof-chat/test/class-shared-computer-host.smoke.mjs
+    notes: 실제 코드 두 개가 필요하므로 사람이 한다.

@@ -39,9 +39,12 @@ export function denialNoticeView(value: DenialNotice) {
     access: '지금 고른 이용권에서는 이 동작을 할 수 없어요.',
     folder: '이 폴더에 허락한 범위 밖의 동작이라 실행하지 않았어요.',
     unknown: '이 동작을 마치지 못했어요. 이유를 확인하지 못했어요.',
+    // #3586 — a window ran out of time: no report button, the learner only needs to ask again.
+    timeout: '확인 창을 오래 고르지 않아서 하지 않았어요. 하고 싶으면 다시 말해 주세요.',
+    declined: '허용하지 않아서 하지 않았어요. 하고 싶으면 다시 말해 주세요.',
   };
   if (d.detail === 'macos_privacy') return { source: d.source, label: DENIAL_SOURCE_LABEL[d.source], text: DETAIL_TEXT.macos_privacy, action: 'macOS 설정 열기', settings: true as const };
-  return { source: d.source, label: DENIAL_SOURCE_LABEL[d.source], text: d.detail ? DETAIL_TEXT[d.detail] : text[d.source], action: '문제 신고하기' };
+  return { source: d.source, label: DENIAL_SOURCE_LABEL[d.source], text: d.detail ? DETAIL_TEXT[d.detail] : text[d.source], action: d.source === 'timeout' || d.source === 'declined' ? undefined : '문제 신고하기' };
 }
 /** Adapter for existing host-generated tagged tool results. Never inspect arbitrary error prose. */
 export function taggedDenialSource(value: unknown): DenialSource | null {
@@ -64,4 +67,15 @@ export function storedDenialNotice(label: unknown): DenialNotice | null {
     if ((detail === undefined || d.detail) && label === denialNoticeLabel(d)) return d;
   }
   return null;
+}
+
+/**
+ * The line a denial is drawn as: the lock, the denial's own label, state `error`. It keeps the call's
+ * id, its timestamp and its `kind` marker (a real tool call's refusal is still that call's result),
+ * and nothing else the caller passed (CGP-VOICE-R-007).
+ */
+export function denialToolLine<E extends { id: string; denial?: DenialNotice; at?: number; kind?: 'tool' }>(entry: E): { id: string; icon: string; label: string; state: 'error'; at?: number; kind?: 'tool' } {
+  const d = entry.denial ?? denialNotice(undefined);
+  const denial = denialNotice(d.source, d.classroom, d.detail);
+  return { id: entry.id, icon: '🔒', label: denialNoticeLabel(denial), state: 'error', ...(entry.at ? { at: entry.at } : {}), ...(entry.kind ? { kind: entry.kind } : {}) };
 }

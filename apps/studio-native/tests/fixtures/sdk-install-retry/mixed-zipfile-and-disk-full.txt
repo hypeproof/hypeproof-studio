@@ -1,0 +1,161 @@
+Loading package information...
+Loading local repository...
+[                                       ] 3% Loading local repository...
+[                                       ] 3% Fetch remote repository...
+[=                                      ] 3% Fetch remote repository...
+[=                                      ] 4% Fetch remote repository...
+[=                                      ] 5% Fetch remote repository...
+[==                                     ] 5% Fetch remote repository...
+[==                                     ] 6% Fetch remote repository...
+[==                                     ] 7% Fetch remote repository...
+[==                                     ] 7% Computing updates...
+[===                                    ] 8% Computing updates...
+[===                                    ] 10% Computing updates...
+[===                                    ] 10% Installing Android Emulator
+[===                                    ] 10% Downloading emulator-linux_x64-169
+[====                                   ] 10% Downloading emulator-linux_x64-169
+[====                                   ] 11% Downloading emulator-linux_x64-169
+[====                                   ] 12% Downloading emulator-linux_x64-169
+[=====                                  ] 13% Downloading emulator-linux_x64-169
+[=====                                  ] 14% Downloading emulator-linux_x64-169
+[=====                                  ] 15% Downloading emulator-linux_x64-169
+[======                                 ] 15% Downloading emulator-linux_x64-169
+[======                                 ] 16% Downloading emulator-linux_x64-169
+[======                                 ] 17% Downloading emulator-linux_x64-169
+[=======                                ] 18% Downloading emulator-linux_x64-169
+[=======                                ] 19% Downloading emulator-linux_x64-169
+[=======                                ] 20% Downloading emulator-linux_x64-169
+[========                               ] 20% Downloading emulator-linux_x64-169
+[========                               ] 21% Downloading emulator-linux_x64-169
+[========                               ] 21% Unzipping...
+[========                               ] 21% Unzipping... emulator/
+[========                               ] 21% Unzipping... emulator/resources/
+[========                               ] 21% Unzipping... emulator/qsn
+[========                               ] 21% Unzipping... emulator/emulator
+[========                               ] 21% Unzipping... emulator/netsimd
+[========                               ] 22% Unzipping... emulator/netsimd
+[========                               ] 22% Unzipping... emulator/bin64/
+[========                               ] 22% Unzipping... emulator/qemu/
+[========                               ] 22% Unzipping... emulator/NOTICE.txt
+[========                               ] 22% Unzipping... emulator/crashpad_han
+[========                               ] 22% Unzipping... emulator/source.prope
+[========                               ] 22% Unzipping... emulator/nimble_bridg
+[========                               ] 22% Unzipping... emulator/LICENSE
+[========                               ] 22% Unzipping... emulator/lib/
+[========                               ] 22% Unzipping... emulator/qemu-img
+[========                               ] 22% Unzipping... emulator/include/
+[========                               ] 22% Unzipping... emulator/NOTICE.csv
+[========                               ] 22% Unzipping... emulator/lib64/
+[========                               ] 22% Unzipping... emulator/emulator-che
+[========                               ] 22% Unzipping... emulator/crashreport
+[========                               ] 22% Unzipping... emulator/mksdcard
+[========                               ] 22% Unzipping... emulator/resources/To
+[========                               ] 22% Unzipping... emulator/resources/de
+[========                               ] 22% Unzipping... emulator/resources/To
+[========                               ] 22% Unzipping... emulator/resources/de
+[========                               ] 22% Unzipping... emulator/resources/To
+[========                               ] 22% Unzipping... emulator/resources/ma
+[========                               ] 22% Unzipping... emulator/resources/de
+[========                               ] 22% Unzipping... emulator/resources/sk
+[========                               ] 22% Unzipping... emulator/resources/de
+[========                               ] 22% Unzipping... emulator/resources/ma
+[========                               ] 22% Unzipping... emulator/resources/po
+[========                               ] 22% Unzipping... emulator/resources/ma
+[=========                              ] 23% Unzipping... emulator/resources/ma
+[=========                              ] 23% Unzipping... emulator/resources/sk
+[=========                              ] 23% Unzipping... emulator/resources/ma
+[=========                              ] 23% Unzipping... emulator/bin64/e2fsck
+[=========                              ] 23% Unzipping... emulator/bin64/fsck.e
+[=========                              ] 23% Unzipping... emulator/bin64/tune2f
+[=========                              ] 23% Unzipping... emulator/bin64/resize
+[=========                              ] 23% Unzipping... emulator/bin64/mkfs.e
+[=========                              ] 23% Unzipping... emulator/qemu/linux-x
+[=========                              ] 24% Unzipping... emulator/qemu/linux-x
+[=========                              ] 25% Unzipping... emulator/qemu/linux-x
+[==========                             ] 25% Unzipping... emulator/qemu/linux-x
+[==========                             ] 26% Unzipping... emulator/qemu/linux-x
+[==========                             ] 26% Unzipping... emulator/lib/emulator
+[==========                             ] 26% Unzipping... emulator/lib/rtc_serv
+[==========                             ] 26% Unzipping... emulator/lib/advanced
+[==========                             ] 26% Unzipping... emulator/lib/cmake/
+[==========                             ] 26% Unzipping... emulator/lib/emulator
+[==========                             ] 26% Unzipping... emulator/lib/control_
+[==========                             ] 26% Unzipping... emulator/lib/emulated
+[==========                             ] 26% Unzipping... emulator/lib/rtc_serv
+[==========                             ] 26% Unzipping... emulator/lib/emu-orig
+[==========                             ] 26% Unzipping... emulator/lib/hardware
+[==========                             ] 26% Unzipping... emulator/lib/pkgconfi
+[==========                             ] 26% Unzipping... emulator/lib/pc-bios/
+[==========                             ] 26% Unzipping... emulator/lib/snapshot
+[==========                             ] 26% Unzipping... emulator/lib/adb_serv
+[==========                             ] 26% Unzipping... emulator/lib/hostapd.
+[==========                             ] 26% Unzipping... emulator/lib/grpc_end
+[==========                             ] 26% Unzipping... emulator/lib/ca-bundl
+[==========                             ] 26% Unzipping... emulator/lib/ui_contr
+[==========                             ] 26% Unzipping... emulator/lib/snapshot
+[==========                             ] 26% Unzipping... emulator/lib/ice_conf
+[==========                             ] 26% Unzipping... emulator/lib/libflatb
+[==========                             ] 26% Unzipping... emulator/lib/emulator
+[==========                             ] 26% Unzipping... emulator/lib/waterfal
+[==========                             ] 26% Unzipping... emulator/lib/emulated
+[==========                             ] 26% Unzipping... emulator/lib/cmake/fl
+[==========                             ] 26% Unzipping... emulator/lib/pkgconfi
+[==========                             ] 26% Unzipping... emulator/lib/pc-bios/
+[==========                             ] 26% Unzipping... emulator/include/flat
+[==========                             ] 26% Unzipping... emulator/lib64/libgli
+[==========                             ] 26% Unzipping... emulator/lib64/libpro
+[==========                             ] 26% Unzipping... emulator/lib64/qt/
+[==========                             ] 26% Unzipping... emulator/lib64/liband
+[==========                             ] 26% Unzipping... emulator/lib64/libgfx
+[==========                             ] 26% Unzipping... emulator/lib64/gles_l
+[==========                             ] 26% Unzipping... emulator/lib64/liband
+[==========                             ] 26% Unzipping... emulator/lib64/vulkan
+[==========                             ] 26% Unzipping... emulator/lib64/gles_s
+[==========                             ] 26% Unzipping... emulator/lib64/libemu
+[==========                             ] 26% Unzipping... emulator/lib64/libpro
+[==========                             ] 26% Unzipping... emulator/lib64/liband
+[==========                             ] 26% Unzipping... emulator/lib64/libtcm
+[==========                             ] 26% Unzipping... emulator/lib64/libima
+[==========                             ] 26% Unzipping... emulator/lib64/libc++
+[==========                             ] 26% Unzipping... emulator/lib64/liband
+[==========                             ] 26% Unzipping... emulator/lib64/libabs
+[==========                             ] 26% Unzipping... emulator/lib64/gles_a
+[==========                             ] 26% Unzipping... emulator/lib64/libsha
+[==========                             ] 26% Unzipping... emulator/lib64/libc++
+[==========                             ] 26% Unzipping... emulator/lib64/qt/res
+[==========                             ] 26% Unzipping... emulator/lib64/qt/lib
+[==========                             ] 26% Unzipping... emulator/lib64/qt/tra
+[==========                             ] 26% Unzipping... emulator/lib64/qt/plu
+[==========                             ] 26% Unzipping... emulator/lib64/qt/res
+[==========                             ] 27% Unzipping... emulator/lib64/qt/res
+[==========                             ] 27% Unzipping... emulator/lib64/qt/lib
+[===========                            ] 28% Unzipping... emulator/lib64/qt/lib
+[===========                            ] 29% Unzipping... emulator/lib64/qt/lib
+[===========                            ] 30% Unzipping... emulator/lib64/qt/lib
+[============                           ] 30% Unzipping... emulator/lib64/qt/lib
+[============                           ] 30% Unzipping... emulator/lib64/qt/tra
+[============                           ] 30% Unzipping... emulator/lib64/qt/plu
+[============                           ] 30% Unzipping... emulator/lib64/gles_l
+[============                           ] 31% Unzipping... emulator/lib64/gles_l
+[============                           ] 31% Unzipping... emulator/lib64/vulkan
+[============                           ] 32% Unzipping... emulator/lib64/vulkan
+[============                           ] 32% Unzipping... emulator/lib64/gles_s
+[============                           ] 32% Unzipping... emulator/lib64/gles_a
+[=============                          ] 33% Unzipping... emulator/lib64/gles_a
+[=====================                  ] 55% Unzipping... emulator/lib64/gles_a
+[=====================                  ] 55% Installing Google APIs Intel x86_6
+[=====================                  ] 55% Downloading x86_64-35_r09.zip... e
+[======================                 ] 55% Downloading x86_64-35_r09.zip... e
+[======================                 ] 56% Downloading x86_64-35_r09.zip... e
+[======================                 ] 57% Downloading x86_64-35_r09.zip... e
+[=======================                ] 58% Downloading x86_64-35_r09.zip... e
+[=======================                ] 59% Downloading x86_64-35_r09.zip... e
+[=======================                ] 60% Downloading x86_64-35_r09.zip... e
+[========================               ] 60% Downloading x86_64-35_r09.zip... e
+[========================               ] 61% Downloading x86_64-35_r09.zip... e
+[==========================             ] 66% Downloading x86_64-35_r09.zip... e
+[==========================             ] 66% Unzipping... emulator/lib64/gles_a
+
+Warning: An error occurred while preparing SDK package Android Emulator: No space left on device.
+Warning: An error occurred while preparing SDK package Google APIs Intel x86_64 Atom System Image: Error on ZipFile unknown archive.
+[==========================             ] 66% Unzipping... emulator/lib64/gles_a

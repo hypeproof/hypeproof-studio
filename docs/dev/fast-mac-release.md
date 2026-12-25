@@ -48,9 +48,12 @@ checkout. That is how the repack path finds a reusable release.
    `scripts/inject-builtin-extensions.sh` the full path uses (extension, webview,
    vendored Agent SDK, version stamp), runs `scripts/stamp-mac-app.sh`, checks the
    checksums again and compares the shipped extension with the fresh build.
-3. The same steps as the full path: stamp, import certificate, `sign-mac.sh`,
-   `verify-branding.sh` with `REQUIRE_SDK_VENDOR=1`, zip, artifact, live-session freeze,
-   draft upload, acceptance dispatch.
+3. The same steps as the full path: stamp, `verify-branding.sh` with
+   `REQUIRE_SDK_VENDOR=1`, Developer ID signing, notarization, stapling, Gatekeeper,
+   final ZIP and immutable signing receipt, artifact, live-session freeze, draft
+   upload, acceptance dispatch. [Official signing credentials and failure
+   recovery](macos-developer-id.md) are checked before either expensive path;
+   absent credentials no longer fall back to ad-hoc signing.
 
 ### Full
 
@@ -118,6 +121,26 @@ curl -fsSL https://github.com/hypeproof/hypeproof-studio/releases/download/<tag>
 curl -fsSL .../install-mac.sh | bash -s -- --system     # stable: /Applications instead
 curl -fsSL .../install-mac.sh | bash -s -- --layout kit # stable: side-by-side test install
 ```
+
+When the release ships `win32-x64`, the same step adds `update-windows.cmd` (rendered by
+`install-kit.mjs render-windows` from `scripts/release/templates/update-windows.cmd`). It is
+pinned to the tag and to the SHA-256 of the accepted `HypeProof.StudioUserSetup-x64-*.exe`,
+closes Studio and runs the installer with `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+/MERGETASKS=!runcode` (per user, no admin, chats and settings kept). Double-click it, or in
+PowerShell:
+
+```powershell
+irm https://github.com/hypeproof/hypeproof-studio/releases/download/<tag>/update-windows.cmd -OutFile "$env:TEMP\hps-update.cmd"; & "$env:TEMP\hps-update.cmd"
+```
+
+`https://github.com/hypeproof/hypeproof-studio/releases/latest/download/update-windows.cmd`
+always fetches the newest stable release's copy. An rc's copy installs over the main App
+(Windows has no side-by-side install). Before `--draft=false` the publish step runs
+`install-kit.mjs check --platforms <release platforms>`: a missing `install-mac.sh` /
+`update-windows.cmd` asset or notes section stops publication. `notify-release-published.yml`
+puts both commands at the top of the Discord announcement (`install-kit.mjs announce`).
+Test seams: `HPS_INSTALL_ASSET_DIR` (local exe), `HPS_INSTALL_DRY_RUN=1` (verify only),
+`HPS_NO_PAUSE=1` (no final pause in the .cmd).
 
 Why curl: the zip is ad-hoc signed and not notarized. A browser download gets
 `com.apple.quarantine` and Gatekeeper refuses the app; curl adds no quarantine flag.
@@ -209,3 +232,39 @@ without Windows acceptance. Add `win32-x64` to the config before cutting instead
   `install.sh` and `seed-sdk-binary.sh` to every release.
 - A Windows kit needs the installer plus `install.ps1` and `seed-sdk-binary.ps1` on the
   same release, so the Lab kit falls back to the newest release that has all three.
+
+## Pinned Chalk extension (C-4)
+
+The Chalk instructor extension is in the app only while its pin says so (`ship`). The pin is
+`config/chalk-release.json`. It names the `hypeproof/hypeproof-chalk` release, the asset,
+its size and its sha256 (the release's own `SHA256SUMS`).
+
+- With `ship` `false`, the build downloads nothing, needs no token,
+  and removes any Chalk folder a reused base or release zip carries. `scripts/fetch-chalk-release.mjs --print-ship`
+  prints the state from the manifest alone.
+- With `true`, `scripts/install-chalk-extension.sh` fetches the asset with
+  a per-run org App token (`build-mac.yml` step "Chalk release read token", Contents: read on
+  `hypeproof/hypeproof-chalk` only; `private-release-access.yml` checks the same access on every
+  change) through an authenticated `gh release download`, checks the size, the
+  sha256 and the `extension/package.json` version inside the vsix, keeps it in the ignored
+  `.private-chalk-cache/`, and copies its `extension/` folder to
+  `Resources/app/extensions/hypeproof-chalk`. Nothing unverified is installed.
+- The step runs after the base is saved to cache and after both build paths join
+  (`.github/workflows/build-mac.yml`, "Install the pinned Chalk extension"), so the cached base
+  never carries Chalk. The Mac base key (`scripts/mac-base-key.sh`) does not hash the pin or the scripts.
+  A pin change therefore costs no full build.
+- `verify-branding.sh` check 8c (`scripts/check-chalk-release-installed.sh`) fails when a
+  copy is present with `ship=false`, or when the installed tree differs from the verified vsix.
+- Windows is not wired in this change. The Windows build still has no Chalk.
+
+**Order for a Chalk release that ships:** the `chalk-vX.Y.Z` release exists in
+`hypeproof/hypeproof-chalk` → the pin PR (`ship: true`, the new sha256 and size) merges → the
+Studio rc tag is cut on a commit that contains the pin. The pin is read at the release's own
+commit, so a pin PR merged after the tag does not reach that rc.
+
+**Cost (estimate, not measured):** one download of the vsix per Mac build, about 0.34 MB
+(the release asset is 344,149 bytes). One authenticated API call. No model call. The step adds
+seconds to the repack path and nothing to the full path's build time. The CI minutes depend on
+whether the studio repository is public; this is an estimate to confirm.
+
+**Turn it off:** a PR that sets `ship` back to `false`. The next build removes the folder.

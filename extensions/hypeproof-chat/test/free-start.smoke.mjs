@@ -180,18 +180,18 @@ const noTrialWord = (s, what) => assert.ok(typeof s === 'string' && !s.includes(
   assert.equal(purchase.freeDailyCapReached(freeSpent), false);
   noTrialWord(purchase.FREE_DAILY_CAP_NOTICE, 'daily cap notice');
   // Notices: free seat gets free copy; code trial keeps its sentence byte for byte.
-  assert.equal(purchase.trialEndNotice('exhausted', false, true), '무료로 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.');
-  assert.equal(purchase.trialEndNotice('expired', true, true), "무료 사용 시간이 끝났어요. 만든 파일과 대화는 그대로 있어요. 계속하려면 시작 화면의 '이용권으로 시작하기'에서 이용권을 고를 수 있어요.");
-  assert.equal(purchase.trialEndNotice('exhausted', false), '체험에서 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.');
-  assert.equal(purchase.withTrialPassPointer(purchase.FREE_EXPIRED_FRIENDLY, true), "무료 사용 시간이 끝났어요. 만든 파일과 대화는 그대로 있어요. 계속하려면 '이용권으로 시작하기'에서 이용권을 고를 수 있어요.");
-  assert.equal(purchase.withTrialPassPointer(purchase.FREE_EXPIRED_FRIENDLY, false), purchase.FREE_EXPIRED_FRIENDLY);
+  assert.equal(purchase.trialEndNotice('exhausted', true), '무료로 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.');
+  // 2026-11-13: no pass pointer (no pass is sold, no purchase view).
+  assert.equal(purchase.trialEndNotice('expired', true), '무료 사용 시간이 끝났어요. 만든 파일과 대화는 그대로 있어요.');
+  assert.equal(purchase.trialEndNotice('exhausted'), '체험에서 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.');
+  assert.equal(purchase.withTrialPassPointer, undefined);
   // Error banner.
   const b = banner.errorBannerPresentation;
   assert.deepEqual({ ...b(purchase.FREE_EXHAUSTED_FRIENDLY) }, { icon: '⏳', title: '무료 사용량을 모두 썼어요' });
   assert.deepEqual({ ...b(purchase.FREE_EXPIRED_FRIENDLY) }, { icon: '⏳', title: '무료 사용 시간이 끝났어요' });
   assert.deepEqual({ ...b(purchase.FREE_DAILY_CAP_NOTICE) }, { icon: '🌙', title: '오늘 무료 사용량이 모두 소진됐어요', tone: 'notice' }, 'positive: the cap notice is a calm notice, not a lost connection (D4)');
-  for (const m of [purchase.FREE_EXHAUSTED_FRIENDLY, purchase.TRIAL_EXHAUSTED_FRIENDLY, ...unrelated.map((e) => e.message)]) assert.equal(b(m).tone, undefined, `negative: only the daily cap is a notice: ${m}`);
-  assert.deepEqual({ ...b(purchase.TRIAL_EXHAUSTED_FRIENDLY) }, { icon: '⏳', title: '체험이 끝났어요' }, 'negative: code trial banner unchanged');
+  for (const m of [purchase.FREE_EXHAUSTED_FRIENDLY, ...unrelated.map((e) => e.message)]) assert.equal(b(m).tone, undefined, `negative: a free-seat or unrelated message is not a notice: ${m}`);
+  assert.deepEqual({ ...b(purchase.TRIAL_EXHAUSTED_FRIENDLY) }, { icon: '⏳', title: '체험이 끝났어요', tone: 'notice' }, 'positive: an ended code trial is a calm notice (REQ-0015)');
   for (const e of unrelated) assert.notEqual(b(e.message).icon, '⏳', `negative: ${e.message}`);
   assert.equal(b('무료 이미지 생성은 지원하지 않습니다.').title, '문제가 생겼어요');
 }

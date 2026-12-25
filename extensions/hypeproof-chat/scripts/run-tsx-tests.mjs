@@ -40,6 +40,7 @@ const BANNER_POSTED_ARROW =
 //   logLevel: the --log-level value; null means esbuild's default (flag omitted)
 const OVERRIDES = {
   "goal-status": { banner: BANNER_POSTED },
+  "chalk-instructor-tab": { banner: BANNER_POSTED },
   "keyboard-navigation": { banner: BANNER_STATE },
   "task-archive-ui": { banner: BANNER_POSTED },
   "lesson-capability-entry": { banner: BANNER_POSTED_ARROW },
@@ -58,6 +59,7 @@ const OVERRIDES = {
   "ask-about-file": { banner: BANNER_POSTED_ARROW },
   "artifact-info": { banner: BANNER_POSTED_ARROW },
   "activity-materials": { banner: BANNER_POSTED_ARROW },
+  "coach-layout-compact": { banner: BANNER_POSTED_ARROW },
   "activity-home": { banner: BANNER_POSTED_STATE },
   "attachment-failure-ui": { banner: BANNER_POSTED_ARROW },
   "trial-end-card-dismiss": { banner: BANNER_POSTED },
@@ -67,6 +69,18 @@ const OVERRIDES = {
   "turn-idle-progress-app": { banner: BANNER_POSTED },
   "shell-processes-app": { banner: BANNER_POSTED },
   "checkpoint": { banner: BANNER_POSTED },
+  "memory-write-line": { banner: BANNER_POSTED },
+  "voice-ui": { banner: BANNER_POSTED_STATE },
+  "dictation-recovery": { banner: BANNER_POSTED_STATE },
+  "read-aloud-voice": { banner: BANNER_POSTED_STATE },
+  "mic-input": { banner: BANNER_POSTED_STATE },
+  "voice-mount": { banner: BANNER_POSTED },
+  "voice-mute": { banner: BANNER_POSTED },
+  "voice-agent-status": { banner: BANNER_POSTED },
+  "voice-mic-explainer": { banner: BANNER_POSTED },
+  "data-deletion-request-flow": { banner: BANNER_POSTED },
+  "voice-autoplay-blocked": { banner: BANNER_POSTED },
+  "lesson-settings-change": { banner: BANNER_POSTED },
 };
 
 // Tests in test/ that this runner must skip, because they have their own build step

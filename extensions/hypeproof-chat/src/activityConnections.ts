@@ -7,10 +7,24 @@ import type { AccountPassBinding } from './accountSession';
 import type { ResolvedProfile } from './protocol';
 import type { ActivitySummary } from './startPageProtocol';
 import { FREE_FOLDER_COUNT, isFreeSeat } from './seatVocabulary';
+import { masDistribution } from './distribution';
 export type { ActivitySummary } from './startPageProtocol';
 
 export class ActivityConnectionError extends Error {}
+/** Someone else holds this folder (another activity, or another window mid-open): the folder is not ours to remove. */
+export class ActivityFolderInUseError extends ActivityConnectionError { readonly folderInUse = true; }
 /** The refusal for a folder another activity holds. The free-start path never shows it (it moves on). */
+/** A lock that cannot name an owner is treated as a write in progress for this long, then as stale. */
+export const LOCK_GRACE_MS = 10_000;
+function lockIsOlderThanGrace(lock:string):boolean {
+  try { return Date.now() - fs.statSync(lock).mtimeMs > LOCK_GRACE_MS; } catch { return false; }
+}
+/** REQ-STUDIO-CLASS-SHARED-COMPUTER — the learner's own class folder was renamed, moved or deleted. */
+export const folderLostMessage = (folder: string) => `작업 폴더(${path.basename(folder)})를 찾을 수 없어요. 이름을 바꾸거나 옮겼다면 ‘다른 작업 폴더 선택’을 눌러 그 폴더를 골라 주세요.`;
+/** Another window took the folder between the card and the start: the card now names the next one. */
+/** A saved class seat that was left with 연결 해제, also in another window: only its code brings it back. */
+export const SEAT_LEFT_MESSAGE = '이 활동은 연결이 해제됐어요. 참여 코드를 다시 입력해 주세요.';
+export const folderMovedOnMessage = (folder: string) => `다른 창에서 그 폴더를 먼저 쓰기 시작했어요. 작업 폴더를 ${path.basename(folder)}(으)로 바꿨어요. 한 번 더 눌러 주세요.`;
 export const FOLDER_TAKEN_MESSAGE = '이 폴더는 다른 활동에 연결돼 있습니다. 다른 작업 폴더를 선택해 주세요.';
 /**
  * #3213 — the work folder could not be created: its path is taken by a link whose target is gone
@@ -34,6 +48,8 @@ const DISCONNECTED_REF = 'hps.activity.disconnectedRef';
 export interface ActivityRecord extends ActivitySummary {
   version: 1; service: string; serverId: string;
   token: string; savedAt: number; accountPass?: AccountPassBinding;
+  /** A class seat that was left with 연결 해제: kept for its folder, not listed. */
+  left?: true;
 }
 const digest = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 export function activityService(url: string): string {
@@ -69,6 +85,8 @@ function isHome(p: Pick<ResolvedProfile, 'workspace_root'>, root: string): boole
   if (!home) return false;
   try { return canonicalLoose(home) === canonicalLoose(root); } catch { return false; }
 }
+/** What the system itself puts into a folder: a folder with only these is empty. Any other hidden file is somebody's. */
+const OS_FILES: ReadonlySet<string> = new Set(['.DS_Store', '.localized', 'Thumbs.db', 'desktop.ini']);
 /** The free seat's home and its numbered siblings (`~/HypeProofTrial-2`, `-3`, …): where a free seat may work. */
 export function freeFolderCandidates(p: Pick<ResolvedProfile, 'workspace_root'>): string[] {
   const home = expandHome(p);
@@ -106,9 +124,14 @@ export const bindingOwnerKey = (bound: { id?: unknown; ref?: unknown }) => JSON.
  *
  * A folder held by a class, a lesson or a pass stays held. Files are never moved or deleted; the
  * earlier activity keeps its saved record and, selected later, reports the folder as taken.
+ *
+ * REQ-STUDIO-MAS-FREE-START — the store build has no free folder of its own: the person picks one in
+ * the open panel. Picked again after a reinstall (a new install id, so another activity), a folder an
+ * earlier free seat holds is taken over there too. Any other holder keeps it.
  */
 export function freeTakesOver(p: Parameters<typeof isFreeSeat>[0] & Pick<ResolvedProfile, 'workspace_root'>, root: string, bound: { free?: unknown } | undefined, owner?: FolderOwner): boolean {
-  if (!isFreeSeat(p) || !isFreeFolder(p, root)) return false;
+  if (!isFreeSeat(p)) return false;
+  if (!isFreeFolder(p, root)) return masDistribution() && (bound?.free === true || owner === 'free');
   return bound?.free === true || owner === 'free' || owner === 'trial' || owner === 'unknown';
 }
 const contexts = new WeakMap<vscode.ExtensionContext, ActivityConnections>();
@@ -181,15 +204,28 @@ export class ActivityConnections {
       if (!ref.startsWith(PREFIX)) continue;
       const r = await this.read(ref);
       if (r?.service !== activityService(this.service())) continue;
+      // #4048 — a same-window rehearsal's folder is not a saved activity of the instructor.
+      if (this.inRehearsalSeat(r.workspace)) continue;
       if (!found.has(r.id) || found.get(r.id)!.savedAt < r.savedAt) found.set(r.id, r);
     }
-    return [...found.values()].map(({ref,id,name,kind,pass,free,lesson,workspace}) => ({ref,id,name,kind,...(pass?{pass:true}:{}),...(free&&!pass?{free:true}:{}),...(lesson?{lesson:true}:{}),workspace}));
+    return [...found.values()].filter(r => !r.left).map(({ref,id,name,kind,pass,free,lesson,workspace}) => ({ref,id,name,kind,...(pass?{pass:true}:{}),...(free&&!pass?{free:true}:{}),...(lesson?{lesson:true}:{}),workspace}));
   }
   async candidate(ref: string): Promise<ActivityRecord> {
     const r = await this.read(ref);
     if (!r || r.service !== activityService(this.service())) throw new ActivityConnectionError('현재 서버의 저장된 활동이 아닙니다.');
+    if (r.left) throw new ActivityConnectionError(SEAT_LEFT_MESSAGE);
     if (r.accountPass) { const token = await this.accountToken?.(r.accountPass); if (!token) throw new ActivityConnectionError('Google로 다시 로그인해 주세요.'); return { ...r, token }; }
     return r;
+  }
+  /** The card of a saved activity can be older than a 연결 해제 in another window: asked again before the start. */
+  async refuseIfLeft(ref: string): Promise<void> {
+    if ((await this.read(ref))?.left) throw new ActivityConnectionError(SEAT_LEFT_MESSAGE);
+  }
+  /** The class seat of the open folder was left, but the folder is still open (unsaved work, or closing it failed). */
+  async leftFolderOpen(): Promise<boolean> {
+    const root = this.root();
+    if (!root || this.active) return false;
+    try { return (await this.forWorkspace(root))?.left === true; } catch { return false; }
   }
   async token(): Promise<string | undefined> {
     if (!this.matchesService || !this.active) return;
@@ -226,11 +262,20 @@ export class ActivityConnections {
     if (bound.id === id) return;
     // The earlier activity keeps its saved record; selecting it later reports this folder as taken.
     if (typeof takeover === 'function' ? takeover(bound) : takeover) { fs.writeFileSync(file, fresh, {mode:0o600}); return; }
-    throw new ActivityConnectionError(FOLDER_TAKEN_MESSAGE);
+    throw new ActivityFolderInUseError(FOLDER_TAKEN_MESSAGE);
   }
   /** The binding files that may hold this folder, under the current and the pre-canonicalRoot spelling. */
   private bindingFiles(root: string): string[] {
     return [this.bindingPath(root), this.legacyBindingPath(root)].filter((f): f is string => !!f && fs.existsSync(f));
+  }
+  /**
+   * True when any activity (including the current one) has a binding record for `root`, whether or
+   * not the folder still exists on disk. "Start new" uses it to skip names whose record would make
+   * claim() refuse the folder. Never throws: if the records cannot be inspected we answer true so the
+   * caller moves on to the next name instead of landing on a possibly taken folder.
+   */
+  hasBinding(root: string): boolean {
+    try { return this.bindingFiles(root).length > 0; } catch { return true; }
   }
   /**
    * Resolve who holds `root` (see FolderOwner) before the synchronous `prepare()` and the claim
@@ -290,6 +335,47 @@ export class ActivityConnections {
     }
     return undefined;
   }
+  /**
+   * REQ-STUDIO-CLASS-SHARED-COMPUTER — two learners, one computer account. The folder for a class code:
+   * the one this activity already has, else, when another activity holds the class's own folder, the
+   * first numbered sibling (`<home>-2`, …) that is new or empty and nobody's. Nothing is taken over,
+   * moved or deleted. A folder of this activity that is gone (renamed, moved) is still the answer:
+   * `folderLost` then stops the start, instead of an empty folder in the place of the learner's work.
+   * Undefined: the class's own folder, or not a class seat.
+   */
+  async classWorkspace(p: ResolvedProfile): Promise<string | undefined> {
+    const id = this.classId(p);
+    if (!id) return undefined;
+    const holders = (folder: string): unknown[] => this.bindingFiles(folder).map(f => JSON.parse(fs.readFileSync(f, 'utf8')).id);
+    const mine = (folder: string) => { try { const held = holders(folder); return !!held.length && held.every(h => h === id); } catch { return false; } };
+    const [home, ...siblings] = freeFolderCandidates(p);
+    try { if (!home || !(holders(home).some(h => h !== id) || this.folderLost(p, home))) return undefined; } catch { return undefined; }
+    const saved: ActivityRecord[] = [];
+    for (const ref of await this.raw.secrets.keys()) {
+      try { const r = await this.read(ref); if (r?.id === id && mine(r.workspace)) saved.push(r); } catch { /* an unreadable record names no folder */ }
+    }
+    const own = [...saved.sort((a, b) => b.savedAt - a.savedAt).map(r => r.workspace), ...siblings.filter(mine)];
+    const known = own.find(f => fs.existsSync(f)) ?? own[0];
+    if (known) return known;
+    for (const folder of siblings) {
+      if (danglingLink(folder)) continue;
+      try {
+        if (!holders(folder).length && (!fs.existsSync(folder) || (fs.statSync(folder).isDirectory() && fs.readdirSync(folder).every(n => OS_FILES.has(n))))) return folder;
+      } catch { /* an unreadable candidate is skipped, never fatal */ }
+    }
+    return undefined;
+  }
+  /** The binding id of a class seat, else undefined. The store build has no folder of its own to number. */
+  private classId(p: ResolvedProfile): string | undefined {
+    if (masDistribution() || p.activity_kind !== 'classroom' || p.pass || !/^[a-f0-9]{64}$/.test(p.activity_id ?? '')) return undefined;
+    return digest(JSON.stringify([activityService(this.service()), p.activity_id]));
+  }
+  /** True when this class activity worked in `folder` and the folder is no longer there. */
+  folderLost(p: ResolvedProfile, folder: string): boolean {
+    const id = this.classId(p);
+    if (!id || fs.existsSync(folder) || danglingLink(folder)) return false;
+    try { return this.bindingFiles(folder).some(f => JSON.parse(fs.readFileSync(f, 'utf8')).id === id); } catch { return false; }
+  }
   prepare(root:string,p:ResolvedProfile,prepare:()=>void,owners?:FolderOwners):void {
     if (!/^[a-f0-9]{64}$/.test(p.activity_id ?? '')) throw new ActivityConnectionError('활동 정보를 다시 확인해 주세요.');
     if (danglingLink(root)) throw new ActivityConnectionError(folderUnavailableMessage(root));
@@ -306,7 +392,7 @@ export class ActivityConnections {
         return bound.id !== id && !freeTakesOver(p,root,bound,owners?.get(bindingOwnerKey(bound)));
       });
       if (taken && !passTakesOver(p,root)) {
-        throw new ActivityConnectionError(FOLDER_TAKEN_MESSAGE);
+        throw new ActivityFolderInUseError(FOLDER_TAKEN_MESSAGE);
       }
       prepare();
     } finally { release(); }
@@ -370,8 +456,36 @@ export class ActivityConnections {
       } finally { unlock(); }
     };
   }
+  /** #4048 — the folder root where same-window rehearsal folders live (`globalStorage/rehearsal-seat/<id>`). */
+  private rehearsalSeatRoot(): string {
+    const root = path.join(this.raw.globalStorageUri.fsPath, 'rehearsal-seat');
+    try { return canonicalLoose(root); } catch { return root; }
+  }
+  /** #4048 — true for a workspace folder inside the rehearsal seat root. */
+  inRehearsalSeat(workspace: string): boolean {
+    const root = this.rehearsalSeatRoot();
+    return upperDrive(workspace).startsWith(root + path.sep);
+  }
+  /**
+   * #4048 — drop a rehearsal folder's binding: its saved record, its binding file, and this window's pointer when
+   * the window is that folder. Leaves every other folder's binding and record alone.
+   */
+  async dropBindingFor(root: string): Promise<void> {
+    for (const file of this.bindingFiles(root)) {
+      let bound: { ref?: unknown } | undefined;
+      try { bound = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { bound = undefined; }
+      if (bound && typeof bound.ref === 'string' && bound.ref.startsWith(PREFIX)) await this.raw.secrets.delete(bound.ref);
+      fs.unlinkSync(file);
+    }
+    let workspace: string | undefined;
+    try { workspace = canonical(root); } catch { workspace = undefined; }
+    if (this.active && workspace && this.active.workspace === workspace) await this.disconnect();
+  }
   async disconnect(): Promise<void> {
-    if (this.active) await this.raw.workspaceState.update(DISCONNECTED_REF, this.active.ref);
+    const { active } = this;
+    if (active) await this.raw.workspaceState.update(DISCONNECTED_REF, active.ref);
+    // REQ-STUDIO-CLASS-SHARED-COMPUTER — a class seat that was left is not offered to the next learner; its code brings it back.
+    if (active?.kind === 'classroom' && !active.pass && await this.raw.secrets.get(active.ref)) await this.raw.secrets.store(active.ref, JSON.stringify({ ...active, left: true }));
     await this.raw.workspaceState.update(ACTIVE, null);
     this.active = undefined;
   }
@@ -383,10 +497,24 @@ export class ActivityConnections {
     this.claim(root,r.id);
     return this.lock(root);
   }
+  /**
+   * Remove a lock whose content cannot name an owner, only if it is still byte-for-byte what was judged
+   * stale and still older than the grace period (a new owner replacing it in between is never removed).
+   * Serialized with the dead-pid recovery barrier. Deletes the lock file only.
+   */
+  private removeStaleLock(lock:string, recovery:string, raw:string, busy:()=>ActivityFolderInUseError):void {
+    try { fs.mkdirSync(recovery,{mode:0o700}); } catch { throw busy(); }
+    try {
+      let latest: string;
+      try { latest = fs.readFileSync(lock,'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw busy(); }
+      if (latest !== raw || !lockIsOlderThanGrace(lock)) throw busy();
+      fs.unlinkSync(lock);
+    } finally { fs.rmdirSync(recovery); }
+  }
   private lock(root:string):()=>void {
     const lock = this.bindingPath(root) + '.lock';
     const recovery=lock+'.recovery';
-    const busy=()=>new ActivityConnectionError('다른 창에서 이 폴더를 사용 중입니다. 작업이 끝난 뒤 다시 보내 주세요.');
+    const busy=()=>new ActivityFolderInUseError('다른 창에서 이 폴더를 사용 중입니다. 작업이 끝난 뒤 다시 보내 주세요.');
     const nonce = crypto.randomUUID();
     for (let attempt=0;attempt<2;attempt++) {
       if (fs.existsSync(recovery)) throw busy();
@@ -395,9 +523,20 @@ export class ActivityConnections {
         return () => { if (fs.existsSync(lock) && JSON.parse(fs.readFileSync(lock,'utf8')).nonce === nonce) fs.unlinkSync(lock); };
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-        const owner = JSON.parse(fs.readFileSync(lock,'utf8'));
-        if (!Number.isInteger(owner.pid) || owner.pid < 1) throw new ActivityConnectionError('작업 폴더 잠금 정보를 확인할 수 없습니다.');
-        try { process.kill(owner.pid,0); }
+        // A lock another window is still writing (or one we cannot read) is someone else's: in use, not a generic failure.
+        // Once it is older than the grace period nobody is still writing it: an empty, corrupt or pid-less
+        // lock is stale and is cleaned like a dead-pid lock (only the lock file, never the learner's folder).
+        let raw: string;
+        try { raw = fs.readFileSync(lock,'utf8'); } catch { throw busy(); }
+        let owner: { pid?: unknown; nonce?: unknown } = {};
+        let readable = true;
+        try { const parsed = JSON.parse(raw); if (parsed && typeof parsed === 'object') owner = parsed; else readable = false; } catch { readable = false; }
+        if (!readable || !Number.isInteger(owner.pid) || (owner.pid as number) < 1) {
+          if (!lockIsOlderThanGrace(lock)) throw busy();
+          this.removeStaleLock(lock, recovery, raw, busy);
+          continue;
+        }
+        try { process.kill(owner.pid as number,0); }
         catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ESRCH') {
             // Serialize dead-owner recovery. Acquirers check this barrier both
@@ -405,17 +544,17 @@ export class ActivityConnections {
             try { fs.mkdirSync(recovery,{mode:0o700}); } catch { throw busy(); }
             try {
               if (fs.existsSync(lock)) {
-                const latest=JSON.parse(fs.readFileSync(lock,'utf8'));
+                let latest: { nonce?: unknown }; try { latest=JSON.parse(fs.readFileSync(lock,'utf8')); } catch { throw busy(); }
                 if (latest.nonce===owner.nonce) fs.unlinkSync(lock);
               }
             } finally { fs.rmdirSync(recovery); }
             continue;
           }
         }
-        throw new ActivityConnectionError('다른 창에서 이 폴더를 사용 중입니다. 작업이 끝난 뒤 다시 보내 주세요.');
+        throw busy();
       }
     }
-    throw new ActivityConnectionError('작업 폴더 잠금을 얻지 못했습니다. 다시 시도해 주세요.');
+    throw new ActivityFolderInUseError('작업 폴더 잠금을 얻지 못했습니다. 다시 시도해 주세요.');
   }
   wrap(): vscode.ExtensionContext {
     const original = this.raw.secrets;

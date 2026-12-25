@@ -37,10 +37,8 @@ const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/u;
 const UNSAFE_PATH = /[\\:]/;
 
 // --- credential shapes ----------------------------------------------------------------------------
-// Owner decision (fix 2): scan broadly and fail closed. Every file is searched, binaries included, and a
-// match leaves the whole file out (listed in the notice). False positives are accepted; they are listed,
-// never dropped silently. Raw shapes are replaced whole in the transcript.
-const RAW_CREDENTIALS: readonly RegExp[] = [
+/** Keys of known services and private key blocks: known by their own form, whatever the text around them says. */
+const SERVICE_KEYS: readonly RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
   /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
   /\bsk-(?:proj-|svcacct-|admin-|live-|test-)?(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{16,}/g,
@@ -51,6 +49,12 @@ const RAW_CREDENTIALS: readonly RegExp[] = [
   /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g,
   // Studio's own token shapes (hps_…, hpa_…): a digit is required so identifiers like hps_request_id stay.
   /\bhp[a-z]_(?=[A-Za-z0-9_]*\d)[A-Za-z0-9_]{12,}/g,
+];
+// Owner decision (fix 2): scan broadly and fail closed. Every file is searched, binaries included, and a
+// match leaves the whole file out (listed in the notice). False positives are accepted; they are listed,
+// never dropped silently. Raw shapes are replaced whole in the transcript.
+const RAW_CREDENTIALS: readonly RegExp[] = [
+  ...SERVICE_KEYS,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
   // URL userinfo: scheme://user:password@host.
   /\b[A-Za-z][A-Za-z0-9+.-]{1,20}:\/\/[^\s/:@"'<>]+:[^\s/@"'<>]+@/g,
@@ -101,7 +105,7 @@ function keyValueHits(text: string): Array<[number, number]> {
 
 export type SkipReason = 'credential' | 'secret_name' | 'too_large' | 'symlink' | 'hardlink' | 'special' | 'unsafe_name' | 'unsafe_path' | 'unreadable';
 export interface WorkExportFile { name: string; bytes: Buffer; mtime: Date }
-export interface WorkExportCollection { files: WorkExportFile[]; skipped: { path: string; reason: SkipReason }[]; skippedDirs: string[] }
+export interface WorkExportCollection { files: WorkExportFile[]; skipped: { path: string; reason: SkipReason; isDirectory?: boolean }[]; skippedDirs: string[] }
 export interface TranscriptMessage { role: string; content: string; createdAt?: number }
 export interface TranscriptTask { title: string; messages: readonly TranscriptMessage[] }
 export class WorkExportTooLarge extends Error { constructor() { super('work_export_too_large'); } }
@@ -210,6 +214,19 @@ export function carriesCredential(bytes: Buffer, secrets: readonly string[]): bo
   return textViews(bytes).some(view => viewHasKnown(view, known) || matchesShape(view));
 }
 
+/**
+ * True when the bytes carry a known secret or a key by its own form; a name like `const KEY = 'my-game'` is none.
+ * For the page a learner takes home as one file (pageFile.ts): there the wide rule above would keep back every third
+ * game that saves its score. The export of the whole folder keeps the wide rule.
+ */
+export function carriesServiceKey(bytes: Buffer, secrets: readonly string[]): boolean {
+  if (secretNeedles(secrets).some(needle => bytes.includes(needle))) return true;
+  const known = knownPatterns(secrets);
+  // `sk-folding-cube-item-2` and `hpx_bar_player_2` are names a page gives itself: joined words without a capital letter.
+  const words = (hit: string) => /^(?:sk-.*-|hp[a-z]_.*_)/.test(hit) && !/[A-Z]/.test(hit);
+  return textViews(bytes).some(view => viewHasKnown(view, known) || SERVICE_KEYS.some(re => (view.match(re) ?? []).some(hit => !words(hit))));
+}
+
 /** A file or folder name that carries a known secret or a credential shape. */
 export function nameCarriesCredential(name: string, secrets: readonly string[]): boolean {
   return carriesCredential(Buffer.from(name, 'utf8'), secrets);
@@ -301,10 +318,14 @@ export async function collectWorkFolder(root: string, secrets: readonly string[]
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
-      if (UNSAFE_NAME.test(entry.name)) { skipped.push({ path: rel, reason: 'unsafe_name' }); continue; }
       // A name that carries a secret is left out (a folder with everything in it) and listed without the name.
-      if (nameCarriesCredential(entry.name, secrets)) { skipped.push({ path: rel, reason: 'secret_name' }); continue; }
-      if (UNSAFE_PATH.test(entry.name)) { skipped.push({ path: rel, reason: 'unsafe_path' }); continue; }
+      const nameReason = UNSAFE_NAME.test(entry.name) ? 'unsafe_name'
+        : nameCarriesCredential(entry.name, secrets) ? 'secret_name'
+        : UNSAFE_PATH.test(entry.name) ? 'unsafe_path' : undefined;
+      if (nameReason) {
+        skipped.push({ path: rel, reason: nameReason, isDirectory: entry.isDirectory() });
+        continue;
+      }
       const full = path.join(base, rel);
       let stat: fs.Stats;
       try { stat = await fs.promises.lstat(full); } catch { skipped.push({ path: rel, reason: 'unreadable' }); continue; }
@@ -357,7 +378,7 @@ function chatOnly(task: TranscriptTask, secrets: readonly string[]) {
     messages: task.messages.filter(m => m.role === 'user' || m.role === 'assistant').map(m => ({
       role: m.role as 'user' | 'assistant',
       content: redactCredentials(String(m.content ?? ''), secrets),
-      ...(typeof m.createdAt === 'number' && Number.isFinite(m.createdAt) ? { createdAt: new Date(m.createdAt).toISOString() } : {}),
+      ...(typeof m.createdAt === 'number' && Number.isFinite(new Date(m.createdAt).getTime()) ? { createdAt: new Date(m.createdAt).toISOString() } : {}),
     })),
   };
 }
@@ -490,7 +511,16 @@ export async function writeExclusive(directory: string, name: string, bytes: Buf
   throw new Error('work_export_name_taken');
 }
 
-export interface WorkExportResult { file: string; files: number; tasks: number; skipped: number }
+const HTML_EXTENSION = /\.html?$/i;
+
+export interface WorkExportResult {
+  file: string;
+  files: number;
+  tasks: number;
+  skipped: number;
+  htmlIncluded: number;
+  htmlSkipped: number;
+}
 
 /** Collect, zip and write. `current()` is checked after the slow part, before anything is written. */
 export async function exportWork(input: { root: string; destination: string; secrets: readonly string[]; tasks: readonly TranscriptTask[];
@@ -508,5 +538,12 @@ export async function exportWork(input: { root: string; destination: string; sec
   if (input.current && !input.current()) return 'stale';
   if (await fs.promises.realpath(input.destination) !== destination) return 'stale';
   const file = await writeExclusive(destination, workExportName(root, now, input.secrets), zip);
-  return { file, files: collection.files.length, tasks: input.tasks.length, skipped: collection.skipped.length };
+  return {
+    file,
+    files: collection.files.length,
+    tasks: input.tasks.length,
+    skipped: collection.skipped.length,
+    htmlIncluded: collection.files.filter(({ name }) => HTML_EXTENSION.test(name)).length,
+    htmlSkipped: collection.skipped.filter(item => !item.isDirectory && HTML_EXTENSION.test(item.path)).length,
+  };
 }

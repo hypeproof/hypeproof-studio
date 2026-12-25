@@ -25,7 +25,7 @@ Intent 열의 표기: `상위 X`는 X가 이 행의 상위 계약이고 이 행�
 
 | ID | 단계 / Intent | 요구사항 및 수용 기준 | 검증 |
 |---|---|---|---|
-| SX-01 | P0 / INT-SX-01 · 상위 AE-01/02 | Mission header: 주차 / 미션 한 문장 / 완료 조건 / 남은 단계가 항상 보인다. 활동이 연결된 작업 화면(현재 `ChatPanel.tsx`의 `hps-activity-header` 위치)에 세션 설계 파일에서 읽은 주차, 미션 한 문장, 완료 조건, 남은 단계 수가 스크롤·탭 전환·코치 응답 중에도 표시된다. 헤더 안에 점수·등급·역량 이름이 없다. 완료 조건은 AE-01대로 학생이 확인·수정하고 수업 공통 조건은 학생 수정으로 지워지지 않는다. 부정: 설계 파일에 미션이 없으면 빈 헤더가 아니라 "미션이 정해지지 않았습니다" 문구를 보이고 과제 흐름(SX-55)을 시작하지 않는다. | SX-T01, SX-T10, SX-T60 |
+| SX-01 | P0 / INT-SX-01 · 상위 AE-01/02 | Mission header: 주차 / 미션 한 문장 / 완료 조건 / 남은 단계가 항상 보인다. 활동이 연결된 작업 화면(현재 `ChatPanel.tsx`의 `hps-activity-header` 위치)에 세션 설계 파일에서 읽은 주차, 미션 한 문장, 완료 조건, 남은 단계 수가 스크롤·탭 전환·코치 응답 중에도 표시된다. 헤더 안에 점수·등급·역량 이름이 없다. 완료 조건은 AE-01대로 학생이 확인·수정하고 수업 공통 조건은 학생 수정으로 지워지지 않는다. 부정: 설계 파일에 미션이 없으면 빈 헤더가 아니라 수업 제목을, 제목도 없으면 "미션이 정해지지 않았습니다" 문구를 보이고 과제 흐름(SX-55)을 시작하지 않는다. | SX-T01, SX-T10, SX-T60 |
 | SX-02 | P0 / INT-SX-01 · 상위 US-03/05/17 · 확장 TUX-SP-03 | 학생 홈은 "오늘의 작업": 상단 한 문장, 중앙 1~3개 action, 지난번 이어서. 코드 확인 뒤 첫 화면(현재 `StartPage.tsx` 연결 카드 이후 도달하는 화면)은 상단에 "3주차 · AI가 만든 걸 내가 확인했나?" 형태의 한 문장, 중앙에 세션 설계 파일의 단계에서 온 1~3개 action(예: 기대 조건 적기 → 직접 시험 → 수정 후 재확인), 우측/하단에 "지난번 이어서"와 현재 프로젝트 상태만 있다. 지난 점수·자산 퍼센트·역량 이름은 없다. 시작 버튼의 권한 재확인과 초안 보존은 TUX-SP-03을 그대로 따른다. 부정: 한 화면에 보이는 action은 **최대 3개**이고, 단계가 더 많으면 현재 단계부터 3개를 보여 준다. 이것은 **화면 규칙이지 설계 파일 검증 규칙이 아니다** — 한 주가 6단계인 것은 정상이고 6주 커리큘럼이 그렇게 만들어져 있다(2026-09-20 결정: 이전 초안의 "4개 이상 파일 거부"는 폐기). 설계 파일이 없으면 "지난번 이어서"만 보이고 진행률 카드로 대체하지 않는다. | SX-T01, SX-T11, SX-T60 |
 | SX-03 | P0 / INT-SX-01/07 · 상위 HC-06 | 변화 기록 진입은 작은 링크이며 미션보다 낮은 시각 우선순위를 가진다. 홈과 작업 화면에서 변화 기록으로 가는 진입은 텍스트 링크 하나이고 `studio-primary` 급 스타일을 쓰지 않는다. 1280 너비에서 미션 헤더와 action보다 아래 또는 작게 배치된다. 링크에 카드, 숫자 미리보기, 배지를 붙이지 않고 링크 문구에 점수·등급이 없다. 부정: "새 인사이트 N개" 같은 카운트 배지가 링크에 붙으면 실패. | SX-T12 |
 | SX-04 | P0 / INT-SX-01 · 확장 TUX-A11Y-01 | 한 화면에 Primary CTA 1개. 홈, 작업 화면, 회고, 변화 기록 각각에서 강조 버튼(`studio-primary` 급, Lime)은 뷰포트 1280과 390 모두에서 하나다. 나머지는 텍스트 버튼이다. 처리 중에는 그 하나가 busy 상태가 되고 두 번째 Primary가 나타나지 않는다. 현재 `StartPage.tsx`의 진입 선택(체험/수업)은 동급 선택이므로 선택지 목록으로 그리고 둘 다 Primary로 그리지 않는다. 부정: 같은 뷰포트에 Lime 버튼이 둘이면 실패. | SX-T01, SX-T13 |
@@ -174,9 +174,20 @@ role `--hp-{text|bg|border|ring}-{role}-{state}` and binds each one in both the 
 and the light (Paper) theme; `tokens.css` is the first import of the webview. The contract is
 in `docs/studio-requirements.md` "Semantic colour roles and token order (CGP-DS-D-001)".
 
+Every webview the extension creates follows the host theme kind (CGP-DS-R-004, REQ-CGP-DS-03):
+`body.vscode-dark`, `vscode-light`, `vscode-high-contrast` and `vscode-high-contrast-light` each
+resolve to their own token set, the panels that draw their own HTML paint the theme's editor
+surface, text stays at least 4.5:1 and high-contrast kinds draw an edge where a shadow is used.
+The branded start screen stays forest. Contract: `docs/studio-requirements.md` "Host theme kinds
+(CGP-DS-R-004)".
+
 Chalk's generated TypeScript transport must exactly equal the canonical CSS, be checked
 before its build, and be injected before page styles through every actual HTML route.
 No network request, account state or live Service dependency is added. Missing document
 roots and a closing style tag in the canonical source fail explicitly. Static accessibility
 probes expand only the new static aliases; browser comparison must also cover inherited
 host fonts and embedded mask images, which textual expansion cannot validate.
+
+## SX-43·45·46 검수 보충안 · 2026-12-21
+
+동일한 결과물에 대해 작업 경과 시간과 실행 횟수만 달라지면 개인의 역량 판정이나 권한이 달라지지 않아야 한다. 코치의 추천과 사용자의 결정은 분리한다. 고객 반응이 없는 경우 배포를 확인했더라도 현장 효과는 미확인으로 남긴다. 선택적 회고를 생략해도 지원과 기존 권한이 유지돼야 한다.

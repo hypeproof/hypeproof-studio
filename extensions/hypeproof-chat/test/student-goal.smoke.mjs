@@ -343,10 +343,17 @@ function makeHost(context, profile, provider = proto) {
     saveGoal: provider.saveGoal,
     draftWrites: Promise.resolve(),
     loadAccess: async () => {},
+    applyPendingFundingSelection: proto.applyPendingFundingSelection,
+    // CGP-SHELL-R-024 — postConfig asks the classroom settings-change line (no globalState here, so it draws none).
+    observeLessonSettings: proto.observeLessonSettings,
+    // #4548 — the instructor-seat decision postConfig calls (extracted method). Harness wiring only; no assertion changed.
+    refreshInstructorSeat: proto.refreshInstructorSeat,
     ensureProfile: async () => profile,
     lastProfileFailure: null,
     refreshCrDirectorContext: async () => {},
     _instructorMode: { reset() {}, handleAutoReadResult() { return null; } },
+    // C-5: postConfig always syncs the Chalk contract (no runtime setting); with no contract host this is a no-op.
+    syncChalkContract: proto.syncChalkContract,
     getCoach: () => ({ name: "코치", personality: "", configured: true }),
     // postConfig asks whether the one-click publish button may show (src/publish/).
     sitePublisher: () => ({ available: () => false }),
@@ -354,6 +361,17 @@ function makeHost(context, profile, provider = proto) {
     postAnnotations: () => {},
     // CGP-KNOW-D-015 — postConfig narrows the preview header's file grant.
     preview: { setAskAboutFileEnabled() {} },
+    // CGP-KNOW-R-029 — postConfig says whether this seat may open a "기록 없이 묻기" task.
+    temporaryTaskAllowed: () => false,
+    // #4052 — postConfig asks whether this seat is a rehearsal seat (the band signal); the real provider always has it.
+    rehearsalSeatBand: async () => false,
+    // CGP-SHELL-R-019 — postConfig asks the 팁 보기 choice of this seat; the real provider creates it on first use (a getter
+    // on the prototype, which this stand-in object does not inherit). Tips on, nothing stored.
+    lessonTips: { forSeat() {}, on: () => true, write: () => undefined, currentSeat: "" },
+    voiceSounds: { forSeat() {}, on: () => false, write: () => undefined, currentSeat: "" },
+    // CGP-SHELL-R-014 — postConfig tells the start page's 팁 보기 row when the seat changes (no listener here). Harness
+    // wiring only; no assertion changed.
+    emitLessonTipsChanged: proto.emitLessonTipsChanged,
     post: async (msg) => { posts.push(msg); return true; },
     handleSend: (...args) => effects.push(["runtime-send", ...args]),
     // Everything a completion, a step move or a record would go through. A goal save must reach none of them.
@@ -401,6 +419,46 @@ async function twoViewsSave(module) {
 }
 
 try {
+  await test("host: a queued text save cannot move to another activity", async () => {
+    const store = new Map();
+    const conn = new ActivityConnections(raw(root, store), () => "https://synthetic.invalid/v1", () => root, async () => profileA);
+    await conn.commit("synthetic-credential", { activity_id: ACT, display_name: "First" }, root);
+    const { host, posts } = makeHost(conn.wrap(), profileA);
+    let release;
+    host.goalWrites = new Promise((resolve) => { release = resolve; });
+    const queued = proto.handleMessage.call(host, {
+      type: "goalSave", activityId: conn.scope, lesson: LESSON_A.sha256,
+      goal: GOAL, criteria: CRITERIA, base: 0, requestId: "queued-old-activity",
+    });
+    const otherFolder = fs.mkdtempSync(path.join(root, "queued-other-"));
+    await conn.commit("synthetic-credential-b", { activity_id: ACT_B, display_name: "Second" }, otherFolder);
+    const before = JSON.stringify([...store]);
+    release();
+    await queued;
+    const answer = goalStates(posts).at(-1);
+    assert.equal(answer.requestId, "queued-old-activity");
+    assert.ok(answer.error, "the old activity save must receive a refusal");
+    assert.equal(answer.saved, undefined);
+    assert.equal(JSON.stringify([...store]), before, "neither activity's goal may change");
+    await proto.handleMessage.call(host, {
+      type: "goalSave", activityId: conn.scope, lesson: LESSON_A.sha256,
+      goal: "Second activity goal", criteria: [], base: 0, requestId: "current-activity",
+    });
+    assert.equal(goalStates(posts).at(-1).view.goal, "Second activity goal");
+    assert.equal(goalStates(posts).at(-1).saved, true);
+    host.goalWrites = new Promise((resolve) => { release = resolve; });
+    const disconnected = proto.handleMessage.call(host, {
+      type: "goalSave", activityId: conn.scope, lesson: LESSON_A.sha256,
+      goal: "Do not save after disconnect", criteria: [], base: 0, requestId: "queued-disconnected",
+    });
+    await conn.disconnect();
+    const afterDisconnect = JSON.stringify([...store]);
+    release();
+    await disconnected;
+    assert.equal(goalStates(posts).at(-1).requestId, "queued-disconnected");
+    assert.ok(goalStates(posts).at(-1).error);
+    assert.equal(JSON.stringify([...store]), afterDisconnect, "disconnect must not create an activity-less goal");
+  });
   await test("host: goal status is learner-only, scoped, persisted and never starts a turn", async () => {
     const store = new Map();
     const context = new ActivityConnections(raw(root, store)).wrap();

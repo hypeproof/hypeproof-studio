@@ -96,6 +96,11 @@ rendered by `scripts/release/install-kit.mjs` in `verify-unified-release.yml` fr
 keep reusing `scripts/seed-sdk-binary.sh` for the SDK seed; never inline seeding. Details:
 `docs/dev/fast-mac-release.md` "Per-release Mac installer and Test Kit".
 
+Windows releases also carry `update-windows.cmd` (template `update-windows.cmd`, pinned to the
+tag and the accepted `HypeProof.StudioUserSetup-x64-*.exe` SHA-256). Notes carry both commands
+between `hps-install-mac:v1` / `hps-install-windows:v1` markers; the publish step runs
+`install-kit.mjs check` and refuses a release whose platforms lack them.
+
 ## Restarting a stuck/failed build
 
 ```bash
@@ -221,7 +226,7 @@ Rules:
 - A bump is a standalone commit: `chore: bump vscodium-base → <short-sha> (<why>)`. Never fold a bump into an unrelated feature commit.
 - Never `git add vscodium-base` reflexively. Stage it only when intentionally bumping.
 - Reproducibility is the point: builds are 1–2 h; a silent pointer move would change everyone's build.
-- Phase 6: `.github/workflows/upstream-sync.yml` automates step 1 — cron merges upstream into the fork, opens a **PR** in this repo bumping the pointer; a human + a green build gate before merge.
+- Phase 6 (not built): automate step 1 — cron merges upstream into the fork, opens a **PR** in this repo bumping the pointer; a human + a green build gate before merge. The placeholder `upstream-sync.yml` was removed on 2026-12-03.
 
 ## CI (Phase 6)
 

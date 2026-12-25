@@ -140,6 +140,9 @@ export function versionCount(items: readonly ChatMessage[], key: string): number
  * every earlier build accepts (no `editOf`, so an older validator reads it as a plain chat); the
  * superseded turns and the group membership live in a sidecar an older build never opens.
  */
+/** Observed thinking-row clocks. Kept off the task file so an older build still reads the conversation. */
+export type ThinkingClocks = NonNullable<NonNullable<ChatMessage["tool"]>["thinking"]>;
+
 export interface StoredVersions {
   /** Superseded turns, in order. Their user lines keep `editOf` (a group root has none). */
   hidden: ChatMessage[];
@@ -147,15 +150,44 @@ export interface StoredVersions {
   groups: Record<string, string>;
   attempts?: Record<string, AttemptMeta>;
   transcript?: ChatMessage[];
+  /** Message id → thinking-row clocks. The task file stores the row without this field. */
+  thinking?: Record<string, ThinkingClocks>;
 }
 export const emptyVersions = (): StoredVersions => ({ hidden: [], groups: {} });
 
+function detachThinking(flat: readonly ChatMessage[]): { messages: readonly ChatMessage[]; thinking?: Record<string, ThinkingClocks> } {
+  const thinking: Record<string, ThinkingClocks> = {};
+  let changed = false;
+  const messages = flat.map(message => {
+    const tool = message.tool;
+    const receipt = tool?.thinking;
+    if (!tool || !receipt) return message;
+    changed = true;
+    thinking[message.id] = receipt;
+    const { thinking: _clock, ...rest } = tool;
+    return { ...message, tool: rest };
+  });
+  return changed ? { messages, thinking } : { messages: flat };
+}
+
+function withThinking(messages: ChatMessage[], thinking?: Record<string, ThinkingClocks>): ChatMessage[] {
+  if (!thinking) return messages;
+  return messages.map(message => {
+    const receipt = thinking[message.id];
+    if (!receipt || !message.tool) return message;
+    return { ...message, tool: { ...message.tool, thinking: receipt } };
+  });
+}
+
 export function splitVersions(flat: readonly ChatMessage[]): { visible: ChatMessage[]; versions: StoredVersions } {
-  if (flat.some(message => message.retryOf)) {
-    const visible = currentVersions(visibleAttempts(flat).items).map(({ retryOf, visibleAttemptId, chosenAttemptId, editOf, ...message }) => message);
-    return { visible, versions: { hidden: [], groups: {}, transcript: [...flat] } };
+  const detached = detachThinking(flat);
+  const source = detached.messages;
+  const clocks = (versions: StoredVersions): StoredVersions => detached.thinking ? { ...versions, thinking: detached.thinking } : versions;
+  if (source.some(message => message.retryOf)) {
+    const visible = currentVersions(visibleAttempts(source).items).map(({ retryOf, visibleAttemptId, chosenAttemptId, editOf, ...message }) => message);
+    return { visible, versions: clocks({ hidden: [], groups: {}, transcript: [...source] }) };
   }
-  const current = currentVersions(flat);
+  const current = currentVersions(source);
   const shown = new Set(current.map((m) => m.id));
   const groups: Record<string, string> = {};
   const attempts: Record<string, AttemptMeta> = {};
@@ -168,12 +200,12 @@ export function splitVersions(flat: readonly ChatMessage[]): { visible: ChatMess
     groups[m.id] = editOf;
     return plain;
   });
-  return { visible, versions: { hidden: flat.filter((m) => !shown.has(m.id)), groups, ...(Object.keys(attempts).length ? { attempts } : {}) } };
+  return { visible, versions: clocks({ hidden: source.filter((m) => !shown.has(m.id)), groups, ...(Object.keys(attempts).length ? { attempts } : {}) }) };
 }
 
 /** Inverse of splitVersions. Hidden lines that are also visible (an interrupted write) are ignored. */
 export function joinVersions(visible: readonly ChatMessage[], versions: StoredVersions = emptyVersions()): ChatMessage[] {
-  if (versions.transcript) return versions.transcript;
+  if (versions.transcript) return withThinking(versions.transcript, versions.thinking);
   const shown = new Set(visible.map((m) => m.id));
   const byRoot = new Map<string, ChatMessage[]>();
   let root: string | null = null;
@@ -191,7 +223,7 @@ export function joinVersions(visible: readonly ChatMessage[], versions: StoredVe
     byRoot.delete(group);
     out.push({ ...m, editOf: group });
   }
-  return out.map(message => ({ ...message, ...versions.attempts?.[message.id] }));
+  return withThinking(out.map(message => ({ ...message, ...versions.attempts?.[message.id] })), versions.thinking);
 }
 
 /**

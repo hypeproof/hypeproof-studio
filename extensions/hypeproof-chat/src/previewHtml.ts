@@ -109,3 +109,82 @@ export function injectInnerCsp(html: string, cspSource: string): string {
   }
   return `<head>${metaTag}</head>${html}`;
 }
+
+/**
+ * CGP-SHELL-R-026 — the preview's link relay. A generated page cannot leave the sandbox (no popups, no top navigation,
+ * no https frames), so a click on an external link inside it is relayed to the host, which shows the confirm dialog.
+ * The relay acts only on a trusted click (`isTrusted`) on an `<a href>` with an absolute http(s) address that is not
+ * the page itself. This is defence in depth only: a page script can post the same message shape to its parent, so the
+ * host is the boundary (every preview link asks, rate-limited to one per 2 s, for every seat).
+ */
+export const PREVIEW_LINK_MESSAGE = "hp:open-link";
+export const PREVIEW_LINK_RELAY = `(function(){document.addEventListener("click",function(e){if(!e.isTrusted||e.defaultPrevented||e.button!==0)return;var t=e.target;var a=t&&t.closest?t.closest("a[href]"):null;if(!a)return;var h=a.href;if(!/^https?:\\/\\//i.test(h))return;e.preventDefault();try{parent.postMessage({type:"${PREVIEW_LINK_MESSAGE}",href:h},"*")}catch(_){}},true)})();`;
+export function injectLinkRelay(html: string): string {
+  return injectFirst(html, `<script>${PREVIEW_LINK_RELAY}</script>`);
+}
+/** Put `tag` first in the document's head, on the same line, so the page's own line numbers stay. */
+export function injectFirst(html: string, tag: string): string {
+  const headOpen = /<head\b[^>]*>/i;
+  if (headOpen.test(html)) return html.replace(headOpen, (m) => `${m}${tag}`);
+  const htmlOpen = /<html\b[^>]*>/i;
+  if (htmlOpen.test(html)) return html.replace(htmlOpen, (m) => `${m}<head>${tag}</head>`);
+  return `<head>${tag}</head>${html}`;
+}
+
+/** A stand-in's script without a line break: the page's own line numbers stay (REQ-STUDIO-PAGE-ERROR names one to the coach). */
+const oneLine = (script: string): string => `<script>${script.replace(/\n/g, " ")}</script>`;
+
+/** What one page keeps in `localStorage`, by key. */
+export type PageEntries = Record<string, string>;
+export const PAGE_STORAGE_MESSAGE = "hp:page-storage";
+/** More than this is not kept for the next drawing; the page itself goes on working. */
+export const PAGE_ENTRIES_MAX_CHARS = 500_000;
+/** What a page reported, or null when it is no plain list of texts or too large. The page is untrusted. */
+export function pageEntries(value: unknown): PageEntries | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const list = Object.entries(value);
+  let size = 0;
+  for (const [k, v] of list) if (typeof v !== "string" || (size += k.length + v.length) > PAGE_ENTRIES_MAX_CHARS) return null;
+  return Object.fromEntries(list);
+}
+
+/**
+ * REQ-STUDIO-PREVIEW-STORAGE: the preview's sandbox has no origin, so reading `localStorage` or `sessionStorage` throws and
+ * the page's script ends there: a page that looks whole and answers no press. The coach may use them (a browser and the live
+ * preview allow it), so the page gets a stand-in here. Nothing of Studio becomes reachable. Where the real one works it is
+ * left alone. `kept` is what the same page had in `localStorage` when it was last drawn; the page reports each change to its
+ * parent, and the host holds it in memory only.
+ */
+export function pageStorageScript(kept: PageEntries = {}): string {
+  return `(function(){var kept=${JSON.stringify(Object.entries(kept)).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029")};["localStorage","sessionStorage"].forEach(function(n){try{void window[n];return}catch(_){}
+var local=n==="localStorage",d=new Map(local?kept:[]),waiting=false,changed=function(){if(!local||waiting)return;waiting=true;setTimeout(function(){waiting=false;parent.postMessage({type:"${PAGE_STORAGE_MESSAGE}",entries:Object.fromEntries(d)},"*")},0)};
+var put=function(k,v){d.set(String(k),String(v));changed()},drop=function(k){if(d.delete(String(k)))changed()};
+var api={getItem:function(k){k=String(k);return d.has(k)?d.get(k):null},setItem:put,removeItem:drop,clear:function(){d.clear();changed()},key:function(i){var k=Array.from(d.keys());return i<k.length?k[i]:null}};
+var s=new Proxy({},{get:function(_,k){return k==="length"?d.size:api[k]||(typeof k==="string"?d.get(k):undefined)},set:function(_,k,v){put(k,v);return true},deleteProperty:function(_,k){drop(k);return true},has:function(_,k){return k==="length"||k in api||d.has(k)},ownKeys:function(){return Array.from(d.keys())},getOwnPropertyDescriptor:function(_,k){return d.has(k)?{value:d.get(k),writable:true,enumerable:true,configurable:true}:undefined}});
+try{Object.defineProperty(window,n,{value:s,configurable:true})}catch(_){}})})();`;
+}
+export function injectPageStorage(html: string, kept?: PageEntries): string {
+  return injectFirst(html, oneLine(pageStorageScript(kept)));
+}
+
+/**
+ * REQ-STUDIO-PREVIEW-FORMS: the preview's sandbox forbids forms (REQ-D3), and a browser then drops a submit before the page
+ * hears of it: `form.addEventListener("submit", …)`, the usual way to write "press the button or Enter", never runs. This
+ * tells the page's own handlers, in the order a browser does (validity first, then a cancelable submit event). Nothing is
+ * ever sent: the sandbox still refuses the submission itself, whatever the page's handler does.
+ */
+export const PREVIEW_FORM_SUBMIT = `(function(){
+var isSubmit=function(e){return e.type==="submit"||e.type==="image"};
+var send=function(f,b){if(!f.isConnected)return;if(!f.noValidate&&!(b&&b.formNoValidate)&&!f.reportValidity())return;
+if(!f.dispatchEvent(new SubmitEvent("submit",{bubbles:true,cancelable:true,submitter:b||null})))return;
+if(((b&&b.getAttribute("formmethod"))||f.getAttribute("method")||"").toLowerCase()==="dialog"){var d=f.closest("dialog[open]");if(d)d.close(b&&b.value||undefined)}};
+var later=function(e,run){setTimeout(function(){if(!e.defaultPrevented)run()},0)};
+window.addEventListener("click",function(e){var b=e.target&&e.target.closest?e.target.closest("button,input"):null;if(!b||!b.form||b.disabled||!isSubmit(b))return;var f=b.form;later(e,function(){send(f,b)})},true);
+window.addEventListener("keydown",function(e){var i=e.target;if(e.key!=="Enter"||e.isComposing||e.keyCode===229||!i||i.tagName!=="INPUT"||!i.form)return;
+var f=i.form,all=Array.from(f.elements),line=function(x){return x.tagName==="INPUT"&&!/^(hidden|checkbox|radio|range|color|file|submit|image|reset|button)$/.test(x.type)};
+if(!line(i)||all.some(isSubmit)||f.querySelector('input[type="image"]')||all.filter(line).length!==1)return;later(e,function(){send(f,null)})},true);
+HTMLFormElement.prototype.requestSubmit=function(b){send(this,b||null)};
+})();`;
+export function injectFormSubmit(html: string): string {
+  return injectFirst(html, oneLine(PREVIEW_FORM_SUBMIT));
+}

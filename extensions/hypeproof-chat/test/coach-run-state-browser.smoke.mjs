@@ -79,8 +79,19 @@ try {
     for (const [key, s] of Object.entries(STATES)) {
       await browser.evaluate(`mount(${JSON.stringify(config)},${JSON.stringify(s.messages)},${JSON.stringify(frame)},${JSON.stringify(s.extra)})`);
       await waitFor(`document.querySelector('.hps-run-state')?.dataset.runState===${JSON.stringify(key)}`, `${tag} ${key}`);
-      const m = await browser.evaluate(MEASURE(header));
       const t = `${tag} ${key}`;
+      if (seat === 'personal' && width < 900) {
+        // Below 900px the personal header shows the one run state as a status dot; its words stay for screen readers.
+        const dot = await browser.evaluate(`(()=>{const hd=document.querySelector('.tw-heading'),all=[...hd.querySelectorAll('.hps-run-state')],e=all[0],r=e.getBoundingClientRect();return {count:all.length,w:r.width,h:r.height,radius:getComputedStyle(e,'::before').borderRadius,label:e.textContent,role:e.getAttribute('role'),live:e.getAttribute('aria-live'),inView:r.left>=0&&r.right<=innerWidth}})()`);
+        assert.equal(dot.count, 1, `${t}: one status dot in the compact header`);
+        assert.ok(Math.abs(dot.w - 8) <= 0.5 && Math.abs(dot.h - 8) <= 0.5 && dot.radius === '50%' && dot.inView, `${t}: an 8px round dot ${JSON.stringify(dot)}`);
+        assert.equal(dot.label, s.label, `${t}: the words stay in the live region`);
+        assert.ok(dot.role === 'status' && dot.live === 'polite', `${t}: still a polite status`);
+        // The full icon-and-words checks below run on the same state at 900px, where the header is not compact.
+        await browser.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1, mobile: false });
+        await new Promise(r => setTimeout(r, 150));
+      }
+      const m = await browser.evaluate(MEASURE(header));
       const live = await browser.evaluate(LIVE);
       assert.ok(live.same, `${t}: the live region stays the same mounted node across state changes`);
       assert.equal(live.atomic, 'true', `${t}: the whole state is read on a change`);
@@ -104,6 +115,10 @@ try {
         writeFileSync(`${evidence}/${seat}-${dark ? 'dark' : 'light'}-${width}-${key}.png`, Buffer.from(shot.data, 'base64'));
       }
       cases++;
+      if (seat === 'personal' && width < 900) {
+        await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        await new Promise(r => setTimeout(r, 150));
+      }
     }
     if (width === 800) {
       await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
@@ -114,5 +129,41 @@ try {
       await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'none' }, { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
     }
   }
+  // CGP-KNOW-D-005: at 480px and below the run state (band start) and the memory state with its scope (band end) share the
+  // band under the heading. With every run state, the longest words included, the two never overlap, the scope words are
+  // whole on one line each, the memory state stays inside the heading and nothing in it is covered.
+  const memoryConfig = { ...seats.personal.config, memoryState: { folder: '.hypeproof/memory/' } };
+  let shared = 0;
+  for (const dark of [false, true]) for (const width of [320, 360, 390, 420, 450, 480]) {
+    const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k2, v]) => typeof v === 'string' && !['kind', 'file'].includes(k2)).map(([k2, v]) => `--vscode-${k2.replaceAll('.', '-')}:${v}`).join(';');
+    await browser.load(`<html lang="ko" style="${vars}"><style>${css}</style><style>html,body,#root{height:100%}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}" style="margin:0"><div id="root"></div><script>window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState:()=>{}});</script><script>${js}</script></body></html>`, { width, height: 900, dark });
+    for (const [key, s] of Object.entries(STATES)) {
+      const t = `memory band ${dark ? 'dark' : 'light'} ${width} ${key}`;
+      await browser.evaluate(`mount(${JSON.stringify(memoryConfig)},${JSON.stringify(s.messages)},${JSON.stringify(view)},${JSON.stringify(s.extra)})`);
+      await waitFor(`document.querySelector('.hps-run-state')?.dataset.runState===${JSON.stringify(key)}&&document.querySelector('.tw-heading .hps-memory-now-state')`, t);
+      // Below 900px the memory state is not drawn in the compact header; the same state is then checked widened to 900px.
+      assert.equal(await browser.evaluate(`(()=>{const e=document.querySelector('.tw-heading .hps-memory-now-state');return !e||e.getBoundingClientRect().width===0||getComputedStyle(e).display==='none'||getComputedStyle(e.closest('[data-testid=memory-state-header]')||e).display==='none'})()`), true, `${t}: memory is absent from the compact header`);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1, mobile: false });
+      await new Promise(r => setTimeout(r, 150));
+      const m = await browser.evaluate(`(()=>{const run=document.querySelector('.tw-heading .hps-run-state');const g=document.createRange();g.selectNodeContents(run);const rr=g.getBoundingClientRect();
+        const st=document.querySelector('.tw-heading .hps-memory-now-state');const h=document.querySelector('.tw-heading').getBoundingClientRect();
+        const parts=[...st.querySelectorAll('.hps-memory-now-on, .hps-memory-now-scope')].flatMap(e=>{const q=document.createRange();q.selectNodeContents(e);return [...q.getClientRects()]}).filter(q=>q.width>0);
+        const hitOk=parts.every(q=>{const hit=document.elementFromPoint((q.left+q.right)/2,(q.top+q.bottom)/2);return !!hit&&st.contains(hit)});
+        const overlap=parts.some(q=>q.left<rr.right-.5&&q.right>rr.left+.5&&q.top<rr.bottom-.5&&q.bottom>rr.top+.5);
+        const scope=st.querySelector('.hps-memory-now-scope');const words=[];for(const node of scope.childNodes){if(node.nodeType!==3)continue;const text=node.textContent;const re=/\\S+/g;let x;while((x=re.exec(text))){const q=document.createRange();q.setStart(node,x.index);q.setEnd(node,x.index+x[0].length);const rs=[...q.getClientRects()].filter(z=>z.width>0);words.push({w:x[0],lines:new Set(rs.map(z=>Math.round(z.top))).size})}}
+        const others=[...document.querySelectorAll('.tw-heading button, .tw-heading h1, .tw-heading .hps-activity-now')].map(e=>e.getBoundingClientRect()).filter(q=>q.width>2&&q.height>2);
+        const covers=parts.some(p=>others.some(q=>p.left<q.right-.5&&p.right>q.left+.5&&p.top<q.bottom-.5&&p.bottom>q.top+.5));
+        return {overlap,covers,hitOk,words,inside:parts.every(q=>q.top>=h.top-.5&&q.bottom<=h.bottom+.5&&q.left>=h.left-.5&&q.right<=h.right+.5),label:run.textContent}})()`);
+      assert.equal(m.overlap, false, `${t}: the run state "${m.label}" and the memory state do not overlap`);
+      assert.equal(m.covers, false, `${t}: no heading control or title overlaps the memory state`);
+      assert.ok(m.inside && m.hitOk, `${t}: the memory state is inside the heading and uncovered ${JSON.stringify(m)}`);
+      assert.deepEqual(m.words.map(w => w.w), ['·', '이', '작업', '공간', '안에서만'], `${t}: scope words`);
+      for (const w of m.words) assert.equal(w.lines, 1, `${t}: scope word "${w.w}" on one line`);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await new Promise(r => setTimeout(r, 100));
+      shared++;
+    }
+  }
+  console.log(`PASS coach-run-state-browser memory band: ${shared} width/theme/state cases, run state and memory scope share the narrow band without overlap`);
   console.log(`PASS coach-run-state-browser: ${cases} seat/theme/width/state cases, one state in the header, 20px icon + words >= 14px, one live region changed in place, visible, static, forced colours`);
 } finally { await browser.close(); }

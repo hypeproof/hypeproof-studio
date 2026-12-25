@@ -51,8 +51,11 @@ const probe = `(()=>{
   const list=document.querySelector('.hps-messages'), L=list.getBoundingClientRect();
   const r=(e)=>{const q=e.getBoundingClientRect();return {top:q.top,bottom:q.bottom,left:q.left,right:q.right,h:q.height}};
   const kids=[...list.children];
-  const tools=kids.filter(e=>e.matches('.hps-tool-log-line'));
-  const pairs=[];for(let i=1;i<kids.length;i++){const a=kids[i-1],c=kids[i];const ta=a.matches('.hps-tool-log-line'),tc=c.matches('.hps-tool-log-line');
+  // UX W12: the turn's steps are ONE collapsed group (a child of the list); the loose rows are gone.
+  const groups=kids.filter(e=>e.matches('.hps-tool-group'));
+  const tools=[...list.querySelectorAll('.hps-tool-group .hps-tool-log-line')];
+  const loose=kids.filter(e=>e.matches('.hps-tool-log-line')).length;
+  const pairs=[];for(let i=1;i<kids.length;i++){const a=kids[i-1],c=kids[i];const ta=a.matches('.hps-tool-group'),tc=c.matches('.hps-tool-group');
     const aa=a.matches('.hps-msg-assistant'),ca=c.matches('.hps-msg-assistant');
     if((ta&&tc)||(aa&&tc)||(ta&&ca))pairs.push({kind:ta&&tc?'tool-tool':aa?'answer-tool':'tool-answer',gap:c.getBoundingClientRect().top-a.getBoundingClientRect().bottom});}
   const copy=[...document.querySelectorAll('.hps-copy-answer')].map(e=>r(e).h);
@@ -63,7 +66,7 @@ const probe = `(()=>{
   const visible=lines.filter(q=>q.bottom>L.top+1&&q.top<L.bottom-1).map(q=>({...q,top:Math.max(q.top,L.top),bottom:Math.min(q.bottom,L.bottom)}));
   const last=lines.filter(q=>q.text.startsWith('마지막 줄')).at(-1)??null;
   const pill=document.querySelector('.hps-catchup button'), strip=document.querySelector('.hps-access-attention'), input=document.querySelector('.hps-input');
-  return {list:r(list),pairs,copy,toolCount:tools.length,visible,last,
+  return {list:r(list),pairs,copy,toolCount:tools.length,groupCount:groups.length,groupOpen:groups.some(g=>g.open),loose,summary:groups[0]?.querySelector('.hps-tool-group-summary')?.textContent??'',visible,last,
     pill:pill?r(pill):null,strip:strip?r(strip):null,input:input?r(input):null,
     labels:tools.map(e=>e.querySelector('.hps-tool-label')?.textContent??''),
     dist:list.scrollHeight-list.scrollTop-list.clientHeight};
@@ -75,9 +78,9 @@ try {
   for (const seat of ['personal', 'classroom']) for (const dark of [true, false]) for (const width of [800, 1420]) {
     const tag = `${seat}-${width}-${dark ? 'dark' : 'light'}`;
     const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
-    await b.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>window.acquireVsCodeApi=()=>({postMessage:()=>{},getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height: 720, dark });
+    await b.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}"><div id="root"></div><script>window.acquireVsCodeApi=()=>({postMessage:()=>{},getState:()=>undefined,setState:()=>{}});</script><script>${script}</script></body></html>`, { width, height: 720, dark, appReady: true });
     const workspace = { scope: 'turn-test', revision: 1, activeTaskId: 'task', tasks: [{ id: 'task', title: '치과 가격', createdAt: 1, updatedAt: 1, messageCount: history.length }], sourceSelection: null };
-    const base = chatConfig(3, { activity: { ...chatConfig().activity, kind: seat }, profile: { ...chatConfig().profile, lesson: null }, taskWorkspace: seat === 'personal' ? workspace : undefined,
+    const base = chatConfig(3, { activity: { ...chatConfig().activity, kind: seat, free: seat === 'personal' },profile: { ...chatConfig().profile, lesson: null }, taskWorkspace: seat === 'personal' ? workspace : undefined,
       // The persistent pass-status strip (personal only): an access state the host could not confirm.
       access: seat === 'personal' ? { status: 'unknown' } : undefined });
     await send({ type: 'config', config: base });
@@ -88,9 +91,14 @@ try {
     await shot(`${tag}-end`);
 
     // Labels: the learner reads plain Korean, never a tool identifier.
-    assert.deepEqual(end.labels, ['search.naver.com 열기 · 인터넷', '페이지 읽는 중', '파일 읽기 index.html', '도구 사용 중'], `${tag}: tool labels`);
-    // 1. Compact turn group.
-    assert.ok(end.pairs.length >= 5, `${tag}: measured pairs ${JSON.stringify(end.pairs)}`);
+    assert.deepEqual(end.labels, ['search.naver.com 열기 · 인터넷', '페이지 읽는 중', '파일 읽기 index.html', '도구 사용 중'], `${tag}: tool labels (inside the group)`);
+    // UX W12: four tool steps are ONE collapsed group with one summary line, not four loose rows.
+    assert.equal(end.loose, 0, `${tag}: no loose tool row in the chat list`);
+    assert.equal(end.groupCount, 1, `${tag}: one tool group`);
+    assert.equal(end.groupOpen, false, `${tag}: the group is collapsed`);
+    assert.ok(end.summary.trim().length > 0, `${tag}: the group has a one-line summary`);
+    // 1. Compact turn group: the group sits close to the sentence before it and the answer after it.
+    assert.ok(end.pairs.length >= 2, `${tag}: measured pairs ${JSON.stringify(end.pairs)}`);
     for (const p of end.pairs) {
       assert.ok(p.gap >= -0.5, `${tag}: ${p.kind} rows never overlap (${p.gap}px)`);
       assert.ok(p.gap <= (p.kind === 'tool-tool' ? 4.5 : 8.5), `${tag}: ${p.kind} gap ${p.gap.toFixed(1)}px is compact`);
@@ -101,7 +109,7 @@ try {
     assert.ok(end.last.bottom <= end.list.bottom + 0.5, `${tag}: last line inside the list viewport (${end.last.bottom} > ${end.list.bottom})`);
     for (const [name, box] of [['strip', end.strip], ['composer', end.input], ['pill', end.pill]]) if (box) assert.ok(end.last.bottom <= box.top + 0.5, `${tag}: last line above the ${name} (${end.last.bottom} > ${box.top})`);
     if (seat === 'personal') {
-      assert.ok(end.strip, `${tag}: the pass-status strip is shown (message kept)`);
+      assert.equal(end.strip, null, `${tag}: no pass-status strip for a free trial whose access is unknown`);
       assert.equal(end.pill, null, `${tag}: no pill at the end`);
       // 3. Scrolled away (just past the follow threshold, and far up): the pill never covers text.
       for (const back of [80, 400]) {

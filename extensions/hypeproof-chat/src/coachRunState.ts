@@ -9,10 +9,10 @@
 
 import type { TaskTurnOutcome } from "./taskRunState.ts";
 
-export type CoachRunState = "ready" | "thinking" | "searching" | "creating" | "approval" | "paused" | "error" | "access";
+export type CoachRunState = "ready" | "thinking" | "searching" | "creating" | "approval" | "paused" | "error" | "access" | "access_today";
 
 /** The stroke icons (webview ChatIcon kinds) the run state draws. Static, never animated. */
-export type CoachRunIcon = "check" | "thought" | "search" | "pencil" | "hand" | "stop" | "alert" | "ticket";
+export type CoachRunIcon = "check" | "thought" | "search" | "pencil" | "hand" | "stop" | "alert" | "ticket" | "clock";
 
 /** The fixed set, in the order the requirement lists it. The words are always drawn. */
 export const COACH_RUN_STATES: Record<CoachRunState, { label: string; icon: CoachRunIcon }> = {
@@ -24,6 +24,7 @@ export const COACH_RUN_STATES: Record<CoachRunState, { label: string; icon: Coac
   paused: { label: "멈춤", icon: "stop" },
   error: { label: "문제가 생겼어요", icon: "alert" },
   access: { label: "이용권 확인 필요", icon: "ticket" },
+  access_today: { label: "오늘 이용 끝남", icon: "clock" },
 };
 
 export interface RunStateLine {
@@ -94,7 +95,7 @@ export function deriveCoachRunState(input: CoachRunInputs): CoachRunState {
   if (input.running) return currentToolActivity(input.messages);
   if (input.preparing) return "thinking";
   // Typed allowance endings carry an access decision even while the refusal banner is visible.
-  if (input.lastOutcome === "access") return "access";
+  if (input.lastOutcome === "access" || input.lastOutcome === "access_today") return input.lastOutcome;
   if (input.error || input.unavailable) return "error";
   if (input.lastOutcome === "error") return "error";
   if (input.lastOutcome === "stopped") return "paused";

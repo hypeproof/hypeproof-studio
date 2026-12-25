@@ -13,6 +13,7 @@
 // with a real temp folder and driven against headless Chromium in the browser smoke.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { minorSafePolicy } from "./safeSessionPolicy.ts";
 import { downloadDoneNotice, downloadFailedNotice, downloadLineView, downloadProgressNotice, type DownloadDenyCause, type DownloadNotice } from "./browserDownloadNotice.ts";
 
 export * from "./browserDownloadNotice.ts";
@@ -42,7 +43,7 @@ export function downloadPolicy(
   fsx: FsLike = fs,
 ): DownloadPolicy {
   if (input.profileKnown === false) return { behavior: "deny", cause: "profile-unknown" };
-  if (input.safeSession) return { behavior: "deny", cause: "safe-session" };
+  if (input.safeSession && minorSafePolicy().downloadsBlocked) return { behavior: "deny", cause: "safe-session" };
   if (typeof input.workspaceRoot !== "string" || !path.isAbsolute(input.workspaceRoot)) return { behavior: "deny", cause: "no-workspace" };
   let root: string;
   try {
@@ -145,7 +146,11 @@ export class DownloadTracker<D> {
       }
       const item: Pending<D> = { name, policy, dest, key, shownAt: this.now() };
       this.pending.set(guid, item);
-      while (this.pending.size > TRACK_MAX) this.pending.delete(this.pending.keys().next().value as string);
+      while (this.pending.size > TRACK_MAX) {
+        const [oldestGuid, oldest] = this.pending.entries().next().value!;
+        this.pending.delete(oldestGuid);
+        this.deps.notify({ ...downloadFailedNotice(oldest.name, "tracking-limit"), key: oldest.key }, oldest.dest);
+      }
       this.deps.notify({ ...downloadProgressNotice(name), key }, dest);
       return;
     }

@@ -18,11 +18,12 @@
 
 import assert from "node:assert/strict";
 import "@hypeproof/service-testkit/test/harness/loader.mjs";
+import { withBearerAsConnection } from './harness/connect.mjs';
 
 const SECRET = "test-secret-" + "x".repeat(20);
 const { default: localChalk } = await import("../src/index.ts");
 const { bridgeStateToService } = await import("./harness/service-state.mjs");
-const chalk = bridgeStateToService(localChalk);
+const chalk = bridgeStateToService(withBearerAsConnection(localChalk));
 const { issueIssuer } = await import("@hypeproof/service-testkit/src/lib/tokens.ts");
 const { listProfiles } = await import("@hypeproof/service-testkit/src/profiles/index.ts");
 const { setRoster, startSession, pauseCohort } = await import("@hypeproof/service-testkit/src/lib/kv.ts");
@@ -73,7 +74,9 @@ const body = JSON.parse(text);
 // --- closed key set ----------------------------------------------------------------
 assert.deepEqual(
   Object.keys(body).sort(),
-  ["id", "now", "paused", "profiles", "roster_size", "scope", "session", "templates"],
+  // update_freeze: the Service testkit 0.1.11 chalk-state route adds it (dist/worker/src/routes/chalk-state.ts:76);
+  // the console reads it (chalk/src/ui/console.html, update-freeze-forward test). Pin bump only.
+  ["id", "now", "paused", "profiles", "roster_size", "scope", "session", "templates", "update_freeze"],
   "GET /admin/cohorts/:id/state — top-level keys are a closed set",
 );
 assert.equal(body.id, COHORT);

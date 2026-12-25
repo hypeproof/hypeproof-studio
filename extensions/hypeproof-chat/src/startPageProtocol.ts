@@ -13,8 +13,23 @@ export interface ActivitySummary {
   workspace: string;
 }
 export interface StartState {
+  questionCard?: import('./accountCards').QuestionView;
+  teamProduct?: import('./teamProductLoop').TeamProductView;
+  memberApprovals?: import('./memberApproval').ApprovalView;
+  automationsEnabled?: boolean;
   account?: import("./accountSession").AccountView;
+  personalReflectionPending?: boolean;
+  /** Epic #3418 — the Service answers the public store list; absent means no store entry. */
+  skillStore?: boolean;
+  /** REQ-STUDIO-MAS-DISTRIBUTION — `false` in a Mac App Store build: no code field, sign-in only. Absent: today's page. */
+  codeEntry?: false;
+  /** MAS v1 does not offer activation of externally obtained passes. */
+  accountActivation?: false;
+  /** REQ-STUDIO-MAS-AI-CONSENT, REQ-STUDIO-MAS-ACCOUNT-DELETION: present only in a Mac App Store build. */
+  aiConsent?: "agreed" | "needed";
   activities?: ActivitySummary[];
+  /** REQ-STUDIO-CLASS-SHARED-COMPUTER — a class seat was left and its folder is still open: nobody else starts before it is closed. */
+  leaving?: true;
   legacyConnection?: boolean;
   legacyHistory?: boolean;
   checking: boolean;
@@ -22,6 +37,11 @@ export interface StartState {
   candidate?: boolean;
   previousConnected?: boolean;
   error?: string;
+  /**
+   * DES-SHELL-04 — `error` is the refusal of the code the learner just submitted, so the start page
+   * draws it under the code field. Absent: any other error, drawn in the card's error area.
+   */
+  errorAt?: "code";
   profile?: { kind?: "trial" | "personal" | "classroom"; pass?: import("./protocol").PassStatus; trial?: import("./protocol").TrialStatus; id: string; name: string; coach: string; series: string; workspace: string;
     /** Free start (SPEC iteration 4 §2.4) — the free allowance seat: labels say 무료 사용, never 체험. */
     free?: boolean };
@@ -74,6 +94,8 @@ export interface FreeStartView {
   age?: "14+" | "under14";
   /** A claim is running. */
   claiming?: boolean;
+  /** REQ-STUDIO-MAS-FREE-START — Mac App Store build: starting opens the folder panel first. */
+  pickFolder?: true;
   /** The last claim's refusal (the Service's sentence, shown as given; `code` steers layout only). */
   refusal?: { code: string; message: string; resumesAt?: string };
   /** The Service said today's free start is not available (offer `available:false`). */
@@ -95,24 +117,40 @@ export interface FreeStartView {
   refillsAt?: number;
 }
 export type StartRequest =
+  | { type: 'teamProductConsent'; binding: string; granted: boolean }
+  | { type: 'teamQuestionFocus'; binding: string; choice: import('./teamProductLoop').QuestionFocus }
+  | { type: 'questionCardRefresh' }
+  | { type: 'questionCardAct'; binding: string; key: string; action: import('./accountCards').CardAction; answer?: import('./accountCards').CardAnswer }
+  | { type: 'memberApprovalRefresh' }
+  | { type: 'memberApprovalDecision'; id: string; requestDigest: string; choice: import('./memberApproval').ApprovalChoice }
   | { type: "startReady" }
+  /** MPER-02/04: explicit personal-question intent, never an AI turn. */
+  | { type: "openPersonalReflection" }
+  /** #117 — 강사 모드 열기 from the start page: the signed-in account asks the Lab; nothing is typed. */
+  | { type: "openInstructorMode" }
+  | { type: "cancelPersonalReflection" }
   /** REQ-STUDIO-START-UPDATE-NOTICE — the same commands the chat banner runs. */
   | { type: "startUpdateInstall" }
   | { type: "startUpdateDismiss"; version: string }
-  /**
-   * CONV-PURCHASE-R-002 — `productId`: the pass chosen on the list when the sign-in is pressed from
-   * login at purchase. The host keeps it (memory only) and gives it back as `purchase.selected`.
-   */
-  | { type: "accountSignIn"; productId?: string }
+  | { type: "accountSignIn" }
   | { type: "accountCancel" | "accountReopen" | "accountCopyLink" | "accountRefresh" | "accountSignOut" | "accountManage" }
+  /** Mac App Store build only; the host confirms in a native dialog before either one changes anything. */
+  | { type: "accountDelete" | "aiConsentReview" }
   | { type: "accountActivate"; passId: string }
   | { type: "exportLegacyHistory" }
   | { type: "selectActivity"; ref: string }
   | { type: "chooseActivityFolder" }
   | { type: "openLocalReview" }
+  | { type: "openEmailAutomation" }
   | { type: "openStudioFiles" }
+  /** REQ-STUDIO-FEEDBACK-ENTRY — 의견·문제 보내기: runs `hypeproof-chat.reportProblem` (the chat panel's form). */
+  | { type: "reportProblem" }
+  /** Epic #3418 REQ-STORE-ENTRY — opens the skill store panel (`hypeproof-chat.skillStore`). Not offered on a classroom seat. */
+  | { type: "openSkillStore" }
   | { type: "openAdvancedSettings" }
-  | { type: "startSetting"; key: "textSize" | "reduceMotion" | "notices"; value: string | boolean }
+  /** CGP-SHELL-R-014 — the sheet's 내 작업 내보내기 row: runs the shipped export (CGP-SHELL-R-028). */
+  | { type: "startExportMyWork" }
+  | { type: "startSetting"; key: "textSize" | "theme" | "reduceMotion" | "notices" | "tips"; value: string | boolean }
   /** `joinClass`: sent only by the join form that shows a join link's class (REQ-STUDIO-JOIN-LINK). */
   | { type: "connectCourse"; token: string; joinClass?: string }
   | { type: "beginCourse" }
@@ -121,13 +159,11 @@ export type StartRequest =
   | { type: "joinLinkDismiss" }
   | { type: "purchaseHide" }
   | { type: "openLocalFolder" }
-  | { type: "purchaseOpen" }
-  | { type: "purchaseStart"; productId: string; guardian?: boolean }
-  | { type: "purchasePayer"; adult: boolean }
   | { type: "freeStartAge"; answer: "14+" | "under14" }
   | { type: "freeStartClaim" }
   | { type: "freeStartGuardian" }
   | { type: "freeStartUpdate" }
+  /** REQ-L12 ⑤ — recovery of an order an older build started. There is no intent that starts an order. */
   | { type: "purchaseReopen" }
   | { type: "purchaseRetry" }
   | { type: "purchaseCancel" }
@@ -135,5 +171,6 @@ export type StartRequest =
   | { type: "continueFromGithub"; repo: string }
   | { type: "startNew" }
   | { type: "inboxOpen"; objectId: string; generation: number }
-  | { type: "inboxLink"; objectId: string; url: string; generation: number; action: "open" | "copy" };
+  | { type: "inboxLink"; objectId: string; url: string; generation: number; action: "open" | "copy" }
+  | { type: "inboxAnswer"; objectId: string; revision: number; generation: number; answer: import("./classroomInbox").InboxAnswer };
 export type StartResponse = { type: "startState"; state: StartState };

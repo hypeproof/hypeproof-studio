@@ -1,5 +1,7 @@
+import { livePageErrorSnippet } from "./pageError.ts";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { validateAndRepairHtml } from "./htmlStructure.ts";
 import { FOLLOW_IDLE, followSnippet, type FollowState } from "./liveFollow.ts";
 
 // Pure (vscode-free) core of the live server: path resolution, traversal guard,
@@ -72,8 +74,10 @@ export function resolveWithinRoot(root: string, urlPath: string): string | null 
  * DOM primitives it uses before the page can replace them. Served HTML is sent with
  * `charset=utf-8` in the header, so moving a `<meta charset>` past the first 1024 bytes is harmless.
  */
-export function injectLiveReload(html: string, state: FollowState = FOLLOW_IDLE, token = ""): string {
-  const snippet = followSnippet(LIVERELOAD_PATH, state, token);
+export function injectLiveReload(html: string, state: FollowState = FOLLOW_IDLE, token = "", load?: number): string {
+  const follow = followSnippet(LIVERELOAD_PATH, state, token);
+  // REQ-STUDIO-PAGE-ERROR — only a page opened in a tab (`load`) reports its first error; its line numbers skip ours.
+  const snippet = load === undefined ? follow : livePageErrorSnippet(load, token, follow.split("\n").length - 1) + follow;
   const lead = /^\uFEFF?\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(html);
   return lead ? lead[0] + snippet + html.slice(lead[0].length) : snippet + html;
 }
@@ -111,7 +115,7 @@ export function staticResponseHeaders(contentType: string): Record<string, strin
  * to `index.html`; HTML gets the live-reload snippet injected. Returns a
  * 403 on traversal, 404 on miss. Pure + synchronous (real fs), no http/vscode.
  */
-export function serveStatic(root: string, urlPath: string, state: FollowState = FOLLOW_IDLE, token = ""): ServeResult {
+export function serveStatic(root: string, urlPath: string, state: FollowState = FOLLOW_IDLE, token = "", load?: number): ServeResult {
   if (urlPath.split("?")[0] === "/__hp_viewport") return serveViewport(root, urlPath);
   const resolved = resolveWithinRoot(root, urlPath);
   if (!resolved) {
@@ -133,10 +137,27 @@ export function serveStatic(root: string, urlPath: string, state: FollowState = 
   }
   const type = contentTypeFor(filePath);
   if (type === "text/html") {
-    buf = Buffer.from(injectLiveReload(buf.toString("utf8"), state, token), "utf8");
+    let html = buf.toString("utf8");
+    if (path.basename(filePath).toLowerCase() === "index.html") {
+      // #671 — the same gate as revealBuilt: serve the repaired html, never a blocked document.
+      const checked = validateAndRepairHtml(html);
+      html = checked.blocked ? blockedPage(checked.issues) : checked.html;
+    }
+    buf = Buffer.from(injectLiveReload(html, state, token, load), "utf8");
   }
   const charset = type.startsWith("text/") || type === "image/svg+xml" ? "; charset=utf-8" : "";
   return { status: 200, contentType: type + charset, body: buf };
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// Shown instead of a blocked index.html. Served 200 with the live-reload client so the page
+// refreshes by itself once the file is fixed.
+function blockedPage(issues: string[]): string {
+  const items = issues.map((i) => `<li>${escapeHtml(i)}</li>`).join("");
+  return `<!doctype html><html lang="ko"><meta charset="utf-8"><title>문서를 표시할 수 없습니다</title><body><h1>문서를 표시할 수 없습니다</h1><p>index.html 에 문제가 있어 보여드리지 않습니다. 고치면 자동으로 다시 표시됩니다.</p><ul>${items}</ul></body></html>`;
 }
 
 /** Local-only responsive inspection; reuse static serving and its containment guard. */

@@ -68,16 +68,44 @@ def policy_contract(policy):
     return policy
 
 
+NATIVE_AUDIENCES = ("internal", "external")
+
+
 def candidate_contract(candidate, policy):
     require(repository(candidate.get("repository")) in policy["repositories"], "repository outside policy")
     require(re.fullmatch(r"[a-f0-9]{40}", candidate.get("sourceSha", "")), "full candidate SHA required")
-    require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", candidate.get("version", "")), "final version required")
-    require(re.fullmatch(re.escape(candidate["version"]) + r"-rc\.[1-9][0-9]*", candidate.get("tag", "")), "matching immutable RC tag required")
+    if candidate.get("kind") == "native-testflight":
+        require(candidate["repository"] == "hypeproof/hypeproof-studio" and
+                candidate.get("workflow") == "studio-apple-testflight.yml" and
+                candidate.get("environment") == "apple-native-preview" and
+                candidate.get("platform") == "ios" and candidate.get("ref") == "main",
+                "unsupported native workflow/environment/platform/ref")
+        require("tag" not in candidate, "native candidates must not invent an RC tag")
+        # Absent is internal (#786). The Studio gate alone decides whether external is allowed.
+        require(candidate.get("distributionAudience", "internal") in NATIVE_AUDIENCES,
+                "native distributionAudience must be internal or external")
+    else:
+        require(candidate.get("kind") in {None, "desktop-rc"}, "unsupported candidate kind")
+        require("distributionAudience" not in candidate, "distributionAudience is only for native candidates")
+        require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", candidate.get("version", "")), "final version required")
+        require(re.fullmatch(re.escape(candidate["version"]) + r"-rc\.[1-9][0-9]*", candidate.get("tag", "")), "matching immutable RC tag required")
     prs = candidate.get("sourcePrs")
     require(isinstance(prs, list) and prs and all(type(n) is int and n > 0 for n in prs) and len(prs) == len(set(prs)), "explicit unique source PRs required")
     require(bool(candidate.get("changes")) and all(isinstance(x, dict) and x.get("before") and x.get("after") for x in candidate["changes"]), "Before/After changes required")
     require(bool(candidate.get("rollback")), "rollback instructions required")
     return candidate
+
+
+def candidate_state_key(candidate):
+    # Preserve every existing desktop branch key, including kind-less records.
+    if candidate.get("kind") != "native-testflight":
+        return digest({"repository": candidate["repository"], "tag": candidate["tag"]})[:32]
+    key = {name: candidate[name] for name in
+           ("kind", "repository", "sourceSha", "workflow", "environment", "platform", "ref")}
+    if candidate.get("distributionAudience") == "external":
+        # An external build of an already-uploaded source needs its own state; internal keys stay.
+        key["distributionAudience"] = "external"
+    return digest(key)[:32]
 
 
 def initial(candidate, policy, actor, timestamp=None):
@@ -122,7 +150,20 @@ def evidence_key(identity):
     require(re.fullmatch(r"[a-f0-9]{40}", identity["sourceSha"]), "invalid evidence source SHA")
     if kind != "source":
         require(re.fullmatch(r"[a-f0-9]{64}", identity["artifactSha256"]), "invalid artifact digest")
-    return digest({"kind": kind, **{k: identity[k] for k in fields[kind]}})
+    bound = {"kind": kind, **{k: identity[k] for k in fields[kind]}}
+    if 'installation' in identity:
+        setup = identity['installation']
+        require(kind == 'installed-app' and isinstance(setup, dict), 'installation needs installed-app evidence')
+        scenario = setup.get('scenario')
+        require(scenario in {'clean-install', 'upgrade', 'existing'}, 'invalid installation scenario')
+        keys = {'scenario', 'dependencyProvisioning'} | ({'previousArtifactSha256'} if scenario == 'upgrade' else set())
+        require(set(setup) == keys and setup.get('dependencyProvisioning') in {'installer', 'user-flow', 'preseeded'},
+                'complete installation setup required')
+        if scenario == 'upgrade':
+            require(isinstance(setup['previousArtifactSha256'], str) and
+                    re.fullmatch(r'[a-f0-9]{64}', setup['previousArtifactSha256']), 'previous package digest required')
+        bound['installation'] = setup
+    return digest(bound)
 
 
 def record_check(state, check):
@@ -192,6 +233,29 @@ def resume_upload(state, policy, actor, operation_id, quote, timestamp=None):
     observed = [money(c["amountUsd"]) for c in state["costs"] if c["scope"] == "operation" and c["operationId"] == operation_id]
     op["reservedUsd"] = str(max([money(op["reservedUsd"]), *observed]) + estimate)
     op.setdefault("resumes", []).append({"at": timestamp or now(), "actor": actor, "quote": copy.deepcopy(quote)})
+    return result
+
+
+def resume_build(state, policy, actor, operation_id, quote, timestamp=None):
+    """Refresh the whole-build bound; only never-attempted effects may execute."""
+    authorize(state, policy, actor)
+    operation = state['operations'].get(operation_id)
+    require(operation and operation['kind'] == 'build' and operation['status'] == 'UNKNOWN' and
+            operation['request'].get('adapter') == 'github-managed-desktop/1', 'only a journaled desktop build can resume')
+    require(quote.get('status') == 'CONFIRMED' and quote.get('evidence') and quote.get('paidFallback') is False,
+            'confirmed whole-build quote without paid fallback required')
+    require(quote.get('kind') == 'build' and quote.get('candidateDigest') == state['candidateDigest'] and
+            quote.get('requestDigest') == operation['requestDigest'], 'resume quote must bind the original build')
+    instant = utc(timestamp or now())
+    require(utc(quote['observedAt']) <= instant < utc(quote['expiresAt']), 'resume quote expired or future')
+    require(len(operation.get('resumes', [])) + 1 < policy['maxAttempts'], 'build resume limit exhausted')
+    bound = max(money(operation['reservedUsd']), money(quote.get('upperBoundUsd')))
+    require(committed_cost(state) + bound - money(operation['reservedUsd']) <= money(policy['budgetLimitUsd']),
+            'candidate budget exhausted')
+    result = copy.deepcopy(state)
+    op = result['operations'][operation_id]
+    op['reservedUsd'] = str(bound)
+    op.setdefault('resumes', []).append({'at': timestamp or now(), 'actor': actor, 'quote': copy.deepcopy(quote)})
     return result
 
 

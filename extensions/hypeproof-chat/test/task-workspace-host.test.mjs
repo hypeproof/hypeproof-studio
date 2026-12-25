@@ -573,6 +573,38 @@ for (const [phase, step] of MOVE_FAULTS) {
 
 // A move that reaches an early host return (the open task changed, another task change running)
 // is still answered, so the menu does not wait out its 20 s guard.
+test('actual host deletes a listed task, answers the request, and opens another when the open one goes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'task-delete-'));
+  try {
+    let f;
+    f = await createTaskHarness(root, message => {
+      if (message.type === 'activityFreeze' && message.nonce) void f.handle(f.scoped({ type: 'saveActivityDraft', nonce: message.nonce, draft: { text: '', images: [], queued: null } }));
+    });
+    const first = f.store.getView().activeTaskId;
+    const other =(await f.store.create('둘째 작업', { taskId: first, revision: f.store.getView().revision })).activeTaskId;
+    await f.store.select(first, { taskId: other, revision: f.store.getView().revision });
+    const answered = requestId => f.posts.findLast(message => message.type === 'taskDeleteResult' && message.requestId === requestId);
+    // A listed task other than the open one goes; the open one stays open.
+    await f.handle(f.scoped({ type: 'taskDelete', id: other, requestId: 'r-other' }));
+    assert.equal(f.store.getTask(other), undefined);
+    assert.equal(f.store.getView().activeTaskId, first);
+    assert.deepEqual((({ activityId, taskId, ...rest }) => rest)(answered('r-other')), { type: 'taskDeleteResult', requestId: 'r-other', deleted: true });
+    assert.equal(f.posts.findLast(message => message.type === 'taskWorkspaceState').view.tasks.some(task => task.id === other), false);
+    // The only task goes: an empty 새 작업 is opened in its place.
+    await f.handle(f.scoped({ type: 'taskDelete', id: first, requestId: 'r-last' }));
+    const view = f.store.getView();
+    assert.equal(view.tasks.length, 1);
+    assert.notEqual(view.activeTaskId, first);
+    assert.equal(view.tasks[0].title, '새 작업');
+    assert.equal(answered('r-last')?.deleted, true);
+    // A stale task id is refused and still answered; nothing is deleted.
+    const keep = view.activeTaskId;
+    await f.handle({ ...f.scoped({ type: 'taskDelete', id: keep, requestId: 'r-stale' }), taskId: 'another-task' });
+    assert.equal(answered('r-stale')?.deleted, false);
+    assert.ok(f.store.getTask(keep));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('actual host answers a move request it refuses before starting', async () => {
   const root = await mkdtemp(join(tmpdir(), 'task-host-'));
   try {

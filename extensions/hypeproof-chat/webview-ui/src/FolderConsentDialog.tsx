@@ -36,14 +36,14 @@ export function FolderConsentDialog({ prompt, onAnswer, textSize }: {
       else if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); }
     }}>
     <h2 id="folder-consent-title">이 폴더에서 작업할까요?</h2>
-    <p id="folder-consent-description" data-folder-description tabIndex={-1}>이 활동의 작업 폴더가 아니에요. AI가 여기서 무엇을 해도 되는지 골라 주세요.</p>
+    <p id="folder-consent-description" data-folder-description tabIndex={-1}>{prompt.storeEdition ? '' : '이 활동의 작업 폴더가 아니에요. '}AI가 여기서 무엇을 해도 되는지 골라 주세요.</p>
     <p className="hps-outbound-destination">{visible(prompt.folder)}</p>
     <ul>
       <li>읽기: 파일 내용을 봐요.</li>
       <li>고치기: 파일을 만들고 바꿔요.</li>
-      <li>실행: 프로그램을 실행해요.</li>
+      {!prompt.storeEdition && <li>실행: 프로그램을 실행해요.</li>}
     </ul>
-    <p>믿고 열어도 활동에서 허용한 기능만 쓸 수 있어요. 제한 모드에서는 AI가 파일을 고치거나 명령을 실행하지 않아요.</p>
+    <p>믿고 열어도 활동에서 허용한 기능만 쓸 수 있어요. {prompt.storeEdition ? '제한 모드에서는 AI가 파일을 고치지 않아요.' : '제한 모드에서는 AI가 파일을 고치거나 명령을 실행하지 않아요.'}</p>
     <p>나중에 ‘이 폴더의 AI 권한 바꾸기’에서 다시 고를 수 있어요.</p>
     <div className="hps-outbound-actions">
       <button type="button" data-folder-none onClick={() => finish('none')}>이 폴더에서는 AI를 쓰지 않음</button>

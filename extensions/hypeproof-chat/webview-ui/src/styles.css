@@ -86,14 +86,29 @@ html, body, #root {
 /* #2788 / REQ-STUDIO-TOOL-LINE-LABELS — one turn reads as one group: adjacent tool rows sit 4px apart,
    an answer (paragraph + copy row) and the tool row beside it 8px. Only the list gap is pulled in, so
    every other neighbour keeps it and nothing overlaps (test/turn-compact-layout-browser.smoke.mjs). */
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) { margin-block: 0; }
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) {
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) { margin-block: 0; }
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) {
   margin-top: calc(var(--ds-c-studio-styles-space-13) - var(--hps-list-gap));
 }
-.hps-messages > .hps-msg-assistant + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row),
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) + .hps-msg-assistant {
+.hps-messages > .hps-msg-assistant + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group),
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) + .hps-msg-assistant {
   margin-top: calc(var(--ds-c-studio-styles-space-2) - var(--hps-list-gap));
 }
+/* UX W12: one collapsible group per turn. The summary is a 44px target; it never shrinks with the list, and the
+   command copy inside an opened group stays drawn (it is the turn's per-step action, not a hover extra). */
+.hps-tool-group { flex-shrink: 0; min-width: 0; }
+.hps-tool-group-summary {
+  display: flex; align-items: center; gap: var(--hp-space-2); box-sizing: border-box; min-height: var(--hp-control-min); cursor: pointer;
+  color: var(--hp-text-muted-default);
+}
+.hps-tool-group-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hps-tool-group[open] > .hps-tool-group-summary .hps-tool-mark { transform: rotate(180deg); }
+.hps-tool-group-steps { min-width: 0; }
+.hps-tool-group .hps-shell-copy { opacity: 1; }
+/* The composer of a chat that shows a group, or has the shortcut sheet open, keeps the 48px primary-action size at
+   every pane, zoom and text size (the sheet squeezed it to 24px at 320px, 200% zoom, xlarge text). Other composers
+   keep their own height. */
+.hps-shell.hps-shell.hps-shell:is(:has(.hps-tool-group), :has(.hps-shortcut-list)) .hps-input textarea { min-height: var(--hp-control-lg); }
 
 .hps-msg { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); }
 
@@ -106,6 +121,14 @@ html, body, #root {
   color: var(--hp-text-muted-default);
 }
 .hps-msg-role > span { font-weight: var(--ds-c-studio-styles-typography-17); }
+/* REQ-0518 — a lesson answer's header actions (Run · 다시 받기 · extras). The wrapper draws nothing. On an
+   older reply they are only transparent until the pointer is over the reply or focus is inside the group:
+   still in the tab order and the accessibility tree. The rest state hides and the hover/focus state reveals,
+   so no :hover rule fades anything (CGP-DS-D-003). */
+.hps-msg-role-actions { display: contents; }
+.hps-msg-role-actions.hps-answer-actions-quiet > * { opacity: 0; }
+.hps-msg:hover .hps-msg-role-actions.hps-answer-actions-quiet > *,
+.hps-msg-role-actions.hps-answer-actions-quiet:focus-within > * { opacity: 1; }
 
 /* Assistant role gets a friendly mark: the stroke set's sparkle (REQ-STUDIO-STROKE-ICONS), drawn as a
    mask over currentColor so it follows the theme. Forced colors would repaint that background as
@@ -357,7 +380,9 @@ html, body, #root {
 .hps-markdown-table table { border-collapse: collapse; width: max-content; min-width: 100%; }
 .hps-markdown-table th, .hps-markdown-table td { min-width: var(--ds-c-studio-styles-size-47); max-width: var(--ds-c-studio-styles-size-48); text-align: left; padding: var(--ds-c-studio-styles-space-48) var(--ds-c-studio-styles-space-49); border: var(--ds-c-studio-styles-size-3) solid var(--vscode-panel-border, var(--ds-c-studio-styles-boundary-20)); }
 .hps-thinking-details { margin: var(--ds-c-studio-styles-space-13) 0; min-width: 0; }
-.hps-thinking-details summary { cursor: pointer; }
+.hps-thinking-details summary { cursor: pointer; gap: var(--hp-space-2); }
+/* Keep the disclosure arrow beside the words, including in a wide chat pane. */
+.hps-thinking-details .hps-tool-label { flex: 0 1 auto; }
 .hps-thinking-details pre { margin: 0; padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--ds-c-studio-styles-type-1); color: var(--hp-text-muted-default); }
 
 .hps-code-progress {
@@ -515,6 +540,9 @@ html, body, #root {
   border-radius: var(--ds-c-studio-styles-radius-13);
   font-size: var(--ds-c-studio-styles-type-1);
 }
+/* CGP-SHELL-R-016: on light host themes the fixed light-red ink measured 1.82:1 on its pink panel; the host's error colour
+   (HP Light #9E2410, the light registry #A1260D) reads at 5.9:1 or more there. */
+body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-studio-styles-ink-19)); }
 
 /* ---------- Friends (worlds) strip — #649 ----------
    A horizontal row that always sits right above the composer. Switching worlds happens
@@ -847,7 +875,7 @@ html, body, #root {
   color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-2));
 }
 .hps-btn-send:disabled, .hps-btn-roll:disabled { opacity: 0.5; cursor: default; }
-/* CGP-DS-D-028: the "Stop" label is the app surface on the error fill. Error colours are light in dark
+/* CGP-DS-D-028: the "멈추기" label is the app surface on the error fill. Error colours are light in dark
    themes and dark in light ones, the opposite of the app surface, so the pair holds in both (white on
    the dark-theme #F48771 was 2.5:1). */
 .hps-btn-stop {
@@ -1053,6 +1081,10 @@ html, body, #root {
 .hps-error-banner-retry {
   background: var(--vscode-button-background, var(--ds-c-studio-styles-surface-31)); color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-2));
 }
+.hps-outage-line {
+  padding: var(--ds-c-studio-styles-space-15) var(--ds-c-studio-styles-space-1);
+  font-size: var(--hp-font-caption); color: var(--hp-text-primary-default);
+}
 .hps-error-banner-retry:hover { background-image: linear-gradient(var(--hp-bg-layer-hover), var(--hp-bg-layer-hover)); }
 .hps-error-banner-retry:active { background-image: linear-gradient(var(--hp-bg-layer-pressed), var(--hp-bg-layer-pressed)); }
 .hps-error-banner-report {
@@ -1160,6 +1192,17 @@ html, body, #root {
 }
 .hps-update-banner-icon { font-size: var(--ds-c-studio-styles-type-10); flex: 0 0 auto; line-height: var(--ds-c-studio-styles-typography-19); padding-top: var(--ds-c-studio-styles-space-14); }
 .hps-update-banner-body { flex: 1; min-width: 0; }
+/* #4092 — the rehearsal band shares the update banner's slot, so it takes that banner's inset and margin (the same
+   tokens, no new colour). Its button is the quiet secondary, hp-cta-quiet. */
+.hps-rehearsal-seat {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-1);
+  padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-1);
+  margin: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1) 0;
+  color: var(--hp-text-primary-default);
+  background: var(--ds-c-studio-styles-surface-50); border: var(--ds-c-studio-styles-size-3) solid var(--ds-c-studio-styles-boundary-33);
+  border-radius: var(--ds-c-studio-styles-radius-3);
+}
+.hps-rehearsal-seat-label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .hps-update-banner-title { font-size: var(--ds-c-studio-styles-type-9); font-weight: var(--ds-c-studio-styles-typography-7); color: var(--vscode-foreground, var(--ds-c-studio-styles-ink-22)); }
 .hps-update-banner-sub   { font-size: var(--ds-c-studio-styles-type-3); color: var(--hp-text-primary-default); margin-top: var(--ds-c-studio-styles-space-14); }
 .hps-update-banner-notes {
@@ -1206,6 +1249,14 @@ html, body, #root {
 }
 .hps-update-line-version { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .hps-update-line-verb { flex: 0 0 auto; white-space: nowrap; }
+/* CGP-SHELL-R-003 — the cohort's update freeze in the classroom settings dialog: 16px lock + 14px text in the
+   theme foreground (no tint, no opacity), wrapping at 320px instead of truncating. */
+.hps-update-freeze {
+  display: flex; align-items: flex-start; gap: var(--ds-c-studio-styles-space-15); margin: 0;
+  color: var(--vscode-foreground, var(--ds-c-studio-styles-ink-40));
+  font-size: var(--ds-c-studio-styles-type-17); line-height: var(--ds-c-studio-styles-type-15);
+}
+.hps-update-freeze > svg { flex: none; margin-block-start: var(--ds-c-studio-styles-size-3); }
 
 /* #278 Phase 3 — browser tool action log (auto-run + log, no modal). */
 /* #308 — inline notice for "페이지를 코치에게" (replaces the VS Code toast — a toast freezes the integrated browser) */
@@ -1254,6 +1305,10 @@ html, body, #root {
 }
 .hps-step-divider-label { flex: 0 1 auto; min-width: 0; text-align: center; overflow-wrap: anywhere; }
 
+/* CGP-ART-R-023: the page notice's one action (the deck PDF's 폴더에서 보기), a quiet 44px button at the 14px floor under the
+   notice line. Its fills are the quiet button's own. */
+.hps-page-notice-actions { display: flex; margin: 0 0 var(--ds-c-studio-styles-space-7); }
+.hps-page-notice-actions > button { min-height: var(--hp-control-min); min-width: var(--hp-control-min); font-size: var(--hp-font-caption); }
 .hps-page-notice {
   margin: var(--ds-c-studio-styles-space-15) 0 var(--ds-c-studio-styles-space-7);
   padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-7);
@@ -1481,6 +1536,31 @@ html, body, #root {
 .hps-download-actions button:hover { background-color: var(--hp-bg-control-hover); }
 .hps-download-actions button:active { background-color: var(--hp-bg-control-pressed); }
 .hps-download-actions button:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
+/* CGP-KNOW-D-027 (DES-KNOW-45) — a memory write line: same quiet treatment as the download line. The quoted item is one
+   line with an ellipsis until 전체 보기 opens it; both buttons are 44px targets with a visible focus ring. */
+.hps-memory-write {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-15);
+  min-width: 0; max-width: 100%; box-sizing: border-box;
+  color: var(--hp-text-muted-default); font-size: inherit; line-height: var(--hp-leading-label);
+}
+.hps-memory-write-text { flex: 1 1 auto; min-width: 0; margin: 0; display: flex; align-items: baseline; gap: var(--ds-c-studio-styles-space-15); }
+.hps-memory-write-mark { display: inline-flex; flex: none; align-self: center; }
+.hps-memory-write-lead { flex: none; font-weight: var(--ds-c-studio-styles-typography-7); }
+.hps-memory-write-item { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hps-memory-write-item-open { white-space: normal; overflow-wrap: anywhere; }
+.hps-memory-write button {
+  min-height: var(--ds-c-studio-styles-size-8);
+  min-width: var(--ds-c-studio-styles-size-8);
+  padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1);
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default);
+  border-radius: var(--ds-c-studio-styles-radius-10);
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.hps-memory-write button:hover { background-color: var(--hp-bg-control-hover); }
+.hps-memory-write button:active { background-color: var(--hp-bg-control-pressed); }
+.hps-memory-write button:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
+.hps-memory-write-notice { flex-basis: 100%; margin: 0; color: var(--hp-text-primary-default); }
+@media (forced-colors: active) { .hps-memory-write button { border-color: ButtonText; } }
 .hps-download-notice { flex-basis: 100%; margin: 0; color: var(--hp-text-primary-default); }
 @media (forced-colors: active) { .hps-download-actions button { border-color: ButtonText; } }
 
@@ -1677,9 +1757,9 @@ html, body, #root {
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission > .hp-mission-foot { display:contents; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-week { order:1; flex:1 1 auto; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-remaining { order:2; flex:0 0 auto; margin:0 0 var(--ds-c-studio-styles-space-14); }
-  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-sentence { order:3; font-size:var(--ds-c-studio-styles-type-5); margin-bottom:var(--ds-c-studio-styles-space-13); }
+  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-sentence { order:3; font-size:calc(var(--ds-c-studio-styles-type-5) + var(--hp-font-step)); margin-bottom:var(--ds-c-studio-styles-space-13); }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-actions { order:5; margin-bottom:var(--ds-c-studio-styles-space-15); }
-  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-completion { order:6; flex:1 1 0; min-width:min(100%, var(--ds-c-studio-styles-size-29)); display:flex; flex-wrap:wrap; gap:var(--ds-c-studio-styles-space-14) var(--ds-c-studio-styles-space-1); margin-bottom:var(--ds-c-studio-styles-space-15); font-size:var(--ds-c-studio-styles-type-1); }
+  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-completion { order:6; flex:1 1 0; min-width:min(100%, var(--ds-c-studio-styles-size-29)); display:flex; flex-wrap:wrap; gap:var(--ds-c-studio-styles-space-14) var(--ds-c-studio-styles-space-1); margin-bottom:var(--ds-c-studio-styles-space-15); font-size:var(--hp-font-caption); }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-completion li { margin:0; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-resume { order:7; flex:0 0 auto; align-self:flex-start; margin-bottom:var(--ds-c-studio-styles-space-15); }
   /* AE-01 — the learner's goal after the conditions and "지난번 이어서", on its own line, inside the header's own scroll
@@ -1690,10 +1770,20 @@ html, body, #root {
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-acceptance { order:9; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-activity { order:10; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-growth { order:11; flex:0 0 auto; }
-  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-jump { order:11; flex:0 0 auto; }
+  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission > .hp-mission-foot > :is(.hp-mission-jump, .hp-mission-page, .hp-mission-pages) { order:11; flex:0 0 auto; }
+}
+/* At the 320 CSS px reflow width and below, wrapped mission text and the sticky composer
+   otherwise leave less room than a complete learning caption (105 px at 240×500 on Linux).
+   Give the mission at most 30% of the shell: at 200% zoom's 500 px height this leaves 350 px
+   for the caption and composer. Keep every mission detail and action in its existing native
+   scroller; keyboard focus scrolls each action into view. Taller windows regain space
+   proportionally instead of imposing a fixed-height header or hiding its contents. */
+@media (max-width:320px) {
+  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission { max-height:30%; }
 }
 .hp-mission-week { margin: 0 0 var(--ds-c-studio-styles-space-14); font-size: var(--ds-c-studio-styles-type-1); letter-spacing: var(--ds-c-studio-styles-size-3); color: var(--hp-text-muted-default); }
-.hp-mission-sentence { margin: 0 0 var(--ds-c-studio-styles-space-2); font-size: var(--ds-c-studio-styles-type-15); line-height: var(--ds-c-studio-styles-typography-16); font-weight: var(--ds-c-studio-styles-typography-17); overflow-wrap: anywhere; }
+/* CGP-SHELL-R-017 (verify on #4121): the mission sentence, the classroom learner's main line, follows the text size too. */
+.hp-mission-sentence { margin: 0 0 var(--ds-c-studio-styles-space-2); font-size: calc(var(--ds-c-studio-styles-type-15) + var(--hp-font-step)); line-height: var(--ds-c-studio-styles-typography-16); font-weight: var(--ds-c-studio-styles-typography-17); overflow-wrap: anywhere; }
 .hp-mission-activity { margin: 0 0 var(--ds-c-studio-styles-space-7); font-size: var(--ds-c-studio-styles-type-1); color: var(--hp-text-muted-default); overflow-wrap: anywhere; }
 .hp-mission-actions { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-styles-space-2); margin: 0 0 var(--ds-c-studio-styles-space-7); padding: 0; list-style: none; }
 .hp-mission-action { display: flex; }
@@ -1777,13 +1867,32 @@ html, body, #root {
   color: var(--hp-text-muted-default); background: none; border: 0; text-decoration: underline;
 }
 /* CGP-CHAT-R-023 — "지금 단계로": a quiet 44px button (hp-cta-quiet) at the 14px caption floor, not the foot's 12px. */
-.hp-mission-jump { font-size: var(--hp-font-caption); }
+:is(.hp-mission-jump, .hp-mission-page) { font-size: var(--hp-font-caption); }
+/* REQ-STUDIO-PAGE-FILE — "내가 만든 화면 열기" and "내가 만든 화면 파일로 저장" take the room the first one had alone, in any
+   font: the pair asks for the width of that name (::before, never drawn) and not for its own, so the header breaks its lines
+   as it did with one button and the conversation loses no height. Room that is left over goes to longer names. What does not
+   fit is hidden from the eye only; the name a screen reader says stays whole.
+   Widths in em: 화면 열기 4.1, the whole name 8.5; 저장 1.9, 파일로 저장 5, the whole name 11.5 (12 in a font with full-width letters); the edges at most 3.2. */
+.hp-mission-pages { display: grid; flex: 1 1 auto; font-size: var(--hp-font-caption); max-width: calc(26 * var(--hp-font-caption)); }
+.hp-mission-pages::before { content: attr(data-size); grid-area: 1 / 1; height: 0; visibility: hidden; white-space: nowrap; padding: 0 calc(var(--ds-c-studio-styles-space-19) + var(--ds-c-studio-styles-size-3)); }
+.hp-mission-pages > span { grid-area: 1 / 1; container: page-buttons / inline-size; display: flex; gap: var(--ds-c-studio-styles-space-2); }
+.hp-mission-pages .hp-mission-page { flex: 1 1 auto; box-sizing: border-box; min-width: var(--ds-c-studio-styles-size-8); padding-inline: var(--ds-c-studio-styles-space-2); white-space: nowrap; }
+/* In a low window the row is dissolved (display: contents) and the pair stands beside the mission's conditions, which need the
+   room more: it grows only where there are none. */
+.hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission:not(:has(.hp-mission-completion)) > .hp-mission-foot > .hp-mission-pages { flex-grow: 1; }
+.hps-shell > .hp-mission > .hp-mission-foot:has(> .hp-mission-pages), .hps-shell[data-class-chat] > .hp-mission > .hp-mission-foot:has(> .hp-mission-pages) { flex-grow: 1; }
+@container page-buttons (width < 17.5em) { .hp-mission-page:not(.hp-mission-save) > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
+@container page-buttons (width < 25em) { .hp-mission-save > span:first-child { position: absolute; width: 0; height: 0; overflow: hidden; } }
+@container page-buttons (width < 13em) { .hp-mission-save > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
+.hp-mission-save[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .hp-mission :focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 
 /* ── Region B's learning information — inside the coach rail, outside the message stream (SX-05) ──
    AE-01's goal block (`.hp-rail-goal`) is a rail card with the same look under its own name, so `.hp-rail-lesson`
    keeps meaning the lesson's own cards. */
-.hp-rail-lesson, .hp-rail-goal { margin: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); padding: var(--ds-c-studio-styles-space-1); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); border-radius: var(--ds-c-studio-styles-radius-10); font-size: var(--ds-c-studio-styles-type-2); max-height: 45vh; overflow: auto; flex-shrink: 0; }
+/* CGP-SHELL-R-017: the lesson, help-request and approval panels follow the learner's text size (the step is 0 outside a
+   chat shell or the start page). */
+.hp-rail-lesson, .hp-rail-goal { margin: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); padding: var(--ds-c-studio-styles-space-1); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); border-radius: var(--ds-c-studio-styles-radius-10); font-size: calc(var(--ds-c-studio-styles-type-2) + var(--hp-font-step)); max-height: 45vh; overflow: auto; flex-shrink: 0; }
 .hp-rail-lesson p, .hp-rail-goal p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .hp-rail-lesson summary, .hp-rail-goal summary { min-height: var(--ds-c-studio-styles-size-8); cursor: pointer; padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-13); }
 .hp-rail-lesson-meta, .hp-rail-lesson-note { color: var(--hp-text-muted-default); font-size: var(--ds-c-studio-styles-type-1); }
@@ -1828,6 +1937,11 @@ html, body, #root {
 .hps-managed-reason { display:inline-flex; align-items:flex-start; gap:var(--ds-c-studio-styles-space-15); }
 .hps-model-selection small.hps-managed-reason, .hps-effort small.hps-managed-reason { flex:1 1 100%; min-width:0; color:var(--vscode-foreground); font-size:var(--hp-font-caption); line-height:var(--hp-leading-label); }
 .hps-managed-reason > .hps-icon { margin-top:var(--ds-c-studio-styles-space-13); }
+/* CGP-AGENT-R-002 / DES-CGP-AGENT-01 — read-only approval preset left of the send button: 14px text + lock,
+   no hover/press affordance, truncates with an ellipsis (full text in the tooltip) instead of wrapping the composer. */
+.hps-approval-preset { display:inline-flex; align-items:center; gap:var(--ds-c-studio-styles-space-15); min-width:0; max-width:40%; flex:0 1 auto; color:var(--vscode-foreground); font-size:var(--hp-font-caption); line-height:var(--hp-leading-label); cursor:default; user-select:none; }
+.hps-approval-preset > .hps-icon { flex:none; }
+.hps-approval-preset-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .hps-model-selection select:disabled[aria-disabled="true"], .hps-effort select:disabled[aria-disabled="true"] { border-style:dashed; cursor:not-allowed; opacity:1; color:var(--vscode-input-foreground); }
 .hps-effort summary { cursor:pointer; }
 .hps-effort ul { padding-left:var(--ds-c-studio-styles-space-5); }
@@ -1843,7 +1957,7 @@ html, body, #root {
   .hps-shell:has(.hps-effort:not(:empty)) > .hp-rail-lesson:not([open]) > summary,
   .hps-shell:has(.hps-effort:not(:empty)) > .hp-rail-goal:not([open]) > summary { padding:0 var(--ds-c-studio-styles-space-13); }
   .hps-shell:has(.hps-effort:not(:empty)) > .hp-mission { padding:var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1) var(--ds-c-studio-styles-space-15); }
-  .hps-shell:has(.hps-effort:not(:empty)) > .hp-mission .hp-mission-sentence { font-size:var(--ds-c-studio-styles-type-5); }
+  .hps-shell:has(.hps-effort:not(:empty)) > .hp-mission .hp-mission-sentence { font-size:calc(var(--ds-c-studio-styles-type-5) + var(--hp-font-step)); }
 }
 
 .hps-access { margin: var(--ds-c-studio-styles-space-2) 0; padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-1); border: var(--ds-c-studio-styles-size-3) solid var(--vscode-panel-border,var(--ds-c-studio-styles-boundary-40)); border-radius: var(--ds-c-studio-styles-radius-10); font-size: var(--ds-c-studio-styles-type-9); }
@@ -1931,6 +2045,18 @@ html, body, #root {
   border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default);
 }
 .hps-voice-actions button:disabled { opacity: .5; cursor: default; }
+/* CGP-VOICE-R-002 / CGP-VOICE-D-001 (DES-CGPV-02): microphone and speaker mute, two square icon buttons
+   (44px from the shared rule above, the learner floor over the row's 32px). Pressed = off: the struck
+   glyph, a pressed fill, primary ink and the selected edge (focusBorder, a high-contrast boundary in
+   every theme), never colour alone; the off state is also written out (.hps-voice-mute-state).
+   Forced colours: the global [aria-pressed="true"] rule in tokens.css draws the Highlight pair. */
+.hps-voice-actions .hps-voice-mute, .hps-voice-compact .hps-voice-mute { display: inline-flex; align-items: center; justify-content: center; padding-inline: var(--ds-c-studio-styles-space-15); }
+.hps-voice-mute[aria-pressed="true"] {
+  color: var(--hp-text-primary-default);
+  background: var(--hp-bg-control-pressed);
+  border-color: var(--hp-border-control-selected);
+}
+.hps-voice-mute-state { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-15); font-size: var(--hp-font-caption); font-weight: var(--ds-c-studio-styles-typography-7); }
 /* CGP-VOICE-R-009 — "보여주기": two Studio-owned targets only. The reason for a disabled item is
    always written next to it (DES-CGPV-14), at the learner text floor, never only in a tooltip. */
 .hps-voice-show { flex-shrink: 0; display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-15); font-size: var(--hp-font-caption); }
@@ -2106,6 +2232,42 @@ html, body, #root {
 .hp-inbox-links li { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-styles-space-2); align-items: center; min-width: 0; }
 .hp-inbox-link-url { font-family: var(--ds-c-studio-styles-font-8); font-size: var(--ds-c-studio-styles-type-1); color: var(--hp-text-muted-default); overflow-wrap: anywhere; min-width: 0; }
 .hp-inbox :focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
+/* CGP-ART-D-005 (DES-ART-05): instructor comments on the learner's approved page versions.
+   Text is text (pre-wrap, never markup). State is said in words; colour only repeats it. Logical properties only,
+   no fixed heights and `overflow-wrap:anywhere`, so 200% zoom and a 320px rail never scroll sideways.
+   The instructor pin is a filled Paper disc with a control-boundary ring: the learner's own annotations (annotationTray.css)
+   are outlined and numbered and never filled, so the two never read as the same author. */
+.hp-comments { min-width: 0; margin-block: var(--hp-space-2); padding-block: var(--hp-space-2); padding-inline: var(--hp-space-3); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-space-2); font-size: var(--hp-font-caption); color: var(--hp-text-primary-default); }
+.hp-comments > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hp-space-2); min-block-size: var(--hp-control-min); cursor: pointer; overflow-wrap: anywhere; }
+.hp-comment-title { margin: 0; font-weight: var(--hp-weight-strong); overflow-wrap: anywhere; }
+.hp-comment-live { display: inline-flex; align-items: center; gap: var(--hp-space-1); color: var(--hp-text-primary-default); }
+.hp-comment-dot { display: inline-block; inline-size: var(--hp-space-2); block-size: var(--hp-space-2); border-radius: 50%; background: var(--hp-text-accent-default); }
+.hp-comment-group { margin-block-start: var(--hp-space-3); min-width: 0; }
+.hp-comment-group-title { margin: 0; font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); }
+.hp-comment-list { list-style: none; margin: 0; margin-block-start: var(--hp-space-2); padding: 0; display: grid; gap: var(--hp-space-3); min-width: 0; }
+.hp-comment { min-width: 0; display: grid; gap: var(--hp-space-2); padding-block-start: var(--hp-space-2); border-block-start: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); }
+.hp-comment-head { display: flex; gap: var(--hp-space-3); align-items: flex-start; min-width: 0; }
+.hp-comment-where { min-width: 0; display: grid; gap: var(--hp-space-1); }
+/* A page outline, not a picture of the page: font-independent and never the learner's content. */
+.hp-comment-page { position: relative; flex: 0 0 auto; inline-size: calc(var(--hp-space) * 16); block-size: calc(var(--hp-space) * 12); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-muted-default); border-radius: var(--hp-space-1); background: var(--hp-bg-panel-default); }
+.hp-comment-pin { position: absolute; inline-size: var(--hp-space-4); block-size: var(--hp-space-4); transform: translate(-50%, -50%); border-radius: 50%; background: var(--hp-bg-paper-default); border: var(--ds-c-studio-styles-size-7) solid var(--hp-border-control-default); box-sizing: border-box; }
+.hp-comment-meta { margin: 0; display: flex; flex-wrap: wrap; gap: var(--hp-space-2); color: var(--hp-text-muted-default); font-size: var(--hp-font-caption); overflow-wrap: anywhere; }
+.hp-comment-badge { padding-inline: var(--hp-space-2); border: var(--ds-c-studio-styles-size-3) dashed var(--hp-border-warn-default); border-radius: var(--hp-space-1); color: var(--hp-text-warn-default); }
+.hp-comment-unread { margin-inline-end: var(--hp-space-2); padding-inline: var(--hp-space-2); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-accent-default); border-radius: var(--hp-space-1); color: var(--hp-text-accent-default); }
+.hp-comment-author { margin: 0; font-weight: var(--hp-weight-strong); font-size: var(--hp-font-caption); }
+.hp-comment-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--hp-font-body); }
+.hp-comment-reply { padding-inline-start: var(--hp-space-3); border-inline-start: var(--ds-c-studio-styles-size-7) solid var(--hp-border-muted-default); }
+.hp-comment-field { display: grid; gap: var(--hp-space-1); min-width: 0; font-size: var(--hp-font-caption); }
+.hp-comment-field textarea { inline-size: 100%; min-width: 0; min-block-size: var(--hp-control-min); box-sizing: border-box; padding: var(--hp-space-2); font: inherit; font-size: var(--hp-font-body); color: var(--hp-text-primary-default); background: var(--vscode-input-background, transparent); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-space-1); }
+.hp-comment-actions { display: flex; flex-wrap: wrap; gap: var(--hp-space-2); }
+.hp-comment-actions button { min-block-size: var(--hp-control-min); min-inline-size: var(--hp-control-min); font-size: var(--hp-font-caption); }
+.hp-comments :focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
+@media (forced-colors: active) {
+  .hp-comments, .hp-comment-page, .hp-comment-field textarea { border-color: CanvasText; }
+  .hp-comment-pin { background: Canvas; border-color: CanvasText; }
+  .hp-comment-dot { background: Canvas; border: var(--ds-c-studio-styles-size-7) solid CanvasText; box-sizing: border-box; }
+  .hp-comment-badge, .hp-comment-unread { border-color: CanvasText; color: CanvasText; }
+}
 
 /* CGP-KNOW-R-003 — the activity's 자료 list and the "함께 보낼 자료" line above the composer. Learner text at the
    caption step or larger (14px floor), every control a 44px target, titles ellipsize with full accessible names, and who
@@ -2171,8 +2333,8 @@ html, body, #root {
 .hp-surface :focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 /* CGP-LEARN-R-003 — a block's live text equivalent: title, how its controls work, and the state sentence, all visible at 14px or more. */
 .hp-material { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-15); }
-.hp-material-title { margin: 0; font-size: var(--ds-c-studio-styles-type-13); font-weight: var(--hp-weight-strong); }
-.hp-material-help, .hp-material-state { margin: 0; font-size: var(--ds-c-studio-styles-type-17); color: var(--hp-text-primary-default); }
+.hp-material-title { margin: 0; font-size: calc(var(--ds-c-studio-styles-type-13) + var(--hp-font-step)); font-weight: var(--hp-weight-strong); }
+.hp-material-help, .hp-material-state { margin: 0; font-size: calc(var(--ds-c-studio-styles-type-17) + var(--hp-font-step)); color: var(--hp-text-primary-default); }
 .hp-rehearsal { border: var(--ds-c-studio-styles-size-3) dashed var(--hp-border-divider-default); border-radius: var(--ds-c-studio-styles-radius-10); padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-7); }
 
 /* cr-verify — "내 제품 테스트" panel (CR-12–CR-16, CR-68, CR-81). */
@@ -2453,6 +2615,9 @@ html, body, #root {
    body size, one 44px action, the technical code folded under 자세히. Personal and classroom chat share it, so
    every size is a type-scale token (14px floor). The edge is the offline banner's amber; text keeps the foreground. */
 .hps-preview-recovery { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); margin: var(--ds-c-studio-styles-space-15) var(--ds-c-studio-styles-space-1); padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-1); border-left: var(--ds-c-studio-styles-size-13) solid var(--hp-border-warn-default); border-radius: var(--ds-c-studio-styles-radius-13); background: var(--vscode-editorWidget-background, var(--ds-c-studio-styles-surface-41)); color: var(--vscode-foreground, inherit); word-break: keep-all; overflow-wrap: anywhere; }
+/* REQ-STUDIO-PAGE-FILE: "저장했어요" is good news, not a warning; a file name stays on one line where it can. */
+.hps-preview-recovery[data-kind="saved"] { border-left-color: var(--hp-border-accent-default); }
+.hps-preview-recovery-text > strong { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .hps-preview-recovery-text { margin: 0; flex: 1 1 var(--ds-c-studio-styles-size-27); min-width: 0; font-size: var(--hp-font-body); line-height: var(--hp-leading-label); }
 .hps-preview-recovery-action { min-height: var(--ds-c-studio-styles-size-8); min-width: var(--ds-c-studio-styles-size-8); padding: 0 var(--ds-c-studio-styles-space-20); border-radius: var(--ds-c-studio-styles-radius-10); border: var(--ds-c-studio-styles-size-3) solid transparent; background: var(--vscode-button-background, var(--ds-c-studio-styles-surface-31)); color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-21)); font-size: var(--hp-font-caption); font-weight: var(--ds-c-studio-styles-typography-7); cursor: pointer; }
 .hps-preview-recovery-action[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
@@ -2473,7 +2638,33 @@ html, body, #root {
 .hps-low-disk-help:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 .hps-low-disk-detail { flex: 1 1 100%; min-width: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); }
 .hps-low-disk-detail[hidden] { display: none; }
+/* REQ-STUDIO-MEMORY-NOTICE (CGP-KNOW-R-031, DES-KNOW-49): the one-time memory notice above the composer. Four labelled
+   lines and one 확인; passive information, so an info stroke and a quiet border, never the warn or danger tone.
+   Learner floors: 14px text and a 44px button (owner rule); the state is carried by words, never colour alone. */
+.hps-memory-notice { box-sizing: border-box; display: grid; gap: var(--ds-c-studio-styles-space-2); margin: 0; padding: var(--ds-c-studio-styles-space-15) var(--ds-c-studio-styles-space-1); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-13); background: var(--vscode-editorWidget-background, var(--ds-c-studio-styles-surface-41)); color: var(--vscode-foreground, inherit); word-break: keep-all; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.hps-memory-notice-title { display: flex; align-items: center; gap: var(--ds-c-studio-styles-space-2); margin: 0; font-size: var(--hp-font-body); font-weight: var(--hp-weight-strong); line-height: var(--hp-leading-label); }
+.hps-memory-notice-title > svg { flex: none; }
+.hps-memory-notice-lines { display: grid; gap: var(--ds-c-studio-styles-space-2); margin: 0; min-width: 0; }
+.hps-memory-notice-lines > div { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: var(--ds-c-studio-styles-space-2); min-width: 0; }
+.hps-memory-notice-lines dt { font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); line-height: var(--hp-leading-label); }
+.hps-memory-notice-lines dd { margin: 0; min-width: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); }
+.hps-memory-notice-confirm { justify-self: end; min-width: var(--ds-c-studio-styles-size-8); min-height: var(--ds-c-studio-styles-size-8); padding: 0 var(--ds-c-studio-styles-space-7); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-10); background: transparent; color: var(--vscode-foreground, inherit); font: inherit; font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); cursor: pointer; }
+.hps-memory-notice-confirm:hover:not([aria-disabled]) { background-color: var(--hp-bg-control-hover); }
+.hps-memory-notice-confirm:active:not([aria-disabled]) { background-color: var(--hp-bg-control-pressed); }
+.hps-memory-notice-confirm:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
+@media (forced-colors: active) {
+  .hps-memory-notice { color: CanvasText; border-color: CanvasText; }
+  .hps-memory-notice-confirm { color: ButtonText; border-color: ButtonText; background: Canvas; }
+}
 .hps-low-disk-amounts, .hps-low-disk-keep { margin: 0; }
+/* CGP-AGENT-D-027 busy banner: one amber info line above the composer, icon + text + a 44px close. No motion. */
+.hps-busy-banner { box-sizing: border-box; display: flex; align-items: center; gap: var(--ds-c-studio-styles-space-15); margin: 0; padding-block: 0; padding-inline: var(--ds-c-studio-styles-space-1) 0; border-inline-start: var(--ds-c-studio-styles-size-13) solid var(--hp-border-warn-default); border-radius: var(--ds-c-studio-styles-radius-13); background: var(--vscode-editorWidget-background, var(--ds-c-studio-styles-surface-41)); color: var(--vscode-foreground, inherit); min-width: 0; }
+.hps-busy-banner > svg { flex: 0 0 auto; }
+.hps-busy-banner-text { flex: 1 1 auto; min-width: 0; font-size: var(--hp-font-body); line-height: var(--hp-leading-label); word-break: keep-all; overflow-wrap: anywhere; }
+.hps-busy-banner-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-height: var(--ds-c-studio-styles-size-8); min-width: var(--ds-c-studio-styles-size-8); padding: 0; border: var(--ds-c-studio-styles-size-3) solid transparent; border-radius: var(--ds-c-studio-styles-radius-10); background: transparent; color: var(--vscode-foreground, inherit); }
+.hps-busy-banner-close:hover { background-color: var(--hp-bg-control-hover); }
+.hps-busy-banner-close:active { background-color: var(--hp-bg-control-pressed); }
+.hps-busy-banner-close:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 .hps-low-disk-steps { margin: var(--ds-c-studio-styles-space-13) 0; padding-inline-start: var(--ds-c-studio-styles-space-20); }
 /* CGP-AGENT-D-026 (DES-CGP-AGENT-64) — the 느려요 기록 pill above the composer while a recording runs.
    Red fill with its own ink in each theme (4.5:1 text, 3:1 against the panel), a 44px target, text at the
@@ -2533,6 +2724,9 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
   /* REQ-KNOW-35: the amber edge becomes a text line; the disclosure keeps a link colour and an outline on focus. */
   .hps-low-disk { border-left-color: CanvasText; }
   .hps-low-disk-help { color: LinkText; }
+  /* CGP-AGENT-D-027: the amber edge becomes a text line; the close keeps a button colour. */
+  .hps-busy-banner { border-inline-start-color: CanvasText; }
+  .hps-busy-banner-close { color: ButtonText; }
   .hps-preview-recovery-action { border: var(--ds-c-studio-styles-size-3) solid ButtonText; background: ButtonFace; color: ButtonText; }
 }
 
@@ -2592,6 +2786,18 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 .hps-activity-status button { min-height: var(--ds-c-studio-styles-size-8); font-size: var(--hp-font-caption); padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); }
 .hps-activity-status button:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 @media (forced-colors: active) { .hps-activity-status { border-color: CanvasText; } }
+/* CGP-KNOW-D-036: the status screen replaces the composer card; the hidden card keeps the draft. */
+/* Outranks every .hps-input display rule (file context, folder missing: up to five classes/attributes in chatDetails.css). */
+.hps-input-area > .hps-input[hidden],
+.hps-shell[data-chat-detail] .hps-input-area > .hps-input[hidden][data-activity-status],
+.hps-shell .hps-input-area > .hps-input[hidden][data-activity-status] { display: none; }
+.hps-activity-status { max-width: 100%; box-sizing: border-box; min-width: 0; }
+.hps-activity-status .hps-activity-status-headline { overflow-wrap: anywhere; line-height: var(--ds-c-studio-styles-typography-4); }
+.hps-activity-status .hps-activity-status-subhead { margin: var(--ds-c-studio-styles-space-1) 0 var(--ds-c-studio-styles-space-2); font-size: var(--hp-font-caption); font-weight: var(--ds-c-studio-styles-typography-7); }
+.hps-activity-status-can { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-2); }
+.hps-activity-status-can > li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ds-c-studio-styles-space-2); min-width: 0; }
+.hps-activity-status-can > li > span { flex: 1 1 var(--ds-c-studio-styles-size-54); min-width: 0; }
+.hps-activity-status .hps-activity-status-contact { margin: var(--ds-c-studio-styles-space-1) 0 var(--ds-c-studio-styles-space-2); }
 
 /* DES-CGP-AGENT-52: bounded local diff, glyphs alongside theme colors. */
 .hps-turn-review { min-width: 0; font-size: var(--hp-font-caption); }
@@ -2636,7 +2842,10 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 .hps-attachment:has(.hps-photo-failure) { box-sizing: border-box; width: min(100%, var(--ds-c-studio-styles-size-106)); height: auto; min-height: var(--ds-c-studio-styles-size-46); display: flex; flex-wrap: wrap; align-items: center; align-self: flex-start; gap: var(--ds-c-studio-styles-space-13) var(--ds-c-studio-styles-space-2); padding: var(--ds-c-studio-styles-space-2); overflow: visible; }
 .hps-attachment:has(.hps-photo-failure) > img { width: var(--ds-c-studio-styles-size-8); height: var(--ds-c-studio-styles-size-8); flex: 0 0 var(--ds-c-studio-styles-size-8); border-radius: var(--ds-c-studio-styles-radius-13); }
 .hps-attachment:has(.hps-photo-failure) > .hps-attachment-name { flex: 1 1 0; min-width: 0; height: auto; padding: 0; justify-content: flex-start; text-align: start; }
-.hps-attachment:has(.hps-photo-failure) > .hps-attachment-remove { position: static; flex: 0 0 var(--ds-c-studio-styles-size-8); width: var(--ds-c-studio-styles-size-8); height: var(--ds-c-studio-styles-size-8); margin-inline-start: auto; }
+/* position: relative, not static: the button stays in the flex row, and its ::before dot (position: absolute) keeps the button
+   as its containing block, so the white × stays on the dark dot. Static moved the dot to the chip's centre and left the ×
+   on the light panel at 1.19:1 (found on #4053). */
+.hps-attachment:has(.hps-photo-failure) > .hps-attachment-remove { position: relative; flex: 0 0 var(--ds-c-studio-styles-size-8); width: var(--ds-c-studio-styles-size-8); height: var(--ds-c-studio-styles-size-8); margin-inline-start: auto; }
 .hps-attachment:has(.hps-photo-failure) > .hps-photo-failure { box-sizing: border-box; order: 1; flex: 1 0 100%; min-width: 0; margin: 0; }
 /* The rows live in the footer, so the reason is on screen with the composer. Compact: the name and reason on the left, the actions on the right. */
 .hps-attachment-failures { max-height: 45vh; overflow-y: auto; }
@@ -2707,6 +2916,18 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 .hps-publish-sharing { font-size: var(--ds-c-studio-styles-type-17); overflow-wrap: anywhere; }
 .hps-publish-sharing button { font: inherit; min-height: var(--ds-c-studio-tokens-control-md); min-width: var(--ds-c-studio-tokens-control-md); }
 .hps-publish-sharing button:focus-visible { outline: var(--ds-c-focus-width) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-focus-width); }
+/* CGP-ART-D-013: two stat tiles per test version. Tabular figures; the change is an arrow plus words, never colour alone. */
+.hps-stats { margin-block-start: var(--hp-space-2); display: grid; gap: var(--hp-space-2); min-width: 0; }
+.hps-stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--hp-space) * 36)), 1fr)); gap: var(--hp-space-2); }
+.hps-publish-sharing .hps-stat-tile { display: grid; gap: var(--hp-space-1); justify-items: start; text-align: start; padding: var(--hp-space-2) var(--hp-space-3); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-space-2); background: transparent; color: var(--hp-text-primary-default); cursor: pointer; }
+.hps-publish-sharing .hps-stat-tile:hover { background: var(--hp-bg-control-hover); }
+.hps-publish-sharing .hps-stat-tile:active { background: var(--hp-bg-control-pressed); }
+.hps-stat-label, .hps-stat-change { font-size: var(--hp-font-caption); color: var(--hp-text-muted-default); overflow-wrap: anywhere; }
+.hps-stat-value { font-size: var(--hp-font-lead); font-weight: var(--hp-weight-strong); font-variant-numeric: tabular-nums; }
+.hps-stat-sources { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--hp-space-2); }
+.hps-stat-sources li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hp-space-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hps-stat-empty { margin: 0; color: var(--hp-text-muted-default); font-size: var(--hp-font-caption); }
+@media (forced-colors: active) { .hps-publish-sharing .hps-stat-tile { border-color: ButtonText; color: ButtonText; } }
 
 @media (forced-colors: active) {
   .hps-model-selection select:disabled[aria-disabled="true"], .hps-effort select:disabled[aria-disabled="true"] { color:GrayText; border-color:GrayText; border-style:dashed !important; }
@@ -2759,6 +2980,17 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 .hps-sharing-pill:focus-visible, .hps-sharing-refresh:focus-visible, .hps-share-settings > summary:focus-visible { outline: var(--ds-c-focus-width) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-focus-width); }
 .hps-share-settings > summary { min-height: var(--ds-c-studio-tokens-control-md); font-size: var(--hp-font-caption); cursor: pointer; }
 .hps-share-settings { overflow-wrap: anywhere; }
+/* CGP-ART-D-012 — the responsibility notice before the first link: three bullets and 알겠어요. */
+.hps-publish-notice { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-15); padding: var(--ds-c-studio-styles-space-2); font-size: var(--hp-font-body); line-height: var(--hp-leading-label); background: var(--hp-bg-panel-default); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); overflow-wrap: anywhere; }
+.hps-publish-notice ul { margin: 0; padding-inline-start: var(--ds-c-studio-styles-space-20); display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); }
+.hps-publish-notice-actions { display: flex; flex-wrap: wrap; gap: var(--ds-c-studio-styles-space-15); }
+.hps-publish-notice-actions button { min-block-size: var(--hp-control-min); min-inline-size: var(--hp-control-min); padding-block: 0; padding-inline: var(--ds-c-studio-styles-space-7); font: inherit; color: inherit; background: transparent; border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); cursor: pointer; }
+.hps-publish-notice-actions .hps-publish-notice-ack { font-weight: var(--hp-weight-strong); border-color: var(--hp-text-primary-default); }
+.hps-publish-notice-actions button:hover { background-color: var(--hp-bg-control-hover); }
+.hps-publish-notice-actions button:active { background-color: var(--hp-bg-control-pressed); }
+.hps-publish-notice-actions button:focus-visible { outline: var(--ds-c-focus-width) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-focus-width); }
+.hps-publish-notice-actions button:disabled { opacity: .55; cursor: default; }
+@media (forced-colors: active) { .hps-publish-notice { border-color: CanvasText; } .hps-publish-notice-actions button { border-color: ButtonText; } }
 /* CGP-ART-D-019: keep visible activity without motion when reduced motion is selected. */
 .hps-idle-progress-motion { position: relative; overflow: hidden; display: inline-grid; place-items: center; width: var(--hp-font-caption); height: var(--hp-font-caption); flex-shrink: 0; }
 .hps-idle-progress-motion::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent, currentColor, transparent); transform: translateX(-100%); animation: hps-shimmer var(--hp-dur-shimmer) linear infinite; }
@@ -2785,6 +3017,21 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 .hps-budget-request-notice form small { display: block; font-size: var(--hp-font-caption); color: var(--hp-text-muted-default); }
 .hps-budget-request-notice form button { min-height: var(--hp-control-min); margin: 0; }
 .hps-budget-request-notice input { font-size: var(--hp-font-caption); }
+/* CGP-SHELL-R-030: each fixed reason is a 44px row; the group has no box of its own. */
+.hps-budget-request-reasons { border: 0; margin: 0; padding: 0; min-width: 0; align-self: stretch; }
+.hps-budget-request-reasons legend { padding: 0; margin-block-end: var(--ds-c-studio-styles-space-2); }
+.hps-budget-request-reasons label { display: flex; align-items: center; gap: var(--ds-c-studio-styles-space-2); min-height: var(--hp-control-min); }
+.hps-budget-request-reasons input[type="radio"] { min-height: auto; margin: 0; flex: none; }
+/* CGP-SHELL-R-030 (Jay, 2026-11-16): the request-more card in the chat, where a learner meets an empty allowance. One
+   plain title, one large 요청하기 (the 48px control step), the state in words; no meter figures. */
+.hps-request-card { display: flex; flex-direction: column; align-items: flex-start; gap: var(--hp-space-2); min-width: 0; margin-block: var(--hp-space-2); padding: var(--hp-space-3); border: var(--ds-c-focus-width) solid var(--hp-border-divider-default); border-radius: var(--hp-radius-12); }
+.hps-request-card-title { margin: 0; font-size: var(--hp-font-body); font-weight: var(--hp-weight-strong); line-height: var(--hp-leading-label); overflow-wrap: anywhere; }
+.hps-request-card-state, .hps-request-card-answer { margin: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; }
+.hps-request-card-state:empty { display: none; }
+.hps-request-card .hps-request-card-open { min-height: var(--hp-control-lg); min-width: calc(var(--hp-control-lg) * 2); font-size: var(--hp-font-body); font-weight: var(--hp-weight-strong); }
+.hps-request-card-form { align-self: stretch; min-width: 0; }
+.hps-request-card button { min-height: var(--hp-control-min); font-size: var(--hp-font-caption); }
+@media (forced-colors: active) { .hps-request-card { border-color: CanvasText; } }
 /* REQ-CGP-AGENT-60: purpose and folder remain readable beside long commands.
  * Keyboard focus uses the shared ring in focusGeometry.css; the scrolling <pre> is one of its
  * scroll scopes, so controls are never given a component-level focus rule here. */
@@ -2814,15 +3061,378 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 }
 .hps-shell-row summary::before { content: "\25B8"; }
 .hps-shell-row details[open] > summary::before { content: "\25BE"; }
-.hps-running-processes h2 { margin: 0; font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); }
-.hps-running-processes ul { margin: 0; padding: 0; list-style: none; }
-.hps-running-processes li {
+/* CGP-AGENT-D-025 (DES-CGP-AGENT-60): the copy button sits beside the command block, never over it, so no
+ * command text is ever covered. The button is always in the tab order; it is drawn while the row is hovered
+ * or holds focus and while a copy result is showing. No transition, so reduced motion needs no rule. */
+.hps-shell-block { display: flex; align-items: flex-start; gap: var(--hp-space-2); min-width: 0; }
+.hps-shell-block > pre { flex: 1 1 auto; min-width: 0; }
+.hps-shell-copy {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-height: var(--hp-control-min); min-width: var(--hp-control-min); box-sizing: border-box; padding: 0;
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default);
+  border-radius: var(--hp-radius-8);
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+  opacity: 0;
+}
+.hps-shell-row:hover .hps-shell-copy, .hps-shell-row:focus-within .hps-shell-copy, .hps-shell-copy:not([data-copy-state="idle"]) { opacity: 1; }
+.hps-shell-copy:hover { background: var(--hp-bg-control-hover); }
+.hps-shell-copy:active { background: var(--hp-bg-control-pressed); }
+/* Jay 2026-10-29 ("줄 구분도 잘 안 되고"): a section with its own spacing, then one bordered card per
+ * running thing — status dot + plain title, what it serves and its address, one aligned 끄기 button. */
+.hps-running-processes { margin: var(--hp-space-3) 0; }
+.hps-running-processes h2 { margin: 0 0 var(--hp-space-2); font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); }
+.hps-running-processes ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--hp-space-2); }
+.hps-running-processes li.hps-process-card {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ds-c-studio-styles-space-2);
+  gap: var(--hp-space-2);
+  padding: var(--hp-space-2) var(--hp-space-3);
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default);
+  border-radius: var(--hp-radius-8);
+  background: var(--hp-bg-panel-default);
 }
+.hps-process-title { display: flex; align-items: center; gap: var(--hp-space-2); }
+.hps-running-processes p.hps-process-title { margin-top: 0; }
+.hps-process-dot {
+  flex: none;
+  width: var(--ds-c-studio-styles-size-7); height: var(--ds-c-studio-styles-size-7);
+  border-radius: 50%;
+  background: var(--hp-text-muted-default);
+}
+.hps-process-card[data-state="running"] .hps-process-dot { background: var(--hp-text-accent-default); }
+.hps-process-note { color: var(--hp-text-muted-default); }
 .hps-process-text { min-width: 0; flex: 1 1 auto; }
-.hps-process-actions { display: flex; align-items: center; gap: var(--ds-c-studio-styles-space-2); }
-.hps-running-processes button { min-height: var(--hp-control-min); font: inherit; }
+.hps-process-actions { display: flex; align-items: center; gap: var(--hp-space-2); margin-inline-start: auto; }
+.hps-process-state { color: var(--hp-text-muted-default); }
+.hps-running-processes button {
+  min-height: var(--hp-control-min); min-width: var(--hp-control-min); font: inherit;
+  padding: 0 var(--hp-space-3);
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default);
+  border-radius: var(--hp-radius-8);
+  background: transparent; color: inherit; cursor: pointer;
+}
+.hps-running-processes button:hover:not(:disabled) { background: var(--hp-bg-control-hover); }
+.hps-running-processes button:active:not(:disabled) { background: var(--hp-bg-control-pressed); }
+.hps-running-processes button:disabled { cursor: default; color: var(--hp-text-muted-default); }
+@media (forced-colors: active) {
+  .hps-running-processes li.hps-process-card { border-color: CanvasText; }
+  /* The fill is forced to Canvas; a border keeps the dot visible. The status label carries the state in words. */
+  .hps-process-dot { border: var(--ds-c-studio-styles-size-3) solid CanvasText; }
+  .hps-running-processes button, .hps-shell-copy { border-color: ButtonText; }
+}
+
+/* While answering, keep the current question above optional classroom controls. */
+.hps-question-anchor { flex-shrink: 0; }
+.hps-shell-question .hps-question-anchor .hps-user-question { margin-top: 0; }
+.hps-shell-question > .hp-help,
+.hps-shell-question > .hps-artifact-approval { display: none; }
+.hps-shell-question .hps-input-area .hps-model-selection,
+.hps-shell-question .hps-input-area .hps-effort { display: none; }
+.hps-shell-question .hps-input-area .hps-access[open] { max-height: var(--ds-c-studio-styles-size-142); overflow-y: auto; }
+.hps-shell-question > .hps-messages { min-height: 0; }
+
+/* EA-01/03: keep optional rails out of the automation workspace's height budget.
+   This also overrides legacy effort/mission rules that scroll the entire shell. */
+.hps-shell.hps-shell-automation { min-height: 0; overflow: hidden; }
+.hps-shell-automation > .hps-header { flex-shrink: 0; }
+.hps-conversation-support { flex: 0 0 auto; margin: 0; padding: 0 var(--ds-c-studio-styles-space-1); border-bottom: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); max-height: 25%; overflow-y: auto; }
+.hps-conversation-support > summary { cursor: pointer; padding: var(--ds-c-studio-styles-space-7) 0; font-size: var(--hp-font-caption); color: var(--hp-text-muted-default); }
+.hps-shell-automation > .hps-messages { flex: 1 1 0; min-height: 0; overscroll-behavior: contain; }
+.hps-shell-automation > .hps-messages > * { flex-shrink: 0; }
+.hps-shell-automation > .hps-input-area { flex: 0 0 auto; max-height: 45%; box-sizing: border-box; overflow-y: auto; }
+.hps-shell-automation .hps-access { margin: 0; padding: var(--ds-c-studio-styles-space-15) var(--ds-c-studio-styles-space-2); }
+.hps-shell-automation .hps-access[open] { box-sizing: border-box; max-height: 14vh; }
+.hps-shell-automation .hps-access:not([open]) .hps-access-summary { display: none; }
+.hps-shell-automation.hps-shell-question .hps-input { display: none; }
+.hps-question-return { text-align: start; padding: var(--ds-c-studio-styles-space-15) 0; border: 0; background: transparent; color: var(--hp-text-accent-default); cursor: pointer; }
+.hps-conversation-settings { flex-shrink: 0; max-height: 16vh; overflow-y: auto; }
+.hps-conversation-settings > summary { cursor: pointer; padding: var(--ds-c-studio-styles-space-13) 0; font-size: var(--hp-font-caption); color: var(--hp-text-muted-default); }
+
+/* EA-01/03: a focused conversation, one current question, and quiet utility controls. */
+.hps-shell-automation {
+  background: var(--hp-bg-app-default);
+  color: var(--hp-text-primary-default);
+}
+.hps-shell-automation > .hps-header { gap: var(--ds-c-studio-styles-space-1); padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-19); align-items: flex-start; }
+/* The automation header holds only the name, the run state and one menu, so the state stays in the row on a
+   narrow pane (no extra band over a short sidebar's conversation); the name yields first and keeps its tooltip. */
+@media (max-width: 480px) {
+  .hps-shell-automation > .hps-header:has(> .hps-run-state) { padding-bottom: var(--ds-c-studio-styles-space-7); }
+  .hps-shell-automation > .hps-header > .hps-run-state { position: static; }
+  .hps-shell-automation > .hps-header > .hps-coach-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+.hps-shell-automation .hps-coach-name { margin: 0; padding: var(--ds-c-studio-styles-space-12) 0; font-size: var(--ds-c-studio-styles-type-17); text-align: start; }
+.hps-conversation-actions { flex: 0 1 auto; min-width: 0; font-size: var(--hp-font-caption); }
+.hps-conversation-actions > summary { cursor: pointer; padding: var(--ds-c-studio-styles-space-12) var(--ds-c-studio-styles-space-7); color: var(--hp-text-muted-default); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); border-radius: var(--ds-c-studio-styles-radius-3); }
+.hps-conversation-actions > div { display: grid; gap: var(--ds-c-studio-styles-space-13); margin-top: var(--ds-c-studio-styles-space-15); }
+.hps-header .hps-conversation-actions button { margin: 0; padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-7); text-align: start; font-size: var(--hp-font-caption); white-space: normal; }
+.hps-shell-automation > .hps-conversation-support { padding-inline: var(--ds-c-studio-styles-space-19); }
+.hps-shell-automation > .hps-conversation-support > summary { padding-block: var(--ds-c-studio-styles-space-12); }
+.hps-shell-automation > .hps-messages { padding: var(--ds-c-studio-styles-space-5) var(--ds-c-studio-styles-space-19); gap: var(--ds-c-studio-styles-space-5); scroll-padding-block: var(--ds-c-studio-styles-space-20); }
+.hps-shell-automation .hps-msg-body { font-size: var(--hp-font-body); line-height: var(--ds-c-studio-styles-typography-21); min-width: 0; box-sizing: border-box; }
+.hps-shell-automation .hps-msg-assistant .hps-msg-body { background: transparent; border: 0; padding: 0; max-width: 100%; }
+.hps-shell-automation .hps-msg-user .hps-msg-body { background: var(--hp-bg-panel-default); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); color: var(--hp-text-primary-default); max-width: 94%; }
+.hps-shell-automation .hps-msg-role { opacity: 1; color: var(--hp-text-muted-default); }
+.hps-shell-automation .hps-msg-assistant .hps-msg-role > span::before { content: none; }
+.hps-shell-automation > .hps-input-area { padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-19); gap: var(--ds-c-studio-styles-space-2); background: var(--hp-bg-app-default); }
+/* Idle live regions stay announced but take no flex gap in the capped automation footer. */
+.hps-shell-automation > .hps-input-area > :is(.hps-undo-toast[data-shown="false"], .hps-attachment-error-summary:empty) { position: absolute; }
+/* The settings disclosure gives way first so the composer and its buttons always stay in the capped footer. */
+.hps-shell-automation .hps-conversation-settings { max-height: 16vh; overscroll-behavior: contain; flex-shrink: 1; min-height: 0; }
+.hps-shell-automation .hps-conversation-settings > summary { padding: var(--ds-c-studio-styles-space-15) 0; }
+.hps-shell-automation .hps-conversation-settings[open] { border-bottom: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); padding-bottom: var(--ds-c-studio-styles-space-2); }
+/* Keep the conversation usable on short Windows screens with expanded settings,
+   including systems whose Korean fallback font has taller line metrics. Main's growing
+   composer fills the footer up to this cap, so the cap alone sets the conversation height. */
+@media (max-height: 600px) {
+  .hps-shell-automation > .hps-input-area { max-height: 37%; }
+}
+.hps-shell-automation .hps-access-embedded { border: 0; padding: var(--ds-c-studio-styles-space-2) 0; max-height: none; overflow: visible; }
+.hps-shell-automation .hps-access-heading { font-size: var(--hp-font-caption); margin: var(--ds-c-studio-styles-space-15) 0; }
+.hps-shell-automation .hps-access-embedded .hps-access-summary { display: block; color: var(--hp-text-muted-default); line-height: var(--ds-c-studio-styles-typography-4); }
+.hps-shell-automation .hps-access select { box-sizing: border-box; }
+.hps-shell-automation .hps-input { padding: var(--ds-c-studio-styles-space-7); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-9); background: var(--hp-bg-panel-default); flex-shrink: 0; }
+.hps-shell-automation .hps-input:focus-within { border-color: var(--hp-border-accent-default); }
+.hps-shell-automation .hps-input textarea { background: transparent; border: 0; padding: var(--ds-c-studio-styles-space-14); line-height: var(--ds-c-studio-styles-typography-4); min-height: var(--ds-c-studio-styles-size-8); }
+.hps-shell-automation .hps-input button { min-height: var(--hp-control-min); padding: var(--ds-c-studio-styles-space-12) var(--ds-c-studio-styles-space-20); border-radius: var(--ds-c-studio-styles-radius-3); }
+.hps-shell-automation .hps-user-question { background: var(--hp-bg-panel-default); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); border-top: var(--ds-c-studio-styles-size-15) solid var(--hp-border-accent-default); border-radius: var(--ds-c-studio-styles-radius-9); margin-bottom: var(--ds-c-studio-styles-space-13); }
+.hps-shell-automation .hps-user-question h3 { font-size: var(--ds-c-studio-styles-type-5); line-height: var(--ds-c-studio-styles-typography-5); }
+.hps-shell-automation .hps-question-label { color: var(--hp-text-muted-default); }
+.hps-shell-automation .hps-question-option { border-radius: var(--ds-c-studio-styles-radius-17); }
+.hps-shell-automation .hps-question-option[data-selected=true] { background: var(--hp-bg-app-default); border-color: var(--hp-border-accent-default); }
+.hps-shell-automation .hps-question-actions button { min-height: var(--ds-c-studio-styles-size-144); border-radius: var(--ds-c-studio-styles-radius-3); }
+.hps-shell-automation .hps-question-cancel { color: var(--hp-text-muted-default); }
+.hps-shell-automation .hps-question-return { margin: 0; padding: var(--ds-c-studio-styles-space-12) 0; color: var(--hp-text-primary-default); font-size: var(--hp-font-caption); }
+@media (max-width: 340px) {
+  .hps-shell-automation > .hps-header,
+  .hps-shell-automation > .hps-messages,
+  .hps-shell-automation > .hps-input-area { padding-inline: var(--ds-c-studio-styles-space-7); }
+  .hps-shell-automation .hps-user-question { padding: var(--ds-c-studio-styles-space-19) var(--ds-c-studio-styles-space-1); }
+  .hps-shell-automation .hps-question-actions { flex-direction: column; align-items: stretch; }
+}
+
+/* Without a lesson mission, activity identity fits in one quiet row. */
+.hps-shell-automation > .hp-mission:not(:has(.hp-mission-sentence)) { position: static; display: flex; align-items: center; justify-content: space-between; gap: var(--ds-c-studio-styles-space-7); padding: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-19); }
+.hps-shell-automation > .hp-mission:not(:has(.hp-mission-sentence)) .hp-mission-activity,
+.hps-shell-automation > .hp-mission:not(:has(.hp-mission-sentence)) .hp-mission-foot { margin: 0; }
+
+.hps-conversation-actions .hps-layout-hint { max-width: var(--ds-c-studio-styles-size-145); margin: var(--ds-c-studio-styles-space-13) 0 0; padding: var(--ds-c-studio-styles-space-24) var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-14); border-top: var(--ds-c-studio-styles-size-3) solid var(--hp-border-divider-default); color: var(--hp-text-muted-default); font-size: var(--hp-font-caption); line-height: var(--ds-c-studio-styles-typography-4); }
+
+/* CGP-DS-R-008 (REQ-STUDIO-TYPE-SCALE, DEC-29b, Jay 2026-11-03): the classroom seat gets the personal chat's
+   14px floor. DEC-29 raised the shared chat classes under the personal shell (chatDetails.css); this block
+   raises the same classes, and the ones only the classroom draws (mission header, lesson cards, help,
+   evidence, world strip, question card), under every other shell. The shell's own size is the caption step,
+   so text that only inherits reads at 14px; message bodies and the composer take the 16px body step. Each selector is its
+   base selector under the shell with one extra attribute test, so it always outranks its base rule
+   (test/type-scale.smoke.mjs computes the cascade). Exempt as in DEC-29: visually hidden text, decorative
+   glyphs, glyph-only buttons with an accessible name, instructor-only text, and VoicePanel (not mounted).
+   Palettes (DEC-27), weights, spacing and 44px targets do not change. */
+.hps-shell:not([data-chat-detail="personal"]) { font-size: var(--hp-font-caption); }
+.hps-shell:not([data-chat-detail="personal"]) .hps-msg-body,
+.hps-shell:not([data-chat-detail="personal"]) .hps-input textarea { font-size: var(--hp-font-body); }
+.hps-shell:not([data-chat-detail="personal"]) .hps-user-question,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-label,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-privacy,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-context,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-actions [role=status],
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-count,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-mail-to>span,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-mail h4,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-review,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-skill-kind,
+.hps-shell:not([data-chat-detail="personal"]) .hps-question-skill dt,
+.hps-shell:not([data-chat-detail="personal"]) .hps-quote-action,
+.hps-shell:not([data-chat-detail="personal"]) .hps-quote-note,
+.hps-shell:not([data-chat-detail="personal"]) .hps-coach-name,
+.hps-shell:not([data-chat-detail="personal"]) .hps-header button,
+.hps-shell:not([data-chat-detail="personal"]) .hps-msg-role,
+.hps-shell:not([data-chat-detail="personal"]) .hps-user-actions button,
+.hps-shell:not([data-chat-detail="personal"]) .hps-version-pager,
+.hps-shell:not([data-chat-detail="personal"]) .hps-version-note,
+.hps-shell:not([data-chat-detail="personal"]) .hps-edit-note,
+.hps-shell:not([data-chat-detail="personal"]) .hps-cit-chip,
+.hps-shell:not([data-chat-detail="personal"]) .hps-cit-domain,
+.hps-shell:not([data-chat-detail="personal"]) .hps-msg-run,
+.hps-shell:not([data-chat-detail="personal"]) .hps-msg-retry,
+.hps-shell:not([data-chat-detail="personal"]) .hps-naming-btn-ghost,
+.hps-shell:not([data-chat-detail="personal"]) .hps-thinking-details pre,
+.hps-shell:not([data-chat-detail="personal"]) .hps-code-progress,
+.hps-shell:not([data-chat-detail="personal"]) .hps-codepill-toggle,
+.hps-shell:not([data-chat-detail="personal"]) .hps-codepill-body,
+.hps-shell:not([data-chat-detail="personal"]) .hps-empty-sub,
+.hps-shell:not([data-chat-detail="personal"]) .hps-chips-label,
+.hps-shell:not([data-chat-detail="personal"]) .hps-chip-text,
+.hps-shell:not([data-chat-detail="personal"]) .hps-chip-caption,
+.hps-shell:not([data-chat-detail="personal"]) .hps-error,
+.hps-shell:not([data-chat-detail="personal"]) .hps-worlds-label,
+.hps-shell:not([data-chat-detail="personal"]) .hps-world-name,
+.hps-shell:not([data-chat-detail="personal"]) .hps-runner-say,
+.hps-shell:not([data-chat-detail="personal"]) .hps-hint,
+.hps-shell:not([data-chat-detail="personal"]) .hps-hint code,
+.hps-shell:not([data-chat-detail="personal"]) .hps-input button,
+.hps-shell:not([data-chat-detail="personal"]) .hps-queued,
+.hps-shell:not([data-chat-detail="personal"]) .hps-img-note,
+.hps-shell:not([data-chat-detail="personal"]) .hps-image-preparing,
+.hps-shell:not([data-chat-detail="personal"]) .hps-attachment-name,
+.hps-shell:not([data-chat-detail="personal"]) .hps-roll-hint,
+.hps-shell:not([data-chat-detail="personal"]) .hps-roll-original,
+.hps-shell:not([data-chat-detail="personal"]) .hps-roll-cancel,
+.hps-shell:not([data-chat-detail="personal"]) .hps-error-banner-title,
+.hps-shell:not([data-chat-detail="personal"]) .hps-error-banner-msg,
+.hps-shell:not([data-chat-detail="personal"]) .hps-error-banner-retry,
+.hps-shell:not([data-chat-detail="personal"]) .hps-error-banner-dismiss,
+.hps-shell:not([data-chat-detail="personal"]) .hps-error-banner-report,
+.hps-shell:not([data-chat-detail="personal"]) .hps-error-banner-rid,
+.hps-shell:not([data-chat-detail="personal"]) .hps-update-banner-title,
+.hps-shell:not([data-chat-detail="personal"]) .hps-update-banner-sub,
+.hps-shell:not([data-chat-detail="personal"]) .hps-update-banner-notes,
+.hps-shell:not([data-chat-detail="personal"]) .hps-update-banner-toggle,
+.hps-shell:not([data-chat-detail="personal"]) .hps-update-banner-install,
+.hps-shell:not([data-chat-detail="personal"]) .hps-update-banner-dismiss,
+.hps-shell:not([data-chat-detail="personal"]) .hps-ai-disclosure,
+.hps-shell:not([data-chat-detail="personal"]) .hps-context-note,
+.hps-shell:not([data-chat-detail="personal"]) .hps-page-notice,
+.hps-shell:not([data-chat-detail="personal"]) .hps-element-context,
+.hps-shell:not([data-chat-detail="personal"]) .hps-stop-notice,
+.hps-shell:not([data-chat-detail="personal"]) .hps-turn-review,
+.hps-shell:not([data-chat-detail="personal"]) .hps-page-card,
+.hps-shell:not([data-chat-detail="personal"]) .hps-tool-log-line,
+.hps-shell:not([data-chat-detail="personal"]) .hps-delegation,
+.hps-shell:not([data-chat-detail="personal"]) .hps-delegation-stop,
+.hps-shell:not([data-chat-detail="personal"]) .hps-gallery-notice,
+.hps-shell:not([data-chat-detail="personal"]) .hp-mission-week,
+.hps-shell:not([data-chat-detail="personal"]) .hp-mission-activity,
+.hps-shell:not([data-chat-detail="personal"]) .hp-mission-acceptance,
+.hps-shell:not([data-chat-detail="personal"]) .hp-mission-completion,
+.hps-shell:not([data-chat-detail="personal"]) .hp-mission-resume,
+.hps-shell:not([data-chat-detail="personal"]) .hp-mission-foot,
+.hps-shell:not([data-chat-detail="personal"]) .hp-mission-growth,
+.hps-shell:not([data-chat-detail="personal"]) .hp-rail-lesson-meta,
+.hps-shell:not([data-chat-detail="personal"]) .hp-rail-lesson-note,
+.hps-shell:not([data-chat-detail="personal"]) .hp-mission-goal,
+.hps-shell:not([data-chat-detail="personal"]) .hp-goal-heading,
+.hps-shell:not([data-chat-detail="personal"]) .hp-goal-error,
+.hps-shell:not([data-chat-detail="personal"]) .hps-effort,
+.hps-shell:not([data-chat-detail="personal"]) .hps-access,
+.hps-shell:not([data-chat-detail="personal"]) .hp-complete-why,
+.hps-shell:not([data-chat-detail="personal"]) .hp-complete-note,
+.hps-shell:not([data-chat-detail="personal"]) .hp-complete-notice,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-verify,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-form label,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-filter,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-empty,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-group h4,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-meta,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-adopted,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-previous,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-diff summary,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-diff-criterion,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-diff-note,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-compare h5,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-compare pre,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-compare small,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-aside h5,
+.hps-shell:not([data-chat-detail="personal"]) .hp-evidence-hint,
+.hps-shell:not([data-chat-detail="personal"]) .hp-inbox-meta,
+.hps-shell:not([data-chat-detail="personal"]) .hp-inbox-link-url,
+.hps-shell:not([data-chat-detail="personal"]) .hp-help-label,
+.hps-shell:not([data-chat-detail="personal"]) .hp-help-consent,
+.hps-shell:not([data-chat-detail="personal"]) .hp-help-modes legend,
+.hps-shell:not([data-chat-detail="personal"]) .hps-verify,
+.hps-shell:not([data-chat-detail="personal"]) .hps-verify-ai,
+.hps-shell:not([data-chat-detail="personal"]) .hps-publish,
+.hps-shell:not([data-chat-detail="personal"]) .hps-publish-note,
+.hps-shell:not([data-chat-detail="personal"]) .hps-publish-timing,
+.hps-shell:not([data-chat-detail="personal"]) .hps-publish-declare legend,
+.hps-shell:not([data-chat-detail="personal"]) .hps-evidence,
+.hps-shell:not([data-chat-detail="personal"]) .hps-evidence-meta,
+.hps-shell:not([data-chat-detail="personal"]) .hps-trial-end-card-fact,
+.hps-shell:not([data-chat-detail="personal"]) .hps-trial-end-card-primary,
+.hps-shell:not([data-chat-detail="personal"]) .hps-trial-end-card-personal,
+.hps-shell:not([data-chat-detail="personal"]) .hps-trial-end-card-escape,
+.hps-shell:not([data-chat-detail="personal"]) .hps-notify-optin,
+.hps-shell:not([data-chat-detail="personal"]) .hps-notify-optin-input,
+.hps-shell:not([data-chat-detail="personal"]) .hps-notify-optin-submit,
+.hps-shell:not([data-chat-detail="personal"]) .hps-notify-optin-consent,
+.hps-shell:not([data-chat-detail="personal"]) .hps-notify-optin-withdraw,
+.hps-shell:not([data-chat-detail="personal"]) .hps-recovery-notice,
+.hps-shell:not([data-chat-detail="personal"]) .hps-recovered,
+.hps-shell:not([data-chat-detail="personal"]) .hps-page-attachment,
+.hps-shell:not([data-chat-detail="personal"]) .hps-page-attachment-note,
+.hps-shell:not([data-chat-detail="personal"]) .hps-file-attach-notice,
+.hps-shell:not([data-chat-detail="personal"]) .hps-file-attach-error,
+.hps-shell:not([data-chat-detail="personal"]) .hps-input:not([data-expanded]) .hps-tools-menu button,
+.hps-shell:not([data-chat-detail="personal"]) .hps-offline-banner,
+.hps-shell:not([data-chat-detail="personal"]) .hps-notice-caution,
+.hps-shell:not([data-chat-detail="personal"]) .hps-trial-left,
+.hps-shell:not([data-chat-detail="personal"]) .hps-copy-status,
+.hps-shell:not([data-chat-detail="personal"]) .hps-tools-menu button small,
+.hps-shell:not([data-chat-detail="personal"]) .hps-codeblock-tool,
+.hps-shell:not([data-chat-detail="personal"]) .cp-citation-number,
+.hps-shell:not([data-chat-detail="personal"]) .cp-citation-title,
+.hps-shell:not([data-chat-detail="personal"]) .cp-citation-domain { font-size: var(--hp-font-caption); }
+/* At the caption step the classroom header's two text actions (활동 변경, 대화 지우기) no longer fit a 280px pane
+   beside the coach name; they may shrink and wrap onto a second row inside the action group instead of
+   pushing the shell wider (CGP-DS-R-013 pane widths). Wide panes keep one row. */
+.hps-shell:not([data-chat-detail="personal"]) .hps-actions { flex-shrink: 1; min-width: 0; flex-wrap: wrap; justify-content: flex-end; }
+
+/* DEC-30 step 3 (CGP-KNOW-R-037, CGP-KNOW-D-037): the lesson's starter sentences, wrapping compact chips above the composer. */
+.hps-lesson-starters { display: flex; flex-direction: column; gap: var(--hp-space-1); min-width: 0; }
+.hps-lesson-starters-hint { font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--hp-text-muted-default); }
+.hps-lesson-starters-list { display: flex; flex-wrap: wrap; gap: var(--hp-space-2); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.hps-lesson-starters-list > li { min-width: 0; max-width: 100%; display: flex; }
+.hps-lesson-starter {
+  min-height: var(--hp-control-min); min-width: var(--hp-control-min); max-width: 100%; box-sizing: border-box;
+  padding: var(--hp-space-1) var(--hp-space-2); text-align: start; overflow-wrap: anywhere;
+  font: inherit; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label);
+  color: inherit; background: transparent; cursor: pointer;
+  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-8);
+}
+.hps-lesson-starter:hover:not(:disabled) { background-color: var(--hp-bg-control-hover); }
+.hps-lesson-starter:active:not(:disabled) { background-color: var(--hp-bg-control-pressed); }
+.hps-lesson-starter:disabled { cursor: not-allowed; opacity: 0.6; }
+.hps-lesson-starter:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
+
+/* #4102 — the rehearsal route difference and the expected-stuck checklist, under the rehearsal band. Existing tokens only. */
+.hps-rehearsal-route, .hps-rehearsal-checklist {
+  margin: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1) 0; padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-1);
+  color: var(--hp-text-primary-default); font-size: var(--hp-font-caption); overflow-wrap: anywhere;
+}
+.hps-rehearsal-route p, .hps-rehearsal-checklist p { margin: 0 0 var(--ds-c-studio-styles-space-2); }
+.hps-rehearsal-route-title, .hps-rehearsal-checklist-title { font-weight: var(--ds-c-studio-styles-typography-7); }
+.hps-rehearsal-check-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-1); margin: 0 0 var(--ds-c-studio-styles-space-2); }
+.hps-rehearsal-check-row > p { flex: 1 1 100%; margin: 0; }
+.hps-rehearsal-check-row textarea { flex: 1 1 100%; min-width: 0; color: var(--hp-text-primary-default); background: transparent; border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); font: inherit; }
+/* CGP-AGENT-R-020: the lesson's skill shelf, a collapsed disclosure above the composer; each card is name + summary + a 44px 써 보기. */
+.hps-skill-shelf { min-width: 0; }
+.hps-skill-shelf-summary { box-sizing: border-box; display: flex; align-items: center; min-height: var(--hp-control-min); padding-inline: var(--hp-space-2); cursor: pointer; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); border-radius: var(--hp-radius-8); }
+.hps-skill-shelf-summary:hover { background-color: var(--hp-bg-control-hover); }
+.hps-skill-shelf-summary:active { background-color: var(--hp-bg-control-pressed); }
+.hps-skill-shelf-summary:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
+.hps-skill-shelf-hint { margin: 0; padding-inline: var(--hp-space-2); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--hp-text-muted-default); }
+.hps-skill-shelf-list { display: flex; flex-direction: column; gap: var(--hp-space-1); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.hps-skill-card { display: flex; align-items: center; gap: var(--hp-space-2); min-width: 0; padding-block: var(--hp-space-1); padding-inline: var(--hp-space-2); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-8); }
+.hps-skill-card-text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); }
+.hps-skill-card-summary { color: var(--hp-text-muted-default); }
+.hps-skill-card-try { flex: 0 0 auto; min-height: var(--hp-control-min); min-width: var(--hp-control-min); box-sizing: border-box; padding: var(--hp-space-1) var(--hp-space-2); font: inherit; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: inherit; background: transparent; cursor: pointer; border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--hp-radius-8); }
+.hps-skill-card-try:hover:not(:disabled) { background-color: var(--hp-bg-control-hover); }
+.hps-skill-card-try:active:not(:disabled) { background-color: var(--hp-bg-control-pressed); }
+.hps-skill-card-try:disabled { cursor: not-allowed; opacity: 0.6; }
+.hps-skill-card-try:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
+
+/* #4464(a) — the rehearsal report's reason, above the input area; rehearsal seat only (ChatPanel). */
+.hps-rehearsal-reject { display: flex; align-items: center; gap: var(--ds-c-studio-styles-space-7); padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-19); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); }
+.hps-rehearsal-reject > p { flex: 1 1 auto; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* #4463 — the rehearsal seat stacks the band, route lines, checklist, step panel and results above the transcript; at 1440x900 that
+squeezed the transcript to a thin strip. With a lesson the shell is already the scroller and the composer area (reject and result
+lines included) is stuck to its bottom edge (rules above), so the transcript keeps a 300 CSS px floor and the shell scrolls instead.
+Only the rehearsal seat carries this class; the learner seat's layout is unchanged. */
+.hps-shell.hps-shell-rehearsal:has(> .hp-mission .hp-mission-sentence) > .hps-messages { flex: 1 0 var(--ds-c-studio-taskworkspace-size-33); min-height: var(--ds-c-studio-taskworkspace-size-33); }
+.hps-rehearsal-result-line { margin: 0; padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-19); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); overflow-wrap: anywhere; }
+/* Glass redesign: the composer area drops its top rule so the floating composer reads as one surface. Cards, composer
+   and Send: chatDetails.css. Tokens and the switch: tokens.css. */
+@container style(--hp-glass: on) {
+  .hps-shell[data-chat-detail="personal"] .hps-input-area { border-top-color: transparent; }
+}

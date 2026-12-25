@@ -5,6 +5,8 @@ import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { coachDegradedNotice } from '../src/coachIdentity.ts';
+import { doctorNotice } from '../src/studioDoctor.ts';
 const require = createRequire(import.meta.url);
 const built = await build({ stdin: { contents: "export { ChatPanelProvider } from './src/chatPanelProvider';", resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false });
 const settings = { coachRuntime: 'agent-sdk', requireApprovalFor: ['writeFile', 'delegateAgent', 'webSearch'] };
@@ -32,7 +34,24 @@ const updated = await publish();
 assert.deepEqual(states(updated), { read: 'on', write: 'on', shell: 'ask', subagents: 'on', browser: 'ask', web_search: 'on' });
 assert.equal(updated.capabilityChange, undefined, 'approval setting is not a new grant');
 settings.requireApprovalFor = ['writeFile', 'delegateAgent', 'webSearch'];
-h.fallbackNoticeShown = true;
+// The missing-tool notice reaches the chat as a plain line of its own (coachIdentity degradedLineId), once per session, and is no failure.
+h.turnTimelines = new Map(); h.logSdkUnavailable = () => {}; h.coachDisplayName = () => 'HypeProof';
+posts.length = 0; h.noteSdkFallback('missing', 'turn-1'); h.noteSdkFallback('missing', 'turn-2');
+const notices = posts.filter(p => p.type === 'toolLog');
+assert.equal(notices.length, 1, 'once per session');
+assert.equal(notices[0].id, 'coach-degraded-turn-1'); assert.equal(notices[0].state, 'done', 'not a failed step'); assert.match(notices[0].label, /도구 없이/);
+assert.equal(h.fallbackNoticeShown, true);
+// A class seat gets the sentence of the line above the chat, from the same place; an instructor and every other seat keep the notice's own words.
+const said = (p, instructor = false) => {
+  posts.length = 0; h.fallbackNoticeShown = false; h.cachedProfile = p; h._instructorMode.isInstructor = instructor; h.noteSdkFallback('missing', 'turn-3');
+  return posts.find(x => x.type === 'toolLog').label;
+};
+assert.equal(said({ activity_kind: 'classroom' }), doctorNotice({ id: 'sdk', status: 'fail', code: 'sdk_missing' }, 'n', true).text);
+assert.equal(said({ activity_kind: 'classroom' }, true), coachDegradedNotice('HypeProof', 'classroom'));
+assert.equal(said({ activity_kind: 'classroom', pass: {} }), coachDegradedNotice('HypeProof', 'solo'));
+assert.equal(said({ activity_kind: 'personal' }), coachDegradedNotice('HypeProof', 'solo'));
+assert.equal(said(undefined), coachDegradedNotice('HypeProof', 'classroom'));
+h.cachedProfile = undefined; h._instructorMode.isInstructor = false; h.fallbackNoticeShown = true;
 // After the fallback the browser loop runs on the proxy: it auto-runs and logs, with no per-action modal (browserControl.ts), so it must not say 물어봐요.
 assert.deepEqual(states(await publish()), { read: 'off', write: 'off', shell: 'off', subagents: 'off', browser: 'on', web_search: 'on' });
 h.fallbackNoticeShown = false;
@@ -82,7 +101,8 @@ assert.deepEqual((await publish()).cohortSettings, { model: true, effort: true }
 profile.lesson = undefined;
 profile.activity_kind = 'classroom';
 h._instructorMode.checkInstructorMode = async () => true;
-assert.equal((await publish()).cohortSettings, undefined, 'instructor');
+// C-5: the instructor path reads the post-contract flag, as on main's chalk-extension path (the cohort card shows).
+assert.deepEqual((await publish()).cohortSettings, { model: true, effort: true }, 'instructor: the chalk-extension path rule');
 h._instructorMode.checkInstructorMode = async () => false;
 profile = null;
 assert.equal((await publish()).cohortSettings, undefined, 'profile cleared');

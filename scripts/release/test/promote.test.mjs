@@ -2,10 +2,12 @@
 //   node --test scripts/release/test/promote.test.mjs
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {execFileSync} from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
-import {acceptanceSource, branchVersion, promotionDecision, recordedRcTag, uploadPlan} from '../promote.mjs';
+import {acceptanceSource, branchVersion, completionMatches, promotionDecision, recordedRcTag, uploadPlan} from '../promote.mjs';
 import {buildTagMessage, expectedAppVersion, resolveBuildContract} from '../build-contract.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -20,13 +22,21 @@ const rcAssets = [
   {name: `HypeProof-${RC}-Test-Kit.zip`, digest: digest('5')},
   {name: 'claude-agent-sdk-darwin-arm64-0.3.299.tgz', digest: digest('6')},
 ];
+// The release casebook (#3429): the candidate's P0 cases and the release PR's comments since the head.
+const P0 = ['BB-001', 'BB-005'];
+const HEAD_DATE = '2026-10-29T10:00:00Z';
+const comment = (user, body, at = '2026-10-29T11:00:00Z', association = 'MEMBER') => ({user, association, created_at: at, body, url: 'u'});
+// No run at the head, so the override lists every P0 case as not run (hps-release-override/1).
+const WAIVER = ['```json', JSON.stringify({schema: 'hps-release-override/1', waives: {blocked: [], not_run: P0}}), '```'].join('\n');
+const OVERRIDE = comment('jayleekr', `Release manager override: P0 run by hand on the pre-tester Mac; results in the thread\n\n${WAIVER}`);
 const good = () => ({
   pr: {number: 3159, state: 'open', merged: false, labels: ['release'], base: 'main', headRef: `release/${V}`, head: HEAD,
-    reviews: [{user: 'minhan', state: 'APPROVED', commit: HEAD}]},
+    headDate: HEAD_DATE, comments: [OVERRIDE], reviews: [{user: 'minhan', state: 'APPROVED', commit: HEAD}]},
+  p0: P0,
   commit: {sha: HEAD, parents: [CAND], message: `release: record ${RC}`, files: [`releases/${V}.md`]},
   rcTags: [{name: `${V}-rc.1`, sha: OTHER}, {name: RC, sha: CAND}],
   writers: new Set(['minhan']), vTagSha: '',
-  rcRelease: {isDraft: false, assets: rcAssets},
+  rcRelease: {isDraft: false, assets: rcAssets}, mergeState: 'CLEAN',
 });
 const with_ = (patch) => { const f = good(); for (const [k, v] of Object.entries(patch)) f[k] = typeof v === 'function' ? v(f[k]) : v; return f; };
 
@@ -69,12 +79,47 @@ test('negative controls: every way the approval, the branch or the rc can be wro
     'rc still draft (not accepted)': {rcRelease: r => ({...r, isDraft: true})},
     'rc without receipts': {rcRelease: r => ({...r, assets: r.assets.filter(a => a.name !== 'unified-acceptance.json')})},
     'rc without packages': {rcRelease: r => ({...r, assets: r.assets.filter(a => a.name === 'unified-acceptance.json')})},
+    'required check (extension / smoke) pending or failed': {mergeState: 'BLOCKED'},
+    'merge state unread': {mergeState: ''},
+    'merge state still unknown': {mergeState: 'UNKNOWN'},
+    'conflicting release branch': {mergeState: 'DIRTY'},
+    // #3513: the casebook gate of #3429 applies at promotion too, not only at publication.
+    'casebook P0 list not read': {p0: undefined},
+    'casebook neither run nor overridden': {pr: pr => ({...pr, comments: []})},
+    'override without the waived-case list': {pr: pr => ({...pr, comments: [comment('jayleekr', 'Release manager override: P0 run by hand on the pre-tester Mac; results in the thread')]})},
+    'override without a reason': {pr: pr => ({...pr, comments: [comment('jayleekr', `Release manager override\n\n${WAIVER}`)]})},
+    'override by a non-approving writer': {pr: pr => ({...pr, comments: [comment('otherwriter', OVERRIDE.body)]})},
+    'override older than the head commit': {pr: pr => ({...pr, comments: [{...OVERRIDE, created_at: '2026-10-29T09:00:00Z'}]})},
   };
   for (const [name, patch] of Object.entries(cases)) {
     const v = promotionDecision(with_(patch));
     assert.equal(v.allow, false, name);
     assert.ok(v.reasons.length, `${name}: a refusal names its reason`);
   }
+});
+
+test('#3513: the casebook evidence the publish gate needs reaches it from promotion', () => {
+  const v = promotionDecision(good());
+  assert.match(v.reasons.join('\n'), /casebook: release manager override by jayleekr/);
+  // The approving writer may override too, and an empty P0 list needs neither run nor override.
+  assert.equal(promotionDecision(with_({pr: pr => ({...pr, comments: [comment('minhan', OVERRIDE.body)]})})).allow, true);
+  assert.equal(promotionDecision(with_({p0: [], pr: pr => ({...pr, comments: []})})).allow, true);
+  const refused = promotionDecision(with_({pr: pr => ({...pr, comments: []})}));
+  assert.match(refused.reasons.join('\n'), /casebook not run at the head: no hps-blackbox-run\/1 PASS for P0 BB-001, BB-005/);
+  assert.doesNotMatch(refused.reasons.join('\n'), /^hotfix:/m, 'promotion names only the approval route');
+  assert.match(promotionDecision(with_({p0: undefined})).reasons.join('\n'), /casebook P0 list was not read/);
+});
+
+test('#3512: a release PR whose required checks are not green is refused before the v tag', () => {
+  const mergeReason = facts => promotionDecision(facts).reasons.find(r => /required check|would not accept the merge/.test(r));
+  const blocked = promotionDecision(with_({mergeState: 'BLOCKED'}));
+  assert.equal(blocked.allow, false);
+  assert.match(blocked.reasons[0], /required check on the release PR head is not green yet \(extension \/ smoke/);
+  for (const state of ['', 'UNKNOWN', 'DIRTY', 'DRAFT']) assert.match(mergeReason(with_({mergeState: state})), /would not accept the merge/, state);
+  // A failing check main does not require leaves the merge to GitHub, as do CLEAN and HAS_HOOKS.
+  for (const state of ['CLEAN', 'UNSTABLE', 'HAS_HOOKS']) assert.equal(mergeReason(with_({mergeState: state})), undefined, state);
+  // After the merge the state no longer matters, so a rerun still finishes the release.
+  assert.equal(mergeReason(with_({pr: pr => ({...pr, state: 'closed', merged: true}), vTagSha: CAND, mergeState: ''})), undefined);
 });
 
 test('upload plan: missing files upload, same bytes skip, other bytes or foreign packages refuse', () => {
@@ -150,4 +195,118 @@ test('verify-unified-release: a promoted release skips acceptance only on reusab
   const names = doc.jobs.publish.steps.map(s => s.name);
   for (const name of ['Confirm the public Service still matches acceptance', 'Live-session freeze immediately before publication',
     'Publish gate — approved release PR or hotfix']) assert.ok(names.includes(name), name);
+});
+
+test('REQ-STUDIO-MAS-PACKAGE: only a published stable release starts its Mac App Store build, from main with the clean-start gate', () => {
+  const verify = workflow('verify-unified-release.yml');
+  const steps = verify.jobs.publish.steps;
+  assert.equal(steps.filter(s => /studio-mas-build\.yml --repo/.test(s.run ?? '')).length, 1, 'one start per release');
+  const step = steps.find(s => /studio-mas-build\.yml --repo/.test(s.run ?? ''));
+  assert.equal(step.if, "${{ !cancelled() && steps.publish.outputs.public == 'true' && !contains(inputs.tag, '-') }}");
+  assert.equal(step['continue-on-error'], true, 'the release is already public');
+  // What the start hands over must be what the store workflow takes, and an upload needs a clean sandbox start.
+  const mas = workflow('studio-mas-build.yml');
+  assert.deepEqual(Object.keys((mas.on ?? mas.true).workflow_dispatch.inputs), ['tag', 'upload']);
+  assert.match(mas.jobs.prepare.steps.find(s => s.name === 'Start it under App Sandbox').run, /"\$UPLOAD" == true \]\]; then args\+=\(--require-clean\)/);
+  // A push or a merge starts neither the publication nor the store upload.
+  for (const w of [verify, mas]) assert.deepEqual(Object.keys(w.on ?? w.true), ['workflow_dispatch']);
+});
+
+// Runs the publish step and the Mac App Store step the way the job does, with a stand-in `gh` that
+// records each call and fails the one that matches `fail`.
+function publishTail({tag = 'v2026.1214.0', fail = '', macPackage = true} = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-publish-tail-'));
+  try {
+    const at = name => path.join(dir, name);
+    fs.mkdirSync(at('bin')); fs.mkdirSync(at('dist'));
+    if (macPackage) fs.writeFileSync(at('dist/HypeProof-Studio-darwin-arm64.zip'), '');
+    fs.writeFileSync(at('bin/gh'), `#!/bin/bash
+echo "$*" >> "${at('calls')}"
+if [[ -n "$FAIL" && "$*" == *"$FAIL"* ]]; then exit 1; fi
+if [[ "$*" == *isDraft* ]]; then echo true; fi
+`, {mode: 0o755});
+    fs.writeFileSync(at('bin/node'), '#!/bin/bash\nexit 0\n', {mode: 0o755});
+    fs.writeFileSync(at('output'), ''); fs.writeFileSync(at('calls'), '');
+    const run = step => spawnSync('bash', ['-e', '-c', step.run], {cwd: dir, encoding: 'utf8', env: {
+      PATH: `${at('bin')}:/usr/bin:/bin`, FAIL: fail, TAG: tag, SOURCE_SHA: 'a'.repeat(40), GITHUB_REPOSITORY: 'hypeproof/hypeproof-studio', GITHUB_OUTPUT: at('output')}});
+    const steps = workflow('verify-unified-release.yml').jobs.publish.steps;
+    const publish = steps.findIndex(s => s.id === 'publish');
+    const store = steps.findIndex(s => /studio-mas-build\.yml --repo/.test(s.run ?? ''));
+    assert.equal(store, publish + 1);
+    const published = run(steps[publish]);
+    // GitHub keeps what a failed step wrote to GITHUB_OUTPUT, and adds success() to a condition that has no status function.
+    const condition = steps[store].if;
+    const status = /\b(always|cancelled|failure|success)\(\)/.test(condition) || published.status === 0;
+    const isPublic = /^public=true$/m.test(fs.readFileSync(at('output'), 'utf8'));
+    const starts = status && (!condition.includes('steps.publish.outputs.public') || isPublic) && !tag.includes('-');
+    const started = starts ? run(steps[store]) : null;
+    const calls = fs.readFileSync(at('calls'), 'utf8').split('\n');
+    return {published: published.status, started: started?.status, output: started?.stdout ?? '',
+      store: calls.filter(c => c.includes('studio-mas-build.yml')), public: calls.some(c => c.includes('--draft=false'))};
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+}
+
+test('REQ-STUDIO-MAS-PACKAGE: the store build starts once the release is public, whatever later dispatch fails', () => {
+  const start = 'workflow run studio-mas-build.yml --repo hypeproof/hypeproof-studio --ref main -f tag=v2026.1214.0 -f upload=true';
+  const good = publishTail();
+  assert.deepEqual([good.published, good.started, good.store], [0, 0, [start]]);
+  // #4771 review: the step above fails after the release is public, and the job cannot be rerun for a public release.
+  for (const fail of ['mirror-release.yml', 'notify-release-published.yml']) {
+    const tail = publishTail({fail});
+    assert.notEqual(tail.published, 0, fail);
+    assert.equal(tail.public, true, fail);
+    assert.deepEqual([tail.started, tail.store], [0, [start]], fail);
+  }
+});
+
+test('REQ-STUDIO-MAS-PACKAGE: no store build for a refused publication, an rc or a release without a Mac package', () => {
+  for (const fail of ['isDraft', 'release upload', '--draft=false']) {
+    const tail = publishTail({fail});
+    assert.notEqual(tail.published, 0, fail);
+    assert.deepEqual(tail.store, [], fail);
+  }
+  assert.deepEqual(publishTail({tag: 'v2026.1214.0-rc.1'}).store, []);
+  const noMac = publishTail({macPackage: false});
+  assert.deepEqual([noMac.started, noMac.store], [0, []]);
+  assert.match(noMac.output, /no Mac package/);
+  const refused = publishTail({fail: 'studio-mas-build.yml'});
+  assert.notEqual(refused.started, 0);
+  assert.match(refused.output, /::warning::.*run studio-mas-build\.yml with tag v2026\.1214\.0/);
+});
+
+test('#3513: studio-pr-ci runs every release control, so a change that breaks one fails its PR', () => {
+  const text = fs.readFileSync(`${root}.github/workflows/pr-ci.yml`, 'utf8');
+  const files = fs.readdirSync(`${root}scripts/release/test`).filter(f => f.endsWith('.test.mjs'));
+  const missing = files.filter(f => !text.includes(`scripts/release/test/${f}`));
+  assert.deepEqual(missing, [], 'add these to a `node --test` line in .github/workflows/pr-ci.yml');
+  // release-promote's own Controls step runs these two before it touches a tag.
+  assert.match(fs.readFileSync(`${root}.github/workflows/release-promote.yml`, 'utf8'), /node --test scripts\/release\/test\/promote\.test\.mjs scripts\/release\/test\/publish-gate\.test\.mjs/);
+});
+
+
+test('completion wakes only the current same-repository release identity and never supplies approval', () => {
+  const repo = 'hypeproof/hypeproof-studio';
+  const facts = good();
+  const ci = {workflow_run: {name: 'studio-pr-ci', conclusion: 'success', event: 'pull_request',
+    head_repository: {full_name: repo}, head_sha: HEAD, head_branch: facts.pr.headRef}};
+  const acceptance = {workflow_run: {...ci.workflow_run, name: 'Verify and publish Unified Studio',
+    event: 'workflow_dispatch', head_sha: CAND}};
+  assert.equal(completionMatches(ci, facts, repo), true);
+  assert.equal(completionMatches(acceptance, facts, repo), true);
+  for (const patch of [{conclusion: 'failure'}, {head_sha: OTHER}, {head_branch: 'unrelated'},
+    {head_repository: {full_name: 'outside/fork'}}, {event: 'push'}, {name: 'other workflow'}]) {
+    assert.equal(completionMatches({workflow_run: {...ci.workflow_run, ...patch}}, facts, repo), false);
+  }
+  assert.equal(completionMatches(acceptance, {...facts, commit: {...facts.commit, parents: [OTHER]}}, repo), false);
+  assert.equal(completionMatches(ci, {...facts, pr: {...facts.pr, state: 'closed'}}, repo), false);
+  const unapproved = {...facts, pr: {...facts.pr, reviews: []}};
+  assert.equal(completionMatches(ci, unapproved, repo), true);
+  assert.equal(promotionDecision(unapproved).allow, false);
+  assert.equal(promotionDecision({...facts, mergeState: 'BLOCKED'}).allow, false);
+  const doc = workflow('release-promote.yml');
+  assert.deepEqual(doc[true].workflow_run.workflows, ['studio-pr-ci', 'Verify and publish Unified Studio']);
+  assert.equal(doc.concurrency.group, 'release-promote');
+  assert.equal(workflow('release-auto.yml').concurrency.group, doc.concurrency.group,
+    'automatic authority and approved completion must not race the same tag or draft');
+  assert.match(doc.jobs.promote.steps.find(s => s.name === 'Promote the approved rc').run, /promote.mjs resume/);
 });

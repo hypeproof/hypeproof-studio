@@ -5,20 +5,14 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const workflow = readFileSync(new URL('../../.github/workflows/verify-paid-pass-recovery.yml', import.meta.url), 'utf8');
 const hosted = readFileSync(new URL('./hosted-run.sh', import.meta.url), 'utf8');
 const keychainCleanup = readFileSync(new URL('./keychain-cleanup.sh', import.meta.url), 'utf8');
 const pin = JSON.parse(readFileSync(new URL('./service-harness.json', import.meta.url), 'utf8'));
 
-test('hosted recovery pins canonical Service and gates full observation on preflight', () => {
+// verify-paid-pass-recovery.yml was removed on 2026-12-03: Studio no longer sells paid passes.
+test('hosted recovery pins the canonical Service', () => {
   assert.equal(pin.repository, 'hypeproof/hypeproof-service');
   assert.match(pin.sha, /^[a-f0-9]{40}$/);
-  assert.match(workflow, /runs-on: macos-15/g);
-  assert.match(workflow, /full:\n\s+needs: preflight/);
-  assert.match(workflow, /timeout-minutes: 70/);
-  assert.equal((workflow.match(/ref: \$\{\{ steps\.service\.outputs\.sha \}\}/g) ?? []).length, 2);
-  assert.equal((workflow.match(/path: \.service-harness\n\s+fetch-depth: 0/g) ?? []).length, 2);
-  assert.doesNotMatch(workflow, /codesign|productsign|HPS_NATIVE_COMPAT_APP/);
 });
 
 test('Service pin resolver writes the exact reviewed SHA to the Actions output file', () => {

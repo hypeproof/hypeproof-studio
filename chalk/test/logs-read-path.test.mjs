@@ -11,9 +11,10 @@
 //      uploadObjectKey, and the readable-filename list must equal the write
 //      path's upload allowlist. Both live in worker/src/routes/logs.ts.
 //   2. Controls (pure, no R2, milliseconds — .claude/rules/verification.md §2):
-//      POSITIVE — the real 2026-08-22 listing must name exactly
+//      POSITIVE — the 2026-08-22 listing must name exactly
 //      -01/-11/-12/-13/-14 as missing. That is labelled ground truth from
-//      docs/plan/vessel-and-modules.md §3, not a guess.
+//      docs/plan/vessel-and-modules.md §3, not a guess. Only the seat numbers
+//      are from there: every class code in this file is invented (DEMO…).
 //      NEGATIVE — a cohort with no uploads returns an empty list, not an error.
 //   3. Access control — an instructor issuer token lists but can NEVER
 //      retrieve; retrieval fails closed when no operator credential is
@@ -28,13 +29,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import "@hypeproof/service-testkit/test/harness/loader.mjs";
+import { withBearerAsConnection } from './harness/connect.mjs';
 
 const SECRET = "test-secret-" + "x".repeat(20);
 const OPERATOR_SECRET = "operator-secret-" + "y".repeat(20);
 
 const { default: localChalk } = await import("../src/index.ts");
 const { bridgeStateToService } = await import("./harness/service-state.mjs");
-const chalk = bridgeStateToService(localChalk);
+const chalk = bridgeStateToService(withBearerAsConnection(localChalk));
 const {
   logObjectKey,
   logsPrefix,
@@ -57,7 +59,7 @@ const SP = serviceProfiles(listProfiles);
 
 {
   const cohort = SP.kidsCohort;
-  const seat = "KW34-CM6YPX-07";
+  const seat = "KW34-DEMO01-07";
   const day = "2026-08-22";
   const sessionId = "0f9d1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
   for (const filename of ALLOWED_UPLOAD_FILENAMES) {
@@ -98,7 +100,7 @@ console.log("✓ logs-read-path: malformed keys are rejected, never folded into 
 
 const COHORT = SP.kidsCohort;
 const DAY = "2026-08-22";
-const BATCH = "KW34-CM6YPX-";
+const BATCH = "KW34-DEMO01-";
 
 // Ground truth as docs/plan/vessel-and-modules.md §3 states it: -02 .. -10
 // uploaded, -01/-11/-12/-13/-14 did not.
@@ -176,7 +178,7 @@ function fixtureObjects(seats, { day = DAY, complete = true } = {}) {
   // A seat whose upload died before manifest.json must NOT read as complete —
   // otherwise partial arrival looks identical to full arrival, which is the
   // failure mode that hid the 2026-08-22 gap for twelve days.
-  const partial = summarizeArrival(fixtureObjects(["KW34-CM6YPX-05"], { complete: false }), ROSTER_0822);
+  const partial = summarizeArrival(fixtureObjects(["KW34-DEMO01-05"], { complete: false }), ROSTER_0822);
   assert.equal(partial.seats[0].sessions, 1);
   assert.equal(partial.seats[0].complete_sessions, 0, "no manifest => session is not complete");
   console.log("✓ logs-read-path: a manifest-less session reports as incomplete, not as absent");
@@ -201,7 +203,7 @@ function fixtureObjects(seats, { day = DAY, complete = true } = {}) {
   assert.equal(noRoster.roster_size, 0);
   assert.equal(noRoster.uploaded_seats, 9);
 
-  const sessions = summarizeSeatSessions(fixtureObjects(["KW34-CM6YPX-02"]));
+  const sessions = summarizeSeatSessions(fixtureObjects(["KW34-DEMO01-02"]));
   assert.deepEqual(Object.keys(sessions[0]).sort(), [
     "bytes", "complete", "day", "files", "first_upload", "last_upload", "session_id",
   ]);
@@ -308,7 +310,7 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
 }
 
 {
-  const res = await call(`/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-02`, asInstructor);
+  const res = await call(`/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02`, asInstructor);
   assert.equal(res.status, 200);
   const text = await res.text();
   const body = JSON.parse(text);
@@ -324,8 +326,8 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
   // ever minted, plus probes. Unscoped, the diff drowns; `?seat_prefix=`
   // recovers the class, and `roster_scope` reports which was used.
   const OTHER_BATCHES = [
-    ...Array.from({ length: 20 }, (_, i) => `KW56-3SDBN4-${String(i + 1).padStart(2, "0")}`),
-    ...Array.from({ length: 10 }, (_, i) => `KW34-D8YAFE-${String(i + 1).padStart(2, "0")}`),
+    ...Array.from({ length: 20 }, (_, i) => `KW56-DEMO02-${String(i + 1).padStart(2, "0")}`),
+    ...Array.from({ length: 10 }, (_, i) => `KW34-DEMO03-${String(i + 1).padStart(2, "0")}`),
     "deploy-verify", "kids-sdk-verify", "pilot-01",
   ];
   await setRoster(kv, COHORT, [...OTHER_BATCHES, ...ROSTER_0822]);
@@ -379,7 +381,7 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
 }
 
 // --- retrieval: the whole point of the access-control decision -------------
-const RETRIEVE = `/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-02/${DAY}/sess-kw34-cm6ypx-02/events.jsonl`;
+const RETRIEVE = `/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/${DAY}/sess-kw34-demo01-02/events.jsonl`;
 
 {
   // Unconfigured deployment (no Cloudflare Access, no operator secret): fail
@@ -438,9 +440,9 @@ const callOp = (path, headers = {}) =>
 {
   // Path shape is validated before R2 is touched.
   for (const [path, status] of [
-    [`/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-02/${DAY}/sess/secrets.txt`, 400],
-    [`/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-02/2026-13-99/sess/events.jsonl`, 400],
-    [`/admin/cohorts/${COHORT}/logs/KW34-CM6YPX-99/${DAY}/nope/events.jsonl`, 404],
+    [`/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/${DAY}/sess/secrets.txt`, 400],
+    [`/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/2026-13-99/sess/events.jsonl`, 400],
+    [`/admin/cohorts/${COHORT}/logs/KW34-DEMO01-99/${DAY}/nope/events.jsonl`, 404],
   ]) {
     const res = await callOp(path, asOperator);
     assert.equal(res.status, status, `${path} => ${status}`);

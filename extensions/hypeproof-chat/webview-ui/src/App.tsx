@@ -1,15 +1,19 @@
 import { FolderConsentDialog } from './FolderConsentDialog';
-import { ProblemReportDialog, ProblemReportOffer } from './ProblemReportDialog';
+import { DoctorNoticeLine, ProblemReportDialog, ProblemReportOffer } from './ProblemReportDialog';
+import type { DoctorNotice } from '../../src/studioDoctor';
 import type { OfferReason, ProblemReportFormView } from '../../src/problemReport';
 import type { FolderConsentPrompt } from '../../src/folderConsentPrompt';
 import {BrowserApprovalDialog} from './BrowserApprovalDialog';
 import type {BrowserApprovalPrompt} from '../../src/browserApprovalPrompt';
+import type {LinkConfirmPrompt} from '../../src/linkConfirm';
+import {LinkConfirmDialog} from './LinkConfirmDialog';
 import type {DelegationStopState} from "../../src/delegationStop";
 import {CommandApprovalDialog} from './CommandApprovalDialog';
 import type {CommandApprovalPrompt} from '../../src/commandApprovalPrompt';
 import {AnnotationLeaveDialog} from './AnnotationLeaveDialog';
 import type {AnnotationLeavePrompt} from '../../src/annotationLeavePrompt';
 import { retainElapsedReceipts } from '../../src/turnElapsed';
+import { DIFFERENT_QUESTION_REQUEST } from '../../src/questionConversation';
 import { attemptGroups, applyAttemptSelection } from '../../src/answerAttempts';
 import { RunningProcessesPanel } from "./RunningProcesses";
 import { applyMotionPreference } from "./motion";
@@ -21,7 +25,7 @@ import { storedDenialNotice } from "../../src/denialNotice";
 import { isDownloadNoticeLabel } from "../../src/browserDownloadNotice";
 import type { TurnToolMode } from '../../src/turnTools';
 import { useEffect, useReducer, useState, useRef } from "react";
-import type { ChatConfig, ChatMessage, Citation, ElementPreview, HostMessage, TrialEndCardView } from "../../src/protocol";
+import type { ChatConfig, ChatMessage, Citation, ElementPreview, HostMessage, TrialEndCardView, AllowanceEndCardView } from "../../src/protocol";
 import {
   emptyTimeline,
   timelineCitations,
@@ -35,12 +39,17 @@ import {
 } from "../../src/chatTimeline";
 import { onHostMessage, postToHost } from "./vscode";
 import { runVoiceCapabilityProbe } from "./voiceProbe";
+import { UserQuestionCard } from "./UserQuestionCard";
+import type { AutomationQuestion } from "../../src/automationProtocol";
 import { ChatPanel } from "./ChatPanel";
 import { TaskWorkspaceFrame } from './TaskWorkspace';
 import { askAboutFileAllowed } from './askAboutFile';
 import type { TaskWorkspaceView } from '../../src/taskWorkspaceContract';
 import type { VerdictMap, VerdictState } from '../../src/answerVerdict';
 import { InstructorChatPanel } from "./InstructorChatPanel"; // #1298
+import { VoiceProvider, useVoiceController } from "./VoiceProvider";
+import { setReadAloudVoicePrefs } from "./ReadAloudButton";
+import { dictationAddonFor } from "./dictationAddon";
 import { ChatErrorBoundary } from "./ChatErrorBoundary";
 import { PanelBoundary } from "./PanelBoundary";
 import { VerifyPanel } from "./VerifyPanel";
@@ -63,6 +72,7 @@ import { verifyPressAction, verifyNote } from "./verifyOffline";
 import { activityLabel } from "./activityLabel";
 import { activityTitleText } from "./activityHome";
 import { acceptStepMarks, nextStepMarks, rememberStepMark, validStepMark, type LessonStepMarks } from "../../src/lessonStepMarks";
+import { acceptMemoryUseMarks } from "./MemoryUseChip";
 
 interface State {
   config: ChatConfig | null;
@@ -79,11 +89,13 @@ interface State {
   activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable;
   errorRequestId: string | null;   // S-07 / #49 — surfaced in ErrorBanner
   /** TUX-COND-07 — the inline end-of-trial card the host sent with this turn's ending (drawn instead of the banner). */
-  trialEndCard: TrialEndCardView | null;
+  trialEndCard: TrialEndCardView | AllowanceEndCardView | null;
   /** REQ-CGP-LEARN-13 — a moderation block is drawn as a calm notice instead of the error card. */
   safetyNotice: import("../../src/safetyNotice").SafetyNoticeView | null;
   errorRunbookUrl: string | null;  // #165 — banner renders as clickable link
   errorRetry: boolean;             // REQ-M45 — false when resending cannot help (missing SDK binary)
+  errorRetryInline: boolean;       // UX W4 — the host marked the failure retryable (529, timeout, stalled): 다시 시도 inside the failed turn
+  pageNoticeAction?: import("../../src/protocol").PageNoticeAction; // CGP-ART-R-023 — the notice's one action
   pageNotice: string | null;        // #308 — "페이지를 코치에게" 인라인 안내 (토스트 대체)
   /** CR-09 — the picked element queued for the next turn; the student can remove it. */
   elementPreview: ElementPreview | null;
@@ -138,7 +150,7 @@ type Action =
   | { type: "toolLog"; entry: ToolEntry }
   // CGP-KNOW-D-021 — a download line lands like a tool row but is not turn progress (no long-step reset).
   | { type: "downloadLine"; entry: ToolEntry }
-  | { type: "pageAttached"; label: string }
+  | { type: "pageAttached"; label: string; action?: import("../../src/protocol").PageNoticeAction }
   | { type: "annotations"; enabled: boolean; annotations: import("../../src/annotationBatch").AnnotationView[] }
   | { type: "elementAttached"; element: ElementPreview | null }
   | { type: "pageAttachment"; attachment: import('../../src/pageContext').PageAttachmentPreview | null }
@@ -162,7 +174,7 @@ type Action =
   | { type: "worldOpened"; id: string }
   | { type: "publishStart" }
   | { type: "publishResult"; state: "uploading" | "done" | "error"; url?: string; message?: string }
-  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: false; retryable?: boolean; trialEndCard?: TrialEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
+  | { type: "streamError"; error: string; activityUnavailable?: import("../../src/activityAvailability").ActivityUnavailable; requestId?: string; runbookUrl?: string; retry?: boolean; retryable?: boolean; trialEndCard?: TrialEndCardView | AllowanceEndCardView; safetyNotice?: import("../../src/safetyNotice").SafetyNoticeView }
   | { type: "answerAttemptSelected"; root: ChatMessage }
   | { type: "userSent"; text: string; images?: string[]; toolMode?: TurnToolMode; id?: string; editOf?: string; retryOf?: string }
   /** D-028 — the host saved this send's attached photos; append their paths to the message. */
@@ -183,6 +195,7 @@ const initialState: State = {
   errorRequestId: null,
   errorRunbookUrl: null,
   errorRetry: true,
+  errorRetryInline: false,
   trialEndCard: null,
   safetyNotice: null,
   pageNotice: null,
@@ -245,7 +258,7 @@ function reducer(state: State, action: Action): State {
       return { ...state, timeline: timelineTool(state.timeline, action.entry, Date.now()) };
     case "pageAttached":
       // #308 — inline notice; cleared on the next send (userSent) only.
-      return { ...state, pageNotice: action.label };
+      return { ...state, pageNotice: action.label, pageNoticeAction: action.action };
     case "annotations": return { ...state, annotations: action.annotations, annotationsEnabled: action.enabled };
     case "elementAttached":
       return { ...state, elementPreview: action.element };
@@ -337,10 +350,12 @@ function reducer(state: State, action: Action): State {
         errorRequestId: action.requestId ?? null,
         errorRunbookUrl: action.runbookUrl ?? null,
         errorRetry: action.retry !== false,
+        errorRetryInline: action.retry === true,
         trialEndCard: action.trialEndCard ?? null,
         safetyNotice: action.safetyNotice ?? null,
-        // #2442: typed allowance endings are access decisions, not broken turns.
-        lastOutcome: action.trialEndCard || action.activityUnavailable?.cause === "exhausted" || action.activityUnavailable?.cause === "expired" ? "access" : "error",
+        // #2442: typed allowance endings are access decisions, not broken turns. "오늘" only when the host says midnight reopens it.
+        lastOutcome: action.activityUnavailable?.reopens === "midnight" ? "access_today"
+          : action.trialEndCard || action.activityUnavailable?.cause === "exhausted" || action.activityUnavailable?.cause === "expired" ? "access" : "error",
       };
     case "attachmentsSaved": {
       const items = [...state.timeline.items];
@@ -355,7 +370,7 @@ function reducer(state: State, action: Action): State {
     case "userSent":
       return {
         ...state,
-        pageNotice: null,   // #308 — clear the "붙였어요" notice once the user sends
+        pageNotice: null, pageNoticeAction: undefined,   // #308 — clear the "붙였어요" notice once the user sends
         elementPreview: null, // CR-09 — the picked element went with this turn
         // CGP-ART-R-007 / CGP-CHAT-R-011 — the page and file chips are host-owned: the host clears them
         // when a model turn actually takes them, so a send turned away earlier leaves them visible.
@@ -394,6 +409,9 @@ function homeTitle(activity: ChatConfig["activity"]): string | undefined {
 
 export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
+  // Private setup and previews never enter the message timeline or composer.
+  const [automationQuestion, setAutomationQuestion] = useState<AutomationQuestion | null>(null);
+  const automationEnabled = useRef(false);
   const [runningProcesses, setRunningProcesses] = useState<import("../../src/runningProcesses").RunningProcess[]>([]);
   const [refusal, setRefusal] = useState(false);
   const [delegationStops,setDelegationStops]=useState<Record<string,DelegationStopState>>({});
@@ -419,6 +437,8 @@ export function App() {
   const [trimBoundaryId, setTrimBoundaryId] = useState<string | null>(null);
   // CGP-CHAT-R-023 — served lesson step per user message id (host-owned), for the transcript's step dividers.
   const [stepMarks, setStepMarks] = useState<LessonStepMarks>(() => acceptStepMarks(null));
+  // CGP-KNOW-R-026 — answer id → number of memory items its request carried (the open task, from the host).
+  const [memoryUse, setMemoryUse] = useState<Record<string, number>>(() => acceptMemoryUseMarks(null));
   const pendingVerdicts = useRef(new Map<string, { requestId: string; value: VerdictState | null }>());
   const latestVerdictRequests = useRef(new Map<string, string>());
   const ownVerdictRequests = useRef(new Set<string>());
@@ -429,13 +449,18 @@ export function App() {
   const [historySaveError, setHistorySaveError] = useState<string | null>(null);
   // REQ-STUDIO-TASK-RUN-STATE — the host raised a tool approval modal and it is still open.
   const [approvalPending, setApprovalPending] = useState(false);
+  // #4810 — the runtime download question is open: the chat says Studio waits for that answer.
+  const [downloadPending, setDownloadPending] = useState(false);
   const [browserApproval,setBrowserApproval]=useState<BrowserApprovalPrompt|null>(null);
+  // CGP-SHELL-R-026 — the external link confirm dialog.
+  const [linkConfirm,setLinkConfirm]=useState<LinkConfirmPrompt|null>(null);
   const [commandApproval,setCommandApproval]=useState<CommandApprovalPrompt|null>(null);
   const [annotationLeave,setAnnotationLeave]=useState<AnnotationLeavePrompt|null>(null);
   const [writeApproval,setWriteApproval]=useState<WriteApprovalPrompt|null>(null);
   const [folderConsent,setFolderConsent]=useState<FolderConsentPrompt|null>(null);
   const [problemForm,setProblemForm]=useState<ProblemReportFormView|null>(null);
   const [problemOffer,setProblemOffer]=useState<OfferReason|null>(null);
+  const [doctorNotice,setDoctorNotice]=useState<DoctorNotice|null>(null);
   const [outbound,setOutbound]=useState<AnyOutboundPrompt|null>(null);
   // cr-verify — the verify requests THIS view made; the host echoes the id with the sentence to send.
   const verifyRequests = useRef(new Set<string>());
@@ -453,10 +478,13 @@ export function App() {
       if (msg.type === "config") {
         setWorkspace(msg.config.taskWorkspace);
         setWorkspaceError(null);
+        automationEnabled.current = msg.config.profile?.automations?.enabled === true;
+        if (!automationEnabled.current) setAutomationQuestion(null);
         if (scope.current !== msg.config.activity?.id || taskScope.current !== (msg.config.taskWorkspace?.activeTaskId ?? undefined)) {
           setDraftSaveError(null);
           setHistorySaveError(null);
           setIncomingImage(null);
+          setAutomationQuestion(null);
           verifyRequests.current.clear();
           pendingVerdicts.current.clear();
           latestVerdictRequests.current.clear();
@@ -495,15 +523,18 @@ export function App() {
         setApprovalPending(false); setWriteApproval(null);
       }
       switch (msg.type) {
+        case "automationQuestion": if (automationEnabled.current || msg.question === null) setAutomationQuestion(msg.question); break;
         case "streamRefusal": setRefusal(true); return;
         case 'taskWorkspaceState': setWorkspace(msg.view); setWorkspaceError(null); return;
         case 'browserApprovalPrompt': setBrowserApproval(msg.prompt); return;
+        case 'linkConfirmPrompt': setLinkConfirm(msg.prompt); return;
         case 'commandApprovalPrompt': setCommandApproval(msg.prompt); return;
         case 'annotationLeavePrompt': setAnnotationLeave(msg.prompt); return;
         case 'writeApprovalPrompt': setWriteApproval(msg.prompt); return;
         case 'folderConsentPrompt': setFolderConsent(msg.prompt); return;
         case 'problemReportForm': setProblemForm(msg.form); if (msg.form) setProblemOffer(null); return;
         case 'problemReportOffer': setProblemOffer(msg.offer?.reason ?? null); return;
+        case 'doctorNotice': setDoctorNotice(msg.notice ?? null); return;
         case 'outboundPrompt': setOutbound(msg.prompt); return;
         case 'approvalWait': setApprovalPending(msg.waiting === true); if (!msg.waiting) dispatch({ type: 'visibleProgress' }); return;
         case 'taskWorkspaceError':
@@ -550,17 +581,18 @@ export function App() {
           if (msg.userMessageId && validStepMark(msg.lessonStep)) { const id = msg.userMessageId, mark = msg.lessonStep; setStepMarks(prev => rememberStepMark(prev, id, mark)); }
           break;
         case "lessonStepMarks": { const post = { marks: msg.marks, forget: msg.forget }; setStepMarks(prev => nextStepMarks(prev, post)); break; }
+        case "memoryUseMarks": setMemoryUse(acceptMemoryUseMarks(msg.marks)); break;
         case "attachedImagesSaved": dispatch({ type: "attachmentsSaved", note: msg.note }); break;
         case "streamChunk": dispatch({ type: "streamChunk", delta: msg.delta }); break;
         case "streamCitations": dispatch({ type: "streamCitations", citations: msg.citations }); break;
-        case "toolLog": dispatch({ type: "toolLog", entry: { ...(msg.shell ? { shell: msg.shell } : {}), id: msg.id, icon: msg.icon, label: msg.label, state: msg.state, ...(msg.at ? { at: msg.at } : {}), ...(msg.step !== undefined && msg.since !== undefined ? { step: msg.step, since: msg.since } : {}) } }); break;
+        case "toolLog": dispatch({ type: "toolLog", entry: { ...(msg.shell ? { shell: msg.shell } : {}), id: msg.id, icon: msg.icon, label: msg.label, state: msg.state, ...(msg.at !== undefined ? { at: msg.at } : {}), ...(msg.step !== undefined && msg.since !== undefined ? { step: msg.step, since: msg.since } : {}) } }); break;
         case "denialNotice":
           if (storedDenialNotice(msg.label)) dispatch({ type: "toolLog", entry: { id: msg.id, icon: '', label: msg.label, state: 'error', at: msg.at } });
           break;
         case "downloadNotice":
           if (isDownloadNoticeLabel(msg.label, msg.state)) dispatch({ type: "downloadLine", entry: { id: msg.id, icon: msg.icon, label: msg.label, state: msg.state, at: msg.at } });
           break;
-        case "pageAttached": dispatch({ type: "pageAttached", label: msg.label }); break;
+        case "pageAttached": dispatch({ type: "pageAttached", label: msg.label, action: msg.action }); break;
         case "annotations": dispatch({ type: "annotations", enabled: msg.enabled, annotations: msg.annotations }); break;
         case "elementAttached": dispatch({ type: "elementAttached", element: msg.element }); break;
         case "pageAttachment": dispatch({ type: "pageAttachment", attachment: msg.attachment }); break;
@@ -575,6 +607,7 @@ export function App() {
         case "aiDisclosure": dispatch({ type: "aiDisclosure", text: msg.text }); break;
         case "worldOpened": dispatch({ type: "worldOpened", id: msg.id }); break;
         case "publishResult": dispatch({ type: "publishResult", state: msg.state, url: msg.url, message: msg.message }); break;
+        case "downloadQuestion": setDownloadPending(msg.pending === true); break;
         case "streamEnd":   dispatch({ type: "streamEnd", failed: msg.failed === true }); break;
         case "streamStopped": dispatch({ type: "streamStopped", by: msg.by }); break;
         case "streamError": dispatch({ type: "streamError", error: msg.error, activityUnavailable: msg.activityUnavailable, requestId: msg.requestId, runbookUrl: msg.runbookUrl, retry: msg.retry, retryable: msg.retryable, trialEndCard: msg.trialEndCard, safetyNotice: msg.safetyNotice }); break;
@@ -609,7 +642,7 @@ export function App() {
     const trimmed = text.trim();
     const hasImages = !!images && images.length > 0;
     const hasAttachments = !!attachments && attachments.length > 0;
-    if ((!trimmed && !hasImages && !hasAttachments) || !beginRequest()) return false;
+    if ((!trimmed && !hasImages && !hasAttachments) || automationQuestion || !beginRequest()) return false;
     // D-028 — only the stage ids go to the host. The photos are not put on the bubble as
     // images (a retry would send those to the model); the host answers with the saved paths,
     // which are appended to this message (attachedImagesSaved).
@@ -617,6 +650,7 @@ export function App() {
     settleUndo(); // CGP-CHAT-R-029 — a send makes every earlier removal final.
     dispatch({ type: "userSent", text: trimmed, images, toolMode, id: userMessageId });
     postToHost({ type: "sendMessage", activityId: state.config?.activity?.id, userMessageId, toolMode, text: trimmed, history: messages, images, ...(imports?.length ? { imports } : {}), ...(hasAttachments ? { attachments: attachments!.map((a) => a.id) } : {}) });
+    return userMessageId;
   };
 
   // cr-verify — the host recorded the start or fix request; the student's own sentence goes
@@ -657,8 +691,9 @@ export function App() {
       onRefresh={() => postToHost({ type: "publishRefresh" })}
       onManifest={(manifest) => postToHost({ type: "publishOpen", manifest })}
       onSubmit={(form) => postToHost({ type: "publishSubmit", form })}
-      onLink={(experimentId, channel, expiresInDays) => postToHost({ type: "publishLink", experimentId, channel, expiresInDays })}
+      onLink={(experimentId, channel, expiresInDays, noticeVersion) => postToHost({ type: "publishLink", experimentId, channel, expiresInDays, ...(noticeVersion ? { noticeVersion } : {}) })}
       onRevoke={(linkId) => postToHost({ type: "publishRevoke", linkId })}
+      onOpenEvidence={(experimentId) => postToHost({ type: "evidenceOpen", experimentId })}
       onClose={() => { postToHost({ type: "publishClose" }); dispatch({ type: "testPublishClose" }); }}
     /></PanelBoundary>
   ) : null;
@@ -724,12 +759,21 @@ export function App() {
 
   const retry = (prompt: string, source?: ChatMessage) => {
     if (!beginRequest()) return;
+    // #5030 — 다시 받기 in the question conversation asks for another question: the screen draws that request,
+    // never the person's last text as if it were sent again. The host sends the same request.
+    if (state.config?.questionConversation === true) {
+      const userMessageId = `local-${crypto.randomUUID()}`;
+      settleUndo();
+      dispatch({ type: "userSent", text: DIFFERENT_QUESTION_REQUEST, toolMode: 'auto', id: userMessageId });
+      postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: DIFFERENT_QUESTION_REQUEST, text: DIFFERENT_QUESTION_REQUEST, history: messages, toolMode: 'auto', userMessageId });
+      return;
+    }
     const toolMode = source?.toolMode ?? 'auto';
     const userMessageId = `local-${crypto.randomUUID()}`;
     const root = attemptGroups(messages).find(group => group.attempts.some(attempt => attempt.user.id === source?.id))?.root;
     settleUndo();
     dispatch({ type: "userSent", text: prompt, toolMode, id: userMessageId, images: source?.images, retryOf: root?.id, editOf: root?.editOf });
-    postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt, history: messages, toolMode, sourceMessageId: source?.id, userMessageId, images: source?.images });
+    postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt, text: prompt, history: messages, toolMode, sourceMessageId: source?.id, userMessageId, images: source?.images });
   };
 
   // CGP-CHAT-R-002 — the edited text of the latest prompt goes out as a NEW request: a new id,
@@ -777,7 +821,7 @@ export function App() {
         if (!beginRequest()) return;
         settleUndo();
         dispatch({ type: "userSent", text: m.content, toolMode, id: userMessageId, images: m.images, retryOf: root?.id, editOf: root?.editOf });
-        postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: m.content, history: messages, toolMode, sourceMessageId: m.id, userMessageId, images: m.images });
+        postToHost({ type: "retryMessage", activityId: state.config?.activity?.id, prompt: m.content, text: m.content, history: messages, toolMode, sourceMessageId: m.id, userMessageId, images: m.images, resend: true });
         return;
       }
     }
@@ -802,20 +846,38 @@ export function App() {
     lastOutcome: state.lastOutcome,
   });
 
-  return (
-    <ChatErrorBoundary onReset={() => { setShouldCrash(false); postToHost({ type: "ready" }); }}>
-      <CrashIfFlagged crash={shouldCrash} />
+  // Studio voice (voiceServed.ts): `none` unless the served profile carries a `voice` block. Nothing below draws then.
+  // CGP-VOICE-R-019: the microphone choice is this computer's (config.micInput), read by dictation and the voice conversation.
+  // Read-aloud voice preferences of this computer (the voiceURI read with last time, the one-time hint), from the host's config.
+  setReadAloudVoicePrefs(state.config);
+  const shownNotice = problemForm ? null : doctorNotice;
+  // REQ-M30: the missing-tool line in the conversation waits only while the line above can really be seen.
+  const [noticeSeen, setNoticeSeen] = useState(false);
+  // REQ-STUDIO-DOCTOR: the host counts a line as said today only once it was on the screen.
+  const noticeId = noticeSeen ? shownNotice?.id : undefined;
+  useEffect(() => { if (noticeId) postToHost({ type: 'doctorNoticeSeen', id: noticeId }); }, [noticeId]);
+  const voice = useVoiceController(state.config?.profile, `${state.config?.activity?.id ?? ''}:${state.config?.profile?.profile_id ?? ''}`, !state.config?.isInstructor, state.config?.micInput);
+
+  return (<VoiceProvider controller={voice}>
+    {/* REQ-STUDIO-REPORT-LOGS: the report form and the send confirmation stay reachable while the crash card is up
+        (the card's 문제 신고하기 opens them), so they render beside the boundary, behind a panel boundary of their own. */}
+    <PanelBoundary panel="report">
       {problemForm && <ProblemReportDialog key={problemForm.id} form={problemForm} textSize={state.config?.textSize} onAnswer={(id,answer)=>{postToHost({type:'problemReportAnswer',id,answer});setProblemForm(null);}} onAutoReport={enabled=>postToHost({type:'problemReportAutoSetting',enabled})}/>}
-      {problemOffer && !problemForm && <ProblemReportOffer reason={problemOffer} onAnswer={accept=>{postToHost({type:'problemReportOfferAnswer',reason:problemOffer,accept});setProblemOffer(null);}}/>}
-      {folderConsent && <FolderConsentDialog key={folderConsent.id} prompt={folderConsent} textSize={state.config?.textSize} onAnswer={(id,level)=>{postToHost({type:'folderConsentAnswer',id,level});setFolderConsent(null);dispatch({type:"visibleProgress"});}}/>}
       {outbound && (isPublicAudiencePrompt(outbound)
         ? <PublicAudienceDialog key={outbound.id} prompt={outbound} textSize={state.config?.textSize} onAnswer={(id,selected)=>{postToHost({type:'outboundAnswer',id,selected});setOutbound(null);dispatch({type:"visibleProgress"});}}/>
         : <OutboundDialog key={outbound.id} prompt={outbound} textSize={state.config?.textSize} onAnswer={(id,selected)=>{postToHost({type:'outboundAnswer',id,selected});setOutbound(null);dispatch({type:"visibleProgress"});}}/>)}
+    </PanelBoundary>
+    <ChatErrorBoundary onReset={() => { setShouldCrash(false); postToHost({ type: "ready" }); }}>
+      <CrashIfFlagged crash={shouldCrash} />
+      {shownNotice && <DoctorNoticeLine onSeen={setNoticeSeen} notice={shownNotice} onAnswer={fix=>{postToHost({type:'doctorNoticeAnswer',id:shownNotice.id,fix});setDoctorNotice(null);}}/>}
+      {problemOffer && !problemForm && <ProblemReportOffer reason={problemOffer} onAnswer={accept=>{postToHost({type:'problemReportOfferAnswer',reason:problemOffer,accept});setProblemOffer(null);}}/>}
+      {folderConsent && <FolderConsentDialog key={folderConsent.id} prompt={folderConsent} textSize={state.config?.textSize} onAnswer={(id,level)=>{postToHost({type:'folderConsentAnswer',id,level});setFolderConsent(null);dispatch({type:"visibleProgress"});}}/>}
+      {linkConfirm && <LinkConfirmDialog key={linkConfirm.id} prompt={linkConfirm} textSize={state.config?.textSize} onAnswer={(id,choice)=>{postToHost({type:'linkConfirmAnswer',id,choice});setLinkConfirm(null);}}/>}
       {browserApproval && <BrowserApprovalDialog key={browserApproval.id} prompt={browserApproval} textSize={state.config?.textSize} onAnswer={(id,choice)=>{postToHost({type:'browserApprovalAnswer',id,choice});setBrowserApproval(null);dispatch({type:"visibleProgress"});}}/>}
-      {commandApproval && <CommandApprovalDialog key={commandApproval.id} prompt={commandApproval} textSize={state.config?.textSize} onAnswer={(id,choice)=>{postToHost({type:'commandApprovalAnswer',id,choice});setCommandApproval(null);dispatch({type:"visibleProgress"});}}/>}
+      {commandApproval && <CommandApprovalDialog key={commandApproval.id} prompt={commandApproval} compact={!state.config?.isInstructor && state.config?.profile?.ux?.coach_layout === "compact"} textSize={state.config?.textSize} onAnswer={(id,choice)=>{postToHost({type:'commandApprovalAnswer',id,choice});setCommandApproval(null);dispatch({type:"visibleProgress"});}}/>}
       {annotationLeave && <AnnotationLeaveDialog key={annotationLeave.id} prompt={annotationLeave} onAnswer={(id,discard)=>{postToHost({type:'annotationLeaveAnswer',id,discard});setAnnotationLeave(null);dispatch({type:"visibleProgress"});}}/>}
       {writeApproval && <WriteApprovalDialog key={writeApproval.id} prompt={writeApproval} textSize={state.config?.textSize} onAnswer={(id,approved)=>{postToHost({type:'writeApprovalAnswer',id,approved});setWriteApproval(null);dispatch({type:"visibleProgress"});}} onDiff={(id,index)=>postToHost({type:'writeApprovalDiff',id,index})}/>}
-      <TaskWorkspaceFrame view={workspace} messages={messages} busy={!!state.streamId || !!state.verify?.running} error={historySaveError ?? draftSaveError ?? workspaceError} unsavedDraft={!!draftSaveError} unsavedHistory={!!historySaveError} runState={runState} taskMove={state.config?.taskMove} onDismissError={() => setWorkspaceError(null)} onAskAboutFile={askAboutFileAllowed(state.config) ? (path: string) => postToHost({ type: "askAboutFile", path }) : undefined} materials={!!state.config?.materials && !state.config?.isInstructor} activityTitle={homeTitle(state.config?.activity)}>
+      <TaskWorkspaceFrame view={workspace} messages={messages} busy={!!state.streamId || !!state.verify?.running} error={historySaveError ?? draftSaveError ?? workspaceError} unsavedDraft={!!draftSaveError} unsavedHistory={!!historySaveError} runState={runState} taskMove={state.config?.taskMove} onDismissError={() => setWorkspaceError(null)} onAskAboutFile={askAboutFileAllowed(state.config) ? (path: string) => postToHost({ type: "askAboutFile", path }) : undefined} materials={!!state.config?.materials && !state.config?.isInstructor} activityTitle={homeTitle(state.config?.activity)} personalReflection={(state.config?.activity?.kind === "personal" || !!state.config?.activity?.accountSeat) && !state.config?.isInstructor} personalMaking={state.config?.personalMaking}>
       {/* #1298 — instructor tokens get the extended panel; student tokens get the standard one. */}
       {state.config?.isInstructor ? (
         <InstructorChatPanel
@@ -847,6 +909,7 @@ export function App() {
           errorRequestId={state.errorRequestId}
           errorRunbookUrl={state.errorRunbookUrl}
           canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
+          errorRetryInline={state.errorRetryInline}
           streamFor={state.streamFor}
           onSend={send}
           onRetry={retry}
@@ -869,13 +932,15 @@ export function App() {
         />
       ) : (
       <ChatPanel
+        composerAddon={dictationAddonFor(voice.value.availability)}
         delegationStops={delegationStops}
         onStopDelegations={streamId=>postToHost({type:"stopDelegations",streamId})}
         key={`${state.config?.activity?.id ?? 'disconnected'}:${state.config?.taskWorkspace?.activeTaskId ?? ''}`}
         incomingImage={incomingImage}
         config={state.config}
         messages={messages}
-        pageNotice={state.pageNotice}
+        noticeAbove={noticeSeen ? shownNotice?.text : undefined}
+        pageNotice={state.pageNotice} pageNoticeAction={state.pageNoticeAction}
         elementPreview={state.elementPreview}
         pageAttachment={state.pageAttachment}
         onRemovePageAttachment={(undoId) => {
@@ -890,8 +955,10 @@ export function App() {
           dispatch({ type: "fileAttachment", attachment: null });
           postToHost({ type: "removeFileContext", ...(undoId ? { undoId } : {}) });
         }}
-        verifyPanel={runningProcesses.length || carryoverPanel || verifyPanel || publishPanel || evidencePanel || memoryPanel || skillsPanel || reviewPanel ? <><RunningProcessesPanel entries={runningProcesses} onStop={id => postToHost({ type: "stopRunningProcess", id })} />{carryoverPanel}{verifyPanel}{publishPanel}{evidencePanel}{memoryPanel}{skillsPanel}{reviewPanel}</> : null}
-        sendLocked={!!state.verify?.running || !!workspace?.error}
+        verifyPanel={runningProcesses.length || carryoverPanel || verifyPanel || publishPanel || evidencePanel || memoryPanel || skillsPanel || reviewPanel ? <><RunningProcessesPanel entries={runningProcesses} onStop={id => postToHost({ type: "stopRunningProcess", id })} compact={state.config?.profile?.ux?.coach_layout === "compact"} />{carryoverPanel}{verifyPanel}{publishPanel}{evidencePanel}{memoryPanel}{skillsPanel}{reviewPanel}</> : null}
+        questionId={automationQuestion?.id}
+        questionPanel={state.config?.profile?.automations?.enabled && automationQuestion ? <UserQuestionCard key={`${state.config.activity?.id ?? 'activity'}:${automationQuestion.id}`} question={automationQuestion} onAnswer={answer => postToHost({ ...answer, activityId: state.config?.activity?.id })} /> : null}
+        sendLocked={!!state.verify?.running || !!workspace?.error || !!automationQuestion}
         annotationsEnabled={state.annotationsEnabled}
         annotations={state.annotations}
         onAnnotationAction={(action, number, comment) => postToHost({type:'annotationAction', action, number, comment})}
@@ -918,6 +985,7 @@ export function App() {
         runningStreamId={state.streamId}
           progressSince={state.progressSince}
           progressApprovalPending={anyApprovalPending}
+          downloadPending={downloadPending}
           lastOutcome={state.lastOutcome}
           verifyRunning={!!state.verify?.running}
         refusal={refusal}
@@ -928,8 +996,8 @@ export function App() {
         errorRunbookUrl={state.errorRunbookUrl}
         trialEndCard={state.trialEndCard}
         safetyNotice={state.error ? state.safetyNotice : null}
-        onTrialEndCardPasses={() => postToHost({ type: "trialEndCardPasses" })}
         canRetryLast={state.errorRetryable && hasLastUserPrompt && !state.streamId && state.errorRetry}
+        errorRetryInline={state.errorRetryInline}
         onSend={send}
         sendPending={sendPending}
         onRetry={retry}
@@ -943,6 +1011,7 @@ export function App() {
         verdicts={verdicts}
         trimBoundaryId={trimBoundaryId}
         stepMarks={stepMarks}
+        memoryUse={memoryUse}
         onVerdict={judgeAnswer}
         onAnswerToWiki={(messageId) => postToHost({ type: "answerToWiki", messageId })}
         onDismissError={dismissError}
@@ -956,13 +1025,15 @@ export function App() {
           postToHost({ type: "saveCoach", name, personality })
         }
         onReportProblem={(source?: unknown) => postToHost({ type: "openReportModal", ...(source === "error" ? { source: "error" as const } : {}) })}
+        onEndRehearsalSeat={() => postToHost({ type: "rehearsalSeatEnd" })}
+        onDiagnose={() => postToHost({ type: "runDoctor" })}
         onInstallUpdate={() => postToHost({ type: "installUpdate" })}
         onDismissUpdate={(version) => postToHost({ type: "dismissUpdate", version })}
       />
       )}
       </TaskWorkspaceFrame>
     </ChatErrorBoundary>
-  );
+  </VoiceProvider>);
 }
 
 /**

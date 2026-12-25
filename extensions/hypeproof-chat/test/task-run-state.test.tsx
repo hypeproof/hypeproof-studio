@@ -32,7 +32,7 @@ const taskButton = (html: string, id: string) => {
   const start = html.lastIndexOf("<button", meta);
   return html.slice(start, html.indexOf("</button>", meta));
 };
-const ALL: TaskRunState[] = ["preparing", "running", "approval", "stopped", "access", "error", "done"];
+const ALL: TaskRunState[] = ["preparing", "running", "approval", "stopped", "access", "access_today", "error", "done"];
 
 t("each state: words and a symbol on the active task, accessible name 'title, state' (positive controls)", () => {
   for (const state of ALL) {
@@ -69,12 +69,16 @@ t("busy line: approval says 승인 기다리는 중, otherwise the existing 작�
   const waiting = render("approval", true);
   ok(waiting.includes("승인 기다리는 중</span></span><span class=\"tw-run-help\">입니다. 화면에 뜬 확인 창에서 골라 주세요.</span>"), "approval busy line missing");
   const running = render("running", true);
-  ok(running.includes("작업 중</span></span><span class=\"tw-run-help\">입니다. 멈춘 뒤 다른 작업으로 이동할 수 있습니다.</span>"), "existing busy line changed");
+  ok(running.includes("작업 중</span></span><span class=\"tw-run-help\">입니다. 다른 작업의 대화를 읽을 수 있습니다.</span>"), "existing busy line changed");
   ok(!render("done", false).includes("tw-run-help"), "busy line shown while idle");
 });
-t("task switching stays blocked during a run, exactly as before", () => {
+// TC-0882
+// TC-0911
+t("tc_0911 other tasks stay selectable during a run and approval wait; only new work is disabled", () => {
   const html = render("approval", true);
-  ok(taskButton(html, "t2").includes("disabled"), "switching became possible during a run");
+  ok(!taskButton(html, "t2").includes("disabled"), "another task must remain readable while approval is pending");
+  ok(!taskButton(render("running", true), "t2").includes("disabled"), "another task must remain readable while streaming");
+  ok(/class="tw-new" disabled/.test(html), "new work must remain blocked during a run");
   ok(!taskButton(render("done", false), "t2").includes("disabled"), "switching blocked while idle");
 });
 
@@ -105,6 +109,12 @@ t("#2442: typed allowance endings are neutral pass checks; real errors remain er
     ok(button.includes('aria-label="고양이 페이지, 이용권 확인 필요"'), "accessible reason");
     ok(button.includes('data-intent="neutral"') && button.includes('data-icon="ticket"'), "neutral ticket icon");
     ok(!button.includes('data-icon="alert"'), "no failure icon");
+  }
+  for (const cause of ["exhausted", "expired"] as const) {
+    const today = run([start, { type: "streamError", error: "오늘 무료 사용량을 다 썼어요.", activityUnavailable: { cause, audience: "solo", reopens: "midnight" } }]);
+    ok(outcome(today) === "access_today", `${cause}: free use that reopens at midnight`);
+    const button = taskButton(render(outcome(today)), "t1");
+    ok(button.includes('aria-label="고양이 페이지, 오늘 이용 끝남"') && button.includes('data-intent="neutral"') && !button.includes("이용권"), "waiting for midnight names no pass");
   }
   const card = { ending: "exhausted" as const, title: "이용권 확인", facts: [], primary: "이용권 확인", escape: "닫기", text: "이용권 확인" };
   const ended = run([start, { type: "streamError", error: card.text, trialEndCard: card }]);

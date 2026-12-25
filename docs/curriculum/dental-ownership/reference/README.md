@@ -28,7 +28,7 @@ npm run test:dental-reference
 
 현재 작업 환경에 Studio 데스크톱 실행 파일이 없으며 로컬 Chromium 다운로드도 시간 초과/502로 실패했다.
 로컬 실행은 브라우저 시작 전 중단됐고 검사 통과로 기록하지 않았다.
-GitHub의 dental-reference workflow가 Chromium 검사를 실행하고 보고서·스크린샷을 14일 보관한다. 실행 결과는 PR의 해당 workflow를 확인한다.
+GitHub의 classroom-ops workflow(`classroom / browser`)가 Chromium 검사를 실행하고 보고서·스크린샷을 14일 보관한다. 실행 결과는 PR의 해당 workflow를 확인한다.
 
 실제 학생 Studio 완주에 필요한 것은 실행 중인 Studio 기기, 허가된 연습 코호트·학생 세션, 연습 저장소·호스팅의 접근 권한이다.
 그 환경에서 generated/l1.md부터 l5.md까지 강사가 진행하고 요청문·실제 응답·화면·실습 결과를 관측해야 한다.

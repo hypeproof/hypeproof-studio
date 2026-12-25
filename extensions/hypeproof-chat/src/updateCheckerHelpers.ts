@@ -48,13 +48,22 @@ export interface GhRelease {
 export interface UpdateInfo {
   available: boolean;
   version: string;            // "0.1.2" (no v prefix)
+  /**
+   * Authenticated download endpoint. For release assets this is the REST API URL
+   * (`…/releases/assets/<numeric id>`, #1585), so its last path segment is NOT a file name.
+   * Never derive a file name from it: use `assetName`.
+   */
   downloadUrl: string;
+  /** The release asset's real file name (`asset.name`), carried through for naming the staged file. */
+  assetName?: string;
   releaseUrl: string;
   notes: string;              // raw markdown
   sizeBytes: number;
   digest?: string;
   /** Where the release was read: the member mirror or the public release (D19). */
   source?: "member" | "public";
+  /** CGP-SHELL-R-003: the release notes carry SECURITY_CRITICAL_MARKER, so a cohort freeze does not hold it. */
+  securityCritical?: boolean;
 }
 
 export type ReleaseAsset = GhRelease["assets"][number];
@@ -85,6 +94,32 @@ export function pickWindowsInstaller(assets: ReleaseAsset[]): ReleaseAsset | und
   );
 }
 
+/**
+ * A release asset name that is safe to use as the staged Windows installer's file name:
+ * a plain `*.exe` file name, with no path part, control, bidi or Windows-reserved
+ * characters, no trailing dot/space, and not a reserved device name. Returns "" otherwise.
+ */
+export function safeInstallerFileName(name: unknown): string {
+  if (typeof name !== "string" || name.length === 0 || name.length > 128) return "";
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\\/:*?"<>|]/.test(name)) return "";
+  if (!/\.exe$/i.test(name) || /^\.exe$/i.test(name)) return "";
+  if (/[. ]$/.test(name) || /^[. ]/.test(name) || name.includes("..")) return "";
+  if (/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name)) return "";
+  return name;
+}
+
+/**
+ * The file name the Windows installer is staged under: the release asset's own name when it
+ * is safe, otherwise `HypeProofStudioSetup-<version>.exe`. The name must come from
+ * `UpdateInfo.assetName`, never from `downloadUrl` (a REST asset URL ends in a numeric id,
+ * which staged the installer as an extensionless file the PowerShell wrapper could not run).
+ */
+export function windowsInstallerFileName(info: { assetName?: string; version: string }): string {
+  return safeInstallerFileName(info.assetName)
+    || `HypeProofStudioSetup-${String(info.version).replace(/[^A-Za-z0-9._-]/g, "_")}.exe`;
+}
+
 export interface WindowsUpdateWrapperInput {
   // App executable base name WITHOUT ".exe" (Get-Process -Name form), e.g.
   // "HypeProof Studio". The wrapper waits for every process of this name to exit.
@@ -95,6 +130,12 @@ export interface WindowsUpdateWrapperInput {
   installerArgs: string[];
   // How long to wait for the app to exit before cancelling safely.
   maxWaitMs?: number;
+  // Absolute path of the installed app executable. When the installer cannot be started
+  // (or exits non-zero) after the app has quit, the wrapper starts this so Studio is not
+  // left closed and un-updated silently.
+  appExePath?: string;
+  // File the wrapper appends failure and relaunch records to.
+  failureLogPath?: string;
 }
 
 /**
@@ -146,7 +187,7 @@ export function installerEnv(env: Record<string, string | undefined>): Record<st
 }
 
 export function renderWindowsUpdateWrapper(input: WindowsUpdateWrapperInput): string {
-  const { appProcessName, installerPath, installerArgs, maxWaitMs = 60000 } = input;
+  const { appProcessName, installerPath, installerArgs, maxWaitMs = 60000, appExePath, failureLogPath } = input;
   // PowerShell single-quote escaping: double any embedded single quote.
   const ps = (s: string): string => "'" + String(s).replace(/'/g, "''") + "'";
   const argList = installerArgs.map(ps).join(", ");
@@ -164,11 +205,33 @@ export function renderWindowsUpdateWrapper(input: WindowsUpdateWrapperInput): st
     "if (Get-Process -Name $name -ErrorAction SilentlyContinue) { throw 'Studio is still running; update cancelled without installing.' }",
     "# Grace for the OS to release the single-instance lock after the last exit.",
     "Start-Sleep -Milliseconds 1200",
+    "# The app has quit by now. If Setup cannot be started (missing file, wrong extension,",
+    "# launch error) or exits non-zero, record why and bring the existing app back instead of",
+    "# leaving Studio closed and un-updated without a trace.",
     "# Hold the handoff lease until Setup itself exits. Not -Wait: that also waits for",
     "# descendants, and Setup relaunches Studio after an explicit restart, so the wrapper",
     "# would stay alive for the whole relaunched session and block the next update.",
-    `$setup = Start-Process -PassThru -FilePath ${ps(installerPath)} -ArgumentList ${argList}`,
-    "$setup.WaitForExit()",
+    `$installer = ${ps(installerPath)}`,
+    `$appExe = ${ps(appExePath ?? "")}`,
+    `$failLog = ${ps(failureLogPath ?? "")}`,
+    "function Write-UpdateLog([string]$line) {",
+    "  if (-not $failLog) { return }",
+    "  try { Add-Content -LiteralPath $failLog -Value ((Get-Date -Format o) + ' ' + $line) -Encoding UTF8 } catch { }",
+    "}",
+    "try {",
+    "  if ($installer -notmatch '\\.exe$') { throw \"installer path does not end in .exe: $installer\" }",
+    "  if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw \"installer file is missing: $installer\" }",
+    `  $setup = Start-Process -PassThru -FilePath ${ps(installerPath)} -ArgumentList ${argList}`,
+    "  $setup.WaitForExit()",
+    "  if ($null -ne $setup.ExitCode -and $setup.ExitCode -ne 0) { throw \"installer exited with code $($setup.ExitCode)\" }",
+    "} catch {",
+    "  Write-UpdateLog ('update failed, installer not completed: ' + $_.Exception.Message)",
+    "  if ($appExe -and (Test-Path -LiteralPath $appExe -PathType Leaf)) {",
+    "    try { Start-Process -FilePath $appExe; Write-UpdateLog ('relaunched existing app: ' + $appExe) }",
+    "    catch { Write-UpdateLog ('relaunch failed: ' + $_.Exception.Message) }",
+    "  } else { Write-UpdateLog 'no app executable known; not relaunched' }",
+    "  exit 1",
+    "}",
     "",
   ].join("\r\n");
 }
@@ -212,11 +275,29 @@ export function parseLatestRelease(
     available: true,
     version,
     downloadUrl: asset.url ?? "",
+    assetName: asset.name,
     releaseUrl: release.html_url,
-    notes: typeof release.body === "string" ? release.body : "",
+    notes: releaseNotesText(release.body),
     sizeBytes: typeof asset.size === "number" ? asset.size : 0,
     digest: asset.digest,
+    ...(isSecurityCriticalRelease(release.body) ? { securityCritical: true } : {}),
   };
+}
+
+/**
+ * CGP-SHELL-R-003 — a release whose notes carry this line on its own is security-critical: a cohort's update
+ * freeze does not hold it, and Chalk labels it (chalk/src/lib/latest-release.ts reads the same line). An HTML
+ * comment, so GitHub does not render it; the mirror workflow copies it into the member mirror's notes.
+ * Agent choice (decisions/CGP-SHELL-R-003.md CGP-SHELL-R-003, "Confirmed by Jay: no").
+ */
+export const SECURITY_CRITICAL_MARKER = "<!-- hps-update: security-critical -->";
+export function isSecurityCriticalRelease(body: unknown): boolean {
+  return typeof body === "string" && body.split(/\r?\n/).some(line => line.trim() === SECURITY_CRITICAL_MARKER);
+}
+/** The notes a learner may see: the body without the marker line. */
+function releaseNotesText(body: unknown): string {
+  if (typeof body !== "string") return "";
+  return isSecurityCriticalRelease(body) ? body.split(/\r?\n/).filter(line => line.trim() !== SECURITY_CRITICAL_MARKER).join("\n").trim() : body;
 }
 
 /**
@@ -271,14 +352,44 @@ export interface InstallerScriptInput {
   oldVersion: string;
   // Where to write the per-run log (full path).
   logPath: string;
-  /** Natural quit must not reopen the app. Explicit restart keeps the default. */
-  relaunch?: boolean;
+  /**
+   * Natural quit must not reopen the app. Explicit restart keeps the default.
+   * "background" (#3411 idle restart) reopens without bringing Studio to the front
+   * (`open -g`), so an automatic update never takes focus from another app.
+   */
+  relaunch?: boolean | "background";
+}
+
+// Release-owner verified Apple team (#3811). This trust anchor ships in the app;
+// a download, environment variable or the old local-signing identity cannot replace it.
+export const MAC_UPDATE_TEAM_ID = "RZBNT9ZB67";
+export const MAC_UPDATE_BUNDLE_ID = "ai.hypeproof.studio";
+
+/** Used before offering a restart AND on the final staged copy before any swap. */
+export function renderMacUpdateVerification(): string {
+  // Apple TN3127 Developer ID Application requirement, also used by #620 signing.
+  // Check the outer identifier separately: nested helpers have their own identifiers.
+  const requirement = `identifier "${MAC_UPDATE_BUNDLE_ID}" and anchor apple generic ` +
+    `and certificate 1[field.1.2.840.113635.100.6.2.6] exists ` +
+    `and certificate leaf[field.1.2.840.113635.100.6.1.13] exists ` +
+    `and certificate leaf[subject.OU] = "${MAC_UPDATE_TEAM_ID}"`;
+  return `verify_signed_update() {
+  local app="$1" bid assessment
+  bid=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist") || return 1
+  [[ "$bid" == ${shJsonString(MAC_UPDATE_BUNDLE_ID)} ]] || return 1
+  /usr/bin/codesign --verify --deep --strict --all-architectures "$app" || return 1
+  /usr/bin/codesign --verify --strict --all-architectures ${shJsonString("-R=" + requirement)} "$app" || return 1
+  assessment=$(LC_ALL=C /usr/sbin/spctl --assess --type execute --verbose=4 "$app" 2>&1) || { printf '%s\\n' "$assessment"; return 1; }
+  # Require the single authority result; an extra source line in a file name is not proof.
+  [[ "$(printf '%s\\n' "$assessment" | /usr/bin/sed -n 's/^source=//p')" == 'Notarized Developer ID' ]] || return 1
+}
+`;
 }
 
 /**
  * Render the installer.sh contents. Pure string assembly so unit tests can
  * snapshot it. The script is intentionally bash-only + relies on macOS-native
- * tools (osascript, pgrep, xattr, mv, open, /usr/libexec/PlistBuddy).
+ * tools (codesign, spctl, pgrep, mv, open, /usr/libexec/PlistBuddy).
  *
  * Safety properties:
  *   - Refuses to run if the new bundle's CFBundleIdentifier doesn't match
@@ -286,7 +397,8 @@ export interface InstallerScriptInput {
  *   - Refuses to run if NEW or OLD path doesn't end in ".app".
  *   - Stages and backs up beside OLD so each rename is on the same volume.
  *   - Never deletes OLD if backup fails; restores it if installation fails.
- *   - Strips quarantine AFTER swap (a fresh xattr -dr).
+ *   - Verifies the final copy's Apple signature, pinned team/bundle and notarization
+ *     before touching OLD. Preserves quarantine and the existing rollback.
  *   - Refuses to replace an app that is still running (including cancelled quit).
  *   - Logs everything to `logPath`; exit code is non-zero on any abort.
  */
@@ -335,6 +447,8 @@ echo "  bid:  $EXPECTED_BUNDLE_ID"
 
 abort() { echo "[ABORT] $*"; exit 1; }
 
+${renderMacUpdateVerification()}
+
 [[ "$NEW_APP" == *.app ]] || abort "new app path doesn't end in .app: $NEW_APP"
 [[ "$OLD_APP" == *.app ]] || abort "old app path doesn't end in .app: $OLD_APP"
 [[ -d "$NEW_APP" ]]       || abort "new .app not found: $NEW_APP"
@@ -378,27 +492,21 @@ restore_on_exit() {
   status=$?
   if [[ $status -ne 0 && -d "$BACKUP_PATH" && ! -e "$OLD_APP" ]]; then
     mv "$BACKUP_PATH" "$OLD_APP" || { echo "[RECOVERY] previous app retained at $BACKUP_PATH"; exit 1; }
-    ${input.relaunch === false ? ": # stay closed after a user quit" : 'open "$OLD_APP" || true'}
+    ${input.relaunch === false ? ": # stay closed after a user quit" : `open ${input.relaunch === "background" ? "-g " : ""}"$OLD_APP" || true`}
   fi
   # Preserve any backup for manual recovery, including a failed relaunch.
   if [[ ! -d "$BACKUP_PATH" ]]; then rm -rf "$STAGE"; fi
 }
 trap restore_on_exit EXIT
 ditto "$NEW_APP" "$STAGE/next.app" || abort "could not stage new app; old app unchanged"
+verify_signed_update "$STAGE/next.app" || abort "new app signature or notarization rejected; old app unchanged"
 mv "$OLD_APP" "$BACKUP_PATH" || abort "could not back up old app; refusing to delete it"
 echo "[ok] backed up old → $BACKUP_PATH"
 mv "$STAGE/next.app" "$OLD_APP" || abort "could not install new app; restoring previous app"
 echo "[ok] installed new app"
 
-# Strip quarantine on the freshly-moved bundle. Required: install-mac.sh
-# does this on first install; an auto-update without this step would trigger
-# Gatekeeper on the new launch (even though path+bid trust persists, the
-# downloaded bundle has its OWN quarantine attr from curl).
-xattr -dr com.apple.quarantine "$OLD_APP" 2>/dev/null || true
-echo "[ok] stripped quarantine"
-
 # Reopen
-${input.relaunch === false ? ": # next launch is user initiated" : 'open "$OLD_APP" || abort "could not launch updated app; previous app retained at $BACKUP_PATH"'}
+${input.relaunch === false ? ": # next launch is user initiated" : `open ${input.relaunch === "background" ? "-g " : ""}"$OLD_APP" || abort "could not launch updated app; previous app retained at $BACKUP_PATH"`}
 echo "[ok] ${input.relaunch === false ? 'ready for next launch' : 'launched updated app'}"
 echo "[$(date '+%Y-%m-%d %H:%M:%S')] update complete"
 exit 0
@@ -500,6 +608,49 @@ export function classUpdateHold(
   return false;
 }
 export const CLASS_UPDATE_HOLD_COPY = "수업 중에는 업데이트를 설치하지 않아요. 수업이 끝나면 설치할 수 있어요.";
+
+/**
+ * CGP-SHELL-R-003 (REQ-SHELL-03) — the cohort's update freeze, served by the Service on /v1/profile as
+ * `update_freeze {from, until, starts_at, ends_at}` (Korea calendar days; `ends_at` is exclusive). Active only on
+ * a classroom seat, inside [starts_at, ends_at) by this computer's clock. A personal, trial or pass seat, a missing,
+ * malformed, future or past range is no freeze. Returns the last frozen day (`until`) for the copy.
+ */
+export function updateFreeze(
+  profile: { activity_kind?: string | null; pass?: unknown; update_freeze?: unknown } | null | undefined,
+  now: number = Date.now(),
+): { until: string } | null {
+  if (!profile || profileAudience(profile) !== "classroom") return null;
+  const f = profile.update_freeze as { until?: unknown; starts_at?: unknown; ends_at?: unknown } | null | undefined;
+  if (!f || typeof f !== "object" || typeof f.until !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(f.until)) return null;
+  const start = typeof f.starts_at === "string" ? Date.parse(f.starts_at) : NaN;
+  const end = typeof f.ends_at === "string" ? Date.parse(f.ends_at) : NaN;
+  if (!Number.isFinite(start) || !Number.isFinite(end) || !(now >= start && now < end)) return null;
+  return { until: f.until };
+}
+/** A freeze holds an update unless the release is security-critical. */
+export function freezeHoldsUpdate(freeze: { until: string } | null, info: { securityCritical?: boolean } | null | undefined): boolean {
+  return freeze !== null && info?.securityCritical !== true;
+}
+/**
+ * The update offer the chat config sends: none inside a cohort freeze (unless security-critical), otherwise the
+ * offer with the class hold (CGP-SHELL-R-001) computed as always. A security release overrides the freeze only:
+ * it is still held for class and still needs the learner's restart approval.
+ */
+export function chatUpdateOffer<T extends { securityCritical?: boolean }>(
+  offer: T | null | undefined,
+  profile: Parameters<typeof updateFreeze>[0],
+  activity?: { kind?: string | null; pass?: unknown } | null,
+  now: number = Date.now(),
+): (T & { heldForClass: boolean }) | undefined {
+  if (!offer || freezeHoldsUpdate(updateFreeze(profile, now), offer)) return undefined;
+  return { ...offer, heldForClass: classUpdateHold(profile, activity) };
+}
+export const UPDATE_FREEZE_COPY = "선생님이 업데이트 시점을 정했어요.";
+/** "선생님이 업데이트 시점을 정했어요. 10월 31일까지 지금 버전을 써요." */
+export function updateFreezeCopy(freeze: { until: string }): string {
+  const [, m, d] = freeze.until.split("-").map(Number);
+  return `${UPDATE_FREEZE_COPY} ${m}월 ${d}일까지 지금 버전을 써요.`;
+}
 
 export const UPDATE_DOWNLOAD_URL = "https://hypeproof-ai.xyz/download";
 export const UPDATE_ACCESS_NOTICE_KEY = "hypeproofChat.updateAccessNotice";

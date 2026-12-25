@@ -262,6 +262,8 @@ AI가 쓴 글은 학생 행동으로 기록되지 않는다(SX-45). 검증기 �
 
 의미 색 역할의 이름은 `--hp-{text|bg|border|ring}-{role}-{state}`다(CGP-DS-D-001). 범주는 그 색을 칠하는 속성(글자·바탕·테두리·포커스 링), 역할은 쓰임, 상태는 `default`·`hover`·`pressed`·`selected` 중 하나다. hover·pressed 바탕은 글자색을 면 위에 8%, 14%(밝은 면은 12%) 섞은 상태층이다(CGP-DS-D-003, DES-CGP-DS-04). 컨트롤을 알아보게 하는 테두리는 이렇게 섞지 않고 3:1 이상인 고정색 `--hp-border-control-default`를 쓴다. 컴포넌트 CSS는 이 이름만 읽는다. 두 테마가 모든 역할을 따로 묶는다: 어두운 forest(`:root`)와 밝은 Paper(회고·변화 기록 면). 글자 크기 단계는 `--hp-font-*`라서 `--hp-text-*`는 언제나 글자색이다. 이전 이름과의 대응은 아래 블록 다음의 표에 있다.
 
+웹뷰는 호스트 테마 종류를 따른다(CGP-DS-R-004). `body.vscode-dark`·`vscode-light`·`vscode-high-contrast`·`vscode-high-contrast-light` 네 가지가 각자의 토큰 묶음으로 풀리고, 자기 HTML을 그리는 패널(미리보기 틀, 덱 장 다듬기 등)은 테마의 편집기 바탕을 칠한다. 보조 글자는 `opacity`로 흐리게 하지 않고 테마의 설명 색을 쓰며, 밝은 종류에서는 글자색 쪽으로 20% 섞는다. 고대비 종류에서는 그림자 대신 1px 테두리를 그린다. 시작 화면은 어느 테마에서나 forest다.
+
 ```css
 :root {
   /* 호스트 대응(CGP-DS-D-002, DES-CGP-DS-02). 역할마다 같은 일을 하는 VS Code 테마 색을 읽고, fallback은 forest 값이다.
@@ -476,7 +478,7 @@ body.vscode-light, body.vscode-high-contrast-light {
 | `--tw-*` (개인 작업 공간, CP-R1·CC-R1) | 개인 작업 대화 화면 | `taskWorkspace.css` | VS Code 테마를 따른다. 캔버스 `--vscode-editor-background`(fallback `#202226`), 패널 `--vscode-sideBar-background`(fallback `#17191d`), 구분선 `#34383e`, 보조 글 `#a4aab3`, 포커스 `#799ed7`은 어두운 테마 fallback일 뿐이다 |
 | 역할이 다른 값 | `#18231C` | `--hp-text-inverse-default` | 패널이 아니라 lime CTA 위의 글자색이다 |
 
-개인 작업 공간이 학습 화면과 다른 것은 의도다(호스트 테마 추종). 이 슬라이스는 시각 변화를 만들지 않으며 CSS를 바꾸지 않는다. 결정 기록은 `docs/research/chatgpt-desktop-2026-10/decisions.md`의 DEC-27.
+개인 작업 공간이 학습 화면과 다른 것은 의도다(호스트 테마 추종). 이 슬라이스는 시각 변화를 만들지 않으며 CSS를 바꾸지 않는다. 결정 기록은 `docs/research/chatgpt-desktop-2026-10/decisions/DEC-27.md`의 DEC-27.
 
 역할 규칙:
 
@@ -649,3 +651,7 @@ labels and tool descriptions to at least14px. `--hp-bg-panel-default` and
 `--hp-border-control-default` are the shared surface roles. Popover placement remains local.
 Use arrows/Home/End to navigate and Escape to restore the opener; IME owns composition keys.
 See REQ-STUDIO-MENU-TOKENS for scope and computed-test evidence boundaries.
+
+## 변경 내용을 다시 볼 때의 설계 제안 · 2026-12-21
+
+동일 변경에 대해 제품 결과와 판단 근거를 분리해 보여 준다. 사용자가 직접 선택하면 이전 예상과 새 근거를 나란히 볼 수 있다. 자기 보고는 자기 보고로, 검증하지 못한 결과는 미확인으로 표시한다. 회고 원문을 운영 보고서에 자동 복사하지 않는다. 요약과 상세 보기 전환은 실행 승인과 독립이다.

@@ -32,6 +32,8 @@ const webviewRequire = createRequire(new URL("package.json", webviewDir));
 
 /** The real components we can render. Paths are relative to webview-ui. */
 export const COMPONENTS = {
+  // Props only: the captured / omitted file lists the observation panel draws from the batch's events.
+  ObservationFileSummary: { from: "./src/NativeObservationPanel.tsx", exportName: "ObservationFileSummary" },
   // Renders as-is without the host bridge: useEffect does not run under SSR, and
   // src/vscode.ts only looks at `window.acquireVsCodeApi` at module top level
   // (given the window stub it falls through to undefined).
@@ -59,6 +61,7 @@ export const COMPONENTS = {
   // VerifyView the host computed and never decides "검증됨" itself.
   VerifyPanel: { from: "./src/VerifyPanel.tsx", exportName: "VerifyPanel" },
   PublishPanel: { from: "./src/PublishPanel.tsx", exportName: "PublishPanel" },
+  PublishNoticeSheet: { from: "./src/PublishPanel.tsx", exportName: "PublishNoticeSheet" },
   // cr-evidence (#1394) — the experiment evidence panel.
   EvidencePanel: { from: "./src/EvidencePanel.tsx", exportName: "EvidencePanel" },
   // cr-memory (#1395) — the Venture Memory panel; draws the MemoryView the host read.

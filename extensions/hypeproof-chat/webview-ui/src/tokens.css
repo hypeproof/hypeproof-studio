@@ -105,8 +105,8 @@
   --hp-dur-runner-hop: var(--ds-c-studio-tokens-size-88);
   --hp-dur-runner-puff: var(--ds-c-studio-tokens-size-89);
   --hp-dur-runner-blink: var(--ds-c-studio-tokens-size-90);
-  /* CGP-DS-R-008 — the text-size step (CGP-DS-R-009): 0px here; the personal chat shell sets 2px
-   * for 크게 and 4px for 아주 크게 (chatDetails.css). */
+  /* CGP-DS-R-008 — the text-size step (CGP-DS-R-009, CGP-SHELL-R-017): 0px here; every chat shell
+   * sets 2px for 크게 and 4px for 아주 크게 (chatDetails.css), and so does the start page (start.css). */
   --hp-font-step: var(--ds-c-studio-tokens-size-91);
   /* CGP-DS-R-010 (REQ-CGP-DS-11, DES-06) — the 4px spacing unit and the control-height ladder.
    * New and changed spacing is a multiple of --hp-space (calc(var(--hp-space) * n)). A control's
@@ -142,10 +142,11 @@
  * substituted where it is declared and inherited as a value, so the size tokens are declared on
  * .hps-shell too: there they pick up the shell's own --hp-font-step and every token-sized text in
  * the chat grows with the learner's text-size choice instead of fighting it
- * (test/type-scale.smoke.mjs). Line heights: 1.5 for labels, 1.65 for Hangul prose.
+ * (test/type-scale.smoke.mjs). The start page root (.studio-start) re-declares them for the same
+ * reason: it carries the text-size step too (CGP-SHELL-R-017). Line heights: 1.5 for labels, 1.65 for Hangul prose.
  * CGP-DS-D-005 (DES-CGP-DS-09) completes the scale: 14 / 16 / 18 / 22 / 28px, two weights (400 and
  * 600, never 500, 650 or the user agent's bold) and Hangul tracking 0 (never negative). */
-:root, .hps-shell {
+:root, .hps-shell, .studio-start {
   --hp-font-caption: calc(var(--ds-c-studio-tokens-size-18) + var(--hp-font-step));   /* labels, metadata, captions, controls */
   --hp-font-body: calc(var(--ds-c-studio-tokens-size-30) + var(--hp-font-step));      /* message bodies, the composer */
   --hp-font-lead: calc(var(--ds-c-studio-tokens-size-52) + var(--hp-font-step));      /* the empty-chat greeting, answer h2/h3 */
@@ -179,6 +180,30 @@ body.vscode-light, body.vscode-high-contrast-light {
  * rule next to the surface. */
 body.vscode-light { --hp-elevation-raised: var(--ds-c-elevation-raised-light); --hp-elevation-overlay: var(--ds-c-elevation-overlay-light); }
 body.vscode-high-contrast, body.vscode-high-contrast .studio-start, body.vscode-high-contrast .studio-disconnected { --hp-elevation-raised: var(--ds-c-elevation-flat); --hp-elevation-overlay: var(--ds-c-elevation-flat); }
+
+/* Glass surfaces (task workspace). --hp-glass is the one switch: `on` here, `off` in high contrast, forced
+ * colors and prefers-reduced-transparency. Glass rules in taskWorkspace.css and chatDetails.css (and the
+ * composer-area rule in styles.css) sit inside `@container style(--hp-glass: on)`, so when it is off every
+ * surface keeps its flat rule and its --hp-border-control-default boundary. Dark tier by default, light tier on
+ * light host themes (the same dark/light pairing as --hp-elevation-*). These are fills and a blur only: no
+ * colour role, no boundary, no outer shadow and nothing that touches --hp-ring-focus-default. */
+:root, body {
+  --hp-glass: on;
+  --hp-glass-blur: var(--ds-c-glass-blur);
+  --hp-glass-backdrop: var(--ds-c-glass-backdrop-dark);
+  --hp-glass-fill: var(--ds-c-glass-fill-dark);
+  --hp-glass-fill-strong: var(--ds-c-glass-fill-strong-dark);
+  --hp-glass-lime-soft: var(--ds-c-glass-lime-soft-dark);
+}
+body.vscode-light {
+  --hp-glass-backdrop: var(--ds-c-glass-backdrop-light);
+  --hp-glass-fill: var(--ds-c-glass-fill-light);
+  --hp-glass-fill-strong: var(--ds-c-glass-fill-strong-light);
+  --hp-glass-lime-soft: var(--ds-c-glass-lime-soft-light);
+}
+body.vscode-high-contrast, body.vscode-high-contrast-light { --hp-glass: off; }
+@media (forced-colors: active) { body { --hp-glass: off; } }
+@media (prefers-reduced-transparency: reduce) { body { --hp-glass: off; } }
 
 /* CGP-DS-D-002 — branded screens. The start and disconnected screens are drawn in the forest palette
  * in every theme (their artwork and cards are forest-only), so every role is bound back to the
@@ -214,7 +239,7 @@ body.vscode-high-contrast, body.vscode-high-contrast .studio-start, body.vscode-
   --hp-elevation-overlay: var(--ds-c-elevation-overlay-dark);
 }
 /* Fields that paint their own HP background use the muted text role. */
-.hp-surface, .hp-evidence-form, .hps-instructor-model-input { --hp-text-placeholder-default: var(--hp-text-muted-default); }
+.hp-surface, .hp-evidence-form, .hps-instructor-model-input, .automation-panel, .hps-user-question, .hps-question-input-label { --hp-text-placeholder-default: var(--hp-text-muted-default); }
 
 /* Light (Paper) theme: reading surfaces (retrospective · growth record · reports) flip to Paper
  * (SX-54). Every semantic role of :root is bound again here, so a role never inherits a forest

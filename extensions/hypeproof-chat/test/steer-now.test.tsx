@@ -91,7 +91,11 @@ t("the steer stops through the existing Stop path (App.cancel → cancelStream �
   const app = readFileSync("webview-ui/src/App.tsx", "utf8");
   const host = readFileSync("src/chatPanelProvider.ts", "utf8");
   ok(/postToHost\(\{ type: "cancelStream", streamId: state\.streamId \}\)/.test(app), "App.cancel posts cancelStream");
-  ok(/case "cancelStream":\s*this\.activeStreams\.get\(msg\.streamId\)\?\.abort\(\);/.test(host), "host aborts the stream");
+  // Reflection has a server cancellation handshake; ordinary desktop streams
+  // still abort synchronously. Executable pending-send/steer-settle controls
+  // exercise the actual handler, rather than requiring one exact first line.
+  const cancel = host.slice(host.indexOf('case "cancelStream":'), host.indexOf('case "cancelStream":') + 400);
+  ok(cancel.includes('this.activeStreams.get(msg.streamId)?.abort();'), "host aborts the ordinary stream");
   ok(/const finalSpoolStatus = ctrl\.signal\.aborted \? "aborted" : spoolStatus;\s*this\.finishNotifier\.turnEnded\(\{[^}]*?\bstatus: finalSpoolStatus/.test(host), "finish notice reads the abort");
   const panel = readFileSync("webview-ui/src/ChatPanel.tsx", "utf8");
   ok(/steerPress\(/.test(panel) && /props\.onCancel\(\)/.test(panel.slice(panel.indexOf("steerPress("), panel.indexOf("steerPress(") + 900)), "the steer press calls the panel's onCancel");
@@ -316,6 +320,8 @@ for (const [mode, config] of [["personal", personal], ["classroom", classroom]] 
     const h = await harness(config);
     await h.park("멈추고 생각할래");
     const stop = h.host.findAll((e) => e.localName === "button" && (e.getAttribute("class") ?? "").includes("hps-btn-stop"))[0];
+    // The learner reads a Korean word: on the button in a class, in its label where the button is an icon.
+    ok(`${stop.textContent}${stop.getAttribute("aria-label") ?? ""}`.includes("멈추기"), "the button says 멈추기");
     await h.press(stop);
     await h.set({ streaming: false, streamingId: null, stopNotice: "답변 생성이 중지되었습니다. 다시 채팅을 입력해주세요." });
     eq(h.sent.length, 0, "plain Stop never sends");

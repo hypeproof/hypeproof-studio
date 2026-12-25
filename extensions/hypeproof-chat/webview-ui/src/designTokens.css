@@ -22,6 +22,20 @@
   --ds-p-elevation-raised-light: 0 1px 2px rgb(0 0 0 / 10%);
   --ds-p-elevation-overlay-dark: 0 4px 8px -2px rgb(0 0 0 / 30%);
   --ds-p-elevation-overlay-light: 0 4px 8px -2px rgb(0 0 0 / 10%);
+  /* Glass (task workspace redesign): translucent surfaces over a soft lime/forest glow. Fills are gradients,
+   * never a bare colour, so the colour-role rules of tokens.css (every colour reads a host key) are untouched;
+   * edges, highlights and the lime accent are derived in taskWorkspace.css from the text role and the brand lime.
+   * Dark and light each get their own alpha. tokens.css turns the set off in high contrast, forced colors and
+   * prefers-reduced-transparency (--hp-glass: off). */
+  --ds-p-glass-backdrop-dark: radial-gradient(40rem 40rem at 0% 0%, rgb(213 242 121 / 20%), transparent 70%), radial-gradient(44rem 44rem at 100% 25%, rgb(52 170 140 / 28%), transparent 70%), radial-gradient(36rem 36rem at 35% 100%, rgb(110 190 90 / 20%), transparent 70%);
+  --ds-p-glass-backdrop-light: radial-gradient(40rem 40rem at 0% 0%, rgb(213 242 121 / 45%), transparent 70%), radial-gradient(44rem 44rem at 100% 25%, rgb(52 170 140 / 16%), transparent 70%), radial-gradient(36rem 36rem at 35% 100%, rgb(110 190 90 / 18%), transparent 70%);
+  --ds-p-glass-fill-dark: linear-gradient(180deg, rgb(255 255 255 / 10%), rgb(255 255 255 / 5%));
+  --ds-p-glass-fill-light: linear-gradient(180deg, rgb(255 255 255 / 72%), rgb(255 255 255 / 48%));
+  --ds-p-glass-fill-strong-dark: linear-gradient(180deg, rgb(255 255 255 / 14%), rgb(255 255 255 / 7%));
+  --ds-p-glass-fill-strong-light: linear-gradient(180deg, rgb(255 255 255 / 86%), rgb(255 255 255 / 62%));
+  --ds-p-glass-lime-soft-dark: linear-gradient(135deg, rgb(213 242 121 / 20%), rgb(213 242 121 / 8%));
+  --ds-p-glass-lime-soft-light: linear-gradient(135deg, rgb(213 242 121 / 55%), rgb(213 242 121 / 25%));
+  --ds-p-glass-blur: blur(20px) saturate(150%);
   --ds-p-assistant-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3.5c.6 4.3 2.2 5.9 6.5 6.5-4.3.6-5.9 2.2-6.5 6.5-.6-4.3-2.2-5.9-6.5-6.5 4.3-.6 5.9-2.2 6.5-6.5ZM18.5 16v4M16.5 18h4'/%3E%3C/svg%3E");
   --ds-p-inline-hit-target: 44px;
   --ds-p-inline-row-gap: 5px;
@@ -618,6 +632,28 @@
   --ds-p-rec-pill-ink-dark: #1a1a1a;
   --ds-p-rec-pill-bg-light: #c62828;
   --ds-p-rec-pill-ink-light: #ffffff;
+  --ds-p-size-7rem: 7rem;
+  --ds-p-546: 940px;
+  --ds-p-547: 23px;
+  --ds-p-548: -.7px;
+  --ds-p-549: 1px;
+  --ds-p-550: 35px;
+  --ds-p-551: 720px;
+  --ds-p-552: #454545;
+  --ds-p-553: #6aa6df;
+  --ds-p-554: #202020;
+  --ds-p-555: .4px;
+  --ds-p-556: -.3px;
+  --ds-p-557: #29435f;
+  --ds-p-558: #333;
+  --ds-p-559: #292929;
+  --ds-p-560: #1677bc;
+  --ds-p-561: #f88;
+  --ds-p-562: #6aa6df;
+  --ds-p-563: -.2px;
+  --ds-p-564: 190px;
+  --ds-p-store-canvas-1: #0B0D0C;
+  --ds-p-store-canvas-2: #070908;
 }
 :root, [data-theme="dark"], .vscode-dark {
   --ds-s-typography-ui: var(--ds-p-136);
@@ -642,6 +678,15 @@
   --ds-s-elevation-raised-light: var(--ds-p-elevation-raised-light);
   --ds-s-elevation-overlay-dark: var(--ds-p-elevation-overlay-dark);
   --ds-s-elevation-overlay-light: var(--ds-p-elevation-overlay-light);
+  --ds-s-glass-backdrop-dark: var(--ds-p-glass-backdrop-dark);
+  --ds-s-glass-backdrop-light: var(--ds-p-glass-backdrop-light);
+  --ds-s-glass-fill-dark: var(--ds-p-glass-fill-dark);
+  --ds-s-glass-fill-light: var(--ds-p-glass-fill-light);
+  --ds-s-glass-fill-strong-dark: var(--ds-p-glass-fill-strong-dark);
+  --ds-s-glass-fill-strong-light: var(--ds-p-glass-fill-strong-light);
+  --ds-s-glass-lime-soft-dark: var(--ds-p-glass-lime-soft-dark);
+  --ds-s-glass-lime-soft-light: var(--ds-p-glass-lime-soft-light);
+  --ds-s-glass-blur: var(--ds-p-glass-blur);
 
   --ds-s-assistant-mark: var(--ds-p-assistant-mask);
   --ds-s-chalk-list-action-icon: var(--ds-p-chalk-list-action-icon);
@@ -1358,6 +1403,28 @@
   --ds-s-rec-pill-ink-dark: var(--ds-p-rec-pill-ink-dark);
   --ds-s-rec-pill-bg-light: var(--ds-p-rec-pill-bg-light);
   --ds-s-rec-pill-ink-light: var(--ds-p-rec-pill-ink-light);
+  --ds-s-control-duration-min-width: var(--ds-p-size-7rem);
+  --ds-s-size-142: var(--ds-p-546);
+  --ds-s-type-41: var(--ds-p-547);
+  --ds-s-typography-32: var(--ds-p-548);
+  --ds-s-typography-33: var(--ds-p-549);
+  --ds-s-space-58: var(--ds-p-550);
+  --ds-s-size-143: var(--ds-p-551);
+  --ds-s-boundary-99: var(--ds-p-552);
+  --ds-s-boundary-100: var(--ds-p-553);
+  --ds-s-surface-128: var(--ds-p-554);
+  --ds-s-typography-34: var(--ds-p-555);
+  --ds-s-typography-35: var(--ds-p-556);
+  --ds-s-surface-129: var(--ds-p-557);
+  --ds-s-surface-130: var(--ds-p-558);
+  --ds-s-surface-131: var(--ds-p-559);
+  --ds-s-surface-132: var(--ds-p-560);
+  --ds-s-ink-112: var(--ds-p-561);
+  --ds-s-ink-113: var(--ds-p-562);
+  --ds-s-typography-36: var(--ds-p-563);
+  --ds-s-size-144: var(--ds-p-564);
+  --ds-s-surface-store-canvas-1: var(--ds-p-store-canvas-1);
+  --ds-s-surface-store-canvas-2: var(--ds-p-store-canvas-2);
 }
 [data-theme="light"], .vscode-light {
   --ds-s-typography-ui: var(--ds-p-136);
@@ -1382,6 +1449,15 @@
   --ds-s-elevation-raised-light: var(--ds-p-elevation-raised-light);
   --ds-s-elevation-overlay-dark: var(--ds-p-elevation-overlay-dark);
   --ds-s-elevation-overlay-light: var(--ds-p-elevation-overlay-light);
+  --ds-s-glass-backdrop-dark: var(--ds-p-glass-backdrop-dark);
+  --ds-s-glass-backdrop-light: var(--ds-p-glass-backdrop-light);
+  --ds-s-glass-fill-dark: var(--ds-p-glass-fill-dark);
+  --ds-s-glass-fill-light: var(--ds-p-glass-fill-light);
+  --ds-s-glass-fill-strong-dark: var(--ds-p-glass-fill-strong-dark);
+  --ds-s-glass-fill-strong-light: var(--ds-p-glass-fill-strong-light);
+  --ds-s-glass-lime-soft-dark: var(--ds-p-glass-lime-soft-dark);
+  --ds-s-glass-lime-soft-light: var(--ds-p-glass-lime-soft-light);
+  --ds-s-glass-blur: var(--ds-p-glass-blur);
 
   --ds-s-assistant-mark: var(--ds-p-assistant-mask);
   --ds-s-chalk-list-action-icon: var(--ds-p-chalk-list-action-icon);
@@ -2098,6 +2174,28 @@
   --ds-s-rec-pill-ink-dark: var(--ds-p-rec-pill-ink-dark);
   --ds-s-rec-pill-bg-light: var(--ds-p-rec-pill-bg-light);
   --ds-s-rec-pill-ink-light: var(--ds-p-rec-pill-ink-light);
+  --ds-s-control-duration-min-width: var(--ds-p-size-7rem);
+  --ds-s-size-142: var(--ds-p-546);
+  --ds-s-type-41: var(--ds-p-547);
+  --ds-s-typography-32: var(--ds-p-548);
+  --ds-s-typography-33: var(--ds-p-549);
+  --ds-s-space-58: var(--ds-p-550);
+  --ds-s-size-143: var(--ds-p-551);
+  --ds-s-boundary-99: var(--ds-p-552);
+  --ds-s-boundary-100: var(--ds-p-553);
+  --ds-s-surface-128: var(--ds-p-554);
+  --ds-s-typography-34: var(--ds-p-555);
+  --ds-s-typography-35: var(--ds-p-556);
+  --ds-s-surface-129: var(--ds-p-557);
+  --ds-s-surface-130: var(--ds-p-558);
+  --ds-s-surface-131: var(--ds-p-559);
+  --ds-s-surface-132: var(--ds-p-560);
+  --ds-s-ink-112: var(--ds-p-561);
+  --ds-s-ink-113: var(--ds-p-562);
+  --ds-s-typography-36: var(--ds-p-563);
+  --ds-s-size-144: var(--ds-p-564);
+  --ds-s-surface-store-canvas-1: var(--ds-p-store-canvas-1);
+  --ds-s-surface-store-canvas-2: var(--ds-p-store-canvas-2);
 }
 :root, body {
   --ds-c-studio-copy-toast-max: var(--ds-s-size-106);
@@ -2133,6 +2231,15 @@
   --ds-c-elevation-raised-light: var(--ds-s-elevation-raised-light);
   --ds-c-elevation-overlay-dark: var(--ds-s-elevation-overlay-dark);
   --ds-c-elevation-overlay-light: var(--ds-s-elevation-overlay-light);
+  --ds-c-glass-backdrop-dark: var(--ds-s-glass-backdrop-dark);
+  --ds-c-glass-backdrop-light: var(--ds-s-glass-backdrop-light);
+  --ds-c-glass-fill-dark: var(--ds-s-glass-fill-dark);
+  --ds-c-glass-fill-light: var(--ds-s-glass-fill-light);
+  --ds-c-glass-fill-strong-dark: var(--ds-s-glass-fill-strong-dark);
+  --ds-c-glass-fill-strong-light: var(--ds-s-glass-fill-strong-light);
+  --ds-c-glass-lime-soft-dark: var(--ds-s-glass-lime-soft-dark);
+  --ds-c-glass-lime-soft-light: var(--ds-s-glass-lime-soft-light);
+  --ds-c-glass-blur: var(--ds-s-glass-blur);
 
   --ds-c-tooltip-font: var(--ds-s-shadow-2);
   --ds-c-tooltip-leading: var(--ds-s-typography-5);
@@ -3505,6 +3612,8 @@
   --ds-c-chalk-manage-size-53: var(--ds-s-size-53);
   --ds-c-chalk-manage-size-139: var(--ds-s-size-139);
   --ds-c-chalk-manage-type-39: var(--ds-s-type-39);
+  --ds-c-chalk-manage-type-16: var(--ds-s-type-16); /* E5 #3778: class code read off a projector */
+  --ds-c-chalk-manage-typography-18: var(--ds-s-typography-18);
   --ds-c-chalk-manage-boundary-81: var(--ds-s-boundary-81);
   --ds-c-chalk-authoring-boundary-81: var(--ds-s-boundary-81); /* CGP-DS-D-003: control boundary, 3:1 on every Chalk surface */
   --ds-c-chalk-budgets-boundary-81: var(--ds-s-boundary-81); /* CGP-DS-D-003: control boundary, 3:1 on every Chalk surface */
@@ -3745,4 +3854,104 @@
   --ds-c-rec-pill-ink-dark: var(--ds-s-rec-pill-ink-dark);
   --ds-c-rec-pill-bg-light: var(--ds-s-rec-pill-bg-light);
   --ds-c-rec-pill-ink-light: var(--ds-s-rec-pill-ink-light);
+  --ds-c-chalk-console-duration-min-width: var(--ds-s-control-duration-min-width);
+  --ds-c-studio-automationpanel-size-1: var(--ds-s-size-142);
+  --ds-c-studio-automationpanel-space-1: var(--ds-s-space-4);
+  --ds-c-studio-automationpanel-type-1: var(--ds-s-type-9);
+  --ds-c-studio-automationpanel-typography-1: var(--ds-s-typography-4);
+  --ds-c-studio-automationpanel-space-2: var(--ds-s-space-20);
+  --ds-c-studio-automationpanel-type-2: var(--ds-s-type-41);
+  --ds-c-studio-automationpanel-typography-2: var(--ds-s-typography-6);
+  --ds-c-studio-automationpanel-typography-3: var(--ds-s-typography-32);
+  --ds-c-studio-automationpanel-space-3: var(--ds-s-space-2);
+  --ds-c-studio-automationpanel-type-3: var(--ds-s-type-13);
+  --ds-c-studio-automationpanel-type-4: var(--ds-s-type-17);
+  --ds-c-studio-automationpanel-space-4: var(--ds-s-space-19);
+  --ds-c-studio-automationpanel-type-5: var(--ds-s-type-4);
+  --ds-c-studio-automationpanel-typography-4: var(--ds-s-typography-33);
+  --ds-c-studio-automationpanel-space-5: var(--ds-s-space-13);
+  --ds-c-studio-automationpanel-size-2: var(--ds-s-size-3);
+  --ds-c-studio-automationpanel-space-6: var(--ds-s-space-34);
+  --ds-c-studio-automationpanel-space-7: var(--ds-s-space-1);
+  --ds-c-studio-automationpanel-size-3: var(--ds-s-size-7);
+  --ds-c-studio-automationpanel-typography-5: var(--ds-s-typography-17);
+  --ds-c-studio-automationpanel-radius-1: var(--ds-s-radius-10);
+  --ds-c-studio-automationpanel-space-8: var(--ds-s-space-5);
+  --ds-c-studio-automationpanel-type-6: var(--ds-s-type-3);
+  --ds-c-studio-automationpanel-space-9: var(--ds-s-space-7);
+  --ds-c-studio-automationpanel-space-10: var(--ds-s-space-12);
+  --ds-c-studio-automationpanel-typography-6: var(--ds-s-typography-7);
+  --ds-c-studio-automationpanel-radius-2: var(--ds-s-radius-13);
+  --ds-c-studio-automationpanel-space-11: var(--ds-s-space-24);
+  --ds-c-studio-automationpanel-space-12: var(--ds-s-space-16);
+  --ds-c-studio-automationpanel-typography-7: var(--ds-s-typography-12);
+  --ds-c-studio-automationpanel-type-7: var(--ds-s-type-1);
+  --ds-c-studio-automationpanel-size-4: var(--ds-s-size-15);
+  --ds-c-studio-automationpanel-radius-3: var(--ds-s-radius-16);
+  --ds-c-studio-automationpanel-space-13: var(--ds-s-space-36);
+  --ds-c-studio-automationpanel-typography-8: var(--ds-s-typography-10);
+  --ds-c-studio-automationpanel-size-5: var(--ds-s-size-58);
+  --ds-c-studio-automationpanel-size-6: var(--ds-s-size-104);
+  --ds-c-studio-automationpanel-space-14: var(--ds-s-space-18);
+  --ds-c-studio-automationpanel-space-15: var(--ds-s-space-58);
+  --ds-c-studio-automationpanel-type-8: var(--ds-s-type-10);
+  --ds-c-studio-userquestioncard-size-1: var(--ds-s-size-143);
+  --ds-c-studio-userquestioncard-space-1: var(--ds-s-space-18);
+  --ds-c-studio-userquestioncard-space-2: var(--ds-s-space-5);
+  --ds-c-studio-userquestioncard-boundary-1: var(--ds-s-boundary-99);
+  --ds-c-studio-userquestioncard-size-2: var(--ds-s-size-3);
+  --ds-c-studio-userquestioncard-boundary-2: var(--ds-s-boundary-100);
+  --ds-c-studio-userquestioncard-size-3: var(--ds-s-size-15);
+  --ds-c-studio-userquestioncard-radius-1: var(--ds-s-radius-1);
+  --ds-c-studio-userquestioncard-surface-1: var(--ds-s-surface-128);
+  --ds-c-studio-userquestioncard-ink-1: var(--ds-s-ink-22);
+  --ds-c-studio-userquestioncard-type-1: var(--ds-s-type-9);
+  --ds-c-studio-userquestioncard-typography-1: var(--ds-s-typography-10);
+  --ds-c-studio-userquestioncard-space-3: var(--ds-s-space-12);
+  --ds-c-studio-userquestioncard-ink-2: var(--ds-s-ink-14);
+  --ds-c-studio-userquestioncard-type-2: var(--ds-s-type-3);
+  --ds-c-studio-userquestioncard-typography-2: var(--ds-s-typography-34);
+  --ds-c-studio-userquestioncard-space-4: var(--ds-s-space-15);
+  --ds-c-studio-userquestioncard-space-5: var(--ds-s-space-2);
+  --ds-c-studio-userquestioncard-type-3: var(--ds-s-type-14);
+  --ds-c-studio-userquestioncard-typography-3: var(--ds-s-typography-5);
+  --ds-c-studio-userquestioncard-typography-4: var(--ds-s-typography-35);
+  --ds-c-studio-userquestioncard-space-6: var(--ds-s-space-16);
+  --ds-c-studio-userquestioncard-space-7: var(--ds-s-space-7);
+  --ds-c-studio-userquestioncard-typography-5: var(--ds-s-typography-4);
+  --ds-c-studio-userquestioncard-space-8: var(--ds-s-space-20);
+  --ds-c-studio-userquestioncard-space-9: var(--ds-s-space-1);
+  --ds-c-studio-userquestioncard-space-10: var(--ds-s-space-53);
+  --ds-c-studio-userquestioncard-radius-2: var(--ds-s-radius-12);
+  --ds-c-studio-userquestioncard-surface-2: var(--ds-s-surface-129);
+  --ds-c-studio-userquestioncard-space-11: var(--ds-s-space-19);
+  --ds-c-studio-userquestioncard-typography-6: var(--ds-s-typography-8);
+  --ds-c-studio-userquestioncard-surface-3: var(--ds-s-surface-130);
+  --ds-c-studio-userquestioncard-ink-3: var(--ds-s-ink-2);
+  --ds-c-studio-userquestioncard-boundary-3: var(--ds-s-boundary-20);
+  --ds-c-studio-userquestioncard-radius-3: var(--ds-s-radius-13);
+  --ds-c-studio-userquestioncard-size-4: var(--ds-s-size-7);
+  --ds-c-studio-userquestioncard-surface-4: var(--ds-s-surface-131);
+  --ds-c-studio-userquestioncard-type-4: var(--ds-s-type-1);
+  --ds-c-studio-userquestioncard-space-12: var(--ds-s-space-35);
+  --ds-c-studio-userquestioncard-surface-5: var(--ds-s-surface-132);
+  --ds-c-studio-userquestioncard-space-13: var(--ds-s-space-24);
+  --ds-c-studio-userquestioncard-space-14: var(--ds-s-space-36);
+  --ds-c-studio-userquestioncard-type-5: var(--ds-s-type-4);
+  --ds-c-studio-userquestioncard-type-6: var(--ds-s-type-13);
+  --ds-c-studio-userquestioncard-space-15: var(--ds-s-space-11);
+  --ds-c-studio-userquestioncard-ink-4: var(--ds-s-ink-112);
+  --ds-c-studio-userquestioncard-space-16: var(--ds-s-space-22);
+  --ds-c-studio-styles-size-142: var(--ds-s-size-77);
+  --ds-c-studio-styles-ink-41: var(--ds-s-ink-113);
+  --ds-c-studio-styles-boundary-90: var(--ds-s-boundary-100);
+  --ds-c-studio-styles-size-143: var(--ds-s-size-16);
+  --ds-c-studio-styles-typography-21: var(--ds-s-typography-22);
+  --ds-c-studio-styles-typography-22: var(--ds-s-typography-36);
+  --ds-c-studio-styles-radius-17: var(--ds-s-radius-1);
+  --ds-c-studio-styles-size-144: var(--ds-s-size-139);
+  --ds-c-studio-styles-size-145: var(--ds-s-size-144);
+  /* Skill store canvas (design direction A): near-black, branded, equal in both themes; dark hosts only (localReview.css). */
+  --ds-c-studio-skillstore-canvas-1: var(--ds-s-surface-store-canvas-1);
+  --ds-c-studio-skillstore-canvas-2: var(--ds-s-surface-store-canvas-2);
 }

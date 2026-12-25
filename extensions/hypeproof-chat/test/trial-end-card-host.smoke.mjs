@@ -1,6 +1,8 @@
-// TUX-COND-07 / REQ-L12 ① — the host side of the inline end-of-trial card
-// (ChatPanelProvider.handleSendError → src/trialEndCard.ts). A local synthetic Service
-// serves the public catalogue; no model, payment, production Service or VS Code window.
+// TUX-COND-07 / REQ-L12 ① — the host side of the end of a free trial (ChatPanelProvider.handleSendError).
+// The end-of-trial card was a pass offer. No pass is sold and the app has no purchase view since
+// 2026-11-13 (REQ-L12 ①–④ removed), so the host no longer reads the catalogue or draws the card: the turn
+// ends in the calm notice. A local synthetic Service still serves a catalogue, to prove it is never read.
+// No model, payment, production Service or VS Code window.
 //
 // Run: node --experimental-strip-types test/trial-end-card-host.smoke.mjs
 import assert from 'node:assert/strict';
@@ -34,7 +36,10 @@ test('personal continuation entry rechecks the actual host seat, active task and
     _instructorMode: { isInstructor: false }, activeStreams: new Map(), profileGeneration: 1,
     endCardOfferToken: 'current-offer', resolveCoachCwd: () => '/synthetic/project',
     currentTaskStore: () => ({ getView: () => ({ activeTaskId: 'current-task' }) }),
-    getHistory: () => [], retryMessages: () => [], ...overrides,
+    getHistory: () => [], retryMessages: () => [],
+    // The handoff history goes through the context-exclusion replay (#2561); this stand-in borrows those methods like the rest.
+    personalHandoffHistory: ChatPanelProvider.prototype.personalHandoffHistory, materialMarks: ChatPanelProvider.prototype.materialMarks, excludedMaterials: ChatPanelProvider.prototype.excludedMaterials,
+    ...overrides,
   });
   const eligible = make();
   await ChatPanelProvider.prototype.openPersonalClaude.call(eligible, 'Unsent draft');
@@ -179,67 +184,6 @@ async function present(error, profile, { products = 200 } = {}) {
   }
 }
 
-test('an open-trial seat that ran out ends in one card built from the Service catalogue', async () => {
-  for (const [err, ended] of [[EXHAUSTED, '무료로 쓸 수 있는 AI 요청은 모두 썼어요.'], [EXPIRED, '무료 사용 시간은 끝났어요.']]) {
-    const r = await present(err, openTrial);
-    assert.equal(r.posts.length, 1);
-    const [post] = r.posts;
-    assert.equal(post.type, 'streamError');
-    // CONV-ENDCARD-R-002: continuity first, then the recommended pass, the ending last.
-    assert.equal(post.trialEndCard.title, '만든 작업을 그대로 이어서 할 수 있어요');
-    assert.equal(post.trialEndCard.facts.at(-1), ended);
-    assert.equal(post.trialEndCard.productId, 'pass-lite');
-    assert.equal(post.trialEndCard.facts[1], '라이트 이용권은 30일 동안 쓸 수 있고 30,000원이에요. AI 요청 200번이 들어 있어요.');
-    assert.doesNotMatch(post.error, /API Error|Claude Code|429|403/, 'no raw SDK text reaches the person');
-    // Only the public catalogue is read: no credential is sent, no order is created.
-    assert.deepEqual(r.requests, [{ method: 'GET', url: '/v1/purchase/products', authorization: null }]);
-    // Nothing opens by itself and the saved code stays.
-    assert.deepEqual(r.commands, []);
-    assert.equal(r.secrets.deletes, 0);
-  }
-});
-
-// The card path reads nothing on these seats. The only read allowed is REQ-L12 ⑬'s trial-end notice (merged
-// alongside this card), which checks once, without a credential, whether passes are sold before it names
-// '이용권으로 시작하기'; it fires on the Service's trial sentence whatever the seat.
-function onlyNoticeCatalogueRead(requests) {
-  assert.ok(requests.length <= 1, JSON.stringify(requests));
-  for (const q of requests) assert.deepEqual(q, { method: 'GET', url: '/v1/purchase/products', authorization: null });
-}
-
-test('negative controls: no card mid-work, on a code-issued trial, on a pass, or without a catalogue', async () => {
-  // Baseline: what the host posts today for each error (a code-issued trial seat). The errors come from
-  // another realm than the bundled host, so the baseline is measured, not assumed.
-  const baseline = async (err) => (await present(err, { activity_kind: 'trial', profile_id: 'studio-native-trial' })).posts;
-  // Mid-work failure on an open-trial seat: identical to today, and not even a catalogue read.
-  let r = await present(MID_WORK, openTrial);
-  assert.deepEqual(r.posts, await baseline(MID_WORK));
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.deepEqual(r.requests, []);
-  // Flag off (HPS_OPEN_TRIAL off: only code-issued trial seats exist): the turn ends exactly as before, without a catalogue read.
-  r = await present(EXHAUSTED, { activity_kind: 'trial', profile_id: 'studio-native-trial' });
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.deepEqual(r.posts, await baseline(EXHAUSTED));
-  onlyNoticeCatalogueRead(r.requests);
-  // A bought pass is never offered the trial card.
-  r = await present(EXHAUSTED, { ...openTrial, pass: { request_limit: 200, requests_used: 200 } });
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  onlyNoticeCatalogueRead(r.requests);
-  // No catalogue because the Service sells no passes (404: purchase not configured): no facts to show, so no
-  // card and no made-up price; the turn ends as today. CONV-ENDCARD-R-005: this is the only banner fallback.
-  r = await present(EXHAUSTED, openTrial, { products: 404 });
-  assert.equal(r.requests.filter((q) => q.url === '/v1/purchase/products').length, 2, 'one card read (not retried) and one notice read');
-  // Baseline under the same catalogue outage: REQ-L12 ⑬'s notice drops its pass pointer when nothing is sold.
-  // Free start (SPEC iteration 4 §2.4): the open-trial seat is the free allowance, so its notice says 무료,
-  // while the code-issued trial keeps its 체험 sentence byte for byte (negative control).
-  const nativePosts = (await present(EXHAUSTED, { activity_kind: 'trial', profile_id: 'studio-native-trial' }, { products: 404 })).posts;
-  assert.equal(nativePosts[0].error, '체험에서 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.');
-  assert.equal(JSON.stringify(r.posts), JSON.stringify(nativePosts.map(p => ({ ...p, error: '무료로 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.' }))));
-  assert.ok(!r.posts[0].error.includes('체험'));
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.deepEqual(r.commands, []);
-});
-
 // CONV-FUNNEL-R-002 / REQ-STUDIO-NATIVE-FUNNEL-EVENTS — the end card is counted as
 // `offer_viewed {surface: end_card}` on the Service's grant-scoped route, after the real
 // probe (refreshFunnelTarget) turned the funnel on. The synthetic Service records every
@@ -298,235 +242,116 @@ async function presentWithFunnel(error, profile, { products = 200, probe = 'on',
   }
 }
 
-test('CONV-FUNNEL-R-002: a shown end card sends exactly one offer_viewed {surface: end_card}', async () => {
-  for (const err of [EXHAUSTED, EXPIRED]) {
-    const r = await presentWithFunnel(err, openTrial);
-    assert.equal(r.posts.length, 1);
-    assert.ok(r.posts[0].trialEndCard, 'the card is drawn');
-    // The funnel was really on: the probe's own trial_entry went out first.
-    assert.ok(r.funnelPosts.some((p) => p.body.type === 'trial_entry'), JSON.stringify(r.funnelPosts));
-    assert.equal(r.offerViewed.length, 1, JSON.stringify(r.funnelPosts));
-    // Exactly the Service body: no id, path, text or count rides along.
-    assert.deepEqual(r.offerViewed[0], { authorization: `Bearer ${grantToken}`, body: { type: 'offer_viewed', fields: { surface: 'end_card' } } });
-    // A free seat still shows no remaining count on the card.
-    assert.doesNotMatch(r.posts[0].trialEndCard.title, /\d/);
-    assert.doesNotMatch(r.posts[0].trialEndCard.text, /남은|남았/);
-  }
-  // The card drawn again on the same grant (another refused send) stays one view: first view once per grant.
-  const again = await presentWithFunnel(EXHAUSTED, openTrial, { shows: 2 });
-  assert.equal(again.posts.filter((p) => p.trialEndCard).length, 2);
-  assert.equal(again.offerViewed.length, 1);
-});
+const FREE_EXHAUSTED = '무료로 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.';
+const FREE_EXPIRED = '무료 사용 시간이 끝났어요. 만든 파일과 대화는 그대로 있어요.';
 
-test('CONV-FUNNEL-R-002 negative controls: no end_card view without a card or with the funnel off', async () => {
-  // Probe off (Service flag HPS_OPEN_TRIAL off → 404): the card still shows, nothing is sent at all.
-  let r = await presentWithFunnel(EXHAUSTED, openTrial, { probe: 'off' });
-  assert.ok(r.posts[0].trialEndCard);
-  assert.deepEqual(r.funnelPosts, []);
-  // No passes sold (404): the turn falls back to the banner and no offer was viewed.
-  r = await presentWithFunnel(EXHAUSTED, openTrial, { products: 404 });
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.deepEqual(r.offerViewed, []);
-  // Code-issued trial and bought pass: no card, no offer view (funnel on in both).
-  r = await presentWithFunnel(EXHAUSTED, { activity_kind: 'trial', profile_id: 'studio-native-trial' });
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.ok(r.funnelPosts.some((p) => p.body.type === 'trial_entry'), 'funnel was on');
-  assert.deepEqual(r.offerViewed, []);
-  r = await presentWithFunnel(EXHAUSTED, { ...openTrial, pass: { request_limit: 200, requests_used: 200 } });
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.deepEqual(r.offerViewed, []);
-  // Mid-work failure on an open-trial seat: no card, no offer view.
-  r = await presentWithFunnel(MID_WORK, openTrial);
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.deepEqual(r.offerViewed, []);
-});
-
-// CONV-FUNNEL-R-003 / REQ-STUDIO-NATIVE-FUNNEL-EVENTS — the card's two buttons. `이용권 살펴보기`
-// arrives as `trialEndCardPasses` and `오늘은 여기까지` as `trialEndCardDismiss`; each press sends
-// one event with surface end_card on the grant-scoped route. On base the Primary only ran the
-// showPasses command (StartPage.showPurchase → handlePurchase), which never emits, and the escape
-// never reached the host.
-test('CONV-FUNNEL-R-003: each press on the end card sends one event with surface end_card', async () => {
-  const body = (type) => ({ authorization: `Bearer ${grantToken}`, body: { type, fields: { surface: 'end_card' } } });
-  let r = await presentWithFunnel(EXHAUSTED, openTrial, { presses: ['trialEndCardPasses'] });
-  assert.ok(r.posts[0].trialEndCard, 'the card is drawn');
-  assert.deepEqual(r.offerClicked, [body('offer_clicked')], JSON.stringify(r.funnelPosts));
-  assert.deepEqual(r.offerDismissed, []);
-  // The Primary still opens the pass list exactly as before.
-  assert.deepEqual(r.commands, [['hypeproof-chat.showPasses', 'end_card']]);
-  // No press is ever counted as the start page's offer.
-  assert.ok(r.funnelPosts.every((p) => p.body.fields?.surface !== 'start_page'), JSON.stringify(r.funnelPosts));
-
-  r = await presentWithFunnel(EXPIRED, openTrial, { presses: ['trialEndCardDismiss'] });
-  assert.ok(r.posts[0].trialEndCard);
-  assert.deepEqual(r.offerDismissed, [body('offer_dismissed')], JSON.stringify(r.funnelPosts));
-  assert.deepEqual(r.offerClicked, []);
-  assert.deepEqual(r.commands, [], 'the escape opens nothing');
-
-  // One event per press: dismiss, then (later) the Primary, then the Primary again.
-  r = await presentWithFunnel(EXHAUSTED, openTrial, { presses: ['trialEndCardDismiss', 'trialEndCardPasses', 'trialEndCardPasses'] });
-  assert.equal(r.offerDismissed.length, 1);
-  assert.equal(r.offerClicked.length, 2);
-  assert.equal(r.offerViewed.length, 1, 'presses do not add views');
-});
-
-// CONV-FUNNEL-R-006 — the pass list the Primary opens is counted on the StartPage as pass_list_viewed;
-// the chat names the surface in the showPasses argument. The header link (CONV-ENDCARD-R-003) posts the
-// same message with `surface: "header_menu"`; any other value is the end card's.
-test('CONV-FUNNEL-R-006: the chat names the pass-list surface for showPasses', async () => {
-  let r = await presentWithFunnel(EXHAUSTED, openTrial, { presses: [{ type: 'trialEndCardPasses', surface: 'header_menu' }] });
-  assert.deepEqual(r.commands, [['hypeproof-chat.showPasses', 'header_menu']]);
-  r = await presentWithFunnel(EXHAUSTED, openTrial, { presses: [{ type: 'trialEndCardPasses', surface: 'start_page' }, { type: 'trialEndCardPasses', surface: { x: 1 } }] });
-  assert.deepEqual(r.commands, [['hypeproof-chat.showPasses', 'end_card'], ['hypeproof-chat.showPasses', 'end_card']], 'only header_menu is taken from the message');
-  // The chat itself sends no purchase-path event: the start page owns them.
-  assert.ok(r.funnelPosts.every((p) => !['pass_list_viewed', 'checkout_opened', 'sign_in_started', 'sign_in_completed'].includes(p.body.type)), JSON.stringify(r.funnelPosts));
-});
-
-test('CONV-FUNNEL-R-003 negative controls: no card, another seat, or the funnel off sends nothing', async () => {
-  const presses = ['trialEndCardPasses', 'trialEndCardDismiss'];
-  // Probe off (Service flag off): the card shows and both buttons work, nothing at all is sent.
-  let r = await presentWithFunnel(EXHAUSTED, openTrial, { probe: 'off', presses });
-  assert.ok(r.posts[0].trialEndCard);
-  assert.deepEqual(r.funnelPosts, []);
-  assert.deepEqual(r.commands, [['hypeproof-chat.showPasses', 'end_card']]);
-  // Code-issued trial (funnel on): no card was drawn, so a stray press is not an end-card offer.
-  r = await presentWithFunnel(EXHAUSTED, { activity_kind: 'trial', profile_id: 'studio-native-trial' }, { presses });
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.ok(r.funnelPosts.some((p) => p.body.type === 'trial_entry'), 'funnel was on');
-  assert.deepEqual([...r.offerClicked, ...r.offerDismissed], []);
-  // Bought pass: same.
-  r = await presentWithFunnel(EXHAUSTED, { ...openTrial, pass: { request_limit: 200, requests_used: 200 } }, { presses });
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.deepEqual([...r.offerClicked, ...r.offerDismissed], []);
-  // Banner fallback (no passes sold): no card, no offer.
-  r = await presentWithFunnel(EXHAUSTED, openTrial, { products: 404, presses });
-  assert.equal(r.posts[0].trialEndCard, undefined);
-  assert.deepEqual([...r.offerClicked, ...r.offerDismissed], []);
-  // The card was drawn for this grant, but the seat changed since (another token probed): nothing.
-  r = await presentWithFunnel(EXHAUSTED, openTrial, { presses, beforePress: (self) => { self.funnelProbedToken = 'another-seat'; } });
-  assert.ok(r.posts[0].trialEndCard);
-  assert.deepEqual([...r.offerClicked, ...r.offerDismissed], []);
-});
-
-// The start page keeps its own surface: its purchaseOpen/purchaseHide still count as start_page,
-// while the card's route into the same pass list (showPurchase) adds no start_page click.
-test('CONV-FUNNEL-R-003: the start page path keeps surface start_page; showPurchase adds none', async () => {
-  const emitted = [];
-  const self = {
-    // The host builds these objects in the vm realm; copy them into this one to compare.
-    chat: { funnelEmit: (ev) => emitted.push(structuredClone(ev)) },
-    order: undefined,
-    handlePurchase: async () => {},
-    show: async () => {},
-    refresh: async () => {},
-  };
-  await StartPage.prototype.handle.call(self, { type: 'purchaseOpen' });
-  await StartPage.prototype.handle.call(self, { type: 'purchaseHide' });
-  assert.deepEqual(emitted, [{ type: 'offer_clicked', surface: 'start_page' }, { type: 'offer_dismissed', surface: 'start_page' }]);
-  emitted.length = 0;
-  await StartPage.prototype.showPurchase.call(self);
-  assert.deepEqual(emitted, []);
-});
-
-// CONV-ENDCARD-R-005 — the free path never dead-ends a newcomer. When the catalogue cannot be read as
-// the seat ends (a timeout, a network failure, a 5xx, a malformed body), Studio reads it once more and,
-// if it still cannot, draws a minimal card: the continuity title and line, the ending, the same Primary
-// and escape, and no pass fact. On base the turn fell back to the error banner.
-const MINIMAL_FACTS = {
-  exhausted: ['만든 파일은 작업 폴더에, 대화는 이 채팅에 그대로 있어요. 이용권이 있으면 이 작업을 이어서 할 수 있어요.', '무료로 쓸 수 있는 AI 요청은 모두 썼어요.'],
-  expired: ['만든 파일은 작업 폴더에, 대화는 이 채팅에 그대로 있어요. 이용권이 있으면 이 작업을 이어서 할 수 있어요.', '무료 사용 시간은 끝났어요.'],
-};
-const PRESSURE = /지금\s*(?:바로|만)|오늘만|까지만|마감|임박|마지막|놓치|서두르|서둘러|한정|할인|특가|남았|남은/;
-const catalogueReads = (requests) => requests.filter((q) => q.url === '/v1/purchase/products');
-
-function assertMinimal(card, ending) {
-  assert.ok(card, 'a card is drawn, not the banner');
-  assert.equal(card.ending, ending);
-  assert.equal(card.title, '만든 작업을 그대로 이어서 할 수 있어요');
-  assert.deepEqual([...card.facts], MINIMAL_FACTS[ending]);
-  assert.equal(card.primary, '이용권 살펴보기');
-  assert.equal(card.escape, '오늘은 여기까지');
-  assert.equal(card.productId, undefined, 'no pass was read, so none is named');
-  // No numbers (no price, period, request count or remaining count) and no pressure words.
-  for (const line of [card.title, ...card.facts, card.primary, card.escape, card.text]) {
-    assert.doesNotMatch(line, /\d/, line);
-    assert.doesNotMatch(line, PRESSURE, line);
-  }
-  // 해요체, like the full card after #2182.
-  for (const line of card.facts) assert.match(line, /요\.$/, line);
-}
-
-test('CONV-ENDCARD-R-005: an unreadable catalogue is retried once, then the minimal card is drawn', async () => {
-  for (const [err, ending] of [[EXHAUSTED, 'exhausted'], [EXPIRED, 'expired']]) {
-    for (const failure of [503, 'bad']) {
-      const r = await present(err, openTrial, { products: [failure, failure] });
+test('an open-trial seat that ran out ends in the calm notice: no pass card, no catalogue read', async () => {
+  for (const [err, said] of [[EXHAUSTED, FREE_EXHAUSTED], [EXPIRED, FREE_EXPIRED]]) {
+    // Whatever the catalogue would answer (sold, unconfigured, failing, hanging), it is never asked.
+    for (const products of [200, 404, 503, 'hang']) {
+      const r = await present(err, openTrial, { products });
       assert.equal(r.posts.length, 1);
-      assert.equal(r.posts[0].type, 'streamError');
-      assertMinimal(r.posts[0].trialEndCard, ending);
-      assert.equal(r.posts[0].error, r.posts[0].trialEndCard.text);
-      // Exactly one retry, both without a credential; nothing opens and the saved code stays.
-      assert.deepEqual(catalogueReads(r.requests), [
-        { method: 'GET', url: '/v1/purchase/products', authorization: null },
-        { method: 'GET', url: '/v1/purchase/products', authorization: null },
-      ]);
-      assert.deepEqual(r.commands, []);
-      assert.equal(r.secrets.deletes, 0);
+      const [post] = r.posts;
+      assert.equal(post.type, 'streamError');
+      assert.equal(post.trialEndCard, undefined, 'no end-of-trial pass card');
+      assert.equal(post.error, said);
+      assert.doesNotMatch(post.error, /이용권|API Error|Claude Code|429|403/);
+      assert.deepEqual(r.requests, [], 'the catalogue is never read');
+      assert.deepEqual(r.commands, [], 'nothing opens by itself');
+      assert.equal(r.secrets.deletes, 0, 'the saved code stays');
     }
   }
 });
 
-test('CONV-ENDCARD-R-005: a catalogue that times out twice still ends in the minimal card', async () => {
-  const t0 = Date.now();
-  const r = await present(EXHAUSTED, openTrial, { products: ['hang', 'hang'] });
-  assertMinimal(r.posts[0].trialEndCard, 'exhausted');
-  assert.equal(catalogueReads(r.requests).length, 2);
-  // Two bounded reads (3 s each), never an open-ended wait.
-  assert.ok(Date.now() - t0 < 9000, `took ${Date.now() - t0} ms`);
+test('negative controls: mid-work, an open free seat and a pass end exactly as before; a code-issued seat gets the allowance card', async () => {
+  let r = await present(MID_WORK, openTrial);
+  assert.equal(r.posts[0].trialEndCard, undefined);
+  assert.deepEqual(r.requests, []);
+  // An invited (code-issued) seat that used up its allowance now gets the keep-and-reopen card; its notice text is unchanged.
+  r = await present(EXHAUSTED, { activity_kind: 'trial', profile_id: 'studio-native-trial' });
+  assert.equal(r.posts[0].error, '체험에서 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.');
+  assert.notEqual(r.posts[0].trialEndCard, undefined, 'the invited seat gets the allowance card');
+  assert.deepEqual(r.requests, []);
+  r = await present(MID_WORK, { activity_kind: 'trial', profile_id: 'studio-native-trial' });
+  assert.equal(r.posts[0].trialEndCard, undefined, 'mid-work on an invited seat has no card');
+  r = await present(EXPIRED, { activity_kind: 'trial', profile_id: 'studio-native-trial' });
+  assert.equal(r.posts[0].trialEndCard, undefined, 'an ended invitation is not an allowance limit');
+  r = await present(EXHAUSTED, { ...openTrial, pass: { request_limit: 200, requests_used: 200 } });
+  assert.equal(r.posts[0].trialEndCard, undefined);
+  assert.deepEqual(r.requests, []);
 });
 
-test('CONV-ENDCARD-R-005 controls: the retry that reads the catalogue draws the full card', async () => {
-  // A first read that fails or times out, then a good one: the full card, exactly as when the first read works.
-  const full = (await present(EXHAUSTED, openTrial)).posts[0].trialEndCard;
-  for (const first of [503, 'hang']) {
-    const r = await present(EXHAUSTED, openTrial, { products: [first, 200] });
-    assert.equal(catalogueReads(r.requests).length, 2);
-    assert.equal(JSON.stringify(r.posts[0].trialEndCard), JSON.stringify(full));
-    assert.equal(r.posts[0].trialEndCard.productId, 'pass-lite');
+const invited = { activity_kind: 'trial', profile_id: 'studio-native-trial' };
+const cardText = (card) => [card.title, ...card.facts, card.escape].join(' ');
+// The Service's structured refusal: a 429 whose evidence.code is trial_exhausted (no Korean sentence).
+const structuredExhausted = () => Object.assign(new Error('trial_exhausted'), { status: 429, evidence: { code: 'trial_exhausted' } });
+// The Korean (KST) wall-clock date of an epoch time, in the card's own format.
+const kst = (ms) => { const d = new Date(ms + 9 * 3600_000); return `${d.getUTCFullYear()}년 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`; };
+
+// TC-0897
+test('test_tc_0897_invited_seat_allowance_error_returns_trial_end_card', async () => {
+  for (const err of [EXHAUSTED, structuredExhausted()]) {
+    const r = await present(err, invited);
+    assert.equal(r.posts.length, 1);
+    assert.equal(r.posts[0].type, 'streamError');
+    assert.ok(r.posts[0].trialEndCard, 'trialEndCard is present');
+    assert.deepEqual(r.requests, [], 'no catalogue is read');
+    assert.deepEqual(r.commands, [], 'nothing opens by itself');
+    assert.equal(r.secrets.deletes, 0, 'the saved code stays');
   }
-  // A catalogue that works the first time is read once and is the full card (no retry).
-  const once = await present(EXHAUSTED, openTrial);
-  assert.equal(catalogueReads(once.requests).length, 1);
-  assert.equal(once.posts[0].trialEndCard.facts.length, 4);
+  // Public free seats and pass seats keep the calm notice: no card.
+  assert.equal((await present(structuredExhausted(), openTrial)).posts[0].trialEndCard, undefined);
+  assert.equal((await present(structuredExhausted(), { ...invited, pass: { request_limit: 1, requests_used: 1 } })).posts[0].trialEndCard, undefined);
 });
 
-test('CONV-ENDCARD-R-005 controls: a code-issued trial, a pass and mid-work are unchanged by a failing catalogue', async () => {
-  const native = { activity_kind: 'trial', profile_id: 'studio-native-trial' };
-  for (const profile of [native, { ...openTrial, pass: { request_limit: 200, requests_used: 200 } }]) {
-    const failing = await present(EXHAUSTED, profile, { products: [503, 503] });
-    const unsold = await present(EXHAUSTED, profile, { products: 404 });
-    assert.equal(failing.posts[0].trialEndCard, undefined);
-    // Same banner as when nothing is sold, and only the notice's single read: no card retry on these seats.
-    assert.equal(JSON.stringify(failing.posts), JSON.stringify(unsold.posts));
-    assert.ok(catalogueReads(failing.requests).length <= 1, JSON.stringify(failing.requests));
+// TC-0898
+test('test_tc_0898_invited_seat_card_says_work_kept_with_no_pass_price_or_buy', async () => {
+  for (const err of [EXHAUSTED, structuredExhausted()]) {
+    const card = (await present(err, invited)).posts[0].trialEndCard;
+    const text = cardText(card);
+    assert.match(text, /보존/);
+    assert.match(text, /파일.*대화.*그대로/);
+    assert.match(text, /다시 쓸 수 있어요/);
+    assert.doesNotMatch(JSON.stringify(card), /이용권|가격|구매|결제|₩|\d\s*원|살펴보기/);
+    assert.equal(card.escape, '확인', 'the one button only closes the card');
+    assert.equal(card.primary, undefined, 'no main purchase button');
+    assert.equal(card.productId, undefined);
   }
-  const mid = await present(MID_WORK, openTrial, { products: [503, 503] });
-  assert.equal(mid.posts[0].trialEndCard, undefined);
-  assert.deepEqual(mid.requests, []);
 });
 
-test('CONV-ENDCARD-R-005: the minimal card still counts offer_viewed, offer_clicked and offer_dismissed', async () => {
-  const body = (type) => ({ authorization: `Bearer ${grantToken}`, body: { type, fields: { surface: 'end_card' } } });
-  let r = await presentWithFunnel(EXHAUSTED, openTrial, { products: [503, 503], presses: ['trialEndCardPasses'] });
-  assertMinimal(r.posts[0].trialEndCard, 'exhausted');
-  assert.deepEqual(r.offerViewed, [body('offer_viewed')], JSON.stringify(r.funnelPosts));
-  assert.deepEqual(r.offerClicked, [body('offer_clicked')]);
-  assert.deepEqual(r.offerDismissed, []);
-  // The Primary opens the pass list, which reads the catalogue again there.
-  assert.deepEqual(r.commands, [['hypeproof-chat.showPasses', 'end_card']]);
-  r = await presentWithFunnel(EXPIRED, openTrial, { products: [503, 503], presses: ['trialEndCardDismiss'] });
-  assertMinimal(r.posts[0].trialEndCard, 'expired');
-  assert.deepEqual(r.offerViewed, [body('offer_viewed')]);
-  assert.deepEqual(r.offerDismissed, [body('offer_dismissed')]);
-  assert.deepEqual(r.offerClicked, []);
-  assert.deepEqual(r.commands, []);
+// TC-0899
+test('test_tc_0899_invited_seat_card_tells_the_refill_time', async () => {
+  const midnightKst = Math.floor((Date.now() + 9 * 3600_000) / 86_400_000 + 1) * 86_400_000 - 9 * 3600_000;
+  for (const err of [EXHAUSTED, structuredExhausted()]) {
+    const card = (await present(err, { ...invited, trial: { refills_at: new Date(midnightKst).toISOString() } })).posts[0].trialEndCard;
+    const text = cardText(card);
+    assert.ok(text.includes(kst(midnightKst)), `says the date: ${text}`);
+    assert.match(text, /오전\s+12:00/);
+    assert.doesNotMatch(text, /다음 달/);
+  }
+  // The Service may send epoch milliseconds.
+  const byNumber = (await present(EXHAUSTED, { ...invited, trial: { refills_at: Date.parse('2026-12-20T00:00:00Z') } })).posts[0].trialEndCard;
+  assert.match(cardText(byNumber), /2026년 12월 20일\s+오전\s+9:00/);
+});
+
+// TC-0900
+test('test_tc_0900_invited_seat_without_refills_at_says_next_month_not_midnight', async () => {
+  for (const err of [EXHAUSTED, structuredExhausted()]) {
+    for (const trial of [undefined, {}, { refills_at: null }, { refills_at: 'not a time' }]) {
+      const card = (await present(err, { ...invited, ...(trial ? { trial } : {}) })).posts[0].trialEndCard;
+      const text = cardText(card);
+      assert.match(text, /다음 달/);
+      assert.doesNotMatch(text, /오늘 자정|자정|밤 12시|내일/);
+      assert.match(text, /보존/);
+    }
+  }
+});
+
+test('no pass offer is counted, and the old "이용권 살펴보기" message opens nothing', async () => {
+  const r = await presentWithFunnel(EXHAUSTED, openTrial, { presses: ['trialEndCardPasses', { type: 'trialEndCardPasses', surface: 'header_menu' }] });
+  assert.equal(r.posts[0].trialEndCard, undefined);
+  assert.equal(r.offerViewed.length, 0, 'no offer_viewed end_card');
+  assert.equal(r.offerClicked.length, 0, 'no offer_clicked end_card');
+  assert.deepEqual(r.commands, [], 'no hypeproof-chat.showPasses (the command is gone)');
+  assert.equal(typeof StartPage.prototype.showPurchase, 'undefined');
 });
