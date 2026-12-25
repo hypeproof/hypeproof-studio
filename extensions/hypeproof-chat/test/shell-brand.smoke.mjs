@@ -14,6 +14,8 @@ try {
   assert.equal(await installShellBrand(dir), 4);
   const manifest = JSON.parse(await fs.readFile(new URL("../package.json", import.meta.url)));
   assert.equal(manifest.contributes.configurationDefaults["workbench.activityBar.location"], "hidden");
+  // Without this the title is the folder name, and every signed-in member read "HypeProofTrial" (#4198).
+  assert.equal(manifest.contributes.configurationDefaults["window.title"], "${appName}");
   const theme = JSON.parse(await fs.readFile(new URL("../media/hypeproof-theme.json", import.meta.url)));
   assert.equal(theme.colors["button.background"], "#D5F279");
   console.log("PASS HP shell: missing asset leaves originals; all variants and repeated application; packaged theme/defaults");
