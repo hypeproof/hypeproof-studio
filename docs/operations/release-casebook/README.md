@@ -322,6 +322,52 @@ one issue titled "Daily release cut skipped: needs attention", and posts to `#al
 From 2026-10-25 to 10-28 the admin password rotation left this secret stale and the gate skipped three
 days with green runs and no message; this section exists because of that.
 
+## Workflow files and the rc tag
+
+The cut pushes the rc tag with the workflow token (GITHUB_TOKEN). That token can never hold the
+`workflows` permission: it is not among the `permissions:` keys GitHub accepts. On 2026-12-16 (release-cut run
+49751462249) GitHub refused `v2026.1216.0-rc.1`: "refusing to allow a GitHub App to create or update workflow
+`.github/workflows/studio-native-mobile-nightly.yml` without `workflows` permission". The cut had started one
+minute after #4843 changed that workflow. #4843 was still in CI, so the cut settled on the older 93e63dda, whose
+copy of the file differed from main's.
+
+**This is observed behaviour, not documented.** GitHub's documentation does not say what a new tag is compared
+against. Measured over every rc tag up to 2026-12-15, with main taken as its last first-parent commit before each
+tag was created:
+
+- **The workflow token pushed 57 rc tags, all accepted.**
+  - 33 of them carried workflow changes since the previous rc, so "a workflow changed since the last tag" is not
+    what GitHub checks.
+  - 56 carried main's `.github/workflows` exactly.
+  - The one exception was v2026.1113.0-rc.1. It lacked `merge-tier.yml`, which main had added 7 minutes earlier;
+    from main's side that is a deletion.
+- **v2026.1216.0-rc.1 was refused.** It carried an older copy of `studio-native-mobile-nightly.yml`, which main
+  had changed; from main's side that is a modification.
+- **The 8 rc tags pushed by people tell nothing about the workflow token,** because a person's credential can
+  change workflows.
+
+The cut stops on any difference, the cautious reading. A difference that is only a missing file has passed once.
+Stopping it too costs only a retry.
+
+Creating the tag through the REST API does not avoid it. "Permissions required for GitHub Apps" lists
+`POST /repos/{owner}/{repo}/git/refs`, `PATCH …/git/refs/{ref}` and `POST …/releases` under the Workflows
+permission, as needing additional permissions.
+
+What the cut does now:
+
+- **Candidate selection (`settle-candidate.mjs`).** It never walks back past a still-running commit that changes
+  `.github/workflows`. It keeps main's head, smoke says NOT_RUN, and the next cut retries.
+- **Before any write (`create.mjs`).** It compares the candidate's `.github/workflows` with main as just fetched. If
+  they differ, it stops with "Nothing created: candidate workflows differ from main; GitHub refuses the tag" and
+  names the files. The same guard covers the release branch push, which carries the candidate's tree.
+- **To recover,** run release-cut again once CI on the newer main commits has finished, so that the candidate is
+  main's head.
+- **Not chosen.** Granting the `workflows` permission to the org bot App would let any workflow that mints its
+  token rewrite CI in every repository the App is installed on. That is Jay's security call, and it is not needed
+  while candidates match main.
+
+Regression: `node --test scripts/release/test/create.test.mjs scripts/release/test/release-cut.test.mjs`.
+
 ## Published release baseline (#3910)
 
 Default case selection, release cuts and the daily app-change gate use GitHub's latest

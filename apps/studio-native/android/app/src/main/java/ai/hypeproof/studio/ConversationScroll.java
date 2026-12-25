@@ -32,7 +32,12 @@ final class ConversationScroll extends ScrollView {
         return new Position(following,getScrollY(),anchors);
     }
     void beforeContentChange(){if(pending==null)pending=position();requestLayout();}
-    void showLatest(){following=true;pending=new Position(true,0,List.of());requestLayout();}
+    /**
+     * A glide that still runs would carry the conversation away again, so it ends first. ScrollView has no
+     * call for that: the first smoothScrollBy replaces the glide by a scroll of nothing, the second one,
+     * right behind it, ends that scroll where it stands. fling(0) would jump back to the start of the glide.
+     */
+    void showLatest(){smoothScrollBy(0,0);smoothScrollBy(0,0);following=true;pending=new Position(true,0,List.of());requestLayout();}
     @Override protected void onScrollChanged(int x,int y,int oldX,int oldY){
         super.onScrollChanged(x,y,oldX,oldY);
         if(!layingOut){

@@ -10,6 +10,41 @@ import { DEFAULT_COACH_NAME, observationIntro } from "../../src/coachIdentity";
 // decision it may be a key from either model — so the label is looked up across
 // both rather than mapped here.
 import { capabilityLabel } from "@hypeproof/measurement-core/capability-models";
+import { isOmissionEvent, summarizeFiles } from "../../src/observationFileRecord";
+/** Files the copy holds and files it left out, listed apart. No omission entry when nothing was left out. */
+export function ObservationFileSummary({ events }: { events: readonly unknown[] }) {
+  const { captured, omitted } = summarizeFiles(events);
+  if (!captured.length && !omitted.length) return null;
+  return (
+    <section className="hps-observation-files">
+      {captured.length > 0 && (
+        <div>
+          <h4>확보한 파일</h4>
+          <ul>
+            {captured.map((f, i) => (
+              <li key={i}>
+                {f.name} · {f.bytes.toLocaleString("en-US")}바이트
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {omitted.length > 0 && (
+        <div>
+          <h4>누락된 파일</h4>
+          <ul>
+            {omitted.map((f, i) => (
+              <li key={i}>
+                {f.name} · {f.bytes.toLocaleString("en-US")}바이트 · 사유: {f.reason} · 남은 기록: {f.kept}
+              </li>
+            ))}
+          </ul>
+          <p>누락된 파일의 내용은 평가에 쓰지 않습니다.</p>
+        </div>
+      )}
+    </section>
+  );
+}
 export function NativeObservationPanel({ scope, coachName = DEFAULT_COACH_NAME }: { scope?: string; coachName?: string }) {
   const activeScope = useRef<string | null>(scope ?? null);
   const [assessedCount,setAssessedCount]=useState<number|undefined>();
@@ -86,6 +121,7 @@ export function NativeObservationPanel({ scope, coachName = DEFAULT_COACH_NAME }
           <p>
             {batch.events.length}건 · 도움 사용 범위는 확인 전까지 미확인입니다.
           </p>
+          <ObservationFileSummary events={batch.events} />
           {artifacts.length > 0 && (
             <details>
               <summary>보존된 산출물 비교</summary>
@@ -112,7 +148,7 @@ export function NativeObservationPanel({ scope, coachName = DEFAULT_COACH_NAME }
           <details>
             <summary>평가에 보낼 기록 보기</summary>
             <ol>
-              {batch.events.map((e) => (
+              {batch.events.filter((e) => !isOmissionEvent(e)).map((e) => (
                 <li key={e.id}>
                   <strong>
                     {e.kind} · {e.outcome ?? ""}{" "}

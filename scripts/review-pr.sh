@@ -114,6 +114,7 @@ ms() { python3 -c 'import time;print(int(time.time()*1000))'; }
 
 # shellcheck source=review-pr-state-cleanup.sh
 source "$REPO/scripts/review-pr-state-cleanup.sh"
+source "$REPO/scripts/owned-service.sh"
 # shellcheck source=review-pr-dev-failure.sh
 source "$REPO/scripts/review-pr-dev-failure.sh"
 _CLEANUP_DONE=0
@@ -123,12 +124,7 @@ cleanup() {
   echo "=== Cleanup ==="
   # Studio dev creates the state folder after step 1.5; resolve it now so the wait and removal see it.
   refresh_state_dir_real
-  if [[ -n "${SERVER_PID:-}" ]] && kill -0 "$SERVER_PID" 2>/dev/null; then
-    echo "Stopping wrangler dev (PID $SERVER_PID)..."
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
-  fi
-  pkill -f "wrangler dev.*--port $WRANGLER_PORT" 2>/dev/null || true
+  service_stop
   # Close Dev app: request quit by bundle ID (graceful), then wait up to 15 s.
   # The launcher PID (start_new_session=True) may already be gone; rely on bundle ID.
   if [[ -n "${STATE_HASH:-}" ]]; then
@@ -389,18 +385,8 @@ except Exception:
 fi
 
 T3=$(ms)
-(cd "$WORKER_DIR" && npx wrangler dev --local --port "$WRANGLER_PORT" 2>&1) &
-SERVER_PID=$!
-echo "wrangler dev PID: $SERVER_PID"
-
-# Wait for ready
-for i in $(seq 1 30); do
-  if curl -sf "http://127.0.0.1:$WRANGLER_PORT/healthz" >/dev/null 2>&1 || \
-     curl -sf "http://127.0.0.1:$WRANGLER_PORT/" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
+service_start "$REPO" "$WORKER_DIR" "$WRANGLER_PORT" temporary
+service_ready "$WRANGLER_PORT" 30 /healthz /
 T3_END=$(ms)
 echo "Server ready in $(( T3_END - T3 ))ms"
 

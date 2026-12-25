@@ -56,13 +56,26 @@ export function isSoloSeat(profile: Pick<ResolvedProfile, "activity_kind" | "pas
  * `retry: false` tells the panel not to offer "다시 보내기" (protocol `streamError.retry`).
  */
 export class SdkRequiredError extends Error {
-  readonly retry = false as const;
+  /** false unless the notice is about a failed download of this very turn, where resending can help. */
+  readonly retry: boolean;
   requestId?: string;
-  constructor(message: string = SDK_MISSING_NOTICE, requestId?: string) {
+  constructor(message: string = SDK_MISSING_NOTICE, requestId?: string, retry = false) {
     super(message);
     this.name = "SdkRequiredError";
     this.requestId = requestId;
+    this.retry = retry;
   }
+}
+
+/**
+ * The on-demand download the user accepted failed. `verify` is a checksum mismatch; every other stage is
+ * a download that did not come through. One sentence of cause, the resend, and the install page last.
+ */
+export function sdkSeedFailureNotice(stage: string): string {
+  const cause = stage === "verify"
+    ? "내려받은 파일이 확인값과 달라 설치하지 않았어요. 다시 보내 주세요."
+    : "AI 실행 도구를 내려받지 못했어요. 인터넷 연결을 확인하고 다시 보내 주세요.";
+  return `${cause} 계속 안 되면 직접 설치할 수 있어요: ${SDK_INSTALL_PAGE}`;
 }
 
 /** Existing classroom copy, kept verbatim (negative control for this change). */

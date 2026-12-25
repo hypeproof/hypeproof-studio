@@ -86,14 +86,29 @@ html, body, #root {
 /* #2788 / REQ-STUDIO-TOOL-LINE-LABELS — one turn reads as one group: adjacent tool rows sit 4px apart,
    an answer (paragraph + copy row) and the tool row beside it 8px. Only the list gap is pulled in, so
    every other neighbour keeps it and nothing overlaps (test/turn-compact-layout-browser.smoke.mjs). */
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) { margin-block: 0; }
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) {
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) { margin-block: 0; }
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) {
   margin-top: calc(var(--ds-c-studio-styles-space-13) - var(--hps-list-gap));
 }
-.hps-messages > .hps-msg-assistant + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row),
-.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row) + .hps-msg-assistant {
+.hps-messages > .hps-msg-assistant + :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group),
+.hps-messages > :is(.hps-tool-log-line, .hps-thinking-details, .hps-shell-row, .hps-tool-group) + .hps-msg-assistant {
   margin-top: calc(var(--ds-c-studio-styles-space-2) - var(--hps-list-gap));
 }
+/* UX W12: one collapsible group per turn. The summary is a 44px target; it never shrinks with the list, and the
+   command copy inside an opened group stays drawn (it is the turn's per-step action, not a hover extra). */
+.hps-tool-group { flex-shrink: 0; min-width: 0; }
+.hps-tool-group-summary {
+  display: flex; align-items: center; gap: var(--hp-space-2); box-sizing: border-box; min-height: var(--hp-control-min); cursor: pointer;
+  color: var(--hp-text-muted-default);
+}
+.hps-tool-group-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.hps-tool-group[open] > .hps-tool-group-summary .hps-tool-mark { transform: rotate(180deg); }
+.hps-tool-group-steps { min-width: 0; }
+.hps-tool-group .hps-shell-copy { opacity: 1; }
+/* The composer of a chat that shows a group, or has the shortcut sheet open, keeps the 48px primary-action size at
+   every pane, zoom and text size (the sheet squeezed it to 24px at 320px, 200% zoom, xlarge text). Other composers
+   keep their own height. */
+.hps-shell.hps-shell.hps-shell:is(:has(.hps-tool-group), :has(.hps-shortcut-list)) .hps-input textarea { min-height: var(--hp-control-lg); }
 
 .hps-msg { display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-13); }
 
@@ -860,7 +875,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-2));
 }
 .hps-btn-send:disabled, .hps-btn-roll:disabled { opacity: 0.5; cursor: default; }
-/* CGP-DS-D-028: the "Stop" label is the app surface on the error fill. Error colours are light in dark
+/* CGP-DS-D-028: the "멈추기" label is the app surface on the error fill. Error colours are light in dark
    themes and dark in light ones, the opposite of the app surface, so the pair holds in both (white on
    the dark-theme #F48771 was 2.5:1). */
 .hps-btn-stop {
@@ -1755,7 +1770,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-acceptance { order:9; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-activity { order:10; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-growth { order:11; flex:0 0 auto; }
-  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-jump { order:11; flex:0 0 auto; }
+  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission > .hp-mission-foot > :is(.hp-mission-jump, .hp-mission-page, .hp-mission-pages) { order:11; flex:0 0 auto; }
 }
 /* At the 320 CSS px reflow width and below, wrapped mission text and the sticky composer
    otherwise leave less room than a complete learning caption (105 px at 240×500 on Linux).
@@ -1852,7 +1867,24 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   color: var(--hp-text-muted-default); background: none; border: 0; text-decoration: underline;
 }
 /* CGP-CHAT-R-023 — "지금 단계로": a quiet 44px button (hp-cta-quiet) at the 14px caption floor, not the foot's 12px. */
-.hp-mission-jump { font-size: var(--hp-font-caption); }
+:is(.hp-mission-jump, .hp-mission-page) { font-size: var(--hp-font-caption); }
+/* REQ-STUDIO-PAGE-FILE — "내가 만든 화면 열기" and "내가 만든 화면 파일로 저장" take the room the first one had alone, in any
+   font: the pair asks for the width of that name (::before, never drawn) and not for its own, so the header breaks its lines
+   as it did with one button and the conversation loses no height. Room that is left over goes to longer names. What does not
+   fit is hidden from the eye only; the name a screen reader says stays whole.
+   Widths in em: 화면 열기 4.1, the whole name 8.5; 저장 1.9, 파일로 저장 5, the whole name 11.5 (12 in a font with full-width letters); the edges at most 3.2. */
+.hp-mission-pages { display: grid; flex: 1 1 auto; font-size: var(--hp-font-caption); max-width: calc(26 * var(--hp-font-caption)); }
+.hp-mission-pages::before { content: attr(data-size); grid-area: 1 / 1; height: 0; visibility: hidden; white-space: nowrap; padding: 0 calc(var(--ds-c-studio-styles-space-19) + var(--ds-c-studio-styles-size-3)); }
+.hp-mission-pages > span { grid-area: 1 / 1; container: page-buttons / inline-size; display: flex; gap: var(--ds-c-studio-styles-space-2); }
+.hp-mission-pages .hp-mission-page { flex: 1 1 auto; box-sizing: border-box; min-width: var(--ds-c-studio-styles-size-8); padding-inline: var(--ds-c-studio-styles-space-2); white-space: nowrap; }
+/* In a low window the row is dissolved (display: contents) and the pair stands beside the mission's conditions, which need the
+   room more: it grows only where there are none. */
+.hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission:not(:has(.hp-mission-completion)) > .hp-mission-foot > .hp-mission-pages { flex-grow: 1; }
+.hps-shell > .hp-mission > .hp-mission-foot:has(> .hp-mission-pages), .hps-shell[data-class-chat] > .hp-mission > .hp-mission-foot:has(> .hp-mission-pages) { flex-grow: 1; }
+@container page-buttons (width < 17.5em) { .hp-mission-page:not(.hp-mission-save) > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
+@container page-buttons (width < 25em) { .hp-mission-save > span:first-child { position: absolute; width: 0; height: 0; overflow: hidden; } }
+@container page-buttons (width < 13em) { .hp-mission-save > span { position: absolute; width: 0; height: 0; overflow: hidden; } }
+.hp-mission-save[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .hp-mission :focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
 
 /* ── Region B's learning information — inside the coach rail, outside the message stream (SX-05) ──
@@ -2583,6 +2615,9 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
    body size, one 44px action, the technical code folded under 자세히. Personal and classroom chat share it, so
    every size is a type-scale token (14px floor). The edge is the offline banner's amber; text keeps the foreground. */
 .hps-preview-recovery { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-2) var(--ds-c-studio-styles-space-1); margin: var(--ds-c-studio-styles-space-15) var(--ds-c-studio-styles-space-1); padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-1); border-left: var(--ds-c-studio-styles-size-13) solid var(--hp-border-warn-default); border-radius: var(--ds-c-studio-styles-radius-13); background: var(--vscode-editorWidget-background, var(--ds-c-studio-styles-surface-41)); color: var(--vscode-foreground, inherit); word-break: keep-all; overflow-wrap: anywhere; }
+/* REQ-STUDIO-PAGE-FILE: "저장했어요" is good news, not a warning; a file name stays on one line where it can. */
+.hps-preview-recovery[data-kind="saved"] { border-left-color: var(--hp-border-accent-default); }
+.hps-preview-recovery-text > strong { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
 .hps-preview-recovery-text { margin: 0; flex: 1 1 var(--ds-c-studio-styles-size-27); min-width: 0; font-size: var(--hp-font-body); line-height: var(--hp-leading-label); }
 .hps-preview-recovery-action { min-height: var(--ds-c-studio-styles-size-8); min-width: var(--ds-c-studio-styles-size-8); padding: 0 var(--ds-c-studio-styles-space-20); border-radius: var(--ds-c-studio-styles-radius-10); border: var(--ds-c-studio-styles-size-3) solid transparent; background: var(--vscode-button-background, var(--ds-c-studio-styles-surface-31)); color: var(--vscode-button-foreground, var(--ds-c-studio-styles-ink-21)); font-size: var(--hp-font-caption); font-weight: var(--ds-c-studio-styles-typography-7); cursor: pointer; }
 .hps-preview-recovery-action[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
@@ -3390,6 +3425,12 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 /* #4464(a) — the rehearsal report's reason, above the input area; rehearsal seat only (ChatPanel). */
 .hps-rehearsal-reject { display: flex; align-items: center; gap: var(--ds-c-studio-styles-space-7); padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-19); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); }
 .hps-rehearsal-reject > p { flex: 1 1 auto; margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* #4463 — the rehearsal seat stacks the band, route lines, checklist, step panel and results above the transcript; at 1440x900 that
+squeezed the transcript to a thin strip. With a lesson the shell is already the scroller and the composer area (reject and result
+lines included) is stuck to its bottom edge (rules above), so the transcript keeps a 300 CSS px floor and the shell scrolls instead.
+Only the rehearsal seat carries this class; the learner seat's layout is unchanged. */
+.hps-shell.hps-shell-rehearsal:has(> .hp-mission .hp-mission-sentence) > .hps-messages { flex: 1 0 var(--ds-c-studio-taskworkspace-size-33); min-height: var(--ds-c-studio-taskworkspace-size-33); }
+.hps-rehearsal-result-line { margin: 0; padding: var(--ds-c-studio-styles-space-7) var(--ds-c-studio-styles-space-19); border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-styles-radius-3); overflow-wrap: anywhere; }
 /* Glass redesign: the composer area drops its top rule so the floating composer reads as one surface. Cards, composer
    and Send: chatDetails.css. Tokens and the switch: tokens.css. */
 @container style(--hp-glass: on) {

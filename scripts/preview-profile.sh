@@ -62,27 +62,19 @@ if [[ -z "$SIGNING" ]]; then
 fi
 
 # --- ensure wrangler dev is up (start + clean up if we own it) -------------
-STARTED_BY_US=0
-cleanup() { [[ "$STARTED_BY_US" == "1" ]] && pkill -f "wrangler dev.*--port ${PORT}" 2>/dev/null || true; }
-trap cleanup EXIT
+source "$ROOT/scripts/owned-service.sh"
+trap service_stop EXIT
+trap 'exit 130' INT TERM HUP
 
-if curl -fsS "${BASE}/v1/health" >/dev/null 2>&1; then
+if curl --noproxy '*' -fsS --max-time 2 "${BASE}/v1/health" >/dev/null 2>&1; then
   echo "✓ wrangler dev already reachable at ${BASE}"
 else
-  echo "▶ wrangler dev not up — starting (npx wrangler dev --local --port ${PORT})…"
-  ENV_ARGS=()
-  [[ ! -f "$DEV_VARS" ]] || ENV_ARGS=(--env-file "$DEV_VARS")
-  nohup npm exec -- wrangler dev --local --port "${PORT}" "${ENV_ARGS[@]}" > /tmp/hps-preview-wrangler.log 2>&1 &
-  STARTED_BY_US=1
-  for _ in $(seq 1 30); do
-    curl -fsS "${BASE}/v1/health" >/dev/null 2>&1 && break
-    sleep 1
-  done
-  if ! curl -fsS "${BASE}/v1/health" >/dev/null 2>&1; then
-    echo "✗ wrangler dev did not become ready. Tail of /tmp/hps-preview-wrangler.log:" >&2
-    tail -20 /tmp/hps-preview-wrangler.log >&2
-    exit 1
+  if [[ -f "$DEV_VARS" ]]; then
+    service_start "$ROOT" "$SERVICE_WORKER_ROOT" "$PORT" temporary "$DEV_VARS"
+  else
+    service_start "$ROOT" "$SERVICE_WORKER_ROOT" "$PORT" temporary
   fi
+  service_ready "$PORT" 30 /v1/health
   echo "✓ wrangler dev ready at ${BASE}"
 fi
 
@@ -142,4 +134,6 @@ else
   echo "  token     : <redacted; rerun with --print-token for local manual paste>"
 fi
 echo "─────────────────────────────────────────────────────────────────────────────"
-[[ "$STARTED_BY_US" == "1" ]] && echo "(this script started wrangler dev and will stop it on exit; run scripts/dev-stack.sh for a persistent stack)"
+if [[ -n "$SERVICE_RUN" ]]; then
+  echo "(this script started wrangler dev and will stop it on exit; run scripts/dev-stack.sh for a persistent stack)"
+fi

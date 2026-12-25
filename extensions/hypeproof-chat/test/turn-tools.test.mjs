@@ -44,7 +44,7 @@ test('recovery admission bounds count and UTF-8 bytes without deleting legacy di
   assert.deepEqual(new TaskWorkspaceStore(root,'capacity').getDraft().recovered,legacy.slice(1),'explicit removal changes only the selected item');
 });
 
-const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider'; export {runSdkCoach,SdkUnavailableError} from './src/sdkCoach'; export {BrowserControl} from './src/browserControl';", resolveDir: extension, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent', plugins: [{ name: 'scripted-provider-runtime', setup(b) {
+const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider'; export {runSdkCoach,SdkUnavailableError} from './src/sdkCoach'; export {BrowserControl} from './src/browserControl'; export {extractRenderableHtml,extractRunnableHtml} from './src/renderableHtml'; export {PIECE_ASK} from './src/pageAsk';", resolveDir: extension, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent', plugins: [{ name: 'scripted-provider-runtime', setup(b) {
   b.onResolve({ filter: /^\.\/sdkCoach$/ }, args => args.importer.endsWith('/chatPanelProvider.ts') ? { path: 'sdk', namespace: 'runtime' } : undefined);
   b.onResolve({ filter: /^\.\/proxyClient$/ }, args => args.importer.endsWith('/chatPanelProvider.ts') ? { path: 'proxy', namespace: 'runtime' } : undefined);
   b.onLoad({ filter: /.*/, namespace: 'runtime' }, args => ({ loader: 'ts', resolveDir: extension, contents: args.path === 'sdk'
@@ -81,7 +81,7 @@ function fixture(t, { runtimeMode = 'agent-sdk', resolvedProfile = copy(profile)
     turnWriteTrackers: new Map(),
     publishReadGate: new PublishReadGate(),
   });
-  return { h, posts, history, runtime, calls, runSdkCoach, SdkUnavailableError, BrowserControl, root, vscode };
+  return { h, posts, history, runtime, calls, runSdkCoach, SdkUnavailableError, BrowserControl, page: module.exports, root, vscode };
 }
 
 // Completion is the UI's permission to submit its queued follow-up. Hold each
@@ -878,6 +878,103 @@ test('a lone javascript block, once the reply is finished, is still saved as the
   assert.equal(r.page.reveals.length, 1);
   assert.equal(r.page.shown.length, 0);
   assert.match(fs.readFileSync(r.page.index, 'utf8'), /합성-예시/);
+});
+
+// REQ-STUDIO-PIECE-KEEPS-PAGE — "add a sound" was answered with a js block, and Studio saved that block, wrapped into an
+// otherwise empty page, over the finished index.html.
+const finishedPage = '<!doctype html><html><head><meta charset="utf-8"><title>고양이 게임</title></head><body><h1>고양이 게임</h1><button>시작</button></body></html>';
+const soundPiece = '소리를 넣으려면 이 코드를 더해요.\n\n```js\nconst sound = new Audio("meow.mp3");\nsound.play();\n```\n';
+const buttonPiece = '```html\n<button>Play</button>\n```';
+const asks = f => f.posts.filter(event => event.type === 'pageAsk').map(event => event.ask && event.ask.sentence);
+async function pieceTurn(t, chunks, prepare = () => {}, act = () => {}) {
+  const f = fixture(t), page = workspacePreview(f);
+  fs.writeFileSync(page.index, finishedPage);
+  prepare(f, page);
+  f.runtime.sdk = async args => { f.calls.sdk.push(args); await act(args, f); for (const chunk of chunks) args.onDelta(chunk); return { kind: 'success' }; };
+  await f.h.handleMessage({ type: 'sendMessage', text: '소리도 넣어줘', history: [], toolMode: 'auto', userMessageId: 'piece' });
+  await Promise.all(page.reveals);
+  assert.equal(f.calls.sdk.length, 1, 'one message, one model run');
+  return { f, page };
+}
+async function run(f, page, html) { await f.h.handleMessage({ type: 'runCode', html }); await Promise.all(page.reveals); }
+const kept = ({ f, page }, why) => {
+  assert.deepEqual([fs.readFileSync(page.index, 'utf8'), page.written, page.shown.length], [finishedPage, [], 0], `${why}: page and preview stay`);
+  assert.deepEqual(asks(f), [f.page.PIECE_ASK.sentence], `${why}: one line with the ready sentence`);
+};
+
+test('a lone js piece keeps the finished page and offers one ready sentence', async t => {
+  const r = await pieceTurn(t, [soundPiece]);
+  kept(r, 'answer');
+  assert.equal(r.f.posts.filter(event => event.type === 'streamEnd').length, 1);
+  await r.f.h.handleMessage({ type: 'sendMessage', text: '방금 코드를 지금 페이지에 넣어서 페이지 전체를 고쳐 줘', history: [], toolMode: 'auto', userMessageId: 'next' });
+  assert.equal(asks(r.f)[1], null, 'the next message takes the line away');
+});
+
+test('the run button refuses a js piece and an html fragment when a page exists; without a page both still run', async t => {
+  for (const text of [soundPiece, buttonPiece]) {
+    const f = fixture(t), page = workspacePreview(f), html = f.page.extractRunnableHtml(text);
+    fs.writeFileSync(page.index, finishedPage);
+    await run(f, page, html);
+    kept({ f, page }, text);
+    fs.rmSync(page.index);
+    await run(f, page, html);
+    assert.equal(fs.readFileSync(page.index, 'utf8'), html, 'no page yet: saved as the page');
+    await run(f, page, html);
+    assert.equal(page.shown.length, 2, 'the same code again is that page');
+  }
+});
+
+test('a page inside a script block is not a page, finished or still being written', async t => {
+  const start = 'const template = `<!doctype html><html><body>Example</body></html>`;\n', block = '```js\n' + start + 'show(template);\n```';
+  kept(await pieceTurn(t, ['이 코드예요.\n\n```js\n', start, 'show(template);\n', '```\n']), 'streamed');
+  const { extractRenderableHtml: read, extractRunnableHtml: runnable } = fixture(t).page;
+  for (const lang of ['js', 'javascript', 'ts', 'jsx']) {
+    assert.equal(read('```' + lang + '\n' + start, { wrapJs: false }), null, `${lang}: open`);
+    assert.equal(read('```' + lang + '\n' + start + '```', { wrapJs: false }), null, `${lang}: closed`);
+  }
+  assert.match(read(block), /^<!doctype html>\n<html><head><meta charset="utf-8"><style>[\s\S]*show\(template\)/, 'the whole script, not the text in it');
+  assert.equal(read(block + '\n\n' + htmlFence), generatedHtml, 'a real page after it counts');
+  assert.equal(read(block + '\n\n' + generatedHtml), generatedHtml, 'also without a fence');
+  assert.equal(read('```html\n<script>const t = "<html><body></body></html>";</script>\n```'), null, 'markup inside a script does not make a fragment a page');
+  assert.equal(runnable(buttonPiece), '<button>Play</button>');
+});
+
+test('only a missing or empty index.html means there is no page; an unreadable one is kept', async t => {
+  const unreadable = await pieceTurn(t, [soundPiece], (_, page) => { fs.rmSync(page.index); fs.mkdirSync(page.index); });
+  assert.deepEqual([unreadable.page.written, asks(unreadable.f)], [[], [unreadable.f.page.PIECE_ASK.sentence]]);
+  const empty = await pieceTurn(t, [soundPiece], (_, page) => fs.writeFileSync(page.index, ' \n'));
+  assert.match(fs.readFileSync(empty.page.index, 'utf8'), /new Audio/);
+  assert.deepEqual(asks(empty.f), []);
+});
+
+test('a piece makes no index.html beside another page; a whole page still does', async t => {
+  for (const other of ['game.html', 'site/start.htm']) {
+    const place = (f, page) => { fs.rmSync(page.index); fs.mkdirSync(path.join(f.root, 'site')); fs.writeFileSync(path.join(f.root, other), finishedPage); };
+    const r = await pieceTurn(t, [soundPiece], place);
+    assert.deepEqual([fs.existsSync(r.page.index), asks(r.f)], [false, [r.f.page.PIECE_ASK.sentence]], other);
+    const whole = await pieceTurn(t, [htmlFence], place);
+    assert.equal(fs.readFileSync(whole.page.index, 'utf8'), generatedHtml);
+  }
+});
+
+test('code beside a file the coach changed itself is an explanation: the page stays and nothing is offered', async t => {
+  const changed = finishedPage.replace('시작', '소리와 시작');
+  const r = await pieceTurn(t, [soundPiece], () => {}, (args, f) => {
+    args.onActivity({ kind: 'tool_use', id: 'w', name: 'Edit', input: { file_path: path.join(f.root, 'index.html') }, detail: 'index.html' });
+    fs.writeFileSync(path.join(f.root, 'index.html'), changed);
+    args.onActivity({ kind: 'tool_result', id: 'w', isError: false });
+  });
+  assert.deepEqual([fs.readFileSync(r.page.index, 'utf8'), asks(r.f)], [changed, []]);
+});
+
+test('"보여줘" after a piece shows the page on disk, not the piece and not an older page of the conversation', async t => {
+  const f = fixture(t), page = workspacePreview(f);
+  fs.writeFileSync(page.index, finishedPage);
+  f.h.getHistory = () => [{ id: 'a0', role: 'assistant', content: htmlFence, createdAt: 0 }, { id: 'u', role: 'user', content: '소리 넣어줘', createdAt: 1 }, { id: 'a', role: 'assistant', content: soundPiece, createdAt: 2 }];
+  await f.h.handleMessage({ type: 'sendMessage', text: '보여줘', history: [], toolMode: 'auto', userMessageId: 'show' });
+  await Promise.all(page.reveals);
+  assert.equal(fs.readFileSync(page.index, 'utf8'), finishedPage);
+  assert.deepEqual(page.shown.map(item => item.html), [finishedPage]);
 });
 
 // TC-0549

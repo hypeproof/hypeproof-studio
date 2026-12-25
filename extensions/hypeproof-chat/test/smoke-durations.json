@@ -218,6 +218,7 @@
   "test/image-edit.smoke.mjs": 1,
   "test/initial-surface.smoke.mjs": 2,
   "test/instructor-tool-merge.smoke.mjs": 1,
+  "test/instructor-whoami-stalled-body.smoke.mjs": 6,
   "test/join-link.smoke.mjs": 1,
   "test/keyboard-navigation.smoke.mjs": 35,
   "test/korean-input.smoke.mjs": 1,

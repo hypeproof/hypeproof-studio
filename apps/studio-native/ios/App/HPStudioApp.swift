@@ -13,6 +13,7 @@ struct StudioHome: View {
     @StateObject private var model = StudioModel()
     @StateObject private var voice = VoiceController()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var timeZone
     @FocusState private var composerFocused: Bool
     @State private var showIntent = false
     @State private var showHistory = false
@@ -125,7 +126,7 @@ struct StudioHome: View {
                                 .focused($composerFocused)
                                 .disabled(voice.isCapturing)
                             Button { leaveComposer(); model.saveThought() } label: { Text("기록만 저장").font(.callout).padding(6) }.buttonStyle(.borderedProminent).foregroundStyle(Color(uiColor: .systemBackground))
-                                .accessibilityLabel("생각 기록하기").accessibilityIdentifier("sendThought")
+                                .accessibilityIdentifier("sendThought")
                                 .disabled(voice.isCapturing || model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.readOnly)
                         }
                         Text("이 기록은 이 기기에 보관돼요. 계정 대화는 ‘대화로 돌아가기’에서 이어갈 수 있어요.").font(.caption2).foregroundStyle(.secondary)
@@ -167,7 +168,7 @@ struct StudioHome: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(project.displayTitle).font(.headline).foregroundStyle(.primary)
                                 if !project.summary.isEmpty { Text(project.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-                                Text(project.updatedAt, style: .date).font(.caption).foregroundStyle(.secondary)
+                                Text(StudioDateFormatter.string(from: project.updatedAt, style: .date, timeZone: timeZone)).font(.caption).foregroundStyle(.secondary)
                             }.padding(.vertical, 6)
                         }
                     }
@@ -191,10 +192,9 @@ struct StudioHome: View {
     private func beginDictation() {
         guard let id = model.active, !model.readOnly else { return }
         composerFocused = false
-        let prefix = model.draftText
-        voice.start(projectID: id, mode: .dictation, transcript: { text in
+        voice.start(projectID: id, mode: .dictation, existingDraft: model.draftText, transcript: { text in
             guard model.active == id else { return }
-            model.editDraft(prefix.isEmpty ? text : prefix + "\n" + text)
+            model.editDraft(text)
         }, final: { _, _ in model.active == id })
     }
     private var voiceControls: some View {

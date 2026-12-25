@@ -75,14 +75,89 @@ t("flag absent: the standard DOM, and an unrecognised value draws exactly the sa
   const render = (layout?: string) => renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={config(layout)} instructor={false} />);
   const absent = render();
   eq(render("standard") === absent && render("COMPACT") === absent, true, "any other value changes nothing");
-  for (const marker of ["data-coach-layout", "hps-next-step", "materials-tags", "hp-materials-tag"]) ok(!absent.includes(marker), `${marker} must not exist`);
+  for (const marker of ["data-coach-layout", "materials-tags", "hp-materials-tag"]) ok(!absent.includes(marker), `${marker} must not exist`);
   ok(absent.includes('<details class="hp-rail-lesson hp-ai-can-do">'), "the AI-can-do rail card is still drawn");
-  ok(absent.includes("hps-chips-rack") && absent.includes("정적인 이어가기"), "the static follow-up chips are still drawn");
-  ok(absent.includes(H) && absent.includes("→ 색을 바꿔 보기"), "the block is not parsed: it stays prose in the bubble");
+  ok(absent.includes("hps-next-step") && absent.includes("색을 바꿔 보기") && absent.includes("제목을 더 크게"), "the default layout draws the coach's next steps as buttons");
+  ok(!absent.includes("hps-chips-rack") && !absent.includes("정적인 이어가기"), "the static follow-up chips step aside for them");
+  ok(!absent.includes("→ 색을 바꿔 보기") && !absent.includes("→ 제목을 더 크게"), "the arrow lines are not drawn as prose in the bubble");
   // The same props rendered at HEAD 7ea4479f (test/fixtures/coach-layout-head-*.html, captured from a clean checkout of it).
   eq(norm(absent) === norm(golden("chatpanel-classroom")), true, "byte-identical to the markup main draws for the same props");
   const managedHtml = renderToStaticMarkup(<ChatPanel {...(PROPS as never)} messages={CONVERSATION as never} config={managed()} instructor={false} />);
   eq(norm(managedHtml) === norm(golden("chatpanel-managed")), true, "a cohort-managed model with a usage panel: byte-identical to main");
+});
+const reply = (content: string) => [CONVERSATION[0], { id: "a1", role: "assistant", content }];
+const bubbles = () => byClass("hps-msg-assistant");
+const bubbleText = (i: number) => bubbles()[i].findAll((e) => hasClass(e, "hps-msg-body")).map((e) => e.textContent).join("");
+// TC-0905
+t("nextStepChipsDefaultLayoutMaxThree: default layout, five steps draw three buttons (1-3), two steps draw two", async () => {
+  let root = await mount(config(), reply(`본문\n${H}\n→ 1단계\n→ 2단계\n→ 3단계\n→ 4단계\n→ 5단계`));
+  eq(byClass("hps-next-step").map((e) => e.textContent), ["1단계", "2단계", "3단계"], "three buttons, the first three steps");
+  ok(!bubbles()[0].textContent.includes("4단계") && !bubbles()[0].textContent.includes("5단계"), "the dropped steps are not prose either");
+  await act(async () => { root.unmount(); });
+  root = await mount(config(), reply(`본문\n${H}\n→ 가\n→ 나`));
+  eq(byClass("hps-next-step").map((e) => e.textContent), ["가", "나"], "two steps, two buttons");
+  await act(async () => { root.unmount(); });
+});
+// TC-0906
+t("tc_0906 default layout: the bubble of a latest reply ending in three arrow lines holds the body and no arrow line", async () => {
+  const root = await mount(config(), reply(`본문이에요\n${H}\n→ 하나\n→ 둘\n→ 셋`));
+  const text = bubbleText(0);
+  ok(text.includes("본문이에요") && !text.includes("→") && !text.includes(H), `bubble: ${text}`);
+  eq(byClass("hps-next-step").map((e) => e.textContent), ["하나", "둘", "셋"], "each is a button");
+  await act(async () => { root.unmount(); });
+});
+// TC-0907
+t("tc_0907 default layout: pressing a step fills the message box with its text and posts no send message", async () => {
+  const root = await mount(config(), reply(`본문\n${H}\n→ 색을 바꿔 보기\n→ 제목을 더 크게`));
+  await act(async () => { click(byClass("hps-next-step")[0]); });
+  eq(all((e) => e.localName === "textarea")[0].value, "색을 바꿔 보기", "the message box holds the step");
+  eq(posted.filter((m) => m.type === "sendMessage").length, 0, "nothing posted to the host");
+  await act(async () => { root.unmount(); });
+});
+const STEPS_A = `설명 A\n${H}\n→ 하나\n→ 둘\n→ 셋`;
+// TC-0908
+t("tc_0908 default layout: after a second message and reply B, reply A keeps its three step lines as text and has no buttons", async () => {
+  const first = [CONVERSATION[0], { id: "a1", role: "assistant", content: STEPS_A }];
+  let root = await mount(config(), first);
+  eq(byClass("hps-next-step").length, 3, "control: A is the latest reply and has three buttons");
+  await act(async () => { root.unmount(); });
+  // The learner has sent the follow-up; the answer is not here yet.
+  const sent = [...first, { id: "u2", role: "user", content: "하나" }];
+  root = await mount(config(), sent);
+  eq(byClass("hps-next-step").length, 0, "no buttons while A is no longer the last thing said");
+  for (const line of ["→ 하나", "→ 둘", "→ 셋"]) ok(bubbleText(0).includes(line), `A still reads ${line}: ${bubbleText(0)}`);
+  await act(async () => { root.unmount(); });
+  root = await mount(config(), [...sent, { id: "a2", role: "assistant", content: `답 B\n${H}\n→ 넷` }]);
+  for (const line of ["→ 하나", "→ 둘", "→ 셋"]) ok(bubbleText(0).includes(line), `A still reads ${line}: ${bubbleText(0)}`);
+  ok(bubbleText(0).includes(H), "and its block header");
+  eq(bubbles()[0].findAll((e) => hasClass(e, "hps-next-step")).length, 0, "A has 0 buttons");
+  eq(byClass("hps-next-step").map((e) => e.textContent), ["넷"], "the buttons belong to B only");
+  ok(!bubbleText(1).includes("→ 넷"), "B's step is a button, not prose");
+  await act(async () => { root.unmount(); });
+});
+// TC-0909
+t("tc_0909 default layout: a reply made only of the block shows buttons and no empty bubble while latest, its text once another reply follows", async () => {
+  const only = { id: "a1", role: "assistant", content: `${H}\n→ 하나\n→ 둘` };
+  let root = await mount(config(), [CONVERSATION[0], only]);
+  eq(byClass("hps-next-step").map((e) => e.textContent), ["하나", "둘"], "as the latest reply: its buttons");
+  eq(byClass("hps-msg-body").filter((e) => e.textContent === ""), [], "no empty bubble");
+  eq(bubbles().filter((e) => e.findAll((c) => hasClass(c, "hps-msg-body")).length > 0).length, 0, "no bubble body for the block-only reply");
+  await act(async () => { root.unmount(); });
+  root = await mount(config(), [CONVERSATION[0], only, { id: "u2", role: "user", content: "하나" }, { id: "a2", role: "assistant", content: "좋아요." }]);
+  ok(bubbleText(0).includes(H) && bubbleText(0).includes("→ 하나") && bubbleText(0).includes("→ 둘"), `as an earlier reply its bubble holds the block: ${bubbleText(0)}`);
+  eq(bubbles()[0].findAll((e) => hasClass(e, "hps-next-step")).length, 0, "and has no buttons");
+  await act(async () => { root.unmount(); });
+});
+t("default layout: a streamed reply keeps its block as text and a failed one draws no buttons", async () => {
+  await act(async () => { for (const r of live.splice(0)) r.unmount(); });
+  const root = createRoot(mountPoint() as never);
+  live.push(root);
+  await act(async () => { root.render(<ChatPanel {...(PROPS as never)} messages={reply(`설명\n${H}\n→ 색`) as never} config={config()} streaming streamingId="a1" instructor={false} />); });
+  eq(byClass("hps-next-step").length, 0, "no buttons while streaming");
+  ok(bubbleText(0).includes("→ 색"), "the block is still text");
+  await act(async () => { root.render(<ChatPanel {...(PROPS as never)} messages={reply(`설명\n${H}\n→ 색`) as never} config={config()} error="연결이 끊겼어요" instructor={false} />); });
+  eq(byClass("hps-next-step").length, 0, "no buttons after an error");
+  ok(bubbleText(0).includes("→ 색"), "the block is still text");
 });
 t("flag absent: the same host requests are sent as at HEAD (the rail card and its composer line each ask once)", async () => {
   await mount(config(), CONVERSATION, false);

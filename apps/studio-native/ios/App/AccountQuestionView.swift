@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor final class AccountQuestionPresentation: ObservableObject {
     @Published var state = AccountQuestionController.View()
     var controller: AccountQuestionController?
+    var visible = false
     func refresh() { Task { await controller?.refresh() } }
     func answer(action: String? = nil, choice: String? = nil, skip: Bool = false) { Task { await controller?.submit(action: action, choice: choice, skip: skip) } }
 }
@@ -112,7 +113,85 @@ struct AccountQuestionView: View {
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) { Button("새로고침") { model.refresh() }.disabled(model.state.busy) }
                     ToolbarItem(placement: .confirmationAction) { Button("닫기") { dismiss() } }
-                }.task { await model.controller?.refresh() }.onDisappear { model.controller?.dismiss() }
+                }.task { model.visible = true; await model.controller?.refresh() }.onDisappear { model.visible = false; model.controller?.dismiss() }
+        }
+    }
+}
+
+/// A Service card drawn inside the conversation. The prompt, choices, actions and skip copy are the server's text verbatim;
+/// the app adds only the quotation marks around the person's own words. Answers go through AccountQuestion.answer.
+struct AccountQuestionCardContent: View {
+    let card: AccountQuestion
+    let words: String
+    let choice: String?
+    let busy: Bool
+    let edit: (String) -> Void
+    let pick: (String) -> Void
+    let answer: (String?, String?, Bool) -> Void
+    @State private var inputWords = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let title = card.title { Text(title).font(.headline) }
+            if let preface = card.preface { Text(preface).foregroundStyle(.secondary) }
+            Text(card.prompt).font(.title3).accessibilityIdentifier("accountQuestionPrompt")
+            ForEach(Array(card.segments.enumerated()), id: \.offset) { index, segment in
+                VStack(alignment: .leading) {
+                    if let label = segment.label { Text(label).font(.caption).foregroundStyle(.secondary) }
+                    Text(segment.kind == "own_words" ? "“\(segment.text)”" : segment.text).textSelection(.enabled)
+                        .accessibilityIdentifier(segment.kind == "own_words" ? "questionOwnWords-\(index)" : "questionSegment-\(index)")
+                }
+            }
+            ForEach(card.choices) { option in
+                Button {
+                    if card.select == "tap" { answer(nil, option.id, false) } else { pick(option.id) }
+                } label: {
+                    HStack { Text(option.label); if choice == option.id { Image(systemName: "checkmark") } }.frame(minHeight: 44)
+                }.buttonStyle(.bordered).disabled(busy || !card.available()).accessibilityIdentifier("questionChoice-" + option.id)
+            }
+            if let input = card.text {
+                Text(input.label).font(.headline)
+                TextField(input.placeholder, text: $inputWords, axis: .vertical)
+                    .onChange(of: inputWords) { _, value in
+                        let limited = String(value.prefix(input.max))
+                        // Clip in a later transaction: when the clipped text equals the text before the keystroke, SwiftUI would not redraw the field.
+                        if limited != value { DispatchQueue.main.async { inputWords = limited } }
+                        else if limited != words { edit(limited) }
+                    }
+                    .onChange(of: words, initial: true) { _, value in if inputWords != value { inputWords = value } }
+                    .lineLimit(1...8).textFieldStyle(.roundedBorder).disabled(busy).accessibilityIdentifier("accountQuestionAnswer")
+            }
+            ForEach(card.actions) { action in
+                Button { answer(action.id, nil, false) } label: { Text(action.label).frame(minHeight: 44) }
+                    .buttonStyle(.bordered)
+                    .disabled(busy || (try? card.answer(action: action.id, choice: choice, words: words)) == nil)
+                    .accessibilityIdentifier("questionAction-" + action.id)
+            }
+            if let skip = card.skip {
+                Button { answer(nil, nil, true) } label: { Text(skip).frame(minHeight: 44) }
+                    .disabled(busy || !card.available()).accessibilityIdentifier("questionSkip")
+            }
+            if let note = card.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+}
+
+/// The one open question card, in the conversation list below the last message.
+struct ConversationQuestionCard: View {
+    @ObservedObject var model: SharedConversationScreenModel
+    var body: some View {
+        if let card = model.visibleInlineQuestion {
+            VStack(alignment: .leading, spacing: 12) {
+                AccountQuestionCardContent(card: card, words: model.questionWords, choice: model.questionChoice, busy: model.questionSaving,
+                    edit: model.editQuestion, pick: model.pickQuestion,
+                    answer: { model.answerQuestion(action: $0, choice: $1, skip: $2) })
+                if model.questionFailed && !model.questionSaving {
+                    Text(QuestionAnswerSaver.saveError).font(.callout).foregroundStyle(.red)
+                        .accessibilityIdentifier("inlineQuestionError")
+                    Button("다시 시도") { model.retryQuestion() }.frame(minHeight: 44).accessibilityIdentifier("inlineQuestionRetry")
+                }
+                if model.questionSaving { ProgressView().accessibilityIdentifier("inlineQuestionSaving") }
+            }
+            .accessibilityElement(children: .contain).accessibilityIdentifier("conversation-server-card")
         }
     }
 }

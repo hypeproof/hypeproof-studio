@@ -162,6 +162,7 @@ or seeing UI in the real shell. Failure modes + submodule pin policy:
 ## 4. 실행 & 테스트 / Run & test
 
 ```bash
+cargo build --locked --release --manifest-path scripts/studio-quiet/Cargo.toml
 bash scripts/dev-stack.sh                       # wrangler dev + roster + token
 cd worker && npm test && npm run typecheck      # 9 smoke + types (no stack needed)
 cd e2e && npm test                              # 13 e2e (needs built app + dev-stack)

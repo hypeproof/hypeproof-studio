@@ -14,17 +14,18 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   onMove: (destination: string) => void;
   onDelete: () => void;
+  onRename: () => void;
 }
 
 /**
- * CGP-KNOW-R-009 / DES-KNOW-14 — the per-task menu in the rail. It offers "move to another
+ * CGP-KNOW-R-009 / DES-KNOW-14 — the per-task menu in the rail. It offers rename, "move to another
  * personal activity", with one item per personal activity the host listed, and "삭제": a task with
  * messages asks first (취소 holds the focus), an empty one is deleted at once. Where moving is not
  * possible (a class task, a trial, or no other personal activity) the move item stays focusable
- * with aria-disabled and its reason as visible, announced description; nothing is offered to pick.
+ * with aria-disabled and its reason as visible, announced description; rename and delete remain available.
  * The host re-checks every move; this menu never decides eligibility.
  */
-export function TaskMenu({ title, move, messageCount, open, disabled, onOpenChange, onMove, onDelete }: Props) {
+export function TaskMenu({ title, move, messageCount, open, disabled, onOpenChange, onMove, onDelete, onRename }: Props) {
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const [confirming, setConfirming] = useState(false);
@@ -70,6 +71,7 @@ export function TaskMenu({ title, move, messageCount, open, disabled, onOpenChan
           <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(false); onDelete(); }}>삭제 확인</button>
         </div>
         : <>
+      <button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(false); onRename(); }}>이름 변경</button>
       {reason === null
         ? <div role="group" aria-labelledby={headingId}>
           <p id={headingId} className="tw-task-menu-heading">다른 활동으로 옮기기</p>

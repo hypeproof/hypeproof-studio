@@ -253,6 +253,8 @@ const OLD_SCREENS = {
 // CGP-DS-D-015: only ChatPanel/adult-timeline was re-taken; the `dots` icon is now three filled circles
 // (<g fill="currentColor" stroke="none"> with three <circle r="1.5">) instead of a 2.6-stroke <path>.
 // The dumps of main and this branch differ only in that one element (diffed with HPS_A5_DUMP_DIR).
+// REQ-STUDIO-CLASS-CHAT-VISIBLE: the six ChatPanel digests were re-taken (TZ=UTC); the instructor inbox is built before the
+// return, so React's useId values (:R…:) shift. With ids normalized the dumps of main and this branch are byte-identical.
 // CGP-SHELL-R-006: only the effort labels change to Korean in five affected renders.
 // CGP-DS-D-022: the six ChatPanel digests were re-taken (TZ=UTC) because the footer now always mounts one
 // empty polite status region and one empty assertive region so copy results are announced. The dumps of
@@ -291,10 +293,12 @@ const OLD_SCREENS = {
 const BASE = {
   // Re-recorded for CGP-CHAT-R-004 (TZ=UTC): a non-personal ChatPanel draws the 계획 먼저 chip in the composer's button row;
   // that button is the only markup change, so the composer height is unchanged (the personal seat uses the tools menu).
-  "ChatPanel/adult-plain": "9dd26509f4d51fbe9be29b9026b78a299515b2266e9c2a29c2ad90b0c99a8de7",
-  "ChatPanel/adult-effort-observed": "633eec920f792b9b59dccf7c377f52a167a60f8b11fe76824548e65e1859c1c8",
-  "ChatPanel/adult-timeline": "8e16becd7c169dc22147b10e441b7b92ca16284605f1930d8c9163cee0f8f81f",
-  "ChatPanel/kids": "1fc07c592fe456d7e542849f483a47295ff4006b0beffcacfe21217fee35b375",
+  "ChatPanel/adult-plain": "0f6ca7f5e6b7645d56b9603a0bf881b3deaae01d2fda14337eabd0856b94bb94",
+  "ChatPanel/adult-effort-observed": "0694d1e2fd0988f134f5b3af239e0aa9157842b288d9c37a267d20b4eceb92a2",
+  // UX W12 groups steps belonging to a user turn. TOOL_LINES has no question, so these legacy
+  // records retain their standalone presentation and the original main digest.
+  "ChatPanel/adult-timeline": "82b6ddc627720d12d9d32681b4b827b10d78118bf89a136dc72fc1a5abf02c1c",
+  "ChatPanel/kids": "ac02128a90adff7b4a19af86bcdb9f67c6f36743db6c3dc3e1d6c24aecfa54a9",
   "EffortControl/policy-observed": "0a4702c02aad246ce9e4111da47883d0ce562ad70b752c373defb87000f03895",
   "EffortControl/policy-loading": "b25cf34b92c35339417db49ebb142b5ef6dbce91b05afd563aa4c8ed6a6074d6",
   "EffortControl/unknown": "609bf49f1ec2494fba2b6e00acb2a52c15fee9d01269a0e0f68af80525d20dce",
@@ -317,21 +321,48 @@ const BASE = {
   // Re-recorded for CGP-SHELL-R-019 (#4086, TZ=UTC): the six ChatPanel screens' lesson tip row now also draws the
   // 팁 그만 보기 button. Diffed against origin/main 7e8e1fafb with HPS_A5_DUMP_DIR: that one added element is the
   // only change on each screen; the five EffortControl digests are unchanged.
-  "ChatPanel/classroom-class-funded": "bf44e7ebadcb688823157d781bd041111b28c86ea7490fb6daabbf26abe94fee",
-  "ChatPanel/classroom-access-unknown": "211625537ad6ad1037d937706f6158248414a9e4bd11aebfda643ad9b877ede6",
+  "ChatPanel/classroom-class-funded": "4327e1f93ef27fd36b00ccf38b7311e1c456133e5ca8d80f0ad1ec43718c601f",
+  "ChatPanel/classroom-access-unknown": "73ed10065ebba38603728d985bde9e48bdf19a72a22f51e169ed0042a23a68b7",
 };
+
+async function test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question() {
+  const [component, props] = OLD_SCREENS['ChatPanel/adult-timeline']();
+  const legacy = await render(component, props);
+  assert.equal(sha(withoutEmptyRecovery(legacy)), BASE['ChatPanel/adult-timeline'], 'the questionless legacy screen keeps its recorded digest');
+  assert.doesNotMatch(legacy, /class="hps-tool-group"/);
+  const t0 = { id: 't0', role: 'tool', content: '', createdAt: 1, tool: { icon: '', label: '파일 읽기 legacy.txt', state: 'done' } };
+  const t1 = { id: 't1', role: 'tool', content: '', createdAt: 3, tool: { icon: '', label: '파일 읽기 current.txt', state: 'done' } };
+  const html = await render('ChatPanel', { ...props, messages: [t0,
+    { id: 'u1', role: 'user', content: '현재 파일을 확인해 줘', createdAt: 2 }, t1] });
+  const groups = html.split('<details class="hps-tool-group">');
+  assert.equal(groups.length, 2, 'only the question-owned step has a collapsed group');
+  const labels = markup => [...markup.matchAll(/<span class="hps-tool-label">([^<]*)<\/span>/g)].map(match => match[1]);
+  assert.deepEqual(labels(groups[0]), ['파일 읽기 legacy.txt'], 't0 remains a standalone row before u1');
+  assert.deepEqual(labels(groups[1].split('</details>')[0]), ['파일 읽기 current.txt'], 'only t1 belongs to the group');
+  assert.match(groups[1], /파일 1개 확인/);
+}
 
 const status = rendererStatus();
 if (!status.available) {
   // CI installs the webview's dependencies before the smokes (pr-ci.yml, `extension / smoke`).
   console.log(`NOT RUN orchestrator panel renders — ${status.detail}`);
 } else {
+  await test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question();
+  ok(test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question.name);
   const digests = {};
   // HPS_A5_DUMP_DIR=<dir> also writes each markup there, to diff a failing screen by eye.
   const dumpDir = process.env.HPS_A5_DUMP_DIR;
   for (const [name, make] of Object.entries(OLD_SCREENS)) {
     const [component, props] = make();
     const html = await render(component, props);
+    if (name === "ChatPanel/adult-timeline") {
+      assert.doesNotMatch(html, /class="hps-tool-group"/, "legacy tools without a question must not acquire a turn group");
+      assert.deepEqual(
+        [...html.matchAll(/<span class="hps-tool-label">([^<]*)<\/span>/g)].map(match => match[1]),
+        TOOL_LINES.map(line => line.tool.label),
+        "all three legacy tool labels remain visible in their saved order",
+      );
+    }
     digests[name] = sha(withoutEmptyRecovery(html));
     if (dumpDir) {
       const fs = await import("node:fs");

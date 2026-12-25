@@ -1,7 +1,6 @@
 // CGP-KNOW-R-009 (REQ-KNOW-14) / DES-KNOW-14 — the per-task menu in the rail, rendered by the real
-// TaskWorkspace on the minimal DOM. A personal task's menu lists exactly the personal activities the
-// host gave and posts one taskMove for the picked one; a class (or trial) task's menu offers nothing
-// to pick: its move item stays focusable with aria-disabled and the reason as its description.
+// TaskWorkspace on the minimal DOM. Rename comes first, followed by the host move destinations
+// and delete. An unavailable move stays focusable with its reason as its description.
 // The host and store halves are test/task-move.test.mjs and test/task-workspace-host.test.mjs.
 import { click, document as doc, mountPoint } from './fixtures/mini-dom.mjs';
 import React, { act } from 'react';
@@ -26,11 +25,15 @@ async function run() {
   const host = mountPoint(), root = createRoot(host);
   const render = (taskMove: TaskMoveView | undefined, busy = false) => act(() => root.render(<TaskWorkspace view={view} messages={[]} busy={busy} error={null} runState={null} taskMove={taskMove} onDismissError={() => {}}><p>대화</p></TaskWorkspace>));
 
-  // No move rule from the host (a seat without one) → no task menu at all.
+  // No move rule still offers rename and delete, with an explained unavailable move.
   await render(undefined);
-  assert.equal(host.querySelectorAll('.tw-task-menu-toggle').length, 0);
+  assert.equal(host.querySelectorAll('.tw-task-menu-toggle').length, 2);
+  await act(() => click(host.querySelectorAll('.tw-task-menu-toggle')[1]));
+  assert.deepEqual([...host.querySelectorAll('[role="menuitem"]')].map((item: any) => item.textContent), ['이름 변경', '다른 활동으로 옮기기', '삭제']);
+  assert.equal(host.querySelector('.tw-task-menu-reason').textContent, TASK_MOVE_NONE_REASON);
+  await key(host.querySelector('[role="menuitem"]'), 'Escape');
 
-  // Personal: one menu toggle per task, named with its task; the menu lists the host's personal activities only.
+  // Personal: rename first, the host's personal activities, then delete; each toggle names its task.
   await render(personal);
   const toggles = host.querySelectorAll('.tw-task-menu-toggle');
   assert.equal(toggles.length, 2);
@@ -41,9 +44,9 @@ async function run() {
   const menu = host.querySelector('[role="menu"]');
   assert.ok(menu);
   const items = menu.querySelectorAll('button[role="menuitem"]');
-  assert.deepEqual([...items].map((item: any) => item.textContent), ['그림 연습', '<b>홈페이지</b>', '삭제']);
+  assert.deepEqual([...items].map((item: any) => item.textContent), ['이름 변경', '그림 연습', '<b>홈페이지</b>', '삭제']);
   assert.equal(host.querySelector('b'), null, 'activity names render as text');
-  assert.equal(items[0].getAttribute('aria-label'), '옮기기: 그림 연습');
+  assert.equal(items[1].getAttribute('aria-label'), '옮기기: 그림 연습');
   assert.equal(doc.activeElement === items[0], true, 'the first item takes focus');
   await key(items[0], 'ArrowDown');
   assert.equal(doc.activeElement === items[1], true);
@@ -54,7 +57,7 @@ async function run() {
   // Picking posts one taskMove for that task and destination, bound to a request id.
   await act(() => click(toggles[1]));
   const before = posted().length;
-  await act(() => click(host.querySelectorAll('button[role="menuitem"]')[0]));
+  await act(() => click(host.querySelectorAll('button[role="menuitem"]')[1]));
   const sent = posted().slice(before).filter(message => message.type === 'taskMove');
   assert.equal(sent.length, 1);
   assert.equal(sent[0].id, 'b');
@@ -62,7 +65,7 @@ async function run() {
   assert.match(String(sent[0].requestId), /^[0-9a-f-]{36}$/);
   // A second pick while the first is unanswered sends nothing.
   await act(() => click(host.querySelectorAll('.tw-task-menu-toggle')[0]));
-  await act(() => click(host.querySelectorAll('button[role="menuitem"]')[1]));
+  await act(() => click(host.querySelectorAll('button[role="menuitem"]')[2]));
   assert.equal(posted().slice(before).filter(message => message.type === 'taskMove').length, 1);
   // A foreign reply is ignored; the matching one is announced in the polite status line.
   await hostSays({ type: 'taskMoveResult', requestId: 'someone-else', moved: true, title: 'x', destination: 'y' });
@@ -75,11 +78,19 @@ async function run() {
   await act(() => new Promise(resolve => setTimeout(resolve, 5)));
   assert.equal(doc.activeElement === host.querySelector('.tw-task[aria-current="page"]'), true, 'focus moves to the open task after the move');
 
-  // A running turn disables the toggles (the host refuses too).
-  await render(personal, true);
-  assert.equal([...host.querySelectorAll('.tw-task-menu-toggle')].every((toggle: any) => toggle.hasAttribute('disabled')), true);
+  // An idle B menu already open when A starts must close, including after stop/restart.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await render(personal);
+    await act(() => click(host.querySelectorAll('.tw-task-menu-toggle')[1]));
+    assert.ok(host.querySelector('[role="menu"]'));
+    await render(personal, true);
+    assert.equal([...host.querySelectorAll('.tw-task-menu-toggle')].every((toggle: any) => toggle.hasAttribute('disabled')), true);
+    assert.equal(host.querySelector('[role="menu"]'), null);
+    await act(() => click(host.querySelectorAll('.tw-task-menu-toggle')[1]));
+    assert.equal(host.querySelector('[role="menu"]'), null, 'idle B cannot reopen while busy');
+  }
 
-  // Class task, trial task and "no other personal activity": nothing to pick; the move item stays
+  // Class task, trial task and "no other personal activity": no destination to pick; the move item stays
   // focusable (aria-disabled, not disabled) and its reason is its description.
   for (const [move, reason] of [
     [{ allowed: false, reason: TASK_MOVE_CLASS_REASON }, TASK_MOVE_CLASS_REASON],
@@ -89,10 +100,12 @@ async function run() {
     await render(move);
     await act(() => click(host.querySelectorAll('.tw-task-menu-toggle')[0]));
     const only = host.querySelectorAll('[role="menu"] button[role="menuitem"]');
-    // The move item (disabled, with its reason) and the delete item, which a class task may still use.
-    assert.equal(only.length, 2);
-    assert.equal((only[1] as any).textContent, '삭제');
-    const item: any = only[0];
+    // Rename and delete remain usable around the focusable disabled move item.
+    assert.equal(only.length, 3);
+    assert.equal((only[0] as any).textContent, '이름 변경');
+    assert.equal((only[2] as any).textContent, '삭제');
+    await key(only[0], 'ArrowDown');
+    const item: any = only[1];
     assert.equal(item.textContent, '다른 활동으로 옮기기');
     assert.equal(item.parentElement.getAttribute('role'), 'group', 'the reason sits in a group, not loose in the menu');
     assert.equal(item.getAttribute('aria-disabled'), 'true');
@@ -107,11 +120,10 @@ async function run() {
     await key(item, 'Escape');
   }
   await act(() => root.unmount());
-  await test_tc_0861_menu_lists_delete_next_to_move();
-  await test_tc_0862_delete_with_messages_calls_once_after_confirm();
-  await test_tc_0863_delete_with_messages_cancel_calls_nothing();
-  await test_tc_0864_delete_of_empty_task_skips_confirmation();
-  await delete_edge_cases();
+  for (const test of [test_tc_0861_menu_lists_delete_next_to_move, test_tc_0862_delete_with_messages_calls_once_after_confirm, test_tc_0863_delete_with_messages_cancel_calls_nothing, test_tc_0864_delete_of_empty_task_skips_confirmation, delete_edge_cases]) {
+    await test();
+    console.log('PASS ' + test.name);
+  }
   console.log('task-menu: ok');
 }
 

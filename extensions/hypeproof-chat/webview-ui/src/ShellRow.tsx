@@ -15,17 +15,17 @@ export function ShellRow({ shell, state }: { shell: ShellPresentation; state: 'r
   return <div className={`hps-shell-row hps-tool-${state}`}>
     <p className="hps-shell-purpose">{shell.purpose}</p>
     <details open={!shell.collapsed}><summary>실행 명령 · {state === 'running' ? '처리 중' : state === 'error' ? '실패' : '완료'}</summary>
-      <div className="hps-shell-block"><pre><code>{`$ ${shell.command}`}</code></pre><ShellCopy command={shell.command} /></div>
+      <div className="hps-shell-block"><pre><code>{`$ ${shell.command}`}</code></pre><ShellCopy command={shell.raw ?? shell.command} /></div>
       {shell.folder !== undefined && <p className="hps-shell-folder">폴더: {shell.folder}</p>}
     </details>
   </div>;
 }
 
 /**
- * Copies the command exactly as the row shows it (without the `$ ` prompt): the display text is already
- * neutralised, with ` ⏎ ` marks and the `… (가운데 N자 생략) …` marker, so the clipboard never holds a
- * character the learner did not see. The host never sends the raw model input to the webview.
- * The button is always in the tab order; styles.css draws it while the row is hovered or holds focus.
+ * Copies the original command (without the `$ ` prompt): the real line breaks and a trailing one, and a literal
+ * ` ⏎ ` in the text untouched. The display mark is only drawn, never converted back. A legacy stored row without an
+ * original copies its displayed text.
+ * The button is always in the tab order; grouped commands keep it drawn when opened.
  * Feedback goes through the shared copy outlet with the answer-copy lifetimes (CGP-DS-R-025).
  */
 function ShellCopy({ command }: { command: string }) {

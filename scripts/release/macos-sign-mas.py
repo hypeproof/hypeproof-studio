@@ -12,6 +12,7 @@ reuses its pure helpers. No ad-hoc, self-signed or Developer ID fallback.
 See docs/dev/macos-mas.md.
 """
 import argparse
+import contextlib
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -19,8 +20,13 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import stat
 import subprocess
 import sys
+import tempfile
+from urllib.parse import unquote
+from xml.etree import ElementTree
+from xml.parsers.expat import ExpatError
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTITLEMENTS = ROOT / "scripts/release/macos-entitlements/mas"
@@ -29,6 +35,11 @@ PACKAGE = "HypeProof-Studio-mas-arm64.pkg"
 RECEIPT = "HypeProof-Studio-mas-arm64.signing.json"
 SCHEMA = "hps-macos-mas-signing/v1"
 SANDBOX = "com.apple.security.app-sandbox"
+# The files the signer itself writes into the app, before the first signature.
+WRITTEN = ("Contents/Info.plist", "Contents/embedded.provisionprofile")
+# What a root-owned install needs so that every user can read the app (Apple 90255): a+r on a file or symlink, a+rx on
+# a directory. Others alone are not enough (studio-mas-build 49960051602: 0604 was refused).
+FILE_BITS, DIRECTORY_BITS = 0o444, 0o555
 
 _spec = importlib.util.spec_from_file_location("macos_sign", Path(__file__).with_name("macos-sign.py"))
 _direct = importlib.util.module_from_spec(_spec)
@@ -101,6 +112,12 @@ def read_profile(args):
 
 
 def check_bundle(app, args):
+    # Containment and readability first: nothing in the app is read or written before this (G1 g189).
+    check_tree(app)
+    for relative in WRITTEN:
+        path = app / relative
+        if path.is_symlink() or path.parent.resolve() != path.parent:
+            raise SigningError(f"a path the signer writes is, or is under, a symlink: {relative}")
     info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     product = json.loads((app / "Contents/Resources/app/product.json").read_text())
     if info.get("CFBundleIdentifier") != BUNDLE_ID or product.get("commit") != args.source_sha:
@@ -128,6 +145,56 @@ def check_bundle(app, args):
     return info
 
 
+def app_paths(app):
+    """The app and every path below it, without following a link; a directory the walk cannot list is a refusal."""
+    def fail(error):
+        raise SigningError(f"cannot list {error.filename}: {error.strerror}")
+
+    paths = [app]
+    for folder, dirs, files in os.walk(app, onerror=fail):
+        dirs.sort()
+        paths += [Path(folder) / name for name in sorted(dirs + files)]
+    return paths
+
+
+def check_tree(app):
+    """Walk the whole app without following a link, and refuse what the package must not hold.
+
+    - A directory the walk cannot list, or a path it cannot stat: either would hide what is below it from every check
+      here (G1 g189), so it is a refusal, never a skip.
+    - A symlink that is absolute or resolves outside the app: once installed it points elsewhere, and reading or
+      writing through it would touch a file outside the app.
+    - A file not every user can read, or a directory not every user can list: the package installs as root, so such
+      a path is unreadable to the user who runs the app, and Apple refuses the package (error 90255, studio-mas-build
+      49939115536 at 0600 and 49960051602 at 0604). mas-prepare.py widens the read bits; the signer only checks,
+      before anything else and again before packaging. check_package then reads the same rule back from the package.
+    """
+    for path in app_paths(app):
+        mode = path.lstat().st_mode
+        if stat.S_ISLNK(mode):
+            target = os.readlink(path)
+            try:
+                inside = (path.parent / target).resolve().is_relative_to(app)
+            except (OSError, RuntimeError):
+                inside = False
+            if os.path.isabs(target) or not inside:
+                raise SigningError(f"symlink leaves the app: {path.relative_to(app.parent)}")
+            continue
+        needed = DIRECTORY_BITS if stat.S_ISDIR(mode) else FILE_BITS
+        if mode & needed != needed:
+            raise SigningError(f"not readable by every user, so root-only once installed (Apple 90255): "
+                               f"{path.relative_to(app.parent)} ({oct(stat.S_IMODE(mode))})")
+
+
+def write_file(path, data, mode=None):
+    """Write in place, never through a link: O_NOFOLLOW refuses a symlink at the path itself."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "wb") as out:
+        if mode is not None:
+            os.fchmod(out.fileno(), mode)
+        out.write(data)
+
+
 def executable(path, app):
     # Bundles and Mach-O executables run as processes and need the sandbox;
     # libraries, frameworks and .node modules load into one and carry none.
@@ -148,31 +215,109 @@ def app_entitlements(args, scratch):
     return path
 
 
+def bundle_executables(app, objects):
+    """Map the main executable of every .app, .xpc and .appex in the package to its bundle.
+
+    codesign stores a bundle's signature in that file, so signing the bundle replaces whatever the file was signed
+    with before (studio-mas-build 49929560182: the app's executable, signed alone with inherit.plist, read back the
+    app's entitlements). So it is never signed alone: its bundle signs it, and it carries the bundle's file. The
+    file is CFBundleExecutable or, without that key, the bundle's own name, which is what codesign uses: the
+    Electron helpers in this app have no CFBundleExecutable.
+
+    Bundles are found by walking the package, not from the Mach-O list, so a bundle whose executable is missing or is
+    a script is still found (G1 g185). Each one's main executable must be a regular file at that exact path (no
+    directory, no symlink on the way) that is itself in the Mach-O list, or the signer refuses before signing.
+    Symlinked bundle directories are not walked; code_objects already refuses one that leaves the app.
+    """
+    listed = set(objects)
+    bundles = [app, *sorted(p for p in app.rglob("*")
+                            if p.suffix in {".app", ".xpc", ".appex"} and not p.is_symlink() and p.is_dir())]
+    owners = {}
+    for bundle in bundles:
+        name = bundle.relative_to(app.parent)
+        try:
+            info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        except (OSError, ExpatError, ValueError):
+            raise SigningError(f"bundle without a readable Contents/Info.plist: {name}") from None
+        file = info.get("CFBundleExecutable", bundle.stem) if isinstance(info, dict) else None
+        if not isinstance(file, str) or file in {"", ".", ".."} or "/" in file:
+            raise SigningError(f"bundle main executable is not a file name ({file!r}): {name}")
+        path = bundle / "Contents/MacOS" / file
+        if path.is_symlink() or not path.is_file() or path.resolve() != path or path not in listed:
+            raise SigningError(f"bundle main executable is not a signable Mach-O: {path.relative_to(app.parent)}")
+        owners[path] = bundle
+    return owners
+
+
 def sign_objects(app, objects, args, scratch):
+    """Sign every object but a bundle's main executable, which its bundle signs (objects come deepest first, so a
+    bundle after its contents). Return the main entitlements file and, per object, the file its signature carries
+    (or None)."""
+    owners = bundle_executables(app, objects)
     main = app_entitlements(args, scratch)
+    policies = {}
     for path in objects:
+        if path in owners:
+            continue
         command = ["codesign", "--force", "--sign", args.identity, "--keychain", args.keychain]
-        if path == app:
-            command += ["--entitlements", main]
-        elif executable(path, app):
-            command += ["--entitlements", ENTITLEMENTS / "inherit.plist"]
+        policies[path] = main if path == app else ENTITLEMENTS / "inherit.plist" if executable(path, app) else None
+        if policies[path] is not None:
+            command += ["--entitlements", policies[path]]
         # Never --deep when signing: every object is listed explicitly.
         run(*command, path)
-    return main
+    for path, bundle in owners.items():
+        policies[path] = policies[bundle]
+    return main, policies
 
 
-def verify(app, objects, args, kind):
+def granted_entitlements(path, name):
+    """The entitlements codesign reads back from a signed object: stdout alone, parsed strictly.
+
+    codesign writes the XML plist to stdout and "Executable=<path>" to stderr; run() would join the two (studio-mas-build
+    49850054332 attempt 3). Empty stdout means no entitlements. Anything else must be exactly one XML plist holding a
+    dict: trailing data, a second document or another format is refused, never sliced away (G1 g182).
+    """
+    result = subprocess.run(["codesign", "--display", "--entitlements", "-", "--xml", str(path)],
+                            capture_output=True, timeout=180, check=False)
+    if result.returncode:
+        raise SigningError(f"codesign --display --entitlements failed ({result.returncode}): {name}")
+    if not result.stdout.strip():
+        return {}
+    try:
+        values = plistlib.loads(result.stdout, fmt=plistlib.FMT_XML)
+    except (ExpatError, ValueError) as error:
+        raise SigningError(f"entitlements read back as something other than one XML plist ({error}): {name}") from None
+    if not isinstance(values, dict):
+        raise SigningError(f"entitlements read back as a plist that is not a dictionary: {name}")
+    return values
+
+
+def plist_bytes(values):
+    return plistlib.dumps(values, fmt=plistlib.FMT_XML, sort_keys=True)
+
+
+def verify(app, objects, args, kind, policies):
     for path in objects:
+        name = path.relative_to(app.parent)
         details = run("codesign", "--display", "--verbose=4", path)
         if (f"TeamIdentifier={args.team_id}" not in details
                 or f"Authority={kind}:" not in details):
-            raise SigningError(f"missing Team ID or {kind} authority: {path.relative_to(app.parent)}")
-        if executable(path, app):
-            granted = run("codesign", "--display", "--entitlements", "-", "--xml", path)
-            start = granted.find("<?xml")
-            values = plistlib.loads(granted[start:].encode()) if start >= 0 else {}
-            if values.get(SANDBOX) is not True:
-                raise SigningError(f"Mach-O without the sandbox entitlement: {path.relative_to(app.parent)}")
+            raise SigningError(f"missing Team ID or {kind} authority: {name}")
+        granted = granted_entitlements(path, name)
+        if executable(path, app) and granted.get(SANDBOX) is not True:
+            raise SigningError(f"Mach-O without the sandbox entitlement: {name}")
+        # Exactly the file its signature carries (its own, or its bundle's for a bundle's main executable): no key
+        # missing, added or changed (G1 g182). Compared as serialized plists, so a type counts too: Python has
+        # True == 1, a plist has <true/> != <integer>1</integer> (G1 g183).
+        policy = policies[path]
+        expected = plistlib.loads(Path(policy).read_bytes()) if policy is not None else {}
+        if plist_bytes(granted) != plist_bytes(expected):
+            missing = sorted(expected.keys() - granted.keys())
+            extra = sorted(granted.keys() - expected.keys())
+            changed = sorted(k for k in expected.keys() & granted.keys()
+                             if plist_bytes({k: expected[k]}) != plist_bytes({k: granted[k]}))
+            raise SigningError(f"entitlements differ from the signing file: {name}: "
+                               f"missing {missing}, extra {extra}, changed {changed}")
     run("codesign", "--verify", "--deep", "--strict", "--all-architectures", app)
 
 
@@ -185,7 +330,96 @@ def package(app, output, args, installer):
     signature = run("pkgutil", "--check-signature", pkg)
     if installer not in signature or f"({args.team_id})" not in signature:
         raise SigningError("package signature does not show the installer identity")
-    return pkg
+    return pkg, check_package(pkg, app)
+
+
+# One row of `lsbom -p mugf`: octal mode (type bits included), numeric uid and gid, and a nonempty path.
+BOM_ROW = re.compile(r"([0-7]+)\t([0-9]+)\t([0-9]+)\t(.+)")
+
+
+def package_boms(expanded):
+    """Exactly one Bom for each component package the expanded package's Distribution installs.
+
+    A glob over "*.pkg/Bom" would skip a component without one, so one nonempty Bom could hide a missing sibling
+    (G1 g197). The Distribution names each component as a pkg-ref whose text is "#<file>"; the component directories
+    present must be exactly those, and each must hold a regular Bom file.
+    """
+    try:
+        root = ElementTree.fromstring((expanded / "Distribution").read_bytes())
+    except (OSError, ElementTree.ParseError) as error:
+        raise SigningError(f"cannot read the package's Distribution: {error}") from None
+    listed = sorted({unquote(ref.text.strip()[1:]) for ref in root.iter("pkg-ref")
+                     if ref.text and ref.text.strip().startswith("#")})
+    if not listed:
+        raise SigningError("the package's Distribution lists no component package")
+    for name in listed:
+        if "/" in name or name in {".", ".."} or not name.endswith(".pkg"):
+            raise SigningError(f"the package's Distribution names an odd component: {name!r}")
+    present = sorted(child.name for child in expanded.iterdir() if child.name.endswith(".pkg"))
+    if present != listed:
+        raise SigningError(f"component packages differ from the Distribution: listed {listed}, present {present}")
+    boms = []
+    for name in listed:
+        bom = expanded / name / "Bom"
+        if bom.is_symlink() or not bom.is_file():
+            raise SigningError(f"component {name} has no Bom")
+        boms.append(bom)
+    return boms
+
+
+def check_package(pkg, app):
+    """Read what the package itself records, and refuse it unless it is the signed app and every user can read it.
+
+    check_tree reads the app; this reads what productbuild wrote, which is what the installer applies and what Apple
+    checks. In studio-mas-build 49960051602 the app passed an o+r check, the package recorded package.json as 0604,
+    and Apple refused it (90255) after the run had signed everything. pkgutil --expand gives each component's Bom
+    (package_boms), and `lsbom -p mugf` lists its mode, uid, gid and path.
+
+    - Rows: each must hold an octal mode, a numeric uid and gid, and a nonempty path; anything else is a refusal. A
+      path listed twice is a refusal ("." aside, which every component lists).
+    - Coverage: the paths must be exactly "." plus every path of the signed app's walk (app_paths), so an empty
+      listing, a missing entry or an extra one is a refusal (G1 g197).
+    - Modes: a file or symlink needs a+r and a directory a+rx. The payload root "." is exempt only at mode exactly 0,
+      as productbuild records it (so does Apple DTS's reference listing in developer forums thread 788895); a "."
+      with any other mode must meet the directory rule.
+    Returns the number of rows checked.
+    """
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="hps-mas-package-") as scratch:
+        expanded = Path(scratch) / "expanded"
+        run("pkgutil", "--expand", pkg, expanded, timeout=900)
+        for bom in package_boms(expanded):
+            for line in run("lsbom", "-p", "mugf", bom).splitlines():
+                row = BOM_ROW.fullmatch(line)
+                if not row:
+                    raise SigningError(f"cannot read a Bom line of {bom.parent.name}: {line[:200]!r}")
+                rows.append((bom.parent.name, row[4], int(row[1], 8)))
+    paths, twice = set(), set()
+    for _, path, _ in rows:
+        if path in paths and path != ".":
+            twice.add(path)
+        paths.add(path)
+    if twice:
+        raise SigningError(f"listed twice in the package Bom: {', '.join(sorted(twice)[:10])}")
+    expected = {"."} | {f"./{path.relative_to(app.parent)}" for path in app_paths(app)}
+    missing, extra = sorted(expected - paths), sorted(paths - expected)
+    if missing or extra:
+        def first(items):
+            return ", ".join(items[:10]) + (f" and {len(items) - 10} more" if len(items) > 10 else "")
+        raise SigningError(f"the package Bom is not the signed app: missing {len(missing)} ({first(missing)}), "
+                           f"extra {len(extra)} ({first(extra)})")
+    unreadable = []
+    for component, path, mode in rows:
+        if path == "." and mode == 0:
+            continue
+        needed = DIRECTORY_BITS if path == "." or stat.S_ISDIR(mode) else FILE_BITS
+        if mode & needed != needed:
+            unreadable.append(f"{component}:{path} ({oct(mode)})")
+    if unreadable:
+        more = f" and {len(unreadable) - 20} more" if len(unreadable) > 20 else ""
+        raise SigningError("package entries not readable by every user, so root-only once installed (Apple 90255): "
+                           + ", ".join(unreadable[:20]) + more)
+    return len(rows)
 
 
 def provenance():
@@ -196,6 +430,24 @@ def provenance():
         raise SigningError("CI receipt requires the Studio repository and actual run identity")
     return {"kind": "github-actions" if ci else "local",
             "run_id": int(run_id) if ci else None, "run_attempt": int(attempt) if ci else None}
+
+
+@contextlib.contextmanager
+def install_umask():
+    """Files created in here (codesign's _CodeSignature, productbuild's input) get a root install's mode: readable.
+
+    The store lane sets umask 077 for its own key files, and the signer inherits it. codesign then writes every
+    _CodeSignature file as 0600 (seen with the real tool on mac2, macOS 27.2.1), which Apple refuses (90255). In
+    studio-mas-build 49948415598 check_tree stopped the package on Electron Framework's CodeResources (0600). The
+    signer owns what it creates, so it does not depend on its caller's umask. No key material is created in here: the
+    keychain comes from the caller, and the signer only adds it to the search list. The caller's umask comes back in
+    a finally, so an error cannot leave 022 behind for the lane's later key handling.
+    """
+    previous = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(previous)
 
 
 def release(args):
@@ -217,17 +469,20 @@ def release(args):
         raise SigningError("immutable signing receipt already exists; use it, do not re-sign")
     if any(evidence.iterdir()):
         raise SigningError("nonempty evidence directory; use a new one")
-    with signing_keychain(args):
+    with install_umask(), signing_keychain(args):
         kind, installer = check_identities(args)
         # Bundle mutations happen before the first signature, never after.
         info["ElectronTeamID"] = args.team_id
         info["LSApplicationCategoryType"] = "public.app-category.education"
-        (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
-        (app / "Contents/embedded.provisionprofile").write_bytes(Path(args.profile).read_bytes())
+        write_file(app / "Contents/Info.plist", plistlib.dumps(info))
+        # Not the umask's mode: the root-owned install must stay readable by every user (Apple 90255).
+        write_file(app / "Contents/embedded.provisionprofile", Path(args.profile).read_bytes(), 0o644)
         objects = code_objects(app)
-        main = sign_objects(app, objects, args, evidence)
-        verify(app, objects, args, kind)
-        pkg = None if args.development else package(app, output, args, installer)
+        main, policies = sign_objects(app, objects, args, evidence)
+        verify(app, objects, args, kind, policies)
+        # codesign writes files too (_CodeSignature); check again what productbuild will package.
+        check_tree(app)
+        pkg, entries = (None, None) if args.development else package(app, output, args, installer)
     receipt = {
         "schema": SCHEMA, "repository": "hypeproof/hypeproof-studio", "platform": "darwin-arm64-mas",
         "mode": "development" if args.development else "app-store",
@@ -243,9 +498,10 @@ def release(args):
                     "expires": profile["ExpirationDate"].replace(tzinfo=timezone.utc).isoformat()},
         "entitlements_sha256": {"app": sha256(main), "inherit": sha256(ENTITLEMENTS / "inherit.plist")},
         "objects": [str(p.relative_to(app)) or "." for p in objects],
+        "signed_by_their_bundle": sorted(str(p.relative_to(app)) for p in bundle_executables(app, objects)),
         "app_tree_sha256": tree_hash(app),
         "verification": {"codesign": True, "sandbox_every_executable": True,
-                         "package_signature": pkg is not None},
+                         "package_signature": pkg is not None, "package_entries_readable": entries},
         "artifact": None if pkg is None else {"name": pkg.name, "sha256": sha256(pkg),
                                               "bytes": pkg.stat().st_size},
     }

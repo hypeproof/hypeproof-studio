@@ -1,4 +1,5 @@
 """Actual bootstrap subprocess controls with a stateful SDK boundary, not Android acceptance."""
+import gzip
 import json
 import importlib.util
 import os
@@ -14,6 +15,16 @@ import unittest
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+RETRY_FIXTURE = FIXTURES / "android-compositing-loss-49941788468.txt"
+# A product failure that finishes after the five losses of RETRY_FIXTURE.
+PRODUCT_FAILURE = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.mobile.ConversationHistoryTest\n"
+                   "INSTRUMENTATION_STATUS: test=draftSurvivesRotation\nINSTRUMENTATION_STATUS_CODE: 1\n"
+                   "INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.mobile.ConversationHistoryTest\n"
+                   "INSTRUMENTATION_STATUS: test=draftSurvivesRotation\n"
+                   "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft changed after rotation\n"
+                   "INSTRUMENTATION_STATUS_CODE: -2\n")
+SCREEN_FIXTURE = FIXTURES / "android-compositing-loss-49941788468-screen.raw.gz"
 MOCK = r'''#!/usr/bin/env python3
 import json,os,pathlib,signal,socket,subprocess,sys,time
 s=pathlib.Path(os.environ['MOCK_STATE']); mode=os.environ['MOCK_MODE']
@@ -88,18 +99,37 @@ elif tool=='adb':
   if mode=='logcat_exits':sys.exit(3)
   while not (s/'verification').exists():time.sleep(.01)
   print('11-26 11:59:02.000 552 572 V WindowManager: stream line during tests',flush=True)
+  if (s/'logcat-extra').exists():print((s/'logcat-extra').read_text(),end='',flush=True)
   while True:time.sleep(.02)
  elif args[:3]==['shell','pm','disable-user']:
   pkg=args[-1]
   if mode=='messaging_absent':print('Exception occurred while executing \'disable-user\':\njava.lang.IllegalArgumentException: Unknown package: '+pkg);sys.exit(255)
   elif mode=='disable_fails':print('Error: java.lang.SecurityException: Shell cannot change component state');sys.exit(1)
   else:print('Package '+pkg+' new state: disabled-user')
+ elif args==['exec-out','screencap'] and (s/'screen.raw').exists():
+  (s/'screencaps').open('a').write('raw\n');sys.stdout.buffer.write((s/'screen.raw').read_bytes());sys.stdout.flush()
  else:print('retained diagnostic fixture')
 '''
 VERIFY = r'''#!/bin/bash
 printf 'started %s\n' "$*" >> "$MOCK_STATE/phases"
 if [ "${1:-}" = build ]; then exit 0; fi
 printf 'started %s\n' "$*" >> "$MOCK_STATE/verification"
+if [ "$MOCK_MODE" = compositing ]; then
+  # Attempt N reads native-ui-N.log; hold-N keeps it running so only the runner can stop it.
+  attempt=$(grep -c 'started device' "$MOCK_STATE/verification")
+  if [ -f "$MOCK_STATE/native-ui-$attempt.log" ]; then
+    log="$(dirname "$0")/../evidence/android/native-ui.log"
+    mkdir -p "$(dirname "$log")"; cp "$MOCK_STATE/native-ui-$attempt.log" "$log"
+    # on-term-N.log: lines the instrumentation wrote after the runner read the log, while it
+    # took its screencap. They reach the log as the runner stops the verifier.
+    if [ -f "$MOCK_STATE/on-term-$attempt.log" ]; then
+      trap 'cat "$MOCK_STATE/on-term-'"$attempt"'.log" >> "$log"; exit 143' TERM
+    fi
+    if [ -f "$MOCK_STATE/hold-$attempt" ]; then sleep 60; fi
+    exit 1
+  fi
+  exit 0
+fi
 if [ "$MOCK_MODE" = verify_failure ] || [ "$MOCK_MODE" = failed_test_hung_diagnostics ]; then exit 23; fi
 if [ -f "$MOCK_STATE/native-ui.log" ]; then
   mkdir -p "$(dirname "$0")/../evidence/android"; cp "$MOCK_STATE/native-ui.log" "$(dirname "$0")/../evidence/android/native-ui.log"
@@ -176,6 +206,8 @@ class AndroidEmulatorBootstrap(unittest.TestCase):
 
     def finish(self, process, timeout=10):
         stdout, stderr = process.communicate(timeout=timeout)
+        self.output = stdout.decode() + stderr.decode()
+        self.stdout = stdout.decode()
         path = self.native / "evidence/android/bootstrap/receipt.json"
         self.assertTrue(path.exists(), (stdout + stderr).decode())
         receipt = json.loads(path.read_text())
@@ -524,10 +556,263 @@ m.stop_owned=fail"""
                          ("not_observed", ["JourneyTest#t"]))
         self.assertNotEqual((self.native / "evidence/android/bootstrap/device-compositing.json").read_text(), "")
 
+    def loss_run(self, attempts, hold=(1,), screen="real"):
+        """Attempt N reads native-ui-N.log (a missing log passes); `hold` attempts never exit alone."""
+        for number, log in attempts.items():
+            (self.state / f"native-ui-{number}.log").write_text(log)
+        for number in hold:
+            (self.state / f"hold-{number}").touch()
+        if screen == "real":
+            (self.state / "screen.raw").write_bytes(gzip.decompress(SCREEN_FIXTURE.read_bytes()))
+        elif screen == "lit":
+            raw = bytearray(gzip.decompress(SCREEN_FIXTURE.read_bytes()))
+            raw[16 + (1200 * 1080 + 540) * 4] = 255  # one white value mid-screen
+            (self.state / "screen.raw").write_bytes(bytes(raw))
+        code, receipt, calls = self.finish(self.start("compositing", test=8), timeout=40)
+        started = (self.state / "verification").read_text().count("started device")
+        screens = len((self.state / "screencaps").read_text().splitlines()) if (self.state / "screencaps").exists() else 0
+        creates = sum(1 for c in calls if c[:3] == ["avdmanager", "create", "avd"])
+        return code, receipt, started, screens, creates
+
+    def test_persistent_loss_stops_early_boots_a_new_emulator_and_reruns_once(self):
+        code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text()})
+        # hold-1 never exits: only the runner's early stop avoids the 8 s timeout.
+        self.assertEqual((code, receipt["state"], started, screens, creates), (0, "passed", 2, 1, 2))
+        retry = receipt["infra_retry"]
+        self.assertEqual((retry["reason"], retry["onset"], retry["streak"], retry["failed_tests"], retry["stopped_running_verifier"]),
+                         ("device_compositing_lost", "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal", 5, 7, True))
+        self.assertEqual(retry["screen"]["state"], "dark")
+        # Decided again on the complete log once the verifier had stopped.
+        self.assertEqual((retry["complete_log"]["loss"]["streak"], retry["complete_log"]["end"]), (5, {"state": "running"}))
+        self.assertEqual(retry["first_attempt"]["verification_exit_code"], -signal.SIGTERM)
+        self.assertIn("::warning title=android infra retry::Device compositing lost from "
+                      "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal (5 failed tests in a row", self.output)
+        # The first attempt's evidence is kept apart; the second attempt writes its own.
+        evidence = self.native / "evidence/android"
+        self.assertEqual((evidence / "infra-retry-1/native-ui.log").read_text(), RETRY_FIXTURE.read_text())
+        self.assertFalse((evidence / "native-ui.log").exists())
+        for name in ("verification.log", "logcat-stream.txt", "avd-create.log", "emulator.log", "readiness-0.json"):
+            self.assertTrue((evidence / "infra-retry-1/bootstrap" / name).is_file(), name)
+            self.assertTrue((evidence / "bootstrap" / name).is_file(), name)
+        self.assertTrue((evidence / "bootstrap/adb-server.log").is_file())
+        self.assertNotEqual(receipt["emulator_pid"], retry["first_attempt"]["emulator_pid"])
+
+    def test_second_loss_fails_the_run_with_its_classification(self):
+        log = RETRY_FIXTURE.read_text()
+        code, receipt, started, screens, creates = self.loss_run({1: log, 2: log})
+        self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 2, 1, 2))
+        self.assertEqual(receipt["infra_retry"]["first_attempt"]["evidence"], "evidence/android/infra-retry-1")
+        self.assertEqual((receipt["device_compositing"]["state"], receipt["device_compositing"]["same_cause_tests"]), ("observed", 7))
+        self.assertFalse((self.native / "evidence/android/infra-retry-2").exists())
+
+    def test_a_failure_written_while_the_screen_is_read_is_not_retried(self):
+        # The watch decides on the log, then takes a screencap of up to 10 s. A product failure
+        # or a crash written in that time is in the complete log only (review g194).
+        for name, late in [("product failure", PRODUCT_FAILURE),
+                           ("crash", "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n")]:
+            with self.subTest(late=name):
+                if name != "product failure":
+                    self.tearDown(); self.setUp()
+                (self.state / "on-term-1.log").write_text(late)
+                code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text()})
+                self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 1, 1, 1))
+                self.assertNotIn("infra_retry", receipt)
+                self.assertNotIn("android infra retry", self.output)
+                check = receipt["compositing_retry_check"]
+                self.assertEqual((check["stopped_running_verifier"], check["declined"], check["complete_log"]["loss"]),
+                                 (True, "the complete attempt-1 log does not meet the retry rule", None))
+                # The runner stopped the verifier; the tests it ran failed.
+                self.assertEqual(receipt["verification_exit_code"], 1)
+                self.assertTrue((self.native / "evidence/android/native-ui.log").read_text().endswith(late))
+        self.assertEqual(check["complete_log"]["end"], {"state": "abnormal", "reason": "process_crashed"})
+
+    def test_a_product_failure_written_late_is_classified_as_another_cause(self):
+        (self.state / "on-term-1.log").write_text(PRODUCT_FAILURE)
+        code, receipt, _, _, _ = self.loss_run({1: RETRY_FIXTURE.read_text()})
+        self.assertEqual(code, 1)
+        self.assertEqual(receipt["device_compositing"]["other_failed_tests"], ["ConversationHistoryTest#draftSurvivesRotation"])
+
+    def test_a_crash_after_five_losses_is_not_retried(self):
+        crash = "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n"
+        code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text() + crash}, hold=())
+        # The verifier exits by itself; the rule fails on the crash, so not even a screencap is taken.
+        self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 1, 0, 1))
+        self.assertNotIn("infra_retry", receipt)
+        self.assertNotIn("compositing_retry_check", receipt)
+        self.assertEqual(receipt["verification_exit_code"], 1)
+
+    def test_partial_loss_is_not_retried(self):
+        other = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=draft\n"
+                 "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft changed\nINSTRUMENTATION_STATUS_CODE: -2\n")
+        code, receipt, started, screens, creates = self.loss_run({1: other + RETRY_FIXTURE.read_text()}, hold=())
+        self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 1, 0, 1))
+        self.assertNotIn("infra_retry", receipt)
+        self.assertEqual(receipt["device_compositing"]["other_failed_tests"], ["JourneyTest#draft"])
+
+    def test_fewer_than_five_losses_in_a_row_are_not_retried(self):
+        lines = RETRY_FIXTURE.read_text().splitlines()
+        ends = [i for i, line in enumerate(lines) if line.startswith("INSTRUMENTATION_STATUS_CODE: ") and not line.endswith(": 1")]
+        code, receipt, started, screens, creates = self.loss_run({1: "\n".join(lines[:ends[8] + 1]) + "\n"}, hold=())
+        self.assertEqual((code, started, screens, creates), (1, 1, 0, 1))
+        self.assertNotIn("infra_retry", receipt)
+
+    def test_lit_screen_is_not_retried(self):
+        code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text()}, hold=(), screen="lit")
+        self.assertEqual((code, receipt["state"], started, screens, creates), (1, "native_verification_failed", 1, 1, 1))
+        self.assertNotIn("infra_retry", receipt)
+        self.assertEqual(receipt["compositing_retry_check"]["screen"]["state"], "lit")
+
+    def test_unreadable_screen_is_not_retried(self):
+        code, receipt, started, screens, creates = self.loss_run({1: RETRY_FIXTURE.read_text()}, hold=(), screen=None)
+        self.assertEqual((code, started, creates), (1, 1, 1))
+        self.assertEqual(receipt["compositing_retry_check"]["screen"]["state"], "unreadable")
+        self.assertNotIn("infra_retry", receipt)
+
+    def summary(self):
+        lines = self.output.splitlines()
+        start = [i for i, line in enumerate(lines) if line.startswith("Android failure summary")]
+        return lines[start[0]:] if start else []
+
+    def test_failure_summary_names_the_failed_tests_in_the_job_log(self):
+        shutil.copyfile(FIXTURES / "android-compositing-loss-45814588860.txt", self.state / "native-ui.log")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.summary(), [
+            "Android failure summary (the job log survives a rerun; the artifact does not)",
+            "  reason native_verification_failed exit 1",
+            "  compositing observed from QuestionJourneyTest#guestDictationAndBackgroundPreserveWordsWithoutAnAccountOrSend same cause 2 of 2",
+            "  tests 4 finished 2 failed",
+            "  failed QuestionJourneyTest#guestDictationAndBackgroundPreserveWordsWithoutAnAccountOrSend UiSync$DeviceFocusLost",
+            "  failed QuestionJourneyTest#deniedLoginAndCorruptGuestFileRemainLocalAndIntact UiSync$DeviceFocusLost"])
+        self.assertNotIn("failure_summary_error", receipt)
+
+    def test_failure_summary_lists_five_failures_then_counts_the_rest(self):
+        shutil.copyfile(RETRY_FIXTURE, self.state / "native-ui.log")
+        code, _, _ = self.finish(self.start("verify_ui_failure"))
+        summary = self.summary()
+        self.assertEqual(code, 1)
+        self.assertIn("  tests 10 finished 7 failed", summary)
+        self.assertEqual(sum(line.startswith("  failed ") for line in summary), 5)
+        self.assertEqual(summary[-1], "  and 2 more in native-ui.log")
+
+    def test_failure_summary_of_another_cause_and_of_a_run_without_tests(self):
+        (self.state / "native-ui.log").write_text("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\n"
+                                                  "INSTRUMENTATION_STATUS: test=t\nINSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft\n"
+                                                  "INSTRUMENTATION_STATUS_CODE: -2\n")
+        self.finish(self.start("verify_ui_failure"))
+        summary = self.summary()
+        self.assertIn("  compositing not_observed same cause 0 of 1", summary)
+        self.assertEqual(summary[-1], "  failed JourneyTest#t AssertionError")
+        self.tearDown(); self.setUp()
+        code, receipt, _ = self.finish(self.start("boot_timeout", boot=.3))
+        reason, tests = self.summary()[1:]
+        self.assertEqual((code, tests), (124, "  tests none finished (no instrumentation log)"))
+        # Which deadline expires first (boot or an adb command) varies with timing; the
+        # summary prints whichever reason the receipt recorded.
+        self.assertIn(receipt["reason"].split(":")[0], ("boot_or_focus_timeout", "command_timeout"))
+        # The summary keeps names and paths and drops spaces ("command_timeout: /tmp/..").
+        self.assertEqual(reason, "  reason " + receipt["reason"].replace(" ", "") + " exit 124")
+
+    def test_device_text_cannot_start_a_workflow_command_in_the_summary(self):
+        (self.state / "native-ui.log").write_text("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\n"
+                                                  "INSTRUMENTATION_STATUS: test=t\n::error::x\n"
+                                                  "INSTRUMENTATION_STATUS: stack=::warning title=x::y: boom %0A\n"
+                                                  "INSTRUMENTATION_STATUS_CODE: -2\n")
+        self.finish(self.start("verify_ui_failure"))
+        self.assertFalse([line for line in self.summary() if "::" in line or "%" in line])
+
+    def test_failure_summary_says_why_a_considered_retry_was_not_taken(self):
+        self.loss_run({1: RETRY_FIXTURE.read_text()}, hold=(), screen="lit")
+        self.assertIn("  compositing retry not taken: screen lit", self.summary())
+        self.tearDown(); self.setUp()
+        (self.state / "on-term-1.log").write_text(PRODUCT_FAILURE)
+        self.loss_run({1: RETRY_FIXTURE.read_text()})
+        self.assertIn("  compositing retry not taken: the complete log does not meet the rule", self.summary())
+
+    def test_passing_run_prints_no_failure_summary(self):
+        code, _, _ = self.finish(self.start("unstable"))
+        self.assertEqual((code, self.summary()), (0, []))
+
+    def runner(self):
+        spec = importlib.util.spec_from_file_location("summary_runner", self.native / "scripts/android-emulator.py")
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        (self.native / "evidence/android").mkdir(parents=True, exist_ok=True)
+        return module, self.native / "evidence/android/native-ui.log"
+
+    @staticmethod
+    def failed(test, stack):
+        return ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=" + test + "\n"
+                "INSTRUMENTATION_STATUS: stack=" + stack + "\nINSTRUMENTATION_STATUS_CODE: -2\n")
+
+    def test_a_large_log_of_short_stack_lines_is_summarised_within_the_budget(self):
+        runner, log = self.runner()
+        # 8 MB of 8-byte stack lines in one test: joined by repeated string concatenation,
+        # this took quadratic time. The early test sits before the last 8 MiB and is not read.
+        log.write_text(self.failed("early", "java.lang.IllegalStateException: x") + "noise\n" * 200_000
+                       + self.failed("huge", "java.lang.AssertionError: y\n" + "\tat a.b\n" * 1_000_000)
+                       + self.failed("last", "java.lang.AssertionError: z"))
+        self.assertGreater(log.stat().st_size, runner.SUMMARY_BYTES)
+        started = time.monotonic()
+        lines = runner.failure_summary({"reason": "native_verification_failed"}, 1)
+        self.assertLess(time.monotonic() - started, runner.SUMMARY_SECONDS)
+        self.assertEqual(lines[2:], ["  tests 2 finished 2 failed in the log's last 8 MiB",
+                                     "  failed JourneyTest#huge AssertionError",
+                                     "  failed JourneyTest#last AssertionError"])
+
+    def test_a_summary_past_its_budget_stops_and_says_so(self):
+        runner, log = self.runner()
+        shutil.copyfile(RETRY_FIXTURE, log)
+        # The deadline and the check after reading pass; the parser's own check stops it.
+        clock = iter([0.0, 0.0] + [runner.SUMMARY_SECONDS] * 50).__next__
+        with self.assertRaises(runner.SummaryBudget):
+            runner.failure_summary({"reason": "native_verification_failed"}, 1, clock=clock)
+        shutil.copyfile(RETRY_FIXTURE, self.state / "native-ui.log")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure", injection="m.SUMMARY_SECONDS = 0"))
+        self.assertEqual((code, receipt["exit_code"], receipt["state"]), (1, 1, "native_verification_failed"))
+        self.assertEqual(self.summary(), [runner.SUMMARY_TITLE, "  summary skipped: budget"])
+
+    def test_a_summary_that_raises_after_the_receipt_is_written_changes_nothing(self):
+        (self.state / "native-ui.log").write_text(self.failed("t", "java.lang.AssertionError: draft"))
+        seen = self.state / "receipt-seen-by-summary.json"
+        injection = ("import pathlib\n"
+                     "def boom(receipt, code, **kwargs):\n"
+                     "    pathlib.Path(" + repr(str(seen)) + ").write_text((m.NATIVE / 'evidence/android/bootstrap/receipt.json').read_text())\n"
+                     "    raise RuntimeError('boom')\n"
+                     "m.failure_summary = boom")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure", injection=injection))
+        self.assertEqual((code, receipt["exit_code"], receipt["state"]), (1, 1, "native_verification_failed"))
+        # The receipt was on disk, with its exit code, before the summary began.
+        self.assertEqual(json.loads(seen.read_text()), receipt)
+        self.assertEqual(self.summary()[1:], ["  summary skipped: RuntimeError"])
+
     def test_passing_run_writes_no_classification(self):
         code, receipt, _ = self.finish(self.start("unstable"))
         self.assertEqual(code, 0)
         self.assertNotIn("device_compositing", receipt)
+        self.assertNotIn("tap_retries", receipt)
+        self.assertNotIn("::warning", self.stdout)
+
+    TAP_RETRY_LOGCAT = ("12-16 14:10:22.582  2881  2881 W StudioTapRetry: history-menu-tap-retry gap_ms=532 long_press_timeout_ms=400\n"
+                        "12-16 14:10:23.000  2881  2881 W StudioTapRetry: x::error::forged%0Aline\n"
+                        "12-16 14:10:23.100  2881  2881 W OtherTag: history-menu-tap-retry gap_ms=1 long_press_timeout_ms=400\n")
+    TAP_RETRIES = ["history-menu-tap-retry gap_ms=532 long_press_timeout_ms=400", "xerrorforged0Aline"]
+
+    def test_a_tap_retry_in_a_passing_run_is_a_job_log_warning_and_the_run_still_passes(self):
+        (self.state / "logcat-extra").write_text(self.TAP_RETRY_LOGCAT)
+        code, receipt, _ = self.finish(self.start("unstable"))
+        self.assertEqual((code, receipt["state"]), (0, "passed"))
+        self.assertEqual(receipt["tap_retries"], self.TAP_RETRIES)
+        warnings = [line for line in self.stdout.splitlines() if line.startswith("::")]
+        self.assertEqual(warnings, ["::warning title=android tap retry::" + line for line in self.TAP_RETRIES])
+
+    def test_a_tap_retry_in_a_failing_run_is_reported_and_the_run_still_fails(self):
+        (self.state / "logcat-extra").write_text(self.TAP_RETRY_LOGCAT)
+        (self.state / "native-ui.log").write_text("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.ConversationHistoryTest\n"
+                                                  "INSTRUMENTATION_STATUS: test=t\nINSTRUMENTATION_STATUS: stack=java.lang.AssertionError: menu\n"
+                                                  "INSTRUMENTATION_STATUS_CODE: -2\n")
+        code, receipt, _ = self.finish(self.start("verify_ui_failure"))
+        self.assertEqual((code, receipt["state"]), (1, "native_verification_failed"))
+        self.assertEqual(receipt["tap_retries"], self.TAP_RETRIES)
 
     def test_already_exited_leader_does_not_skip_group_cleanup(self):
         code, receipt, _ = self.finish(self.start("leader_already_exited"))

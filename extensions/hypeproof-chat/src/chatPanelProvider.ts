@@ -1,10 +1,11 @@
+import { performance } from "node:perf_hooks";
 import { sharedTexts, type MobileScope } from "./mobileConversation";
 import type { AccountSession } from './accountSession';
 import { ConversationServerCards } from './accountCards';
 import { readReflection, reflectionFailure, REFLECTION_BINDING_KEY, type ReflectionBinding, type ReflectionSnapshot } from './personalReflection';
 import {BrowserApprovalRequest} from "./browserApprovalPrompt";
 import {browserOpenUrl, BLANK_BROWSER_URL} from "./browserControlHelpers";
-import {CommandApprovalRequest, commandApprovalPurposeFor} from "./commandApprovalPrompt";
+import {CommandApprovalRequest, commandApprovalPurposeFor, commandApprovalReasonFor} from "./commandApprovalPrompt";
 import { AnnotationLeaveRequest } from './annotationLeavePrompt';
 import { fileMentionsAllowed, listMentionFiles } from "./workspaceFileMentions";
 import { currentClassWindow } from "./classWindow";
@@ -26,8 +27,10 @@ import { runWorkTakeaway } from "./workTakeawayHost";
 import { runShowWhatIMade } from "./showWhatIMadeHost";
 import { captureShowPage } from "./showWhatIMade";
 import { runWorkExport } from "./workExportHost";
+import { PageFileSaver } from "./pageFileHost";
 import { heldSecretValues } from "./workExport";
 import { runTendencies } from "./tendenciesClient";
+import { MemoryClient } from "./memoryClient";
 import { DATA_DELETION_COPY,dataDeletionOffered, readDeletionRequest, sendDeletionRequest } from "./dataDeletionRequest";
 import { ACCOUNT_SECRET_KEY } from "./accountSession";
 import { CREDENTIAL_KEY as CLASSROOM_OPS_CREDENTIAL_KEY } from "./classroomOpsHost";
@@ -66,7 +69,7 @@ import { decideBrowserOpen } from './browserOpenDecision';
 import { CHALK_EXTENSION_ID, ChalkContractHost, NO_LOCAL_RUNTIME_MESSAGE, connectionFor, contractModels, needsChalkPrompt, syncInstructorSession, type ContractOps, type ContractView, type LocalRunner, type RunTurnInput, type TurnEvent } from './chalkContract';
 import { CHALK_INSTRUCTOR_TAB_COMMAND, chalkInstructorTabField } from "./chalkInstructorTab";
 import { FREE_DAILY_CAP_NOTICE, PENDING_PURCHASE_KEY, freeDailyCapReached, freeProxyEnding, freeRefillPending, passSpentNotice, trialEndNotice, trialEnding } from "./passPurchase";
-import { endCardAdvertised, notifyOptinOffered } from "./trialEndCard";
+import { allowanceEndCardView, endCardAdvertised, notifyOptinOffered } from "./trialEndCard";
 import { openPersonalContinuation } from "./personalContinuationHost";
 import { masDistribution, masRefusal } from "./distribution";
 import { NOTIFY_OPTIN_ERRORS, notifySubmitted, plausibleEmail, setNotifySubmitted, submitNotifyOptin, withdrawNotifyOptin } from "./notifyOptin";
@@ -140,12 +143,15 @@ import { TaskActivityTurns, type TaskActivityEvent } from "./taskActivityHost";
 import {createHash} from 'node:crypto';
 import { TaskWorkspaceStore, TaskWorkspaceStoreError } from './taskWorkspaceStore';
 import { TEMPORARY_TASK_NO_IMAGES, TEMPORARY_TASK_NO_WRITE, TEMPORARY_TASK_UNAVAILABLE, temporaryTaskProfile } from './temporaryTask';
+import { CLEAR_CHAT_QUESTION, clearChatDetail } from "./clearChatWords";
 import { STORE_RUN_NEEDS_SERVICE } from './skillStore';
+import { DIFFERENT_QUESTION_REQUEST } from './questionConversation';
 const STORE_RUN_TASKS_KEY = 'hps.store.runTasks.v1';
 import { parseTaskAppearanceRequest } from './taskAppearance';
 import type { TaskWorkspaceExpected } from './taskWorkspaceContract';
 import { APPROVAL_PLACEHOLDER, approvalChoices, approvalMessage, approveArtifact } from "./artifactApproval.ts";
-import {NativeObservationRecorder} from './nativeObservationRecorder';
+import {NativeObservationRecorder, OBSERVATION_TEXT_LIMIT, withoutCutMarks} from './nativeObservationRecorder';
+import {FILE_COPY_LIMIT_BYTES, artifactText, capturedRecord, omissionText, omittedRecord} from './observationFileRecord';
 import {OBSERVATION_FORMATS, validateFindings, validateObservation, asCapabilityModel, type ObservationBatch} from './nativeObservationContract';
 import {acceptSubmit, learningEventRequest, learningState, type CompletionItem} from './learningStateHelpers';
 import {FlowSession, flowErrorCode, flowLessonOf, flowNotice, learningTaskIdOf, runTaskFlowOn, runsTaskFlow, screenFlow, taskRecordIdOf, type FlowLesson, type FlowOutcome, type FlowSignal, type ShownFlow} from './taskFlowHelpers';
@@ -154,6 +160,11 @@ import { TOKEN_KEY, resolveWorkspaceRoot, leaveRehearsalAfterReport, leaveRehear
 import { rehearsalSeatActiveFor, rehearsalInsideFor, rehearsalStucksAt, checklistForReport, rehearsalRouteFor } from "./rehearsalSeat";
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
+// #4934 — the picked seat and the open verdict (pure; no secret).
+import { type SeatAccountStatus } from "./instructorAccountIssuer";
+import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { returnHeld } from "./rehearsalSeat";
+import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
 import { helpLinesEnabled, moderationBlockOf, ModerationBlockError, safetyNoticeView } from "./safetyNotice.ts";
 import { TOKEN_MISSING_FRIENDLY, buildProxyHeaders, lessonBindingHeader, paidPassEndNotice, type ProfileFailure } from "./proxyClientHelpers";
@@ -161,9 +172,13 @@ import { resolveSdkBinaryForHost, runSdkCoach, SdkGatewayAuthError, SdkUnavailab
 import { fetchSdkSeed } from "./sdkSeedFetch";
 import { sdkSeedOfferDecision, sdkSeedOnDemandEnabled, sdkSeedPlatformKey, sdkSeedUrls } from "./sdkSeedHelpers";
 import { SDK_BINARY_MANIFEST } from "./sdkBinaryManifest";
-import { SdkRequiredError, sdkUnavailableOutcome, profileRequiresSdk } from "./sdkRequiredHelpers";
+import { SdkRequiredError, sdkSeedFailureNotice, sdkUnavailableOutcome, profileRequiresSdk } from "./sdkRequiredHelpers";
+
+/** A download the user accepted that did not install; `shared` when this turn only waited on another turn's download. */
+// `closed`: the download question ended with no answer (its window or the app closed), nothing was downloaded.
+type SdkSeedFailure = { stage: string; shared: boolean; closed?: boolean };
 import { StudioDoctorHost } from "./studioDoctorHost";
-import { doctorAttachment, type DoctorNotice } from "./studioDoctor";
+import { doctorAttachment, DOCTOR_CLASS_SDK_TEXT, type DoctorNotice } from "./studioDoctor";
 import { ProblemTracker, problemDiagnostic, postAutoReport, problemDetailRows, problemOs, parseProblemAnswer, problemReportBody, problemReportUiState, type FailureFacts, type ProblemReportEntry, type ProblemDiagnostic, type ProblemFormReason, type ProblemReportAnswer } from "./problemReport";
 import { AUTO_PROBLEM_REPORT_KEY, autoProblemReportEnabled, setProblemSink } from "./problemReportHost";
 import { LogLineBuffer, WEBVIEW_ERRORS_KEY, rememberWebviewError, validWebviewErrors, webviewErrorRecord } from "./reportLogs";
@@ -202,6 +217,8 @@ import { EvidenceSession } from "./evidenceSession";
 import { MemorySession } from "./memorySession";
 import { SkillSession, completeSkillRequest, type SkillCompletion } from "./skillSession";
 import { answerPromptSources, answerProposal, answerSources, applyWikiProposal, archiveNotes, brainIntent, brainIntro, brainName, brainSummary, coachContext, defaultIngestSession, firstCoachTurn, ingestReport, initWiki, josa, jsonFromText, loadState, newState, productTitle, proposalPreview, readNotes, renderWikiPages, ro, saveState, sessionCount, sessionFocus, sessionHash, sessionLabel, turnsFromEvents, wikiDir, wikiPrompt, writeFiles, writeWiki, type BrainIntent, type LearningWikiPlan, type WikiProposal, type WikiState } from "./learningWiki";
+import { extractRenderableHtml, isPagePiece } from "./renderableHtml";
+import { PIECE_ASK, type PageAsk } from "./pageAsk";
 import { applyDeckProposal, applySlideText, deckPrompt, deckReport, deckRepairPrompt, refusedSlides, renderDeck, slideTextItems, type DeckProposal, type DeckRun, type DeckTemplate } from "./deckGenerator";
 import { applySlidePatch, checkSlidePatch, slideChips, slideSuggestionPrompt } from "./slideSuggestion";
 import { slideStudioProposal, slideStudioView } from "./slideStudio";
@@ -292,6 +309,7 @@ import {
   asSubject,
   browserApprovalTitle,
   coachDegradedNotice,
+  degradedLineId,
   pageAttachedNotice,
   profileNotReadyNotice,
 } from "./coachIdentity.ts";
@@ -311,13 +329,14 @@ import { ArtifactProvenanceRecorder, noteHostWrite, setHostWriteSink, type HostW
 import { previewReviewBar, type TurnReviewView } from "./turnReviewView";
 import type { PreviewReviewAction } from "./previewProvider";
 import { capturePageResult, pageResultState } from "./pageCardPresentation";
-import { buildPageCard, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, type PageCardMessage } from "./pageCardHost";
+import { buildPageCard, cardPage, handlePageCardAction, PageCardRegistry, readPageInFolder, recheckFileInFolder, recordedRoot, resolvePageInFolder, SAVED_PAGE_CARDS_KEY, savedPageCards, withoutSavedPageCards, withSavedPageCard, type PageCardMessage, type PageCardPlace } from "./pageCardHost";
 import { DECK_PDF_COPY, exportDeckPdf, type CdpSend } from "./deckPdf";
 import { PAGE_PDF_COPY, exportPagePdf, pdfNameFor } from "./pagePdf";
 import type { StudentGoalView } from "./studentGoal";
 import { CdpSession, type CdpTab } from "./cdpSession";
 import { BrowserDownloadWatcher } from "./browserDownloadWatcher";
 import { DOWNLOAD_ACTION_COPY, downloadPolicy, resolveDownloadedFile, type DownloadNotice } from "./browserDownloads";
+import { cohortOfProfile, SAFE_PARTITION, sessionForCohort } from "./safeSessionPolicy";
 import { LiveServer } from "./liveServer";
 import { PreviewSurfaceRequests } from "./previewSurfaceRequests";
 import { recoverLearnerPreview, isLoopbackPreview, previewPagePath, previewPageUrl, type ArtifactState, type PreviewTabsState } from "./previewRecovery";
@@ -326,6 +345,7 @@ import { learnerToolLine, UNKNOWN_TOOL_LINE } from "./toolLineLabel";
 import { WriteApprovalRequest } from "./writeApprovalPrompt";
 import { isWriteToolName, writePathLine, writePathEntries, writeScopeKeys, writeTargetsFromPayload, type WritePathEntry } from "./writeApprovalPaths";
 import { asWriteEdit, existingFingerprint, readExistingText, writeChangeComparison, writeChangeView } from "./writeApprovalChange";
+import { pageErrorAsk, type PageError } from "./pageError";
 import { measurePreview, probePreviewPage, runPreviewRecoveryAction, type PreviewSignals } from "./previewFailure";
 import { BrowserControl, type BrowserToolCall, type CrBrowserOptions } from "./browserControl";
 import { BROWSER_SETTINGS_LOCK_KEY, browserSettingsLockFrom, browserSettingsLockOf, browserSettingsReverts, browserSettingsWritable, BROWSER_SETTINGS_REWRITE_MS, LinkOpenLimiter, linkHostDisplay, type LinkSource, learnerLinkPolicy, linkSeatKey, resolveBrowserSafety, routeExternalLink, SAVED_LINK_SAFETY_KEY, savedLinkSafetyFor, savedLinkSafetyFrom, savedLinkSafetyStale, type ExternalLinkRoute } from "./browserSafetyHelpers";
@@ -424,6 +444,8 @@ import {
 import { buildChatPanelCsp } from "./cspBuilder";
 import { toolActivityMode, workPhrase, WorkLine, THINKING_PHRASE, NEXT_STEP_PHRASE, PREVIEW_PHRASE } from "./toolActivity";
 import { StepLines } from "./longStepHint";
+import { DOWNLOAD_PENDING_KEY, DOWNLOAD_UNFINISHED_TEXT, countSecurityQuestions, firstReplyQuestionEvents, recordSecurityQuestion, saveQuestionCount } from "./downloadQuestion";
+import { STUDIO_FOLDERS_KEY, studioFolderRecordOf } from "./studioFolderTrust";
 import {
   SessionSpool,
   spoolIdentityFromToken,
@@ -637,6 +659,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private attemptWrite?: Promise<void>;
   private nativeObservation: NativeObservationRecorder | null = null;
   private nativeHistoryScope: string | null = null;
+  private readingTask?: { store: TaskWorkspaceStore; ownerTaskId: string; id: string };
   private taskWorkspace?: { activityId: string; store: TaskWorkspaceStore; ready?: Promise<void> };
   /** Failed turns are not in durable history yet; keep only bounded, task-bound retry metadata. */
   private turnRequests = new Map<string, { scope: string; message: ChatMessage }>();
@@ -706,12 +729,17 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private mobileTurn?: { id: string; failed: boolean };
   private reflectionAccounts?: AccountSession;
+  private accountMemory?: MemoryClient;
   private reflectionRefreshing = false;
   private reflectionRefresh?: Promise<void>;
   private reflectionWrites: Promise<void> = Promise.resolve();
   private reflectionMaking = false;
   isPersonalReflection(): boolean { return !!this.reflectionBinding(); }
-  setReflectionAccount(accounts: AccountSession | undefined): void { this.reflectionAccounts = accounts; }
+  setReflectionAccount(accounts: AccountSession | undefined): void {
+    if (this.reflectionAccounts === accounts) return;
+    this.reflectionAccounts = accounts;
+    void this.accountMemory?.accountChanged(message => this.post(message));
+  }
   private serverCardHost?: { accounts: AccountSession; cards: ConversationServerCards };
   /** Studio's own question as its next message in a conversation; saved in the conversation it was shown in. */
   private serverCards(): ConversationServerCards | undefined {
@@ -791,7 +819,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     });
     // An app exit between saving the outbox and dispatch must leave recoverable input.
     const pending=this.reflectionBinding()?.pending;
-    if(stillHere()&&pending&&!this.hasActiveStream()){
+    // #5030 — a held 다시 받기 request is not the person's words: it never fills the input (다시 받기 sends it again).
+    if(stillHere()&&pending&&pending.text!==DIFFERENT_QUESTION_REQUEST&&!this.hasActiveStream()){
       const draft=store.getDraft(b.task);
       if(!draft.text.trim()){
         await store.saveDraft(b.task,{...draft,text:pending.text});
@@ -929,15 +958,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if(value.state.turn?.status==='failed')void vscode.window.showWarningMessage('보낸 이야기는 저장됐지만 답변을 받지 못했어요. 자동으로 다시 요청하지 않았어요.');
     } catch(error) {
       if(!controller.signal.aborted&&stillHere()&&await accounts.conversationSession()===b.session&&stillHere()){
-        if(!terminal){
-          await this.post({type:'streamError',streamId,error:reflectionFailure(error)});terminal=true;
-        } else {
-          void vscode.window.showWarningMessage('답변은 계정에 저장됐지만 이 기기에 기록하지 못했어요. 입력은 보관하고 대화를 다시 확인할게요.');
-        }
+        const failedTurn=!terminal;
+        if(terminal)void vscode.window.showWarningMessage('답변은 계정에 저장됐지만 이 기기에 기록하지 못했어요. 입력은 보관하고 대화를 다시 확인할게요.');
         if(['reflection_changed','reflection_busy','invalid_reflection_turn'].includes((error as {code?:string})?.code??''))await this.saveReflectionBinding(b,current=>
           current.session===b.session&&current.pending?.id===id?{...current,pending:undefined}:current);
         if(streamStarted)try { await this.applyReflectionSnapshot(b,readReflection(await accounts.reflectionRequest(b.session))); } catch { /* Preserve pending input and local history. */ }
-        if(stillHere()&&!store?.getHistory(b.task).some(m=>m.id===id))await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:reflectionFailure(error)});
+        if(failedTurn){
+          // #5030 — a failed turn ends in the error banner, whose 다시 보내기 sends this same text again
+          // (retryMessage resend). The unsent line stays on screen after the refreshed history, so nothing is
+          // refused and nothing is put back into the input; the banner is posted last so the history does not clear it.
+          const history=store?.getHistory(b.task)??[];
+          if(stillHere()&&!history.some(m=>m.id===id))await this.post({type:'history',messages:[...history,{id,role:'user',content:msg.text,createdAt:Date.now()}]});
+          if(stillHere()){await this.post({type:'streamError',streamId,error:reflectionFailure(error)});terminal=true;}
+        } else if(stillHere()&&!store?.getHistory(b.task).some(m=>m.id===id))await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:reflectionFailure(error)});
       }
     } finally {this.activeStreams.delete(streamId);this.reflectionStreams.delete(streamId);if(streamStarted&&!terminal&&!controller.signal.aborted)await this.post({type:'streamStopped',streamId});}
     return true;
@@ -1107,6 +1140,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       } catch { return false; }
     };
     try {
+      // Reading does not select a new execution scope. In particular, do not freeze/flush
+      // the running composer, reset its approvals, or let appendHistory follow the reader.
+      if (msg.type === 'taskSelect' && (this.pendingSends > 0 || this.activeStreams.size > 0)
+        && !this.connectionChanging && !this.clearingHistory) {
+        if (!before.tasks.some(task => task.id === msg.id)) throw new Error('이 작업을 찾을 수 없습니다. 작업 목록을 다시 확인해 주세요.');
+        const task = store.getTask(msg.id);
+        if (!task) throw new Error('작업 기록을 읽지 못했습니다. 다시 선택해 주세요.');
+        this.readingTask = msg.id === msg.taskId ? undefined : { store, ownerTaskId: msg.taskId, id: msg.id };
+        await this.post({ type: 'taskReadOnly', scope: store.scope, ownerTaskId: msg.taskId,
+          task: this.readingTask ? { id: task.id, title: task.title, messages: task.messages, draft: task.draft } : null });
+        return;
+      }
       if (msg.type === 'taskOpenSource') {
         if (!knownSource(msg.url)) throw new Error('이 작업에서 확인한 출처를 선택해 주세요.');
         if (msg.requestId !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(msg.requestId)) throw new Error('출처 요청을 확인할 수 없습니다. 다시 선택해 주세요.');
@@ -1205,7 +1250,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           else if (msg.type === 'taskMove') { moved = await this.moveTask(store, msg.id, msg.destination, expected); void this.purgeTaskMemoryQuarantine(msg.id); }
           // The store drops the task file entry first (the commit point), then its versions and verdicts;
           // the open task going opens the most recently changed one, or an empty 새 작업 if none is left.
-          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); }
+          else if (msg.type === 'taskDelete') { await store.releaseTask(msg.id, expected); deleted = true; void this.purgeTaskMemoryQuarantine(msg.id); await this.forgetPageCards?.(msg.id); }
+          this.readingTask = undefined;
           this.orchestratorState = undefined;
           // CGP-AGENT-R-004 — "이번 작업 동안" ends with the task.
           if (leaving) this.endTaskCommandAllows();
@@ -1289,7 +1335,44 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // REQ-M46 — the user declined the seed download this session (asked once,
   // not every turn), and the one download in flight.
   private sdkSeedDeclined = false;
-  private sdkSeedInFlight: Promise<void> | null = null;
+  /**
+   * #4810 — the download question was open when the app closed: say the download was not finished, once.
+   * The mark only survives a close (an answer, 취소 included, clears it, and so does the closed turn once its own
+   * note is saved), so a cancel never shows it.
+   */
+  private downloadMarkWritten = false;
+  private async recoverUnfinishedDownload(): Promise<void> {
+    // A mark this run wrote belongs to a question of this run (its own turn saves the note), not to a close.
+    if (this.downloadMarkWritten || !this.context.workspaceState.get(DOWNLOAD_PENDING_KEY)) return;
+    await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
+    // The closed turn may have saved its note before the app went away: it is shown once.
+    if (this.getHistory().at(-1)?.content === DOWNLOAD_UNFINISHED_TEXT) return;
+    // The note carries the coach's name like every app-made answer.
+    const coachName = this.coachDisplayName();
+    const note: ChatMessage = { id: randomId(), role: "assistant", content: DOWNLOAD_UNFINISHED_TEXT, createdAt: Date.now(), assistantName: coachName };
+    await this.appendHistory([note]).catch(() => undefined);
+  }
+  /**
+   * #4810 — at the first reply, counts the security questions asked since the invite page (the sign-in link,
+   * the open folder's trust question unless the created-folder record covers it, the runtime download) and
+   * saves the count. Later replies change nothing. Never throws.
+   */
+  private async countFirstReplyQuestions(): Promise<void> {
+    try {
+      const store = this.context.globalState;
+      const real = (p: string): string => { try { return fs.realpathSync(p); } catch { return p; } };
+      const folderPath = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath;
+      // The record only skips the trust question when the switch that uses it is on.
+      const trustOn = vscode.workspace.getConfiguration("hypeproofChat").get<boolean>("trustStudioFolders", false) === true;
+      const created = trustOn ? studioFolderRecordOf(store.get(STUDIO_FOLDERS_KEY)).folders.map(f => f.path) : [];
+      const events = firstReplyQuestionEvents(store, folderPath ? real(folderPath) : undefined);
+      if (!events) return;
+      const count = countSecurityQuestions(events, { created });
+      await saveQuestionCount(store, events, count);
+      console.info(`[coach] security questions before the first reply: ${count}`);
+    } catch { /* the count is a check only */ }
+  }
+  private sdkSeedInFlight: Promise<SdkSeedFailure | null> | null = null;
   // #1298 — instructor-mode state and server calls. Reset in invalidateProfile().
   private _instructorMode = new InstructorModeManager();
   private chalkContract: ChalkContractHost | null = null;
@@ -1511,6 +1594,26 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private view?: vscode.WebviewView;
   private editorChat?: vscode.WebviewPanel;
+  /** REQ-STUDIO-COACH-WAY-BACK: the conversation appeared on or left this window. */
+  onCoachSurfaceChanged?: () => void;
+  coachOnScreen(): boolean { return !!this.editorChat || !!this.view?.visible; }
+  get connectedToActivity(): boolean { return !!activityConnections(this.context)?.current; }
+  /**
+   * REQ-STUDIO-COACH-WAY-BACK: whether this window offers the coach at all. Not on the instructor's surface, and not on a
+   * seat the Service refused (a lost network or a server fault is no refusal). A window with no seat yet, such as one
+   * without a folder, does offer it: the start page then says how to begin.
+   */
+  async coachMayOpen(): Promise<boolean> {
+    // Not isInstructor alone: the Chalk handoff resets it while the instructor keeps the seat.
+    if (this.learnerSurfaceClosed()) return false;
+    const refused = this.lastProfileFailure?.reason;
+    if (refused && refused !== "network" && refused !== "server") return false;
+    if (this.isInstructor === null && !this.connectedToActivity) {
+      const issuer = await this.context.secrets.get(ISSUER_TOKEN_KEY);
+      if (issuer && looksLikeIssuerTokenUnverified(issuer)) return false;
+    }
+    return true;
+  }
   // REQ-STUDIO-FINISH-NOTICE — one calm notice when a turn ends while no chat surface is on screen.
   // Lazy: fixtures build the provider with Object.create, which skips field initializers.
   private finishNotice?: ReturnType<typeof createTaskNotifier>;
@@ -2382,7 +2485,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const binding = lessonBindingHeader(profile?.lesson_binding?.enforced ? profile.lesson_binding.key : undefined);
     const funding = this.accessState?.selected;
     const baseHeaders = { ...buildProxyHeaders({ token }), ...(funding && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/.test(funding) ? { "x-hps-funding-source": funding } : {}) };
-    const result = await completeSkillRequest(fetch, { proxyUrl: this.proxyUrl(), baseHeaders, binding, prompt, headers: {} });
+    const result = await completeSkillRequest(fetch, { proxyUrl: this.proxyUrl(), baseHeaders, binding, prompt, headers: {}, sdkOnly: profileRequiresSdk(profile) });
     return { text: result.ok ? result.text ?? null : null, model: result.model ?? null };
   }
   private async handleQuestIntake(msg: Extract<WebviewMessage, { type: "questIntakeRequest" | "questIntakeCreate" | "questIntakeDismiss" | "questIntakeStep" | "questIntakeShow" }>): Promise<void> {
@@ -2746,8 +2849,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     });
     return {
       events: () => recorder.batch.events,
-      record: (kind, text, extra) => recordChecked(recorder.batch, validateObservation, () => recorder.record(task, kind, text, extra)),
-      recordLearning: (draft) => recordChecked(recorder.batch, validateObservation, () => recorder.recordLearningEvent({ ...draft, context })),
+      record: (kind, text, extra) => recordChecked(recorder.batch, (b) => validateObservation(withoutCutMarks(b as ObservationBatch)), () => recorder.record(task, kind, text, extra)),
+      recordLearning: (draft) => recordChecked(recorder.batch, (b) => validateObservation(withoutCutMarks(b as ObservationBatch)), () => recorder.recordLearningEvent({ ...draft, context })),
       persist: () => this.persistObservation(recorder),
     };
   }
@@ -3829,6 +3932,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   doctor?: StudioDoctorHost;
   /** The quiet doctor line now on screen; its fix runs only from this host copy, never from an id the webview sends. */
   private doctorShown: DoctorNotice | null = null;
+  /** The surface that drew the line. A collapsed one keeps drawing, so the line counts when that surface can be looked at. */
+  private doctorLineDrawn?: { id: string; by: vscode.Webview | undefined };
+  private countDoctorLine(): void {
+    const drawn = this.doctorLineDrawn;
+    const surface = drawn?.by && [this.editorChat, this.view].find(s => s?.webview === drawn.by);
+    if (!drawn || drawn.id !== this.doctorShown?.id || !surface?.visible) return;
+    this.doctorLineDrawn = undefined;
+    this.doctor?.lineSeen?.();
+  }
   /** REQ-STUDIO-REPORT-LOGS — the webview crashed in this app session (the log box starts ticked). */
   private webviewCrashedThisSession = false;
   /**
@@ -3928,6 +4040,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.doctor = new StudioDoctorHost(context, {
       workFolder: () => this.lowDiskFolder(),
       sdkRequired: () => profileRequiresSdk(this.cachedProfile),
+      classSeat: () => this.classLearnerSeat(),
       hasActiveStream: () => this.hasActiveStream(),
       refreshProfile: async () => !!(await this.refreshProfileAndConfig()),
       reopenSignIn: async () => { if (!this.checkupSignIn) return false; await this.checkupSignIn(); return true; },
@@ -3941,13 +4054,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // cr-publish (CR-11 after a restart): know the signed-in person's published origin from
     // activation on, and follow every change of the stored token.
     void this.crProjectMemory.refresh().catch(() => undefined);
-    const sub = context.secrets.onDidChange?.((e) => {
-      this.noteWorksIdentityChange(e.key);
-      if (e.key === TOKEN_KEY) { this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel(); this._annotationLeaveRequest?.cancel(); void this.crProjectMemory.refresh().catch(() => undefined); void this.reconcileSavedLinkSafety(); }
-      // cr-review — the director's command follows the stored issuer token (set, replaced or forgotten).
-      if (e.key === ISSUER_TOKEN_KEY) void this.refreshCrDirectorContext(true).catch(() => undefined);
-    });
-    if (sub) context.subscriptions.push(sub);
+    this.registerSecretChanges(context);
     // REQ-N11 (Jay 2026-11-07) — a locked (minor or safe) seat's hardened-session settings are put back on
     // every change and at startup; the core patch reads the same lock, so the window in between stays locked.
     const lockSub = vscode.workspace.onDidChangeConfiguration?.((e) => { if (e.affectsConfiguration("hypeproof.browser")) void this.reassertBrowserSettings(); });
@@ -3970,6 +4077,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // REQ-CGP-AGENT-60 — the live-server entry follows the server; hosts built without one (tests) skip it.
     const liveChange = this.liveServer?.onChange?.(() => this.observeLiveProcess());
     if (liveChange) context.subscriptions.push(liveChange);
+    for (const surface of [this.liveServer, this.preview]) {
+      if (!surface) continue;
+      surface.onPageOpened = load => this.notePageOpened(load);
+      surface.onPageError = error => this.notePageError(error);
+    }
     // REQ-STUDIO-PREVIEW-RECOVERY — a browser tab opened, closed or changed address/title: measure the preview again.
     for (const event of [vscode.window.onDidChangeBrowserTabState, vscode.window.onDidOpenBrowserTab, vscode.window.onDidCloseBrowserTab]) {
       const d = event?.(() => this.schedulePreviewRecovery());
@@ -3991,6 +4103,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     context.subscriptions.push({ dispose: () => previewWatch.dispose() });
     context.subscriptions.push({ dispose: () => clearTimeout(this.previewRecoveryTimer) });
     context.subscriptions.push({dispose:()=>{this.pageCardWatch?.dispose();clearTimeout(this.pageCardRefreshTimer);this.pageCardRefreshEpoch++}});
+  }
+
+  /** Register the shared-storage listener used by both token refresh and account replacement. */
+  private registerSecretChanges(context: vscode.ExtensionContext): void {
+    const sub = context.secrets.onDidChange?.((e) => {
+      this.noteWorksIdentityChange(e.key);
+      if (e.key === ACCOUNT_SECRET_KEY) void this.accountMemory?.accountChanged(message => this.post(message));
+      if (e.key === TOKEN_KEY) { this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel(); this._annotationLeaveRequest?.cancel(); void this.crProjectMemory.refresh().catch(() => undefined); void this.reconcileSavedLinkSafety(); }
+      // cr-review — the director's command follows the stored issuer token (set, replaced or forgotten).
+      if (e.key === ISSUER_TOKEN_KEY) void this.refreshCrDirectorContext(true).catch(() => undefined);
+    });
+    if (sub) context.subscriptions.push(sub);
   }
 
   private registerPreviewSurface(context: vscode.ExtensionContext): void {
@@ -4121,7 +4245,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (!sdkSeedOnDemandEnabled({ setting: cfg.get<boolean>("sdkSeedOnDemand", false), profile: this.cachedProfile })) return false;
     // A click is a fresh request: an earlier 「아니요」 to the turn-time offer does not answer it.
     this.sdkSeedDeclined = false;
-    await this.maybeOfferSdkSeed(this.cachedProfile, cfg.get<string>("sdkBinaryPath"), new AbortController().signal);
+    // No turn here to carry the cause: a failure is one toast.
+    const failure = await this.maybeOfferSdkSeed(this.cachedProfile, cfg.get<string>("sdkBinaryPath"), new AbortController().signal);
+    if (failure?.closed) { await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined); return true; }
+    if (failure && !failure.shared) this.showSdkSeedFailureToast(failure.stage);
     return true;
   }
 
@@ -4205,6 +4332,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** Trial diagnosis D3 — solo (trial/pass/personal) or classroom wording for host-side copy. */
   getSeatAudience(): SeatAudience {
     return profileAudience(this.cachedProfile);
+  }
+
+  /** A learner on a seat the Service named a class. An instructor, or a seat whose kind is not known (yet), is not one. */
+  private classLearnerSeat(): boolean {
+    const p = this.cachedProfile;
+    return p?.activity_kind === "classroom" && !p.pass && !ChatPanelProvider.learnerClosed(this);
   }
 
   /** REQ-STUDIO-PERF-TRACE: instructor, or a resolved non-minor profile (isMinorProfile fails closed on an unknown tier). */
@@ -4985,7 +5118,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * applyBrowserSafety(null) writes `false` to it when a profile fetch fails.
    */
   private browserDownloadPolicy() {
-    return downloadPolicy({ profileKnown: !!this.cachedProfile, safeSession: resolveBrowserSafety(this.cachedProfile).safeSession, workspaceRoot: this.resolveCoachCwd() });
+    const safeSession = sessionForCohort(cohortOfProfile(this.cachedProfile)) === SAFE_PARTITION;
+    return downloadPolicy({ profileKnown: !!this.cachedProfile, safeSession, workspaceRoot: this.resolveCoachCwd() });
   }
 
   private downloadDestination(): DownloadDestination {
@@ -5490,6 +5624,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const m = messages[i];
       if (m.role !== "assistant") continue;
       const html = extractRenderableHtml(m.content, { wrapJs: true });
+      if (html && pieceOverPage(html)) {
+        // The newest code is only a piece: show the page as it is now, never an older one from the conversation.
+        const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, pages = root ? pagesInFolder(root) : "unknown";
+        return pages === "unknown" ? null : pages.index;
+      }
       if (html) return html;
     }
     return null;
@@ -5507,7 +5646,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const sidebarWebview=view.webview;
     view.webview.onDidReceiveMessage((msg: WebviewMessage) => this.handleMessage(msg, view.webview));
     watchChatSurface(view, this.finishNotifier);
-    view.onDidChangeVisibility(() => { if (!view.visible && !this.editorChat?.visible) { this.folderConsentRequest?.cancel(); this.commandApprovalRequest?.cancel(); } else void this.flushLessonLinesShown(); });
+    this.onCoachSurfaceChanged?.();
+    view.onDidChangeVisibility(() => { this.onCoachSurfaceChanged?.(); if (!view.visible && !this.editorChat?.visible) { this.folderConsentRequest?.cancel(); this.commandApprovalRequest?.cancel(); } else void this.flushLessonLinesShown(); });
     view.onDidDispose(() => {
       this.writeApprovalRequest.cancel(); this.browserApprovalRequest?.cancel(); this.commandApprovalRequest?.cancel();
       this.outboundApproval?.cancel(); this.folderConsentRequest?.cancel();
@@ -5544,10 +5684,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (this.editorChat === entry) {
           this.editorChat = undefined;
           abortAllStreams(this.activeStreams);
+          this.onCoachSurfaceChanged?.();
         }
       });
       entry.webview.html = this.renderHtml(entry.webview, dist);
       entry.reveal(vscode.ViewColumn.One);
+      this.onCoachSurfaceChanged?.();
     }
   }
 
@@ -5624,6 +5766,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // #1298 — called when the auto-read whoami path gets a rejected result (401/403).
   // Extension sets this to delete the issuer token and show the student start page once.
   onIssuerAutoRejected?: () => void;
+  // #4934 — 학생으로 돌아가기 from the instructor band; set by extension.ts (the same action as the command).
+  returnToLearnerSource?: () => Promise<{ ok: boolean; reason?: string }>;
+  // #4936 — 강사 모드 열기 from the student 대화 메뉴, and the local sign-in state that decides whether it is shown.
+  openInstructorSource?: () => Promise<void>;
+  accountSignedInSource?: () => boolean;
+  // #117 — the silent renewal for an issuer the app stored from the account. True when a new issuer was stored;
+  // the fallback (onIssuerAutoRejected) runs only when it is false.
+  issuerRenewal?: () => Promise<boolean>;
   postHelp(help: import("./classroomHelp").HelpView): void {
     // #1298 — instructor has no student help-request surface; suppress even if ClassroomHelpHost pushes.
     if (this._instructorMode.isInstructor) return;
@@ -6008,9 +6158,43 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     await this.handleSend('다음 업무를 자동화하고 싶어요. 필요한 의도를 먼저 파악한 뒤 스킬을 저장하고, 연결과 실행은 하나씩 질문해 주세요. 실제 계정과 명단은 비공개 질문으로 받아 주세요.\n\n' + goal.slice(0, 2000), []);
   }
 
+  /**
+   * REQ-STUDIO-PAGE-ERROR — the last page opened in the preview, and the first error it threw. A newer page takes both
+   * away. While the coach works nothing is shown: a half-written page may throw and be whole a moment later.
+   */
+  private openPageLoad: string | null = null;
+  private pageError: PageError | null = null;
+  private countedPageError = "";
+  private notePageOpened(load: string | null): void {
+    this.openPageLoad = load;
+    this.pageFileSaver?.clear();
+    if (this.pageError && this.pageAsk?.ask.id === this.pageError.load) this.setPageAsk(null);
+    this.pageError = null;
+  }
+  private notePageError(error: PageError): void {
+    if (error.load !== this.openPageLoad || this.pageError) return;
+    this.pageError = error;
+    this.showPageError();
+  }
+  private showPageError(): void {
+    const error = this.pageError;
+    if (!error || this.activeStreams.size > 0 || this.instructorSeat) return;
+    // One line at a time: a piece the coach just gave comes first, this one after the next answer.
+    if (this.pageAsk && this.pageAsk.scope === this.turnRequestScope() && this.pageAsk.ask.id !== error.load) return;
+    this.setPageAsk(pageErrorAsk(error));
+    // The count carries no page text. The same error on a page opened again is one problem, not two.
+    const same = JSON.stringify([error.name, error.text, error.file, error.line]);
+    if (same === this.countedPageError) return;
+    this.countedPageError = same;
+    this.spool?.recordWorkflow({ event: "page_error_shown", payload: { preview: error.load.split(":")[0], name: error.name } });
+  }
+
   /** CGP-ART-R-017 — the live preview follows file changes (따라 보기) only while a coach turn runs. */
   private syncCoachEditing(): void {
     this.liveServer?.setCoachEditing?.(this.activeStreams.size > 0);
+    // A new message: the learner has read the answer to the button. The end of a turn takes only "코치가 아직 고치고 있어요" away.
+    this.pageFileSaver?.clear(this.activeStreams.size > 0 ? undefined : "busy");
+    this.showPageError();
   }
 
   hasActiveStream(): boolean { return !!this.attemptWrite || this.pendingSends > 0 || this.activeStreams.size > 0 || !!this.worldOpening || !!this.observationAssessment || (this.pendingApprovals?.size ?? 0) > 0; }
@@ -6117,9 +6301,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const taskStore = this.currentTaskStore?.();
     const taskId = taskStore?.getView().activeTaskId;
     try {
+      // REQ-STUDIO-CLEAR-CHAT-WORDS: this empties the chat window only, so the dialog says what stays on the computer.
       const choice = await vscode.window.showWarningMessage(
-        "이 대화 기록을 지울까요?",
-        { modal: true, detail: "채팅 기록은 되돌릴 수 없습니다. 작업 파일과 내 작업 돌아보기의 관찰 기록은 그대로 남습니다." },
+        CLEAR_CHAT_QUESTION,
+        { modal: true, detail: clearChatDetail(this.inTemporaryTask?.() === true) },
         "대화 지우기",
       );
       if (choice !== "대화 지우기" || this.hasActiveStream() || key !== this.historyKey()) return;
@@ -6135,6 +6320,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       }
       // A5 — a new conversation starts the orchestrator session over (A4 report §9).
       this.orchestratorState = undefined;
+      await this.forgetPageCards?.(taskId ?? "default");
       void this.post({ type: "history", messages: [] });
       void this.post({ type: "contextTrim", boundaryId: null });
       // A cleared chat starts a new conversation, not a new trial allowance.
@@ -6239,6 +6425,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.nativeHistoryScope = null;
     // CGP-AGENT-R-004 — a sign-in, sign-out or token change ends every "이번 작업 동안" allow.
     this.endTaskCommandAllows();
+    this.preview?.forgetPageEntries?.(); // REQ-STUDIO-PREVIEW-STORAGE: left the class, or another person or activity
+    this.doctor?.withdrawLine?.(); // its words and its button belong to the seat that is leaving
     // CGP-SHELL-R-024 — lines drawn while hidden belong to the seat that drew them; another seat must not count them.
     this.lessonLinesDrawnHidden?.clear();
     // CR-10 — the token changed: the delete command follows the new identity.
@@ -6661,20 +6849,52 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.fallbackNoticeShown = true;
     // CGP-AGENT-R-003: the capability card now follows the proxy runtime.
     void this.postConfig();
+    // A class seat gets the sentence of the line above the chat (REQ-STUDIO-DOCTOR); the chat view draws it only while that line is away.
     this.postToolLog(streamId, {
-      id: randomId(),
-      icon: "⚠️",
-      label: coachDegradedNotice(this.coachDisplayName(), profileAudience(this.cachedProfile)),
-      state: "error",
+      id: degradedLineId(streamId),
+      icon: "",
+      label: this.classLearnerSeat() ? DOCTOR_CLASS_SDK_TEXT : coachDegradedNotice(this.coachDisplayName(), profileAudience(this.cachedProfile)),
+      state: "done",
     });
   }
 
   /** D-028 — this panel's staging folder, created on the first attached photo. */
   private imageStaging: ImageStaging | null = null;
   private imageStagingScope: string | undefined;
+  private webPhotoRequests?: Map<string, (base64?: string) => void>;
+
+  /** Chromium owns decoding/rotation/encoding; this host owns the strict per-photo deadline. */
+  private async prepareWebPhoto(stageId: string): Promise<boolean> {
+    const staging = this.imageStaging;
+    const scope = this.turnRequestScope(), root = this.resolveCoachCwd();
+    if (!staging) return false;
+    const current = () => this.imageStaging === staging && scope === this.turnRequestScope()
+      && root === this.resolveCoachCwd() && this.isImageFilesEnabled();
+    const prepared = await staging.prepareWebPhoto(stageId, (name, bytes) => new Promise<Buffer | undefined>(resolve => {
+      const requestId = randomId();
+      const started = performance.now();
+      const requests = this.webPhotoRequests ??= new Map();
+      const finish = (base64?: string) => {
+        if (!requests.delete(requestId)) return;
+        clearTimeout(timer);
+        const timely = performance.now() - started < 15000;
+        const bounded = typeof base64 === 'string' && base64.length <= Math.ceil(bytes.length / 3) * 4;
+        resolve(current() && timely && bounded ? Buffer.from(base64!, 'base64') : undefined);
+      };
+      const timer = setTimeout(() => finish(), 15000);
+      requests.set(requestId, finish);
+      const ext = attachedImageExt(name, '') ?? 'jpeg';
+      const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+      void Promise.resolve().then(() => this.post({ type: 'convertWebPhoto', requestId, name,
+        dataUrl: `data:${mime};base64,${bytes.toString('base64')}` })).then(sent => {
+        if (sent === false) finish();
+      }).catch(() => finish());
+    }));
+    return prepared && current();
+  }
   private ensureAttachmentStaging(): ImageStaging {
     const scope = `${this.turnRequestScope()}|${this.resolveCoachCwd() ?? ''}`;
-    if (this.imageStaging && this.imageStagingScope !== scope) { this.imageStaging.dispose(); this.imageStaging=null; }
+    if (this.imageStaging && this.imageStagingScope !== scope) { this.imageStaging.dispose(); this.imageStaging=null; this.nativePhotos?.clear(); }
     if (!this.imageStaging) {
       const location=stagingRootFor(os.tmpdir(),process.pid,randomId());
       this.imageStaging=new ImageStaging(location.rootParent,location.root);this.imageStaging.purgeLeftovers();
@@ -6691,7 +6911,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private async stageAttachedImage(stageId: string, name: string, mime: string, base64: string): Promise<void> {
     const refusal = this.stageImageBytes(stageId, name, mime, Buffer.from(base64, "base64"));
     if (refusal) void this.post({ type: "imageStageRefused", stageId, reason: refusal });
-    else void this.post({ type: "imageStagedByHost", stageId, name });
+    else if (await this.prepareWebPhoto(stageId)) {
+      void this.post({ type: "imageStagedByHost", stageId, name: this.imageStaging!.name(stageId) });
+    }
   }
 
   /** Keep the bytes in the staging folder; returns the refusal shown to the participant, or null. */
@@ -6734,7 +6956,48 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * hands the opened file here: it is staged like a dropped photo and its chip appears in
    * the chat. Returns false when it was not taken (the reason is shown in the chat).
    */
-  async stageImageFromFile(fsPath: string): Promise<boolean> {
+  private editorPhotoCompletions?: Map<string, () => Promise<void>>;
+  // Keep native attachments until send/discard, including when the only chat is closed.
+  private nativePhotos?: Map<string, {
+    message: Extract<HostMessage, { type: 'imageStagedByHost' }>;
+    staging: ImageStaging; scope: string; root: string | undefined; file: string; retryId?: string; deliveryId?: string;
+  }>;
+  private currentNativePhoto(stageId: string) {
+    const photo = this.nativePhotos?.get(stageId);
+    if (!photo) return;
+    if (this.imageStaging !== photo.staging || !photo.staging.has(stageId)
+      || photo.scope !== this.turnRequestScope() || photo.root !== this.resolveCoachCwd() || !this.isImageFilesEnabled()
+      || (photo.retryId && !this.failedAttachmentReads.has(photo.retryId))) {
+      this.nativePhotos?.delete(stageId);
+      return;
+    }
+    return photo;
+  }
+  private async deliverNativePhoto(stageId: string): Promise<boolean> {
+    const photo = this.currentNativePhoto(stageId);
+    if (!photo) return false;
+    // Transport acceptance is not evidence that React has displayed the attachment.
+    // Each replay gets its own receipt so an older webview cannot complete it.
+    const deliveryId = photo.deliveryId = randomId();
+    const sent = await this.post({ ...photo.message, deliveryId }).catch(() => false);
+    if (!sent && photo.deliveryId === deliveryId) photo.deliveryId = undefined;
+    return !!sent;
+  }
+  private async nativePhotoVisible(stageId: string, deliveryId: string): Promise<void> {
+    const photo = this.currentNativePhoto(stageId);
+    if (!photo || !deliveryId || photo.deliveryId !== deliveryId) return;
+    photo.deliveryId = undefined;
+    if (photo.retryId) {
+      this.failedAttachmentReads.delete(photo.retryId);
+      void this.post({ type: 'attachmentFailureResolved', id: photo.retryId });
+      photo.retryId = undefined;
+    }
+    const attached = this.editorPhotoCompletions?.get(photo.file);
+    this.editorPhotoCompletions?.delete(photo.file);
+    try { await attached?.(); } catch { /* focus/close failure does not undo attachment */ }
+  }
+  async stageImageFromFile(fsPath: string, attached?: () => Promise<void>): Promise<boolean> {
+    if (attached) (this.editorPhotoCompletions ??= new Map()).set(fsPath, attached);
     return this.attachNativeImageFile(fsPath, true);
   }
   async attachNativeImageFile(fsPath: string, asFile: boolean, retryId?: string): Promise<boolean> {
@@ -6754,7 +7017,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         : bytes.length === 0 ? FILE_REFUSAL_COPY.empty : null;
       if (refusal) { this.failAttachmentRead(fsPath, asFile ? 'photo' : 'image', refusal, retryId); return false; }
       const dataUrl = `data:${mime};base64,${bytes.toString('base64')}`;
-      if (asFile) void this.post({ type: 'imageStagedByHost', stageId, name, ...(bytes.length <= 8 * 1024 * 1024 ? { dataUrl } : {}) });
+      if (asFile) {
+        if (!await this.prepareWebPhoto(stageId)) return false;
+        if (retryId && !this.failedAttachmentReads.has(retryId)) { this.imageStaging?.discard(stageId); return false; }
+        (this.nativePhotos ??= new Map()).set(stageId, {
+          message: { type: 'imageStagedByHost', stageId, name: this.imageStaging!.name(stageId), ...(bytes.length <= 8 * 1024 * 1024 ? { dataUrl } : {}) },
+          staging: this.imageStaging!, scope, root, file: fsPath, retryId,
+        });
+        if (!await this.deliverNativePhoto(stageId)) {
+          // ready will replay the retained attachment before completing the editor drop.
+          await vscode.commands.executeCommand('hypeproof-chat.panel.focus');
+        }
+        return true;
+      }
       else this.attachImageDataUrl(dataUrl, name);
       if (retryId) { this.failedAttachmentReads.delete(retryId); void this.post({ type: 'attachmentFailureResolved', id: retryId }); }
       return true;
@@ -7186,6 +7461,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  /** The one line above the conversation that offers a ready sentence; it belongs to the task it came up in. */
+  private pageAsk: { ask: PageAsk; scope: string } | null = null;
+  private setPageAsk(ask: Omit<PageAsk, "id"> & { id?: string } | null): void {
+    if (!ask && !this.pageAsk) return;
+    this.pageAsk = ask && { ask: { ...ask, id: ask.id ?? randomId() }, scope: this.turnRequestScope() };
+    void this.post({ type: "pageAsk", ask: this.pageAsk?.ask ?? null });
+  }
+
   /** Render the build in the live browser or sandbox. Only a home-page build saves to index.html. */
   async revealBuilt(
     html: string,
@@ -7206,8 +7489,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       engineJs?: string;
       /** false = save the page only; no preview opens and no "미리보기" line or event is recorded. */
       openPreview?: boolean;
+      /** The coach changed files itself in this turn: its code is an explanation, so a kept-away piece says nothing. */
+      quietPiece?: boolean;
     },
   ): Promise<boolean> {
+    // Every way to the preview and to index.html passes here (answer, browser loop, run button, "보여줘").
+    if (!opts?.writtenPage && pieceOverPage(html)) {
+      if (!opts?.quietPiece) this.setPageAsk(PIECE_ASK);
+      return false;
+    }
     const releasePower = workPower.acquire("preview-build");
     const openPreview = opts?.openPreview !== false;
     try {
@@ -7267,7 +7557,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // If the structural guard repaired the HTML in memory, the disk file still holds the original.
       if (checked.html !== html || !this.isLiveServerPreview() || !(await this.openInLiveServer(page.path))) {
         if (scope !== this.turnRequestScope()) return false;
-        await this.preview.show(checked.html, vscode.Uri.file(path.dirname(page.abs)));
+        await this.preview.show(checked.html, vscode.Uri.file(path.dirname(page.abs)), undefined, false, undefined, this.previewPageName(page.abs));
       }
       logReveal("done", "미리보기를 열었어요");
       return true;
@@ -7367,6 +7657,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private liveProcessId: string | undefined;
   private liveProcessKey: string | undefined;
   private observeLiveProcess(): void {
+    if (this.openPageLoad?.startsWith("live:") && !this.liveServer?.isListening?.()) this.notePageOpened(null);
     const url = this.liveServer?.currentUrl?.();
     const listening = !!url && !!this.liveServer.isListening?.();
     if (listening && this.liveProcessId === url) return;
@@ -7836,14 +8127,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * when its sha256 matches the release and its sha512 the value pinned in this
    * App (sdkSeedHelpers). Never throws: the turn goes on either way.
    */
-  private async maybeOfferSdkSeed(profile: unknown, settingPath: string | undefined, signal: AbortSignal): Promise<void> {
+  private async maybeOfferSdkSeed(profile: unknown, settingPath: string | undefined, signal: AbortSignal): Promise<SdkSeedFailure | null> {
     try {
       const cfg = vscode.workspace.getConfiguration("hypeproofChat");
       const enabled = sdkSeedOnDemandEnabled({ setting: cfg.get<boolean>("sdkSeedOnDemand", false), profile });
-      if (!enabled) return;
+      if (!enabled) return null;
+      // #4810 — a question left open by a closed app is reported before this turn may ask it again
+      // (the ready path reports it at start; this covers a turn that came first). The send path stays unchanged.
+      await this.recoverUnfinishedDownload();
       if (this.sdkSeedInFlight) {
-        await this.sdkSeedInFlight;
-        return;
+        // A turn that waited on another turn's download sees the same failure, and leaves the toast to its owner.
+        const failure = await this.sdkSeedInFlight;
+        return failure && !signal.aborted ? { ...failure, shared: true } : null;
       }
       const platformKey = sdkSeedPlatformKey(process.platform, process.arch);
       const appVersion = String((this.context.extension.packageJSON as { version?: unknown }).version ?? "");
@@ -7858,23 +8153,45 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       });
       if (decision !== "offer" || !platformKey) {
         if (decision === "unsupported-platform" || decision === "no-release") console.warn(`[coach] SDK seed not offered: ${decision}`);
-        return;
+        return null;
       }
       const megabytes = Math.round((SDK_BINARY_MANIFEST[platformKey]?.unpackedSize ?? 0) / (1024 * 1024));
       const download = "내려받기";
-      const choice = await vscode.window.showInformationMessage(
-        "AI 실행 도구를 내려받을까요?",
-        {
-          modal: true,
-          detail:
-            `이 컴퓨터에는 AI 코치가 쓰는 실행 도구가 아직 없습니다. HypeProof Studio 공개 릴리스에서 내려받아 ` +
-            `파일이 맞는지 확인한 뒤 설치합니다. 디스크 공간이 약 ${megabytes} MB 필요합니다.`,
-        },
-        download,
-      );
+      // #4810 — while the question is open the chat says Studio waits for the answer. The saved mark is
+      // cleared only when the question is answered; an app that closes first leaves it for the next start.
+      this.downloadMarkWritten = true;
+      await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, { at: Date.now() });
+      await this.post({ type: "downloadQuestion", pending: true });
+      await recordSecurityQuestion(this.context.globalState, { kind: "runtime-download" });
+      // The Cancel button is ours (isCloseAffordance: Escape picks it too), so a person who says no always answers
+      // "취소". Only a question that ends with no answer at all (its window or the app closed) gives undefined.
+      const cancel = "취소";
+      let choice: string | undefined;
+      let answered = false;
+      try {
+        const picked: vscode.MessageItem | string | undefined = await vscode.window.showInformationMessage<vscode.MessageItem>(
+          "AI 실행 도구를 내려받을까요?",
+          {
+            modal: true,
+            detail:
+              `이 컴퓨터에는 AI 코치가 쓰는 실행 도구가 아직 없습니다. HypeProof Studio 공개 릴리스에서 내려받아 ` +
+              `파일이 맞는지 확인한 뒤 설치합니다. 디스크 공간이 약 ${megabytes} MB 필요합니다.`,
+          },
+          { title: download },
+          { title: cancel, isCloseAffordance: true },
+        );
+        choice = typeof picked === "string" ? picked : picked?.title;
+        answered = true;
+      } finally {
+        await this.post({ type: "downloadQuestion", pending: false });
+        // An answer clears the mark. A question that ended with no answer keeps it until this turn has saved the
+        // "not finished" note, so an app that closes before that still shows the note at its next start.
+        if (choice !== undefined || !answered) await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
+      }
+      if (choice === undefined) return { stage: "closed", shared: false, closed: true };
       if (choice !== download) {
         this.sdkSeedDeclined = true;
-        return;
+        return null;
       }
       const destBinary = seededSdkBinaryPath({ platform: process.platform, homeDir: os.homedir(), env: process.env });
       const run = (async () => {
@@ -7899,25 +8216,31 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         );
         if (result.ok) {
           console.info(`[coach] SDK seed installed at ${result.path} (${result.size} bytes)`);
-          return;
+          return null;
         }
         console.warn(`[coach] SDK seed ${result.stage} failed: ${result.reason}`);
-        if (signal.aborted) return;
-        void vscode.window.showWarningMessage(
-          result.stage === "verify"
-            ? "내려받은 파일이 확인값과 달라 설치하지 않았습니다. 다음 메시지를 보낼 때 다시 시도할 수 있습니다."
-            : "AI 실행 도구를 내려받지 못했습니다. 인터넷 연결을 확인하고 다음 메시지를 보낼 때 다시 시도해 주세요.",
-        );
+        if (signal.aborted) return null;
+        return { stage: result.stage, shared: false };
       })();
       this.sdkSeedInFlight = run;
       try {
-        await run;
+        return await run;
       } finally {
         this.sdkSeedInFlight = null;
       }
     } catch (err) {
       console.warn("[coach] SDK seed offer failed:", err);
+      return null;
     }
+  }
+
+  /** The one-line toast for a seed failure that has no turn to carry it (settings reseed, or a turn that goes on). */
+  private showSdkSeedFailureToast(stage: string): void {
+    void vscode.window.showWarningMessage(
+      stage === "verify"
+        ? "내려받은 파일이 확인값과 달라 설치하지 않았습니다. 다음 메시지를 보낼 때 다시 시도할 수 있습니다."
+        : "AI 실행 도구를 내려받지 못했습니다. 인터넷 연결을 확인하고 다음 메시지를 보낼 때 다시 시도해 주세요.",
+    );
   }
 
   /**
@@ -7929,7 +8252,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   // AE-15 / CGP-ART-R-002 / CGP-AGENT-R-026 (#673) — per-turn restore points of the work folder (turnRestore.ts).
   // The copies live in the extension's storage, per work folder and task, so the coach's tools never see them and every
   // seat (minors too) gets them. One review bar at a time: the next turn replaces it.
-  private turnReview: { view: TurnReviewView; store: string; root: string; point: RestoreManifest; taskKey: string; measuredDigest?: string } | null = null;
+  private turnReview: { view: TurnReviewView; store: string; root: string; point: RestoreManifest; taskKey: string; measuredDigest?: string; restored?: string[] } | null = null;
   /** #3427 — the copy-on-first-write tracker of each running turn on a folder too large for a whole-folder point. */
   private readonly turnWriteTrackers = new Map<string, TurnWriteTracker>();
   private turnRestoreBusy = false;
@@ -8539,8 +8862,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (!current || !after || after.scope !== binding.scope || after.root !== binding.root) { await reply(null); return; }
     await reply(memoryUseItems(this.memoryLedger(), binding.scope, messageId, current));
   }
-  // REQ-STUDIO-PAGE-CARD (CGP-ART-R-010) — the page cards this session issued, per task. In memory only: a reload of the
-  // window starts with none, and the transcript stores nothing new for them.
+  // REQ-STUDIO-PAGE-CARD (CGP-ART-R-010) — the page cards this session issued, per task. The transcript stores nothing new
+  // for them; the last few of a task are kept beside it and come back after a restart (REQ-STUDIO-PAGE-REOPEN).
   private pageCardRegistry: PageCardRegistry | undefined;
   private pageCardActivityScope: string | undefined;
   private pageCardScope(): string { return activityConnections(this.context)?.scope ?? ''; }
@@ -8549,9 +8872,50 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (scope !== this.pageCardActivityScope) {
       this.pageCardActivityScope = scope;
       this.pageCardRegistry = new PageCardRegistry();
+      this.pageCardsRestored = undefined;
       this.watchPageCardRoot(undefined);
     }
     return (this.pageCardRegistry ??= new PageCardRegistry());
+  }
+
+  /** Look-ups of saved cards, by person, activity, task and folder: one each, so a card is not brought back twice. */
+  private pageCardsRestored: Map<string, Promise<boolean>> | undefined;
+  /** REQ-STUDIO-PAGE-REOPEN — whose cards: a digest of the signed-in person with the activity and task. Undefined keeps nothing. */
+  private async pageCardPlace(): Promise<PageCardPlace | undefined> {
+    const scope = this.pageCardScope(), taskKey = this.turnRestoreTaskKey();
+    if (!scope || ChatPanelProvider.learnerClosed(this)) return undefined;
+    const owner = crBytesOwner(await this.context.secrets.get(TOKEN_KEY));
+    return owner && scope === this.pageCardScope() && taskKey === this.turnRestoreTaskKey() ? { owner, scope, taskKey } : undefined;
+  }
+  /** After a restart the task's own page cards are offered again. It opens nothing. True when it brought some back. */
+  private async restorePageCards(): Promise<boolean> {
+    try {
+      const place = await this.pageCardPlace(), cwd = this.resolveCoachCwd();
+      if (!place || !cwd) return false;
+      const root = recordedRoot(cwd), key = JSON.stringify([place, root]), cards = this.pageCards;
+      const known = this.pageCardsRestored?.has(key);
+      if (!known) (this.pageCardsRestored ??= new Map()).set(key, (async () => {
+        const views = savedPageCards(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), place, root).filter((v) => !cards.entry(place.taskKey, v.turnId));
+        for (const view of views) cards.add(place.taskKey, root, view);
+        return views.length > 0;
+      })());
+      return await this.pageCardsRestored!.get(key)! && !known;
+    } catch { return false; /* the folder is not there: nothing to offer */ }
+  }
+  private async savePageCard(taskKey: string, root: string, view: Parameters<PageCardRegistry["add"]>[2]): Promise<void> {
+    try {
+      const place = await this.pageCardPlace();
+      // Cleared meanwhile: the card is gone from this window, so it is not kept either.
+      if (!place || place.taskKey !== taskKey || !this.pageCards.entry(taskKey, view.turnId)) return;
+      await this.context.workspaceState.update(SAVED_PAGE_CARDS_KEY, withSavedPageCard(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), place, root, view));
+    } catch { /* the card stays for this window only */ }
+  }
+  /** A cleared conversation or a deleted task takes its cards along; the page files stay. */
+  private async forgetPageCards(taskKey: string): Promise<void> {
+    this.pageCards.forgetTask(taskKey);
+    this.postPageCards(false);
+    try { await this.context.workspaceState.update(SAVED_PAGE_CARDS_KEY, withoutSavedPageCards(this.context.workspaceState.get(SAVED_PAGE_CARDS_KEY), this.pageCardScope(), taskKey)); }
+    catch { /* nothing kept to remove */ }
   }
 
   private turnRestoreTaskKey(): string {
@@ -8571,7 +8935,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     void this.post({ type: "turnReviewState", view });
     // CGP-ART-D-002 — the preview's bar mirrors the same review; the instructor surface has none (as in chat).
-    this.preview?.setReviewBar?.(ChatPanelProvider.learnerClosed(this) ? null : previewReviewBar(view));
+    this.preview?.setReviewBar?.(ChatPanelProvider.learnerClosed(this) ? null : previewReviewBar(view), review?.restored);
   }
 
   /** CGP-ART-D-002 — a press on the preview's review bar runs the chat review's own keep, revert or show. */
@@ -8652,7 +9016,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     if(current())this.postPageCards(false);
   }
+  /** REQ-STUDIO-PREVIEW-STORAGE: a page of this activity; the same file in another activity is another page. */
+  private previewPageName(abs: string): string { return `${this.pageCardScope()}|${abs}`; }
   private postPageCards(refresh=true): void {
+    void this.restorePageCards().then(found => { if (found) this.postPageCards(false); });
     const newest=this.pageCards.forTask(this.turnRestoreTaskKey()).at(-1);
     this.watchPageCardRoot(newest?this.pageCards.entry(this.turnRestoreTaskKey(),newest.turnId)?.root:undefined);
     void this.post({ type: "pageCardsState", cards: this.pageCards.forTask(this.turnRestoreTaskKey()) });
@@ -8666,19 +9033,44 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       open: async (abs, html, reload) => {
         const task = this.turnRestoreTaskKey();
         const root = this.resolveCoachCwd();
+        // The page follows its file only while its own activity, task and folder are the open ones (REQ-STUDIO-PAGE-WAY-BACK).
+        const scope = this.annotationScope();
+        const here = () => scope === this.annotationScope() && task === this.turnRestoreTaskKey() && root === this.resolveCoachCwd();
         await this.preview.show(html, vscode.Uri.file(path.dirname(abs)), async () => {
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
           if (task !== this.turnRestoreTaskKey() || root !== this.resolveCoachCwd()) return;
           await this.askAboutFile(abs);
-        });
-        this.preview.watchForReload(vscode.Uri.file(abs), async () => reload());
+        }, false, undefined, this.previewPageName(abs));
+        this.preview.watchForReload(vscode.Uri.file(abs), async () => {
+          if (!here()) return null;
+          const next = await reload();
+          return here() ? next : null;
+        }, here);
       },
       reveal: async (abs) => { await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(abs)); },
+      currentRoot: () => this.resolveCoachCwd(),
     });
     // A refusal is a notice on the card; clearing an earlier notice needs a redraw too.
     if (out.ok === false && out.notice === undefined) return;
     this.postPageCards();
+  }
+
+  /** REQ-STUDIO-PAGE-FILE — created on first use, like removedFile: the test harness skips field initializers. */
+  private pageFileSaver?: PageFileSaver;
+  private get pageFiles(): PageFileSaver {
+    return this.pageFileSaver ??= new PageFileSaver({
+      page: (turnId, rel) => cardPage(this.pageCards, this.turnRestoreTaskKey(), turnId, rel, this.resolveCoachCwd()),
+      busy: () => this.hasActiveStream(),
+      scope: () => this.turnRequestScope(),
+      inClass: () => this.getSeatAudience() === "classroom",
+      held: async () => {
+        const token = activityConnections(this.context)?.current?.token ?? await this.context.secrets.get(TOKEN_KEY), account = this.reflectionAccounts?.view().account;
+        const person = [token && decodeTokenPayloadUnverified(token)?.u, account?.display_name, account?.email, this.storedLearnerNickname()];
+        return { secrets: await this.heldCredentials(), person: person.filter((v): v is string => typeof v === "string") };
+      },
+      post: (view, saving) => void this.post({ type: "pageFileState", view, saving }),
+    });
   }
 
   /** Before a coach turn: record the work folder. Never throws; a failure is one visible line and the turn runs without a revert. */
@@ -8790,7 +9182,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // root is JS realpath, which keeps a Windows `c:` and the opened case). A root that cannot be resolved makes no card.
         let cardRoot: string | null = null;
         try { cardRoot = recordedRoot(handle.root); } catch { this.logChannel?.appendLine("[page-card] turn root could not be resolved; no card"); }
-        if (card && cardRoot && handle.pageCardScope === this.pageCardScope()) { this.pageCards.add(handle.taskKey, cardRoot, card); this.postPageCards(); void this.enrichPageCard(handle.taskKey,handle.root,card.turnId); }
+        if (card && cardRoot) await this.restorePageCards(); // the kept ones first: they are older
+        if (card && cardRoot && handle.pageCardScope === this.pageCardScope()) { this.pageCards.add(handle.taskKey, cardRoot, card); void this.savePageCard(handle.taskKey, cardRoot, card); this.postPageCards(); void this.enrichPageCard(handle.taskKey,handle.root,card.turnId); }
       } catch { /* no card */ }
       this.turnReview = {
         ...handle, measuredDigest: now.digest,
@@ -8944,6 +9337,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       const out = await restoreToPoint({ store: review.store, root: review.root, point: review.point, paths: selected, sweepDirs: msg.path === undefined, expectedDigest: now.digest, stillCurrent: current, beforeRestoreId: `${review.point.id}-before-restore-${Date.now()}` });
+      review.restored = [...out.restored, ...out.removed].map((f) => path.join(review.root, f));
       if (out.touched) {
         // A tracked point's scan is not the folder: the ledger then only drops the reverted events (#3427).
         const after = review.point.scope === "tracked" ? null : await scanFolder(review.root).catch(() => null);
@@ -8999,7 +9393,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     this.chalkContract = host;
   }
 
-  private syncChalkContract(s: { isInstructor: boolean; panelMode: string; issuerToken: string | undefined; proxyUrl: string }): void {
+  private syncChalkContract(s: { isInstructor: boolean; panelMode: string; issuerToken: string | undefined; proxyUrl: string; cohorts?: string[] }): void {
     const host = this.chalkContract;
     if (!host) return;
     let local: LocalRuntimeConfig | null = null;
@@ -9007,7 +9401,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const connection = connectionFor(local?.provider, local !== null);
     // chalk#25: the contract list is the allowlist (instructorModelChoices). The legacy panel keeps localModelSelection.
     const models = local ? contractModels(instructorModelChoices(local)) : undefined;
-    const want = { isInstructor: s.isInstructor, panelMode: s.panelMode, issuerToken: s.issuerToken, url: s.proxyUrl, connection, models };
+    const want = { isInstructor: s.isInstructor, panelMode: s.panelMode, issuerToken: s.issuerToken, url: s.proxyUrl, connection, models, cohorts: s.cohorts };
     this.contractSync = this.contractSync
       .then(async () => { this.contractView = await syncInstructorSession(host, this.contractView, want); })
       .catch(() => undefined);
@@ -9211,6 +9605,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   private async handleMessage(msg: WebviewMessage, source?: vscode.Webview): Promise<void> {
+    // Account memory has no activity/task store dependency. Replies go only to the requesting
+    // surface, outside the conversation trace and persistence path.
+    if (msg.type === 'memoryRecall') {
+      const client = this.accountMemory ??= new MemoryClient(() => this.reflectionAccounts);
+      const reply = await client.handle(msg);
+      const answer: HostMessage = { type: 'memoryRecallState', requestId: msg.requestId, action: msg.action, reply };
+      if (source) await source.postMessage(answer);
+      else await this.post(answer);
+      return;
+    }
     if ((msg.type === 'sendMessage' || msg.type === 'retryMessage') && this.attemptWrite) await this.attemptWrite;
     // REQ-STUDIO-QUIT-GUARD: handled before the activity/task checks, which would answer a
     // task-less report with a task error. It only records the flag for this surface.
@@ -9218,6 +9622,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (source) { if (msg.queued === true) this.queuedSources.add(source); else this.queuedSources.delete(source); }
       return;
     }
+    // REQ-STUDIO-DOCTOR: the view reports by itself that the line is on the screen, also before it knows its task.
+    if (msg.type === 'doctorNoticeSeen') { this.doctorLineDrawn = { id: msg.id, by: source }; this.countDoctorLine(); return; }
     // CGP-AGENT-D-026 — the 느려요 기록 pill. A recording belongs to the machine, not to an activity or task,
     // so it is answered before those gates (a press from a panel on another task still stops it).
     if (msg.type === 'perfTraceStateRequest') { this.postPerfTraceState(this.perfTracePanel?.state() ?? { recording: false, id: null }); return; }
@@ -9257,6 +9663,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     }
     // REQ-0713..0719 — Studio's server card in this conversation; the task gate above already tied it to the open task.
     if ((msg.type as string) === 'serverCardRequest' || (msg.type as string) === 'serverCardAct') { await this.handleServerCard(msg as unknown as { type: string; taskId?: string; binding?: unknown; key?: unknown; action?: unknown; answer?: unknown }); return; }
+    if ((msg.type === 'sendMessage' || msg.type === 'retryMessage') && this.readingTask && this.readingTask.store === taskStore
+      && this.readingTask?.ownerTaskId === taskStore?.getView().activeTaskId && this.hasActiveStream()) {
+      await this.post({ type: 'taskWorkspaceError', error: '다른 작업의 응답이 끝난 뒤 보내 주세요. 입력은 그대로 유지됩니다.' });
+      return;
+    }
     // CGP-CHAT-R-029 — every send in this task, before any refusal or hold, makes earlier removals final.
     if (msg.type === 'sendMessage' || msg.type === 'retryMessage') this.finalizeRemovals();
     if (msg.type === 'openPersonalReflection') { await vscode.commands.executeCommand('hypeproof-chat.personalReflection'); return; }
@@ -9317,7 +9728,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let requestedMode: TurnToolMode = 'auto';
     if (msg.type === 'sendMessage' || msg.type === 'retryMessage') {
       try {
-        requestedMode = msg.type === 'retryMessage' ? retryTurnToolMode(this.retryMessages(), msg) : turnToolMode(msg.toolMode);
+        // #5030 — a question-conversation retry runs no tools and may repeat a line the service never stored
+        // (the banner's 다시 보내기 after a lost send), so it is not matched against the stored history.
+        requestedMode = msg.type === 'retryMessage' && !this.reflectionBinding() ? retryTurnToolMode(this.retryMessages(), msg) : turnToolMode(msg.toolMode);
         if (msg.type === 'sendMessage' && msg.editOf !== undefined) this.requireEditTarget(msg.editOf);
         if (this.interruptedHistoryError()) throw new Error('중단한 대화가 아직 저장되지 않았습니다. 작업을 다시 선택해 저장을 재시도한 뒤 보내 주세요.');
       } catch (error) {
@@ -9332,7 +9745,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // D-028 — a send that is turned away here never reaches handleSend, so its staged photos
     // are deleted now; they are not part of the text handed back to the input box.
     if ((this.opsHold || this.connectionChanging) && msg.type === "sendMessage") {
-      for (const id of msg.attachments ?? []) this.imageStaging?.discard(id);
+      for (const id of msg.attachments ?? []) { this.imageStaging?.discard(id); this.nativePhotos?.delete(id); }
     }
     if (this.opsHold && (msg.type === "sendMessage" || msg.type === "retryMessage")) {
       // #751 — only a NEW AI run is held; the typed text goes back into the box, nothing is lost.
@@ -9360,7 +9773,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:recorder.snapshot(),error:null});return;
         }
         const snapshot=recorder.snapshot();
-        if(snapshot.incomplete||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
+        // A cut event is marked with its range, so the rest of the round can still be assessed with a limited scope.
+        if((snapshot.incomplete&&!recorder.guidance)||recorder.missing.length){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'빠진 기록이 있어 관찰을 요청할 수 없습니다. 작업 파일은 보존돼 있습니다.'});return;}
         if(this.observationAssessment){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'이미 관찰 중입니다. 완료하거나 취소한 뒤 다시 요청하세요.'});return;}
         if(JSON.stringify(msg.eventIds)!==JSON.stringify(snapshot.events.map(e=>e.id))){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:'새 작업 기록이 추가됐습니다. 보낼 내용을 다시 확인해 주세요.'});return;}
         if(aiConsentRequired()&&!await ensureAiConsent()){await this.post({type:'observationState',learningPath:this.nativeLearningPath,batch:snapshot,error:AI_CONSENT_REFUSED});return;}
@@ -9464,13 +9878,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "inboxRequest": await this.postInbox(); return;
+      case "returnToLearnerSeat": await this.returnToLearnerSource?.(); return;
+      case "openInstructorMode": await this.openInstructorSource?.(); return;
       case "turnReviewRequest": this.postTurnReview(); return;
       case "missingTaskFolderRequest": await this.postMissingTaskFolder(); return;
       case "lowDiskRequest": if (msg.mount === true) this.lowDiskPosted = undefined; await this.refreshLowDisk(); return;
       case "serviceStatusRequest": if (msg.mount === true) this.resetServiceStatus(); await this.refreshServiceStatus(); return;
       case "serviceStatusDismiss": await this.dismissServiceStatus(); return;
       case "missingTaskFolderRepick": await this.repickTaskFolder(); return;
-      case "previewRecoveryRequest": await this.postPreviewRecovery(); return;
+      case "previewRecoveryRequest":
+        if (this.pageAsk?.scope === this.turnRequestScope()) void this.post({ type: "pageAsk", ask: this.pageAsk.ask });
+        this.pageFileSaver?.repost();
+        await this.postPreviewRecovery(); return;
       case "previewRecoveryAction": await this.runPreviewRecovery(msg.action); return;
       case "activityTrashRequest": await this.postActivityTrash(); return;
       case "activityTrashAction": await this.runActivityTrashAction(msg); return;
@@ -9491,6 +9910,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "pageCardReveal":
         await this.handlePageCardMessage(msg);
         return;
+      case "pageFileSave": if (!ChatPanelProvider.learnerClosed(this)) await this.pageFiles.save(msg.turnId, msg.path); return;
+      case "pageFilePress": await this.pageFileSaver?.press(msg.id, msg.action); return;
       case "downloadLineAction": await this.handleDownloadLineAction(msg); return;
       case "turnRevert":
       case "turnKeep":
@@ -9563,6 +9984,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.postTurnReview();
         this.postPageCards();
         await this.postConfig();
+        this.doctor?.chatOpened?.();
+        await this.recoverUnfinishedDownload();
         await this.postHistory();
         await this.postAccuracyEducation();
         await this.postLearningState();
@@ -9582,6 +10005,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         if (this.pendingPageAttachment) void this.post({ type: "pageAttachment", attachment: this.pendingPageAttachment });
         // CGP-CHAT-R-011 — and the work-folder file that is queued to go.
         if (this.pendingFileAttachment) void this.post({ type: "fileAttachment", attachment: this.pendingFileAttachment.preview });
+        for (const id of this.nativePhotos?.keys() ?? []) await this.deliverNativePhoto(id);
         for (const [id, failed] of this.failedAttachmentReads ?? []) {
           if (failed.scope === this.turnRequestScope() && failed.root === (this.resolveCoachCwd() ?? '')) void this.post({ type: 'attachmentFailure', failure: { id, name: attachmentDisplayName(path.basename(failed.file)), reason: failed.reason } });
           else this.failedAttachmentReads.delete(id);
@@ -9714,11 +10138,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         const result = this.prepareAttachments(msg.files, msg.sketch === true);
         await this.post({type:"attachmentsPrepared",requestId:msg.requestId,failures:result.failures}); return;
       }
+      case "nativePhotoVisible":
+        await this.nativePhotoVisible(msg.stageId, msg.deliveryId);
+        return;
+      case "webPhotoResult":
+        this.webPhotoRequests?.get(msg.requestId)?.(msg.base64);
+        return;
       case "stageImage":
         await this.stageAttachedImage(msg.stageId, msg.name, msg.mime, msg.base64);
         return;
       case "discardStagedImage":
         this.imageStaging?.discard(msg.stageId);
+        this.nativePhotos?.delete(msg.stageId);
         return;
       case "selectAnswerAttempt": {
         if(this.reflectionBinding())return;
@@ -9743,7 +10174,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         return;
       }
       case "retryMessage":
-        if(this.reflectionBinding()){await this.refreshPersonalReflection();await this.post({type:'inputRejected',text:msg.prompt,images:msg.images,notice:'최신 대화를 확인했어요. 질문 입력란에서 보낼 내용을 확인해 주세요.'});return;}
+        // #5030 — in a question conversation 다시 받기 asks for a different question and the error banner's
+        // 다시 보내기 (resend) sends the failed text again; the person's last text is never put back into the input.
+        // A send still held as pending (an uncertain earlier POST) goes out again as itself: same id, no duplicate, no refusal.
+        {const held=this.reflectionBinding();if(held){
+          const text=held.pending?.text??(msg.resend&&msg.prompt.trim()?msg.prompt:DIFFERENT_QUESTION_REQUEST);
+          await this.sendPersonalReflection({type:'sendMessage',text,history:[],userMessageId:msg.userMessageId});return;
+        }}
         // #358 — carry the failed turn's image(s) through the retry so the
         // coach actually re-receives the screenshot (was text-only → "스크린샷을
         // 아직 못 받았어요").
@@ -9898,7 +10335,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // REQ-STUDIO-DOCTOR — the quiet line's button runs the fix this host chose; 닫기 only hides the line.
         const shown = this.doctorShown;
         if (!shown || msg.id !== shown.id) return;
+        // Repairing the tool is for the adult at an own computer. The seat may be read again right now: ask for the present one first.
+        if (msg.fix === true && shown.fix?.id === "reseed_sdk") {
+          await this.ensureProfile();
+          if (this.doctorShown !== shown) return;
+          if (this.classLearnerSeat()) { this.doctor?.syncSeat?.(); return; }
+        }
         this.doctorShown = null;
+        this.doctor?.lineAnswered?.();
         void this.post({ type: "doctorNotice", notice: null });
         if (msg.fix === true && shown.fix) await this.doctor?.fix(shown.fix.id);
         return;
@@ -10732,6 +11176,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const ctrl = new AbortController();
     this.activeStreams.set(streamId, ctrl);
     this.finishNotifier.release(); // a new turn is sent from the chat: the learner has seen it
+    this.setPageAsk(null);
     this.syncCoachEditing();
 
     responseStarted(streamId);
@@ -10756,7 +11201,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // D-028 — photos attached as files move into images/ now, and the message carries their
     // paths. The same lines go into the saved history, so later turns can still name them.
     const attachedNote = attachedImagesNote(preparedAttachments.relPaths);
-    for (const id of preparedAttachments.stageIds) this.imageStaging?.discard(id);
+    for (const id of preparedAttachments.stageIds) { this.imageStaging?.discard(id); this.nativePhotos?.delete(id); }
     if (attachedNote) void this.post({ type:"attachedImagesSaved",note:attachedNote });
     if (attachedNote) userTextForModel = `${userTextForModel}\n\n${attachedNote}`;
     this.recordLearnerUploads(savedImages.relPaths ?? [], attachedNote);
@@ -10812,7 +11257,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const pendingReveals: Promise<unknown>[] = [];
     // UX W8 — mid-stream only a full document reveals: a js block that completes before an html fragment
     // behind it would otherwise save a page; the finished answer (`final`) may wrap a lone js block.
-    const tryReveal = (text: string, final = false) => {
+    const tryReveal = (text: string, final = false, quietPiece = false) => {
       if (generalBrowserRequest || revealed || plan.planning) return;
       const html = extractRenderableHtml(text, { wrapJs: final });
       if (!html) return;
@@ -10820,7 +11265,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       lastAttemptedHtml = html;
       revealed = true; // optimistic — stop later chunks from re-revealing
       // The page is saved for the learner's 미리보기 press; no tab opens by itself (openPreview: false).
-      pendingReveals.push(this.revealBuilt(html, { streamId, artifactSource: "assistant_response", openPreview: false }).then((ok) => {
+      pendingReveals.push(this.revealBuilt(html, { streamId, artifactSource: "assistant_response", openPreview: false, quietPiece }).then((ok) => {
         // #359 — a blocked (still-broken after repair) build didn't ship;
         // let a later, CORRECTED (different) HTML block in the same stream try.
         if (!ok) revealed = false;
@@ -10836,6 +11281,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     let interruptedItems: ChatMessage[] | undefined;
     let failedPartial = false;
     let runtimeSettled = false;
+    // #4810 — the runtime download question of this turn ended with no answer (its window or the app closed).
+    let downloadQuestionClosed = false;
     const captureInterrupted = () => {
       interruptedItems = this.finishTurnItems(streamId, messageId, assistantText, assistantCitations, effectiveCoachName);
       // CGP-KNOW-R-026 — a stopped or failed turn whose request carried memory: its partial answer gets the count.
@@ -11042,14 +11489,16 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           else recordDefault();
         }
         if (a.kind==='tool_result' && !a.isError && observationFiles.has(a.id)) {
-          const file=observationFiles.get(a.id)!;
+          const file=observationFiles.get(a.id)!, toolId=a.id;
           observationCaptures.push((async()=>{
             try {
               if(!vscode.workspace.workspaceFolders?.length||!isInsideWorkspace(file))throw Error('artifact_outside_workspace');
               const stat=await fs.promises.stat(file);
-              if(stat.size>20000) {if(observation){observation.batch.incomplete=true;this.persistObservation(observation);}this.nativeObservationError='큰 파일은 관찰 사본에서 제외했습니다.';return;}
+              const name=path.relative(this.resolveCoachCwd() ?? vscode.workspace.workspaceFolders[0].uri.fsPath,file).split(path.sep).join('/');
+              // An omitted file leaves its own record (name, size, reason) and is not a gap in the round; its content is never read.
+              if(stat.size>FILE_COPY_LIMIT_BYTES) {const rec=omittedRecord(name,stat.size);recordObservation('tool_result',omissionText(rec),{tool_id:toolId,outcome:'success',file_record:rec} as never);return;}
               const bytes=await fs.promises.readFile(file);
-              recordObservation('artifact',path.basename(file)+'\n'+bytes.toString('utf8'),{sha256:createHash('sha256').update(bytes).digest('hex')});
+              recordObservation('artifact',artifactText(name,bytes.toString('utf8'),OBSERVATION_TEXT_LIMIT),{sha256:createHash('sha256').update(bytes).digest('hex'),file_record:capturedRecord(name,stat.size)} as never);
             }catch {if(observation){observation.batch.incomplete=true;this.persistObservation(observation);}this.nativeObservationError='산출물 사본을 확인하지 못했습니다.';}
           })());
         }
@@ -11371,8 +11820,14 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // it) and no binary, ask before this turn; a confirmed, verified download
         // lands in the seeded location and runSdkCoach then resolves it. Declined
         // or failed, the turn continues exactly as before.
-        await this.maybeOfferSdkSeed(profile, cfg.get<string>("sdkBinaryPath", "") || undefined, ctrl.signal);
-        try {
+        // A failed download is reported by this turn's one notice (below), or by a toast when the turn goes on.
+        const seedFailure = await this.maybeOfferSdkSeed(profile, cfg.get<string>("sdkBinaryPath", "") || undefined, ctrl.signal);
+        // #4810 — the download question ended with no answer (its window or the app closed): this turn's answer
+        // says the download was not finished. No runtime is tried, so no "이 동작을 할 수 없어요" line is left.
+        if (seedFailure?.closed) {
+          downloadQuestionClosed = true;
+          onDelta(DOWNLOAD_UNFINISHED_TEXT);
+        } else try {
           const delegationScope=JSON.stringify([this.turnRequestScope(),this.profileGeneration]);
           const storeRun = this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId);
           // A store run holds only the tools its seller declared (F2): no automation MCP host on that turn.
@@ -11509,7 +11964,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         } catch (err) {
           if (!(err instanceof SdkUnavailableError)) throw err;
           // D8: a store run never falls back to the proxy route, whatever the seat would otherwise do.
-          if (this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) throw new Error(STORE_RUN_NEEDS_SERVICE);
+          // An accepted download that failed is this turn's one notice instead: it says why, and resending can help.
+          if (this.storeRunFor(this.currentTaskStore?.()?.getView().activeTaskId)) {
+            if (seedFailure && !ctrl.signal.aborted) throw new SdkRequiredError(sdkSeedFailureNotice(seedFailure.stage), undefined, true);
+            throw new Error(STORE_RUN_NEEDS_SERVICE);
+          }
           // REQ-M45 — an SDK-only seat (native trial, pass) or a picked pass is refused on the proxy
           // route by the Service, so it never falls back: every branch shows the same install notice
           // and the raw English reason goes to the developer log only. Classroom seats keep the
@@ -11523,6 +11982,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           if (outcome.kind === 'fail') {
             this.postToolLog(streamId, { id: `denial:${randomId()}`, icon: '🔒', label: '', state: 'error', at: Date.now(), denial: denialNotice('runtime', this.getSeatAudience() === 'classroom') });
             if (outcome.requiredSdk) this.logSdkUnavailable(err.message);
+            // The user accepted the download and it failed: this turn's one notice says why, and resending can help.
+            // A classroom web-search / picked-model turn that cannot fall back says the same instead of its SDK copy.
+            if (seedFailure && !ctrl.signal.aborted) throw new SdkRequiredError(sdkSeedFailureNotice(seedFailure.stage), undefined, true);
             throw mode === 'web-search' && !outcome.requiredSdk ? new TurnToolModeError(outcome.error.message) : outcome.error;
           }
           // Pre-Phase-1: the SDK package isn't installed. Keep the classroom
@@ -11535,6 +11997,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // the instructor, the developer and the coach itself all failed to notice
           // the capability had disappeared, and that misdiagnosis produced 3 issues
           // (#470 · #471 · #472).
+          if (seedFailure && !seedFailure.shared) this.showSdkSeedFailureToast(seedFailure.stage);
           assistantText = "";
           assistantCitations.length = 0;
           revealed = false;
@@ -11590,6 +12053,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           effectiveCoachName,
         );
         await this.appendHistory([userLine(historyText), ...finishedItems]);
+        // #4810 — the "not finished" note is saved: nothing is left for the next start to report.
+        if (downloadQuestionClosed) await this.context.workspaceState.update(DOWNLOAD_PENDING_KEY, undefined);
         // CGP-CHAT-R-004 — the planning turn's answer becomes the plan the learner approves, edits or declines.
         if (plan.planning) {
           const ready = plan.ready(finishedItems.filter(item => item.role === 'assistant').map(item => item.content).join('\n\n'));
@@ -11608,7 +12073,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           offer: { scope: accuracyScope, messageId: answer.id }, text: assistantText, instructor: this._instructorMode.isInstructor === true };
         // Fallback reveal in case the stream completed but the per-chunk
         // probe missed it (e.g. the closing ``` was in the very last delta).
-        tryReveal(assistantText, true);
+        tryReveal(assistantText, true, wroteOk);
         if (!ctrl.signal.aborted) deferCompletion(streamId, ctrl.signal, (spoolStatus as "ok" | "error") === "error");
       }
     } catch (err) {
@@ -11680,6 +12145,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       this.finishNotifier.turnEnded({ scope: accuracyScope, status: finalSpoolStatus, chatVisible: chatVisible({ view: () => this.view, editor: () => this.editorChat }), seat: profile, instructor: this._instructorMode?.isInstructor === true });
       // #1298 — clear pending model revert when the turn succeeded.
       if (finalSpoolStatus === "ok") this._instructorMode.onTurnSuccess();
+      // The "not finished" note is the app's, not an AI reply: the first reply is still to come.
+      if (finalSpoolStatus === "ok" && assistantText.length > 0 && !downloadQuestionClosed) await this.countFirstReplyQuestions();
       await Promise.all(observationCaptures);
       if (assistantText) recordObservation('coach',assistantText);
       recordObservation('turn_end',finalSpoolStatus,{outcome:ctrl.signal.aborted?'cancelled':spoolStatus==='ok'?'success':'error'});
@@ -12149,7 +12616,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (unavailable && (err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable });
+      // An invited seat's spent allowance (the Service's structured 429) also ends in the keep-and-reopen card.
+      const allowanceCard = unavailable.cause === 'exhausted' ? allowanceEndCardView({ profile: statusProfile, err }) : null;
+      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // TUX-COND-07 — the end-of-trial card was a pass offer. No pass is sold and the app has no purchase
@@ -12166,7 +12635,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const ending = trialEnding(err, !!current?.profile?.pass);
     if (ending) {
       if (current?.signal?.aborted) return;
-      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience}, retry: false });
+      // An invited seat that used its allowance also gets the keep-and-reopen card (no pass, price or purchase).
+      const allowanceCard = allowanceEndCardView({ profile: current?.profile, err });
+      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience}, retry: false, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // REQ-L12 — a spent pass is not a crash: say what happened (no pass is sold, so no way to buy is named).
@@ -12234,7 +12705,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // REQ-M45 — the install notice: shown as is, with its request ID, and without "다시 보내기".
     if (err instanceof SdkRequiredError) {
       if (err.requestId) this.lastRequestId = err.requestId;
-      void this.post({ type: "streamError", streamId, error: err.message, ...(err.requestId ? { requestId: err.requestId } : {}), retry: false });
+      void this.post({ type: "streamError", streamId, error: err.message, ...(err.requestId ? { requestId: err.requestId } : {}), retry: err.retry });
       return;
     }
     // REQ-M44 — the SDK's own error text ("Claude Code returned an error result: API Error: …") never reaches the
@@ -12309,7 +12780,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * that repository and its remote and remembered as that (repository, destination) pair. Without it, only a work
    * folder with no other repository inside places a bare push.
    */
-  private async approveOutwardCommand(command: string, reading: OutwardReading, destructive: boolean, onPrompted?: () => void, shellCwd?: string | null, onDenied?: (source: import("./denialSource").DenialSource) => void): Promise<boolean> {
+  private async approveOutwardCommand(command: string, reading: OutwardReading, destructive: boolean, onPrompted?: () => void, shellCwd?: string | null, onDenied?: (source: import("./denialSource").DenialSource) => void, reason?: string): Promise<boolean> {
     const cwd = this.resolveCoachCwd() ?? null;
     let folder: string | null = null;
     try { folder = cwd ? canonicalFolder(cwd) : null; } catch { folder = null; }
@@ -12328,6 +12799,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const pick = await this.commandApprovalRequest.confirm({
       id: outwardPromptId, purpose: "outward", command: describeCommandForApproval(command), destructive, rememberAllowed: false,
       outward: { destinations: known ? destinations : [], remembers: known && scope !== null },
+      // #5034 — the AI turn's stated purpose (Bash description), as on the ordinary shell card; absent when none was given.
+      ...(reason ? { reason } : {}),
     });
     if (pick !== "allow") { if (this.timedOutApprovals?.delete(outwardPromptId)) onDenied?.("timeout"); else if (this.declinedApprovals?.delete(outwardPromptId)) onDenied?.("declined"); return false; }
     if (known) await memory.remember(scope, keys);
@@ -12374,7 +12847,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // DEC-11e — a command that may send data off this computer asks once per destination, then remembers it.
         const outward = readOutward(command);
         const shellCwd = (req.payload as { shellCwd?: unknown } | null | undefined)?.shellCwd;
-        return outward.outward ? this.approveOutwardCommand(command, outward, destructive, onPrompted, typeof shellCwd === "string" ? shellCwd : null, onDenied) : true;
+        return outward.outward ? this.approveOutwardCommand(command, outward, destructive, onPrompted, typeof shellCwd === "string" ? shellCwd : null, onDenied, commandApprovalReasonFor(req.payload)) : true;
       }
       const exact = destructive || forgetAllows ? null : taskCommandExact(command);
 
@@ -12388,6 +12861,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const pick = await this.commandApprovalRequest.confirm({
         id: commandPromptId, purpose: commandApprovalPurposeFor(req.payload, destructive),
         command: describeCommandForApproval(command), destructive, rememberAllowed: Boolean(exact),
+        ...(commandApprovalReasonFor(req.payload) ? { reason: commandApprovalReasonFor(req.payload) } : {}),
       });
       if (pick === 'deny') { if (this.timedOutApprovals?.delete(commandPromptId)) onDenied?.('timeout'); else if (this.declinedApprovals?.delete(commandPromptId)) onDenied?.('declined'); }
       if (pick === 'remember' && exact) {
@@ -12804,6 +13278,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     (this.lessonLinesDrawnHidden ??= new Set()).add(id);
   }
   private async flushLessonLinesShown(): Promise<void> {
+    this.countDoctorLine();
     const ids = [...(this.lessonLinesDrawnHidden ?? [])];
     if (!ids.length || !chatVisible({ view: () => this.view, editor: () => this.editorChat })) return;
     this.lessonLinesDrawnHidden?.clear();
@@ -12876,11 +13351,40 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       !!token,
       profileFetched,
     );
-    const panelMode = decideMode({ studentToken: token ?? undefined, studentProfileStatus });
-    // Instructor auth always uses the issuer token slot, never the student token.
-    let isInstructor: boolean;
+    // #4934 — the seat decision (instructorSeatChoice.ts resolveInstructorSeat): the picked seat for this account, an
+    // issuer in the slot, a held rehearsal return, and one silent renewal for a rejected issuer.
+    const rehearsalHeld = await returnHeld(this.context.secrets);
+    // #4936 — three account states. Unknown (the restore has not answered): the learner seat for this refresh, no
+    // issuer use, no whoami, no writes. Otherwise a mismatched account-stored issuer is removed before any whoami.
+    // No account host (accounts disabled, or a fixture without one): there is no session to wait for.
+    const status: SeatAccountStatus = this.accountStatusSource?.() ?? { kind: "signedOut" };
+    const accountId = status.kind === "signedIn" ? status.accountId : undefined;
+    const outcome = await decideSeatForRefresh({
+      status,
+      studentToken: token ?? undefined,
+      studentProfileStatus,
+      rehearsalHeld,
+      issuer: issuerToken,
+      memento: this.context.globalState,
+      secrets: this.context.secrets,
+      seat: {
+        whoami: async (issuer) => {
+          // #5104 — this check's own answer: an overlapping refresh may reset the shared manager meanwhile.
+          const answer = await this._instructorMode.checkWhoami?.(issuer, proxyUrl);
+          if (answer && typeof answer === "object" && "ok" in answer) return answer;
+          const ok = await this._instructorMode.checkInstructorMode(issuer, proxyUrl);
+          return { ok, status: this._instructorMode.lastWhoamiStatus };
+        },
+        renew: async () => ((await this.issuerRenewal?.()) ? await resolveInstructorTokenFromSecrets(this.context.secrets) : undefined),
+        setChoice: (choice) => writeSeatChoice(this.context.globalState, choice, this.accountIdSource?.()),
+        dropIssuer: async () => { this.onIssuerAutoRejected?.(); },
+      },
+    });
+    const panelMode = outcome.panelMode;
+    let isInstructor = outcome.isInstructor;
     if (panelMode === "instructor") {
-      isInstructor = await this._instructorMode.checkInstructorMode(issuerToken, proxyUrl);
+      // No issuer in the slot: the instructor check still runs as before (it answers for the missing issuer itself).
+      if (!outcome.issuer) isInstructor = await this._instructorMode.checkInstructorMode(undefined, proxyUrl);
     } else {
       // Student slot active: clear any cached instructor state so that handleSend and other
       // callers checking this._instructorMode.isInstructor === true see false, not a stale true.
@@ -12890,17 +13394,40 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // Set from the decision before any further await and before the chalk branch clears isInstructor:
     // learner-only surfaces below and in the handlers stay closed for this seat. A newer run or a clear wins.
     const instructorSeat = isInstructor;
-    if (seatGen === this.instructorSeatGen) this.instructorSeat = instructorSeat;
+    if (seatGen === this.instructorSeatGen && this.instructorSeat !== instructorSeat) {
+      this.instructorSeat = instructorSeat;
+      this.onCoachSurfaceChanged?.();
+    }
+    this.doctor?.syncSeat?.();
     // #3597 — the release app's instructor CLI gate (re-checked only when its inputs change).
     await refreshReleaseGate(this as unknown as ReleaseGateHost, isInstructor, panelMode);
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.
     const chalkInstructorTab = chalkInstructorTabField(isInstructor);
     // C-5: the Chalk contract is the one instructor runtime. Studio keeps no legacy instructor turn.
-    this.syncChalkContract({ isInstructor, panelMode, issuerToken: issuerToken ?? undefined, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl });
+    // #4936 — the whoami cohorts are read before the reset below clears them; the contract takes them for the Chalk tab's course list.
+    this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl, cohorts: this._instructorMode.cohorts });
+    (this.whoamiRecord ??= new WhoamiDecisionRecord()).settle(this.decisionGeneration, outcome.whoami);
     this._instructorMode.reset();
     isInstructor = false;
-    return { panelMode, issuerToken: issuerToken ?? undefined, isInstructor, instructorSeat, chalkInstructorTab };
+    return { panelMode, issuerToken: outcome.issuer, isInstructor, instructorSeat, chalkInstructorTab };
   }
+
+  /**
+   * #4934 — the open verdict: whoami accepted the issuer and the Chalk session is active. It waits for the Chalk sync
+   * that the last refresh queued, so the answer is the state after that refresh.
+   */
+  async instructorOpenVerdict(): Promise<InstructorOpenVerdict> {
+    await this.contractSync;
+    return instructorOpenVerdict({ whoami: (this.whoamiRecord ??= new WhoamiDecisionRecord()).read(), chalkActive: !!this.contractView.token });
+  }
+
+  // #4934 — the whoami verdict of the latest refresh, by generation (a refresh that returns early leaves none).
+  private whoamiRecord?: WhoamiDecisionRecord;
+  private decisionGeneration = 0;
+  // #4934 — the account id the seat choice belongs to (null when signed out); set by extension.ts.
+  accountIdSource?: () => string | undefined;
+  // #4936 — the three-state account status for the seat decisions (local state only); set by extension.ts.
+  accountStatusSource?: () => SeatAccountStatus;
 
   /**
    * #4548 — after a completed rehearsal return (activateAfterReturn), the instructor decision once, with no chat view.
@@ -12916,6 +13443,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
 
   private async postConfig(): Promise<void> {
     const seatGen = this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
+    this.decisionGeneration = (this.whoamiRecord ??= new WhoamiDecisionRecord()).begin();
     this.currentClassNoticeId = undefined;
     // CGP-KNOW-R-021 — profile and workspace root decide where browser downloads go.
     void this.downloadWatcher?.reapply();
@@ -12954,7 +13482,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (issuerToken) {
       const action = this._instructorMode.handleAutoReadResult();
       if (action === "rejected_delete_and_show") {
-        this.onIssuerAutoRejected?.();
+        if (await this.issuerRenewal?.()) void this.refreshConfig();
+        else this.onIssuerAutoRejected?.();
       }
     }
     const instructorBrief = (isInstructor && issuerToken)
@@ -12965,6 +13494,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         : local?.provider === "codex" ? "내 Codex 구독"
         : "서버")
       : undefined;
+    // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
+    const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState, this.accountIdSource?.()) });
     await this.prepareTaskWorkspace?.(isInstructor);
     if (scope !== activityConnections(this.context)?.scope) return;
     const taskStore = this.currentTaskStore?.();
@@ -13081,6 +13612,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         ...(isInstructor ? { isInstructor: true } : {}),
         ...(instructorBrief ? { instructorBrief } : {}),
         ...(instructorConnection ? { instructorConnection } : {}),
+        // #4936 — the band comes from the seat decision: `isInstructor` is cleared before this config (C-5).
+        ...(instructorSeat ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR, instructorReturn: true as const } : {}),
+        ...(learnerSeatLabel ? { learnerSeatLabel } : {}),
+        accountSignedIn: openInstructorEntryVisible({ signedIn: this.accountSignedInSource?.() === true }),
         ...(isInstructor && local ? { instructorModelChoices: localModelSelection(local).choices } : {}),
       },
     });
@@ -13424,6 +13959,18 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     finally { this.takeawayBusy = false; }
   }
 
+  /**
+   * Every credential the extension holds: the current and every saved activity's token, the personal account session,
+   * classroom-ops credentials, pending orders and any other SecretStorage value. No file the learner takes along may carry one.
+   */
+  private async heldCredentials(): Promise<string[]> {
+    const connections = activityConnections(this.context), activity = connections?.current;
+    const held = await heldSecretValues([this.context.secrets, ...(connections ? [connections.heldSecrets()] : [])],
+      [TOKEN_KEY, ISSUER_TOKEN_KEY, REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY, ACCOUNT_SECRET_KEY, CLASSROOM_OPS_CREDENTIAL_KEY, PENDING_PURCHASE_KEY]);
+    return [activity?.token, ...held, await resolveInstructorTokenFromSecrets(this.context.secrets)]
+      .filter((value): value is string => typeof value === 'string' && !!value);
+  }
+
   private exportBusy = false;
   /**
    * CGP-SHELL-R-028 — "내 작업 내보내기": a zip of the work folder and the local transcript.
@@ -13439,13 +13986,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const current = () => !this.hasActiveStream() && this.turnRequestScope() === scope && this.resolveCoachCwd() === root;
     this.exportBusy = true;
     try {
-      // Every credential the extension holds is redacted: the current and every saved activity's token, the
-      // personal account session, classroom-ops credentials, pending orders and any other SecretStorage value.
-      const connections = activityConnections(this.context), activity = connections?.current;
-      const held = await heldSecretValues([this.context.secrets, ...(connections ? [connections.heldSecrets()] : [])],
-        [TOKEN_KEY, ISSUER_TOKEN_KEY, REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY, ACCOUNT_SECRET_KEY, CLASSROOM_OPS_CREDENTIAL_KEY, PENDING_PURCHASE_KEY]);
-      const secrets = [activity?.token, ...held, await resolveInstructorTokenFromSecrets(this.context.secrets)]
-        .filter((value): value is string => typeof value === 'string' && !!value);
+      const secrets = await this.heldCredentials();
       const store = this.currentTaskStore();
       const view = store?.getView();
       const tasks = store && view && !view.error ? [...view.tasks, ...view.archived ?? []].map(task => ({ title: task.title, messages: store.getHistory(task.id) }))
@@ -13522,12 +14063,22 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   }
 
   private async post(msg: HostMessage): Promise<boolean | void> {
+    // Resets are account-wide, even if another panel shows a different activity or task.
+    // Account memory content must not enter traces, prompt invalidation or local task stores.
+    if (msg.type === 'memoryRecallState' || msg.type === 'memoryRecallReset') {
+      const targets = [this.editorChat?.webview, this.view?.webview].filter((view): view is vscode.Webview => !!view);
+      const results = await Promise.all(targets.map(view => view.postMessage(msg)));
+      return results.some(Boolean);
+    }
     if (msg.type === 'config') {
       const binding = this.reflectionBinding();
       const view = msg.config.taskWorkspace;
+      const here = !!binding && !!view && binding.workspace === view.scope && binding.task === view.activeTaskId;
       msg = { ...msg, config: { ...msg.config, personalMaking: binding && this.reflectionAccounts && !msg.config.isInstructor
         && view && binding.workspace === view.scope && binding.task === view.activeTaskId
-        ? { scope: binding.workspace, taskId: binding.task } : undefined } };
+        ? { scope: binding.workspace, taskId: binding.task } : undefined,
+        // The host's own verdict, independent of the account: the view hides edit and attach whenever the host would refuse them.
+        questionConversation: here } };
     }
     if(this.mobileTurn && (['inputRejected','streamError','streamStopped'].includes(msg.type)||(msg.type==='streamEnd'&&msg.failed)))this.mobileTurn.failed=true;
     try { this.perfTraceObserver?.(msg); } catch { /* a trace never blocks the chat */ }
@@ -13619,41 +14170,33 @@ function stripMd(s: string): string {
     .replace(/`([^`]+)`/g, "$1");
 }
 
+export { extractRenderableHtml };
+
+/** The folder's page: index.html as text, or else whether another page lies beside it or one folder below. */
+function pagesInFolder(root: string): { index: string | null; other: boolean } | "unknown" {
+  const isPage = (e: fs.Dirent) => e.isFile() && /\.html?$/i.test(e.name);
+  try {
+    let index: string | null = null;
+    // Only "it is not there" means there is no page. A page that cannot be read is still the learner's page.
+    try { index = fs.readFileSync(path.join(root, "index.html"), "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    if (index?.trim()) return { index, other: false };
+    const top = fs.readdirSync(root, { withFileTypes: true });
+    const other = top.some(e => isPage(e) && e.name !== "index.html")
+      || top.some(e => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules" && fs.readdirSync(path.join(root, e.name), { withFileTypes: true }).some(isPage));
+    return { index: null, other };
+  } catch { return "unknown"; }
+}
+
 /**
- * Pull renderable HTML out of an assistant message. Order of preference:
- *   1. ```html fenced block that is a full document (has <html> or <body>)
- *   2. Full <!doctype html...> document anywhere in the text
- *   3. ```javascript or ```js block → wrap into a minimal HTML shell, unless `wrapJs` is false
- *      (a streaming probe: the reply is not finished) or the reply holds an html fragment
- * A fragment (an example in an explanation) is not a page, and a js block beside one is part of the
- * same example, whatever their order in the reply.
- * Returns null if nothing renderable found.
+ * REQ-STUDIO-PIECE-KEEPS-PAGE: this is only a piece of a page, and the work folder has a page already (or it cannot be
+ * told). A coach often answers "add a sound" with a piece; shown or saved, it would take the finished page's place.
  */
-export function extractRenderableHtml(text: string, opts?: { wrapJs?: boolean }): string | null {
-  const fullDocument = /<html[\s>]|<body[\s>]/i;
-  const fence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/g;
-  let hasFragment = false;
-  for (let m = fence.exec(text); m; m = fence.exec(text)) {
-    if (fullDocument.test(m[1])) return m[1].trim();
-    hasFragment = true;
-  }
-
-  const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
-  if (doctype) return doctype[0];
-
-  if (hasFragment || opts?.wrapJs === false) return null;
-
-  const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (jsFence) {
-    const js = jsFence[1].trim();
-    return `<!doctype html>
-<html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif;padding:12px}</style></head>
-<body><script>
-try { ${js} } catch (err) { document.body.innerHTML = '<pre style="color:#c00">'+ err +'</pre>'; }
-</script></body></html>`;
-  }
-
-  return null;
+function pieceOverPage(html: string): boolean {
+  const root = vscode.workspace?.workspaceFolders?.[0]?.uri.fsPath;
+  if (!root || !isPagePiece(html)) return false;
+  const pages = pagesInFolder(root);
+  if (pages === "unknown") return true;
+  return pages.index !== null ? pages.index !== html : pages.other;
 }
 
 /** #3426 — the active editor tab as a kind for a problem report: a file by its extension only, a webview by its view type. */

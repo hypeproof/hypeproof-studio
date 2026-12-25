@@ -45,16 +45,39 @@ try {
   workPower.start=start;
   const bytes=Buffer.from('test-update');
   const asset={downloadUrl:'https://api.github.com/repos/hypeproof/hypeproof-studio/releases/assets/123',sizeBytes:bytes.length,digest:'sha256:'+createHash('sha256').update(bytes).digest('hex')};
-  for (const outcome of ['ok','error','digest','timeout']) {
+  // Only the timeout case gets the short limit; the others keep the default one.
+  const downloadOptions=outcome=>outcome==='timeout'?{totalTimeoutMs:40}:{};
+  const slowBody=ms=>new Response(new ReadableStream({start(controller){setTimeout(()=>{controller.enqueue(new Uint8Array(bytes));controller.close();},ms);}}));
+  const settle=async(outcome,{bodyDelayMs=0}={})=>{
     const pending=deferred(); let entered=false;
     globalThis.fetch=async (_url,{signal})=>{entered=true;signal.addEventListener('abort',()=>pending.reject(signal.reason));return pending.promise;};
-    const done=downloadVerifiedUpdate({...asset,...(outcome==='digest'?{digest:'sha256:'+'0'.repeat(64)}:{})},join(root,outcome),{totalTimeoutMs:40});
+    const done=downloadVerifiedUpdate({...asset,...(outcome==='digest'?{digest:'sha256:'+'0'.repeat(64)}:{})},join(root,`${outcome}-${bodyDelayMs}`),downloadOptions(outcome));
     assert.equal(entered,true); const child=children.at(-1); assert.equal(child.kills,0,`${outcome}: assertion during download`);
     if(outcome==='error')pending.reject(Error('network'));
-    else if(outcome!=='timeout')pending.resolve(new Response(bytes));
-    if(outcome==='ok')await done;else await assert.rejects(done);
+    else if(outcome!=='timeout')pending.resolve(bodyDelayMs?slowBody(bodyDelayMs):new Response(bytes));
+    if(outcome==='ok')await done;else await assert.rejects(done,outcome==='timeout'?/Update download timed out/:undefined);
     assert.equal(child.kills,1,`${outcome}: release after download settles`);
+  };
+  // TC-0974
+  async function test_tc_0974_short_timeout_only_in_timeout_case() {
+    for (const outcome of ['ok','error','digest','timeout']) {
+      assert.deepEqual(downloadOptions(outcome),outcome==='timeout'?{totalTimeoutMs:40}:{},`${outcome}: timeout option`);
+      await settle(outcome);
+    }
   }
+  // TC-0975
+  async function test_tc_0975_ok_download_survives_slow_write_and_releases_lease_once() {
+    await settle('ok',{bodyDelayMs:200});
+  }
+  // TC-0976
+  async function test_tc_0976_timeout_case_rejects_with_abort_and_releases_lease_once() {
+    await settle('timeout');
+  }
+  // TC-0977
+  async function test_tc_0977_repeated_ok_runs_never_fail_from_the_short_timeout() {
+    for (let run=0;run<5;run++) await settle('ok',{bodyDelayMs:50+run});
+  }
+  for (const t of [test_tc_0974_short_timeout_only_in_timeout_case,test_tc_0975_ok_download_survives_slow_write_and_releases_lease_once,test_tc_0976_timeout_case_rejects_with_abort_and_releases_lease_once,test_tc_0977_repeated_ok_runs_never_fail_from_the_short_timeout]) { await t(); console.log(`ok - ${t.name}`); }
   // Real provider entry points; mock only the expensive work at their boundaries.
   const h=await createTaskHarness(join(root,'host')); const hostPower=h.internals.workPower; hostPower.start=start;
   Object.assign(h.h,{turnTimelines:new Map(),_instructorMode:{isInstructor:true},imageStaging:null,rememberTurnRequest:()=> 'request',getHistory:()=>[],prepareAttachments:()=>({failures:[]}),extractLastRenderableCode:()=>'<html></html>',coachDisplayName:()=> 'coach',revealBuilt: h.h.revealBuilt.bind(h.h)});

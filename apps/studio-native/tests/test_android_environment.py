@@ -1,12 +1,16 @@
 """Synthetic readiness controls; an observed ready state is not an application test pass."""
+import gzip
 import importlib.util
 import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location("android_environment", Path(__file__).parents[1] / "scripts/android-environment.py")
 module = importlib.util.module_from_spec(SPEC)
@@ -219,6 +223,178 @@ class CompositingLoss(unittest.TestCase):
     def test_ignored_and_assumption_results_are_not_failures(self):
         result = module.compositing_loss(run(("ignored", -3, None), ("assumed", -4, lost("assumed"))))
         self.assertEqual((result["failed_tests"], result["state"]), (0, "not_observed"))
+
+
+RETRY_FIXTURE = Path(__file__).parent / "fixtures/android-compositing-loss-49941788468.txt"
+SCREEN_FIXTURE = Path(__file__).parent / "fixtures/android-compositing-loss-49941788468-screen.raw.gz"
+
+
+def prefixes(log):
+    """The log as the runner reads it while it grows: cut after each finished test."""
+    lines, cuts = log.splitlines(), []
+    for index, line in enumerate(lines):
+        if line.startswith("INSTRUMENTATION_STATUS_CODE: ") and line != "INSTRUMENTATION_STATUS_CODE: 1":
+            cuts.append("\n".join(lines[:index + 1]) + "\n")
+    return cuts
+
+
+class FailedTests(unittest.TestCase):
+    """What the runner's job-log summary lists: run order, with each failure's exception class."""
+
+    def test_real_run_49941788468_lists_seven_device_losses_in_order(self):
+        result = module.failed_tests(RETRY_FIXTURE.read_text())
+        self.assertEqual((result["finished"], len(result["failed"])), (10, 7))
+        self.assertEqual(result["failed"][0], {"test": "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal",
+                                               "exception": "UiSync$DeviceFocusLost"})
+
+    def test_exception_class_is_the_simple_name_on_the_first_stack_line(self):
+        for stack, expected in [("java.lang.AssertionError: draft changed\n\tat x.y(Z.java:1)", "AssertionError"),
+                                ("androidx.test.espresso.NoMatchingViewException: No views in hierarchy", "NoMatchingViewException"),
+                                ("java.lang.IllegalStateException", "IllegalStateException"), ("", "no stack"),
+                                ("::warning title=x::y", "unknown")]:
+            with self.subTest(expected=expected):
+                self.assertEqual(module.exception_class(stack), expected)
+
+    def test_a_long_stack_parses_in_linear_time_for_the_summary_and_the_classifier(self):
+        """600,000 short stack lines. Joined by repeated string concatenation, this
+        takes tens of seconds; collected as a list and joined once, well under one.
+        The classifier reads the whole stack; the summary keeps its first line."""
+        log = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=t\n"
+               "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: y\n" + "\tat a.b\n" * 600_000
+               + "INSTRUMENTATION_STATUS_CODE: -2\n")
+        started = time.monotonic()
+        [result] = module.instrumentation_results(log)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(result["stack"].count("\n"), 600_000)
+        self.assertEqual(module.instrumentation_results(log, stack_lines=1)[0]["stack"], "java.lang.AssertionError: y")
+
+    def test_passes_ignored_and_assumption_results_are_not_listed(self):
+        result = module.failed_tests(run(("a", 0, None), ("b", -3, None), ("c", -4, "x"), ("d", -1, "java.lang.Error: e")))
+        self.assertEqual(result, {"finished": 4, "failed": [{"test": "JourneyTest#d", "exception": "Error"}]})
+
+
+class PersistentLoss(unittest.TestCase):
+    """The runner's one retry: only a loss that persists, with no failure of another cause."""
+
+    def test_real_run_49941788468_fires_first_at_the_fifth_loss_in_a_row(self):
+        cuts = prefixes(RETRY_FIXTURE.read_text())
+        self.assertEqual(len(cuts), 10)
+        # Two passes, two losses, a clipboard pass, then losses: tests that need no window pass
+        # after the onset, so "every test failed" would never fire on this run.
+        self.assertEqual([module.persistent_loss(cut) for cut in cuts[:9]], [None] * 9)
+        self.assertEqual(module.persistent_loss(cuts[9]),
+                         {"onset": "ConversationHistoryTest#queuedLayoutKeepsActualKeyboardScrollBeforeTraversal",
+                          "streak": 5, "failed_tests": 7, "finished_tests": 10})
+
+    def test_four_losses_in_a_row_are_not_enough(self):
+        losses = [(f"t{n}", -2, lost(f"t{n}")) for n in range(5)]
+        self.assertIsNone(module.persistent_loss(run(*losses[:4])))
+        self.assertEqual(module.persistent_loss(run(*losses))["streak"], 5)
+
+    def test_a_pass_or_a_non_failure_ends_the_streak(self):
+        losses = [(f"t{n}", -2, lost(f"t{n}")) for n in range(4)]
+        for between in [("pass", 0, None), ("ignored", -3, None), ("assumed", -4, None)]:
+            with self.subTest(between=between[0]):
+                self.assertIsNone(module.persistent_loss(run(*losses, between, ("last", -2, lost("last")))))
+
+    def test_one_failure_with_another_cause_is_never_retried(self):
+        losses = [(f"t{n}", -2, lost(f"t{n}")) for n in range(6)]
+        for other in [("draft", -2, "java.lang.AssertionError: draft changed"),
+                      ("crash", -1, "java.lang.IllegalStateException: boom"),
+                      ("partial", -2, lost("partial", alpha="1"))]:
+            with self.subTest(other=other[0]):
+                self.assertIsNone(module.persistent_loss(run(other, *losses)))
+                self.assertIsNone(module.persistent_loss(run(*losses[:3], other, *losses[3:])))
+
+    def test_no_failure_is_not_a_loss(self):
+        self.assertIsNone(module.persistent_loss(""))
+        self.assertIsNone(module.persistent_loss(run(("a", 0, None), ("b", 0, None))))
+
+    def test_a_normal_end_still_counts_but_a_crash_or_failed_run_never_does(self):
+        log = RETRY_FIXTURE.read_text()
+        self.assertEqual(module.persistent_loss(log + NORMAL_END)["streak"], 5)
+        for name, end in ENDINGS.items():
+            with self.subTest(end=name):
+                self.assertIsNone(module.persistent_loss(log + end))
+
+    def test_a_product_failure_after_the_streak_is_never_retried(self):
+        # The complete log the runner reads after stopping the verifier (review g194).
+        self.assertIsNone(module.persistent_loss(RETRY_FIXTURE.read_text() + PRODUCT_FAILURE))
+
+
+# How AndroidJUnitRunner ends `am instrument -w -r`: a normal run, then three abnormal ends.
+NORMAL_END = ("INSTRUMENTATION_RESULT: stream=\n\nTime: 512.3\n\nFAILURES!!!\nTests run: 10,  Failures: 7\n\n\n"
+              "INSTRUMENTATION_CODE: -1\n")
+ENDINGS = {
+    "process crashed": "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n",
+    "long message": "INSTRUMENTATION_RESULT: longMsg=java.lang.RuntimeException: boom\nINSTRUMENTATION_CODE: 0\n",
+    "never started": "INSTRUMENTATION_FAILED: ai.hypeproof.studio.mobile.preview.test/androidx.test.runner.AndroidJUnitRunner\n",
+    "crash reported in a test": ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.JourneyTest\nINSTRUMENTATION_STATUS: test=next\n"
+                                 "INSTRUMENTATION_STATUS: stack=Test failed to run to completion. Reason: "
+                                 "'Instrumentation run failed due to 'Process crashed.''\nINSTRUMENTATION_STATUS_CODE: -2\n"),
+    "stream with another code": "INSTRUMENTATION_RESULT: stream=\nOK (10 tests)\nINSTRUMENTATION_CODE: 0\n",
+}
+PRODUCT_FAILURE = ("INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.mobile.ConversationHistoryTest\n"
+                   "INSTRUMENTATION_STATUS: test=draftSurvivesRotation\nINSTRUMENTATION_STATUS_CODE: 1\n"
+                   "INSTRUMENTATION_STATUS: class=ai.hypeproof.studio.mobile.ConversationHistoryTest\n"
+                   "INSTRUMENTATION_STATUS: test=draftSurvivesRotation\n"
+                   "INSTRUMENTATION_STATUS: stack=java.lang.AssertionError: draft changed after rotation\n"
+                   "INSTRUMENTATION_STATUS_CODE: -2\n")
+
+
+class InstrumentationEnd(unittest.TestCase):
+    def test_running_completed_and_abnormal(self):
+        log = RETRY_FIXTURE.read_text()
+        self.assertEqual(module.instrumentation_end(log), {"state": "running"})
+        self.assertEqual(module.instrumentation_end(log + NORMAL_END), {"state": "completed"})
+        self.assertEqual(module.instrumentation_end(log + "INSTRUMENTATION_RESULT: stream=\nTime: 1\n"), {"state": "running"})
+        reasons = {name: module.instrumentation_end(log + end) for name, end in ENDINGS.items()}
+        self.assertEqual({name: result["state"] for name, result in reasons.items()}, dict.fromkeys(ENDINGS, "abnormal"))
+        self.assertEqual(reasons["process crashed"]["reason"], "process_crashed")
+        self.assertEqual(reasons["long message"]["reason"], "result_longMsg")
+        self.assertEqual(reasons["never started"]["reason"], "instrumentation_failed")
+        self.assertEqual(reasons["stream with another code"]["reason"], "code_0")
+        self.assertEqual(module.instrumentation_end(log + NORMAL_END + NORMAL_END)["state"], "abnormal")
+
+
+def screencap(width, height, lit=(), level=200, header=16, pixel_format=1):
+    """A raw screencap: black RGBA with alpha 255, and `lit` (x, y) pixels at `level`."""
+    pixels = bytearray(b"\0\0\0\xff" * width * height)
+    for x, y in lit:
+        pixels[(y * width + x) * 4] = level
+    fields = (width, height, pixel_format, 0)[:header // 4]
+    return struct.pack("<" + "I" * len(fields), *fields) + bytes(pixels)
+
+
+class DarkScreen(unittest.TestCase):
+    def test_real_screen_of_run_49941788468_is_dark_with_its_lit_navigation_handle(self):
+        raw = gzip.decompress(SCREEN_FIXTURE.read_bytes())
+        self.assertEqual(module.dark_screen(raw), {"state": "dark", "width": 1080, "height": 2400,
+                                                   "rows_checked": 2280, "lit_values": 0, "brightest": 0})
+        # The handle is lit in the rows left out; checking every row would call it lit.
+        with patch.object(module, "NAVIGATION_SHARE", 0):
+            self.assertEqual(module.dark_screen(raw)["state"], "lit")
+
+    def test_one_lit_value_above_the_navigation_rows_is_lit(self):
+        self.assertEqual(module.dark_screen(screencap(10, 100))["state"], "dark")
+        self.assertEqual(module.dark_screen(screencap(10, 100, lit=[(3, 94)]))["state"], "lit")
+        self.assertEqual(module.dark_screen(screencap(10, 100, lit=[(3, 95)]))["state"], "dark")
+        self.assertEqual(module.dark_screen(screencap(10, 100, lit=[(0, 0)], level=17))["brightest"], 17)
+        self.assertEqual(module.dark_screen(screencap(10, 100, lit=[(0, 0)], level=16))["state"], "dark")
+
+    def test_every_colour_channel_counts_and_alpha_does_not(self):
+        for channel in range(3):
+            raw = bytearray(screencap(4, 40))
+            raw[16 + 4 * 9 + channel] = 90
+            self.assertEqual(module.dark_screen(bytes(raw))["state"], "lit")
+        self.assertEqual(module.dark_screen(screencap(4, 40))["lit_values"], 0)
+
+    def test_older_twelve_byte_header_reads_and_anything_else_is_unreadable_never_dark(self):
+        self.assertEqual(module.dark_screen(screencap(4, 40, header=12))["state"], "dark")
+        for raw in [b"", b"retained diagnostic fixture\n", screencap(4, 40)[:-1], screencap(4, 40, pixel_format=4),
+                    screencap(0, 0), b"\x89PNG\r\n\x1a\n" + bytes(64)]:
+            with self.subTest(size=len(raw)):
+                self.assertEqual(module.dark_screen(raw)["state"], "unreadable")
 
 
 if __name__ == "__main__":

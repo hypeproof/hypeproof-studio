@@ -1,11 +1,22 @@
 #!/usr/bin/env python3
-"""One owned CI emulator, no MENU input or retry of failed native journeys."""
+"""One owned CI emulator, no MENU input, and no retry of a failed native journey but one.
+
+The one: when the device stops compositing, the instrumentation is rerun once on a freshly
+booted emulator. That needs every failure so far to carry the lost-compositing snapshot, the
+last five finished tests to have failed with it, and the runner's own screencap to be black
+above the navigation bar. Reason: a lost device fails every test that needs a window to the
+end of the run (runs 45814588860 and 49941788468), which is the emulator, not the product.
+After it stops the instrumentation, the runner reads the complete first-attempt log again and
+retries only if that log still meets the rule. A partial loss, a failure with another cause,
+a crashed or failed instrumentation run, or a second loss is never retried.
+"""
 import argparse
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import subprocess
@@ -97,6 +108,7 @@ class Bootstrap:
         self.adb_server = None
         self.verifier = None
         self.owned_device = False
+        self.before_device = None  # bootstrap evidence names written before the first boot
         self.receipt = {"schema": "hps-android-bootstrap/1", "state": "starting", "serial": self.serial,
                         "avd": self.name, "work_dir": str(self.work), "verification_started": False,
                         "phases": {key: "NOT_RUN" for key in ("adb", "bootstrap", "verification", "cleanup")},
@@ -264,6 +276,8 @@ class Bootstrap:
             raise Stopped("device_config_sync_not_disabled")
 
     def start(self):
+        if self.before_device is None:
+            self.before_device = {path.name for path in self.evidence.iterdir()}
         avdmanager = self.sdk / "cmdline-tools/latest/bin/avdmanager"
         code, output = self.command([str(avdmanager), "create", "avd", "--name", self.name,
                                      "--package", "system-images;android-35;google_apis;x86_64",
@@ -336,8 +350,20 @@ class Bootstrap:
         self.receipt["stable_focus_observations"] = stable
 
     def verify(self):
+        loss = self.run_verifier(watch=True)
+        if not isinstance(loss, dict):
+            return loss
+        self.restart_after_loss(loss)
+        # The second attempt is not watched: a second loss fails the run.
+        return self.run_verifier(watch=False)
+
+    def run_verifier(self, watch):
+        """The verifier's exit code, or the persistent loss that stopped the watched attempt."""
         self.alive()
         self.receipt["verification_started"] = True
+        android = NATIVE / "evidence/android"
+        self.before_verification = {path.name for path in android.iterdir()}
+        self.loss_check = {"next": 0.0, "size": -1, "screen": None}
         log = (self.evidence / "verification.log").open("wb")
         stream = (self.evidence / "logcat-stream.txt").open("wb")
         logcat = None
@@ -352,21 +378,121 @@ class Bootstrap:
                                              env=self.env, stdout=log, stderr=subprocess.STDOUT,
                                              start_new_session=True)
             deadline = time.monotonic() + self.args.test_timeout
+            loss = None
             while self.verifier.poll() is None:
                 self.alive()
+                loss = self.persistent_loss() if watch else None
+                if loss:
+                    # Stop now rather than spend the rest of the timeout on a lost device.
+                    loss["stopped_running_verifier"] = True
+                    self.stop_verifier()
+                    break
                 if time.monotonic() >= deadline:
                     raise Stopped("native_verification_timeout", 124)
                 time.sleep(0.1)
-            self.receipt["verification_exit_code"] = self.verifier.returncode
+            if not loss and watch and self.verifier.returncode:
+                loss = self.persistent_loss(final=True)
+                if loss:
+                    loss["stopped_running_verifier"] = False
+            if loss:
+                confirmed = self.confirm_loss(loss)
+                if confirmed:
+                    return confirmed
+            # A verifier this runner stopped exits by signal; the tests it ran did fail.
+            code = 1 if loss and loss["stopped_running_verifier"] else self.verifier.returncode
+            self.receipt["verification_exit_code"] = code
             # Record the verifier status before this check. A zero is not kept when
             # the owned ADB server or emulator has already exited.
             self.alive()
-            return self.verifier.returncode
+            return code
         finally:
             if logcat is not None:
                 self.stop_logcat(logcat, stream)
             log.close()
             stream.close()
+
+    def persistent_loss(self, final=False):
+        """At most once a second, and only when the log grew: the persistent loss, with a dark screen.
+
+        The screen is read once per attempt. A lit or unreadable screen keeps the run as it is.
+        """
+        check = self.loss_check
+        now = time.monotonic()
+        if check["screen"] is not None or (not final and now < check["next"]):
+            return None
+        check["next"] = now + 1
+        path = NATIVE / "evidence/android/native-ui.log"
+        if not path.is_file() or (path.stat().st_size == check["size"] and not final):
+            return None
+        check["size"] = path.stat().st_size
+        loss = ENVIRONMENT.persistent_loss(path.read_text(errors="replace"))
+        if not loss:
+            return None
+        try:
+            code, raw = self.command([str(self.sdk / "platform-tools/adb"), "-s", self.serial,
+                                      "exec-out", "screencap"], timeout=10)
+            screen = ENVIRONMENT.dark_screen(raw) if code == 0 else {"state": "unreadable", "exit_code": code}
+        except (Stopped, OSError) as error:  # a diagnostic never replaces the verification result
+            screen = {"state": "unreadable", "error": error.reason if isinstance(error, Stopped) else str(error)}
+        check["screen"] = screen
+        loss["screen"] = screen
+        self.receipt["compositing_retry_check"] = loss
+        return loss if screen["state"] == "dark" else None
+
+    def confirm_loss(self, loss):
+        """The loss, decided again on the complete attempt-1 log once the verifier has stopped.
+
+        The watch decided on a log read before a screencap that can take 10 s. A failure of
+        another cause, or a crash, written in that time must keep the run red instead of being
+        hidden by a passing retry (review g194). None when the complete log fails the rule.
+        """
+        path = NATIVE / "evidence/android/native-ui.log"
+        text = path.read_text(errors="replace") if path.is_file() else ""
+        final = ENVIRONMENT.persistent_loss(text)
+        loss["complete_log"] = {"loss": final, "end": ENVIRONMENT.instrumentation_end(text)}
+        if not final:
+            loss["declined"] = "the complete attempt-1 log does not meet the retry rule"
+            return None
+        return dict(loss, **final)
+
+    def stop_verifier(self):
+        """TERM first: android-verify.sh's EXIT trap keeps its failure evidence. Bounded."""
+        try:
+            os.killpg(self.verifier.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            pass
+        try:
+            self.verifier.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            pass
+        stop_owned(self.verifier)
+
+    def restart_after_loss(self, loss):
+        """Keep the first attempt's evidence, then boot a fresh emulator. Once per run."""
+        android = NATIVE / "evidence/android"
+        kept = android / "infra-retry-1"
+        kept.mkdir()  # exists already: never a second retry
+        first = {"verification_exit_code": self.verifier.returncode, "emulator_pid": self.receipt.get("emulator_pid"),
+                 "logcat_stream": self.receipt.pop("logcat_stream", None), "evidence": "evidence/android/infra-retry-1"}
+        self.receipt["infra_retry"] = dict(loss, reason="device_compositing_lost", first_attempt=first)
+        onset = "".join(c for c in loss["onset"] if c.isascii() and (c.isalnum() or c in "#_"))[:200]
+        print("::warning title=android infra retry::Device compositing lost from " + onset + " ("
+              + str(loss["streak"]) + " failed tests in a row and a dark screen). Rerunning the instrumentation once"
+              " on a new emulator. A second loss fails the run.", flush=True)
+        stop_owned(self.emulator)
+        self.owned_device = False
+        for path in android.iterdir():
+            if path.name not in self.before_verification and path != kept:
+                path.rename(kept / path.name)
+        (kept / "bootstrap").mkdir()
+        for path in self.evidence.iterdir():
+            if path.name not in self.before_device:
+                path.rename(kept / "bootstrap" / path.name)
+        # A fresh AVD: the restarted device boots with none of the first attempt's data.
+        avd = Path(self.env["ANDROID_AVD_HOME"])
+        shutil.rmtree(avd)
+        avd.mkdir()
+        self.start()
 
     def stream_logcat(self, stream):
         argv = [str(self.sdk / "platform-tools/adb"), "-s", self.serial, "logcat", "-v", "threadtime",
@@ -386,6 +512,28 @@ class Bootstrap:
         stop_owned(process)
         stream.flush()
         record["bytes"] = (self.evidence / "logcat-stream.txt").stat().st_size
+
+    def report_tap_retries(self):
+        """Print each test tap retry (TapRetry.java, logcat tag StudioTapRetry) as a job-log warning.
+
+        A retry hides a stretched tap, so a passing run still shows it. Reporting only: the exit
+        code and state stay those of the verification.
+        """
+        path = self.evidence / "logcat-stream.txt"
+        if not path.is_file():
+            return
+        marker = " StudioTapRetry: "
+        lines = []
+        for line in path.read_text(errors="replace").splitlines():
+            at = line.find(marker)
+            if at >= 0:
+                # Workflow-command safe: no ':' or '%', ASCII letters, digits and " _=.-" only.
+                text = line[at + len(marker):]
+                lines.append("".join(c for c in text if c.isascii() and (c.isalnum() or c in " _=.-"))[:200])
+        if lines:
+            self.receipt["tap_retries"] = lines[:20]
+            for line in lines[:20]:
+                print("::warning title=android tap retry::" + line, flush=True)
 
     def classify_failures(self):
         """Group failures that share a lost-compositing snapshot in the receipt.
@@ -471,6 +619,10 @@ def main():
                 bootstrap.classify_failures()
             except (OSError, ValueError) as error:  # never replace the verification result
                 bootstrap.receipt["classification_error"] = str(error)
+        try:
+            bootstrap.report_tap_retries()
+        except (OSError, ValueError) as error:  # never replace the verification result
+            bootstrap.receipt["tap_retry_report_error"] = str(error)
     except Exception as error:
         native_code = bootstrap.receipt.get("verification_exit_code")
         # A verifier exit of 0 is not a result once a later owned-process check
@@ -509,10 +661,104 @@ def main():
             if code == 0:
                 bootstrap.receipt["state"] = "passed"
             bootstrap.receipt["exit_code"] = code
-            if code:
-                print(bootstrap.receipt.get("reason") or bootstrap.receipt.get("state") or "failed", file=sys.stderr)
-            (bootstrap.evidence / "receipt.json").write_text(json.dumps(bootstrap.receipt, indent=2) + "\n")
+            report(bootstrap.receipt, code, bootstrap.evidence)
     return code
+
+
+SUMMARY_TESTS = 5
+SUMMARY_BYTES = 8 * 1024 * 1024  # the summary reads at most the log's last 8 MiB
+SUMMARY_SECONDS = 10
+SUMMARY_TITLE = "Android failure summary (the job log survives a rerun; the artifact does not)"
+
+
+class SummaryBudget(Exception):
+    """The failure summary ran past SUMMARY_SECONDS."""
+
+
+def report(receipt, code, evidence):
+    """Write the receipt, then add the failure summary to the job log.
+
+    Cleanup ignores TERM and INT, so nothing after the receipt may decide the result.
+    The receipt and the exit code are on disk before the summary starts. A summary that
+    fails or runs past its budget only says so in the log.
+    """
+    (evidence / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    if not code:
+        return
+    try:
+        print(receipt.get("reason") or receipt.get("state") or "failed", file=sys.stderr)
+        try:
+            lines = failure_summary(receipt, code)
+        except SummaryBudget:
+            lines = [SUMMARY_TITLE, "  summary skipped: budget"]
+        except Exception as error:  # the receipt is written; the summary only adds to the log
+            lines = [SUMMARY_TITLE, "  summary skipped: " + plain(type(error).__name__, 60)]
+        print("\n".join(lines), file=sys.stderr, flush=True)
+    except OSError:
+        pass  # a closed log cannot change the result either
+
+
+def log_tail(path, limit):
+    """At most the last `limit` bytes of a file, from its first whole line, and whether it was cut."""
+    with open(path, "rb") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        handle.seek(max(0, size - limit))
+        data = handle.read(limit)
+    if size <= limit:
+        return data.decode(errors="replace"), False
+    return data.partition(b"\n")[2].decode(errors="replace"), True
+
+
+def plain(text, limit=160):
+    """Job-log safe: names and paths only, no line break, no `%` escape and no `::`, so
+    device text cannot form a workflow command."""
+    text = "".join(c for c in str(text)[:4096] if c.isascii() and (c.isalnum() or c in "#$_.-:/"))
+    while "::" in text:
+        text = text.replace("::", ":")
+    return text.strip()[:limit] or "?"
+
+
+def failure_summary(receipt, code, clock=time.monotonic):
+    """The failure in a few log lines. A full rerun deletes the attempt's artifacts (run
+    49950879838), so the job log is the only record that survives it. It reads at most
+    SUMMARY_BYTES of the log and raises SummaryBudget after SUMMARY_SECONDS."""
+    deadline = clock() + SUMMARY_SECONDS
+    def tick():
+        if clock() >= deadline:
+            raise SummaryBudget()
+    lines = [SUMMARY_TITLE,
+             "  reason " + plain(receipt.get("reason") or receipt.get("state") or "failed", 120)
+             + " exit " + str(code)]
+    retry = receipt.get("infra_retry")
+    if retry:
+        lines.append("  infra retry after device compositing lost from " + plain(retry.get("onset"))
+                     + " on the first attempt; this is the second attempt")
+    check = receipt.get("compositing_retry_check")
+    if check and not retry:
+        why = ("the complete log does not meet the rule" if check.get("declined")
+               else "screen " + plain((check.get("screen") or {}).get("state")))
+        lines.append("  compositing retry not taken: " + why)
+    compositing = receipt.get("device_compositing")
+    if compositing:
+        onset = compositing.get("onset") or {}
+        lines.append("  compositing " + plain(compositing.get("state")) + (" from " + plain(onset.get("test")) if onset else "")
+                     + " same cause " + str(compositing.get("same_cause_tests")) + " of " + str(compositing.get("failed_tests")))
+    elif receipt.get("classification_error"):
+        lines.append("  compositing not classified (error recorded in receipt.json)")
+    log = NATIVE / "evidence/android/native-ui.log"
+    if not log.is_file():
+        lines.append("  tests none finished (no instrumentation log)")
+        return lines
+    text, cut = log_tail(log, SUMMARY_BYTES)
+    tick()
+    tests = ENVIRONMENT.failed_tests(text, tick=tick)
+    lines.append("  tests " + str(tests["finished"]) + " finished " + str(len(tests["failed"])) + " failed"
+                 + (" in the log's last 8 MiB" if cut else ""))
+    for failure in tests["failed"][:SUMMARY_TESTS]:
+        lines.append("  failed " + plain(failure["test"]) + " " + plain(failure["exception"], 80))
+    if len(tests["failed"]) > SUMMARY_TESTS:
+        lines.append("  and " + str(len(tests["failed"]) - SUMMARY_TESTS) + " more in native-ui.log")
+    return lines
 
 
 if __name__ == "__main__":

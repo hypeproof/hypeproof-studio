@@ -74,6 +74,10 @@
         "title": "대화로 이동"
       },
       {
+        "command": "hypeproof-chat.openCoach",
+        "title": "AI와 작업 열기"
+      },
+      {
         "command": "hypeproof-chat.openBrowser",
         "title": "HypeProof: 브라우저 열기",
         "icon": "$(globe)"
@@ -126,6 +130,14 @@
       {
         "command": "hypeproof-chat.chalk.setInstructorToken",
         "title": "Chalk: 강사 토큰 입력"
+      },
+      {
+        "command": "hypeproof-chat.openInstructorMode",
+        "title": "HypeProof: 강사 모드 열기"
+      },
+      {
+        "command": "hypeproof-chat.returnToLearnerSeat",
+        "title": "HypeProof: 학생 모드로 돌아가기"
       },
       {
         "command": "hypeproof-chat.endRehearsalSeat",
@@ -314,6 +326,18 @@
         "title": "HypeProof: 업무 자동화"
       }
     ],
+    "customEditors": [
+      {
+        "viewType": "hypeproof.coachWayBack",
+        "displayName": "AI와 작업 열기",
+        "selector": [
+          {
+            "filenamePattern": "hypeproof-way-back:*"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
     "menus": {
       "view/title": [
         {
@@ -430,6 +454,7 @@
       ],
       "commandPalette": [
         { "command": "hypeproof-chat.endRehearsalSeat", "when": "hypeproofChat.rehearsalSeat" },
+        { "command": "hypeproof-chat.returnToLearnerSeat", "when": "false" },
         { "command": "hypeproof-chat.personalReflection", "when": "!hypeproof-chat.masDistribution" },
         { "command": "hypeproof-chat.shareConversationWithPhone", "when": "!hypeproof-chat.masDistribution" },
         {
@@ -550,7 +575,7 @@
         },
         "hypeproofChat.trustStudioFolders": {
           "type": "boolean", "default": false, "scope": "machine",
-          "description": "스튜디오가 직접 만든 작업 폴더만 '이 폴더의 작성자를 신뢰합니까?' 확인 없이 엽니다. 직접 연 다른 폴더는 그대로 확인을 묻습니다. 기본은 꺼짐입니다."
+          "description": "스튜디오가 직접 만든 작업 폴더만 '이 폴더의 작성자를 신뢰합니까?' 확인 없이 엽니다. 직접 연 다른 폴더는 그대로 확인을 묻습니다. 끄면 모든 폴더에서 확인을 묻습니다."
         },
         "hypeproofChat.osTaskNotices": {
           "type": "boolean", "default": false,
@@ -734,6 +759,7 @@
       }
     ],
     "configurationDefaults": {
+      "window.title": "${appName}",
       "update.showReleaseNotes": false,
       "chat.disableAIFeatures": true,
       "workbench.colorTheme": "HypeProof Studio",
@@ -765,7 +791,7 @@
     "build:webview": "cd webview-ui && npm install && npm run build",
     "typecheck": "tsc --noEmit",
     "test:companion-workspace": "node --experimental-strip-types --test test/companion-workspace.test.mjs test/companion-workspace-host.test.mjs",
-    "test": "npm run test:companion-workspace && node test/modal-surface.smoke.mjs && for f in test/*.smoke.mjs; do echo \"\u2014 $f\"; node --experimental-strip-types \"$f\" || exit 1; done && npm run test:classroom-ops:review && node scripts/run-tsx-tests.mjs && npm run test:activity-resume && npm run test:reference-transport && npm run test:task-workspace && npm run test:trial-end-notice && npm run test:sdk-required && npm run test:page-card-host && npm run test:deck-pdf-host && npm run test:page-pdf-host && npm run test:browser-target-host && npm run test:preview-failure && npm run test:panel-boundary && npm run test:write-approval-paths && npm run test:outbound-approval-host && node --experimental-strip-types --test test/turn-file-review.test.mjs && node --experimental-strip-types test/tooltip.test.mjs && npm run test:apps-script && npm run test:plan-first && npm run test:quest-intake && npm run test:lesson-settings-change && npm run test:rehearsal-route && npm run test:rehearsal-report-reason && npm run test:rehearsal-turn-upload && npm run test:rehearsal-turn-upload-host && npm run test:rehearsal-offered-tools && npm run test:mas-distribution",
+    "test": "npm run test:companion-workspace && node test/modal-surface.smoke.mjs && for f in test/*.smoke.mjs; do echo \"\u2014 $f\"; node --experimental-strip-types \"$f\" || exit 1; done && npm run test:classroom-ops:review && node scripts/run-tsx-tests.mjs && npm run test:activity-resume && npm run test:reference-transport && npm run test:task-workspace && npm run test:trial-end-notice && npm run test:sdk-required && npm run test:page-card-host && npm run test:deck-pdf-host && npm run test:page-pdf-host && npm run test:browser-target-host && npm run test:preview-failure && npm run test:panel-boundary && npm run test:write-approval-paths && npm run test:outbound-approval-host && node --experimental-strip-types --test test/turn-file-review.test.mjs && node --experimental-strip-types test/tooltip.test.mjs && npm run test:apps-script && npm run test:plan-first && npm run test:quest-intake && npm run test:coach-way-back && npm run test:lesson-settings-change && npm run test:rehearsal-route && npm run test:rehearsal-report-reason && npm run test:rehearsal-turn-upload && npm run test:rehearsal-turn-upload-host && npm run test:rehearsal-offered-tools && npm run test:mas-distribution",
     "test:mas-distribution": "node --experimental-strip-types --test test/mas-distribution.test.mjs && python3 ../../scripts/test-product-distribution.py",
     "test:activity-resume": "node --experimental-strip-types test/activity-resume.test.mjs",
     "test:instructor-render": "node scripts/run-tsx-tests.mjs instructor-render",
@@ -823,6 +849,7 @@
     "test:rehearsal-turn-upload": "node --experimental-strip-types test/rehearsal-turn-upload.test.mjs",
     "test:rehearsal-turn-upload-host": "node --experimental-strip-types --test test/rehearsal-turn-upload-host.test.mjs",
     "test:rehearsal-offered-tools": "node --experimental-strip-types --test test/rehearsal-offered-tools.test.mjs && node --experimental-strip-types --test test/rehearsal-learner-turn-host.test.mjs",
+    "test:coach-way-back": "node --experimental-strip-types --test test/coach-way-back.test.mjs",
     "test:quest-intake": "node --experimental-strip-types --test test/quest-intake.test.mjs",
     "test:lesson-settings-change": "node --experimental-strip-types --test test/lesson-settings-change.test.mjs",
     "test:task-workspace": "node --experimental-strip-types --test test/task-workspace-store.test.mjs test/task-move.test.mjs test/task-workspace-host.test.mjs test/activity-status-host.test.mjs test/task-source-flow.test.mjs test/turn-tools.test.mjs test/task-archive.test.mjs"

@@ -1,0 +1,35 @@
+Xcode 27.2
+Build version 27B52
+native verification: simulator boot
+*** Terminating app due to uncaught exception 'NSInternalInconsistencyException', reason: 'Invalid parameter not satisfying: devicePair'
+*** First throw call stack:
+(
+	0   CoreFoundation                      0x00000001948628c0 __exceptionPreprocess + 176
+	1   libobjc.A.dylib                     0x00000001942c060c objc_exception_throw + 88
+	2   Foundation                          0x0000000195ffa6a8 -[NSMutableDictionary(NSMutableDictionary) initWithContentsOfFile:] + 0
+	3   CoreSimulator                       0x0000000104b11e98 -[SimDeviceSet addDevicePairAsync:].cold.1 + 76
+	4   CoreSimulator                       0x0000000104add4f4 -[SimDeviceSet addDevicePairAsync:] + 260
+	5   CoreSimulator                       0x0000000104ae3f7c -[SimDeviceSet handleXPCNotificationDevicePairAdded:] + 396
+	6   CoreSimulator                       0x0000000104ae3310 -[SimDeviceSet handleXPCNotification:] + 176
+	7   CoreSimulator                       0x0000000104ad75d4 -[SimDeviceSet subscribeToNotificationsWithError:] + 440
+	8   CoreSimulator                       0x0000000104a9c99c __45-[SimServiceContext deviceSetWithPath:error:]_block_invoke_2 + 608
+	9   libdispatch.dylib                   0x000000019458a5a0 _dispatch_client_callout + 16
+	10  libdispatch.dylib                   0x0000000194580490 _dispatch_lane_barrier_sync_invoke_and_complete + 56
+	11  CoreSimulator                       0x0000000104a9c544 -[SimServiceContext deviceSetWithPath:error:] + 472
+	12  CoreSimulator                       0x0000000104a9c198 -[SimServiceContext defaultDeviceSetWithError:] + 64
+	13  simctl                              0x000000010450abc8 simctl + 93128
+	14  simctl                              0x00000001045266a4 simctl + 206500
+	15  libdispatch.dylib                   0x0000000194570a34 _dispatch_call_block_and_release + 32
+	16  libdispatch.dylib                   0x000000019458a5a0 _dispatch_client_callout + 16
+	17  libdispatch.dylib                   0x00000001945a8314 _dispatch_channel_invoke.cold.9 + 28
+	18  libdispatch.dylib                   0x0000000194582c08 _dispatch_root_queue_drain + 708
+	19  libdispatch.dylib                   0x0000000194583248 _dispatch_worker_thread2 + 184
+	20  libsystem_pthread.dylib             0x000000019472df60 _pthread_wqthread + 232
+	21  libsystem_pthread.dylib             0x000000019472cce0 start_wqthread + 8
+)
+libc++abi: terminating due to uncaught exception of type NSException
+simulator cleanup: shutdown FD4D38A3-64C7-48E5-930F-26CEFB3731A1 started (limit 30s)
+simulator cleanup: shutdown timed out after 30s; stopping owned process group
+simulator cleanup: delete FD4D38A3-64C7-48E5-930F-26CEFB3731A1 started (limit 30s)
+simulator cleanup: delete timed out after 30s; stopping owned process group
+simulator cleanup: helper exit=0; preserving original exit=250

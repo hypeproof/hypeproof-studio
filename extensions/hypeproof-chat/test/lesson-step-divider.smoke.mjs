@@ -100,7 +100,7 @@ const lesson = (sha = SHA) => ({ sha256: sha, content: { steps: [{ id: "expect",
   assert.equal(M.currentDividerId(dividers, SHA, "test"), null, "a step not served yet has no target");
   assert.equal(M.currentDividerId(dividers, OTHER, "expect"), "u5", "only the lesson on screen");
   assert.equal(M.currentDividerId(dividers, null, "expect"), null);
-  assert.equal(M.STEP_JUMP_LABEL, "지금 단계로");
+  assert.equal(M.STEP_JUMP_LABEL, "지금 단계 대화 보기");
   ok("pure rules: title cleaning, served mark, validation, bounded store, divider placement, jump target");
 }
 
@@ -285,28 +285,29 @@ ok("real provider turns (agent-sdk and proxy) stamp the served step; reload, ret
   assert.match(html, /<div class="hps-step-divider" role="separator" aria-label="1단계: 기대 조건" data-step-divider="u1"><span class="hps-step-divider-label" aria-hidden="true">1단계: 기대 조건<\/span><\/div>/, "a separator, not focusable, no control inside");
   assert.ok(!/<div class="hps-step-divider"[^>]*tabindex/.test(html));
   // The rail starts on the first step (no pick yet): the step on screen is "expect", whose divider exists.
-  assert.equal(count(html, ">지금 단계로</button>"), 1, "the header offers the jump to the current step's divider");
-  assert.match(html, /<button type="button" class="hp-cta-quiet hp-mission-jump">지금 단계로<\/button>/);
+  assert.equal(count(html, ">지금 단계 대화 보기</button>"), 1, "the header offers the jump to the current step's divider");
+  assert.match(html, /<button type="button" class="hp-cta-quiet hp-mission-jump">지금 단계 대화 보기<\/button>/);
+  assert.ok(!html.includes("지금 단계로"), "the old name, which read as a step change, is gone");
   assert.ok(html.indexOf("hp-mission-jump") < html.indexOf("hps-messages"), "the jump lives in the header, above the transcript");
   // The rail's step has no divider yet (only "build" was served): no button.
   const notYet = render(chatPanelProps({ messages, stepMarks: { u3: stepMarks.u3 } }));
   assert.equal(count(notYet, "hps-step-divider\""), 1);
-  assert.equal(count(notYet, "지금 단계로"), 0, "no divider for the step on screen: no button");
+  assert.equal(count(notYet, "지금 단계 대화 보기"), 0,"no divider for the step on screen: no button");
   // Marks from another lesson digest still draw where they were served, but never become the jump target.
   const otherLesson = render(chatPanelProps({ messages, stepMarks: { u1: { ...stepMarks.u1, lesson: OTHER } } }));
   assert.equal(count(otherLesson, 'class="hps-step-divider"'), 1);
-  assert.equal(count(otherLesson, "지금 단계로"), 0);
+  assert.equal(count(otherLesson, "지금 단계 대화 보기"), 0);
   // No marks: nothing changes (negative control).
   const none = render(chatPanelProps({ messages }));
   assert.equal(count(none, "hps-step-divider"), 0);
-  assert.equal(count(none, "지금 단계로"), 0);
+  assert.equal(count(none, "지금 단계 대화 보기"), 0);
   // Instructor seat and the personal workspace draw neither.
   const instructor = render(chatPanelProps({ messages, stepMarks, instructor: true }));
   assert.equal(count(instructor, "hps-step-divider"), 0, "instructor: no dividers");
   const personalConfig = chatConfig(3, { profile: { ...chatConfig().profile, lesson: null }, taskWorkspace: { scope: "s", revision: 1, activeTaskId: "t1", tasks: [{ id: "t1", title: "작업", createdAt: 1, updatedAt: 1, messageCount: 0 }], sourceSelection: null } });
   const personal = render(chatPanelProps({ config: personalConfig, messages, stepMarks }));
   assert.equal(count(personal, "hps-step-divider"), 0, "personal (no lesson): no dividers");
-  assert.equal(count(personal, "지금 단계로"), 0);
+  assert.equal(count(personal, "지금 단계 대화 보기"), 0);
   assert.ok(!/FRAMING|JUDGMENT|ORCHESTRATE|VERIFY|ADAPT|OWNERSHIP|점수/.test(html.slice(d1 - 200, d1 + 200)), "no capability or score labels");
   ok("ChatPanel draws read-only dividers and the header jump only on a learner lesson seat");
 }

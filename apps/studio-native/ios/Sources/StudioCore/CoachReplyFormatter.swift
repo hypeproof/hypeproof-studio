@@ -45,11 +45,12 @@ public enum CoachReplyFormatter {
             // Unmatched delimiters, including bold spanning lines, remain literal.
             let boldCount = content.components(separatedBy: "**").count - 1
             let codeCount = content.filter { $0 == "`" }.count
-            var text: AttributedString
-            if boldCount % 2 == 0 && codeCount % 2 == 0 {
+            // Plain replies keep their exact characters without parser attributes.
+            // Include escapes, entities and link delimiters to preserve inline syntax.
+            let hasInlineMarkdown = content.contains { "*_`~\\[<&".contains($0) }
+            var text = AttributedString(content)
+            if hasInlineMarkdown && boldCount % 2 == 0 && codeCount % 2 == 0 {
                 text = (try? AttributedString(markdown: content, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(content)
-            } else {
-                text = AttributedString(content)
             }
             if !prefix.isEmpty { text.coachListItem = true }
             result.append(text)

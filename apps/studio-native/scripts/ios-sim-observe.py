@@ -2,7 +2,9 @@
 """Record how an iOS UI shard's simulator boots and runs, for observation only (#4432).
 
 `time` runs one command unchanged (same arguments, no limit added), passes its exit code
-through, and records its duration. `sample` takes one reading: the device's process and
+through, and records its duration. Its stdout and stderr still go where they went before, as they
+arrive; when it fails, the row also keeps the last OUTPUT_TAIL characters of each stream, stdout then
+stderr (`output_tail`), so the nightly infra retry reads the failed step's own output (ios-infra-retry.py). `sample` takes one reading: the device's process and
 runnable counts, its age since boot (launchd_sim elapsed time), the state, elapsed time and
 %CPU of the speech/accessibility daemons (push.SPEECH_DAEMONS), wall-clock time, load and free
 memory, from one `ps` call and `vm_stat`. `watch` takes a reading every interval until
@@ -75,6 +77,7 @@ import resource
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -1210,13 +1213,38 @@ def boundary_verdicts(evidence, log_path, attachments=None):
     return lines
 
 
-def time_command(evidence, step, command):
+OUTPUT_TAIL = 4000
+
+
+def time_command(evidence, step, command, *, out=None, err=None):
     started = time.monotonic()
-    status = subprocess.run(command).returncode
+    child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    tails = (bytearray(), bytearray())
+
+    def relay(source, target, tail):
+        # Pass each stream through to where it went before (the caller may redirect either) and keep its end.
+        # Each stream keeps its own end, so a long stdout never pushes a crash report on stderr out.
+        while chunk := os.read(source.fileno(), 65536):
+            target.write(chunk)
+            target.flush()
+            tail.extend(chunk)
+            del tail[:-OUTPUT_TAIL]
+
+    readers = [threading.Thread(target=relay, args=streams, daemon=True)
+               for streams in ((child.stdout, out or sys.stdout.buffer, tails[0]), (child.stderr, err or sys.stderr.buffer, tails[1]))]
+    for reader in readers:
+        reader.start()
+    status = child.wait()
+    # A process the command left behind may hold a pipe open; never wait on it for long.
+    for reader in readers:
+        reader.join(timeout=5)
     name = " ".join(command[:3]) if command[:2] == ["xcrun", "simctl"] else command[0]
-    push.record(evidence, step=step, command=name, outcome=f"exit {status}",
-                utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                seconds=round(time.monotonic() - started, 1))
+    row = dict(step=step, command=name, outcome=f"exit {status}",
+               utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               seconds=round(time.monotonic() - started, 1))
+    if status != 0:
+        row["output_tail"] = "".join(bytes(tail).decode(errors="replace") for tail in tails)
+    push.record(evidence, **row)
     return status
 
 

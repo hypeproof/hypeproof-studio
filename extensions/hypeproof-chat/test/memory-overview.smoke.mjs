@@ -23,6 +23,12 @@ let passed = 0;
 const t = async (label, fn) => { await fn(); passed++; console.log(`  ok   ${label}`); };
 const memDir = root => path.join(root, '.hypeproof', 'memory');
 const put = (root, name, text) => { fs.mkdirSync(memDir(root), { recursive: true }); fs.writeFileSync(path.join(memDir(root), name), text); };
+/** Keeps an item and gives its file that time: files written within one clock tick share a time and are listed by name (REQ-0624). */
+const keep = async (store, root, text, at, task) => {
+  const name = await store.append(text, at, task);
+  fs.utimesSync(path.join(memDir(root), name), at / 1000, at / 1000);
+  return name;
+};
 const files = root => fs.existsSync(memDir(root)) ? fs.readdirSync(memDir(root)).sort() : [];
 
 /** Stated facts a learner keeps, ordinary task memories: every one must reach the overview (a too-strict check would drop them). */
@@ -81,9 +87,9 @@ try {
   await t('store: an item kept from a task carries the task on its first line; the text never does', async () => {
     const root = path.join(top, 'store'); fs.mkdirSync(root);
     const store = new ActivityMemory(root);
-    const a = await store.append('발표는 금요일이에요.', 1_000, '6f1c2b9e-1111-4a2b-9c3d-000000000001');
-    const b = await store.append('색은 초록', 2_000);
-    const c = await store.append('줄 바꿈 없는 id', 3_000, 'bad id\n<!--');
+    const a = await keep(store, root, '발표는 금요일이에요.', 1_000, '6f1c2b9e-1111-4a2b-9c3d-000000000001');
+    const b = await keep(store, root, '색은 초록', 2_000);
+    const c = await keep(store, root, '줄 바꿈 없는 id', 3_000, 'bad id\n<!--');
     assert.equal(fs.readFileSync(path.join(memDir(root), a), 'utf8'), '<!-- hypeproof-task: 6f1c2b9e-1111-4a2b-9c3d-000000000001 -->\n발표는 금요일이에요.\n');
     assert.equal(fs.readFileSync(path.join(memDir(root), b), 'utf8'), '색은 초록\n', 'no task, no task line');
     assert.equal(fs.readFileSync(path.join(memDir(root), c), 'utf8'), '줄 바꿈 없는 id\n', 'an id that is not plain is not written');
@@ -166,9 +172,9 @@ try {
   const taskId = f.store.getView().activeTaskId;
   const taskTitle = f.store.getView().tasks.find(task => task.id === taskId).title;
   const store = new ActivityMemory(work);
-  const kept = await store.append('발표는 금요일이에요.', 1_000, taskId);
-  const judged = await store.append('너는 발표를 잘해요.', 2_000, taskId);
-  const loose = await store.append('색은 초록', 3_000);
+  const kept = await keep(store, work, '발표는 금요일이에요.', 1_000, taskId);
+  const judged = await keep(store, work, '너는 발표를 잘해요.', 2_000, taskId);
+  const loose = await keep(store, work, '색은 초록', 3_000);
 
   await t('panel: an adult seat gets the overview grouped by its real task names; the judgment is withheld, not shown', async () => {
     const view = await list();

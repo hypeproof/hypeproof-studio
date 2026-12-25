@@ -221,6 +221,15 @@ Run `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 - `NativeDeviceSignInTest` / `DeviceSignInHttpTest` / `NativeHttpDeadlineTest`:
   actual loopback HTTP serialization/redirect refusal/invalid UTF-8, bounded drip
   and cancellation; exact browser URL, expiry, throttling and matching `/me`.
+- `NativeDeviceSignInTest` (#4935): polls with no server answer, as under
+  Android's background network block, continue until approval or expiry; a
+  request deadline cancels only its poll; returning to the app polls at once; a
+  server refusal or an invalid answer still ends sign-in. `DeviceSignInHttpTest`
+  checks the same split over real HTTP: 403 and 502 with HTML bodies and a
+  malformed 200 end sign-in on the first poll, while connection refused, a poll
+  held past its 300 ms bound and an unresolvable `.invalid` host are retried. `QuestionJourneyTest#approvalWhileBehindTheBrowserCompletesWhenTheAppReturns`
+  stops the real Activity, fails polls at DNS while it is stopped, approves, and
+  requires sign-in within 5 s of return (15 s server interval).
 - `DeviceSignInHttpTest` also passes typed monthly-limit and temporary-admission
   errors through the real transport/model. Only the monthly code promises a
   monthly reset; generic 429 and 403 retain their existing meaning. Rejected sends

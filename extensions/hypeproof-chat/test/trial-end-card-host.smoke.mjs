@@ -263,17 +263,88 @@ test('an open-trial seat that ran out ends in the calm notice: no pass card, no 
   }
 });
 
-test('negative controls: mid-work, a code-issued trial and a pass end exactly as before', async () => {
+test('negative controls: mid-work, an open free seat and a pass end exactly as before; a code-issued seat gets the allowance card', async () => {
   let r = await present(MID_WORK, openTrial);
   assert.equal(r.posts[0].trialEndCard, undefined);
   assert.deepEqual(r.requests, []);
+  // An invited (code-issued) seat that used up its allowance now gets the keep-and-reopen card; its notice text is unchanged.
   r = await present(EXHAUSTED, { activity_kind: 'trial', profile_id: 'studio-native-trial' });
   assert.equal(r.posts[0].error, '체험에서 쓸 수 있는 AI 요청을 모두 썼어요. 만든 파일과 대화는 그대로 있어요.');
-  assert.equal(r.posts[0].trialEndCard, undefined);
+  assert.notEqual(r.posts[0].trialEndCard, undefined, 'the invited seat gets the allowance card');
   assert.deepEqual(r.requests, []);
+  r = await present(MID_WORK, { activity_kind: 'trial', profile_id: 'studio-native-trial' });
+  assert.equal(r.posts[0].trialEndCard, undefined, 'mid-work on an invited seat has no card');
+  r = await present(EXPIRED, { activity_kind: 'trial', profile_id: 'studio-native-trial' });
+  assert.equal(r.posts[0].trialEndCard, undefined, 'an ended invitation is not an allowance limit');
   r = await present(EXHAUSTED, { ...openTrial, pass: { request_limit: 200, requests_used: 200 } });
   assert.equal(r.posts[0].trialEndCard, undefined);
   assert.deepEqual(r.requests, []);
+});
+
+const invited = { activity_kind: 'trial', profile_id: 'studio-native-trial' };
+const cardText = (card) => [card.title, ...card.facts, card.escape].join(' ');
+// The Service's structured refusal: a 429 whose evidence.code is trial_exhausted (no Korean sentence).
+const structuredExhausted = () => Object.assign(new Error('trial_exhausted'), { status: 429, evidence: { code: 'trial_exhausted' } });
+// The Korean (KST) wall-clock date of an epoch time, in the card's own format.
+const kst = (ms) => { const d = new Date(ms + 9 * 3600_000); return `${d.getUTCFullYear()}년 ${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`; };
+
+// TC-0897
+test('test_tc_0897_invited_seat_allowance_error_returns_trial_end_card', async () => {
+  for (const err of [EXHAUSTED, structuredExhausted()]) {
+    const r = await present(err, invited);
+    assert.equal(r.posts.length, 1);
+    assert.equal(r.posts[0].type, 'streamError');
+    assert.ok(r.posts[0].trialEndCard, 'trialEndCard is present');
+    assert.deepEqual(r.requests, [], 'no catalogue is read');
+    assert.deepEqual(r.commands, [], 'nothing opens by itself');
+    assert.equal(r.secrets.deletes, 0, 'the saved code stays');
+  }
+  // Public free seats and pass seats keep the calm notice: no card.
+  assert.equal((await present(structuredExhausted(), openTrial)).posts[0].trialEndCard, undefined);
+  assert.equal((await present(structuredExhausted(), { ...invited, pass: { request_limit: 1, requests_used: 1 } })).posts[0].trialEndCard, undefined);
+});
+
+// TC-0898
+test('test_tc_0898_invited_seat_card_says_work_kept_with_no_pass_price_or_buy', async () => {
+  for (const err of [EXHAUSTED, structuredExhausted()]) {
+    const card = (await present(err, invited)).posts[0].trialEndCard;
+    const text = cardText(card);
+    assert.match(text, /보존/);
+    assert.match(text, /파일.*대화.*그대로/);
+    assert.match(text, /다시 쓸 수 있어요/);
+    assert.doesNotMatch(JSON.stringify(card), /이용권|가격|구매|결제|₩|\d\s*원|살펴보기/);
+    assert.equal(card.escape, '확인', 'the one button only closes the card');
+    assert.equal(card.primary, undefined, 'no main purchase button');
+    assert.equal(card.productId, undefined);
+  }
+});
+
+// TC-0899
+test('test_tc_0899_invited_seat_card_tells_the_refill_time', async () => {
+  const midnightKst = Math.floor((Date.now() + 9 * 3600_000) / 86_400_000 + 1) * 86_400_000 - 9 * 3600_000;
+  for (const err of [EXHAUSTED, structuredExhausted()]) {
+    const card = (await present(err, { ...invited, trial: { refills_at: new Date(midnightKst).toISOString() } })).posts[0].trialEndCard;
+    const text = cardText(card);
+    assert.ok(text.includes(kst(midnightKst)), `says the date: ${text}`);
+    assert.match(text, /오전\s+12:00/);
+    assert.doesNotMatch(text, /다음 달/);
+  }
+  // The Service may send epoch milliseconds.
+  const byNumber = (await present(EXHAUSTED, { ...invited, trial: { refills_at: Date.parse('2026-12-20T00:00:00Z') } })).posts[0].trialEndCard;
+  assert.match(cardText(byNumber), /2026년 12월 20일\s+오전\s+9:00/);
+});
+
+// TC-0900
+test('test_tc_0900_invited_seat_without_refills_at_says_next_month_not_midnight', async () => {
+  for (const err of [EXHAUSTED, structuredExhausted()]) {
+    for (const trial of [undefined, {}, { refills_at: null }, { refills_at: 'not a time' }]) {
+      const card = (await present(err, { ...invited, ...(trial ? { trial } : {}) })).posts[0].trialEndCard;
+      const text = cardText(card);
+      assert.match(text, /다음 달/);
+      assert.doesNotMatch(text, /오늘 자정|자정|밤 12시|내일/);
+      assert.match(text, /보존/);
+    }
+  }
 });
 
 test('no pass offer is counted, and the old "이용권 살펴보기" message opens nothing', async () => {

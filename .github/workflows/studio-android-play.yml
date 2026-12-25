@@ -19,7 +19,23 @@ name: Studio Android Google Play bundle
 on:
   push:
     branches: ['main']
-    paths: ['apps/studio-native/android/**', 'apps/studio-native/scripts/android-*', 'apps/studio-native/scripts/play-upload.py', '.github/workflows/studio-android-play.yml']
+    # A change that cannot alter the uploaded bundle starts no upload. The release build runs only
+    # :app:bundleRelease (scripts/android-release.sh), so the excluded paths are:
+    # - app/src/androidTest/**: instrumented tests, run only by studio-native-mobile.yml on the emulator;
+    # - app/src/test/**: JVM unit tests, run only by android-verify.sh;
+    # - android-emulator.py, android-environment.py, android-verify.sh: the native CI's emulator runner,
+    #   its readiness checks and its build-and-test driver; this workflow never runs them.
+    # apps/studio-native/tests/test_android_play_paths.py pins this list.
+    paths:
+      - 'apps/studio-native/android/**'
+      - '!apps/studio-native/android/app/src/androidTest/**'
+      - '!apps/studio-native/android/app/src/test/**'
+      - 'apps/studio-native/scripts/android-*'
+      - '!apps/studio-native/scripts/android-emulator.py'
+      - '!apps/studio-native/scripts/android-environment.py'
+      - '!apps/studio-native/scripts/android-verify.sh'
+      - 'apps/studio-native/scripts/play-upload.py'
+      - '.github/workflows/studio-android-play.yml'
   workflow_dispatch:
     inputs:
       track:

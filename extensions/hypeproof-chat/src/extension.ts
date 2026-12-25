@@ -1,3 +1,4 @@
+import { registerEditorPhotoDrop } from "./editorPhotoDrop";
 import { registerMobileConversation } from "./mobileConversationHost";
 import { activateAfterReturn } from './returnActivation';
 import type { MobileConversation } from "./mobileConversation";
@@ -10,6 +11,7 @@ import { confirmOutbound } from "./outboundConsentHost.ts";
 import { registerAiConsent } from "./aiConsentHost.ts";
 import { withdrawAiConsent } from "./aiConsent.ts";
 import { restoreInitialSurface } from "./initialSurface";
+import { registerCoachWayBack } from "./coachWayBack";
 export { resolveActivateBranch } from "./initialSurface";
 import { registerExternalSkillCommands } from './externalSkillCommands';
 import { configureGuardianSwitch, configureChildSeat, GUARDIAN_SETTING } from './childProfile';
@@ -21,8 +23,8 @@ import { fetchProfileResult } from './proxyClient';
 import { ClassroomHelpHost } from './classroomHelpHost';
 import { ClassroomOpsHost } from './classroomOpsHost';
 import { prepareWorkspaceDirectory } from './workspacePreparation';
-import { createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, type StudioFolder } from './studioFolderTrust';
-import { imageAttachPrompt } from "./coachIdentity.ts";
+import { applyStudioFolderTrustSwitch, createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, TRUST_SETTING, TRUST_STUDIO_FOLDERS_BY_DEFAULT, type StudioFolder } from './studioFolderTrust';
+import { recordSecurityQuestion } from './downloadQuestion';
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
@@ -52,9 +54,11 @@ import { runReportProblemCommand } from "./reportProblem";
 import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
+import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
+import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerSteps, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
-  enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
+  enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
   leaveWithoutReport, leaveAfterReport, leaveFromBand, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, type LeaveAsk,
   type SeatHost,
 } from "./rehearsalSeat";
@@ -189,6 +193,11 @@ export async function activate(context: vscode.ExtensionContext) {
   configureDistribution(readDistribution(vscode.env?.appRoot, file => fs.readFileSync(file, "utf8")));
   if (masDistribution()) void vscode.commands.executeCommand("setContext", MAS_CONTEXT_KEY, true);
   registerAiConsent(context);
+  // REQ-STUDIO-TRUST-OWN-FOLDERS — before anything opens a folder: the core reads the setting when the next window starts.
+  await applyStudioFolderTrustSwitch(TRUST_STUDIO_FOLDERS_BY_DEFAULT, {
+    own: () => vscode.workspace.getConfiguration('hypeproofChat').inspect<boolean>(TRUST_SETTING)?.globalValue,
+    write: value => vscode.workspace.getConfiguration('hypeproofChat').update(TRUST_SETTING, value, vscode.ConfigurationTarget.Global),
+  }, context.globalState);
   // CGP-SHELL-R-035: first, while globalState still tells a fresh install from an updated profile.
   try { await recordWhatsNewBaseline(context.globalState, learnerNotes(LEARNER_RELEASE_NOTES)); }
   catch { console.warn('HypeProof: could not record the what\'s-new baseline.'); }
@@ -397,7 +406,7 @@ export async function activate(context: vscode.ExtensionContext) {
     createReturnUri: async state => (await vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://hypeproof.hypeproof-chat/account-return?state=${state}`))).toString(true),
     returned: async () => { await startPage.show(); },
     signedIn: async () => { await startPage.finishAccountSignIn(); },
-    changed: () => startPage.accountChanged(),
+    changed: () => { startPage.accountChanged(); void onAccountChanged(); },
     lock: accountLock(context.globalStorageUri.fsPath),
     freeCredential: (): Promise<string | undefined> => startPage.freeSignInCredential(),
     invalidated: async sessionId => {
@@ -497,7 +506,11 @@ export async function activate(context: vscode.ExtensionContext) {
       if (returnedOrder) { await startPage.purchaseReturned(returnedOrder); return; }
       if (!accounts) return;
       // Web-to-app sign-in handoff: the Lab invite done page's "Studio 열기". Exact shape only.
-      if (await openAccountHandoff(accounts, uri)) return;
+      if (await openAccountHandoff(accounts, uri)) {
+        // #4810 — the app's question to open this link came before it; counted up to the first reply.
+        await recordSecurityQuestion(context.globalState, { kind: 'uri-open' });
+        return;
+      }
       if (uri.scheme !== vscode.env.uriScheme || uri.authority !== 'hypeproof.hypeproof-chat' || uri.path !== '/account-return' || uri.fragment) return;
       const query = new URLSearchParams(uri.query);
       if ([...query.keys()].some(key => key !== 'state' && key !== 'windowId') || query.getAll('state').length !== 1) return;
@@ -505,6 +518,91 @@ export async function activate(context: vscode.ExtensionContext) {
       if (/^[a-f0-9]{64}$/.test(state)) await accounts.browserReturned(state);
     },
   }));
+  // #117 — 강사 모드 열기 (command and start page): the account asks the Lab once; the issuer goes to SecretStorage only.
+  const instructorIssuerDeps = (): InstructorIssuerDeps | undefined => accounts ? {
+    secrets: context.secrets,
+    accountToken: () => accounts.accessToken(),
+    labSite: accountSite,
+    notify: (message) => { void vscode.window.showErrorMessage(message); },
+    accountId: () => (accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined),
+  } : undefined;
+  // #4934 — a sign-out, or another account signing in, clears the seat choice and the account-stored issuer. The first
+  // read at startup (signed out before the session is restored) is not a sign-out.
+  // #4936 — the three account states (unknown until the restore answers). Unknown changes nothing; a known state
+  // reconciles, and the first known state after an unknown one re-decides the seat.
+  let seatKnown = false;
+  const accountSeatStatusNow = (): SeatAccountStatus => seatAccountStatus({
+    settled: accounts ? accounts.accountSettled() : true,
+    signedIn: accounts?.view().status === "signedIn",
+    accountId: accounts?.view().account?.id,
+  });
+  const onAccountChanged = async (): Promise<void> => {
+    const status = accountSeatStatusNow();
+    if (status.kind === "unknown") return;
+    const wasKnown = seatKnown;
+    seatKnown = true;
+    const changed = await reconcileSeatAccount({ memento: context.globalState, secrets: context.secrets, status });
+    if (changed || !wasKnown) await provider.refreshConfig();
+  };
+  const openInstructorMode = async (): Promise<void> => {
+    const deps = instructorIssuerDeps();
+    if (!deps) { void vscode.window.showWarningMessage("계정 로그인이 꺼져 있어요."); return; }
+    const accountId = accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined;
+    const previousChoice = readSeatChoice(context.globalState, accountId);
+    const outcome = await requestInstructorIssuer(deps);
+    // #4966 — one facts-only line per open (no sentence, token, hash, account id, email, cohort or path).
+    const logOpen = (verdict?: InstructorOpenVerdict) =>
+      rehearsalSeatChannel().appendLine(seatOpenLogLine({ at: Date.now(), outcome, verdict }));
+    if (outcome.kind !== "issued") logOpen();
+    if (outcome.kind === "cancelled") return; // a return to the learner seat came first: nothing was stored
+    if (outcome.kind === "issued") {
+      // #4934 — the instructor seat is picked, then the notice waits for whoami and the Chalk activation.
+      await writeSeatChoice(context.globalState, "instructor", accountId);
+      await provider.refreshConfig();
+      const verdict = await provider.instructorOpenVerdict();
+      logOpen(verdict);
+      if (verdict.ok) { void vscode.window.showInformationMessage(OPEN_DONE_SENTENCE); return; }
+      await writeSeatChoice(context.globalState, previousChoice, accountId);
+      await provider.refreshConfig();
+      void vscode.window.showErrorMessage(verdict.sentence);
+      return;
+    }
+    if (outcome.kind === "held") return; // the held-return notice is already shown
+    if (outcome.kind === "signedOut" || outcome.kind === "limited") { void vscode.window.showWarningMessage(outcome.sentence); return; }
+    void vscode.window.showErrorMessage(outcome.sentence);
+  };
+  // #4934 "학생으로 돌아가기": the instructor seat goes, the learner seat comes back; the account issuer and its record go.
+  // The result is the contract the Chalk button reads (PR 2): ok, or refused for a rehearsal. The sentences stay Studio's.
+  const returnToLearnerSeat = async (): Promise<ReturnToLearnerResult> => {
+    // #4966 — the steps are returnToLearnerSteps: a held rehearsal return refuses before any key is touched; otherwise
+    // the pending renewal is cancelled, the issuer and the manual open limit go (#4936 ⑥), the choice becomes learner.
+    const result = await returnToLearnerSteps({
+      secrets: context.secrets,
+      memento: context.globalState,
+      accountId: () => accounts?.view().account?.id,
+      refresh: () => provider.refreshConfig(),
+      notify: (sentence) => { void vscode.window.showInformationMessage(sentence); },
+    });
+    rehearsalSeatChannel().appendLine(seatReturnLogLine({ at: Date.now(), result }));
+    return result;
+  };
+  context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.openInstructorMode", () => openInstructorMode()));
+  context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.returnToLearnerSeat", () => returnToLearnerSeat()));
+  provider.returnToLearnerSource = returnToLearnerSeat;
+  // #4936 — the student 대화 메뉴 entry: the same flow as the command; shown for a signed-in account (local state).
+  provider.openInstructorSource = openInstructorMode;
+  provider.accountSignedInSource = () => accounts?.view().status === "signedIn";
+  // #4934 — the seat choice is honored only for the account that made it (a plain id).
+  provider.accountIdSource = () => (accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined);
+  provider.accountStatusSource = accountSeatStatusNow;
+  startPage.instructorModeOpener = openInstructorMode;
+  // The silent renewal also runs when less than an hour is left; the Lab is asked at most once per 10 minutes.
+  const issuerRenewWatch = setInterval(() => {
+    const deps = instructorIssuerDeps();
+    if (!deps) return;
+    void renewInstructorIssuerIfDue(deps, false).then((r) => { if (r === "renewed") void provider.refreshConfig(); }).catch(() => undefined);
+  }, 5 * 60_000);
+  context.subscriptions.push({ dispose: () => clearInterval(issuerRenewWatch) });
   if (accounts) {
     const accountWatch = setInterval(() => { void accounts.refreshView(); }, 15_000);
     context.subscriptions.push({dispose: () => { clearInterval(accountWatch); accounts.dispose(); }});
@@ -593,6 +691,16 @@ export async function activate(context: vscode.ExtensionContext) {
   // #1298 — when the background refresh path sees a rejected issuer token, delete it and surface the student start page.
   provider.onIssuerAutoRejected = () => {
     void forgetIssuer(getRehearsalSeatHost()!).then(() => startPage.show());
+  };
+  // #117 — an issuer this app stored from the account gets one silent renewal before the fallback above.
+  // "not renewed" with a stored account record: the record is dropped, so the fallback sees a plain rejected issuer.
+  provider.issuerRenewal = async () => {
+    const deps = instructorIssuerDeps();
+    if (!deps) return false;
+    const r = await renewInstructorIssuerIfDue(deps, true);
+    if (r === "renewed") return true;
+    if (r === "not_renewed") await clearAccountIssuerRecord(context.secrets);
+    return false;
   };
   // #751 native help: the learner's help requests to the instructor of their live class connection (ADM-03/05, AT-47).
   // Drafts and requests live one file family per record under globalStorageUri (shared by every window; globalState is one
@@ -837,6 +945,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand("hypeproof-chat.forgetIssuerToken", async () => {
       await forgetIssuer(getRehearsalSeatHost()!);
+      await clearAccountIssuerRecord(context.secrets);
       await provider.refreshConfig();
       vscode.window.showInformationMessage("issuer 토큰이 지워졌어요. 다음 발급 시 다시 물어봅니다.");
     }),
@@ -856,6 +965,8 @@ export async function activate(context: vscode.ExtensionContext) {
       }
       // #4048 — during a rehearsal the held credential is the instructor's; a new one must not be stored over it.
       if (!(await storeIssuerUnlessHeld(context.secrets, trimmed, (m) => { void vscode.window.showErrorMessage(m); }))) return;
+      // A typed token is not account-sourced: the silent renewal must not replace it.
+      await clearAccountIssuerRecord(context.secrets);
       await provider.refreshConfig();
       const whoamiStatus = provider.lastWhoamiStatus;
       if (whoamiStatus === "rejected") {
@@ -1007,48 +1118,7 @@ export async function activate(context: vscode.ExtensionContext) {
     // the CR switch: what an earlier switch-on stored stays deletable after it goes off.
     vscode.commands.registerCommand("hypeproof-chat.clearBrowserResultBytes", () => provider.clearStoredBrowserResults()),
 
-    // #384 — "drag a screenshot in" that survives VS Code. Dropping a file on
-    // the editor makes VS Code open it as a tab (it intercepts the drop before
-    // the chat webview ever sees it). So we watch for an image tab opening and
-    // offer to attach it to the coach — turning the interception into the
-    // feature. image_paste-gated; the user still confirms via a one-click
-    // notification (never silent).
-    vscode.window.tabGroups.onDidChangeTabs(async (e) => {
-      const asFiles = provider.isImageFilesEnabled();
-      if (!provider.isImagePasteEnabled() && !asFiles) return;
-      for (const tab of e.opened) {
-        const input = tab.input as { uri?: vscode.Uri } | undefined;
-        const uri = input?.uri;
-        if (!uri || uri.scheme !== "file") continue;
-        if (!(asFiles ? /\.(png|jpe?g|gif|webp|heic|heif|avif)$/i : /\.(png|jpe?g|gif|webp)$/i).test(uri.fsPath)) continue;
-        const name = uri.path.split("/").pop() ?? "이미지";
-        if (asFiles) {
-          // D-028 — the photo goes into the chat as a file (saved to images/ on send). A photo
-          // already in the class folder is just being looked at, not attached.
-          if (provider.isInsideWorkspace(uri.fsPath)) continue;
-          const pick = await vscode.window.showInformationMessage(imageAttachPrompt(provider.coachDisplayName(), name), "붙이기");
-          if (pick !== "붙이기") continue;
-          if (await provider.stageImageFromFile(uri.fsPath)) {
-            // The tab VS Code opened for the drop covers the work; the photo now lives in the chat.
-            // Look the tab up again by its file: the Tab object from the event can be stale after
-            // the prompt (2026-10-14 app run: closing it left the photo tab open).
-            const same = vscode.window.tabGroups.all
-              .flatMap((g) => g.tabs)
-              .filter((t) => (t.input as { uri?: vscode.Uri } | undefined)?.uri?.toString() === uri.toString());
-            try { if (same.length) await vscode.window.tabGroups.close(same); } catch { /* already closed */ }
-          }
-          await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
-          continue;
-        }
-        const pick = await vscode.window.showInformationMessage(
-          imageAttachPrompt(provider.coachDisplayName(), name),
-          "붙이기",
-        );
-        if (pick !== "붙이기") continue;
-        await provider.attachNativeImageFile(uri.fsPath, false);
-        await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
-      }
-    }),
+    registerEditorPhotoDrop(vscode, provider),
   );
 
   // Test-only: if HPS_TEST_CRASH_AFTER_MS is set, post a webviewTestCrash
@@ -1134,6 +1204,17 @@ export async function activate(context: vscode.ExtensionContext) {
     const intent = reflectionResume; reflectionResume = undefined;
     if (intent) await startPage.resumePersonalReflection(intent);
   });
+
+  // REQ-STUDIO-COACH-WAY-BACK: while the conversation is closed, one tab leads back to it. It never opens by itself.
+  const wayBack = registerCoachWayBack(vscode, {
+    coachOpen: () => provider.coachOnScreen() || startPage.isOpen,
+    allowed: () => provider.coachMayOpen(),
+    connected: () => provider.connectedToActivity,
+    open: makeRoom => startPage.openCoach(makeRoom),
+    ready: initialSurfaceReady,
+  });
+  provider.onCoachSurfaceChanged = () => wayBack.changed();
+  context.subscriptions.push(wayBack, context.secrets.onDidChange(() => wayBack.changed()));
 
   // E2E backdoor for REQ-E1/E2 manual-approve modal. Fires a synthetic
   // actionRequest after the panel mounts and writes the approve/deny result

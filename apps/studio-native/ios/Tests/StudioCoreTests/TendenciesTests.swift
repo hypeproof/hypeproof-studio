@@ -148,6 +148,296 @@ final class TendenciesTests: XCTestCase {
         XCTAssertTrue(TendencyProfile.choices(for: "question_ratio").isEmpty)
     }
 
+    /// Nightly run 49659202758: a tap on an enabled picker ended with nothing saved and no message, because a reload
+    /// started between the tap and `correct()`. A correction that arrives while a request is in flight waits for it.
+    @MainActor func test_req_0441_a_correction_made_while_a_reload_is_in_flight_is_applied_after_it() async throws {
+        var bodies: [[String: String]] = [], hold = false
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in bodies.append(patch.body) }, erase: {}, changed: { _ in })
+        func heldReload() async -> Task<Void, Never> {
+            hold = true; held = nil
+            let reload = Task { await controller.refresh() }
+            while held == nil { await Task.yield() }
+            return reload
+        }
+        await controller.refresh()
+        let reload = await heldReload()
+        XCTAssertTrue(controller.view.busy)
+        // Both items are corrected while the reload is in flight; the second length choice replaces the first,
+        // and the tone choice is kept beside it.
+        await controller.correct("length", to: "medium")
+        await controller.correct("tone", to: "polite")
+        await controller.correct("length", to: "long")
+        XCTAssertEqual(bodies, [], "Nothing is sent while the reload is in flight.")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["length": "long"], ["tone": "polite"]])
+        XCTAssertEqual(controller.view.items.map(\.code), ["long", "polite", ""])
+        XCTAssertEqual(controller.view.status, "말투를 고쳤어요: 정중하게"); XCTAssertEqual(controller.view.error, "")
+        XCTAssertFalse(controller.view.busy)
+        // A held choice that equals the reloaded value sends nothing and does not hold back the next item's choice.
+        let again = await heldReload()
+        await controller.correct("length", to: "short"); await controller.correct("tone", to: "warm")
+        held?.resume(); await again.value
+        XCTAssertEqual(bodies.count, 3); XCTAssertEqual(bodies.last, ["tone": "warm"])
+        XCTAssertEqual(controller.view.items.map(\.code), ["short", "warm", ""]); XCTAssertFalse(controller.view.busy)
+    }
+
+    @MainActor func test_req_0441_a_correction_made_while_everything_is_being_deleted_says_so_and_sends_nothing() async throws {
+        var bodies: [[String: String]] = []
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: { profile },
+            update: { patch in bodies.append(patch.body) }, erase: { await withCheckedContinuation { held = $0 } }, changed: { _ in })
+        await controller.refresh()
+        let delete = Task { await controller.deleteAll() }
+        while held == nil { await Task.yield() }
+        await controller.correct("length", to: "long")
+        held?.resume(); await delete.value
+        XCTAssertEqual(bodies, []); XCTAssertTrue(controller.view.items.isEmpty)
+        XCTAssertEqual(controller.view.error, "답 길이 항목이 없어요. 다시 불러온 뒤 골라 주세요.")
+    }
+
+    @MainActor func test_req_0441_a_learning_choice_made_during_a_reload_is_applied_after_it_and_before_held_corrections() async throws {
+        var bodies: [[String: String]] = [], hold = false
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in bodies.append(patch.body) }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        XCTAssertTrue(controller.view.learning)
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        // The member corrects the length, then turns learning off, then off again, while the reload is in flight.
+        await controller.correct("length", to: "long")
+        await controller.setLearning(true); await controller.setLearning(false)
+        XCTAssertEqual(bodies, [], "Nothing is sent while the reload is in flight.")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["learning": "off"], ["length": "long"]], "The newest learning choice goes first, then the correction.")
+        XCTAssertFalse(controller.view.learning); XCTAssertEqual(controller.view.items.first?.code, "long")
+        XCTAssertEqual(controller.view.error, ""); XCTAssertFalse(controller.view.busy)
+    }
+
+    @MainActor func test_req_0442_delete_all_pressed_during_a_reload_sends_nothing_and_says_so() async throws {
+        var deletes = 0
+        var held: CheckedContinuation<Void, Never>?
+        var hold = false
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { _ in }, erase: { deletes += 1 }, changed: { _ in })
+        await controller.refresh()
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.deleteAll()
+        XCTAssertEqual(controller.view.error, "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요.")
+        held?.resume(); await reload.value
+        XCTAssertEqual(deletes, 0, "A delete is never held and run later.")
+        XCTAssertEqual(controller.view.items.count, 3); XCTAssertNotEqual(controller.view.status, "모두 지웠어요")
+        XCTAssertEqual(controller.view.error, "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요.")
+    }
+
+    /// Review g159: a held learning-off that fails must not be hidden by the held correction after it.
+    @MainActor func test_req_0441_a_failed_held_learning_choice_stops_the_rest_and_stays_in_view() async throws {
+        var bodies: [[String: String]] = [], hold = false, failLearning = true
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in
+            bodies.append(patch.body)
+            if failLearning, patch.learning != nil { throw SyncFailure.http(500, "x") }
+        }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.setLearning(false)
+        await controller.correct("length", to: "long")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["learning": "off"]], "After the failed learning change nothing more is sent.")
+        XCTAssertTrue(controller.view.learning, "Learning still shows as on.")
+        XCTAssertEqual(controller.view.items.first?.code, "short"); XCTAssertEqual(controller.view.status, "")
+        let kept = "배우기 멈춤이 저장됐는지 확인하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요. 나머지 변경은 저장하지 않았어요. 다시 골라 주세요."
+        XCTAssertEqual(controller.view.error, kept)
+        // A reload the member did not ask for does not clear it; the member's next change does.
+        await controller.refresh()
+        XCTAssertEqual(controller.view.error, kept)
+        failLearning = false
+        await controller.setLearning(false)
+        XCTAssertEqual(controller.view.error, ""); XCTAssertFalse(controller.view.learning)
+        XCTAssertEqual(controller.view.status, "배우기를 멈췄어요")
+    }
+
+    @MainActor func test_req_0441_a_held_correction_for_a_missing_item_stops_the_rest_and_stays_in_view() async throws {
+        var bodies: [[String: String]] = []
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: { profile },
+            update: { patch in bodies.append(patch.body) }, erase: { await withCheckedContinuation { held = $0 } }, changed: { _ in })
+        await controller.refresh()
+        let delete = Task { await controller.deleteAll() }
+        while held == nil { await Task.yield() }
+        await controller.correct("length", to: "long"); await controller.correct("tone", to: "polite")
+        held?.resume(); await delete.value
+        XCTAssertEqual(bodies, [])
+        let kept = "답 길이 항목이 없어요. 다시 불러온 뒤 골라 주세요. 나머지 변경은 저장하지 않았어요. 다시 골라 주세요."
+        XCTAssertEqual(controller.view.error, kept)
+        await controller.refresh()
+        XCTAssertEqual(controller.view.error, kept, "A reload alone does not clear it.")
+        XCTAssertEqual(controller.view.items.count, 3)
+    }
+
+    /// Review g160: a failed reload is shown beside a kept action error, never in its place, and a later good reload
+    /// leaves the action error as it was.
+    @MainActor func test_req_0441_a_failed_reload_after_a_failed_change_shows_both_errors() async throws {
+        var failLoad = false
+        let controller = TendenciesController(load: {
+            if failLoad { throw SyncFailure.http(503, "x") }
+            return .init(items: [.init(id: "length", title: "답 길이", value: "짧게")], learning: true)
+        }, update: { _ in throw SyncFailure.http(500, "x") }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        await controller.setLearning(false)
+        let action = "배우기 멈춤이 저장됐는지 확인하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요."
+        XCTAssertEqual(controller.view.error, action)
+        failLoad = true
+        await controller.refresh()
+        XCTAssertEqual(controller.view.error, action + "\n배운 것을 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.")
+        failLoad = false
+        await controller.refresh()
+        XCTAssertEqual(controller.view.error, action)
+    }
+
+    /// Review g160: the change can reach the Service and its answer still fail. The error then names only what failed;
+    /// the next reload shows the stored state, and nothing on screen claims learning is still on.
+    @MainActor func test_req_0441_a_change_saved_despite_a_failed_answer_shows_the_reloaded_state() async throws {
+        var serverLearning = true
+        let controller = TendenciesController(load: {
+            .init(items: [.init(id: "length", title: "답 길이", value: "짧게")], learning: serverLearning)
+        }, update: { patch in
+            if patch.learning == "off" { serverLearning = false }
+            throw SyncFailure.http(504, "x")
+        }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        await controller.setLearning(false)
+        XCTAssertTrue(controller.view.learning, "Until a reload, the switch shows the last loaded state.")
+        await controller.refresh()
+        XCTAssertFalse(controller.view.learning, "The reload shows learning off, as the Service stored it.")
+        XCTAssertEqual(controller.view.error, "배우기 멈춤이 저장됐는지 확인하지 못했어요. 지금 상태를 확인하고 다시 시도해 주세요.")
+        XCTAssertFalse(controller.view.error.contains("켜져"))
+    }
+
+    // TC-0767
+    @MainActor func testHeldCorrectionPreservesLaterDeleteRefusal() async throws {
+        var bodies: [[String: String]] = [], deletes = 0, hold = false
+        var held: CheckedContinuation<Void, Never>?
+        var profile = TendencyProfile(response: learned)
+        profile.items[0] = TendencyProfile.item("length", code: "medium")!
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in bodies.append(patch.body) }, erase: { deletes += 1 }, changed: { _ in })
+        await controller.refresh()
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.correct("length", to: "short")
+        await controller.deleteAll()
+        let refusal = "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요."
+        XCTAssertEqual(controller.view.error, refusal)
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["length": "short"]]); XCTAssertEqual(controller.view.items.first?.code, "short")
+        XCTAssertEqual(controller.view.error, refusal); XCTAssertEqual(deletes, 0)
+    }
+
+    // TC-0768
+    @MainActor func test_tc_0768_failed_learning_and_correction_say_they_could_not_confirm_and_keep_values() async throws {
+        var profile = TendencyProfile(response: learned)
+        profile.items[0] = TendencyProfile.item("length", code: "medium")!
+        let controller = TendenciesController(load: { profile }, update: { _ in throw SyncFailure.http(500, "x") }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        await controller.setLearning(false)
+        XCTAssertTrue(controller.view.error.contains("확인하지 못했어요")); XCTAssertTrue(controller.view.learning)
+        await controller.correct("length", to: "short")
+        XCTAssertTrue(controller.view.error.contains("확인하지 못했어요")); XCTAssertFalse(controller.view.error.contains("저장하지 못했어요"))
+        XCTAssertEqual(controller.view.items.first?.code, "medium")
+    }
+
+    // TC-0769
+    @MainActor func test_tc_0769_failed_delete_says_it_could_not_confirm_and_keeps_items() async throws {
+        let controller = TendenciesController(load: { TendencyProfile(response: self.learned) }, update: { _ in },
+            erase: { throw SyncFailure.http(500, "x") }, changed: { _ in })
+        await controller.refresh()
+        await controller.deleteAll()
+        XCTAssertTrue(controller.view.error.contains("확인하지 못했어요")); XCTAssertFalse(controller.view.error.contains("지우지 못했어요"))
+        XCTAssertEqual(controller.view.items.count, 3)
+    }
+
+    // TC-0770
+    @MainActor func test_tc_0770_first_failed_held_request_drops_the_rest_with_unsent_wording() async throws {
+        var bodies: [[String: String]] = [], hold = false
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in bodies.append(patch.body); throw SyncFailure.http(500, "x") }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.setLearning(false); await controller.correct("tone", to: "polite"); await controller.correct("length", to: "long")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["learning": "off"]])
+        XCTAssertTrue(controller.view.error.contains("확인하지 못했어요"))
+        XCTAssertTrue(controller.view.error.hasSuffix("나머지 변경은 저장하지 않았어요. 다시 골라 주세요."))
+    }
+
+    // TC-0771
+    @MainActor func test_tc_0771_held_choices_are_sent_learning_first_then_in_the_order_chosen() async throws {
+        var bodies: [[String: String]] = [], hold = false
+        var held: CheckedContinuation<Void, Never>?
+        let profile = TendencyProfile(response: learned)
+        let controller = TendenciesController(load: {
+            if hold { hold = false; await withCheckedContinuation { held = $0 } }
+            return profile
+        }, update: { patch in bodies.append(patch.body) }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        hold = true
+        let reload = Task { await controller.refresh() }
+        while held == nil { await Task.yield() }
+        await controller.correct("length", to: "long"); await controller.setLearning(false); await controller.correct("tone", to: "polite")
+        held?.resume(); await reload.value
+        XCTAssertEqual(bodies, [["learning": "off"], ["length": "long"], ["tone": "polite"]])
+    }
+
+    // TC-0772
+    @MainActor func test_tc_0772_failed_answer_after_saving_shows_new_wording_and_reloaded_server_state() async throws {
+        var serverLength = "medium"
+        let controller = TendenciesController(load: {
+            .init(items: [TendencyProfile.item("length", code: serverLength)!], learning: true)
+        }, update: { patch in
+            if let length = patch.length { serverLength = length }
+            throw SyncFailure.http(504, "x")
+        }, erase: {}, changed: { _ in })
+        await controller.refresh()
+        await controller.correct("length", to: "short")
+        XCTAssertEqual(controller.view.items.first?.code, "medium")
+        XCTAssertTrue(controller.view.error.contains("확인하지 못했어요"))
+        await controller.refresh()
+        XCTAssertEqual(controller.view.items.first?.code, "short"); XCTAssertEqual(controller.view.items.first?.value, "짧게")
+        XCTAssertTrue(controller.view.error.contains("확인하지 못했어요"))
+    }
+
     @MainActor func test_req_0442_a_failed_delete_after_a_successful_one_shows_the_error_without_the_old_success() async throws {
         var deletes = 0, fail = false
         let controller = TendenciesController(load: { .init(items: [.init(id: "tone", title: "말투", value: "편하게", code: "casual")], learning: true) },

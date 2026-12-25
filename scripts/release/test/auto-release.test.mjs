@@ -101,6 +101,37 @@ test('evidence from an untrusted reporter, another candidate or before the head 
   assert.equal(depsEvidence({pr: {...pr, comments: [depsComment('PASS', 'someone')]}, candidate: CAND, reporters: policy.evidenceReporters}).status, 'WAIT');
 });
 
+// #4883: the kit gained s18 on 2026-11-18 and the required list stayed at s1..s17 for a month. A posted s18 FAIL
+// was still caught, but a record without s18 passed. The gate now holds the kit and the list to the same set.
+test('the kit gate holds the reported scenarios and the required list to the same set (#4883)', () => {
+  const pr = {number: 1, head: HEAD, headDate: HEAD_DATE};
+  const kit = (scenarios, required = SCEN) => kitEvidence({pr: {...pr, comments: [kitComment({scenarios})]}, candidate: CAND, reporters: policy.evidenceReporters, required});
+  const all = Object.fromEntries(SCEN.map(s => [s, 'PASS']));
+  assert.ok(SCEN.includes('s18'), 'the policy requires s18, the opening question');
+  // positive control: exactly the required scenarios, all PASS
+  assert.deepEqual(kit(all).status, 'PASS');
+  assert.match(kit(all).detail, new RegExp(`^black-box kit ${SCEN.length} scenario\\(s\\) PASS`));
+  // the kit ran a scenario the policy does not require: FAIL, naming the config to update
+  const extra = kit({...all, s19: 'PASS'});
+  assert.equal(extra.status, 'FAIL');
+  assert.match(extra.detail, /^black-box kit ran s19, which release-auto does not require: add it to config\/release-auto\.json/);
+  assert.match(kit({...all, s19: 'PASS', s20: 'PASS'}).detail, /^black-box kit ran s19, s20, which release-auto does not require: add them to/);
+  // a scenario outside the required list that is not PASS is reported as the kit FAIL it is
+  for (const v of ['FAIL', 'BLOCKED']) {
+    const r = kit({...all, s19: v});
+    assert.equal(r.status, 'FAIL', v);
+    assert.match(r.detail, /^black-box kit FAIL: s19 /, v);
+  }
+  // a record without s18 waits for the kit instead of passing
+  const {s18, ...no18} = all;
+  assert.equal(kit(no18).status, 'WAIT');
+  assert.match(kit(no18).detail, /lacks s18/);
+  // the same through the whole gate set: the release stops on the kit gate alone
+  const v = autoGates(facts({comments: [kitComment({scenarios: {...all, s19: 'PASS'}}), depsComment()]}), policy);
+  assert.equal(v.verdict, 'FAIL');
+  assert.deepEqual(v.gates.filter(g => g.status !== 'PASS').map(g => [g.id, g.status]), [['blackbox-kit', 'FAIL']]);
+});
+
 test('holds: a hidden comment, machinery comments and evidence records do not hold; a change request does', () => {
   const warn = {user: 'TJ-kr', body: 'please wait', url: 'u', minimized: false};
   assert.equal(holds({comments: [warn]}, policy.machinery).open.length, 1);

@@ -6,6 +6,7 @@ import XCTest
         var cache: ConversationCache
         var fails = false
         var sent: [SharedRequest] = []
+        let contextFeedback = ConversationContextFeedback()
         init() {
             cache = ConversationCache()
             cache.messages = [
@@ -22,7 +23,7 @@ import XCTest
             cache = try JSONDecoder().decode(ConversationCache.self, from: JSONEncoder().encode(next))
         }
         func model() -> SharedConversationModel {
-            SharedConversationModel(load: { self.cache }, save: { try self.save($0) })
+            SharedConversationModel(load: { self.cache }, save: { try self.save($0) }, contextFeedback: contextFeedback)
         }
         func accept(_ request: SharedRequest) {
             sent.append(request)
@@ -210,6 +211,71 @@ import XCTest
             XCTAssertNil(model.cache.request)
             XCTAssertEqual(model.cache.messages.map(\.content), ["질문1", "답변1"])
         }
+    }
+
+    func testEmptyContextFeedbackSurvivesReadsUntilWritingResumes() throws {
+        let store = Store(), model = store.model()
+        let feedback = store.contextFeedback
+        feedback.rejectEmptyShare()
+        let emptyMessage = "공유하고 싶은 내용 한 가지만 적어도 괜찮아요."
+        for _ in 0..<2 {
+            model.restoreAccount()
+            XCTAssertEqual(feedback.afterSynchronization(guestFailure: nil, requestFailure: model.cache.requestFailure), emptyMessage)
+        }
+        model.editDraft("분수 덧셈을 이해하고 싶어요")
+        XCTAssertNil(feedback.error)
+        XCTAssertEqual(store.cache.draft, "분수 덧셈을 이해하고 싶어요")
+        model.restoreAccount()
+        XCTAssertNil(feedback.afterSynchronization(guestFailure: nil, requestFailure: model.cache.requestFailure))
+        // A context edit uses the same clear transition and must not alter saved input.
+        feedback.rejectEmptyShare(); feedback.clear()
+        XCTAssertNil(feedback.error)
+        XCTAssertEqual(store.cache.draft, "분수 덧셈을 이해하고 싶어요")
+    }
+
+    func testEmptyContextFeedbackCannotMaskSendOrRetryFailureAfterHistoryRefresh() async throws {
+        let store = Store(), model = store.model(), feedback = store.contextFeedback
+        // Existing saved input exercises Send independently of editDraft clearing.
+        store.cache.draft = "분수 덧셈을 이해하고 싶어요"
+        feedback.rejectEmptyShare()
+        let request = try XCTUnwrap(model.send())
+        XCTAssertNil(feedback.error)
+        let payload: [String: Any] = ["state": ["id": "personal-reflection", "revision": 4,
+            "messages": try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.cache.messages)),
+            "has_earlier": false, "turn": NSNull()], "opening": "질문", "hint": "힌트"]
+        let history = try JSONDecoder().decode(PersonalReflection.self, from: JSONSerialization.data(withJSONObject: payload))
+        let failures = [SyncFailure.http(403, "reflection_access_required"),
+                        SyncFailure.http(503, "reflection_ai_unavailable")]
+        for failure in failures {
+            // Reopen the empty context form before Retry, without editing a field
+            // or the composer. Retry must independently retire its validation.
+            feedback.rejectEmptyShare()
+            do {
+                try await model.retryFromUser { pending in
+                    XCTAssertNil(feedback.error)
+                    store.sent.append(pending)
+                    throw failure
+                }
+                XCTFail("Expected the real transport failure")
+            } catch { XCTAssertEqual(error.localizedDescription, failure.localizedDescription) }
+            XCTAssertEqual(model.error, failure.localizedDescription)
+            XCTAssertEqual(store.cache.requestFailure, failure.localizedDescription)
+            for _ in 0..<2 {
+                try store.cache.applyReflection(history)
+                model.restoreAccount()
+                XCTAssertEqual(feedback.afterSynchronization(guestFailure: nil, requestFailure: model.cache.requestFailure), failure.localizedDescription)
+                XCTAssertEqual(model.error, failure.localizedDescription)
+            }
+        }
+        XCTAssertEqual(store.sent.map(\.id), [request.id, request.id])
+        XCTAssertEqual(store.sent.map(\.text), [request.text, request.text])
+        // A successful explicit retry clears the failure and a later read cannot
+        // resurrect the earlier empty-context validation either.
+        feedback.rejectEmptyShare()
+        try await model.retryFromUser { store.accept($0) }
+        model.restoreAccount()
+        XCTAssertNil(feedback.error)
+        XCTAssertNil(feedback.afterSynchronization(guestFailure: nil, requestFailure: model.cache.requestFailure))
     }
 
     func testHistoryRefreshCannotBringBackReplacedTurn() throws {

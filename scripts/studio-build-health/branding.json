@@ -1,0 +1,10 @@
+{
+  "text": ["js", "mjs", "cjs", "json", "html", "css"],
+  "ignore": [
+    ["github.com/vs", "/sourcemaps/"],
+    ["@vs", "/"],
+    ["\"author\":{\"name\":\"vs", "\"}"],
+    ["vs", "\",this.productName"]
+  ],
+  "toast": ["reload vs", " to enable"]
+}

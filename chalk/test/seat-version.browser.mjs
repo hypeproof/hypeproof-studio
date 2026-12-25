@@ -277,5 +277,75 @@ try {
     check(down.calls === 1 && down.floor === null && down.flagged === '' && !Object.values(down.legacy).some((l) => l.includes('업데이트')), name + ': the floor is unknown and nobody is flagged (earlier flags cleared): ' + JSON.stringify(down));
   }
   check(await b.evaluate(`String(refresh).includes('readLatest()')`), 'the page refresh reads the floor (gated to every 5 minutes)');
+
+  // (j) REQ-0244..0247: the 10 s refresh redraws the rows (renderSeats, as renderOps calls it); the keyboard position survives.
+  const where = () => b.evaluate(`(() => { const a = document.activeElement; return { seat: a.closest?.('.ops-seat')?.dataset.seat ?? null, kind: a.matches?.('.seat-open') ? 'open' : a.matches?.('input[type=checkbox]') ? 'pick' : a.id || a.tagName }; })()`);
+  const key = async (k, vk) => { await b.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code: k, windowsVirtualKeyCode: vk }); await b.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: k, windowsVirtualKeyCode: vk }); await settle(); };
+  const fresh = async () => { await b.evaluate(SETUP); await b.evaluate(`opsSort = 'none'; opsQuery = ''; document.getElementById('ops-search').value = ''; picked.clear(); renderSeats(opsData); 0`); await settle(); };
+  const redraw = async () => { await b.evaluate('renderSeats(opsData); 0'); await settle(); };
+
+  // REQ-0244: 상세 button keeps focus on the same seat, then ArrowDown reaches the next seat.
+  await fresh();
+  await b.evaluate(`document.querySelector('#ops-rows .ops-seat[data-seat="S2"] .seat-open').focus()`);
+  await redraw();
+  let w = await where();
+  check(w.seat === 'S2' && w.kind === 'open', 'refresh keeps focus on the same seat 상세 button: ' + JSON.stringify(w));
+  await key('ArrowDown', 40);
+  w = await where();
+  check(w.seat === 'S3' && w.kind === 'open', 'ArrowDown after a refresh reaches the next seat: ' + JSON.stringify(w));
+
+  // REQ-0245: the checkbox keeps focus and checked state; restoring focus does not fire onchange (selection count unchanged).
+  await fresh();
+  await b.evaluate(`(() => { const box = document.querySelector('#ops-rows .ops-seat[data-seat="S4"] input[type=checkbox]'); box.focus(); box.checked = true; box.onchange(); window.__changes = 0; })()`);
+  await b.evaluate(`document.addEventListener('change', () => window.__changes++, true)`);
+  await redraw();
+  w = await where();
+  check(w.seat === 'S4' && w.kind === 'pick', 'refresh keeps focus on the same seat checkbox: ' + JSON.stringify(w));
+  check(await b.evaluate(`document.querySelector('#ops-rows .ops-seat[data-seat="S4"] input[type=checkbox]').checked && picked.size === 1 && window.__changes === 0`), 'the checkbox stays checked and restoring focus fires no change');
+
+  // REQ-0246: focus outside the list (the search box) is neither moved nor stripped of its text.
+  await fresh();
+  await b.evaluate(`(() => { const s = document.getElementById('ops-search'); s.focus(); s.value = 'student'; opsQuery = 'student'; })()`);
+  await redraw();
+  w = await where();
+  check(w.kind === 'ops-search' && await b.evaluate(`document.getElementById('ops-search').value`) === 'student', 'focus and typed text stay in the search box: ' + JSON.stringify(w));
+
+  // REQ-0247: the focused seat leaves the roster -> focus goes to a remaining seat, or the list title; never body.
+  await fresh();
+  await b.evaluate(`document.querySelector('#ops-rows .ops-seat[data-seat="S2"] .seat-open').focus(); opsData = { ...opsData, seats: opsData.seats.filter((s) => s.seat_id !== 'S2') }; 0`);
+  await redraw();
+  w = await where();
+  check(w.kind === 'open' && w.seat !== null && w.seat !== 'S2', 'a seat that left the roster: focus goes to a remaining seat: ' + JSON.stringify(w));
+  await fresh();
+  await b.evaluate(`document.querySelector('#ops-rows .ops-seat[data-seat="S2"] .seat-open').focus(); opsData = { ...opsData, seats: [] }; renderSeats(opsData); seatsEmpty('명단이 비어 있습니다.'); 0`);
+  await settle();
+  w = await where();
+  check(w.kind === 'ops-title', 'an empty roster: focus goes to the list title: ' + JSON.stringify(w));
+  await fresh();
+  await b.evaluate(`document.querySelector('#ops-rows .ops-seat[data-seat="S3"] input[type=checkbox]').focus(); opsBlank('운영 현황 조회 실패'); 0`);
+  await settle();
+  w = await where();
+  check(w.kind === 'ops-title', 'an error blanking the table: focus goes to the list title, not body: ' + JSON.stringify(w));
+
+  // The focused seat is hidden by the search filter when redrawn: focus goes to a visible seat, never a hidden row.
+  await fresh();
+  await b.evaluate(`document.querySelector('#ops-rows .ops-seat[data-seat="S2"] .seat-open').focus(); opsQuery = 'student-S5'; 0`);
+  await redraw();
+  w = await where();
+  check(w.seat === 'S5' && w.kind === 'open', 'focused seat hidden by the filter: focus goes to a visible seat: ' + JSON.stringify(w));
+  await b.evaluate(`document.querySelector('#ops-rows .ops-seat[data-seat="S5"] .seat-open').focus(); opsQuery = 'zzz'; 0`);
+  await redraw();
+  w = await where();
+  check(w.kind === 'ops-title', 'no seat visible: focus goes to the list title: ' + JSON.stringify(w));
+
+  // Rows move between refreshes (sort): the same seat is found by data-seat, ArrowDown follows the new order.
+  await fresh();
+  await b.evaluate(`document.querySelector('#ops-rows .ops-seat[data-seat="S1"] .seat-open').focus(); opsSort = 'asc'; 0`);
+  await redraw();
+  w = await where();
+  check(w.seat === 'S1' && w.kind === 'open', 'after the order changed the same seat keeps focus: ' + JSON.stringify(w));
+  await key('ArrowDown', 40);
+  w = await where();
+  check(w.seat === 'S5', 'ArrowDown follows the new order (S2,S4,S1,S5,...): ' + JSON.stringify(w));
 } finally { await b.close(); }
 console.log(`seat-version.browser: ${checks} checks PASS (버전 column ≤96px, 44px rows, 확인 불가 for unknown, 업데이트 필요 below the latest formal release only when it is known, sort by version, card rows, legacy line)`);

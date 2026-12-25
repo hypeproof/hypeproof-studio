@@ -3,6 +3,34 @@ import XCTest
 @testable import StudioCore
 
 final class CoachReplyFormattingTests: XCTestCase {
+    // TC-0663
+    func testBoldLabelWithinBulletItem() {
+        let result = CoachReplyFormatter.format("- **아이디어 정리:** 생각을 적어요")
+        XCTAssertEqual(String(result.characters), "• 아이디어 정리: 생각을 적어요")
+        XCTAssertFalse(String(result.characters).contains("**"))
+        let emphasized = result.runs.filter {
+            $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
+        }.map { String(result[$0.range].characters) }
+        XCTAssertEqual(emphasized, ["아이디어 정리:"], "Only the label, excluding the bullet and remaining text, is bold.")
+    }
+
+    // TC-0664
+    func testMixedListsPreserveOrderNumbersAndBlankLines() {
+        let result = CoachReplyFormatter.format("- **아이디어 정리:** 메모\n- 실행하기\n\n1. 확인\n2. 마무리\n")
+        XCTAssertEqual(String(result.characters), "• 아이디어 정리: 메모\n• 실행하기\n\n1. 확인\n2. 마무리\n")
+    }
+
+    // TC-0665
+    func testPlainReplyPreservesAllWhitespaceWithoutEmphasis() {
+        let input = "오늘은  두 가지를 배웠어요.\n\n내일 다시 해봐요.\n"
+        let result = CoachReplyFormatter.format(input)
+        XCTAssertEqual(String(result.characters), input)
+        XCTAssertTrue(result.runs.allSatisfy {
+            $0.inlinePresentationIntent?.contains(.stronglyEmphasized) != true
+        })
+        XCTAssertEqual(result, AttributedString(input))
+    }
+
     // TC-0476
     func testInlineBoldAndCode() {
         let result = CoachReplyFormatter.format("**중요**와 `코드`")

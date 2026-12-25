@@ -122,8 +122,9 @@ function validMessage(value: unknown, allowEditOf = false): value is ChatMessage
       (value.tool.thinking !== undefined && !validThinkingClocks(value.tool.thinking)))) return false;
   if (isRecord(value.tool) && value.tool.shell !== undefined) {
     const shell = value.tool.shell;
-    if (!isRecord(shell) || !exactKeys(shell, ['purpose', 'command', 'folder', 'collapsed']) ||
+    if (!isRecord(shell) || !exactKeys(shell, ['purpose', 'command', 'folder', 'collapsed', 'raw']) ||
       typeof shell.purpose !== 'string' || shell.purpose.length > 500 || typeof shell.command !== 'string' || shell.command.length > 2000 ||
+      (shell.raw !== undefined && (typeof shell.raw !== 'string' || shell.raw.length > 2000)) ||
       (shell.folder !== undefined && (typeof shell.folder !== 'string' || shell.folder.length > 2000)) || typeof shell.collapsed !== 'boolean') return false;
   }
   if (isRecord(value.tool) && ((value.tool.step !== undefined && typeof value.tool.step !== 'string') ||

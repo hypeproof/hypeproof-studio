@@ -44,6 +44,15 @@ import SwiftUI
         file = directory.appendingPathComponent("studio-notebook-v1.json")
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+#if DEBUG
+            // Seed only disposable UI-test storage, then use the normal disk decoder.
+            // Never overwrite existing records, including on a fixture relaunch.
+            if notebookFixtureEnabled, !FileManager.default.fileExists(atPath: file.path),
+               let json = ProcessInfo.processInfo.environment["HP_NOTEBOOK_FIXTURE_JSON"] {
+                let seed = try Notebook.decode(Data(json.utf8))
+                try seed.encode().write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
+#endif
             if FileManager.default.fileExists(atPath: file.path) { notebook = try Notebook.decode(Data(contentsOf: file)) }
             active = notebook.projects.first?.id
         } catch { readOnly = true; self.error = "기록을 읽지 못했어요. 원본을 보존하기 위해 저장을 멈췄어요." }

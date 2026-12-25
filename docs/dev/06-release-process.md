@@ -202,7 +202,7 @@ result of the smoke.
 | S1 | Service `/v1/health` is ok and has a version | — |
 | S3 | A token reaches its cohort | `HPS_ACCEPTANCE_ISSUER`, scoped only to `synthetic-release-acceptance` |
 | S4 | Chat API through `scripts/run-sdk-contract.sh` | `HPS_CANARY_ISSUER` |
-| S5 | CI check-runs on the candidate commit | — |
+| S5 | CI check-runs on the candidate commit, and the latest completed iOS nightly run on `main` | — |
 
 S2 (Chalk `/health`) and S6 (Chalk Lab tokens) were removed: the web Chalk (`chalk.hypeproof-ai.xyz`) will be retired soon, and the `chalk/` code is planned to move to its own repository with its own release smoke. The Studio App does not call Chalk.
 
@@ -514,3 +514,46 @@ failure in the same job is retained in GitHub history but does not fail the new 
 Different workflows with the same job name, missing jobs in newer runs, and external
 checks remain independent. The selected pending run remains NOT_RUN; a selected
 failure remains FAIL. Only the current release-cut run itself is omitted.
+
+S5 also reads the latest completed run of `studio-native-mobile-nightly.yml` on `main`,
+scheduled or dispatched, whatever commit it ran on (#4838). The iOS nightly set was red every day from
+2026-12-09 and nobody saw it: the candidates it never ran on had nothing red on them. The
+nightly's verdict joins the candidate's: a red nightly, or none completed on `main` within
+36 h, is a FAIL, even while the candidate's own CI is still running. The cut then stops and
+files its smoke-failure issue, which names the nightly run. A green nightly never turns a
+running candidate into a PASS. S5 lists the last 50 completed runs on `main` and takes the one
+that finished last (`updated_at`), because the list is ordered by creation and a rerun of an
+older run can finish after a newer one. It reads them fresh on every check, so the settle step
+and the final smoke run each see the current state: one GitHub call per check, at most 9 per
+cut. A red scheduled nightly also posts once to #alerts and comments on (or opens) its one
+failure issue (`apps/studio-native/scripts/nightly-failure-issue.py`). The post counts only
+when Discord returns a message id; otherwise the nightly's `report` job fails after the issue
+is written. One post per run ID: a pending marker is written on the issue before the post, and
+a confirmed post replaces it with its message id. A rerun reads the markers on every failure
+issue, open or closed, and does not post again when one confirms the run. A post that may have
+arrived (no answer, or an HTTP 5xx), or a pending marker left behind, fails the job; a rerun
+posts again and says it may repeat. An issue or comment listing that fills ten pages was not
+read to the end: the job fails and posts nothing, because a receipt past it would be missed.
+A run whose macOS jobs never got a runner tested nothing (#4844). Each attempt must prove it on
+its own: at least one macOS job was cancelled with an empty runner name and an empty step list, as
+GitHub lists such a job (a missing or null field is not evidence), no macOS job got a runner, and
+the only other failure is the `iOS nightly set` merge job, which then had nothing to merge. One
+attempt that does not prove it keeps the whole run red: a full rerun that got no runner, after an
+attempt whose tests or merge failed, does not hide that failure, and that run's #alerts post is
+made or retried. The `report` job writes nothing for a no-runner run: no issue, no comment, no
+#alerts post, only a warning in its log. S5 counts a no-runner run neither red nor green: it
+leaves the run out and judges the one that finished before it, so a run of capacity misses ends
+as a stale nightly after 36 h. The same rule leaves a no-runner nightly run out of the
+candidate's own check-runs. S5 reads jobs (every attempt) only of runs that are not green, at
+most 3 for the nightly on `main` and 3 for nightly runs on the candidate per check.
+Once a day at 09:47 KST, `studio-native-nightly-stale.yml` asks S5's own question without a cut
+(#4868): `scripts/release/nightly-stale.mjs` reads the same runs and jobs with S5's functions,
+and when no run S5 would judge ended within 36 h, or S5 finds no run that got a runner,
+`apps/studio-native/scripts/nightly-stale-alert.py` posts that to #alerts with S5's own detail.
+A red run within 36 h is not stale: the nightly's own failure post covers it. The check keeps no
+state. Only the first attempt of the scheduled run on `main` posts, so #alerts hears at most once
+a day; a dispatched run or a rerun prints what it would post. The post counts only with a Discord
+message id. A failed or uncertain post fails the run and is not retried, because the next day's
+run asks again. A run list it cannot read fails the run before the alert step.
+After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
+the cut does not wait for the next night; a dispatched run never posts to #alerts.

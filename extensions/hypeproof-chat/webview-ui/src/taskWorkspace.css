@@ -98,7 +98,7 @@
 .tw-heading h1 { font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); margin: 0; min-width: 0; flex: 1; }
 .tw-making-entry { padding: var(--ds-c-studio-taskworkspace-space-1) var(--ds-c-studio-taskworkspace-space-5); }
 .tw-making-entry .tw-quiet { max-width: 100%; white-space: normal; }
-.tw-title-button { background: transparent; border: 0; border-radius: var(--ds-c-studio-taskworkspace-radius-3); padding: var(--ds-c-studio-taskworkspace-space-12) 0; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; color: inherit; }
+.tw-title-button { display: block; width: 100%; background: transparent; border: 0; border-radius: var(--ds-c-studio-taskworkspace-radius-3); padding: var(--ds-c-studio-taskworkspace-space-12) 0; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; color: inherit; }
 .tw-title-button span { margin-left: var(--ds-c-studio-taskworkspace-space-7); color: var(--tw-muted); }
 .tw-quiet { background: transparent; color: inherit; border: var(--ds-c-studio-taskworkspace-size-3) solid var(--hp-border-control-default); border-radius: var(--ds-c-studio-taskworkspace-radius-1); padding: var(--ds-c-studio-taskworkspace-space-12) var(--ds-c-studio-taskworkspace-space-7); white-space: nowrap; }
 .tw-rename { display: flex; gap: var(--ds-c-studio-taskworkspace-space-15); min-width: 0; flex: 1; }
@@ -158,7 +158,9 @@
 }
 @media (max-width: 700px) {
   .tw-workspace, .tw-workspace[data-sources-open="true"] { grid-template-columns: minmax(0, 1fr); }
-  .tw-rail { display: none; }
+  /* Hide the rail's hit target in the same layout as the rail, before React handles resize.
+     Otherwise the still-mounted 44px splitter can cover the activity kind in the heading. */
+  .tw-rail, .tw-splitter-rail { display: none; }
   .tw-workspace[data-rail-open="true"] .tw-rail { display: flex; position: absolute; top: var(--ds-c-studio-taskworkspace-size-73); bottom: 0; left: 0; z-index: 4; width: min(var(--ds-c-studio-taskworkspace-size-58), calc(100% - var(--ds-c-studio-taskworkspace-size-74))); box-sizing: border-box; }
   .tw-rail-toggle { display: inline-block; }
   .tw-heading { padding: 0 var(--ds-c-studio-taskworkspace-space-1); gap: var(--ds-c-studio-taskworkspace-space-2); }
@@ -217,7 +219,8 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
 .tw-heading .hps-activity-now { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--hp-font-caption); color: var(--tw-muted); }
 /* Narrow header (sidebar, 390-560px): the remaining count stays whole; only "· …까지" gives way. */
 @media (max-width: 640px) {
-  .tw-heading h1 { min-width: min(var(--ds-c-studio-taskworkspace-size-46), 22%); }
+  /* Let long titles truncate down to their button's hit area, leaving the activity kind whole. */
+  .tw-heading h1 { min-width: var(--hp-control-min); }
   .tw-heading .hps-trial-until { display: none; }
   /* TUX-SP-13B: the remaining count stays whole; the title and the run note give way first. */
   .tw-heading .hps-trial-left { flex-shrink: 0; }
@@ -225,7 +228,15 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
      trial's remaining line needs the room: that line already says the seat is a trial, and its count
      must stay whole (TUX-SP-13B). */
   .tw-heading .hps-activity-name,
-  .tw-heading:has(.hps-trial-left) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tw-heading:has(.hps-trial-left) .hps-activity-now { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); }
+}
+/* At 390px the visible kind has its own room; below that it may yield to the task controls. */
+@media (min-width: 390px) and (max-width: 640px) {
+  .tw-heading:not(:has(.hps-trial-left)) .hps-activity-now { min-width: max-content; }
+}
+/* The narrow status band leaves the controls on one row, including 내 질문 after saved turns. */
+@media (max-width: 480px) {
+  .tw-heading { gap: var(--hp-space-1); }
 }
 /* CONV-ENDCARD-R-003 — on an ended free seat the ended line already says 무료, and with the pass
    link beside it a mid-width header would squeeze the activity line to a stray dot and cut the ended
@@ -252,7 +263,8 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
    a turn runs), and what I can do (자료 and the menu, after a hairline divider). Nothing is dropped;
    the groups differ by weight, colour and a separator, not by size (every word stays 14px). */
 .tw-heading .hps-activity-kind { color: var(--vscode-foreground, var(--ds-c-studio-taskworkspace-ink-1)); font-weight: var(--hp-weight-strong); }
-.tw-heading .hps-activity-name { color: var(--tw-muted); }
+/* Keep the separator with the name in accessible text even when the name is positioned off-flow. */
+.tw-heading .hps-activity-name { color: var(--tw-muted); white-space: pre; }
 /* CGP-DS-R-006: the run state is a status chip (.tw-run-chip, styles.css .hp-status-chip) with its
    intent's icon, colour and edge; the live-region wrapper only places it. */
 .tw-heading .tw-run-note:not(:empty) { display: inline-flex; align-items: center; min-width: 0; }
@@ -270,7 +282,7 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
 /* Split-pane widths while a turn runs: the pill takes the room the track name had, so the name moves
    into the activity's title (kind · name) instead of ending in an ellipsis. The kind stays. */
 @media (max-width: 900px) {
-  .tw-heading:has(.tw-run-note:not(:empty)) .hps-activity-name { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tw-heading:has(.tw-run-note:not(:empty)) .hps-activity-name { position: absolute; width: var(--ds-c-studio-taskworkspace-size-3); height: var(--ds-c-studio-taskworkspace-size-3); margin: var(--ds-c-studio-taskworkspace-space-22); overflow: hidden; clip-path: inset(50%); }
 }
 
 /* CGP-DS-R-016 — forced colors (REQ-STUDIO-FORCED-COLORS). The open sources toggle was marked by a
@@ -280,9 +292,17 @@ body.vscode-high-contrast :is(.tw-sources, .tw-chat-menu-panel) { border-color: 
      the inset ring of these tight rows would sit on its own colour. Outside the row it sits on Canvas,
      and the scrolling lists get 4px of room so they do not clip it. */
   .tw-workspace .tw-task-list button:focus-visible, .tw-workspace .tw-source-list button:focus-visible { outline-offset: var(--ds-c-studio-taskworkspace-size-7); }
-  .tw-workspace .tw-task-list { padding: var(--ds-c-studio-taskworkspace-space-13); }
+  /* Borrow ring room from the rail padding without changing the rows' 12px insets. */
+  .tw-workspace .tw-task-list { padding: var(--ds-c-studio-taskworkspace-space-13); margin-inline: calc(-1 * var(--ds-c-studio-taskworkspace-space-13)); }
+  /* #2779: the Highlight fill sits under Chrome's Canvas text backplate and the row read as a black box
+     (dark forced colours). Like the home tab: Canvas/CanvasText with a 2px Highlight border, text included
+     (title, match pieces, run chip, meta), also when the row is disabled by a view error. */
+  .tw-workspace .tw-task[aria-current="page"] { background-color: Canvas !important; color: CanvasText !important; border-color: Highlight !important; border-width: var(--ds-c-studio-taskworkspace-size-7) !important; }
+  .tw-workspace .tw-task[aria-current="page"] *, .tw-workspace .tw-task[aria-current="page"]:disabled * { color: CanvasText !important; border-color: CanvasText !important; }
   .tw-workspace .tw-source-list { padding-block-start: var(--ds-c-studio-taskworkspace-space-13); }
   .tw-workspace .tw-heading .tw-sources-toggle[aria-expanded="true"] { background-color: Highlight; color: HighlightText; border-color: Highlight !important; }
+  /* Keep the open inline menu distinct after focus moves into its items. */
+  .tw-workspace .tw-task-row > .tw-task-menu-toggle[aria-expanded="true"] { background-color: Canvas !important; color: CanvasText !important; border-color: Highlight !important; }
   /* REQ-STUDIO-UI-POLISH-1: the run pill's dot is a background, which forced colors repaints as Canvas. */
 }
 
@@ -369,12 +389,18 @@ body.vscode-light .tw-workspace, body.vscode-high-contrast-light .tw-workspace {
 .tw-provenance-chip [data-provenance-symbol] { flex: 0 0 auto; }
 .tw-provenance-chip strong { font-weight: var(--hp-weight-strong); overflow-wrap: anywhere; }
 @media (forced-colors: active) { .tw-provenance-chip { color: CanvasText; background: Canvas; border-color: CanvasText; } }
-/* CGP-KNOW-R-009 / DES-KNOW-14 — a 44px task-menu toggle beside each rail row. The menu opens in
+/* CGP-KNOW-R-009 / DES-KNOW-14 — a 44px task-menu toggle inside each rail row. The menu opens in
    flow under its row, because the task list scrolls and would clip a popover. */
-/* The task card takes the whole row; the menu button sits inside it, top right. The 44px target stays (hp-control-min) but draws as a bare icon until hovered. */
-.tw-task-row { position: relative; }
-.tw-task-row .tw-task-title { padding-inline-end: var(--hp-control-min); min-height: calc(var(--hp-control-min) - var(--ds-c-studio-taskworkspace-space-53)); }
-.tw-task-menu-toggle { position: absolute; top: var(--ds-c-studio-taskworkspace-space-14); inset-inline-end: 0; display: inline-flex; align-items: center; justify-content: center; width: var(--hp-control-min); min-width: var(--hp-control-min); min-height: var(--hp-control-min); padding: 0; margin: 0; border-color: transparent; background-color: transparent; border-radius: var(--ds-c-studio-taskworkspace-radius-1); }
+/* The rail supplies 12px on each side. Overlay the toggle in the full-width button's
+   grid cell, reserving its space in both text lines instead of narrowing the row. */
+.tw-task-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; min-width: 0; }
+.tw-task-row > .tw-task { grid-area: 1 / 1; min-width: 0; box-sizing: border-box; padding-inline-end: calc(var(--hp-control-min) + 2 * var(--ds-c-studio-taskworkspace-space-2)); }
+.tw-task-row .tw-task-meta { min-width: 0; flex-wrap: nowrap; white-space: nowrap; }
+.tw-task-row .tw-task-meta > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tw-workspace .tw-task-row > .tw-task-menu-toggle { grid-area: 1 / 1; justify-self: end; margin-inline-end: var(--ds-c-studio-taskworkspace-space-2); opacity: 0; pointer-events: none; }
+.tw-workspace .tw-task-row:hover > .tw-task-menu-toggle, .tw-workspace .tw-task-row:focus-within > .tw-task-menu-toggle,
+.tw-workspace .tw-task-row > .tw-task-menu-toggle[aria-expanded="true"] { opacity: 1; pointer-events: auto; }
+.tw-task-menu-toggle { display: inline-flex; align-items: center; justify-content: center; width: var(--hp-control-min); min-width: var(--hp-control-min); min-height: var(--hp-control-min); padding: 0; margin: 0; border-color: transparent; background-color: transparent; border-radius: var(--ds-c-studio-taskworkspace-radius-1); }
 /* CGP-DS-R-022: the shared learner-menu token set (gutter, item height and padding, nested radius), as in chatDetails.css. */
 .tw-task-menu-panel { grid-column: 1 / -1; margin: 0 0 var(--ds-c-studio-taskworkspace-space-14); padding: var(--ds-c-menu-gutter); border: var(--ds-c-studio-taskworkspace-size-3) solid var(--tw-line); border-radius: var(--hp-radius-menu); background: var(--tw-panel); }
 .tw-task-menu-heading, .tw-task-menu-reason { margin: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--tw-muted); overflow-wrap: anywhere; }

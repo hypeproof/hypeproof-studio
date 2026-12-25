@@ -8,37 +8,14 @@ name: classroom-ops
 # browser suites, which were separate workflows (start-page.yml, dental-reference.yml) with the
 # same setup. `classroom / changes` decides which of the three suites a pull request touches,
 # using each former workflow's own path list, so a suite still runs only on its own changes.
-# The workflow paths below are the union of the three lists; keep them and the case patterns
-# in `classroom / changes` in step.
+#
+# Every pull request runs this workflow (no `paths:` filter), so its checks can be required on
+# main: a filtered workflow never reports on an unrelated pull request, and a required check
+# that never reports blocks the merge. A job with nothing to run is skipped instead, and a
+# skipped job satisfies a required check. If `classroom / changes` itself fails, the jobs that
+# depend on it run and fail at once rather than skip, so a broken scope cannot pass them.
 on:
   pull_request:
-    paths:
-      # classroom
-      - 'chalk/**'
-      - 'extensions/hypeproof-chat/**'
-      - 'scripts/classroom-*.mjs'
-      - 'e2e/classroom/**'
-      - 'e2e/package*.json'
-      - '.github/workflows/classroom-ops.yml'
-      - 'scripts/check-artifact-budget.py'
-      - 'scripts/test-artifact-budget.py'
-      - 'scripts/run-playwright-ci.sh'
-      # start page (formerly start-page.yml)
-      - 'assets/brand/**'
-      - 'e2e/start-page/**'
-      - 'e2e/trial-ux/**'
-      - 'e2e/service-provenance.mjs'
-      - 'e2e/voice-conversation/**'
-      - 'e2e/sx/goal-browser.mjs'
-      - 'e2e/curriculum-runtime/workshop-element-trial.mjs'
-      - 'e2e/curriculum-runtime/fixtures/dental-element-trial/**'
-      # dental reference (formerly dental-reference.yml)
-      - 'docs/curriculum/dental-ownership/**'
-      - 'e2e/dental-reference/**'
-      - 'e2e/preview-viewport/**'
-      - 'e2e/reference-design/**'
-      - 'e2e/image-edit/**'
-      - 'e2e/chalk-authoring/**'
 permissions:
   contents: read
 
@@ -67,24 +44,26 @@ jobs:
         run: |
           set -euo pipefail
           classroom=false; start_page=false; dental=false
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"; then
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --no-renames --name-only -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"; then
             echo "::warning::changed files unknown; running every suite"
             classroom=true; start_page=true; dental=true
           else
-            while IFS= read -r f || [[ -n "$f" ]]; do
+            # -z: NUL-separated and unquoted. Without it git quotes a non-ASCII path ("extensions/...\354...")
+            # and no case pattern below matches it, so the suite would skip.
+            while IFS= read -r -d '' f; do
               case "$f" in
                 .github/workflows/classroom-ops.yml) classroom=true; start_page=true; dental=true ;;
               esac
               case "$f" in
                 chalk/*|extensions/hypeproof-chat/*|scripts/classroom-*.mjs|e2e/classroom/*|e2e/package*.json|\
-                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh)
+                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh|scripts/studio-browser-guard/*)
                   classroom=true ;;
               esac
               case "$f" in
                 assets/brand/*|extensions/hypeproof-chat/*|e2e/start-page/*|e2e/trial-ux/*|e2e/service-provenance.mjs|\
                 e2e/voice-conversation/*|e2e/sx/goal-browser.mjs|e2e/curriculum-runtime/workshop-element-trial.mjs|\
                 e2e/curriculum-runtime/fixtures/dental-element-trial/*|e2e/package*.json|\
-                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh)
+                scripts/check-artifact-budget.py|scripts/test-artifact-budget.py|scripts/run-playwright-ci.sh|scripts/studio-browser-guard/*)
                   start_page=true ;;
               esac
               case "$f" in
@@ -108,6 +87,7 @@ jobs:
     # Name is load-bearing: hypeproof-harness loop/gates/required_checks.yaml lists it for Chalk and classroom changes.
     name: classroom / browser
     needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.classroom == 'true' || needs.changes.outputs.start_page == 'true' || needs.changes.outputs.dental == 'true') }}
     # Playwright 1.60 refuses Chromium on ubuntu-latest (= 26.04 since 2026-11); pin until it supports it.
     runs-on: ubuntu-24.04
     # Three suites share this job: classroom about 5 minutes, start page about 2, dental reference about 1.
@@ -117,6 +97,11 @@ jobs:
       START_PAGE: ${{ needs.changes.outputs.start_page }}
       DENTAL: ${{ needs.changes.outputs.dental }}
     steps:
+      - name: classroom / changes did not succeed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::classroom / changes ended '${{ needs.changes.result }}', so which suites to run is unknown"
+          exit 1
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -316,10 +301,15 @@ jobs:
   classroom-field-bundle:
     name: classroom / field bundle
     needs: changes
-    if: needs.changes.outputs.classroom == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.classroom == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: classroom / changes did not succeed
+        if: needs.changes.result != 'success'
+        run: |
+          echo "::error::classroom / changes ended '${{ needs.changes.result }}', so which suites to run is unknown"
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

@@ -17,7 +17,7 @@ import vm from "node:vm";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ts = createRequire(import.meta.url)("typescript");
-const { STUDIO_FOLDERS_KEY, createStudioFolder, discardStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, studioFolderRecordOf } = await import("../src/studioFolderTrust.ts");
+const { STUDIO_FOLDERS_KEY, TRUST_SETTING, TRUST_SETTING_WRITTEN_KEY, TRUST_STUDIO_FOLDERS_BY_DEFAULT, applyStudioFolderTrustSwitch, createStudioFolder, discardStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, studioFolderRecordOf } = await import("../src/studioFolderTrust.ts");
 const { prepareWorkspaceDirectory } = await import("../src/workspacePreparation.ts");
 const repo = path.resolve(here, "../../..");
 const coreDir = path.join(repo, "scripts/patches/core");
@@ -316,6 +316,27 @@ try {
   w.o._hpsStudioBirths.delete(created);
   assert.equal(w.o.isHpsStudioCreatedFolder(at(created)), false, "birth not read yet: prompts");
 
+  // A copy, a moved folder and a link in its place: each time the files are the same or the path is, and each time it prompts.
+  {
+    const mine = path.join(home, "Lesson"), made = createStudioFolder(mine);
+    fs.writeFileSync(path.join(mine, "index.html"), "x"); await syncStudioFolderRecord(store, made);
+    const c = world();
+    assert.equal(await trusted(c, mine), true, "control: the folder itself is trusted");
+    const copy = path.join(home, "elsewhere", "Lesson"); await sleep(30);
+    fs.cpSync(mine, copy, { recursive: true, preserveTimestamps: true });
+    assert.equal(await trusted(c, copy), false, "a copy with the same name prompts");
+    const moved = path.join(home, "Lesson-moved"); fs.renameSync(mine, moved);
+    assert.equal(fs.statSync(moved).birthtime.getTime(), made.birth, "(a moved folder keeps its creation time, so the path has to decide)");
+    assert.equal(await trusted(c, moved), false, "the same folder at another path prompts");
+    fs.cpSync(copy, mine, { recursive: true, preserveTimestamps: true });
+    assert.equal(await trusted(c, mine), false, "a copy put back at the recorded path prompts");
+    fs.rmSync(mine, { recursive: true });
+    fs.symlinkSync(copy, mine, process.platform === "win32" ? "junction" : "dir");
+    assert.equal(await trusted(c, mine), false, "a link at the recorded path to another folder prompts");
+    fs.unlinkSync(mine); fs.renameSync(moved, mine);
+    assert.equal(await trusted(c, mine), true, "the folder itself, put back, is trusted again");
+  }
+
   // S1: the core reads the user-local value itself.
   for (const [label, inspect] of [["flag unset", {}], ["flag off", { userLocalValue: false }], ["workspace/default value only", { value: true, workspaceValue: true, defaultValue: true, workspaceFolderValue: true }]]) {
     assert.equal(await trusted(world({ inspect }), created), false, `${label}: prompts`);
@@ -383,6 +404,35 @@ try {
   assert.equal(setting.scope, "machine");
   assert.equal(pure.HPS_STUDIO_FLAG, "hypeproofChat.trustStudioFolders");
 
+  // The switch: off in this release, and one constant. On, the app writes the person's own setting once; off again, it takes
+  // back only what it wrote.
+  assert.equal(TRUST_STUDIO_FOLDERS_BY_DEFAULT, false, "off until a clean Mac and a Windows laptop have shown it");
+  assert.equal(`hypeproofChat.${TRUST_SETTING}`, pure.HPS_STUDIO_FLAG, "the app writes the setting the core reads");
+  assert.match(ext, /await applyStudioFolderTrustSwitch\(TRUST_STUDIO_FOLDERS_BY_DEFAULT, \{\n[^\n]*inspect<boolean>\(TRUST_SETTING\)\?\.globalValue,\n[^\n]*update\(TRUST_SETTING, value, vscode\.ConfigurationTarget\.Global\),\n\s*\}, context\.globalState\);/, "wired to the person's own setting");
+  assert.ok(ext.indexOf("await applyStudioFolderTrustSwitch(") < ext.indexOf("new ActivityConnections(context"), "before anything can open a folder");
+  assert.equal((ext.match(/applyStudioFolderTrustSwitch\(/g) ?? []).length, 1);
+  const person = (value, { fails = false } = {}) => { const s = { value, writes: 0, own: () => s.value, write: async (v) => { s.writes++; if (fails) throw new Error("settings.json is read-only"); s.value = v; } }; return s; };
+  const step = async (on, setting, mem) => { await applyStudioFolderTrustSwitch(on, setting, mem); return [setting.value, setting.writes, mem.get(TRUST_SETTING_WRITTEN_KEY)]; };
+  {
+    let mem = memory(), p = person(undefined);
+    assert.deepEqual(await step(false, p, mem), [undefined, 0, undefined], "off: nothing is written");
+    assert.deepEqual(await step(true, p, mem), [true, 1, true], "on: written once");
+    assert.deepEqual(await step(true, p, mem), [true, 1, true], "and not at every start");
+    assert.deepEqual(await step(false, p, mem), [undefined, 2, undefined], "off again: taken back");
+    mem = memory(); p = person(undefined); await step(true, p, mem); p.value = false;
+    assert.deepEqual(await step(true, p, mem), [false, 1, true], "the person turned it off: stays off");
+    assert.deepEqual(await step(false, p, mem), [false, 1, undefined], "and their value is not removed");
+    mem = memory(); p = person(undefined); await step(true, p, mem); p.value = undefined;
+    assert.deepEqual(await step(true, p, mem), [undefined, 1, true], "the person removed the line: not written again");
+    for (const own of [true, false]) {
+      mem = memory(); p = person(own);
+      assert.deepEqual([await step(true, p, mem), await step(false, p, mem)], [[own, 0, undefined], [own, 0, undefined]], `their own ${own} is never touched`);
+    }
+    mem = memory(); p = person(undefined, { fails: true });
+    assert.deepEqual(await step(true, p, mem), [undefined, 1, undefined], "a write that fails: the question stays, and the next start tries again");
+    await applyStudioFolderTrustSwitch(true, { own: () => { throw new Error("x"); }, write: async () => assert.fail("no write") }, memory());
+  }
+
   // stage-core-patches.sh stages it.
   const fake = path.join(tmp, "studio");
   fs.mkdirSync(path.join(fake, "scripts/patches/core"), { recursive: true });
@@ -390,5 +440,5 @@ try {
   fs.copyFileSync(patch, path.join(fake, "scripts/patches/core/hps-studio-folder-trust.patch"));
   run("bash", [path.join(fake, "scripts/stage-core-patches.sh")], fake);
   assert.deepEqual(fs.readdirSync(path.join(fake, "vscodium-base/patches/user")), ["99-hps-studio-folder-trust.patch"]);
-  console.log("PASS studio folder trust: leaf-only record, call site, patch apply, hook (flag/extension/Don't Trust/birth)");
+  console.log("PASS studio folder trust: leaf-only record, call site, patch apply, hook (flag/extension/Don't Trust/birth/copy/move/link), switch off");
 } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
