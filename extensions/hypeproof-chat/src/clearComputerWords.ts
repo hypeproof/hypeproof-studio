@@ -14,6 +14,10 @@ export const CLEAR_COPY = {
   typeTitle: '정말 비울까요?',
   type: '지우면 되돌릴 수 없어요. 앱이 한 번 닫혔다가 다시 열려요. 계속하려면 ‘비우기’라고 써 주세요.',
   wrongWord: '‘비우기’라고 똑같이 써 주세요. 그만두려면 Esc를 눌러 주세요.',
+  sessionOpen: '수업이 아직 열려 있어요. 선생님이 수업을 끝낸 뒤에 비울 수 있어요. 아무것도 지우지 않았어요.',
+  sessionUnknown: '수업이 끝났는지 확인하지 못했어요.',
+  asking: '수업이 끝났는지 확인하고 있어요',
+  shared: '여러 사람이 돌려 쓰는 수업 컴퓨터를 비우는 버튼이에요. 혼자 쓰는 컴퓨터라면 ‘취소’를 눌러 주세요.',
   busy: 'AI가 아직 답하고 있어요. 답이 끝난 뒤에 다시 눌러 주세요.',
   queued: '아직 보내지 않은 메시지가 있어요. 보내거나 지운 뒤에 다시 눌러 주세요.',
   unsaved: '저장하지 않은 파일이 열려 있어요. 저장하거나 닫은 뒤에 다시 눌러 주세요.',
@@ -45,7 +49,7 @@ function savedLines(plan: ClearPlan, saved: ReadonlyMap<string, SavedFolder>): s
   const out = plan.shown.flatMap(f => [...saved.get(f.path)?.leftOut ?? []].sort(pages).map((o, turn) => ({ ...o, folder: f.name, turn }))).sort((a, b) => pages(a, b) || a.turn - b.turn);
   const lines = not.length ? [`아직 파일로 저장하지 않은 폴더: ${several(not.map(f => f.name), 3).join(', ')}`] : [];
   if (out.length) lines.push(`저장한 파일에 빠진 것이 있어요: ${out.slice(0, 5).map(o => `${o.name.replace(/\p{C}/gu, '') || '(이름을 표시하지 않음)'} (${o.folder})`).join(', ')}${out.length > 5 ? ` 외 ${out.length - 5}개` : ''}. 이유는 ZIP 안의 ‘내보내기-안내.txt’에 있어요.`);
-  if (out.some(o => o.login && PAGE.test(o.name))) lines.push('빠진 화면은 ‘취소’를 누르고 그 작업을 열어, 위에 ‘내가 만든 화면 파일로 저장’이 보이면 그 버튼으로 따로 저장할 수 있어요.');
+  if (out.some(o => o.login && PAGE.test(o.name))) lines.push('빠진 화면이 필요하면 ‘취소’를 누르고, 이 컴퓨터의 작업 폴더에서 그 파일을 직접 복사해 주세요.'); // the class is over: Studio does not open the activity any more
   if (!lines.length) lines.push('작업 폴더를 모두 파일로 저장했어요.');
   if (plan.shown.some(f => saved.get(f.path)?.chat === false)) lines.push('대화는 지금 열린 작업의 것만 파일에 들어 있어요.');
   return lines;
@@ -53,7 +57,7 @@ function savedLines(plan: ClearPlan, saved: ReadonlyMap<string, SavedFolder>): s
 /** Step 1: everything that goes, with numbers a person can compare with what they know. */
 export function clearDetail(plan: ClearPlan, saved?: ReadonlyMap<string, SavedFolder>): string {
   const total = plan.shown.reduce((sum, f) => ({ files: sum.files + f.files, more: sum.more || f.more }), { files: 0, more: false });
-  const lines = [`수업 자리 ${plan.seats}개의 작품, 대화, 기록이 모두 지워져요. 작업 폴더는 ${plan.folders.length}개, ${count(total)}예요.`];
+  const lines = [...(plan.sessionUnknown ? [CLEAR_COPY.sessionUnknown] : []), CLEAR_COPY.shared, '', `수업 자리 ${plan.seats}개의 작품, 대화, 기록이 모두 지워져요. 작업 폴더는 ${plan.folders.length}개, ${count(total)}예요.`];
   lines.push(...several(plan.shown.map(f => `· ${f.name}: ${count(f)}`), 6));
   if (plan.unsent) lines.push(`아직 보내지 않은 수업 기록 ${plan.unsent}개도 함께 지워져요.`);
   if (plan.unsaved) lines.push(`쓰다가 저장하지 않은 파일 ${plan.unsaved}개도 함께 지워져요.`);

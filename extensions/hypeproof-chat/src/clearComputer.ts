@@ -105,6 +105,8 @@ export interface ClearPlan {
   /** Class folders that nothing on record explains: they stay and are named, so that nobody takes the computer for empty. */
   stay: string[];
   unsent: number; unsaved: number;
+  /** Nobody could say whether the class is over (offline, an expired code). */
+  sessionUnknown?: boolean;
 }
 const same = (a: string, b: string) => process.platform === 'linux' ? a === b : a.toLowerCase().normalize('NFC') === b.toLowerCase().normalize('NFC');
 export function planFolders(seats: ClassSeat[], created: ClearFolder[], exists: (p: string) => boolean = fs.existsSync): Pick<ClearPlan, 'folders' | 'shown' | 'stay'> {

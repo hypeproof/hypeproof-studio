@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { classSeats, clearRoots, forgottenFolders, planFolders, unsavedFiles, unsentRecords, userDataOf, type ClassSeat, type ClearPlan } from './clearComputer.ts';
+import type { ClassSession } from './activityAvailability.ts';
 import { CLEAR_COPY as C, CLEAR_REFUSED, CLEAR_WORD, clearDetail, clearNotice, type SavedFolder } from './clearComputerWords.ts';
 import { finishClearing, writeResult, type ClearJob, type ClearResult } from './clearComputerHelper.ts';
 import { startClearing } from './clearComputerLaunch.ts';
@@ -18,6 +19,8 @@ const QUIT_MS = 60_000, HOLD_MS = 15_000;
 export interface ClearHost {
   /** The extension's own store, not the per-activity view of it: every saved key has to be seen. */
   secrets: { get(key: string): PromiseLike<string | undefined>; keys(): PromiseLike<string[]> };
+  /** Is the class of one saved seat open now? Asked with the seat's own code. */
+  session(service: string, token: string): Promise<ClassSession>;
   activity(): { turnRunning: boolean; queuedUnsent: boolean };
   /** 파일로 저장하기 for one class folder; undefined when no file was written. */
   save(folder: string): Promise<SavedFolder | undefined>;
@@ -32,11 +35,28 @@ function places(context: vscode.ExtensionContext) {
   return userData ? { userData, ...clearRoots({ platform: process.platform, home: os.homedir(), env: process.env, tmp: os.tmpdir(), userData }) } : undefined;
 }
 /** Studio's program file and its main process, as seen from an extension host. */
+/** Not from a disk image or another read-only place: such a copy can be gone when Studio should open again. */
 function studioProgram(): { pid: number; exe: string } | undefined {
   const pid = Number(process.env.VSCODE_PID) || process.ppid;
   if (process.platform === 'win32') return { pid, exe: process.execPath };
   const app = detectAppBundle(process.execPath), dir = app && path.join(app, 'Contents', 'MacOS');
-  try { const names = dir ? fs.readdirSync(dir).filter(n => !n.startsWith('.')) : []; return dir && names.length === 1 ? { pid, exe: path.join(dir, names[0]) } : undefined; } catch { return undefined; }
+  try { const names = dir ? fs.readdirSync(dir).filter(n => !n.startsWith('.')) : []; return dir && names.length === 1 && !readOnlyPlace(app!) ? { pid, exe: path.join(dir, names[0]) } : undefined; } catch { return undefined; }
+}
+function readOnlyPlace(app: string): boolean {
+  try { fs.accessSync(app, fs.constants.W_OK); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EROFS'; }
+}
+/** One open class is enough. Every seat is asked, also one that was left: the learner's work is the same. */
+async function sessionHere(host: Pick<ClearHost, 'secrets' | 'session'>): Promise<ClassSession> {
+  const asked = new Map<string, Promise<ClassSession>>();
+  for (const key of await host.secrets.keys()) if (key.startsWith('hps.activity.credential.')) {
+    let seat: { service?: unknown; token?: unknown } | undefined;
+    try { seat = JSON.parse(await host.secrets.get(key) ?? '') as typeof seat; } catch { /* counted as unknown below */ }
+    const { service, token } = seat ?? {}, known = typeof service === 'string' && typeof token === 'string';
+    const id = known ? `${service}\n${token}` : key;
+    if (!asked.has(id)) asked.set(id, known ? host.session(service, token).catch(() => 'unknown' as const) : Promise.resolve('unknown'));
+  }
+  const said = await Promise.all(asked.values());
+  return said.includes('open') ? 'open' : said.includes('unknown') ? 'unknown' : 'closed';
 }
 async function seatsHere(context: vscode.ExtensionContext, host: Pick<ClearHost, 'secrets'>): Promise<ReturnType<typeof classSeats>> {
   const secrets: { key: string; value: string | undefined }[] = [];
@@ -77,9 +97,13 @@ async function ask(context: vscode.ExtensionContext, host: ClearHost): Promise<v
     if (stop) return stop;
     const found = await seatsHere(context, host);
     if ('refuse' in found) return CLEAR_REFUSED[found.refuse];
+    const session = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: C.asking }, () => sessionHere(host));
+    if (session === 'open') return C.sessionOpen;
+    const since = blocked(); // the question to the Service takes a moment
+    if (since) return since;
     const folders = planFolders(found.seats, studioFolderRecordOf(context.globalState.get(STUDIO_FOLDERS_KEY)).folders);
     folders.stay.push(...forgottenFolders(found.seats, os.homedir(), [...folders.folders.map(f => f.path), ...folders.stay]));
-    return { seats: found.seats, plan: { ...folders, seats: new Set(found.seats.map(s => s.id)).size, unsent: unsentRecords(path.join(path.dirname(result), 'logs', 'sessions'), host.sentMark), unsaved: unsavedFiles(userData) } };
+    return { seats: found.seats, plan: { ...folders, seats: new Set(found.seats.map(s => s.id)).size, unsent: unsentRecords(path.join(path.dirname(result), 'logs', 'sessions'), host.sentMark), unsaved: unsavedFiles(userData), sessionUnknown: session === 'unknown' } };
   };
   let seen = await look();
   if (typeof seen === 'string') { await say(seen); return; }

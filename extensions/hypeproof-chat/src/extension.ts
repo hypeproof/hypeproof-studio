@@ -97,6 +97,7 @@ import { canonicalizeExistingPath, decideWorkspaceSwitch, isSameLocation } from 
 import { SessionSpool, resolveSpoolSessionsRoot, spoolIdentityFromToken } from "./sessionSpool";
 import { uploadAllPending, scanUploadableSessions, UPLOADED_MARKER } from "./spoolUploader";
 import { ACCOUNT_SEEN_KEY } from "./clearComputer";
+import { readClassSession } from "./proxyClient";
 import { CLEAR_COMPUTER_COMMAND, clearComputer, clearResultAtStart } from "./clearComputerHost";
 import type { ResolvedProfile } from "./protocol";
 import { changeFolderConsent } from "./folderConsentHost";
@@ -619,6 +620,7 @@ export async function activate(context: vscode.ExtensionContext) {
   // REQ-STUDIO-CLEAR-CLASS-COMPUTER: internal (the settings sheet's button); it is not in the palette.
   context.subscriptions.push(vscode.commands.registerCommand(CLEAR_COMPUTER_COMMAND, () => clearComputer(context, {
     secrets: connections.heldSecrets(),
+    session: readClassSession,
     activity: () => provider.quitGuardActivity(),
     save: folder => provider.exportClassFolder(folder),
     handoff: start => startInsteadOfUpdate(context, start),

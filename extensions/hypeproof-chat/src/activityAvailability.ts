@@ -34,6 +34,17 @@ export function activityFailure(e: FailureEvidence, audience: ActivityUnavailabl
   else if (e.status !== undefined && e.status >= 500 && e.status <= 599) cause = 'outage';
   return cause ? { cause, audience } : null;
 }
+/**
+ * REQ-STUDIO-CLEAR-CLASS-COMPUTER: is the class of this seat open? Read from the answer of `GET /activity`, where the Service
+ * asks for the open session first: a pause, a lesson that cannot be read and a missing name on the list are said only
+ * while it is open. A class that has not begun is not open. Anything else (offline, an expired code, an outage) is unknown.
+ */
+export type ClassSession = 'open' | 'closed' | 'unknown';
+export function classSession(e: FailureEvidence): ClassSession {
+  const has = (...values: string[]) => [e.code, e.type].some(c => c !== undefined && values.includes(c));
+  if (has('session_inactive', 'session_window', 'opening_not_started', 'opening_expired')) return 'closed';
+  return has('class_paused', 'cohort_paused', 'not_in_roster', 'lesson_binding', 'lesson_unavailable', 'lesson_runtime_unavailable') ? 'open' : 'unknown';
+}
 export function accessFailure(state: string | undefined, audience: ActivityUnavailable['audience']): ActivityUnavailable | null {
   if (state === 'ended' || state === 'paused' || state === 'exhausted') return { cause: state, audience };
   return null;

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import fs from 'node:fs';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -31,7 +32,7 @@ assert.match(source('attachedImages.ts'), /"hypeproof-studio-staged-images"/); a
 console.log('ok - the places, on macOS and Windows');
 
 // ── refusal: a closed list of what may be there ──
-const REH = path.join(top, 'rehearsal-seat'), rec = (over = {}) => ({ key: 'hps.activity.credential.' + Math.random(), value: JSON.stringify({ version: 1, id: 'a', name: '키즈 1회차', kind: 'classroom', workspace: path.join(top, 'A'), token: 't', ...over }) });
+const REH = path.join(top, 'rehearsal-seat'), rec = (over = {}) => ({ key: 'hps.activity.credential.' + Math.random(), value: JSON.stringify({ version: 1, id: 'a', name: '키즈 1회차', kind: 'classroom', workspace: path.join(top, 'A'), service: 'https://made-up.invalid/v1', token: 't', ...over }) });
 const why = (secrets, bindings = []) => classSeats(secrets, bindings, REH).refuse;
 assert.deepEqual(classSeats([rec(), rec(), rec({ id: 'b', name: '키즈 2회차', workspace: path.join(top, 'B'), left: true, service: 'https://other' }), { key: 'hypeproofChat.installId.v1', value: 'x' }, { key: 'hypeproof.classroomOps.credential', value: 'x' }],
   [{ id: 'a', ref: 'r' }, { id: 'b' }], REH), { seats: [{ id: 'a', name: '키즈 1회차', workspace: path.join(top, 'A') }, { id: 'b', name: '키즈 2회차', workspace: path.join(top, 'B') }] }, 'a seat that was left and one of another server count too');
@@ -74,20 +75,42 @@ const store = path.join(top, 'data/User/globalStorage/hypeproof.hypeproof-chat')
 const built = await build({ entryPoints: [root + 'src/clearComputerHost.ts'], bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent' });
 const home = path.join(top, 'home'), exe = path.join(top, 'HypeProof Studio.app/Contents/MacOS/HypeProof Studio'), ext = path.join(top, 'ext'); put(exe); put(path.join(ext, 'dist/clearComputer.js'));
 const macOs = { ...os, homedir: () => home, tmpdir: () => path.join(top, 'tmp') };
-function host({ answers = [], word, secrets = [rec()], folders = [made('A')], activity = { turnRunning: false, queuedUnsent: false }, dirty = false, pid = 41, said, zips = {}, state = [] } = {}) {
+function host({ answers = [], word, secrets = [rec()], folders = [made('A')], activity = { turnRunning: false, queuedUnsent: false }, dirty = false, pid = 41, said, zips = {}, state = [], session = () => 'closed', exe: runs = path.join(top, 'HypeProof Studio.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper'), readOnly = false } = {}) {
   const seen = { modals: [], jobs: [], commands: [], saved: [], inputs: [] }, result = path.join(home, 'Library/Application Support/HypeProof-Studio/cleared.json');
   fs.rmSync(result, { force: true }); if (said) put(result, JSON.stringify(said));
   const modal = async (title, options, ...buttons) => { seen.modals.push({ title, detail: options?.detail, buttons }); return answers.shift(); };
-  const vscode = { window: { showWarningMessage: modal, showInformationMessage: modal, showInputBox: async o => { seen.inputs.push(o); return word; } }, commands: { executeCommand: async (...a) => { seen.commands.push(a); } }, workspace: { textDocuments: [{ isDirty: dirty }], getConfiguration: () => ({ get: () => undefined }) }, env: {} };
-  const mod = { exports: {} }, proc = { platform: 'darwin', env: { VSCODE_PID: '40' }, ppid: 40, pid: 42, execPath: path.join(top, 'HypeProof Studio.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper'), argv: ['node', 'x'], kill: () => { throw Object.assign(Error(), { code: 'ESRCH' }); } };
-  vm.runInNewContext(built.outputFiles[0].text, { module: mod, exports: mod.exports, require: id => id === 'vscode' ? vscode : id === 'node:os' || id === 'os' ? macOs : require(id), process: proc, Buffer, URL, setTimeout: (f, ms) => setTimeout(f, Math.min(ms, 5)), clearTimeout, console });
+  const vscode = { window: { showWarningMessage: modal, showInformationMessage: modal, showInputBox: async o => { seen.inputs.push(o); return word; }, withProgress: async (o, task) => { seen.progress = o.title; return task(); } }, ProgressLocation: { Notification: 15 }, commands: { executeCommand: async (...a) => { seen.commands.push(a); } }, workspace: { textDocuments: [{ isDirty: dirty }], getConfiguration: () => ({ get: () => undefined }) }, env: {} };
+  const mod = { exports: {} }, proc = { platform: 'darwin', env: { VSCODE_PID: '40' }, ppid: 40, pid: 42, execPath: runs, argv: ['node', 'x'], kill: () => { throw Object.assign(Error(), { code: 'ESRCH' }); } };
+  vm.runInNewContext(built.outputFiles[0].text, { module: mod, exports: mod.exports, require: id => id === 'vscode' ? vscode : id === 'node:os' || id === 'os' ? macOs : id === 'node:fs' && readOnly ? { ...fs, accessSync: () => { throw Object.assign(Error(), { code: 'EROFS' }); } } : require(id), process: proc, Buffer, URL, setTimeout: (f, ms) => setTimeout(f, Math.min(ms, 5)), clearTimeout, console });
   const context = { globalStorageUri: { fsPath: store }, extensionPath: ext, globalState: { get: () => ({ v: 2, folders }), keys: () => ['hypeproofChat.studioCreatedFolders', ...state] } };
   const map = new Map(secrets.map(s => [s.key, s.value]));
-  const deps = { secrets: { get: async k => map.get(k), keys: async () => [...map.keys()] }, activity: () => activity, save: async f => { seen.saved.push(f); return zips[path.basename(f)]; }, handoff: async start => { seen.start = start; if (typeof pid === 'number' && said === undefined) put(result, JSON.stringify({ v: 1, state: 'not-closed', at: Date.now() + 1000, pid, files: 0, folders: 0, skipped: [], left: [], ms: {} })); return pid; }, sentMark: 'uploaded.json' };
+  const deps = { secrets: { get: async k => map.get(k), keys: async () => [...map.keys()] }, session: async (service, token) => { (seen.asked ??= []).push(token); return session(token, seen); }, activity: () => activity, save: async f => { seen.saved.push(f); return zips[path.basename(f)]; }, handoff: async start => { seen.start = start; if (typeof pid === 'number' && said === undefined) put(result, JSON.stringify({ v: 1, state: 'not-closed', at: Date.now() + 1000, pid, files: 0, folders: 0, skipped: [], left: [], ms: {} })); return pid; }, sentMark: 'uploaded.json' };
   return { seen, result, run: () => mod.exports.clearComputer(context, deps), start: () => mod.exports.clearResultAtStart(context), offered: () => mod.exports.clearComputerOffered(context, deps.secrets) };
 }
 const one = async (options, pattern) => { const h = host(options); await h.run(); assert.equal(h.seen.modals.length, 1); assert.match(h.seen.modals[0].title, pattern); assert.equal(h.seen.start, undefined, 'nothing was started'); assert.deepEqual(h.seen.commands, []); };
 await one({ secrets: [rec(), { key: 'hypeproofChat.personalAccount.v1', value: '{}' }] }, /개인 계정이 로그인돼 있어서 비울 수 없어요/); await one({ state: ['hypeproofChat.instructorSeatAccount.v1'] }, /개인 계정으로 로그인한 적이 있어서 비울 수 없어요/); await one({ secrets: [rec(), rec({ id: 'p', kind: 'personal' })] }, /개인 작업도 있어서 비울 수 없어요/); await one({ activity: { turnRunning: true, queuedUnsent: false } }, /아직 답하고 있어요/); await one({ activity: { turnRunning: false, queuedUnsent: true } }, /보내지 않은 메시지/); await one({ dirty: true }, /저장하지 않은 파일이 열려/);
+// ── not while the class is open ──
+const OPEN = '수업이 아직 열려 있어요. 선생님이 수업을 끝낸 뒤에 비울 수 있어요. 아무것도 지우지 않았어요.', UNREAD = '수업이 끝났는지 확인하지 못했어요.';
+const two = [rec({ token: 'past' }), rec({ id: 'b', workspace: path.join(top, 'B'), token: 'today', left: true }), rec({ id: 'c', token: 'past' })];
+await one({ session: () => 'open' }, new RegExp('^' + OPEN + '$')); await one({ secrets: two, session: t => t === 'today' ? 'open' : 'unknown' }, new RegExp('^' + OPEN + '$')); // one open seat is enough, also one that was left
+{ const h = host({ secrets: two, answers: [undefined], session: () => 'closed' }); await h.run(); assert.deepEqual(h.seen.asked, ['past', 'today'], 'every code is asked once'); assert.doesNotMatch(h.seen.modals[0].detail, /확인하지 못했어요/); assert.match(h.seen.modals[0].detail, /^여러 사람이 돌려 쓰는 수업 컴퓨터를 비우는 버튼이에요\. 혼자 쓰는 컴퓨터라면 ‘취소’를 눌러 주세요\.\n/); }
+for (const session of [t => t === 'today' ? 'unknown' : 'closed', () => { throw Error('offline'); }]) { const h = host({ secrets: two, answers: ['계속'], word: '비우기', session }); await h.run(); assert.ok(h.seen.modals[0].detail.startsWith(UNREAD + '\n'), 'the first question says so'); assert.equal(typeof h.seen.start, 'function', 'and clearing stays possible'); }
+{ const h = host({ answers: ['계속'], word: '비우기', session: (t, seen) => seen.inputs.length ? 'open' : 'closed' }); await h.run(); assert.equal(h.seen.modals.at(-1).title, OPEN, 'opened while the question was on the screen'); assert.equal(h.seen.start, undefined); assert.deepEqual(h.seen.commands, []); }
+{ const activity = { turnRunning: false, queuedUnsent: false }; await one({ activity, session: () => { activity.turnRunning = true; return 'closed'; } }, /아직 답하고 있어요/); } // begun while the Service was asked
+{ const h = host({ secrets: [rec(), rec({ id: 'p', kind: 'personal' })] }); await h.run(); assert.equal(h.seen.asked, undefined, 'a refusal that needs no Service asks none'); }
+// What the Service answers, over a real connection.
+{ let reply; const server = http.createServer((q, a) => { if (!reply) return; assert.equal(`${q.method} ${q.url} ${q.headers.authorization}`, 'GET /v1/activity Bearer code'); a.writeHead(reply[0]); a.end(typeof reply[1] === 'string' ? reply[1] : JSON.stringify(reply[1])); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r)); const url = `http://127.0.0.1:${server.address().port}/v1`, no = (status, type, code) => [status, { error: { type, code, message: 'x' } }];
+  const { readClassSession } = await import('../src/proxyClient.ts');
+  for (const [answer, is] of [[[200, { activity_id: 'a' }], 'open'], [no(503, 'class_paused'), 'open'], [no(503, 'cohort_paused'), 'open'], [no(403, 'not_in_roster'), 'open'], [no(403, 'lesson_binding', 'binding_unreadable'), 'open'], [no(409, 'config', 'lesson_unavailable'), 'open'],
+    [no(403, 'session_inactive'), 'closed'], [no(403, 'session_window'), 'closed'], [no(403, 'session_window', 'opening_not_started'), 'closed'], [no(403, 'session_window', 'opening_expired'), 'closed'],
+    [no(401, 'auth', 'expired'), 'unknown'], [no(401, 'auth', 'revoked'), 'unknown'], [no(403, 'other'), 'unknown'], [no(429, 'rate'), 'unknown'], [no(500, 'x'), 'unknown'], [[200, '<html>Wi-Fi login</html>'], 'unknown'], [[200, 'null'], 'unknown'], [[502, ''], 'unknown']]) { reply = answer; assert.equal(await readClassSession(url + '/', 'code'), is, JSON.stringify(answer)); }
+  reply = undefined; assert.equal(await readClassSession(url, 'code', 50), 'unknown', 'no answer in time'); server.closeAllConnections(); await new Promise(r => server.close(r)); assert.equal(await readClassSession(url, 'code'), 'unknown', 'offline'); }
+assert.match(source('extension.ts'), /session: readClassSession,/);
+// An app that is not where it was, or that runs from a disk image: nothing starts.
+await one({ exe: path.join(top, 'Moved.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper') }, /이 컴퓨터에서는 비우기를 쓸 수 없어요/); await one({ readOnly: true }, /이 컴퓨터에서는 비우기를 쓸 수 없어요/);
+console.log('ok - not while a class is open; when nobody can say, the question says so');
+
 { const h = host({ answers: ['파일로 저장하기', '계속'], word: '비우기' }); await h.run();
   assert.equal(h.seen.modals[0].title, '이 컴퓨터의 수업 작업을 모두 지울까요?'); assert.match(h.seen.modals[0].detail, /수업 자리 1개/); assert.match(h.seen.modals[0].detail, /A: 파일 3개/); assert.match(h.seen.modals[0].detail, /작품을 파일로 저장했는지 먼저 확인해 주세요\.$/); assert.deepEqual(J(h.seen.modals[0].buttons), ['파일로 저장하기', '계속']);
   assert.deepEqual(h.seen.saved, [path.join(top, 'A')]); assert.equal(h.seen.modals[1].title, h.seen.modals[0].title, 'after saving, the question comes again'); assert.equal(h.seen.inputs[0].validateInput('비우'), '‘비우기’라고 똑같이 써 주세요. 그만두려면 Esc를 눌러 주세요.'); assert.equal(h.seen.inputs[0].validateInput('비우기'), undefined);
@@ -96,8 +119,8 @@ await one({ secrets: [rec(), { key: 'hypeproofChat.personalAccount.v1', value: '
 for (const [zips, has, not] of [
   [{}, [/아직 파일로 저장하지 않은 폴더: A, B/, /작품을 파일로 저장했는지 먼저 확인해 주세요\.$/], [/모두 파일로 저장했어요/]],
   [{ A: { leftOut: [], chat: true } }, [/아직 파일로 저장하지 않은 폴더: B/, /먼저 확인해 주세요\.$/], [/모두 파일로 저장했어요/, /대화는/]],
-  [{ A: { leftOut: [], chat: true }, B: { leftOut: [{ name: 'a.txt', login: true }, { name: 'game.html', login: true }], chat: false } }, [/저장한 파일에 빠진 것이 있어요: game\.html \(B\), a\.txt \(B\)\. 이유는 ZIP 안의 ‘내보내기-안내\.txt’에/, /빠진 화면은 ‘취소’를 누르고 그 작업을 열어, 위에 ‘내가 만든 화면 파일로 저장’이 보이면/, /대화는 지금 열린 작업의 것만 파일에 들어 있어요/, /먼저 확인해 주세요\.$/], [/모두 파일로 저장했어요/, /아직 파일로/]],
-  [{ A: { leftOut: ['1', '2', '', 'big.html'].map(name => ({ name, login: false })), chat: true }, B: { leftOut: ['5', '6', '7'].map(name => ({ name, login: true })), chat: true } }, [/big\.html \(A\), 5 \(B\), 1 \(A\), 6 \(B\), 2 \(A\) 외 2개\./], [/빠진 화면은/, /7 \(B\)/]],
+  [{ A: { leftOut: [], chat: true }, B: { leftOut: [{ name: 'a.txt', login: true }, { name: 'game.html', login: true }], chat: false } }, [/저장한 파일에 빠진 것이 있어요: game\.html \(B\), a\.txt \(B\)\. 이유는 ZIP 안의 ‘내보내기-안내\.txt’에/, /빠진 화면이 필요하면 ‘취소’를 누르고, 이 컴퓨터의 작업 폴더에서 그 파일을 직접 복사해 주세요\./, /대화는 지금 열린 작업의 것만 파일에 들어 있어요/, /먼저 확인해 주세요\.$/], [/모두 파일로 저장했어요/, /아직 파일로/]],
+  [{ A: { leftOut: ['1', '2', '', 'big.html'].map(name => ({ name, login: false })), chat: true }, B: { leftOut: ['5', '6', '7'].map(name => ({ name, login: true })), chat: true } }, [/big\.html \(A\), 5 \(B\), 1 \(A\), 6 \(B\), 2 \(A\) 외 2개\./], [/빠진 화면이/, /7 \(B\)/]],
   [{ A: { leftOut: [], chat: true }, B: { leftOut: [], chat: false } }, [/작업 폴더를 모두 파일로 저장했어요\.\n대화는 지금 열린 작업의 것만/], [/먼저 확인해 주세요/, /빠진 것/]],
 ]) { const h = host({ answers: ['파일로 저장하기', undefined], folders: [made('A'), made('B')], secrets: [rec(), rec({ id: 'b', workspace: path.join(top, 'B') })], zips }); await h.run(); const [first, second] = h.seen.modals.map(m => m.detail); assert.doesNotMatch(first, /모두 파일로 저장했어요|아직 파일로 저장하지/, 'nothing is said before a try'); for (const x of has) assert.match(second, x); for (const x of not) assert.doesNotMatch(second, x); assert.equal(h.seen.start, undefined); }
 for (const [answers, word] of [[[undefined]], [['계속'], undefined], [['계속'], '비우'], [['계속'], '']]) { const h = host({ answers, word }); await h.run(); assert.equal(h.seen.start, undefined, `${answers} ${word}`); assert.deepEqual(h.seen.commands, []); }

@@ -10469,7 +10469,13 @@ that the next learner finds nothing of the one before. It is for the teacher, af
 - **When it refuses.** It runs only where everything saved is a class seat. A signed-in account, a personal or trial
   activity, a pass, a teacher's key, a rehearsal seat or any saved key the code does not know: it says which, and nothing is
   deleted. An account that was signed in once and signed out again also refuses (`hypeproofChat.accountSeen.v1`, and what
-  earlier versions leave), because that person's work can still be there. It also refuses while an answer runs, a message waits, a file is not saved, or an update is being installed.
+  earlier versions leave), because that person's work can still be there. It also refuses while an answer runs, a message waits, a file is not saved, or an update is being installed,
+  and when Studio runs from a disk image or another read-only place.
+- **Not during the class.** While the class session of a saved seat is open, also a paused one or that of a seat that was
+  left, it refuses: "수업이 아직 열려 있어요. …". A learner could otherwise read the word on the screen and type it. A class
+  that has not begun is not open, so practice computers can be cleared before it. Studio asks with each seat's own code, as
+  before a message (`GET /v1/activity`), at the first press and once more directly before the start. If that cannot be read (offline, an
+  expired code), clearing stays possible, and the first question says "수업이 끝났는지 확인하지 못했어요."
 - **What goes.** Every entry of Studio's own places that is not on a keep-list: the app's data folder, `~/.hypeproof-studio`,
   the `HypeProof-Studio` folder and the pictures waiting in the temporary folder. Kept: the coach program (`sdk`) and, on
   Windows, the Git that Studio installed (`git`). An entry added later goes unless somebody puts it on the list.
@@ -10479,10 +10485,10 @@ that the next learner finds nothing of the one before. It is for the teacher, af
   The home folder, Documents, Desktop, Downloads, a drive's root, and a folder that holds one of these or another recorded
   folder are never deleted. A link is removed; what it points to is not touched. All of this is checked again directly
   before the deletion.
-- **Two steps.** First a question with the number of seats, folders and files, the records not sent yet, and
+- **Two steps.** First a question that says it is for a shared class computer, with the number of seats, folders and files, the records not sent yet, and
   "작품을 파일로 저장했는지 먼저 확인해 주세요." with "파일로 저장하기". After saving, the question comes again and says which
   folder has no file yet, which files a ZIP leaves out, five by name with their folder (CGP-SHELL-R-028: a page that looks as
-  if it carried a login; when the class header offers that page, REQ-STUDIO-PAGE-FILE can save it), and that only the open activity's conversation is in it. Then the word "비우기" has to be typed.
+  if it carried a login; after the class Studio does not open the activity any more, so it says to copy the page from the work folder), and that only the open activity's conversation is in it. Then the word "비우기" has to be typed.
 - **How.** Studio cannot delete what it holds open. A small program (`dist/clearComputer.js`, run by Studio's own runtime)
   waits until Studio has quit, moves every place aside, deletes, looks again, writes the result and opens Studio. If Studio
   does not quit within a minute, or another program holds a place, everything is as before. A waiting update is dropped; the
@@ -10490,7 +10496,7 @@ that the next learner finds nothing of the one before. It is for the teacher, af
 - **What it says.** "다 비웠어요" only when the second look found nothing and no class folder stayed. Otherwise the next start
   names what is left or in use, and offers "다시 비우기" where that helps. It also says what it does not reach: backups, the
   class records on the server, links that were made, files saved elsewhere, and the history of commands typed in a terminal.
-- No model call, no request to the Service.
+- No model call. The only request to the Service is whether the class is open.
 
 Code: `clearComputer.ts` (what goes, when it refuses), `clearComputerWords.ts`, `clearComputerHost.ts` (dialogs),
 `clearComputerLaunch.ts`, `clearComputerHelper.ts` (the program), `clearComputerMain.ts` (its start line, never in the
