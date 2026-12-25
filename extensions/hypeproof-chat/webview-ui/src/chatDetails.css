@@ -1170,8 +1170,12 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 @media (min-width: 700px) { .hps-shell[data-class-chat] .hps-goal-expanded { max-height: 18vh; overflow-y: auto; } }
 /* A notice line above the shell takes its height from the shell, instead of pushing the composer under the window: on every
  * seat, also one with a work block or without a lesson (the page was 78px too tall there). Where the shell is then too low
- * for all its rows, it scrolls and the composer stays. */
+ * for all its rows, it scrolls, the composer stays and the conversation keeps the floor of a class seat (it fell to 24px, less
+ * than one button, on a seat without a lesson beside a page). */
 #root:has(> .hps-problem-offer):has(> .hps-shell) { display: flex; flex-direction: column; }
 #root:has(> .hps-shell) > .hps-problem-offer { flex: none; }
 #root:has(> .hps-problem-offer) > .hps-shell { overflow-y: auto; }
+#root:has(> .hps-problem-offer) > .hps-shell > .hps-messages { min-height: var(--ds-c-studio-chatdetails-size-27); }
 #root:has(> .hps-problem-offer) > .hps-shell > .hps-input-area { position: sticky; bottom: 0; z-index: 2; background: var(--vscode-editor-background, var(--ds-c-studio-styles-surface-123)); }
+/* A control that gets the keyboard focus comes to rest between the two edges that stick, not under them (stickyEdges.ts). */
+.hps-shell { scroll-padding-block: var(--hps-edge-top, 0px) var(--hps-edge-bottom, 0px); }

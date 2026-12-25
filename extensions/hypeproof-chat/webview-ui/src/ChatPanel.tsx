@@ -100,6 +100,7 @@ import { RefusalBanner } from "./RefusalBanner";
 import { errorBannerPresentation } from "./errorBannerPresentation";
 import {NativeObservationPanel} from './NativeObservationPanel';
 import { MissionHeader } from './MissionHeader';
+import { useStickyEdges } from "./stickyEdges";
 import { recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { CompletionGate } from './CompletionGate';
@@ -1169,6 +1170,7 @@ export function ChatPanel(props: Props) {
     tipFocus.current = row ? [...row.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
   });
   const tipFolded = smallPanel && classChat;
+  const stickyEdges = useStickyEdges();
   useLayoutEffect(() => {
     const index = tipFocus.current;
     tipFocus.current = -1;
@@ -2133,6 +2135,7 @@ export function ChatPanel(props: Props) {
 
   return (
     <CopyFeedbackRegion><div
+      ref={stickyEdges}
       className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}${config?.rehearsalSeat ? " hps-shell-rehearsal" : ""}`}
       data-chat-detail={personalWorkspace ? 'personal' : undefined}
       data-coach-layout={compactLayout ? 'compact' : undefined}

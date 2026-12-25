@@ -121,9 +121,26 @@ try {
   const noLesson = structuredClone(lesson); delete noLesson.profile.lesson; delete noLesson.studentGoal;
   for (const [name, config] of [['a work block', withBlock], ['no lesson', noLesson], ['the lesson', lesson]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) {
     await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},true)`); await delay();
-    const [page, top, foot, line] = await browser.evaluate(`(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return [document.scrollingElement.scrollHeight,r('.hps-input-area').top,r('.hps-input-area').bottom,r('.hps-problem-offer').height]})()`);
+    const [page, top, foot, line, talk] = await browser.evaluate(`(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return [document.scrollingElement.scrollHeight,r('.hps-input-area').top,r('.hps-input-area').bottom,r('.hps-problem-offer').height,r('.hps-messages').height]})()`);
+    assert.ok(talk >= 219, `${w}x${h}, ${name}, a line above the chat: the conversation keeps ${talk}px`);
     assert.ok(page <= h && top > line && foot <= h + 1 && line > 20, `${w}x${h}, ${name}, a line above the chat: the page is ${page}px tall, the composer stands from ${top}px to ${foot}px, the line is ${line}px`);
     cases++;
+  }
+  // The keyboard, there: whatever Tab reaches outside the composer comes to rest between the sticky header and the sticky
+  // composer, whole (what lies on top at five of its points). Not for a work block: in a window this low its header and the
+  // composer leave no room for a button.
+  const focused = `(()=>{const e=document.activeElement,foot=document.querySelector('.hps-input-area');if(!e||e===document.body||foot.contains(e))return null;const r=e.getBoundingClientRect();
+    const hit=[[.5,.5],[.1,.15],[.9,.15],[.1,.85],[.9,.85]].filter(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(e.contains(h)||h.contains(e)&&!h.matches('.hps-input-area,.hp-mission,#root'))}).length;
+    return {what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit}})()`;
+  for (const [name, config] of [['no lesson', noLesson], ['the lesson', lesson], ['a lesson with a mission', withMission]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) {
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},true)`); await delay();
+    let stops = 0;
+    for (const modifiers of [0, 8]) for (let i = 0; i < 30; i++) {
+      for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers });
+      const f = await browser.evaluate(focused); if (!f) continue;
+      stops++; assert.equal(f.hit, 5, `${w}x${h}, ${name}, a line above the chat: ${modifiers ? 'Shift+Tab' : 'Tab'} brings "${f.what}" wholly into sight: ${JSON.stringify(f)}`);
+    }
+    assert.ok(stops >= 20, `${w}x${h}, ${name}: the keyboard reached ${stops} controls`); cases++;
   }
   // Half of a 1024px window is under 480px wide: the coach's state stands beside the name, not on it. And in a low window the
   // empty message box is one line, grows with the text and stops at three (the rest scrolls), so no typed line is lost.
