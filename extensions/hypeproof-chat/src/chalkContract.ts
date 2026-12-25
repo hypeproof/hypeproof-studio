@@ -1,5 +1,5 @@
 import { createContractWaits, type ContractWaits, type HumanWait, type WaitSignalResult } from "./localRuntime/humanWait.ts";
-import { ENTER_OPEN_FAILED, sanitizeStucks } from "./rehearsalSeat.ts";
+import { ENTER_OPEN_FAILED, RehearsalSeatError, sanitizeStucks } from "./rehearsalSeat.ts";
 // Studio side of the Chalk command contract v0 (docs/contract/studio-chalk.md).
 // Kept free of the vscode module: the command bus, the local runner and the studio
 // operations are injected, so the contract is testable with stubs. The extension wires
@@ -171,8 +171,8 @@ export class ChalkContractHost {
    */
   private async enterRehearsalSeat(args: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
     // #4052 — every result that is not ok shows the approved sentence exactly once (Chalk shows no sentence of its own).
-    const refuse = (reason: string): { ok: false; reason: string } => {
-      this.ops.notify?.(ENTER_OPEN_FAILED);
+    const refuse = (reason: string, sentence = ENTER_OPEN_FAILED): { ok: false; reason: string } => {
+      this.ops.notify?.(sentence);
       return { ok: false, reason };
     };
     if (!args || typeof args !== "object") return refuse("invalidArgs");
@@ -191,9 +191,10 @@ export class ChalkContractHost {
       // #4102 — the optional stuck list: sanitised here; a missing or bad list is empty.
       await enter.call(this.ops, { token, expiresAt, rehearsalId, stucks: sanitizeStucks(a.stucks) });
       return { ok: true };
-    } catch {
-      // The host's message stays out of the result: the reason is only a code.
-      return refuse("failed");
+    } catch (error) {
+      // The host's message stays out of the result: the reason is only a code. The seat's own refusals are fixed sentences
+      // that say what to do (#5160); anything else shows the general one.
+      return refuse("failed", error instanceof RehearsalSeatError ? error.message : undefined);
     }
   }
 
