@@ -16,6 +16,54 @@ final class MemberApprovalTests: XCTestCase {
         XCTAssertThrowsError(try wrong.validate())
         XCTAssertNotEqual(try Self.value(["state":"submitted"]).statusLabel, "GitHub 승인 반영됨")
     }
+    private func assertRejected(_ edits: [String: Any], _ message: String, line: UInt = #line) throws {
+        let card = try Self.value(edits)
+        do { try card.validate(); XCTFail("expected rejection: \(message)", line: line) }
+        catch SyncFailure.invalidResponse {}
+        catch { XCTFail("expected invalidResponse for \(message), got \(error)", line: line) }
+    }
+    func test_tc_0075_id_128_bytes_passes_and_129_dot_dotdot_are_rejected() throws {
+        try Self.value(["id": String(repeating: "a", count: 128)]).validate()
+        try assertRejected(["id": String(repeating: "a", count: 129)], "129 bytes")
+        try assertRejected(["id": "."], "dot")
+        try assertRejected(["id": ".."], "dotdot")
+    }
+    func test_tc_0076_co_recipients_10_pass_and_11_are_rejected() throws {
+        try Self.value(["co_recipients": (0..<10).map { "user\($0)" }]).validate()
+        try assertRejected(["co_recipients": (0..<11).map { "user\($0)" }], "11 recipients")
+    }
+    func test_tc_0077_co_recipient_login_39_bytes_passes_and_40_is_rejected() throws {
+        try Self.value(["co_recipients": [String(repeating: "a", count: 39)]]).validate()
+        try assertRejected(["co_recipients": [String(repeating: "a", count: 40)]], "40-byte login")
+    }
+    func test_tc_0078_lease_now_plus_60_can_decide_and_61_cannot() throws {
+        XCTAssertTrue(try Self.value(["lease_expires_at": 1060]).canDecide(now: 1000))
+        XCTAssertFalse(try Self.value(["lease_expires_at": 1061]).canDecide(now: 1000))
+    }
+    func test_tc_0079_expiry_equal_to_now_cannot_decide() throws {
+        XCTAssertFalse(try Self.value(["lease_expires_at": 1000]).canDecide(now: 1000))
+        XCTAssertFalse(try Self.value(["expires_at": 1000, "lease_expires_at": 1030]).canDecide(now: 1000))
+        XCTAssertTrue(try Self.value(["expires_at": 1001, "lease_expires_at": 1030]).canDecide(now: 1000))
+    }
+    func test_tc_0080_request_digest_lowercase_hex_64_passes_uppercase_or_63_rejected() throws {
+        try Self.value(["request_digest": String(repeating: "0123456789abcdef", count: 4)]).validate()
+        try assertRejected(["request_digest": String(repeating: "A", count: 64)], "uppercase")
+        try assertRejected(["request_digest": String(repeating: "a", count: 63)], "63 chars")
+    }
+    func testResolvedByAnotherApproverShowsWhoAndWhenAndIsTerminal() throws {
+        let resolved = try Self.value(["state": "resolved", "can_decide": false, "lease_expires_at": 0, "unavailable_reason": "resolved_by_other",
+                                       "resolution": ["reason": "other_approver", "by": "jehyung", "at": 1_763_000_000], "co_recipients": ["jehyung"]])
+        try resolved.validate()
+        XCTAssertEqual(resolved.resolutionLabel(timeZone: TimeZone(identifier: "Asia/Seoul")!), "jehyung님이 11:13에 처리했어요")
+        XCTAssertTrue(resolved.terminal); XCTAssertFalse(resolved.canDecide(now: 1000)); XCTAssertFalse(resolved.awaitingAnswer(now: 1000))
+        XCTAssertEqual(try Self.value(["state": "resolved", "can_decide": false, "resolution": ["reason": "elsewhere", "by": "jehyung", "at": 1000]]).statusLabel, "다른 곳에서 이미 처리됐어요")
+        XCTAssertThrowsError(try Self.value(["state": "resolved", "can_decide": false]).validate(), "resolved needs who and when")
+        XCTAssertThrowsError(try Self.value(["resolution": ["reason": "other_approver", "by": "jehyung", "at": 1000]]).validate(), "an open card cannot carry a resolution")
+        XCTAssertThrowsError(try Self.value(["state": "resolved", "resolution": ["reason": "guess", "by": "jehyung", "at": 1000]]).validate())
+        XCTAssertThrowsError(try Self.value(["state": "resolved", "resolution": ["reason": "elsewhere", "by": "bad name", "at": 1000]]).validate())
+        XCTAssertThrowsError(try Self.value(["co_recipients": ["ok", "not ok"]]).validate())
+        let open = try Self.value(); try open.validate(); XCTAssertNil(open.resolution); XCTAssertTrue(open.awaitingAnswer(now: 1000)); XCTAssertFalse(open.awaitingAnswer(now: 2000))
+    }
     func testServiceUnicodeAndThirtyFactBoundary() throws {
         let emoji = String(repeating: "🧭", count: 1001)
         let facts = Array(repeating: "A fact", count: 29) + [emoji]

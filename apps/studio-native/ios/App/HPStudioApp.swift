@@ -3,6 +3,9 @@ import AVFoundation
 
 @main struct HPStudioApp: App {
     @UIApplicationDelegateAdaptor(NativePushDelegate.self) private var pushDelegate
+#if DEBUG
+    init() { if NativeJourneyFixture.enabled { TeamMainStallWatch.shared.start() } }
+#endif
     var body: some Scene { WindowGroup { StudioRoot() } }
 }
 struct StudioHome: View {
@@ -10,6 +13,7 @@ struct StudioHome: View {
     @StateObject private var model = StudioModel()
     @StateObject private var voice = VoiceController()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.timeZone) private var timeZone
     @FocusState private var composerFocused: Bool
     @State private var showIntent = false
     @State private var showHistory = false
@@ -58,6 +62,16 @@ struct StudioHome: View {
                                     .background(message.role == "user" ? Color(uiColor: .secondarySystemGroupedBackground) : .green.opacity(0.06), in: RoundedRectangle(cornerRadius: 18))
                             }
                             if let error = model.error { Text(error).font(.callout).foregroundStyle(.red).accessibilityIdentifier("statusError") }
+                            if model.hasUnsavedEdits {
+                                HStack {
+                                    Button { leaveComposer(); model.savePendingEdits() } label: {
+                                        Text("다시 저장").frame(minHeight: 44)
+                                    }.accessibilityIdentifier("retryNotebookSave")
+                                    Button { leaveComposer(); exportURL = model.export() } label: {
+                                        Text("작성한 기록 내보내기").frame(minHeight: 44)
+                                    }.accessibilityIdentifier("exportUnsavedNotebook")
+                                }.buttonStyle(.bordered)
+                            }
                             if !project.messages.isEmpty {
                                 Button { leaveComposer(); showIntent = true } label: { Label("지금의 의도 정리하기", systemImage: "square.and.pencil") }.buttonStyle(.bordered).accessibilityIdentifier("openIntent")
                             }
@@ -77,7 +91,7 @@ struct StudioHome: View {
             .navigationTitle("기기 기록").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { leaveComposer(); onReturnToConversation() } label: {
+                    Button { leaveComposer(); if model.savePendingEdits() { onReturnToConversation() } } label: {
                         Label("대화", systemImage: "chevron.backward")
                             .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                     }
@@ -90,6 +104,12 @@ struct StudioHome: View {
                     Menu {
                         Button("새 생각") { leaveComposer(); model.newProject() }
                         Button(model.readOnly ? "읽지 못한 원본 내보내기" : "전체 기록 내보내기") { leaveComposer(); exportURL = model.export() }
+#if DEBUG
+                        if model.notebookFixtureEnabled {
+                            Button("Block notebook writes") { leaveComposer(); model.blockNotebookFixtureWrites() }.accessibilityIdentifier("blockNotebookWrites")
+                            Button("Restore notebook storage") { leaveComposer(); model.restoreNotebookFixtureWrites() }.accessibilityIdentifier("restoreNotebookWrites")
+                        }
+#endif
                         if model.readOnly { Button("원본 보존 후 새로 시작") { leaveComposer(); showRecovery = true } }
                         if model.project != nil { Button("현재 기록 삭제", role: .destructive) { leaveComposer(); showDelete = true } }
                     } label: { Image(systemName: "ellipsis.circle").frame(width: 44, height: 44).contentShape(Rectangle()) }
@@ -106,7 +126,7 @@ struct StudioHome: View {
                                 .focused($composerFocused)
                                 .disabled(voice.isCapturing)
                             Button { leaveComposer(); model.saveThought() } label: { Text("기록만 저장").font(.callout).padding(6) }.buttonStyle(.borderedProminent).foregroundStyle(Color(uiColor: .systemBackground))
-                                .accessibilityLabel("생각 기록하기").accessibilityIdentifier("sendThought")
+                                .accessibilityIdentifier("sendThought")
                                 .disabled(voice.isCapturing || model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.readOnly)
                         }
                         Text("이 기록은 이 기기에 보관돼요. 계정 대화는 ‘대화로 돌아가기’에서 이어갈 수 있어요.").font(.caption2).foregroundStyle(.secondary)
@@ -114,6 +134,16 @@ struct StudioHome: View {
                 }
             }
         }.tint(ink)
+        .interactiveDismissDisabled(model.hasUnsavedEdits)
+#if DEBUG
+        .overlay(alignment: .topLeading) {
+            if model.notebookFixtureEnabled {
+                Color.clear.frame(width: 1, height: 1).accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Notebook storage evidence").accessibilityValue(model.notebookFixtureEvidence)
+                    .accessibilityIdentifier("notebookStorageEvidence")
+            }
+        }
+#endif
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { voice.resumeIfActive() }
             else if phase == .background || voice.turn.phase != .authorizing { stopVoice() }
@@ -138,7 +168,7 @@ struct StudioHome: View {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(project.displayTitle).font(.headline).foregroundStyle(.primary)
                                 if !project.summary.isEmpty { Text(project.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
-                                Text(project.updatedAt, style: .date).font(.caption).foregroundStyle(.secondary)
+                                Text(StudioDateFormatter.string(from: project.updatedAt, style: .date, timeZone: timeZone)).font(.caption).foregroundStyle(.secondary)
                             }.padding(.vertical, 6)
                         }
                     }
@@ -162,10 +192,9 @@ struct StudioHome: View {
     private func beginDictation() {
         guard let id = model.active, !model.readOnly else { return }
         composerFocused = false
-        let prefix = model.draftText
-        voice.start(projectID: id, mode: .dictation, transcript: { text in
+        voice.start(projectID: id, mode: .dictation, existingDraft: model.draftText, transcript: { text in
             guard model.active == id else { return }
-            model.editDraft(prefix.isEmpty ? text : prefix + "\n" + text)
+            model.editDraft(text)
         }, final: { _, _ in model.active == id })
     }
     private var voiceControls: some View {
@@ -210,7 +239,7 @@ struct StudioHome: View {
             Form {
                 Section("지금 내가 원하는 변화") {
                     Text("누구를 위해, 무엇을 바꾸고, 어떤 작은 행동으로 확인할지 내 말로 적어 보세요.")
-                    TextEditor(text: Binding(get: { model.intentText }, set: { text in model.editDraft(text, intent: true) })).frame(minHeight: 140).accessibilityIdentifier("intentInput")
+                    TextEditor(text: Binding(get: { model.intentText }, set: { text in model.editDraft(text, intent: true) })).frame(minHeight: 140).accessibilityLabel("지금 내가 원하는 변화").accessibilityIdentifier("intentInput")
                     Button("내 의도로 확인") {
                         if model.confirmIntent() { showIntent = false }
                     }.disabled((try? Project.checked(model.intentText)) == nil).accessibilityIdentifier("confirmIntent")

@@ -106,12 +106,13 @@
     <label for="cohort">cohort id</label>
     <input id="cohort" placeholder="kids-workshop-2026-a" autocapitalize="off" spellcheck="false">
     <label for="prefix">좌석 prefix (비우면 <em>접속한 좌석만</em> 보입니다)</label>
-    <input id="prefix" placeholder="KW34-CM6YPX-" autocapitalize="off" spellcheck="false">
+    <input id="prefix" placeholder="KW34-DEMO01-" autocapitalize="off" spellcheck="false">
     <button id="go">보드 열기 →</button>
   </fieldset>
 
   <div id="banners"></div>
   <div id="summary" class="cgp-filters"></div>
+  <div class="sub" id="asof"></div>
   <div class="scroll"><table id="tbl"></table></div>
   <div class="foot" id="foot"></div>
 </div>
@@ -149,13 +150,17 @@ const PKEY = "hps_board_prefix";
 })();
 globalThis.chalkConnection?.onChange((c) => {
   if (c.connected) return;
-  stop(); $("banners").innerHTML = $("summary").innerHTML = $("tbl").innerHTML = $("foot").innerHTML = "";
+  stop(); $("banners").innerHTML = $("summary").innerHTML = $("tbl").innerHTML = $("foot").innerHTML = $("asof").innerHTML = "";
 });
 
 let timer = null, readGeneration = 0;
+function clearBoard() {
+  statusBoard=null;statusFilter="all";
+  $("asof").replaceChildren();$("summary").replaceChildren();$("tbl").replaceChildren();$("foot").replaceChildren();
+}
 function stop() {
   readGeneration++;
-  statusBoard=null;statusFilter="all";$("summary").replaceChildren();$("tbl").replaceChildren(); if (timer) { clearInterval(timer); timer = null; } }
+  clearBoard(); if (timer) { clearInterval(timer); timer = null; } }
 
 function mapServerError(raw) {
   const e = String(raw || "").toLowerCase();
@@ -185,6 +190,13 @@ async function load() {
   let body;
   try {
     const res = await fetch(url, { cache: "no-store" });
+    if (!current()) return;
+    // A temporary server failure keeps the existing poll, even with a non-JSON body.
+    if (res.status >= 500 && res.status <= 599) {
+      clearBoard();
+      $("banners").innerHTML = '<div class="banner err">일시적인 서버 장애로 보드를 불러오지 못했어요. 10초마다 자동으로 다시 시도합니다.</div>';
+      return;
+    }
     body = await res.json();
     if (!current()) return;
     if (!res.ok) {
@@ -194,7 +206,7 @@ async function load() {
     }
   } catch (e) {
     if (!current()) return;
-    statusBoard=null;statusFilter="all";$("summary").replaceChildren();$("tbl").replaceChildren();
+    clearBoard();
     $("banners").innerHTML = '<div class="banner err">보드를 불러오지 못했어요 (네트워크). 다시 시도 중…</div>';
     return;
   }
@@ -210,6 +222,9 @@ function render(b) {
   $("banners").innerHTML = (b.degraded || [])
     .map((d) => '<div class="banner warn"><b>' + esc(d.column) + "</b> — " + esc(d.reason) + "</div>")
     .join("");
+
+  const asOf = new Date(b.now), p2 = (n) => String(n).padStart(2, "0");
+  $("asof").textContent = isNaN(asOf) ? "" : "기준 시각 " + p2(asOf.getHours()) + ":" + p2(asOf.getMinutes()) + ":" + p2(asOf.getSeconds());
 
   const seats = b.seats || [];
   boardStatus.filters($("summary"),seats.map(boardStatus.legacy),statusFilter,key=>{if(!statusBoard)return;statusFilter=key;render(statusBoard);});

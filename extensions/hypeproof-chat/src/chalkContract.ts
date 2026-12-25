@@ -1,5 +1,5 @@
 import { createContractWaits, type ContractWaits, type HumanWait, type WaitSignalResult } from "./localRuntime/humanWait.ts";
-import { ENTER_OPEN_FAILED } from "./rehearsalSeat.ts";
+import { ENTER_OPEN_FAILED, sanitizeStucks } from "./rehearsalSeat.ts";
 // Studio side of the Chalk command contract v0 (docs/contract/studio-chalk.md).
 // Kept free of the vscode module: the command bus, the local runner and the studio
 // operations are injected, so the contract is testable with stubs. The extension wires
@@ -9,7 +9,6 @@ export const CONTRACT_VERSION = 1;
 export const CHALK_EXTENSION_ID = "hypeproof.hypeproof-chalk";
 export const NO_LOCAL_RUNTIME_MESSAGE = "강사 채팅은 지금 내 Claude 구독 연결에서만 됩니다.";
 
-export type InstructorRuntime = "legacy" | "chalk-extension";
 export type ConnectionKind = "server" | "subscription-claude" | "subscription-codex";
 
 /**
@@ -90,14 +89,14 @@ export interface ContractOps {
   inboxLink(objectId: string, url: string, generation: number, action: "open" | "copy"): Promise<{ ok: boolean }>;
   reviewPrepare(week: number | undefined): Promise<{ ok: boolean; message?: string }>;
   /** #4048 — start a same-window rehearsal in this window. Absent on a host without the seat. */
-  enterRehearsalSeat?(input: { token: string; expiresAt: number; rehearsalId: string }): Promise<void>;
+  enterRehearsalSeat?(input: { token: string; expiresAt: number; rehearsalId: string; stucks: { id: string; expected_stuck: string }[] }): Promise<void>;
   /** #4048 — show one approved sentence to the instructor on a failed entry. */
   notify?(message: string): void;
 }
 
 /** Approval kinds that Chalk shows as its own prompt, and only when the studio policy asks for one. */
 // Only writeFile. browser_open never reaches this gate: on both instructor paths it is a
-// browser tool with no approve call (see src/chalk/instructorBrowserTools.ts). Gating outside URLs is studio#3464.
+// browser tool with no approve call (see src/localRuntime/instructorBrowserTools.ts). Gating outside URLs is studio#3464.
 export const CHALK_PROMPT_KINDS = ["writeFile"] as const;
 
 export function needsChalkPrompt(kind: string, requireApprovalFor: readonly string[]): boolean {
@@ -111,10 +110,6 @@ export function reportSourceLabel(context: unknown): string | undefined {
   if (!context || typeof context !== "object") return undefined;
   const source = (context as { source?: unknown }).source;
   return typeof source === "string" && SOURCE_LABEL.test(source) ? source : undefined;
-}
-
-export function resolveInstructorRuntime(value: unknown): InstructorRuntime {
-  return value === "chalk-extension" ? "chalk-extension" : "legacy";
 }
 
 export function connectionFor(provider: string | undefined, hasLocal: boolean): ConnectionKind {
@@ -193,7 +188,8 @@ export class ChalkContractHost {
     const expiresAt = a.expiresAt === null ? 0 : a.expiresAt;
     if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt)) return refuse("invalidArgs");
     try {
-      await enter.call(this.ops, { token, expiresAt, rehearsalId });
+      // #4102 — the optional stuck list: sanitised here; a missing or bad list is empty.
+      await enter.call(this.ops, { token, expiresAt, rehearsalId, stucks: sanitizeStucks(a.stucks) });
       return { ok: true };
     } catch {
       // The host's message stays out of the result: the reason is only a code.
@@ -208,6 +204,7 @@ export class ChalkContractHost {
     verifiedServerUrl: string;
     connection: ConnectionKind;
     models?: ContractModels;
+    cohorts?: string[];
   }): Promise<{ ok: boolean; reason?: string }> {
     const sessionNonce = this.newId();
     const reply = await this.bus.executeCommand<{ ok?: boolean; reason?: string }>("hypeproof.chalk.activateInstructor", {
@@ -218,6 +215,8 @@ export class ChalkContractHost {
       connection: input.connection,
       // Optional and omitted when absent, so a Chalk that does not know the field is unaffected.
       ...(input.models ? { models: input.models } : {}),
+      // #4936 — the cohorts the Service's whoami answered for this token (omitted when none).
+      ...(input.cohorts?.length ? { cohorts: input.cohorts } : {}),
     });
     if (reply?.ok !== true) return { ok: false, reason: reply?.reason };
     this.nonce = sessionNonce;
@@ -435,25 +434,7 @@ export interface ContractWant {
   url: string;
   connection: ConnectionKind;
   models?: ContractModels;
-}
-
-// #3578: the setting listener's handler. Leaving chalk-extension ends an active Chalk session FIRST,
-// before any refresh, so a refresh that throws or returns early cannot keep the session alive.
-// The refresh error is returned to the caller; the end has already been requested by then.
-export async function applyInstructorRuntimeSetting(
-  runtimeValue: unknown,
-  deps: { endSession: () => void | Promise<void>; refresh: () => unknown },
-): Promise<void> {
-  if (resolveInstructorRuntime(runtimeValue) !== "chalk-extension") await deps.endSession();
-  await deps.refresh();
-}
-
-// #3578: leaving the chalk-extension runtime ends an active Chalk session. With no active session
-// nothing is sent, so a repeated refresh on the legacy runtime sends at most one deactivate.
-export async function endSessionForRuntime(host: ChalkContractHost, current: ContractView, runtime: InstructorRuntime): Promise<ContractView> {
-  if (runtime === "chalk-extension") return current;
-  if (host.active) await host.deactivate("runtimeChanged").catch(() => undefined);
-  return {};
+  cohorts?: string[];
 }
 
 // Keeps the Chalk session in step with the instructor verdict (#2556). A new server address
@@ -464,7 +445,7 @@ export async function syncInstructorSession(host: ChalkContractHost, current: Co
     if (host.active && sameSession && current.url === want.url) return current;
     if (host.active && !sameSession) await host.deactivate("superseded").catch(() => undefined);
     // Models are not part of sameSession: the local model is fixed while the app runs (#3564).
-    const reply = await host.activate({ issuerToken: want.issuerToken, verifiedServerUrl: want.url, connection: want.connection, models: want.models })
+    const reply = await host.activate({ issuerToken: want.issuerToken, verifiedServerUrl: want.url, connection: want.connection, models: want.models, cohorts: want.cohorts })
       .catch(() => ({ ok: false }));
     return reply.ok ? { token: want.issuerToken, url: want.url, connection: want.connection } : {};
   }

@@ -305,6 +305,23 @@ is explicitly partial. `FAILED` preserves bytes when identity, bounds, extractio
 or the final attempt recheck fails. Partial/failed exit nonzero. Visual review,
 physical audio, native acceptance and release eligibility remain separate.
 
+The archives are `studio-android-preview-<checkout>` and
+`studio-ios-unsigned-<checkout>`, with no run attempt in the name. A full rerun
+deletes every artifact of the previous attempt, whatever its name: in run
+49950879838 both attempt-1 archives returned 404 once attempt 2 started, including
+one already named `-1`. Naming them by attempt does not keep them. Save a failed
+attempt's artifacts before rerunning it:
+- For the agent's own PR runs (a `pull_request` run started by
+  `hypeproof-agent[bot]`), use hypeproof-harness
+  `scripts/ci/rerun-keeping-evidence.py` on the agent Actions profile. It saves and
+  checks every artifact, then requests the rerun (`docs/CI-RERUN.md`). It refuses
+  every other run.
+- For every other run that ran (a push, a manual dispatch such as MAS, release or
+  drift, or a human's PR), save first with
+  `gh run download <run> -D ~/.hypeproof/evidence/<owner>/<repo>/<run>/<attempt>`.
+  Check that every artifact's files are there, and only then rerun.
+- Neither applies to a job that never got a runner: it has nothing to save.
+
 Offline regressions: `python3 -m unittest discover -s tests/hype_release -p
 'test_native_evidence.py'`. Controls cover REST/schema confusion, exclusive-file
 collision recovery, exact cached-byte reuse, malformed/stale identity, failed-case
@@ -316,6 +333,7 @@ provider, simulator or release claim.
 This adapter uses the existing Studio native candidate gate and Apple workflow;
 Harness does not implement signing, provisioning or a second approval engine.
 Copy `examples/native-candidate.json` and replace its source/PR/change placeholders.
+Set `distributionAudience` to `external` for a build meant for App Store review (#786).
 There is no RC tag or desktop version in this candidate. The first supported target
 is Studio iOS, `studio-apple-testflight.yml`, `apple-native-preview`, ref `main`.
 The original v1 operation requires the exact app source to remain that ref's tip
@@ -443,6 +461,35 @@ reconcilable; no historical evidence is reinterpreted as v2.
 # Confirm this returned request and quote, then repeat without --plan.
 ```
 
+### Distribution audience (#786)
+
+The candidate's optional `distributionAudience` is `internal` (the default when
+absent) or `external`. Use `external` for a build meant for App Store review.
+An internal build is exported with `testFlightInternalTestingOnly`, and App Store
+Connect refuses to attach an `INTERNAL_ONLY` build to an App Store version.
+
+- An internal request carries no audience key, so its bytes and digest are those
+  recorded before #786. An external request adds `distributionAudience: external`.
+  The request digest, quote and run name bind it. The external candidate gets its own
+  state branch, apart from the same source's internal candidate. Any other value is
+  refused before account attribution or state access.
+- For `external`, preparation also requires the workflow to declare a string
+  `distribution_audience` input. Dispatch sends `distribution_audience=external`
+  only for external requests. Internal dispatch inputs are unchanged.
+- Harness does not decide whether external is allowed. The Studio gate
+  (`verify-native-candidate.py` `decide_distribution`) refuses external unless the
+  signed-in journey for the exact source is PASS. The run then fails before signing
+  and the operation stays UNKNOWN, like any failed run.
+- Reconciliation requires the `distribution` decision that Studio records in both
+  `native-release-gate.json` and `upload-receipt.json` (Studio #4114) to match the
+  request. The `audience` must be equal, `testflight_internal_only` must be true
+  exactly for internal, and the two records must be identical. Records without
+  `distribution` (Studio sources before #4114) are accepted only for internal
+  requests. A collected external package carries `provenance.distributionAudience`.
+- The receipt records the export choice, not Apple's result. Read the build's
+  `buildAudienceType` back from App Store Connect (expect `APP_STORE_ELIGIBLE`)
+  before attaching it to an App Store version.
+
 Upload, simulator journey, signed-in journey and physical-device acceptance are
 separate evidence boundaries. Native results explicitly retain `simulatorJourney`,
 `signedInJourney` and `deviceAcceptance: NOT_RUN`, with `readiness: NOT_ESTABLISHED`;
@@ -453,3 +500,142 @@ physical evidence. Reusable product journey coverage is tracked in
 observed checks through the existing `check` command with exact source/package and
 host identity; do not relabel a receipt as user acceptance. Apple processing and
 tester availability must be observed before describing the candidate as available.
+
+## Release blockers
+
+The `release-blocker` label exists in `hypeproof/hypeproof-studio`,
+`hypeproof/hypeproof-service` and `hypeproof/hypeprooflab`. While any open issue in
+those three repositories carries it:
+
+- `release-cut` with `mode=create` stops before the rc tag and lists the issues
+  (`scripts/release/release-blockers.mjs` in Studio).
+- `release-promote` stops before the v tag, so an approval does not publish.
+- A blocker list that cannot be read in full also stops both (fail closed).
+
+Raise a blocker when the candidate should not ship: a black-box kit failure at
+`origin/main`, a security finding against the candidate, an acceptance FAIL. Use
+
+```bash
+scripts/release/flag-blocker.sh hypeproof/hypeproof-service \
+  "Black-box FAIL: s3 (service abc1234, lab def5678)" /tmp/body.md \
+  https://github.com/hypeproof/hypeproof-studio/pull/<release PR>
+```
+
+It opens the issue with the label (or comments on an open blocker with the same
+title), then comments on the release PR with the issue link. Writes run as
+`hypeproof-agent[bot]`. Keep evidence that names members or customers out of the
+public Studio repository; the black-box kit files into `hypeproof-service`.
+`tests/blackbox/studio-continuation/remote.sh run-all` calls it automatically when a
+full run at `origin/main` fails (`BLACKBOX_FLAG_BLOCKER=0` turns that off).
+
+Close the issue when the fix is merged and the failing check passes again, then cut
+a new rc. Removing the label without a fix is not a resolution.
+
+### Release PRs are not bot-merged
+
+A release PR (head `release/vX.Y.Z`, label `release`) changes only
+`releases/<version>.md`, so the merge-tier classifier calls it tier B. It is still
+merged only by the release pipeline identity (`hypeproof-org-lab-bot`, inside Studio's
+`release-auto` or `release-promote`), after every automatic gate passed or a member with
+write access approved its head (`policy/release-merge-authority.json`: `genericMerge:
+refuse-delegate-to-publisher`). On 2026-11-15 a release-watch loop merged
+hypeproof-studio#4205 with `with-agent-identity.sh gh pr merge --squash` while the PR
+had an open security warning. `with-agent-identity.sh` now runs
+`scripts/agent-identity/release_pr_guard.py` before it mints a token. The guard
+refuses `gh pr merge` and `gh api .../pulls/<n>/merge` for release PRs, and also
+refuses a merge whose PR it cannot read. A loop that finds a green release PR gives
+the human its link.
+
+## Automatic release
+
+Owner decision 2026-11-16 (hypeprooflab `docs/decisions/2026-11-16-studio-auto-release.md`).
+Studio's `.github/workflows/release-auto.yml` runs after each verify-unified-release and
+hourly. With the repository variable `RELEASE_AUTO=on` it evaluates
+`scripts/release/auto-release.mjs` on the single open release PR. Every gate is checked
+on the PR head and its rc candidate (the head's single parent):
+
+| Gate | Passes when |
+|---|---|
+| kill-switch | `RELEASE_AUTO` is `on` |
+| release-pr | record-only head on the candidate; the rc tag is on the candidate |
+| required-ci | `mergeStateStatus` is CLEAN |
+| acceptance | `unified-acceptance.json` has PASS at the candidate for every configured platform |
+| notarization | the Mac signing receipt says `Accepted` |
+| blockers | no open `release-blocker` issue in Studio, Service or Lab |
+| blackbox-kit | an `hps-blackbox-kit/1` record from `hypeproof-agent[bot]` for the candidate, with every scenario in Studio `config/release-auto.json` PASS and no scenario outside that list |
+| casebook | the release casebook P0 run (`hps-blackbox-run/1`) at the head |
+| holds | no unhidden comment outside the release machinery, no changes-requested review |
+| release-deps | an `hps-release-deps/1` record from `hypeproof-agent[bot]` for the candidate with verdict PASS |
+| freeze | `check-live-sessions.mjs` answers `proceed` |
+
+- PASS: `hypeproof-org-lab-bot` posts an `hps-auto-release/1` record and runs
+  `promote.mjs`. The publish gate accepts that record (route `auto`) only while
+  `RELEASE_AUTO` is still `on`.
+- WAIT (missing evidence, CI running, live class): nothing is written. The next run
+  tries again.
+- FAIL: the run comments on the release PR and opens a `release-blocker` issue in
+  Studio, which carries gate names only. It also posts once to #alerts.
+
+Supply the evidence after the head commit; older records do not count:
+
+```bash
+tests/blackbox/studio-continuation/remote.sh run-all       # posts hps-blackbox-kit/1 (full origin/main run)
+python3 scripts/release-deps/release_deps.py check --candidate studio=<candidate> \
+  --fact hypeproof-studio-db=<live D1 head> --json > /tmp/deps.json
+python3 scripts/release/evidence.py deps --pr <release PR url> --deps-json /tmp/deps.json --apply
+```
+
+Adding a required scenario (for example concept conformance) is a Studio
+`config/release-auto.json` change. Until the kit reports that scenario, the gate waits.
+The reverse also holds: when the kit gains a scenario, add it to that list in the same
+change. A record that reports a scenario the list lacks fails the gate ("black-box kit
+ran sN, which release-auto does not require"), so a new scenario cannot fall outside the
+gate unnoticed (#4883).
+Hide a handled warning comment as Resolved. Never edit a record by hand. Never post a
+record for a run that did not happen.
+
+Kill switch: `gh variable set RELEASE_AUTO --body off --repo hypeproof/hypeproof-studio`.
+
+### When the release is not automatic: ask everyone
+
+Owner decision 2026-11-16: all gates pass, release with no human; otherwise ask the whole team.
+Studio's release-auto posts an `hps-release-ask/1` comment on the release PR, once per head, when:
+- a gate failed;
+- evidence is still missing six hours after the head commit;
+- `RELEASE_AUTO` is off.
+
+The comment @mentions all eight members, so GitHub emails each one. It also requests reviews from the release
+approvers (`policy/authority.yaml`, area `studio-desktop-release`).
+
+`scripts/notify/stakeholders.py tick` (launchd `xyz.hypeproof.notify-tick`, every 15 minutes) runs
+`release_relay.py`, which adds the other channels:
+
+| When | Channel |
+|---|---|
+| ask, at once | one #team card by the existing bot mentioning every registry contact; a DM to each; email when the registry enables it; approval-inbox cards for the release approvers when `--inbox-config` / `--inbox-state` point at the controller |
+| ask, after 4 h unanswered | DM reminder to the release approvers |
+| ask, after 24 h | one #team reminder mentioning the release approvers |
+| published | one #team card mentioning everyone: "출시됨 vX" |
+
+Only a release approver's review on the PR's current head counts:
+- Approve releases through release-promote.
+- Request changes holds.
+- The first such answer wins for everyone, and the publish gate enforces it.
+- A new head voids every older answer; Studio asks again for that head.
+
+Quiet hours, 22:00 to 09:00 KST, hold every send.
+
+Email transport: `scripts/notify/transports/email_cloudflare.py` exists, but it is off until the private
+registry has an `email` block of `enabled: true`, `token`, `account_id` and `from`. Turning it on needs three things:
+- a Cloudflare API token with Email Sending permission for the account that owns `hypeproof-ai.xyz`;
+- a verified sending address on that domain;
+- on the Workers Free plan, every recipient's address verified once as an Email Routing destination. Arbitrary
+  recipients need Workers Paid.
+
+No new credential exists for it today.
+
+Phone push: the approval inbox fans one card out per release approver (hypeproof-harness#670, merged as #675).
+Delivery to the Studio inbox with iPhone push is hypeproof-service#522 and hypeproof-studio#4169. Neither had a PR
+on 2026-11-16, so those cards reach the desktop and iPhone inbox only on open or refresh, and nothing pushes. The
+inbox also decides whether a release PR is requestable (`prepare_all` returns `not_requested` with a reason). The
+relay records that reason in the ledger and never works around it.

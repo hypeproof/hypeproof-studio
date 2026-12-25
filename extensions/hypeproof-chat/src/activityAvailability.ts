@@ -2,6 +2,11 @@
 export type ActivityCause = 'auth' | 'expired' | 'ended' | 'paused' | 'exhausted' | 'forbidden' | 'not_started' | 'outage' | 'limited' | 'unknown' | 'revoked';
 /** CGP-KNOW-R-035: the local takeaway is offered only when the class itself has ended; never for outage, limit, auth or other causes. */
 export const TAKEAWAY_CAUSES: readonly ActivityCause[] = ['ended'];
+/**
+ * UX W4: the causes that name the learner's account or pass. Only these hold the composer behind the support card;
+ * an outage, a temporary limit or an unknown cause keeps the composer and lets the learner send again.
+ */
+export const ACCOUNT_OR_PASS_CAUSES: readonly ActivityCause[] = ['auth', 'expired', 'ended', 'paused', 'exhausted', 'forbidden', 'not_started', 'revoked'];
 export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom' }
 export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string }
 export function responseEvidence(status: number, body: string): FailureEvidence {
@@ -17,6 +22,8 @@ export function activityFailure(e: FailureEvidence, audience: ActivityUnavailabl
   let cause: ActivityCause | undefined;
   if (has('trial_revoked_or_reissued')) cause = 'revoked';
   else if (has('expired', 'token_expired', 'trial_expired')) cause = 'expired';
+  // The Service sends `session_window` for a class that has not begun too; only the code says which (REQ-B6).
+  else if (has('opening_not_started')) cause = 'not_started';
   else if (has('session_window', 'class_ended')) cause = 'ended';
   else if (has('cohort_paused', 'paused')) cause = 'paused';
   else if (has('budget_exhausted', 'trial_exhausted', 'trial_cost_exhausted', 'exhausted', 'open_trial_daily_cap')) cause = 'exhausted';

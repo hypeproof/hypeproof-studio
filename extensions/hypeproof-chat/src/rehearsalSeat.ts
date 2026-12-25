@@ -2,9 +2,12 @@
 // learner seat runs (the issuer key is empty), and comes back when the rehearsal ends, after a restart, or after a failed
 // return is retried. Pure: no vscode import. The host (extension.ts) supplies the secrets, folders and dialogs.
 import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers.ts";
+import { REHEARSAL_CHECKLIST_NOTE_MAX } from "./rehearsalChecklistContract.ts";
 
 export const REHEARSAL_RETURN_KEY = "chalk.rehearsal.returnIssuer";
 export const REHEARSAL_SEAT_KEY = "chalk.rehearsal.seat";
+/** #4514 — the rehearsal id of the seat whose report the Service accepted (200). Compared with the current seat's id only. */
+export const REHEARSAL_REPORT_SENT_KEY = "chalk.rehearsal.reportSent";
 export const RESUME_QUESTION = "리허설 중에 앱이 닫혔습니다. 리허설을 이어갈까요, 끝내고 강사로 돌아갈까요?";
 export const RESUME_CONTINUE = "이어가기";
 export const RESUME_RETURN = "끝내고 돌아가기";
@@ -14,7 +17,11 @@ export const ISSUER_REPLACE_BLOCKED = "리허설을 끝낸 뒤에 강사 토큰�
 export const MINT_BLOCKED = "리허설을 끝낸 뒤에 학생 토큰을 발급하세요.";
 
 export type SeatPhase = "entering" | "inside" | "returning";
+/** #4102 — one expected stuck from the Chalk plan (service checklist id + the text the learner would say). */
+export interface SeatStuck { id: string; expected_stuck: string }
 export interface SeatRecord {
+  /** The expected stucks for the rehearsal checklist. Kept with the seat (not a secret), removed when the seat ends. */
+  stucks?: SeatStuck[];
   phase: SeatPhase;
   rehearsalId: string;
   /** Epoch milliseconds when the student token expires. */
@@ -72,7 +79,7 @@ async function restoreIssuer(h: SeatHost): Promise<void> {
 }
 
 /** Start a rehearsal in this window: move the credential aside, then open the dedicated folder. */
-export async function enterRehearsal(h: SeatHost, input: { token: string; expiresAt: number; rehearsalId: string }): Promise<void> {
+export async function enterRehearsal(h: SeatHost, input: { token: string; expiresAt: number; rehearsalId: string; stucks?: unknown }): Promise<void> {
   if (!input.token || !input.rehearsalId || !Number.isFinite(input.expiresAt))
     throw new RehearsalSeatError("리허설 정보를 확인해 주세요.");
   const issuer = await h.secrets.get(ISSUER_TOKEN_KEY);
@@ -82,7 +89,8 @@ export async function enterRehearsal(h: SeatHost, input: { token: string; expire
   if (!home) throw new RehearsalSeatError("작업 폴더를 먼저 열어 주세요.");
   const folder = h.rehearsalFolderFor(input.rehearsalId);
   await h.secrets.store(REHEARSAL_RETURN_KEY, issuer);
-  await writeSeat(h, { phase: "entering", rehearsalId: input.rehearsalId, expiresAt: input.expiresAt, homeFolder: home, rehearsalFolder: folder, pendingToken: input.token });
+  const stucks = sanitizeStucks(input.stucks);
+  await writeSeat(h, { phase: "entering", rehearsalId: input.rehearsalId, expiresAt: input.expiresAt, homeFolder: home, rehearsalFolder: folder, pendingToken: input.token, stucks });
   // #4048 Dev 3차 — the issuer is removed only after the return key and the seat read back as written.
   const readBack = await h.secrets.get(REHEARSAL_RETURN_KEY);
   const seatBack = await readSeat(h);
@@ -118,6 +126,7 @@ async function resumeReturn(h: SeatHost, seat: SeatRecord): Promise<"done" | "re
     clearedBy(h, "return");
     await h.secrets.delete(REHEARSAL_RETURN_KEY);
     await h.secrets.delete(REHEARSAL_SEAT_KEY);
+    await h.secrets.delete(REHEARSAL_REPORT_SENT_KEY);
     return "done";
   } catch {
     h.notify(RETURN_FAILED);
@@ -136,6 +145,7 @@ async function finishInterrupted(h: SeatHost, seat: SeatRecord | undefined): Pro
   clearedBy(h, "finish");
   await h.secrets.delete(REHEARSAL_RETURN_KEY);
   await h.secrets.delete(REHEARSAL_SEAT_KEY);
+  await h.secrets.delete(REHEARSAL_REPORT_SENT_KEY);
   return "done";
 }
 
@@ -200,6 +210,7 @@ export async function forgetIssuer(h: SeatHost): Promise<void> {
   clearedBy(h, "forget");
   await h.secrets.delete(REHEARSAL_RETURN_KEY);
   await h.secrets.delete(REHEARSAL_SEAT_KEY);
+  await h.secrets.delete(REHEARSAL_REPORT_SENT_KEY);
 }
 
 /** A Dev seed (issuer or student token) is stored only when no rehearsal return is held (#4052 Dev check). */
@@ -207,6 +218,70 @@ export async function storeDevSeed(secrets: SeatSecrets, key: string, value: str
   if (await returnHeld(secrets)) return false;
   await secrets.store(key, value);
   return true;
+}
+
+/**
+ * #4102 — the stuck list from Chalk's entry call. Anything that is not an object with a usable id (1..64 characters) and
+ * expected text (1..2000 characters) is dropped; a missing or malformed list is empty.
+ */
+export function sanitizeStucks(raw: unknown): SeatStuck[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SeatStuck[] = [];
+  for (const x of raw) {
+    if (!x || typeof x !== "object") continue;
+    const { id, expected_stuck: text } = x as { id?: unknown; expected_stuck?: unknown };
+    if (typeof id !== "string" || id.length < 1 || id.length > 64) continue;
+    if (typeof text !== "string" || text.length < 1 || text.length > 2000) continue;
+    out.push({ id, expected_stuck: text });
+  }
+  return out;
+}
+
+/** The expected stucks of the running seat, for the panel. Empty when there is no seat. */
+export async function rehearsalChecklistFor(h: SeatHost): Promise<SeatStuck[]> {
+  const seat = await readSeat(h);
+  return seat?.stucks ?? [];
+}
+
+/**
+ * #4102 — the route band's values. Only a subscription rehearsal has a route difference (profile.rehearsal.path, set by
+ * #4103); a server-path rehearsal is the lesson's own route, so it has none. The rehearsal model is the local runner's name
+ * (null when there is none, or it is only the 'default' alias).
+ */
+export function rehearsalRouteFor(profile: { rehearsal?: { path?: string }; model_selection?: { default?: string }; minor_cohort?: boolean } | null | undefined, localModel: string | undefined): { rehearsalModel: string | null; lessonModel: string | null; minor: boolean } | undefined {
+  if (profile?.rehearsal?.path !== "subscription") return undefined;
+  return {
+    rehearsalModel: localModel && localModel !== "default" ? localModel : null,
+    lessonModel: profile.model_selection?.default ?? null,
+    minor: profile.minor_cohort === true,
+  };
+}
+
+/** #4102 — the expected stucks for the panel, only while the window is the rehearsal seat (no seat: empty). */
+export async function rehearsalStucksAt(secrets: SeatSecrets, root: string | undefined): Promise<SeatStuck[]> {
+  if (!(await rehearsalSeatActiveFor(secrets, root))) return [];
+  const seat = parseSeat(await secrets.get(REHEARSAL_SEAT_KEY));
+  return seat?.stucks ?? [];
+}
+
+/**
+ * #4102 — the checklist for the rehearsal report: only the items the person marked, only ids of the seat's stucks,
+ * verdicts fits or fix. Nothing marked means no checklist field at all (the report is then as before).
+ */
+export function checklistForReport(raw: unknown, stucks: readonly SeatStuck[]): { schema: "hps-rehearsal-checklist/1"; items: { id: string; verdict: "fits" | "fix"; note?: string }[] } | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const known = new Set(stucks.map((x) => x.id));
+  const seen = new Set<string>();
+  const items: { id: string; verdict: "fits" | "fix"; note?: string }[] = [];
+  for (const x of raw) {
+    if (!x || typeof x !== "object") continue;
+    const { id, verdict, note } = x as { id?: unknown; verdict?: unknown; note?: unknown };
+    if (typeof id !== "string" || !known.has(id) || seen.has(id)) continue;
+    if (verdict !== "fits" && verdict !== "fix") continue;
+    seen.add(id);
+    items.push(typeof note === "string" && note.length > 0 ? { id, verdict, note: note.slice(0, REHEARSAL_CHECKLIST_NOTE_MAX) } : { id, verdict });
+  }
+  return items.length > 0 ? { schema: "hps-rehearsal-checklist/1", items } : undefined;
 }
 
 /** A return is held: the instructor credential sits aside, so no new credential may take its slot. */
@@ -276,6 +351,17 @@ export async function rehearsalSeatActiveFor(secrets: SeatSecrets, root: string 
   return !!seat && sameFolder(seat.rehearsalFolder, root);
 }
 
+/**
+ * The learner rehearsal runner's seat check: a return is held, the seat record is `inside`, and this window is the
+ * rehearsal folder. It reads the return key and the seat record only. It never reads the issuer token (the instructor
+ * credential is removed while a rehearsal runs, enterRehearsal).
+ */
+export async function rehearsalInsideFor(secrets: SeatSecrets, root: string | undefined): Promise<boolean> {
+  if (!root || !(await returnHeld(secrets))) return false;
+  const seat = parseSeat(await secrets.get(REHEARSAL_SEAT_KEY));
+  return !!seat && seat.phase === "inside" && sameFolder(seat.rehearsalFolder, root);
+}
+
 /** Asks one question with two buttons; resolves to the label the person chose, or undefined when dismissed. */
 export type LeaveAsk = (message: string, buttons: readonly string[]) => Promise<string | undefined>;
 
@@ -293,6 +379,19 @@ export async function leaveAfterReport(h: SeatHost, ask: LeaveAsk): Promise<"non
   const choice = await ask(LEAVE_AFTER_TEXT, LEAVE_AFTER_BUTTONS);
   if (choice !== "돌아가기") return "stayed";
   return endRehearsal(h) as Promise<"reloading" | "done" | "failed">;
+}
+
+/** #4514 — called only after the report route answered 200 for this window's seat. A refused or failed report writes nothing. */
+export async function recordReportSent(h: SeatHost): Promise<void> {
+  const seat = await readSeat(h);
+  if (seat?.rehearsalId) await h.secrets.store(REHEARSAL_REPORT_SENT_KEY, seat.rehearsalId);
+}
+
+/** #4514 — the band button and the palette item share this. The after-report question only when this seat's report was sent. */
+export async function leaveFromBand(h: SeatHost, ask: LeaveAsk): Promise<"none" | "stayed" | "reloading" | "done" | "failed"> {
+  const seat = await readSeat(h);
+  const sent = !!seat?.rehearsalId && (await h.secrets.get(REHEARSAL_REPORT_SENT_KEY)) === seat.rehearsalId;
+  return sent ? leaveAfterReport(h, ask) : leaveWithoutReport(h, ask);
 }
 
 /** Is a credential held for a return (the seat is running or was interrupted)? Used by the chalk side. */

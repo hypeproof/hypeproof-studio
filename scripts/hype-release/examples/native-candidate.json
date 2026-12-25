@@ -7,6 +7,7 @@
   "environment": "apple-native-preview",
   "platform": "ios",
   "ref": "main",
+  "distributionAudience": "internal",
   "changes": [{"before": "Replace with the observed previous behavior", "after": "Replace with the exact candidate behavior"}],
   "rollback": "Retain the previous TestFlight build; a replacement upload requires a distinct verified candidate."
 }

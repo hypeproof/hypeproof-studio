@@ -1,5 +1,6 @@
 import SwiftUI
 import Security
+import CryptoKit
 import AuthenticationServices
 
 private enum AccountKeychain {
@@ -69,7 +70,13 @@ private struct SharedCacheFile: Codable {
     var entries: [String: ConversationCache] = [:]
 }
 
-@MainActor final class SharedConversationModel: ObservableObject {
+@MainActor final class SharedConversationScreenModel: ObservableObject {
+    private let intakePresentations = TeamIntakePresentations()
+    private let deliveryControllers = TeamDeliveryControllers()
+    private let outcomeControllers = TeamOutcomeControllers()
+    private let githubObservationControllers = TeamGitHubObservationControllers()
+    private let relationControllers = TeamRelationControllers()
+    private let textRevisionControllers = TeamTextRevisionControllers()
     static let personalID = "personal-reflection"
     @Published private(set) var opening = "요즘 어떤 일에 시간을 많이 쓰세요?"
     @Published private(set) var openingHint = "일, 공부, 돌봄, 쉬는 시간까지 어떤 이야기든 좋아요."
@@ -96,11 +103,16 @@ private struct SharedCacheFile: Codable {
     @Published private(set) var accountStorageReady = false
 #if DEBUG
     @Published private(set) var accountStorageVerified = false
+    @Published private(set) var contextErrorRefreshes = 0
 #endif
     @Published var selected: String?
     @Published var error: String?
+    // Local form validation is independent of successful background reads.
+    private let contextFeedback = ConversationContextFeedback()
     @Published var notice = ""
     @Published private var editing: [String: [String: [String: String]]] = [:]
+    var visibleAccountID: String? { signedIn ? account?.accountID : nil }
+    var feedbackScope: String { signedIn ? "account-" + (account?.accountID ?? "unavailable") : "guest" }
     private var account: StoredAccount?
     private let tokenFlight = AccountTokenRefreshFlight()
     private lazy var teamService: ConversationService = {
@@ -110,7 +122,11 @@ private struct SharedCacheFile: Codable {
         return service
 #endif
     }()
-    lazy var experience: ProductExperiencePresentation = {
+    // The presentations below are built by methods, not by `lazy var x = { ... }()`.
+    // Async closures made inside a lazy initializer ran on the cooperative pool, and
+    // their `await` on main-actor code did not hop to the main actor (#4432).
+    lazy var experience: ProductExperiencePresentation = makeExperience()
+    private func makeExperience() -> ProductExperiencePresentation {
         let presentation = ProductExperiencePresentation()
         presentation.controller = ProductExperienceController(identity: { [weak self] in
             guard let self, self.signedIn, !self.loggingOut, let account = self.account else { return nil }
@@ -133,8 +149,25 @@ private struct SharedCacheFile: Codable {
             try JSONEncoder().encode(queue).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }, changed: { [weak self, weak presentation] in presentation?.state = $0; self?.questions.controller?.startAvailabilityChanged() })
         return presentation
-    }()
-    lazy var push: AccountPushPresentation = {
+    }
+    lazy var tendencies: TendenciesPresentation = makeTendencies()
+    private func makeTendencies() -> TendenciesPresentation {
+        let presentation = TendenciesPresentation()
+        func credential(_ self: SharedConversationScreenModel) async throws -> String {
+            guard let binding = try await self.approvalIdentity() else { throw CancellationError() }
+            return try await self.approvalToken(binding)
+        }
+        presentation.controller = TendenciesController(load: { [weak self] in
+            guard let self else { throw CancellationError() }; return try await self.teamService.tendencies(token: try await credential(self))
+        }, update: { [weak self] patch in
+            guard let self else { throw CancellationError() }; try await self.teamService.updateTendencies(patch, token: try await credential(self))
+        }, erase: { [weak self] in
+            guard let self else { throw CancellationError() }; try await self.teamService.deleteTendencies(token: try await credential(self))
+        }, changed: { [weak presentation] in presentation?.state = $0 })
+        return presentation
+    }
+    lazy var push: AccountPushPresentation = makePush()
+    private func makePush() -> AccountPushPresentation {
         let presentation = AccountPushPresentation()
         presentation.controller = AccountPushController(identity: { [weak self] in
             guard let self, self.signedIn, !self.loggingOut, let account = self.account else { return nil }
@@ -144,9 +177,61 @@ private struct SharedCacheFile: Codable {
         }, call: { [weak self] binding, method, id, body in
             guard let self else { throw CancellationError() }; let token = try await self.approvalToken(binding)
             try await self.service.accountPush(id, method: method, body: body, token: token)
-        }, changed: { [weak presentation] in presentation?.state = $0 })
+        }, changed: { [weak presentation] in presentation?.state = $0 }, teamCapabilities: { [weak self] binding in
+            guard let self else { throw CancellationError() }
+            let attempt = await self.epoch
+            do {
+                let access = try await self.teamService.teamRequestAccess(token: self.approvalToken(binding)); try access.validate(account: binding.accountID)
+                return access.products.isEmpty ? [] : try TeamPushCapabilities.supported(access.supported_push_capabilities)
+            } catch SyncFailure.http(let status, let code) {
+                if status == 404 || (status == 403 && code == "team_product_denied") { return [] }
+                if status == 401 { await self.teamPushDiscoveryDenied(binding, attempt: attempt, status: status, code: code) }
+                throw SyncFailure.http(status, code)
+            }
+        }, registerTeam: { [weak self] binding, id, body, capabilities in
+            guard let self else { throw CancellationError() }
+            try await self.teamService.accountPush(id, method: "PUT", body: body, token: self.approvalToken(binding), capabilities: capabilities)
+        }, openTeam: { [weak self] binding, id, reference in
+            guard let self else { throw CancellationError() }
+            return try await self.teamService.openedTeamPush(installation: id, reference: reference, token: self.approvalToken(binding))
+        })
         return presentation
-    }()
+    }
+    private func teamPushDiscoveryDenied(_ binding: MemberApprovalIdentity, attempt: UUID, status: Int, code: String) {
+        guard epoch == attempt, account?.accountID == binding.accountID, account?.tokens.session_id == binding.sessionID else { return }
+        failure(SyncFailure.http(status, code))
+    }
+    private func commentSchemas(product: String) async throws -> [String] {
+        let attempt = epoch
+        guard let binding = try await approvalIdentity() else { throw CancellationError() }
+        let access = try await teamService.teamRequestAccess(token: approvalToken(binding)); try access.validate(account: binding.accountID)
+        guard epoch == attempt, try await approvalIdentity() == binding, access.products.contains(product) else { throw CancellationError() }
+        return try TeamCommentSupport.schemas(access.supported_comment_schemas)
+    }
+    private func sendTeamComment(_ draft: TeamCommentDraft) async throws -> String {
+        let attempt = epoch
+        guard let binding = try await approvalIdentity(), epoch == attempt, binding.accountID == draft.accountID else { throw CancellationError() }
+        try draft.validate(account: binding.accountID, request: draft.requestID)
+        let receipt = try await teamService.teamRequestComment(draft, token: approvalToken(binding))
+        guard epoch == attempt, try await approvalIdentity() == binding else { throw CancellationError() }
+        return receipt
+    }
+    func authorizedTeamPushRequest(_ destination: TeamPushDestination) async -> String? {
+        let attempt = epoch
+        var captured: MemberApprovalIdentity?
+        do {
+            guard let binding = try await approvalIdentity(), epoch == attempt else { return nil }
+            captured = binding
+            let detail = try await teamService.teamRequestDetail(id: destination.requestID, token: approvalToken(binding)); try detail.validate(id: destination.requestID)
+            guard try await approvalIdentity() == binding, epoch == attempt else { return nil }
+            return destination.requestID
+        } catch {
+            if let captured, epoch == attempt, signedIn, !loggingOut, account?.accountID == captured.accountID, account?.tokens.session_id == captured.sessionID {
+                push.controller?.unavailable("이 요청을 열 수 없어요. 팀 알림함에서 권한과 최신 상태를 확인해 주세요.")
+            }
+            return nil
+        }
+    }
     private func loadPushPreference() throws -> AccountPushPreference {
         let file = directory.appendingPathComponent("push-device-v1.json")
         guard FileManager.default.fileExists(atPath: file.path) else { let value = AccountPushPreference(); try savePushPreference(value); return value }
@@ -158,8 +243,484 @@ private struct SharedCacheFile: Codable {
         var folder = directory; var flags = URLResourceValues(); flags.isExcludedFromBackup = true; try folder.setResourceValues(flags)
         try JSONEncoder().encode(value).write(to: directory.appendingPathComponent("push-device-v1.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
+    lazy var teamInbox: TeamInboxPresentation = makeTeamInbox()
+    private func makeTeamInbox() -> TeamInboxPresentation {
+        let presentation = TeamInboxPresentation()
+        presentation.controller = TeamInboxController(identity: { [weak self] in try await self?.approvalIdentity() }, access: { [weak self] account in
+            guard let self else { throw CancellationError() }; return try await self.teamService.teamRequestAccess(token: self.approvalToken(account))
+        }, subscriptions: { [weak self] account in
+            guard let self else { throw CancellationError() }; return try await self.teamService.teamSubscriptions(token: self.approvalToken(account))
+        }, inbox: { [weak self] account, after in
+            guard let self else { throw CancellationError() }; return try await self.teamService.teamInbox(after: after, token: self.approvalToken(account))
+        }, mutate: { [weak self] account, mutation in
+            guard let self else { throw CancellationError() }; return try await self.teamService.setTeamSubscription(mutation, token: self.approvalToken(account))
+        }, detail: { [weak self] account, request in
+            guard let self else { throw CancellationError() }; return try await self.teamService.teamRequestDetail(id: request, token: self.approvalToken(account))
+        }, read: { [weak self] account, sequence in
+            guard let self else { throw CancellationError() }; return try await self.teamService.readTeamNotification(sequence: sequence, token: self.approvalToken(account))
+        }, load: { [weak self] account in
+            guard let self else { throw CancellationError() }; return try self.readTeamDraft(TeamSubscriptionMutation.self, account: account, name: "subscription.json")
+        }, save: { [weak self] mutation in
+            guard let self, self.signedIn, !self.loggingOut, self.account?.accountID == mutation.accountID else { throw CancellationError() }
+            try mutation.validate(account: mutation.accountID); try self.writeTeamDraft(mutation, account: mutation.accountID, name: "subscription.json")
+        }, changed: { [weak presentation] in presentation?.state = $0 })
+        return presentation
+    }
+    lazy var teamRequests: TeamRequestPresentation = makeTeamRequests()
+    private func makeTeamRequests() -> TeamRequestPresentation {
+        let presentation = TeamRequestPresentation()
+        presentation.inbox = teamInbox
+        presentation.controller = TeamRequestController(identity: { [weak self] in try await self?.approvalIdentity() }, access: { [weak self] identity in
+            guard let self else { throw CancellationError() }
+            return try await self.teamService.teamRequestAccess(token: self.approvalToken(identity))
+        }, list: { [weak self] identity, product, before in
+            guard let self else { throw CancellationError() }
+            return try await self.teamService.teamRequestList(product: product, before: before, token: self.approvalToken(identity))
+        }, send: { [weak self] identity, draft in
+            guard let self else { throw CancellationError() }
+            return try await self.teamService.sendTeamRequest(draft, token: self.approvalToken(identity))
+        }, recover: { [weak self] identity, draft in
+            guard let self else { throw CancellationError() }
+            return try await self.teamService.recoverTeamRequest(draft, token: self.approvalToken(identity))
+        }, load: { [weak self] account in
+            guard let self else { throw CancellationError() }
+            let stored = try self.readTeamDraft(TeamRequestDraft.self, account: account, name: "request.json")
+#if DEBUG
+            // Synthetic journey only: an already-acknowledged request (#4432).
+            if stored == nil, let seeded = TeamEntryFixture.seededRequest(account: account) { return seeded }
+#endif
+            return stored
+        }, save: { [weak self] draft in
+            guard let self else { throw CancellationError() }
+            try draft.validate(account: draft.accountID); try self.writeTeamDraft(draft, account: draft.accountID, name: "request.json")
+        }, changed: { [weak presentation] in teamOffMainCheck("TeamRequestPresentation.state"); presentation?.state = $0 })
+#if DEBUG
+        presentation.controller?.observe = { teamRenderCount($0) }  // #4432 F24: open() marks in the request trace
+#endif
+        presentation.detail = { [weak self] id, after in
+            guard let self, let binding = try await self.approvalIdentity() else { throw CancellationError() }
+            let result = try await self.teamService.teamRequestDetail(id: id, after: after, token: self.approvalToken(binding))
+            guard try await self.approvalIdentity() == binding else { throw CancellationError() }
+            try result.validate(id: id)
+            await self.teamRequests.controller?.observeHidden(result.request, account: binding)
+            return result
+        }
+        presentation.commentSchemas = { [weak self] product in
+            guard let self else { throw CancellationError() }; return try await self.commentSchemas(product: product)
+        }
+        presentation.comment = { [weak self] draft in
+            guard let self else { throw CancellationError() }; return try await self.sendTeamComment(draft)
+        }
+        presentation.loadComment = { [weak self] request in
+            guard let self, self.signedIn, !self.loggingOut, let account = self.account?.accountID, TeamRequestRecord.validID(request) else { throw CancellationError() }
+            let draft = try self.readTeamDraft(TeamCommentDraft.self, account: account, name: request + ".json") ?? TeamCommentDraft(accountID: account, requestID: request)
+            try draft.validate(account: account, request: request); return draft
+        }
+        presentation.saveComment = { [weak self] draft in
+            guard let self, self.signedIn, !self.loggingOut, self.account?.accountID == draft.accountID else { throw CancellationError() }
+            try draft.validate(account: draft.accountID, request: draft.requestID)
+            try self.writeTeamDraft(draft, account: draft.accountID, name: draft.requestID + ".json")
+        }
+        presentation.makeOutcome = { [weak self] request in
+            let outcome = TeamOutcomePresentation()
+            let controller = TeamOutcomeController(requestID: request, identity: { [weak self] in try await self?.approvalIdentity() }, fetch: { [weak self] binding, after in
+                guard let self else { throw CancellationError() }; return try await self.teamService.teamOutcomes(id: request, after: after, token: self.approvalToken(binding))
+            }, deliveries: { [weak self] binding in
+                guard let self else { throw CancellationError() }; return try await self.teamService.teamDeliveries(id: request, token: self.approvalToken(binding))
+            }, send: { [weak self] binding, draft in
+                guard let self else { throw CancellationError() }; return try await self.teamService.reportTeamOutcome(draft, token: self.approvalToken(binding))
+            }, load: { [weak self] account in
+                guard let self else { throw CancellationError() }; return try self.readTeamDraft(TeamOutcomeDraft.self, account: account, name: request + "-outcome.json")
+            }, save: { [weak self] draft in
+                guard let self, self.signedIn, !self.loggingOut, self.account?.accountID == draft.accountID else { throw CancellationError() }
+                try draft.validate(account: draft.accountID, request: request); try self.writeTeamDraft(draft, account: draft.accountID, name: request + "-outcome.json")
+            }, changed: { [weak outcome] in outcome?.state = $0 })
+            outcome.controller = controller; self?.outcomeControllers.register(controller); return outcome
+        }
+        presentation.makeDelivery = { [weak self] request in
+            let delivery = TeamDeliveryPresentation()
+            let controller = TeamDeliveryController(requestID: request, identity: { [weak self] in try await self?.approvalIdentity() }, fetch: { [weak self] binding, after in
+                guard let self else { throw CancellationError() }
+                return try await self.teamService.teamDeliveries(id: request, after: after, token: self.approvalToken(binding))
+            }, changed: { [weak delivery] in delivery?.state = $0 })
+            delivery.controller = controller; self?.deliveryControllers.register(controller)
+            return delivery
+        }
+        presentation.makeIntake = { [weak self] request, product in self?.makeTeamIntake(request: request, product: product) ?? TeamIntakePresentation() }
+        presentation.makeTextHistory = { [weak self] request, target, product in
+            let text = TeamTextRevisionPresentation()
+            let controller = TeamTextRevisionController(requestID: request, targetID: target, identity: { [weak self] in try await self?.approvalIdentity() }, discover: { [weak self] binding in
+                guard let self else { throw CancellationError() }
+                let access = try await self.teamService.teamRequestAccess(token: self.approvalToken(binding)); try access.validate(account: binding.accountID)
+                guard access.products.contains(product) else { throw SyncFailure.http(403, "team_product_denied") }
+                return access.supported_text_revision_schemas ?? []
+            }, fetch: { [weak self] binding, after in
+                guard let self else { throw CancellationError() }; return try await self.teamService.teamTextHistory(id: request, target: target, after: after, token: self.approvalToken(binding))
+            }, send: { [weak self] binding, draft in
+                guard let self else { throw CancellationError() }; return try await self.teamService.reviseTeamText(draft, token: self.approvalToken(binding))
+            }, load: { [weak self] account in
+                guard let self else { throw CancellationError() }; return try self.readTeamDraft(TeamTextRevisionDraft.self, account: account, name: target + "-text.json")
+            }, save: { [weak self] draft in
+                guard let self, self.signedIn, !self.loggingOut, self.account?.accountID == draft.accountID else { throw CancellationError() }
+                try draft.validate(account: draft.accountID, request: request, target: target); try self.writeTeamDraft(draft, account: draft.accountID, name: target + "-text.json")
+            }, changed: { [weak text] in text?.state = $0 })
+            text.controller = controller; self?.textRevisionControllers.register(controller); return text
+        }
+        presentation.makeRelations = { [weak self] request, product in
+            let related = TeamRelationPresentation()
+            let controller = TeamRelationController(requestID: request, product: product, identity: { [weak self] in try await self?.approvalIdentity() }, fetch: { [weak self] binding, target, after in
+                guard let self else { throw CancellationError() }; return try await self.teamService.teamRelations(id: request, target: target, after: after, token: self.approvalToken(binding))
+            }, targets: { [weak self] binding, before in
+                guard let self else { throw CancellationError() }; return try await self.teamService.teamRequestList(product: product, before: before, token: self.approvalToken(binding))
+            }, send: { [weak self] binding, draft in
+                guard let self else { throw CancellationError() }; return try await self.teamService.changeTeamRelation(draft, token: self.approvalToken(binding))
+            }, load: { [weak self] account in
+                guard let self else { throw CancellationError() }; return try self.readTeamDraft(TeamRelationDraft.self, account: account, name: request + "-related.json")
+            }, save: { [weak self] draft in
+                guard let self, self.signedIn, !self.loggingOut, self.account?.accountID == draft.accountID else { throw CancellationError() }
+                try draft.validate(account: draft.accountID, request: request, product: product); try self.writeTeamDraft(draft, account: draft.accountID, name: request + "-related.json")
+            }, changed: { [weak related] in related?.state = $0 })
+            related.controller = controller; self?.relationControllers.register(controller); return related
+        }
+        presentation.makeGitHub = { [weak self] request in
+            let github = TeamGitHubPresentation()
+            github.makeObservations = { [weak self] in
+                let observation = TeamGitHubObservationPresentation()
+                let controller = TeamGitHubObservationController(requestID: request, identity: { [weak self] in try await self?.approvalIdentity() }, fetch: { [weak self] binding, after in
+                    guard let self else { throw CancellationError() }
+                    return try await self.teamService.teamGitHubObservations(id: request, after: after, token: self.approvalToken(binding))
+                }, changed: { [weak observation] in observation?.state = $0 })
+                observation.controller = controller; self?.githubObservationControllers.register(controller)
+                return observation
+            }
+            github.controller = TeamGitHubController(requestID: request, identity: { [weak self] in try await self?.approvalIdentity() }, fetch: { [weak self] binding, after in
+                guard let self else { throw CancellationError() }
+                return try await self.teamService.teamGitHub(id: request, after: after, token: self.approvalToken(binding))
+            }, send: { [weak self] binding, draft in
+                guard let self else { throw CancellationError() }
+                return try await self.teamService.associateTeamGitHub(draft, token: self.approvalToken(binding))
+            }, load: { [weak self] account in
+                guard let self else { throw CancellationError() }
+                return try self.readTeamDraft(TeamGitHubDraft.self, account: account, name: request + "-github.json")
+            }, save: { [weak self] draft in
+                guard let self, self.signedIn, !self.loggingOut, self.account?.accountID == draft.accountID else { throw CancellationError() }
+                try draft.validate(account: draft.accountID, request: request)
+                try self.writeTeamDraft(draft, account: draft.accountID, name: request + "-github.json")
+            }, changed: { [weak github] in github?.state = $0 })
+            return github
+        }
+        presentation.makeWorkflow = { [weak self] request, product in
+            let workflow = TeamWorkflowPresentation()
+            workflow.controller = TeamWorkflowController(requestID: request, product: product, identity: { [weak self] in try await self?.approvalIdentity() }, fetch: { [weak self] binding, after in
+                guard let self else { throw CancellationError() }
+                return try await self.teamService.teamWorkflow(id: request, after: after, token: self.approvalToken(binding))
+            }, members: { [weak self] binding in
+                guard let self else { throw CancellationError() }
+                return try await self.teamService.teamAssignmentMembers(product: product, account: binding.accountID, token: self.approvalToken(binding))
+            }, targets: { [weak self] binding, before in
+                guard let self else { throw CancellationError() }
+                return try await self.teamService.teamRequestList(product: product, before: before, token: self.approvalToken(binding))
+            }, send: { [weak self] binding, draft in
+                guard let self else { throw CancellationError() }
+                return try await self.teamService.changeTeamWorkflow(draft, token: self.approvalToken(binding))
+            }, load: { [weak self] account in
+                guard let self else { throw CancellationError() }
+                return try self.readTeamDraft(TeamWorkflowDraft.self, account: account, name: request + "-workflow.json")
+            }, save: { [weak self] draft in
+                guard let self, self.signedIn, !self.loggingOut, self.account?.accountID == draft.accountID else { throw CancellationError() }
+                try draft.validate(account: draft.accountID, request: request)
+                try self.writeTeamDraft(draft, account: draft.accountID, name: request + "-workflow.json")
+            }, changed: { [weak workflow] in workflow?.state = $0 })
+            return workflow
+        }
+        return presentation
+    }
+    private func teamDraftFile(account: String, name: String) throws -> URL {
+        let key = try approvalDirectory(account).lastPathComponent
+        return directory.appendingPathComponent("team-requests", isDirectory: true).appendingPathComponent(key, isDirectory: true).appendingPathComponent(name)
+    }
+    private func clearIntakeCredentials(accountID: String) throws {
+        try IntakeKeychain(studioAccountID: accountID, origin: teamService.serviceOrigin).removeAllForStudioAccount()
+    }
+    private func invalidateIntake() {
+        intakePresentations.invalidate()
+        if let id = account?.accountID {
+            do { try clearIntakeCredentials(accountID: id) }
+            catch { self.error = "Lab 연결 정보를 지우지 못했어요. 다시 로그인하기 전에 저장소를 확인해 주세요." }
+        }
+    }
+    private func makeTeamIntake(request: String, product: String) -> TeamIntakePresentation {
+        let presentation = TeamIntakePresentation()
+        presentation.configure = { [weak self, weak presentation] in
+            guard let self, let presentation, let initial = try await self.approvalIdentity() else { throw IntakeFailure.identityChanged }
+            let access = try await self.teamService.teamRequestAccess(token: self.approvalToken(initial)); try access.validate(account: initial.accountID)
+            guard access.products.contains(product), try await self.approvalIdentity() == initial else { throw IntakeFailure.identityChanged }
+            let page = try await self.teamService.teamGitHub(id: request, after: nil, token: self.approvalToken(initial))
+            guard try await self.approvalIdentity() == initial else { throw IntakeFailure.identityChanged }
+            presentation.repository = page.configured_repository; presentation.canAssociate = page.can_manage
+            if presentation.controller != nil { return }
+            let origin = self.teamService.serviceOrigin
+            let vault = try IntakeKeychain(studioAccountID: initial.accountID, origin: origin)
+            let wire = try IntakeURLSessionTransport(origin: origin)
+            let transport: IntakeTransport = { url, headers, body in
+#if DEBUG
+                if TeamIntakeFixture.enabled { return try await TeamIntakeFixture.send(url, headers: headers, body: body) }
+#endif
+                return try await wire.send(url, headers: headers, body: body)
+            }
+            let current: () -> Bool = { [weak self] in self?.signedIn == true && self?.loggingOut == false && self?.account?.accountID == initial.accountID && self?.account?.tokens.session_id == initial.sessionID }
+            let selectionName = request + "-intake-selection.json"
+            let name: (IntakePrincipal, String) -> String = { principal, suffix in
+                let scope = principal.id + "|" + principal.endpoint
+                let hash = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+                return request + "-intake-" + hash + suffix
+            }
+            presentation.clearSecret = { try vault.removeAllForStudioAccount() }
+            presentation.device = try IntakeDeviceAuth(origin: origin, studioIdentity: { current() ? initial.accountID + ":" + initial.sessionID : nil }, transport: transport, saveSecret: { [weak self, weak presentation] principal, token in
+                guard current(), let self else { throw IntakeFailure.identityChanged }
+                try vault.save(principal: principal, token: token)
+                do { try self.writeTeamDraft(TeamIntakeSelection(principalID: principal.id), account: initial.accountID, name: selectionName) }
+                catch { try? vault.remove(principalID: principal.id); throw error }
+                presentation?.principal = principal
+            }, clearSecret: { [weak presentation] in
+#if DEBUG
+                if TeamIntakeFixture.enabled, ProcessInfo.processInfo.environment["HP_TEAM_INTAKE_DISCONNECT_FAIL"] == "1", presentation?.principal != nil { throw IntakeFailure.storage }
+#endif
+                try vault.removeAllForStudioAccount()
+            }, changed: { [weak presentation] in presentation?.auth = $0 })
+            presentation.restore = { [weak self, weak presentation] in
+                guard current(), let self, let presentation else { throw IntakeFailure.identityChanged }
+                presentation.principal = nil
+                if let selected = try self.readTeamDraft(TeamIntakeSelection.self, account: initial.accountID, name: selectionName), let id = selected.principalID, let credential = try vault.read(principalID: id) {
+                    presentation.principal = credential.principal
+                    presentation.summary = try self.readTeamDraft(IntakeProposal.self, account: initial.accountID, name: name(credential.principal, "-summary.json")) ?? IntakeProposal()
+                }
+            }
+            presentation.persistSummary = { [weak self, weak presentation] summary in
+                guard current(), let self, let principal = presentation?.principal else { throw IntakeFailure.identityChanged }
+#if DEBUG
+                if TeamIntakeFixture.enabled, ProcessInfo.processInfo.environment["HP_TEAM_DRAFT_SAVE_FAILURE"] == "intake", summary.title.contains("Unstored") { throw CocoaError(.fileWriteOutOfSpace) }
+#endif
+                guard try JSONEncoder().encode(summary).count <= 65_536 else { throw IntakeFailure.storage }
+                try self.writeTeamDraft(summary, account: initial.accountID, name: name(principal, "-summary.json"))
+            }
+            let client = try IntakeClient(origin: origin, token: { [weak presentation] in
+                guard current(), let principal = presentation?.principal else { return nil }
+                return try? vault.read(principalID: principal.id)?.bearer()
+            }, transport: transport)
+            presentation.client = client
+            presentation.controller = IntakeProposalController(context: { [weak self, weak presentation] in
+                guard let self, let principal = presentation?.principal, principal.expiresAt > Date(), let binding = try await self.approvalIdentity(), binding == initial else { return nil }
+                let access = try await self.teamService.teamRequestAccess(token: self.approvalToken(binding)); try access.validate(account: binding.accountID)
+                guard access.products.contains(product) else { throw IntakeFailure.routing }
+                let detail = try await self.teamService.teamRequestDetail(id: request, after: nil, token: self.approvalToken(binding))
+                let history = try await self.teamService.teamTextHistory(id: request, target: request, after: nil, token: self.approvalToken(binding))
+                guard current(), try await self.approvalIdentity() == binding, detail.request.product == product, detail.retention?.hidden != true else { throw IntakeFailure.identityChanged }
+                return IntakeBinding(studioAccountID: binding.accountID, studioSessionEpoch: binding.sessionID, principal: principal, requestID: request, sourceRevision: detail.request.revision, sourceTextRevision: history.current.revision)
+            }, route: { [weak self, weak presentation] binding in
+                guard current(), let self, presentation?.principal?.id == binding.intakePrincipalID else { throw IntakeFailure.identityChanged }
+                let page = try await self.teamService.teamGitHub(id: request, after: nil, token: self.approvalToken(initial))
+                let policy = try await client.call("get_intake_policy")
+                guard current(), let values = policy["policy"]?["repositories"]?.array, let revision = policy["policy"]?["revision"]?.string else { throw IntakeFailure.invalidResponse }
+                let repos = values.compactMap { $0.string }; guard repos.count == values.count else { throw IntakeFailure.invalidResponse }
+                presentation?.repository = page.configured_repository; presentation?.canAssociate = page.can_manage; presentation?.policyRevision = revision
+                return IntakeRoute(configuredRepository: page.configured_repository, repositories: repos, policyRevision: revision)
+            }, call: { tool, arguments in try await client.call(tool, arguments: arguments) }, load: { [weak self] binding in
+                guard current(), let self else { throw IntakeFailure.identityChanged }
+                let principal = IntakePrincipal(id: binding.intakePrincipalID, endpoint: binding.endpoint, expiresAt: Date())
+                return try self.readTeamDraft(IntakeOperation.self, account: binding.studioAccountID, name: name(principal, "-operation.json"), maxBytes: 262144)
+            }, save: { [weak self] operation in
+                guard current(), let self, operation.binding.studioAccountID == initial.accountID else { throw IntakeFailure.identityChanged }
+                let principal = IntakePrincipal(id: operation.binding.intakePrincipalID, endpoint: operation.binding.endpoint, expiresAt: Date())
+                guard try JSONEncoder().encode(operation).count <= 262144 else { throw IntakeFailure.storage }
+                try self.writeTeamDraft(operation, account: initial.accountID, name: name(principal, "-operation.json"))
+            }, changed: { [weak presentation] in presentation?.state = $0 })
+            presentation.github = self.teamRequests.makeGitHub(request)
+        }
+        intakePresentations.register(presentation); return presentation
+    }
+    private func readTeamDraft<T: Decodable>(_ type: T.Type, account: String, name: String, maxBytes: Int = 65_536) throws -> T? {
+        let file = try teamDraftFile(account: account, name: name)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let data = try Data(contentsOf: file); guard data.count <= maxBytes else { throw SyncFailure.invalidResponse }
+        return try JSONDecoder().decode(type, from: data)
+    }
+    private func writeTeamDraft<T: Encodable>(_ value: T, account: String, name: String) throws {
+#if DEBUG
+        if NativeJourneyFixture.enabled && ProcessInfo.processInfo.environment["HP_TEAM_DRAFT_SAVE_FAILURE"] == "text", name.hasSuffix("-text.json"), let draft = value as? TeamTextRevisionDraft, draft.body.contains("Unstored") { throw CocoaError(.fileWriteOutOfSpace) }
+        if NativeJourneyFixture.enabled && ProcessInfo.processInfo.environment["HP_TEAM_DRAFT_SAVE_FAILURE"] == "related", name.hasSuffix("-related.json"), let draft = value as? TeamRelationDraft, !draft.reason.isEmpty { throw CocoaError(.fileWriteOutOfSpace) }
+        if NativeJourneyFixture.enabled && ProcessInfo.processInfo.environment["HP_TEAM_DRAFT_SAVE_FAILURE"] == "outcome", name.hasSuffix("-outcome.json"), let draft = value as? TeamOutcomeDraft, !draft.result.isEmpty { throw CocoaError(.fileWriteOutOfSpace) }
+        if NativeJourneyFixture.enabled && ProcessInfo.processInfo.environment["HP_TEAM_DRAFT_SAVE_FAILURE"] == "github", name.hasSuffix("-github.json"), let draft = value as? TeamGitHubDraft, !draft.reason.isEmpty { throw CocoaError(.fileWriteOutOfSpace) }
+        if NativeJourneyFixture.enabled && ProcessInfo.processInfo.environment["HP_TEAM_DRAFT_SAVE_FAILURE"] == "comment" && name.hasPrefix("trq_") { throw CocoaError(.fileWriteOutOfSpace) }
+#endif
+        let file = try teamDraftFile(account: account, name: name)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var folder = file.deletingLastPathComponent(); var flags = URLResourceValues(); flags.isExcludedFromBackup = true; try folder.setResourceValues(flags)
+        try JSONEncoder().encode(value).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
     private var observedReflectionID: String?
-    lazy var questions: AccountQuestionPresentation = {
+    lazy var memory: PersonMemoryPresentation = makeMemory()
+    private func makeMemory() -> PersonMemoryPresentation {
+        let presentation = PersonMemoryPresentation()
+        presentation.controller = PersonMemoryController(identity: { [weak self] in try await self?.approvalIdentity() }, load: { [weak self] binding in
+            guard let self else { throw CancellationError() }
+            return try await self.teamService.personMemory(token: self.approvalToken(binding))
+        }, deleteItem: { [weak self] binding, id in
+            guard let self else { throw CancellationError() }
+            try await self.teamService.deletePersonMemoryItem(id, token: self.approvalToken(binding))
+        }, deleteAll: { [weak self] binding in
+            guard let self else { throw CancellationError() }
+            try await self.teamService.deleteAllPersonMemory(token: self.approvalToken(binding))
+        }, setEnabled: { [weak self] binding, enabled in
+            guard let self else { throw CancellationError() }
+            try await self.teamService.setPersonMemoryEnabled(enabled, token: self.approvalToken(binding))
+        }, changed: { [weak presentation] in presentation?.state = $0 })
+        return presentation
+    }
+    // Studio's own question cards, drawn inline. Saving, retry, relaunch recovery, conversation
+    // attribution, the 200-answer cap and the account-deletion rule live in StudioCore.
+    @Published private(set) var questionView = QuestionAnswerSaver.View()
+    @Published private(set) var questionDeletionFailed = false
+    private var questionSaver: QuestionAnswerSaver?
+    private var questionGeneration = UUID()
+    private var questionReading = false
+    var inlineQuestion: AccountQuestion? { questionView.draft?.card }
+    var visibleInlineQuestion: AccountQuestion? { questionSaver?.draft(in: selected)?.card }
+    var questionConversation: String? { questionView.draft?.conversation }
+    var questionWords: String { questionView.draft?.words ?? "" }
+    var questionChoice: String? { questionView.draft?.choice }
+    var questionSaving: Bool { questionView.saving }
+    var questionFailed: Bool { questionView.error != nil }
+    var questionAnswers: [QuestionAnswerRecord] { questionView.answers }
+    private var questionDeletionMarker: URL { directory.appendingPathComponent("question-deletion.json") }
+    private func questionAnswersFile(_ account: String) throws -> URL {
+        let key = try approvalDirectory(account).lastPathComponent
+        return directory.appendingPathComponent("question-answers", isDirectory: true).appendingPathComponent(key + ".json")
+    }
+    private func resetQuestions() {
+        questionGeneration = UUID(); questionSaver = nil; questionView = QuestionAnswerSaver.View(); questionReading = false
+    }
+    private func loadQuestionFile(_ accountID: String) {
+        guard let file = try? questionAnswersFile(accountID) else { return }
+        let generation = questionGeneration
+        let saver = QuestionAnswerSaver(accountID: accountID, read: {
+            try FileManager.default.fileExists(atPath: file.path) ? Data(contentsOf: file) : nil
+        }, write: { data, _ in
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                    attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+            var folder = file.deletingLastPathComponent(); var flags = URLResourceValues(); flags.isExcludedFromBackup = true
+            try folder.setResourceValues(flags)
+            try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }, send: { [weak self] key, action, body in
+            guard let self, let current = self.account, current.accountID == accountID else { throw CancellationError() }
+            let token = try await self.approvalToken(.init(accountID: accountID, sessionID: current.tokens.session_id))
+            _ = try await self.teamService.accountQuestionAction(key, action: action, body: body, token: token)
+        }, changed: { [weak self] view in
+            guard let self, self.questionGeneration == generation else { return }
+            self.questionView = view
+        })
+        questionSaver = saver
+        do { try saver.load() } catch { /* An unreadable file starts empty; the next write replaces it. */ }
+    }
+    private func makeQuestionErasure() -> QuestionAnswerErasure {
+        let marker = questionDeletionMarker
+        return QuestionAnswerErasure(pending: { FileManager.default.fileExists(atPath: marker.path) }, setPending: { [weak self] on in
+            if on {
+                guard let id = self?.account?.accountID else { throw SyncFailure.invalidResponse }
+                try FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(id).write(to: marker, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            } else { try FileManager.default.removeItem(at: marker) }
+        }, remove: { [weak self] in
+            guard let self else { return }
+            let id = try JSONDecoder().decode(String.self, from: Data(contentsOf: marker))
+            let file = try self.questionAnswersFile(id)
+            if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        }, changed: { [weak self] view in self?.questionDeletionFailed = view.error != nil })
+    }
+    private lazy var questionErasure: QuestionAnswerErasure = makeQuestionErasure()
+    func retryQuestionDeletion() { questionErasure.run() }
+    private func questionToken(_ current: StoredAccount) async throws -> String {
+        try await approvalToken(.init(accountID: current.accountID, sessionID: current.tokens.session_id))
+    }
+    /// Called by ordinary conversation refresh and by the authorized notification route.
+    /// A pending save belongs to its captured conversation, independent of screen lifetime.
+    @discardableResult func refreshInlineQuestion(forEntry: Bool = false) async -> Bool {
+        guard signedIn, !loggingOut, !questionReading, let saver = questionSaver, let current = account, let conversation = selected else {
+            return visibleInlineQuestion != nil
+        }
+        // A card that is open, saving or showing its error is not replaced by a read.
+        // It answers "shown here" only when it belongs to the conversation on screen.
+        if saver.view.saving || (saver.view.draft != nil && !saver.recovering) { return saver.draft(in: conversation) != nil }
+        let scope = epoch
+        let entryGeneration = forEntry ? questions.controller?.entryReadGeneration : nil
+        questionReading = true; defer { questionReading = false }
+        do {
+            let token = try await questionToken(current)
+            let remote = try await teamService.accountQuestion(token)
+            guard epoch == scope, account?.accountID == current.accountID, !loggingOut, questionSaver === saver else { return false }
+            saver.reconcile(offered: remote)
+            if saver.view.draft != nil { return saver.draft(in: conversation) != nil }
+            guard let card = remote, card.kind == "qe:question" else {
+                if let entryGeneration {
+                    questions.controller?.useEntryRead(remote, for: .init(accountID: current.accountID, sessionID: current.tokens.session_id), generation: entryGeneration)
+                }
+                return false
+            }
+            let anchor = entries[conversation]?.messages.last?.id ?? ""
+            guard saver.arrive(card, conversation: conversation, anchor: anchor) else { return false }
+            experience.controller?.record(.questionPresented)
+            // Exposure is telemetry, not an answer; a failure never changes the person's card.
+            _ = try? await teamService.accountQuestionAction(card.key, action: "shown", body: ["surface": "mobile"], token: token)
+            return true
+        } catch {
+            return visibleInlineQuestion != nil
+        }
+    }
+#if DEBUG
+    /// Journey fixture only: a card that is already open in another conversation.
+    func arriveQuestionElsewhere() {
+        let object: [String: Any] = ["schema": "hps-card/1", "key": "q-elsewhere", "kind": "qe:question", "attempt": 1, "prompt": "다른 대화의 질문이에요.",
+            "select": "pick", "segments": [], "choices": [["id": "small", "label": "작게 해 보기"]], "actions": [], "skip": "이번에는 넘기기"]
+        guard let saver = questionSaver, let data = try? JSONSerialization.data(withJSONObject: object),
+              let card = try? JSONDecoder().decode(AccountQuestion.self, from: data) else { return }
+        saver.arrive(card, conversation: "another-conversation", anchor: "")
+    }
+#endif
+    // Notification routing reads its own destination: a card that is not qe:question stays in the existing sheet.
+    func inlineQuestionNotification() async -> Bool {
+        guard let current = account, signedIn, !loggingOut else { return false }
+        let scope = epoch
+        do {
+            let card = try await teamService.accountQuestion(try await questionToken(current))
+            guard epoch == scope else { return false }
+            guard card?.kind == "qe:question" else { return false }
+            return await refreshInlineQuestion()
+        } catch { return false }
+    }
+    func editQuestion(_ words: String) { questionSaver?.edit(words) }
+    func pickQuestion(_ choice: String) { questionSaver?.pick(choice) }
+    func retryQuestion() {
+        guard let saver = questionSaver else { return }
+        Task { await saver.retry() }
+    }
+    func answerQuestion(action: String? = nil, choice: String? = nil, skip: Bool = false) {
+        guard let saver = questionSaver else { return }
+        Task {
+            guard let key = saver.view.draft?.key else { return }
+            await saver.submit(action: action, choice: choice, skip: skip)
+            if saver.view.draft == nil, saver.view.answers.contains(where: { $0.key == key }) {
+                experience.controller?.record(skip ? .questionSkipped : .questionAnswered)
+            }
+        }
+    }
+#if DEBUG
+    var inlineQuestionTrace: String {
+        String(data: (try? JSONSerialization.data(withJSONObject: NativeJourneyFixture.questionTrace, options: [.sortedKeys])) ?? Data(), encoding: .utf8) ?? "{}"
+    }
+#endif
+
+    lazy var questions: AccountQuestionPresentation = makeQuestions()
+    private func makeQuestions() -> AccountQuestionPresentation {
         let presentation = AccountQuestionPresentation()
         presentation.controller = AccountQuestionController(identity: { [weak self] in try await self?.approvalIdentity() }, load: { [weak self] binding in
             guard let self else { throw CancellationError() }
@@ -190,8 +751,9 @@ private struct SharedCacheFile: Codable {
             } else if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
         }, observed: { [weak self] event in self?.experience.controller?.record(event) }, startingAvailable: { [weak self] account in self?.experience.controller?.available(for: account) == true }, changed: { [weak presentation] in presentation?.state = $0 })
         return presentation
-    }()
-    lazy var approvals: MemberApprovalPresentation = {
+    }
+    lazy var approvals: MemberApprovalPresentation = makeApprovals()
+    private func makeApprovals() -> MemberApprovalPresentation {
         let presentation = MemberApprovalPresentation()
         presentation.controller = MemberApprovalController(identity: { [weak self] in try await self?.approvalIdentity() }, list: { [weak self] binding in
             guard let self else { throw CancellationError() }
@@ -226,7 +788,7 @@ private struct SharedCacheFile: Codable {
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
         }, changed: { [weak presentation, weak self] state in presentation?.state = state; self?.approvalEntryVisible = state.entryVisible })
         return presentation
-    }()
+    }
     private func discoverApprovals() {
         let attempt = epoch
         Task { [weak self] in
@@ -235,7 +797,12 @@ private struct SharedCacheFile: Codable {
         }
         Task { [weak self] in await self?.refreshDisplayName(attempt: attempt) }
         Task { [weak self] in await self?.experience.controller?.refresh() }
-        Task { [weak self] in if self?.push.controller?.enabled == true { await NativePushCenter.shared.register() } }
+        Task { [weak self] in
+#if DEBUG
+            if NativeJourneyFixture.inlineQuestions { return }
+#endif
+            if self?.push.controller?.enabled == true { await NativePushCenter.shared.register() }
+        }
     }
     private func refreshDisplayName(attempt: UUID) async {
         guard let before = account else { return }
@@ -294,11 +861,13 @@ private struct SharedCacheFile: Codable {
     var cache: ConversationCache { overlay(entries[selected ?? ""] ?? ConversationCache(), id: selected ?? "") }
     var draftText: String { signedIn ? cache.draft : guestDraft.text }
     var canEditDraft: Bool { !loggingOut && (signedIn ? selected != nil && cacheReadable : guestDraftReadable) }
-    var canLogout: Bool { signedIn && account != nil && !busy && !stoppingReflection }
+    var canLogout: Bool { signedIn && account != nil && !busy && !stoppingReflection && !questionSaving }
     var pendingGuestDraft: String? { signedIn && !guestDraft.text.isEmpty ? guestDraft.text : nil }
     var canRestoreGuestDraft: Bool {
-        signedIn && accountStorageReady && cacheReadable && guestDraftReadable && isReflection
-            && !busy && !syncing && guestDraft.canRestore(into: cache)
+        // Ordinary history reads preserve the current local draft. A synchronous
+        // explicit restore can safely use the same durable edit path as typing.
+        signedIn && account != nil && accountStorageReady && cacheReadable && guestDraftReadable && isReflection
+            && !busy && !loggingOut && !stoppingReflection && guestDraft.canRestore(into: cache)
     }
     var canRestoreFailedReflectionDraft: Bool {
         // A history GET never owns the local draft. Restore from the current
@@ -329,7 +898,22 @@ private struct SharedCacheFile: Codable {
     var sendingCurrentRequest: Bool {
         busy || (queuedSend != nil && queuedSend?.id == selected && queuedSend?.requestID == cache.request?.id)
     }
-    init() {
+    private let classQuestions: [String]?
+    private let emptyStartPresentedKey: String
+    @Published private var firstEmptyStart: Bool
+    var starterQuestions: [String] {
+        ClassStarterQuestions.select(hasClass: classQuestions != nil, questions: classQuestions ?? [],
+                                     isFirstLaunch: firstEmptyStart)
+    }
+    func markEmptyStartPresented() {
+        // Record actual presentation, not model construction or login. Keep the
+        // first row stable until it leaves the screen (focus, draft or history).
+        UserDefaults.standard.set(true, forKey: emptyStartPresentedKey)
+    }
+    func finishEmptyStartPresentation() {
+        firstEmptyStart = !UserDefaults.standard.bool(forKey: emptyStartPresentedKey)
+    }
+    init(classQuestions: [String]? = nil) {
 #if DEBUG
         service = NativeJourneyFixture.service ?? ConversationService()
         let cacheName = NativeJourneyFixture.enabled ? "native-journey-" + NativeJourneyFixture.namespace : "shared-conversations"
@@ -337,7 +921,12 @@ private struct SharedCacheFile: Codable {
         service = ConversationService()
         let cacheName = "shared-conversations"
 #endif
+        self.classQuestions = classQuestions
+        let presentedKey = cacheName + ".empty-start-presented-v1"
+        emptyStartPresentedKey = presentedKey
+        firstEmptyStart = !UserDefaults.standard.bool(forKey: presentedKey)
         directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(cacheName, isDirectory: true)
+        questionErasure.run() // A removal that failed after account deletion is tried again on every launch until it succeeds.
         restoreAccount()
         do { guestDraft = try GuestDraft.load(from: guestFile) }
         catch {
@@ -376,9 +965,11 @@ private struct SharedCacheFile: Codable {
     }
     private var guestFile: URL { directory.appendingPathComponent("guest-draft-v1.json") }
     private func load(_ id: String) throws {
+        contextFeedback.clear()
         // The local personal draft is editable immediately, even offline. Send
         // still requires the authenticated server conversation in canSend.
         entries = [:]; conversations = []; selected = Self.personalID; cacheReadable = true
+        resetQuestions(); loadQuestionFile(id)
 #if DEBUG
         try NativeJourneyFixture.seedAccountDraftIfNeeded(at: file(id), accountID: id)
 #endif
@@ -387,6 +978,7 @@ private struct SharedCacheFile: Codable {
             let value = try JSONDecoder().decode(SharedCacheFile.self, from: Data(contentsOf: file(id)))
             guard value.accountID == id else { throw SyncFailure.invalidResponse }
             entries = value.entries; conversations = value.conversations
+            if let selected { conversationModel(selected).restoreAccount() }
         } catch { cacheReadable = false; throw StudioError.message("이 기기의 연동 기록을 읽지 못했어요. 원본을 보존하기 위해 덮어쓰지 않아요.") }
     }
     private func persist(entries: [String: ConversationCache], conversations: [SharedConversation]? = nil) throws {
@@ -408,6 +1000,10 @@ private struct SharedCacheFile: Codable {
     }
     func editDraft(_ value: String) {
         guard canEditDraft else { return }
+#if DEBUG
+        // #4432 F25: the length the draft has after this edit, at the time it was applied.
+        defer { NativeJourneyFixture.draftApplied(length: draftText.count) }
+#endif
         if !signedIn {
             guestDraft.text = value
             do {
@@ -420,7 +1016,7 @@ private struct SharedCacheFile: Codable {
         }
         guard let selected, let account else { return }
         editing[account.accountID, default: [:]][selected, default: [:]]["draft"] = value
-        do { try edit(selected) { $0.draft = value } } catch { self.error = error.localizedDescription }
+        conversationModel(selected).editDraft(value)
     }
     @discardableResult func restoreGuestDraft() -> Bool {
         guard canRestoreGuestDraft else { return false }
@@ -442,6 +1038,8 @@ private struct SharedCacheFile: Codable {
     }
     func editContext(_ key: String, value: String) {
         guard !loggingOut, let selected, let account else { return }
+        if error == contextFeedback.error { error = nil }
+        contextFeedback.clear()
         editing[account.accountID, default: [:]][selected, default: [:]][key] = value
         do { try edit(selected) { if $0.context == nil { $0.context = [:] }; $0.context?[key] = value } }
         catch { self.error = error.localizedDescription }
@@ -454,11 +1052,22 @@ private struct SharedCacheFile: Codable {
             guard let value = cache.context?[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
             return title + ": " + value
         }
-        guard !lines.isEmpty else { error = "공유하고 싶은 내용 한 가지만 적어도 괜찮아요."; return false }
+        guard !lines.isEmpty else {
+            contextFeedback.rejectEmptyShare()
+            error = contextFeedback.error
+#if DEBUG
+            contextErrorRefreshes = 0
+#endif
+            return false
+        }
         do { try edit(selected) { $0.draft = "내가 직접 정리한 현재 맥락이에요. 바뀌면 다시 알려드릴게요.\n" + lines.joined(separator: "\n") }; return true }
         catch { self.error = error.localizedDescription; return false }
     }
-    func choose(_ id: String?) { selected = id; error = nil; refresh() }
+    func choose(_ id: String?) {
+        selected = id; contextFeedback.clear(); error = nil
+        if let id { conversationModel(id).choose() }
+        refresh()
+    }
     func setVisible(_ value: Bool) {
         visible = value; polling?.cancel(); polling = nil
         if value {
@@ -474,17 +1083,32 @@ private struct SharedCacheFile: Codable {
         // Keep an in-flight refresh alive to store rotated credentials. No new reads are scheduled in background.
     }
     func login() {
+#if DEBUG
+        // Which guard returned, if any (#4432 F23: run 44866066162 never sent the sign-in start).
+        if busy || syncing || stoppingReflection || !accountStorageReady {
+            NativeJourneyFixture.signInFinished(busy ? "ignored.busy" : syncing ? "ignored.syncing" : stoppingReflection ? "ignored.stopping" : "ignored.storage")
+        }
+#endif
         guard !busy, !syncing, !stoppingReflection else { return }
         guard accountStorageReady else { error = "계정 저장소를 먼저 다시 확인해 주세요."; return }
         busy = true; error = nil; loginStatus = "계정 로그인 화면을 열고 있어요."; let attempt = epoch
+#if DEBUG
+        NativeJourneyFixture.signInMark("busy")
+#endif
         operation = Task {
             var acquired: AccountTokens?
             do {
                 let proof = NativeAccountProof()
                 let start = try await service.startNativeSignIn(proof)
+#if DEBUG
+                NativeJourneyFixture.signInMark("started")
+#endif
                 guard epoch == attempt else { return }
                 loginStatus = "계정 로그인을 마치면 자동으로 돌아와요."
                 let callback = try await browser.authenticate(start.authorization_uri, expiresIn: start.expires_in)
+#if DEBUG
+                NativeJourneyFixture.signInMark("callback")
+#endif
                 try Task.checkCancellation()
                 guard epoch == attempt else { return }
                 loginStatus = "로그인을 마무리하고 있어요."
@@ -495,16 +1119,27 @@ private struct SharedCacheFile: Codable {
                 try Task.checkCancellation()
                 guard epoch == attempt else { try? await service.logout(tokens.access_token); return }
                 let value = try StoredAccount(accountID: id, tokens: tokens, expiresAt: Date().addingTimeInterval(tokens.expires_in))
-                do { try AccountKeychain.save(value) }
+                do {
+                    // Purge independently of any live screen, including a previous failed boundary cleanup.
+                    if let old = account?.accountID { try clearIntakeCredentials(accountID: old) }
+                    try clearIntakeCredentials(accountID: value.accountID)
+                    try AccountKeychain.save(value)
+                }
                 catch { accountStorageReady = false; throw error }
-                tokenFlight.invalidate(); approvals.invalidate(); questions.controller?.invalidate(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
+                tokenFlight.invalidate(); approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
                 account = value; signedIn = true; acquired = nil
+#if DEBUG
+                NativeJourneyFixture.signInFinished("signedIn")
+#endif
                 try load(id)
                 // Only this successful, epoch-fenced explicit login may adopt
                 // guest writing. This changes a local draft, never the outbox.
                 _ = adoptGuestDraft()
                 discoverApprovals()
             } catch {
+#if DEBUG
+                NativeJourneyFixture.signInFinished("failed")
+#endif
                 if let acquired { try? await service.logout(acquired.access_token) }
                 if epoch == attempt {
                     if error is CancellationError || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
@@ -548,12 +1183,13 @@ private struct SharedCacheFile: Codable {
         }
     }
     private func clearAccount() {
+        contextFeedback.clear()
         displayName = nil
-        questions.controller?.invalidate(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
+        questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
         conversationListFlight?.task.cancel(); conversationListFlight = nil; conversationListError = nil
         tokenFlight.invalidate(); approvals.invalidate()
         do { try AccountKeychain.remove() } catch { accountStorageReady = false }
-        account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil
+        account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil; resetQuestions()
     }
     func refresh() { Task { await synchronize() } }
     private func synchronize(automatic: Bool = false) async {
@@ -563,6 +1199,10 @@ private struct SharedCacheFile: Codable {
         // an already usable personal transcript. Explicit recovery stays visible.
         showsSyncProgress = !automatic || !isReflection || !conversations.contains(where: { $0.id == Self.personalID })
         syncing = true; let attempt = epoch; let current = selected
+        // Arrival polling belongs to an established conversation; the entry and notifications also read before the first message.
+        if !questions.visible && (!cache.messages.isEmpty || questionSaver?.recovering == true) {
+            Task { await refreshInlineQuestion() }
+        }
 #if DEBUG
         NativeJourneyFixture.synchronizationStarted(automatic: automatic)
 #endif
@@ -587,9 +1227,9 @@ private struct SharedCacheFile: Codable {
         do {
             let credential = try await token()
 #if DEBUG
-            // Only the isolated logout journey holds HTTP for deliberate UI
+            // Isolated logout/progress journeys hold HTTP for deliberate UI
             // actions. Release and every other scenario retain the 25s limit.
-            let personal = try await service.reflection(credential, timeout: NativeJourneyFixture.logoutSync ? 90 : 25)
+            let personal = try await service.reflection(credential, timeout: (NativeJourneyFixture.logoutSync || NativeJourneyFixture.pendingAnswer) ? 90 : 25)
 #else
             let personal = try await service.reflection(credential)
 #endif
@@ -604,8 +1244,8 @@ private struct SharedCacheFile: Codable {
             try persist(entries: entries, conversations: [personalItem] + conversations.filter { $0.id != Self.personalID })
             if current == Self.personalID {
                 refreshConversationList(credential, attempt: attempt)
-                error = guestDraftFailure ?? cache.requestFailure
-                notice = "같은 계정의 대화예요. 컴퓨터가 꺼져 있어도 질문을 받을 수 있어요."
+                restoreSynchronizationError(automatic: automatic)
+                notice = ""
                 return
             }
             var list = try await service.list(credential)
@@ -630,8 +1270,8 @@ private struct SharedCacheFile: Codable {
                     try edit(id) { $0.request = active }
                 }
             }
-            error = guestDraftFailure ?? cache.requestFailure
-            notice = isReflection ? "같은 계정의 대화예요. 컴퓨터가 꺼져 있어도 질문을 받을 수 있어요." : "동기화됨 · 이 작업의 실행은 데스크톱에 있어요"
+            restoreSynchronizationError(automatic: automatic)
+            notice = isReflection ? "" : "동기화됨 · 이 작업의 실행은 데스크톱에 있어요"
         } catch {
             if epoch == attempt {
                 if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
@@ -640,6 +1280,15 @@ private struct SharedCacheFile: Codable {
                 }
             }
         }
+    }
+    private func restoreSynchronizationError(automatic: Bool) {
+        // A successful poll cannot resolve an empty context submission. Keep the
+        // feedback until a context edit or a new composer action, including while scrolling.
+        error = contextFeedback.afterSynchronization(guestFailure: guestDraftFailure, requestFailure: cache.requestFailure)
+#if DEBUG
+        // Observe the completed production path; the UI test never drives a poll.
+        if automatic, contextFeedback.error != nil { contextErrorRefreshes += 1 }
+#endif
     }
     private func refreshConversationList(_ credential: String, attempt: UUID) {
         guard conversationListFlight?.epoch != attempt, let identity = account else { return }
@@ -683,45 +1332,93 @@ private struct SharedCacheFile: Codable {
             clearAccount()
         }
     }
+    // All edit transitions use the tested StudioCore model. Closures bind to
+    // this account/conversation and read the latest overlay after network waits.
+    private func conversationModel(_ id: String) -> SharedConversationModel {
+        let identity = account?.accountID, attempt = epoch
+        return SharedConversationModel(load: { [unowned self] in
+            guard epoch == attempt, account?.accountID == identity else { throw CancellationError() }
+            return overlay(entries[id] ?? ConversationCache(), id: id)
+        }, save: { [unowned self] value in
+            guard epoch == attempt, account?.accountID == identity else { throw CancellationError() }
+            try edit(id) { $0 = value }
+        }, contextFeedback: contextFeedback, reportError: { [weak self] message in
+            guard let self, self.epoch == attempt, self.account?.accountID == identity, self.selected == id else { return }
+            self.error = message
+        })
+    }
+    func canEditMessage(_ id: String) -> Bool {
+        canSend && !syncing && !loggingOut && cache.messageEdit == nil
+            && cache.messages.last(where: { $0.role == "user" })?.id == id
+    }
+    func startEdit(_ id: String) {
+        guard canEditMessage(id), let selected else { return }
+        conversationModel(selected).startEdit(id)
+    }
+    func cancelEdit() {
+        guard !busy, !syncing, !loggingOut, let selected else { return }
+        conversationModel(selected).cancelEdit()
+    }
     func send() {
         guard canSend, let id = selected else { return }
-        do { try edit(id) { try $0.enqueue(reflection: id == Self.personalID) } } catch { self.error = error.localizedDescription; return }
+        guard conversationModel(id).send(reflection: id == Self.personalID) != nil else { return }
         if syncing, let request = entries[id]?.request {
             queuedSend = (id, request.id); notice = "보낸 말을 저장했어요. 대화 확인이 끝나면 전송해요."
         } else { retry() }
     }
+    var canRetryLocalRequest: Bool {
+        signedIn && accountStorageReady && cacheReadable && !loggingOut
+            && !stoppingReflection && !sendingCurrentRequest && cache.request?.status == "local"
+    }
+    // An explicit user Retry can wait behind a read just like explicit Send.
+    // Reads/restarts/uncertain results themselves never create a retry intent.
+    func retryFromUser() {
+        guard canRetryLocalRequest, let id = selected, let request = entries[id]?.request else { return }
+        if syncing {
+            queuedSend = (id, request.id)
+            notice = "보낸 말을 저장했어요. 대화 확인이 끝나면 전송해요."
+        } else { retry() }
+    }
     func retry() {
-        guard !busy, !syncing, !stoppingReflection, let id = selected, let request = entries[id]?.request, request.status == "local" else { return }
+#if DEBUG
+        NativeJourneyFixture.recordRetry("attempt")
+#endif
+        guard !busy, !syncing, !stoppingReflection, let id = selected, let request = entries[id]?.request, request.status == "local" else {
+#if DEBUG
+            NativeJourneyFixture.recordRetry(busy ? "blocked_busy" : syncing ? "blocked_syncing" : stoppingReflection ? "blocked_stopping" : "blocked_request")
+#endif
+            return
+        }
+#if DEBUG
+        NativeJourneyFixture.recordRetry("admitted")
+#endif
         busy = true; let attempt = epoch; error = nil
         let generation = UUID(); responseGeneration = generation; stoppedResponse = nil
         let credentialTask = Task { try await self.token() }
         reflectionCredential = id == Self.personalID ? credentialTask : nil
         operation = Task {
             do {
-                let credential = try await credentialTask.value
-                guard epoch == attempt, responseGeneration == generation else { return }
-                if id == Self.personalID {
-                    observedReflectionID = request.id; experience.controller?.record(.reflectionStarted)
-                    let result = try await service.reflect(request, token: credential)
-                    guard epoch == attempt, responseGeneration == generation else { return }
-                    try applyReflection(result)
-                } else {
-                let result = try await service.submit(id, request: request, token: credential)
-                guard epoch == attempt, responseGeneration == generation else { return }
-                guard result.id == request.id, result.text == request.text else { throw SyncFailure.invalidResponse }
-                try edit(id) { $0.request = result }
+                try await conversationModel(id).retryFromUser(reflection: id == Self.personalID,
+                    isCurrent: { self.epoch == attempt && self.responseGeneration == generation }) { request in
+                    let credential = try await credentialTask.value
+                    guard self.epoch == attempt, self.responseGeneration == generation else { return }
+                    if id == Self.personalID {
+                        observedReflectionID = request.id; experience.controller?.record(.reflectionStarted)
+#if DEBUG
+                        NativeJourneyFixture.recordRetry("post")
+#endif
+                        let result = try await service.reflect(request, token: credential)
+                        guard epoch == attempt, responseGeneration == generation else { return }
+                        try applyReflection(result)
+                    } else {
+                        let result = try await service.submit(id, request: request, token: credential)
+                        guard epoch == attempt, responseGeneration == generation else { return }
+                        guard result.id == request.id, result.text == request.text else { throw SyncFailure.invalidResponse }
+                        try edit(id) { $0.request = result }
+                    }
                 }
             } catch {
                 if epoch == attempt, responseGeneration == generation {
-                    // Successful history reads cannot erase a failed send (for
-                    // example missing AI access, a budget limit or network loss).
-                    try? edit(id) { $0.requestFailure = error.localizedDescription }
-                    if case SyncFailure.http(let status, _) = error, status == 400 || (id == Self.personalID && status == 409) {
-                        try? edit(id) { value in
-                            value.draft = value.draft.isEmpty ? request.text : value.draft + "\n" + request.text
-                            value.request = nil
-                        }
-                    }
                     failure(error)
                 } else if epoch == attempt, id == Self.personalID,
                           stoppedResponse?.generation == generation,
@@ -834,7 +1531,9 @@ private struct SharedCacheFile: Codable {
         guard (editing[account.accountID] ?? [:]).isEmpty else {
             error = "저장하지 못한 수정이 있어요. 기록을 내보내고 저장 오류를 확인해 주세요."; return
         }
-        approvals.invalidate(); questions.controller?.invalidate(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
+        do { try clearIntakeCredentials(accountID: account.accountID) }
+        catch { self.error = "Lab 연결 정보를 지우지 못했어요. 저장소를 확인한 뒤 로그아웃을 다시 눌러 주세요."; return }
+        approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil
         let intent = LogoutIntent(epoch: epoch, accountID: account.accountID, sessionID: account.tokens.session_id)
         // Consume only the in-memory scheduling intent, never durable words or
         // request identity. Reopening must not replay an uncertain request.
@@ -872,14 +1571,52 @@ private struct SharedCacheFile: Codable {
                 try await service.logout(current.tokens.access_token)
                 guard matches(execution) else { return }
                 try AccountKeychain.remove()
-                questions.controller?.invalidate(); experience.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
-                account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil
+                questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
+                account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil; resetQuestions()
                 notice = "로그아웃했어요. 이 기기의 기록 사본은 보존했어요."
             } catch {
                 if matches(execution) {
                     notice = ""; self.error = "서버의 기기 연결을 해제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요."
                 }
             }
+        }
+    }
+    /// Permanently deletes the signed-in account on the Service, then removes its credentials and copies from this device.
+    func deleteAccount() {
+        guard canLogout, !syncing, let current = account else {
+            error = "진행 중인 작업이 끝난 뒤 다시 시도해 주세요."; return
+        }
+        guard (editing[current.accountID] ?? [:]).isEmpty else {
+            error = "저장하지 못한 수정이 있어요. 기록을 내보내고 저장 오류를 확인해 주세요."; return
+        }
+        queuedSend = nil; busy = true; loggingOut = true; error = nil
+        notice = "계정을 삭제하고 있어요."
+        let intent = LogoutIntent(epoch: epoch, accountID: current.accountID, sessionID: current.tokens.session_id)
+        operation = Task {
+            do {
+                let access = try await token()
+                guard matches(intent) else { return }
+                if var pref = try? loadPushPreference(), pref.matches(.init(accountID: current.accountID, sessionID: current.tokens.session_id)) {
+                    pref.enabled = false; try? savePushPreference(pref)
+                    try? await service.accountPush(pref.installation, method: "DELETE", body: nil, token: access)
+                }
+                try questionErasure.prepare() // Write the intent before the irreversible step.
+                try await service.deleteAccount(access)
+            } catch {
+                if matches(intent) { try? FileManager.default.removeItem(at: questionDeletionMarker); busy = false; loggingOut = false; notice = ""; self.error = "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요." }
+                return
+            }
+            // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.
+            tokenFlight.invalidate(); epoch = UUID()
+            conversationListFlight?.task.cancel(); conversationListFlight = nil; conversationListError = nil
+            try? clearIntakeCredentials(accountID: current.accountID)
+            try? AccountKeychain.remove()
+            try? FileManager.default.removeItem(at: file(current.accountID))
+            approvals.invalidate(); questions.controller?.invalidate(); teamRequests.controller?.invalidate(); teamInbox.controller?.invalidate(); deliveryControllers.invalidate(); outcomeControllers.invalidate(); githubObservationControllers.invalidate(); relationControllers.invalidate(); textRevisionControllers.invalidate(); invalidateIntake(); experience.controller?.invalidate(); tendencies.controller?.invalidate(); push.controller?.invalidate(); NativePushCenter.shared.stop(); observedReflectionID = nil; displayName = nil
+            account = nil; signedIn = false; entries = [:]; conversations = []; selected = nil; resetQuestions()
+            busy = false; loggingOut = false
+            questionErasure.run() // Reported deleted only when the answers file is really gone; otherwise retried on each launch.
+            notice = questionDeletionFailed ? "" : "계정을 삭제했어요. 서버의 계정 정보와 대화, 이 기기의 사본을 지웠어요."
         }
     }
     func exportCache() -> URL? {
@@ -892,7 +1629,7 @@ private struct SharedCacheFile: Codable {
         } catch { self.error = error.localizedDescription; return nil }
     }
     func clearCache() {
-        guard !busy, !syncing, !stoppingReflection, let account, (editing[account.accountID] ?? [:]).isEmpty, !entries.values.contains(where: { $0.request?.outstanding == true || !$0.draft.isEmpty }) else {
+        guard !busy, !syncing, !stoppingReflection, let account, (editing[account.accountID] ?? [:]).isEmpty, !entries.values.contains(where: { $0.request?.outstanding == true || !$0.draft.isEmpty || $0.messageEdit != nil }) else {
             error = "작성 중인 글이나 처리 중인 요청이 있어요. 먼저 내보내고 요청 상태를 확인해 주세요."; return
         }
         do {

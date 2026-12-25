@@ -226,7 +226,7 @@ Rules:
 - A bump is a standalone commit: `chore: bump vscodium-base → <short-sha> (<why>)`. Never fold a bump into an unrelated feature commit.
 - Never `git add vscodium-base` reflexively. Stage it only when intentionally bumping.
 - Reproducibility is the point: builds are 1–2 h; a silent pointer move would change everyone's build.
-- Phase 6: `.github/workflows/upstream-sync.yml` automates step 1 — cron merges upstream into the fork, opens a **PR** in this repo bumping the pointer; a human + a green build gate before merge.
+- Phase 6 (not built): automate step 1 — cron merges upstream into the fork, opens a **PR** in this repo bumping the pointer; a human + a green build gate before merge. The placeholder `upstream-sync.yml` was removed on 2026-12-03.
 
 ## CI (Phase 6)
 

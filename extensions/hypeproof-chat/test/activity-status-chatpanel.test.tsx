@@ -7,6 +7,7 @@ import { click, mountPoint } from "./fixtures/mini-dom.mjs";
 import React from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ChatPanel } from "../webview-ui/src/ChatPanel";
+import { App } from "../webview-ui/src/App";
 import { ACTIVITY_CAUSE_COPY, ACTIVITY_CAUSE_HEADLINE, type ActivityCause, type ActivityUnavailable } from "../src/activityAvailability";
 import type { ChatConfig, TrialEndCardView } from "../src/protocol";
 
@@ -92,8 +93,10 @@ t("control: with no status the composer sends and nothing of the status is drawn
   eq(h.sent.length, 1, "the send goes out");
 });
 
+// UX W4: the support card is for account or pass reasons only; an outage, a temporary limit and an unknown cause
+// are never one (see the outage tests and the limited/unknown test below).
 t("every cause is shown with its own sentence, the composer is held and the draft is kept", async () => {
-  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "outage", "limited", "unknown", "revoked"];
+  const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "revoked"];
   for (const cause of causes) {
     const h = await harness(personal, { activityUnavailable: status(cause), error: "x" });
     ok(h.status(), `status drawn for ${cause}`);
@@ -104,6 +107,22 @@ t("every cause is shown with its own sentence, the composer is held and the draf
     await h.enter();
     eq(h.sent.length, 0, `send held for ${cause}`);
     eq(h.draft(), "고양이 그려 줘", `draft kept for ${cause}`);
+  }
+});
+
+t("UX W4: a temporary limit or an unknown cause draws no support card; the composer stays and the send goes out", async () => {
+  for (const cause of ["limited", "unknown"] as ActivityCause[]) {
+    const h = await harness(personal, { activityUnavailable: status(cause), error: "x" });
+    eq(h.status(), undefined, `${cause}: no support card after a failed turn`);
+    eq(h.button("상태 다시 확인"), undefined, `${cause}: no support card button`);
+    eq(h.inputCard().hasAttribute("hidden"), false, `${cause}: the composer card is shown`);
+    await h.type("다시 물어볼게요"); await h.enter();
+    eq(h.sent.length, 1, `${cause}: the send goes out`);
+    const idle = await harness({ ...personal, activityUnavailable: status(cause) } as ChatConfig);
+    eq(idle.status(), undefined, `${cause}: no support card without a failed turn`);
+    ok(idle.text().includes("서비스가 바쁘거나 연결되지 않아요"), `${cause}: the short status line is shown`);
+    await idle.type("질문"); await idle.enter();
+    eq(idle.sent.length, 1, `${cause}: the send goes out without a failed turn`);
   }
 });
 
@@ -120,7 +139,8 @@ t("the status also comes from the host config and from the selected access choic
 });
 
 t("상태 다시 확인 clears the error and asks the host to re-read access; nothing is sent", async () => {
-  const h = await harness(personal, { activityUnavailable: status("outage"), error: "x" });
+  // UX W4: an outage no longer holds the composer behind this card, so the recover press is proved on a pause.
+  const h = await harness(personal, { activityUnavailable: status("paused"), error: "x" });
   await h.type("남겨 둘 글");
   posted.length = 0;
   await h.press(h.button("상태 다시 확인"));
@@ -180,10 +200,12 @@ t("takeaway is opt-in and its class-ended button reaches the host", async () => 
 
 t("takeaway is not offered for outage, limited, auth or other non-end causes", async () => {
   for (const config of [personal, classroom]) {
-    for (const cause of ["outage", "limited", "auth", "forbidden", "paused", "exhausted", "expired", "not_started", "unknown", "revoked"]) {
+    for (const cause of ["limited", "auth", "forbidden", "paused", "exhausted", "expired", "not_started", "unknown", "revoked"]) {
       const on = await harness({ ...config, workTakeawayEnabled: true }, { activityUnavailable: status(cause as never), error: "x" });
       eq(on.button("내 작업 가져가기"), undefined, cause + " must not offer the takeaway");
-      ok(on.button("상태 다시 확인"), "positive control: status card renders for " + cause);
+      // UX W4: limited and unknown are not account or pass reasons, so they draw no status card at all.
+      if (cause === "limited" || cause === "unknown") eq(on.button("상태 다시 확인"), undefined, "no status card for " + cause);
+      else ok(on.button("상태 다시 확인"), "positive control: status card renders for " + cause);
     }
   }
 });
@@ -208,7 +230,8 @@ t("D-036: the status screen takes the composer area; the input card is hidden an
 t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file buttons, 다시 쓰려면 contact, announced", async () => {
   const causes: ActivityCause[] = ["auth", "expired", "ended", "paused", "exhausted", "forbidden", "not_started", "outage", "limited", "unknown", "revoked"];
   ok(new Set(causes.map((c) => ACTIVITY_CAUSE_HEADLINE[c])).size === causes.length, "one headline per cause");
-  for (const cause of causes) for (const config of [personal, classroom]) {
+  // UX W4: the status screen is drawn only for account or pass causes.
+  for (const cause of causes.filter((c) => c !== "outage" && c !== "limited" && c !== "unknown")) for (const config of [personal, classroom]) {
     const h = await harness(config, { activityUnavailable: status(cause, config === classroom ? "classroom" : "solo"), error: "x", trialEndCard: card, onTrialEndCardPasses: noop });
     eq(h.announcer().textContent, "", `${cause}: the live region starts empty so its later text is announced`);
     await act(async () => { await new Promise((r) => setTimeout(r, 150)); });
@@ -230,6 +253,260 @@ t("D-036: cause headline, 아직 할 수 있는 것 list with enabled own-file b
     ok(h.announcer().textContent.includes(ACTIVITY_CAUSE_HEADLINE[cause]), `${cause}: the live region announces the headline`);
     ok(!/구매|결제|이용권 보기/.test(h.status().textContent), `${cause}: no payment on any seat, even with a card sent`);
   }
+});
+
+// ── UX W4 — a failed turn keeps the composer and offers 다시 시도 inside the turn; the support card is for account or pass reasons only.
+// These tests drive the real App: the learner types, the host's messages arrive as window events, and what is on screen is asserted.
+type Msg = Record<string, unknown>;
+const g = globalThis as unknown as { window: { dispatchEvent(e: unknown): void } };
+const style = (el: El) => (el as unknown as { style: { minHeight: string } }).style;
+async function withApp(config: ChatConfig, run: (a: Awaited<ReturnType<typeof openApp>>) => Promise<void>) {
+  const a = await openApp(config);
+  try { await run(a); } finally { await act(async () => a.root.unmount()); }
+}
+async function openApp(config: ChatConfig) {
+  const host = mountPoint() as unknown as El;
+  const root = createRoot(host as unknown as HTMLElement);
+  const dispatch = (data: Msg) => act(async () => { g.window.dispatchEvent({ type: "message", data }); });
+  await act(async () => { root.render(<App />); });
+  await dispatch({ type: "config", config });
+  const textarea = () => host.findAll((e) => e.localName === "textarea")[0];
+  const buttons = (label: string, within: El = host) => within.findAll((e) => e.localName === "button" && e.textContent.trim() === label);
+  let n = 0;
+  return {
+    root, host, dispatch, textarea, buttons,
+    /** The learner types a question and presses Enter; the host then opens its stream. */
+    ask: async (text: string) => {
+      const ta = textarea();
+      await act(async () => { ta.value = text; ta.dispatchEvent(ev("input")); });
+      await act(async () => { textarea().dispatchEvent(ev("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, shiftKey: false, isComposing: false })); });
+      n++;
+      await dispatch({ type: "streamStart", streamId: `s${n}`, messageId: `a${n}` });
+      return `s${n}`;
+    },
+    failedTurn: () => host.findAll((e) => e.getAttribute("data-failed-turn") === "true")[0],
+    inputCard: () => host.findAll((e) => (e.getAttribute("class") ?? "").split(" ").includes("hps-input"))[0],
+    supportCard: () => host.findAll((e) => e.getAttribute("aria-label") === "AI 이용 상태")[0],
+    outageLine: () => host.findAll((e) => e.getAttribute("data-testid") === "activity-outage-line")[0],
+    runState: () => host.findAll((e) => e.getAttribute("data-run-state") !== null)[0]?.getAttribute("data-run-state"),
+    text: () => (host as unknown as { textContent: string }).textContent,
+    composerEnabled() {
+      const ta = textarea(); const card = this.inputCard();
+      return !!ta && !ta.hasAttribute("disabled") && !ta.hasAttribute("readonly") && !!card && !card.hasAttribute("hidden");
+    },
+  };
+}
+const OVERLOADED = "AI 서비스 오류로 응답을 받지 못했습니다. 작업 파일은 보존돼 있습니다. (529)";
+const RETRYABLE: { kind: string; msg: Msg }[] = [
+  // The exact shape the host sends for HTTP 529 (handleSendError: outage evidence, retry: true).
+  { kind: "overloaded", msg: { error: OVERLOADED, activityUnavailable: { cause: "outage", audience: "classroom" }, retry: true } },
+  // A timeout and a stalled stream reach the webview with no activityUnavailable at all.
+  { kind: "timeout", msg: { error: "응답 시간이 초과되었어요. 잠시 뒤에 다시 보내 주세요.", retry: true } },
+  { kind: "stalled", msg: { error: "HypeProof 응답이 너무 오래 걸려요. 다시 한 번 보내주세요. 🕐", retry: true } },
+];
+
+// TC-0491
+t("tc_0491 overloaded, timeout and stalled streamError keep the composer enabled and draw no support card", async () => {
+  for (const { kind, msg } of RETRYABLE) {
+    await withApp(classroom, async (a) => {
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, ...msg });
+      ok(a.text().includes(msg.error as string), `${kind}: the failed turn is on screen (control)`);
+      ok(a.composerEnabled(), `${kind}: the .hps-input textarea stays enabled`);
+      eq(a.supportCard(), undefined, `${kind}: no support card`);
+      eq(a.buttons("상태 다시 확인").length, 0, `${kind}: no support card button`);
+    });
+  }
+});
+
+// TC-0492
+t("tc_0492 timeout and stalled without activityUnavailable show one 다시 시도 of 40px inside the failed turn and no 다시 보내기", async () => {
+  for (const { kind, msg } of RETRYABLE.filter((r) => r.kind !== "overloaded")) {
+    await withApp(classroom, async (a) => {
+      ok(!("activityUnavailable" in msg), `${kind}: the input has no activityUnavailable field`);
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, ...msg });
+      const turn = a.failedTurn();
+      ok(turn, `${kind}: a failed turn is drawn`);
+      const inside = a.buttons("다시 시도", turn);
+      eq(inside.length, 1, `${kind}: one 다시 시도 inside the failed turn`);
+      eq(a.buttons("다시 시도").length, 1, `${kind}: and none outside it`);
+      ok(parseFloat(style(inside[0]).minHeight) >= 40 && String(style(inside[0]).minHeight).endsWith("px"), `${kind}: at least 40px high`);
+      eq(a.buttons("다시 보내기").length, 0, `${kind}: no separate 다시 보내기`);
+    });
+  }
+});
+
+// TC-0493
+t("tc_0493 one click on 다시 시도 posts retryMessage once with the failed prompt", async () => {
+  await withApp(classroom, async (a) => {
+    const id = await a.ask("안녕");
+    await a.dispatch({ type: "streamError", streamId: id, ...RETRYABLE[1].msg });
+    posted.length = 0;
+    await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+    const retries = (posted as unknown as Array<{ type: string; text?: string; prompt?: string }>).filter((m) => m.type === "retryMessage");
+    eq(retries.length, 1, "retryMessage posted once");
+    eq(retries[0].text, "안녕", "retryMessage text is the failed turn's prompt");
+    eq(retries[0].prompt, "안녕", "and the host's prompt field carries the same question");
+  });
+});
+
+// A message the host refused earlier, kept below the composer ("보내지 못한 메시지") from the saved draft.
+const withKept = (config: ChatConfig) => ({ ...config, activityDraft: { text: "", images: [], queued: null, toolMode: "auto", recovered: [{ text: "보관한 질문", toolMode: "auto", images: [] }] } } as unknown as ChatConfig);
+
+// TC-0492
+t("tc_0492 with a kept message waiting, a 529, timeout or stalled failure still shows one 다시 시도 of 40px in the failed turn and no 다시 보내기", async () => {
+  for (const { kind, msg } of RETRYABLE) {
+    await withApp(withKept(classroom), async (a) => {
+      ok(a.text().includes("보관한 질문"), `${kind}: the kept message is on screen (control)`);
+      eq(a.buttons("다시 보내기").length, 1, `${kind}: the kept message offers 다시 보내기 before the failure (control)`);
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, ...msg });
+      const turn = a.failedTurn();
+      ok(turn, `${kind}: a failed turn is drawn`);
+      const inside = a.buttons("다시 시도", turn);
+      eq(inside.length, 1, `${kind}: one 다시 시도 inside the failed turn`);
+      eq(a.buttons("다시 시도").length, 1, `${kind}: and none outside it`);
+      ok(parseFloat(style(inside[0]).minHeight) >= 40 && String(style(inside[0]).minHeight).endsWith("px"), `${kind}: at least 40px high`);
+      eq(a.buttons("다시 보내기").length, 0, `${kind}: no separate 다시 보내기 outside the failed turn`);
+      ok(a.text().includes("보관한 질문"), `${kind}: the kept message itself stays`);
+      ok(a.composerEnabled(), `${kind}: composer enabled`);
+    });
+  }
+});
+
+// TC-0493
+t("tc_0493 with a kept message waiting, one click on 다시 시도 posts retryMessage once with the failed prompt, not the kept one", async () => {
+  for (const { kind, msg } of RETRYABLE) {
+    await withApp(withKept(classroom), async (a) => {
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, ...msg });
+      posted.length = 0;
+      await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+      const retries = (posted as unknown as Array<{ type: string; text?: string }>).filter((m) => m.type === "retryMessage");
+      eq(retries.length, 1, `${kind}: retryMessage posted once`);
+      eq(retries[0].text, "안녕", `${kind}: retryMessage text is the failed turn's prompt`);
+      eq((posted as unknown as Msg[]).filter((m) => m.type === "sendMessage").length, 0, `${kind}: the kept message is not sent`);
+    });
+  }
+});
+
+type Internals = Record<string, new (...args: never[]) => Error>;
+/**
+ * The real extension host (ChatPanelProvider on the task harness, see stream-error-retry-host.test.mjs). Its config is
+ * what the webview opens on (the host scopes every post to its activity and task); fail() runs the host's
+ * handleSendError for the webview's live stream and returns what the host posted, exactly as the webview receives it.
+ * Loaded at run time from the extension root (the runner's cwd), so this bundle does not pull in the host's build.
+ */
+async function openHost() {
+  const fs = await import("node:fs"); const os = await import("node:os"); const path = await import("node:path"); const { pathToFileURL } = await import("node:url");
+  const harnessUrl = pathToFileURL(path.join(process.cwd(), "test", "task-workspace-harness.mjs")).href;
+  const { createTaskHarness } = await import(harnessUrl);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tc-0495-"));
+  const f = await createTaskHarness(root);
+  f.h.loadAccess = async () => {};
+  f.vscode.window.showInformationMessage = async () => {}; f.vscode.window.showWarningMessage = async () => {};
+  await f.h.postConfig();
+  const hostConfig = (f.posts as Msg[]).filter((m) => m.type === "config").at(-1)!.config as Msg;
+  return {
+    config: { ...personal, activity: hostConfig.activity, taskWorkspace: hostConfig.taskWorkspace } as unknown as ChatConfig,
+    async fail(make: (internals: Internals) => unknown, streamId: string): Promise<Msg> {
+      f.posts.length = 0;
+      await f.h.handleSendError(make(f.internals), streamId, { profile: { activity_kind: "personal" }, proxyUrl: "http://127.0.0.1:1/v1", token: "t" });
+      const sent = (f.posts as Msg[]).filter((m) => m.type === "streamError").at(-1);
+      ok(sent, "the host posted a streamError");
+      return sent!;
+    },
+    close: () => fs.rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+// TC-0495
+t("tc_0495 the exact message the host sends for HTTP 529 shows 다시 시도 in the failed turn", async () => {
+  const cases: [string, (i: Internals) => unknown][] = [
+    ["gateway 529", (i) => Object.assign(new (i.ProxyTransportError as unknown as new (m: string) => Error)("x"), { evidence: { status: 529 } })],
+    ["SDK 529", () => Object.assign(new Error("Claude Code returned an error result: API Error: 529 overloaded"), { status: 529 })],
+  ];
+  for (const [kind, make] of cases) {
+    const host = await openHost();
+    try { await withApp(host.config, async (a) => {
+      const id = await a.ask("안녕");
+      // The host's message for this turn, unchanged.
+      const hostMsg = await host.fail(make, id);
+      eq(hostMsg.retry, true, `${kind}: the host marks the 529 retryable`);
+      await a.dispatch(hostMsg);
+      ok(a.failedTurn(), `${kind}: a failed turn is drawn (host sent ${JSON.stringify(hostMsg)})`);
+      const shown = a.failedTurn().findAll((e) => cls(e).includes("hps-error-banner-msg"))[0]?.textContent;
+      eq(shown, hostMsg.error, `${kind}: the host's sentence is in the failed turn`);
+      const retry = a.buttons("다시 시도", a.failedTurn());
+      eq(retry.length, 1, `${kind}: 다시 시도 button in the failed turn`);
+      ok(parseFloat(style(retry[0]).minHeight) >= 40, `${kind}: at least 40px high`);
+      ok(a.composerEnabled(), `${kind}: composer enabled`);
+      eq(a.supportCard(), undefined, `${kind}: no support card`);
+      posted.length = 0;
+      await act(async () => { click(retry[0]); });
+      const retries = (posted as unknown as Array<{ type: string; text?: string }>).filter((m) => m.type === "retryMessage");
+      eq(retries.length, 1, `${kind}: one retryMessage`); eq(retries[0].text, "안녕", `${kind}: same question`);
+    }); } finally { host.close(); }
+  }
+});
+
+// TC-0496
+t("tc_0496 account and pass reasons draw the support card; an outage with no failed turn draws a status line and an enabled composer", async () => {
+  for (const cause of ["auth", "expired", "paused", "exhausted"] as ActivityCause[]) {
+    await withApp(classroom, async (a) => {
+      const id = await a.ask("안녕");
+      await a.dispatch({ type: "streamError", streamId: id, error: "x", activityUnavailable: status(cause, "classroom"), retry: false });
+      ok(a.supportCard(), `${cause}: the support card is drawn`);
+      eq(a.failedTurn(), undefined, `${cause}: no inline retry`);
+    });
+  }
+  await withApp({ ...personal, activityUnavailable: status("outage") } as ChatConfig, async (a) => {
+    eq(a.supportCard(), undefined, "an outage with no failed turn draws no support card");
+    ok(a.outageLine(), "a short status line is drawn");
+    ok(a.outageLine().textContent.length > 0 && a.outageLine().textContent.length <= 60, "the line is short");
+    ok(a.composerEnabled(), "the composer is enabled");
+    eq(a.buttons("상태 다시 확인").length, 0, "no support card button");
+  });
+});
+
+// TC-0497
+t("tc_0497 a send made under the outage status line that fails with retry: true gets 다시 시도 inside the failed turn", async () => {
+  await withApp({ ...personal, activityUnavailable: status("outage") } as ChatConfig, async (a) => {
+    ok(a.outageLine(), "the outage line is shown (control)");
+    posted.length = 0;
+    const id = await a.ask("안녕");
+    ok((posted as unknown as Msg[]).some((m) => m.type === "sendMessage"), "the send went out");
+    await a.dispatch({ type: "streamError", streamId: id, ...RETRYABLE[0].msg });
+    eq(a.buttons("다시 시도", a.failedTurn()).length, 1, "다시 시도 inside the failed turn");
+    ok(a.composerEnabled(), "composer still enabled");
+    eq(a.supportCard(), undefined, "no support card");
+  });
+});
+
+// TC-0498
+t("tc_0498 a successful streamEnd after a failed turn clears the header status and the 오류 badge", async () => {
+  // A personal activity with its task rail: the active task "고양이 페이지" carries the run-state badge.
+  const taskWorkspace = { scope: "s", revision: 1, activeTaskId: "t1", sourceSelection: null, tasks: [{ id: "t1", title: "고양이 페이지", createdAt: 1, updatedAt: 1, messageCount: 2 }] };
+  await withApp({ ...personal, taskWorkspace } as unknown as ChatConfig, async (a) => {
+    const byClass = (name: string) => a.host.findAll((e) => (e.getAttribute("class") ?? "").split(" ").includes(name))[0];
+    const header = () => byClass("hps-run-state");
+    const badge = () => byClass("tw-task-state");
+    const id = await a.ask("안녕");
+    await a.dispatch({ type: "streamError", streamId: id, ...RETRYABLE[0].msg });
+    eq(header()?.getAttribute("data-run-state"), "error", "the header shows the error state after the failure");
+    eq(badge()?.getAttribute("data-run-state"), "error", "the task's 오류 badge is shown after the failure");
+    ok(badge().textContent.includes("오류"), "the badge reads 오류");
+    await act(async () => { click(a.buttons("다시 시도", a.failedTurn())[0]); });
+    await a.dispatch({ type: "streamStart", streamId: "retry-1", messageId: "r1" });
+    await a.dispatch({ type: "streamChunk", streamId: "retry-1", delta: "안녕하세요" });
+    await a.dispatch({ type: "streamEnd", streamId: "retry-1" });
+    ok(header()?.getAttribute("data-run-state") !== "error", "the header error status is cleared");
+    ok(!header() || !header().textContent.includes("오류"), "the header no longer reads 오류");
+    ok(badge()?.getAttribute("data-run-state") !== "error", "the task's badge is no longer the error state");
+    ok(!badge() || !badge().textContent.includes("오류"), "the task's 오류 badge is gone");
+    eq(a.failedTurn(), undefined, "the failed turn is gone");
+  });
 });
 
 (async () => {

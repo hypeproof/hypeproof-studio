@@ -23,4 +23,25 @@ final class VoiceReviewPCMTests: XCTestCase {
         XCTAssertEqual(before?.count, 44 + 8000 * 2 * 30 * 2)
         XCTAssertNil(VoiceReviewPCM(sampleRate: 48000, channels: 100))
     }
+    func test_tc_0034_boundary_rate_and_channel_clips_are_created() {
+        XCTAssertNotNil(VoiceReviewPCM(sampleRate: 8000, channels: 1))
+        XCTAssertNotNil(VoiceReviewPCM(sampleRate: 192000, channels: 2))
+    }
+    func test_tc_0035_sample_rates_just_outside_range_return_nil() {
+        XCTAssertNil(VoiceReviewPCM(sampleRate: 7999, channels: 1))
+        XCTAssertNil(VoiceReviewPCM(sampleRate: 192001, channels: 1))
+    }
+    func test_tc_0036_channel_counts_zero_and_three_return_nil() {
+        XCTAssertNil(VoiceReviewPCM(sampleRate: 48000, channels: 0))
+        XCTAssertNil(VoiceReviewPCM(sampleRate: 48000, channels: 3))
+    }
+    func test_tc_0037_stereo_one_frame_wav_size_and_header_fields() throws {
+        var clip = try XCTUnwrap(VoiceReviewPCM(sampleRate: 16000, channels: 2))
+        clip.append([1, -1])
+        let wav = try XCTUnwrap(clip.wav)
+        XCTAssertEqual(wav.count, 48)
+        XCTAssertEqual(Array(wav[22..<24]), [2, 0])
+        XCTAssertEqual(Array(wav[28..<32]), [0, 250, 0, 0])
+        XCTAssertEqual(Array(wav[32..<34]), [4, 0])
+    }
 }

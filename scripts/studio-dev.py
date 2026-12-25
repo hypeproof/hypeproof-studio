@@ -2,7 +2,7 @@
 """Build an isolated Studio development app on macOS arm64 or Windows."""
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from urllib.error import HTTPError, URLError
@@ -27,6 +28,7 @@ else:
 REPO = Path(__file__).resolve().parents[1]
 FORMAT = 'hps-studio-dev/1'
 SOURCE_SCOPES = ['extensions/hypeproof-chat', 'scripts/studio-dev.py', 'scripts/studio-dev-vendor.mjs', 'config/service-packages.json']
+DEV_APP_NAME = 'HypeProof Studio Dev'
 
 
 def run(args, **kwargs):
@@ -140,16 +142,23 @@ def validate_paths(repo, base, state):
 
 
 @contextmanager
-def locked(state):
-    with (state / 'build.lock').open('a+b') as handle:
+def locked(state, *, watch=False):
+    name = 'watch' if watch else 'build'
+    with (state / (name + '.lock')).open('a+b') as handle:
         if os.name == 'nt':
-            handle.write(b'0')
-            handle.flush()
+            if not os.fstat(handle.fileno()).st_size:
+                handle.write(b'0')
+                handle.flush()
             handle.seek(0)
             try:
                 msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             except OSError as error:
-                raise RuntimeError('Another development build owns this state directory.') from error
+                raise RuntimeError(f'Another development {name} owns this state directory.') from error
+        elif watch:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise RuntimeError('Another development watch owns this state directory.') from error
         else:
             fcntl.flock(handle, fcntl.LOCK_EX)
         try:
@@ -185,6 +194,32 @@ def file_manifest(root):
     return result
 
 
+def electron_app_name(app):
+    """The name Electron gives the app at startup: package.json productName, else name.
+
+    VS Code never calls app.setName, so on macOS this name selects the keychain item
+    "<name> Safe Storage" (account "<name>") that encrypts the app's secrets.
+    """
+    manifest = json.loads((app_resources(app) / 'package.json').read_text(encoding='utf-8'))
+    for key in ('productName', 'name'):
+        value = manifest.get(key)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    raise RuntimeError('App package.json has no productName or name; its Safe Storage item is unknown.')
+
+
+def safe_storage_item(app):
+    return electron_app_name(app) + ' Safe Storage'
+
+
+def require_own_safe_storage(candidate, base):
+    """Fail before signing if the copy would ask for the installed app's keychain item."""
+    own, installed = safe_storage_item(candidate), safe_storage_item(base)
+    if own == installed:
+        raise RuntimeError(f'Development copy would use the installed app\'s keychain item "{installed}". Candidate not applied.')
+    return own
+
+
 def configure_copy(app, identifier, account_preview=False):
     root = app_resources(app)
     product_path = root / 'product.json'
@@ -202,6 +237,13 @@ def configure_copy(app, identifier, account_preview=False):
     product_path.write_text(json.dumps(product, indent=2), encoding='utf-8')
     if not is_mac_app(app):
         return
+    # Electron names the macOS "Safe Storage" keychain item after package.json productName
+    # (else name). Set productName so the copy uses its own item, never the installed app's.
+    # Keep name itself unchanged, as below.
+    package_path = root / 'package.json'
+    package = json.loads(package_path.read_text(encoding='utf-8'))
+    package['productName'] = DEV_APP_NAME
+    package_path.write_text(json.dumps(package, indent=2), encoding='utf-8')
     info = app / 'Contents/Info.plist'
     data = plistlib.loads(info.read_bytes())
     # Keep CFBundleName, executable and package.json name: Electron locates its
@@ -359,7 +401,7 @@ def chalk_checkout(repo):
 
 
 def chalk_cli(app):
-    return app_resources(app) / ('bin/hypeproof-studio' if is_mac_app(app) else 'bin/hypeproof-studio.cmd')
+    return app_resources(app) / 'bin/hypeproof-studio' if is_mac_app(app) else app / 'bin/hypeproof-studio.cmd'
 
 
 def chalk_cli_args(state):
@@ -449,6 +491,24 @@ def install_chalk(app, state, vsix, checkout):
             raise chalk_failure('install', log) from None
 
 
+def remove_builtin_chalk(candidate, base):
+    """Remove the built-in Chalk from the Dev copy only; return True if it was there.
+
+    The app CLI cannot replace a built-in extension, so a Chalk checkout cannot be installed
+    while the copy still ships one. The installed app keeps its own built-in Chalk.
+    """
+    target = app_resources(candidate) / 'extensions/hypeproof-chalk'
+    if target.is_symlink():
+        raise RuntimeError(f'Built-in Chalk in the Dev copy is a symlink: {target}. Candidate not applied.')
+    if not target.exists():
+        return False
+    resolved = target.resolve()
+    if not resolved.is_relative_to(candidate.resolve()) or resolved.is_relative_to(base.resolve()) or not resolved.is_dir():
+        raise RuntimeError(f'Built-in Chalk resolves outside the Dev copy: {resolved}. Candidate not applied.')
+    shutil.rmtree(resolved)
+    return True
+
+
 def chalk_record(checkout, vsix):
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=checkout, text=True, encoding='utf-8').strip()
@@ -506,15 +566,27 @@ def prepare(repo, base, state, service, account_preview=False, chalk='auto', no_
     if (ext / 'media').is_dir():
         shutil.copytree(ext / 'media', target / 'media', dirs_exist_ok=True)
     shutil.copy2(ext / 'package.json', target / 'package.json')
+    # Before configure_copy and codesign: a change to Resources after signing breaks the signature.
+    try:
+        replaced_builtin = remove_builtin_chalk(candidate, base) if chalk_plan is not None else False
+    except Exception:
+        shutil.rmtree(candidate, ignore_errors=True)
+        raise
     configure_copy(candidate, hashlib.sha256(str(repo).encode()).hexdigest()[:12], account_preview=account_preview)
+    keychain_item = None
     if is_mac_app(base):
+        try:
+            keychain_item = require_own_safe_storage(candidate, base)
+        except Exception:
+            shutil.rmtree(candidate, ignore_errors=True)
+            raise
         run(['codesign', '--force', '--deep', '--sign', '-', candidate])
         run(['codesign', '--verify', '--deep', candidate])
     chalk_entry = None
     try:
         if chalk_plan is not None:
             install_chalk(candidate, state, chalk_plan['vsix'], chalk_plan['checkout'])
-            chalk_entry = chalk_record(chalk_plan['checkout'], chalk_plan['vsix'])
+            chalk_entry = {**chalk_record(chalk_plan['checkout'], chalk_plan['vsix']), 'replaced_builtin': replaced_builtin}
     except Exception:
         shutil.rmtree(candidate, ignore_errors=True)
         raise
@@ -549,6 +621,7 @@ def prepare(repo, base, state, service, account_preview=False, chalk='auto', no_
                'branch': branch, 'app': str(app), 'platform': platform.system(),
                'service': service, 'official_app_unchanged': True, 'extension_sha256': sha(app_resources(app) / 'extensions/hypeproof-chat/dist/extension.js'),
                'sdk_vendor': metadata.get('hps_sdk_vendor'), 'chalk': chalk_entry,
+               'safe_storage_item': keychain_item,
                'previous_app': str(kept_backup) if kept_backup else None, 'prepared_at': time.time()}
     (state / 'receipt.json').write_text(json.dumps(receipt, indent=2), encoding='utf-8')
     print(json.dumps(receipt, ensure_ascii=False, indent=2), flush=True)
@@ -624,9 +697,14 @@ def launch(app, state, local_runtime=None, cdp_port=None, inmemory_secrets=False
         cmd += [f'--remote-debugging-port={cdp_port}']
     if inmemory_secrets:
         # The copy is ad-hoc signed, so the OS keychain would ask for the login password before it
-        # hands over the shared "Safe Storage" item. Secrets then live only for this process; the
+        # hands over the copy's own "HypeProof Studio Dev Safe Storage" item (configure_copy).
+        # Secrets then live only for this process; the
         # local participant code is read again from the state directory at every launch.
         cmd += ['--use-inmemory-secretstorage']
+        # The store lives in the window process, so a window reload empties it (#4954).
+        print('NOTE: --inmemory-secrets keeps secrets in the window only. If the first sign-in '
+              'opens a folder, the window reloads and the account session is lost; sign in again.',
+              flush=True)
     options = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == 'nt' else {'start_new_session': True}
     with (state / 'app.log').open('a', encoding='utf-8') as log:
         process = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT, **options)
@@ -690,7 +768,90 @@ def stamp(repo):
     ext = repo / 'extensions/hypeproof-chat'
     files = [p for root in (ext / 'src', ext / 'webview-ui/src') for p in root.rglob('*') if p.is_file()]
     files += [ext / 'package.json', ext / 'webview-ui/package.json', ext / 'webview-ui/vite.config.ts']
-    return tuple((str(p), p.stat().st_mtime_ns) for p in sorted(files))
+    return tuple((str(p), st.st_mtime_ns, st.st_size, st.st_ino) for p in sorted(files) for st in (p.stat(),))
+
+
+def source_watcher(repo):
+    crate = repo / 'scripts/studio-source-watch'
+    exe = crate / 'target/release' / ('studio-source-watch.exe' if os.name == 'nt' else 'studio-source-watch')
+    try:
+        if not exe.is_file() or exe.resolve() != exe:
+            return None
+        built = exe.stat().st_mtime_ns
+        if any((crate / name).stat().st_mtime_ns > built for name in ('Cargo.lock', 'Cargo.toml', 'src/main.rs')):
+            return None
+        return subprocess.Popen([str(exe), str(repo / 'extensions/hypeproof-chat')],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    except OSError:
+        return None
+
+
+def source_checks(repo):
+    """Coalesce hints while a build is running. Rescan on helper failure."""
+    child = source_watcher(repo)
+    if child is not None:
+        with child:
+            pending = threading.Event()
+            stopped = threading.Event()
+
+            def read_hints():
+                try:
+                    if child.stdout.readline() != b'ready\n':
+                        return
+                    pending.set()
+                    while child.stdout.readline() == b'check\n':
+                        pending.set()
+                finally:
+                    stopped.set()
+                    pending.set()
+
+            reader = threading.Thread(target=read_hints, daemon=True)
+            try:
+                reader.start()
+                timeout = 5
+                while pending.wait(timeout):
+                    pending.clear()
+                    if stopped.is_set():
+                        break
+                    yield
+                    timeout = 65
+            finally:
+                child.stdin.close()
+                try:
+                    child.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+                if reader.ident is not None:
+                    reader.join(timeout=2)
+        print('Source notifications stopped. Polling for changes.', file=sys.stderr)
+    while True:
+        yield
+        time.sleep(1)
+
+
+def watch(repo, state):
+    with locked(state, watch=True), closing(source_checks(repo)) as checks:
+        previous = None
+        for _ in checks:
+            try:
+                current = stamp(repo)
+            except FileNotFoundError:
+                # Surface a broken checkout on startup. A later branch switch
+                # can temporarily remove a source between walk and stat.
+                if previous is None:
+                    raise
+                continue
+            if current == previous:
+                continue
+            try:
+                with locked(state):
+                    build(repo, state / 'build')
+                print('Built. Save and quit the development app, then run again to apply.', flush=True)
+            except subprocess.CalledProcessError:
+                print('Build failed; running app unchanged.', flush=True)
+            previous = current
 
 
 def main():
@@ -729,19 +890,13 @@ def main():
     if args.action == 'status':
         print((state / 'receipt.json').read_text(encoding='utf-8') if (state / 'receipt.json').exists() else 'No prepared development app.')
     elif args.action == 'watch':
-        previous = None
-        while True:
-            current = stamp(REPO)
-            if current != previous:
-                try:
-                    with locked(state):
-                        build(REPO, state / 'build')
-                    print('Built. Save and quit the development app, then run again to apply.', flush=True)
-                except subprocess.CalledProcessError:
-                    print('Build failed; running app unchanged.', flush=True)
-                previous = current
-            time.sleep(1)
+        watch(REPO, state)
     else:
+        if args.action == 'run':
+            # The free-start card compares the app version with the Service minimum (#4957).
+            print('NOTE: the Dev app version is the extension package.json value, so the signed-out '
+                  'free start is refused as an unsupported version; review free start in a release or rc build.',
+                  flush=True)
         local_runtime = None
         if args.provider != 'service':
             if args.service != 'local':

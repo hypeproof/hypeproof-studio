@@ -22,7 +22,7 @@ export type DoctorStatus = "ok" | "warn" | "fail" | "skip";
  * reconnect = re-read the profile (refused during a run); mac_privacy = open System Settings › Files and Folders;
  * open_folder = show the work folder in Finder/Explorer.
  */
-export type DoctorFixId = "reseed_sdk" | "reconnect" | "mac_privacy" | "open_folder";
+export type DoctorFixId = "reseed_sdk" | "reconnect" | "reopen_signin" | "mac_privacy" | "open_folder";
 
 export interface DoctorCheck { id: DoctorCheckId; status: DoctorStatus; code: string; fix?: DoctorFixId }
 export interface DoctorResult { checks: DoctorCheck[]; duration_ms: number }
@@ -90,10 +90,10 @@ export function classifyLogin(f: LoginFacts): DoctorCheck {
   // The network is the Service check's finding; it is not also a login finding.
   if (p.reason === "network") return { id: "login", status: "skip", code: "login_unknown" };
   if (p.code === "trial_expired" || p.code === "trial_revoked_or_reissued") return { id: "login", status: "warn", code: "seat_ended" };
-  if (p.reason === "expired") return { id: "login", status: "fail", code: "login_expired" };
+  if (p.reason === "expired") return { id: "login", status: "fail", code: "login_expired", fix: "reopen_signin" };
   // A server-side failure: re-reading the profile is the safe retry.
   if (p.reason === "server") return { id: "login", status: "fail", code: "login_unverified", fix: "reconnect" };
-  return { id: "login", status: "fail", code: "login_rejected" };
+  return { id: "login", status: "fail", code: "login_rejected", fix: "reopen_signin" };
 }
 
 export interface WorkFolderFacts {
@@ -146,8 +146,8 @@ export const DOCTOR_TEXT: Record<string, string> = {
   login_ok: "로그인과 이용권이 정상이에요.",
   login_missing: "아직 연결되지 않았어요. 시작 화면에서 바로 시작하거나 참여 코드를 넣어 주세요.",
   login_unknown: "서버에 연결되지 않아 로그인 상태를 확인하지 못했어요.",
-  login_expired: "로그인이 풀렸어요. 참여 코드나 이용권으로 다시 연결해 주세요.",
-  login_rejected: "서버가 이 연결을 받아 주지 않았어요. 참여 코드나 이용권을 다시 확인해 주세요.",
+  login_expired: "로그인이 풀렸어요. Google 로그인을 다시 열어 주세요.",
+  login_rejected: "서버가 이 로그인을 받아 주지 않았어요. Google 로그인을 다시 열어 주세요.",
   login_unverified: "서버가 잠시 로그인 상태를 확인해 주지 못했어요. 다시 연결해 보세요.",
   seat_ended: "이용 기간이 끝났어요. 이어서 쓰려면 이용권을 확인해 주세요.",
   quota_exhausted: "오늘 쓸 수 있는 사용량을 다 썼어요. 사용량이 다시 채워지면 이어서 할 수 있어요.",
@@ -165,6 +165,7 @@ export const DOCTOR_TEXT: Record<string, string> = {
 export const DOCTOR_FIX_LABEL: Record<DoctorFixId, string> = {
   reseed_sdk: "AI 작업 도구 다시 받기",
   reconnect: "다시 연결",
+  reopen_signin: "Google 로그인 다시 열기",
   mac_privacy: "Mac 설정 열기",
   open_folder: "작업 폴더 열기",
 };
@@ -222,10 +223,20 @@ export function markShown(log: DoctorDayLog, checks: DoctorCheck[], now: number)
   return next;
 }
 
+/**
+ * The quiet line for a missing or broken tool on a class seat (REQ-STUDIO-DOCTOR). A class turn usually still runs
+ * without it, so "the coach cannot work with files" was wrong there, and the fix can open an installer page, which
+ * is a job for the adult in the room. The sentence is true whether or not the next turn runs: it promises nothing.
+ * The support list keeps the full sentence and the fix.
+ */
+export const DOCTOR_CLASS_SDK_TEXT =
+  "이 컴퓨터에 준비가 하나 덜 됐어요. 하던 것은 계속해도 괜찮아요. 선생님께 「AI 작업 도구」를 봐 달라고 말해 주세요.";
+
 /** The quiet chat line: the most important due check, its sentence and its fix (if safe). */
 export interface DoctorNotice { id: string; check: DoctorCheckId; code: string; text: string; fix?: { id: DoctorFixId; label: string } }
-export function doctorNotice(c: DoctorCheck | undefined, id: string): DoctorNotice | null {
+export function doctorNotice(c: DoctorCheck | undefined, id: string, classSeat = false): DoctorNotice | null {
   if (!c) return null;
+  if (classSeat && c.id === "sdk") return { id, check: c.id, code: c.code, text: DOCTOR_CLASS_SDK_TEXT };
   return { id, check: c.id, code: c.code, text: doctorText(c.code), ...(c.fix ? { fix: { id: c.fix, label: DOCTOR_FIX_LABEL[c.fix] } } : {}) };
 }
 
@@ -324,7 +335,8 @@ export async function probeWorkFolder(folder: string, platform: string = process
 }
 
 export interface DoctorProbes {
-  sdk(): Promise<SdkFacts>;
+  /** Absent in the Mac App Store build: it has no agent SDK, so there is nothing to check or fix. */
+  sdk?(): Promise<SdkFacts>;
   service(): Promise<ServiceFacts>;
   login(serviceReachable: boolean): Promise<LoginFacts>;
   workFolder(): Promise<WorkFolderFacts>;
@@ -336,12 +348,12 @@ export interface DoctorProbes {
 export async function runDoctor(p: DoctorProbes): Promise<DoctorResult> {
   const now = p.now ?? Date.now, started = now();
   const safe = async <T>(f: () => Promise<T>): Promise<T | null> => { try { return await f(); } catch { return null; } };
-  const [sdk, service, folder, disk] = await Promise.all([safe(p.sdk), safe(p.service), safe(p.workFolder), safe(p.disk)]);
+  const [sdk, service, folder, disk] = await Promise.all([p.sdk ? safe(p.sdk) : null, safe(p.service), safe(p.workFolder), safe(p.disk)]);
   const serviceCheck = service ? classifyService(service) : { id: "service" as const, status: "skip" as const, code: "service_unreachable" };
   const login = await safe(() => p.login(serviceCheck.status === "ok"));
   return {
     checks: [
-      sdk ? classifySdk(sdk) : { id: "sdk", status: "skip", code: "sdk_missing" },
+      ...(p.sdk ? [sdk ? classifySdk(sdk) : { id: "sdk" as const, status: "skip" as const, code: "sdk_missing" }] : []),
       serviceCheck,
       login ? classifyLogin(login) : { id: "login", status: "skip", code: "login_unknown" },
       folder ? classifyWorkFolder(folder) : { id: "workfolder", status: "skip", code: "folder_none" },

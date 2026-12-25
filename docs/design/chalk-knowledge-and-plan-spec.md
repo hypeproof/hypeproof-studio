@@ -118,6 +118,7 @@ CREATE TABLE chalk_knowledge_docs (
   <meta name="chalk:duration-min" content="240">
   <meta name="chalk:prerequisites" content="">                <!-- 선택. 메타 표의 "선행 조건" 행과 같은 값 -->
   <meta name="chalk:methods" content="m-002 m-007">           <!-- 고른 모형 -->
+  <meta name="chalk:approval-preset" content="">           <!-- 선택. always_ask | before_changes | important_only. 강사가 고를 때만 적는다. 기본값 없음 (service#627) -->
 ```
 
 ### 2-3. 지도안 절 — 안정 키
@@ -132,7 +133,7 @@ CREATE TABLE chalk_knowledge_docs (
 
 | 2 | `objectives` | 필수 | 항목마다 `<li data-chalk-objective="obj-1">` |
 | 3 | `essential-question` | 필수 | 한 개(`data-chalk-question`) |
-| 4 | `evidence` | 필수 | 항목마다 `<li data-chalk-evidence="ev-1">` — 제3자가 볼 수 있는 물건 |
+| 4 | `evidence` | 필수 | 항목마다 `<li data-chalk-evidence="ev-1" data-chalk-step="s-1">` — 제3자가 볼 수 있는 물건. `data-chalk-step` 은 선택이다. 적으면 그 문장이 해당 단계의 확인 기준(`steps[].acceptance`)이 된다. 없는 단계는 `acceptance` 가 비고, 버전 고정이 거절된다 (service#627) |
 | 5 | `flow` | 필수 | 아래 2-4 흐름 표 |
 | 6 | `key-questions` | 필수 | `<li data-chalk-key-question>` |
 | 7 | `prohibited-moves` | 필수 | `<li data-chalk-move="P1" data-chalk-step="s-2">` — 계열 P1~P4 각각 최소 1개 |
@@ -272,6 +273,7 @@ plan_ref?: {
 
 - 🔴 이름 `scope` 를 쓰지 않는다(SCH-02). 볼트에서 `scope` 는 문서의 유효 범위다
 - 🔴 기존 `steps[].evidence`(SX-18 유형 태그)와 계획서 4절 증거물을 **잇지 않는다**(SCH-03). 증거물은 계획서에만 있고, 필요하면 나중에 다른 이름의 칸을 만든다
+  - 4절 증거물의 `data-chalk-step` 은 `steps[].acceptance` 로 간다. `steps[].evidence` 와는 여전히 잇지 않는다 (service#627)
 - `prohibited_moves` 는 서버·강사만 본다. **학생 화면과 코치 프롬프트 원문(JSON 덤프)에 내보내지 않는다**(읽기 계약 §6). 🔴 코치 지시문은 확정본 `content` 를 `JSON.stringify(coachVisibleLesson(content))` 로 그대로 싣는다(`chat-gate.ts:300-320`). 그래서 **#1291 이 이 칸을 더하는 같은 PR 에서 `coachVisibleLesson()` 과 학생 쪽 lesson 전달에서 이 칸을 뺀다.** 칸 없는 옛 강의는 같은 참조가 그대로 나가 바이트가 바뀌지 않아야 한다(기존 계약, `learning-prompt.ts:66-80`). 코치가 금지 개입을 알아야 하면 E5 가 만드는 코치 지시문에 이름 붙은 문장으로 넣는다
 - `requires`·`forbids` 의 값 공간(활동 `act-*` ID 인지 조건 키인지)은 볼트 `activities/` 가 0건이라 실물이 없다. 이번에는 문자열 배열로 받고 값 검사는 하지 않는다(열린 질문 Q4)
 

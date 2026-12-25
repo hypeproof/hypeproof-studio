@@ -40,6 +40,8 @@ interface Props {
   errorRequestId: string | null;
   errorRunbookUrl: string | null;
   canRetryLast: boolean;
+  /** UX W4 — passed through to ChatPanel: a retryable failure shows 다시 시도 inside the failed turn. */
+  errorRetryInline?: boolean;
   onSend: (text: string, images?: string[]) => void;
   onRetry: (prompt: string) => void;
   onRetryLast: () => void;
@@ -109,6 +111,7 @@ export function InstructorChatPanel(props: Props) {
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       <div className="hps-instructor-band" role="status" aria-live="polite">
         <span className="hps-instructor-badge">강사 모드</span>
+        <span className="hps-instructor-seat" data-testid="instructor-seat">{config?.instructorSeatLabel ?? "강사 모드"}</span>
         <span className="hps-instructor-connection">연결: {config?.instructorConnection ?? "서버"}</span>
         <span className="hps-instructor-model-label">· 모델:</span>
         <span className="hps-instructor-model">{config?.model ?? "—"}</span>

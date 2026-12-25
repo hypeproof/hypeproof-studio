@@ -5,9 +5,10 @@
 // - after a failure the panel recorded (error card / failed turn), debounced;
 // - before a problem report is sent, for the 「진단 결과 첨부」 attachment.
 // Silent when everything passes. A failing check shows ONE quiet line in the chat (role=status, with its safe fix
-// button if any), at most once per check per day, and sends one content-free `doctor_<code>` signal through the
-// level-1 problem-signal path when the learner's auto-report switch is on. The command 「HypeProof Chat: 진단 실행」
-// and the error card's 「진단하기」 show the whole list for support.
+// button if any), at most once per check per day: a day counts only when the line was really on the screen. What is found
+// while no chat is open is checked again and said when one opens. A failing check also sends one content-free
+// `doctor_<code>` signal through the level-1 problem-signal path when the learner's auto-report switch is on. The command
+// 「HypeProof Chat: 진단 실행」 and the error card's 「진단하기」 show the whole list for support.
 import * as os from "node:os";
 import * as vscode from "vscode";
 import { openMacPrivacySettings } from "./macPrivacySettings";
@@ -17,10 +18,11 @@ import { autoProblemReportEnabled } from "./problemReportHost";
 import { fetchProfileResult } from "./proxyClient";
 import { resolveSdkBinaryForHost } from "./sdkCoach";
 import { SDK_INSTALL_PAGE } from "./sdkRequiredHelpers";
+import { masDistribution } from "./distribution";
 import {
   doctorNotice, doctorRows, doctorSignalFacts, doctorSummary, dueChecks, isProtectedWindowsFolder, markShown,
   probeService, probeWorkFolder, runBinaryVersion, runDoctor, DOCTOR_COMMAND_TITLE,
-  type DoctorDayLog, type DoctorFixId, type DoctorNotice, type DoctorResult,
+  type DoctorCheck, type DoctorDayLog, type DoctorFixId, type DoctorNotice, type DoctorResult,
 } from "./studioDoctor";
 
 const LINE_LOG_KEY = "hypeproof.doctor.lineShown";
@@ -32,8 +34,12 @@ const FAILURE_DEBOUNCE_MS = 5_000;
 export interface DoctorPanel {
   workFolder(): string | undefined;
   sdkRequired(): boolean;
+  /** A known class seat: an adult is in the room. False while the seat is unknown. */
+  classSeat(): boolean;
   hasActiveStream(): boolean;
   refreshProfile(): Promise<boolean>;
+  /** Checks the stored session and starts Google sign-in; false when this install has no account sign-in. */
+  reopenSignIn(): Promise<boolean>;
   /** The REQ-M46 seed offer; false when the seed is switched off for this seat. */
   reseedSdk(): Promise<boolean>;
   showNotice(notice: DoctorNotice | null): Promise<boolean | void>;
@@ -73,7 +79,7 @@ export class StudioDoctorHost implements vscode.Disposable {
     if (this.running) return this.running;
     const proxy = this.proxyUrl();
     const run = runDoctor({
-      sdk: async () => {
+      ...(masDistribution() ? {} : { sdk: async () => {
         const resolution = resolveSdkBinaryForHost({ settingPath: vscode.workspace.getConfiguration("hypeproofChat").get<string>("sdkBinaryPath") });
         const required = this.panel.sdkRequired();
         if (!resolution.available) return { available: false, run: "skipped", required };
@@ -82,7 +88,7 @@ export class StudioDoctorHost implements vscode.Disposable {
         let ran = this.sdkRunCache.get(resolution.path);
         if (ran !== "ok") { ran = await runBinaryVersion(resolution.path); this.sdkRunCache.set(resolution.path, ran); }
         return { available: true, source: resolution.source, run: ran, required };
-      },
+      } }),
       service: () => probeService(proxy),
       login: async (reachable) => {
         const token = await this.panel.token();
@@ -112,19 +118,57 @@ export class StudioDoctorHost implements vscode.Disposable {
   /** Automatic run: silent on success; one quiet line and content-free signals for what is newly failing today. */
   async autoRun(): Promise<DoctorResult | null> {
     if (this.disposed) return null;
+    this.unread = false;
     try {
       const r = await this.run();
       const now = Date.now();
       const lineLog = this.context.globalState.get<DoctorDayLog>(LINE_LOG_KEY) ?? {};
-      const line = dueChecks(r, lineLog, now, true)[0];
-      if (line && (await this.panel.showNotice(doctorNotice(line, `doctor-${now.toString(36)}`))) !== false)
-        await this.context.globalState.update(LINE_LOG_KEY, markShown(lineLog, [line], now));
+      const line = dueChecks(r, lineLog, now, true)[0], waiting = this.line;
+      if (line) await this.showLine(line, now);
+      else if (waiting && !waiting.seen && !r.checks.some((c) => c.id === waiting.check.id && (c.status === "fail" || c.status === "warn"))) {
+        // Nobody has read it yet and it is no longer true.
+        this.line = null;
+        await this.panel.showNotice(null);
+      }
       await this.sendSignals(r, now);
       return r;
     } catch (err) {
       console.warn("[doctor] automatic run failed", err);
       return null;
     }
+  }
+
+  // The line on screen belongs to the seat it was written for: a class seat gets other words and no button.
+  // `seen`: it was really on the screen, so it has been said today.
+  private line: { check: DoctorCheck; classSeat: boolean | null; seen?: boolean } | null = null;
+  /** A line went away with its seat before anybody read it. */
+  private unread = false;
+  private showLine(check: DoctorCheck, now: number): ReturnType<DoctorPanel["showNotice"]> {
+    const classSeat = this.panel.classSeat();
+    this.line = { check, classSeat };
+    return this.panel.showNotice(doctorNotice(check, `doctor-${now.toString(36)}`, classSeat));
+  }
+  /** The line is on the screen now. Only this uses up its day. */
+  lineSeen(): void {
+    if (!this.line || this.line.seen) return;
+    this.line.seen = true;
+    void this.context.globalState.update(LINE_LOG_KEY, markShown(this.context.globalState.get<DoctorDayLog>(LINE_LOG_KEY) ?? {}, [this.line.check], Date.now()));
+  }
+  /** A chat opened. A line nobody has seen yet may be hours old: check again, then say what is still true. */
+  chatOpened(): void { if (this.unread || (this.line && !this.line.seen)) void this.autoRun(); }
+  /** The learner pressed the button or closed the line. */
+  lineAnswered(): void { this.lineSeen(); this.line = null; }
+  /** The seat is leaving: take the line away. The AI tool belongs to the computer, so its line comes back in the next seat's words. */
+  withdrawLine(): void {
+    if (!this.line) return;
+    if (!this.line.seen) this.unread = true;
+    this.line = this.line.check.id === "sdk" ? { ...this.line, classSeat: null } : null;
+    void this.panel.showNotice(null);
+  }
+  /** The seat is known now (or turned out to be an instructor's): the tool's line is written again if it was for another kind. */
+  syncSeat(): void {
+    if (this.disposed || this.line?.check.id !== "sdk" || this.line.classSeat === this.panel.classSeat()) return;
+    void this.showLine(this.line.check, Date.now());
   }
 
   /** Counts only: one signal per failing check per day, through the learner's level-1 switch. */
@@ -157,6 +201,7 @@ export class StudioDoctorHost implements vscode.Disposable {
   async fix(id: DoctorFixId): Promise<void> {
     switch (id) {
       case "reseed_sdk":
+        if (masDistribution()) return;
         // A fixed Studio page (the SDK_MISSING_NOTICE address), never a URL from the webview.
         if (!(await this.panel.reseedSdk())) await vscode.env.openExternal(vscode.Uri.parse(`https://${SDK_INSTALL_PAGE}`));
         this.sdkRunCache.clear();
@@ -164,6 +209,10 @@ export class StudioDoctorHost implements vscode.Disposable {
       case "reconnect":
         if (this.panel.hasActiveStream()) { void vscode.window.showInformationMessage("지금 하는 작업이 끝난 뒤에 다시 연결할 수 있어요."); return; }
         void vscode.window.showInformationMessage((await this.panel.refreshProfile()) ? "다시 연결했어요." : "아직 연결되지 않았어요. 잠시 뒤 다시 해 보세요.");
+        return;
+      case "reopen_signin":
+        if (this.panel.hasActiveStream()) { void vscode.window.showInformationMessage("지금 하는 작업이 끝난 뒤에 로그인을 다시 열 수 있어요."); return; }
+        if (!(await this.panel.reopenSignIn())) void vscode.window.showInformationMessage("Google 로그인을 열지 못했어요. 시작 화면에서 Google로 시작하기를 눌러 주세요.");
         return;
       case "mac_privacy": await openMacPrivacySettings(); return;
       case "open_folder": {

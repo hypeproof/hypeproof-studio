@@ -80,7 +80,7 @@ fi
 # 5. Residual strings (excluding license/attribution)
 #
 # Scope: USER-VISIBLE branding surfaces only (nls bundles, HTML, product.json,
-# icons…). The rule (grep, path exclusions, benign-context triage, #356 toast
+# icons…). The rule (path exclusions, benign-context triage, #356 toast
 # warn) lives in scripts/check-residual-branding.sh so studio-pr-ci runs the
 # SAME rule on the shipped extension files of every PR (#3553). The upstream
 # `author: "VSCodium"` in Resources/app/package.json is excluded here (#355).
@@ -247,6 +247,16 @@ if [[ "${REQUIRE_SDK_VENDOR:-0}" == "1" || -n "$SDK_DEP" ]]; then
   fi
 else
   warn "No SDK-coach vendor expected (bundled extension has no @anthropic-ai/claude-agent-sdk dep; set REQUIRE_SDK_VENDOR=1 to force) — skipping"
+fi
+
+# 8c. Pinned Chalk extension (config/chalk-release.json, C-4). ship=false: the app
+# carries no Chalk. ship=true: the installed copy equals the verified vsix and the pinned version.
+echo
+echo "Checking the pinned Chalk extension..."
+if CHALK_OUT="$(bash "$(dirname "${BASH_SOURCE[0]}")/check-chalk-release-installed.sh" "$APP" 2>&1)"; then
+  ok "Pinned Chalk extension matches config/chalk-release.json"
+else
+  bad "Pinned Chalk extension check failed: ${CHALK_OUT}"
 fi
 
 # 9. builtInExtensions list should NOT contain us. hypeproof-chat ships by

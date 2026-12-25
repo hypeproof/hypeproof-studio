@@ -100,6 +100,7 @@ await t("Work folder: Windows protected folders are hinted (Controlled Folder Ac
   assert.ok(!/windowsdefender:|Set-MpPreference/.test(JSON.stringify(D.DOCTOR_TEXT)), "never automates the Defender setting");
 });
 
+// TC-0655
 await t("Login: states are named; only a server-side failure offers reconnect", () => {
   const now = Date.UTC(2026, 10, 3);
   assert.equal(D.classifyLogin({ hasToken: false, now }).code, "login_missing");
@@ -113,7 +114,33 @@ await t("Login: states are named; only a server-side failure offers reconnect", 
   assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "expired", code: "trial_expired" } }).code, "seat_ended");
   assert.deepEqual(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "server" } }), { id: "login", status: "fail", code: "login_unverified", fix: "reconnect" });
   assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "network" } }).status, "skip");
-  for (const code of ["login_expired", "login_rejected", "seat_ended"]) assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: code === "login_rejected" ? "rejected" : "expired" } }).fix, undefined);
+  // An expired or rejected sign-in now carries the reopen-sign-in fix; a seat that ended carries none.
+  for (const [code, reason] of [["login_expired", "expired"], ["login_rejected", "rejected"]]) {
+    const c = D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason } });
+    assert.equal(c.code, code); assert.equal(c.fix, "reopen_signin", code);
+  }
+  assert.equal(D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason: "expired", code: "trial_expired" } }).fix, undefined);
+});
+
+// TC-0651
+await t("test_tc_0651_expired_or_rejected_login_returns_one_reopen_signin_fix", () => {
+  const now = Date.UTC(2026, 10, 3);
+  for (const reason of ["expired", "rejected"]) {
+    const c = D.classifyLogin({ hasToken: true, now, profile: { ok: false, reason } });
+    assert.deepEqual(c, { id: "login", status: "fail", code: reason === "expired" ? "login_expired" : "login_rejected", fix: "reopen_signin" });
+    const row = D.doctorRows({ checks: [c], duration_ms: 1 })[0];
+    assert.equal(row.fix.id, "reopen_signin"); assert.match(row.fix.label, /Google/);
+    assert.equal(D.doctorNotice(c, "n").fix.id, "reopen_signin");
+  }
+});
+
+// TC-0654
+await t("test_tc_0654_expired_login_text_mentions_neither_class_code_nor_pass", () => {
+  for (const code of ["login_expired", "login_rejected"]) {
+    const text = D.doctorText(code);
+    assert.ok(!text.includes("참여 코드"), text); assert.ok(!text.includes("이용권"), text);
+    assert.match(text, /Google/);
+  }
 });
 
 await t("Disk: low is a warning, unknown is skipped, enough passes", () => {
@@ -152,6 +179,18 @@ await t("Quiet line: once per check per KST day, fail before warn, account state
   const n = D.doctorNotice(due[1], "doctor-x");
   assert.deepEqual(n, { id: "doctor-x", check: "sdk", code: "sdk_missing", text: D.DOCTOR_TEXT.sdk_missing, fix: { id: "reseed_sdk", label: "AI 작업 도구 다시 받기" } });
   assert.equal(D.doctorNotice(undefined, "x"), null);
+});
+
+await t("Class seat: a missing or broken tool asks for the teacher, offers no button and does not say the coach cannot work", () => {
+  for (const code of ["sdk_missing", "sdk_not_runnable", "sdk_timeout"]) {
+    const n = D.doctorNotice({ id: "sdk", status: "warn", code, fix: "reseed_sdk" }, "c", true);
+    assert.deepEqual(n, { id: "c", check: "sdk", code, text: D.DOCTOR_CLASS_SDK_TEXT });
+  }
+  assert.match(D.DOCTOR_CLASS_SDK_TEXT, /계속해도 괜찮아요/); assert.match(D.DOCTOR_CLASS_SDK_TEXT, /선생님/);
+  assert.doesNotMatch(D.DOCTOR_CLASS_SDK_TEXT, /못 해요|설치|http/);
+  // Controls: another check keeps its fix on a class seat, and the support list keeps the tool's fix.
+  assert.equal(D.doctorNotice({ id: "workfolder", status: "fail", code: "folder_mac_privacy", fix: "mac_privacy" }, "c", true).fix.id, "mac_privacy");
+  assert.equal(D.doctorRows({ checks: [{ id: "sdk", status: "warn", code: "sdk_missing", fix: "reseed_sdk" }], duration_ms: 1 })[0].fix.id, "reseed_sdk");
 });
 
 await t("Signals: doctor_<code> is a Service-valid machine word with an allowed step; body is the exact allowlist", () => {

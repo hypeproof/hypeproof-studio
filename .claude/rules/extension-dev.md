@@ -39,6 +39,7 @@ extensions/hypeproof-chat/
 - PR CI runs the `npm test` chain in six shards (`extension / smoke (N/6)`) plus one aggregate `extension / smoke`. `scripts/run-smoke-shard.mjs` reads the chain from package.json, so a new `test/*.smoke.mjs` or a new `&&` step needs no CI edit.
 - Reproduce a shard: `node scripts/run-smoke-shard.mjs --shard 3/6` (`--list` prints its units, `--plan 6` the split). Full local run is still `npm test`.
 - The split uses `test/smoke-durations.json`; an unmeasured unit counts as 30 s. Refresh it when a shard runs much longer than the others.
+- After a failed shard, use **Re-run all jobs**. The aggregate downloads `desktop-smoke-scope-<run>-<attempt>`, which only the same attempt's `extension-smoke-scope` uploads, so "Re-run failed jobs" leaves it red. A full rerun deletes the failed attempt's artifacts: download them first.
 
 ## Proxy contract
 

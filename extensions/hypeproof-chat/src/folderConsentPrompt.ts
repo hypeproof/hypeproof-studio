@@ -1,6 +1,8 @@
 import type { FolderConsentLevel } from './folderConsent';
+import { masDistribution } from './distribution.ts';
 
-export interface FolderConsentPrompt { id: string; folder: string }
+/** `storeEdition` — the Mac App Store build: it runs no programs, and the folder is one the person picked. */
+export interface FolderConsentPrompt { id: string; folder: string; storeEdition?: true }
 export interface FolderConsentPromptPorts {
   id(): string;
   scope(): string;
@@ -18,7 +20,7 @@ export class FolderConsentRequest {
 
   ask(folder: string): Promise<FolderConsentLevel | undefined> {
     if (this.pending || !folder) return Promise.resolve(undefined);
-    const prompt = { id: this.ports.id(), folder }, scope = this.ports.scope();
+    const prompt: FolderConsentPrompt = { id: this.ports.id(), folder, ...(masDistribution() ? { storeEdition: true } : {}) }, scope = this.ports.scope();
     return new Promise(resolve => {
       const timer = setTimeout(() => this.expire(), this.timeoutMs);
       this.pending = { id: prompt.id, scope, finish: value => {

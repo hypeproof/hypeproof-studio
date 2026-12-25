@@ -9,7 +9,8 @@
 #   3. product.json .version = product version. VS Code's gulp derives it from
 #      vscode/package.json during the build, which #361 stopped stamping (that
 #      field feeds the runtime vscode.version API), so it must be re-stamped here
-#      or the #206 updater gate trips.
+#      or the #206 updater gate trips. Also stamp .date with the current UTC build
+#      time so About shows the Studio build date, including for repacks (#3214).
 #   4. product.json .commit = $BUILD_SOURCEVERSION when set. The full build
 #      already writes the same value (build-contract.mjs exports it), so this is
 #      a no-op there; for a repack it replaces the previous release's commit.
@@ -21,12 +22,11 @@
 # Deliberately NOT changed:
 #   - CFBundleVersion: the VSCodium build number of the base (e.g. 1.116.06953).
 #     The full build never sets it either; it moves only with the base.
-#   - product.json .date: the upstream VS Code commit date (build/lib/date.ts),
-#     constant for a given base in the full build too.
 #   - product.json .checksums: cover core files under out/vs only; nothing here
 #     touches them (scripts/check-mac-checksums.mjs verifies).
 #
-# Idempotent. Usage: bash scripts/stamp-mac-app.sh [path/to/App.app]
+# Safe to repeat; .date refreshes on every run.
+# Usage: bash scripts/stamp-mac-app.sh [path/to/App.app]
 #   HPS_VERSION          release version (else scripts/resolve-version.sh)
 #   BUILD_SOURCEVERSION  source commit to stamp into product.json .commit
 set -euo pipefail
@@ -61,10 +61,10 @@ python3 "$REPO_ROOT/scripts/stamp-mac-usage.py" "$PLIST"
 tmp="$(mktemp)"
 if [[ -n "${BUILD_SOURCEVERSION:-}" ]]; then
   [[ "$BUILD_SOURCEVERSION" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::BUILD_SOURCEVERSION is not a full commit sha: $BUILD_SOURCEVERSION"; exit 1; }
-  jq --arg v "$HPS_VER" --arg c "$BUILD_SOURCEVERSION" '.version = $v | .commit = $c | del(.releaseNotesUrl)' "$PJSON" > "$tmp"
+  jq --arg v "$HPS_VER" --arg c "$BUILD_SOURCEVERSION" '.version = $v | .date = (now | todateiso8601) | .commit = $c | del(.releaseNotesUrl)' "$PJSON" > "$tmp"
   echo "Stamped product.json.version → $HPS_VER, .commit → $BUILD_SOURCEVERSION (pre-sign)"
 else
-  jq --arg v "$HPS_VER" '.version = $v | del(.releaseNotesUrl)' "$PJSON" > "$tmp"
+  jq --arg v "$HPS_VER" '.version = $v | .date = (now | todateiso8601) | del(.releaseNotesUrl)' "$PJSON" > "$tmp"
   echo "Stamped product.json.version → $HPS_VER (pre-sign; .commit left as built)"
 fi
 # Keep the file mode the build gave it (mktemp creates 0600).

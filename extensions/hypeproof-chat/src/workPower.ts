@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
+import { masDistribution } from "./distribution.ts";
 
 /** REQ-STUDIO-WORK-POWER: idle system sleep only; never inhibit display sleep. */
 export type PowerWork = "coach-turn" | "preview-build" | "update-download";
@@ -24,6 +25,10 @@ public static class StudioWorkPower {
 `;
 
 export function nativePowerCommand(platform: NodeJS.Platform, pid: number): { file: string; args: string[] } | undefined {
+  // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build starts no helper process. Electron's
+  // powerSaveBlocker lives in the main process, which the extension host cannot reach; it needs a
+  // core patch in the MAS build, so until then a MAS build holds no sleep assertion.
+  if (masDistribution()) return undefined;
   if (platform === "darwin") return { file: "/usr/bin/caffeinate", args: ["-i", "-w", String(pid)] };
   if (platform === "win32") return {
     file: join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),

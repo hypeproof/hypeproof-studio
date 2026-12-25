@@ -46,7 +46,12 @@ export function PageCard({ view, onOpen, onReveal }: PageCardProps) {
               <span className="hps-page-card-kind">{page.kind === "added" ? PAGE_CARD_COPY.added : PAGE_CARD_COPY.changed}</span>
             </span>
             <div className="hps-page-result-meta">
-              <span>{page.presentation?`판 ${page.presentation.versionId.replace(/^sha256:/,'').slice(0,8)}`:'판 확인 중'}</span>
+              {page.presentation && <details>
+                <summary>버전 정보</summary>
+                <span>{`판 ${page.presentation.versionId.replace(/^sha256:/, '').slice(0, 8)}`}</span>
+                <code>{page.presentation.versionId}</code>
+              </details>}
+              {!page.presentation && <span>판 확인 중</span>}
               <span className="hps-page-result-badge"><span aria-hidden="true">{RESULT_STATUS[page.presentation?.status??'unchecked'][0]}</span> {RESULT_STATUS[page.presentation?.status??'unchecked'][1]}</span>
             </div>
             <span className="hps-page-card-actions">

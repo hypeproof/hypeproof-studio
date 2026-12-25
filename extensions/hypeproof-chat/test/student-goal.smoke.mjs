@@ -346,10 +346,14 @@ function makeHost(context, profile, provider = proto) {
     applyPendingFundingSelection: proto.applyPendingFundingSelection,
     // CGP-SHELL-R-024 — postConfig asks the classroom settings-change line (no globalState here, so it draws none).
     observeLessonSettings: proto.observeLessonSettings,
+    // #4548 — the instructor-seat decision postConfig calls (extracted method). Harness wiring only; no assertion changed.
+    refreshInstructorSeat: proto.refreshInstructorSeat,
     ensureProfile: async () => profile,
     lastProfileFailure: null,
     refreshCrDirectorContext: async () => {},
     _instructorMode: { reset() {}, handleAutoReadResult() { return null; } },
+    // C-5: postConfig always syncs the Chalk contract (no runtime setting); with no contract host this is a no-op.
+    syncChalkContract: proto.syncChalkContract,
     getCoach: () => ({ name: "코치", personality: "", configured: true }),
     // postConfig asks whether the one-click publish button may show (src/publish/).
     sitePublisher: () => ({ available: () => false }),
@@ -364,6 +368,10 @@ function makeHost(context, profile, provider = proto) {
     // CGP-SHELL-R-019 — postConfig asks the 팁 보기 choice of this seat; the real provider creates it on first use (a getter
     // on the prototype, which this stand-in object does not inherit). Tips on, nothing stored.
     lessonTips: { forSeat() {}, on: () => true, write: () => undefined, currentSeat: "" },
+    voiceSounds: { forSeat() {}, on: () => false, write: () => undefined, currentSeat: "" },
+    // CGP-SHELL-R-014 — postConfig tells the start page's 팁 보기 row when the seat changes (no listener here). Harness
+    // wiring only; no assertion changed.
+    emitLessonTipsChanged: proto.emitLessonTipsChanged,
     post: async (msg) => { posts.push(msg); return true; },
     handleSend: (...args) => effects.push(["runtime-send", ...args]),
     // Everything a completion, a step move or a record would go through. A goal save must reach none of them.

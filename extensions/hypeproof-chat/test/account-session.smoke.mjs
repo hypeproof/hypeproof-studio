@@ -1,5 +1,6 @@
 // REQ-L13: exercise the real host client, credential store and device/refresh state machine.
 import assert from 'node:assert/strict';
+import { configureDistribution } from '../src/distribution.ts';
 import { AccountSession, ACCOUNT_SECRET_KEY, ACCOUNTS_ENABLED_DEFAULT, accountPreviewEnabled, accountProductionEnabled, safeDeviceUrl } from '../src/accountSession.ts';
 import { readFileSync } from 'node:fs';
 const SERVICE='http://127.0.0.1:8793/v1', SITE='http://localhost:3193';
@@ -144,4 +145,32 @@ assert.equal(safeDeviceUrl('https://other.test/studio/connect?code=x',SITE),fals
   assert.equal(world.opened.filter(u=>u.startsWith('hypeproof-studio:')).length,1,'app requests original-window foreground when browser never returns');
   await client.refreshView();assert.equal(returned,1,'background refresh never steals focus');client.dispose();
   console.log('PASS successful poll requests foreground once, preserves credentials if reveal fails');
+}
+
+
+// MAS is identity/entitlement-only, including saved activity token renewal.
+{
+ const {world,client,make}=harness();
+ try {
+  configureDistribution('mas');
+  await client.start();world.poll='approved';await client.poll();
+  assert.equal(client.view().status,'signedIn');
+  assert.equal(client.view().passes.length,1,'MAS still reads entitlements');
+  const before=world.calls.length;
+  for(const id of ['super','ord_one'])await assert.rejects(client.activate(id),e=>e.code==='distribution');
+  assert.equal(await client.resolvePass({passId:'ord_one',sessionId:'session-one'}),undefined);
+  assert.equal(world.calls.length,before,'MAS never issues activation/refresh requests for a pass');
+  configureDistribution('direct');
+  const active=await client.activate('ord_one');
+  assert.equal(await client.resolvePass(active.binding),active.token,'direct still activates and caches');
+  configureDistribution('mas');
+  const cachedCalls=world.calls.length;
+  assert.equal(await client.resolvePass(active.binding),undefined,'a cached direct pass cannot reopen MAS access');
+  const restarted=make();
+  assert.equal(await restarted.resolvePass(active.binding),undefined,'a saved binding cannot reactivate after restart');
+  restarted.dispose();
+  assert.equal(world.calls.length,cachedCalls);
+  await client.signOut();assert.equal(client.view().status,'signedOut');
+  console.log('PASS MAS account: login/entitlements/sign-out retained; direct, cached and restored pass activation refused');
+ } finally {configureDistribution('direct');client.dispose()}
 }

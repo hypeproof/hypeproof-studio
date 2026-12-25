@@ -261,6 +261,31 @@ class SigninCollector(unittest.TestCase):
             with self.subTest(log=log, code=code):
                 self.assertEqual(collect.collect(HEAD, 1, 1, log, code)['status'], expected)
 
+    def account_lines(self, *events):
+        prefix = "Test Case '-[HPStudioUITests.StudioReviewAccountSignInTests testReviewAccountSignsInThroughLabAndLoadsAccount]' "
+        return ''.join(prefix + event + '\n' for event in events)
+
+    def test_review_account_case_in_the_signin_job_completes_every_hop(self):
+        signin = self.lines('started.', 'passed (12.0 seconds).') + self.account_lines('started.', 'passed (40.0 seconds).')
+        record = collect.collect(HEAD, 123, 2, '', 0, signin, 0)
+        self.assertEqual(record['status'], 'PASS')
+        self.assertEqual(record['unverified'], [])
+        self.assertEqual(gate.verify_signin_journey(record, RUN, 789)['status'], 'PASS')
+
+    def test_review_account_case_skipped_failed_or_with_a_failing_job_is_never_a_pass(self):
+        browser = self.lines('started.', 'passed (12.0 seconds).')
+        for account, code, expected in ((self.account_lines('started.', 'skipped (0.1 seconds).'), 0, 'PARTIAL'),
+                                        (self.account_lines('started.', 'failed (9.0 seconds).'), 65, 'FAIL'),
+                                        (self.account_lines('started.', 'passed (9.0 seconds).'), 65, 'FAIL'),
+                                        ('', 0, 'PARTIAL')):
+            with self.subTest(account=account, code=code):
+                self.assertEqual(collect.collect(HEAD, 1, 1, browser, 0, browser + account, code)['status'], expected)
+
+    def test_a_failed_browser_case_in_the_signin_job_overrides_a_shard_pass(self):
+        shard = self.lines('started.', 'passed (12.0 seconds).')
+        signin = self.lines('started.', 'failed (3.0 seconds).') + self.account_lines('started.', 'passed (9.0 seconds).')
+        self.assertEqual(collect.collect(HEAD, 1, 1, shard, 0, signin, 65)['status'], 'FAIL')
+
     def test_identity_must_be_real(self):
         for args in (('short', 1, 1, '', 0), (HEAD, 0, 1, '', 0), (HEAD, 1, 1, '', 256)):
             with self.assertRaises(ValueError):

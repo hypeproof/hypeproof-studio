@@ -121,11 +121,16 @@ async function runMatrix(b, extraCss, shots) {
       for (let i = 0; i < 100 && !(await b.evaluate(`!!window.sent && window.sent.some((m) => m.type === 'ready')`).catch(() => false)); i++) await new Promise((r) => setTimeout(r, 100));
       await b.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'config', config: ${JSON.stringify(config(seat))} } }))`);
       for (let i = 0; i < 50 && !(await b.evaluate(`!!document.querySelector('.tw-task-menu-toggle')`)); i++) await new Promise((r) => setTimeout(r, 100));
+      // Below 900px the task rail starts collapsed; the learner opens it with the rail toggle first.
+      if (width < 900) {
+        await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`);
+        for (let i = 0; i < 20 && (await b.evaluate(`document.querySelector('.tw-rail-toggle').getAttribute('aria-expanded')`)) !== 'true'; i++) await new Promise((r) => setTimeout(r, 50));
+      }
       await b.evaluate(`(() => { document.querySelector('.tw-task-menu-toggle')?.click();
         ${extraCss ? `const s = document.createElement('style'); s.textContent = ${JSON.stringify(extraCss)}; document.head.append(s);` : ''} })()`);
       for (let i = 0; i < 20 && !(await b.evaluate(`!!document.querySelector('.tw-task-menu-panel')`)); i++) await new Promise((r) => setTimeout(r, 50));
       const m = await b.evaluate(measure);
-      m.reason = await b.evaluate(`(() => { const item = document.querySelector('.tw-task-menu-panel [aria-disabled="true"]'); const id = item?.getAttribute('aria-describedby'); return item ? { focusable: !item.disabled, focused: document.activeElement === item, text: id ? document.getElementById(id)?.textContent : null } : null; })()`);
+      m.reason = await b.evaluate(`(() => { const item = document.querySelector('.tw-task-menu-panel [aria-disabled="true"]'); const id = item?.getAttribute('aria-describedby'); item?.focus(); return item ? { focusable: !item.disabled, focused: document.activeElement === item, text: id ? document.getElementById(id)?.textContent : null } : null; })()`);
       m.ring = {};
       for (const [name, selector] of [['row', '.tw-task'], ['item', '.tw-task-menu-panel button[role="menuitem"]'], ['toggle', '.tw-task-menu-toggle']]) {
         try { m.ring[name] = await b.focusVisibleStyle(selector, RING); } catch (e) { m.ring[name] = { missing: String(e.message) }; }
@@ -152,7 +157,7 @@ function check(results) {
     expect(r.toggles === 2, `${r.where}: ${r.toggles} task menu toggles, want one per task`);
     expect(r.docScroll <= r.vw + 0.5, `${r.where}: the page scrolls horizontally (${r.docScroll} > clientWidth ${r.vw})`);
     for (const o of r.overflow ?? []) expect(false, `${r.where}: ${o}`);
-    const want = r.seat === 'personal' ? 4 : 3; // two toggles + destinations, or + the one disabled item
+    const want = r.seat === 'personal' ? 6 : 5; // two toggles + rename + destinations (or disabled move) + delete
     expect((r.controls ?? []).length === want, `${r.where}: ${(r.controls ?? []).length} buttons measured, want ${want}`);
     for (const c of r.controls ?? []) expect(c.w >= 43.5 && c.h >= 43.5, `${r.where}: ${c.name} target is ${Math.round(c.w)}x${Math.round(c.h)}px, under 44`);
     expect((r.texts ?? []).length >= 2, `${r.where}: only ${(r.texts ?? []).length} text elements measured`);

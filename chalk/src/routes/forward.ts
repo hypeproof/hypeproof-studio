@@ -23,14 +23,18 @@ import type { Context } from "hono";
 import { resolveChalkVersion, resolveLabOrigin, resolveServiceOrigin, type ChalkEnv } from "../env.ts";
 import { isIssuerAllowedEndpoint } from "../shared.ts";
 import { completionProblems } from "../lib/completion-checklist.ts";
-import { CONNECT_SECRET_HEADER, connectSecret, instructorAuthorization } from "../lib/connect.ts";
+import { recordShareUsage, shareUsageKind } from "../lib/share-usage.ts";
+import { CONNECT_SECRET_HEADER, connectSecret, instructorAuthorization, issuerClaims } from "../lib/connect.ts";
 
 const SECTION_REVISION = /^\/admin\/chalk\/cohorts\/[^/]+\/courses\/[^/]+\/plan\/section-revision$/;
 export const isSectionRevision = (pathname: string, method: string) => method === "POST" && SECTION_REVISION.test(pathname);
 // The section revision waits on one Haiku call (Service timeout 30 s); every other forward keeps its short budget.
+// One report advance waits on one evaluator call, which the Service bounds at 90 s (worker/src/lib/classroom-evaluator.ts).
+const REPORT_ADVANCE = /^\/admin\/cohorts\/[^/]+\/classroom\/runs\/[^/]+\/report-batches\/[^/]+\/advance$/;
 export function forwardTimeoutMs(pathname: string, method: string, distribution: boolean): number {
   if (distribution && method === "POST") return 60_000;
   if (isSectionRevision(pathname, method)) return 45_000;
+  if (method === "POST" && REPORT_ADVANCE.test(pathname)) return 100_000;
   return 8_000;
 }
 
@@ -55,7 +59,10 @@ export async function forwardInstructorWrite(c: Ctx): Promise<Response> {
   // source after 0.1.5 (the pinned 0.1.5 tarball does not); until Chalk's pin includes it, it is named here. Same issuer-from-connection path as every write;
   // the Service re-checks the issuer and can_start_session on the cohort.
   const updateFreeze = (method === 'PUT' || method === 'DELETE') && /^\/admin\/cohorts\/[^/]+\/update-freeze$/.test(url.pathname);
-  if (!isIssuerAllowedEndpoint(url.pathname, method) && !studentShare && !studentProfile && !distribution && !sectionRevision && !updateFreeze) {
+  // A curriculum project's team (/manage): read the director's projects, replace one team. Not /admin paths, so they are
+  // named here rather than in the shared predicate. The Service re-checks the issuer, cohort + profile scope and roster.
+  const curriculumTeam = ((method === 'GET' || method === 'POST') && url.pathname === '/v1/curriculum/director/projects') || (method === 'PUT' && /^\/v1\/curriculum\/projects\/[^/]+\/members$/.test(url.pathname));
+  if (!isIssuerAllowedEndpoint(url.pathname, method) && !studentShare && !studentProfile && !distribution && !sectionRevision && !updateFreeze && !curriculumTeam) {
     return c.json(
       { error: { type: "not_found", message: "not an instructor endpoint", request_id: rid, path: url.pathname } },
       404,
@@ -75,6 +82,13 @@ export async function forwardInstructorWrite(c: Ctx): Promise<Response> {
       return c.json({ error: { type: "auth", reason: instructor.reason, message: instructor.message, request_id: rid } }, instructor.status);
     }
     auth = instructor.authorization;
+    // The issuer is part of Service's idempotency identity. Refuse a cookie swap
+    // after the UI preflight; this only restricts the sealed connection, never grants access.
+    const expectedInstructor = c.req.header("x-chalk-preparation-instructor");
+    if (method === "POST" && url.pathname === "/v1/curriculum/director/projects" && expectedInstructor !== undefined &&
+        (!expectedInstructor || encodeURIComponent(issuerClaims(auth.slice(7))?.u ?? "") !== expectedInstructor)) {
+      return c.json({ error: { type: "auth", code: "preparation_instructor_changed", message: "강사 연결이 바뀌었습니다. 원래 강사로 다시 연결해 준비 결과를 확인하세요.", request_id: rid } }, 409);
+    }
   }
   // The Lab takes a Bearer only from this server, proven by the shared secret.
   const labSecret = distribution && !metadata ? connectSecret(c.env) : null;
@@ -128,6 +142,10 @@ export async function forwardInstructorWrite(c: Ctx): Promise<Response> {
       502,
     );
   }
+
+  // Share usage count (src/lib/share-usage.ts): only a successful send or detail open is counted; the response is untouched.
+  const usage = upstream.status >= 200 && upstream.status < 300 ? shareUsageKind(url.pathname, method) : null;
+  if (usage) await recordShareUsage(usage.kind, usage.cohort, upstream, usage.kind === "sent" ? auth : "");
 
   // Pass the Service's verdict through untouched (status + JSON body): the
   // pages already map its error prose, and a 401/403 from the Service IS the

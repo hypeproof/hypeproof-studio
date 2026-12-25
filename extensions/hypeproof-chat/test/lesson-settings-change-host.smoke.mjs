@@ -144,7 +144,7 @@ w.h.pendingSends = 1;
 w.h.rememberLinkSafety = async () => {};
 w.h.syncPlanFirstWithProfile = () => {};
 // The fixture's ensureProfile returns `profile`, so it is set to what the preflight adopts (the real one returns cachedProfile).
-// The baseline had write on under 항상 묻기, so the card's word for it was 물어봐요.
+// (Command rows read 바로 하거나 물어봐요, REQ-0410.) The baseline had write on under 항상 묻기, so the card's word for it was 물어봐요.
 profile = classroom({ approval_preset: preset('always_ask'), plan_first: { available: false }, lesson_binding: { key: 'b'.repeat(32), seq: 2, source: 'setting', object_id: 'o', revision: 1, enforced: true }, sdk_tools: { read: true } });
 await w.h.adoptPreflightProfile(profile, TOKEN);
 c = w.posts.filter(p => p.type === 'config').at(-1).config;
@@ -236,7 +236,7 @@ assert.ok(!((await openWindow().publish()).lessonSettingsChanges ?? []).some(l =
   const listener = ext.match(/onDidChangeConfiguration\(event => \{([\s\S]*?)\n  \}\)\);/)[1];
   const refreshesFor = (changed) => {
     let n = 0;
-    vm.runInNewContext(listener, { event: { affectsConfiguration: name => name === changed }, provider: { refreshConfig: () => { n++; } }, vscode: { workspace: { getConfiguration: () => ({ get: () => undefined }) } }, applyInstructorRuntimeSetting: async () => {} });
+    vm.runInNewContext(listener, { event: { affectsConfiguration: name => name === changed }, provider: { refreshConfig: () => { n++; } }, vscode: { workspace: { getConfiguration: () => ({ get: () => undefined }) } } });
     return n;
   };
   assert.equal(refreshesFor('hypeproofChat.coachRuntime'), 1, 'a runtime setting change posts the config at once');

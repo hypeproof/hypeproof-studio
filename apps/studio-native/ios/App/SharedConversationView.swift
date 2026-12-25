@@ -2,8 +2,14 @@ import SwiftUI
 import AVFoundation
 
 struct StudioRoot: View {
+    private var classQuestions: [String]? {
+#if DEBUG
+        if NativeJourneyFixture.enabled { return NativeJourneyFixture.classQuestions }
+#endif
+        return nil
+    }
     var body: some View {
-        SharedConversationView().tint(ConversationStyle.accent)
+        SharedConversationView(classQuestions: classQuestions).tint(ConversationStyle.accent)
 #if DEBUG
             // XCTest's AppleInterfaceStyle launch preference does not change
             // iOS appearance reliably. Exercise the real SwiftUI environment.
@@ -45,15 +51,20 @@ private struct ConversationTimelinePreference: PreferenceKey {
 
 struct SharedConversationView: View {
     private enum SettingsDestination {
-        case push, experience, approvals, context, exportCache, clearCache, notebook, privacy
+        case push, experience, tendencies, approvals, context, exportCache, clearCache, deleteAccount, notebook, privacy, feedback, teamRequests, login, memory
 #if DEBUG
-        case finishPlayback, advanceHistory, holdHistory, releaseHistory, finishSecondSpeech
+        case finishPlayback, advanceHistory, holdHistory, releaseHistory, releaseResponse, finishSecondSpeech
+        case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError, dictationResult
 #endif
     }
-    @StateObject private var model = SharedConversationModel()
+    @StateObject private var model: SharedConversationScreenModel
+    init(classQuestions: [String]? = nil) {
+        _model = StateObject(wrappedValue: SharedConversationScreenModel(classQuestions: classQuestions))
+    }
     @StateObject private var voice = VoiceController()
     @State private var showQuestions = false
     @State private var showExperience = false
+    @State private var showTendencies = false
     @State private var showPush = false
     @ObservedObject private var pushCenter = NativePushCenter.shared
     @State private var observedVoiceEvent = ""
@@ -69,16 +80,27 @@ struct SharedConversationView: View {
     @State private var reviewRecording = false
     @State private var exportURL: URL?
     @State private var clearCache = false
+    @State private var deleteAccount = false
     @State private var showHistory = false
     @State private var showNotebook = false
     @State private var notebookAfterHistory = false
     @State private var showPrivacy = false
+    @AppStorage(AIProviderConsent.storageKey) private var aiConsentVersion = ""
+    @State private var showAIConsent = false
     @State private var showSettings = false
+    @State private var showMemory = false
+    @State private var showFeedback = false
+    @State private var reportedReply: String?
+    @State private var showTeamRequests = false
+    @State private var showTeamInbox = false
+    @State private var pendingTeamRequest: String?
     @State private var settingsDestination: SettingsDestination?
     @State private var timelineGeneration = UUID()
     @State private var timelineLayout: ConversationTimelineLayout?
     @State private var timelineFollowing = true
     @State private var timelineProgrammatic = false
+    @GestureState private var timelineDragging = false
+    @State private var timelineScrollPending = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.colorScheme) private var colorScheme
@@ -89,14 +111,23 @@ struct SharedConversationView: View {
                 else if model.selected == nil { waitingForConversation }
                 else { timeline }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack {
+                    if model.questionDeletionFailed {
+                        Text(QuestionAnswerErasure.failure).font(.callout).foregroundStyle(.red)
+                            .accessibilityIdentifier("questionDeletionError")
+                        Button("다시 시도") { model.retryQuestionDeletion() }.frame(minHeight: 44).accessibilityIdentifier("questionDeletionRetry")
+                    }
+                    composer
+                }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if model.signedIn && model.isReflection && !focused && !voice.isActive {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(model.displayName.map { "안녕하세요, \($0)님." } ?? "안녕하세요.")
                             .font(.subheadline).accessibilityIdentifier("accountGreeting")
                         HStack {
-                            Button { voice.stop(); focused = false; showQuestions = true } label: {
+                            Button { voice.stop(); focused = false; Task { if !(await model.refreshInlineQuestion(forEntry: true)) { showQuestions = true } } } label: {
                                 Label("도착한 질문", systemImage: "text.bubble").frame(minHeight: 44)
                             }.accessibilityIdentifier("accountQuestionsEntry")
                             if model.approvalEntryVisible {
@@ -117,6 +148,10 @@ struct SharedConversationView: View {
                     Button { voice.stop(); focused = false; showHistory = true } label: {
                         Image(systemName: "sidebar.left").frame(minWidth: 44, minHeight: 44)
                     }.accessibilityLabel("대화 기록").accessibilityIdentifier("conversationHistory")
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if model.signedIn { Button("팀 알림") { voice.stop(); focused = false; pendingTeamRequest = nil; showTeamInbox = true }.disabled(model.loggingOut).accessibilityIdentifier("teamInboxHomeEntry") }
+                    if model.signedIn { Button("팀 요청") { voice.stop(); focused = false; showTeamRequests = true }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestHomeEntry") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -169,11 +204,17 @@ struct SharedConversationView: View {
             // on the next MainActor turn, retaining all current-session guards.
             Task { @MainActor in openPendingNotification() }
         }
-        .task { openPendingNotification() }
-        .sheet(isPresented: $showPush) { AccountPushView(model: model.push) }
-        .sheet(isPresented: $showExperience) { ProductExperienceView(model: model.experience) }
+        .task {
+#if DEBUG
+            TeamEntryFixture.deliverColdPush()
+#endif
+            openPendingNotification()
+        }
+        .sheet(isPresented: $showPush, onDismiss: drainTeamNotifications) { AccountPushView(model: model.push) }
+        .sheet(isPresented: $showExperience, onDismiss: drainTeamNotifications) { ProductExperienceView(model: model.experience) }
+        .sheet(isPresented: $showTendencies, onDismiss: drainTeamNotifications) { TendenciesView(model: model.tendencies) }
         .onChange(of: model.selected) { _, _ in voice.stop(reason: .scopeChanged) }
-        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showExperience = false; showPush = false } else { openPendingNotification() } }
+        .onChange(of: model.signedIn) { _, signedIn in voice.stop(reason: .scopeChanged); if !signedIn { showQuestions = false; showMemory = false; showExperience = false; showTendencies = false; showPush = false } else { openPendingNotification() } }
         .onChange(of: model.cache.request) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.busy) { _, _ in reconcileVoiceReply() }
         .onChange(of: model.syncing) { _, syncing in
@@ -194,37 +235,125 @@ struct SharedConversationView: View {
     var body: some View {
         lifecycleContent
         .onChange(of: model.approvalEntryVisible) { _, visible in if !visible { showApprovals = false } }
-        .sheet(isPresented: $showApprovals) { MemberApprovalView(model: model.approvals) }
-        .sheet(isPresented: $showQuestions) { AccountQuestionView(model: model.questions) }
+        .sheet(isPresented: $showApprovals, onDismiss: drainTeamNotifications) { MemberApprovalView(model: model.approvals, push: model.push) }
+        .sheet(isPresented: $showQuestions, onDismiss: drainTeamNotifications) { AccountQuestionView(model: model.questions) }
+        .sheet(isPresented: $showMemory, onDismiss: drainTeamNotifications) { PersonMemoryView(model: model.memory).id(model.feedbackScope) }
 #if DEBUG
         .overlay(alignment: .topLeading) { journeyDiagnostics }
 #endif
+        .sheet(isPresented: $showTeamInbox, onDismiss: { pendingTeamRequest = nil; openPendingNotification() }) { TeamInboxView(model: model.teamInbox, requests: model.teamRequests, initialRequest: pendingTeamRequest).id(model.feedbackScope) }
+        .sheet(isPresented: $showTeamRequests, onDismiss: drainTeamNotifications) { TeamRequestsView(model: model.teamRequests).id(model.feedbackScope) }
+        .sheet(isPresented: $showFeedback, onDismiss: { reportedReply = nil; drainTeamNotifications() }) { ProductFeedbackView(scope: model.feedbackScope, reportedReply: reportedReply).id(model.feedbackScope) }
+        .onChange(of: model.feedbackScope) { _, _ in showFeedback = false; showTeamRequests = false; showTeamInbox = false; pendingTeamRequest = nil }
         .sheet(isPresented: $showSettings, onDismiss: finishSettingsDismissal) { settingsSheet }
-        .sheet(isPresented: $showContext) { contextSheet }
+        .sheet(isPresented: $showContext, onDismiss: drainTeamNotifications) { contextSheet }
         .sheet(isPresented: $showHistory, onDismiss: {
             if notebookAfterHistory { notebookAfterHistory = false; showNotebook = true }
+            drainTeamNotifications()
         }) { historySheet }
-        .sheet(isPresented: $showNotebook) {
+        .sheet(isPresented: $showNotebook, onDismiss: drainTeamNotifications) {
             StudioHome(onReturnToConversation: { showNotebook = false })
         }
-        .sheet(isPresented: $showPrivacy) {
+        .sheet(isPresented: $showPrivacy, onDismiss: drainTeamNotifications) {
             NavigationStack {
                 List {
                     Text("보내기 전의 글은 이 기기에 보관해요. 로그인만으로 AI에 보내지 않아요.")
                     Text("직접 보낸 글과 AI 답변은 내 계정에 저장되어 같은 계정의 기기에서 이어집니다. 질문에 필요한 최근 글은 AI 제공자에게 전달돼요.")
+                    Text("AI 제공자: " + AIProviderConsent.providers.map(\.name).joined(separator: ", ") + (AIProviderConsent.granted(aiConsentVersion) ? ". 보내기에 동의했어요." : ". 처음 보낼 때 동의를 물어요."))
                     Text("질문 대화에는 컴퓨터를 켜 둘 필요가 없어요. 만들고 싶은 것이 구체화되면 기존 데스크톱 HP Studio에서 이어갈 수 있어요.")
                 }.navigationTitle("대화와 개인정보").navigationBarTitleDisplayMode(.inline)
                     .toolbar { Button("닫기") { showPrivacy = false } }
             }
         }
-        .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { exportURL = nil } })) { if let exportURL { ShareSheet(url: exportURL) } }
-        .confirmationDialog("이 iPhone의 사본만 삭제할까요?", isPresented: $clearCache, titleVisibility: .visible) {
+        .sheet(isPresented: $showAIConsent, onDismiss: drainTeamNotifications) { aiConsentSheet }
+        .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { exportURL = nil } }), onDismiss: drainTeamNotifications) { if let exportURL { ShareSheet(url: exportURL) } }
+        .onChange(of: clearCache) { _, shown in
+            if !shown { Task { @MainActor in await Task.yield(); drainTeamNotifications() } }
+        }
+        .confirmationDialog("이 기기의 사본만 삭제할까요?", isPresented: $clearCache, titleVisibility: .visible) {
             Button("이 기기의 사본 삭제", role: .destructive) { voice.stop(); model.clearCache() }
         } message: { Text("서버의 계정 대화와 데스크톱의 기록은 남아요. 서버 기록은 계정의 데이터 관리 대상입니다.") }
+        .onChange(of: deleteAccount) { _, shown in
+            if !shown { Task { @MainActor in await Task.yield(); drainTeamNotifications() } }
+        }
+        .confirmationDialog("계정을 삭제할까요?", isPresented: $deleteAccount, titleVisibility: .visible) {
+            Button("계정 영구 삭제", role: .destructive) { voice.stop(); voiceRequestID = nil; model.deleteAccount() }
+                .accessibilityIdentifier("confirmAccountDeletion")
+        } message: { Text("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요.") }
+    }
+    /// App Store 5.1.2(i): name the AI providers and ask before the first message leaves the device.
+    private var aiConsentGranted: Bool {
+#if DEBUG
+        if NativeJourneyFixture.enabled && !ProcessInfo.processInfo.arguments.contains("--ai-consent-prompt") { return true }
+#endif
+        return AIProviderConsent.granted(aiConsentVersion)
+    }
+    private func sendWithConsent() {
+        if aiConsentGranted { model.send() } else { showAIConsent = true }
+    }
+    private var aiConsentSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("보낸 글과 답에 필요한 최근 대화를 HypeProof 서버를 거쳐 아래 AI 제공자에게 보내요. 제공자는 답을 만드는 데만 써요.")
+                }
+                Section("AI 제공자") {
+                    ForEach(AIProviderConsent.providers, id: \.name) { provider in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(provider.name).font(.body.weight(.semibold))
+                            Text(provider.use).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section {
+                    Text("말로 적은 글은 이 기기에서 글자로 바꾸고, 음성은 보내지 않아요.")
+                    Text("동의하지 않으면 글은 이 기기에만 남고 AI 답변은 받을 수 없어요. 설정의 대화와 개인정보에서 다시 볼 수 있어요.")
+                    Link("개인정보 처리방침", destination: URL(string: "https://hypeproof-ai.xyz/privacy-policy#ai-providers")!)
+                }
+            }.navigationTitle("AI에 보내기 전에").navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 8) {
+                        Button {
+                            aiConsentVersion = AIProviderConsent.version
+                            showAIConsent = false
+                            model.send()
+                        } label: {
+                            Text("동의하고 보내기").font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.borderedProminent).disabled(!model.canSend).accessibilityIdentifier("aiConsentAccept")
+                        Button { showAIConsent = false } label: {
+                            Text("보내지 않기").frame(maxWidth: .infinity, minHeight: 44)
+                        }.buttonStyle(.bordered).accessibilityIdentifier("aiConsentDecline")
+                    }.padding(16).background(.bar)
+                }
+        }
     }
     private var settingsSheet: some View {
         NavigationStack {
             List {
+#if DEBUG
+                // A List renders only visible rows; keep the history fixture buttons above the growing account rows.
+                if NativeJourneyFixture.logoutSync || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
+                    Section {
+                        settingsButton("Hold next history read") { leaveSettings(for: .holdHistory) }.accessibilityIdentifier("nativeJourneyHoldHistory")
+                        if NativeJourneyFixture.logoutSync || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
+                            settingsButton("Finish held history read") { leaveSettings(for: .releaseHistory) }.accessibilityIdentifier("nativeJourneyReleaseHistory")
+                        }
+                    }
+                }
+#endif
+                Section("계정") {
+                    Text(model.signedIn ? "로그인됨" : "로그인하지 않음")
+                        .accessibilityIdentifier("accountSignInStatus")
+                    if let accountID = model.visibleAccountID {
+                        Text("계정 ID: " + accountID).textSelection(.enabled)
+                            .accessibilityIdentifier("currentAccountID")
+                    }
+                    if !model.signedIn {
+                        settingsButton("로그인") { leaveSettings(for: .login) }
+                            .disabled(model.busy || !model.accountStorageReady)
+                            .accessibilityIdentifier("settingsLogin")
+                    }
+                }
                 if model.signedIn {
                     Section {
                         if model.approvalEntryVisible {
@@ -234,9 +363,14 @@ struct SharedConversationView: View {
                         if model.selected != nil {
                             settingsButton("내 상황과 의도") { leaveSettings(for: .context) }.disabled(model.loggingOut)
                         }
+                        settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
+                        settingsButton("Studio가 기억하는 나") { leaveSettings(for: .memory) }.disabled(model.loggingOut).accessibilityIdentifier("personMemoryEntry")
+                        settingsButton("Studio가 배운 나의 대화 방식") { leaveSettings(for: .tendencies) }.disabled(model.loggingOut).accessibilityIdentifier("tendenciesSettings")
                         settingsButton("새로 고침") { showSettings = false; model.refresh() }
                         settingsButton("이 기기의 연동 기록 내보내기") { leaveSettings(for: .exportCache) }
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
+                        settingsButton("계정 삭제") { leaveSettings(for: .deleteAccount) }
+                            .disabled(!model.canLogout).accessibilityIdentifier("deleteAccountEntry")
                         settingsButton("로그아웃") {
                             // Capture this explicit intent now, even while the
                             // sheet dismisses or the current history read ends.
@@ -245,12 +379,24 @@ struct SharedConversationView: View {
                     }
                 }
                 Section {
+                    settingsButton("의견·문제 보내기") { leaveSettings(for: .feedback) }.accessibilityIdentifier("productFeedbackEntry")
                     settingsButton("이 기기의 기록") { leaveSettings(for: .notebook) }.accessibilityIdentifier("localNotebook")
                     settingsButton("대화와 개인정보") { leaveSettings(for: .privacy) }
                 }
 #if DEBUG
+                if NativeJourneyFixture.dictationFailure {
+                    settingsButton("Deliver dictation result") { leaveSettings(for: .dictationResult) }.accessibilityIdentifier("nativeDictationResult")
+                }
                 if NativeJourneyFixture.heldPlayback {
                     settingsButton("Deliver playback completion") { leaveSettings(for: .finishPlayback) }.accessibilityIdentifier("nativePlaybackFinish")
+                    settingsButton("Deliver synthesis EOF") { leaveSettings(for: .synthesisEOF) }.accessibilityIdentifier("nativeSynthesisEOF")
+                    settingsButton("Deliver empty candidate") { leaveSettings(for: .emptyCandidate) }.accessibilityIdentifier("nativeEmptyCandidate")
+                    settingsButton("Deliver backchannel candidate") { leaveSettings(for: .backchannelCandidate) }.accessibilityIdentifier("nativeBackchannelCandidate")
+                    settingsButton("Deliver recognition error") { leaveSettings(for: .recognitionError) }.accessibilityIdentifier("nativeRecognitionError")
+                }
+                if NativeJourneyFixture.staleFinalEvents {
+                    settingsButton("Deliver stale final") { leaveSettings(for: .staleFinal) }.accessibilityIdentifier("nativeStaleFinal")
+                    settingsButton("Deliver earlier request callbacks") { leaveSettings(for: .priorRequestCallbacks) }.accessibilityIdentifier("nativePriorRequestCallbacks")
                 }
                 if NativeJourneyFixture.periodicVoice {
                     settingsButton("Deliver second speech result") { leaveSettings(for: .finishSecondSpeech) }.accessibilityIdentifier("nativeSecondSpeechFinish")
@@ -258,11 +404,8 @@ struct SharedConversationView: View {
                 if NativeJourneyFixture.longHistory {
                     settingsButton("Simulate remote reply") { leaveSettings(for: .advanceHistory) }.accessibilityIdentifier("nativeJourneyAdvanceHistory")
                 }
-                if NativeJourneyFixture.logoutSync || NativeJourneyFixture.accessDenied {
-                    settingsButton("Hold next history read") { leaveSettings(for: .holdHistory) }.accessibilityIdentifier("nativeJourneyHoldHistory")
-                    if NativeJourneyFixture.logoutSync {
-                        settingsButton("Finish held history read") { leaveSettings(for: .releaseHistory) }.accessibilityIdentifier("nativeJourneyReleaseHistory")
-                    }
+                if NativeJourneyFixture.pendingAnswer {
+                    settingsButton("Finish held answer") { leaveSettings(for: .releaseResponse) }.accessibilityIdentifier("nativeJourneyReleaseResponse")
                 }
 #endif
                 Section("음성") {
@@ -278,6 +421,7 @@ struct SharedConversationView: View {
                     }
                 }
             }
+            .accessibilityIdentifier("conversationSettingsList")
             .environment(\.defaultMinListRowHeight, 44)
             .navigationTitle("대화 설정").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -299,32 +443,55 @@ struct SharedConversationView: View {
     }
     private func leaveSettings(for destination: SettingsDestination) {
         switch destination {
-        case .push, .experience, .approvals, .context, .exportCache, .clearCache, .notebook, .privacy: voice.stop(); focused = false
+        case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
-        case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .finishSecondSpeech: break
+        case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .releaseResponse, .finishSecondSpeech,
+             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError, .dictationResult: break
 #endif
         }
         settingsDestination = destination; showSettings = false
     }
+    private var teamNotificationModalOccupied: Bool { showSettings || settingsDestination != nil || showTeamRequests || showTeamInbox || showFeedback || showQuestions || showMemory || showApprovals || showExperience || showTendencies || showPush || showContext || showHistory || showNotebook || showPrivacy || showAIConsent || exportURL != nil || notebookAfterHistory || clearCache || deleteAccount }
+    private func drainTeamNotifications() { showPendingTeamDestination(); openPendingNotification() }
+    private func showPendingTeamDestination() {
+        guard pendingTeamRequest != nil, model.signedIn, !model.loggingOut, !teamNotificationModalOccupied else { return }
+        voice.stop(); focused = false; showTeamInbox = true
+    }
     private func openPendingNotification() {
         guard model.signedIn, !model.loggingOut, model.push.controller?.enabled == true,
               !model.push.state.busy, let reference = pushCenter.reference else { return }
+        if reference.kind == "team_request", teamNotificationModalOccupied { return }
+        let scope = model.feedbackScope
         pushCenter.consume()
-        Task { if let destination = await model.push.controller?.open(reference), model.signedIn && !model.loggingOut {
+        Task { if let destination = await model.push.controller?.openDestination(reference), model.signedIn && !model.loggingOut {
             voice.stop(); focused = false
-            if destination == "approval" { showApprovals = true } else { showQuestions = true }
+            if destination.kind == "team_request" {
+                guard let target = destination.team, target.requestID == reference.id, target.eventSequence == reference.revision,
+                      let request = await model.authorizedTeamPushRequest(target), model.feedbackScope == scope else { return }
+                pendingTeamRequest = request; showPendingTeamDestination()
+            } else if destination.kind == "approval" { model.approvals.focusID = reference.id; showApprovals = true }
+            else {
+                // A qe:question card returns to the conversation; any other card stays in the existing sheet.
+                let inline = await model.inlineQuestionNotification()
+                guard model.feedbackScope == scope else { return }
+                if inline { if let conversation = model.questionConversation { model.choose(conversation) } }
+                else { showQuestions = true }
+            }
         } }
     }
     private func finishSettingsDismissal() {
         // Dismiss the first presentation before opening another one. Consume
         // the destination first; swipe/Close without a choice has no effect.
-        guard let destination = settingsDestination else { return }
+        guard let destination = settingsDestination else { drainTeamNotifications(); return }
         settingsDestination = nil
         switch destination {
         case .push:
             if model.signedIn && !model.loggingOut { showPush = true }
         case .experience:
             if model.signedIn && !model.loggingOut { showExperience = true }
+        case .tendencies:
+            // The sheet's one opening read belongs to this member choice, never to the sheet's view lifetime (#4851).
+            if model.signedIn && !model.loggingOut { showTendencies = true; Task { await model.tendencies.controller?.refresh() } }
         case .approvals:
             if model.signedIn && model.approvalEntryVisible && !model.loggingOut { showApprovals = true }
         case .context:
@@ -333,19 +500,35 @@ struct SharedConversationView: View {
             if model.signedIn && !model.loggingOut { exportURL = model.exportCache() }
         case .clearCache:
             if model.signedIn && !model.loggingOut { clearCache = true }
+        case .deleteAccount:
+            if model.signedIn && !model.loggingOut { deleteAccount = true }
         case .notebook: showNotebook = true
         case .privacy: showPrivacy = true
+        case .feedback: showFeedback = true
+        case .teamRequests: if model.signedIn && !model.loggingOut { showTeamRequests = true }
+        case .memory: if model.signedIn && !model.loggingOut { showMemory = true }
+        case .login:
+            if !model.signedIn && !model.busy && model.accountStorageReady { startLogin() }
 #if DEBUG
         case .finishPlayback: voice.finishFixturePlayback()
+        case .synthesisEOF: voice.deliverFixtureSynthesisEOF()
+        case .staleFinal: voice.deliverFixtureStaleFinal()
+        case .emptyCandidate: voice.deliverFixtureCandidate("")
+        case .backchannelCandidate: voice.deliverFixtureCandidate("음")
+        case .priorRequestCallbacks: voice.deliverFixturePriorRequestCallbacks()
+        case .recognitionError: voice.deliverFixtureRecognitionError()
+        case .dictationResult: voice.deliverFixtureDictationResult()
         case .advanceHistory: NativeJourneyFixture.advanceHistory()
         case .holdHistory:
             NativeJourneyFixture.holdNextHistory()
             // The failed-draft journey observes the ordinary periodic GET.
-            if !NativeJourneyFixture.accessDenied { model.refresh() }
+            if !NativeJourneyFixture.accessDenied && !NativeJourneyFixture.retryHistory && !NativeJourneyFixture.guestHistory { model.refresh() }
         case .releaseHistory: NativeJourneyFixture.releaseHistory()
+        case .releaseResponse: NativeJourneyFixture.releaseResponse()
         case .finishSecondSpeech: NativeJourneyFixture.finishSecondSpeech()
 #endif
         }
+        drainTeamNotifications()
     }
     private var welcome: some View {
         ScrollView {
@@ -354,6 +537,13 @@ struct SharedConversationView: View {
                 if !model.accountStorageReady { Button("계정 저장소 다시 확인") { model.restoreAccount() }.accessibilityIdentifier("retryAccountStorage") }
 #if DEBUG
                 if model.accountStorageVerified { Text("계정 저장소 확인됨").font(.caption).accessibilityIdentifier("accountStorageVerified") }
+#endif
+#if DEBUG
+                if NativeJourneyFixture.approvalPushEnabled {
+                    Button("Allow test notifications") {
+                        Task { await NativeJourneyFixture.requestApprovalPushAuthorization() }
+                    }.buttonStyle(.bordered).accessibilityIdentifier("approvalPushFixtureAuthorize")
+                }
 #endif
                 status
             }.padding(.horizontal, 24).padding(.top, 36).padding(.bottom, 20)
@@ -384,7 +574,7 @@ struct SharedConversationView: View {
                 if model.signedIn {
                     ForEach(model.conversations) { item in
                         Button { model.choose(item.id); showHistory = false } label: {
-                            Label(item.title, systemImage: item.id == SharedConversationModel.personalID ? "bubble.left.and.bubble.right" : "desktopcomputer")
+                            Label(item.title, systemImage: item.id == SharedConversationScreenModel.personalID ? "bubble.left.and.bubble.right" : "desktopcomputer")
                                 .foregroundStyle(.primary).padding(.vertical, 8)
                         }
                     }
@@ -407,6 +597,7 @@ struct SharedConversationView: View {
                         openingQuestion.padding(.top, 16)
                     }
                     if model.isReflection && model.hasEarlierReflection { Text("최근 대화를 보여줘요. 이전 기록은 계정 내보내기에 남아 있어요.").font(.caption).foregroundStyle(.secondary) }
+                    questionBubbles(after: nil)
                     ForEach(model.cache.messages) { message in
                         if message.role == "user" {
                             HStack {
@@ -417,21 +608,90 @@ struct SharedConversationView: View {
                                     .accessibilityIdentifier("sharedMessage")
                                     .accessibilityLabel("내 메시지. \(message.content)")
                             }
+                            if model.cache.messages.last(where: { $0.role == "user" })?.id == message.id {
+                                HStack {
+                                    Spacer()
+                                    Button {
+                                        voice.stop(); model.startEdit(message.id); focused = true
+                                    } label: {
+                                        Label("메시지 수정", systemImage: "pencil")
+                                            .padding(.horizontal, 12).frame(minHeight: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(!model.canEditMessage(message.id))
+                                    .accessibilityIdentifier("editMessage")
+                                }
+                            }
                         } else {
-                            Text(message.content).textSelection(.enabled).lineSpacing(5)
+                            // Long press opens only this menu. textSelection on the same Text
+                            // also installs the system edit menu, and that menu's "복사" exists
+                            // while its activation point is still invalid (main run 48290777159
+                            // and #4091 run 48299159646: isHittable stayed false). "답변 복사"
+                            // here copies the whole reply. The person's own message stays selectable.
+                            let formatted = CoachReplyFormatter.format(message.content)
+                            Text(formatted).lineSpacing(5)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                                 .accessibilityIdentifier("sharedReply")
-                                .accessibilityLabel("HP Studio의 답변. \(message.content)")
+                                .accessibilityLabel("HP Studio의 답변. \(String(formatted.characters))")
+                                .contextMenu {
+                                    Button("답변 복사", systemImage: "doc.on.doc") { copyReply(message.content) }
+                                        .accessibilityIdentifier("copyReply")
+                                    Button("소리 내어 읽기", systemImage: "speaker.wave.2") { readAloud(message.content) }
+                                        .accessibilityIdentifier("readAloudReply")
+                                    // App Review 1.2 / AI content: report one AI reply through the existing feedback form.
+                                    Button("이 답변 신고", systemImage: "flag") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
+                                        .accessibilityIdentifier("reportReply")
+                                }
+                                .accessibilityAction(named: "답변 복사") { copyReply(message.content) }
+                                .accessibilityAction(named: "소리 내어 읽기") { readAloud(message.content) }
+                                .accessibilityAction(named: "이 답변 신고") { voice.stop(); focused = false; reportedReply = message.content; showFeedback = true }
                         }
+                        questionBubbles(after: message.id)
                     }
-                    if let request = model.cache.request {
+                    ConversationQuestionCard(model: model)
+                    if let request = model.cache.request, !model.isReflection || request.status != "completed" {
                         VStack(alignment: .leading, spacing: 8) {
                             if request.status != "completed" && (!model.isReflection || !model.cache.messages.contains(where: { $0.id == request.id && $0.role == "user" && $0.content == request.text })) {
                                 Text(request.text).textSelection(.enabled)
+                                    .accessibilityIdentifier("sharedMessage")
+                                    .accessibilityLabel("내 메시지. \(request.text)")
                             }
-                            Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.caption).foregroundStyle(.secondary)
-                            if request.status == "local" { Button("다시 보내기") { model.retry() }.disabled(model.busy || model.syncing).accessibilityIdentifier("sharedRetry") }
+                            // A locally queued Send is already in progress. Terminal
+                            // status wins over busy so the answer and spinner never overlap.
+                            let awaitingReply = model.isReflection && (
+                                (request.status == "local" && model.sendingCurrentRequest)
+                                || request.status == "pending" || request.status == "running")
+                            if awaitingReply {
+                                HStack(spacing: 10) {
+                                    ProgressView().progressViewStyle(.circular)
+                                        .frame(width: 24, height: 24)
+                                        .accessibilityLabel("답변을 기다리는 중")
+                                        .accessibilityIdentifier("sharedResponseProgress")
+                                    Text("답변을 준비하고 있어요").font(.callout).foregroundStyle(.secondary)
+                                }
+                            } else {
+                                Text(model.isReflection ? request.reflectionStatusLabel : request.statusLabel).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if request.status == "local" && (!model.isReflection || !model.sendingCurrentRequest) {
+                                Button {
+#if DEBUG
+                                    NativeJourneyFixture.recordRetry("touch")
+#endif
+                                    model.retryFromUser()
+                                } label: { Text("다시 보내기").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+                                .buttonStyle(.bordered).disabled(!model.canRetryLocalRequest).accessibilityIdentifier("sharedRetry")
+                            }
                             if model.isReflection && request.status == "failed" {
+                                // A recorded failure needs a fresh explicit Send, never
+                                // replay of its terminal ID. Retry prepares the saved text.
+                                Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
+                                    Text("다시 보내기").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.bordered)
+                                .disabled(!model.canRestoreFailedReflectionDraft)
+                                .accessibilityHint("입력란에 가져온 뒤 내용을 확인하고 보내 주세요.")
+                                .accessibilityIdentifier("sharedRetry")
                                 Button { voice.stop(); if model.restoreFailedReflectionDraft() { focused = true } } label: {
                                     Text("입력란에 가져오기").frame(minHeight: 44)
                                 }
@@ -473,30 +733,73 @@ struct SharedConversationView: View {
                     // appearance also fences a later account with the same IDs.
                     timelineGeneration = UUID(); timelineLayout = nil
                     timelineFollowing = true; timelineProgrammatic = false
+                    timelineScrollPending = false
                 }
                 .onPreferenceChange(ConversationTimelinePreference.self) { layout in
                     if let layout { positionTimeline(layout, scroll: scroll) }
                 }
-                .simultaneousGesture(DragGesture().onChanged { _ in
+                .simultaneousGesture(DragGesture().updating($timelineDragging) { _, dragging, _ in
+                    dragging = true
+                }.onChanged { _ in
                     timelineProgrammatic = false; timelineFollowing = false
+                }.onEnded { _ in
+                    timelineFollowing = timelineLayout?.atLatest == true
                 })
                 .overlay(alignment: .bottomTrailing) {
                     if !timelineFollowing, timelineLayout?.atLatest == false {
                         Button { latestTimeline(scroll, animated: true) } label: {
                             Label("최신 메시지", systemImage: "arrow.down").frame(minHeight: 44)
-                        }.buttonStyle(.borderedProminent).font(.callout)
+                        }.buttonStyle(.borderedProminent).font(.callout).accessibilityLabel("최신 메시지로")
                             .padding(.trailing, 20).padding(.bottom, 12).accessibilityIdentifier("conversationLatest")
                     }
                 }
         }
         }
     }
+    /// The person's confirmed answers or skips, drawn as user bubbles where the card was.
+    private func questionBubbles(after anchor: String?) -> some View {
+        let messageIDs = Set(model.cache.messages.map(\.id))
+        let answers = model.questionAnswers.filter { answer in
+            answer.conversation == model.selected && (anchor.map { answer.anchor == $0 } ?? !messageIDs.contains(answer.anchor))
+        }
+        return ForEach(answers) { answer in
+            HStack {
+                Spacer(minLength: 32)
+                Text(answer.text).textSelection(.enabled).lineSpacing(4)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .background(ConversationStyle.surface, in: UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 6, topTrailingRadius: 18))
+                    .accessibilityIdentifier("questionAnswer-" + answer.key)
+                    .accessibilityLabel("내 메시지. \(answer.text)")
+            }
+        }
+    }
     private func latestTimeline(_ scroll: ScrollViewProxy, animated: Bool = false) {
-        timelineFollowing = true; timelineProgrammatic = timelineLayout?.atLatest != true
-        // Automatic following is instant, like the desktop. Only a deliberate
-        // catch-up press may animate, and Reduce Motion always disables it.
-        withAnimation(animated && !reduceMotion ? .easeOut(duration: 0.2) : nil) {
-            scroll.scrollTo("sharedBottom", anchor: .bottom)
+        timelineFollowing = true
+        guard !timelineDragging, timelineLayout?.atLatest != true else {
+            timelineProgrammatic = false
+            return
+        }
+        guard !timelineScrollPending else { return }
+        timelineScrollPending = true
+        let generation = timelineGeneration, conversation = model.selected
+        // Geometry preferences are delivered during layout. Coalesce requests
+        // until the next turn instead of recursively scrolling from layout.
+        DispatchQueue.main.async {
+            guard generation == timelineGeneration else { return }
+            timelineScrollPending = false
+            guard conversation == model.selected else {
+                if timelineFollowing { latestTimeline(scroll) }
+                return
+            }
+            guard timelineFollowing, !timelineDragging, timelineLayout?.atLatest != true else { return }
+            timelineProgrammatic = true
+            var reduced = reduceMotion
+#if DEBUG
+            reduced = reduced || (NativeJourneyFixture.enabled && ProcessInfo.processInfo.arguments.contains("--journey-reduce-motion"))
+#endif
+            withAnimation(animated && !reduced ? .easeOut(duration: 0.2) : nil) {
+                scroll.scrollTo("sharedBottom", anchor: .bottom)
+            }
         }
     }
     private func positionTimeline(_ next: ConversationTimelineLayout, scroll: ScrollViewProxy) {
@@ -505,17 +808,25 @@ struct SharedConversationView: View {
         let old = timelineLayout
         let changedConversation = old == nil || old?.generation != next.generation || old?.conversation != next.conversation
         let sent = next.localRequestID != nil && old?.localRequestID != next.localRequestID
-        let changedContent = old?.tail != next.tail || old?.content.height != next.content.height || old?.viewportHeight != next.viewportHeight
+        func anchor(_ layout: ConversationTimelineLayout) -> ConversationAnchor {
+            ConversationAnchor(conversation: layout.conversation, messages: layout.tail.map { [$0] } ?? [])
+        }
+        let newTail = ConversationPosition.hasNewTail(previous: old.map(anchor), next: anchor(next))
+        let changedContent = old.map {
+            newTail || $0.tail != next.tail || abs($0.content.height - next.content.height) > 0.5 || abs($0.viewportHeight - next.viewportHeight) > 0.5
+        } ?? true
         let moved = old.map { abs($0.content.minY - next.content.minY) > 0.5 } ?? false
+        guard changedConversation || sent || changedContent || moved || old?.atLatest != next.atLatest else { return }
         timelineLayout = next
-        if changedConversation || sent { latestTimeline(scroll); return }
+        guard !timelineDragging else { return }
+        let decision = ConversationPosition.decide(previous: old.map(anchor), next: anchor(next), reading: !timelineFollowing, ownSend: sent)
+        if changedConversation || (sent && decision == .showLatest) { latestTimeline(scroll); return }
         if timelineProgrammatic {
             if next.atLatest { timelineProgrammatic = false }
             else if changedContent { latestTimeline(scroll) }
             return
         }
-        // A stable-layout scroll includes touch, keyboard and accessibility
-        // navigation. Content/keyboard/font changes alone are not reader intent.
+        // Stable-layout movement is reader intent; size changes alone are not.
         if moved && !changedContent { timelineFollowing = next.atLatest }
         if changedContent && timelineFollowing { latestTimeline(scroll) }
         else if next.atLatest { timelineFollowing = true }
@@ -531,23 +842,44 @@ struct SharedConversationView: View {
                 }
             }
             if !voice.isActive && !focused && model.draftText.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        if model.cache.messages.isEmpty {
-                            Button("요즘 신경 쓰이는 일") { insert("요즘 신경 쓰이는 일은 ") }.accessibilityIdentifier("starterConcern")
-                            Button("해보고 싶은 것") { insert("지금 해보고 싶은 것은 ") }.accessibilityIdentifier("starterWish")
-                        } else {
+                if model.cache.messages.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(model.starterQuestions.enumerated()), id: \.element) { index, question in
+                                Button(question) { insert(question) }
+                                    .accessibilityIdentifier("emptyStartQuestion\(index)")
+                            }
+                        }.buttonStyle(.bordered).font(.callout).controlSize(.large)
+                    }
+                    .accessibilityIdentifier("emptyStartQuestions")
+                    .disabled(!model.canEditDraft)
+                    .onAppear { model.markEmptyStartPresented() }
+                    .onDisappear { model.finishEmptyStartPresentation() }
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
                             Button("다른 질문") { insert("다른 관점에서 생각할 수 있는 질문을 해 주세요.") }
                             Button("작게 해보기") { insert("내가 원하는 변화를 확인할 수 있는 가장 작은 실험을 함께 정해 주세요.") }
-                        }
-                    }.buttonStyle(.bordered).font(.callout).controlSize(.large)
-                }.disabled(!model.canEditDraft)
+                        }.buttonStyle(.bordered).font(.callout).controlSize(.large)
+                    }.disabled(!model.canEditDraft)
+                }
+            }
+            if model.cache.messageEdit != nil {
+                HStack {
+                    Text("보낸 메시지 수정 중").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("수정 취소") { voice.stop(); model.cancelEdit(); focused = true }
+                        .disabled(model.busy || model.syncing).accessibilityIdentifier("cancelMessageEdit")
+                }
             }
             VStack(alignment: .leading, spacing: 8) {
-                TextField("메시지를 입력하세요", text: Binding(get: { model.draftText }, set: model.editDraft), axis: .vertical)
+                TextField("메시지를 입력하세요", text: Binding(get: { model.draftText }, set: { model.editDraft($0) }), axis: .vertical)
                     .font(.body).lineLimit(1...(textSize.isAccessibilitySize ? 2 : 5)).padding(.horizontal, 4).padding(.top, 4)
                     .focused($focused).disabled(voice.isCapturing || !model.canEditDraft).accessibilityIdentifier("sharedInput")
                     .accessibilityLabel("메시지")
+#if DEBUG
+                    .onChange(of: focused) { _, now in NativeJourneyFixture.focusChanged(now) }
+#endif
                 HStack(spacing: 4) {
                     if voice.isActive {
                         Label(voice.activityLabel, systemImage: voice.isCapturing ? "waveform" : "speaker.wave.2").font(.callout)
@@ -567,8 +899,9 @@ struct SharedConversationView: View {
                             .disabled(model.signedIn ? !model.canSend || !model.draftText.isEmpty : model.busy || !model.accountStorageReady)
                         Spacer(minLength: 0)
                         if model.signedIn {
-                            Button { focused = false; voice.stop(); model.send() } label: {
+                            Button { journeySendAction(); focused = false; voice.stop(); sendWithConsent() } label: {
                                 Image(systemName: "arrow.up").font(.body.weight(.semibold)).frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                                     .background(model.canSend && !model.draftText.isEmpty ? ConversationStyle.accent : ConversationStyle.surface, in: Circle())
                                     .foregroundStyle(model.canSend && !model.draftText.isEmpty ? ConversationStyle.onAccent : Color.secondary)
                             }.disabled(!model.canSend || (try? SharedRequest.checkedText(model.draftText)) == nil)
@@ -577,8 +910,11 @@ struct SharedConversationView: View {
                             ProgressView().padding(.horizontal, 8)
                             Button("취소") { model.cancelLogin() }.frame(minHeight: 44).accessibilityLabel("로그인 취소").accessibilityIdentifier("accountCancel")
                         } else {
-                            Button("로그인") { startLogin() }.font(.callout.weight(.semibold))
-                                .padding(.horizontal, 16).frame(minHeight: 44)
+                            Button { startLogin() } label: {
+                                Text("로그인").font(.callout.weight(.semibold))
+                                    .padding(.horizontal, 16).frame(minHeight: 44)
+                                    .contentShape(Capsule())
+                            }
                                 .background(ConversationStyle.accent, in: Capsule()).foregroundStyle(ConversationStyle.onAccent)
                                 .disabled(!model.accountStorageReady).accessibilityLabel("로그인하고 대화하기").accessibilityIdentifier("linkDesktop")
                         }
@@ -614,7 +950,7 @@ struct SharedConversationView: View {
             Form {
                 Section {
                     Text("내가 알려주고 싶은 것만 적어요. AI가 성격이나 능력을 판정하는 프로필이 아니에요. 언제든 고치거나 비워 둘 수 있어요.")
-                    Text("지금은 이 iPhone에 저장해요. ‘대화에 공유할 글 만들기’를 누른 뒤 직접 보내면 컴퓨터와 같은 대화에 남고 다음 질문의 맥락이 돼요.").font(.footnote).foregroundStyle(.secondary)
+                    Text("지금은 이 기기에 저장해요. ‘대화에 공유할 글 만들기’를 누른 뒤 직접 보내면 컴퓨터와 같은 대화에 남고 다음 질문의 맥락이 돼요.").font(.footnote).foregroundStyle(.secondary)
                 }
                 contextField("goal", title: "무엇이 달라지면 좋을까요?")
                 contextField("audience", title: "누구의 어떤 불편을 보았나요?")
@@ -625,35 +961,61 @@ struct SharedConversationView: View {
                     Text("만들 준비가 되면 컴퓨터의 기존 HP Studio에서 ‘나의 질문’을 열고 ‘만들기로 이어가기’를 선택하세요. 확인한 의도만 새 제작 작업의 초안으로 옮겨요. 보내기와 파일 변경·배포 확인은 컴퓨터에서 해요.").font(.footnote).foregroundStyle(.secondary)
                 }
                 status
-            }.navigationTitle("내 상황과 의도").navigationBarTitleDisplayMode(.inline).toolbar { Button("닫기") { showContext = false } }
+            }.accessibilityIdentifier("conversationContextForm")
+#if DEBUG
+                .accessibilityValue(NativeJourneyFixture.enabled ? String(model.contextErrorRefreshes) : "")
+#endif
+                .navigationTitle("내 상황과 의도").navigationBarTitleDisplayMode(.inline).toolbar { Button("닫기") { showContext = false } }
+#if DEBUG
+            .onAppear { TeamEntryFixture.deliverContextPush() }
+#endif
         }
     }
     private func contextField(_ key: String, title: String) -> some View {
         Section(title) {
-            TextField("비워 두어도 괜찮아요", text: Binding(get: { model.cache.context?[key] ?? "" }, set: { model.editContext(key, value: $0) }), axis: .vertical).lineLimit(2...5)
+            TextField("비워 두어도 괜찮아요", text: Binding(get: { model.cache.context?[key] ?? "" }, set: { model.editContext(key, value: $0) }), axis: .vertical).lineLimit(2...5).accessibilityIdentifier("context-" + key)
         }
     }
     @ViewBuilder private var status: some View {
+        #if DEBUG
+        if model.signedIn && NativeJourneyFixture.approvalPushEnabled {
+            Button("Register for test notifications") {
+                Task { await NativeJourneyFixture.startApprovalPushRegistration(model.push.controller) }
+            }.buttonStyle(.bordered).accessibilityIdentifier("approvalPushFixtureRegister")
+        }
+        #endif
         if model.loggingOut { ProgressView("계정 확인을 마치고 로그아웃하는 중이에요.").font(.caption).accessibilityIdentifier("sharedLoggingOut") }
         if let error = model.error { Text(error).font(.callout).foregroundStyle(.red).accessibilityIdentifier("sharedError") }
-        if model.signedIn && model.error != nil && !model.syncing && !model.loggingOut {
+        // A quiet periodic read (no sync progress) keeps this button in place and only
+        // disables it. Removing it moved every row above it by its height each poll, so a
+        // tap meant for "다시 보내기" could land on "답변 중지" (#4432, run 45011755448).
+        if model.signedIn && model.error != nil && !model.showsSyncProgress && !model.loggingOut {
             Button { voice.stop(); model.refresh() } label: {
                 Label("대화 다시 확인", systemImage: "arrow.clockwise").frame(minHeight: 44)
             }
-            .buttonStyle(.bordered).disabled(model.busy)
+            .buttonStyle(.bordered).disabled(model.busy || model.syncing)
             .accessibilityIdentifier("retryConversationSync")
         }
         if !model.notice.isEmpty { Text(model.notice).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("sharedStatus") }
-        if model.showsSyncProgress { ProgressView("대화 확인 중").font(.caption).accessibilityIdentifier("sharedSyncing") }
     }
 #if DEBUG
     // Overlay diagnostics never participate in transcript/composer measurement.
     // Explicit AX values retain the same machine-readable seam without drawing
     // JSON or appearance words in native screenshots. Release has no overlay.
     @ViewBuilder private var journeyDiagnostics: some View {
-        if NativeJourneyFixture.enabled {
+        if NativeJourneyFixture.enabled && !ProcessInfo.processInfo.arguments.contains("--journey-no-diagnostics") {
             VStack(spacing: 0) {
-                if NativeJourneyFixture.responseStop || NativeJourneyFixture.logoutSync || NativeJourneyFixture.syncRecovery || NativeJourneyFixture.periodicVoice || NativeJourneyFixture.queuedVoice || NativeJourneyFixture.pendingPush || NativeJourneyFixture.accessDenied {
+                if NativeJourneyFixture.inlineQuestions {
+                    if model.signedIn {
+                        Button("질문 도착") { NativeJourneyFixture.questionEvent("arrive"); model.refresh() }.accessibilityIdentifier("questionFixtureArrive")
+                        Button("다른 대화 질문") { model.arriveQuestionElsewhere() }.accessibilityIdentifier("questionFixtureArriveElsewhere")
+                    }
+                    TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+                        journeyDiagnostic("inlineQuestionTrace", label: "Question fixture trace", value: model.inlineQuestionTrace)
+                    }
+                }
+                if model.signedIn && TeamEntryFixture.pushEnabled { Button("검증 알림") { TeamEntryFixture.deliverPush() }.font(.caption2).accessibilityIdentifier("teamPushFixtureOpen") }
+                if NativeJourneyFixture.responseStop || NativeJourneyFixture.logoutSync || NativeJourneyFixture.syncRecovery || NativeJourneyFixture.periodicVoice || NativeJourneyFixture.queuedVoice || NativeJourneyFixture.pendingPush || NativeJourneyFixture.approvalPushEnabled || NativeJourneyFixture.accessDenied || NativeJourneyFixture.retryHistory || NativeJourneyFixture.guestHistory || NativeJourneyFixture.pendingAnswer {
                     // Observe a genuinely in-flight transport without changing
                     // production state or occupying transcript layout.
                     TimelineView(.periodic(from: .now, by: 0.1)) { _ in
@@ -664,6 +1026,9 @@ struct SharedConversationView: View {
                 }
                 journeyDiagnostic("nativeVoiceTimeline", label: "Voice transition trace", value: voice.timeline.export)
                 journeyDiagnostic("nativeJourneyAppearance", label: "Native journey appearance", value: colorScheme == .dark ? "dark" : "light")
+                // The conversation draws no sync progress since #4384; Settings and the sync retry
+                // button still read this state, so journeys assert it here (#4432).
+                journeyDiagnostic("nativeJourneySyncProgress", label: "Sync progress", value: model.showsSyncProgress ? "shown" : "hidden")
                 if NativeJourneyFixture.longHistory {
                     journeyDiagnostic("nativeJourneyLoadedRevision", label: "Applied history revision", value: String(model.cache.cursor))
                 }
@@ -678,7 +1043,33 @@ struct SharedConversationView: View {
             .accessibilityLabel(label).accessibilityValue(value).accessibilityIdentifier(id)
     }
 #endif
-    private func startLogin() { voice.stop(); focused = false; model.login() }
+    /// The menu item and the VoiceOver action both copy the source text (line breaks and Markdown kept).
+    /// The clipboard is local: no request, no feedback form.
+    private func copyReply(_ content: String) { UIPasteboard.general.string = content }
+    /// Reads only this reply aloud. The draft and send state are not touched, nothing is sent and
+    /// the microphone stays off.
+    private func readAloud(_ content: String) {
+        voiceRequestID = nil; voiceCompletionWaitStarted = nil
+        voice.readAloud(String(CoachReplyFormatter.format(content).characters), projectID: model.selected ?? "local-first-thought")
+    }
+    private func startLogin() {
+#if DEBUG
+        // Tap → voice.stop → busy → signed in, as uptime marks (#4432 F23). Diagnostics only.
+        NativeJourneyFixture.signInTap()
+#endif
+        voice.stop()
+#if DEBUG
+        NativeJourneyFixture.signInVoiceStopped()
+#endif
+        focused = false; model.login()
+    }
+    /// #4432 F25: records that the Send action ran, with the draft it saw. A disabled Send runs no action,
+    /// so a tap on a disabled Send leaves no record. A no-op outside DEBUG.
+    private func journeySendAction() {
+#if DEBUG
+        NativeJourneyFixture.sendAction(length: model.draftText.count, canSend: model.canSend)
+#endif
+    }
     private func insert(_ text: String) { voice.stop(); focused = true; guard model.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { model.error = "작성 중인 글을 남겨 두었어요. 먼저 보내거나 고쳐 주세요."; return }; model.editDraft(text) }
     private func beginVoice(_ mode: VoiceTurn.Mode) {
 #if DEBUG
@@ -690,8 +1081,8 @@ struct SharedConversationView: View {
         guard mode != .conversation || (model.canSend && model.draftText.isEmpty) else { return }
         let selection = model.selected, signedIn = model.signedIn
         let id = selection ?? "local-first-thought"
-        focused = false; voiceRequestID = nil; voiceCompletionWaitStarted = nil; let prefix = model.draftText
-        voice.start(projectID: id, mode: mode, reviewRecording: reviewRecording, nextTurn: {
+        focused = false; voiceRequestID = nil; voiceCompletionWaitStarted = nil
+        voice.start(projectID: id, mode: mode, existingDraft: model.draftText, reviewRecording: reviewRecording, nextTurn: {
             guard phase == .active else { voice.stop(reason: .background); return }
             guard model.selected == selection, model.signedIn == signedIn else { voice.stop(reason: .scopeChanged); return }
             guard model.draftText.isEmpty else {
@@ -704,12 +1095,13 @@ struct SharedConversationView: View {
             beginVoice(.conversation)
         }, transcript: { text in
             guard model.selected == selection, model.signedIn == signedIn else { return }
-            model.editDraft(prefix.isEmpty ? text : prefix + "\n" + text)
+            model.editDraft(text)
         }, final: { _, mode in
             guard model.selected == selection, model.signedIn == signedIn else { return false }
             if mode == .dictation { return true }
             model.experience.controller?.record(.voiceFinal)
             guard model.canSend else { return false }
+            guard aiConsentGranted else { showAIConsent = true; return false }
             model.send(); voiceRequestID = model.cache.request?.id; return model.cache.request?.outstanding == true
         })
     }

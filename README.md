@@ -126,6 +126,7 @@ cd hypeproof-studio
 node scripts/bootstrap-service-packages.mjs  # authenticated gh access to private Service
 npm ci
 cp hypeproof-studio.env.example hypeproof-studio.env   # fill in secrets
+cargo build --locked --release --manifest-path scripts/studio-quiet/Cargo.toml
 bash scripts/dev-stack.sh                              # wrangler dev + roster + token
 cd e2e && npm install && npm test                      # 13 e2e tests against the built app
 ```
@@ -182,7 +183,7 @@ Studio's tests and dev scripts use it through the pinned
 
 `VSCodium/vscodium` → `jayleekr/vscodium` (fork; `hps/main` carries brand patches)
 → submodule pointer bump in this repo (deliberate, reviewed) → tagged release.
-Releases are automated (`build-mac.yml`, `build-windows.yml`, `mirror-release.yml`). Upstream sync is still manual — `.github/workflows/upstream-sync.yml` is a placeholder.
+Releases are automated (`build-mac.yml`, `build-windows.yml`, `mirror-release.yml`). Upstream sync is still manual; there is no upstream-sync workflow.
 
 ## Contributing
 

@@ -94,6 +94,34 @@ t("a card from an older host draws no pass card: the ordinary banner, no pass bu
   eq(posted.filter((m) => m.type === "trialEndCardPasses").length, 0);
 });
 
+// The invited seat's allowance card as the host builds it: work kept, when access reopens, no pass, price or buy.
+const allowanceCard = {
+  kind: "allowance", ending: "exhausted", title: "작업이 그대로 보존되어 있어요",
+  facts: ["만든 파일은 작업 폴더에, 대화는 이 채팅에 그대로 있어요.", "이번 달 사용량을 모두 써서, 다음 달에 다시 쓸 수 있어요."],
+  escape: "확인", text: "작업이 그대로 보존되어 있어요 다음 달에 다시 쓸 수 있어요.",
+} as unknown as TrialEndCardView;
+
+t("the allowance card shows work kept and when access reopens, with one close button and no pass, price or buy", async () => {
+  posted.length = 0;
+  const h = await harness(allowanceCard);
+  ok(h.card(), "the card is drawn");
+  const shown = h.card().textContent;
+  ok(shown.includes("보존"), "work is kept");
+  ok(shown.includes("다음 달에 다시 쓸 수 있어요"), "when access reopens");
+  ok(!/이용권|가격|구매|결제/.test(h.text()), "no pass, price or buy wording on the screen");
+  ok(!h.text().includes("이용권 살펴보기"), "no browse-passes label");
+  eq(h.primary(), undefined, "no primary (purchase) button");
+  eq(h.bannerClose(), undefined, "the card replaces the ordinary error banner");
+  const buttons = h.card().findAll((e) => e.localName === "button");
+  eq(buttons.length, 1, "one button only");
+  eq(buttons[0].textContent.trim(), "확인");
+  await h.press(buttons[0]);
+  eq(h.calls.dismissError, 1, "the button closes the card");
+  eq(h.card(), undefined, "the card is gone after closing");
+  eq(h.calls.passes, 0, "no passes handler");
+  eq(passPresses(), 0, "nothing posts a pass request");
+});
+
 t("negative control: closing an ordinary error banner posts no dismissal", async () => {
   posted.length = 0;
   const h = await harness(null);

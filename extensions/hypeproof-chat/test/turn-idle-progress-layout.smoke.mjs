@@ -10,6 +10,8 @@ const js=(await build({stdin:{contents:"import React from 'react';import {create
 
 const bin=findChromium();if(!bin){if(process.env.FOCUS_REQUIRE_BROWSER==='1')throw Error('Chromium required');console.log('NOT RUN idle progress browser');process.exit(0)}
 const browser=await launch(bin),wait=ms=>new Promise(r=>setTimeout(r,ms));
+// After switching reduced motion on, wait up to 5s for the dot opacity to read '1'; returns the last value read.
+const untilDotOpaque=async()=>{const end=Date.now()+5000;let v;for(;;){v=await browser.evaluate(`getComputedStyle(document.querySelector('.hps-idle-progress-dot')).opacity`);if(v==='1'||Date.now()>=end)return v;await wait(50)}};
 try{
  for(const seat of ['personal','classroom'])for(const dark of [false,true])for(const width of [320,800,1420]){
   const theme=`--vscode-sideBar-background:${dark?'#1e1e1e':'#fff'};--vscode-foreground:${dark?'#ccc':'#333'};--vscode-descriptionForeground:${dark?'#aaa':'#616161'};--vscode-editorWidget-background:${dark?'#252526':'#f3f3f3'};--vscode-input-background:${dark?'#333':'#fff'};--vscode-input-foreground:${dark?'#ccc':'#333'}`;
@@ -23,7 +25,7 @@ try{
   const focus=await browser.evaluate(`(()=>{const s=getComputedStyle(document.activeElement);return {style:s.outlineStyle,width:parseFloat(s.outlineWidth)}})()`);assert.ok(focus.style==='solid'&&focus.width>=2,JSON.stringify(focus));
   if(process.env.HPS_IDLE_PROGRESS_EVIDENCE){mkdirSync(process.env.HPS_IDLE_PROGRESS_EVIDENCE,{recursive:true});const shot=await browser.send('Page.captureScreenshot',{format:'png'});writeFileSync(`${process.env.HPS_IDLE_PROGRESS_EVIDENCE}/${seat}-${dark?'dark':'light'}-${width}.png`,Buffer.from(shot.data,'base64'))}
   await browser.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});await wait(100);
-  assert.equal(await browser.evaluate(`getComputedStyle(document.querySelector('.hps-idle-progress-dot')).opacity`),'1');assert.equal(await browser.evaluate(`getComputedStyle(document.querySelector('.hps-idle-progress-motion'),'::after').animationName`),'none');
+  const dotOpacity=await untilDotOpaque();assert.equal(dotOpacity,'1',`reduced motion: dot opacity still ${dotOpacity} after 5s`);assert.equal(await browser.evaluate(`getComputedStyle(document.querySelector('.hps-idle-progress-motion'),'::after').animationName`),'none');
   const motion=`(()=>{const e=document.querySelector('.hps-long-step'),d=e.querySelector('.hps-idle-progress-dot'),r=d.getBoundingClientRect();return {dot:getComputedStyle(d).opacity,display:getComputedStyle(d).display,w:r.width,h:r.height,anim:getComputedStyle(e.querySelector('.hps-idle-progress-motion'),'::after').animationName}})()`;
   const reduced=await browser.evaluate(motion);assert.ok(reduced.dot==='1'&&reduced.display!=='none'&&reduced.w>0&&reduced.h>0&&reduced.anim==='none',`OS reduced motion: static dot is drawn ${JSON.stringify(reduced)}`);
   await browser.evaluate(`document.documentElement.dataset.reducedMotion='true'`);const hostReduced=await browser.evaluate(motion);assert.ok(hostReduced.dot==='1'&&hostReduced.display!=='none'&&hostReduced.w>0&&hostReduced.anim==='none',`host reduced motion: static dot ${JSON.stringify(hostReduced)}`);
@@ -32,5 +34,10 @@ try{
   await browser.send('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});assert.equal(await browser.evaluate(`getComputedStyle(document.querySelector('.hps-long-step-stop')).borderTopStyle`),'solid');
   await browser.evaluate(`document.querySelector('.hps-long-step-stop').click()`);assert.equal(await browser.evaluate('cancels'),1);
  }
+ // Mutation: with the reduced-motion opacity rule removed the dot stays at 0, so the 5s wait ends and the check still fails.
+ {const mutated=css.replace(/(\.hps-idle-progress-dot\s*\{\s*)opacity:\s*1/g,'$1opacity: 0');assert.ok(mutated!==css,'mutation must remove the opacity rule');
+  await browser.load(`<!doctype html><html><style>${mutated}</style><body><div id="root"></div><script>${js};show(20000,'personal')</script>`,{width:800,dark:false});await wait(100);
+  await browser.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});await wait(100);
+  assert.notEqual(await untilDotOpaque(),'1','mutation: a screen without the reduced-motion opacity rule must still fail')}
  console.log('PASS actual ChatPanel: 12 seat/theme/width states,20/60 copy,Stop44,text14,focus,shimmer,reduced static dot,forced colors');
 }finally{await browser.close()}

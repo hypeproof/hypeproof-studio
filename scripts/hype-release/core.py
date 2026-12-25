@@ -68,6 +68,9 @@ def policy_contract(policy):
     return policy
 
 
+NATIVE_AUDIENCES = ("internal", "external")
+
+
 def candidate_contract(candidate, policy):
     require(repository(candidate.get("repository")) in policy["repositories"], "repository outside policy")
     require(re.fullmatch(r"[a-f0-9]{40}", candidate.get("sourceSha", "")), "full candidate SHA required")
@@ -78,8 +81,12 @@ def candidate_contract(candidate, policy):
                 candidate.get("platform") == "ios" and candidate.get("ref") == "main",
                 "unsupported native workflow/environment/platform/ref")
         require("tag" not in candidate, "native candidates must not invent an RC tag")
+        # Absent is internal (#786). The Studio gate alone decides whether external is allowed.
+        require(candidate.get("distributionAudience", "internal") in NATIVE_AUDIENCES,
+                "native distributionAudience must be internal or external")
     else:
         require(candidate.get("kind") in {None, "desktop-rc"}, "unsupported candidate kind")
+        require("distributionAudience" not in candidate, "distributionAudience is only for native candidates")
         require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", candidate.get("version", "")), "final version required")
         require(re.fullmatch(re.escape(candidate["version"]) + r"-rc\.[1-9][0-9]*", candidate.get("tag", "")), "matching immutable RC tag required")
     prs = candidate.get("sourcePrs")
@@ -93,8 +100,12 @@ def candidate_state_key(candidate):
     # Preserve every existing desktop branch key, including kind-less records.
     if candidate.get("kind") != "native-testflight":
         return digest({"repository": candidate["repository"], "tag": candidate["tag"]})[:32]
-    return digest({key: candidate[key] for key in
-                   ("kind", "repository", "sourceSha", "workflow", "environment", "platform", "ref")})[:32]
+    key = {name: candidate[name] for name in
+           ("kind", "repository", "sourceSha", "workflow", "environment", "platform", "ref")}
+    if candidate.get("distributionAudience") == "external":
+        # An external build of an already-uploaded source needs its own state; internal keys stay.
+        key["distributionAudience"] = "external"
+    return digest(key)[:32]
 
 
 def initial(candidate, policy, actor, timestamp=None):

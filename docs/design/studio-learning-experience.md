@@ -651,3 +651,7 @@ labels and tool descriptions to at least14px. `--hp-bg-panel-default` and
 `--hp-border-control-default` are the shared surface roles. Popover placement remains local.
 Use arrows/Home/End to navigate and Escape to restore the opener; IME owns composition keys.
 See REQ-STUDIO-MENU-TOKENS for scope and computed-test evidence boundaries.
+
+## 변경 내용을 다시 볼 때의 설계 제안 · 2026-12-21
+
+동일 변경에 대해 제품 결과와 판단 근거를 분리해 보여 준다. 사용자가 직접 선택하면 이전 예상과 새 근거를 나란히 볼 수 있다. 자기 보고는 자기 보고로, 검증하지 못한 결과는 미확인으로 표시한다. 회고 원문을 운영 보고서에 자동 복사하지 않는다. 요약과 상세 보기 전환은 실행 승인과 독립이다.

@@ -40,6 +40,7 @@ public class StudioJourneyTest {
     private ActivityScenario<MainActivity> app;
     private Context context;
     @Rule public final org.junit.rules.TestName testName=new org.junit.rules.TestName();
+    @Rule public final org.junit.rules.TestRule deviceFocus=UiSync.deviceFocusRule();
     private File failureDirectory;
     private Throwable firstFailure;
 
@@ -72,7 +73,9 @@ public class StudioJourneyTest {
             }catch(Throwable problem){state.put("screenshot_error",problem.getClass().getName());}
             captureCommand("window.txt","timeout 3 dumpsys window",state);
             captureCommand("power.txt","timeout 3 dumpsys power",state);
-            captureCommand("recent-logcat.txt","timeout 3 logcat -d -b main -b system -b crash -t 150",state);
+            // 150 lines held only the teardown; keep the onset of a lost input focus too.
+            captureCommand("recent-logcat.txt","timeout 5 logcat -d -v threadtime -b main -b system -b crash -t 2000",state);
+            captureCommand("input.txt","timeout 3 dumpsys input",state);
             state.put("capture_finished_ms",SystemClock.elapsedRealtime());writeFailureJson("failure.json",state);
         }catch(Throwable problem){Log.e("StudioFailureEvidence","Failure evidence capture failed: "+problem.getClass().getName());}
     }
@@ -99,10 +102,10 @@ public class StudioJourneyTest {
         for (String name:new String[]{"studio-notebook-v1.json","studio-notebook-v1.json.bak","studio-notebook-v1.json.new"})
             Files.deleteIfExists(new File(context.getFilesDir(),name).toPath());
         Intents.init();
-        Espresso.setFailureHandler((error,matcher)->{
+        Espresso.setFailureHandler(UiSync.focusAware((error,matcher)->{
             captureFailure(error);
             StudioJourneyTest.<RuntimeException>rethrowOriginal(error);
-        });
+        }));
         app=ActivityScenario.launch(MainActivity.class);
     }
     @After public void stop() {
@@ -191,15 +194,41 @@ public class StudioJourneyTest {
                 assertEquals("저장 실패 후에도 지킬 관찰",exported.projects().getJSONObject(0).getJSONObject("reflection").getString("observation"));
             }catch(Exception e){throw new AssertionError(e);}});
             onView(withText("닫기")).perform(click());
+            onView(withText("메뉴")).perform(click());onView(withText("나의 질문으로")).perform(click());
+            onView(withText("아직 저장하지 못했어요")).check(matches(isDisplayed()));
+            app.onActivity(activity->assertFalse("Failed writes must not finish the only owner of pending words",activity.isFinishing()));
+            onView(withText("계속 적기")).perform(click());
+            Espresso.pressBack();
+            onView(withText("아직 저장하지 못했어요")).check(matches(isDisplayed()));
+            intending(hasAction(Intent.ACTION_CHOOSER)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null));
+            onView(withText("내보내기")).perform(click());
+            StudioState exitExport=new StudioState(new String(Files.readAllBytes(new File(context.getCacheDir(),"exports/HP-Studio-records.json").toPath()),StandardCharsets.UTF_8));
+            assertEquals("저장 실패 후에도 지킬 관찰",exitExport.projects().getJSONObject(0).getJSONObject("reflection").getString("observation"));
+            screenshot("android-unsaved-notebook-exit");
             onView(withText("생각 정리")).perform(scrollTo(),click());
             onView(withContentDescription("직접 본 것은 무엇인가요?")).check(matches(withText("저장 실패 후에도 지킬 관찰")));
         } finally {
-            app.onActivity(activity->{try{java.lang.reflect.Field field=MainActivity.class.getDeclaredField("records");field.setAccessible(true);field.set(activity,original.get());}catch(Exception e){throw new AssertionError(e);}});
+            if(app.getState()!=androidx.lifecycle.Lifecycle.State.DESTROYED)
+                app.onActivity(activity->{try{java.lang.reflect.Field field=MainActivity.class.getDeclaredField("records");field.setAccessible(true);field.set(activity,original.get());}catch(Exception e){throw new AssertionError(e);}});
             Files.deleteIfExists(blocker.toPath());
         }
+        // Exit itself must flush the pending words once storage is writable;
+        // no later edit may accidentally make this boundary pass.
+        onView(withText("닫기")).perform(click());
+        onView(withText("메뉴")).perform(click());onView(withText("나의 질문으로")).perform(click());
+        onView(withContentDescription("질문 대화 입력")).check(matches(isDisplayed()));
+        app.close();app=ActivityScenario.launch(MainActivity.class);
+        onView(withText("생각 정리")).perform(scrollTo(),click());
+        onView(withContentDescription("직접 본 것은 무엇인가요?")).check(matches(withText("저장 실패 후에도 지킬 관찰")));
         onView(withContentDescription("누구의 어떤 불편인가요?")).perform(scrollTo(),replaceText("나중에 저장한 다른 항목"),closeSoftKeyboard());
         assertEquals("저장 실패 후에도 지킬 관찰",notebook().projects().getJSONObject(0).getJSONObject("reflection").getString("observation"));
         assertEquals("나중에 저장한 다른 항목",notebook().projects().getJSONObject(0).getJSONObject("reflection").getString("audience"));
+        onView(withText("닫기")).perform(click());
+        onView(withText("메뉴")).perform(click());onView(withText("나의 질문으로")).perform(click());
+        onView(withContentDescription("질문 대화 입력")).check(matches(isDisplayed()));
+        app.close();app=ActivityScenario.launch(MainActivity.class);
+        onView(withText("생각 정리")).perform(scrollTo(),click());
+        onView(withContentDescription("직접 본 것은 무엇인가요?")).check(matches(withText("저장 실패 후에도 지킬 관찰")));
     }
     @Test public void observationIntentDraftAndProjectsSurviveNativeRelaunch() throws Exception {
         begin(); draft("동네 가게에서 기다리는 사람이 많다"); record();
@@ -304,7 +333,7 @@ public class StudioJourneyTest {
         }catch(Exception e){throw new AssertionError(e);}});
         app.moveToState(androidx.lifecycle.Lifecycle.State.CREATED);
         assertFalse(controller.get().session.matches(oldTicket[0],id[0]));
-        app.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED);
+        UiSync.resumeWithFocus(app,"voice background");
         onView(withContentDescription("생각 입력")).check(matches(withText("먼저 적은 생각\n아직 인식 중인 말")));
         app.recreate();onView(withContentDescription("생각 입력")).check(matches(withText("먼저 적은 생각\n아직 인식 중인 말")));
         assertEquals(0,notebook().projects().getJSONObject(0).getJSONArray("messages").length());
@@ -373,7 +402,7 @@ public class StudioJourneyTest {
         intending(hasAction(Intent.ACTION_CHOOSER)).respondWith(new Instrumentation.ActivityResult(Activity.RESULT_CANCELED,null));
         try(ActivityScenario<QuestionActivity> question=ActivityScenario.launch(QuestionActivity.class)) {
             java.util.concurrent.atomic.AtomicReference<QuestionActivity> original=new java.util.concurrent.atomic.AtomicReference<>();question.onActivity(original::set);
-            onView(withContentDescription("메뉴")).perform(click());onView(withText("기기 기록")).perform(click());
+            UiSync.openMenu();onView(withText("기기 기록")).perform(click());
             onView(withText("기기 기록")).check(matches(isDisplayed()));
             onView(withContentDescription("생각 입력")).check(matches(withText("기기에 남긴 초안")));
             onView(withText("무료 AI 연결하고 질문 받기")).check(doesNotExist());onView(withText("음성 대화")).check(doesNotExist());
@@ -402,7 +431,7 @@ public class StudioJourneyTest {
             onView(withContentDescription("질문 대화 입력")).check(matches(withText("질문 화면에 남겨 둔 초안")));
             question.onActivity(a->assertSame(original.get(),a));assertEquals(0,calls.get());assertNull(storage.loadCredentials());
             assertEquals("preserved-old-installation",context.getSharedPreferences("installation",Context.MODE_PRIVATE).getString("id",null));
-            onView(withContentDescription("메뉴")).perform(click());onView(withText("기기 기록")).perform(click());
+            UiSync.openMenu();onView(withText("기기 기록")).perform(click());
             onView(withContentDescription("생각 입력")).check(matches(withText("편집한 기기 초안")));
             androidx.test.espresso.Espresso.pressBack();
             onView(withContentDescription("질문 대화 입력")).check(matches(withText("질문 화면에 남겨 둔 초안")));assertEquals(0,calls.get());

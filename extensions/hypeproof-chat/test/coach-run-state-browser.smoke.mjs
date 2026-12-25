@@ -79,8 +79,19 @@ try {
     for (const [key, s] of Object.entries(STATES)) {
       await browser.evaluate(`mount(${JSON.stringify(config)},${JSON.stringify(s.messages)},${JSON.stringify(frame)},${JSON.stringify(s.extra)})`);
       await waitFor(`document.querySelector('.hps-run-state')?.dataset.runState===${JSON.stringify(key)}`, `${tag} ${key}`);
-      const m = await browser.evaluate(MEASURE(header));
       const t = `${tag} ${key}`;
+      if (seat === 'personal' && width < 900) {
+        // Below 900px the personal header shows the one run state as a status dot; its words stay for screen readers.
+        const dot = await browser.evaluate(`(()=>{const hd=document.querySelector('.tw-heading'),all=[...hd.querySelectorAll('.hps-run-state')],e=all[0],r=e.getBoundingClientRect();return {count:all.length,w:r.width,h:r.height,radius:getComputedStyle(e,'::before').borderRadius,label:e.textContent,role:e.getAttribute('role'),live:e.getAttribute('aria-live'),inView:r.left>=0&&r.right<=innerWidth}})()`);
+        assert.equal(dot.count, 1, `${t}: one status dot in the compact header`);
+        assert.ok(Math.abs(dot.w - 8) <= 0.5 && Math.abs(dot.h - 8) <= 0.5 && dot.radius === '50%' && dot.inView, `${t}: an 8px round dot ${JSON.stringify(dot)}`);
+        assert.equal(dot.label, s.label, `${t}: the words stay in the live region`);
+        assert.ok(dot.role === 'status' && dot.live === 'polite', `${t}: still a polite status`);
+        // The full icon-and-words checks below run on the same state at 900px, where the header is not compact.
+        await browser.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1, mobile: false });
+        await new Promise(r => setTimeout(r, 150));
+      }
+      const m = await browser.evaluate(MEASURE(header));
       const live = await browser.evaluate(LIVE);
       assert.ok(live.same, `${t}: the live region stays the same mounted node across state changes`);
       assert.equal(live.atomic, 'true', `${t}: the whole state is read on a change`);
@@ -104,6 +115,10 @@ try {
         writeFileSync(`${evidence}/${seat}-${dark ? 'dark' : 'light'}-${width}-${key}.png`, Buffer.from(shot.data, 'base64'));
       }
       cases++;
+      if (seat === 'personal' && width < 900) {
+        await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+        await new Promise(r => setTimeout(r, 150));
+      }
     }
     if (width === 800) {
       await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
@@ -126,6 +141,10 @@ try {
       const t = `memory band ${dark ? 'dark' : 'light'} ${width} ${key}`;
       await browser.evaluate(`mount(${JSON.stringify(memoryConfig)},${JSON.stringify(s.messages)},${JSON.stringify(view)},${JSON.stringify(s.extra)})`);
       await waitFor(`document.querySelector('.hps-run-state')?.dataset.runState===${JSON.stringify(key)}&&document.querySelector('.tw-heading .hps-memory-now-state')`, t);
+      // Below 900px the memory state is not drawn in the compact header; the same state is then checked widened to 900px.
+      assert.equal(await browser.evaluate(`(()=>{const e=document.querySelector('.tw-heading .hps-memory-now-state');return !e||e.getBoundingClientRect().width===0||getComputedStyle(e).display==='none'||getComputedStyle(e.closest('[data-testid=memory-state-header]')||e).display==='none'})()`), true, `${t}: memory is absent from the compact header`);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1, mobile: false });
+      await new Promise(r => setTimeout(r, 150));
       const m = await browser.evaluate(`(()=>{const run=document.querySelector('.tw-heading .hps-run-state');const g=document.createRange();g.selectNodeContents(run);const rr=g.getBoundingClientRect();
         const st=document.querySelector('.tw-heading .hps-memory-now-state');const h=document.querySelector('.tw-heading').getBoundingClientRect();
         const parts=[...st.querySelectorAll('.hps-memory-now-on, .hps-memory-now-scope')].flatMap(e=>{const q=document.createRange();q.selectNodeContents(e);return [...q.getClientRects()]}).filter(q=>q.width>0);
@@ -140,6 +159,8 @@ try {
       assert.ok(m.inside && m.hitOk, `${t}: the memory state is inside the heading and uncovered ${JSON.stringify(m)}`);
       assert.deepEqual(m.words.map(w => w.w), ['·', '이', '작업', '공간', '안에서만'], `${t}: scope words`);
       for (const w of m.words) assert.equal(w.lines, 1, `${t}: scope word "${w.w}" on one line`);
+      await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+      await new Promise(r => setTimeout(r, 100));
       shared++;
     }
   }

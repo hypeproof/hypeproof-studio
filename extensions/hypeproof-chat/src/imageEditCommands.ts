@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { activityConnections, activityService } from './activityConnections';
 import { isFreeSeat } from './seatVocabulary';
+import { ensureAiConsent } from './aiConsent.ts';
 import { ImageEditClient, imageEditFailureMessage, type ImageEditRequest, type ImageEditResult } from './imageEditClient';
 import { prepareImageEditAsset, saveImageEditOutput, imageEditSelection, imageEditComparisonHtml, type ImageEditAsset } from './imageEditAssets';
 import { imageBytesHash, inspectEditPng } from './imageEditPng';
@@ -134,6 +135,7 @@ export async function runImageEdit(context: vscode.ExtensionContext, options: Im
       if (preserve === undefined || !preserve.trim()) return;
       const transparent = operation === '배경 제거 (투명 PNG)' ? '투명 배경' : await vscode.window.showQuickPick(['현재 배경 유지', '투명 배경'], { title: '결과 배경' });
       if (!transparent) return;
+      if (!await ensureAiConsent()) return;
       const confirm = await vscode.window.showInformationMessage(`선택한 이미지 ${original.relativePath}와 편집·보존 지시를 이미지 제공자에게 보냅니다. 비용은 미확인이며 요청 뒤 취소해도 비용이 생길 수 있습니다. 원본은 보존됩니다.${matching.length ? ' 이전 작업이 남아 있습니다. 이 요청은 별도 새 작업입니다.' : ''}`, { modal: true }, '이미지를 보내 편집');
       if (confirm !== '이미지를 보내 편집') return;
       await guard();

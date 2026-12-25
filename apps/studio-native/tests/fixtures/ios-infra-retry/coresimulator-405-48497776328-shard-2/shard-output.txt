@@ -1,0 +1,9 @@
+Xcode 27.2
+Build version 27B52
+native verification: simulator boot
+Monitoring boot status for HP-Studio-48497776328 (2B31FE40-5938-47D7-A241-F787CD474D23).
+Device already booted, nothing to do.
+
+native verification: simulator warm-up
+An error was encountered processing the command (domain=com.apple.CoreSimulator.SimError, code=405):
+Unable to lookup in current state: Shutdown

@@ -99,10 +99,18 @@ export function ProblemReportOffer({ reason, onAnswer }: { reason: OfferReason; 
 
 /**
  * REQ-STUDIO-DOCTOR — one quiet line when an automatic check found something (role=status, not a dialog). The fix
- * button carries no action of its own: the host runs the fix it chose for this line.
+ * button carries no action of its own: the host runs the fix it chose for this line. `onSeen` follows whether at least half of
+ * the line is on the screen: in a small window the page can scroll it away.
  */
-export function DoctorNoticeLine({ notice, onAnswer }: { notice: DoctorNotice; onAnswer(fix: boolean): void }) {
-  return <div className="hps-problem-offer" role="status" data-doctor-notice={notice.code}>
+export function DoctorNoticeLine({ notice, onAnswer, onSeen }: { notice: DoctorNotice; onAnswer(fix: boolean): void; onSeen?(seen: boolean): void }) {
+  const line = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!onSeen || !line.current || typeof IntersectionObserver === 'undefined') return;
+    const watch = new IntersectionObserver(entries => onSeen(entries.at(-1)!.intersectionRatio >= 0.5), { threshold: 0.5 });
+    watch.observe(line.current);
+    return () => { watch.disconnect(); onSeen(false); };
+  }, [onSeen]);
+  return <div ref={line} className="hps-problem-offer" role="status" data-doctor-notice={notice.code}>
     <span>{notice.text}</span>
     {notice.fix && <button type="button" className="hps-problem-offer-send" onClick={() => onAnswer(true)}>{notice.fix.label}</button>}
     <button type="button" onClick={() => onAnswer(false)}>닫기</button>

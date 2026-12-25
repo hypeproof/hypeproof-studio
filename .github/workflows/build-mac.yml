@@ -355,6 +355,33 @@ jobs:
           HPS_REPACK_BASE: ${{ steps.path.outputs.base }}
         run: bash scripts/repack-mac.sh --base "$HPS_REPACK_BASE"
 
+      # Read access to the private Chalk releases comes from the org App
+      # (hypeproof-org-lab-bot, installed on every hypeproof repo), minted per run
+      # and limited to Contents: Read on hypeproof-chalk. A personal token would
+      # need a manual grant for each new private repo; the App needs none.
+      # private-release-access.yml checks this same access on every change.
+      - name: Chalk release read token (hypeproof-org-lab-bot)
+        id: chalk_token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.HYPEPROOF_BOT_APP_ID }}
+          private-key: ${{ secrets.HYPEPROOF_BOT_PRIVATE_KEY }}
+          owner: hypeproof
+          repositories: hypeproof-chalk
+          permission-contents: read
+
+      # Pinned Chalk extension (C-4, config/chalk-release.json). After both paths
+      # join, so the cached base never carries Chalk and a reused base or release
+      # zip cannot keep an old copy. ship=true: download the pinned vsix with the
+      # App token above, verify size, sha256 and version, then install it.
+      # ship=false: no download; the step only removes a leftover. Mac only for now
+      # (Windows is not in this change).
+      - name: Install the pinned Chalk extension (verified release vsix)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.chalk_token.outputs.token }}
+        run: bash scripts/install-chalk-extension.sh "vscodium-base/VSCode-darwin-arm64/HypeProof Studio.app"
+
       # Stamp CFBundleShortVersionString on the built .app (#361). Must run
       # BEFORE Re-sign: apply-product-overrides.sh no longer stamps
       # vscode/package.json .version (that feeds the runtime vscode.version API

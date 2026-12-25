@@ -2,6 +2,50 @@ import XCTest
 @testable import StudioCore
 
 final class ConversationSyncTests: XCTestCase {
+    private func assertRejected(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try SharedRequest.checkedText(text), file: file, line: line) { error in
+            guard case StudioError.message = error else { return XCTFail("expected StudioError.message, got \(error)", file: file, line: line) }
+        }
+    }
+    func test_tc_0055_checked_text_accepts_4000_units_and_rejects_4001() throws {
+        let ok = String(repeating: "a", count: 4000)
+        XCTAssertEqual(try SharedRequest.checkedText(ok), ok)
+        assertRejected(String(repeating: "a", count: 4001))
+    }
+    func test_tc_0056_checked_text_counts_emoji_as_two_units() throws {
+        let ok = String(repeating: "😀", count: 2000)
+        XCTAssertEqual(ok.utf16.count, 4000)
+        XCTAssertEqual(try SharedRequest.checkedText(ok), ok)
+        assertRejected(ok + "a")
+    }
+    func test_tc_0057_checked_text_trims_edge_spaces_keeps_newlines_and_rejects_blank() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("  \n안녕 질문\t "), "\n안녕 질문")
+        assertRejected("   \n")
+    }
+    func test_tc_0396_checked_text_collapses_double_space_after_starter() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("지금 해보고 싶은 것은  간단한 앱"), "지금 해보고 싶은 것은 간단한 앱")
+    }
+    func test_tc_0397_checked_text_keeps_single_spaces_and_collapses_runs() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("지금 해보고 싶은 것은 간단한"), "지금 해보고 싶은 것은 간단한")
+        XCTAssertEqual(try SharedRequest.checkedText("a   b"), "a b")
+    }
+    func test_tc_0398_checked_text_keeps_every_newline() throws {
+        XCTAssertEqual(try SharedRequest.checkedText("지금 해보고 싶은 것은  첫 줄\n\n둘째  줄"), "지금 해보고 싶은 것은 첫 줄\n\n둘째 줄")
+    }
+    func test_tc_0399_pending_stores_collapsed_text() throws {
+        XCTAssertEqual(try SharedRequest.pending("요즘 신경 쓰이는 일은  시험").text, "요즘 신경 쓰이는 일은 시험")
+    }
+    func test_tc_0058_checked_text_rejects_nul() {
+        assertRejected("a\0b")
+    }
+    func test_tc_0059_outstanding_only_for_local_pending_running() throws {
+        var request = try SharedRequest.pending("질문")
+        for (status, expected) in [("local", true), ("pending", true), ("running", true),
+                                   ("completed", false), ("cancelled", false), ("unknown", false), ("failed", false)] {
+            request.status = status
+            XCTAssertEqual(request.outstanding, expected, status)
+        }
+    }
     func testAcknowledgedStopSurvivesRestartWithoutReplacingHumanWordsOrAnotherDraft() throws {
         var cache = ConversationCache(); cache.draft = "Keep my submitted words"
         try cache.enqueue(reflection: true)

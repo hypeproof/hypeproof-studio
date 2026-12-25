@@ -21,8 +21,8 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const bundle = await build({ stdin: { contents: "export * from './src/startPage.ts';export * from './src/activityConnections.ts';", resolveDir: new URL('..', import.meta.url).pathname, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'error' });
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-free-folder-'));
-const ids = { free: 'f'.repeat(64), free2: 'e'.repeat(64), trial: '1'.repeat(64), klass: 'd'.repeat(64) };
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hps-free-folder-')));
+const ids = { free: 'f'.repeat(64), free2: 'e'.repeat(64), trial: '1'.repeat(64), klass: 'd'.repeat(64), child1: '2'.repeat(64), child2: '3'.repeat(64), child3: '4'.repeat(64) };
 const base = (activity_id, extra) => ({ activity_id, display_name: '무료 작업', ux: { coach: { naming_mode: 'fixed', fallback_name: '코치' } }, welcome: {}, series_index: 1, series_total: 1, ...extra });
 const tokens = new Map(); // token → profile, filled per case
 const OFFER_FREE = { entry: 'open', duration_hours: 24, request_limit: 10, unit: 'turn', claim: '/v1/free/claim', min_app_version: '0.1.58', available: true };
@@ -123,7 +123,34 @@ try {
   assert.equal(h.state().error, FOLDER_TAKEN_MESSAGE, 'control: the checker can fail — a code seat still gets the refusal');
   assert.deepEqual(h.world.entered, []);
 
-  console.log('PASS free start folder: code trial home reused, class home → home-2 without an error, negative control');
+  // ── REQ-STUDIO-CLASS-SHARED-COMPUTER: three learners of one class, one computer account ──
+  const room = path.join(tmp, 'KidsWorkshop');
+  const child = id => base(id, { activity_kind: 'classroom', profile_id: 'kids-class', workspace_root: room });
+  const enter = async (token, id) => {
+    tokens.set(token, child(id)); const c = harness();
+    await c.page.handle({ type: 'startReady' }); await c.page.handle({ type: 'connectCourse', token });
+    const shown = c.state().profile?.workspace;
+    await c.page.handle({ type: 'beginCourse' });
+    return { ...c, shown };
+  };
+  let c = await enter('child-1-token-synthetic', ids.child1);
+  assert.deepEqual(c.world.entered, [room], 'the first learner gets the class folder');
+  fs.writeFileSync(path.join(room, 'index.html'), 'first learner');
+  c = await enter('child-2-token-synthetic', ids.child2);
+  assert.equal(c.shown, room + '-2', 'the card names the folder before the start');
+  assert.deepEqual(c.world.entered, [room + '-2'], 'the second learner gets the next folder');
+  assert.equal(sawTaken(c.world.states), false, 'and no refusal');
+  fs.writeFileSync(path.join(room + '-2', 'index.html'), 'second learner');
+  fs.mkdirSync(room + '-3'); fs.writeFileSync(path.join(room + '-3', 'own.txt'), 'a folder of somebody');
+  c = await enter('child-3-token-synthetic', ids.child3);
+  assert.deepEqual(c.world.entered, [room + '-4'], 'a folder with files that nobody named is left alone');
+  c = await enter('child-2-token-again-synthetic', ids.child2);
+  assert.deepEqual(c.world.entered, [room + '-2'], 'the second learner comes back to their own folder');
+  c = await enter('child-1-token-again-synthetic', ids.child1);
+  assert.deepEqual(c.world.entered, [room], 'and so does the first');
+  assert.equal(fs.readFileSync(path.join(room, 'index.html'), 'utf8') + ', ' + fs.readFileSync(path.join(room + '-2', 'index.html'), 'utf8'), 'first learner, second learner', 'files stay');
+
+  console.log('PASS free start folder: code trial home reused, class home → home-2 without an error, negative control; learners of one class on one computer');
 } finally {
   server.close(); server.closeAllConnections?.();
   fs.rmSync(tmp, { recursive: true, force: true });

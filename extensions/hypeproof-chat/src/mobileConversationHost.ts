@@ -3,6 +3,9 @@ import * as path from 'node:path';
 import type { AccountSession } from './accountSession';
 import { accountLock } from './accountLock';
 import { MobileConversation, type MobileBinding, type MobileScope } from './mobileConversation';
+import { ensureAiConsent } from './aiConsent.ts';
+import { masDistribution } from './distribution';
+import { refuseOnMas } from './distributionHost';
 import { refuseOnChildSeat } from "./childProfileHost";
 
 const KEY='hps.mobileConversation.v1';
@@ -14,7 +17,7 @@ interface DesktopConversation {
 }
 export function registerMobileConversation(context:vscode.ExtensionContext,provider:DesktopConversation,accounts:AccountSession|undefined):MobileConversation {
   const status=vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left,65);
-  status.command=MOBILE_CONVERSATION_COMMAND;status.text='$(device-mobile) iPhone 연결';status.tooltip='선택한 개인 대화의 글을 iPhone에서 이어가기';status.show();
+  status.command=MOBILE_CONVERSATION_COMMAND;status.text='$(device-mobile) iPhone 연결';status.tooltip='선택한 개인 대화의 글을 iPhone에서 이어가기';if(!masDistribution())status.show();
   const sync=new MobileConversation({
     read:()=>context.globalState.get<MobileBinding>(KEY),save:value=>context.globalState.update(KEY,value),
     scope:()=>provider.mobileConversationScope(),session:async()=>accounts?.conversationSession(),
@@ -25,6 +28,7 @@ export function registerMobileConversation(context:vscode.ExtensionContext,provi
   });
   const command=vscode.commands.registerCommand(MOBILE_CONVERSATION_COMMAND,async()=>{
     if(refuseOnChildSeat('connections'))return;
+    if(refuseOnMas('accountSeat'))return;
     try {
       const binding=context.globalState.get<MobileBinding>(KEY);
       if(binding){
@@ -46,6 +50,8 @@ export function registerMobileConversation(context:vscode.ExtensionContext,provi
         if(choice?.label==='연결 상태 확인'){await sync.tick();await vscode.window.showInformationMessage(String(status.tooltip));}
         return;
       }
+      // REQ-STUDIO-MAS-AI-CONSENT: the phone's messages are answered from this Mac, so this Mac asks before it connects.
+      if(!await ensureAiConsent())return;
       const scope=provider.mobileConversationScope();
       if(!scope?.ready||!await accounts?.conversationSession())throw Error('먼저 개인 계정으로 로그인하고 개인 대화를 선택해 주세요. 실행 중인 작업과 작성 중인 입력을 마친 뒤 연결할 수 있어요.');
       const answer=await vscode.window.showInformationMessage('이 대화를 iPhone과 연결할까요?',{modal:true,detail:

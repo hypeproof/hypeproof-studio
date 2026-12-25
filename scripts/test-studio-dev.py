@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import call, patch
@@ -175,6 +176,8 @@ class DevLauncherTests(unittest.TestCase):
             self.assertNotIn('updateUrl', product)
             self.assertEqual((app/'HypeProof Studio.exe').read_bytes(), b'original signed shell')
             self.assertEqual(json.loads((root/'package.json').read_text())['name'], 'HypeProof Studio')
+            # Windows Safe Storage is per user-data directory, so the package stays untouched.
+            self.assertNotIn('productName', json.loads((root/'package.json').read_text()))
 
     def test_windows_inspection_is_scoped_and_fails_closed(self):
         with patch.object(dev.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1)) as inspect:
@@ -258,6 +261,76 @@ class DevLauncherTests(unittest.TestCase):
 
             self.assertEqual(json.loads((root/'package.json').read_text())['name'],'HypeProof Studio')
             self.assertNotIn('updateUrl',json.loads((root/'product.json').read_text()))
+            # #4654 step 1: the copy's Electron name, and so its keychain item, is its own.
+            self.assertEqual(json.loads((root/'package.json').read_text())['productName'],'HypeProof Studio Dev')
+            self.assertEqual(dev.electron_app_name(app),'HypeProof Studio Dev')
+            self.assertEqual(dev.safe_storage_item(app),'HypeProof Studio Dev Safe Storage')
+
+    def test_safe_storage_item_follows_electron_name_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp)/'x.app'; root = app/'Contents/Resources/app'; root.mkdir(parents=True)
+            manifest = root/'package.json'
+            for content, expected in (({'name':'HypeProof Studio'}, 'HypeProof Studio Safe Storage'),
+                                      ({'name':'HypeProof Studio','productName':' Other '}, 'Other Safe Storage'),
+                                      ({'name':'HypeProof Studio','productName':''}, 'HypeProof Studio Safe Storage')):
+                manifest.write_text(json.dumps(content))
+                self.assertEqual(dev.safe_storage_item(app), expected)
+            manifest.write_text('{}')
+            with self.assertRaises(RuntimeError): dev.safe_storage_item(app)
+
+    def mac_fixture(self, root, base_package):
+        repo = root/'repo'; base = root/'installed.app'; state = root/'state'; state.mkdir()
+        source = repo/'extensions/hypeproof-chat'; source.mkdir(parents=True)
+        (source/'package.json').write_text('{"name":"hypeproof-chat"}', encoding='utf-8')
+        payload = base/'Contents/Resources/app'; shipped = payload/'extensions/hypeproof-chat'
+        (shipped/'dist').mkdir(parents=True); (shipped/'webview-ui/dist').mkdir(parents=True)
+        (payload/'product.json').write_text('{"nameShort":"HypeProof Studio"}', encoding='utf-8')
+        (payload/'package.json').write_text(json.dumps(base_package), encoding='utf-8')
+        (shipped/'package.json').write_text('{"name":"hypeproof-chat"}', encoding='utf-8')
+        (shipped/'dist/extension.js').write_text('official', encoding='utf-8')
+        (base/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleName':'HypeProof Studio','CFBundleExecutable':'HypeProof Studio','CFBundleIdentifier':'ai.hypeproof.studio'}))
+        self.init_repo(repo)
+        def build(repo, stage):
+            (stage/'webview').mkdir(parents=True, exist_ok=True)
+            (stage/'extension.js').write_text('current local source', encoding='utf-8')
+            (stage/'webview/index.html').write_text('current webview', encoding='utf-8')
+            return {}
+        calls = []
+        def run(args, **kwargs):
+            calls.append([str(a) for a in args])
+            if args[0] == '/usr/bin/ditto':
+                shutil.copytree(args[1], args[2], symlinks=True)
+        return repo, base, state, build, run, calls
+
+    def test_mac_prepare_records_own_safe_storage_and_keeps_installed_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, base, state, build, run, calls = self.mac_fixture(Path(tmp), {'name':'HypeProof Studio'})
+            original = dev.file_manifest(base)
+            with patch.object(dev, 'build', side_effect=build), patch.object(dev, 'app_running', return_value=False), \
+                 patch.object(dev, 'run', side_effect=run), patch('builtins.print'):
+                app = dev.prepare(repo, base, state, 'local', chalk='off')
+            receipt = json.loads((state/'receipt.json').read_text(encoding='utf-8'))
+            self.assertEqual(receipt['safe_storage_item'], 'HypeProof Studio Dev Safe Storage')
+            self.assertEqual(dev.safe_storage_item(app), receipt['safe_storage_item'])
+            self.assertEqual(dev.safe_storage_item(base), 'HypeProof Studio Safe Storage')
+            self.assertEqual(dev.file_manifest(base), original)
+            self.assertEqual(json.loads((app/'Contents/Resources/app/package.json').read_text())['name'], 'HypeProof Studio')
+            self.assertTrue(any(c[0] == 'codesign' for c in calls))
+
+    def test_mac_prepare_refuses_a_copy_that_would_share_the_installed_item(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Negative control: an installed app already named like the copy would share its item.
+            repo, base, state, build, run, calls = self.mac_fixture(Path(tmp), {'name':'HypeProof Studio','productName':'HypeProof Studio Dev'})
+            original = dev.file_manifest(base)
+            with patch.object(dev, 'build', side_effect=build), patch.object(dev, 'app_running', return_value=False), \
+                 patch.object(dev, 'run', side_effect=run), patch('builtins.print'):
+                with self.assertRaisesRegex(RuntimeError, 'installed app\'s keychain item "HypeProof Studio Dev Safe Storage"'):
+                    dev.prepare(repo, base, state, 'local', chalk='off')
+            self.assertFalse(any(c[0] == 'codesign' for c in calls))
+            self.assertEqual(list(state.glob('candidate-*')), [])
+            self.assertFalse((state/'HypeProof Studio Dev.app').exists())
+            self.assertFalse((state/'receipt.json').exists())
+            self.assertEqual(dev.file_manifest(base), original)
 
     def test_windows_account_protocol_is_unique_and_keeps_owned_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -381,6 +454,37 @@ class DevLauncherTests(unittest.TestCase):
                 dev.main()
             self.assertTrue(launch.call_args.kwargs['inmemory_secrets'])
 
+    def test_inmemory_secrets_note_only_when_asked(self):
+        # #4954: the in-memory store is lost on a window reload, so a first sign-in that opens a
+        # folder is lost too. The launcher says so for --inmemory-secrets launches only.
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp); app = state/'dev.app'; (app/'Contents').mkdir(parents=True)
+            (app/'Contents/Info.plist').write_bytes(plistlib.dumps({'CFBundleExecutable':'HypeProof Studio'}))
+            outputs = []
+            for asked in (False, True):
+                with patch.object(dev.os,'name','posix'),patch.object(dev,'_clear_stale_ipc_socket'),patch.object(dev.subprocess,'Popen') as popen,patch.object(dev.time,'sleep'),patch.object(dev.sys,'stdout',new_callable=io.StringIO) as stdout:
+                    popen.return_value.poll.return_value=None
+                    dev.launch(app,state,inmemory_secrets=asked)
+                outputs.append([line for line in stdout.getvalue().splitlines() if line.startswith('NOTE:')])
+            plain, kit = outputs
+            self.assertEqual(plain, [])
+            self.assertEqual(len(kit), 1)
+            self.assertIn('reload', kit[0])
+            self.assertIn('sign in again', kit[0])
+
+    def test_run_notes_free_start_version_once(self):
+        # #4957: the Dev app's version is the extension package.json value, so the signed-out
+        # free start is refused as an unsupported version. Every run says so, once.
+        with tempfile.TemporaryDirectory() as tmp:
+            argv = ['studio-dev.py', 'run', '--provider', 'service', '--state-dir', str(Path(tmp)/'state')]
+            with patch.object(dev.platform,'system',return_value='Darwin'),patch.object(dev.platform,'machine',return_value='arm64'),patch.object(dev,'prepare'),patch.object(dev,'launch') as launch,patch.object(dev.sys,'argv',argv),patch.object(dev.sys,'stdout',new_callable=io.StringIO) as stdout:
+                dev.main()
+            launch.assert_called_once()
+            notes = [line for line in stdout.getvalue().splitlines() if line.startswith('NOTE:') and 'free start' in line]
+            self.assertEqual(len(notes), 1)
+            self.assertIn('package.json', notes[0])
+            self.assertIn('release or rc build', notes[0])
+
     def prepared_fixture(self, root):
         repo = root/'repo'; base = root/'installed'; state = root/'state'; state.mkdir()
         source = repo/'extensions/hypeproof-chat'; source.mkdir(parents=True)
@@ -469,9 +573,13 @@ class DevChalkTests(DevLauncherTests):
         return chalk
 
     def chalk_base(self, base):
-        cli = base/'resources/app/bin/hypeproof-studio.cmd'
+        cli = base/'bin/hypeproof-studio.cmd'
         cli.parent.mkdir(parents=True); cli.write_text('@echo off', encoding='utf-8')
         (base/'resources/app/product.json').write_text(json.dumps({'nameShort': 'HypeProof Studio', 'version': '2026.1103.0'}), encoding='utf-8')
+
+    def test_chalk_cli_uses_the_shipped_platform_layout(self):
+        self.assertEqual(dev.chalk_cli(Path('Windows Dev')), Path('Windows Dev/bin/hypeproof-studio.cmd'))
+        self.assertEqual(dev.chalk_cli(Path('Mac Dev.app')), Path('Mac Dev.app/Contents/Resources/app/bin/hypeproof-studio'))
 
     @staticmethod
     def fake_run(npm_fails=False, calls=None):
@@ -524,6 +632,122 @@ class DevChalkTests(DevLauncherTests):
             self.assertFalse(stale.exists())
             self.assertEqual(calls, [])
             self.assertIsNone(json.loads((state/'receipt.json').read_text(encoding='utf-8'))['chalk'])
+
+    def mac_chalk_fixture(self, root, builtin=True):
+        """A macOS base app with a CLI and, like the current release, a built-in Chalk."""
+        repo, base, state, build, _run, _calls = self.mac_fixture(root, {'name': 'HypeProof Studio'})
+        payload = base/'Contents/Resources/app'
+        (payload/'product.json').write_text(json.dumps({'nameShort': 'HypeProof Studio', 'version': '2026.1103.0'}), encoding='utf-8')
+        cli = payload/'bin/hypeproof-studio'; cli.parent.mkdir(parents=True); cli.write_text('#!/bin/sh', encoding='utf-8')
+        if builtin:
+            shipped = payload/'extensions/hypeproof-chalk'; (shipped/'dist').mkdir(parents=True)
+            (shipped/'package.json').write_text('{"publisher":"hypeproof","name":"hypeproof-chalk"}', encoding='utf-8')
+            (shipped/'dist/extension.js').write_text('built-in chalk', encoding='utf-8')
+        return repo, base, state, build
+
+    @staticmethod
+    def mac_chalk_run(calls, at_codesign, after_ditto=None):
+        """Fake ditto/codesign/npm/CLI. Like the real CLI, install fails while the app ships a built-in Chalk."""
+        def fake(args, **kwargs):
+            args = [str(a) for a in args]
+            calls.append(args)
+            if args[0] == '/usr/bin/ditto':
+                shutil.copytree(args[1], args[2], symlinks=True)
+                if after_ditto:
+                    after_ditto(Path(args[2]))
+            elif args[0] == 'codesign':
+                if '--force' in args:
+                    at_codesign.append((Path(args[-1])/'Contents/Resources/app/extensions/hypeproof-chalk').exists())
+            elif args[0] in ('npm', shutil.which('npm') or 'npm'):
+                dist = Path(kwargs['cwd'])/'dist'; dist.mkdir(exist_ok=True)
+                (dist/'hypeproof-chalk-0.1.0.vsix').write_bytes(b'synthetic vsix')
+            elif Path(args[0]).parts[-2:] == ('bin', 'hypeproof-studio'):  # separators differ on Windows
+                extensions = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--extensions-dir=')))
+                folder = extensions/'hypeproof.hypeproof-chalk-0.1.0'
+                if '--uninstall-extension' in args:
+                    shutil.rmtree(folder, ignore_errors=True)
+                elif (Path(args[0]).parent.parent/'extensions/hypeproof-chalk').exists():
+                    raise subprocess.CalledProcessError(1, args)
+                else:
+                    folder.mkdir(parents=True, exist_ok=True); (folder/'package.json').write_text('{}', encoding='utf-8')
+            else:
+                raise AssertionError('unexpected command: ' + repr(args))
+            return subprocess.CompletedProcess(args, 0)
+        return fake
+
+    def prepare_mac_chalk(self, root, builtin=True, chalk='auto', after_ditto=None):
+        repo, base, state, build = self.mac_chalk_fixture(root, builtin)
+        checkout = self.chalk_fixture(root)
+        original = dev.file_manifest(base)
+        calls, at_codesign, app, error = [], [], None, None
+        with patch.dict(os.environ, {'HPS_CHALK_CHECKOUT': str(checkout)}), patch.object(dev, 'build', side_effect=build), \
+             patch.object(dev, 'run', side_effect=self.mac_chalk_run(calls, at_codesign, after_ditto)), \
+             patch.object(dev, 'app_running', return_value=False), patch('builtins.print'):
+            try:
+                app = dev.prepare(repo, base, state, 'local', False, chalk)
+            except Exception as caught:  # the base is checked first, whatever prepare raised
+                error = caught
+        return app, base, state, original, calls, at_codesign, error
+
+    @staticmethod
+    def installs(calls):
+        return [c for c in calls if '--install-extension' in c]
+
+    def test_t1_checkout_replaces_builtin_chalk_in_the_dev_copy_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, base, state, original, calls, at_codesign, error = self.prepare_mac_chalk(Path(tmp))
+            self.assertTrue((base/'Contents/Resources/app/extensions/hypeproof-chalk/dist/extension.js').is_file(), 'base keeps its built-in Chalk')
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+            self.assertIsNone(error, 'prepare succeeds')
+            self.assertFalse((app/'Contents/Resources/app/extensions/hypeproof-chalk').exists(), 'candidate has no built-in Chalk')
+            self.assertEqual(len(self.installs(calls)), 1, 'install runs once')
+            self.assertTrue((state/'extensions/hypeproof.hypeproof-chalk-0.1.0/package.json').is_file())
+            self.assertTrue(json.loads((state/'receipt.json').read_text(encoding='utf-8'))['chalk']['replaced_builtin'])
+            self.assertEqual(at_codesign, [False], 'built-in Chalk is gone before codesign')
+
+    def test_t2_no_chalk_keeps_the_builtin_chalk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, base, state, original, calls, _, error = self.prepare_mac_chalk(Path(tmp), chalk='off')
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+            self.assertIsNone(error, 'prepare succeeds')
+            self.assertTrue((app/'Contents/Resources/app/extensions/hypeproof-chalk/dist/extension.js').is_file(), 'Dev copy keeps the built-in Chalk')
+            self.assertEqual(self.installs(calls), [])
+            self.assertIsNone(json.loads((state/'receipt.json').read_text(encoding='utf-8'))['chalk'])
+
+    def test_t3_older_app_without_builtin_chalk_installs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app, base, state, original, calls, _, error = self.prepare_mac_chalk(Path(tmp), builtin=False)
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+            self.assertIsNone(error, 'prepare succeeds')
+            self.assertEqual(len(self.installs(calls)), 1)
+            self.assertIs(json.loads((state/'receipt.json').read_text(encoding='utf-8'))['chalk']['replaced_builtin'], False)
+
+    def test_t4_guard_refuses_a_target_that_resolves_into_the_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base_chalk = []
+            def link_to_base(candidate):
+                target = candidate/'Contents/Resources/app/extensions/hypeproof-chalk'
+                shutil.rmtree(target); target.symlink_to(base_chalk[0], target_is_directory=True)
+            root = Path(tmp)
+            base_chalk.append(root/'installed.app/Contents/Resources/app/extensions/hypeproof-chalk')
+            _app, base, state, original, _calls, _, error = self.prepare_mac_chalk(root, after_ditto=link_to_base)
+            self.assertTrue((base_chalk[0]/'dist/extension.js').is_file(), 'base keeps its built-in Chalk')
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
+            self.assertIsInstance(error, RuntimeError)
+            self.assertRegex(str(error), 'is a symlink')
+            self.assertFalse((state/'HypeProof Studio Dev.app').exists(), 'no Dev app applied')
+            self.assertEqual(list(state.glob('candidate-*')), [], 'candidate removed')
+        # A parent folder that resolves into the base (not the target itself) is refused too.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); base = root/'installed.app'; candidate = root/'candidate.app'
+            (base/'Contents/Resources/app/extensions/hypeproof-chalk').mkdir(parents=True)
+            (base/'Contents/Resources/app/extensions/hypeproof-chalk/package.json').write_text('{}', encoding='utf-8')
+            (candidate/'Contents/Resources/app').mkdir(parents=True)
+            (candidate/'Contents/Resources/app/extensions').symlink_to(base/'Contents/Resources/app/extensions', target_is_directory=True)
+            original = dev.file_manifest(base)
+            with self.assertRaisesRegex(RuntimeError, 'outside the Dev copy'):
+                dev.remove_builtin_chalk(candidate, base)
+            self.assertEqual(dev.file_manifest(base), original, 'base file manifest unchanged')
 
     def test_missing_checkout_is_a_note_by_default_and_a_failure_when_required(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -616,7 +840,7 @@ class DevChalkTests(DevLauncherTests):
     def test_off_uninstalls_through_the_installed_cli(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, base, state, old = self.prepared_fixture(Path(tmp))
-            cli = old/'resources/app/bin/hypeproof-studio.cmd'; cli.parent.mkdir(parents=True); cli.write_text('@echo off', encoding='utf-8')
+            cli = old/'bin/hypeproof-studio.cmd'; cli.parent.mkdir(parents=True); cli.write_text('@echo off', encoding='utf-8')
             installed = state/'extensions/hypeproof.hypeproof-chalk-0.1.0'; installed.mkdir(parents=True)
             calls = []
             with patch.object(dev, 'build', side_effect=self.stub_build), patch.object(dev, 'run', side_effect=self.fake_run(calls=calls)), patch.object(dev, 'app_running', return_value=False), patch('builtins.print'):
@@ -689,5 +913,148 @@ class DevChalkTests(DevLauncherTests):
                     dev.prepare(repo, base, state, 'local', False, 'off', asked)
                 written = json.loads((state/'user-data/User/settings.json').read_text(encoding='utf-8'))
                 self.assertEqual(written.get(KEY), expected, f'no_workspace_trust={asked}')
+
+
+class WatchTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve() / 'repo'
+        self.state = self.repo.parent / 'state'
+        self.state.mkdir()
+        self.ext = self.repo / 'extensions/hypeproof-chat'
+        for root in (self.ext, self.ext / 'webview-ui'):
+            (root / 'src').mkdir(parents=True)
+            (root / 'package.json').write_text('{}')
+        (self.ext / 'webview-ui/vite.config.ts').touch()
+        self.file = self.ext / 'src/main.ts'
+        self.file.write_text('first')
+
+    def test_atomic_replace_preserving_timestamp_and_size_is_detected(self):
+        before = dev.stamp(self.repo)
+        other = self.file.with_suffix('.new')
+        other.write_text('other')
+        old = self.file.stat()
+        os.utime(other, ns=(old.st_atime_ns, old.st_mtime_ns))
+        other.replace(self.file)
+        self.assertNotEqual(before, dev.stamp(self.repo))
+
+    def test_only_one_watch_owner_but_build_lock_is_independent(self):
+        with dev.locked(self.state, watch=True):
+            with dev.locked(self.state):
+                pass
+            with self.assertRaisesRegex(RuntimeError, 'watch'):
+                with dev.locked(self.state, watch=True):
+                    self.fail('a second watch owner started')
+        with dev.locked(self.state, watch=True):
+            pass
+
+    def test_unchanged_signals_skip_work_and_a_rename_race_recovers(self):
+        def signals():
+            yield
+            yield
+            manifest = self.ext / 'package.json'
+            manifest.unlink()
+            yield
+            manifest.write_text('{"changed":true}')
+            yield
+            yield
+        with patch.object(dev, 'source_checks', return_value=signals()), patch.object(dev, 'build') as build:
+            dev.watch(self.repo, self.state)
+        self.assertEqual(build.call_count, 2)
+
+    def test_deleting_and_recreating_a_source_both_trigger_builds(self):
+        def signals():
+            yield
+            self.file.unlink()
+            yield
+            self.file.write_text('returned')
+            yield
+        with patch.object(dev, 'source_checks', return_value=signals()), patch.object(dev, 'build') as build:
+            dev.watch(self.repo, self.state)
+        self.assertEqual(build.call_count, 3)
+
+    def test_source_only_checkout_keeps_compatibility(self):
+        with patch.object(dev.time, 'sleep') as pause, dev.closing(dev.source_checks(self.repo)) as checks:
+            next(checks)
+            next(checks)
+            pause.assert_called_once_with(1)
+
+    def test_stale_or_linked_artifact_is_never_invoked(self):
+        crate = self.repo / 'scripts/studio-source-watch'
+        (crate / 'src').mkdir(parents=True)
+        for name in ('Cargo.lock', 'Cargo.toml', 'src/main.rs'):
+            (crate / name).touch()
+        exe = crate / 'target/release' / ('studio-source-watch.exe' if os.name == 'nt' else 'studio-source-watch')
+        exe.parent.mkdir(parents=True)
+        exe.touch()
+        os.utime(exe, (1, 1))
+        with patch.object(dev.subprocess, 'Popen', side_effect=AssertionError('stale executable')):
+            self.assertIsNone(dev.source_watcher(self.repo))
+            if os.name != 'nt':
+                exe.unlink()
+                exe.symlink_to(self.file)
+                self.assertIsNone(dev.source_watcher(self.repo))
+
+    def test_closed_helper_falls_back_without_restart_loop(self):
+        # Drop the notification pipe before the process exits.
+        helper = 'import os, sys; os.close(1); sys.stdin.buffer.read()'
+        child = subprocess.Popen([sys.executable, '-c', helper], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        # Popen.wait also uses time.sleep while reaping the child.
+        # Observe the poll interval without replacing subprocess's clock.
+        with patch.object(dev, 'source_watcher', return_value=child) as start, \
+                patch.object(dev, 'time', wraps=dev.time) as clock:
+            clock.sleep.return_value = None
+            with dev.closing(dev.source_checks(self.repo)) as checks:
+                next(checks)
+                next(checks)
+            self.assertEqual(start.call_count, 1)
+            clock.sleep.assert_called_once_with(1)
+        self.assertIsNotNone(child.poll())
+
+    def test_native_events_and_parent_pipe_lifetime(self):
+        import queue
+        import threading
+        crate = self.repo / 'scripts/studio-source-watch'
+        src = dev.REPO / 'scripts/studio-source-watch'
+        binary = Path('target/release') / ('studio-source-watch.exe' if os.name == 'nt' else 'studio-source-watch')
+        if not (src / binary).is_file():
+            self.skipTest('run the locked release build to exercise the native helper')
+        for item in ('Cargo.lock', 'Cargo.toml', 'src/main.rs', binary):
+            (crate / item).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(src / item, crate / item)
+        child = dev.source_watcher(self.repo)
+        self.assertIsNotNone(child)
+        events = queue.Queue()
+        with child:
+            def read():
+                for line in child.stdout:
+                    events.put(line)
+            reader = threading.Thread(target=read, daemon=True)
+            reader.start()
+            try:
+                self.assertEqual(events.get(timeout=5), b'ready\n')
+                ignored = self.ext / 'node_modules'
+                ignored.mkdir()
+                (ignored / 'unused.js').write_text('ignored')
+                with self.assertRaises(queue.Empty):
+                    events.get(timeout=1)
+                for i in range(20):
+                    self.file.write_text(str(i))
+                self.assertEqual(events.get(timeout=5), b'check\n')
+                with self.assertRaises(queue.Empty):
+                    events.get(timeout=0.6)
+                temp = self.ext / 'new'
+                temp.write_text('replacement')
+                temp.replace(self.ext / 'webview-ui/package.json')
+                self.assertEqual(events.get(timeout=5), b'check\n')
+                child.stdin.close()
+                self.assertEqual(child.wait(timeout=3), 0)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+                reader.join(timeout=2)
+
 
 if __name__=='__main__': unittest.main()

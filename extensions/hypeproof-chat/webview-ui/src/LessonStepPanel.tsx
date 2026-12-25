@@ -5,6 +5,7 @@ import { ChatIcon, type IconKind } from "./ChatDetails";
 import { CopyFeedback } from "./CopyFeedback";
 import { imeComposing } from "./imeGuard";
 import { onHostMessage, patchWebviewState, readWebviewState } from "./vscode";
+import { checklistSnapshot } from "./rehearsalChecklist";
 import { BoxSpacingBlock, NarratedDiagramBlock, StageStepperBlock } from "./ParamBlocks";
 import { boxCaption, boxEdit, boxReset, boxUndo, stageLabel, type BoxHistory, type BoxValues } from "../../src/blockParams";
 import { beatLabel } from "../../src/narratedDiagram";
@@ -46,6 +47,12 @@ function drawnMission() {
     sentence: h.querySelector(".hp-mission-sentence")?.textContent ?? "",
     completion: [...h.querySelectorAll(".hp-mission-completion-text")].map((e) => e.textContent ?? ""),
   };
+}
+
+/** #4463 — the sentence for a sent rehearsal result, shared by the step panel and the fixed line above the composer. */
+export function rehearsalVerdictSentence(rs: { verdict?: string; reasons?: string[] }): string {
+  const reasons = (rs.reasons ?? []).map((x) => REHEARSAL_REASON_WORDS[x] ?? x).join(", ");
+  return rs.verdict === "passed" ? "통과 — 강사 화면에서 확정할 수 있습니다." : rs.verdict === "unsupported" ? "지원 안 됨 — " + reasons : "통과하지 못함 — " + reasons;
 }
 
 export function LessonStepPanel(props: {
@@ -314,11 +321,11 @@ export function LessonStepPanel(props: {
         <section className="hp-rehearsal" aria-label="강사 리허설">
           <p><strong>강사 리허설</strong> — 이 수업 후보(버전 {r.version})를 학생 조건으로 시험하고 있습니다. 단계마다 열어 보고 AI에게 한 번 이상 물어본 뒤 결과를 보내세요. 실제 학생 기록이 아닙니다.</p>
           <button type="button" className="hp-cta-quiet" data-rehearsal-send="" disabled={props.busy || r.judged || rs?.state === "sending" || rs?.state === "sent"}
-            onClick={() => post({ type: "rehearsalSend", steps: Object.values(drawn.current.sha === lesson.sha256 ? drawn.current.steps : {}), mission: drawnMission() })}>
+            onClick={() => post({ type: "rehearsalSend", steps: Object.values(drawn.current.sha === lesson.sha256 ? drawn.current.steps : {}), mission: drawnMission(), checklist: checklistSnapshot() })}>
             {rs?.state === "sending" ? "보내는 중…" : "리허설 결과 보내기"}
           </button>
           {rs && rs.state !== "sending" && <p role="status" data-rehearsal-result={rs.verdict ?? rs.state}>
-            {rs.state === "error" ? rs.message : rs.verdict === "passed" ? "통과 — 강사 화면에서 확정할 수 있습니다." : rs.verdict === "unsupported" ? "지원 안 됨 — " + (rs.reasons ?? []).map((x) => REHEARSAL_REASON_WORDS[x] ?? x).join(", ") : "통과하지 못함 — " + (rs.reasons ?? []).map((x) => REHEARSAL_REASON_WORDS[x] ?? x).join(", ")}
+            {rs.state === "error" ? rs.message : rehearsalVerdictSentence(rs)}
           </p>}
         </section>
       )}

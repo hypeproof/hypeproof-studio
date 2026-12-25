@@ -117,12 +117,14 @@ function validMessage(value: unknown, allowEditOf = false): value is ChatMessage
   if (value.editOf !== undefined && (value.role !== 'user' || !validEditOf(value.editOf))) return false;
   if (ATTEMPT_KEYS.some(key => value[key] !== undefined) && (value.role !== 'user' || !validAttemptMeta(Object.fromEntries(ATTEMPT_KEYS.filter(key => value[key] !== undefined).map(key => [key, value[key]]))))) return false;
   if (value.images !== undefined && (!Array.isArray(value.images) || !value.images.every(image => typeof image === 'string' && image.startsWith('data:image/')))) return false;
-  if (value.tool !== undefined && (!isRecord(value.tool) || !exactKeys(value.tool, ['icon', 'label', 'state', ...(allowEditOf ? ['shell', 'step', 'since'] : [])]) ||
-      typeof value.tool.icon !== 'string' || typeof value.tool.label !== 'string' || typeof value.tool.state !== 'string' || !['running', 'done', 'error'].includes(value.tool.state))) return false;
+  if (value.tool !== undefined && (!isRecord(value.tool) || !exactKeys(value.tool, ['icon', 'label', 'state', ...(allowEditOf ? ['shell', 'step', 'since', 'thinking'] : [])]) ||
+      typeof value.tool.icon !== 'string' || typeof value.tool.label !== 'string' || typeof value.tool.state !== 'string' || !['running', 'done', 'error'].includes(value.tool.state) ||
+      (value.tool.thinking !== undefined && !validThinkingClocks(value.tool.thinking)))) return false;
   if (isRecord(value.tool) && value.tool.shell !== undefined) {
     const shell = value.tool.shell;
-    if (!isRecord(shell) || !exactKeys(shell, ['purpose', 'command', 'folder', 'collapsed']) ||
+    if (!isRecord(shell) || !exactKeys(shell, ['purpose', 'command', 'folder', 'collapsed', 'raw']) ||
       typeof shell.purpose !== 'string' || shell.purpose.length > 500 || typeof shell.command !== 'string' || shell.command.length > 2000 ||
+      (shell.raw !== undefined && (typeof shell.raw !== 'string' || shell.raw.length > 2000)) ||
       (shell.folder !== undefined && (typeof shell.folder !== 'string' || shell.folder.length > 2000)) || typeof shell.collapsed !== 'boolean') return false;
   }
   if (isRecord(value.tool) && ((value.tool.step !== undefined && typeof value.tool.step !== 'string') ||
@@ -137,8 +139,13 @@ function validMessage(value: unknown, allowEditOf = false): value is ChatMessage
 
 const validIncoming = (value: unknown): value is ChatMessage => validMessage(value, true);
 
+function validThinkingClocks(value: unknown): boolean {
+  return isRecord(value) && exactKeys(value, ['startedAt', 'endedAt']) && timestamp(value.startedAt) &&
+    (value.endedAt === undefined || (timestamp(value.endedAt) && value.endedAt >= value.startedAt));
+}
+
 function validVersions(value: unknown): value is StoredVersions {
-  return isRecord(value) && exactKeys(value, ['hidden', 'groups', 'attempts', 'transcript']) && (value.transcript === undefined || (Array.isArray(value.transcript) && value.transcript.every(validIncoming))) && (value.attempts === undefined || (isRecord(value.attempts) && Object.entries(value.attempts).every(([key, meta]) => validEditOf(key) && validAttemptMeta(meta)))) && Array.isArray(value.hidden) && value.hidden.every(validIncoming) &&
+  return isRecord(value) && exactKeys(value, ['hidden', 'groups', 'attempts', 'transcript', 'thinking']) && (value.transcript === undefined || (Array.isArray(value.transcript) && value.transcript.every(validIncoming))) && (value.attempts === undefined || (isRecord(value.attempts) && Object.entries(value.attempts).every(([key, meta]) => validEditOf(key) && validAttemptMeta(meta)))) && (value.thinking === undefined || (isRecord(value.thinking) && Object.keys(value.thinking).length > 0 && Object.entries(value.thinking).every(([id, clocks]) => nonempty(id, 256) && validThinkingClocks(clocks)))) && Array.isArray(value.hidden) && value.hidden.every(validIncoming) &&
     isRecord(value.groups) && Object.entries(value.groups).every(([id, root]) => validEditOf(id) && validEditOf(root));
 }
 
@@ -622,7 +629,7 @@ export class TaskWorkspaceStore {
         ...message, tool: { icon: message.tool.icon, label: shellLabel(message.tool.shell), state: message.tool.state },
       } : message)));
       task.messages = split.visible;
-      if (split.versions.transcript?.length || split.versions.hidden.length || Object.keys(split.versions.groups).length || Object.keys(split.versions.attempts ?? {}).length) versions.tasks[taskId] = split.versions;
+      if (split.versions.transcript?.length || split.versions.hidden.length || Object.keys(split.versions.groups).length || Object.keys(split.versions.attempts ?? {}).length || split.versions.thinking) versions.tasks[taskId] = split.versions;
       else delete versions.tasks[taskId];
       task.messageCount = task.messages.length;
       if (task.titleOrigin === 'default' || task.titleOrigin === 'automatic') {

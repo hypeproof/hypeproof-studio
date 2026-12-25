@@ -1,0 +1,53 @@
+Studio MAS build: static IPC sockets (main, and any other createStaticIPCHandle caller) go to the sandbox's own temp directory when process.mas is true, because the container user-data path makes the main socket longer than the 103-character sun_path limit and the main process quits.
+Inert in the direct (Developer ID) build and on every other platform: the darwin non-MAS path is upstream's, byte for byte.
+Hand-maintained: edit by applying to scripts/patches/core/upstream, then write git diff back under this header.
+
+diff --git a/src/vs/base/parts/ipc/node/hpsMasIpcHandle.ts b/src/vs/base/parts/ipc/node/hpsMasIpcHandle.ts
+new file mode 100644
+index 0000000..5916a6c
+--- /dev/null
++++ b/src/vs/base/parts/ipc/node/hpsMasIpcHandle.ts
+@@ -0,0 +1,22 @@
++/*---------------------------------------------------------------------------------------------
++ *  HypeProof Studio. Canonical source: hypeproof-studio scripts/patches/core/.
++ *  Added to VS Code by scripts/patches/core/hps-mas-ipc-handle.patch. Keep it import-free so the
++ *  Studio repo can test it with plain Node.
++ *--------------------------------------------------------------------------------------------*/
++
++// Mac App Store build (Electron's mas flavour under App Sandbox). The user data path is inside
++// the app container (~/Library/Containers/<bundle id>/Data/Library/Application Support/<name>),
++// so the static main IPC socket there is 118 characters for a 7-character user name. Every user
++// is over the 103-character sun_path limit and the main process quits (MAS spike, 2026-12-11).
++// Under the sandbox the process temp directory is the container's own tmp: short, writable and
++// private to the app. The static sockets move there. The data-path hash in the name keeps two
++// --user-data-dir instances apart, as upstream does on Linux with XDG_RUNTIME_DIR.
++// Inert outside a MAS build: process.mas is true only in Electron's mas flavour.
++
++export function hpsUseMasIpcHandle(platform: string, mas: unknown): boolean {
++	return platform === 'darwin' && mas === true;
++}
++
++export function hpsMasIpcSocketName(scopeForSocket: string, versionForSocket: string, typeForSocket: string): string {
++	return `${scopeForSocket}-${versionForSocket}-${typeForSocket}.sock`;
++}
+diff --git a/src/vs/base/parts/ipc/node/ipc.net.ts b/src/vs/base/parts/ipc/node/ipc.net.ts
+index 5ada724..c33263e 100644
+--- a/src/vs/base/parts/ipc/node/ipc.net.ts
++++ b/src/vs/base/parts/ipc/node/ipc.net.ts
+@@ -16,6 +16,7 @@ import { join } from '../../../common/path.js';
+ import { Platform, platform } from '../../../common/platform.js';
+ import { generateUuid } from '../../../common/uuid.js';
+ import { ClientConnectionEvent, IPCServer } from '../common/ipc.js';
++import { hpsMasIpcSocketName, hpsUseMasIpcHandle } from './hpsMasIpcHandle.js';
+ import { ChunkStream, Client, ISocket, Protocol, SocketCloseEvent, SocketCloseEventType, SocketDiagnostics, SocketDiagnosticsEventType } from '../common/ipc.net.js';
+ 
+ export function upgradeToISocket(req: http.IncomingMessage, socket: Socket, {
+@@ -925,6 +926,8 @@ export function createStaticIPCHandle(directoryPath: string, type: string, versi
+ 	let result: string;
+ 	if (process.platform !== 'darwin' && XDG_RUNTIME_DIR && !process.env['VSCODE_PORTABLE']) {
+ 		result = join(XDG_RUNTIME_DIR, `vscode-${scopeForSocket}-${versionForSocket}-${typeForSocket}.sock`);
++	} else if (hpsUseMasIpcHandle(process.platform, (process as { mas?: unknown }).mas)) {
++		result = join(tmpdir(), hpsMasIpcSocketName(scopeForSocket, versionForSocket, typeForSocket));
+ 	} else {
+ 		result = join(directoryPath, `${versionForSocket}-${typeForSocket}.sock`);
+ 	}

@@ -174,3 +174,78 @@ test('studio-pr-ci runs the shared script on the bundled extension and webview',
   }
   assert.match(job, /node --test scripts\/test\/residual-branding\.test\.mjs/);
 });
+
+test('evaluate every occurrence, even next to a permitted one in minified JS', () => {
+  const allowed = ['@vscodium/policy', 'Please reload VSCodium to enable',
+    'github.com/VSCodium/sourcemaps/x', '"author":{"name":"VSCodium"}', 'i("VSCodium",this.productName)'];
+  for (const part of allowed) {
+    for (const line of [part + ';say("Codium")', 'say("codium");' + part]) {
+      const dir = shippedExtension({'dist/test.js': line});
+      try {
+        const r = check(...shippedRoots(dir));
+        assert.equal(r.status, 1, JSON.stringify({line, output: r.stdout, err: r.stderr}));
+        assert.match(r.stdout, /test\.js/);
+      } finally { fs.rmSync(dir, {recursive:true,force:true}); }
+    }
+  }
+});
+
+test('newlines in filenames do not hide a leak or inject another diagnostic', () => {
+  const dir = shippedExtension({'dist/line\nbreak.js': 'Say VSCodium'});
+  try {
+    const r = check(...shippedRoots(dir));
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stdout, /line\\nbreak.js/);
+    assert.doesNotMatch(r.stdout, /line\nbreak.js/);
+  } finally { fs.rmSync(dir, {recursive:true,force:true}); }
+});
+
+test('scan across a read boundary, preserve raw NUL text and report each path once', () => {
+  const dir = shippedExtension({
+    'dist/one.js': 'x'.repeat(65533)+'VSCodium\x00',
+    'dist/two.js': 'x'.repeat(65529)+'@vscodium/pkg',
+    'dist/three.js': 'x'.repeat(65536-64-2)+'CoDiUm',
+    'dist/vendor/ignored.js': 'VSCodium',
+    'dist/notice.txt': 'VSCodium',
+    'dist/policies/ignored.js': 'VSCodium',
+  });
+  try {
+    const r = check(...shippedRoots(dir), path.join(dir,'dist'));
+    assert.equal(r.status, 1, r.stderr);
+    const list = r.stdout.split("Residual 'codium' found in:").pop();
+    assert.equal(list.trim().split('\n').length, 2);
+    assert.match(list,/one\.js/);
+    assert.match(list,/three\.js/);
+    assert.doesNotMatch(r.stdout,/ignored|two\.js|notice/);
+  } finally { fs.rmSync(dir, {recursive:true,force:true}); }
+});
+
+test('skip a stale or linked release helper, but never repeat a rejected check', {skip:process.platform==='win32'}, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-brand-route-'));
+  try {
+    const crate = path.join(dir,'studio-build-health');
+    const exe = path.join(crate,'target/release/studio-build-health');
+    const entry = path.join(dir,'check-residual-branding.sh');
+    fs.mkdirSync(path.dirname(exe),{recursive:true});
+    fs.mkdirSync(path.join(crate,'src'));
+    fs.copyFileSync(CHECK,entry);
+    for (const rel of ['branding.json','branding.mjs','src/main.rs','src/branding.rs','Cargo.toml','Cargo.lock']) {
+      fs.copyFileSync(path.join(ROOT,'scripts/studio-build-health',rel),path.join(crate,rel));
+    }
+    const file = path.join(dir,'input.js');
+    fs.writeFileSync(file,'Open Codium');
+    const run = () => spawnSync('bash',[entry,file],{encoding:'utf8'});
+    assert.equal(run().status,1);
+    const stub = path.join(dir,'stub');
+    fs.writeFileSync(stub,'#!/bin/sh\n[ "$1" = branding ] && exit 2\nexit 3\n',{mode:0o755});
+    const fresh = new Date(Date.now()+5000);
+    fs.utimesSync(stub,fresh,fresh);
+    fs.symlinkSync(stub,exe);
+    assert.equal(run().status,1);
+    fs.unlinkSync(exe);
+    fs.renameSync(stub,exe);
+    assert.equal(run().status,2);
+    fs.utimesSync(exe,new Date(1000),new Date(1000));
+    assert.equal(run().status,1);
+  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+});

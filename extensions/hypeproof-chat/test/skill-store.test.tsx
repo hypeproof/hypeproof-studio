@@ -22,7 +22,8 @@ const STEPS = [
 const PAID = { id: 'ski_' + 'a'.repeat(32), title: '회의록 정리 스킬', summary: '회의 메모를 표로 정리해요.', price_krw: 10000, version: 1, tools: ['read', 'write'], outputs: ['chat_answer'], steps: STEPS, connections: ['google.gmail.send'], seller_name: 'seller', refund_window_days: 7 };
 const FREE = { ...PAID, id: 'ski_' + 'b'.repeat(32), title: '무료 스킬', price_krw: 0 };
 const base = (patch: Partial<StoreState> = {}): StoreState => ({ access: 'ready', tab: 'browse', items: [PAID, FREE], ageGroup: 'adult', installs: [], testPayments: true, ...patch });
-const html = (state: StoreState) => renderToStaticMarkup(<SkillStoreView state={state} send={() => {}} />);
+// `detail` opens one listing's detail view, as a click on its card does.
+const html = (state: StoreState, detail?: string) => renderToStaticMarkup(<SkillStoreView state={state} send={() => {}} initialDetail={detail} />);
 // mini-dom reflects no `type` property, which React reads to pick the change event of an input.
 const typeInto = (el: any, value: string) => act(async () => { el.type ??= el.getAttribute('type') ?? 'text'; el.value = value; el.dispatchEvent({ type: 'input', bubbles: true }); });
 const byLabel = (host: any, label: string) => host.findAll((e: any) => e.getAttribute?.('aria-label') === label)[0];
@@ -33,37 +34,48 @@ const DECIDED = { decided: true, partner: null, instructor: null, source: 'selle
 const NOT_DUE = { state: 'not_due' as const, prompt_at_krw: 10000, holder: 'self' as const, linked_adult_required: false };
 const SELLER = { tier: 'new' as const, cap_krw: 100000, identity_verified: true, attribution: DECIDED, items: [] as { id: string; title: string; price_krw: number; status: string; report_count: number }[], sales: [] as any[], totals: { refund_window: 0, payout_hold: 0, payable: 0, refunded: 0, pending: 0, rolls_over: true, payout_min_krw: 10000 }, payout_account: NOT_DUE as any, payout: 'not_started' as const, policy_version: 'v2' };
 
-async function mounted(state: StoreState) {
+async function mounted(state: StoreState, detail?: string) {
   const sent: StoreRequest[] = [];
   const host = mountPoint(), root = createRoot(host);
-  await act(() => root.render(<SkillStoreView state={state} send={m => sent.push(m)} />));
+  await act(() => root.render(<SkillStoreView state={state} send={m => sent.push(m)} initialDetail={detail} />));
   return { host, root, sent };
 }
 
 async function main() {
-// Browse: the refund rule and the buyer-pays-model-usage note are on the item before purchase.
+// Browse: the refund rule and the buyer-pays-model-usage note are on the item's detail before purchase.
 {
-  const page = html(base());
+  const page = html(base(), PAID.id);
   assert.ok(page.includes('구매 후 7일 안에, 한 번도 실행하지 않았다면 전액 환불돼요. 처음 실행한 뒤에는 환불할 수 없어요.'));
   assert.ok(page.includes('실행할 때 드는 AI 사용량은 내 이용권에서 차감돼요.'));
   assert.ok(page.includes('지금은 테스트 결제만 돼요.'), 'test-key payments say so');
   // Scene 2: the card lists the included steps and the connection each needs, from the public layer.
-  assert.ok(page.includes('요약 보내기: 참석자에게 요약을 보내요.'));
+  assert.ok(page.includes('<span class="store-step-title">요약 보내기</span><span class="store-step-desc">참석자에게 요약을 보내요.</span>'));
   assert.ok(page.includes('Gmail 보내기 · 요약 메일을 보내요 · <strong>연결 필요</strong>'), 'no local connection known: needs connection');
+  // The grid lists every item; a card opens its detail, where the one purchase action is.
   const { host, root, sent } = await mounted(base());
+  assert.equal(host.querySelectorAll('article').length, 2);
+  assert.equal(buttons(host, '10,000원 카드 결제').length, 0, 'no purchase from the grid');
+  await act(() => click(host.findAll((e: any) => e.getAttribute?.('class') === 'store-cta')[0])); // the featured card's 자세히 보기
+  assert.ok(host.textContent.includes('구매 후 7일 안에'), 'the card opened its detail');
   await act(() => click(buttons(host, '10,000원 카드 결제')[0]));
-  await act(() => click(buttons(host, '무료로 설치')[0]));
-  assert.deepEqual(sent, [{ type: 'storeBuy', itemId: PAID.id }, { type: 'storeInstallFree', itemId: FREE.id }]);
+  await act(() => click(buttons(host, '둘러보기')[0]));
+  assert.equal(buttons(host, '10,000원 카드 결제').length, 0, 'back to the grid');
   await act(() => root.unmount());
+  const free = await mounted(base(), FREE.id);
+  await act(() => click(buttons(free.host, '무료로 설치')[0]));
+  assert.deepEqual([...sent, ...free.sent], [{ type: 'storeBuy', itemId: PAID.id }, { type: 'storeInstallFree', itemId: FREE.id }]);
+  await act(() => free.root.unmount());
 }
 
 // Minor (14-18): free install stays, paid purchase is not offered (negative control for the button above).
 {
-  const { host, root } = await mounted(base({ ageGroup: 'minor' }));
+  const { host, root } = await mounted(base({ ageGroup: 'minor' }), PAID.id);
   assert.equal(buttons(host, '10,000원 카드 결제').length, 0);
-  assert.equal(buttons(host, '무료로 설치').length, 1);
   assert.ok(host.textContent.includes('만 19세 미만은 무료 스킬만 설치할 수 있어요.'));
   await act(() => root.unmount());
+  const free = await mounted(base({ ageGroup: 'minor' }), FREE.id);
+  assert.equal(buttons(free.host, '무료로 설치').length, 1);
+  await act(() => free.root.unmount());
 }
 
 // Signed out: the list is readable, nothing can be bought.
@@ -89,6 +101,32 @@ async function main() {
   assert.equal(buttons(after.host, '환불').length, 0);
   assert.ok(after.host.textContent.includes('실행한 뒤라 환불할 수 없어요.'));
   await act(() => after.root.unmount());
+}
+
+// #4636 Phase 1: 「.md로 내보내기」 is offered for free skills only — a free install (unless its author turned
+// export off) and a free listing of my own. A paid skill never shows it; the Service refuses it anyway.
+{
+  const freeInstall = { item_id: FREE.id, title: FREE.title, summary: FREE.summary, price_krw: 0, version: 2, public: { steps: STEPS, outputs: ['chat_answer'] }, update_available: false, runnable: true, warning: null, order_id: null, first_run_at: null, refundable: false, refund_until: null };
+  const paidInstall = { ...freeInstall, item_id: PAID.id, title: PAID.title, price_krw: 10000, order_id: 'sto_' + 'c'.repeat(32) };
+  const locked = { ...freeInstall, item_id: 'ski_' + 'e'.repeat(32), title: '잠긴 무료 스킬', public: { steps: STEPS, outputs: ['chat_answer'], export_allowed: false } };
+  const mine = await mounted(base({ tab: 'mine', installs: [freeInstall, paidInstall, locked] }));
+  const card = (title: string) => byLabel(mine.host, title);
+  assert.equal(buttons(card(FREE.title), '.md로 내보내기').length, 1, 'free install: offered');
+  assert.equal(buttons(card(PAID.title), '.md로 내보내기').length, 0, 'paid install: not offered');
+  assert.equal(buttons(card('잠긴 무료 스킬'), '.md로 내보내기').length, 0, 'author turned export off: not offered to an installer');
+  await act(() => click(buttons(card(FREE.title), '.md로 내보내기')[0]));
+  assert.deepEqual(mine.sent, [{ type: 'storeExport', itemId: FREE.id }]);
+  await act(() => mine.root.unmount());
+
+  const own = { ...SELLER, items: [{ id: 'ski_' + '1'.repeat(32), title: '내 무료 스킬', price_krw: 0, status: 'listed', report_count: 0 }, { id: 'ski_' + '2'.repeat(32), title: '내 유료 스킬', price_krw: 5000, status: 'listed', report_count: 0 }] };
+  const sell = await mounted(base({ tab: 'sell', seller: own }));
+  const rows = sell.host.querySelectorAll('li').filter((li: any) => /^내 (무료|유료) 스킬/.test(li.textContent));
+  assert.equal(rows.length, 2);
+  assert.equal(buttons(rows[0], '.md로 내보내기').length, 1, 'my free listing: offered');
+  assert.equal(buttons(rows[1], '.md로 내보내기').length, 0, 'my paid listing: not offered');
+  await act(() => click(buttons(rows[0], '.md로 내보내기')[0]));
+  assert.deepEqual(sell.sent.at(-1), { type: 'storeExport', itemId: own.items[0].id });
+  await act(() => sell.root.unmount());
 }
 
 // Sell: the settlement row shows the sale price, the PG fee, the seller's 80% share and the policy version.
@@ -121,9 +159,11 @@ async function main() {
   await typeInto(input, '요약');
   await act(() => host.querySelector('form[role="search"]').dispatchEvent({ type: 'submit', bubbles: true, cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} }));
   assert.deepEqual(sent.at(-1), { type: 'storeSearch', query: '요약' });
-  assert.ok(host.textContent.includes('Gmail 보내기 · 요약 메일을 보내요 · 이미 연결됨'));
   await act(() => root.unmount());
-  const roster = html(base({ items: [{ ...FREE, steps: [{ step_id: 'sheet', title: '명단 연결', description: '', connections: [{ id: 'roster.read', why: '내 명단에서만 골라요' }] }] }], connections: { google: true, roster: false } }));
+  const detail = await mounted(base({ connections: { google: true, roster: false } }), PAID.id);
+  assert.ok(detail.host.textContent.includes('Gmail 보내기 · 요약 메일을 보내요 · 이미 연결됨'));
+  await act(() => detail.root.unmount());
+  const roster = html(base({ items: [{ ...FREE, steps: [{ step_id: 'sheet', title: '명단 연결', description: '', connections: [{ id: 'roster.read', why: '내 명단에서만 골라요' }] }] }], connections: { google: true, roster: false } }), FREE.id);
   assert.ok(roster.includes('명단 · 내 명단에서만 골라요 · <strong>연결 필요</strong>'), 'negative control: a roster this device lacks is not shown as connected');
   assert.ok(html(base({ items: [], query: '요약' })).includes('「요약」에 맞는 스킬이 없어요.'));
 }

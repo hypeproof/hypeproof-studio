@@ -18,6 +18,26 @@ export const commandApprovalPurposeText = (purpose: unknown): string =>
 /** The kind comes from the request shape: a shell request without a string command is an unrecognized tool. */
 export const commandApprovalPurposeFor = (payload: unknown, destructive: boolean): CommandApprovalPurpose =>
   typeof (payload as { command?: unknown } | null | undefined)?.command !== 'string' ? 'unrecognized' : destructive ? 'destructive' : 'shell';
+/** The AI turn's stated purpose from the request payload; undefined when there is none (never invented). */
+export const commandApprovalReasonFor = (payload: unknown): string | undefined => {
+  const reason = (payload as { reason?: unknown } | null | undefined)?.reason;
+  return typeof reason === 'string' && reason.trim() ? reason.trim() : undefined;
+};
+/**
+ * One plain line on what a command does. Read-only is claimed only for a short allowlist of known read-only commands
+ * run alone: no redirection (quoted or not), no -o/--output style flag, no pipe, chain or substitution. Everything else,
+ * including every unknown command, reads as may-change-files. Flags are not classified one by one.
+ */
+export const COMMAND_DESCRIPTION = { readOnly: '파일을 바꾸지 않고 읽기만 하는 명령이에요.', mayChange: '파일을 바꿀 수 있는 명령이에요.' } as const;
+const READ_ONLY_COMMANDS = new Set(['ls', 'cat', 'pwd', 'head', 'tail', 'wc', 'date', 'whoami', 'which']);
+export function describeCommand(command: unknown): string {
+  const text = typeof command === 'string' ? command.trim() : '';
+  const words = text.split(/\s+/);
+  if (!text || !READ_ONLY_COMMANDS.has(words[0])) return COMMAND_DESCRIPTION.mayChange;
+  if (/[<>|;&`$()\\\n\r]/.test(text)) return COMMAND_DESCRIPTION.mayChange;
+  if (words.some(w => /^-o/i.test(w) || /^--out/i.test(w))) return COMMAND_DESCRIPTION.mayChange;
+  return COMMAND_DESCRIPTION.readOnly;
+}
 /**
  * Compact coach layout only (`ux.coach_layout: 'compact'`): the destructive prompt reads as a calm question plus one
  * small line on when the command can be risky. Wording only: the classification, the buttons and the approval
@@ -45,7 +65,7 @@ export function compactDestructiveNote(command: unknown): string {
  * whether allowing it remembers them. An empty list means the destination could not be read (asked every time).
  */
 export interface CommandApprovalOutward { destinations: string[]; remembers: boolean }
-export interface CommandApprovalPrompt { id: string; purpose: CommandApprovalPurpose; command: string; destructive: boolean; rememberAllowed: boolean; outward?: CommandApprovalOutward }
+export interface CommandApprovalPrompt { id: string; purpose: CommandApprovalPurpose; command: string; destructive: boolean; rememberAllowed: boolean; outward?: CommandApprovalOutward; /** The AI's stated purpose; absent when it gave none. */ reason?: string }
 export type CommandApprovalChoice = 'allow' | 'deny' | 'remember';
 export class CommandApprovalRequest {
   private pending?: { prompt: CommandApprovalPrompt; scope: string; finish(choice: CommandApprovalChoice): void };

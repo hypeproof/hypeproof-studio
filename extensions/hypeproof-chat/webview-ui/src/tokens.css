@@ -181,6 +181,30 @@ body.vscode-light, body.vscode-high-contrast-light {
 body.vscode-light { --hp-elevation-raised: var(--ds-c-elevation-raised-light); --hp-elevation-overlay: var(--ds-c-elevation-overlay-light); }
 body.vscode-high-contrast, body.vscode-high-contrast .studio-start, body.vscode-high-contrast .studio-disconnected { --hp-elevation-raised: var(--ds-c-elevation-flat); --hp-elevation-overlay: var(--ds-c-elevation-flat); }
 
+/* Glass surfaces (task workspace). --hp-glass is the one switch: `on` here, `off` in high contrast, forced
+ * colors and prefers-reduced-transparency. Glass rules in taskWorkspace.css and chatDetails.css (and the
+ * composer-area rule in styles.css) sit inside `@container style(--hp-glass: on)`, so when it is off every
+ * surface keeps its flat rule and its --hp-border-control-default boundary. Dark tier by default, light tier on
+ * light host themes (the same dark/light pairing as --hp-elevation-*). These are fills and a blur only: no
+ * colour role, no boundary, no outer shadow and nothing that touches --hp-ring-focus-default. */
+:root, body {
+  --hp-glass: on;
+  --hp-glass-blur: var(--ds-c-glass-blur);
+  --hp-glass-backdrop: var(--ds-c-glass-backdrop-dark);
+  --hp-glass-fill: var(--ds-c-glass-fill-dark);
+  --hp-glass-fill-strong: var(--ds-c-glass-fill-strong-dark);
+  --hp-glass-lime-soft: var(--ds-c-glass-lime-soft-dark);
+}
+body.vscode-light {
+  --hp-glass-backdrop: var(--ds-c-glass-backdrop-light);
+  --hp-glass-fill: var(--ds-c-glass-fill-light);
+  --hp-glass-fill-strong: var(--ds-c-glass-fill-strong-light);
+  --hp-glass-lime-soft: var(--ds-c-glass-lime-soft-light);
+}
+body.vscode-high-contrast, body.vscode-high-contrast-light { --hp-glass: off; }
+@media (forced-colors: active) { body { --hp-glass: off; } }
+@media (prefers-reduced-transparency: reduce) { body { --hp-glass: off; } }
+
 /* CGP-DS-D-002 — branded screens. The start and disconnected screens are drawn in the forest palette
  * in every theme (their artwork and cards are forest-only), so every role is bound back to the
  * fixed forest value here, the way Paper binds it below. Their ring stays lime (13.8:1 on bg,
