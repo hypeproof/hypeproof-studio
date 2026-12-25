@@ -33,6 +33,9 @@ final class ReflectionModel {
     private ResponseFlight responseFlight;
     private boolean refreshing;
     private QueuedSend queuedSend;
+    private record QueuedDeletion(String account,Runnable deleted) {}
+    /** A confirmed deletion that was pressed while something else was running. In memory only: a new start never deletes. */
+    private QueuedDeletion queuedDeletion;
     private static final class QueuedSend {
         final NativeDeviceSignIn.Credentials credentials;final long ticket;final String id,text;
         QueuedSend(NativeDeviceSignIn.Credentials credentials,long ticket,JSONObject request){
@@ -53,9 +56,14 @@ final class ReflectionModel {
     ReflectionState state;
     boolean busy,signing,readOnly,brokenCredentials,guestReadOnly,stoppingResponse;
     String draft="",guestDraft="",error="",notice="";
-    /** A refused re-ask's message, kept on screen through the read that follows it. */
+    /** What the app is doing about a confirmed account deletion; the screen shows it before anything else. */
+    String deletion="";
+    /** A refused re-ask's or a failed deletion's message, kept on screen through the read that follows it. */
     private String keptError="";
-    ReflectionModel(Store store,NativeDeviceSignIn auth,NativeDeviceSignIn.Transport http,ExecutorService worker,Consumer<Runnable> ui,Runnable changed){this.store=store;this.auth=auth;this.http=http;this.worker=worker;this.ui=ui;this.changed=changed;}
+    ReflectionModel(Store store,NativeDeviceSignIn auth,NativeDeviceSignIn.Transport http,ExecutorService worker,Consumer<Runnable> ui,Runnable changed){this.store=store;this.auth=auth;this.http=http;this.worker=worker;this.ui=ui;
+        // Posted, so that whatever has just ended first finishes its own words.
+        this.changed=()->{changed.run();if(queuedDeletion!=null&&!busy)ui.accept(this::runQueuedDeletion);};
+    }
     void restore(){
         try{guestDraft=store.loadGuestDraft();draft=guestDraft;}
         catch(Exception e){guestReadOnly=true;error="로그인 전 글을 읽지 못했어요. 원본을 보존하고 덮어쓰지 않아요.";}
@@ -72,7 +80,7 @@ final class ReflectionModel {
     String account(){return credentials==null?null:credentials.account();}
     String displayError(){return !error.isEmpty()?error:state==null?"":state.failureMessage();}
     private boolean live(long ticket,String account){return !closed&&epoch==ticket&&Objects.equals(account,account());}
-    private void invalidate(){epoch++;if(cancel!=null)cancel.cancel();if(stopCancel!=null)stopCancel.cancel();cancel=null;stopCancel=null;responseFlight=null;queuedSend=null;refreshing=false;busy=false;signing=false;stoppingResponse=false;}
+    private void invalidate(){epoch++;if(cancel!=null)cancel.cancel();if(stopCancel!=null)stopCancel.cancel();cancel=null;stopCancel=null;responseFlight=null;queuedSend=null;refreshing=false;busy=false;signing=false;stoppingResponse=false;deletion="";}
     interface Edit {void apply(ReflectionState next) throws Exception;}
     private boolean save(Edit edit){
         if(state==null||readOnly)return false;
@@ -143,15 +151,31 @@ final class ReflectionModel {
     /**
      * Deletes the signed-in account on the Service (DELETE /me), then removes its credentials and
      * this device's copies. A failed or uncertain deletion changes nothing on the device.
+     * The app reads the conversation every few seconds, so the press often lands in a read: it then waits
+     * for the end of that read. A question that waits to be sent stays on the device and is not sent first.
      */
-    void deleteAccount(Runnable deleted){authorized(()->{
+    void deleteAccount(Runnable deleted){
+        if(closed||credentials==null||!deletion.isEmpty())return;
+        if(!busy){startDeletion(deleted);return;}
+        queuedSend=null;queuedDeletion=new QueuedDeletion(account(),deleted);deletion="진행 중인 확인을 마친 뒤 계정을 삭제할게요.";changed.run();
+    }
+    private void runQueuedDeletion(){
+        if(closed||busy||queuedDeletion==null)return;
+        QueuedDeletion next=queuedDeletion;queuedDeletion=null;deletion="";
+        if(next.account().equals(account())){startDeletion(next.deleted());return;}
+        error=(error+" 계정은 삭제되지 않았어요.").trim();changed.run();
+    }
+    boolean deletionWaits(){return queuedDeletion!=null;}
+    /** The screen was built anew while a deletion waited. It is not carried over: only a new press deletes. */
+    void deletionInterrupted(){error=keptError="계정 삭제를 마치지 못했을 수 있어요. 아직 로그인되어 있으면 다시 눌러 주세요.";changed.run();}
+    private void startDeletion(Runnable deleted){authorized(()->{
         if(closed||busy||credentials==null)return;
-        NativeDeviceSignIn.Credentials current=credentials;busy=true;long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error="";notice="계정을 삭제하고 있어요.";changed.run();
+        NativeDeviceSignIn.Credentials current=credentials;busy=true;long ticket=++epoch;NativeDeviceSignIn.Cancel operation=new NativeDeviceSignIn.Cancel();cancel=operation;error=keptError="";deletion="계정을 삭제하고 있어요.";changed.run();
         worker.execute(()->{
             boolean ok=false;try{NativeDeviceSignIn.Reply reply=http.deleteAccount(current.bearer(),operation);ok=reply.status()==200&&Boolean.TRUE.equals(reply.body().get("ok"));}catch(Exception ignored){}
             boolean erased=ok;
             ui.accept(()->{
-                if(!erased){if(live(ticket,current.account())){busy=false;notice="";error="계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요.";changed.run();}return;}
+                if(!erased){if(live(ticket,current.account())){busy=false;deletion="";notice="";error=keptError="계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요.";changed.run();}return;}
                 // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.
                 try{store.forgetAccount(current.account());}catch(Exception ignored){}
                 unsavedDrafts.remove(current.account());
@@ -182,7 +206,7 @@ final class ReflectionModel {
     }
     void refresh(){authorized(()->request("/me/reflection",null,false));}
     boolean canSend(){
-        return !closed&&credentials!=null&&!brokenCredentials&&!readOnly&&!stoppingResponse
+        return !closed&&credentials!=null&&!brokenCredentials&&!readOnly&&!stoppingResponse&&deletion.isEmpty()
             &&state!=null&&!state.outstanding()&&!draft.trim().isEmpty()&&(!busy||refreshing);
     }
     void withCurrentAccount(Consumer<NativeDeviceSignIn.Credentials> action){authorized(()->{if(credentials!=null)action.accept(credentials);});}
