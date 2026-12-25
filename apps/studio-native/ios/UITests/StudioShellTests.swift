@@ -2057,7 +2057,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(after["accepted_turns"] as? Int, 1)
         try evidence("journey-retry-outbox", app: app)
     }
-    // TC-0755
+    // TC-0777
     @MainActor func testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened() throws {
         let app = launch("retry-once", arguments: ["--seed-long-draft"]); signIn(app)
         let notice = app.staticTexts["draftLengthNotice"]

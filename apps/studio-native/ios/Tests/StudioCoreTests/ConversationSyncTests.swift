@@ -22,7 +22,7 @@ final class ConversationSyncTests: XCTestCase {
         XCTAssertEqual(try SharedRequest.checkedText("  \n안녕 질문\t "), "\n안녕 질문")
         assertRejected("   \n")
     }
-    func test_tc_0754_length_notice_absent_at_4000_and_names_limit_and_length_at_4001() {
+    func test_tc_0776_length_notice_absent_at_4000_and_names_limit_and_length_at_4001() {
         XCTAssertNil(SharedRequest.lengthNotice(for: String(repeating: "a", count: 4000)))
         let notice = SharedRequest.lengthNotice(for: String(repeating: "a", count: 4001))
         XCTAssertTrue(notice?.contains("4,000자") == true, "\(notice ?? "nil")")
