@@ -245,7 +245,7 @@ const FLOOR_MUTATIONS = [
   ["help mode radio labels", "styles.css", "gap: 6px; min-height: var(--hp-control-min); }", "gap: 6px; min-height: 32px; }"],
   ["composer buttons", "styles.css", "  min-width: var(--hp-control-min); min-height: var(--hp-control-min); /* CGP-DS-R-010 */\n}\n.hps-btn-roll {", "  min-width: 32px; min-height: 32px;\n}\n.hps-btn-roll {"],
   ["skip link", "taskWorkspace.css", "display: inline-flex; align-items: center; min-height: var(--hp-control-min); }", "display: inline-flex; align-items: center; }"],
-  ["task search field", "taskWorkspace.css", ".tw-search input { width: 100%; box-sizing: border-box; min-height: var(--hp-control-min);", ".tw-search input { width: 100%; box-sizing: border-box;"],
+  ["task search field", "taskWorkspace.css", ".tw-search input { width: 100%; box-sizing: border-box; text-overflow: ellipsis; min-height: var(--hp-control-min);", ".tw-search input { width: 100%; box-sizing: border-box; text-overflow: ellipsis;"],
   ["task title button", "taskWorkspace.css", ".tw-workspace .tw-quiet { min-width: var(--hp-control-min); min-height: var(--hp-control-min); }", ".tw-workspace .tw-quiet { min-height: var(--hp-control-min); }"],
   ["start page nav", "start.css", "padding: 7px 14px; min-height: var(--hp-control-min); cursor: pointer; }", "padding: 7px 14px; cursor: pointer; }"],
   ["start page bottom", "start.css", "  padding:0;\n  min-height:var(--hp-control-min);\n", "  padding:0;\n"],

@@ -92,21 +92,23 @@ label small{color:var(--hp-mute)}
     <!--@chalk-connect-->
   </fieldset>
 
+  <form id="invite-form" novalidate>
   <fieldset>
     <legend>초대할 학생</legend>
-    <label>학생 ID (영문 소문자·숫자·하이픈)</label>
+    <label for="u">학생 ID (영문 소문자·숫자·하이픈)</label>
     <input id="u" placeholder="participant-01">
-    <label>수업 ID</label>
+    <label for="c">수업 ID</label>
     <input id="c" placeholder="dental-pilot-2026-a">
-    <label>수업 설정 ID</label>
+    <label for="p">수업 설정 ID</label>
     <input id="p" placeholder="dental-teaser-2026-s1">
-    <label>사용 시간</label>
+    <label for="hours">사용 시간</label>
     <input id="hours" type="number" min="1" max="1440" value="12">
     <div class="help">로컬 데모: 6시간. 1회차 + 디버깅 여유까지: 12-24시간.</div>
-    <button id="mint">발급 →</button>
+    <button id="mint" type="submit">발급 →</button>
   </fieldset>
+  </form>
 
-  <div id="result"></div>
+  <div id="result"><div id="issue-status" role="status" aria-live="polite"></div><div id="issue-error" role="alert"></div></div>
 </div>
 
 <script>
@@ -131,19 +133,19 @@ function mapServerError(raw) {
     return "강사 권한이 아닌 연결이에요. ‘다시 연결’을 눌러주세요.";
   }
   if (e.includes("not scoped")) {
-    return "연결할 때 고르지 않은 cohort/profile 조합이에요. 이름 오타가 없는지 확인하고, 필요하면 ‘다시 연결’에서 이 수업을 골라주세요.";
+    return "연결할 때 고르지 않은 수업 ID와 수업 설정 ID 조합이에요. 입력한 값을 확인하고, 필요하면 ‘다시 연결’에서 이 수업을 골라주세요.";
   }
   if (e.includes("exceeds scope max")) {
-    return "본인 최대 발급 시간을 초과했어요. 위의 hours 칸을 줄여주세요 (보통 12시간 이하).";
+    return "본인 최대 발급 시간을 초과했어요. 위의 사용 시간을 줄여주세요 (보통 12시간 이하).";
   }
   if (e.includes("unsupported token version")) {
     return "강사 연결의 버전이 안 맞아요. ‘다시 연결’을 눌러주세요.";
   }
   if (e.includes("u (user handle) required") || e.includes("c (cohort) required") || e.includes("p (profile) required")) {
-    return "학생 정보(handle/cohort/profile)를 다시 확인해주세요.";
+    return "학생 ID, 수업 ID, 수업 설정 ID를 다시 확인해주세요.";
   }
   if (e.includes("hours must be")) {
-    return "hours 는 1 이상 1440 (60일) 이하 숫자여야 해요.";
+    return "사용 시간은 1 이상 1440 (60일) 이하 숫자여야 해요.";
   }
   return "알 수 없는 오류: " + raw + " — 같은 오류가 반복되면 운영진에게 알려주세요.";
 }
@@ -158,6 +160,27 @@ function esc(s) {
     .replace(/'/g, "&#39;");
 }
 
+function clearResult() {
+  $("issue-status").innerHTML = "";
+  $("issue-error").innerHTML = "";
+}
+
+function showError(message, field) {
+  $("issue-error").innerHTML = '<div class="err">' + esc(message) + '</div>';
+  if (field) {
+    field.setAttribute("aria-invalid", "true");
+    field.setAttribute("aria-describedby", "issue-error");
+    field.focus();
+  }
+}
+
+const fields = ["u", "c", "p", "hours"];
+function clearFieldError(field) {
+  field.removeAttribute("aria-invalid");
+  field.removeAttribute("aria-describedby");
+}
+for (const id of fields) $(id).oninput = () => clearFieldError($(id));
+
 // The page holds no instructor token: Chalk takes the issuer from the Lab login
 // session. Disconnecting is local to this browser: an already issued student token
 // is not revoked. It discards this generation's late UI updates and frees the button.
@@ -165,28 +188,32 @@ let mintGeneration = 0;
 globalThis.chalkConnection?.onChange((c) => {
   if (c.connected) return;
   mintGeneration++;
-  $("result").innerHTML = "";
+  clearResult();
   $("mint").disabled = false;
   $("mint").textContent = "발급 →";
 });
 
-$("mint").onclick = async () => {
+$("mint").onclick = async (event) => {
+  event?.preventDefault();
+  // Both click and form submission share this guard through body completion.
+  if ($("mint").disabled) return;
   const u = $("u").value.trim();
   const c = $("c").value.trim();
   const p = $("p").value.trim();
-  const hours = parseInt($("hours").value, 10);
-  const result = $("result");
-  result.innerHTML = "";
+  const hours = Number($("hours").value);
+  const result = $("issue-status");
+  clearResult();
+  for (const id of fields) clearFieldError($(id));
 
   const conn = globalThis.chalkConnection?.current;
   if (!conn || !conn.connected) {
-    return (result.innerHTML = '<div class="err">위의 ‘Lab 로그인으로 연결’을 눌러 강사 권한을 먼저 연결해주세요.</div>');
+    return showError("위의 ‘Lab 로그인으로 연결’을 눌러 강사 권한을 먼저 연결해주세요.");
   }
-  if (!u || !c || !p) {
-    return (result.innerHTML = '<div class="err">student handle / cohort / profile 모두 필요합니다.</div>');
+  for (const [id, value, label] of [["u", u, "학생 ID"], ["c", c, "수업 ID"], ["p", p, "수업 설정 ID"]]) {
+    if (!value) return showError(label + "를 입력해주세요.", $(id));
   }
-  if (!hours || hours < 1 || hours > 1440) {
-    return (result.innerHTML = '<div class="err">hours 는 1..1440 사이여야 합니다.</div>');
+  if (!Number.isInteger(hours) || hours < 1 || hours > 1440) {
+    return showError("사용 시간은 1~1440 사이의 정수로 입력해주세요.", $("hours"));
   }
 
   const generation = ++mintGeneration;
@@ -198,13 +225,15 @@ $("mint").onclick = async () => {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ u, c, p, hours }),
     });
-    const body = await res.json().catch(() => ({}));
+    // A success body cut off mid-transfer throws into the catch below: the token
+    // may have been issued, so it gets the "check before reissuing" guidance.
+    const body = res.ok ? await res.json() : await res.json().catch(() => ({}));
     if (generation !== mintGeneration) return;
     if (!res.ok) {
       const e = body.error;
       const rawError = (typeof e === "string" ? e : e && e.message) || ("HTTP " + res.status);
       const friendly = mapServerError(rawError);
-      result.innerHTML =
+      $("issue-error").innerHTML =
         '<div class="err">' + esc(friendly) +
         '<div class="help" style="margin-top:var(--ds-c-chalk-issuer-space-2);opacity:0.7">원본 오류: ' + esc(rawError) + '</div>' +
         '</div>';
@@ -219,9 +248,10 @@ $("mint").onclick = async () => {
       '<button id="copy-token" type="button">토큰 복사</button>' +
       '</div>';
     $('copy-token').onclick=()=>window.chalkCopyFeedback($('copy-token'),()=>document.getElementById('tok')?.textContent??'');
+    $('copy-token').focus();
   } catch (err) {
     if (generation === mintGeneration) {
-      result.innerHTML = '<div class="err">네트워크 오류: ' + esc(String(err)) + '</div>';
+      showError("네트워크 오류로 응답을 받지 못해 발급 결과를 확인할 수 없어요. 서버에서 발급이 끝났을 수 있으니, 재발급하기 전에 운영 담당자에게 발급 여부를 확인해주세요.");
     }
   } finally {
     if (generation === mintGeneration) {
@@ -231,6 +261,10 @@ $("mint").onclick = async () => {
   }
 };
 
+// Cancel the submit default as well as the button click default, so Enter
+// and pointer activation issue once without navigating away from the page.
+$("invite-form").onsubmit = $("mint").onclick;
+
 // Expose for tests (only when running in a Node test harness — window is
 // undefined there).
 if (typeof window === "undefined") {
@@ -239,7 +273,7 @@ if (typeof window === "undefined") {
 }
 </script>
 <style>
-html:root,body{background:var(--ds-c-chalk-issuer-surface-87)!important;color:var(--ds-c-chalk-issuer-ink-66);min-height:100vh}body{margin:0!important}body>.wrap,body>header,body>main{width:min(100%,var(--ds-c-chalk-issuer-size-97));margin-inline:auto;padding:var(--ds-c-chalk-issuer-space-5)}
+html:root,body{background:var(--ds-c-chalk-issuer-surface-87)!important;color:var(--ds-c-chalk-issuer-ink-66);min-height:100vh}body{margin:0!important}body>.wrap,body>header,body>main{box-sizing:border-box;width:min(100%,var(--ds-c-chalk-issuer-size-97));margin-inline:auto;padding:var(--ds-c-chalk-issuer-space-5)}
 .hp-flowbar{align-items:center;font-size:var(--ds-c-chalk-issuer-type-2)}.hp-flowbar nav{gap:var(--ds-c-chalk-issuer-space-13);align-items:center;overflow:visible!important;flex-wrap:wrap!important}.hp-flowbar nav a{font-size:var(--ds-c-chalk-issuer-type-17);min-height:var(--ds-c-chalk-issuer-size-42)}.hp-flowbar details{position:relative;padding:0 var(--ds-c-chalk-issuer-space-7)}.hp-flowbar summary{cursor:pointer;color:var(--ds-c-chalk-issuer-ink-67)}.hp-flowbar .more-links{position:absolute;right:0;top:var(--ds-c-chalk-issuer-size-23);z-index:20;background:var(--ds-c-chalk-issuer-surface-88);border:var(--ds-c-chalk-issuer-size-3) solid var(--ds-c-chalk-issuer-boundary-61);border-radius:var(--ds-c-chalk-issuer-radius-10);padding:var(--ds-c-chalk-issuer-space-2);min-width:var(--ds-c-chalk-issuer-size-56)}.hp-flowbar .more-links a{display:block;white-space:normal}
 label{font-size:var(--ds-c-chalk-issuer-type-2)}input,textarea,select{font-size:var(--ds-c-chalk-issuer-type-13)}small,.help,.muted{color:var(--ds-c-chalk-issuer-ink-68)}button.secondary,button.ghost,button.reset{background-color:transparent!important;color:var(--ds-c-chalk-issuer-ink-67)!important;border:var(--ds-c-chalk-issuer-size-3) solid var(--hp-control-line)!important}/* CGP-DS-D-003: quiet controls take the state layers, text at 8% (hover) and 14% (pressed) over the surface. */button.secondary:hover:not(:disabled),button.ghost:hover:not(:disabled),button.reset:hover:not(:disabled){background-image:linear-gradient(var(--hp-state-hover),var(--hp-state-hover))}button.secondary:active:not(:disabled),button.ghost:active:not(:disabled),button.reset:active:not(:disabled){background-image:linear-gradient(var(--hp-state-pressed),var(--hp-state-pressed))}form:has(input,textarea,select) button:nth-of-type(n+2):not(.primary):not([type=submit]):hover:not(:disabled){background-color:transparent;background-image:linear-gradient(var(--hp-state-hover),var(--hp-state-hover))}form:has(input,textarea,select) button:nth-of-type(n+2):not(.primary):not([type=submit]):active:not(:disabled){background-color:transparent;background-image:linear-gradient(var(--hp-state-pressed),var(--hp-state-pressed))}
 .page-help{margin:var(--ds-c-chalk-issuer-space-19) 0;color:var(--ds-c-chalk-issuer-ink-67)}.page-help>summary{cursor:pointer}.page-help[open]{padding-bottom:var(--ds-c-chalk-issuer-space-1)}.page-help nav{display:flex;flex-wrap:wrap;gap:var(--ds-c-chalk-issuer-space-20);padding:var(--ds-c-chalk-issuer-space-1) 0}.page-help p{line-height:var(--ds-c-chalk-issuer-typography-4)}

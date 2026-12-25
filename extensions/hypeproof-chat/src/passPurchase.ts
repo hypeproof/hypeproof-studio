@@ -1,3 +1,5 @@
+import { masDistribution } from './distribution.ts';
+
 /**
  * Passes bought from inside Studio (REQ-L12). Host side, no VS Code API here.
  *
@@ -154,6 +156,7 @@ const secretHeader = (order: PendingOrder) => ({ "x-hps-order-secret": order.sec
 
 /** `null` means the Service could not be read this time; keep waiting. */
 export async function pollOrder(order: PendingOrder): Promise<OrderState | null> {
+  if (masDistribution()) return null;
   try {
     const r = await fetch(`${base(order.service)}/purchase/orders/${order.id}`, { headers: secretHeader(order) });
     if (!r.ok) return null;
@@ -162,8 +165,9 @@ export async function pollOrder(order: PendingOrder): Promise<OrderState | null>
   } catch { return null; }
 }
 
-export type ClaimOutcome = { ok: true; code: string } | { ok: false; reason: "already_claimed" | "not_paid" | "unavailable" };
+export type ClaimOutcome = { ok: true; code: string } | { ok: false; reason: "already_claimed" | "not_paid" | "unavailable" | "distribution" };
 export async function claimSeat(order: PendingOrder, reissue: boolean): Promise<ClaimOutcome> {
+  if (masDistribution()) return { ok: false, reason: "distribution" };
   try {
     const r = await fetch(`${base(order.service)}/purchase/orders/${order.id}/claim`, { method: "POST", headers: { "content-type": "application/json", ...secretHeader(order) }, body: JSON.stringify(reissue ? { reissue: true } : {}) });
     const body = await r.json().catch(() => null);
@@ -208,6 +212,18 @@ export function passFacts(product: PassProduct): string {
 /** Requests per day if the count is spread evenly over the period. */
 /** The pass a buyer sees selected first: the one the Service suggests, else the first. */
 export const defaultProduct = (products: PassProduct[]) => products.find(p => p.recommended) ?? products[0];
+
+/**
+ * REQ-STUDIO-MAS-FREE-START — how a free seat's turn ended when it ran over the proxy (the Mac App Store
+ * build's only path). The agent SDK surfaces the Service's sentence (`trialEnding`); a proxy error carries the
+ * Service's code instead, and its own message is written for a request limit or an outage. Ask only for a free seat.
+ */
+export function freeProxyEnding(err: unknown): TrialEnding | "daily_cap" | null {
+  const code = (err as { evidence?: { code?: unknown } } | null)?.evidence?.code;
+  return code === "trial_exhausted" || code === "trial_cost_exhausted" ? "exhausted"
+    : code === "trial_expired" ? "expired"
+    : code === "open_trial_daily_cap" ? "daily_cap" : null;
+}
 
 /**
  * What a person reads when a bought pass has no requests left. 해요체 like the rest of the purchase

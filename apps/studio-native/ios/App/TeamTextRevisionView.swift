@@ -17,7 +17,7 @@ struct TeamTextRevisionScreen: View, Equatable {
     init(model: TeamTextRevisionPresentation, router: TeamRouter, step: TeamStep) { self.model = model; self.router = router; self.step = step; identity = ObjectIdentifier(model) }
     nonisolated static func == (a: Self, b: Self) -> Bool { teamScreenEqual("text", (a.step, a.identity), (b.step, b.identity)) }
     private var allowed: Bool { model.controller?.editingAllowed == true }
-    private func date(_ value: Double) -> String { Date(timeIntervalSince1970: value / 1000).formatted() }
+    private func date(_ value: Double) -> String { StudioDateFormatter.string(from: Date(timeIntervalSince1970: value / 1000)) }
     private func version(_ item: TeamTextVersion, identifier: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(item.body).textSelection(.enabled).accessibilityIdentifier(identifier)

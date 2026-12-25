@@ -99,6 +99,185 @@ final class AccountQuestionTests: XCTestCase {
         XCTAssertTrue(controller.view.canStart); XCTAssertNil(controller.view.card); XCTAssertEqual(reads, 3); XCTAssertEqual(answers, 1)
         controller.invalidate(); XCTAssertFalse(controller.view.answerConfirmed)
     }
+    @MainActor func testEntryReadIsConsumedOnceIncludingAnEmptyResult() async throws {
+        let card = try decodedCard(expiresAt: NSNull())
+        let account = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        for entryCard in [nil, card] as [AccountQuestion?] {
+            var reads = 0
+            func read() -> AccountQuestion? { reads += 1; return reads == 1 ? entryCard : card }
+            let controller = AccountQuestionController(identity: { account }, load: { _ in read() },
+                act: { _, _, _, _ in XCTFail("Opening a sheet must not answer a card"); return "" },
+                startingAvailable: { _ in true }, changed: { _ in })
+            // The home entry reads to choose inline versus sheet; the sheet then calls refresh.
+            controller.useEntryRead(read(), for: account, generation: controller.entryReadGeneration)
+            await controller.refresh()
+            XCTAssertEqual(reads, 1, "Opening the fallback sheet must reuse even an empty entry read")
+            XCTAssertEqual(controller.view.card?.key, entryCard?.key)
+            XCTAssertEqual(controller.view.canStart, entryCard == nil)
+            // An explicit refresh must read again, not keep using the entry result.
+            await controller.refresh()
+            XCTAssertEqual(reads, 2)
+            XCTAssertEqual(controller.view.card?.key, card.key)
+            XCTAssertFalse(controller.view.canStart)
+        }
+    }
+    @MainActor func testEntryReadIsDiscardedOnDismissInvalidationOrIdentityChange() async throws {
+        let card = try decodedCard(expiresAt: NSNull())
+        let original = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        for transition in ["dismiss", "invalidate", "account", "session"] {
+            var account = original, reads = 0
+            let controller = AccountQuestionController(identity: { account }, load: { binding in
+                XCTAssertEqual(binding, account); reads += 1; return nil
+            }, act: { _, _, _, _ in XCTFail("No card action"); return "" },
+                startingAvailable: { _ in true }, changed: { _ in })
+            controller.useEntryRead(card, for: original, generation: controller.entryReadGeneration)
+            switch transition {
+            case "dismiss": controller.dismiss()
+            case "invalidate": controller.invalidate()
+            case "account": account = .init(accountID: "B", sessionID: "session-B")
+            default: account = .init(accountID: "A", sessionID: "session-new")
+            }
+            await controller.refresh()
+            XCTAssertEqual(reads, 1, transition)
+            XCTAssertNil(controller.view.card, transition)
+            XCTAssertTrue(controller.view.canStart, transition)
+        }
+    }
+    @MainActor func testInvalidEntryReadShowsFailureAndExplicitRetryLoadsAgain() async throws {
+        var object = Self.card; object["schema"] = "unknown"
+        let invalid = try JSONDecoder().decode(AccountQuestion.self, from: JSONSerialization.data(withJSONObject: object))
+        let valid = try decodedCard(expiresAt: NSNull())
+        let account = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        var reads = 0
+        let controller = AccountQuestionController(identity: { account }, load: { _ in reads += 1; return valid },
+            act: { _, _, _, _ in XCTFail("No card action"); return "" },
+            startingAvailable: { _ in true }, changed: { _ in })
+        controller.useEntryRead(invalid, for: account, generation: controller.entryReadGeneration)
+        await controller.refresh()
+        XCTAssertEqual(reads, 0, "An invalid entry result must not silently trigger a second read")
+        XCTAssertNil(controller.view.card); XCTAssertFalse(controller.view.canStart)
+        XCTAssertEqual(controller.view.message, "질문을 불러오지 못했어요. 작성한 답은 남겨 두었어요.")
+        await controller.refresh()
+        XCTAssertEqual(reads, 1); XCTAssertEqual(controller.view.card?.key, valid.key)
+        XCTAssertEqual(controller.view.message, "")
+    }
+    @MainActor func testLateEmptyEntryReadCannotHideStartingResult() async throws {
+        let card = try decodedCard(expiresAt: NSNull())
+        let account = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        for outcome in ["success", "lostReceipt", "intentRemovalFailure"] {
+            var reads = 0, starts = 0
+            var saved: AccountQuestionIntent?
+            let controller = AccountQuestionController(identity: { account }, load: { _ in
+                reads += 1; return starts == 0 ? nil : card
+            }, act: { _, _, _, _ in XCTFail("Starting must not answer"); return "" }, start: { _, _, choice in
+                XCTAssertEqual(choice, "method"); starts += 1
+                if outcome == "lostReceipt" { throw URLError(.networkConnectionLost) }
+            }, loadIntent: { _ in saved }, saveIntent: { _, intent in
+                if intent == nil && outcome == "intentRemovalFailure" { throw CocoaError(.fileWriteOutOfSpace) }
+                saved = intent
+            }, startingAvailable: { _ in true }, changed: { _ in })
+            // The first entry read is slow. A second tap opens the sheet and its refresh finishes first.
+            let entryGeneration = controller.entryReadGeneration
+            await controller.refresh()
+            XCTAssertTrue(controller.view.canStart); XCTAssertEqual(reads, 1)
+            controller.useEntryRead(nil, for: account, generation: entryGeneration)
+            await controller.begin("method")
+            XCTAssertEqual(starts, 1, outcome)
+            if outcome != "success" {
+                XCTAssertNil(controller.view.card, outcome); XCTAssertNotNil(saved, outcome)
+                XCTAssertFalse(controller.view.answerConfirmed, outcome)
+                XCTAssertEqual(reads, 1, "An uncertain start must wait for explicit refresh")
+                XCTAssertEqual(controller.view.message, "질문을 준비한 결과를 확인하지 못했어요. 새로고침으로 확인해 주세요. 자동으로 다시 요청하지 않아요.")
+                await controller.refresh()
+            } else { XCTAssertNil(saved) }
+            XCTAssertEqual(reads, 2, outcome)
+            XCTAssertEqual(controller.view.card?.prompt, card.prompt, outcome)
+            XCTAssertFalse(controller.view.canStart, outcome)
+            await controller.refresh()
+            XCTAssertEqual(reads, 3, outcome); XCTAssertEqual(starts, 1, "Refresh must not resend a start")
+            XCTAssertEqual(controller.view.card?.key, card.key, outcome)
+        }
+    }
+    @MainActor func testLateEntryCardCannotReplaceExplicitReadAfterAnswerSkipOrLostReceipt() async throws {
+        let oldCard = try decodedCard(expiresAt: NSNull())
+        var object = Self.card; object["key"] = "growth:choice-b"; object["prompt"] = "다음에는 무엇을 바꿔 볼까요?"
+        let nextCard = try JSONDecoder().decode(AccountQuestion.self, from: JSONSerialization.data(withJSONObject: object))
+        let account = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        for outcome in ["answer", "skip", "lostReceipt"] {
+            var reads = 0, actions: [String] = []
+            let controller = AccountQuestionController(identity: { account }, load: { _ in
+                reads += 1; return actions.isEmpty ? oldCard : nextCard
+            }, act: { _, key, action, body in
+                XCTAssertEqual(key, oldCard.key)
+                XCTAssertEqual(action, outcome == "skip" ? "skip" : "answer")
+                if action == "answer" { XCTAssertEqual(body["text"], "직접 쓴 답") }
+                actions.append(action) // The server accepted it even if the receipt is lost.
+                if outcome == "lostReceipt" { throw URLError(.networkConnectionLost) }
+                return "남겼어요"
+            }, changed: { _ in })
+            let entryGeneration = controller.entryReadGeneration
+            await controller.refresh()
+            controller.useEntryRead(oldCard, for: account, generation: entryGeneration)
+            controller.edit("직접 쓴 답"); controller.pick("method")
+            await controller.submit(action: "continue", skip: outcome == "skip")
+            XCTAssertNil(controller.view.card, outcome)
+            XCTAssertEqual(controller.view.answerConfirmed, outcome == "answer", outcome)
+            XCTAssertEqual(reads, 1, "A receipt must not fetch the next question")
+            XCTAssertEqual(actions.count, 1, outcome)
+            if outcome == "lostReceipt" {
+                XCTAssertEqual(controller.view.words, "직접 쓴 답")
+                XCTAssertEqual(controller.view.message, "처리 결과를 확인하지 못했어요. 작성한 답은 남겨 두었어요. 자동으로 다시 보내지 않아요.")
+            }
+            // Next question / refresh must consult the server, never redisplay the late old card.
+            await controller.refresh()
+            XCTAssertEqual(reads, 2, outcome); XCTAssertEqual(actions.count, 1, outcome)
+            XCTAssertEqual(controller.view.card?.key, nextCard.key, outcome)
+            XCTAssertEqual(controller.view.card?.prompt, nextCard.prompt, outcome)
+            XCTAssertFalse(controller.view.answerConfirmed, outcome)
+        }
+    }
+    @MainActor func testEntryReadArrivingDuringFirstRefreshCannotSeedRetry() async throws {
+        let card = try decodedCard(expiresAt: NSNull())
+        let account = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        var reads = 0
+        var pending: CheckedContinuation<AccountQuestion?, Error>?
+        let controller = AccountQuestionController(identity: { account }, load: { _ in
+            reads += 1
+            if reads == 1 { return try await withCheckedThrowingContinuation { pending = $0 } }
+            return card
+        }, act: { _, _, _, _ in XCTFail("Refresh must not answer"); return "" }, changed: { _ in })
+        let entryGeneration = controller.entryReadGeneration
+        let firstRefresh = Task { await controller.refresh() }
+        while pending == nil { await Task.yield() }
+        controller.useEntryRead(nil, for: account, generation: entryGeneration)
+        pending?.resume(throwing: URLError(.networkConnectionLost))
+        await firstRefresh.value
+        XCTAssertNil(controller.view.card); XCTAssertEqual(reads, 1)
+        XCTAssertEqual(controller.view.message, "질문을 불러오지 못했어요. 작성한 답은 남겨 두었어요.")
+        await controller.refresh()
+        XCTAssertEqual(reads, 2); XCTAssertEqual(controller.view.card?.prompt, card.prompt)
+    }
+    @MainActor func testLateEntryReadAfterDismissOrInvalidationCannotSeedReopenedSheet() async throws {
+        let card = try decodedCard(expiresAt: NSNull())
+        let account = MemberApprovalIdentity(accountID: "A", sessionID: "session-A")
+        for invalidate in [false, true] {
+            var reads = 0
+            let controller = AccountQuestionController(identity: { account }, load: { _ in reads += 1; return card },
+                act: { _, _, _, _ in XCTFail("Opening must not answer"); return "" }, changed: { _ in })
+            let oldGeneration = controller.entryReadGeneration
+            if invalidate { controller.invalidate() } else { controller.dismiss() }
+            controller.useEntryRead(nil, for: account, generation: oldGeneration)
+            await controller.refresh()
+            XCTAssertEqual(reads, 1); XCTAssertEqual(controller.view.card?.key, card.key)
+            // A new entry after closing still reuses its own result on the next opening.
+            controller.dismiss()
+            let newGeneration = controller.entryReadGeneration
+            reads += 1
+            controller.useEntryRead(card, for: account, generation: newGeneration)
+            await controller.refresh()
+            XCTAssertEqual(reads, 2); XCTAssertEqual(controller.view.card?.key, card.key)
+        }
+    }
     @MainActor func testSkipDoesNotBecomeConfirmedAnswer() async throws {
         let card = try JSONDecoder().decode(AccountQuestion.self, from: JSONSerialization.data(withJSONObject: Self.card))
         let controller = AccountQuestionController(identity: { .init(accountID: "A", sessionID: "session-A") }, load: { _ in card }, act: { _, _, action, _ in XCTAssertEqual(action, "skip"); return "나중에 이어가요" }, changed: { _ in })

@@ -49,6 +49,12 @@ function drawnMission() {
   };
 }
 
+/** #4463 — the sentence for a sent rehearsal result, shared by the step panel and the fixed line above the composer. */
+export function rehearsalVerdictSentence(rs: { verdict?: string; reasons?: string[] }): string {
+  const reasons = (rs.reasons ?? []).map((x) => REHEARSAL_REASON_WORDS[x] ?? x).join(", ");
+  return rs.verdict === "passed" ? "통과 — 강사 화면에서 확정할 수 있습니다." : rs.verdict === "unsupported" ? "지원 안 됨 — " + reasons : "통과하지 못함 — " + reasons;
+}
+
 export function LessonStepPanel(props: {
   lesson: Lesson;
   step: Step;
@@ -319,7 +325,7 @@ export function LessonStepPanel(props: {
             {rs?.state === "sending" ? "보내는 중…" : "리허설 결과 보내기"}
           </button>
           {rs && rs.state !== "sending" && <p role="status" data-rehearsal-result={rs.verdict ?? rs.state}>
-            {rs.state === "error" ? rs.message : rs.verdict === "passed" ? "통과 — 강사 화면에서 확정할 수 있습니다." : rs.verdict === "unsupported" ? "지원 안 됨 — " + (rs.reasons ?? []).map((x) => REHEARSAL_REASON_WORDS[x] ?? x).join(", ") : "통과하지 못함 — " + (rs.reasons ?? []).map((x) => REHEARSAL_REASON_WORDS[x] ?? x).join(", ")}
+            {rs.state === "error" ? rs.message : rehearsalVerdictSentence(rs)}
           </p>}
         </section>
       )}

@@ -53,7 +53,9 @@ public struct SharedRequest: Codable, Identifiable, Equatable, Sendable {
         return SharedRequest(id: UUID().uuidString.lowercased(), text: checked, status: "local", created_at: now, updated_at: now)
     }
     public static func checkedText(_ text: String) throws -> String {
-        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
+        var value = text.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        while value.contains("  ") { value = value.replacingOccurrences(of: "  ", with: " ") }
         guard !value.isEmpty, value.utf16.count <= 4000, !value.contains("\0") else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
         return value
     }
@@ -85,6 +87,8 @@ public struct ConversationCache: Codable, Sendable {
     public var messages: [SharedMessage] = []
     public var cursor = 0
     public var draft = ""
+    public var messageEdit: SharedMessageEdit?
+    public var replacedMessageIDs: [String]?
     public var request: SharedRequest?
     public var requestFailure: String?
     public var context: [String: String]?
@@ -115,7 +119,7 @@ public struct ConversationCache: Codable, Sendable {
             last = event.seq
         }
         guard page.cursor == last else { throw SyncFailure.invalidResponse }
-        messages = next; cursor = page.cursor
+        messages = next.filter { !(replacedMessageIDs ?? []).contains($0.id) }; cursor = page.cursor
     }
     public mutating func applyReflection(_ value: PersonalReflection) throws {
         let state = value.state
@@ -130,9 +134,12 @@ public struct ConversationCache: Codable, Sendable {
                   ["running", "pending", "completed", "failed", "unknown", "cancelled"].contains(turn.status), turn.updated_at.isFinite
             else { throw SyncFailure.invalidResponse }
         }
-        messages = state.messages; cursor = state.revision
+        messages = state.messages.filter { !(replacedMessageIDs ?? []).contains($0.id) }; cursor = state.revision
         let acknowledged = request.map { pending in value.acknowledged_id == pending.id || state.messages.contains(where: { $0.id == pending.id && $0.role == "user" && $0.content == pending.text }) } ?? false
-        if request?.status != "local" || request?.id == state.turn?.id || acknowledged { request = state.turn }
+        // Replaced turns stay local history omissions, including their status
+        // rows. An old completed turn must not erase a new edit's rejection.
+        let visibleTurn = state.turn.flatMap { (replacedMessageIDs ?? []).contains($0.id) ? nil : $0 }
+        if request?.status != "local" || request?.id == visibleTurn?.id || acknowledged { request = visibleTurn }
         if request?.status == "completed" { requestFailure = nil }
     }
     /// A cancel endpoint can return an older/unrelated snapshot when the POST
@@ -212,7 +219,13 @@ public final class ConversationService: @unchecked Sendable {
         guard !id.isEmpty, id.count <= 128, id.range(of: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", options: .regularExpression) != nil else { throw SyncFailure.invalidResponse }
         return "/v1/me/conversations/" + id
     }
-    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, token: String? = nil, timeout: TimeInterval? = nil) async throws -> (Data, Int) {
+    /// A copy of `session` with no URL cache, for what a person told Studio: the reply is never stored on this device.
+    private static func uncached(_ session: URLSession) -> URLSession {
+        let config = session.configuration.copy() as! URLSessionConfiguration
+        config.urlCache = nil; config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }
+    private func request(_ path: String, method: String = "GET", body: [String: Any]? = nil, token: String? = nil, timeout: TimeInterval? = nil, noStore: Bool = false) async throws -> (Data, Int) {
         guard let url = URL(string: path, relativeTo: base)?.absoluteURL, url.host == base.host else { throw SyncFailure.invalidResponse }
         var req = URLRequest(url: url, timeoutInterval: timeout ?? (path == "/v1/me/reflection/turns" ? 120 : 25))
         req.httpMethod = method
@@ -224,6 +237,8 @@ public final class ConversationService: @unchecked Sendable {
         // bytes can otherwise hold login/history indefinitely. Own one request
         // and cancel it when the same elapsed deadline expires; never retry it.
         let request = req
+        let session = noStore ? Self.uncached(self.session) : self.session
+        defer { if noStore { session.finishTasksAndInvalidate() } }
         let (data, response) = try await withThrowingTaskGroup(of: (Data, URLResponse).self) { group in
             group.addTask { [session] in try await session.data(for: request) }
             group.addTask {
@@ -295,6 +310,25 @@ public final class ConversationService: @unchecked Sendable {
         let value = try JSONDecoder().decode(Envelope.self, from: data).card
         try value?.validate(); return value
     }
+    /// What Studio remembers about the person (QE1-S05). Nothing here is cached by URLSession or kept on disk.
+    public func personMemory(token: String) async throws -> PersonMemory {
+        let (data, _) = try await request("/v1/me/memory", token: token, noStore: true)
+        let value = try JSONDecoder().decode(PersonMemory.self, from: data); try value.validate(); return value
+    }
+    public func deletePersonMemoryItem(_ id: String, token: String) async throws {
+        guard PersonMemoryItem.validID(id) else { throw SyncFailure.invalidResponse }
+        try await personMemoryReceipt("/v1/me/memory/items/" + id, method: "DELETE", body: nil, token: token)
+    }
+    public func deleteAllPersonMemory(token: String) async throws {
+        try await personMemoryReceipt("/v1/me/memory", method: "DELETE", body: nil, token: token)
+    }
+    public func setPersonMemoryEnabled(_ enabled: Bool, token: String) async throws {
+        try await personMemoryReceipt("/v1/me/memory/settings", method: "PUT", body: ["enabled": enabled], token: token)
+    }
+    private func personMemoryReceipt(_ path: String, method: String, body: [String: Any]?, token: String) async throws {
+        let (data, _) = try await request(path, method: method, body: body, token: token, noStore: true)
+        guard (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["ok"] as? Bool == true else { throw SyncFailure.invalidResponse }
+    }
     public func startAccountQuestion(id: String, choice: String, token: String) async throws {
         guard UUID(uuidString: id)?.uuidString.lowercased() == id, ["goal", "method", "decision"].contains(choice) else { throw SyncFailure.invalidResponse }
         let (data, _) = try await request("/v1/me/question-triggers", method: "POST", body: ["schema": "hps-question-trigger/1", "id": id, "kind": "choice", "source_id": id, "source_revision": 1, "choice": choice], token: token)
@@ -353,6 +387,19 @@ public final class ConversationService: @unchecked Sendable {
               Set(accepted + deferred).count == accepted.count + deferred.count, Set(accepted + deferred) == Set(events.map(\.id)) else { throw SyncFailure.invalidResponse }
         return Set(accepted)
     }
+    /// A 503 `tendencies_not_ready` means Studio has learned nothing yet; any other failure is an error.
+    public func tendencies(token: String) async throws -> TendencyProfile {
+        do {
+            let (data, _) = try await request("/v1/me/tendencies", token: token, noStore: true)
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw SyncFailure.invalidResponse }
+            return TendencyProfile(response: object)
+        } catch SyncFailure.http(503, "tendencies_not_ready") { return TendencyProfile(items: [], learning: true, notReady: true) }
+    }
+    public func updateTendencies(_ patch: TendencyPatch, token: String) async throws {
+        let body = patch.body; guard !body.isEmpty else { throw SyncFailure.invalidResponse }
+        _ = try await request("/v1/me/tendencies", method: "PATCH", body: body, token: token)
+    }
+    public func deleteTendencies(token: String) async throws { _ = try await request("/v1/me/tendencies", method: "DELETE", token: token) }
     public func accountQuestionAction(_ key: String, action: String, body: [String: String], token: String) async throws -> String {
         guard AccountQuestion.validKey(key), ["shown", "answer", "skip"].contains(action), body["surface"] == "mobile" else { throw SyncFailure.invalidResponse }
         let (data, _) = try await request("/v1/me/cards/" + key + "/" + action, method: "POST", body: body, token: token)

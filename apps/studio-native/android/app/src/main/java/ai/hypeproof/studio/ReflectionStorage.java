@@ -80,6 +80,10 @@ final class ReflectionStorage implements ReflectionModel.Store, NativeTeamModel.
         java.util.Map<String,Object> fields=new java.util.HashMap<>();for(String k:java.util.List.of("account","session","access_token","refresh_token"))fields.put(k,v.get(k));
         return new NativeDeviceSignIn.Credentials(NativeDeviceSignIn.identifier(fields,"account"),NativeDeviceSignIn.identifier(fields,"session"),NativeDeviceSignIn.token(fields,"access_token"),NativeDeviceSignIn.token(fields,"refresh_token"),ReflectionState.integer(v,"expires_at"));
     }
+    public void forgetAccount(String account) throws Exception {
+        name(account);
+        for(String prefix:new String[]{"conversation-","approval-","question-intent-","product-experience-"})file(prefix+account+".json").delete();
+    }
     public void forgetCredentials() throws Exception {file("account.bin").delete();if(file("account.bin").getBaseFile().exists())throw new IOException("storage_unavailable");}
     void preserveBrokenCredentials() throws Exception {
         AtomicFile f=file("account.bin");String recovery="account-recovery-"+System.nanoTime()+".bin";

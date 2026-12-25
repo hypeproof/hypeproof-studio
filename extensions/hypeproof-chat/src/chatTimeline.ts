@@ -19,6 +19,8 @@ import type { ChatMessage } from "./protocol";
 import { storedDenialNotice } from "./denialNotice.ts";
 
 export interface ToolEntry {
+  /** Keeps event times while a tool row is deferred behind an open code fence. */
+  thinking?: NonNullable<ChatMessage["tool"]>["thinking"];
   shell?: import("./shellPresentation").ShellPresentation;
   id: string;
   icon: string;
@@ -77,8 +79,8 @@ function toolMessage(e: ToolEntry, now: number): ChatMessage {
     id: e.id,
     role: "tool",
     content: "",
-    createdAt: e.at ?? now,
-    tool: { ...(e.shell ? { shell: e.shell } : {}), icon: e.icon, label: e.label, state: e.state, ...(e.step !== undefined && e.since !== undefined ? { step: e.step, since: e.since } : {}) },
+    createdAt: e.thinking?.startedAt ?? e.at ?? now,
+    tool: { ...(e.thinking ? { thinking: e.thinking } : {}), ...(e.shell ? { shell: e.shell } : {}), icon: e.icon, label: e.label, state: e.state, ...(e.step !== undefined && e.since !== undefined ? { step: e.step, since: e.since } : {}) },
   };
 }
 
@@ -170,6 +172,21 @@ export function timelineTool(
   entry: ToolEntry,
   now: number,
 ): TimelineState {
+  if (/^think-\d+$/.test(entry.id)) {
+    // SDK thinking indices restart at zero each run. Host persistence and the webview
+    // share the stream's messageId, so restored rows keep the same unique identity.
+    const id = state.baseId ? `${entry.id}@${state.baseId}` : entry.id;
+    const previous = state.items.find(m => m.id === id && m.role === "tool");
+    const pending = state.pending.find(p => p.id === id);
+    const prior = previous?.tool ?? pending;
+    // A duplicate terminal or delayed progress update must not reopen a finished row.
+    if (prior && prior.state !== "running") return state;
+    const at = entry.at ?? now;
+    const timing = prior?.thinking ?? (entry.state === "running" ? { startedAt: at } : undefined);
+    entry = { ...entry, id, ...(timing ? { thinking: {
+      ...timing, ...(entry.state !== "running" ? { endedAt: at } : {}),
+    } } : {}) };
+  }
   const known = state.items.some((m) => m.id === entry.id && m.role === "tool");
   if (known) {
     return {
@@ -222,7 +239,12 @@ export function timelineEnd(state: TimelineState, now: number, outcome?: 'done' 
   const closed = closeOpen(flushPending(state, now));
   const ms = state.startedClock !== undefined && clock !== undefined ? clock - state.startedClock : NaN;
   const label = outcome ? elapsedWorkLabel(ms, outcome) : null;
-  const items = [...closed.items];
+  // Some failed/cancelled runs never emit a final thinking toolLog. Stop their
+  // clocks at the stream boundary, without changing already completed receipts.
+  const items = closed.items.map(m => m.tool?.thinking && m.tool.state === "running"
+    ? { ...m, tool: { ...m.tool, state: outcome === "done" ? "done" as const : "error" as const,
+      thinking: { ...m.tool.thinking, endedAt: now } } }
+    : m);
   // Stop keeps the text written so far and flags it; a stop before any text leaves a system row that carries only the flag.
   const ownedBy = (id: string) => id === state.baseId || id.startsWith(`${state.baseId}#`);
   const keptAt = state.baseId && outcome === 'stopped' ? items.map((m) => m.role === 'assistant' && !!m.content.trim() && ownedBy(m.id)).lastIndexOf(true) : -1;

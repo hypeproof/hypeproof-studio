@@ -61,6 +61,7 @@ import { presetAsksBeforeChanges, type ApprovalPresetId } from "./approvalPreset
 import { destructiveStaysInFolder } from "./shellFolderScope.ts";
 import { readOutward } from "./shellOutward.ts";
 import { denialFor, denialToolText, toolFeatureName, type DenialCause, type DenialSource } from "./denialSource.ts";
+import { masDistribution } from "./distribution.ts";
 
 /**
  * The only permission mode a coach session runs in. It must be passed
@@ -757,6 +758,8 @@ export interface SdkBinaryCandidates {
  * dev machine must not disable the node_modules path.
  */
 export function resolveSdkBinary(c: SdkBinaryCandidates): SdkBinaryResolution {
+  // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build runs no agent binary from any source.
+  if (masDistribution()) return { available: false, reasons: ["Mac App Store build: no agent binary"] };
   const reasons: string[] = [];
 
   const setting = c.settingPath?.trim();
@@ -2277,6 +2280,10 @@ export const SDK_RATE_LIMIT_FRIENDLY =
 export const SDK_REQUEST_TOO_LARGE_FRIENDLY =
   "이번 작업에서 읽은 내용이 너무 많아 AI에게 보내지 못했어요. 만든 파일은 그대로 있어요. 큰 파일은 필요한 부분만 읽어 달라고 하거나, 일을 작게 나눠 다시 부탁해 주세요.";
 const SDK_REQUEST_TOO_LARGE_TEXT = /Request too large|request_too_large/;
+/** No server was reached at all: the CLI ran out of retries, with no HTTP status and an English line of its own (recorded 2026-12-25). */
+export const SDK_CONNECTION_LOST_FRIENDLY =
+  "연결이 끊겨서 답을 끝까지 받지 못했어요. 만든 파일은 그대로 있어요. 인터넷 연결을 확인하고 '다시 보내기'를 눌러 주세요.";
+const SDK_CONNECTION_LOST_TEXT = /API Error: (?:Connection (?:refused|dropped|error|lost)|The response stopped arriving|Part of the response never arrived|Request timed out|Can't reach the API server|No internet route|Couldn't connect through your proxy|Unable to connect to API)/;
 export const sdkProviderErrorFriendly = (status: number): string =>
   `AI 서비스 오류로 응답을 받지 못했습니다. 작업 파일은 보존돼 있습니다. (${status})`;
 
@@ -2347,6 +2354,7 @@ export function sdkErrorDisplayText(err: unknown, audience: SeatAudience = "clas
   if (status === 429) return audience === "solo" ? rateLimitStallText("solo") : SDK_RATE_LIMIT_FRIENDLY;
   if (status === 413 || SDK_REQUEST_TOO_LARGE_TEXT.test(err.message) || SDK_REQUEST_TOO_LARGE_TEXT.test(own)) return SDK_REQUEST_TOO_LARGE_FRIENDLY;
   if (status !== undefined && status >= 500) return sdkProviderErrorFriendly(status);
+  if (SDK_CONNECTION_LOST_TEXT.test(err.message) || SDK_CONNECTION_LOST_TEXT.test(own)) return SDK_CONNECTION_LOST_FRIENDLY;
   return generic;
 }
 
@@ -2876,7 +2884,10 @@ export function sdkToolToActionRequest(action: CoachToolAction): Omit<ActionRequ
     return {
       kind: "executeShell",
       description: `${action.toolName}: ${command}`,
-      payload: { command, ...(typeof action.shellCwd === "string" ? { shellCwd: action.shellCwd } : {}) },
+      // The AI turn's own stated purpose (Bash `description`), carried as-is for the approval card; never made up.
+      payload: { command, ...(typeof action.shellCwd === "string" ? { shellCwd: action.shellCwd } : {}),
+        ...(action.input && typeof action.input === "object" && typeof (action.input as Record<string, unknown>).description === "string" && ((action.input as Record<string, unknown>).description as string).trim()
+          ? { reason: ((action.input as Record<string, unknown>).description as string).trim() } : {}) },
       ...(destructive ? { destructive: true } : {}),
     };
   }

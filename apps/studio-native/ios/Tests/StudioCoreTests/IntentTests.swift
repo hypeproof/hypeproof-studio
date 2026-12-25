@@ -2,6 +2,77 @@ import XCTest
 @testable import StudioCore
 
 final class IntentTests: XCTestCase {
+    // TC-0648
+    func testSearchFindsLaterSavedThought() throws {
+        var project = Project()
+        try project.append("오늘 수업에서 본 것")
+        try project.append("버스 정류장 안내판 글씨가 너무 작다")
+        XCTAssertFalse(project.title.contains("안내판"))
+        XCTAssertFalse(project.summary.contains("안내판"))
+        XCTAssertTrue(project.matches("안내판"))
+    }
+    // TC-0649
+    func testSearchFindsFirstThoughtBeyondTitle() throws {
+        var project = Project()
+        try project.append(String(repeating: "가", count: 32) + "망원경")
+        XCTAssertEqual(project.title, String(repeating: "가", count: 32))
+        XCTAssertTrue(project.matches("망원경"))
+    }
+    // TC-0650
+    func testSearchFindsEarlierConfirmedIntent() throws {
+        var project = Project()
+        try project.confirm("횡단보도 신호를 관찰한다")
+        try project.confirm("도서관 좌석을 살핀다")
+        XCTAssertEqual(project.summary, "도서관 좌석을 살핀다")
+        XCTAssertTrue(project.matches("횡단보도"))
+    }
+    // TC-0651
+    func testSearchPreservesExistingFieldsAndQueryRules() throws {
+        XCTAssertTrue(Project().matches(""))
+        var project = Project(title: "학교")
+        project.draft = "수업 준비"
+        project.reflection = ["observation": "Blue 안내판"]
+        for (query, expected) in [("", true), ("학교", true), ("준비", true), ("bLuE", true), ("화산", false)] {
+            XCTAssertEqual(project.matches(query), expected, "Search: \(query)")
+        }
+        // Newly searchable content uses the same case-insensitive substring rule.
+        try project.append("첫 생각")
+        try project.append("Small Telescope")
+        try project.confirm("Watch Crosswalk Signals")
+        try project.confirm("도서관 좌석을 살핀다")
+        XCTAssertTrue(project.matches("tElEsCoPe"))
+        XCTAssertTrue(project.matches("cRoSsWaLk"))
+        XCTAssertTrue(project.matches("좌석"))
+        XCTAssertTrue(project.matches(""))
+        XCTAssertFalse(project.matches("화산"))
+    }
+    // TC-0652
+    func testFixedV1NotebookRoundTripKeepsSameKeys() throws {
+        let fixtures = [
+            """
+            {"version":1,"projects":[{"id":"p1","title":"관찰","messages":[{"id":"m1","role":"user","content":"안내판 관찰"}],"revisions":[{"revision":1,"text":"횡단보도 관찰","confirmedAt":0,"author":"user"}],"draft":"","intentDraft":"","updatedAt":0}]}
+            """,
+            """
+            {"version":1,"projects":[{"id":"p1","title":"관찰","messages":[{"id":"m1","role":"user","content":"안내판 관찰"}],"revisions":[{"revision":1,"text":"횡단보도 관찰","confirmedAt":0,"author":"user"}],"draft":"","intentDraft":"","reflection":{"observation":"글씨가 작다","audience":"버스를 기다리는 사람","change":"읽기 쉬운 안내","experiment":"안내판을 살핀다","learning":"거리마다 다르다"},"updatedAt":0}]}
+            """
+        ]
+        for fixture in fixtures {
+            let data = Data(fixture.utf8)
+            let notebook = try Notebook.decode(data)
+            let project = try XCTUnwrap(notebook.projects.first)
+            XCTAssertEqual(project.messages.first?.content, "안내판 관찰")
+            XCTAssertEqual(project.revisions.first?.text, "횡단보도 관찰")
+            let originalJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
+            let encodedJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: notebook.encode()) as? NSDictionary)
+            // Deep equality checks every key and value in Notebook, Project, Message,
+            // Revision and reflection, including the absence of the optional key.
+            XCTAssertEqual(encodedJSON, originalJSON)
+            let originalProjects = try XCTUnwrap(originalJSON["projects"] as? [[String: Any]])
+            let encodedProjects = try XCTUnwrap(encodedJSON["projects"] as? [[String: Any]])
+            XCTAssertEqual(project.reflection, originalProjects[0]["reflection"] as? [String: String])
+            XCTAssertEqual(encodedProjects[0].keys.contains("reflection"), originalProjects[0].keys.contains("reflection"))
+        }
+    }
     func testNextSuccessfulSaveIncludesEarlierFailedReflectionEdits() throws {
         var disk = Notebook(); var project = Project()
         project.reflection = ["observation": "old observation"]

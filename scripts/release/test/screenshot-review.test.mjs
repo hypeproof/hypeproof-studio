@@ -8,8 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
-import {PROMPT, SECRET_NAME, KEY_ENV, buildRequest, decodePng, localCheck, parseVerdict, reviewOs, summaryTable, findManifests, MAX_IMAGES} from '../screenshot-review.mjs';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {PROMPT, SECRET_NAME, KEY_ENV, buildRequest, decodePng, localCheck, parseVerdict, reviewOs, summaryTable, findManifests, MAX_IMAGES, MAX_ERROR_CHARS} from '../screenshot-review.mjs';
 
 const crcTable = Array.from({length: 256}, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
 const crc = buf => { let c = 0xffffffff; for (const b of buf) c = crcTable[(c ^ b) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
@@ -42,7 +42,8 @@ test('decodePng and localCheck: a real-looking screen passes, a solid black or w
 test('buildRequest: fixed prompt, labelled images, bounded size and count', () => {
   const req = buildRequest([{name: 'start-page', buf: good}, {name: 'settings', buf: good}]);
   assert.equal(req.model, 'claude-sonnet-5-5');
-  assert.equal(req.max_tokens, 800);
+  assert.equal(req.max_tokens, 1500);
+  assert.deepEqual(req.output_config, {effort: 'low'});
   const c = req.messages[0].content;
   assert.deepEqual(c.filter(x => x.type === 'text').map(x => x.text).slice(0, 2), ['State: start-page', 'State: settings']);
   assert.equal(c.filter(x => x.type === 'image').length, 2);
@@ -52,6 +53,13 @@ test('buildRequest: fixed prompt, labelled images, bounded size and count', () =
   assert.throws(() => buildRequest(Array.from({length: MAX_IMAGES + 1}, (_, i) => ({name: `s${i}`, buf: good}))), /need 1-5/);
   assert.throws(() => buildRequest([{name: 'x', buf: Buffer.alloc(3_000_001)}]), /over the 3000000 cap/);
   for (const word of ['blank_or_black_window', 'overlapping_or_clipped_ui', 'error_overlay', 'untranslated_placeholder']) assert.ok(PROMPT.includes(word));
+});
+
+// #5027: Claude Sonnet 5.5 answers HTTP 400 to a non-default temperature, top_p or top_k, and temperature 0 failed
+// every model call of every release check from 2026-12-15 to 2026-12-20.
+test('buildRequest: sends no temperature, top_p or top_k', () => {
+  const req = buildRequest([{name: 'start-page', buf: good}, {name: 'settings', buf: good}]);
+  for (const key of ['temperature', 'top_p', 'top_k']) assert.equal(Object.hasOwn(req, key), false, `${key} must not be sent`);
 });
 
 test('parseVerdict: accepts a complete, consistent answer and rejects everything else', () => {
@@ -117,12 +125,65 @@ test('reviewOs: an API error or a malformed answer is reported, never a pass cla
   const http = await reviewOs({os: 'x', states, read, apiKey: 'k', fetchImpl: async () => ({ok: false, status: 529})});
   assert.match(http.model.error, /HTTP 529/);
   assert.equal(http.model.called, false);
+  const cut = await reviewOs({os: 'x', states, read, apiKey: 'k', fetchImpl: async () => ({ok: true, json: async () => ({content: [{type: 'text', text: '{"verdict": "ok", "sta'}], stop_reason: 'max_tokens', usage: {input_tokens: 4000, output_tokens: 1500}})})});
+  assert.equal(cut.model.error, 'the model answer stopped early (stop_reason max_tokens)');
+  assert.deepEqual([cut.model.called, cut.model.usage.output_tokens], [true, 1500]);
   const junk = await reviewOs({os: 'x', states, read, apiKey: 'k', fetchImpl: async () => ({ok: true, json: async () => ({content: [{type: 'text', text: 'looks fine to me'}]})})});
   assert.match(junk.model.error, /no JSON object/);
   assert.equal(junk.verdict, 'ok');
   assert.match(summaryTable({results: [junk]}), /model review failed, not used: no JSON object/);
   const none = await reviewOs({os: 'x', states: [{name: 'a', file: null, reached: false}], read, apiKey: 'k', fetchImpl: async () => { throw Error('must not be called'); }});
   assert.equal(none.model.skipped, 'no screenshot was reached');
+});
+
+const KEY = 'sk-ant-test-0000-not-a-real-key';
+const apiError = (status, error) => async () => new Response(JSON.stringify({type: 'error', error, request_id: 'req_test'}), {status, headers: {'content-type': 'application/json'}});
+
+test('reviewOs: an HTTP error keeps the API error type and message, one line and bounded, never the key or image data (#5027)', async () => {
+  const r = await reviewOs({os: 'darwin-arm64', states, read, apiKey: KEY, fetchImpl: apiError(400, {type: 'invalid_request_error', message: 'temperature: only the default value is supported for this model'})});
+  assert.equal(r.model.error, 'Anthropic API answered HTTP 400: invalid_request_error: temperature: only the default value is supported for this model');
+  assert.equal(r.model.called, false);
+  // A hostile body that echoes the key and the image, tries to start a workflow command, and runs long.
+  const image = good.toString('base64');
+  const hostile = await reviewOs({os: 'darwin-arm64', states, read, apiKey: KEY, fetchImpl: apiError(400, {type: 'invalid_request_error', message: `bad ${KEY}\n::error::forged ${image} ${'word '.repeat(200)}`})});
+  const e = hostile.model.error;
+  assert.match(e, /^Anthropic API answered HTTP 400: invalid_request_error: bad \[key\] ::error::forged \[data\] word/);
+  assert.ok(e.length <= MAX_ERROR_CHARS, `${e.length} chars`);
+  assert.doesNotMatch(e, /[\r\n]/);
+  assert.ok(!e.includes(KEY) && !e.includes(image.slice(0, 40)));
+  const gateway = await reviewOs({os: 'darwin-arm64', states, read, apiKey: KEY, fetchImpl: async () => new Response('<html>bad gateway</html>', {status: 502})});
+  assert.equal(gateway.model.error, 'Anthropic API answered HTTP 502: no API error in the body');
+});
+
+test('CLI: a failed model call is an ::error:: annotation and exit 1, with the cause in the JSON; the key is never printed (#5027)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hps-shot-review-'));
+  try {
+    const mac = path.join(dir, 'in/unified-darwin-arm64/update-check');
+    fs.mkdirSync(mac, {recursive: true});
+    fs.writeFileSync(path.join(mac, 'start-page.png'), good);
+    fs.writeFileSync(path.join(mac, 'settings.png'), good);
+    fs.writeFileSync(path.join(mac, 'screenshots-manifest.json'), JSON.stringify({schema: 'hps-acceptance-screenshots/1', os: 'darwin-arm64', appVersion: '1', viewport: {width: 160, height: 100}, states}));
+    // Replaces fetch before the script loads: no network, no real key. It records each call it answers.
+    const calls = path.join(dir, 'calls.txt');
+    const stub = path.join(dir, 'fetch-stub.mjs');
+    fs.writeFileSync(stub, `import fs from 'node:fs';
+globalThis.fetch = async url => {
+  fs.appendFileSync(${JSON.stringify(calls)}, url + '\\n');
+  return new Response(JSON.stringify({type: 'error', error: {type: 'invalid_request_error', message: 'temperature: only the default value is supported for this model'}}), {status: 400});
+};
+`);
+    const script = fileURLToPath(new URL('../screenshot-review.mjs', import.meta.url));
+    const env = {...process.env, [KEY_ENV]: KEY, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md')};
+    const r = spawnSync(process.execPath, ['--import', pathToFileURL(stub).href, script, '--input', path.join(dir, 'in'), '--out', path.join(dir, 'out')], {env, encoding: 'utf8'});
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(fs.readFileSync(calls, 'utf8'), 'https://api.anthropic.com/v1/messages\n', 'one stubbed call, nothing else');
+    assert.match(r.stdout, /^::error::Screenshot review: the model call for darwin-arm64 failed: Anthropic API answered HTTP 400: invalid_request_error: temperature: only the default value is supported for this model$/m);
+    const review = JSON.parse(fs.readFileSync(path.join(dir, 'out/screenshot-review.json'), 'utf8'));
+    assert.equal(review.gates_publish, false);
+    assert.match(review.results[0].model.error, /HTTP 400: invalid_request_error: temperature/);
+    assert.match(fs.readFileSync(path.join(dir, 'summary.md'), 'utf8'), /darwin-arm64: model review failed, not used: Anthropic API answered HTTP 400/);
+    for (const text of [r.stdout, r.stderr, JSON.stringify(review)]) assert.ok(!text.includes(KEY), 'the key is never printed');
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 });
 
 test('CLI: reads manifests, writes the JSON and the table, exits 0 even when flagged, and notices the missing secret', () => {

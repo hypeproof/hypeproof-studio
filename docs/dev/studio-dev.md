@@ -22,6 +22,9 @@ The default state directory is outside the repo under
 Its `user-data`, `extensions`, `workspace`, logs and app backups are separate.
 Use the launcher; opening the `.app` directly in Finder uses a different default
 profile and does not receive the launcher's settings or isolated token path.
+The Dev app's version is the extension `package.json` value, so the signed-out start
+page's free start is refused as an unsupported version; review free start in a release
+or rc build. Every `run` prints a `NOTE:` line about this (#4957).
 
 ### Windows
 
@@ -176,6 +179,10 @@ only for that process, and macOS never asks for the login keychain password (the
 signed copy would otherwise ask before it reads the shared "Safe Storage" item). The
 participant code is imported again from `local-participant-token.txt` at every launch.
 `scripts/cr-dev-kit.sh` (the Curriculum Runtime dev kit) launches with it.
+The in-memory store lives in the window process, so a window reload empties it. If the
+first sign-in opens a folder (an account with an admin grant opens its activity folder), the
+window reloads and the account session is lost: sign in once more. The folder is then already
+open, so the second sign-in stays. The launcher prints a `NOTE:` line about this (#4954).
 
 `--provider service --service live` explicitly points to production API. Enter your own valid
 participation code in the development app. This preserves the installed app and
@@ -215,7 +222,7 @@ Mac regression tests do not constitute a new Mac native-app acceptance run.
 
 1. 이 PR의 브랜치를 별도 폴더에 체크아웃한다. 공식 앱은 설치된 상태로 둔다.
 2. 위 First run의 두 `npm ci`를 실행한다. 사용할 Claude Code 또는 Codex CLI에 본인 계정으로 로그인한다.
-3. 로컬 수업 Service와 유효한 참여 코드를 준비한다. 이미 서버가 있다면 그대로 사용한다. `scripts/dev-stack.sh`는 기존 로컬 수업·참여 코드 준비 스크립트지만 실행 중인 Wrangler를 종료하므로 다른 작업이 있을 때 무작정 실행하지 않는다. 이 실행기는 수업 서버를 자동 구성하지 않는다.
+3. 로컬 수업 Service와 유효한 참여 코드를 준비한다. 이미 서버가 있다면 그대로 사용한다. `scripts/dev-stack.sh`는 기존 로컬 수업·참여 코드 준비 스크립트지만 포트가 사용 중이면 기존 서버를 유지하고 새 실행을 중단한다. 새로 시작하려면 먼저 `cargo build --locked --release --manifest-path scripts/studio-quiet/Cargo.toml`로 실행기를 빌드한다. 작업을 마치면 해당 실행이 출력한 종료 명령을 사용한다. 이 실행기는 수업 서버를 자동 구성하지 않는다.
 4. `python3 scripts/studio-dev.py --state-dir "$HOME/Studio-Dev-Local" --provider claude run`으로 시작한다. Codex는 `--provider codex`로 바꾼다. 해당 경로는 이 실행기 전용으로 새로 선택한다.
 5. 개발 앱에서 **로컬 서버가 발급한** 참여 코드를 입력한다. 자동 연결이 필요하면 그 코드를 지정한 state 폴더의 `local-participant-token.txt`에 본인이 저장하고 파일 권한을 600으로 설정한다. 코드는 공유하거나 커밋하지 않는다.
 6. 파일 생성이 허용된 수업에서 작은 텍스트 파일 생성·읽기·수정을 확인한다. 앱 시작 성공과 모델/파일 동작 성공은 별개다.

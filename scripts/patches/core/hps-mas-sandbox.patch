@@ -1,0 +1,425 @@
+Studio MAS build: what VS Code core must not do, or must do differently, under App Sandbox (REQ-STUDIO-MAS-CORE).
+(1) no login-shell environment read (it failed at every launch with an error notification); (2) a folder picked in the open panel stays readable after a relaunch, with a security-scoped bookmark; (3) no terminal: no view, menu, commands or shell profile detection, also after the extension host reports process support, and creating one is refused; the items that open the system terminal are hidden; (4) no extension install: commands hidden, and any extension that did not come with the app is refused and disabled.
+Inert in the direct (Developer ID) build and on every other platform: each change is behind process.mas (Node processes) or product.json hpsDistribution "mas" (renderer).
+Hand-maintained: edit by applying to scripts/patches/core/upstream, then write git diff back under this header.
+
+diff --git a/src/vs/platform/dialogs/electron-main/dialogMainService.ts b/src/vs/platform/dialogs/electron-main/dialogMainService.ts
+index 64c3ad5..156bb32 100644
+--- a/src/vs/platform/dialogs/electron-main/dialogMainService.ts
++++ b/src/vs/platform/dialogs/electron-main/dialogMainService.ts
+@@ -4,19 +4,23 @@
+  *--------------------------------------------------------------------------------------------*/
+ 
+ import electron from 'electron';
++import { existsSync, readFileSync, writeFileSync } from 'fs';
+ import { Queue } from '../../../base/common/async.js';
+ import { hash } from '../../../base/common/hash.js';
+ import { mnemonicButtonLabel } from '../../../base/common/labels.js';
+ import { Disposable, dispose, IDisposable, toDisposable } from '../../../base/common/lifecycle.js';
+ import { normalizeNFC } from '../../../base/common/normalization.js';
++import { join } from '../../../base/common/path.js';
+ import { isMacintosh, isWindows } from '../../../base/common/platform.js';
+ import { Promises } from '../../../base/node/pfs.js';
+ import { localize } from '../../../nls.js';
+ import { INativeOpenDialogOptions, massageMessageBoxOptions } from '../common/dialogs.js';
+ import { createDecorator } from '../../instantiation/common/instantiation.js';
+ import { ILogService } from '../../log/common/log.js';
++import { hpsIsMasProcess } from '../../product/common/hpsMas.js';
+ import { IProductService } from '../../product/common/productService.js';
+ import { WORKSPACE_FILTER } from '../../workspace/common/workspace.js';
++import { HpsMasFolderAccess } from './hpsMasFolderAccess.js';
+ 
+ export const IDialogMainService = createDecorator<IDialogMainService>('dialogMainService');
+ 
+@@ -49,12 +53,23 @@ export class DialogMainService implements IDialogMainService {
+ 
+ 	private readonly windowFileDialogLocks = new Map<number, Set<number>>();
+ 	private readonly windowDialogQueues = new Map<number, Queue<electron.MessageBoxReturnValue | electron.SaveDialogReturnValue | electron.OpenDialogReturnValue>>();
++	private readonly hpsMasFolderAccess: HpsMasFolderAccess | undefined;
+ 	private readonly noWindowDialogueQueue = new Queue<electron.MessageBoxReturnValue | electron.SaveDialogReturnValue | electron.OpenDialogReturnValue>();
+ 
+ 	constructor(
+ 		@ILogService private readonly logService: ILogService,
+ 		@IProductService private readonly productService: IProductService
+ 	) {
++		if (hpsIsMasProcess(process)) {
++			const file = join(electron.app.getPath('userData'), 'hpsFolderAccess.json');
++			this.hpsMasFolderAccess = new HpsMasFolderAccess({
++				read: () => existsSync(file) ? readFileSync(file, 'utf8') : undefined,
++				write: contents => writeFileSync(file, contents, { mode: 0o600 }),
++				start: bookmark => { electron.app.startAccessingSecurityScopedResource(bookmark); },
++				warn: message => this.logService.warn(message)
++			});
++			this.hpsMasFolderAccess.restore();
++		}
+ 	}
+ 
+ 	pickFileFolder(options: INativeOpenDialogOptions, window?: electron.BrowserWindow): Promise<string[] | undefined> {
+@@ -227,6 +242,9 @@ export class DialogMainService implements IDialogMainService {
+ 		try {
+ 			return await this.getWindowDialogQueue<electron.OpenDialogReturnValue>(window).queue(async () => {
+ 				let result: electron.OpenDialogReturnValue;
++				if (this.hpsMasFolderAccess) {
++					options = { ...options, securityScopedBookmarks: true };
++				}
+ 				if (window) {
+ 					result = await electron.dialog.showOpenDialog(window, options);
+ 				} else {
+@@ -234,6 +252,7 @@ export class DialogMainService implements IDialogMainService {
+ 				}
+ 
+ 				result.filePaths = this.normalizePaths(result.filePaths);
++				this.hpsMasFolderAccess?.remember(result.filePaths, result.bookmarks);
+ 
+ 				return result;
+ 			});
+diff --git a/src/vs/platform/dialogs/electron-main/hpsMasFolderAccess.ts b/src/vs/platform/dialogs/electron-main/hpsMasFolderAccess.ts
+new file mode 100644
+index 0000000..4c3b121
+--- /dev/null
++++ b/src/vs/platform/dialogs/electron-main/hpsMasFolderAccess.ts
+@@ -0,0 +1,72 @@
++/*---------------------------------------------------------------------------------------------
++ *  HypeProof Studio. Canonical source: hypeproof-studio scripts/patches/core/.
++ *  Added to VS Code by scripts/patches/core/hps-mas-sandbox.patch. Keep it import-free so the
++ *  Studio repo can test it with plain Node.
++ *--------------------------------------------------------------------------------------------*/
++
++// Mac App Store build (App Sandbox). A folder the learner picks in the open panel is readable
++// only until the app quits. The panel can also return a security-scoped bookmark; starting access
++// with it in the main process at the next launch makes the folder readable again for the main
++// process and its already running and later child processes, the extension host included
++// (measured on macOS 15 with Electron 39.8.7, 2026-12-13).
++//
++// Not covered: a folder opened by drag and drop or from Finder (Electron gives no bookmark), and
++// a file saved outside an opened folder (Electron would create an empty file to bookmark it).
++
++/** Each started bookmark holds a kernel resource until quit, so the list is bounded. */
++export const HPS_MAS_MAX_FOLDERS = 64;
++
++export interface IHpsMasFolderAccessHost {
++	/** The stored list, or undefined when there is none. */
++	read(): string | undefined;
++	write(contents: string): void;
++	/** Electron's `app.startAccessingSecurityScopedResource`; throws when a bookmark is not usable. */
++	start(bookmark: string): void;
++	warn(message: string): void;
++}
++
++interface IHpsMasFolder {
++	readonly path: string;
++	readonly bookmark: string;
++}
++
++export class HpsMasFolderAccess {
++
++	constructor(private readonly host: IHpsMasFolderAccessHost) { }
++
++	/** Call once at launch, before a window reads its folder. */
++	restore(): void {
++		for (const folder of this.load()) {
++			try {
++				this.host.start(folder.bookmark);
++			} catch (error) {
++				// Kept in the list: an external drive that is not connected today can come back.
++				this.host.warn(`[hpsMas] no access to ${folder.path}: ${error}`);
++			}
++		}
++	}
++
++	/** Keeps what the open panel returned, newest first. */
++	remember(paths: readonly string[], bookmarks: readonly string[] | undefined): void {
++		const picked = paths.flatMap((path, index) => bookmarks?.[index] ? [{ path, bookmark: bookmarks[index] }] : []);
++		if (!picked.length) {
++			return;
++		}
++		const known = this.load().filter(folder => !picked.some(({ path }) => path === folder.path));
++		try {
++			this.host.write(JSON.stringify([...picked, ...known].slice(0, HPS_MAS_MAX_FOLDERS)));
++		} catch (error) {
++			this.host.warn(`[hpsMas] the picked folder will not be readable after a relaunch: ${error}`);
++		}
++	}
++
++	private load(): IHpsMasFolder[] {
++		try {
++			const stored = JSON.parse(this.host.read() ?? '[]');
++			return Array.isArray(stored) ? stored.filter(folder => typeof folder?.path === 'string' && typeof folder?.bookmark === 'string') : [];
++		} catch (error) {
++			this.host.warn(`[hpsMas] the folder list is not readable: ${error}`);
++			return [];
++		}
++	}
++}
+diff --git a/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts b/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
+index 8e42657..7b7b51d 100644
+--- a/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
++++ b/src/vs/platform/extensionManagement/common/allowedExtensionsService.ts
+@@ -7,6 +7,7 @@ import { Disposable } from '../../../base/common/lifecycle.js';
+ import * as nls from '../../../nls.js';
+ import { IGalleryExtension, AllowedExtensionsConfigKey, IAllowedExtensionsService, AllowedExtensionsConfigValueType } from './extensionManagement.js';
+ import { ExtensionType, IExtension, TargetPlatform } from '../../extensions/common/extensions.js';
++import { hpsIsMasProduct } from '../../product/common/hpsMas.js';
+ import { IProductService } from '../../product/common/productService.js';
+ import { createCommandUri, IMarkdownString, MarkdownString } from '../../../base/common/htmlContent.js';
+ import { IConfigurationService } from '../../configuration/common/configuration.js';
+@@ -38,7 +39,7 @@ export class AllowedExtensionsService extends Disposable implements IAllowedExte
+ 	readonly onDidChangeAllowedExtensionsConfigValue = this._onDidChangeAllowedExtensions.event;
+ 
+ 	constructor(
+-		@IProductService productService: IProductService,
++		@IProductService private readonly productService: IProductService,
+ 		@IConfigurationService protected readonly configurationService: IConfigurationService
+ 	) {
+ 		super();
+@@ -65,6 +66,11 @@ export class AllowedExtensionsService extends Disposable implements IAllowedExte
+ 	}
+ 
+ 	isAllowed(extension: IGalleryExtension | IExtension | { id: string; publisherDisplayName: string | undefined; version?: string; prerelease?: boolean; targetPlatform?: TargetPlatform }): true | IMarkdownString {
++		if (hpsIsMasProduct(this.productService)) {
++			// Mac App Store build: the app does not add code after review. Built-in extensions are not asked.
++			return new MarkdownString(nls.localize('hps mas extension not allowed', "the Mac App Store edition runs only the extensions that come with it"));
++		}
++
+ 		if (!this._allowedExtensionsConfigValue) {
+ 			return true;
+ 		}
+diff --git a/src/vs/platform/product/common/hpsMas.ts b/src/vs/platform/product/common/hpsMas.ts
+new file mode 100644
+index 0000000..480d8b2
+--- /dev/null
++++ b/src/vs/platform/product/common/hpsMas.ts
+@@ -0,0 +1,18 @@
++/*---------------------------------------------------------------------------------------------
++ *  HypeProof Studio. Canonical source: hypeproof-studio scripts/patches/core/.
++ *  Added to VS Code by scripts/patches/core/hps-mas-sandbox.patch. Keep it import-free so the
++ *  Studio repo can test it with plain Node.
++ *--------------------------------------------------------------------------------------------*/
++
++/**
++ * True in the Mac App Store edition. product.json carries `"hpsDistribution": "mas"` only there
++ * (REQ-STUDIO-MAS-DISTRIBUTION), and the renderer can read it, unlike `process.mas`.
++ */
++export function hpsIsMasProduct(product: object): boolean {
++	return (product as { hpsDistribution?: unknown }).hpsDistribution === 'mas';
++}
++
++/** True under Electron's mas runtime, for code in the Node processes. */
++export function hpsIsMasProcess(process: object): boolean {
++	return (process as { mas?: unknown }).mas === true;
++}
+diff --git a/src/vs/platform/shell/node/shellEnv.ts b/src/vs/platform/shell/node/shellEnv.ts
+index 8f4fbf6..05a61b6 100644
+--- a/src/vs/platform/shell/node/shellEnv.ts
++++ b/src/vs/platform/shell/node/shellEnv.ts
+@@ -14,6 +14,7 @@ import { generateUuid } from '../../../base/common/uuid.js';
+ import { getSystemShell } from '../../../base/node/shell.js';
+ import { NativeParsedArgs } from '../../environment/common/argv.js';
+ import { isLaunchedFromCli } from '../../environment/node/argvHelper.js';
++import { hpsIsMasProcess } from '../../product/common/hpsMas.js';
+ import { ILogService } from '../../log/common/log.js';
+ import { Promises } from '../../../base/common/async.js';
+ import { IConfigurationService } from '../../configuration/common/configuration.js';
+@@ -45,6 +46,14 @@ export async function getResolvedShellEnv(configurationService: IConfigurationSe
+ 		return {};
+ 	}
+ 
++	// Skip in the Mac App Store build: the login shell would start this app as Node to print its
++	// environment, which App Sandbox stops, and every launch showed the failure to the learner.
++	else if (hpsIsMasProcess(process)) {
++		logService.trace('resolveShellEnv(): skipped (Mac App Store build)');
++
++		return {};
++	}
++
+ 	// Skip if running from CLI already
+ 	else if (isLaunchedFromCli(env) && !args['force-user-env']) {
+ 		logService.trace('resolveShellEnv(): skipped (VSCODE_CLI is set)');
+diff --git a/src/vs/platform/terminal/node/terminalProfiles.ts b/src/vs/platform/terminal/node/terminalProfiles.ts
+index e319855..cb87360 100644
+--- a/src/vs/platform/terminal/node/terminalProfiles.ts
++++ b/src/vs/platform/terminal/node/terminalProfiles.ts
+@@ -8,6 +8,7 @@ import * as cp from 'child_process';
+ import { Codicon } from '../../../base/common/codicons.js';
+ import { basename, delimiter, normalize, dirname, resolve } from '../../../base/common/path.js';
+ import { isLinux, isWindows } from '../../../base/common/platform.js';
++import { hpsIsMasProcess } from '../../product/common/hpsMas.js';
+ import { findExecutable } from '../../../base/node/processes.js';
+ import { hasKey, isObject, isString } from '../../../base/common/types.js';
+ import { URI } from '../../../base/common/uri.js';
+@@ -41,6 +42,9 @@ export function detectAvailableProfiles(
+ 		existsFile: pfs.SymlinkSupport.existsFile,
+ 		readFile: fs.promises.readFile
+ 	};
++	if (hpsIsMasProcess(process)) {
++		return Promise.resolve([]); // Mac App Store build: no terminal, and App Sandbox refuses /etc/shells
++	}
+ 	if (isWindows) {
+ 		return detectAvailableWindowsProfiles(
+ 			includeDetectedProfiles,
+diff --git a/src/vs/workbench/browser/parts/titlebar/menubarControl.ts b/src/vs/workbench/browser/parts/titlebar/menubarControl.ts
+index 2c1d45e..83e4da9 100644
+--- a/src/vs/workbench/browser/parts/titlebar/menubarControl.ts
++++ b/src/vs/workbench/browser/parts/titlebar/menubarControl.ts
+@@ -7,7 +7,9 @@ import './media/menubarControl.css';
+ import { localize, localize2 } from '../../../../nls.js';
+ import { IMenuService, MenuId, IMenu, SubmenuItemAction, registerAction2, Action2, MenuItemAction, MenuRegistry } from '../../../../platform/actions/common/actions.js';
+ import { MenuBarVisibility, IWindowOpenable, getMenuBarVisibility, MenuSettings, hasNativeMenu } from '../../../../platform/window/common/window.js';
+-import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
++import { ContextKeyExpr, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
++import { hpsIsMasProduct } from '../../../../platform/product/common/hpsMas.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IAction, Action, SubmenuAction, Separator, IActionRunner, ActionRunner, WorkbenchActionExecutedEvent, WorkbenchActionExecutedClassification, toAction } from '../../../../base/common/actions.js';
+ import { addDisposableListener, Dimension, EventType } from '../../../../base/browser/dom.js';
+ import { IKeybindingService } from '../../../../platform/keybinding/common/keybinding.js';
+@@ -102,6 +104,7 @@ MenuRegistry.appendMenuItem(MenuId.MenubarMainMenu, {
+ 		original: 'Terminal',
+ 		mnemonicTitle: localize({ key: 'mTerminal', comment: ['&& denotes a mnemonic'] }, "&&Terminal")
+ 	},
++	...(hpsIsMasProduct(product) ? { when: ContextKeyExpr.false() } : undefined),
+ 	order: 7
+ });
+ 
+diff --git a/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts b/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
+index 69bec71..0ceb4b5 100644
+--- a/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
++++ b/src/vs/workbench/contrib/extensions/browser/extensions.contribution.ts
+@@ -36,6 +36,7 @@ import { InstantiationType, registerSingleton } from '../../../../platform/insta
+ import { IInstantiationService, ServicesAccessor } from '../../../../platform/instantiation/common/instantiation.js';
+ import * as jsonContributionRegistry from '../../../../platform/jsonschemas/common/jsonContributionRegistry.js';
+ import { INotificationService, Severity } from '../../../../platform/notification/common/notification.js';
++import { hpsIsMasProduct } from '../../../../platform/product/common/hpsMas.js';
+ import product from '../../../../platform/product/common/product.js';
+ import { IProductService } from '../../../../platform/product/common/productService.js';
+ import { ProgressLocation } from '../../../../platform/progress/common/progress.js';
+@@ -562,7 +563,7 @@ class ExtensionsContributions extends Disposable implements IWorkbenchContributi
+ 	) {
+ 		super();
+ 		const hasLocalServerContext = CONTEXT_HAS_LOCAL_SERVER.bindTo(contextKeyService);
+-		if (this.extensionManagementServerService.localExtensionManagementServer) {
++		if (this.extensionManagementServerService.localExtensionManagementServer && !hpsIsMasProduct(product)) {
+ 			hasLocalServerContext.set(true);
+ 		}
+ 
+diff --git a/src/vs/workbench/contrib/externalTerminal/browser/externalTerminal.contribution.ts b/src/vs/workbench/contrib/externalTerminal/browser/externalTerminal.contribution.ts
+index da0388a..f2666d2 100644
+--- a/src/vs/workbench/contrib/externalTerminal/browser/externalTerminal.contribution.ts
++++ b/src/vs/workbench/contrib/externalTerminal/browser/externalTerminal.contribution.ts
+@@ -5,6 +5,8 @@
+ 
+ import * as nls from '../../../../nls.js';
+ import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
++import { hpsIsMasProduct } from '../../../../platform/product/common/hpsMas.js';
++import product from '../../../../platform/product/common/product.js';
+ import { URI } from '../../../../base/common/uri.js';
+ import { MenuId, MenuRegistry, IMenuItem } from '../../../../platform/actions/common/actions.js';
+ import { ITerminalGroupService, ITerminalService as IIntegratedTerminalService } from '../../terminal/browser/terminal.js';
+@@ -133,8 +135,10 @@ export class ExternalTerminalContribution extends Disposable implements IWorkben
+ 		};
+ 
+ 
+-		MenuRegistry.appendMenuItem(MenuId.ExplorerContext, this._openInTerminalMenuItem);
+-		MenuRegistry.appendMenuItem(MenuId.ExplorerContext, this._openInIntegratedTerminalMenuItem);
++		if (!hpsIsMasProduct(product)) {
++			MenuRegistry.appendMenuItem(MenuId.ExplorerContext, this._openInTerminalMenuItem);
++			MenuRegistry.appendMenuItem(MenuId.ExplorerContext, this._openInIntegratedTerminalMenuItem);
++		}
+ 
+ 		this._register(this._configurationService.onDidChangeConfiguration(e => {
+ 			if (e.affectsConfiguration('terminal.explorerKind') || e.affectsConfiguration('terminal.external')) {
+diff --git a/src/vs/workbench/contrib/externalTerminal/electron-browser/externalTerminal.contribution.ts b/src/vs/workbench/contrib/externalTerminal/electron-browser/externalTerminal.contribution.ts
+index 6ce634b..ed682e7 100644
+--- a/src/vs/workbench/contrib/externalTerminal/electron-browser/externalTerminal.contribution.ts
++++ b/src/vs/workbench/contrib/externalTerminal/electron-browser/externalTerminal.contribution.ts
+@@ -16,6 +16,8 @@ import { Registry } from '../../../../platform/registry/common/platform.js';
+ import { IWorkbenchContribution, IWorkbenchContributionsRegistry, Extensions as WorkbenchExtensions } from '../../../common/contributions.js';
+ import { IExternalTerminalService } from '../../../../platform/externalTerminal/electron-browser/externalTerminalService.js';
+ import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
++import { hpsIsMasProduct } from '../../../../platform/product/common/hpsMas.js';
++import product from '../../../../platform/product/common/product.js';
+ import { TerminalContextKeys } from '../../terminal/common/terminalContextKey.js';
+ import { IRemoteAuthorityResolverService } from '../../../../platform/remote/common/remoteAuthorityResolver.js';
+ import { LifecyclePhase } from '../../../services/lifecycle/common/lifecycle.js';
+@@ -30,7 +32,7 @@ const OPEN_NATIVE_CONSOLE_COMMAND_ID = 'workbench.action.terminal.openNativeCons
+ KeybindingsRegistry.registerCommandAndKeybindingRule({
+ 	id: OPEN_NATIVE_CONSOLE_COMMAND_ID,
+ 	primary: KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyC,
+-	when: ContextKeyExpr.and(TerminalContextKeys.notFocus, IsSessionsWindowContext.negate()),
++	when: hpsIsMasProduct(product) ? ContextKeyExpr.false() : ContextKeyExpr.and(TerminalContextKeys.notFocus, IsSessionsWindowContext.negate()),
+ 	weight: KeybindingWeight.WorkbenchContrib,
+ 	handler: async (accessor) => {
+ 		const historyService = accessor.get(IHistoryService);
+@@ -105,7 +107,8 @@ MenuRegistry.appendMenuItem(MenuId.CommandPalette, {
+ 	command: {
+ 		id: OPEN_NATIVE_CONSOLE_COMMAND_ID,
+ 		title: nls.localize2('globalConsoleAction', "Open New External Terminal")
+-	}
++	},
++	...(hpsIsMasProduct(product) ? { when: ContextKeyExpr.false() } : {}),
+ });
+ 
+ export class ExternalTerminalContribution implements IWorkbenchContribution {
+diff --git a/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts b/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
+index 37805f8..6f905bb 100644
+--- a/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
++++ b/src/vs/workbench/contrib/terminal/browser/terminal.contribution.ts
+@@ -11,6 +11,9 @@ import * as nls from '../../../../nls.js';
+ import { Extensions as DragAndDropExtensions, IDragAndDropContributionRegistry, IDraggedResourceEditorInput } from '../../../../platform/dnd/browser/dnd.js';
+ import { SyncDescriptor } from '../../../../platform/instantiation/common/descriptors.js';
+ import { InstantiationType, registerSingleton } from '../../../../platform/instantiation/common/extensions.js';
++import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
++import { hpsIsMasProduct } from '../../../../platform/product/common/hpsMas.js';
++import product from '../../../../platform/product/common/product.js';
+ import { Registry } from '../../../../platform/registry/common/platform.js';
+ import { ITerminalLogService } from '../../../../platform/terminal/common/terminal.js';
+ import { TerminalLogService } from '../../../../platform/terminal/common/terminalLogService.js';
+@@ -123,6 +126,7 @@ Registry.as<IViewsRegistry>(ViewContainerExtensions.ViewsRegistry).registerViews
+ 	containerIcon: terminalViewIcon,
+ 	canToggleVisibility: true,
+ 	canMoveView: true,
++	...(hpsIsMasProduct(product) ? { when: ContextKeyExpr.false() } : undefined),
+ 	ctorDescriptor: new SyncDescriptor(TerminalViewPane),
+ 	windowVisibility: WindowVisibility.Both,
+ 	openCommandActionDescriptor: {
+diff --git a/src/vs/workbench/contrib/terminal/browser/terminalService.ts b/src/vs/workbench/contrib/terminal/browser/terminalService.ts
+index 5eaceee..7d97068 100644
+--- a/src/vs/workbench/contrib/terminal/browser/terminalService.ts
++++ b/src/vs/workbench/contrib/terminal/browser/terminalService.ts
+@@ -17,6 +17,8 @@ import * as nls from '../../../../nls.js';
+ import { ICommandService } from '../../../../platform/commands/common/commands.js';
+ import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
+ import { IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
++import { hpsIsMasProduct } from '../../../../platform/product/common/hpsMas.js';
++import product from '../../../../platform/product/common/product.js';
+ import { IDialogService } from '../../../../platform/dialogs/common/dialogs.js';
+ import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
+ import { INotificationService } from '../../../../platform/notification/common/notification.js';
+@@ -218,7 +220,7 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 		this._handleInstanceContextKeys();
+ 		this._terminalShellTypeContextKey = TerminalContextKeys.shellType.bindTo(this._contextKeyService);
+ 		this._processSupportContextKey = TerminalContextKeys.processSupported.bindTo(this._contextKeyService);
+-		this._processSupportContextKey.set(!isWeb || this._remoteAgentService.getConnection() !== null);
++		this._processSupportContextKey.set(!hpsIsMasProduct(product) && (!isWeb || this._remoteAgentService.getConnection() !== null));
+ 		this._terminalHasBeenCreated = TerminalContextKeys.terminalHasBeenCreated.bindTo(this._contextKeyService);
+ 		this._terminalCountContextKey = TerminalContextKeys.count.bindTo(this._contextKeyService);
+ 
+@@ -909,7 +911,8 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 	}
+ 
+ 	registerProcessSupport(isSupported: boolean): void {
+-		if (!isSupported) {
++		// The extension host reports true at every start. That must not turn the terminal on in the MAS build.
++		if (!isSupported || hpsIsMasProduct(product)) {
+ 			return;
+ 		}
+ 		this._processSupportContextKey.set(isSupported);
+@@ -971,6 +974,9 @@ export class TerminalService extends Disposable implements ITerminalService {
+ 	}
+ 
+ 	async createTerminal(options?: ICreateTerminalOptions): Promise<ITerminalInstance> {
++		if (hpsIsMasProduct(product)) {
++			throw new Error('The Mac App Store edition has no terminal');
++		}
+ 		// Await the initialization of available profiles as long as this is not a pty terminal or a
+ 		// local terminal in a remote workspace as profile won't be used in those cases and these
+ 		// terminals need to be launched before remote connections are established.

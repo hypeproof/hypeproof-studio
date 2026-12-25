@@ -23,7 +23,7 @@ struct TeamRelationScreen:View, Equatable {
         VStack(alignment:.leading,spacing:6){
             Text(event.action=="link" ? "관련 요청으로 연결됨":"연결 해제됨").font(.headline)
             if let reason=event.reason{Text(reason).textSelection(.enabled)}else{Text("이 변경의 사유는 더 이상 제공되지 않아요.")}
-            Text(Date(timeIntervalSince1970:event.created_at/1000).formatted()).font(.caption)
+            Text(StudioDateFormatter.string(from: Date(timeIntervalSince1970: event.created_at / 1000))).font(.caption)
         }
     }
     var body:some View{

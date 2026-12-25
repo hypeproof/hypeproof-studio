@@ -3,6 +3,13 @@ import Foundation
 import FoundationNetworking
 #endif
 
+/// UIKit reports an iOS version even when the iPad app runs on a Mac.
+public enum FeedbackRuntime {
+    public static func description(isiOSAppOnMac: Bool, systemVersion: String) -> String {
+        isiOSAppOnMac ? "Mac에서 실행 중" : "iOS " + systemVersion
+    }
+}
+
 /// A single device-local draft. A server receipt is not a GitHub issue receipt.
 public struct ProductFeedback: Codable, Equatable, Sendable {
     public enum Phase: String, Codable, Sendable { case draft, uncertain, received }

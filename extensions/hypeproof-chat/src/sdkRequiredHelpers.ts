@@ -13,6 +13,7 @@
 // who installed from the website sees.
 
 import type { ResolvedProfile } from "./protocol";
+import { masDistribution } from "./distribution.ts";
 
 /** Where a non-member gets the installer that also seeds the SDK binary (Lab `/studio/install`). */
 export const SDK_INSTALL_PAGE = "hypeproof-ai.xyz/studio/install";
@@ -28,10 +29,20 @@ export const SDK_MISSING_NOTICE =
   "대화와 작업은 그대로 남아 있어요.";
 
 /**
+ * REQ-STUDIO-MAS-FREE-START — the store build's sentence for the same refusal. It has no SDK to
+ * install, and App Store Guideline 2.4.5 allows no installer from elsewhere, so it names no page.
+ */
+export const MAS_SEAT_REFUSED_NOTICE =
+  "지금은 이 앱에서 AI 답변을 받을 수 없어요. App Store에서 새 버전이 있는지 확인한 뒤 다시 열어 주세요. " +
+  "대화와 작업은 그대로 남아 있어요.";
+
+/**
  * The seat runs only on the Agent SDK route: the Service refuses the proxy route for
  * native-trial grants (`activity_kind: "trial"`), and a bought pass is such a grant.
+ * Never in the Mac App Store build: it has no SDK, and its free seat runs on the proxy route.
  */
 export function profileRequiresSdk(profile: Pick<ResolvedProfile, "activity_kind" | "pass"> | null | undefined): boolean {
+  if (masDistribution()) return false;
   return !!profile && (profile.activity_kind === "trial" || !!profile.pass);
 }
 
@@ -45,13 +56,26 @@ export function isSoloSeat(profile: Pick<ResolvedProfile, "activity_kind" | "pas
  * `retry: false` tells the panel not to offer "다시 보내기" (protocol `streamError.retry`).
  */
 export class SdkRequiredError extends Error {
-  readonly retry = false as const;
+  /** false unless the notice is about a failed download of this very turn, where resending can help. */
+  readonly retry: boolean;
   requestId?: string;
-  constructor(message: string = SDK_MISSING_NOTICE, requestId?: string) {
+  constructor(message: string = SDK_MISSING_NOTICE, requestId?: string, retry = false) {
     super(message);
     this.name = "SdkRequiredError";
     this.requestId = requestId;
+    this.retry = retry;
   }
+}
+
+/**
+ * The on-demand download the user accepted failed. `verify` is a checksum mismatch; every other stage is
+ * a download that did not come through. One sentence of cause, the resend, and the install page last.
+ */
+export function sdkSeedFailureNotice(stage: string): string {
+  const cause = stage === "verify"
+    ? "내려받은 파일이 확인값과 달라 설치하지 않았어요. 다시 보내 주세요."
+    : "AI 실행 도구를 내려받지 못했어요. 인터넷 연결을 확인하고 다시 보내 주세요.";
+  return `${cause} 계속 안 되면 직접 설치할 수 있어요: ${SDK_INSTALL_PAGE}`;
 }
 
 /** Existing classroom copy, kept verbatim (negative control for this change). */
@@ -100,6 +124,7 @@ export function trialRequiresSdkMessage(status: number, bodyText: string): strin
     return null;
   }
   if (parsed?.error?.code !== "trial_requires_sdk") return null;
+  if (masDistribution()) return MAS_SEAT_REFUSED_NOTICE;
   const serverMsg = typeof parsed.error.message === "string" ? parsed.error.message.trim() : "";
   return serverMsg ? `${serverMsg} ${SDK_MISSING_NOTICE}` : SDK_MISSING_NOTICE;
 }

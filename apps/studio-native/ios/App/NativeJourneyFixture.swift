@@ -6,18 +6,41 @@ import UserNotifications
 /// Simulator journeys replace external transports, never the app's account,
 /// outbox, persistence or voice state machines. This file has no Release code.
 @MainActor enum NativeJourneyFixture {
+    nonisolated static var inlineQuestions: Bool { enabled && JourneyConfiguration.scenario == "inline-question" }
+    static var questionTrace: [String: Any] { JourneyTransport.store.questionTrace() }
+    static func questionEvent(_ event: String) { JourneyTransport.store.questionEvent(event) }
     static var feedbackRequests = 0
+    static var feedbackLastRequest: URLRequest?
+    /// Evidence from the request delivered to the feedback transport, before a synthetic response.
+    static var feedbackRequestTrace: String {
+        guard let request = feedbackLastRequest,
+              let data = request.httpBody,
+              let body = try? JSONSerialization.jsonObject(with: data),
+              let trace = try? JSONSerialization.data(withJSONObject: [
+                "method": request.httpMethod ?? "", "url": request.url?.absoluteString ?? "", "body": body
+              ]) else { return "{}" }
+        return String(decoding: trace, as: UTF8.self)
+    }
     nonisolated static var enabled: Bool { JourneyConfiguration.enabled }
+    nonisolated static var dictationFailure: Bool {
+        enabled && JourneyConfiguration.scenario == "dictation-failure"
+    }
     nonisolated static var namespace: String { JourneyConfiguration.namespace }
+    /// Synthetic class input enters the same view initializer as a host-supplied class.
+    static var classQuestions: [String]? {
+        guard enabled, let input = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_CLASS_QUESTIONS"] else { return nil }
+        return try? JSONDecoder().decode([String].self, from: Data(input.utf8))
+    }
     nonisolated static var approvalPushEnabled: Bool {
         JourneyConfiguration.enabled && JourneyConfiguration.scenario == "approval-push-test"
     }
     static var trace: String {
         let value = JourneyTransport.store.trace()
         guard !emptyStopBoundary.isEmpty || !requestedPlaybackVoice.isEmpty || !retryStages.isEmpty || !signInTiming.isEmpty
-                || !draftSend.isEmpty || !focusTiming.isEmpty,
+                || !draftSend.isEmpty || !focusTiming.isEmpty || !priorRequestSameTurn.isEmpty,
               var fields = (try? JSONSerialization.jsonObject(with: Data(value.utf8))) as? [String: Any] else { return value }
         if !emptyStopBoundary.isEmpty { fields["empty_stop_boundary"] = emptyStopBoundary }
+        if !priorRequestSameTurn.isEmpty { fields["prior_request_same_turn"] = priorRequestSameTurn }
         if !retryStages.isEmpty { fields["retry_stages"] = retryStages }
         if !signInTiming.isEmpty { fields["sign_in_timing"] = signInTiming.fields }
         if !draftSend.isEmpty { fields["draft_send"] = draftSend.fields }
@@ -84,6 +107,8 @@ import UserNotifications
     static var queuedVoice: Bool { enabled && JourneyConfiguration.scenario == "queued-voice" }
     static var realPlayback: Bool { enabled && JourneyConfiguration.scenario == "voice-playback-real" }
     static var heldPlayback: Bool { enabled && JourneyConfiguration.scenario == "voice-playback-held" }
+    /// Journeys that may deliver a late final from the earlier recognition request.
+    static var staleFinalEvents: Bool { heldPlayback || (enabled && JourneyConfiguration.scenario == "voice-answer") }
     /// Real-synthesis path whose voice list returns only after the playback deadline (#4432).
     nonisolated static var slowVoiceInventory: Bool { enabled && JourneyConfiguration.scenario == "voice-inventory-slow" }
     static var periodicVoice: Bool { enabled && JourneyConfiguration.scenario == "voice-periodic-poll" }
@@ -114,24 +139,31 @@ import UserNotifications
         if pendingPush { JourneyTransport.store.observePendingPush(busy: busy) }
     }
     static var longHistory: Bool { enabled && JourneyConfiguration.scenario == "long-history" }
+    static var pendingAnswer: Bool { enabled && JourneyConfiguration.scenario == "pending-answer" }
     static var accessDenied: Bool { enabled && JourneyConfiguration.scenario == "access-denied" }
     static var retryHistory: Bool { enabled && JourneyConfiguration.scenario == "retry-once" && ProcessInfo.processInfo.arguments.contains("--hold-retry-history") }
     static var guestHistory: Bool { enabled && JourneyConfiguration.scenario == "draft-collision" && ProcessInfo.processInfo.arguments.contains("--hold-guest-history") }
     static var logoutSync: Bool { enabled && JourneyConfiguration.scenario == "logout-sync" }
+    /// The copy journey orders each synchronization start with the requests, so a read is attributed to the sync that sent it.
+    static var copyReply: Bool { enabled && JourneyConfiguration.scenario == "copy-reply" }
     static var syncRecovery: Bool { enabled && ["desktop-list-held", "history-timeout", "history-cancelled"].contains(JourneyConfiguration.scenario) }
+    /// For each delivery of earlier-request callbacks: whether that request belonged to the current turn.
+    private(set) static var priorRequestSameTurn: [Bool] = []
+    static func recordPriorRequestTurn(same: Bool) { if staleFinalEvents { priorRequestSameTurn.append(same) } }
     private(set) static var emptyStopBoundary: [String: Any] = [:]
     static func recordEmptyStopBoundary(active: Bool, phase: String) {
         guard enabled, JourneyConfiguration.scenario == "voice-empty-results" else { return }
         emptyStopBoundary = ["active": active, "phase": phase]
     }
     static func advanceHistory() { if longHistory { JourneyTransport.store.advanceHistory() } }
-    static func holdNextHistory() { if logoutSync || accessDenied || retryHistory || guestHistory { JourneyTransport.store.armHistory() } }
-    static func releaseHistory() { if logoutSync || retryHistory || guestHistory { JourneyTransport.store.releaseHistory() } }
+    static func holdNextHistory() { if logoutSync || accessDenied || retryHistory || guestHistory || pendingAnswer { JourneyTransport.store.armHistory() } }
+    static func releaseHistory() { if logoutSync || retryHistory || guestHistory || pendingAnswer { JourneyTransport.store.releaseHistory() } }
+    static func releaseResponse() { if pendingAnswer { JourneyTransport.store.releasePendingAnswer() } }
     static func failedDraftRestoreAttempt(eligible: Bool) { if accessDenied { JourneyTransport.store.failedDraftRestoreAttempt(eligible: eligible) } }
     static func failedDraftHistoryApplied() { if accessDenied { JourneyTransport.store.failedDraftHistoryApplied() } }
     static func failedDraftRestored() { if accessDenied { JourneyTransport.store.failedDraftRestored() } }
     static func synchronizationStarted(automatic: Bool) {
-        if periodicVoice || queuedVoice || accessDenied || retryHistory || guestHistory {
+        if periodicVoice || queuedVoice || accessDenied || retryHistory || guestHistory || copyReply {
             JourneyTransport.store.synchronizationStarted(automatic: automatic)
         }
     }
@@ -282,7 +314,7 @@ private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["first-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test"].contains(scenario)
+        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
@@ -317,7 +349,7 @@ private final class JourneyTransport: URLProtocol, @unchecked Sendable {
             if try holdDesktopListIfNeeded() { return }
             if try Self.store.beginHeldResponse(request) {
                 heldResponse = true
-                waitForResponse(deadline: ProcessInfo.processInfo.systemUptime + 20)
+                waitForResponse(deadline: ProcessInfo.processInfo.systemUptime + (JourneyConfiguration.scenario == "pending-answer" ? 90 : 20))
                 return
             }
             if JourneyConfiguration.scenario == "response-stop", request.url?.path.hasSuffix("/cancel") == true {
@@ -333,8 +365,9 @@ private final class JourneyTransport: URLProtocol, @unchecked Sendable {
         // A 60s fixture clock expired on hosted runners (10-14s per AX query)
         // and let logout proceed (#4432). Hold until the explicit release; the
         // app's DEBUG-only 90s read budget, stopLoading or app teardown still
-        // end it. All other scenarios keep the 20s fixture clock.
-        let fixtureBudget: TimeInterval = JourneyConfiguration.scenario == "logout-sync" ? .infinity : 20
+        // end it. The progress journey also needs deliberate UI release (90s);
+        // all other scenarios keep the 20s fixture clock.
+        let fixtureBudget: TimeInterval = JourneyConfiguration.scenario == "logout-sync" ? .infinity : (JourneyConfiguration.scenario == "pending-answer" ? 90 : 20)
         waitForSpeech(deadline: ProcessInfo.processInfo.systemUptime + fixtureBudget)
     }
     private func holdDesktopListIfNeeded() throws -> Bool {
@@ -378,7 +411,7 @@ private final class JourneyTransport: URLProtocol, @unchecked Sendable {
     private func waitForSpeech(deadline: TimeInterval) {
         stopLock.lock(); let cancelled = stopped; stopLock.unlock()
         guard !cancelled else { Self.store.cancelHistory(historyID); return }
-        if Self.store.historyMayFinish() { complete(historyOutcome: ["logout-sync", "access-denied", "draft-collision"].contains(JourneyConfiguration.scenario) ? .explicitRelease : .speech); return }
+        if Self.store.historyMayFinish() { complete(historyOutcome: ["logout-sync", "access-denied", "draft-collision", "pending-answer"].contains(JourneyConfiguration.scenario) ? .explicitRelease : .speech); return }
         if ProcessInfo.processInfo.systemUptime >= deadline {
             complete(historyOutcome: .timeout); return
         }
@@ -450,6 +483,10 @@ private struct JourneySnapshot: Codable {
     var speechEndedDuringHistory = 0
     var approvalDecisionID: String?
     var approvalDecisionChoice: String?
+    var questionReads: Int?
+    var questionNumber: Int?
+    var questionAnswered: [String]?
+    var questionSentActions: [String]?
 }
 private final class JourneyStore: @unchecked Sendable {
     static let pushDeliveryID = "11111111-1111-4111-8111-111111111111"
@@ -459,11 +496,50 @@ private final class JourneyStore: @unchecked Sendable {
     private let code = String(repeating: "a", count: 64)
     private let requestID = String(repeating: "b", count: 64)
     private var value: JourneySnapshot
+    func questionTrace() -> [String: Any] {
+        lock.lock(); defer { lock.unlock() }
+        return ["sent_actions": value.questionSentActions ?? [], "reads": value.questionReads ?? 0, "accepted_keys": value.questionAnswered ?? []]
+    }
+    func questionEvent(_ event: String) {
+        lock.lock(); defer { save(); lock.unlock() }
+        if event == "arrive" { value.questionNumber = (value.questionNumber ?? 0) + 1 }
+    }
+    /// The first card is answered by one tap on a choice; the second has an action and a skip link.
+    private func questionCard() -> [String: Any]? {
+        guard let number = value.questionNumber, number > 0 else { return nil }
+        let key = "q\(number)"
+        guard !(value.questionAnswered ?? []).contains(key) else { return nil }
+        let tap = number == 1
+        return ["schema": "hps-card/1", "key": key, "kind": "qe:question", "attempt": 1, "prompt": "다음에는 무엇을 해 볼까요?",
+            "select": tap ? "tap" : "pick", "segments": [["kind": "own_words", "text": "작게 시작하고 싶어요"]],
+            "choices": [["id": "small", "label": "작게 해 보기"]],
+            "actions": tap ? [] : [["id": "save", "label": "답변 남기기", "primary": true, "needs_answer": true]],
+            "skip": "이번에는 넘기기"]
+    }
+    private func questionResponse(path: String, method: String, body: [String: Any]) -> (Int, [String: Any])? {
+        guard NativeJourneyFixture.inlineQuestions else { return nil }
+        if path == "/v1/me/cards", method == "GET" {
+            value.questionReads = (value.questionReads ?? 0) + 1
+            return (200, ["card": questionCard() as Any? ?? NSNull()])
+        }
+        if path.hasPrefix("/v1/me/cards/"), method == "POST" {
+            let pieces = path.split(separator: "/"), action = String(pieces.last ?? "")
+            guard pieces.count == 5, body["surface"] as? String == "mobile" else { return (400, ["error": "invalid_request"]) }
+            if action == "shown" { return (200, ["ok": true]) }
+            guard ["answer", "skip"].contains(action), let card = questionCard(), card["key"] as? String == String(pieces[3]) else { return (409, ["error": "already_answered"]) }
+            value.questionSentActions = (value.questionSentActions ?? []) + [action]
+            value.questionAnswered = (value.questionAnswered ?? []) + [String(pieces[3])]
+            return (200, ["ok": true, "thanks": "서버가 저장했어요", "message": "서버가 넘겼어요"])
+        }
+        if path.hasPrefix("/v1/me/push-devices/") { return (200, ["recorded": true, "evidence_kind": "client_observed"]) }
+        return nil
+    }
     private var activeHistoryReads: Set<UUID> = []
     private var activeDesktopLists: Set<UUID> = []
     private var desktopListStarts = 0
     private var desktopListCancellations = 0
     private var speechDelivered = false
+    private var pendingAnswerReleases = 0
     private var historyArmed = false
     private var historyReleased = false
     private var logoutDuringHistory = 0
@@ -471,6 +547,8 @@ private final class JourneyStore: @unchecked Sendable {
     private var historyBarrierCompletions = 0
     private var historyBarrierCancellations = 0
     private var automaticSynchronization = false
+    /// copy-reply only: synchronization starts and requests in the order this store saw them.
+    private var syncRequestLog: [String] = []
     private var failedDraftRestoreAttempts: [Bool] = []
     private var restoredFailedDrafts = 0
     private var failedDraftHistoryApplications = 0
@@ -511,6 +589,7 @@ private final class JourneyStore: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var trace: [String: Any] = ["schema": "hps-native-journey-trace/1", "scenario": JourneyConfiguration.scenario,
             "paths": value.paths, "submitted_ids": value.submittedIDs, "submitted_texts": value.submittedTexts,
+            "edit_reply_pending": JourneyConfiguration.scenario == "edit-message" && value.heldTurn != nil,
             "cancelled_requests": value.cancelledRequests ?? [], "held_response_returns": value.heldResponseReturns ?? 0,
             "accepted_turns": value.accepted.count, "failed_turns": failedTurns.count, "browser_callbacks": value.callbacks,
             "speech_captures": value.speechCaptures,
@@ -526,10 +605,13 @@ private final class JourneyStore: @unchecked Sendable {
             "desktop_list_cancellations": desktopListCancellations,
             "submitted_while_desktop_list_held": value.submittedWhileDesktopListHeld ?? 0,
             "speech_ended_during_history": value.speechEndedDuringHistory,
+            "pending_answer_posts": JourneyConfiguration.scenario == "pending-answer" ? value.submittedIDs.count : 0,
+            "pending_answer_releases": pendingAnswerReleases,
             "history_barrier_timeouts": historyBarrierTimeouts,
             "history_barrier_completions": historyBarrierCompletions,
             "history_barrier_cancellations": historyBarrierCancellations,
             "history_sync_automatic": automaticSynchronization,
+            "sync_request_log": syncRequestLog,
             "periodic_history_holds": periodicHistoryHolds,
             "restored_failed_drafts": restoredFailedDrafts,
             "failed_draft_restore_attempts": failedDraftRestoreAttempts,
@@ -568,7 +650,7 @@ private final class JourneyStore: @unchecked Sendable {
         return true
     }
     func beginHeldResponse(_ request: URLRequest) throws -> Bool {
-        guard JourneyConfiguration.scenario.hasPrefix("response-stop"), request.httpMethod == "POST",
+        guard (JourneyConfiguration.scenario.hasPrefix("response-stop") || JourneyConfiguration.scenario == "pending-answer"), request.httpMethod == "POST",
               request.url?.path == "/v1/me/reflection/turns" else { return false }
         let (status, _) = try respond(request)
         guard status == 202 else { throw URLError(.badServerResponse) }
@@ -589,7 +671,13 @@ private final class JourneyStore: @unchecked Sendable {
     }
     func responseMayFinish() -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return value.responseCancelled == true || (JourneyConfiguration.scenario == "response-stop-denied" && value.stopHistoryRead == true)
+        return (JourneyConfiguration.scenario == "pending-answer" && pendingAnswerReleases == 1) || value.responseCancelled == true || (JourneyConfiguration.scenario == "response-stop-denied" && value.stopHistoryRead == true)
+    }
+    func releasePendingAnswer() {
+        lock.lock(); defer { lock.unlock() }
+        guard JourneyConfiguration.scenario == "pending-answer", value.heldTurn != nil,
+              pendingAnswerReleases == 0 else { return }
+        pendingAnswerReleases = 1
     }
     func originalResponseReturned() -> Bool {
         lock.lock(); defer { lock.unlock() }; return (value.heldResponseReturns ?? 0) > 0
@@ -600,6 +688,14 @@ private final class JourneyStore: @unchecked Sendable {
     }
     func finishHeldResponse() -> (Int, [String: Any]) {
         lock.lock(); defer { save(); lock.unlock() }
+        if JourneyConfiguration.scenario == "pending-answer" {
+            // A timeout must fail, never manufacture the successful release.
+            guard pendingAnswerReleases == 1, let turn = value.heldTurn else {
+                return (599, ["error": "fixture_response_barrier_timeout"])
+            }
+            value.accepted.append(turn); value.heldTurn = nil
+            return (200, reflection(acknowledged: turn.id))
+        }
         if JourneyConfiguration.scenario == "response-stop-denied" { return (403, ["error": "reflection_access_required"]) }
         // Service refuses the late answer because the row is no longer running.
         return (404, ["error": "reflection_unavailable"])
@@ -612,6 +708,7 @@ private final class JourneyStore: @unchecked Sendable {
         // periodic read may arrive first, but must not consume its held request.
         let queuedVoice = JourneyConfiguration.scenario == "queued-voice"
             && !automaticSynchronization && value.historyReads >= 2 && value.delayedHistoryReads == 0
+        let pendingAnswer = JourneyConfiguration.scenario == "pending-answer" && historyArmed
         let logout = JourneyConfiguration.scenario == "logout-sync" && historyArmed
         let failedDraft = JourneyConfiguration.scenario == "access-denied" && historyArmed && automaticSynchronization
         let periodicVoice = JourneyConfiguration.scenario == "voice-periodic-poll"
@@ -623,8 +720,8 @@ private final class JourneyStore: @unchecked Sendable {
         let guestRestore = JourneyConfiguration.scenario == "draft-collision"
             && ProcessInfo.processInfo.arguments.contains("--hold-guest-history")
             && historyArmed && automaticSynchronization
-        guard queuedVoice || logout || periodicVoice || failedDraft || retry || guestRestore else { return false }
-        if logout || failedDraft || retry || guestRestore { historyArmed = false; historyReleased = false }
+        guard queuedVoice || logout || periodicVoice || failedDraft || retry || guestRestore || pendingAnswer else { return false }
+        if logout || failedDraft || retry || guestRestore || pendingAnswer { historyArmed = false; historyReleased = false }
         if periodicVoice { periodicHistoryHolds += 1 }
         activeHistoryReads.insert(id); value.delayedHistoryReads += 1
         return true
@@ -632,7 +729,7 @@ private final class JourneyStore: @unchecked Sendable {
     func historyMayFinish() -> Bool {
         lock.lock(); defer { lock.unlock() }
         if JourneyConfiguration.scenario == "voice-periodic-poll" { return secondSpeechDelivered }
-        return ["logout-sync", "access-denied", "retry-once", "draft-collision"].contains(JourneyConfiguration.scenario) ? historyReleased : speechDelivered
+        return ["logout-sync", "access-denied", "retry-once", "draft-collision", "pending-answer"].contains(JourneyConfiguration.scenario) ? historyReleased : speechDelivered
     }
     func failedDraftRestoreAttempt(eligible: Bool) {
         lock.lock(); defer { lock.unlock() }
@@ -651,6 +748,7 @@ private final class JourneyStore: @unchecked Sendable {
     }
     func synchronizationStarted(automatic: Bool) {
         lock.lock(); defer { lock.unlock() }; automaticSynchronization = automatic
+        if JourneyConfiguration.scenario == "copy-reply" { syncRequestLog.append(automatic ? "SYNC automatic" : "SYNC manual") }
     }
     func finishSecondSpeech() {
         lock.lock(); defer { lock.unlock() }
@@ -737,6 +835,28 @@ private final class JourneyStore: @unchecked Sendable {
         return result
     }
     private func reflection(acknowledged: String? = nil) -> [String: Any] {
+        if NativeJourneyFixture.inlineQuestions {
+            return ["state": ["id": "personal-reflection", "revision": 2, "messages": [
+                ["id": "m1", "role": "user", "content": "첫 번째 말", "created_at": 1000],
+                ["id": "m2", "role": "assistant", "content": "두 번째 말", "created_at": 2000]], "has_earlier": false, "turn": NSNull()],
+                "opening": "무엇이 궁금한가요?", "hint": "", "acknowledged_id": NSNull()]
+        }
+        if JourneyConfiguration.scenario == "edit-message" {
+            // The simulated Service retains old turns; local replacement belongs to the app.
+            var messages: [[String: Any]] = [
+                ["id": "edit-question-1", "role": "user", "content": "질문1", "created_at": 1],
+                ["id": "edit-answer-1", "role": "assistant", "content": "답변1", "created_at": 2],
+                ["id": "edit-question-2", "role": "user", "content": "질문2", "created_at": 3],
+                ["id": "edit-answer-2", "role": "assistant", "content": "답변2", "created_at": 4]
+            ]
+            var turn: Any = NSNull()
+            if let held = value.heldTurn {
+                messages.append(["id": held.id, "role": "user", "content": held.text, "created_at": 5])
+                turn = ["id": held.id, "text": held.text, "status": "running", "created_at": 5, "updated_at": 5]
+            }
+            return ["state": ["id": "personal-reflection", "revision": messages.count, "messages": messages,
+                               "has_earlier": false, "turn": turn], "opening": "질문", "hint": "힌트"]
+        }
         if JourneyConfiguration.scenario == "pending-text-mismatch", let id = value.submittedIDs.first {
             // An unacknowledged send followed by an inconsistent history read.
             // Keep the real decoder/outbox responsible for retaining local words.
@@ -765,7 +885,7 @@ private final class JourneyStore: @unchecked Sendable {
             ]
             let assistantMessage: [String: Any] = [
                 "id": "answer-" + turn.id, "role": "assistant",
-                "content": JourneyConfiguration.scenario == "long-history" ? "Account \(historyAccount) answer \(index + 1). What would you like to try next? This saved reply stays with its own conversation." : (JourneyConfiguration.scenario == "voice-playback-real" ? "내일은 어떤 작은 일을 해 보고 싶나요?" : "What small change would make tomorrow better?"),
+                "content": JourneyConfiguration.scenario == "long-history" ? "Account \(historyAccount) answer \(index + 1). What would you like to try next? This saved reply stays with its own conversation." : (JourneyConfiguration.scenario == "voice-playback-real" ? "내일은 어떤 작은 일을 해 보고 싶나요?" : JourneyConfiguration.scenario == "copy-reply" ? "첫 줄\n둘째 줄" : JourneyConfiguration.scenario == "markdown-reply" ? "- **아이디어 정리:** 생각을 적어요\n**중요**와 `코드`\n- 사과\n\n1. 배\n2. 마무리\n# 제목\n" : "What small change would make tomorrow better?"),
                 "created_at": (index * 2 + 2 + failureOffset) * 1000,
             ]
             messages.append(userMessage)
@@ -812,6 +932,7 @@ private final class JourneyStore: @unchecked Sendable {
         guard JourneyConfiguration.enabled, request.url?.host == "native-journey.invalid", request.url?.scheme == "https" else { throw URLError(.unsupportedURL) }
         let path = request.url!.path, method = request.httpMethod ?? "GET"
         value.paths.append(method + " " + path)
+        if JourneyConfiguration.scenario == "copy-reply" { syncRequestLog.append(method + " " + path) }
         let body = try requestBody(request)
         switch (method, path) {
         case ("POST", "/v1/auth/native/start"):
@@ -840,6 +961,7 @@ private final class JourneyStore: @unchecked Sendable {
         default: break
         }
         guard request.value(forHTTPHeaderField: "Authorization") == "Bearer " + accessToken else { return (401, ["error": "account_required"]) }
+        if let response = questionResponse(path: path, method: method, body: body) { return response }
         if NativeJourneyFixture.approvalPushEnabled, method == "GET", path == "/v1/me/team-requests/access" {
             return (404, ["error": "not_found"])
         }
@@ -921,8 +1043,13 @@ private final class JourneyStore: @unchecked Sendable {
             guard let id = body["id"] as? String, let text = body["text"] as? String,
                   let revision = body["revision"] as? Int else { return (400, ["error": "invalid_request"]) }
             value.submittedIDs.append(id); value.submittedTexts.append(text)
+            if JourneyConfiguration.scenario == "edit-message" {
+                guard revision == 4, value.heldTurn == nil else { return (409, ["error": "reflection_changed"]) }
+                value.heldTurn = JourneyAcceptedTurn(id: id, text: text)
+                return (202, reflection())
+            }
             if !activeDesktopLists.isEmpty { value.submittedWhileDesktopListHeld = (value.submittedWhileDesktopListHeld ?? 0) + 1 }
-            if JourneyConfiguration.scenario.hasPrefix("response-stop") {
+            if JourneyConfiguration.scenario.hasPrefix("response-stop") || JourneyConfiguration.scenario == "pending-answer" {
                 guard revision == 0, value.heldTurn == nil else { return (409, ["error": "reflection_changed"]) }
                 value.heldTurn = JourneyAcceptedTurn(id: id, text: text)
                 return (202, reflection())
@@ -930,7 +1057,7 @@ private final class JourneyStore: @unchecked Sendable {
             if JourneyConfiguration.scenario == "pending-text-mismatch" {
                 return (503, ["error": "fixture_unavailable"])
             }
-            if JourneyConfiguration.scenario == "retry-once", value.retryFailures == 0 {
+            if ["retry-once", "markdown-reply"].contains(JourneyConfiguration.scenario), value.retryFailures == 0 {
                 value.retryFailures += 1; return (503, ["error": "fixture_unavailable"])
             }
             if let old = value.accepted.first(where: { $0.id == id }) {

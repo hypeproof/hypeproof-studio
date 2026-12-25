@@ -42,16 +42,57 @@ async function main(){
  await update({...base,account:undefined});
  await act(async()=>button('Google 로그인').click());
  assert.equal(posted.at(-1).type,'accountSignIn','disabled runtime remains discoverable and requests host recovery');
- // An outstanding payment must retain its progress/recovery surface.
- await update({...base,purchase:{available:true,stage:'waiting',order:{id:'order-test',label:'Pass',amount:1000}},account:{status:'signedIn',account:{display_name:'Member',email:'member@example.invalid'},passes:[]}});
- assert.equal(button('내 계정 · 이용권').disabled,true);
- assert(document.body.textContent?.includes('브라우저에서 결제를 기다리고 있어요'));
- assert.equal(document.querySelector('.studio-google'),null);
- await act(async()=>button('그만두기').click());
- assert.equal(posted.at(-1).type,'purchaseHide');
- await update({...base,purchase:{available:true,order:{id:'order-test',label:'Pass',amount:1000}}});
- assert(button('로그인 없이 무료로 시작하기'));
- assert.equal(button('Google 로그인').disabled,false);
+ // An order an older build saved never brings back a payment wait: the start choices stay, with no payment window or way to abandon it.
+ // TC-0901
+ async function test_tc_0901_saved_order_shows_start_choices_not_payment_wait(){
+  const postedBefore=posted.length;
+  // The account view opened above is left the ordinary way; the start choices are what is on screen after.
+  await update({...base,purchase:{available:true,stage:'waiting',order:{id:'order-test',label:'Pass',amount:1000}}});
+  if (button('돌아가기')) await act(async()=>button('돌아가기').click());
+  for (const stage of ['waiting','connecting','stopped',undefined] as const) {
+   await update({...base,purchase:{available:true,...(stage?{stage}:{}),message:'결제 대기 메시지',order:{id:'order-test',label:'Pass',amount:1000}},account:{status:'signedIn',account:{display_name:'Member',email:'member@example.invalid'},passes:[]}});
+   const shown=document.body.textContent??'';
+   for (const gone of ['브라우저에서 결제를 기다리고 있어요','결제 창 다시 열기','결제했는데 그대로예요','그만두기','결제 중인 이용권 이어서 보기','결제 기다리는 중','결제할 금액','결제 대기 메시지']) assert(!shown.includes(gone),`${stage}: ${gone}`);
+   assert.equal(document.querySelector('.studio-purchase'),null,String(stage));
+   assert.equal(button('내 계정 · 이용권').disabled,false,`${stage}: account entry stays usable`);
+   // The same saved order on the signed-out start card: the start choices, nothing else.
+   await update({...base,purchase:{available:true,...(stage?{stage}:{}),message:'결제 대기 메시지',order:{id:'order-test',label:'Pass',amount:1000}}});
+   assert(button('로그인 없이 무료로 시작하기'),`${stage}: start choices are shown`);
+   assert.equal(button('Google 로그인').disabled,false,`${stage}: sign-in stays usable`);
+   assert(!(document.body.textContent??'').includes('결제'),`${stage}: no payment wording`);
+  }
+  await update({...base,purchase:{available:true,stage:'waiting',order:{id:'order-test',label:'Pass',amount:1000}}});
+  assert(button('Google 로그인')); assert.equal(button('Google 로그인').disabled,false);
+  assert(!posted.slice(postedBefore).some(m=>/^purchase/.test(m.type)),'drawing the screen posts no purchase intent');
+ }
+ await test_tc_0901_saved_order_shows_start_choices_not_payment_wait();
+ // TC-0902
+ async function test_tc_0902_account_start_has_no_pass_browse_or_buy_entry(){
+  for (const state of [
+   {...base,purchase:{available:true}},
+   {...base,account:{status:'signedIn',account:{display_name:'Member',email:'member@example.invalid'},passes:[]},purchase:{available:true}},
+   {...base,freeStart:undefined,purchase:{available:true}},
+  ]) {
+   await update(state);
+   const labels=[...document.querySelectorAll('button')].map(b=>b.textContent?.replace(/→/g,'').trim()??'');
+   assert(!labels.some(l=>/이용권 (살펴보기|둘러보기)|이용권으로 시작하기|구매|결제|이용권 사기/.test(l)),labels.join(' | '));
+   assert(!(document.body.textContent??'').includes('이용권 살펴보기'));
+  }
+ }
+ await test_tc_0902_account_start_has_no_pass_browse_or_buy_entry();
+ // MAS account navigation must not promise the activation that its host disables.
+ for (const accountActivation of [false, true]) {
+  await update({...base, accountActivation});
+  await act(async()=>button('Google 로그인').click());
+  const description=document.querySelector('.studio-card-description')?.textContent ?? '';
+  if (accountActivation) assert.match(description,/그 외 받은 이용권도 여기서 사용할 수 있어요/);
+  else {
+   assert.doesNotMatch(description,/이용권|무제한|바로 시작/);
+   assert.match(description,/로그인하여 계정과 이용 권한을 확인/);
+   assert(button('Google 로그인'));
+  }
+  await act(async()=>button('돌아가기').click());
+ }
  await act(async()=>root.unmount()); dom.window.close();
  console.log('PASS: free entry exposes Google auth, approval, granted activation and saved-activity login without checkout');
 }

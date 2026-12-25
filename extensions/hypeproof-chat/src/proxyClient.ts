@@ -18,6 +18,8 @@ import {
 } from "./proxyClientHelpers.ts";
 import { ORCHESTRATOR_FORMAT } from "./sdkCoachHelpers.ts";
 import { applyChildPosture } from "./childProfile.ts";
+import { applyDistributionPosture } from "./distribution.ts";
+import { assertAiConsent } from "./aiConsent.ts";
 import { SdkRequiredError, trialRequiresSdkMessage } from "./sdkRequiredHelpers.ts";
 import { parseModerationBlock, ModerationBlockError } from "./safetyNotice.ts";
 import { transportFailureText, type SeatAudience } from "./seatVocabulary.ts";
@@ -112,7 +114,7 @@ function classifyError(status: number, bodyText: string): ProxyAuthError | null 
     return new ProxyAuthError("missing", TOKEN_MISSING_FRIENDLY);
   }
   if (status === 403) {
-    if (type === "session_inactive") {
+    if (type === "session_inactive" || code === "opening_not_started") {
       return new ProxyAuthError(
         "session_inactive",
         serverMsg ?? "수업이 아직 시작 전이에요. 강사가 곧 열어줄 거예요 — 잠시 후 다시 보내보세요.",
@@ -213,6 +215,7 @@ interface ProxyChatArgs {
 // Streaming OpenAI-compatible chat completion call against the HypeProof Proxy.
 // Expects SSE-style `data: {json}\n\n` chunks.
 export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
+  assertAiConsent();
   const {
     proxyUrl,
     model,
@@ -269,10 +272,13 @@ export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
   if (!res.ok || !res.body) {
     const text = await res.text().catch(() => "");
     const rid = res.headers.get("x-request-id") ?? undefined;
+    const evidence = responseEvidence(res.status, text);
+    // The daily free budget is a `cohort_paused` whose reason is `open_trial_daily_cap:<day>`; its body has no code.
+    if (!evidence.code && /"reason"\s*:\s*"open_trial_daily_cap:/.test(text)) evidence.code = "open_trial_daily_cap";
     const authErr = classifyError(res.status, text);
     if (authErr) {
       authErr.requestId = rid;
-      authErr.evidence = responseEvidence(res.status, text);
+      authErr.evidence = evidence;
       throw authErr;
     }
     // REQ-CGP-LEARN-13 — a minor-cohort moderation block is not a crash: the turn handler draws
@@ -288,9 +294,9 @@ export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
     // generic copy otherwise. Never dump raw JSON at a 9-10 year old; the
     // request_id is appended so the operator can DM a single string.
     throw new ProxyTransportError(
-      friendlyTransportMessage(res.status, res.headers.get("retry-after")) ?? transportFailureText(args.audience ?? "classroom"),
+      friendlyTransportMessage(res.status, res.headers.get("retry-after"), Date.now(), !!images?.length || !!toolTurns?.length) ?? transportFailureText(args.audience ?? "classroom"),
       rid,
-      responseEvidence(res.status, text),
+      evidence,
     );
   }
 
@@ -476,7 +482,9 @@ export async function fetchProfileResult(args: FetchProfileArgs): Promise<Profil
   try {
     // GRD-08 — every reader of the profile sees a child seat's fail-closed posture (no change while the
     // guardian switch is off).
-    return { ok: true, profile: applyChildPosture((await res.json()) as ResolvedProfile) };
+    const served = { ok: true as const, profile: applyChildPosture((await res.json()) as ResolvedProfile) };
+    // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build also sees its posture (the same object on direct).
+    return { ok: true, profile: applyDistributionPosture(served.profile) };
   } catch {
     // 200 with an unparseable body — a captive portal / proxy page, not a token
     // problem. Classified as server-side so the copy doesn't blame the paste.

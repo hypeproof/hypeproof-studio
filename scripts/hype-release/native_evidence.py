@@ -341,6 +341,9 @@ def collect(actions, verifier, *, run_id, attempt, head, platform, output, suppl
         write_json(execution / 'artifacts-rest.json', artifacts_payload)
         identity_artifact = select_artifact(artifacts, f'studio-native-candidate-{run_id}-{attempt}', run, contract)
         require(identity_artifact['size_in_bytes'] <= 65536, 'oversized candidate identity archive')
+        # No run attempt in the name, and no end date. A full rerun deletes every artifact of the
+        # previous attempt whatever it is called (run 49950879838: an attempt-1 archive already
+        # named "-1" returned 404 once attempt 2 started), so an attempt suffix keeps nothing.
         prefix = 'studio-ios-unsigned-' if platform == 'ios' else 'studio-android-preview-'
         platform_names = [row.get('name') for row in artifacts if isinstance(row.get('name'), str)
                           and re.fullmatch(re.escape(prefix) + '[a-f0-9]{40}', row['name'])

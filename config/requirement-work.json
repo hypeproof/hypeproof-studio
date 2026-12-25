@@ -398,7 +398,7 @@
         "ADM-CMT-06"
       ],
       "inline_prefixes": [],
-      "sha256": "f346a45322ae3a2120408fdb66f417c9cbffb6c1e703d3a188233e66b5aed675",
+      "sha256": "5dff00518d1456e7925df23b1bab381f58ef1136d964fa4c801a43d1358ae6e6",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/classroom-admin.md",
@@ -694,7 +694,7 @@
       "inline_prefixes": [
         "SX"
       ],
-      "sha256": "c819235b8a14bf0b374b344f3ca23545cf783b145efc69e328a06b39e36cfe31",
+      "sha256": "6f07331f6c575d431e105f208c6012e9d359dfd3b9e13055b0699496008bc3d2",
       "owner": "jayleekr",
       "intent": "docs/intents/studio-learning-experience.md",
       "design": "docs/design/studio-learning-experience.md",
@@ -1033,7 +1033,7 @@
       "inline_prefixes": [
         "MENT"
       ],
-      "sha256": "0e0a867367fa168eebf05bd3c0b20ac1d657ff8faee9da1fcd260dace6e215ac",
+      "sha256": "4cb230bb27f0da85a00199df59281a33cc4a9bcc251dd075b351834032be8713",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/requirements/mobile-growth-roadmap.md",
@@ -1080,6 +1080,23 @@
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/design/member-approval-inbox.md",
       "test": "docs/testing/member-approval-inbox.md"
+    },
+    {
+      "path": "docs/requirements/chalk-pair-preparation.md",
+      "ids": [
+        "ADM-PAIR-01",
+        "ADM-PAIR-02",
+        "ADM-PAIR-03",
+        "ADM-PAIR-04"
+      ],
+      "inline_prefixes": [
+        "ADM-PAIR"
+      ],
+      "sha256": "b26ff72d39dc63be7efb5c199f4f8378c481f13c0adf32bc0f9f824c95bc5358",
+      "owner": "JeHyeong2",
+      "intent": "docs/PRODUCT-INTENT.md",
+      "design": "docs/requirements/chalk-pair-preparation.md",
+      "test": "docs/requirements/chalk-pair-preparation.md"
     }
   ],
   "work_items": [
@@ -4845,6 +4862,38 @@
       ]
     },
     {
+      "id": "mobile-notebook-exit-4060",
+      "title": "Preserve unsaved local notes when leaving the notebook",
+      "issue": 4060,
+      "kind": "implementation",
+      "feature_ids": [],
+      "requirements": [
+        {
+          "path": "docs/requirements/mobile-growth-roadmap.md",
+          "ids": [
+            "MREF-02",
+            "MREF-04"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "next_action": "Verify failed-save return and dismissal on both native platforms, preserve the original v1 file and exported pending words, and deliver a verified candidate. Physical acceptance remains open.",
+      "design_delta": "Use the existing atomic writer and pending local edits; refuse destructive navigation on failure, retain retry/export, and return normally after recovery. No new schema, account or AI call.",
+      "positive_control": "After storage recovery, explicit return saves the pending words; reopening and restarting retain them without copying into the account conversation.",
+      "negative_control": "A real failed write followed by outer iOS return/swipe or Android Back/return cannot destroy visible edits; the original saved file remains unchanged and export includes the pending words.",
+      "evidence_required": "Exact-source existing native journeys extended at the exit boundary, meaningful old-source failure, independent review and separately recorded physical acceptance.",
+      "implementation_paths": [
+        "apps/studio-native/ios/App/HPStudioApp.swift",
+        "apps/studio-native/ios/App/StudioModel.swift",
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/MainActivity.java"
+      ],
+      "verification_inputs": [
+        "apps/studio-native/ios/UITests/StudioShellTests.swift",
+        "apps/studio-native/android/app/src/androidTest/java/ai/hypeproof/studio/StudioJourneyTest.java",
+        "docs/testing/native-mobile-growth.md"
+      ]
+    },
+    {
       "id": "mobile-voice-v1",
       "title": "Native on-device voice with continuous conversation and stop boundaries",
       "issue": 3687,
@@ -5179,6 +5228,77 @@
         "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/NativeDeviceSignInTest.java",
         "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/DeviceSignInHttpTest.java",
         "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/NativeHttpDeadlineTest.java",
+        "apps/studio-native/android/app/src/androidTest/java/ai/hypeproof/studio/QuestionJourneyTest.java",
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionSendDuringSyncTest.java",
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionAdmissionTest.java",
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionStopTest.java"
+      ]
+    },
+    {
+      "id": "android-send-during-sync",
+      "title": "Preserve explicit Android Send during personal-history refresh",
+      "issue": 4010,
+      "kind": "implementation",
+      "feature_ids": [],
+      "requirements": [
+        {
+          "path": "docs/requirements/mobile-growth-roadmap.md",
+          "ids": [
+            "MADR-02",
+            "MADR-03",
+            "MPER-03"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "next_action": "Verify the held-read Send and lifecycle boundaries, resolve any failing voice regression, then obtain exact-source native CI and installed-device acceptance.",
+      "design_delta": "Keep one durable local outbox and one in-memory same-read continuation; do not change cache schema or replay uncertain requests.",
+      "positive_control": "A real Android Send during a held GET persists the exact words and sends once at the reconciled revision while preserving later draft edits.",
+      "negative_control": "Old Activity/model reject the same send; Stop, account/session/background, invalid reads, save failure and restart cannot dispatch the retained outbox.",
+      "evidence_required": "Before/after actual model and Activity evidence, original failures, APK/source hashes, independent review and exact-source native CI; physical/live acceptance separately identified.",
+      "implementation_paths": [
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/QuestionActivity.java",
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/ReflectionModel.java"
+      ],
+      "verification_inputs": [
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionSendDuringSyncTest.java",
+        "apps/studio-native/android/app/src/androidTest/java/ai/hypeproof/studio/QuestionJourneyTest.java"
+      ]
+    },
+    {
+      "id": "android-admission-persistence",
+      "title": "Retain Android request admission explanations through history reads and relaunch",
+      "issue": 4015,
+      "kind": "implementation",
+      "feature_ids": [],
+      "requirements": [
+        {
+          "path": "docs/requirements/mobile-growth-roadmap.md",
+          "ids": [
+            "MADR-02",
+            "MADR-03",
+            "MADR-05",
+            "MPER-03",
+            "MPER-04"
+          ]
+        }
+      ],
+      "depends_on": [
+        "android-send-during-sync"
+      ],
+      "next_action": "Integrate after the scoped Send-during-refresh change, obtain independent review and exact-source native CI, then verify installed-device and live account behavior separately.",
+      "design_delta": "Persist an optional request-ID and allowlisted-code marker in the existing account cache-v1; display fixed safe text in the existing status row without replay or new provider calls.",
+      "positive_control": "The actual Android refusal journey retains its explanation and original words after a successful GET and relaunch, with exactly one POST and stopped voice.",
+      "negative_control": "The original runtime loses the explanation after GET; stale/account/session responses, failed writes and late typed bodies cannot clear or misbind it, and confirmed terminal resolution wins.",
+      "evidence_required": "Exact old-runtime failure and candidate Activity/AtomicFile/Keystore evidence, source/APK hashes, focused model and real loopback Stop controls, independent review and native CI; physical/live acceptance reported separately.",
+      "implementation_paths": [
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/QuestionActivity.java",
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/ReflectionModel.java",
+        "apps/studio-native/android/app/src/main/java/ai/hypeproof/studio/ReflectionState.java"
+      ],
+      "verification_inputs": [
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionAdmissionTest.java",
+        "apps/studio-native/android/app/src/test/java/ai/hypeproof/studio/ReflectionStopTest.java",
         "apps/studio-native/android/app/src/androidTest/java/ai/hypeproof/studio/QuestionJourneyTest.java"
       ]
     },
@@ -5792,6 +5912,38 @@
         "apps/studio-native/ios/Tests/StudioCoreTests/IntakeCoreTests.swift",
         "apps/studio-native/ios/UITests/TeamEntryUITests.swift",
         "apps/studio-native/ios/App/TeamIntakeFixture.swift"
+      ]
+    },
+    {
+      "id": "chalk-pair-preparation",
+      "title": "Prepare a shared project before a pair class",
+      "issue": 4755,
+      "kind": "implementation",
+      "requirements": [
+        {
+          "path": "docs/requirements/chalk-pair-preparation.md",
+          "ids": [
+            "ADM-PAIR-01",
+            "ADM-PAIR-02",
+            "ADM-PAIR-03",
+            "ADM-PAIR-04"
+          ]
+        }
+      ],
+      "depends_on": [],
+      "next_action": "Complete independent review of Studio4757 and Service680, integrate through the control session, and execute deployed smoke4756.",
+      "design_delta": "Explicit empty-project preparation with exact roster IDs and a stable retry operation; existing Service state and sealed Chalk authentication.",
+      "positive_control": "Two Korean-ID learners list one prepared project and upload distinct v1/v2; an applied request whose response is lost replays as one project.",
+      "negative_control": "Nonmember and unrelated instructor denied; duplicate IDs and uncertain outcomes never become false success; existing private projects stay unchanged.",
+      "evidence_required": "Exact source revisions, typecheck/unit/browser logs, Service SQLite and workerd D1, integrated preview scope, separate deployed smoke versions.",
+      "implementation_paths": [
+        "chalk/src/lib/team-members.ts",
+        "chalk/src/routes/forward.ts",
+        "chalk/src/ui/manage.html"
+      ],
+      "validation_paths": [
+        "chalk/test/team-members.test.mjs",
+        "chalk/test/team-members.browser.mjs"
       ]
     }
   ]

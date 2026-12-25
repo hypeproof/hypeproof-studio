@@ -21,7 +21,15 @@ export interface StartState {
   personalReflectionPending?: boolean;
   /** Epic #3418 — the Service answers the public store list; absent means no store entry. */
   skillStore?: boolean;
+  /** REQ-STUDIO-MAS-DISTRIBUTION — `false` in a Mac App Store build: no code field, sign-in only. Absent: today's page. */
+  codeEntry?: false;
+  /** MAS v1 does not offer activation of externally obtained passes. */
+  accountActivation?: false;
+  /** REQ-STUDIO-MAS-AI-CONSENT, REQ-STUDIO-MAS-ACCOUNT-DELETION: present only in a Mac App Store build. */
+  aiConsent?: "agreed" | "needed";
   activities?: ActivitySummary[];
+  /** REQ-STUDIO-CLASS-SHARED-COMPUTER — a class seat was left and its folder is still open: nobody else starts before it is closed. */
+  leaving?: true;
   legacyConnection?: boolean;
   legacyHistory?: boolean;
   checking: boolean;
@@ -86,6 +94,8 @@ export interface FreeStartView {
   age?: "14+" | "under14";
   /** A claim is running. */
   claiming?: boolean;
+  /** REQ-STUDIO-MAS-FREE-START — Mac App Store build: starting opens the folder panel first. */
+  pickFolder?: true;
   /** The last claim's refusal (the Service's sentence, shown as given; `code` steers layout only). */
   refusal?: { code: string; message: string; resumesAt?: string };
   /** The Service said today's free start is not available (offer `available:false`). */
@@ -116,12 +126,16 @@ export type StartRequest =
   | { type: "startReady" }
   /** MPER-02/04: explicit personal-question intent, never an AI turn. */
   | { type: "openPersonalReflection" }
+  /** #117 — 강사 모드 열기 from the start page: the signed-in account asks the Lab; nothing is typed. */
+  | { type: "openInstructorMode" }
   | { type: "cancelPersonalReflection" }
   /** REQ-STUDIO-START-UPDATE-NOTICE — the same commands the chat banner runs. */
   | { type: "startUpdateInstall" }
   | { type: "startUpdateDismiss"; version: string }
   | { type: "accountSignIn" }
   | { type: "accountCancel" | "accountReopen" | "accountCopyLink" | "accountRefresh" | "accountSignOut" | "accountManage" }
+  /** Mac App Store build only; the host confirms in a native dialog before either one changes anything. */
+  | { type: "accountDelete" | "aiConsentReview" }
   | { type: "accountActivate"; passId: string }
   | { type: "exportLegacyHistory" }
   | { type: "selectActivity"; ref: string }

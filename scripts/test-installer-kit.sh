@@ -529,6 +529,46 @@ else
   else pass "a pinned version without Windows fails instead of falling back"; fi
 fi
 
+# ---------------------------------------------------------------------------- #
+echo
+echo "=== 6. doctor_reports_missing_sdk_with_install_hint ==="
+# ---------------------------------------------------------------------------- #
+# A person runs scripts/hps-doctor.sh in a terminal. HOME is empty, so no SDK seed
+# exists under any root the doctor searches.
+DOCTOR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hps-doctor.sh"
+DOC_HOME="$WORK/doctor-home"; mkdir -p "$DOC_HOME"
+run_doctor() {  # run_doctor <home> [doctor args]; output in $out, exit code in $status
+  local h="$1"; shift
+  out="$(env -u APPDATA -u USERPROFILE -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u HPS_SKIP_STUDIO \
+    HOME="$h" bash "$DOCTOR" "$@" 2>&1)"; status=$?
+}
+
+run_doctor "$DOC_HOME"
+if [ "$status" != 0 ] && printf '%s\n' "$out" | grep -q -F 'doctor_sdk_missing'; then
+  pass "TC doctor_reports_missing_sdk_with_install_hint: no seed exits non-zero with doctor_sdk_missing"
+else printf '%s\n' "$out" | tail -n 8; bad "doctor with no SDK seed did not report doctor_sdk_missing (exit $status)"; fi
+if [ "$(printf '%s\n' "$out" | grep -c -F 'install the agent SDK')" = 1 ] \
+   && printf '%s\n' "$out" | grep -F 'install the agent SDK' | grep -q 'seed-sdk-binary'; then
+  pass "the same output has exactly one install hint line for the agent SDK"
+else printf '%s\n' "$out" | tail -n 8; bad "install hint line missing or repeated"; fi
+
+run_doctor "$DOC_HOME" --no-studio
+if printf '%s\n' "$out" | grep -q -F 'doctor_sdk_missing'; then bad "--no-studio still checked the SDK"
+else pass "--no-studio skips the SDK check"; fi
+out="$(env -u APPDATA -u USERPROFILE -u XDG_CONFIG_HOME -u XDG_DATA_HOME HPS_SKIP_STUDIO=1 HOME="$DOC_HOME" bash "$DOCTOR" 2>&1)"
+if printf '%s\n' "$out" | grep -q -F 'doctor_sdk_missing'; then bad "HPS_SKIP_STUDIO=1 still checked the SDK"
+else pass "HPS_SKIP_STUDIO=1 skips the SDK check"; fi
+
+# After seeding, a re-run finds the valid seed and no longer reports it missing.
+DOC_SEED="$DOC_HOME/.config/HypeProof-Studio/sdk/$SDK_VERSION"; mkdir -p "$DOC_SEED"
+printf 'fixture, not a real sdk binary' > "$DOC_SEED/claude"
+printf '{"sdkVersion":"%s","size":%s,"tarballSha512":"sha512-fixture"}\n' "$SDK_VERSION" \
+  "$(wc -c < "$DOC_SEED/claude" | tr -d ' ')" > "$DOC_SEED/claude.verified.json"
+run_doctor "$DOC_HOME"
+if printf '%s\n' "$out" | grep -q -F 'doctor_sdk_missing'; then bad "a valid seed was reported missing"
+elif printf '%s\n' "$out" | grep -q -F 'SDK seed verified'; then pass "re-run after seeding reports the seed verified"
+else printf '%s\n' "$out" | tail -n 8; bad "re-run after seeding did not verify the seed"; fi
+
 echo
 if [ "$fail" -eq 0 ]; then
   echo "PASS — class kit: built complete, installed without GitHub, damaged kits refused"

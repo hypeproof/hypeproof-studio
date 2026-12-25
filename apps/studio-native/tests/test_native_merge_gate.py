@@ -232,8 +232,25 @@ class NativeMergeGate(unittest.TestCase):
         job = lines[start:end]
         self.assertIn('    needs: scope', job)
         condition = next(line for line in job if line.startswith('    if: '))
-        for part in ("github.event_name == 'pull_request'", "needs.scope.result == 'success'", "needs.scope.outputs.run_native != 'false'"):
+        # Manual dispatch only since 2026-12-03: iOS UI tests no longer run on pull requests.
+        for part in ("github.event_name == 'workflow_dispatch'", "needs.scope.result == 'success'", "needs.scope.outputs.run_native != 'false'"):
             self.assertIn(part, condition)
+        self.assertNotIn('pull_request', condition)
+
+    def test_ios_ui_jobs_do_not_run_on_pull_requests(self):
+        lines = (ROOT / WORKFLOW).read_text().splitlines()
+        def job(name):
+            start = lines.index('  ' + name + ':')
+            end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith('  ') and not lines[i].startswith('   ') and lines[i].endswith(':')), len(lines))
+            return lines[start:end]
+        for name in ('ios-ui', 'ios-voice'):
+            with self.subTest(job=name):
+                self.assertIn("    if: github.event_name != 'pull_request'", job(name))
+        # The build, contract, Android and acceptance jobs still run on native pull requests.
+        for name in ('ios-build', 'contract', 'android', 'acceptance'):
+            with self.subTest(job=name):
+                self.assertFalse(any('pull_request' in line for line in job(name) if line.startswith('    if: ')))
+        self.assertIn('  pull_request:', lines)
 
     def test_first_adoption_workflow_requires_all_three_jobs_and_current_receipt(self):
         with tempfile.TemporaryDirectory() as t:

@@ -191,7 +191,9 @@ if [ "$mode" = shard ]; then
 fi
 test_status=0
 # Simulator Keychain checks require an actual app identity. No distribution key is used.
-common_test=(-destination "platform=iOS Simulator,id=$device" -resultBundlePath ../evidence/Studio.xcresult -parallel-testing-enabled NO -destination-timeout 60 -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 240)
+# The maximum is the warm-up case's allowance (ShardWarmUpUITests, 480 s): a hung warm-up launch must end as its
+# expected failure, not as a failed case. No product case may set more than 240 s (test_ios_ui_shards.py).
+common_test=(-destination "platform=iOS Simulator,id=$device" -resultBundlePath ../evidence/Studio.xcresult -parallel-testing-enabled NO -destination-timeout 60 -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 480)
 if [ "$mode" = shard ]; then
   printf 'native verification: iPhone simulator journeys, shard %s\n' "$shard_index"
   # One reading a minute beside the test, for observation only; the test never waits for it.

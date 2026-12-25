@@ -11,11 +11,44 @@ import tempfile
 import types
 import zipfile
 
-from core import Blocked, digest, require, settle
+from core import Blocked, NATIVE_AUDIENCES, digest, require, settle
 from operations import product_checkout, source_prs
 
 KIND = 'native-testflight'
 CI_FIELDS = ('native_tree', 'native_workflow', 'native_run_id', 'native_run_attempt', 'artifact_id')
+
+
+def candidate_audience(candidate):
+    """`internal` when absent. Use `external` for builds meant for App Store review (#786)."""
+    value = candidate.get('distributionAudience', 'internal')
+    require(value in NATIVE_AUDIENCES, 'native distributionAudience must be internal or external')
+    return value
+
+
+def request_audience(req):
+    # Internal requests carry no key, so their bytes and digests are those recorded before #786.
+    if 'distributionAudience' not in req:
+        return 'internal'
+    require(req['distributionAudience'] == 'external', 'native request audience must be absent (internal) or external')
+    return 'external'
+
+
+def check_distribution(document, req, label):
+    """Match the audience the Studio gate recorded (Studio #4114) against the request.
+
+    The gate and upload receipt both carry `distribution`, whose
+    `testflight_internal_only` is the export flag the upload used. Records from
+    before #4114 have none and could only be internal. Whether external is
+    allowed stays the Studio gate's decision; it is not re-derived here.
+    """
+    audience = request_audience(req)
+    if 'distribution' not in document and audience == 'internal':
+        return None
+    decision = document.get('distribution')
+    require(isinstance(decision, dict) and decision.get('audience') == audience
+            and decision.get('testflight_internal_only') is (audience == 'internal'),
+            f'native {label} distribution audience differs from the request ({audience})')
+    return decision
 
 
 def workflow_contract(root, candidate, *, separate_source=False):
@@ -38,6 +71,9 @@ def workflow_contract(root, candidate, *, separate_source=False):
     fields = ('expected_sha', 'operation_id', 'request_digest')
     if separate_source:
         fields += ('expected_workflow_sha',)
+    if candidate_audience(candidate) == 'external':
+        # An undeclared input would leave the workflow on its internal default (Studio #4114).
+        fields += ('distribution_audience',)
     require(isinstance(inputs, dict) and all(isinstance(inputs.get(key), dict)
             and inputs[key].get('type') == 'string'
             for key in fields),
@@ -112,7 +148,9 @@ def request(candidate, operation_id, preparation):
         value = gate.get('workflow_source_sha')
         require(isinstance(value, str) and re.fullmatch('[a-f0-9]{40}', value), 'invalid prepared workflow source')
         workflow['workflowSourceSha'] = value
-    return {'adapter': f'hps-native-testflight/{version}', 'operationId': operation_id, **workflow,
+    # Only external adds a key: internal requests stay byte-identical to their pre-#786 digests.
+    audience = {'distributionAudience': 'external'} if candidate_audience(candidate) == 'external' else {}
+    return {'adapter': f'hps-native-testflight/{version}', 'operationId': operation_id, **workflow, **audience,
             **{key: candidate[key] for key in ('repository', 'sourceSha', 'workflow', 'environment', 'platform', 'ref')},
             'nativeCI': {key: gate[key] for key in CI_FIELDS}}
 
@@ -143,11 +181,15 @@ def dispatch(github, actions, candidate, req, fingerprint):
     require(req['sourceSha'] == candidate['sourceSha'] and
             all(req[key] == candidate[key] for key in ('repository', 'workflow', 'ref', 'environment', 'platform')),
             'native dispatch request differs from candidate')
+    require(request_audience(req) == candidate_audience(candidate), 'native dispatch audience differs from candidate')
     require(fingerprint == digest({'kind': KIND, 'request': req}), 'native dispatch request digest changed')
     assert_ref(github, candidate, workflow_source(req))
     inputs = {'expected_sha': req['sourceSha'], 'operation_id': req['operationId'], 'request_digest': fingerprint}
     if request_version(req) == 2:
         inputs['expected_workflow_sha'] = req['workflowSourceSha']
+    if request_audience(req) == 'external':
+        # Internal sends no input: the workflow default is internal, and older workflows lack it.
+        inputs['distribution_audience'] = 'external'
     actions.api(f"repos/{req['repository']}/actions/workflows/{req['workflow']}/dispatches", 'POST',
                 {'ref': req['ref'], 'inputs': inputs})
     # A successful HTTP response proves no upload. Session.operation retains UNKNOWN.
@@ -242,6 +284,7 @@ def settle_upload(state, operation_id, observation):
             and receipt['repository'] == req['repository'] and receipt['source_sha'] == req['sourceSha']
             and receipt['run_id'] == observation['runId'] and receipt['run_attempt'] == observation['runAttempt'],
             'native observation does not bind the collected upload')
+    check_distribution(receipt, req, 'upload receipt')
     if request_version(req) == 2:
         require(observation.get('workflowSourceSha') == req['workflowSourceSha']
                 and receipt.get('workflow_source_sha') == req['workflowSourceSha'],
@@ -258,6 +301,8 @@ def settle_upload(state, operation_id, observation):
     }
     if request_version(req) == 2:
         artifact['provenance']['workflowSourceSha'] = req['workflowSourceSha']
+    if request_audience(req) == 'external':
+        artifact['provenance']['distributionAudience'] = 'external'
     matches = [row for row in state['artifacts'] if row['id'] == artifact['id']]
     require(len(matches) <= 1 and (not matches or matches[0] == artifact),
             'verified native package identity conflicts with retained evidence')
@@ -272,6 +317,7 @@ def settle_upload(state, operation_id, observation):
 def _observe(actions, req, fingerprint):
     require(fingerprint == digest({'kind': KIND, 'request': req}), 'operation request digest changed')
     version = request_version(req)
+    request_audience(req)
     workflow_sha = workflow_source(req)
     base = f"repos/{req['repository']}/actions"
     title = f"studio-testflight:{req['operationId']}:{fingerprint}"
@@ -305,6 +351,7 @@ def _observe(actions, req, fingerprint):
         require(all(type(gate.get(key)) is int and gate[key] > 0 for key in
                     ('release_run_id', 'release_run_attempt', 'native_run_id', 'native_run_attempt', 'artifact_id')),
                 'native gate has invalid numeric identities')
+        distribution = check_distribution(gate, req, 'gate')
         ci = actions.api(base + f"/runs/{gate['native_run_id']}")
         require(ci.get('id') == gate['native_run_id'] and ci.get('run_attempt') == gate['native_run_attempt']
                 and ci.get('head_sha') == req['sourceSha'] and ci.get('status') == 'completed'
@@ -322,6 +369,8 @@ def _observe(actions, req, fingerprint):
                     'upload receipt source/request/attempt/state mismatch')
             require((receipt.get('workflow_source_sha') == workflow_sha) if version == 2 else ('workflow_source_sha' not in receipt),
                     'upload receipt workflow identity/schema mismatch')
+            require(check_distribution(receipt, req, 'upload receipt') == distribution,
+                    'upload receipt distribution differs from its gate')
             require(all(type(receipt.get(key)) is int and receipt[key] > 0 for key in ('run_id', 'run_attempt')),
                     'upload receipt has invalid numeric identities')
             require(receipt.get('commands') == {name: {'exit_code': 0} for name in ('archive', 'export', 'validation', 'upload')},

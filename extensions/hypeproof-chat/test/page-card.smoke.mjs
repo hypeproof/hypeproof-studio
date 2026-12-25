@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { isPagePath, pageCardRows, PAGE_CARD_COPY, PAGE_CARD_MAX_ROWS } from "../src/pageCard.ts";
-import { buildPageCard, handlePageCardAction, pageCardSeam, PageCardRegistry, readPageInFolder, recheckFileInFolder, recheckPageInFolder, recordedRoot, resolveFileInFolder, resolvePageInFolder } from "../src/pageCardHost.ts";
+import { buildPageCard, handlePageCardAction, pageCardSeam, PageCardRegistry, PAGE_MAX_BYTES, readPageInFolder, recheckFileInFolder, recheckPageInFolder, recordedRoot, resolveFileInFolder, resolvePageInFolder } from "../src/pageCardHost.ts";
 import { canonicalFolder } from "../src/folderConsent.ts";
 
 let fail = 0;
@@ -25,6 +25,17 @@ fs.writeFileSync(path.join(root, "style.css"), "body{}");
 fs.writeFileSync(path.join(outside, "secret.html"), "<html>secret</html>");
 // Windows without the symlink privilege refuses these with EPERM; the cases that need links then print a skip (as
 // consult-tool does) and every other case still runs.
+await t("a page over the size limit is refused before it is read; one at the limit opens", () => {
+  const big = path.join(root, "big.html");
+  fs.writeFileSync(big, ""); fs.truncateSync(big, PAGE_MAX_BYTES + 1);
+  assert.deepEqual(readPageInFolder(root, "big.html"), { ok: false, cause: "too-large" });
+  fs.truncateSync(big, PAGE_MAX_BYTES);
+  assert.equal(readPageInFolder(root, "big.html").text.length, PAGE_MAX_BYTES);
+  fs.rmSync(big);
+  // More than one part, and a character that lies across the edge of a part.
+  const words = "a".repeat(1024 * 1024 - 1) + "가나다";
+  fs.writeFileSync(path.join(root, "two.html"), words); assert.equal(readPageInFolder(root, "two.html").text, words); fs.rmSync(path.join(root, "two.html"));
+});
 let canLink = true;
 try {
   fs.symlinkSync(path.join(outside, "secret.html"), path.join(root, "escape.html"));

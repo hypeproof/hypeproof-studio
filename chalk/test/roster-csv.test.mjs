@@ -199,3 +199,71 @@ test('L4: the page example uses numbered handles and does not over-promise', asy
   assert.doesNotMatch(html, /이름은 보내지 않아요|이름은 이 화면에서 확인할 때만/, 'the old absolute wording is gone');
   assert.match(html, /name 열은 이 가져오기에서 보내지 않아요/);
 });
+
+// TC-0066
+test('test_tc_0066_a_quote_inside_an_unquoted_cell_refuses_the_file_with_its_physical_line', () => {
+  const p = kit.preview('handle,name\ns01,김"민지');
+  assert.equal(p.ok, false);
+  assert.match(p.error, /^2번째 줄/);
+  assert.match(p.error, /따옴표/);
+  // after a good row, and after a quoted cell that spans lines, the physical line is still the faulty one
+  assert.match(kit.preview('handle,name\ns01,김민지\ns02,이"서준').error, /^3번째 줄.*따옴표/);
+  assert.match(kit.preview('handle,name\ns01,"김\n민지"\ns02,이"서준').error, /^4번째 줄.*따옴표/);
+  // fixing the file and previewing again shows the student
+  const fixed = kit.preview('handle,name\ns01,김민지');
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.valid, 1);
+});
+
+// TC-0076
+test('test_tc_0076_a_quoted_handle_followed_by_a_comma_previews_as_a_valid_student', () => {
+  const p = kit.preview('handle,name\n"synthetic-a",가상학생');
+  assert.equal(p.ok, true);
+  assert.equal(p.valid, 1);
+  assert.equal(p.rows[0].handle, 'synthetic-a');
+  assert.equal(p.rows[0].name, '가상학생');
+  assert.equal(p.rows[0].ok, true);
+});
+
+// TC-0077
+test('test_tc_0077_quoted_comma_and_escaped_quotes_are_kept_and_trailing_spaces_are_dropped', () => {
+  const p = kit.preview('handle,name\nsynthetic-a,"가상, ""학생"""  ');
+  assert.equal(p.ok, true);
+  assert.equal(p.valid, 1);
+  assert.equal(p.rows[0].name, '가상, "학생"');
+  // a space after the closing quote before the next comma is not part of the value either
+  const q = kit.preview('handle,name\n"synthetic-a"  ,가상학생');
+  assert.equal(q.ok, true);
+  assert.equal(q.rows[0].handle, 'synthetic-a');
+});
+
+// TC-0078
+test('test_tc_0078_a_character_after_the_closing_quote_refuses_the_whole_preview', () => {
+  const p = kit.preview('handle,name\n"synthetic-a"x,가상학생');
+  assert.equal(p.ok, false);
+  assert.match(p.error, /따옴표가 닫힌 뒤에/);
+  // refused whole even after a good row; fixing the file previews the student again
+  assert.equal(kit.preview('handle,name\nsynthetic-b,나\n"synthetic-a"x,가상학생').ok, false);
+  const fixed = kit.preview('handle,name\nsynthetic-b,나\n"synthetic-a",가상학생');
+  assert.equal(fixed.ok, true);
+  assert.equal(fixed.valid, 2);
+});
+
+// TC-0067
+test('test_tc_0067_escaped_quotes_inside_a_quoted_cell_read_as_one_quote', () => {
+  const p = kit.preview('handle,name\ns01,"김 ""별"""');
+  assert.equal(p.ok, true);
+  assert.equal(p.valid, 1);
+  assert.equal(p.rows[0].name, '김 "별"');
+});
+// TC-0066 with CGP-SHELL-D-031: a quote inside a formula cell keeps the row-level formula refusal
+test('a quote inside an unquoted formula cell marks only that row; a quote in any other unquoted cell still refuses the file', () => {
+  const p = kit.preview('handle,name\ns01,김민지\n=HYPERLINK("x"),수식\ns02,\uFF1DHYPERLINK("y")\ns03, +SUM("a")');
+  assert.equal(p.ok, true);
+  assert.equal(p.valid, 1);
+  assert.deepEqual(p.rows.map((r) => [r.line, r.ok]), [[2, true], [3, false], [4, false], [5, false]]);
+  assert.equal(p.rows[1].handle, '=HYPERLINK("x")', 'shown verbatim');
+  for (const r of p.rows.slice(1)) assert.match(r.reason, /^=, \+, -, @로 시작하는 칸/);
+  assert.match(kit.preview('handle,name\ns01,김"민지=').error, /^2번째 줄.*따옴표/, 'a formula character later in the cell does not lift the refusal');
+  assert.match(kit.preview('handle,name\ns0"1,=x').error, /^2번째 줄.*따옴표/, 'only the cell that starts as a formula keeps its quote');
+});

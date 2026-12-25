@@ -31,6 +31,224 @@ final class StudioShellTests: XCTestCase {
         XCTAssertEqual(app.webViews.count, 0)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "first-use-question-and-composer"; shot.lifetime = .keepAlways; add(shot)
     }
+    // TC-0726
+    @MainActor func testContextStorageGuidanceUsesDeviceNeutralCopy() {
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchArguments = ["--native-journey", "-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "first-answer"
+        // Isolate both the conversation draft and all four context fields.
+        app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launch()
+        let login = app.buttons["linkDesktop"]
+        XCTAssertTrue(login.waitForExistence(timeout: 10))
+        signInUntilGreeted(tapping: login, app)
+        let guidance = "지금은 이 기기에 저장해요. ‘대화에 공유할 글 만들기’를 누른 뒤 직접 보내면 컴퓨터와 같은 대화에 남고 다음 질문의 맥락이 돼요."
+        let bar = app.navigationBars["내 상황과 의도"]
+        let settings = app.collectionViews["conversationSettingsList"]
+        let form = app.collectionViews["conversationContextForm"]
+        func reveal(_ element: XCUIElement, in container: XCUIElement,
+                    file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertTrue(container.waitForExistence(timeout: 5), "Missing scroll container: \(container)", file: file, line: line)
+            for _ in 0..<5 {
+                if element.exists {
+                    let frame = element.frame
+                    let viewport = container.frame
+                    if element.isHittable && viewport.contains(frame) { break }
+                    if frame.minY < viewport.minY {
+                        container.swipeDown()
+                    } else if frame.maxY > viewport.maxY {
+                        container.swipeUp()
+                    } else if frame.midY < viewport.midY {
+                        container.swipeDown()
+                    } else {
+                        container.swipeUp()
+                    }
+                } else {
+                    container.swipeUp()
+                }
+            }
+            if !element.exists || !element.isHittable || !container.frame.contains(element.frame) {
+                let hierarchy = app.debugDescription
+                let note = XCTAttachment(string: hierarchy)
+                note.name = "context-journey-unreachable-element"; note.lifetime = .keepAlways; add(note)
+                // Foundry forwards error lines, but not xcresult attachments. Keep
+                // every hierarchy row in that output before diagnosing another fix.
+                for row in hierarchy.components(separatedBy: "\n") {
+                    print("error: context-journey-unreachable-element: \(row)")
+                }
+                // A missing lazy row has no snapshot or frame. Report the hierarchy
+                // first, and let the assertions fail without querying that frame.
+                let elementFrame = element.exists ? String(describing: element.frame) : "<absent>"
+                print("error: context-journey-geometry: element=\(elementFrame), container=\(container.frame), app=\(app.frame)")
+            }
+            XCTAssertTrue(element.exists && element.isHittable, "Unreachable element: \(element)", file: file, line: line)
+            XCTAssertTrue(element.exists && container.frame.contains(element.frame), "Element must be inside the active sheet's viewport.", file: file, line: line)
+        }
+        func assertGuidance() {
+            let text = form.staticTexts[guidance]
+            for _ in 0..<5 {
+                if text.exists && text.isHittable && form.frame.contains(text.frame) { break }
+                form.swipeDown()
+            }
+            XCTAssertTrue(text.waitForExistence(timeout: 5))
+            XCTAssertEqual(text.label, guidance)
+            XCTAssertTrue(text.isHittable)
+            XCTAssertTrue(form.frame.contains(text.frame), "The complete local-storage and manual-send guidance must be visible inside the form.")
+            XCTAssertTrue(app.frame.contains(text.frame), "The complete guidance must be visible on screen.")
+            XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "iPhone")).count, 0)
+        }
+        func openContext() {
+            app.buttons["conversationSettings"].tap()
+            XCTAssertTrue(app.navigationBars["대화 설정"].waitForExistence(timeout: 5))
+            let entry = settings.buttons["내 상황과 의도"]
+            reveal(entry, in: settings); entry.tap()
+            // Settings dismisses before presenting context; wait for both sides.
+            XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            XCTAssertTrue(form.waitForExistence(timeout: 5))
+            XCTAssertTrue(form.isHittable)
+            assertGuidance()
+        }
+        func closeContext() {
+            bar.buttons["닫기"].tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(form.waitForNonExistence(timeout: 5))
+        }
+        func contextField(_ key: String) -> XCUIElement {
+            // Multiline SwiftUI fields may expose either editable AX type.
+            form.descendants(matching: .any).matching(identifier: "context-" + key).firstMatch
+        }
+        func assertEmpty(_ field: XCUIElement) {
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            let value = field.value as? String
+            XCTAssertNotNil(value)
+            XCTAssertTrue(value == "" || (field.placeholderValue != nil && value == field.placeholderValue),
+                          "Expected an empty field, got: \(value ?? "<missing>")")
+        }
+        assertEmpty(editable("sharedInput", in: app))
+        openContext()
+        for key in ["goal", "audience", "experience", "style"] {
+            let field = contextField(key)
+            reveal(field, in: form)
+            assertEmpty(field)
+        }
+        let share = form.buttons["대화에 공유할 글 만들기"]
+        reveal(share, in: form); share.tap()
+        let error = form.staticTexts["sharedError"]
+        // Form creates offscreen rows lazily: scroll before querying existence.
+        reveal(error, in: form)
+        XCTAssertTrue(error.exists)
+        XCTAssertEqual(error.label, "공유하고 싶은 내용 한 가지만 적어도 괜찮아요.")
+        // Observe a successful periodic sync after the empty submission, then
+        // verify that its completion did not remove the form's validation row.
+        let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            (Int(form.value as? String ?? "") ?? 0) > 0
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [refreshed], timeout: 10), .completed)
+        reveal(error, in: form)
+        XCTAssertTrue(error.exists)
+        XCTAssertEqual(error.label, "공유하고 싶은 내용 한 가지만 적어도 괜찮아요.")
+        assertGuidance()
+        let goal = contextField("goal")
+        reveal(goal, in: form); goal.tap(); goal.typeText("분수 덧셈을 이해하고 싶어요")
+        closeContext()
+        // Closing is not cancellation: re-entry retains input and guidance.
+        openContext()
+        reveal(goal, in: form)
+        XCTAssertEqual(goal.value as? String, "분수 덧셈을 이해하고 싶어요")
+        // Return to the bottom before asserting absence; offscreen lazy rows
+        // alone must not make a stale validation error look cleared.
+        reveal(share, in: form)
+        form.swipeUp()
+        XCTAssertFalse(error.exists, "Editing a context field must clear the empty-input error.")
+        assertGuidance()
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "context-device-neutral-storage-guidance"; shot.lifetime = .keepAlways; add(shot)
+        closeContext()
+        assertEmpty(editable("sharedInput", in: app))
+        // The same settings path also exposes local-copy deletion on every device.
+        app.buttons["conversationSettings"].tap()
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        let deleteCopy = settings.buttons["이 기기의 사본 삭제"]
+        reveal(deleteCopy, in: settings); deleteCopy.tap()
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+        let confirmation = app.staticTexts["이 기기의 사본만 삭제할까요?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        XCTAssertTrue(confirmation.isHittable)
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "iPhone")).count, 0)
+    }
+
+    // TC-0659
+    @MainActor func testSavedNotebookDateIsKoreanAfterRelaunch() throws {
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchArguments = ["-AppleLanguages", "(ko)", "-AppleLocale", "ko_KR"]
+        app.launchEnvironment["TZ"] = "Asia/Seoul"
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
+        let updatedAt = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-07T03:04:56Z"))
+        let title = "날짜 확인"
+        let content = "저장한 생각을 다시 읽어요."
+        func record(_ id: String, _ title: String, _ content: String) -> [String: Any] {
+            ["id": id, "title": title,
+             "messages": [["id": id + "-message", "role": "user", "content": content]],
+             "revisions": [], "draft": "", "intentDraft": "", "updatedAt": updatedAt.timeIntervalSince1970 * 1000]
+        }
+        let notebook: [String: Any] = ["version": 1, "projects": [
+            record("date-display-record", title, content)
+        ]]
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_JSON"] = String(
+            decoding: try JSONSerialization.data(withJSONObject: notebook), as: UTF8.self)
+        app.launch()
+        XCTAssertTrue(app.buttons["conversationSettings"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        let evidence = app.descendants(matching: .any).matching(identifier: "notebookStorageEvidence").firstMatch
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        let before = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((evidence.value as? String ?? "").utf8)) as? [String: Any])
+        let savedBytes = try XCTUnwrap(before["disk_bytes"] as? String)
+        app.terminate()
+        // Relaunch through the normal disk decoder, without supplying a seed.
+        app.launchEnvironment.removeValue(forKey: "HP_NOTEBOOK_FIXTURE_JSON")
+        app.launch()
+        XCTAssertTrue(app.buttons["conversationSettings"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        let restored = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((evidence.value as? String ?? "").utf8)) as? [String: Any])
+        XCTAssertEqual(restored["disk_bytes"] as? String, savedBytes, "Opening existing records must preserve the saved file.")
+        let disk = try XCTUnwrap(restored["disk"] as? [String: Any])
+        let projects = try XCTUnwrap(disk["projects"] as? [[String: Any]])
+        XCTAssertEqual(projects.count, 1)
+        let project = try XCTUnwrap(projects.first { $0["id"] as? String == "date-display-record" })
+        XCTAssertEqual(project["updatedAt"] as? Double, updatedAt.timeIntervalSince1970 * 1000)
+        let projectTitle = app.staticTexts["projectTitle"]
+        XCTAssertEqual(projectTitle.label, title)
+        let history = app.buttons["나의 기록"]
+        XCTAssertTrue(history.waitForExistence(timeout: 5)); history.tap()
+        XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 5))
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.staticTexts["2026년 12월 7일"].exists, row.label)
+        XCTAssertTrue(row.label.contains("2026년 12월 7일"), row.label)
+        for forbidden in ["December", "12:04", "56", "오전", "오후", ":"] {
+            XCTAssertFalse(row.label.contains(forbidden), row.label)
+        }
+        XCTAssertFalse(app.staticTexts["December 7, 2026"].exists)
+        row.tap()
+        let selected = NSPredicate(format: "label == %@", title)
+        expectation(for: selected, evaluatedWith: projectTitle)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.staticTexts[content].firstMatch.exists)
+        history.tap()
+        XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 5))
+        app.buttons["닫기"].tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.navigationBars["나의 기록"])
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(projectTitle.label, title)
+        XCTAssertTrue(app.staticTexts[content].firstMatch.exists)
+        let after = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((evidence.value as? String ?? "").utf8)) as? [String: Any])
+        XCTAssertEqual(after["disk_bytes"] as? String, savedBytes, "Selecting and closing must not rewrite dates or content.")
+    }
+
     @MainActor private func openNotebook(_ app: XCUIApplication) {
         app.buttons["conversationSettings"].tap()
         app.buttons["localNotebook"].tap()
@@ -84,9 +302,121 @@ final class StudioShellTests: XCTestCase {
         reflection.tap()
         XCTAssertTrue(app.navigationBars["생각 정리"].waitForExistence(timeout: 5))
     }
-    @MainActor func testNativeCaptureConfirmAndRelaunch() {
+    @MainActor private func dragNotebookDown(_ app: XCUIApplication, phase: String) {
+        let header = app.navigationBars["기기 기록"]
+        guard header.isHittable else { XCTFail("The notebook header must be hittable before the single drag."); return }
+        let window = app.windows.firstMatch, windowFrame = window.frame
+        let start = header.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        let startPoint = start.screenPoint, endPoint = end.screenPoint
+        guard windowFrame.height > 0, windowFrame.contains(startPoint), windowFrame.contains(endPoint),
+              endPoint.y - startPoint.y >= windowFrame.height * 0.5 else {
+            XCTFail("The notebook drag must travel downward through at least half of the visible window without leaving it."); return
+        }
+        let geometry = XCTAttachment(string: "window=\(windowFrame); header=\(header.frame); start=\(startPoint); end=\(endPoint)")
+        geometry.name = "notebook-\(phase)-drag-geometry"; geometry.lifetime = .keepAlways; add(geometry)
+        let before = XCTAttachment(screenshot: app.screenshot())
+        before.name = "notebook-\(phase)-before-drag"; before.lifetime = .keepAlways; add(before)
+        start.press(forDuration: 0.1, thenDragTo: end)
+        let after = XCTAttachment(screenshot: app.screenshot())
+        after.name = "notebook-\(phase)-after-drag"; after.lifetime = .keepAlways; add(after)
+    }
+    // TC-0653
+    @MainActor func testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent() {
         continueAfterFailure = false
-        let app = studioApp(); app.launch()
+        let app = studioApp()
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
+        app.launch()
+        XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        let start = app.buttons["startProject"]
+        XCTAssertTrue(start.waitForExistence(timeout: 5)); start.tap()
+        let title = String(repeating: "가", count: 32)
+        for thought in [title + "망원경", "버스 정류장 안내판 글씨가 너무 작다"] {
+            let input = editable("thoughtInput", in: app)
+            input.tap(); input.typeText(thought)
+            app.buttons["sendThought"].tap()
+            XCTAssertTrue(app.staticTexts[thought].firstMatch.waitForExistence(timeout: 5))
+        }
+        for text in ["횡단보도 신호를 관찰한다", "도서관 좌석을 살핀다"] {
+            let openIntent = app.buttons["openIntent"]
+            XCTAssertTrue(openIntent.waitForExistence(timeout: 5))
+            // Keep the action above the fixed composer after the saved thoughts grow.
+            for _ in 0..<4 {
+                if openIntent.isHittable && openIntent.frame.maxY < app.buttons["dictateVoice"].frame.minY { break }
+                app.scrollViews["thoughtTimeline"].swipeUp()
+            }
+            XCTAssertTrue(openIntent.isHittable)
+            XCTAssertLessThan(openIntent.frame.maxY, app.buttons["dictateVoice"].frame.minY)
+            openIntent.tap()
+            let intent = app.textViews["intentInput"]
+            XCTAssertTrue(intent.waitForExistence(timeout: 5))
+            XCTAssertEqual(intent.value as? String, "")
+            intent.tap(); intent.typeText(text)
+            app.buttons["confirmIntent"].tap()
+            XCTAssertTrue(app.navigationBars["기기 기록"].waitForExistence(timeout: 5))
+        }
+        app.buttons["나의 기록"].tap()
+        XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 5))
+        app.buttons["새 생각 기록하기"].tap()
+        let music = editable("thoughtInput", in: app)
+        music.tap(); music.typeText("음악 수업")
+        app.buttons["sendThought"].tap()
+        XCTAssertTrue(app.staticTexts["음악 수업"].firstMatch.waitForExistence(timeout: 5))
+        // Reopen the same isolated store so the search also covers persisted records.
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        let restoredTitle = app.staticTexts["projectTitle"]
+        XCTAssertTrue(restoredTitle.waitForExistence(timeout: 5))
+        XCTAssertEqual(restoredTitle.label, "음악 수업")
+        notebookNavigationIsUsable(app)
+        let history = app.navigationBars["기기 기록"].buttons["localNotebookHistory"]
+        let historyReady = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND hittable == true"), object: history)
+        XCTAssertEqual(XCTWaiter.wait(for: [historyReady], timeout: 5), .completed)
+        history.tap()
+        XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 5))
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 5))
+        let targetRow = list.cells.containing(.staticText, identifier: title).firstMatch
+        let musicRow = list.cells.containing(.staticText, identifier: "음악 수업").firstMatch
+        XCTAssertTrue(targetRow.exists)
+        XCTAssertTrue(musicRow.exists)
+        XCTAssertTrue(targetRow.staticTexts["도서관 좌석을 살핀다"].exists)
+        XCTAssertFalse(targetRow.staticTexts["횡단보도 신호를 관찰한다"].exists)
+        XCTAssertEqual(list.cells.count, 3) // Two records and the new-record action.
+        let search = app.searchFields.firstMatch
+        for _ in 0..<3 where !search.isHittable { list.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.isHittable)
+        var previous = ""
+        for query in ["안내판", "망원경", "횡단보도", "화산", ""] {
+            search.tap()
+            search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previous.count) + query)
+            let expectedRecords = query.isEmpty ? 2 : (query == "화산" ? 0 : 1)
+            let rows = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "count == %d", expectedRecords + 1), object: list.cells)
+            XCTAssertEqual(XCTWaiter.wait(for: [rows], timeout: 5), .completed, "Search: \(query)")
+            XCTAssertEqual(targetRow.exists, query != "화산", "Search: \(query)")
+            XCTAssertEqual(musicRow.exists, query.isEmpty, "Search: \(query)")
+            previous = query
+        }
+    }
+    // TC-0361
+    // TC-0362
+    // TC-0363
+    // TC-0595
+    // TC-0596
+    // TC-0681
+    @MainActor func testNativeCaptureConfirmAndRelaunch() throws {
+        // The journey takes about 210 s on a hosted runner, the system share sheet included (run 49571295752):
+        // keep the 240 s hard cap that other long journeys use.
+        executionTimeAllowance = 240
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
+        app.launch()
         XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
         openNotebook(app)
         notebookNavigationIsUsable(app)
@@ -94,24 +424,49 @@ final class StudioShellTests: XCTestCase {
         XCTAssertTrue(start.waitForExistence(timeout: 10)); start.tap()
         let field = editable("thoughtInput", in: app)
         XCTAssertTrue(field.waitForExistence(timeout: 5)); field.tap(); field.typeText("A small change for local shops")
+        // SwiftUI exposes the visible Text as the merged button's accessibility label.
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "생각 기록하기")).firstMatch.exists, "The old VoiceOver name must be absent before saving.")
+        XCTAssertTrue(app.buttons["sendThought"].isEnabled, "The entered record must be ready to save.")
+        XCTAssertTrue(app.buttons["sendThought"].isHittable, "The matching save button must be reachable with the keyboard open.")
         app.buttons["sendThought"].tap()
         XCTAssertTrue(app.staticTexts["A small change for local shops"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["openIntent"].tap()
-        let intent = app.textViews["intentInput"]; XCTAssertTrue(intent.waitForExistence(timeout: 5)); intent.tap(); intent.typeText("Observe one shop today")
+        let intent = app.textViews["intentInput"]; XCTAssertTrue(intent.waitForExistence(timeout: 5))
+        XCTAssertEqual(intent.label, "지금 내가 원하는 변화", "VoiceOver must hear what the intent field asks for.")
+        intent.tap(); intent.typeText("Observe one shop today")
         app.buttons["confirmIntent"].tap()
         XCTAssertTrue(app.staticTexts["Observe one shop today"].waitForExistence(timeout: 5))
         openReflection(in: app)
         let observation = editable("reflection-observation", in: app)
-        XCTAssertTrue(observation.waitForExistence(timeout: 5)); observation.tap(); observation.typeText("Two customers waited outside")
+        XCTAssertTrue(observation.waitForExistence(timeout: 5))
+        XCTAssertEqual(observation.label, "직접 본 것은 무엇인가요?")
+        XCTAssertTrue(app.staticTexts["직접 본 것은 무엇인가요?"].exists)
+        observation.tap(); observation.typeText("Two customers waited outside")
         app.buttons["닫기"].tap()
         app.terminate(); app.launch(); openNotebook(app)
+        XCTAssertTrue(app.staticTexts["A small change for local shops"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "생각 기록하기")).firstMatch.exists, "The old VoiceOver name must stay absent after relaunch.")
         XCTAssertTrue(app.staticTexts["Observe one shop today"].waitForExistence(timeout: 5))
         openReflection(in: app)
         let restored = editable("reflection-observation", in: app)
         XCTAssertEqual(restored.value as? String, "Two customers waited outside")
+        // Each of the five reflection fields keeps its question as its VoiceOver name and on screen.
+        let questions = [("observation", "관찰", "직접 본 것은 무엇인가요?"), ("audience", "사람", "누구의 어떤 불편인가요?"),
+                         ("change", "바라는 변화", "무엇이 달라지면 좋을까요?"), ("experiment", "작은 실천", "가장 작게 확인할 행동은 무엇인가요?"),
+                         ("learning", "돌아보기", "해보니 무엇이 달랐나요?")]
+        for (id, title, question) in questions {
+            let cell = app.descendants(matching: .any).matching(identifier: "reflection-" + id).firstMatch
+            for _ in 0..<6 where !(cell.exists && cell.isHittable) { app.collectionViews.firstMatch.swipeUp() }
+            XCTAssertTrue(cell.waitForExistence(timeout: 5), "reflection-\(id) must be reachable in 생각 정리.")
+            XCTAssertEqual(cell.label, question, "VoiceOver name of reflection-\(id) must stay its question.")
+            XCTAssertTrue(app.staticTexts[question].exists, "The visible question of reflection-\(id) must stay unchanged.")
+            XCTAssertTrue(app.staticTexts[title].exists, "The visible title of reflection-\(id) must stay unchanged.")
+        }
         app.buttons["닫기"].tap()
         // This disconnected tab records locally; it must not imply an AI reply.
-        XCTAssertEqual(app.buttons["sendThought"].label, "생각 기록하기")
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
         XCTAssertTrue(app.staticTexts["이 기록은 이 기기에 보관돼요. 계정 대화는 ‘대화로 돌아가기’에서 이어갈 수 있어요."].exists)
         let draft = editable("thoughtInput", in: app)
         draft.tap(); draft.typeText("Keep this unfinished thought")
@@ -120,6 +475,54 @@ final class StudioShellTests: XCTestCase {
         XCTAssertFalse(app.buttons["connectAI"].exists, "Account questions own the only AI entry.")
         XCTAssertTrue(app.buttons["dictateVoice"].exists)
         XCTAssertFalse(app.buttons["stopVoice"].exists)
+        // The disposable namespace still uses the real atomic writer. Preserve
+        // the last saved v1 bytes while a directory blocks the next write.
+        let evidence = app.descendants(matching: .any).matching(identifier: "notebookStorageEvidence").firstMatch
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        let beforeFailure = try XCTUnwrap(JSONSerialization.jsonObject(with: Data((evidence.value as? String ?? "").utf8)) as? [String: Any])
+        app.buttons["localNotebookMenu"].tap(); app.buttons["blockNotebookWrites"].tap()
+        openReflection(in: app)
+        let failed = editable("reflection-audience", in: app)
+        let pendingAudience = "Keep my unsaved audience note"
+        failed.tap(); failed.typeText(pendingAudience)
+        XCTAssertEqual(failed.value as? String, pendingAudience)
+        app.buttons["닫기"].tap()
+        app.buttons["대화로 돌아가기"].tap()
+        XCTAssertTrue(app.navigationBars["기기 기록"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["retryNotebookSave"].exists)
+        // A real sheet gesture must not discard the only in-memory copy either.
+        dragNotebookDown(app, phase: "unsaved")
+        XCTAssertTrue(app.navigationBars["기기 기록"].exists)
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "생각 기록하기")).firstMatch.exists, "The save name must stay consistent while unsaved edits are protected.")
+        app.buttons["localNotebookMenu"].tap(); app.buttons["전체 기록 내보내기"].tap()
+        let closeShare = app.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Close", "닫기")).firstMatch
+        // The share sheet is drawn by a system service: on a hosted simulator its content and close button
+        // came 4-8 s after the sheet (run 49571295752).
+        XCTAssertTrue(closeShare.waitForExistence(timeout: 30))
+        // One tap can leave the system share sheet open; tap again until it is really gone.
+        for _ in 0..<3 where closeShare.exists {
+            if closeShare.isHittable { closeShare.tap() }
+            if closeShare.waitForNonExistence(timeout: 3) { break }
+        }
+        XCTAssertFalse(closeShare.exists, "The share sheet must be closed before the storage evidence is read.")
+        XCTAssertTrue(evidence.waitForExistence(timeout: 5))
+        let bytes = Data((evidence.value as? String ?? "").utf8)
+        let storage = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        XCTAssertEqual(storage["blocked"] as? Bool, true)
+        XCTAssertEqual(try XCTUnwrap(storage["disk_bytes"] as? String), try XCTUnwrap(beforeFailure["disk_bytes"] as? String))
+        let disk = try XCTUnwrap(storage["disk"] as? [String: Any])
+        let exported = try XCTUnwrap(storage["export"] as? [String: Any])
+        let savedProject = try XCTUnwrap((disk["projects"] as? [[String: Any]])?.first)
+        let exportedProject = try XCTUnwrap((exported["projects"] as? [[String: Any]])?.first)
+        XCTAssertEqual((savedProject["reflection"] as? [String: String])?["observation"], "Two customers waited outside")
+        XCTAssertEqual((savedProject["reflection"] as? [String: String])?["audience"] ?? "", "")
+        XCTAssertEqual((exportedProject["reflection"] as? [String: String])?["audience"], pendingAudience)
+        XCTAssertEqual(exportedProject["draft"] as? String, "Keep this unfinished thought")
+        XCTAssertEqual((exportedProject["revisions"] as? [[String: Any]])?.count, 1)
+        app.buttons["localNotebookMenu"].tap()
+        let restoreWrites = app.buttons["restoreNotebookWrites"]
+        XCTAssertTrue(restoreWrites.waitForExistence(timeout: 5)); restoreWrites.tap()
         app.buttons["대화로 돌아가기"].tap()
         XCTAssertTrue(app.staticTexts["firstQuestion"].waitForExistence(timeout: 5))
         let accountDraft = editable("sharedInput", in: app).value as? String ?? ""
@@ -128,10 +531,17 @@ final class StudioShellTests: XCTestCase {
         XCTAssertEqual(editable("thoughtInput", in: app).value as? String, "Keep this unfinished thought")
         app.terminate(); app.launch(); openNotebook(app)
         XCTAssertEqual(editable("thoughtInput", in: app).value as? String, "Keep this unfinished thought")
-        XCTAssertEqual(app.buttons["sendThought"].label, "생각 기록하기")
+        openReflection(in: app)
+        XCTAssertEqual(editable("reflection-observation", in: app).value as? String, "Two customers waited outside")
+        XCTAssertEqual(editable("reflection-audience", in: app).value as? String, pendingAudience)
+        app.buttons["닫기"].tap()
+        XCTAssertEqual(app.buttons["sendThought"].label, "기록만 저장")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "생각 기록하기")).firstMatch.exists, "The old VoiceOver name must stay absent after storage recovery and relaunch.")
         XCTAssertFalse(app.buttons["stopVoice"].exists)
         XCTAssertEqual(app.webViews.count, 0)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "native-iphone-intent"; shot.lifetime = .keepAlways; add(shot)
+        dragNotebookDown(app, phase: "saved")
+        XCTAssertTrue(app.staticTexts["firstQuestion"].waitForExistence(timeout: 5), "A saved notebook must still support ordinary sheet dismissal.")
     }
 }
 
@@ -139,12 +549,15 @@ final class StudioShellTests: XCTestCase {
 /// synthetic; account adoption, persistence, view actions and VoiceTurn are real.
 /// These cases are never physical authentication or microphone evidence.
 final class StudioJourneyTests: XCTestCase {
-    @MainActor private func launch(_ scenario: String, arguments: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(_ scenario: String, arguments: [String] = [], classQuestions: [String]? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = studioApp()
         app.launchArguments = ["--native-journey"] + arguments
         app.launchEnvironment["HP_NATIVE_JOURNEY"] = scenario
         app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        if let classQuestions {
+            app.launchEnvironment["HP_NATIVE_JOURNEY_CLASS_QUESTIONS"] = String(decoding: try! JSONEncoder().encode(classQuestions), as: UTF8.self)
+        }
         app.launch()
         return app
     }
@@ -493,6 +906,73 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(paths.contains("GET /v1/me/approval-inbox/member-card"))
         try evidence("member-inbox-uncertain-choice", app: app, capturedTrace: finalTrace)
     }
+    // TC-0704
+    @MainActor func testEmptyStartClassChipsFillDraftWithoutSending() throws {
+        let capability = "Studio로 무엇을 할 수 있나요"
+        let question = "분수는 왜 필요한가요?"
+        let second = "분수를 어떻게 더하나요?"
+        let app = launch("first-answer", classQuestions: [question, second])
+        let row = app.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.buttons.count, 2)
+        XCTAssertEqual(row.buttons["emptyStartQuestion0"].label, capability)
+        XCTAssertEqual(row.buttons["emptyStartQuestion1"].label, question)
+        XCTAssertTrue(field(app).isHittable, "The empty start includes the composer.")
+        app.terminate(); app.launch() // Same namespace and saved first-presentation state.
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.buttons.count, 2)
+        let firstChip = row.buttons["emptyStartQuestion0"]
+        let secondChip = row.buttons["emptyStartQuestion1"]
+        XCTAssertEqual(firstChip.label, question)
+        XCTAssertEqual(secondChip.label, second)
+        XCTAssertLessThanOrEqual(firstChip.frame.maxY, field(app).frame.minY)
+        XCTAssertLessThanOrEqual(secondChip.frame.maxY, field(app).frame.minY)
+        // SwiftUI may expose a button's Text only as its label. Any separate
+        // text must still be a question, never an additional explanation card.
+        XCTAssertEqual(row.staticTexts.allElementsBoundByIndex.map(\.label).filter { ![question, second].contains($0) }, [])
+        firstChip.tap()
+        XCTAssertEqual(field(app).value as? String, question)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        XCTAssertFalse(row.exists, "Chips must not overwrite an existing draft.")
+        let input = field(app)
+        input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: question.count))
+        app.buttons["conversationSettings"].tap()
+        app.buttons["닫기"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        secondChip.tap()
+        XCTAssertEqual(field(app).value as? String, second)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 0)
+        signIn(app)
+        XCTAssertEqual(field(app).value as? String, second)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        app.terminate(); app.launch()
+        XCTAssertEqual(field(app).value as? String, second)
+        XCTAssertFalse(row.exists)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        tapComposerTargetOnce("sharedSend", app: app); answer(app)
+        let sent = try trace(app)
+        XCTAssertEqual(sent["accepted_turns"] as? Int, 1)
+        XCTAssertEqual(sent["submitted_texts"] as? [String], [second])
+        XCTAssertEqual((sent["paths"] as? [String] ?? []).filter { $0 == "POST /v1/me/reflection/turns" }.count, 1)
+        XCTAssertFalse(row.exists)
+        app.terminate(); app.launch()
+        answer(app)
+        XCTAssertFalse(row.exists, "Existing history never shows empty-start class chips.")
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
+        try evidence("journey-empty-start-class-chips", app: app)
+        app.terminate()
+        let noClass = launch("first-answer")
+        let fallback = noClass.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+        XCTAssertEqual(fallback.buttons.count, 2)
+        XCTAssertEqual(fallback.buttons["emptyStartQuestion0"].label, capability)
+        XCTAssertEqual(fallback.buttons["emptyStartQuestion1"].label, "오늘 배운 내용을 정리해 주세요")
+        XCTAssertLessThanOrEqual(fallback.frame.maxY, field(noClass).frame.minY)
+        XCTAssertEqual(try trace(noClass)["submitted_texts"] as? [String], [])
+    }
     @MainActor func testFirstInstallSignInToFirstAnswerWithoutDesktop() throws {
         let app = launch("first-answer")
         let input = field(app); input.tap(); input.typeText("I want to make time for learning")
@@ -513,6 +993,299 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["accepted_turns"] as? Int, 1)
         XCTAssertEqual(result["submitted_texts"] as? [String], ["I want to make time for learning"])
         try evidence("journey-first-answer", app: app)
+    }
+    // TC-0571
+    @MainActor func testInlineQuestionCardInConversation() throws {
+        let app = launch("inline-question")
+        tapComposerTargetOnce("linkDesktop", app: app)
+        let timeline = app.scrollViews["conversationTimeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(timeline.staticTexts["sharedReply"].waitForExistence(timeout: 10))
+        let card = timeline.otherElements["conversation-server-card"]
+        // The first card arrives below the last message with no sheet and the Service's own copy.
+        enabled(app.buttons["questionFixtureArrive"]); app.buttons["questionFixtureArrive"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "The question card must be drawn in the conversation list.")
+        XCTAssertFalse(app.navigationBars["도착한 질문"].exists, "The card must not open a sheet.")
+        XCTAssertEqual(timeline.otherElements.matching(identifier: "conversation-server-card").count, 1)
+        XCTAssertEqual(timeline.staticTexts["sharedReply"].label, "HP Studio의 답변. 두 번째 말")
+        XCTAssertEqual(app.staticTexts["accountQuestionPrompt"].label, "다음에는 무엇을 해 볼까요?")
+        XCTAssertEqual(app.staticTexts["questionOwnWords-0"].label, "“작게 시작하고 싶어요”")
+        XCTAssertGreaterThanOrEqual(card.frame.minY, timeline.staticTexts["sharedReply"].frame.maxY)
+        // One choice answers it and becomes the person's bubble in the card's place.
+        enabled(app.buttons["questionChoice-small"]); app.buttons["questionChoice-small"].tap()
+        let bubble = timeline.staticTexts["questionAnswer-q1"]
+        XCTAssertTrue(bubble.waitForExistence(timeout: 10))
+        XCTAssertEqual(bubble.label, "내 메시지. 작게 해 보기")
+        XCTAssertFalse(card.exists)
+        // A second card's skip link does the same.
+        enabled(app.buttons["questionFixtureArrive"]); app.buttons["questionFixtureArrive"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["도착한 질문"].exists)
+        XCTAssertEqual(app.staticTexts["questionOwnWords-0"].label, "“작게 시작하고 싶어요”")
+        XCTAssertTrue(app.buttons["questionAction-save"].exists)
+        enabled(app.buttons["questionSkip"]); app.buttons["questionSkip"].tap()
+        let skipped = timeline.staticTexts["questionAnswer-q2"]
+        if !skipped.waitForExistence(timeout: 10) { timeline.swipeUp() }
+        let trace = diagnostic("inlineQuestionTrace", in: app).value as? String ?? "no trace"
+        XCTAssertTrue(skipped.waitForExistence(timeout: 5), "The skip must leave a user bubble. card=\(card.exists) error=\(app.staticTexts["inlineQuestionError"].exists) trace=\(trace) tree=\(app.debugDescription.prefix(3000))")
+        XCTAssertEqual(skipped.label, "내 메시지. 이번에는 넘기기")
+        XCTAssertFalse(card.exists)
+        XCTAssertTrue(bubble.exists)
+    }
+    // TC-0790
+    @MainActor func testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne() throws {
+        let app = launch("inline-question")
+        tapComposerTargetOnce("linkDesktop", app: app)
+        let timeline = app.scrollViews["conversationTimeline"]
+        XCTAssertTrue(timeline.waitForExistence(timeout: 10))
+        XCTAssertTrue(timeline.staticTexts["sharedReply"].waitForExistence(timeout: 10))
+        // A card is open in another conversation (B); this screen shows conversation A.
+        enabled(app.buttons["questionFixtureArriveElsewhere"]); app.buttons["questionFixtureArriveElsewhere"].tap()
+        XCTAssertFalse(timeline.otherElements["conversation-server-card"].exists, "B's card must not be drawn in A.")
+        let entry = app.buttons["accountQuestionsEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10), "Tapping 도착한 질문 must open the question list sheet.")
+        XCTAssertFalse(timeline.otherElements["conversation-server-card"].exists)
+    }
+    // TC-0490
+    @MainActor func testEditLastMessageReplacesTurnBeforeNewReplyArrives() throws {
+        let app = launch("edit-message")
+        tapComposerTargetOnce("linkDesktop", app: app)
+        XCTAssertTrue(app.staticTexts["HP Studio의 답변. 답변2"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "sharedMessage").allElementsBoundByIndex.map(\.label),
+                       ["내 메시지. 질문1", "내 메시지. 질문2"])
+        XCTAssertEqual(app.staticTexts.matching(identifier: "sharedReply").allElementsBoundByIndex.map(\.label),
+                       ["HP Studio의 답변. 답변1", "HP Studio의 답변. 답변2"])
+        let edit = app.buttons["editMessage"]
+        enabled(edit)
+        let editFrame = try edit.snapshot().frame
+        XCTAssertGreaterThanOrEqual(editFrame.width, 44)
+        XCTAssertGreaterThanOrEqual(editFrame.height, 44)
+        XCTAssertTrue(edit.isHittable, "The last message's edit action must accept a real touch.")
+        // A single center tap must enter editing; never retry a missed action.
+        edit.tap()
+        let input = field(app)
+        XCTAssertEqual(input.value as? String, "질문2")
+        XCTAssertTrue(app.staticTexts["보낸 메시지 수정 중"].exists)
+        XCTAssertTrue(app.buttons["cancelMessageEdit"].exists)
+        input.tap()
+        input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "질문2".count))
+        input.typeText("수정질문")
+        tapComposerTargetOnce("sharedSend", app: app)
+        XCTAssertTrue(waitForSnapshot(app, timeout: 10) { root in
+            let messages = self.snapshotNodes(root) {
+                $0.elementType == .staticText && ["sharedMessage", "sharedReply"].contains($0.identifier)
+            }
+            guard let viewport = self.snapshotNodes(root, { $0.identifier == "conversationTimeline" }).first?.frame else { return false }
+            return messages.map(\.label) == ["내 메시지. 질문1", "HP Studio의 답변. 답변1", "내 메시지. 수정질문"]
+                && messages.allSatisfy { !$0.frame.isEmpty && viewport.intersects($0.frame) }
+        })
+        XCTAssertFalse(app.staticTexts["내 메시지. 질문2"].exists)
+        XCTAssertFalse(app.staticTexts["HP Studio의 답변. 답변2"].exists)
+        let observed = try trace(app)
+        XCTAssertEqual(observed["submitted_texts"] as? [String], ["수정질문"])
+        let ids = try XCTUnwrap(observed["submitted_ids"] as? [String])
+        XCTAssertEqual(ids.count, 1)
+        XCTAssertNotEqual(ids.first, "edit-question-2")
+        XCTAssertEqual(observed["edit_reply_pending"] as? Bool, true)
+    }
+    @MainActor func testCoachReplyMarkdownInConversationAndSavedHistory() throws {
+        let app = launch("markdown-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to learn")
+        tapComposerTargetOnce("sharedSend", app: app)
+        // The first POST fails. Only the person's retry may deliver the reply.
+        let retry = app.buttons["sharedRetry"]; enabled(retry)
+        XCTAssertFalse(app.staticTexts["sharedReply"].exists)
+        let failed = try trace(app)
+        let submitted = try XCTUnwrap(failed["submitted_ids"] as? [String])
+        XCTAssertEqual(submitted.count, 1)
+        XCTAssertEqual(failed["accepted_turns"] as? Int, 0)
+        XCTAssertTrue(retry.isHittable)
+        retry.tap()
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        let expected = "HP Studio의 답변. • 아이디어 정리: 생각을 적어요\n중요와 코드\n• 사과\n\n1. 배\n2. 마무리\n# 제목\n"
+        XCTAssertEqual(reply.label, expected)
+        XCTAssertTrue(reply.isHittable)
+        let recovered = try trace(app)
+        XCTAssertEqual(recovered["submitted_ids"] as? [String], submitted + submitted)
+        XCTAssertEqual(recovered["accepted_turns"] as? Int, 1)
+        try evidence("journey-markdown-reply-after-retry", app: app, capturedTrace: recovered)
+        app.terminate(); app.launch()
+        let saved = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        XCTAssertEqual(saved.label, expected)
+        XCTAssertTrue(saved.isHittable)
+        try evidence("journey-markdown-reply-restored", app: app)
+    }
+    // TC-0757
+    @MainActor func testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to make time for learning")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
+        let draft = field(app); draft.tap(); draft.typeText("내일 숙제")
+        valueContains(draft, "내일 숙제")
+        let sendBefore = app.buttons["sharedSend"].isEnabled
+        let snapshot = try trace(app)
+        let pathsBefore = try XCTUnwrap(snapshot["paths"] as? [String])
+        let capturesBefore = try XCTUnwrap(snapshot["speech_captures"] as? Int)
+        XCTAssertFalse(app.buttons["readAloudReply"].exists, "소리 내어 읽기 must not show before the long press.")
+        reply.press(forDuration: 1.2)
+        let read = app.buttons["readAloudReply"].firstMatch
+        let choosable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "소리 내어 읽기"), object: read)
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer 소리 내어 읽기.")
+        read.tap()
+        let status = app.staticTexts["sharedVoiceStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
+        // The synthetic reading must outlast the fixture's 0.4 s playback so the notice can be read and 멈춤 tapped.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertEqual(status.label, "답변을 읽고 있어요. 마이크는 꺼져 있어요.")
+        let stop = app.buttons["sharedVoiceStop"]
+        XCTAssertTrue(stop.exists, "멈춤 must be offered while the reply is read.")
+        let during = try trace(app)
+        XCTAssertEqual(during["speech_captures"] as? Int, capturesBefore, "Reading must not start microphone capture.")
+        // The periodic reads (GET) continue by themselves; reading must add no request that writes.
+        let writesBefore = pathsBefore.filter { !$0.hasPrefix("GET ") }
+        XCTAssertEqual((during["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "Reading must send no request.")
+        stop.tap()
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["답변을 읽고 있어요. 마이크는 꺼져 있어요."].exists, "The notice must go after 멈춤.")
+        XCTAssertFalse(status.exists && status.label.contains("읽고 있어요"))
+        let after = try trace(app)
+        XCTAssertEqual(after["speech_captures"] as? Int, capturesBefore, "멈춤 must not restart capture.")
+        XCTAssertEqual((after["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "No request was sent.")
+        valueContains(field(app), "내일 숙제")
+        XCTAssertEqual(app.buttons["sharedSend"].isEnabled, sendBefore, "The send state must not change.")
+    }
+    // TC-0275
+    @MainActor func testLongPressedCoachReplyShowsCopyInItsMenu() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to make time for learning")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
+        XCTAssertFalse(app.buttons["답변 복사"].exists, "답변 복사 must not show before the long press.")
+        reply.press(forDuration: 1.2)
+        // copyReply is the menu action. A label query also matched the system edit
+        // menu's "복사", which existed before it could be chosen (runs 48290777159, 48299159646).
+        let copy = app.buttons["copyReply"].firstMatch
+        let choosable = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", "답변 복사"),
+            object: copy)
+        XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The person must be able to choose 답변 복사.")
+    }
+    // TC-0276
+    @MainActor func testLongPressedCoachReplyMenuOffersCopyAndPutsWholeMultilineTextOnClipboard() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("I want to make time for learning")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), "The coach reply must appear before it can be long-pressed.")
+        XCTAssertEqual(reply.label, "HP Studio의 답변. 첫 줄\n둘째 줄")
+        reply.press(forDuration: 1.2)
+        let copy = app.buttons["copyReply"].firstMatch
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Long-pressing a coach reply must show 답변 복사 in its menu.")
+        XCTAssertEqual(copy.label, "답변 복사")
+        copy.tap()
+        // The runner process may not read another app's pasteboard (Operation not authorized), so
+        // paste what the app put on UIPasteboard.general into the composer and read it back.
+        let composer = field(app)
+        composer.tap(); composer.press(forDuration: 1.2)
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN {'붙여넣기', 'Paste'}")).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "The copied reply must be pasteable.")
+        paste.tap()
+        XCTAssertEqual(field(app).value as? String, "첫 줄\n둘째 줄")
+    }
+    // Scenario review:49136:REQ-0745:1
+    // Scenario review:49136:TC-0750:1
+    // TC-0750
+    // TC-0802
+    // TC-0803
+    // TC-0804
+    // TC-0813
+    // TC-0814
+    // TC-0815
+    @MainActor func testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync() throws {
+        let app = launch("copy-reply"); signIn(app)
+        let original = "첫 줄\n둘째 줄"
+        let input = field(app); input.tap(); input.typeText("One small experiment")
+        tapComposerTargetOnce("sharedSend", app: app)
+        let reply = app.staticTexts["sharedReply"].firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10))
+        // Start the copy only when no sync is still reading: the log must not change for 1.5 seconds. A list
+        // read skipped because one was in flight leaves a SYNC without a read; with the log quiet, that SYNC can
+        // no longer be mistaken for the owner of a list read the copy causes (counted below, one read per SYNC).
+        var snapshot = try trace(app)
+        var settled = false
+        for _ in 0..<10 {
+            let settle = XCTestExpectation(description: "log quiet"); settle.isInverted = true
+            _ = XCTWaiter.wait(for: [settle], timeout: 1.5)
+            let next = try trace(app)
+            let stable = (next["sync_request_log"] as? [String]) == (snapshot["sync_request_log"] as? [String])
+            snapshot = next
+            if stable { settled = true; break }
+        }
+        guard settled else {
+            XCTFail("sync_request_log did not settle: it still changed between two reads 1.5 seconds apart on each of 10 attempts, so the copy was not started.")
+            return
+        }
+        let before = try XCTUnwrap(snapshot["paths"] as? [String])
+        let logBefore = try XCTUnwrap(snapshot["sync_request_log"] as? [String])
+        XCTAssertTrue(logBefore.contains("GET /v1/me/reflection"), "The log must already hold the reads that showed the reply.")
+        reply.press(forDuration: 1.2)
+        let copy = app.buttons["copyReply"].firstMatch
+        let report = app.buttons["reportReply"].firstMatch
+        for (item, label) in [(copy, "답변 복사"), (report, "이 답변 신고")] {
+            let choosable = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == 1 AND isHittable == 1 AND label == %@", label), object: item)
+            XCTAssertEqual(XCTWaiter.wait(for: [choosable], timeout: 5), .completed, "The menu must offer \(label).")
+        }
+        copy.tap()
+        XCTAssertFalse(app.textViews["feedbackText"].exists)
+        XCTAssertFalse(app.navigationBars["의견·문제 보내기"].exists)
+        let composer = field(app)
+        composer.tap(); composer.press(forDuration: 1.2)
+        let paste = app.menuItems.matching(NSPredicate(format: "label IN {'붙여넣기', 'Paste'}")).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        paste.tap()
+        XCTAssertEqual(field(app).value as? String, original, "Paste must equal the whole reply without the accessibility prefix.")
+        XCTAssertFalse(app.textViews["feedbackText"].exists)
+        let after = try trace(app)
+        let afterPaths = try XCTUnwrap(after["paths"] as? [String])
+        XCTAssertEqual(Array(afterPaths.prefix(before.count)), before)
+        let log = try XCTUnwrap(after["sync_request_log"] as? [String])
+        XCTAssertEqual(Array(log.prefix(logBefore.count)), logBefore)
+        // Only GET /v1/me/cards (the periodic card sync) is ignored. Every answer read (GET /v1/me/reflection) and
+        // list read (GET /v1/me/conversations) recorded during the copy must belong to a sync that started before
+        // the long-press or to the visible screen's 4-second automatic sync. A read no sync sent (the copy reading
+        // the answer again), a manual sync (the copy calling refresh), and any other request or POST all fail.
+        let syncReads: Set<String> = ["GET /v1/me/reflection", "GET /v1/me/conversations"]
+        // Each SYNC entry owns at most one answer read and one list read, and a read consumes its own SYNC
+        // entry, so one SYNC cannot cover two reads. The log was quiet before the copy, so SYNC entries from
+        // before it (including one whose list read was skipped) own nothing during the copy.
+        var owners: [String: [String]] = [:]
+        var causedByCopy: [String] = []
+        for (index, entry) in log.enumerated() {
+            let inCopy = index >= logBefore.count
+            if index == logBefore.count { owners = [:] }
+            if entry.hasPrefix("SYNC ") {
+                let kind = String(entry.dropFirst(5))
+                for read in syncReads { owners[read, default: []].append(kind) }
+                if inCopy && kind != "automatic" { causedByCopy.append(entry) }
+            } else if syncReads.contains(entry) {
+                let sync = owners[entry]?.isEmpty == false ? owners[entry]!.removeFirst() : nil
+                if inCopy, sync != "automatic" {
+                    causedByCopy.append(entry + " (no automatic sync sent it)")
+                }
+            } else if inCopy && entry != "GET /v1/me/cards" {
+                causedByCopy.append(entry)
+            }
+        }
+        XCTAssertEqual(causedByCopy, [], "Copy must add no report, feedback, answer fetch, list fetch or POST request.")
     }
     @MainActor private func waitForTraceCount(_ key: String, atLeast count: Int, in app: XCUIApplication) throws -> [String: Any] {
         let node = diagnostic("nativeJourneyTrace", in: app)
@@ -633,6 +1406,83 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual((result["paths"] as? [String] ?? []).filter { $0 == "POST /v1/auth/native/exchange" }.count, 1)
         try evidence("journey-history-cancellation-auto-recovery", app: app)
     }
+    /// App Store 5.1.2(i): the first send names the AI providers and sends nothing until the person agrees.
+    @MainActor func testFirstSendAsksAIProviderConsentBeforeAnythingLeaves() throws {
+        let app = launch("first-answer", arguments: ["--ai-consent-prompt"]); signIn(app)
+        let input = field(app); input.tap(); input.typeText("My first thought")
+        app.buttons["sharedSend"].tap()
+        XCTAssertTrue(app.buttons["aiConsentAccept"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Anthropic (Claude)"].exists)
+        app.buttons["aiConsentDecline"].tap()
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String] ?? [], [], "Declining must send nothing.")
+        app.buttons["sharedSend"].tap()
+        XCTAssertTrue(app.buttons["aiConsentAccept"].waitForExistence(timeout: 10))
+        app.buttons["aiConsentAccept"].tap(); answer(app)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], ["My first thought"])
+        try evidence("journey-ai-provider-consent", app: app)
+    }
+    // External environment/results are injected; the button, VoiceController and composer are real.
+    // TC-0678
+    @MainActor func testDictationFailureGuidanceAndRecovery() throws {
+        let app = launch("dictation-failure"); signIn(app)
+        let input = field(app); input.tap(); input.typeText("내 질문")
+        valueContains(input, "내 질문")
+        let status = app.staticTexts["sharedVoiceStatus"]
+        let retained = "인식한 글은 입력창에 남겨 두었어요."
+        let guidance = "음성 인식이 멈췄어요. 시스템 설정 > 키보드 > 받아쓰기에서 받아쓰기가 켜져 있는지 확인하고, 꺼져 있다면 켠 뒤 다시 시도해 주세요."
+        func expectStatus(_ text: String) {
+            let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", text), object: status)
+            XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 5), .completed)
+        }
+
+        tapComposerTargetOnce("sharedDictate", app: app)
+        deliverVoiceFixture(app, "nativeDictationResult") // empty error, followed by repeated/late callbacks
+        expectStatus(guidance)
+        XCTAssertFalse(status.label.contains(retained))
+        XCTAssertEqual(field(app).value as? String, "내 질문")
+        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+
+        let preserved = field(app)
+        // Refocusing after the fixture sheet can place the caret before the
+        // retained text. Tap past this single-line draft before backspacing.
+        preserved.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        preserved.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "내 질문".count))
+        // The vertical TextField can change its accessibility element type
+        // when emptied. Resolve the live composer, not the pre-deletion query.
+        let empty = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let textField = app.textFields["sharedInput"]
+            let current = textField.exists ? textField : app.textViews["sharedInput"]
+            guard current.exists, let value = current.value as? String else { return false }
+            return value.isEmpty || value == "메시지를 입력하세요"
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [empty], timeout: 5), .completed,
+                       "Retry must start with an empty composer; actual value: \(String(describing: field(app).value))")
+        XCTAssertFalse(app.buttons["sharedSend"].isEnabled, "Clearing the draft must also reach the composer model before retry.")
+        tapComposerTargetOnce("sharedDictate", app: app)
+        // Prior-turn/current-input and current-turn/prior-input callbacks arrive during retry.
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertFalse(status.label.contains("멈췄어요"))
+        let retryValue = field(app).value as? String
+        XCTAssertTrue(retryValue == "" || retryValue == "메시지를 입력하세요")
+        deliverVoiceFixture(app, "nativeDictationResult")
+        valueContains(field(app), "분수가 궁금해요")
+        expectStatus("입력창에 담았어요. 확인하고 직접 기록하거나 보내 주세요.")
+        XCTAssertEqual(field(app).value as? String, "분수가 궁금해요")
+        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertFalse(app.staticTexts["sharedReply"].exists)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+
+        // A useful partial survives an empty final carrying an error, never normal completion.
+        tapComposerTargetOnce("sharedDictate", app: app)
+        valueContains(field(app), "분수가 궁금해요\n분수가 궁금해요")
+        deliverVoiceFixture(app, "nativeDictationResult")
+        expectStatus(guidance + " " + retained)
+        XCTAssertEqual(field(app).value as? String, "분수가 궁금해요\n분수가 궁금해요")
+        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+        try evidence("journey-dictation-failure-recovery", app: app)
+    }
     @MainActor func testDictationEditsDraftThenSendGetsReplyWithoutDesktop() throws {
         let app = launch("first-answer"); signIn(app)
         let input = field(app); input.tap(); input.typeText("My existing thought")
@@ -646,6 +1496,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], ["My existing thought\nI want to understand my next step"])
         try evidence("journey-dictation-send", app: app)
     }
+    // TC-0254
     @MainActor func testHandsFreeReplyStartsNextTurnAndStopPreventsSecondSend() throws {
         let app = launch("voice-answer"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap()
@@ -653,6 +1504,26 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertFalse(app.buttons["linkedVoiceStart"].exists)
         answer(app)
         valueContains(field(app), "Keep this spoken draft without sending")
+        // A late final of the earlier request reaches the real receiveTranscript after the next request started.
+        let capturesBefore = try trace(app)["speech_captures"] as? Int
+        deliverVoiceFixture(app, "nativeStaleFinal")
+        waitForVoiceEvent("staleTranscriptRefused", in: app)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The current request must not be ended by a stale final.")
+        XCTAssertFalse((field(app).value as? String)?.contains("Stale final from the earlier request") == true)
+        XCTAssertTrue((field(app).value as? String)?.contains("Keep this spoken draft without sending") == true)
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1, "A stale final must not send a message.")
+        XCTAssertEqual(try trace(app)["speech_captures"] as? Int, capturesBefore)
+        // Negative control for the request generation: loud input and a useful final of the earlier
+        // request carry the current turn token, so only the request fence can refuse them.
+        let staleCandidatesBefore = timelineLines(app, "staleCandidateRefused")
+        deliverVoiceFixture(app, "nativePriorRequestCallbacks")
+        waitForVoiceEvent("staleCandidateRefused", in: app, count: staleCandidatesBefore + 1)
+        waitForVoiceEvent("staleTranscriptRefused", in: app, count: 2)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The current request must not be ended by the earlier request's final.")
+        XCTAssertFalse((field(app).value as? String)?.contains("Late final from the earlier request") == true)
+        XCTAssertTrue((field(app).value as? String)?.contains("Keep this spoken draft without sending") == true)
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1, "The earlier request's final must not send a message.")
+        XCTAssertEqual(try trace(app)["speech_captures"] as? Int, capturesBefore)
         let stop = app.buttons["sharedVoiceStop"]; enabled(stop); stop.tap()
         XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
         let result = try trace(app)
@@ -725,9 +1596,9 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result, .completed, "The requested real controller boundary must complete; no timed substitute is acceptance.")
     }
     @MainActor private func deliverPlaybackCompletion(_ app: XCUIApplication) {
-        app.buttons["conversationSettings"].tap()
-        let finish = app.buttons["nativePlaybackFinish"]; enabled(finish); finish.tap()
+        settingsFixture(app, "nativePlaybackFinish").tap()
     }
+    // TC-0255
     @MainActor func testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop() throws {
         let app = launch("voice-playback-held"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap(); answer(app)
@@ -762,23 +1633,84 @@ final class StudioJourneyTests: XCTestCase {
         afterDrag.name = "journey-settings-after-dismiss-drag"; afterDrag.lifetime = .keepAlways; add(afterDrag)
         XCTAssertTrue(dismissed)
         XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
+        // While the answer plays, this request has no partial. An acoustic candidate, then an empty
+        // and a backchannel recognition (each partial and final) reach the real receiveTranscript.
+        let composerBefore = field(app).value as? String
+        let emptyBefore = timelineLines(app, "emptyRecognition"), ignoredBefore = timelineLines(app, "backchannelIgnored")
+        deliverVoiceFixture(app, "nativeEmptyCandidate")
+        waitForVoiceEvent("playbackPausedForCandidate", in: app)
+        waitForVoiceEvent("playbackResumed", in: app)
+        waitForVoiceEvent("emptyRecognition", in: app, count: emptyBefore + 2)
+        deliverVoiceFixture(app, "nativeBackchannelCandidate")
+        waitForVoiceEvent("playbackPausedForCandidate", in: app, count: 2)
+        waitForVoiceEvent("playbackResumed", in: app, count: 2)
+        waitForVoiceEvent("backchannelIgnored", in: app, count: ignoredBefore + 2)
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1, "An empty or backchannel final creates no message.")
+        XCTAssertEqual((try trace(app)["submitted_ids"] as? [String])?.count, 1, "An empty or backchannel final creates no message.")
+        XCTAssertEqual(field(app).value as? String, composerBefore, "Candidates must not write into the composer.")
+        XCTAssertEqual(timelineLines(app, "playbackInterrupted"), 0, "Candidates must not cancel the answer.")
+        XCTAssertEqual(timelineLines(app, "playbackFinished"), 0)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The answer continues after empty and backchannel finals.")
+        XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
+        // Each final ended its recognition request and a new one was started; the backchannel
+        // candidate above was heard (paused the answer) on the request started after the empty final.
+        XCTAssertEqual(timelineLines(app, "interruptionInputRestarted"), 2, "A final during the answer must start a new request.")
+        // Negative control in the same turn: loud input and a useful final of the ended earlier request.
+        let pausedBefore = timelineLines(app, "playbackPausedForCandidate")
+        let staleBefore = timelineLines(app, "staleTranscriptRefused")
+        deliverVoiceFixture(app, "nativePriorRequestCallbacks")
+        waitForVoiceEvent("staleCandidateRefused", in: app)
+        waitForVoiceEvent("staleTranscriptRefused", in: app, count: staleBefore + 1)
+        XCTAssertEqual(try trace(app)["prior_request_same_turn"] as? [Bool], [true], "The earlier request must belong to this same turn.")
+        XCTAssertEqual(timelineLines(app, "playbackPausedForCandidate"), pausedBefore, "A stale acoustic candidate must not pause the answer.")
+        XCTAssertEqual(timelineLines(app, "playbackInterrupted"), 0, "The earlier request's final must not cancel the answer.")
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1, "The earlier request's final must not send a message.")
+        XCTAssertFalse((field(app).value as? String)?.contains("Late final from the earlier request") == true)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists)
+        // Recognition stopping with an error during the answer is shown, retried once, then reported.
+        deliverVoiceFixture(app, "nativeRecognitionError")
+        waitForVoiceEvent("interruptionInputFailed", in: app)
+        waitForVoiceEvent("interruptionInputRestarted", in: app, count: 3)
+        let status = app.staticTexts["sharedVoiceStatus"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("음성 인식이 잠시 멈춰 다시 듣고 있어요"))
+        deliverVoiceFixture(app, "nativeRecognitionError")
+        waitForVoiceEvent("interruptionInputFailed", in: app, count: 2)
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("말로 답변을 멈출 수 없게 됐어요"))
+        XCTAssertEqual(timelineLines(app, "failed"), 0, "A recognition error must not end the answer through fail().")
+        XCTAssertEqual(timelineLines(app, "playbackFinished"), 0)
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "Stop still ends the answer after recognition is unavailable.")
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
         deliverPlaybackCompletion(app)
         waitForVoiceEvent("playbackFinished", in: app)
         waitForVoiceEvent("syntheticCaptureStarted", in: app, count: 2)
         valueContains(field(app), "Keep this spoken draft without sending")
+        XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
         app.buttons["sharedVoiceStop"].tap()
         deliverPlaybackCompletion(app)
         waitForVoiceEvent("stalePlaybackCallback", in: app)
-        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists)
+        XCTAssertFalse(app.buttons["sharedVoiceStop"].exists, "A late playback callback must not revive listening after Stop.")
         XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 2)
         XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
         XCTAssertTrue((field(app).value as? String)?.contains("Keep this spoken draft without sending") == true)
         try evidence("journey-playback-delegate-stop", app: app)
     }
+    // TC-0253
     @MainActor func testPlaybackEndPreservesTypedDraftAndExplainsWhyListeningStopped() throws {
         let app = launch("voice-playback-held"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap(); answer(app)
         waitForVoiceEvent("playbackStarted", in: app)
+        // Synthesis EOF with no scheduled PCM buffer reaches the real controller while it speaks.
+        let stoppedBefore = timelineLines(app, "stopped")
+        deliverVoiceFixture(app, "nativeSynthesisEOF")
+        waitForVoiceEvent("synthesisEOFWithoutPCM", in: app)
+        XCTAssertEqual(timelineLines(app, "playbackFinished"), 0, "EOF alone must not complete playback.")
+        XCTAssertEqual(timelineLines(app, "failed"), 0, "EOF must not go through fail().")
+        XCTAssertEqual(timelineLines(app, "stopped"), stoppedBefore, "EOF must not stop the turn.")
+        XCTAssertTrue(app.buttons["sharedVoiceStop"].exists, "The phase must not fall to idle.")
+        XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
+        // The turn is still speaking: the real playback completion below is still accepted once.
         let draft = field(app); draft.tap(); draft.typeText("Keep my next thought")
         deliverPlaybackCompletion(app)
         waitForVoiceEvent("draftPresent", in: app)
@@ -790,6 +1722,25 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(try trace(app)["speech_captures"] as? Int, 1)
         XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 1)
         try evidence("journey-playback-draft-preserved", app: app)
+    }
+    /// Delivers one external voice event to the real controller through its DEBUG settings entry.
+    @MainActor private func deliverVoiceFixture(_ app: XCUIApplication, _ id: String) {
+        settingsFixture(app, id).tap()
+    }
+    /// Opens the settings sheet and returns one DEBUG fixture row, enabled and on screen. The DEBUG voice rows sit
+    /// below the account rows; since #4686 and #4728 (12-11) those fill the first screen, and a List does not
+    /// create rows that are off screen. Bring the row on screen with real swipes, bounded.
+    @MainActor private func settingsFixture(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.buttons["conversationSettings"].tap()
+        let button = app.buttons[id]
+        var swipes = 0
+        while !(button.exists && button.isHittable) && swipes < 4 { app.windows.firstMatch.swipeUp(); swipes += 1 }
+        enabled(button, app: app)
+        return button
+    }
+    @MainActor private func timelineLines(_ app: XCUIApplication, _ event: String) -> Int {
+        ((diagnostic("nativeVoiceTimeline", in: app).value as? String) ?? "").split(separator: "\n")
+            .filter { $0.split(separator: " ").dropFirst().first == Substring(event) }.count
     }
     @MainActor func testRealKoreanPlaybackCompletionReachesNextCaptureBoundary() throws {
         // This scenario opts into OS synthesis. Only Service and microphone
@@ -811,6 +1762,8 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(replyLabel, "HP Studio의 답변. 내일은 어떤 작은 일을 해 보고 싶나요?")
         waitForVoiceEvent("playbackStarted", in: app, timeout: 20)
         waitForVoiceEvent("playbackFinished", in: app, timeout: 20)
+        // Completion came from owned PCM that the player node played, not from a bare synthesis EOF.
+        XCTAssertEqual(timelineLines(app, "synthesisEOFWithoutPCM"), 0, "Real synthesis must schedule PCM before its EOF.")
         waitForVoiceEvent("syntheticCaptureStarted", in: app, count: 2)
         valueContains(field(app), "Keep this spoken draft without sending")
         app.buttons["sharedVoiceStop"].tap()
@@ -1014,8 +1967,7 @@ final class StudioJourneyTests: XCTestCase {
 
         // Deliver only the external recognizer event after observing the held
         // read. This control never calls model.send or starts another capture.
-        app.buttons["conversationSettings"].tap()
-        let finish = app.buttons["nativeSecondSpeechFinish"]; enabled(finish)
+        let finish = settingsFixture(app, "nativeSecondSpeechFinish")
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "settingsSyncing").firstMatch.exists)
         finish.tap()
         XCTAssertTrue(finish.waitForNonExistence(timeout: 5))
@@ -1083,14 +2035,17 @@ final class StudioJourneyTests: XCTestCase {
         // (canSend needs it). Typing used to cover that time; state it now.
         enabled(app.buttons["sharedSend"]); app.buttons["sharedSend"].tap()
         enabled(app.buttons["sharedRetry"])
-        XCTAssertTrue(app.scrollViews["conversationTimeline"].staticTexts["Keep my unfinished question"].exists, "An unacknowledged local request must still show its words.")
+        let pendingWords = app.scrollViews["conversationTimeline"].staticTexts.matching(NSPredicate(
+            format: "identifier == 'sharedMessage' AND label == %@", "내 메시지. Keep my unfinished question"
+        )).firstMatch
+        waitForTranscript(pendingWords, in: app)
         XCTAssertFalse(app.staticTexts["sharedReply"].exists)
         let before = try trace(app)
         let firstIDs = try XCTUnwrap(before["submitted_ids"] as? [String]); XCTAssertEqual(firstIDs.count, 1)
         XCTAssertEqual(before["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch(); _ = field(app)
         let retry = app.buttons["sharedRetry"]; enabled(retry)
-        XCTAssertTrue(app.scrollViews["conversationTimeline"].staticTexts["Keep my unfinished question"].exists)
+        waitForTranscript(pendingWords, in: app)
         XCTAssertTrue(retry.isHittable); XCTAssertGreaterThanOrEqual(retry.frame.width, 44); XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
         let target = XCTAttachment(string: "Retry before single tap: frame=\(retry.frame), enabled=\(retry.isEnabled), hittable=\(retry.isHittable)")
         target.name = "retry-single-touch-target"; target.lifetime = .keepAlways; add(target)
@@ -1103,6 +2058,7 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-retry-outbox", app: app)
     }
     @MainActor func testSingleExplicitRetryQueuesBehindHeldPeriodicHistoryWithoutAutomaticReplay() throws {
+        // The history fixture buttons sit in the first settings Section, so they stay on screen.
         let app = launch("retry-once", arguments: ["--hold-retry-history"]); signIn(app)
         let words = "Keep my unfinished question"
         field(app).tap(); field(app).typeText(words); app.buttons["sharedSend"].tap()
@@ -1146,7 +2102,32 @@ final class StudioJourneyTests: XCTestCase {
         }, object: node)
         XCTAssertEqual(XCTWaiter.wait(for: [touched], timeout: 5), .completed)
         XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], ids)
-        XCTAssertFalse(retry.isEnabled, "One queued intent must prevent a second retry tap.")
+        // While the queued retry waits, the request is in flight and "다시 보내기" is hidden (#4799, 12-14:
+        // SharedConversationView shows sharedRetry only while no send is in flight), so it cannot be tapped twice.
+        // One snapshot shows the whole queued state (review g140): the person's exact words stay in the
+        // conversation, the progress shows, and no retry is left. The trace read just before and just after that
+        // snapshot shows the held read still holding the request back, so the snapshot is of the queued state.
+        func stillHeld(_ phase: String) throws {
+            let now = try trace(app)
+            XCTAssertEqual(now["active_history_reads"] as? Int, 1, phase)
+            XCTAssertEqual(now["retry_stages"] as? [String], ["touch"], phase)
+            XCTAssertEqual(now["submitted_ids"] as? [String], ids, phase)
+        }
+        try stillHeld("before the queued snapshot")
+        let window = app.frame
+        var seen = "no snapshot"
+        let queued = waitForSnapshot(app, timeout: 5) { root in
+            let timelines = snapshotNodes(root) { $0.identifier == "conversationTimeline" }
+            let lines = timelines.flatMap { timeline in snapshotNodes(timeline) { $0.elementType == .staticText && $0.label == "내 메시지. " + words } }
+            let progress = snapshotNodes(root) { $0.identifier == "sharedResponseProgress" }
+            let retries = snapshotNodes(root) { $0.identifier == "sharedRetry" }
+            seen = "timelines=\(timelines.map(\.frame)) words=\(lines.map(\.frame)) progress=\(progress.map(\.frame)) retries=\(retries.count)"
+            guard timelines.count == 1, progress.count == 1, retries.isEmpty else { return false }
+            let visible = lines.contains { !$0.frame.isEmpty && timelines[0].frame.contains($0.frame) }
+            return visible && !progress[0].frame.isEmpty && window.contains(progress[0].frame)
+        }
+        XCTAssertTrue(queued, "One queued intent must prevent a second retry tap, with the words and the progress in view: \(seen)")
+        try stillHeld("after the queued snapshot")
         releaseRead(); answer(app)
         let after = try trace(app)
         XCTAssertEqual(after["retry_stages"] as? [String], ["touch", "attempt", "admitted", "post"])
@@ -1163,18 +2144,20 @@ final class StudioJourneyTests: XCTestCase {
         field(app).tap(); field(app).typeText(words); app.buttons["sharedSend"].tap()
         enabled(app.buttons["sharedRetry"])
         let timeline = app.scrollViews["conversationTimeline"]
+        // The retained words are a sent message of this person, labelled as such since #4737 (12-11).
+        let retained = timeline.staticTexts["내 메시지. " + words]
         let otherWords = timeline.staticTexts["내 메시지. Different words from history"]
         XCTAssertTrue(otherWords.waitForExistence(timeout: 5), "The mismatched snapshot must reach the real conversation view.")
-        XCTAssertTrue(timeline.staticTexts[words].exists, "A matching ID alone must not hide the retained original words.")
-        waitForTranscript(otherWords, in: app); waitForTranscript(timeline.staticTexts[words], in: app)
+        XCTAssertTrue(retained.exists, "A matching ID alone must not hide the retained original words.")
+        waitForTranscript(otherWords, in: app); waitForTranscript(retained, in: app)
         let before = try trace(app), ids = try XCTUnwrap(before["submitted_ids"] as? [String])
         XCTAssertEqual(ids.count, 1); XCTAssertEqual(before["submitted_texts"] as? [String], [words])
         XCTAssertEqual(before["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch(); _ = field(app)
         enabled(app.buttons["sharedRetry"])
         XCTAssertTrue(otherWords.waitForExistence(timeout: 5))
-        XCTAssertTrue(timeline.staticTexts[words].exists, "Relaunch must retain both the local request and its visible words.")
-        waitForTranscript(otherWords, in: app); waitForTranscript(timeline.staticTexts[words], in: app)
+        XCTAssertTrue(retained.exists, "Relaunch must retain both the local request and its visible words.")
+        waitForTranscript(otherWords, in: app); waitForTranscript(retained, in: app)
         let after = try trace(app)
         XCTAssertEqual(after["submitted_ids"] as? [String], ids, "Refreshing or reopening must not send another request.")
         XCTAssertEqual(after["accepted_turns"] as? Int, 0); XCTAssertEqual(after["speech_captures"] as? Int, 0)
@@ -1237,8 +2220,27 @@ final class StudioJourneyTests: XCTestCase {
     }
     @MainActor private func advanceRemoteHistory(_ app: XCUIApplication, revision: Int) {
         // Advance only the isolated HTTP fixture; the real Refresh must apply it.
-        app.buttons["conversationSettings"].tap(); app.buttons["nativeJourneyAdvanceHistory"].tap()
-        app.buttons["conversationSettings"].tap(); app.buttons["새로 고침"].tap()
+        app.buttons["conversationSettings"].tap()
+        let close = app.buttons["closeConversationSettings"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let advance = app.buttons["nativeJourneyAdvanceHistory"]
+        let settingsList = app.collectionViews.firstMatch
+        XCTAssertTrue(settingsList.waitForExistence(timeout: 5))
+        // SwiftUI List does not expose rows below its viewport. Reveal the fixture
+        // control with real scrolling before one tap; never retry the action.
+        for _ in 0..<4 {
+            if advance.exists && advance.isHittable { break }
+            settingsList.swipeUp()
+        }
+        enabled(advance)
+        XCTAssertTrue(advance.isHittable)
+        advance.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        app.buttons["conversationSettings"].tap()
+        let refresh = app.buttons["새로 고침"]
+        enabled(refresh)
+        XCTAssertTrue(refresh.isHittable)
+        refresh.tap()
         let applied = diagnostic("nativeJourneyLoadedRevision", in: app)
         let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", String(revision)), object: applied)
         XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 10), .completed)
@@ -1246,6 +2248,7 @@ final class StudioJourneyTests: XCTestCase {
     @MainActor func testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords() throws {
         // Hosted accessibility traversal exceeded the 180s default; keep the existing 240s hard cap.
         executionTimeAllowance = 240
+        // The history fixture buttons sit in the first settings Section, so they stay on screen.
         let app = launch("logout-sync"); signIn(app)
         let words = "Keep my queued thought"
         field(app).tap(); field(app).typeText(words)
@@ -1278,8 +2281,10 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(holdResult, .completed, "Logout must overlap one genuinely held history response.")
         // Ordinary Send creates the durable local request during the held GET.
         // Logout must consume its scheduler intent without erasing those words.
-        app.buttons["sharedSend"].tap()
-        XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 5))
+        // The button is enabled only once the draft is registered and the conversation is ready.
+        enabled(app.buttons["sharedSend"]); app.buttons["sharedSend"].tap()
+        // The sent bubble is read aloud as "내 메시지. <words>".
+        XCTAssertTrue(app.staticTexts["내 메시지. " + words].waitForExistence(timeout: 5))
         let requestID = try XCTUnwrap(diagnostic("nativeJourneyPendingRequestID", in: app).value as? String)
         XCTAssertFalse(requestID.isEmpty)
         app.buttons["conversationSettings"].tap()
@@ -1315,13 +2320,13 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(loggedOut["submitted_ids"] as? [String], [])
         app.terminate(); app.launch(); signIn(app)
         XCTAssertEqual(try trace(app)["history_account"] as? Int, 2)
-        XCTAssertFalse(app.staticTexts[words].exists)
+        XCTAssertFalse(app.staticTexts["내 메시지. " + words].exists)
         XCTAssertFalse((field(app).value as? String ?? "").contains(words))
         // A second explicit logout returns the fixture to account 1. Its actual
         // disk cache must retain the same local ID without sending it on login.
         app.buttons["conversationSettings"].tap(); enabled(app.buttons["로그아웃"]); app.buttons["로그아웃"].tap()
         signIn(app)
-        XCTAssertTrue(app.staticTexts[words].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["내 메시지. " + words].waitForExistence(timeout: 5))
         XCTAssertEqual(diagnostic("nativeJourneyPendingRequestID", in: app).value as? String, requestID)
         let restored = try trace(app)
         XCTAssertEqual(restored["history_account"] as? Int, 1)
@@ -1422,6 +2427,100 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(question.count, 1, "The recorded user bubble and request status must not repeat the question.")
     }
+    @MainActor private func revealJourneySettingsControl(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        XCTAssertTrue(app.buttons["closeConversationSettings"].waitForExistence(timeout: 5))
+        let control = app.buttons[id]
+        // Settings uses a lazy list. Materialize offscreen fixture rows with
+        // bounded real swipes before checking or tapping the requested control.
+        for _ in 0..<4 where !(control.exists && control.isHittable) {
+            app.windows.firstMatch.swipeUp()
+        }
+        return control
+    }
+    // TC-0526
+    @MainActor func testSendShowsAnimatedProgressUntilReplyWithoutRetry() throws {
+        let app = launch("pending-answer"); signIn(app)
+        // This isolated journey has AI provider consent, as in the other signed-in
+        // journeys. Only HTTP is held; typing, Send, queuing and rendering are real.
+        let words = "분수를 설명해 줘"
+        let input = field(app); input.tap(); input.typeText(words)
+        XCTAssertEqual(input.value as? String, words)
+        app.buttons["conversationSettings"].tap()
+        let hold = revealJourneySettingsControl("nativeJourneyHoldHistory", in: app)
+        enabled(hold); XCTAssertTrue(hold.isHittable); hold.tap()
+        let held = try waitForTraceCount("active_history_reads", atLeast: 1, in: app)
+        XCTAssertEqual(held["active_history_reads"] as? Int, 1)
+        enabled(app.buttons["sharedSend"])
+        app.buttons["sharedSend"].tap()
+
+        func assertWaiting(_ phase: String) throws {
+            // No wait-for-progress: the very first snapshot after Send must
+            // already expose the indicator, including while POST is queued.
+            let root = try app.snapshot()
+            let indicators = snapshotNodes(root) { $0.identifier == "sharedResponseProgress" }
+            XCTAssertEqual(indicators.count, 1, phase)
+            let indicator = try XCTUnwrap(indicators.first)
+            XCTAssertFalse(indicator.frame.isEmpty, phase)
+            XCTAssertTrue(app.frame.contains(indicator.frame), phase)
+            XCTAssertTrue(snapshotNodes(root) { $0.identifier == "sharedRetry" }.isEmpty, phase)
+            XCTAssertTrue(snapshotNodes(root) { $0.identifier == "sharedReply" }.isEmpty, phase)
+        }
+        try assertWaiting("first update while queued behind history")
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
+        app.buttons["conversationSettings"].tap()
+        let releaseHistory = revealJourneySettingsControl("nativeJourneyReleaseHistory", in: app)
+        enabled(releaseHistory); XCTAssertTrue(releaseHistory.isHittable); releaseHistory.tap()
+        _ = try waitForTraceCount("pending_answer_posts", atLeast: 1, in: app)
+        try assertWaiting("POST response is held")
+        // Compare pixels of the visible spinner alone, not the keyboard, text,
+        // a clock or a fixture counter. A static progress label cannot pass.
+        let progress = app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch
+        func pixels(_ screenshot: XCUIScreenshot) throws -> Data {
+            let image = try XCTUnwrap(screenshot.image.cgImage)
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+        let first = progress.screenshot()
+        let initialPixels = try pixels(first)
+        let initialFrame = progress.frame
+        let initialAttachment = XCTAttachment(screenshot: first)
+        initialAttachment.name = "simulator-pending-spinner-first-frame"; initialAttachment.lifetime = .keepAlways; add(initialAttachment)
+        var moved = false
+        for _ in 0..<4 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.17))
+            try assertWaiting("still waiting for the same reply")
+            let next = progress.screenshot()
+            XCTAssertEqual(progress.frame, initialFrame, "Layout movement must not masquerade as spinner animation.")
+            let nextPixels = try pixels(next)
+            XCTAssertEqual(nextPixels.count, initialPixels.count)
+            moved = moved || nextPixels != initialPixels
+            let frame = XCTAttachment(screenshot: next)
+            frame.name = "simulator-pending-spinner-frame"; frame.lifetime = .keepAlways; add(frame)
+        }
+        XCTAssertTrue(moved, "The rendered progress indicator must animate while the reply is held.")
+        let before = try trace(app)
+        XCTAssertEqual(before["submitted_texts"] as? [String], [words])
+        XCTAssertEqual(before["accepted_turns"] as? Int, 0)
+        XCTAssertEqual(before["history_barrier_completions"] as? Int, 1)
+        XCTAssertEqual(before["history_barrier_timeouts"] as? Int, 0)
+        XCTAssertEqual(before["history_barrier_cancellations"] as? Int, 0)
+        app.buttons["conversationSettings"].tap()
+        let releaseResponse = revealJourneySettingsControl("nativeJourneyReleaseResponse", in: app)
+        enabled(releaseResponse); XCTAssertTrue(releaseResponse.isHittable); releaseResponse.tap()
+        XCTAssertTrue(waitForSnapshot(app, timeout: 10) { root in
+            guard !self.snapshotNodes(root, { $0.identifier == "sharedReply" }).isEmpty else { return false }
+            XCTAssertTrue(self.snapshotNodes(root) { $0.identifier == "sharedResponseProgress" }.isEmpty,
+                          "The first snapshot showing the answer must already remove progress.")
+            XCTAssertTrue(self.snapshotNodes(root) { $0.identifier == "sharedRetry" }.isEmpty)
+            return true
+        })
+        let after = try trace(app)
+        XCTAssertEqual(after["submitted_texts"] as? [String], [words])
+        XCTAssertEqual((after["submitted_ids"] as? [String])?.count, 1)
+        XCTAssertEqual(after["accepted_turns"] as? Int, 1)
+        XCTAssertEqual(after["pending_answer_releases"] as? Int, 1)
+        try evidence("simulator-send-progress-to-reply", app: app)
+    }
+    // TC-0527
     @MainActor func testRecordedFailureRestoresDraftAcrossRelaunchAndExplicitlySendsNewID() throws {
         let app = launch("recorded-failure"); signIn(app)
         let words = "Keep this recorded failed question"
@@ -1430,12 +2529,19 @@ final class StudioJourneyTests: XCTestCase {
         assertSingleRecordedQuestion(words, in: app)
         XCTAssertGreaterThanOrEqual(app.buttons["restoreFailedReflectionDraft"].frame.height, 44)
         XCTAssertTrue(app.buttons["restoreFailedReflectionDraft"].isHittable)
-        XCTAssertFalse(app.buttons["sharedRetry"].exists, "A recorded terminal failure is not an uncertain transport retry.")
+        enabled(app.buttons["sharedRetry"])
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
+        let error = app.staticTexts["sharedError"]
+        XCTAssertTrue(error.exists)
+        XCTAssertEqual(error.label, "연결하지 못했어요. 인터넷 상태를 확인하고 다시 시도해 주세요. 작성한 글은 남아 있어요.")
         let before = try trace(app), ids = try XCTUnwrap(before["submitted_ids"] as? [String])
         XCTAssertEqual(ids.count, 1); XCTAssertEqual(before["failed_turns"] as? Int, 1)
         XCTAssertEqual(before["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch(); _ = field(app)
         let restore = app.buttons["restoreFailedReflectionDraft"]; enabled(restore)
+        enabled(app.buttons["sharedRetry"])
+        XCTAssertTrue(error.exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
         assertSingleRecordedQuestion(words, in: app)
         restore.tap()
         XCTAssertEqual(field(app).value as? String, words)
@@ -1469,8 +2575,42 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-recorded-failure-collision", app: app)
     }
     // TC-0109
+    // TC-0528
     @MainActor func testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch() throws {
         let app = launch("access-denied"); signIn(app)
+        func leaveEmptyContextError() {
+            func reveal(_ element: XCUIElement, in container: XCUIElement) {
+                XCTAssertTrue(container.waitForExistence(timeout: 5))
+                for _ in 0..<5 {
+                    if element.exists && element.isHittable && container.frame.contains(element.frame) { break }
+                    if element.exists && element.frame.minY < container.frame.minY { container.swipeDown() }
+                    else { container.swipeUp() }
+                }
+                if !element.exists || !element.isHittable || !container.frame.contains(element.frame) {
+                    let hierarchy = app.debugDescription
+                    let attachment = XCTAttachment(string: hierarchy)
+                    attachment.name = "context-before-admission-failure"; attachment.lifetime = .keepAlways; add(attachment)
+                    for row in hierarchy.components(separatedBy: "\n") { print("error: context-before-admission-failure: \(row)") }
+                }
+                XCTAssertTrue(element.exists && element.isHittable)
+                XCTAssertTrue(element.exists && container.frame.contains(element.frame))
+            }
+            app.buttons["conversationSettings"].tap()
+            let settings = app.collectionViews["conversationSettingsList"]
+            let entry = settings.buttons["내 상황과 의도"]
+            reveal(entry, in: settings); entry.tap()
+            XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+            let form = app.collectionViews["conversationContextForm"]
+            let share = form.buttons["대화에 공유할 글 만들기"]
+            reveal(share, in: form); share.tap()
+            let emptyError = form.staticTexts["sharedError"]
+            reveal(emptyError, in: form)
+            XCTAssertEqual(emptyError.label, "공유하고 싶은 내용 한 가지만 적어도 괜찮아요.")
+            // Close without editing context: the next question must retire this error.
+            app.navigationBars["내 상황과 의도"].buttons["닫기"].tap()
+            XCTAssertTrue(form.waitForNonExistence(timeout: 5))
+        }
+        leaveEmptyContextError()
         let words = "Do not lose the reason this cannot send"
         let input = field(app); input.tap(); input.typeText(words)
         app.buttons["sharedSend"].tap()
@@ -1486,7 +2626,8 @@ final class StudioJourneyTests: XCTestCase {
         }
         XCTAssertTrue(shown); enabled(app.buttons["restoreFailedReflectionDraft"])
         XCTAssertTrue(error.label.contains("AI 이용 권한"))
-        XCTAssertFalse(app.buttons["sharedRetry"].exists, "Service records admission denial as a failed turn, not an unacknowledged local send.")
+        enabled(app.buttons["sharedRetry"])
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
         assertSingleRecordedQuestion(words, in: app)
         XCTAssertFalse(app.staticTexts["sharedReply"].exists)
         let before = try trace(app)
@@ -1497,11 +2638,13 @@ final class StudioJourneyTests: XCTestCase {
         app.terminate(); app.launch(); _ = field(app)
         enabled(app.buttons["restoreFailedReflectionDraft"])
         XCTAssertTrue(error.waitForExistence(timeout: 10)); XCTAssertTrue(error.label.contains("AI 이용 권한"))
+        enabled(app.buttons["sharedRetry"])
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
         assertSingleRecordedQuestion(words, in: app)
         // Hold an actual ordinary periodic GET. The existing failed request is
         // local recovery data: reading history must not disable its restore.
         app.buttons["conversationSettings"].tap()
-        let hold = app.buttons["nativeJourneyHoldHistory"]
+        let hold = revealJourneySettingsControl("nativeJourneyHoldHistory", in: app)
         XCTAssertTrue(hold.waitForExistence(timeout: 5)); XCTAssertTrue(hold.isHittable)
         hold.tap()
         let held = try waitForTraceCount("active_history_reads", atLeast: 1, in: app)
@@ -1533,16 +2676,62 @@ final class StudioJourneyTests: XCTestCase {
         app.terminate(); app.launch(); _ = field(app)
         XCTAssertEqual(field(app).value as? String, words)
         XCTAssertFalse(app.buttons["restoreFailedReflectionDraft"].isEnabled)
+        XCTAssertTrue(app.buttons["sharedRetry"].exists)
+        XCTAssertFalse(app.buttons["sharedRetry"].isEnabled, "Retry must preserve the already restored draft.")
+        XCTAssertTrue(error.label.contains("AI 이용 권한"))
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "sharedResponseProgress").firstMatch.exists)
         let after = try trace(app)
         XCTAssertEqual(after["accepted_turns"] as? Int, 0); XCTAssertEqual(after["failed_turns"] as? Int, 1)
         XCTAssertEqual(after["submitted_ids"] as? [String], ids, "Restore/relaunch cannot resend, replay or invent free access.")
         XCTAssertEqual(after["browser_callbacks"] as? Int, before["browser_callbacks"] as? Int)
         XCTAssertEqual((after["paths"] as? [String] ?? []).filter { $0 == "POST /v1/auth/native/exchange" }.count, 1, "A recorded admission failure must not trigger browser login again.")
+        // Keep every original restore/relaunch assertion above. Then exercise a
+        // second empty share followed by the visible Retry -> Send recovery path.
+        let restored = field(app)
+        // Relaunch does not preserve the caret. Tap past the final line before
+        // backspacing so a center tap cannot leave the suffix of the saved draft.
+        restored.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.95)).tap()
+        restored.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: words.count))
+        // The vertical TextField can change AX type when emptied.
+        let cleared = field(app)
+        let remaining = cleared.value as? String
+        if remaining != "" && remaining != cleared.placeholderValue {
+            readinessFailure("admission-retry-composer-not-empty", app: app, queries: [("input", cleared)])
+        }
+        XCTAssertNotNil(remaining)
+        XCTAssertTrue(remaining == "" || remaining == cleared.placeholderValue,
+                      "The restored draft must be empty before Retry; actual: \(String(describing: remaining))")
+        XCTAssertFalse(app.buttons["sharedSend"].isEnabled, "The empty draft must reach the model before Retry.")
+        leaveEmptyContextError()
+        enabled(app.buttons["sharedRetry"]); app.buttons["sharedRetry"].tap()
+        XCTAssertEqual(field(app).value as? String, words)
+        enabled(app.buttons["sharedSend"]); app.buttons["sharedSend"].tap()
+        enabled(app.buttons["restoreFailedReflectionDraft"])
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertTrue(error.label.contains("AI 이용 권한"))
+        XCTAssertNotEqual(error.label, "공유하고 싶은 내용 한 가지만 적어도 괜찮아요.")
+        let retried = try trace(app)
+        let retriedPaths = try XCTUnwrap(retried["paths"] as? [String])
+        let retriedPost = try XCTUnwrap(retriedPaths.lastIndex(of: "POST /v1/me/reflection/turns"))
+        XCTAssertTrue(retriedPaths.dropFirst(retriedPost + 1).contains("GET /v1/me/reflection"))
+        XCTAssertEqual(retried["failed_turns"] as? Int, 2)
+        XCTAssertEqual(retried["accepted_turns"] as? Int, 0)
+        let retriedIDs = try XCTUnwrap(retried["submitted_ids"] as? [String])
+        XCTAssertEqual(retriedIDs.count, 2)
+        XCTAssertEqual(retriedIDs.first, ids.first)
+        XCTAssertNotEqual(retriedIDs.last, ids.first)
         try evidence("journey-admission-denied", app: app)
     }
     @MainActor func testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking() throws {
-        let app = launch("sign-in-expired")
-        let input = field(app); input.tap(); input.typeText("Keep this thought even when login fails")
+        let app = launch("sign-in-expired", classQuestions: ["Keep this thought even when login fails"])
+        let row = app.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        let chip = row.buttons["emptyStartQuestion1"]
+        XCTAssertEqual(chip.label, "Keep this thought even when login fails")
+        chip.tap()
+        XCTAssertEqual(field(app).value as? String, "Keep this thought even when login fails")
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
         let start = app.buttons["linkDesktop"]; enabled(start); start.tap()
         XCTAssertTrue(app.staticTexts["sharedError"].waitForExistence(timeout: 10))
         XCTAssertEqual(app.staticTexts["sharedError"].label, "로그인 시간이 지났어요. 다시 시작해 주세요.", "A state-validated expiry callback, not a generic network timeout, must exercise this branch.")
@@ -1557,6 +2746,13 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(field(app).value as? String, "Keep this thought even when login fails")
         XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 0)
         try evidence("journey-login-failure", app: app)
+        app.terminate()
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "first-answer"
+        app.launch()
+        signIn(app)
+        XCTAssertEqual(field(app).value as? String, "Keep this thought even when login fails")
+        XCTAssertFalse(row.exists)
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
     }
     @MainActor func testSignInNetworkTimeoutIsNotPresentedAsExpiredLogin() throws {
         let app = launch("sign-in-network-failure")
@@ -1625,8 +2821,15 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-first-use-dark-large-text-keyboard", app: app)
     }
     @MainActor func testCancelLoginKeepsFirstThoughtWithoutExchangeOrSend() throws {
-        let app = launch("sign-in-cancel")
-        let input = field(app); input.tap(); input.typeText("A thought I am not ready to share")
+        let app = launch("sign-in-cancel", classQuestions: ["A thought I am not ready to share"])
+        let row = app.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        let chip = row.buttons["emptyStartQuestion1"]
+        XCTAssertEqual(chip.label, "A thought I am not ready to share")
+        chip.tap()
+        XCTAssertEqual(field(app).value as? String, "A thought I am not ready to share")
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
         app.buttons["linkDesktop"].tap()
         let cancel = app.buttons["accountCancel"]; enabled(cancel); cancel.tap()
         enabled(app.buttons["linkDesktop"])
@@ -1638,17 +2841,34 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["browser_callbacks"] as? Int, 0)
         XCTAssertFalse((result["paths"] as? [String] ?? []).contains("POST /v1/auth/native/exchange"))
         try evidence("journey-cancel-first-thought", app: app)
+        app.terminate()
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "first-answer"
+        app.launch()
+        signIn(app)
+        XCTAssertEqual(field(app).value as? String, "A thought I am not ready to share")
+        XCTAssertFalse(row.exists)
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
     }
     @MainActor func testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice() throws {
-        let app = launch("draft-collision", arguments: ["--hold-guest-history"])
-        let input = field(app); input.tap(); input.typeText("My thought before login")
+        // The history fixture buttons sit in the first settings Section, so they stay on screen.
+        let app = launch("draft-collision", arguments: ["--hold-guest-history"], classQuestions: ["My thought before login"])
+        let row = app.scrollViews["emptyStartQuestions"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.swipeLeft()
+        let chip = row.buttons["emptyStartQuestion1"]
+        XCTAssertEqual(chip.label, "My thought before login")
+        chip.tap()
+        XCTAssertEqual(field(app).value as? String, "My thought before login")
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
         signIn(app)
         XCTAssertEqual(field(app).value as? String, "Existing account draft")
+        XCTAssertFalse(row.exists, "Existing account writing must not be replaced by starter chips.")
         let restore = app.buttons["restoreGuestDraft"]
         XCTAssertTrue(restore.exists); XCTAssertFalse(restore.isEnabled)
         XCTAssertEqual(try trace(app)["accepted_turns"] as? Int, 0)
         app.terminate(); app.launch()
         XCTAssertEqual(field(app).value as? String, "Existing account draft")
+        XCTAssertFalse(row.exists, "Existing account writing must not be replaced by starter chips.")
         XCTAssertTrue(restore.exists); XCTAssertFalse(restore.isEnabled)
         let draft = field(app)
         // A center tap can put the caret at the beginning. Tap the trailing
@@ -1793,6 +3013,85 @@ final class StudioSignInBoundaryTests: XCTestCase {
     }
 }
 
+/// The authenticated half of the signed-in journey (hops browser_form_post_through_lab_proxy,
+/// callback_returns_to_app_from_lab, token_exchange_and_account_load): the real Service start, the
+/// real system browser, the live Lab sign-in with the single App Review account, the callback into
+/// the app, the token exchange and the account load. The credentials come only from the runner
+/// environment (TEST_RUNNER_HP_REVIEW_EMAIL / _PASSWORD, CI job `ios-signin`); without them the case skips.
+final class StudioReviewAccountSignInTests: XCTestCase {
+    @MainActor func testReviewAccountSignsInThroughLabAndLoadsAccount() throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let email = environment["HP_REVIEW_EMAIL"], !email.isEmpty,
+              let password = environment["HP_REVIEW_PASSWORD"], !password.isEmpty else {
+            throw XCTSkip("No App Review account in this runner")
+        }
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchArguments = ["--native-journey"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "sign-in-live-boundary"
+        app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launch()
+        let start = app.buttons["linkDesktop"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15)); start.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        // The web-authentication consent can take about 95 s under load; its button is "Continue" or "계속".
+        // Plain subscripts only: a predicate query over SpringBoard timed out while being evaluated.
+        let browser = XCUIApplication(bundleIdentifier: "com.apple.SafariViewService")
+        let consentDeadline = Date().addingTimeInterval(120)
+        // SafariViewService reports foreground while the alert still covers it, so only the tapped consent
+        // or the Lab page itself ends the wait.
+        let labPage = browser.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "심사·테스트 계정으로 로그인")).firstMatch
+        consentLoop: while Date() < consentDeadline {
+            for label in ["계속", "Continue"] {
+                let button = springboard.alerts.buttons[label]
+                if button.exists { button.tap(); break consentLoop }
+            }
+            if labPage.exists { break }
+            Thread.sleep(forTimeInterval: 2)
+        }
+        XCTAssertTrue(browser.wait(for: .runningForeground, timeout: 60), "The system sign-in browser must open.")
+        // The Lab cookie banner can cover the form: keep essential cookies only when it shows.
+        let essentialOnly = browser.buttons.matching(NSPredicate(format: "label IN %@", ["필수만", "Essential only"])).firstMatch
+        if essentialOnly.waitForExistence(timeout: 10) { essentialOnly.tap() }
+        // A <summary> is exposed as a button (disclosure), not static text: match any element by its label.
+        let reviewEntry = browser.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "심사·테스트 계정으로 로그인")).firstMatch
+        XCTAssertTrue(reviewEntry.waitForExistence(timeout: 45), "The Lab sign-in page must offer the review sign-in.")
+        reviewEntry.tap()
+        // Keystrokes into the web view can be dropped on a loaded host: focus, wait for the keyboard, type,
+        // read the field back and retry once. Failure messages never include the typed value.
+        func fill(_ field: XCUIElement, with text: String, filled: (String) -> Bool, _ name: String) {
+            XCTAssertTrue(field.waitForExistence(timeout: 15), "The \(name) field must exist.")
+            for _ in 0..<3 {
+                field.tap()
+                _ = browser.keyboards.firstMatch.waitForExistence(timeout: 10)
+                field.typeText(text)
+                if filled((field.value as? String) ?? "") { return }
+                field.doubleTap()
+                if browser.menuItems["모두 선택"].waitForExistence(timeout: 2) { browser.menuItems["모두 선택"].tap() }
+                field.typeText(XCUIKeyboardKey.delete.rawValue)
+            }
+            XCTFail("The \(name) field stayed empty after typing.")
+        }
+        fill(browser.textFields.firstMatch, with: email, filled: { $0.contains("@") }, "email")
+        fill(browser.secureTextFields.firstMatch, with: password, filled: { $0.count >= password.count }, "password")
+        let submit = browser.buttons.matching(NSPredicate(format: "label == '로그인'")).firstMatch
+        XCTAssertTrue(submit.waitForExistence(timeout: 10)); submit.tap()
+        // Lab signs in, approves the pending native request and redirects to the app's callback. The sign-in
+        // browser is presented over the app, which stays in the foreground, so wait for the signed-in composer.
+        XCTAssertTrue(app.buttons["sharedSend"].waitForExistence(timeout: 150),
+                      "The Lab callback and token exchange must finish with the app signed in.")
+        let status = app.staticTexts["accountSignInStatus"]
+        let signedIn = NSPredicate(format: "label == '로그인됨'")
+        let settings = app.buttons["conversationSettings"]
+        if settings.waitForExistence(timeout: 30) { settings.tap() }
+        XCTAssertTrue(status.waitForExistence(timeout: 30))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: signedIn, object: status)], timeout: 60), .completed,
+                       "The token exchange and account load must finish signed in.")
+        XCTAssertTrue(app.staticTexts["currentAccountID"].exists, "The loaded account must show its ID.")
+    }
+}
+
 /// Each trace read of one request-boundary wait: start (system uptime ms, the clock of the app's stall
 /// lines), how long the `node.value` read took and the key's value (-1 when the trace could not be read).
 /// At most `capacity` reads are kept; later ones are counted as dropped. `ios-sim-observe.py
@@ -1819,4 +3118,335 @@ final class RequestBoundaryPolls: @unchecked Sendable {
         lines.append("dropped \(dropped)")
         return lines.joined(separator: "\n") + "\n"
     }
+}
+
+/// "Studio가 기억하는 나" (QE1-S05) through the real settings sheet against the synthetic Service.
+final class PersonMemoryUITests: XCTestCase {
+    private let erased = "지웠어요. 이 내용은 질문에 다시 쓰지 않아요"
+    @MainActor private func openMemory(mode: String) -> XCUIApplication {
+        let app = studioApp(); app.launchArguments = ["--native-journey"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_MEMORY"] = mode
+        app.launch()
+        let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); signInUntilGreeted(tapping: login, app)
+        let settings = app.buttons["conversationSettings"]; XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        let entry = app.buttons["personMemoryEntry"]
+        for _ in 0..<6 where !(entry.exists && entry.isHittable) { app.swipeUp() }
+        XCTAssertTrue(entry.waitForExistence(timeout: 5)); entry.tap()
+        XCTAssertTrue(app.navigationBars["Studio가 기억하는 나"].waitForExistence(timeout: 5))
+        return app
+    }
+    @MainActor private func waitGone(_ element: XCUIElement) {
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)], timeout: 10), .completed)
+    }
+    @MainActor func testMemoryScreenShowsOwnWordsApartFromInterpretationAndDeletingOneShowsTheNotice() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "1")
+        let own = app.staticTexts["personMemoryOwnWords-mem-a"], reading = app.staticTexts["personMemoryInterpretation-mem-a"]
+        XCTAssertTrue(own.waitForExistence(timeout: 10)); XCTAssertTrue(reading.exists)
+        XCTAssertEqual(own.label, "저는 발표 전에 자주 떨려요"); XCTAssertEqual(reading.label, "발표 불안을 다루는 방법에 관심이 있어 보여요")
+        XCTAssertTrue(app.staticTexts["내가 한 말"].firstMatch.exists); XCTAssertTrue(app.staticTexts["Studio의 해석"].firstMatch.exists)
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        app.buttons["personMemoryDelete-mem-a"].tap()
+        waitGone(own)
+        let status = app.staticTexts["personMemoryStatus"]; XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertEqual(status.label, erased)
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        XCTAssertFalse(app.staticTexts["personMemoryError"].exists)
+        // Reopening reads the Service again: the erased item stays gone.
+        app.buttons["personMemoryClose"].tap()
+        app.buttons["conversationSettings"].tap()
+        let entry = app.buttons["personMemoryEntry"]
+        for _ in 0..<6 where !(entry.exists && entry.isHittable) { app.swipeUp() }
+        entry.tap()
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-b"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-a"].exists)
+    }
+    @MainActor func testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "fail-once")
+        let own = app.staticTexts["personMemoryOwnWords-mem-a"]; XCTAssertTrue(own.waitForExistence(timeout: 10))
+        app.buttons["personMemoryDelete-mem-a"].tap()
+        let error = app.staticTexts["personMemoryError"]; XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertEqual(error.label, "지우지 못했어요. 항목은 그대로 남아 있어요. 다시 시도해 주세요.")
+        XCTAssertTrue(own.exists); XCTAssertFalse(app.staticTexts["personMemoryStatus"].exists)
+        let retry = app.buttons["personMemoryDelete-mem-a"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: retry)], timeout: 5), .completed)
+        retry.tap(); waitGone(own)
+        let status = app.staticTexts["personMemoryStatus"]; XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertEqual(status.label, erased)
+        XCTAssertFalse(app.staticTexts["personMemoryError"].exists)
+    }
+    @MainActor func testDeleteEverythingAndStopRememberingAreExplicitActions() throws {
+        continueAfterFailure = false
+        let app = openMemory(mode: "1")
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].waitForExistence(timeout: 10))
+        app.buttons["personMemoryStop"].tap()
+        let stopped = app.staticTexts["personMemoryStopped"]; XCTAssertTrue(stopped.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].exists, "Stopping does not erase what was already remembered.")
+        app.buttons["personMemoryDeleteAll"].tap()
+        XCTAssertTrue(app.staticTexts["personMemoryOwnWords-mem-a"].exists, "Nothing is erased before the confirmation.")
+        app.buttons["모두 지우기"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["personMemoryEmpty"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-a"].exists); XCTAssertFalse(app.staticTexts["personMemoryOwnWords-mem-b"].exists)
+        XCTAssertEqual(app.staticTexts["personMemoryStatus"].label, "모두 " + erased)
+    }
+}
+/// Studio가 배운 나의 대화 방식: synthetic Service fixture, real settings entry and sheet.
+final class StudioTendenciesTests: XCTestCase {
+    @MainActor private func openTendencies(_ mode: String) -> XCUIApplication {
+        let app = studioApp(); app.launchArguments = ["--native-journey"]
+        app.launchEnvironment["HP_NATIVE_JOURNEY"] = "member-inbox"; app.launchEnvironment["HP_NATIVE_JOURNEY_ID"] = UUID().uuidString
+        app.launchEnvironment["HP_TEAM_ENTRY"] = "1"; app.launchEnvironment["HP_TENDENCIES"] = mode
+        app.launch()
+        let login = app.buttons["linkDesktop"]; XCTAssertTrue(login.waitForExistence(timeout: 10)); login.tap()
+        enterTendencies(app)
+        return app
+    }
+    /// 대화 설정 > Studio가 배운 나의 대화 방식: the member action that opens the sheet.
+    @MainActor private func enterTendencies(_ app: XCUIApplication) {
+        let settings = app.buttons["conversationSettings"]; XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        let entry = app.buttons["tendenciesSettings"]; XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        for _ in 0..<6 where !entry.isHittable { app.swipeUp() }
+        XCTAssertEqual(entry.label, "Studio가 배운 나의 대화 방식"); entry.tap()
+    }
+    /// Waits until the synthetic Service has counted `count` tendency reads (at most 10 s), then asserts it.
+    @MainActor private func waitReads(_ app: XCUIApplication, _ count: Int, line: UInt = #line) throws {
+        let end = Date().addingTimeInterval(10)
+        while (try trace(app)["tendencyReads"] as? Int) != count, Date() < end { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, count, line: line)
+    }
+    @MainActor private func rows(_ app: XCUIApplication) -> Int {
+        app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'tendencyRow.'")).count
+    }
+    @MainActor private func trace(_ app: XCUIApplication) throws -> [String: Any] {
+        let node = app.staticTexts["teamEntryTrace"]; XCTAssertTrue(node.waitForExistence(timeout: 5))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(node.value as? String).utf8)) as? [String: Any])
+    }
+    @MainActor private func wait(_ element: XCUIElement, line: UInt = #line) { XCTAssertTrue(element.waitForExistence(timeout: 10), line: line) }
+    /// A Form row's switch spans the whole row; the UISwitch itself is the row's one inner Switch, at the trailing
+    /// edge. A tap at a fixed fraction of the row (0.92) reached the row but not the UISwitch in nightly run
+    /// 49611595532: the recording shows the switch never moving. Tap the inner switch itself, at its centre.
+    @MainActor private func stopSwitch(_ row: XCUIElement, line: UInt = #line) -> XCUIElement {
+        let control = row.switches.firstMatch
+        XCTAssertTrue(control.waitForExistence(timeout: 5), "The row has no inner switch.", line: line)
+        XCTAssertTrue(control.isHittable, line: line)
+        return control
+    }
+    /// Toggles the stop-learning switch through its inner UISwitch (`stopSwitch`), retrying a dropped tap once.
+    @MainActor private func toggleStop(_ row: XCUIElement, _ app: XCUIApplication, line: UInt = #line) {
+        let control = stopSwitch(row, line: line)
+        tapUntilChanged(control, read: { control.value as? String ?? "" }, name: "switch", app, trace: "teamEntryTrace", line: line)
+    }
+    /// Picks one segment of a segmented Picker by tapping the segment button itself, never a coordinate, retrying a
+    /// dropped tap once.
+    @MainActor private func pickSegment(_ picker: XCUIElement, _ label: String, _ app: XCUIApplication, line: UInt = #line) {
+        let segment = picker.buttons[label]
+        XCTAssertTrue(segment.waitForExistence(timeout: 10), "The picker has no segment '\(label)'.", line: line)
+        tapUntilChanged(segment, read: { segment.isSelected ? "selected" : "not selected" }, name: "picker", app, trace: "teamEntryTrace", line: line)
+    }
+    /// The switch is disabled while the screen is busy, and a tap then changes nothing: wait until it can be used.
+    @MainActor private func waitEnabled(_ element: XCUIElement, line: UInt = #line) {
+        wait(element, line: line)
+        let usable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [usable], timeout: 10), .completed, "The control stayed disabled.", line: line)
+    }
+
+    @MainActor func testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation() throws {
+        continueAfterFailure = false
+        let app = openTendencies("seeded")
+        // The delete control appears once the first GET has loaded.
+        wait(app.buttons["tendencyDeleteAll"])
+        wait(app.staticTexts["tendencyRow.length"])
+        XCTAssertEqual(app.staticTexts["tendencyRow.length"].label, "답 길이: 짧게")
+        XCTAssertEqual(app.staticTexts["tendencyRow.tone"].label, "말투: 편하게")
+        XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
+        XCTAssertEqual(rows(app), 3, "A code the app does not know must stay hidden.")
+        XCTAssertFalse(app.staticTexts["배우기를 멈췄어요"].exists)
+        let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
+        toggleStop(stop, app)
+        wait(app.staticTexts["배우기를 멈췄어요"])
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["learning:off"])
+        app.buttons["tendencyDeleteAll"].tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch)
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 0, "Nothing is deleted before the confirmation.")
+        XCTAssertEqual(rows(app), 3)
+        app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.staticTexts["아직 배운 것이 없어요"])
+        XCTAssertEqual(rows(app), 0); XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 1)
+    }
+
+    @MainActor func testTendenciesNotReadyShowsNothingLearnedYet() throws {
+        continueAfterFailure = false
+        let app = openTendencies("not_ready")
+        wait(app.buttons["tendencyDeleteAll"])
+        wait(app.staticTexts["아직 배운 것이 없어요"])
+        XCTAssertEqual(rows(app), 0); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+    }
+
+    @MainActor func testFailedDeleteKeepsItemsAndShowsErrorNotDeleted() throws {
+        continueAfterFailure = false
+        let app = openTendencies("delete_fail")
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 0)
+        wait(app.staticTexts["tendencyRow.tone"]); XCTAssertEqual(rows(app), 3)
+        app.buttons["tendencyDeleteAll"].tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch); app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.staticTexts["tendencyError"])
+        XCTAssertEqual(rows(app), 3); XCTAssertFalse(app.staticTexts["모두 지웠어요"].exists)
+        XCTAssertFalse(app.staticTexts["아직 배운 것이 없어요"].exists)
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 1)
+    }
+
+    @MainActor private func waitLabel(_ element: XCUIElement, _ label: String, line: UInt = #line) {
+        let found = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [found], timeout: 10), .completed, "expected '\(label)', saw '\(element.label)'", line: line)
+    }
+
+    // REQ-0441
+    // TC-0783
+    // TC-0784
+    @MainActor func testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt() throws {
+        continueAfterFailure = false
+        let app = openTendencies("seeded")
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], [])
+        let length = app.staticTexts["tendencyRow.length"], tone = app.staticTexts["tendencyRow.tone"]
+        wait(length); XCTAssertEqual(length.label, "답 길이: 짧게"); XCTAssertEqual(tone.label, "말투: 편하게")
+        let lengthEdit = app.segmentedControls["tendencyEdit.length"]; wait(lengthEdit)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
+        // Loaded and idle: every control is usable and no status or error line appeared on its own.
+        waitEnabled(lengthEdit)
+        XCTAssertTrue(app.segmentedControls["tendencyEdit.tone"].isEnabled)
+        XCTAssertTrue(app.switches["tendencyStopLearning"].isEnabled); XCTAssertTrue(app.buttons["tendencyDeleteAll"].isEnabled)
+        XCTAssertFalse(app.staticTexts["tendencyStatus"].exists); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
+        pickSegment(lengthEdit, "길게", app)
+        waitLabel(length, "답 길이: 길게")
+        wait(app.staticTexts["답 길이를 고쳤어요: 길게"])
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long"])
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1, "no unprompted reload after the tap")
+        XCTAssertTrue(lengthEdit.isEnabled); XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+        let toneEdit = app.segmentedControls["tendencyEdit.tone"]; wait(toneEdit)
+        XCTAssertTrue(toneEdit.isEnabled)
+        for _ in 0..<3 where !toneEdit.isHittable { app.swipeUp() }
+        pickSegment(toneEdit, "정중하게", app)
+        waitLabel(tone, "말투: 정중하게")
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "tone:polite"])
+        XCTAssertEqual(length.label, "답 길이: 길게"); XCTAssertEqual(rows(app), 3)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 1)
+        // A fresh read from the Service returns the corrected codes.
+        app.buttons["다시 불러오기"].tap()
+        waitLabel(tone, "말투: 정중하게"); XCTAssertEqual(length.label, "답 길이: 길게")
+        try waitReads(app, 2)
+        // Closing the sheet and choosing the entry again is one more opening: exactly one more read.
+        app.buttons["닫기"].firstMatch.tap()
+        XCTAssertTrue(length.waitForNonExistence(timeout: 10))
+        enterTendencies(app)
+        try waitReads(app, 3)
+        waitEnabled(lengthEdit)
+        waitLabel(length, "답 길이: 길게"); XCTAssertEqual(tone.label, "말투: 정중하게")
+        XCTAssertFalse(app.staticTexts["tendencyError"].exists)
+        XCTAssertEqual(try trace(app)["tendencyReads"] as? Int, 3)
+    }
+
+    // TC-0482
+    @MainActor func testSecondDeleteFailureShowsErrorWithoutEarlierDeletedMessage() throws {
+        continueAfterFailure = false
+        let app = openTendencies("delete_fail_second")
+        wait(app.staticTexts["tendencyRow.tone"]); XCTAssertEqual(rows(app), 3)
+        XCTAssertEqual(app.staticTexts["tendencyRow.length"].label, "답 길이: 짧게")
+        XCTAssertEqual(app.staticTexts["tendencyRow.tone"].label, "말투: 편하게")
+        XCTAssertEqual(app.staticTexts["tendencyRow.question_ratio"].label, "질문 비율: 30%")
+        pickSegment(app.segmentedControls["tendencyEdit.length"], "길게", app)
+        waitLabel(app.staticTexts["tendencyRow.length"], "답 길이: 길게")
+        let stop = app.switches["tendencyStopLearning"]; waitEnabled(stop)
+        toggleStop(stop, app)
+        wait(app.staticTexts["배우기를 멈췄어요"])
+        XCTAssertEqual(try trace(app)["tendencyPatches"] as? [String], ["length:long", "learning:off"])
+        app.buttons["tendencyDeleteAll"].tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch)
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 0)
+        XCTAssertEqual(rows(app), 3)
+        app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.staticTexts["모두 지웠어요"]); XCTAssertEqual(rows(app), 0)
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 1)
+        app.buttons["다시 불러오기"].tap()
+        wait(app.staticTexts["tendencyRow.tone"]); XCTAssertEqual(rows(app), 3)
+        app.buttons["tendencyDeleteAll"].tap()
+        wait(app.buttons["tendencyConfirmDelete"].firstMatch); app.buttons["tendencyConfirmDelete"].firstMatch.tap()
+        wait(app.staticTexts["tendencyError"])
+        XCTAssertEqual(rows(app), 3)
+        XCTAssertFalse(app.staticTexts["모두 지웠어요"].exists, "The earlier success must not sit beside the new failure.")
+        XCTAssertEqual(try trace(app)["tendencyDeletes"] as? Int, 2)
+    }
+}
+
+extension XCTestCase {
+    /// One tap on a system control that must change what `read` returns. On a loaded simulator the system control has
+    /// dropped a synthesized tap: the stop-learning switch tapped by coordinate (nightly 49611595532), a segment of the
+    /// length Picker (49659202758, probe 49683590975), the switch tapped at its centre (49696373911, shard 4) and the
+    /// Lab segment of the team request product Picker (49724908988, shard 3). Each time the control did not change and
+    /// its binding never ran. If `read` has not changed 2 s after the tap, "<name>-tap-retry" (the screen hierarchy and
+    /// the trace in the static text `trace`) is attached and the element is tapped once more; a second miss fails.
+    /// Callers keep asserting what the tap must cause (the exact PATCH lists, the status, the chosen product), so a first
+    /// tap that registered late (the retry then changes it again, or sends twice) still fails.
+    /// Returns whether the first tap alone changed it, for callers that record that as evidence.
+    @MainActor @discardableResult
+    func tapUntilChanged(_ element: XCUIElement, read: @escaping @MainActor () -> String, name: String,
+                         _ app: XCUIApplication, trace: String, line: UInt = #line) -> Bool {
+        let before = read()
+        func changed(within seconds: TimeInterval) -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while read() == before { if Date() >= end { return false }; Thread.sleep(forTimeInterval: 0.2) }
+            return true
+        }
+        element.tap()
+        if changed(within: 2) { return true }
+        let note = XCTAttachment(string: "before=\(before)\ntrace=\(app.staticTexts[trace].value as? String ?? "-")\n\(app.debugDescription)")
+        note.name = "\(name)-tap-retry"; note.lifetime = .keepAlways; add(note)
+        element.tap()
+        XCTAssertTrue(changed(within: 5), "'\(name)' did not change after a second tap.", line: line)
+        return false
+    }
+
+    /// Taps `login` (the sign-in start: `linkDesktop` or `settingsLogin`) and waits for the signed-in greeting.
+    /// In 17 passing nightly sign-ins the synthetic sign-in (token exchange, account read, Keychain save, load) showed
+    /// the greeting at most 7.6 s after the tap (nightlies 49696373911 to 49742292397). On a host saturated at cold start
+    /// (nightly 49755552134, shard 4: `top` and `sample` did not return, automation setup 24 s instead of 9.5 s) the app
+    /// still said "로그인을 마무리하고 있어요." 19 s after the tap, while the same path took 1-2 s later in that shard.
+    /// So one limit, `signInGreetingLimit`, serves every caller. A pass attaches "sign-in-elapsed" (milliseconds from the
+    /// tap to the greeting), so a real slowdown shows as a trend before it fails (#4873). A failure attaches
+    /// "sign-in-wait-failure-screen" and "sign-in-wait-failure-full-trace" (the full live `nativeJourneyTrace`, whose
+    /// `sign_in_timing` marks name the step that was slow) and names the marks in its message, at the caller's file
+    /// and line (probe 49792708620 first reported a TeamEntryUITests line against this file).
+    @MainActor
+    func signInUntilGreeted(tapping login: XCUIElement, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let start = Date()
+        login.tap()
+        let greeted = app.staticTexts["accountGreeting"].waitForExistence(timeout: signInGreetingLimit)
+        let elapsed = Int(Date().timeIntervalSince(start) * 1000)
+        if greeted {
+            let note = XCTAttachment(string: "elapsed_ms=\(elapsed); limit_ms=\(Int(signInGreetingLimit * 1000))")
+            note.name = "sign-in-elapsed"; note.lifetime = .keepAlways; add(note)
+            return
+        }
+        let screen = XCTAttachment(screenshot: app.screenshot())
+        screen.name = "sign-in-wait-failure-screen"; screen.lifetime = .keepAlways; add(screen)
+        // A live read: snapshot values stop at about 512 characters (#4432).
+        let node = app.descendants(matching: .any).matching(identifier: "nativeJourneyTrace").firstMatch
+        let text = node.exists ? (node.value as? String ?? "trace value is not a string") : "trace element absent"
+        let trace = XCTAttachment(string: "elapsed_ms=\(elapsed)\n\(text)")
+        trace.name = "sign-in-wait-failure-full-trace"; trace.lifetime = .keepAlways; add(trace)
+        XCTFail("accountGreeting did not appear \(elapsed) ms after the sign-in tap (limit \(Int(signInGreetingLimit)) s); " +
+                "sign-in marks: \(signInMarks(text))", file: file, line: line)
+    }
+}
+
+/// The greeting limit of `signInUntilGreeted`, one value for every caller.
+let signInGreetingLimit: TimeInterval = 30
+
+/// The `sign_in_timing.marks` of a `nativeJourneyTrace` value ("busy+0 started+.. callback+.. signedIn+.."), or why
+/// they could not be read.
+func signInMarks(_ trace: String) -> String {
+    guard let data = trace.data(using: .utf8),
+          let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return "trace not readable" }
+    let marks = (object["sign_in_timing"] as? [String: Any])?["marks"] as? String ?? ""
+    return marks.isEmpty ? "none" : marks
 }

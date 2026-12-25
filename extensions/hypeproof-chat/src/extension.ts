@@ -1,3 +1,4 @@
+import { registerEditorPhotoDrop } from "./editorPhotoDrop";
 import { registerMobileConversation } from "./mobileConversationHost";
 import { activateAfterReturn } from './returnActivation';
 import type { MobileConversation } from "./mobileConversation";
@@ -7,7 +8,10 @@ import { workPower } from "./workPower";
 import { registerActivityTrash } from "./activityTrashCommands";
 import { registerActivityMemory } from "./activityMemoryHost";
 import { confirmOutbound } from "./outboundConsentHost.ts";
+import { registerAiConsent } from "./aiConsentHost.ts";
+import { withdrawAiConsent } from "./aiConsent.ts";
 import { restoreInitialSurface } from "./initialSurface";
+import { registerCoachWayBack } from "./coachWayBack";
 export { resolveActivateBranch } from "./initialSurface";
 import { registerExternalSkillCommands } from './externalSkillCommands';
 import { configureGuardianSwitch, configureChildSeat, GUARDIAN_SETTING } from './childProfile';
@@ -15,13 +19,12 @@ import { refuseOnChildSeat } from './childProfileHost';
 import { initializeFilesLayout, closeNativeChatBarOnce, closeRestoredBrowserTabs, resumeKey, consumeActivityResume, activityCheckpoint, type ActivityResume, WORKSPACE_SWITCH_ATTEMPT_KEY } from "./studioNavigation";
 import { registerLocalReview } from "./localReviewPanel";
 import { ActivityConnectionError, ActivityConnections, activityConnections, canonicalRoot } from './activityConnections';
-import { callChalkTool, chalkToolsEnabled } from "./chalk/tools";
 import { fetchProfileResult } from './proxyClient';
 import { ClassroomHelpHost } from './classroomHelpHost';
 import { ClassroomOpsHost } from './classroomOpsHost';
 import { prepareWorkspaceDirectory } from './workspacePreparation';
-import { createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, type StudioFolder } from './studioFolderTrust';
-import { imageAttachPrompt } from "./coachIdentity.ts";
+import { applyStudioFolderTrustSwitch, createStudioFolder, discardStudioFolderAfterFailure, syncStudioFolderRecord, TRUST_SETTING, TRUST_STUDIO_FOLDERS_BY_DEFAULT, type StudioFolder } from './studioFolderTrust';
+import { recordSecurityQuestion } from './downloadQuestion';
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
@@ -46,14 +49,16 @@ import {
   LEGACY_HISTORY_KEY,
 } from "./chatPanelHelpers";
 import { PreviewProvider } from "./previewProvider";
-import { ChalkContractHost, applyInstructorRuntimeSetting } from "./chalkContract";
+import { ChalkContractHost } from "./chalkContract";
 import { runReportProblemCommand } from "./reportProblem";
 import { noteAppProblem } from "./problemReportHost";
 import { PerfTraceController } from "./perfTraceHost";
 import { runMintStudentToken, ISSUER_TOKEN_KEY } from "./mintStudentToken";
+import { OPEN_DONE_SENTENCE, clearAccountIssuerRecord, renewInstructorIssuerIfDue, requestInstructorIssuer, type InstructorIssuerDeps } from "./instructorAccountIssuer";
+import { readSeatChoice, writeSeatChoice, reconcileSeatAccount, returnToLearnerSteps, seatAccountStatus, seatOpenLogLine, seatReturnLogLine, type InstructorOpenVerdict, type ReturnToLearnerResult, type SeatAccountStatus } from "./instructorSeatChoice";
 import {
   RESUME_CONTINUE, RESUME_QUESTION, RESUME_RETURN, RETURN_FAILED,
-  enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
+  enterRehearsal, endRehearsal, forgetIssuer, hasReturnIssuer, returnHeld, offerResume, resumeOnActivation, storeIssuerUnlessHeld,
   leaveWithoutReport, leaveAfterReport, leaveFromBand, recordReportSent, storeDevSeed, seatFacts, seatLogLine, returnAfterUnsettled, type LeaveAsk,
   type SeatHost,
 } from "./rehearsalSeat";
@@ -96,6 +101,8 @@ import { FOLDER_CONSENT_COMMAND } from "./folderConsent.ts";
 import { ASK_ABOUT_FILE_COMMAND } from "./fileAttachment";
 import { QUIT_GUARD_COMMAND, UPDATE_DURING_TURN_COPY, quitGuardPrompt } from "./quitGuardHelpers";
 import { resolvePublishEndpoints, type PublishOverrideSource } from "./publish/publishConfig";
+import { configureDistribution, masDistribution, MAS_CONTEXT_KEY, readDistribution } from "./distribution";
+import { refuseOnMas } from "./distributionHost";
 
 const TOKEN_KEY = "hypeproofChat.workshopToken";
 
@@ -182,6 +189,15 @@ let spoolRef: SessionSpool | null = null;
 let uploadInFlight = false;
 
 export async function activate(context: vscode.ExtensionContext) {
+  // REQ-STUDIO-MAS-DISTRIBUTION — first, before any gate reads it. product.json without the stamp is direct: no change.
+  configureDistribution(readDistribution(vscode.env?.appRoot, file => fs.readFileSync(file, "utf8")));
+  if (masDistribution()) void vscode.commands.executeCommand("setContext", MAS_CONTEXT_KEY, true);
+  registerAiConsent(context);
+  // REQ-STUDIO-TRUST-OWN-FOLDERS — before anything opens a folder: the core reads the setting when the next window starts.
+  await applyStudioFolderTrustSwitch(TRUST_STUDIO_FOLDERS_BY_DEFAULT, {
+    own: () => vscode.workspace.getConfiguration('hypeproofChat').inspect<boolean>(TRUST_SETTING)?.globalValue,
+    write: value => vscode.workspace.getConfiguration('hypeproofChat').update(TRUST_SETTING, value, vscode.ConfigurationTarget.Global),
+  }, context.globalState);
   // CGP-SHELL-R-035: first, while globalState still tells a fresh install from an updated profile.
   try { await recordWhatsNewBaseline(context.globalState, learnerNotes(LEARNER_RELEASE_NOTES)); }
   catch { console.warn('HypeProof: could not record the what\'s-new baseline.'); }
@@ -390,10 +406,12 @@ export async function activate(context: vscode.ExtensionContext) {
     createReturnUri: async state => (await vscode.env.asExternalUri(vscode.Uri.parse(`${vscode.env.uriScheme}://hypeproof.hypeproof-chat/account-return?state=${state}`))).toString(true),
     returned: async () => { await startPage.show(); },
     signedIn: async () => { await startPage.finishAccountSignIn(); },
-    changed: () => startPage.accountChanged(),
+    changed: () => { startPage.accountChanged(); void onAccountChanged(); },
     lock: accountLock(context.globalStorageUri.fsPath),
     freeCredential: (): Promise<string | undefined> => startPage.freeSignInCredential(),
     invalidated: async sessionId => {
+      // The next person to sign in on this Mac answers for themselves.
+      if (masDistribution()) await withdrawAiConsent();
       mobileConversations?.invalidate();
       if (connections.current?.accountPass?.sessionId === sessionId) provider.opsRequestStop();
       if (await connections.forgetAccount(sessionId)) { provider.invalidateProfile(); void provider.refreshConfig(); }
@@ -406,7 +424,7 @@ export async function activate(context: vscode.ExtensionContext) {
   reflectionStatus.text = '$(comment-discussion) 나의 질문';
   reflectionStatus.tooltip = '같은 계정의 휴대전화와 나를 알아가는 대화';
   reflectionStatus.command = 'hypeproof-chat.personalReflection';
-  if(accounts)reflectionStatus.show();
+  if(accounts&&!masDistribution())reflectionStatus.show();
   const makingStatus=vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left,65);
   makingStatus.text='$(add) 만들기로 이어가기';makingStatus.tooltip='확인한 의도를 기존 제작 작업의 초안으로 옮기기';makingStatus.command='hypeproof-chat.reflectionMaking';
   const showMaking=()=>{if(provider.isPersonalReflection())makingStatus.show();else makingStatus.hide();};
@@ -415,6 +433,7 @@ export async function activate(context: vscode.ExtensionContext) {
     try{await provider.beginPersonalMaking();}catch(error){await vscode.window.showWarningMessage(error instanceof Error?error.message:'제작 초안을 열지 못했어요.');}finally{showMaking();}
   }));
   context.subscriptions.push(reflectionStatus,{dispose:()=>clearInterval(reflectionTimer)},vscode.commands.registerCommand('hypeproof-chat.personalReflection',async()=>{
+    if(refuseOnMas('accountSeat'))return;
     try { await initialSurfaceReady; await startPage.openPersonalReflectionEntry(); showMaking(); }
     catch(error){await vscode.window.showWarningMessage(error instanceof Error?error.message:'질문 대화를 열지 못했어요.');}
   }));
@@ -448,6 +467,7 @@ export async function activate(context: vscode.ExtensionContext) {
   const startPage = new StartPage(context, provider, async (profile, commit, selectedDirectory, reflection, validateEntry) => {
     return ensureWorkspace(profile, context, isTestRun && process.env.HPS_TEST_REAL_WORKSPACE !== "1", commit, selectedDirectory, reflection, validateEntry);
   }, provider.githubContinueSource(), accounts);
+  provider.setCheckupSignIn(accounts ? () => startPage.reopenSignInFromCheckup() : undefined);
   // D19/REQ-I15: the Service's free-start offer turns on the public-release update path for a
   // Studio without member access. Read at each check; the setting `publicUpdates` still works alone.
   registerPublicUpdateSignal(() => startPage.freeStartSignal());
@@ -486,7 +506,11 @@ export async function activate(context: vscode.ExtensionContext) {
       if (returnedOrder) { await startPage.purchaseReturned(returnedOrder); return; }
       if (!accounts) return;
       // Web-to-app sign-in handoff: the Lab invite done page's "Studio 열기". Exact shape only.
-      if (await openAccountHandoff(accounts, uri)) return;
+      if (await openAccountHandoff(accounts, uri)) {
+        // #4810 — the app's question to open this link came before it; counted up to the first reply.
+        await recordSecurityQuestion(context.globalState, { kind: 'uri-open' });
+        return;
+      }
       if (uri.scheme !== vscode.env.uriScheme || uri.authority !== 'hypeproof.hypeproof-chat' || uri.path !== '/account-return' || uri.fragment) return;
       const query = new URLSearchParams(uri.query);
       if ([...query.keys()].some(key => key !== 'state' && key !== 'windowId') || query.getAll('state').length !== 1) return;
@@ -494,6 +518,91 @@ export async function activate(context: vscode.ExtensionContext) {
       if (/^[a-f0-9]{64}$/.test(state)) await accounts.browserReturned(state);
     },
   }));
+  // #117 — 강사 모드 열기 (command and start page): the account asks the Lab once; the issuer goes to SecretStorage only.
+  const instructorIssuerDeps = (): InstructorIssuerDeps | undefined => accounts ? {
+    secrets: context.secrets,
+    accountToken: () => accounts.accessToken(),
+    labSite: accountSite,
+    notify: (message) => { void vscode.window.showErrorMessage(message); },
+    accountId: () => (accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined),
+  } : undefined;
+  // #4934 — a sign-out, or another account signing in, clears the seat choice and the account-stored issuer. The first
+  // read at startup (signed out before the session is restored) is not a sign-out.
+  // #4936 — the three account states (unknown until the restore answers). Unknown changes nothing; a known state
+  // reconciles, and the first known state after an unknown one re-decides the seat.
+  let seatKnown = false;
+  const accountSeatStatusNow = (): SeatAccountStatus => seatAccountStatus({
+    settled: accounts ? accounts.accountSettled() : true,
+    signedIn: accounts?.view().status === "signedIn",
+    accountId: accounts?.view().account?.id,
+  });
+  const onAccountChanged = async (): Promise<void> => {
+    const status = accountSeatStatusNow();
+    if (status.kind === "unknown") return;
+    const wasKnown = seatKnown;
+    seatKnown = true;
+    const changed = await reconcileSeatAccount({ memento: context.globalState, secrets: context.secrets, status });
+    if (changed || !wasKnown) await provider.refreshConfig();
+  };
+  const openInstructorMode = async (): Promise<void> => {
+    const deps = instructorIssuerDeps();
+    if (!deps) { void vscode.window.showWarningMessage("계정 로그인이 꺼져 있어요."); return; }
+    const accountId = accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined;
+    const previousChoice = readSeatChoice(context.globalState, accountId);
+    const outcome = await requestInstructorIssuer(deps);
+    // #4966 — one facts-only line per open (no sentence, token, hash, account id, email, cohort or path).
+    const logOpen = (verdict?: InstructorOpenVerdict) =>
+      rehearsalSeatChannel().appendLine(seatOpenLogLine({ at: Date.now(), outcome, verdict }));
+    if (outcome.kind !== "issued") logOpen();
+    if (outcome.kind === "cancelled") return; // a return to the learner seat came first: nothing was stored
+    if (outcome.kind === "issued") {
+      // #4934 — the instructor seat is picked, then the notice waits for whoami and the Chalk activation.
+      await writeSeatChoice(context.globalState, "instructor", accountId);
+      await provider.refreshConfig();
+      const verdict = await provider.instructorOpenVerdict();
+      logOpen(verdict);
+      if (verdict.ok) { void vscode.window.showInformationMessage(OPEN_DONE_SENTENCE); return; }
+      await writeSeatChoice(context.globalState, previousChoice, accountId);
+      await provider.refreshConfig();
+      void vscode.window.showErrorMessage(verdict.sentence);
+      return;
+    }
+    if (outcome.kind === "held") return; // the held-return notice is already shown
+    if (outcome.kind === "signedOut" || outcome.kind === "limited") { void vscode.window.showWarningMessage(outcome.sentence); return; }
+    void vscode.window.showErrorMessage(outcome.sentence);
+  };
+  // #4934 "학생으로 돌아가기": the instructor seat goes, the learner seat comes back; the account issuer and its record go.
+  // The result is the contract the Chalk button reads (PR 2): ok, or refused for a rehearsal. The sentences stay Studio's.
+  const returnToLearnerSeat = async (): Promise<ReturnToLearnerResult> => {
+    // #4966 — the steps are returnToLearnerSteps: a held rehearsal return refuses before any key is touched; otherwise
+    // the pending renewal is cancelled, the issuer and the manual open limit go (#4936 ⑥), the choice becomes learner.
+    const result = await returnToLearnerSteps({
+      secrets: context.secrets,
+      memento: context.globalState,
+      accountId: () => accounts?.view().account?.id,
+      refresh: () => provider.refreshConfig(),
+      notify: (sentence) => { void vscode.window.showInformationMessage(sentence); },
+    });
+    rehearsalSeatChannel().appendLine(seatReturnLogLine({ at: Date.now(), result }));
+    return result;
+  };
+  context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.openInstructorMode", () => openInstructorMode()));
+  context.subscriptions.push(vscode.commands.registerCommand("hypeproof-chat.returnToLearnerSeat", () => returnToLearnerSeat()));
+  provider.returnToLearnerSource = returnToLearnerSeat;
+  // #4936 — the student 대화 메뉴 entry: the same flow as the command; shown for a signed-in account (local state).
+  provider.openInstructorSource = openInstructorMode;
+  provider.accountSignedInSource = () => accounts?.view().status === "signedIn";
+  // #4934 — the seat choice is honored only for the account that made it (a plain id).
+  provider.accountIdSource = () => (accounts?.view().status === "signedIn" ? accounts.view().account?.id : undefined);
+  provider.accountStatusSource = accountSeatStatusNow;
+  startPage.instructorModeOpener = openInstructorMode;
+  // The silent renewal also runs when less than an hour is left; the Lab is asked at most once per 10 minutes.
+  const issuerRenewWatch = setInterval(() => {
+    const deps = instructorIssuerDeps();
+    if (!deps) return;
+    void renewInstructorIssuerIfDue(deps, false).then((r) => { if (r === "renewed") void provider.refreshConfig(); }).catch(() => undefined);
+  }, 5 * 60_000);
+  context.subscriptions.push({ dispose: () => clearInterval(issuerRenewWatch) });
   if (accounts) {
     const accountWatch = setInterval(() => { void accounts.refreshView(); }, 15_000);
     context.subscriptions.push({dispose: () => { clearInterval(accountWatch); accounts.dispose(); }});
@@ -583,6 +692,16 @@ export async function activate(context: vscode.ExtensionContext) {
   provider.onIssuerAutoRejected = () => {
     void forgetIssuer(getRehearsalSeatHost()!).then(() => startPage.show());
   };
+  // #117 — an issuer this app stored from the account gets one silent renewal before the fallback above.
+  // "not renewed" with a stored account record: the record is dropped, so the fallback sees a plain rejected issuer.
+  provider.issuerRenewal = async () => {
+    const deps = instructorIssuerDeps();
+    if (!deps) return false;
+    const r = await renewInstructorIssuerIfDue(deps, true);
+    if (r === "renewed") return true;
+    if (r === "not_renewed") await clearAccountIssuerRecord(context.secrets);
+    return false;
+  };
   // #751 native help: the learner's help requests to the instructor of their live class connection (ADM-03/05, AT-47).
   // Drafts and requests live one file family per record under globalStorageUri (shared by every window; globalState is one
   // object per window and loses records written in two windows at once). globalState is only read to move the old store.
@@ -605,14 +724,6 @@ export async function activate(context: vscode.ExtensionContext) {
     if (event.affectsConfiguration("hypeproofChat.coachRuntime")) void provider.refreshConfig();
     // #2556: a new server address changes the instructor verdict, so the verdict is judged again.
     if (event.affectsConfiguration("hypeproofChat.proxyUrl")) void provider.refreshConfig();
-    // #3578: the instructor runtime switch takes effect without a reload. The Chalk session ends first, so a
-    // failing or slow refresh (profile, whoami) cannot keep it alive; this path does not depend on the chat view.
-    if (event.affectsConfiguration("hypeproofChat.instructorRuntime")) {
-      void applyInstructorRuntimeSetting(vscode.workspace.getConfiguration("hypeproofChat").get("instructorRuntime"), {
-        endSession: () => provider.endChalkSessionForRuntime(),
-        refresh: () => provider.refreshConfig(),
-      }).catch(() => undefined);
-    }
   }));
   void classroomOps.resume();
   context.subscriptions.push(
@@ -834,6 +945,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
     vscode.commands.registerCommand("hypeproof-chat.forgetIssuerToken", async () => {
       await forgetIssuer(getRehearsalSeatHost()!);
+      await clearAccountIssuerRecord(context.secrets);
       await provider.refreshConfig();
       vscode.window.showInformationMessage("issuer 토큰이 지워졌어요. 다음 발급 시 다시 물어봅니다.");
     }),
@@ -853,6 +965,8 @@ export async function activate(context: vscode.ExtensionContext) {
       }
       // #4048 — during a rehearsal the held credential is the instructor's; a new one must not be stored over it.
       if (!(await storeIssuerUnlessHeld(context.secrets, trimmed, (m) => { void vscode.window.showErrorMessage(m); }))) return;
+      // A typed token is not account-sourced: the silent renewal must not replace it.
+      await clearAccountIssuerRecord(context.secrets);
       await provider.refreshConfig();
       const whoamiStatus = provider.lastWhoamiStatus;
       if (whoamiStatus === "rejected") {
@@ -867,90 +981,12 @@ export async function activate(context: vscode.ExtensionContext) {
       vscode.window.showInformationMessage("강사 토큰이 저장됐습니다.");
     }),
 
-    // #1297 (E4-2): 버튼과 AI가 같은 Chalk 도구 함수를 부른다(SUB-07).
-    // 여기서 등록되는 명령은 명령 팔레트에서 수동으로 부를 수 있고,
-    // AI 도구 호출도 chalk/tools.ts의 같은 execCheckPlan을 거친다.
-    vscode.commands.registerCommand("hypeproof-chat.chalk.checkPlan", async () => {
-      const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz");
-      const enabled = await chalkToolsEnabled(context.secrets);
-      if (!enabled) {
-        vscode.window.showWarningMessage("Chalk 초안 검사는 강사 모드에서만 사용할 수 있습니다. issuer 토큰을 먼저 등록하세요.");
-        return;
-      }
-      const cohort = await vscode.window.showInputBox({ prompt: "코호트 ID", placeHolder: "예: kids-workshop-s1" });
-      if (!cohort) return;
-      const course = await vscode.window.showInputBox({ prompt: "강의 ID", placeHolder: "예: lesson-01" });
-      if (!course) return;
-      try {
-        const result = await callChalkTool(
-          { serverUrl: proxyUrl, secrets: context.secrets },
-          "chalk_check_plan",
-          { cohort, course },
-        );
-        const panel = vscode.window.createOutputChannel("Chalk 초안 검사", "json");
-        panel.appendLine(result);
-        panel.show(true);
-      } catch (err) {
-        vscode.window.showErrorMessage(`검사 실패: ${(err as Error).message}`);
-      }
-    }),
-
-    // #1295 (E2-6): Chalk 생성 흐름 버튼 명령. 버튼과 AI 도구가 같은 execXxx를 부른다(SUB-07).
-    vscode.commands.registerCommand("hypeproof-chat.chalk.openCourse", async () => {
-      const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz");
-      const enabled = await chalkToolsEnabled(context.secrets);
-      if (!enabled) { vscode.window.showWarningMessage("강사 모드에서만 사용할 수 있습니다."); return; }
-      const cohort = await vscode.window.showInputBox({ prompt: "코호트 ID", placeHolder: "예: kids-workshop-s1" });
-      if (!cohort) return;
-      const course = await vscode.window.showInputBox({ prompt: "강의 ID", placeHolder: "예: lesson-01" });
-      if (!course) return;
-      const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-      try {
-        const result = await callChalkTool(
-          {
-            serverUrl: proxyUrl, secrets: context.secrets, cwd,
-            requestConfirmation: async (msg) => (await vscode.window.showWarningMessage(msg, { modal: true }, "계속", "취소")) === "계속",
-          },
-          "chalk_open_course", { cohort, course },
-        );
-        const parsed = JSON.parse(result) as { local_file?: string };
-        if (parsed.local_file) {
-          const doc = await vscode.workspace.openTextDocument(parsed.local_file);
-          await vscode.window.showTextDocument(doc);
-        }
-      } catch (err) { vscode.window.showErrorMessage(`열기 실패: ${(err as Error).message}`); }
-    }),
-    vscode.commands.registerCommand("hypeproof-chat.chalk.savePlan", async () => {
-      const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz");
-      const enabled = await chalkToolsEnabled(context.secrets);
-      if (!enabled) { vscode.window.showWarningMessage("강사 모드에서만 사용할 수 있습니다."); return; }
-      const cohort = await vscode.window.showInputBox({ prompt: "코호트 ID" });
-      if (!cohort) return;
-      const course = await vscode.window.showInputBox({ prompt: "강의 ID" });
-      if (!course) return;
-      const knowledgeVersion = await vscode.window.showInputBox({ prompt: "지식 버전 (숫자)" });
-      if (!knowledgeVersion) return;
-      const expectedRevision = await vscode.window.showInputBox({ prompt: "현재 revision 번호" });
-      if (!expectedRevision) return;
-      const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-      try {
-        const result = await callChalkTool(
-          { serverUrl: proxyUrl, secrets: context.secrets, cwd },
-          "chalk_save_plan",
-          { cohort, course, knowledge_version: Number(knowledgeVersion), expected_revision: Number(expectedRevision), request_id: crypto.randomUUID() },
-        );
-        const panel = vscode.window.createOutputChannel("Chalk 저장 결과", "json");
-        panel.appendLine(result);
-        panel.show(true);
-      } catch (err) { vscode.window.showErrorMessage(`저장 실패: ${(err as Error).message}`); }
-    }),
-
-
     // #72: auto-update commands. The banner in the chat panel calls
     // installUpdate via the openInstallUpdate webview message → provider →
     // here. checkForUpdates is also exposed as a command so the user can
     // manually trigger a check (Cmd+Shift+P).
     vscode.commands.registerCommand("hypeproof-chat.checkForUpdates", async () => {
+      if (refuseOnMas("update")) return;
       try {
         const current = currentBundleVersion();
         // A hand-started check tries the member mirror once even after a remembered refusal.
@@ -987,6 +1023,7 @@ export async function activate(context: vscode.ExtensionContext) {
     }),
 
     vscode.commands.registerCommand("hypeproof-chat.installUpdate", async () => {
+      if (refuseOnMas("update")) return;
       // CGP-SHELL-R-001: no download, install or restart while a class seat is active.
       if (provider.isClassUpdateHeld()) {
         // CGP-SHELL-R-003: inside the cohort's freeze the answer says who decided (the offer's security marker decides).
@@ -1062,9 +1099,9 @@ export async function activate(context: vscode.ExtensionContext) {
     // cr-verify — "Test my product" (CR-12). Gated in the manifest, re-checked in the handler.
     vscode.commands.registerCommand("hypeproof-chat.testMyProduct", () => provider.testMyProduct()),
     // cr-publish — "Publish for user test" (CR-17). Gated in the manifest, re-checked in the handler.
-    vscode.commands.registerCommand("hypeproof-chat.publishTestVersion", () => refuseOnChildSeat("publish") ? undefined : provider.publishTestVersion()),
+    vscode.commands.registerCommand("hypeproof-chat.publishTestVersion", () => refuseOnMas("publish") || refuseOnChildSeat("publish") ? undefined : provider.publishTestVersion()),
     // One-click publish to GitHub Pages. Gated in the manifest (sitePublishEnabled), re-checked in the handler.
-    vscode.commands.registerCommand("hypeproof-chat.publishSite", () => refuseOnChildSeat("publish") ? undefined : provider.publishSite()),
+    vscode.commands.registerCommand("hypeproof-chat.publishSite", () => refuseOnMas("publish") || refuseOnChildSeat("publish") ? undefined : provider.publishSite()),
     // Forget the persisted "publish without asking" registration (publishRegistry.ts).
     vscode.commands.registerCommand("hypeproof-chat.publishSiteUnregister", () => provider.unregisterSitePublish()),
     vscode.commands.registerCommand("hypeproof-chat.experimentEvidence", () => provider.experimentEvidence()),
@@ -1081,48 +1118,7 @@ export async function activate(context: vscode.ExtensionContext) {
     // the CR switch: what an earlier switch-on stored stays deletable after it goes off.
     vscode.commands.registerCommand("hypeproof-chat.clearBrowserResultBytes", () => provider.clearStoredBrowserResults()),
 
-    // #384 — "drag a screenshot in" that survives VS Code. Dropping a file on
-    // the editor makes VS Code open it as a tab (it intercepts the drop before
-    // the chat webview ever sees it). So we watch for an image tab opening and
-    // offer to attach it to the coach — turning the interception into the
-    // feature. image_paste-gated; the user still confirms via a one-click
-    // notification (never silent).
-    vscode.window.tabGroups.onDidChangeTabs(async (e) => {
-      const asFiles = provider.isImageFilesEnabled();
-      if (!provider.isImagePasteEnabled() && !asFiles) return;
-      for (const tab of e.opened) {
-        const input = tab.input as { uri?: vscode.Uri } | undefined;
-        const uri = input?.uri;
-        if (!uri || uri.scheme !== "file") continue;
-        if (!(asFiles ? /\.(png|jpe?g|gif|webp|heic|heif|avif)$/i : /\.(png|jpe?g|gif|webp)$/i).test(uri.fsPath)) continue;
-        const name = uri.path.split("/").pop() ?? "이미지";
-        if (asFiles) {
-          // D-028 — the photo goes into the chat as a file (saved to images/ on send). A photo
-          // already in the class folder is just being looked at, not attached.
-          if (provider.isInsideWorkspace(uri.fsPath)) continue;
-          const pick = await vscode.window.showInformationMessage(imageAttachPrompt(provider.coachDisplayName(), name), "붙이기");
-          if (pick !== "붙이기") continue;
-          if (await provider.stageImageFromFile(uri.fsPath)) {
-            // The tab VS Code opened for the drop covers the work; the photo now lives in the chat.
-            // Look the tab up again by its file: the Tab object from the event can be stale after
-            // the prompt (2026-10-14 app run: closing it left the photo tab open).
-            const same = vscode.window.tabGroups.all
-              .flatMap((g) => g.tabs)
-              .filter((t) => (t.input as { uri?: vscode.Uri } | undefined)?.uri?.toString() === uri.toString());
-            try { if (same.length) await vscode.window.tabGroups.close(same); } catch { /* already closed */ }
-          }
-          await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
-          continue;
-        }
-        const pick = await vscode.window.showInformationMessage(
-          imageAttachPrompt(provider.coachDisplayName(), name),
-          "붙이기",
-        );
-        if (pick !== "붙이기") continue;
-        await provider.attachNativeImageFile(uri.fsPath, false);
-        await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
-      }
-    }),
+    registerEditorPhotoDrop(vscode, provider),
   );
 
   // Test-only: if HPS_TEST_CRASH_AFTER_MS is set, post a webviewTestCrash
@@ -1154,39 +1150,42 @@ export async function activate(context: vscode.ExtensionContext) {
   // #3411: Chrome-style updates. Found releases are staged silently (when the setting is
   // on and no class seat holds them), installed on the next quit or an idle restart, and
   // announced once when the new version starts.
-  void announceAutoUpdate(context, currentBundleVersion()).catch(() => {});
-  context.subscriptions.push(
-    scheduleIdleApply({
-      context,
-      autoUpdate: autoUpdateEnabled,
-      activity: () => provider.autoUpdateActivity(),
-      windowFocused: () => vscode.window.state.focused,
-      onFocusChange: listener => vscode.window.onDidChangeWindowState(state => listener(state.focused)),
-      presence: windowPresence(context),
-    }),
-  );
-  context.subscriptions.push(
-    scheduleUpdateChecks({
-      context,
-      autoUpdate: autoUpdateEnabled,
-      // CGP-SHELL-R-003 — the cohort's freeze also holds background staging, unless the release is security-critical.
-      classHeld: (info) => provider.isClassUpdateHeld() || provider.isUpdateFrozen(info ?? null),
-      currentVersion: currentBundleVersion(),
-      pushUpdateBanner: (info) => {
-        if (!info) {
-          provider.setAvailableUpdate(null);
-          return;
-        }
-        provider.setAvailableUpdate({
-          version: info.version,
-          notes: info.notes,
-          releaseUrl: info.releaseUrl,
-          sizeBytes: info.sizeBytes,
-          ...(info.securityCritical ? { securityCritical: true } : {}),
-        });
-      },
-    }),
-  );
+  // REQ-STUDIO-MAS-DISTRIBUTION — the App Store updates a Mac App Store build: no announce, staging, idle restart or checks.
+  if (!masDistribution()) {
+    void announceAutoUpdate(context, currentBundleVersion()).catch(() => {});
+    context.subscriptions.push(
+      scheduleIdleApply({
+        context,
+        autoUpdate: autoUpdateEnabled,
+        activity: () => provider.autoUpdateActivity(),
+        windowFocused: () => vscode.window.state.focused,
+        onFocusChange: listener => vscode.window.onDidChangeWindowState(state => listener(state.focused)),
+        presence: windowPresence(context),
+      }),
+    );
+    context.subscriptions.push(
+      scheduleUpdateChecks({
+        context,
+        autoUpdate: autoUpdateEnabled,
+        // CGP-SHELL-R-003 — the cohort's freeze also holds background staging, unless the release is security-critical.
+        classHeld: (info) => provider.isClassUpdateHeld() || provider.isUpdateFrozen(info ?? null),
+        currentVersion: currentBundleVersion(),
+        pushUpdateBanner: (info) => {
+          if (!info) {
+            provider.setAvailableUpdate(null);
+            return;
+          }
+          provider.setAvailableUpdate({
+            version: info.version,
+            notes: info.notes,
+            releaseUrl: info.releaseUrl,
+            sizeBytes: info.sizeBytes,
+            ...(info.securityCritical ? { securityCritical: true } : {}),
+          });
+        },
+      }),
+    );
+  }
 
   // The start surface owns connection and explicit course entry.
   // #1298 — if an issuer-shaped token is already stored, the user is likely an instructor; skip the
@@ -1205,6 +1204,17 @@ export async function activate(context: vscode.ExtensionContext) {
     const intent = reflectionResume; reflectionResume = undefined;
     if (intent) await startPage.resumePersonalReflection(intent);
   });
+
+  // REQ-STUDIO-COACH-WAY-BACK: while the conversation is closed, one tab leads back to it. It never opens by itself.
+  const wayBack = registerCoachWayBack(vscode, {
+    coachOpen: () => provider.coachOnScreen() || startPage.isOpen,
+    allowed: () => provider.coachMayOpen(),
+    connected: () => provider.connectedToActivity,
+    open: makeRoom => startPage.openCoach(makeRoom),
+    ready: initialSurfaceReady,
+  });
+  provider.onCoachSurfaceChanged = () => wayBack.changed();
+  context.subscriptions.push(wayBack, context.secrets.onDidChange(() => wayBack.changed()));
 
   // E2E backdoor for REQ-E1/E2 manual-approve modal. Fires a synthetic
   // actionRequest after the panel mounts and writes the approve/deny result

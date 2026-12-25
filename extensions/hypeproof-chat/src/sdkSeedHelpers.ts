@@ -17,6 +17,7 @@
 
 import { SDK_BINARY_MANIFEST, SDK_BINARY_MIN_BYTES, SDK_BINARY_VERSION } from "./sdkBinaryManifest.ts";
 import type { SdkBinaryResolution } from "./sdkCoachHelpers.ts";
+import { masDistribution } from "./distribution.ts";
 
 export const SDK_SEED_MANIFEST_NAME = "sdk-seed.json";
 export const SDK_SEED_MANIFEST_SCHEMA = "hps-sdk-seed/1";
@@ -148,6 +149,8 @@ export function judgeSdkSeedBinary(size: number, minBytes: number = SDK_BINARY_M
  * opens the OFFER: the user still confirms, and the seed is still verified.
  */
 export function sdkSeedOnDemandEnabled(args: { setting: unknown; profile: unknown }): boolean {
+  // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build never offers the download.
+  if (masDistribution()) return false;
   if (args.setting === true) return true;
   if (!args.profile || typeof args.profile !== "object") return false;
   const seed = (args.profile as { sdk_seed?: unknown }).sdk_seed;

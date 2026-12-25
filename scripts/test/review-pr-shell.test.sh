@@ -788,10 +788,22 @@ PS_WT="$PS_TMP/studio-review-branch"; mkdir -p "$PS_WT"; PS_REAL_WT="$(cd "$PS_W
 mk_state() { mkdir -p "$1/user-data" && printf '{"format":"x","repo":"%s"}' "$PS_REAL_WT" > "$1/owner.json"; }
 ps_cleanup() { ( STATE_HASH="$1"; STATE_DIR_REAL="$2"; WORKTREE_DIR="$PS_WT"; source "$CLEAN_LIB"; remove_review_state ); }
 PS_PIDS=()
+cleanup_ps_fixtures() {
+  local pid
+  if (( ${#PS_PIDS[@]} )); then
+    jobs -pr >"$PS_TMP/live-jobs"
+    for pid in "${PS_PIDS[@]}"; do
+      if grep -qx "$pid" "$PS_TMP/live-jobs"; then kill "$pid" 2>/dev/null || true; fi
+      wait "$pid" 2>/dev/null || true
+    done
+  fi
+  rm -rf "$PS_TMP"
+}
+trap cleanup_ps_fixtures EXIT
 
 # 67. A live process whose command line names this state folder keeps it.
 PS_LIVE="$PS_DEV/fedcba987654"; mk_state "$PS_LIVE"
-bash -c 'sleep 30; true' "$PS_LIVE/user-data/fixture-app" & PS_PIDS+=($!)
+bash -c 'exec -a "$0" sleep 30' "$PS_LIVE/user-data/fixture-app" & PS_PIDS+=($!)
 sleep 1
 ps_cleanup "fedcba987654" "$PS_LIVE"
 if [[ -f "$PS_LIVE/owner.json" ]]; then ok "67: state folder of a running Dev app (path in its command line) is kept"; else fail "67: running app's state folder removed"; fi
@@ -799,7 +811,7 @@ if [[ -f "$PS_LIVE/owner.json" ]]; then ok "67: state folder of a running Dev ap
 # 68. A process naming another hash's folder does not keep this state.
 PS_OTHER="$PS_DEV/a1a1a1a1a1a1"; mk_state "$PS_OTHER"
 PS_TARGET="$PS_DEV/b2b2b2b2b2b2"; mk_state "$PS_TARGET"
-bash -c 'sleep 30; true' "$PS_OTHER/user-data/fixture-app" & PS_PIDS+=($!)
+bash -c 'exec -a "$0" sleep 30' "$PS_OTHER/user-data/fixture-app" & PS_PIDS+=($!)
 sleep 1
 ps_cleanup "b2b2b2b2b2b2" "$PS_TARGET"
 if [[ ! -e "$PS_TARGET" && -f "$PS_OTHER/owner.json" ]]; then ok "68: a process of another checkout does not block removal; its folder is untouched"; else fail "68: other-hash process affected removal"; fi
@@ -807,7 +819,7 @@ if [[ ! -e "$PS_TARGET" && -f "$PS_OTHER/owner.json" ]]; then ok "68: a process 
 # 69. A sibling folder whose name starts with this state's name does not match.
 PS_BASE="$PS_DEV/c3c3c3c3c3c3"; mk_state "$PS_BASE"
 PS_SIB="${PS_BASE}2"; mk_state "$PS_SIB"
-bash -c 'sleep 30; true' "$PS_SIB/user-data/fixture-app" & PS_PIDS+=($!)
+bash -c 'exec -a "$0" sleep 30' "$PS_SIB/user-data/fixture-app" & PS_PIDS+=($!)
 sleep 1
 ps_cleanup "c3c3c3c3c3c3" "$PS_BASE"
 if [[ ! -e "$PS_BASE" && -f "$PS_SIB/owner.json" ]]; then ok "69: sibling folder with a longer name does not match the state path"; else fail "69: prefix match blocked or wrongly kept"; fi
@@ -933,8 +945,8 @@ else
   fail "84: failure helper is not sourced"
 fi
 
-for pid in "${PS_PIDS[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done
-rm -rf "$PS_TMP"
+cleanup_ps_fixtures
+trap - EXIT
 
 # 72–76. Review state removal (#3467 follow-up): the state folder is resolved at cleanup time,
 # and every silent skip prints a NOTE. Temporary HOME only; the real state folder is never touched.

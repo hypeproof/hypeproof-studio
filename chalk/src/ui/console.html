@@ -37,6 +37,7 @@
   button.ghost { background: transparent; color: var(--muted); border: var(--ds-c-chalk-console-size-3) solid var(--hp-control-line); }
   button.danger { background: var(--ds-c-chalk-console-surface-95); }
   .banner { padding: var(--ds-c-chalk-console-space-1) var(--ds-c-chalk-console-space-19); border-radius: var(--ds-c-chalk-console-radius-10); font-size: var(--ds-c-chalk-console-type-9); margin-bottom: var(--ds-c-chalk-console-space-20); }
+  button + div > .banner { margin-top: var(--ds-c-chalk-console-space-2); }
   .banner.ok { background: var(--ds-c-chalk-console-surface-101); border: var(--ds-c-chalk-console-size-3) solid var(--ds-c-chalk-console-boundary-69); }
   .banner.warn { background: var(--ds-c-chalk-console-surface-102); border: var(--ds-c-chalk-console-size-3) solid var(--ds-c-chalk-console-boundary-70); color: var(--ds-c-chalk-console-ink-86); }
   .banner.err { background: var(--ds-c-chalk-console-surface-91); border: var(--ds-c-chalk-console-size-3) solid var(--ds-c-chalk-console-boundary-65); color: var(--warn); }
@@ -200,28 +201,48 @@ let countdownTimer = null;
 let distributionTargets = [];
 
 // No Authorization header: Chalk takes the issuer from the Lab login session.
-async function api(path, opts) {
-  const res = await fetch(path, {
-    ...opts,
-    headers: { "content-type": "application/json", ...(opts && opts.headers) },
-  });
-  const body = await res.json().catch(() => ({}));
+async function api(path, opts, sessionChange = false) {
+  let res;
+  try {
+    res = await fetch(path, {
+      ...opts,
+      headers: { "content-type": "application/json", ...(opts && opts.headers) },
+    });
+  } catch (err) {
+    if (sessionChange) throw new Error("세션 변경 여부를 확인하지 못했어요. 현재 상태를 다시 불러 확인해주세요.");
+    throw Object.assign(err instanceof Error ? err : new Error(String(err)), { unreachable: true });
+  }
+  let body;
+  try { body = await res.json(); }
+  catch (err) {
+    if (sessionChange && res.ok) throw new Error("세션 변경 여부를 확인하지 못했어요. 현재 상태를 다시 불러 확인해주세요.");
+    body = {};
+  }
   // Chalk's own upstream errors are objects ({type, message}); show the message, not [object Object].
   const e = body.error;
-  if (!res.ok) throw new Error((typeof e === "string" ? e : e && e.message) || ("HTTP " + res.status));
+  if (!res.ok) throw Object.assign(new Error((typeof e === "string" ? e : e && e.message) || ("HTTP " + res.status)), { unreachable: res.status === 502 });
   return body;
 }
 
-$("load").onclick = load;
-async function load() {
+// A read that never reached the server, or got a 502 back, is a connection problem, not a refusal.
+function readFailureMessage(err, retryLabel) {
+  if (!err || !err.unreachable) return null;
+  return "네트워크나 서버 문제로 불러오지 못했어요. 연결을 확인하고 잠시 뒤 ‘" + retryLabel + "’를 다시 눌러주세요.";
+}
+
+$("load").onclick = () => load();
+// keepWork: after opening or closing a session only ② is rebuilt; ③ (typed handles, CSV, issued tokens) and ④ stay.
+async function load(keepWork = false) {
   const banner = $("tokenBanner");
-  banner.innerHTML = ""; $("cohorts").innerHTML = ""; $("minter").innerHTML = "";
+  banner.innerHTML = ""; $("cohorts").innerHTML = "";
+  if (!keepWork) $("minter").innerHTML = "";
   if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
 
   // The connection status carries what the page used to decode from a pasted token:
   // the handle, the expiry and the scope list. The Service still checks every call.
   const conn = await (globalThis.chalkConnection?.refresh() ?? { connected: false });
   if (!conn.connected) {
+    $("minter").innerHTML = "";
     return (banner.innerHTML = '<div class="banner err">' + (conn.expired
       ? '강사 연결이 만료됐어요. 위의 ‘다시 연결’을 눌러주세요.'
       : '위의 ‘Lab 로그인으로 연결’을 눌러 강사 권한을 먼저 연결해주세요.') + '</div>');
@@ -246,7 +267,11 @@ async function load() {
   } catch {
     banner.innerHTML += '<div class="banner warn">공개 배부 보드 설정을 확인하지 못했습니다. 이번 발급 결과는 보드에 자동 게시되지 않으므로 학생에게 직접 전달하세요.</div>';
   }
-  for (const scope of payload.scopes || []) renderCohort(scope);
+  if (!(payload.scopes || []).length) {
+    $("cohorts").innerHTML = '<div class="banner warn">이 연결에 고른 수업이 없습니다. 위의 ‘다시 연결’에서 수업을 고른 뒤 다시 불러오세요.</div>';
+    return;
+  }
+  for (const scope of payload.scopes) renderCohort(scope);
 }
 
 async function renderCohort(scope) {
@@ -258,19 +283,21 @@ async function renderCohort(scope) {
   try {
     state = await api("/admin/cohorts/" + encodeURIComponent(scope.cohort) + "/state", { method: "GET" });
   } catch (err) {
+    const guide = readFailureMessage(err, '담당 수업 불러오기');
     wrap.innerHTML = '<legend>② 세션 — ' + esc(scope.cohort) + '</legend>' +
-      '<div class="banner err">' + esc(mapServerError(err.message)) +
-      '<div class="err-detail">원본 오류: ' + esc(err.message) + '</div></div>';
+      '<div class="banner err">' + esc(guide || mapServerError(err.message)) +
+      (guide ? '' : '<div class="err-detail">원본 오류: ' + esc(err.message) + '</div>') + '</div>';
     return;
   }
 
   const canStart = state.scope ? state.scope.can_start_session : false;
   const maxH = state.scope ? state.scope.max_session_hours : 4;
   let html = '<legend>② 세션 — ' + esc(scope.cohort) + '</legend>';
-  if (state.paused) html += '<div class="banner warn">⚠ 이 cohort는 일시정지(pause) 상태예요 — 세션을 열어도 학생 채팅이 차단됩니다. Jay 확인 필요.</div>';
+  if (state.paused) html += '<div class="banner warn">⚠ 이 cohort는 일시정지(pause) 상태예요 — 세션을 열어도 학생 채팅이 차단됩니다. 운영진에게 일시정지 해제를 요청해주세요.</div>';
   if (!canStart) html += '<div class="banner warn">이 강사 연결엔 세션 시작 권한이 없어요 (조회·토큰 발급만 가능). 운영진에게 알려주세요.</div>';
 
   const live = state.session && Date.parse(state.session.ends_at) > Date.now();
+  if (!state.profiles.length) html += '<div class="banner warn">이 연결로 열 수 있는 트랙이 없습니다. 운영진에게 트랙 범위를 확인해달라고 요청해주세요.</div>';
   for (const p of state.profiles) {
     const isLive = live && state.session.profile_id === p.id;
     html += '<div class="track' + (isLive ? " live" : "") + '" id="trk-' + esc(p.id) + '">' +
@@ -291,6 +318,7 @@ async function renderCohort(scope) {
   if (live && !state.profiles.some((p) => p.id === state.session.profile_id)) {
     html += '<div class="banner warn">지금 열려 있는 세션(' + esc(state.session.profile_id) + ')은 이 토큰의 트랙 범위 밖이에요.</div>';
   }
+  if (state.roster_size === 0) html += '<div class="banner warn">아직 등록된 학생이 없습니다. <a href="/issuer">학생 초대</a>에서 먼저 초대해주세요.</div>';
   html += '<div class="help">참가자 ' + state.roster_size + '명 등록됨 · 한 cohort에 세션은 동시에 1개 — 다른 트랙을 열면 기존 세션이 닫혀요.</div>';
   html += freezeSection(scope.cohort, state.update_freeze, canStart);
   wrap.innerHTML = html;
@@ -300,6 +328,7 @@ async function renderCohort(scope) {
   wrap.querySelectorAll("[data-open]").forEach((btn) => {
     btn.onclick = async () => {
       const hours = parseInt(btn.closest(".row").querySelector("[data-hours]").value, 10);
+      if (live && !confirm("지금 열려 있는 세션(" + state.session.profile_id + ")이 닫히고 이 트랙의 새 세션이 열려요. 계속할까요? 학생들의 코치 대화가 잠시 중단될 수 있어요.")) return;
       btn.disabled = true; btn.textContent = "여는 중…";
       try {
         const now = new Date();
@@ -310,8 +339,8 @@ async function renderCohort(scope) {
             starts_at: now.toISOString(),
             ends_at: new Date(now.getTime() + hours * 3600000).toISOString(),
           }),
-        });
-        load();
+        }, true);
+        load(true);
       } catch (err) {
         btn.disabled = false; btn.textContent = "이 트랙으로 세션 열기";
         alert(mapServerError(err.message));
@@ -322,7 +351,7 @@ async function renderCohort(scope) {
     btn.onclick = async () => {
       if (!confirm("지금 세션을 닫을까요? 학생들의 코치 대화가 즉시 중단됩니다.")) return;
       btn.disabled = true;
-      try { await api("/admin/cohorts/" + encodeURIComponent(btn.dataset.close) + "/session", { method: "DELETE" }); load(); }
+      try { await api("/admin/cohorts/" + encodeURIComponent(btn.dataset.close) + "/session", { method: "DELETE" }, true); load(true); }
       catch (err) { btn.disabled = false; alert(mapServerError(err.message)); }
     };
   });
@@ -395,7 +424,7 @@ const FREEZE_REASONS = {
 async function freezeRequest(cohort, method, body) {
   const res = await fetch('/admin/cohorts/' + encodeURIComponent(cohort) + '/update-freeze', {
     method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}),
-  });
+  }).catch(() => { throw new Error('서버에 연결하지 못했어요. 잠시 뒤에 다시 시도해 주세요.'); });
   const data = await res.json().catch(() => ({}));
   if (res.ok) return data;
   const e = data.error;
@@ -423,9 +452,11 @@ function wireFreeze(wrap, cohort, f) {
   from.addEventListener('input', update); until.addEventListener('input', update);
   from.addEventListener('change', update); until.addEventListener('change', update);
   const busy = (on) => box.querySelectorAll('button').forEach(b => { b.disabled = on; });
-  const done = async (text) => {
+  const done = async (text, saved) => {
     const state = await api('/admin/cohorts/' + encodeURIComponent(cohort) + '/state', { method: 'GET' }).catch(() => null);
-    const next = state ? state.update_freeze : null;
+    // The write already succeeded: if the re-read fails, show what the Service just answered.
+    const next = state ? state.update_freeze : saved;
+    if (!state) text += ' 최신 상태를 다시 읽지 못했어요. 화면을 새로고침해 확인해 주세요.';
     const fresh = document.createElement('div');
     fresh.innerHTML = freezeSection(cohort, next, true);
     box.replaceWith(fresh.firstChild);
@@ -444,13 +475,13 @@ function wireFreeze(wrap, cohort, f) {
     try {
       const saved = await freezeRequest(cohort, 'PUT', { from: from.value, until: until.value });
       const v = saved.update_freeze;
-      await done('저장했어요. ' + koDay(v.from) + '부터 ' + koDay(v.until) + '까지 이 수업 학생들의 Studio 업데이트를 고정해요. 학생 화면에는 1분쯤 뒤에 반영돼요.');
+      await done('저장했어요. ' + koDay(v.from) + '부터 ' + koDay(v.until) + '까지 이 수업 학생들의 Studio 업데이트를 고정해요. 학생 화면에는 1분쯤 뒤에 반영돼요.', v);
     } catch (err) { busy(false); msg.className = 'freeze-msg err'; msg.textContent = err.message; }
   };
   const clear = box.querySelector('[data-freeze-clear]');
   if (clear) clear.onclick = async () => {
     busy(true);
-    try { await freezeRequest(cohort, 'DELETE'); await done('고정을 풀었어요. 학생 Studio에 업데이트 안내가 다시 뜰 수 있어요.'); }
+    try { await freezeRequest(cohort, 'DELETE'); await done('고정을 풀었어요. 학생 Studio에 업데이트 안내가 다시 뜰 수 있어요.', null); }
     catch (err) { busy(false); msg.className = 'freeze-msg err'; msg.textContent = err.message; }
   };
 }
@@ -468,6 +499,12 @@ function startCountdowns() {
   };
   tick();
   countdownTimer = setInterval(tick, 1000);
+}
+
+// The class code of the Lab seat board. The link is only for a class whose pupils have a board page (distributionTargets).
+function classLine(cohort, code) {
+  return '수업 코드 <b>' + esc(code) + '</b>' + (distributionTargets.some((target) => target.cohort === cohort)
+    ? ' · 학생에게 이 <a href="https://hypeproof-ai.xyz/live/boa#code=' + encodeURIComponent(code) + '" target="_blank" rel="noopener noreferrer">수업 링크</a>를 보내세요. 열면 보드가 바로 보입니다.' : '');
 }
 
 function renderMinter(scope, state) {
@@ -508,7 +545,7 @@ function renderMinter(scope, state) {
         });
         results = body.results.map((r) => ({ u: r.handle, token: r.token, error: r.error }));
         boardNotice = body.board
-          ? '<div class="banner ok">학생 토큰을 <a href="https://hypeproof-ai.xyz/live/boa#token" target="_blank" rel="noopener noreferrer">내 토큰 받기</a>에 올렸습니다.</div>'
+          ? '<div class="banner ok">학생 토큰을 배부 보드에 올렸습니다. ' + classLine(scope.cohort, body.board.code) + '</div>'
           : body.boardError ? '<div class="banner err">' + esc(body.boardError) + '</div>' : "";
       } catch (err) {
         btn.disabled = false; btn.textContent = "일괄 발급 →";
@@ -597,6 +634,7 @@ function renderRosterImport(scope) {
   const confirmBox = q("[data-ri-confirm]"), confirmText = q("[data-ri-confirm-text]"), sendBtn = q("[data-ri-send]");
   const resultsArea = q("[data-ri-results-area]"), countLine = q("[data-ri-count]"), list = q("[data-ri-results]"), retryBtn = q("[data-ri-retry]");
   let preview = null, order = [], names = new Map(), results = new Map(), busy = false, sentText = null;
+  let inputRevision = 0;
 
   const cell = (tag, value, cls) => { const el = document.createElement(tag); el.textContent = value; if (cls) el.className = cls; return el; };
   const mark = (glyph, cls, label) => { const s = document.createElement("span"); s.className = "ri-mark " + cls; s.setAttribute("aria-hidden", "true"); s.textContent = glyph; const t = document.createElement("span"); t.className = cls; t.textContent = label; return [s, t]; };
@@ -672,15 +710,23 @@ function renderRosterImport(scope) {
 
   // A new input voids the preview but keeps the last result lines on screen; they are replaced when a new send starts.
   fileInput.onchange = async () => {
+    const revision = ++inputRevision;
     errorBox.innerHTML = ""; invalidate();
     const f = fileInput.files && fileInput.files[0];
     if (!f) return;
     if (f.size > rosterCsv.MAX_BYTES) { errorBox.innerHTML = '<div class="banner err">파일이 너무 커요. 64KB까지 받아요. 아무것도 보내지 않았어요.</div>'; return; }
-    try { text.value = rosterCsv.decode(await f.arrayBuffer()); }
-    catch { errorBox.innerHTML = '<div class="banner err">파일을 읽지 못했어요. 아무것도 보내지 않았어요.</div>'; return; }
+    try {
+      const bytes = await f.arrayBuffer();
+      // A later file selection or text edit owns the input, including its preview and errors.
+      if (revision !== inputRevision) return;
+      text.value = rosterCsv.decode(bytes);
+    } catch {
+      if (revision !== inputRevision) return;
+      errorBox.innerHTML = '<div class="banner err">파일을 읽지 못했어요. 아무것도 보내지 않았어요.</div>'; return;
+    }
     showPreview();
   };
-  text.oninput = invalidate;
+  text.oninput = () => { ++inputRevision; invalidate(); };
   previewBtn.onclick = showPreview;
   confirmBox.onchange = syncSend;
   sendBtn.onclick = () => {
@@ -695,10 +741,11 @@ function renderRosterImport(scope) {
 // Lab keeps the short-lived distribution credentials; Service authorizes the read.
 // This explicit lookup never reissues a token or persists student credentials in the browser.
 function renderLabTokens(scope) {
+  if ([...document.querySelectorAll('[data-lab-tokens]')].some((el) => el.dataset.labTokens === scope.cohort)) return;
   const wrap = document.createElement('fieldset');
   wrap.dataset.labTokens = scope.cohort;
   wrap.innerHTML = '<legend>④ Lab에서 발급한 학생 토큰 — ' + esc(scope.cohort) + '</legend>' +
-    '<div class="help">현재 Lab 배부 보드의 토큰을 조회합니다. 이미 가져간 학생의 토큰도 담당 강사 권한으로 확인할 수 있어요. 만료되어 사라진 보드의 과거 토큰은 표시하지 않습니다.</div>' +
+    '<div class="help">현재 Lab 배부 보드의 토큰을 조회합니다. 이미 가져간 학생의 토큰도 담당 강사 권한으로 확인할 수 있어요. 수업 코드도 여기서 다시 볼 수 있어요. 만료되어 사라진 보드의 과거 토큰은 표시하지 않습니다.</div>' +
     '<button type="button" data-load-lab-tokens>Lab 학생 토큰 불러오기</button>' +
     '<div data-lab-token-results aria-live="polite"></div>';
   $('minter').appendChild(wrap);
@@ -711,17 +758,18 @@ function renderLabTokens(scope) {
       if (!body.board) { out.textContent = '현재 Lab 배부 보드가 없습니다. 아직 발급하지 않았거나 보드가 만료됐습니다.'; return; }
       const students = body.board.students;
       if (!Array.isArray(students)) throw new Error('Lab 조회 응답을 확인하지 못했습니다.');
-      out.innerHTML = students.length ? students.map((student, i) =>
+      out.innerHTML = (body.board.code ? '<div class="banner ok">' + classLine(scope.cohort, body.board.code) + '</div>' : '') +
+        (students.length ? students.map((student, i) =>
         '<div class="tok-line"><div class="name">' + esc(student.handle) + '</div>' +
         '<div class="help">' + (student.claimedBy ? '가져감 · ' + esc(student.claimedBy) : '아직 가져가지 않음') +
         (student.expiresAt ? ' · 만료 ' + esc(new Date(student.expiresAt).toLocaleString()) : '') + '</div>' +
         '<div class="token">' + esc(student.token) + '</div>' +
-        '<button type="button" data-copy-lab="' + i + '">이 토큰만 복사</button></div>').join('') : '발급된 학생 토큰이 없습니다.';
+        '<button type="button" data-copy-lab="' + i + '">이 토큰만 복사</button></div>').join('') : '발급된 학생 토큰이 없습니다.');
       out.querySelectorAll('[data-copy-lab]').forEach(button => {
         button.onclick = () => window.chalkCopyFeedback(button, () => students[Number(button.dataset.copyLab)].token);
       });
     } catch (error) {
-      out.innerHTML = '<div class="banner err">' + esc(error.message || '조회하지 못했습니다.') + '</div>';
+      out.innerHTML = '<div class="banner err">' + esc(readFailureMessage(error, 'Lab 학생 토큰 불러오기') || error.message || '조회하지 못했습니다.') + '</div>';
     } finally { btn.disabled = false; }
   };
 }
@@ -730,7 +778,7 @@ function renderLabTokens(scope) {
 globalThis.chalkConnection?.ready.then((c) => { if (c.connected) load(); });
 </script>
 <style>
-html:root,body{background:var(--ds-c-chalk-console-surface-87)!important;color:var(--ds-c-chalk-console-ink-66);min-height:100vh}body{margin:0!important}body>.wrap,body>header,body>main{width:min(100%,var(--ds-c-chalk-console-size-97));margin-inline:auto;padding:var(--ds-c-chalk-console-space-5)}
+html:root,body{background:var(--ds-c-chalk-console-surface-87)!important;color:var(--ds-c-chalk-console-ink-66);min-height:100vh}body{margin:0!important}body>.wrap,body>header,body>main{box-sizing:border-box;width:min(100%,var(--ds-c-chalk-console-size-97));margin-inline:auto;padding:var(--ds-c-chalk-console-space-5)}
 .hp-flowbar{align-items:center;font-size:var(--ds-c-chalk-console-type-2)}.hp-flowbar nav{gap:var(--ds-c-chalk-console-space-13);align-items:center;overflow:visible!important;flex-wrap:wrap!important}.hp-flowbar nav a{font-size:var(--ds-c-chalk-console-type-17);min-height:var(--ds-c-chalk-console-size-42)}.hp-flowbar details{position:relative;padding:0 var(--ds-c-chalk-console-space-7)}.hp-flowbar summary{cursor:pointer;color:var(--ds-c-chalk-console-ink-67)}.hp-flowbar .more-links{position:absolute;right:0;top:var(--ds-c-chalk-console-size-23);z-index:20;background:var(--ds-c-chalk-console-surface-88);border:var(--ds-c-chalk-console-size-3) solid var(--ds-c-chalk-console-boundary-61);border-radius:var(--ds-c-chalk-console-radius-10);padding:var(--ds-c-chalk-console-space-2);min-width:var(--ds-c-chalk-console-size-56)}.hp-flowbar .more-links a{display:block;white-space:normal}
 label{font-size:var(--ds-c-chalk-console-type-2)}input,textarea,select{font-size:var(--ds-c-chalk-console-type-13)}small,.help,.muted{color:var(--ds-c-chalk-console-ink-68)}button.secondary,button.ghost,button.reset{background-color:transparent!important;color:var(--ds-c-chalk-console-ink-67)!important;border:var(--ds-c-chalk-console-size-3) solid var(--hp-control-line)!important}/* CGP-DS-D-003: quiet controls take the state layers, text at 8% (hover) and 14% (pressed) over the surface. */button.secondary:hover:not(:disabled),button.ghost:hover:not(:disabled),button.reset:hover:not(:disabled){background-image:linear-gradient(var(--hp-state-hover),var(--hp-state-hover))}button.secondary:active:not(:disabled),button.ghost:active:not(:disabled),button.reset:active:not(:disabled){background-image:linear-gradient(var(--hp-state-pressed),var(--hp-state-pressed))}form:has(input,textarea,select) button:nth-of-type(n+2):not(.primary):not([type=submit]):hover:not(:disabled){background-color:transparent;background-image:linear-gradient(var(--hp-state-hover),var(--hp-state-hover))}form:has(input,textarea,select) button:nth-of-type(n+2):not(.primary):not([type=submit]):active:not(:disabled){background-color:transparent;background-image:linear-gradient(var(--hp-state-pressed),var(--hp-state-pressed))}
 .page-help{margin:var(--ds-c-chalk-console-space-19) 0;color:var(--ds-c-chalk-console-ink-67)}.page-help>summary{cursor:pointer}.page-help[open]{padding-bottom:var(--ds-c-chalk-console-space-1)}.page-help nav{display:flex;flex-wrap:wrap;gap:var(--ds-c-chalk-console-space-20);padding:var(--ds-c-chalk-console-space-1) 0}.page-help p{line-height:var(--ds-c-chalk-console-typography-4)}

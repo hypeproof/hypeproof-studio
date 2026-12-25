@@ -22,6 +22,8 @@ export function activityFailure(e: FailureEvidence, audience: ActivityUnavailabl
   let cause: ActivityCause | undefined;
   if (has('trial_revoked_or_reissued')) cause = 'revoked';
   else if (has('expired', 'token_expired', 'trial_expired')) cause = 'expired';
+  // The Service sends `session_window` for a class that has not begun too; only the code says which (REQ-B6).
+  else if (has('opening_not_started')) cause = 'not_started';
   else if (has('session_window', 'class_ended')) cause = 'ended';
   else if (has('cohort_paused', 'paused')) cause = 'paused';
   else if (has('budget_exhausted', 'trial_exhausted', 'trial_cost_exhausted', 'exhausted', 'open_trial_daily_cap')) cause = 'exhausted';

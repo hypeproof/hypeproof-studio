@@ -9,10 +9,11 @@
 # the last step of both installers and the CI gate in the macOS and Windows
 # legs of .github/workflows/platform-fixtures.yml.
 #
-# Cross-platform by design: pure POSIX sh + grep/sed/awk. Runs on macOS, Linux,
+# Dependency checks use POSIX sh + grep/sed/awk. Runs on macOS, Linux,
 # and Git Bash on Windows (uname -> MINGW*/MSYS*/CYGWIN*). No jq / no PyYAML
 # dependency — the manifest is parsed with awk so the doctor still works when the
-# very tools it verifies are missing (chicken-and-egg safe).
+# very tools it verifies are missing (chicken-and-egg safe). Studio metadata
+# checks use the manifest's Python 3 interpreter and its standard library.
 #
 # WHAT IT CHECKS (fail-closed: any HARD failure -> non-zero exit + exact fix):
 #   * every manifest tool: present on PATH, and >= its min_version pin
@@ -22,6 +23,7 @@
 #   * a reachable POSIX bash that actually executes a one-liner  (HARD)
 #   * git present                                               (HARD, via manifest)
 #   * gh auth status                                            (WARN, never fatal)
+#   * HTML/JSON/Markdown engines.vscode vs product.json.version (HARD)
 #   * the Studio SDK seed .verified.json integrity              (mac/desktop)
 #   * (opt-in) pip_packages via the harness python3             (--check-pip)
 #
@@ -29,6 +31,7 @@
 #   --manifest PATH | HPS_DEPS_MANIFEST   override manifest location
 #   --no-studio     | HPS_SKIP_STUDIO=1   deps-only pass (skip Studio app + SDK)
 #   --check-pip     | HPS_CHECK_PIP=1     also verify manifest pip_packages
+#   HPS_STUDIO_APP_PATH                  app resources directory override
 #   HPS_DEBUG=1                           xtrace
 #
 # Exit: 0 = all hard checks pass (warnings allowed); 1 = at least one hard fail.
@@ -106,6 +109,205 @@ ver_ge() {
       if(x>y){ exit 0 } if(x<y){ exit 1 } }
     exit 0
   }'
+}
+
+# Check installed metadata without importing or modifying extension code. Keep
+# this in the standalone doctor: installers need no extra helper or pip package.
+check_language_extensions() {
+  _lang_app="$1"
+  _lang_python="$(resolve_python_prefix 3.11 || true)"
+  if [ -z "$_lang_python" ]; then
+    fail "언어 확장 검사 불가: $_lang_app/product.json — JSON과 SemVer를 해석할 Python 3이 없습니다."
+    return
+  fi
+  # Word splitting permits the fixed Windows launcher prefix `py -3`.
+  # shellcheck disable=SC2086
+  if _lang_results="$(PYTHONIOENCODING=utf-8 $_lang_python - "$_lang_app" <<'PYTHON'
+import json
+import os
+import re
+import sys
+
+app = sys.argv[1]
+
+
+def emit(status, message):
+    # Metadata may contain whitespace; keep one shell-readable record per line.
+    print(status + '\t' + message.replace('\n', '\\n').replace('\r', '\\r').replace('\t', '\\t'))
+
+
+# SemVer precedence ignores build metadata; numeric prerelease identifiers sort
+# before text identifiers. Partial versions below are only accepted in ranges.
+number = r'(?:0|[1-9][0-9]*)'
+part = rf'(?:{number}|[xX*])'
+version_pattern = re.compile(
+    rf'v?({part})(?:\.({part}))?(?:\.({part}))?'
+    r'(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?'
+    r'(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?')
+
+
+def version(text, partial=False):
+    match = version_pattern.fullmatch(text)
+    if not match:
+        raise ValueError('올바른 SemVer 버전이 아닙니다')
+    fields = match.group(1, 2, 3)
+    count = next((i for i, x in enumerate(fields) if x is None or x in ('x', 'X', '*')), 3)
+    pre = tuple((match.group(4) or '').split('.')) if match.group(4) else ()
+    if (not partial and count != 3) or (count != 3 and (pre or match.group(5))):
+        raise ValueError('SemVer 버전의 major.minor.patch를 해석할 수 없습니다')
+    if any(x is not None and x not in ('x', 'X', '*') for x in fields[count:]):
+        raise ValueError('SemVer 와일드카드 뒤의 숫자를 해석할 수 없습니다')
+    if any(x.isdigit() and len(x) > 1 and x.startswith('0') for x in pre):
+        raise ValueError('SemVer 사전 릴리스 숫자는 0으로 시작할 수 없습니다')
+    return tuple(int(x) for x in fields[:count]) + (0,) * (3 - count) + (pre,), count
+
+
+def compare(a, b):
+    if a[:3] != b[:3]:
+        return (a[:3] > b[:3]) - (a[:3] < b[:3])
+    if not a[3] or not b[3]:
+        return bool(b[3]) - bool(a[3])
+    for left, right in zip(a[3], b[3]):
+        if left == right:
+            continue
+        if left.isdigit() and right.isdigit():
+            return (int(left) > int(right)) - (int(left) < int(right))
+        if left.isdigit() != right.isdigit():
+            return -1 if left.isdigit() else 1
+        return (left > right) - (left < right)
+    return (len(a[3]) > len(b[3])) - (len(a[3]) < len(b[3]))
+
+
+def next_bound(v, index, prerelease=True):
+    core = list(v[:3])
+    core[index] += 1
+    core[index + 1:] = [0] * (2 - index)
+    return tuple(core) + (('0',) if prerelease else (),)
+
+
+def expand(token):
+    match = re.fullmatch(r'(\^|~|>=|<=|>|<|=)?(.+)', token)
+    if not match:
+        raise ValueError('SemVer 비교식을 해석할 수 없습니다')
+    op, raw = match.groups()
+    v, count = version(raw, partial=True)
+    if count == 0:
+        return [('<', (0, 0, 0, ('0',)))] if op in ('>', '<') else []
+    if op == '^':
+        index = 0 if v[0] or count == 1 else 1 if v[1] or count == 2 else 2
+        return [('>=', v), ('<', next_bound(v, index))]
+    if op == '~':
+        return [('>=', v), ('<', next_bound(v, 0 if count == 1 else 1))]
+    if count == 3:
+        return [(op or '=', v)]
+    upper = next_bound(v, count - 1)
+    if op in (None, '='):
+        return [('>=', v), ('<', upper)]
+    if op == '>':
+        return [('>=', next_bound(v, count - 1, prerelease=False))]
+    if op == '<=':
+        return [('<', upper)]
+    return [(op, v[:3] + (('0',),) if op == '<' else v)]
+
+
+def parse_range(text):
+    # Alternatives contain comparator intersections; hyphens have inclusive
+    # endpoints, while caret/tilde/partial upper bounds are exclusive.
+    alternatives = []
+    for branch in text.split('||'):
+        branch = branch.strip()
+        hyphen = re.fullmatch(r'(\S+)\s+-\s+(\S+)', branch)
+        if hyphen:
+            lo, nl = version(hyphen[1], partial=True)
+            hi, nh = version(hyphen[2], partial=True)
+            terms = [('>=', lo)] if nl else []
+            if nh:
+                terms.append(('<=', hi) if nh == 3 else ('<', next_bound(hi, nh - 1)))
+        else:
+            branch = re.sub(r'(\^|~|>=|<=|>|<|=)\s+', r'\1', branch)
+            terms = [term for token in branch.split() for term in expand(token)]
+        alternatives.append(terms)
+    return alternatives
+
+
+def satisfies(v, alternatives):
+    for terms in alternatives:
+        # Prereleases require a comparator opting into that exact version core.
+        if v[3] and not any(ref[3] and ref[:3] == v[:3] for _, ref in terms):
+            continue
+        if all({'=': c == 0, '>': c > 0, '>=': c >= 0, '<': c < 0, '<=': c <= 0}[op]
+               for op, ref in terms for c in [compare(v, ref)]):
+            return True
+    return False
+
+
+def read_field(file, keys):
+    try:
+        with open(file, encoding='utf-8') as source:
+            value = json.load(source)
+    except FileNotFoundError:
+        raise ValueError(f'{file} — 파일이 없습니다')
+    except (json.JSONDecodeError, UnicodeError):
+        raise ValueError(f'{file} — JSON을 해석할 수 없습니다')
+    except OSError:
+        raise ValueError(f'{file} — 파일을 읽을 수 없습니다')
+    field = '.'.join(keys)
+    for key in keys:
+        if not isinstance(value, dict) or key not in value:
+            raise ValueError(f'{file} — {field} 필드가 없습니다')
+        value = value[key]
+    if not isinstance(value, str):
+        raise ValueError(f'{file} — {field} 필드가 문자열이 아닙니다')
+    if not value.strip():
+        raise ValueError(f'{file} — {field} 필드가 비어 있습니다')
+    return value
+
+
+product_file = os.path.join(app, 'product.json')
+product_version = None
+try:
+    actual = read_field(product_file, ['version'])
+    try:
+        product_version, _ = version(actual)
+    except ValueError as error:
+        raise ValueError(f'{product_file} — version: {error}')
+except ValueError as error:
+    emit('fail', f'언어 확장 검사 불가: {error}')
+
+for name in ('html-language-features', 'json-language-features', 'markdown-language-features'):
+    identifier = 'vscode.' + name
+    package_file = os.path.join(app, 'extensions', name, 'package.json')
+    try:
+        required = read_field(package_file, ['engines', 'vscode'])
+        try:
+            alternatives = parse_range(required)
+        except ValueError as error:
+            raise ValueError(f'{package_file} — engines.vscode SemVer 범위: {error}')
+        if product_version is None:
+            continue
+        description = f'{identifier}: 제품 버전 {actual}, 요구 범위 {required}'
+        if satisfies(product_version, alternatives):
+            emit('ok', f'{description} — 호환')
+        else:
+            emit('fail', f'{description} — 버전 불일치: product.json.version이 확장이 요구하는 '
+                 'VS Code 엔진 범위를 만족하지 않아 활성화할 수 없습니다.')
+    except ValueError as error:
+        emit('fail', f'{identifier}: 검사 불가: {error}')
+PYTHON
+)"; then
+    # A redirected loop (not a pipeline subshell) preserves the hard-fail count.
+    while IFS="$TAB" read -r _lang_status _lang_message; do
+      case "$_lang_status" in
+        ok) ok "$_lang_message" ;;
+        fail) fail "$_lang_message" ;;
+        *) fail "언어 확장 검사 불가: $_lang_app — 검사 결과를 해석할 수 없습니다." ;;
+      esac
+    done <<EOF_LANGUAGE_RESULTS
+$_lang_results
+EOF_LANGUAGE_RESULTS
+  else
+    fail "언어 확장 검사 불가: $_lang_app/product.json — Python 3 메타데이터 검사를 실행할 수 없습니다."
+  fi
 }
 
 # ----------------------------------------------------------------------------- #
@@ -443,16 +645,16 @@ if [ "$SKIP_STUDIO" != "1" ]; then
   [ -n "${USERPROFILE:-}" ] && add_root "$(printf '%s' "$USERPROFILE" | sed 's#\\\\#/#g; s#\\#/#g')/AppData/Roaming/HypeProof-Studio/sdk"
   add_root "$HOME/AppData/Roaming/HypeProof-Studio/sdk"
 
-  # Studio desktop app (hard on macOS where a first-class build exists).
-  if [ "$OS" = "macos" ]; then
-    if [ -d "/Applications/HypeProof Studio.app" ]; then
-      ok "Studio app: /Applications/HypeProof Studio.app"
-    else
-      fail "Studio app not found in /Applications" \
-           "re-run the installer:  curl -fsSL https://raw.githubusercontent.com/hypeproof/hypeproof-studio/main/scripts/install.sh | bash"
-    fi
+  # An explicit resources directory takes precedence on every platform.
+  STUDIO_APP_PATH="${HPS_STUDIO_APP_PATH:-}"
+  if [ -z "$STUDIO_APP_PATH" ] && [ "$OS" = "macos" ]; then
+    STUDIO_APP_PATH="/Applications/HypeProof Studio.app/Contents/Resources/app"
+  fi
+  if [ -n "$STUDIO_APP_PATH" ]; then
+    info "언어 확장 검사 대상: $STUDIO_APP_PATH"
+    check_language_extensions "$STUDIO_APP_PATH"
   else
-    info "Studio desktop app check skipped on $OS (no first-class build / path varies)"
+    info "언어 확장 검사 생략: $OS 앱 경로가 지정되지 않았습니다 (HPS_STUDIO_APP_PATH)."
   fi
 
   # SDK seed marker integrity. The canonical marker is written by
@@ -482,8 +684,11 @@ if [ "$SKIP_STUDIO" != "1" ]; then
     else
       _seed_cmd="bash scripts/seed-sdk-binary.sh"
     fi
-    warn "native SDK not seeded (no claude[.exe].verified.json under any HypeProof-Studio/sdk); Studio does not download it on launch" \
-         "run the seed script:  $_seed_cmd"
+    # doctor_reports_missing_sdk_with_install_hint: a hard failure with a stable
+    # code and one install hint line (printed here, not via fail's fix: line,
+    # which the verdict would repeat).
+    fail "doctor_sdk_missing: native agent SDK not seeded (no claude[.exe].verified.json under any HypeProof-Studio/sdk); Studio does not download it on launch"
+    printf '        hint: install the agent SDK:  %s\n' "$_seed_cmd"
   else
     SEEDED_BIN="${VERIFIED_FILE%.verified.json}"
     MK_VER="$(sed -n 's/.*"sdkVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$VERIFIED_FILE" 2>/dev/null | head -n1)"

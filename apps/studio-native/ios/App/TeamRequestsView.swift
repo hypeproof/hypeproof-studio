@@ -198,7 +198,7 @@ final class TeamRenderTrace: @unchecked Sendable {
     /// (tap., async., appear.) only feed the stall line.
     static func merged(into trace: String) -> String {
         guard var object = (try? JSONSerialization.jsonObject(with: Data(trace.utf8))) as? [String: Any] else { return trace }
-        object["render"] = shared.snapshot().filter { key, _ in !logOnlyKeys.contains(key) && !pushMarkPrefixes.contains { key.hasPrefix($0) } }.mapValues { $0["count"] ?? 0 }
+        object["render"] = shared.snapshot().filter { key, _ in key == "pub.related" || (!logOnlyKeys.contains(key) && !pushMarkPrefixes.contains { key.hasPrefix($0) }) }.mapValues { $0["count"] ?? 0 }
         shared.lock.lock(); let offMain = shared.offMain != nil; shared.lock.unlock()
         if offMain { object["offMain"] = 1 }
         let stalls = TeamMainStallWatch.shared.reportCount()
@@ -606,14 +606,14 @@ struct TeamRequestDetailView: View {
             if !message.isEmpty { Text(message).accessibilityIdentifier("teamCommentStatus") }
             if let detail {
                 Section("원문") {
-                    Text(detail.request.body).textSelection(.enabled); Text("작성자: \(detail.request.account_id) · \(Date(timeIntervalSince1970: detail.request.created_at / 1000).formatted())").font(.caption)
+                    Text(detail.request.body).textSelection(.enabled); Text("작성자: \(detail.request.account_id) · \(StudioDateFormatter.string(from: Date(timeIntervalSince1970: detail.request.created_at / 1000)))").font(.caption)
                     Button("현재 내용과 수정 이력") { openTextHistory(requestID, product: detail.request.product) }.buttonStyle(.borderless).disabled(busy || !storageReady).accessibilityIdentifier("teamRequestTextHistory")
                     if canChooseIntent { Button("원문에 답글") { choose("reply", target: requestID) }.buttonStyle(.borderless).accessibilityIdentifier("teamReplyToRequest") }
                     if let retention = detail.retention, retention.hidden { Text(retention.marker).font(.caption).accessibilityIdentifier("teamHiddenContentNotice") }
                 }
                 if let question = detail.latest_question {
                     Section("최근 올라온 질문") {
-                        Text("작성자: \(question.account_id) · \(Date(timeIntervalSince1970: question.created_at / 1000).formatted())").font(.caption)
+                        Text("작성자: \(question.account_id) · \(StudioDateFormatter.string(from: Date(timeIntervalSince1970: question.created_at / 1000)))").font(.caption)
                         Button("질문 내용과 수정 이력 보기") { openTextHistory(question.target_id, product: detail.request.product) }.buttonStyle(.borderless).disabled(busy || !storageReady).accessibilityIdentifier("teamLatestQuestion")
                         Text("작성 시각 기준이에요. 답변 여부나 해결 상태를 뜻하지 않아요.").font(.caption).foregroundStyle(.secondary)
                     }
@@ -639,7 +639,7 @@ struct TeamRequestDetailView: View {
                             Text(intentLabel(comment.discussionIntent)).font(.caption).accessibilityIdentifier("teamCommentIntent-" + comment.id)
                             if let target = comment.reply_to { Text(targetLabel(target)).font(.caption) }
                             Text("처음 남긴 내용").font(.caption).foregroundStyle(.secondary)
-                            Text(comment.body).textSelection(.enabled); Text("\(comment.account_id) · \(Date(timeIntervalSince1970: comment.created_at / 1000).formatted())").font(.caption).foregroundStyle(.secondary)
+                            Text(comment.body).textSelection(.enabled); Text("\(comment.account_id) · \(StudioDateFormatter.string(from: Date(timeIntervalSince1970: comment.created_at / 1000)))").font(.caption).foregroundStyle(.secondary)
                             Button("현재 내용과 수정 이력") { openTextHistory(comment.id, product: detail.request.product) }.buttonStyle(.borderless).disabled(busy || !storageReady).accessibilityIdentifier("teamCommentTextHistory-" + comment.id)
                             if canChooseIntent { Button("이 댓글에 답글") { choose("reply", target: comment.id) }.buttonStyle(.borderless).accessibilityIdentifier("teamReplyTo-" + comment.id) }
                         }
@@ -814,6 +814,7 @@ private func workflowLabel(_ value: String) -> String {
     ["submitted":"접수됨", "discussing":"논의 중", "on_hold":"보류", "duplicate":"중복 연결", "rejected":"반려", "unclassified":"미정", "low":"낮음", "normal":"보통", "high":"높음"][value] ?? value
 }
 private struct TeamWorkflowScreen: View, Equatable {
+    @Environment(\.timeZone) private var timeZone
     @ObservedObject private var model: TeamWorkflowPresentation
     let requests: TeamRequestPresentation
     let router: TeamRouter
@@ -892,7 +893,7 @@ private struct TeamWorkflowScreen: View, Equatable {
                         Text("\(workflowLabel(event.status)) · \(workflowLabel(event.priority))")
                         Text(event.reason ?? (event.retention?.confirmsPurge(at: event.redacted_at) == true ? TeamContentRetention.purgedMarker : event.retention?.hidden == true ? event.retention!.marker : "작성자 삭제로 내용이 제거됐어요."))
                         Text("변경 \(event.revision) · \(event.actor_account_id ?? "삭제된 계정")").font(.caption).foregroundStyle(.secondary)
-                        if let time = event.created_at { Text(Date(timeIntervalSince1970: time / 1000), style: .date).font(.caption) }
+                        if let time = event.created_at { Text(StudioDateFormatter.string(from: Date(timeIntervalSince1970: time / 1000), style: .date, timeZone: timeZone)).font(.caption) }
                     }
                 }
                 if model.state.page?.next_cursor != nil { Button("변경 이력 더 보기") { Task { await model.controller?.moreHistory() } }.disabled(model.state.busy) }
@@ -948,7 +949,7 @@ struct TeamGitHubScreen: View, Equatable {
                 if let ci = proof.ci { Link("CI 실행 \(ci.run_id) · 시도 \(ci.attempt) · \(ci.conclusion)", destination: URL(string: ci.url)!) }
             } else { Text(event.retention?.confirmsPurge(at: event.redacted_at) == true ? TeamContentRetention.purgedMarker : event.retention?.hidden == true ? event.retention!.marker : "작성자 삭제로 연결 근거가 제거됐어요.") }
             if let reason = event.reason { Text(reason).textSelection(.enabled) }
-            Text("연결 당시 확인: \(Date(timeIntervalSince1970: event.verified_at / 1000).formatted())").font(.caption)
+            Text("연결 당시 확인: \(StudioDateFormatter.string(from: Date(timeIntervalSince1970: event.verified_at / 1000)))").font(.caption)
             Text("TestFlight 제공 여부·사용자 해결 확인: 확인되지 않음").font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -1032,7 +1033,7 @@ private struct TeamDeliveryScreen: View, Equatable {
     private let identity: ObjectIdentifier
     init(model: TeamDeliveryPresentation, step: TeamStep) { self.model = model; self.step = step; identity = ObjectIdentifier(model) }
     nonisolated static func == (a: Self, b: Self) -> Bool { teamScreenEqual("delivery", (a.step, a.identity), (b.step, b.identity)) }
-    private func date(_ time: Double) -> String { Date(timeIntervalSince1970: time / 1000).formatted(date: .abbreviated, time: .shortened) }
+    private func date(_ time: Double) -> String { StudioDateFormatter.string(from: Date(timeIntervalSince1970: time / 1000), style: .abbreviatedDateTime) }
     @ViewBuilder private func record(_ event: TeamDeliveryEvent, now: Date) -> some View {
         if let proof = event.evidence {
             Text("버전 \(proof.package.version) · 빌드 \(proof.package.build)").font(.headline).accessibilityIdentifier("teamDeliveryBuild\(event.revision)")

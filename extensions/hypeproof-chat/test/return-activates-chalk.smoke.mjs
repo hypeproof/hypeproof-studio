@@ -95,7 +95,7 @@ function seat({ secrets, profile = personal, verdict = true, run = 'chalk-extens
     getCoach: () => ({ name: 'HypeProof' }), sitePublisher: () => ({ available: () => false }), servedWorkspaceRoot: work,
     preview: { setAskAboutFileEnabled: () => {}, setReviewBar: () => {} },
     classWindowSource: () => null,
-    endChalkSessionForRuntime: async () => {},
+   
     post: async m => { posts.push(JSON.parse(JSON.stringify(m))); return true; },
     postDenialNotice: async () => {},
     resolveCoachCwd: () => work,

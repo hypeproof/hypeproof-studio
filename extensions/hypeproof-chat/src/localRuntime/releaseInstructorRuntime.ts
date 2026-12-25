@@ -3,6 +3,7 @@
 import { isAbsolute } from "node:path";
 import type { LocalRuntimeConfig } from "./index.ts";
 import type { CliProvider } from "./cliLocate.ts";
+import { masDistribution } from "../distribution.ts";
 
 export type ReleaseGateReason =
   | "not_instructor"
@@ -11,7 +12,9 @@ export type ReleaseGateReason =
   | "rehearsal"
   | "no_cli"
   | "relative_path"
-  | "login_failed";
+  | "login_failed"
+  /** REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build runs no local CLI. */
+  | "distribution";
 
 export interface ReleaseGateInput {
   /** Server-verified instructor mode (whoami), not a token guess. */
@@ -49,6 +52,7 @@ export async function releaseInstructorRuntime(
 export async function releaseCliRuntime(
   deps: ReleaseGateDeps,
 ): Promise<{ ok: true; config: LocalRuntimeConfig } | { ok: false; reason: ReleaseGateReason }> {
+  if (masDistribution()) return { ok: false, reason: "distribution" };
   for (const provider of PROVIDER_ORDER) {
     const executable = deps.locate(provider);
     if (!executable) continue;
@@ -93,6 +97,8 @@ export function releaseGateNotice(reason: ReleaseGateReason): string {
       return "내 구독 계정으로 로그인되어 있지 않아요. 명령줄 도구에서 로그인한 뒤 다시 시도하세요.";
     case "relative_path":
       return "설치된 명령줄 도구의 위치를 확인할 수 없어요. 다시 설치한 뒤 시도하세요.";
+    case "distribution":
+      return "App Store 버전에서는 내 구독으로 실행할 수 없어요.";
     default:
       return "";
   }
@@ -103,7 +109,7 @@ export function releaseGateNotice(reason: ReleaseGateReason): string {
  * even when the gate was open before the panel changed: `isInstructor` is the same decision the instructor branch uses.
  */
 export function instructorLocalRuntime(isInstructor: boolean, release: LocalRuntimeConfig | null): LocalRuntimeConfig | null {
-  return isInstructor ? release : null;
+  return isInstructor && !masDistribution() ? release : null;
 }
 
 /**

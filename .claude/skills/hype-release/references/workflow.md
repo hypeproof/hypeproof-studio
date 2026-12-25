@@ -305,6 +305,23 @@ is explicitly partial. `FAILED` preserves bytes when identity, bounds, extractio
 or the final attempt recheck fails. Partial/failed exit nonzero. Visual review,
 physical audio, native acceptance and release eligibility remain separate.
 
+The archives are `studio-android-preview-<checkout>` and
+`studio-ios-unsigned-<checkout>`, with no run attempt in the name. A full rerun
+deletes every artifact of the previous attempt, whatever its name: in run
+49950879838 both attempt-1 archives returned 404 once attempt 2 started, including
+one already named `-1`. Naming them by attempt does not keep them. Save a failed
+attempt's artifacts before rerunning it:
+- For the agent's own PR runs (a `pull_request` run started by
+  `hypeproof-agent[bot]`), use hypeproof-harness
+  `scripts/ci/rerun-keeping-evidence.py` on the agent Actions profile. It saves and
+  checks every artifact, then requests the rerun (`docs/CI-RERUN.md`). It refuses
+  every other run.
+- For every other run that ran (a push, a manual dispatch such as MAS, release or
+  drift, or a human's PR), save first with
+  `gh run download <run> -D ~/.hypeproof/evidence/<owner>/<repo>/<run>/<attempt>`.
+  Check that every artifact's files are there, and only then rerun.
+- Neither applies to a job that never got a runner: it has nothing to save.
+
 Offline regressions: `python3 -m unittest discover -s tests/hype_release -p
 'test_native_evidence.py'`. Controls cover REST/schema confusion, exclusive-file
 collision recovery, exact cached-byte reuse, malformed/stale identity, failed-case
@@ -316,6 +333,7 @@ provider, simulator or release claim.
 This adapter uses the existing Studio native candidate gate and Apple workflow;
 Harness does not implement signing, provisioning or a second approval engine.
 Copy `examples/native-candidate.json` and replace its source/PR/change placeholders.
+Set `distributionAudience` to `external` for a build meant for App Store review (#786).
 There is no RC tag or desktop version in this candidate. The first supported target
 is Studio iOS, `studio-apple-testflight.yml`, `apple-native-preview`, ref `main`.
 The original v1 operation requires the exact app source to remain that ref's tip
@@ -443,6 +461,35 @@ reconcilable; no historical evidence is reinterpreted as v2.
 # Confirm this returned request and quote, then repeat without --plan.
 ```
 
+### Distribution audience (#786)
+
+The candidate's optional `distributionAudience` is `internal` (the default when
+absent) or `external`. Use `external` for a build meant for App Store review.
+An internal build is exported with `testFlightInternalTestingOnly`, and App Store
+Connect refuses to attach an `INTERNAL_ONLY` build to an App Store version.
+
+- An internal request carries no audience key, so its bytes and digest are those
+  recorded before #786. An external request adds `distributionAudience: external`.
+  The request digest, quote and run name bind it. The external candidate gets its own
+  state branch, apart from the same source's internal candidate. Any other value is
+  refused before account attribution or state access.
+- For `external`, preparation also requires the workflow to declare a string
+  `distribution_audience` input. Dispatch sends `distribution_audience=external`
+  only for external requests. Internal dispatch inputs are unchanged.
+- Harness does not decide whether external is allowed. The Studio gate
+  (`verify-native-candidate.py` `decide_distribution`) refuses external unless the
+  signed-in journey for the exact source is PASS. The run then fails before signing
+  and the operation stays UNKNOWN, like any failed run.
+- Reconciliation requires the `distribution` decision that Studio records in both
+  `native-release-gate.json` and `upload-receipt.json` (Studio #4114) to match the
+  request. The `audience` must be equal, `testflight_internal_only` must be true
+  exactly for internal, and the two records must be identical. Records without
+  `distribution` (Studio sources before #4114) are accepted only for internal
+  requests. A collected external package carries `provenance.distributionAudience`.
+- The receipt records the export choice, not Apple's result. Read the build's
+  `buildAudienceType` back from App Store Connect (expect `APP_STORE_ELIGIBLE`)
+  before attaching it to an App Store version.
+
 Upload, simulator journey, signed-in journey and physical-device acceptance are
 separate evidence boundaries. Native results explicitly retain `simulatorJourney`,
 `signedInJourney` and `deviceAcceptance: NOT_RUN`, with `readiness: NOT_ESTABLISHED`;
@@ -515,7 +562,7 @@ on the PR head and its rc candidate (the head's single parent):
 | acceptance | `unified-acceptance.json` has PASS at the candidate for every configured platform |
 | notarization | the Mac signing receipt says `Accepted` |
 | blockers | no open `release-blocker` issue in Studio, Service or Lab |
-| blackbox-kit | an `hps-blackbox-kit/1` record from `hypeproof-agent[bot]` for the candidate, with every scenario in Studio `config/release-auto.json` PASS |
+| blackbox-kit | an `hps-blackbox-kit/1` record from `hypeproof-agent[bot]` for the candidate, with every scenario in Studio `config/release-auto.json` PASS and no scenario outside that list |
 | casebook | the release casebook P0 run (`hps-blackbox-run/1`) at the head |
 | holds | no unhidden comment outside the release machinery, no changes-requested review |
 | release-deps | an `hps-release-deps/1` record from `hypeproof-agent[bot]` for the candidate with verdict PASS |
@@ -540,6 +587,10 @@ python3 scripts/release/evidence.py deps --pr <release PR url> --deps-json /tmp/
 
 Adding a required scenario (for example concept conformance) is a Studio
 `config/release-auto.json` change. Until the kit reports that scenario, the gate waits.
+The reverse also holds: when the kit gains a scenario, add it to that list in the same
+change. A record that reports a scenario the list lacks fails the gate ("black-box kit
+ran sN, which release-auto does not require"), so a new scenario cannot fall outside the
+gate unnoticed (#4883).
 Hide a handled warning comment as Resolved. Never edit a record by hand. Never post a
 record for a run that did not happen.
 

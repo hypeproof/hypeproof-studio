@@ -37,6 +37,51 @@ VOICE = 'HPStudioUITests/StudioJourneyTests/testRealKoreanPlaybackCompletionReac
 # The Settings-only warm-up that leads every job (#4432); written out so a rename in the script fails here.
 WARM_UP = 'HPStudioUITests/ShardWarmUpUITests/testWarmUpSystemKeyboardAndAccessibility'
 
+UI_TESTS = NATIVE / 'ios/UITests'
+# The one file whose case may run longer than a product case: the warm-up (#4876).
+WARM_UP_FILE = 'ShardWarmUpUITests.swift'
+PRODUCT_ALLOWANCE_LIMIT = 240
+ALLOWANCE_LINE = re.compile(r'[ \t]*executionTimeAllowance[ \t]*=[ \t]*(\d+)[ \t]*')
+# Swift continues an expression on the next line when that line starts with a binary operator or a member access
+# (StudioShellTests.swift uses a leading `+` that way). Prefix operators are refused too: the scan fails closed.
+CONTINUATION = re.compile(r'[ \t]*[-+*/%&|^?:.<>=!~]')
+
+
+def allowance_problems(sources):
+    """Every executionTimeAllowance occurrence in UI test sources ({name: text}): (literals, problems).
+
+    Strict and syntactic (#4876): each occurrence must be a whole line that assigns a bare integer literal. An expression,
+    a named constant, a helper parameter, a comment or any other read or form is a problem, so a value this scan cannot
+    see never passes. The next line that is neither blank nor a `//` comment must not continue the expression (G1 g178). Only the warm-up file may assign more than 240 s, and it may declare no other test case class and
+    no extension. At least one assignment must exist, or the scan has gone blind.
+    """
+    literals, problems = [], []
+    for name, text in sorted(sources.items()):
+        for found in re.finditer('executionTimeAllowance', text):
+            begin = text.rfind('\n', 0, found.start()) + 1
+            close = text.find('\n', found.end())
+            line = text[begin:close if close >= 0 else len(text)]
+            number = text.count('\n', 0, found.start()) + 1
+            literal = ALLOWANCE_LINE.fullmatch(line)
+            if not literal:
+                problems.append(f'{name}:{number}: not a bare integer literal assignment: {line.strip()}')
+                continue
+            value = int(literal.group(1))
+            literals.append((name, number, value))
+            following = next((rest for rest in text[close:].splitlines() if rest.strip() and not rest.lstrip().startswith('//')),
+                             '') if close >= 0 else ''
+            if CONTINUATION.match(following):
+                problems.append(f'{name}:{number}: the next line continues the assignment: {following.strip()}')
+            if value > PRODUCT_ALLOWANCE_LIMIT and name != WARM_UP_FILE:
+                problems.append(f'{name}:{number}: {value} s is above {PRODUCT_ALLOWANCE_LIMIT} s outside the warm-up case')
+        if name == WARM_UP_FILE:
+            cases = re.findall(r'^[ \t]*(?:@?\w+[ \t]+)*class[ \t]+(\w+)[ \t]*:[ \t]*XCTestCase\b', text, re.MULTILINE)
+            if cases != ['ShardWarmUpUITests'] or re.search(r'^[ \t]*(?:@?\w+[ \t]+)*extension[ \t]', text, re.MULTILINE):
+                problems.append(f'{name}: must declare the ShardWarmUpUITests case alone and no extension, found {cases}')
+    if not literals:
+        problems.append('no executionTimeAllowance assignment found')
+    return literals, problems
+
 
 def started(case, outcome='passed'):
     _, cls, name = case.split('/')
@@ -106,6 +151,18 @@ class PlanContracts(unittest.TestCase):
         self.assertEqual(regular[-1]['xcodebuild_arguments'],
                          ['-skip-testing:' + c for row in regular[:-1] for c in row['cases']] + ['-skip-testing:' + VOICE])
 
+    def test_only_the_warm_up_case_may_exceed_a_240_s_allowance(self):
+        # ios-verify.sh's xcodebuild maximum is 480 s for the warm-up case alone (#4876). The UI test sources are read
+        # with the same strict scan the fixtures in AllowanceScan pin down.
+        sources = {path.relative_to(UI_TESTS).as_posix(): path.read_bytes().decode('utf-8', 'replace')
+                   for path in sorted(UI_TESTS.rglob('*')) if path.is_file()}
+        literals, problems = allowance_problems(sources)
+        self.assertEqual(problems, [])
+        self.assertEqual([value for name, _, value in literals if name == WARM_UP_FILE], [480])
+        verify = (NATIVE / 'scripts/ios-verify.sh').read_text()
+        self.assertEqual(re.findall(r'-maximum-test-execution-time-allowance (\d+)\)', verify), ['480'])
+        self.assertIn('-default-test-execution-time-allowance 180 ', verify)
+
     def test_build_plans_the_voice_case_and_a_dedicated_case_must_be_declared(self):
         script = (NATIVE / 'scripts/ios-verify.sh').read_text()
         self.assertEqual(re.findall(r'--dedicated (\S+)', script), [VOICE])
@@ -138,6 +195,71 @@ class PlanContracts(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'declared twice'):
                 shards.discover(Path(directory))
 
+
+
+class AllowanceScan(unittest.TestCase):
+    """Fixtures for allowance_problems (#4876): every form a raised maximum could hide behind fails."""
+    PRODUCT = 'StudioShellTests.swift'
+
+    def problems(self, product_body, warm_up_body='        executionTimeAllowance = 480\n'):
+        warm_up = 'final class ShardWarmUpUITests: XCTestCase {\n    func testWarmUp() {\n' + warm_up_body + '    }\n}\n'
+        product = 'final class ProductTests: XCTestCase {\n' + product_body + '}\n'
+        return allowance_problems({WARM_UP_FILE: warm_up, self.PRODUCT: product})
+
+    def test_bare_literals_within_the_limits_pass(self):
+        literals, problems = self.problems('    func testA() {\n        executionTimeAllowance = 240\n    }\n')
+        self.assertEqual(problems, [])
+        self.assertEqual(literals, [(WARM_UP_FILE, 3, 480), (self.PRODUCT, 3, 240)])
+
+    def test_an_expression_fails(self):
+        _, problems = self.problems('    func testA() {\n        executionTimeAllowance = 5 * 60\n    }\n')
+        self.assertEqual(problems, [f'{self.PRODUCT}:3: not a bare integer literal assignment: executionTimeAllowance = 5 * 60'])
+
+    def test_a_named_constant_fails(self):
+        _, problems = self.problems('    static let slow: TimeInterval = 300\n'
+                                    '    func testA() {\n        executionTimeAllowance = Self.slow\n    }\n')
+        self.assertEqual(problems, [f'{self.PRODUCT}:4: not a bare integer literal assignment: executionTimeAllowance = Self.slow'])
+
+    def test_a_helper_fails_at_its_assignment(self):
+        _, problems = self.problems('    func allow(_ seconds: TimeInterval) {\n        executionTimeAllowance = seconds\n    }\n'
+                                    '    func testA() {\n        allow(300)\n    }\n')
+        self.assertEqual(problems, [f'{self.PRODUCT}:3: not a bare integer literal assignment: executionTimeAllowance = seconds'])
+
+    def test_a_literal_above_240_in_a_product_case_fails(self):
+        literals, problems = self.problems('    func testA() {\n        executionTimeAllowance = 300\n    }\n')
+        self.assertIn((self.PRODUCT, 3, 300), literals)
+        self.assertEqual(problems, [f'{self.PRODUCT}:3: 300 s is above 240 s outside the warm-up case'])
+
+    def test_any_other_form_or_read_fails(self):
+        for line in ('self.executionTimeAllowance = 240', 'executionTimeAllowance = 240 // slow host',
+                     'executionTimeAllowance += 60', 'let was = executionTimeAllowance',
+                     '// executionTimeAllowance = 600', 'executionTimeAllowance = 0x12C'):
+            with self.subTest(line=line):
+                _, problems = self.problems(f'    func testA() {{\n        {line}\n    }}\n')
+                self.assertEqual(problems, [f'{self.PRODUCT}:3: not a bare integer literal assignment: {line}'])
+
+    def test_a_continuation_on_a_later_line_fails(self):
+        for after in ('            + 60', '\n        // slower hosts\n            * 2', '            .advanced(by: 60)',
+                      '            ?? 300', '            /* note */ + 60'):
+            with self.subTest(after=after):
+                literals, problems = self.problems(f'    func testA() {{\n        executionTimeAllowance = 240\n{after}\n    }}\n')
+                self.assertIn((self.PRODUCT, 3, 240), literals)
+                self.assertEqual(problems, [f'{self.PRODUCT}:3: the next line continues the assignment: {after.split(chr(10))[-1].strip()}'])
+
+    def test_the_warm_up_file_may_hold_its_case_alone(self):
+        for extra in ('final class SlowProductTests: XCTestCase {\n    func testB() {\n        executionTimeAllowance = 300\n    }\n}\n',
+                      '@MainActor final class SlowProductTests: XCTestCase {\n    func testB() {\n        executionTimeAllowance = 300\n    }\n}\n',
+                      'extension ProductTests {\n    func slow() {\n        executionTimeAllowance = 300\n    }\n}\n'):
+            with self.subTest(extra=extra.split('\n')[0]):
+                warm_up = 'final class ShardWarmUpUITests: XCTestCase {\n    func testWarmUp() {\n        executionTimeAllowance = 480\n    }\n}\n' + extra
+                _, problems = allowance_problems({WARM_UP_FILE: warm_up})
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn('must declare the ShardWarmUpUITests case alone', problems[0])
+
+    def test_no_assignment_at_all_fails(self):
+        _, problems = allowance_problems({WARM_UP_FILE: 'final class ShardWarmUpUITests: XCTestCase {}\n',
+                                          self.PRODUCT: 'final class ProductTests: XCTestCase {}\n'})
+        self.assertEqual(problems, ['no executionTimeAllowance assignment found'])
 
 
 class PlanByDurations(unittest.TestCase):
@@ -213,12 +335,14 @@ class PlanByDurations(unittest.TestCase):
 
 class WorkflowShardCount(unittest.TestCase):
     def test_planned_shard_count_equals_the_ui_matrix(self):
-        workflow = (ROOT / '.github/workflows/studio-native-mobile.yml').read_text()
-        planned = re.findall(r"^\s*IOS_UI_SHARDS: '([0-9]+)'$", workflow, re.M)
-        matrix = re.findall(r'^\s*shard: \[([0-9, ]+)\]$', workflow, re.M)
-        self.assertEqual(len(planned), 1)
-        self.assertEqual(len(matrix), 1)
-        self.assertEqual([int(x) for x in matrix[0].split(',')], list(range(1, int(planned[0]) + 1)))
+        for name in ('studio-native-mobile.yml', 'studio-native-mobile-nightly.yml'):
+            with self.subTest(workflow=name):
+                workflow = (ROOT / '.github/workflows' / name).read_text()
+                planned = re.findall(r"^\s*IOS_UI_SHARDS: '([0-9]+)'$", workflow, re.M)
+                matrix = re.findall(r'^\s*shard: \[([0-9, ]+)\]$', workflow, re.M)
+                self.assertEqual(len(planned), 1)
+                self.assertEqual(len(matrix), 1)
+                self.assertEqual([int(x) for x in matrix[0].split(',')], list(range(1, int(planned[0]) + 1)))
 
     def test_voice_job_runs_the_row_after_the_shards_and_both_gates_require_it(self):
         text = (ROOT / '.github/workflows/studio-native-mobile.yml').read_text()
@@ -234,7 +358,7 @@ class WorkflowShardCount(unittest.TestCase):
                 self.assertIn(line, job.splitlines()); self.assertIn(line, shard_job.splitlines())
         self.assertNotIn('continue-on-error', job)
         ios_job, acceptance = PrebootCache.job_block(text, 'ios'), PrebootCache.job_block(text, 'acceptance')
-        self.assertIn('    needs: [contract, ios-build, ios-ui, ios-voice]', ios_job.splitlines())
+        self.assertIn('    needs: [contract, ios-build, ios-ui, ios-voice, ios-signin]', ios_job.splitlines())
         self.assertIn('IOS_VOICE_RESULT: ${{ needs.ios-voice.result }}', ios_job)
         self.assertIn('ios-voice', re.search(r'^    needs: \[(.*)\]$', acceptance, re.M)[1].split(', '))
         self.assertIn('IOS_VOICE_RESULT: ${{ needs.ios-voice.result }}', acceptance)
@@ -601,7 +725,7 @@ class ShardShell(unittest.TestCase):
         args = next(c['args'] for c in commands if c['command'] == 'xcodebuild' and 'test-without-building' in c['args'])
         self.assertEqual([a for a in args if a.startswith('-only-testing:') or a.startswith('-skip-testing:')],
                          plan['shards'][0]['xcodebuild_arguments'])
-        for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '240')):
+        for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '480')):
             self.assertEqual(args[args.index(flag) + 1], value)
         spawn = [c['args'] for c in commands if c['args'][:2] == ['simctl', 'spawn']]
         self.assertEqual([a[3:5] for a in spawn], [['launchctl', 'list'], ['log', 'show']], spawn)
@@ -626,7 +750,7 @@ class ShardShell(unittest.TestCase):
         self.assertEqual([a for a in args if a.startswith('-only-testing:') or a.startswith('-skip-testing:')],
                          ['-only-testing:HPStudioUITests/AlphaTests/testD'])
         # The same per-test limits as every shard.
-        for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '240')):
+        for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '480')):
             self.assertEqual(args[args.index(flag) + 1], value)
         rows = [json.loads(line) for line in (evidence / 'simulator-steps.jsonl').read_text().splitlines()]
         order = [(r['step'], r['command']) for r in rows if r['step'] != 'test' and r['command'] != 'observe']

@@ -44,6 +44,28 @@ public class ConversationHistoryTest {
     private final AtomicBoolean holdTimedOut=new AtomicBoolean();
     private final CountDownLatch holdFinished=new CountDownLatch(1);
     private final AtomicInteger reflectionReads=new AtomicInteger();
+    // Counts menu() reaching dialog.show(), from QuestionActivity's "shown" observation.
+    private final AtomicInteger menuShown=new AtomicInteger();
+
+    // Touches the "latest" button received and every scroll of the conversation, newest last.
+    // A failure then tells a press that never arrived from a jump that was undone.
+    private final ArrayDeque<String> timelineEvents=new ArrayDeque<>();
+    private synchronized void observeTimeline(String event){if(timelineEvents.size()>=64)timelineEvents.removeFirst();timelineEvents.addLast(SystemClock.uptimeMillis()+" "+event);}
+    private synchronized JSONArray timelineEvidence(){return new JSONArray(new ArrayList<>(timelineEvents));}
+    private void watchTimeline(){
+        app.onActivity(a->{
+            View latest=(View)UiSync.field(a,"latest"),timeline=(View)UiSync.field(a,"timeline");
+            latest.setOnTouchListener((v,event)->{observeTimeline("latest touch "+MotionEvent.actionToString(event.getActionMasked())+" pressed="+v.isPressed());return false;});
+            timeline.setOnScrollChangeListener((v,x,y,oldX,oldY)->observeTimeline("scroll "+oldY+" to "+y));
+        });
+    }
+    private static JSONObject timelineState(QuestionActivity activity)throws JSONException{
+        android.widget.ScrollView timeline=(android.widget.ScrollView)UiSync.field(activity,"timeline");View latest=(View)UiSync.field(activity,"latest");
+        return new JSONObject().put("scroll_y",timeline.getScrollY()).put("content_height",timeline.getChildAt(0).getHeight()).put("height",timeline.getHeight())
+            .put("following",UiSync.field(timeline,"following")).put("pending",String.valueOf(UiSync.field(timeline,"pending")!=null))
+            .put("layout_requested",timeline.isLayoutRequested()).put("parent_layout_requested",timeline.getParent().isLayoutRequested())
+            .put("latest_visibility",latest.getVisibility()).put("latest_pressed",latest.isPressed());
+    }
 
     private synchronized void observeRefresh(String phase,JSONObject details) {
         if(refreshObservations.length()>=128)return;
@@ -79,7 +101,8 @@ public class ConversationHistoryTest {
                     state.put("activity",activity.getClass().getName()).put("activity_destroyed",activity.isDestroyed())
                         .put("activity_finishing",activity.isFinishing()).put("window_focus",activity.hasWindowFocus())
                         .put("decor_visible",activity.getWindow().getDecorView().getVisibility())
-                        .put("ime",imeState(activity)).put("ime_observations",imeObservations);
+                        .put("ime",imeState(activity)).put("ime_observations",imeObservations)
+                        .put("timeline",timelineState(activity)).put("timeline_events",timelineEvidence());
                 }catch(Exception problem){throw new RuntimeException(problem);}});
             }catch(Throwable problem){state.put("activity_observation_error",problem.getClass().getName());}
             writeFailureJson("failure.json",state);
@@ -131,7 +154,7 @@ public class ConversationHistoryTest {
             captureFailure(error);
             ConversationHistoryTest.<RuntimeException>rethrowOriginal(error);
         }));
-        QuestionActivity.testMenuObservation=details->observeRefresh("menu_"+details.optString("phase"),details);
+        QuestionActivity.testMenuObservation=details->{if("shown".equals(details.optString("phase")))menuShown.incrementAndGet();observeRefresh("menu_"+details.optString("phase"),details);};
         File dir=new File(context.getNoBackupFilesDir(),"reflection");if(dir.isDirectory())for(File f:Objects.requireNonNull(dir.listFiles()))Files.delete(f.toPath());
         store=new ReflectionStorage(context);store.saveCredentials(new NativeDeviceSignIn.Credentials("history-account","history-session","synthetic-access","synthetic-refresh",System.currentTimeMillis()+3600000));
         reply.set(snapshot(0,79,1));ReflectionState state=new ReflectionState("history-account");state.apply(reply.get());state.draft="지켜야 하는 초안";store.save(state);
@@ -173,7 +196,7 @@ public class ConversationHistoryTest {
             if(context!=null)Espresso.setFailureHandler(new DefaultFailureHandler(context));
         }
     }
-    private void launch()throws Exception{app=ActivityScenario.launch(QuestionActivity.class);ready();}
+    private void launch()throws Exception{app=ActivityScenario.launch(QuestionActivity.class);ready();watchTimeline();}
     private void ready()throws Exception{
         for(int i=0;i<100;i++){AtomicBoolean busy=new AtomicBoolean();app.onActivity(a->{try{var field=QuestionActivity.class.getDeclaredField("model");field.setAccessible(true);busy.set(((ReflectionModel)field.get(a)).busy);}catch(Exception e){throw new AssertionError(e);}});if(!busy.get()){InstrumentationRegistry.getInstrumentation().waitForIdleSync();return;}Thread.sleep(50);}throw new AssertionError("response did not settle");
     }
@@ -204,12 +227,38 @@ public class ConversationHistoryTest {
     }
     private void refresh(){
         refreshPhase="menu_tap";observeRefresh("menu_tap_requested",new JSONObject());
+        // A main-thread stall longer than the long-press timeout between DOWN and UP turns this
+        // tap into the button's tooltip long press, and the menu never opens (UP 532-698 ms after
+        // DOWN in three CI runs). TapRetry taps once more only then, after a visible line.
+        int shown=menuShown.get();
+        try{
+            TapRetry.tapUntil("history-menu",this::tapMenuOnce,()->menuShownSince(shown),ViewConfiguration.getLongPressTimeout(),line->{
+                Log.w(TapRetry.TAG,line);
+                try{observeRefresh("menu_tap_retry",new JSONObject().put("line",line));}catch(JSONException ignored){}
+            });
+        }catch(AssertionError failure){captureFailure(failure);throw failure;}
+        refreshPhase="refresh_item_tap";observeRefresh("refresh_item_tap_requested",new JSONObject());
+        onView(withText("대화 다시 확인")).inRoot(isDialog()).perform(click());
+        observeRefresh("refresh_item_tap_completed",new JSONObject());assertHoldHealthy();
+    }
+    /** Waits up to 2 s for menu() to report its dialog shown; the click itself runs before Espresso is idle. */
+    private boolean menuShownSince(int shown){
+        long end=SystemClock.uptimeMillis()+2000;
+        while(menuShown.get()<=shown){if(SystemClock.uptimeMillis()>=end)return false;SystemClock.sleep(20);}
+        return true;
+    }
+    /** One short menu tap. Returns the DOWN-to-UP delivery gap the button saw in ms, or -1. */
+    private long tapMenuOnce(){
+        AtomicLong downAt=new AtomicLong(-1),upAt=new AtomicLong(-1);
         onView(withContentDescription("메뉴")).perform(new androidx.test.espresso.ViewAction(){
             public org.hamcrest.Matcher<View> getConstraints(){return click().getConstraints();}
             public String getDescription(){return "one short menu tap with non-consuming touch observation";}
             public void perform(androidx.test.espresso.UiController ui,View view){
                 view.setOnTouchListener((target,event)->{
-                    try{observeRefresh("menu_touch",new JSONObject().put("action",event.getActionMasked()).put("x",event.getX()).put("y",event.getY()).put("attached",target.isAttachedToWindow()).put("window_focus",target.hasWindowFocus()).put("pressed",target.isPressed()).put("down_time",event.getDownTime()).put("event_time",event.getEventTime()).put("uptime_ms",SystemClock.uptimeMillis()).put("long_press_timeout_ms",ViewConfiguration.getLongPressTimeout()));}catch(JSONException ignored){}
+                    long now=SystemClock.uptimeMillis();
+                    if(event.getActionMasked()==MotionEvent.ACTION_DOWN)downAt.set(now);
+                    if(event.getActionMasked()==MotionEvent.ACTION_UP)upAt.set(now);
+                    try{observeRefresh("menu_touch",new JSONObject().put("action",event.getActionMasked()).put("x",event.getX()).put("y",event.getY()).put("attached",target.isAttachedToWindow()).put("window_focus",target.hasWindowFocus()).put("pressed",target.isPressed()).put("down_time",event.getDownTime()).put("event_time",event.getEventTime()).put("uptime_ms",now).put("long_press_timeout_ms",ViewConfiguration.getLongPressTimeout()));}catch(JSONException ignored){}
                     return false;
                 });
                 // SINGLE waits for app idle after DOWN, which can let a history redraw
@@ -223,9 +272,7 @@ public class ConversationHistoryTest {
                 finally{up.recycle();down.recycle();view.setOnTouchListener(null);}
             }
         });
-        refreshPhase="refresh_item_tap";observeRefresh("refresh_item_tap_requested",new JSONObject());
-        onView(withText("대화 다시 확인")).inRoot(isDialog()).perform(click());
-        observeRefresh("refresh_item_tap_completed",new JSONObject());assertHoldHealthy();
+        return downAt.get()<0||upAt.get()<0?-1:upAt.get()-downAt.get();
     }
     private record Reading(String text,int y){}
     private void collect(View view,List<TextView> out){if(view instanceof TextView)out.add((TextView)view);if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++)collect(((ViewGroup)view).getChildAt(i),out);}
@@ -242,6 +289,20 @@ public class ConversationHistoryTest {
         onView(withContentDescription("대화 기록")).perform(swipeDown(),swipeDown());onView(withText("최신 메시지")).check(matches(isCompletelyDisplayed()));
         app.close();app=null;launch();onView(withText(words(79))).check(matches(isDisplayed()));assertEquals("지켜야 하는 초안",store.load("history-account").draft);assertEquals(0,posts.get());screenshot("android-history-reopened-latest");
     }
+    static int awaitScrollSettled(java.util.function.IntSupplier scrollY,java.util.function.LongSupplier clock,java.util.function.LongConsumer sleeper){
+        long start=clock.getAsLong();int last=scrollY.getAsInt(),run=1;
+        while(run<3){
+            long elapsed=clock.getAsLong()-start;if(elapsed>=5000)throw new AssertionError("scroll did not settle");
+            sleeper.accept(Math.min(16,5000-elapsed));
+            if(clock.getAsLong()-start>=5000)throw new AssertionError("scroll did not settle");
+            int next=scrollY.getAsInt();run=next==last?run+1:1;last=next;
+        }
+        return last;
+    }
+    private void awaitScrollSettled(){
+        awaitScrollSettled(()->{AtomicInteger y=new AtomicInteger();app.onActivity(a->y.set(scrollIn(a.getWindow().getDecorView()).getScrollY()));return y.get();},SystemClock::elapsedRealtime,ms->{try{Thread.sleep(ms);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}});
+    }
+    // TC-0099
     @Test public void delayedRolloverKeepsEarlierReadingUntilExplicitLatest()throws Exception{
         try {
         launch();onView(withText(words(79))).check(matches(isDisplayed()));delay.set(true);refresh();assertTrue(entered.await(5,TimeUnit.SECONDS));
@@ -251,7 +312,7 @@ public class ConversationHistoryTest {
             assertHoldHealthy();fail("unreleased hold must fail the test");
         }
         refreshPhase="earlier_reading_swipes";
-        onView(withContentDescription("대화 기록")).perform(swipeDown(),swipeDown(),swipeDown());Reading kept=reading();assertNotEquals(words(79),kept.text());
+        onView(withContentDescription("대화 기록")).perform(swipeDown(),swipeDown(),swipeDown());awaitScrollSettled();Reading kept=reading();assertNotEquals(words(79),kept.text());
         assertHoldHealthy();refreshPhase="release_rollover";
         reply.set(snapshot(2,81,2));release.countDown();ready();assertEquals(2,store.load("history-account").revision);assertEquals(80,store.load("history-account").messages.length());assertReading(kept);
         onView(withText("최신 메시지")).check(matches(isCompletelyDisplayed())).perform(click());onView(withText(words(81))).check(matches(isDisplayed()));
@@ -272,6 +333,140 @@ public class ConversationHistoryTest {
         onView(withText(words)).check((v,e)->{if(e!=null)throw e;assertTrue("acknowledged words remain visible",v.getGlobalVisibleRect(new Rect()));int[] xy=new int[2];v.getLocationOnScreen(xy);assertTrue("acknowledged words keep the same reading offset",Math.abs(xy[1]-y.get())<=3*v.getResources().getDisplayMetrics().density);});
         assertEquals(0,posts.get());screenshot("android-history-acknowledged-anchor");
     }
+    private void launchWithLastReply(String text)throws Exception{
+        ReflectionState state=new ReflectionState("history-account");JSONObject snap=snapshot(0,77,1);
+        snap.getJSONObject("state").getJSONArray("messages").put(new JSONObject().put("id","history-copy").put("role","assistant").put("content",text).put("created_at",3000));
+        reply.set(snap);state.apply(snap);store.save(state);launch();
+    }
+    private String lastClipboardText()throws Exception{
+        AtomicReference<String> text=new AtomicReference<>();
+        app.onActivity(a->{android.content.ClipData clip=a.getSystemService(android.content.ClipboardManager.class).getPrimaryClip();text.set(clip==null||clip.getItemCount()==0?null:String.valueOf(clip.getItemAt(0).getText()));});
+        return text.get();
+    }
+    private void scrollReplyTopToViewport(String text){
+        app.onActivity(a->{var scroll=scrollIn(a.getWindow().getDecorView());List<TextView> texts=new ArrayList<>();collect(scroll,texts);TextView bubble=texts.stream().filter(v->text.contentEquals(v.getText())).findFirst().orElseThrow();int[] xy=new int[2];bubble.getLocationOnScreen(xy);Rect viewport=new Rect();assertTrue(scroll.getGlobalVisibleRect(viewport));scroll.scrollTo(0,scroll.getScrollY()+xy[1]-viewport.top);});
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+    /** Long press at a visible point near the top of the view; the whole view need not be on screen. */
+    private static androidx.test.espresso.ViewAction longPressVisibleTop(){
+        return new androidx.test.espresso.ViewAction(){
+            public org.hamcrest.Matcher<View> getConstraints(){return isDisplayed();}
+            public String getDescription(){return "long press at the visible top-center";}
+            public void perform(androidx.test.espresso.UiController ui,View view){
+                Rect visible=new Rect();assertTrue(view.getGlobalVisibleRect(visible));
+                float[] xy={visible.centerX(),visible.top+Math.min(24*view.getResources().getDisplayMetrics().density,visible.height()/2f)};
+                MotionEvent down=androidx.test.espresso.action.MotionEvents.obtainDownEvent(xy,new float[]{1,1},InputDevice.SOURCE_TOUCHSCREEN,MotionEvent.BUTTON_PRIMARY);
+                long hold=ViewConfiguration.getLongPressTimeout()*2L;
+                MotionEvent up=androidx.test.espresso.action.MotionEvents.obtainUpEvent(down,down.getDownTime()+hold,xy);
+                try{assertTrue(ui.injectMotionEvent(down));ui.loopMainThreadForAtLeast(hold);assertTrue(ui.injectMotionEvent(up));}
+                catch(androidx.test.espresso.InjectEventSecurityException problem){throw new AssertionError(problem);}
+                finally{up.recycle();down.recycle();}
+                ui.loopMainThreadUntilIdle();
+            }
+        };
+    }
+    /** The reply bubble on the real chat screen; every reply is plain text, so the first match is it. */
+    private TextView replyBubble(String text){
+        AtomicReference<TextView> found=new AtomicReference<>();
+        app.onActivity(a->{List<TextView> texts=new ArrayList<>();collect(a.getWindow().getDecorView(),texts);found.set(texts.stream().filter(v->text.contentEquals(v.getText())).findFirst().orElseThrow());});
+        return found.get();
+    }
+    /** Runs the platform copy action of the selectable reply, as the selection toolbar's 복사 does. */
+    private void copySelection(String text,int start,int end){
+        app.onActivity(a->{TextView bubble=replyBubble(text);
+            if(start>=0)android.text.Selection.setSelection((android.text.Spannable)bubble.getText(),start,end);
+            else assertTrue(bubble.onTextContextMenuItem(android.R.id.selectAll));
+            assertTrue(bubble.onTextContextMenuItem(android.R.id.copy));});
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+    private int[] selectionOf(String text){
+        int[] range=new int[2];
+        app.onActivity(a->{TextView bubble=replyBubble(text);range[0]=bubble.getSelectionStart();range[1]=bubble.getSelectionEnd();});
+        return range;
+    }
+    /** Watches the reply's selection popup; the platform fills in its own items before it asks this callback. */
+    private AtomicBoolean watchCopyInPopup(String text){
+        AtomicBoolean copy=new AtomicBoolean();
+        app.onActivity(a->replyBubble(text).setCustomSelectionActionModeCallback(new ActionMode.Callback(){
+            public boolean onCreateActionMode(ActionMode mode,Menu menu){if(menu.findItem(android.R.id.copy)!=null)copy.set(true);return true;}
+            public boolean onPrepareActionMode(ActionMode mode,Menu menu){if(menu.findItem(android.R.id.copy)!=null)copy.set(true);return false;}
+            public boolean onActionItemClicked(ActionMode mode,MenuItem item){return false;}
+            public void onDestroyActionMode(ActionMode mode){}
+        }));
+        return copy;
+    }
+    /** The popup may open after an async smart selection; wait for it so it never opens on a closing screen. */
+    private void awaitCopyInPopup(AtomicBoolean copy)throws Exception{
+        for(int i=0;i<200&&!copy.get();i++){Thread.sleep(50);InstrumentationRegistry.getInstrumentation().waitForIdleSync();}
+        assertTrue("selection popup offers copy",copy.get());
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+    // TC-0121
+    @Test public void coachReplyOnChatScreenIsTextSelectable()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        onView(withText("안녕하세요 학생")).check(matches(isDisplayed())).check((v,e)->{if(e!=null)throw e;assertTrue(((TextView)v).isTextSelectable());});
+    }
+    // TC-0122
+    @Test public void copyingPartOfCoachReplyPutsOnlyThatRangeOnClipboard()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        copySelection("안녕하세요 학생",0,5);
+        assertEquals("안녕하세요",lastClipboardText());
+    }
+    // TC-0123
+    @Test public void copyingAllOfCoachReplyPutsWholeReplyOnClipboard()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        copySelection("안녕하세요 학생",-1,-1);
+        assertEquals("안녕하세요 학생",lastClipboardText());
+    }
+    // TC-0124
+    @Test public void longPressOnCoachReplyStartsTextSelection()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        AtomicBoolean copy=watchCopyInPopup("안녕하세요 학생");
+        onView(withText("안녕하세요 학생")).perform(longPressVisibleTop());
+        // Smart selection is asynchronous; let its popup finish before teardown closes the Activity.
+        awaitCopyInPopup(copy);
+        int[] range=selectionOf("안녕하세요 학생");
+        assertTrue("selection "+range[0]+".."+range[1],range[0]>=0&&range[0]<range[1]);
+    }
+    // TC-0108
+    @Test public void longPressOnShortReplyShowsCopyInPopup()throws Exception{
+        launchWithLastReply("hello");AtomicBoolean copy=watchCopyInPopup("hello");
+        onView(withText("hello")).perform(longPressVisibleTop());
+        awaitCopyInPopup(copy);
+        int[] range=selectionOf("hello");assertTrue(range[0]>=0&&range[0]<range[1]);
+    }
+    // TC-0109
+    @Test public void longPressOnTopOfTallReplyShowsCopyInPopup()throws Exception{
+        String text=tallReply();launchWithLastReply(text);scrollReplyTopToViewport(text);
+        onView(withText(text)).check((v,e)->{if(e!=null)throw e;Rect r=new Rect();assertTrue(v.getGlobalVisibleRect(r));assertTrue("reply is taller than what is visible",v.getHeight()>r.height());});
+        AtomicBoolean copy=watchCopyInPopup(text);
+        onView(withText(text)).perform(longPressVisibleTop());
+        awaitCopyInPopup(copy);
+        int[] range=selectionOf(text);assertTrue(range[0]>=0&&range[0]<range[1]);
+    }
+    // TC-0110
+    @Test public void copyPutsShortReplyOnClipboard()throws Exception{
+        launchWithLastReply("hello");
+        onView(withText("hello")).perform(longPressVisibleTop());
+        copySelection("hello",-1,-1);
+        assertEquals("hello",lastClipboardText());
+    }
+    private static String tallReply(){StringBuilder b=new StringBuilder();for(int i=1;i<=60;i++){if(i>1)b.append('\n');b.append("line ").append(i);}return b.toString();}
+    // TC-0111
+    @Test public void copyPutsWholeLongReplyOnClipboard()throws Exception{
+        String text=tallReply();launchWithLastReply(text);scrollReplyTopToViewport(text);
+        onView(withText(text)).perform(longPressVisibleTop());
+        copySelection(text,-1,-1);
+        String copied=lastClipboardText();assertEquals(text,copied);assertTrue(copied.endsWith("line 60"));
+    }
+    // TC-0125
+    @Test public void journeyLongPressSelectsReplyAndCopiesIt()throws Exception{
+        launchWithLastReply("안녕하세요 학생");
+        onView(withText("안녕하세요 학생")).perform(longPressVisibleTop());
+        int[] range=selectionOf("안녕하세요 학생");assertTrue(range[0]>=0&&range[0]<range[1]);
+        copySelection("안녕하세요 학생",range[0],range[1]);
+        String copied=lastClipboardText();assertEquals("안녕하세요 학생".substring(range[0],range[1]),copied);
+    }
     @Test public void queuedLayoutKeepsActualKeyboardScrollBeforeTraversal()throws Exception{
         launch();onView(withText(words(79))).check(matches(isDisplayed()));AtomicReference<Reading> moved=new AtomicReference<>();
         app.onActivity(a->{try{
@@ -284,6 +479,29 @@ public class ConversationHistoryTest {
             assertTrue("key moves earlier immediately",scroll.getScrollY()<before);moved.set(readingIn(a.getWindow().getDecorView()));
         }catch(Exception e){throw new AssertionError(e);}});
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();assertReading(moved.get());onView(withText("최신 메시지")).check(matches(isCompletelyDisplayed()));assertEquals(0,posts.get());screenshot("android-history-keyboard-scroll");
+    }
+    @Test public void latestPressDuringAGlideStaysAtTheLatestMessage()throws Exception{
+        launch();onView(withText(words(79))).check(matches(isDisplayed()));
+        CountDownLatch pressed=new CountDownLatch(1);AtomicReference<String> glide=new AtomicReference<>("");
+        app.onActivity(a->{
+            android.widget.ScrollView timeline=(android.widget.ScrollView)UiSync.field(a,"timeline");View latest=(View)UiSync.field(a,"latest");
+            timeline.fling(-(int)(6000*a.getResources().getDisplayMetrics().density));
+            // Press between two frames of the glide, once it moved in two frames in a row.
+            timeline.postOnAnimation(new Runnable(){
+                private int last=timeline.getScrollY(),moves,frames;
+                @Override public void run(){
+                    int y=timeline.getScrollY();moves=y<last?moves+1:0;last=y;
+                    if(moves>=2&&latest.isShown()){glide.set("moving");latest.performClick();pressed.countDown();}
+                    else if(++frames<240)timeline.postOnAnimation(this);
+                    else pressed.countDown();
+                }
+            });
+        });
+        try{
+            assertTrue("the glide was watched to its press",pressed.await(20,TimeUnit.SECONDS));assertEquals("pressed while the conversation still glides","moving",glide.get());
+            awaitScrollSettled();onView(withText(words(79))).check(matches(isDisplayed()));onView(withText("최신 메시지")).check(matches(withEffectiveVisibility(Visibility.GONE)));
+        }catch(Throwable failure){captureFailure(failure);ConversationHistoryTest.<Exception>rethrowOriginal(failure);}
+        assertEquals(0,posts.get());
     }
     @Test public void latestActionAndDraftStayUsableAboveKeyboard()throws Exception{
         if(InstrumentationRegistry.getArguments().getString("largeDark", "false").equals("true")){assertTrue(context.getResources().getConfiguration().fontScale>=1.9f);assertEquals(android.content.res.Configuration.UI_MODE_NIGHT_YES,context.getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK);}

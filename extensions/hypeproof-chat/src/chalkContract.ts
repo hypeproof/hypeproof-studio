@@ -9,7 +9,6 @@ export const CONTRACT_VERSION = 1;
 export const CHALK_EXTENSION_ID = "hypeproof.hypeproof-chalk";
 export const NO_LOCAL_RUNTIME_MESSAGE = "강사 채팅은 지금 내 Claude 구독 연결에서만 됩니다.";
 
-export type InstructorRuntime = "legacy" | "chalk-extension";
 export type ConnectionKind = "server" | "subscription-claude" | "subscription-codex";
 
 /**
@@ -113,10 +112,6 @@ export function reportSourceLabel(context: unknown): string | undefined {
   return typeof source === "string" && SOURCE_LABEL.test(source) ? source : undefined;
 }
 
-export function resolveInstructorRuntime(value: unknown): InstructorRuntime {
-  return value === "chalk-extension" ? "chalk-extension" : "legacy";
-}
-
 export function connectionFor(provider: string | undefined, hasLocal: boolean): ConnectionKind {
   if (!hasLocal) return "server";
   if (provider === "claude") return "subscription-claude";
@@ -209,6 +204,7 @@ export class ChalkContractHost {
     verifiedServerUrl: string;
     connection: ConnectionKind;
     models?: ContractModels;
+    cohorts?: string[];
   }): Promise<{ ok: boolean; reason?: string }> {
     const sessionNonce = this.newId();
     const reply = await this.bus.executeCommand<{ ok?: boolean; reason?: string }>("hypeproof.chalk.activateInstructor", {
@@ -219,6 +215,8 @@ export class ChalkContractHost {
       connection: input.connection,
       // Optional and omitted when absent, so a Chalk that does not know the field is unaffected.
       ...(input.models ? { models: input.models } : {}),
+      // #4936 — the cohorts the Service's whoami answered for this token (omitted when none).
+      ...(input.cohorts?.length ? { cohorts: input.cohorts } : {}),
     });
     if (reply?.ok !== true) return { ok: false, reason: reply?.reason };
     this.nonce = sessionNonce;
@@ -436,25 +434,7 @@ export interface ContractWant {
   url: string;
   connection: ConnectionKind;
   models?: ContractModels;
-}
-
-// #3578: the setting listener's handler. Leaving chalk-extension ends an active Chalk session FIRST,
-// before any refresh, so a refresh that throws or returns early cannot keep the session alive.
-// The refresh error is returned to the caller; the end has already been requested by then.
-export async function applyInstructorRuntimeSetting(
-  runtimeValue: unknown,
-  deps: { endSession: () => void | Promise<void>; refresh: () => unknown },
-): Promise<void> {
-  if (resolveInstructorRuntime(runtimeValue) !== "chalk-extension") await deps.endSession();
-  await deps.refresh();
-}
-
-// #3578: leaving the chalk-extension runtime ends an active Chalk session. With no active session
-// nothing is sent, so a repeated refresh on the legacy runtime sends at most one deactivate.
-export async function endSessionForRuntime(host: ChalkContractHost, current: ContractView, runtime: InstructorRuntime): Promise<ContractView> {
-  if (runtime === "chalk-extension") return current;
-  if (host.active) await host.deactivate("runtimeChanged").catch(() => undefined);
-  return {};
+  cohorts?: string[];
 }
 
 // Keeps the Chalk session in step with the instructor verdict (#2556). A new server address
@@ -465,7 +445,7 @@ export async function syncInstructorSession(host: ChalkContractHost, current: Co
     if (host.active && sameSession && current.url === want.url) return current;
     if (host.active && !sameSession) await host.deactivate("superseded").catch(() => undefined);
     // Models are not part of sameSession: the local model is fixed while the app runs (#3564).
-    const reply = await host.activate({ issuerToken: want.issuerToken, verifiedServerUrl: want.url, connection: want.connection, models: want.models })
+    const reply = await host.activate({ issuerToken: want.issuerToken, verifiedServerUrl: want.url, connection: want.connection, models: want.models, cohorts: want.cohorts })
       .catch(() => ({ ok: false }));
     return reply.ok ? { token: want.issuerToken, url: want.url, connection: want.connection } : {};
   }

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 const require=createRequire(import.meta.url);
-const bundle=await build({stdin:{contents:"export * from './src/startPage.ts';export * from './src/activityConnections.ts';export * from './src/accountSession.ts';",resolveDir:new URL('..',import.meta.url).pathname},bundle:true,platform:'node',format:'cjs',external:['vscode'],write:false});
+const bundle=await build({stdin:{contents:"export * from './src/startPage.ts';export * from './src/activityConnections.ts';export * from './src/accountSession.ts';export * from './src/distribution.ts';",resolveDir:new URL('..',import.meta.url).pathname},bundle:true,platform:'node',format:'cjs',external:['vscode'],write:false});
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'studio-account-runtime-')),root=path.join(tmp,'workspace');fs.mkdirSync(root);
 const SERVICE='http://127.0.0.1:8793/v1',SITE='http://localhost:3193',ID='ord_'+'a'.repeat(32),SECRET='b'.repeat(64);
 let superGrant=false,delayProfile=false,releaseProfile;
@@ -33,7 +33,7 @@ const fetch=async(url,init={})=>{
  throw Error('Unexpected '+p);
 };
 const module={exports:{}};vm.runInNewContext(bundle.outputFiles[0].text,{module,exports:module.exports,require:id=>id==='vscode'?vscode:require(id),fetch,console,Buffer,process,URL,AbortSignal,TextEncoder,structuredClone,Date,JSON,setTimeout:()=>1,clearTimeout:()=>{}});
-const {ActivityConnections,StartPage,AccountSession,ACCOUNT_SECRET_KEY}=module.exports;
+const {ActivityConnections,StartPage,AccountSession,ACCOUNT_SECRET_KEY,configureDistribution}=module.exports;
 try {
  const connections=new ActivityConnections(ctx,()=>service,()=>root,async()=>profile),scoped=connections.wrap();
  const classroom={...profile,activity_id:'a'.repeat(64),pass:undefined,activity_kind:'classroom'};
@@ -41,17 +41,20 @@ try {
  secrets.set(ACCOUNT_SECRET_KEY,JSON.stringify({service:SERVICE,accessToken:'account-secret',refreshToken:'refresh-secret',sessionId:'session-1',expiresAt:now+3600000}));
  const accounts=new AccountSession({service:SERVICE,site:SITE,secrets:scoped.secrets,label:'Test',fetch,now:()=>now,openBrowser:async()=>true,invalidated:async id=>{stops++;await connections.forgetAccount(id)}});
  connections.accountToken=b=>accounts.resolvePass(b);
- const chat={ensureProfile:async()=>connections.current?profile:null,profileFailure:()=>null,coachDisplayName:()=> 'Coach',coachNameIsChosen:()=>true,hasActiveStream:()=>recoveryBusy,setConnectionChanging:async()=>{},invalidateProfile(){},refreshConfig(){},openInEditor:async()=>{}};
- const page=new StartPage(scoped,chat,async(_p,commit)=>{await commit(root);return false},undefined,accounts);page.panel={webview:{postMessage:async msg=>states.push(msg)}};
+ const chat={learnerSurfaceClosed:()=>false,mobileConversationScope:()=>undefined,ensureProfile:async()=>connections.current?profile:null,profileFailure:()=>null,coachDisplayName:()=> 'Coach',coachNameIsChosen:()=>true,hasActiveStream:()=>recoveryBusy,setConnectionChanging:async()=>{},invalidateProfile(){},refreshConfig(){},openInEditor:async()=>{}};
+ const page=new StartPage(scoped,chat,async(_p,commit)=>{await commit(root);return false},undefined,accounts);page.panel={reveal(){},webview:{postMessage:async msg=>states.push(msg)}};
  await page.handle({type:'accountActivate',passId:ID});
  assert.equal(connections.current.ref,old,'preview preserves current classroom binding');
  assert.equal(page.candidate.accountPass.sessionId,'session-1');
  await page.handle({type:'beginCourse'});
  assert.equal(connections.current.accountPass.passId,ID);assert.equal(await scoped.secrets.get('hypeproofChat.workshopToken'),'pass-secret-0');
+ configureDistribution('mas');
+ assert.equal(await scoped.secrets.get('hypeproofChat.workshopToken'),undefined,'MAS activity adapter refuses cached pass token');
+ configureDistribution('direct');
  now+=3400000;
  assert.equal(await scoped.secrets.get('hypeproofChat.workshopToken'),'pass-secret-1','the same SecretStorage read used by handleSend/SDK renews the pass');
  assert.equal(rotations,1);
- page.panel={webview:{postMessage:async msg=>states.push(msg)}};
+ page.panel={reveal(){},webview:{postMessage:async msg=>states.push(msg)}};
  // 2026-11-13 (REQ-L12 ①–④ removed): a signed-in account cannot start a purchase from the start page.
  await page.handle({type:'purchaseOpen'});await page.handle({type:'purchaseStart',productId:'pass'});
  assert.equal(calls.filter(c=>c.p.startsWith('/v1/purchase')).length,0,'no catalogue read and no order');
@@ -68,6 +71,35 @@ try {
  const freeProfile={...profile,activity_id:'c'.repeat(64),profile_id:'studio-open-trial',pass:undefined};
  await connections.commit('free-secret',freeProfile,root);
  fs.writeFileSync(path.join(root,'learner.txt'),'my work');
+ // MAS login variants retain identity and the free activity without auto-activating the grant.
+ configureDistribution('mas');
+ const masBefore=calls.filter(c=>c.p.endsWith('/activate')).length, freeRef=connections.current.ref;
+ const start=accounts.start, reopen=accounts.reopenSignIn;
+ accounts.start=accounts.reopenSignIn=async()=>accounts.refreshView();
+ for (const enter of [
+   ()=>{page.useGrantAfterSignIn=true;return page.finishAccountSignIn()},
+   ()=>page.accountHandedOff(), ()=>page.reopenSignInFromCheckup(),
+   ()=>page.handle({type:'accountSignIn'}), ()=>page.handle({type:'accountActivate',passId:'super'}),
+   ()=>page.handle({type:'accountActivate',passId:ID}), ()=>page.enterGrantedAccountPass(),
+   ()=>page.openPersonalReflectionEntry(),
+ ]) {
+   await enter();
+   assert.equal(connections.current.ref,freeRef,'MAS leaves the current activity selected');
+   assert.equal(page.candidate,undefined);
+ }
+
+ assert.match(page.error,/App Store.*활성화/, 'reflection entry refuses activation with the actual distribution message');
+ page.reflectionEntry={activity:connections.current.id,workspace:connections.current.workspace,service:SERVICE,opening:false};
+ await page.finishAccountSignIn();
+ assert.match(page.error,/App Store.*활성화/,'a reflection login continuation cannot activate either');
+ assert.equal(page.reflectionEntry,undefined);
+ await assert.rejects(page.activateAccountPass(ID),e=>e.code==='distribution');
+ assert.equal(calls.filter(c=>c.p.endsWith('/activate')).length,masBefore);
+ assert.equal(accounts.view().status,'signedIn');
+ accounts.start=start;accounts.reopenSignIn=reopen;
+ configureDistribution('direct');
+ console.log('PASS MAS login, handoff, checkup, manual pass and shared host activation gates');
+
  page.useGrantAfterSignIn=true;
  await page.finishAccountSignIn();
  assert.equal(connections.current?.accountPass?.passId,'super','approval connects the granted pass directly');

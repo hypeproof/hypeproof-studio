@@ -1,12 +1,13 @@
 import { StoreClient } from "./skillStore";
 import * as vscode from "vscode";
-import { AccountError, accountProductionEnabled, ACCOUNTS_ENABLED_DEFAULT, type AccountSession, type AccountPassBinding } from "./accountSession";
+import { AccountError, accountProductionEnabled, ACCOUNT_DELETE_COPY, ACCOUNTS_ENABLED_DEFAULT, type AccountSession, type AccountPassBinding } from "./accountSession";
 import { ChatPanelProvider } from "./chatPanelProvider";
-import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, passTakesOver } from "./activityConnections";
+import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, folderLostMessage, folderMovedOnMessage, freeFolderCandidates, passTakesOver } from "./activityConnections";
 import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, validOffer } from "./trialCarryoverHelpers";
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
 import { mustStayLocal } from "./rehearsalRoute";
 import { sanitizeWorkshopToken, looksLikeIssuerTokenUnverified, reentryWorkspace } from "./chatPanelHelpers";
+import * as os from "node:os";
 import * as path from "node:path";
 import type { ResolvedProfile } from "./protocol";
 import type { StartRequest, StartState } from "./startPageProtocol";
@@ -14,8 +15,10 @@ import { PENDING_PURCHASE_KEY, PURCHASE_COPY, POLL_INTERVAL_MS, claimWithRecover
 import { isPurchaseReturnOrderId } from "./purchaseReturnHelpers";
 import type { ClassReposOutcome } from "./publish/publishHost";
 import { fetchTrialOffer, freeStartAdvertised, type TrialOffer } from "./trialOffer";
-import { AGE_KEY, FREE_CLAIM_REFUSALS, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
+import { AGE_KEY, FREE_CLAIM_REFUSALS, FREE_START_COPY, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, masClaimRefusal, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
 import type { FreeStartView } from "./startPageProtocol";
+import { emptyFolderIdentity } from "./folderConsent";
+import { rememberPickedFolder } from "./folderConsentHost";
 import { isFreeSeat } from "./seatVocabulary";
 import { mayBeAccountSeatRecord, reflectionProfileAccepted, reflectionRecordAccepted, seatOwnership } from "./reflectionSeat";
 import { randomUUID } from "node:crypto";
@@ -29,6 +32,9 @@ import { MemberApprovalController, parseApprovalPending } from './memberApproval
 import { AccountCardsController } from './accountCards';
 import { TeamProductLoop } from './teamProductLoop';
 import { isChildSeat, childRefusalNow } from "./childProfile";
+import { masDistribution, masStartMessageRefusal, MAS_REFUSAL } from "./distribution";
+import { aiConsentRequired } from "./aiConsent";
+import { reviewAiConsent } from "./aiConsentHost";
 
 /**
  * "GitHub에서 이어하기" for a code being confirmed (user requirement 2026-10-13): look at the
@@ -68,14 +74,21 @@ const DEFAULT_SITE_BASE = "https://hypeproof-ai.xyz";
 const isLegacyHistoryKey = (key: string): boolean =>
   key === 'hypeproofChat.history' || (key.startsWith('hypeproofChat.history:') && !/:[a-f0-9]{64}$/.test(key));
 
-/** `replacesFree` (CONV-PURCHASE-R-005): the free seat's binding id this paid pass replaces in place. */
-type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; accountPass?: AccountPassBinding; replacesFree?: string };
+/**
+ * `replacesFree` (CONV-PURCHASE-R-005): the free seat's binding id this paid pass replaces in place.
+ * `picked` (REQ-STUDIO-MAS-FREE-START): the empty folder just chosen in the open panel, for one entry.
+ */
+type Candidate = { token: string; profile: ResolvedProfile; proxyUrl: string; previousConnected: boolean; workspace?: string; /** Studio chose the folder (not the person, not the open activity). */ numbered?: true; accountPass?: AccountPassBinding; replacesFree?: string; picked?: string; /** Chosen from the saved activities. */ savedRef?: string };
 /** What a candidate's GitHub holds. Bound to one candidate: another code or a cancel retires it. */
 type GithubLook = { candidate: Candidate; classRoot: string; state: NonNullable<StartState["github"]>; login?: string; repos?: ClassRepo[] };
 type ReflectionEntry = { accountId?: string; sessionId?: string; activity?: string; workspace?: string; service: string; opening: boolean; waiting?: boolean; task?: string };
 
 /** App entry surface; authentication and cohort authority remain in Service. */
 export class StartPage {
+  /** What starts an activity or opens a folder; held while the folder of a left class seat is still open. */
+  private static readonly ENTRY = new Set(['connectCourse', 'selectActivity', 'beginCourse', 'openLocalFolder']);
+  /** #117 — set by extension.ts: the same action as the "강사 모드 열기" command. */
+  instructorModeOpener?: () => Promise<void>;
   private panel?: vscode.WebviewPanel;
   private busy = false;
   private choosingFolder = false;
@@ -215,7 +228,26 @@ export class StartPage {
     await this.finishAccountSignIn();
   }
 
+  /**
+   * The check-up's 「Google 로그인 다시 열기」 (studioDoctorHost reopen_signin). The start page shows the sign-in wait and,
+   * exactly as after 「Google로 시작하기」, enters the account's active grant once sign-in finishes: the activity
+   * connection forgotten with the refused session comes back with no code. Every guard of finishAccountSignIn applies.
+   */
+  async reopenSignInFromCheckup(): Promise<void> {
+    if (!this.accounts) return;
+    await this.show();
+    this.reflectionEntry = undefined; this.accountEntryRevision++; this.error = undefined;
+    this.useGrantAfterSignIn = true;
+    try {
+      await this.accounts.reopenSignIn();
+      if (this.accounts.view().status === "signedIn") await this.finishAccountSignIn();
+      else if (this.accounts.view().status === "signedOut" && !this.accounts.view().busy) this.useGrantAfterSignIn = false;
+    } catch (e) { this.useGrantAfterSignIn = false; this.error = e instanceof AccountError ? e.message : "계정을 확인하지 못했어요. 잠시 뒤 다시 시도해 주세요."; }
+    await this.refresh();
+  }
+
   async finishAccountSignIn(): Promise<void> {
+    if (masDistribution()) this.useGrantAfterSignIn = false;
     if (this.reflectionEntry) { await this.continuePersonalReflection(); return; }
     if (!this.useGrantAfterSignIn) return;
     this.useGrantAfterSignIn = false;
@@ -297,6 +329,7 @@ export class StartPage {
         return;
       }
       if (current && !current.free) throw new ActivityConnectionError('현재 활동은 그대로 유지했어요. 개인 활동을 선택한 뒤 나의 질문을 시작해 주세요.');
+      if (masDistribution()) throw new AccountError('distribution', MAS_REFUSAL.purchase);
       // Keep the existing account pass chooser. A normal pass may start its paid period on
       // activation, so only its explicit button selects it; the existing super grant is immediate.
       const chosen = passId ?? account.passes?.find(pass => pass.id === 'super' && pass.status === 'active' && pass.requests_remaining > 0)?.id;
@@ -334,7 +367,7 @@ export class StartPage {
   }
 
   private async enterGrantedAccountPass(): Promise<void> {
-    if (this.enteringAccountGrant) return;
+    if (masDistribution() || this.enteringAccountGrant) return;
     this.enteringAccountGrant = true;
     const freeSeat = this.freeSeatInWindow();
     const revision = this.accountEntryRevision;
@@ -350,6 +383,22 @@ export class StartPage {
       this.enteringAccountGrant = false;
       await this.refresh();
     }
+  }
+
+  /** REQ-STUDIO-MAS-ACCOUNT-DELETION — one native confirmation, then the Service erases the account. */
+  private async deleteAccount(): Promise<void> {
+    // The account on screen is the one the person confirms; accountSession refuses when another one is signed in by then.
+    const shown = this.accounts?.view();
+    if (!masDistribution() || !this.accounts || shown?.status !== "signedIn" || !shown.account) return;
+    if (this.chat.hasActiveStream()) { this.error = "진행 중인 작업을 마치거나 중지한 뒤 계정을 삭제해 주세요."; return; }
+    // The first button is the one Enter presses, so it is the harmless one.
+    const picked = await vscode.window.showWarningMessage(ACCOUNT_DELETE_COPY.title, { modal: true, detail: `${ACCOUNT_DELETE_COPY.who}${shown.account.display_name} (${shown.account.email})\n\n${ACCOUNT_DELETE_COPY.detail}` },
+      { title: ACCOUNT_DELETE_COPY.export }, { title: ACCOUNT_DELETE_COPY.confirm }, { title: ACCOUNT_DELETE_COPY.cancel, isCloseAffordance: true });
+    if (picked?.title === ACCOUNT_DELETE_COPY.export) { await this.accounts.openAccount(); return; }
+    if (picked?.title !== ACCOUNT_DELETE_COPY.confirm) return;
+    this.useGrantAfterSignIn = false;
+    await this.accounts.deleteAccount(shown.account.id);
+    this.candidate = undefined;
   }
 
   /** The look that belongs to the candidate on screen, if any. */
@@ -447,10 +496,12 @@ export class StartPage {
    * Returns whether a check was scheduled.
    */
   async purchaseReturned(orderId: string): Promise<boolean> {
+    if (masDistribution()) { this.stopPurchaseWait(); return false; }
     if (!isPurchaseReturnOrderId(orderId)) return false;
     const read = this.order ?? await this.savedOrder();
     // The order may have been set while SecretStorage was read (a fresh page's resumePurchase): keep
     // that object, so an in-flight check still recognises it and schedules the next one.
+    if (masDistribution()) return false;
     const held = this.order ?? read;
     // A claimed record waits for the buyer's own "다시 연결" (replacing a code rotates the credential).
     if (!held || held.id !== orderId || held.claimed || this.purchaseStage === "connecting") { await this.show(); return false; }
@@ -496,6 +547,19 @@ export class StartPage {
     } catch(error) { this.chat.focusDiagnostic('command_failed'); throw error; }
   }
 
+  /** REQ-STUDIO-COACH-WAY-BACK: the start page is a tab of this window. */
+  get isOpen(): boolean { return !!this.panel; }
+
+  /** REQ-STUDIO-COACH-WAY-BACK: the person asked for the conversation. Without a valid seat the start page says what to do. */
+  async openCoach(makeRoom: () => PromiseLike<unknown>): Promise<void> {
+    if (this.chat.focusEditor()) return;
+    const profile = await this.chat.ensureProfile();
+    // Asked right before the tab opens: the person may have moved a page while the profile was on its way.
+    if (!this.panel) await makeRoom();
+    await this.show();
+    if (profile) await this.openChat();
+  }
+
   async openChat(): Promise<void> {
     const entry = this.panel;
     if (!entry) return;
@@ -524,7 +588,12 @@ export class StartPage {
     panel.webview.html = this.chat.renderHtml(panel.webview, vscode.Uri.joinPath(this.context.extensionUri, "webview-ui", "dist"))
       .replace(/<html\b/, '<html data-surface="start"');
     panel.webview.onDidReceiveMessage((msg: StartRequest) => {
-      if (this.panel === panel && this.openingChat !== panel) void this.handle(msg);
+      if (this.panel !== panel || this.openingChat === panel) return;
+      // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build refuses a typed code, the store, a purchase, an update
+      // and GitHub from the page (null on direct: every message goes on as before).
+      const masRefused = masStartMessageRefusal(msg?.type);
+      if (masRefused) { void vscode.window.showInformationMessage(masRefused); return; }
+      void this.handle(msg);
     });
     // #747 — the naming step happens in the chat panel; this tab is retained
     // (retainContextWhenHidden), so re-read the identity whenever it comes back
@@ -601,6 +670,7 @@ export class StartPage {
     return {
       ...(age ? { age } : {}),
       ...(this.freeClaiming ? { claiming: true } : {}),
+      ...(masDistribution() && !this.heldFreeFolder() ? { pickFolder: true as const } : {}),
       ...(this.freeRefusal ? { refusal: this.freeRefusal } : {}),
       ...(offer.available === false ? { unavailable: offer.reason ?? "paused" } : {}),
       ...(tooOld ? { tooOld: true } : {}),
@@ -621,7 +691,29 @@ export class StartPage {
     const refill = freeSeatRefill(running ? { seat: running.pass ? undefined : running.trial } : { failure: this.chat.profileFailure() });
     if (refill?.state !== "due" || this.refillsClaimed.has(refill.refillsAt) || this.chat.hasActiveStream()) return;
     this.refillsClaimed.add(refill.refillsAt);
-    void this.freeStartClaim();
+    void this.freeStartClaim(true);
+  }
+  /** The folder this window's free seat already works in. */
+  private heldFreeFolder(): string | undefined {
+    const connections = activityConnections(this.context);
+    return connections?.matchesService && connections.current?.free ? connections.current.workspace : undefined;
+  }
+  /**
+   * REQ-STUDIO-MAS-FREE-START — where a free seat works in the Mac App Store build. Under App Sandbox
+   * the served `~/HypeProofTrial` is a hidden folder inside the app's container, so the person picks
+   * the folder in the open panel, which also gives the app access to it. The folder this seat already
+   * works in is used again without asking. Undefined: nothing picked, so nothing is claimed.
+   * `picked` is set only for an empty folder chosen in the panel now, never for a folder in use.
+   */
+  private async masFreeFolder(ask: boolean): Promise<{ folder: string; picked?: string } | undefined> {
+    const held = this.heldFreeFolder();
+    if (held || !ask) return held ? { folder: held } : undefined;
+    const open = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    // os.homedir() is the container here; the user record still names the real home.
+    const start = open ?? path.join(os.userInfo().homedir, "Documents");
+    const chosen = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, defaultUri: vscode.Uri.file(start), openLabel: FREE_START_COPY.pickFolderLabel });
+    const folder = chosen?.[0]?.fsPath;
+    return folder ? { folder, picked: emptyFolderIdentity(folder) } : undefined;
   }
   /**
    * The per-install id (UUID v4), created at the first claim. SecretStorage first; if it cannot be
@@ -647,7 +739,8 @@ export class StartPage {
     try { await claimFreeStart({ proxyUrl: this.settings().proxyUrl, installId: await this.installId(), appVersion: this.appVersion(), ageOk: false }); }
     catch { /* counted or not, the block stands */ }
   }
-  private async freeStartClaim(): Promise<void> {
+  /** `auto` — the daily refill, not a press: it never opens a panel. */
+  private async freeStartClaim(auto = false): Promise<void> {
     if (!this.freeStartOn() || this.busy || this.freeClaiming || this.ageAnswer() !== "14+") return;
     if (this.chat.hasActiveStream()) { this.error = "진행 중인 작업을 마치거나 중지한 후 활동을 변경하세요."; await this.refresh(); return; }
     if (belowFloor(this.appVersion(), this.trialOffer?.minAppVersion)) {
@@ -656,18 +749,22 @@ export class StartPage {
     this.freeClaiming = true; this.freeRefusal = undefined; this.error = undefined;
     await this.refresh();
     try {
+      const mas = masDistribution();
+      const own = mas ? await this.masFreeFolder(!auto) : undefined;
+      if (mas && !own) return;
       const proxyUrl = this.settings().proxyUrl;
       const installId = await this.installId();
       const claim = (): Promise<FreeClaimResult> => claimFreeStart({ proxyUrl, installId, appVersion: this.appVersion(), ageOk: true });
       let result = await claim();
       // A request in flight holds the seat's lease: one automatic retry, then the busy sentence.
       if (!result.ok && result.code === "claim_busy") { await new Promise(r => setTimeout(r, 3000)); result = await claim(); }
-      if (!result.ok) { this.freeRefusal = { code: result.code, message: result.message, ...(result.resumesAt ? { resumesAt: result.resumesAt } : {}) }; return; }
+      if (!result.ok) { this.freeRefusal = { code: result.code, message: mas ? masClaimRefusal(result.code, result.message) : result.message, ...(result.resumesAt ? { resumesAt: result.resumesAt } : {}) }; return; }
       this.chat.noteFreeClaim?.(result.code, result.outcome);
       // From here the issued token takes the ordinary entry path, without a preview or a folder choice:
       // the served profile names the workspace (~/HypeProofTrial), created if missing.
       await this.handle({ type: "connectCourse", token: result.code });
       if (this.candidate?.token !== result.code || this.error) return;
+      if (own) { this.candidate.workspace = own.folder; this.candidate.picked = own.picked; await this.handle({ type: "beginCourse" }); return; }
       // REQ-STUDIO-FREE-START (Jay 2026-10-20: "자동으로 돼야지") — a free start never stops on a
       // folder and never asks. The home is reused when the machine owner's earlier trial or free use
       // holds it; when a class or a pass holds it, the next numbered folder (~/HypeProofTrial-2, …)
@@ -714,10 +811,12 @@ export class StartPage {
   }
   /** A paid order must survive a closed tab or a restart: pick the wait back up where it stopped. */
   private async resumePurchase(): Promise<void> {
+    // Preserve saved purchases for direct builds; MAS never resumes or deletes them.
+    if (masDistribution()) { this.stopPurchaseWait(); return; }
     // The tab was closed and opened again: the order is still held, but its timer died with the panel.
     if (this.order) { if (this.purchaseStage === "waiting") this.schedulePurchasePoll(0); return; }
     const saved = await this.savedOrder();
-    if (!saved) return;
+    if (masDistribution() || !saved) return;
     this.order = saved;
     // A claimed record means a code was issued and the activity was never entered. Replacing that code
     // rotates the credential, so it happens only when the buyer asks, never by itself.
@@ -728,7 +827,7 @@ export class StartPage {
   }
   private schedulePurchasePoll(delay = POLL_INTERVAL_MS): void {
     this.stopPurchaseWait();
-    if (!this.panel || !this.order) return;
+    if (masDistribution() || !this.panel || !this.order) return;
     this.purchaseTimer = setTimeout(() => { void this.purchaseTick(); }, delay);
   }
   private async endPurchase(message: string): Promise<void> {
@@ -738,12 +837,13 @@ export class StartPage {
     await this.refresh();
   }
   private async purchaseTick(): Promise<void> {
+    if (masDistribution()) { this.stopPurchaseWait(); return; }
     const order = this.order;
     if (!order || !this.panel) return;
     this.purchaseTickRunning = true;
     let state: Awaited<ReturnType<typeof pollOrder>>;
     try { state = await pollOrder(order); } finally { this.purchaseTickRunning = false; }
-    if (this.order !== order) return;
+    if (masDistribution() || this.order !== order) return;
     const next = waitDecision(state, order, Date.now());
     if (next === "wait") {
       const message = state === "confirming" ? PURCHASE_COPY.confirming : PURCHASE_COPY.waiting;
@@ -756,10 +856,12 @@ export class StartPage {
   }
   private async claimPurchase(order: PendingOrder): Promise<void> {
     this.stopPurchaseWait();
+    if (masDistribution()) return;
     // CONV-PURCHASE-R-005 — read before the claim: the free seat this window runs, if any.
     const freeSeat = this.freeSeatInWindow();
     this.purchaseStage = "connecting"; this.purchaseMessage = PURCHASE_COPY.connecting;
     await this.refresh();
+    if (masDistribution()) return;
     if (order.accountOwned) {
       let activated = false;
       try {
@@ -773,7 +875,7 @@ export class StartPage {
       await this.refresh(); return;
     }
     const claim = await claimWithRecovery(order);
-    if (this.order !== order) return;
+    if (masDistribution() || this.order !== order) return;
     if (!claim.ok) {
       // The payment is confirmed and the order is kept, so "다시 연결" can try again without paying twice.
       this.purchaseStage = "stopped"; this.purchaseMessage = PURCHASE_COPY.claimFailed;
@@ -821,6 +923,7 @@ export class StartPage {
   }
   /** REQ-L12 ⑤ — the recovery intents for a legacy order. There is no way to start a new order here. */
   private async handlePurchase(msg: StartRequest): Promise<void> {
+    if (masDistribution() && msg.type !== "purchaseCancel" && msg.type !== "purchaseHide") { this.stopPurchaseWait(); return; }
     // GRD-10 — a child seat never continues a legacy purchase (reopen, retry). Cancel and hide still work; a saved order is kept.
     const childRefusal = msg.type === "purchaseCancel" || msg.type === "purchaseHide" ? null : childRefusalNow("purchase");
     if (childRefusal) {
@@ -843,8 +946,7 @@ export class StartPage {
       await this.refresh(); return;
     }
     if (msg.type === "purchaseReopen") {
-      // An order an older build started may still be unpaid: the person can reopen its own checkout page.
-      if (this.order) await vscode.env.openExternal(vscode.Uri.parse(this.order.checkoutUrl));
+      // No payment window opens any more, not even for an order an older build started; the saved order stays.
       return;
     }
     if (msg.type === "purchaseRetry") {
@@ -876,11 +978,13 @@ export class StartPage {
   }
 
   private async activateAccountPass(passId: string, stillWanted?: () => boolean): Promise<void> {
+    if (masDistribution()) throw new AccountError("distribution", MAS_REFUSAL.purchase);
     if (!this.accounts) throw new Error('account disabled');
     const settings = this.settings();
     if (!this.accounts.matches(settings.proxyUrl, settings.siteBase)) throw new AccountError('settings_changed', '서버 설정이 바뀌었어요. Studio를 다시 열고 로그인해 주세요.');
     if (this.chat.hasActiveStream()) throw new AccountError('active_stream', '진행 중인 작업을 마치거나 중지한 후 이용권을 선택해 주세요.');
     const activated = await this.accounts.activate(passId);
+    if (masDistribution()) throw new AccountError("distribution", MAS_REFUSAL.purchase);
     if (stillWanted && !stillWanted()) throw new AccountError("entry_changed", "다른 활동을 선택했어요. 필요할 때 무제한으로 시작하기를 눌러 주세요.");
     await this.handle({type:"connectCourse",token:activated.token}, stillWanted);
     if (stillWanted && !stillWanted()) throw new AccountError("entry_changed", "활동 연결을 취소했어요. 선택한 활동을 계속 사용하세요.");
@@ -900,11 +1004,14 @@ export class StartPage {
     const freeStart = this.freeStartView(running);
     // GRD-10 — a child seat has no pass purchase and no skill store entry (no change with the guardian switch off).
     const childSeat = isChildSeat(p);
+    // REQ-STUDIO-MAS-DISTRIBUTION — a Mac App Store build shows no purchase, store, GitHub, update or code entry.
+    const mas = masDistribution();
     const state: StartState = {
       automationsEnabled: !this.candidate && p?.automations?.enabled === true,
       legacyConnection:await activityConnections(this.context)?.hasLegacyConnection(),
       legacyHistory,
       activities,
+      ...(!this.candidate && await activityConnections(this.context)?.leftFolderOpen() ? { leaving: true as const } : {}),
       checking: this.busy,
       personalReflectionPending: !!this.reflectionEntry,
       started: !this.candidate && this.started && !!p,
@@ -917,15 +1024,17 @@ export class StartPage {
       workspace: vscode.workspace.workspaceFolders?.[0]?.name,
       ...(this.chat.inboxSource ? { inbox: await this.chat.inboxSource.inboxView() } : {}),
       ...(childSeat ? {} : { purchase: this.purchaseView() }),
-      ...(this.storeOn && !childSeat ? { skillStore: true } : {}),
+      ...(this.storeOn && !childSeat && !mas ? { skillStore: true } : {}),
+      ...(mas ? { codeEntry: false as const, accountActivation: false as const } : {}),
+      ...(mas ? { aiConsent: aiConsentRequired() ? "needed" as const : "agreed" as const } : {}),
       ...(this.accounts ? {account:this.accounts.view()} : {}),
       ...(this.memberApprovals ? {memberApprovals:this.memberApprovals.view()} : {}),
       ...(this.trialOffer ? { trialOffer: this.trialOffer } : {}),
       ...(freeStart ? { freeStart } : {}),
-      ...(this.look() ? { github: this.look()!.state } : {}),
+      ...(this.look() && !mas ? { github: this.look()!.state } : {}),
       ...(this.joinLink ? { joinLink: { ...this.joinLink } } : {}),
       settings: await this.settingsView(p),
-      ...(this.updateView() ? { update: this.updateView() } : {}),
+      ...(this.updateView() && !mas ? { update: this.updateView() } : {}),
       ...(p ? { coachName: this.chat.coachDisplayName(p), profile: { kind: p.activity_kind, ...(p.pass ? { pass: p.pass } : {}), ...(p.trial && !p.pass ? { trial: p.trial } : {}), ...(isFreeSeat(p) ? { free: true } : {}), id: p.profile_id, name: p.lesson?.content.title ?? p.display_name,
         // #747 — the row is labelled "AI 이름", so it shows the name the rest of
         // the card uses. A student-named cohort that has not been named yet
@@ -939,6 +1048,7 @@ export class StartPage {
     if (this.questionCards) state.questionCard = this.questionCards.view();
     if (this.teamProduct) state.teamProduct = this.teamProduct.view();
     if (this.accounts) state.account = this.accounts.view();
+    if (mas) delete state.purchase;
     await this.panel?.webview.postMessage({ type: "startState", state });
     if (this.panel) this.maybeRefill(running);
   }
@@ -980,6 +1090,7 @@ export class StartPage {
     if (msg.type === 'questionCardRefresh') { await this.questionCards?.refresh(); return; }
     if (msg.type === 'questionCardAct') { await this.questionCards?.act(msg.binding,msg.key,msg.action,msg.answer); return; }
     if (msg.type === 'openPersonalReflection') { await this.openPersonalReflectionEntry(); return; }
+    if (msg.type === 'openInstructorMode') { await this.instructorModeOpener?.(); await this.refresh(); return; }
     if (msg.type === 'accountActivate' && this.reflectionEntry) { await this.continuePersonalReflection(msg.passId); return; }
     if (!continuation && !['startReady', 'accountRefresh', 'accountReopen', 'accountCopyLink'].includes(msg.type)) this.reflectionEntry = undefined;
     if (msg.type === 'cancelPersonalReflection') { if (this.accounts?.view().status === 'waiting' || this.accounts?.view().busy) this.accounts.cancel(); await this.refresh(); return; }
@@ -987,6 +1098,7 @@ export class StartPage {
     if(msg.type==='memberApprovalDecision') { await this.memberApprovals?.decide(msg.id,msg.requestDigest,msg.choice); return; }
     if (!continuation && !["startReady", "accountRefresh", "accountReopen", "accountCopyLink"].includes(msg.type)) this.accountEntryRevision++;
     if (!["startReady", "accountSignIn", "accountReopen", "accountCopyLink", "accountRefresh"].includes(msg.type)) this.useGrantAfterSignIn = false;
+    if (msg.type === "aiConsentReview") { if (masDistribution()) { await reviewAiConsent(); await this.refresh(); } return; }
     if (msg.type.startsWith("account")) {
       if (!this.accounts) {
         if (msg.type !== "accountSignIn") return;
@@ -1039,6 +1151,7 @@ export class StartPage {
         else if (msg.type === "accountRefresh") await this.accounts.refreshView();
         else if (msg.type === "accountManage") await this.accounts.openAccount();
         else if (msg.type === "accountSignOut") { this.useGrantAfterSignIn = false; this.candidate = undefined; await this.accounts.signOut(); }
+        else if (msg.type === "accountDelete") await this.deleteAccount();
         else if (msg.type === "accountActivate") {
           if (msg.passId === "super") await this.enterGrantedAccountPass();
           else await this.activateAccountPass(msg.passId);
@@ -1121,6 +1234,13 @@ export class StartPage {
       if (msg.type === "connectCourse") this.refuseCode(turnRunning); else this.error = turnRunning;
       await this.refresh(); return;
     }
+    // REQ-STUDIO-CLASS-SHARED-COMPUTER — `busy` spans the look, so a second press cannot slip in beside it.
+    if (StartPage.ENTRY.has(msg.type) && connections) {
+      this.busy = true;
+      let held: boolean;
+      try { held = await connections.leftFolderOpen(); } finally { this.busy = false; }
+      if (held) { this.candidate = undefined; this.error = undefined; await this.refresh(); return; }
+    }
     if (msg.type === "openLocalFolder") {
       if (this.choosingFolder) return;
       this.choosingFolder = true;
@@ -1160,7 +1280,7 @@ export class StartPage {
         if (!record) throw new ActivityConnectionError('저장된 활동을 찾지 못했습니다.');
         const result = await fetchProfileResult({proxyUrl:record.service,token:record.token});
         if (!result.ok) {this.error=result.failure.friendly; return;}
-        this.candidate = {token:record.token,proxyUrl:record.service,profile:result.profile,workspace:record.workspace,previousConnected:!!connections?.current,...(record.accountPass?{accountPass:record.accountPass}:{})};
+        this.candidate = {token:record.token,proxyUrl:record.service,profile:result.profile,workspace:record.workspace,savedRef:record.ref,previousConnected:!!connections?.current,...(record.accountPass?{accountPass:record.accountPass}:{})};
         this.error = undefined;
       } catch (error) { this.error = entryError(error); }
       finally { this.busy=false; await this.refresh(); }
@@ -1168,7 +1288,7 @@ export class StartPage {
     }
     if (msg.type === 'chooseActivityFolder' && this.candidate) {
       const choice = await vscode.window.showOpenDialog({canSelectFiles:false,canSelectFolders:true,canSelectMany:false,openLabel:'이 활동의 작업 폴더 선택'});
-      if (choice?.[0]) this.candidate.workspace=choice[0].fsPath;
+      if (choice?.[0]) { this.candidate.workspace=choice[0].fsPath; this.candidate.numbered=undefined; this.error=undefined; }
       await this.refresh(); return;
     }
     if (msg.type === "cancelCandidate") {
@@ -1178,10 +1298,19 @@ export class StartPage {
       this.busy = true;
       try {
         await this.chat.setConnectionChanging(true);
+        const left = connections?.current;
+        const classSeat = left ? left.kind === 'classroom' && !left.pass : await connections?.leftFolderOpen();
         await this.context.secrets.delete(TOKEN_KEY);
         this.candidate = undefined; this.chat.invalidateProfile(); this.error = undefined; this.started = false;
         this.chat.refreshConfig();
-      } catch (error) { this.error=entryError(error); } finally {
+        // REQ-STUDIO-CLASS-SHARED-COMPUTER — the files and open tabs of the learner who left are not the next one's to see,
+        // and "recently opened" does not lead back to them. Nothing is deleted. When one of the two steps fails, or closing is
+        // cancelled for unsaved work, the folder is still open: the card says so and offers the same button (`leaving`).
+        if (classSeat) {
+          for (const folder of vscode.workspace.workspaceFolders ?? []) await vscode.commands.executeCommand('vscode.removeFromRecentlyOpened', folder.uri);
+          if (vscode.workspace.workspaceFolders?.length) await vscode.commands.executeCommand('workbench.action.closeFolder');
+        }
+      } catch (error) { this.error = await connections?.leftFolderOpen() ? undefined : entryError(error); } finally {
         this.busy = false; await this.chat.setConnectionChanging(false); await this.refresh();
       }
       return;
@@ -1192,6 +1321,15 @@ export class StartPage {
       let previous: string | undefined;
       let committed = false;
       let rollback: (() => Promise<void>) | undefined;
+      let forgetPicked: (() => Promise<void>) | undefined;
+      let leftElsewhere = false;
+      const refuseIfLeft = async () => {
+        if (!candidate?.savedRef) return;
+        try { await connections?.refuseIfLeft(candidate.savedRef); } catch (error) { leftElsewhere = true; throw error; }
+      };
+      // A pick counts for this one entry: a retry, or another folder chosen after a failure, asks.
+      const picked = candidate?.picked;
+      if (candidate) candidate.picked = undefined;
       this.busy = true; this.error = undefined;
       let profile: ResolvedProfile | null = null;
       try {
@@ -1205,6 +1343,7 @@ export class StartPage {
         }
         await this.chat.setConnectionChanging(true);
         await this.refresh();
+        await refuseIfLeft();
         // A connected card is not proof that the session is still live.
         if (candidate) {
           const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
@@ -1238,6 +1377,7 @@ export class StartPage {
             if (!root) throw new Error('작업 폴더를 선택해 주세요.');
             // REQ-L12 ⑫ — read who held this folder before the pass takes it over (carry-over offer).
             const previousHolder = carryoverAdvertised(profile) ? await connections.forWorkspace(root).catch(() => undefined) : undefined;
+            await refuseIfLeft();
             rollback = await connections.commit(candidate.token,profile!,root,candidate.accountPass,candidate.replacesFree ? { replacesFree: candidate.replacesFree } : undefined);
             if (reflection && this.reflectionEntry === reflection) { reflection.activity = connections.current?.id; reflection.workspace = connections.current?.workspace; }
             await this.recordCarryoverOffer(profile!, root, previousHolder, !!candidate.replacesFree && previousHolder?.id === candidate.replacesFree);
@@ -1251,9 +1391,15 @@ export class StartPage {
           // REQ-L12 ⑦ — the purchased activity is entered and verified; the order record has done its job.
           // Retired only now: a check above that fails rolls the entry back and must leave 다시 연결 possible.
           if (this.purchaseToken === candidate.token) { this.purchaseToken = undefined; await this.context.secrets.delete(PENDING_PURCHASE_KEY); }
+          // REQ-STUDIO-MAS-FREE-START — last, when the entry holds. A refused save does not stop the start: it only asks.
+          if (picked && connections?.current) forgetPicked = await rememberPickedFolder(this.context, connections.current.id, connections.current.workspace, picked);
           this.candidate = undefined;
         };
         const selectedWorkspace = candidate?.workspace ?? (connections?.matchesService && connections.current?.serverId === profile.activity_id ? connections.current?.workspace : undefined);
+        // REQ-STUDIO-MAS-FREE-START — never the served `~/` folder, which is inside the app's container.
+        if (masDistribution() && !selectedWorkspace) throw new ActivityConnectionError('작업 폴더를 선택해 주세요.');
+        const enters = selectedWorkspace ?? freeFolderCandidates(profile)[0];
+        if (enters && connections?.folderLost(profile, enters)) throw new ActivityConnectionError(folderLostMessage(enters));
         if (reflection) await this.assertReflectionEntry(reflection);
         if (await this.begin(profile, commit, selectedWorkspace, reflection?.accountId && reflection.sessionId ? { accountId: reflection.accountId, sessionId: reflection.sessionId } : undefined, reflection ? () => this.assertReflectionEntry(reflection) : undefined)) {
           // The validated activity-resume marker now owns this one explicit navigation.
@@ -1282,13 +1428,19 @@ export class StartPage {
             else if (previous) await this.context.secrets.store(TOKEN_KEY, previous);
             else await this.context.secrets.delete(TOKEN_KEY);
           } catch { restoreFailed = true; }
+          await forgetPicked?.();
           this.chat.invalidateProfile();
         }
-        this.candidate = !restoreFailed && this.panel ? candidate : undefined;
+        this.candidate = !restoreFailed && !leftElsewhere && this.panel ? candidate : undefined;
         this.started = !restoreFailed && wasStarted;
         this.error = restoreFailed
           ? '활동 연결 복구를 완료하지 못했습니다. 파일은 삭제하지 않았습니다. 앱을 다시 열어 현재 활동을 확인해 주세요.'
           : entryError(error);
+        // REQ-STUDIO-CLASS-SHARED-COMPUTER — two windows showed the same number: the card names the next folder.
+        if (this.candidate?.numbered && profile && (error as { folderInUse?: unknown } | null)?.folderInUse === true) {
+          const next = await connections?.classWorkspace(profile).catch(() => undefined);
+          if (next && next !== this.candidate.workspace) { this.candidate.workspace = next; this.error = folderMovedOnMessage(next); }
+        }
       } finally {
         if (reflection && this.reflectionEntry === reflection) this.reflectionEntry = undefined;
         this.busy = false; await this.chat.setConnectionChanging(false);
@@ -1318,7 +1470,7 @@ export class StartPage {
       await this.refresh();
       const proxyUrl = vscode.workspace.getConfiguration("hypeproofChat").get<string>("proxyUrl", "https://api.hypeproof-ai.xyz/v1");
       const result = await fetchProfileResult({ proxyUrl, token });
-      if (!result.ok) { this.refuseCode(result.failure.friendly); return; }
+      if (!result.ok) { this.refuseCode(result.failure.atCode ?? result.failure.friendly); return; }
       const p = result.profile;
       if (!p?.profile_id || !p.display_name || !p.ux?.coach || !p.welcome) {
         this.refuseCode("수업 정보 응답을 읽지 못했습니다. 잠시 후 다시 연결하세요."); return;
@@ -1326,9 +1478,12 @@ export class StartPage {
       if (!entryPanel || this.panel!==entryPanel) return;
       // Preview only. Existing runtime and credential stay bound until workspace preparation succeeds.
       const running = await this.chat.ensureProfile(), connections = activityConnections(this.context);
-      const workspace = reentryWorkspace({ candidateActivity: p.activity_id, record: connections?.current ?? null, recordServiceMatches: !!connections?.matchesService, openFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, runningActivity: running?.activity_id });
+      const open = reentryWorkspace({ candidateActivity: p.activity_id, record: connections?.current ?? null, recordServiceMatches: !!connections?.matchesService, openFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath, runningActivity: running?.activity_id });
+      // REQ-STUDIO-CLASS-SHARED-COMPUTER — another learner's activity holds the class folder: the next numbered one.
+      const workspace = open ?? await connections?.classWorkspace(p).catch(() => undefined);
+      if (this.panel !== entryPanel) return;
       if (continuation && !continuation()) return;
-      this.candidate = { token, profile: p, proxyUrl, previousConnected: !!running, ...(workspace ? { workspace } : {}) };
+      this.candidate = { token, profile: p, proxyUrl, previousConnected: !!running, ...(workspace ? { workspace } : {}), ...(open ? {} : { numbered: true as const }) };
       this.joinLink = undefined; // the code is confirmed; the preview card takes over
       // GitHub first (user requirement 2026-10-13): the served profile names the class folder.
       const classRoot = this.githubSource?.allowed(p) ? this.githubSource.classRoot(p) : null;

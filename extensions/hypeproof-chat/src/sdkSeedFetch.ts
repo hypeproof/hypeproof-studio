@@ -23,6 +23,7 @@ import {
   type SdkSeedEntry,
 } from "./sdkSeedHelpers.ts";
 import { sdkBinaryMarkerPath } from "./sdkCoachHelpers.ts";
+import { masDistribution } from "./distribution.ts";
 
 export type SdkSeedFetchResult =
   | { ok: true; path: string; size: number }
@@ -118,6 +119,8 @@ async function extractEntry(tarball: string, entryName: string, dest: string): P
  * reason the host logs and turns into one Korean message.
  */
 export async function fetchSdkSeed(args: SdkSeedFetchArgs): Promise<SdkSeedFetchResult> {
+  // REQ-STUDIO-MAS-DISTRIBUTION — nothing is downloaded or installed in a Mac App Store build.
+  if (masDistribution()) return { ok: false, stage: "manifest", reason: "Mac App Store build: no SDK seed" };
   const urls = sdkSeedUrls({ baseUrl: args.baseUrl, appVersion: args.appVersion, platformKey: args.platformKey, version: args.version });
   if (!urls) return { ok: false, stage: "manifest", reason: `no release tag for App version ${args.appVersion}` };
   const signal = signalFor(args);

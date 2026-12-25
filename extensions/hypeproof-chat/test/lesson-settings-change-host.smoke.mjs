@@ -236,7 +236,7 @@ assert.ok(!((await openWindow().publish()).lessonSettingsChanges ?? []).some(l =
   const listener = ext.match(/onDidChangeConfiguration\(event => \{([\s\S]*?)\n  \}\)\);/)[1];
   const refreshesFor = (changed) => {
     let n = 0;
-    vm.runInNewContext(listener, { event: { affectsConfiguration: name => name === changed }, provider: { refreshConfig: () => { n++; } }, vscode: { workspace: { getConfiguration: () => ({ get: () => undefined }) } }, applyInstructorRuntimeSetting: async () => {} });
+    vm.runInNewContext(listener, { event: { affectsConfiguration: name => name === changed }, provider: { refreshConfig: () => { n++; } }, vscode: { workspace: { getConfiguration: () => ({ get: () => undefined }) } } });
     return n;
   };
   assert.equal(refreshesFor('hypeproofChat.coachRuntime'), 1, 'a runtime setting change posts the config at once');

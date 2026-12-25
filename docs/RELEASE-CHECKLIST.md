@@ -70,7 +70,7 @@ A failed check opens a `release-blocker` issue and posts to #alerts.
 1. Open the Actions tab of `hypeproof/hypeproof-studio`.
 2. Select the `release-cut` workflow.
 3. Click **Run workflow**. Set `mode` to `create`.
-4. Check scoped credentials before the cut. S3 requires `HPS_ACCEPTANCE_ISSUER` (missing as of 2026-10-16); S4 requires `HPS_CANARY_ISSUER`. Provision missing credentials and rerun. Only an explicitly approved exception may set `accept_not_run`. The release PR then shows
+4. Check scoped credentials before the cut. S3 requires `HPS_ACCEPTANCE_ISSUER` (missing as of 2026-10-16); S4 requires `HPS_CANARY_ISSUER`. Both are issuer tokens that live 60 days unless minted with another `--days`; `release-credential-expiry.yml` reads their expiry dates every morning and, from 7 days before, comments on one renewal issue and posts to #alerts each day until they are renewed. Provision missing credentials and rerun. Only an explicitly approved exception may set `accept_not_run`. The release PR then shows
    the `NOT_RUN` checks.
 5. Wait for the run to finish. Read the job summary.
 
@@ -121,6 +121,31 @@ Do these steps on the rc build.
 
 - [ ] If you found a problem that blocks the release: do not approve. Open an issue. Merge
       a fix. Run the release cut again. It creates the next rc and updates the release PR.
+
+### Chalk instructor checks (rc build with a Chalk pin that ships)
+
+Do these steps when `config/chalk-release.json` has `"ship": true` at the release commit. They
+need the rc App screen and two instructor turns, so no smoke script runs them. The two turns
+use the instructor's own Claude subscription. They use no company model cost.
+
+- [ ] Set `hypeproofChat.instructorSubscription` to `true`. Run "HypeProof: 강사 모드 열기".
+      Make sure that the panel band shows "연결: 내 Claude 구독".
+- [ ] Pick a model from the list (`opus`) and send one turn. Make sure that no notice line
+      appears and that the band shows `opus` after the turn (the band shows the model that
+      ran the turn). The model field is a list. There is no field to type a model id.
+- [ ] Check a model outside the list. Set `hypeproofChat.instructorSubscription` to `false`, so
+      that the band shows "연결: 서버". Type `haiku` in the "model-id 직접 입력 후 Enter" field
+      and press Enter. Do not reload the window, because a reload clears the picked model.
+      Set the setting back to `true` and run "HypeProof: 강사 모드 열기" again. Send one turn. Make sure that one notice line says
+      "선택한 모델(haiku)을 쓸 수 없어 기본 모델(sonnet)로 답했습니다. 패널 위 모델 목록에서 모델을 고르세요."
+      and that the band shows `sonnet` after the turn. The default model is set in
+      `extensions/hypeproof-chat/src/localRuntime/releaseInstructorRuntime.ts`. If the band
+      still shows "서버", stop. Mark the item `could not check — <reason>`.
+- [ ] Record the cost: two turns on the instructor subscription, no company model cost. Mark
+      each item as in this section: `checked`, `could not check — <reason>`, or
+      `problem → #<issue>`.
+- [ ] When you are done, set `hypeproofChat.instructorSubscription` back to its value before
+      the check.
 
 ## 5. Approval and publication
 
