@@ -1,7 +1,8 @@
 name: release-mac-rerun
 # Every four hours: when the commit the next release cut would take is red only because GitHub had no Mac for a job,
 # start those runs again (scripts/release/mac-rerun.mjs says exactly when). A test that ran and failed is never rerun.
-# Before a rerun the attempt's artifacts are saved here for 14 days, because GitHub deletes them (Harness docs/CI-RERUN.md).
+# The nightly job does the same for the newest iOS nightly, which S5 also wants green (scripts/release/nightly-rerun.mjs).
+# Before a rerun of a main run the attempt's artifacts are saved here for 14 days, because GitHub deletes them (Harness docs/CI-RERUN.md).
 # Stop it: gh variable set RELEASE_MAC_RERUN --body off --repo hypeproof/hypeproof-studio
 on:
   schedule:
@@ -13,6 +14,27 @@ concurrency:
   group: release-mac-rerun
   cancel-in-progress: false
 jobs:
+  # On its own: it needs no candidate, and a fault of one never stops the other. "Re-run failed jobs" keeps the finished
+  # shards and their artifacts, so nothing has to be saved first.
+  nightly:
+    name: Start the nightly's missing Mac jobs again
+    if: github.ref == 'refs/heads/main' && vars.RELEASE_MAC_RERUN != 'off'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Start the failed jobs again when only Macs were missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/nightly-rerun.mjs rerun
   plan:
     if: github.ref == 'refs/heads/main' && vars.RELEASE_MAC_RERUN != 'off'
     runs-on: ubuntu-24.04

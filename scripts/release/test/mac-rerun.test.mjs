@@ -85,6 +85,6 @@ test('the names used here are the names in the workflows', () => {
     assert.match(block.split(/\n {2}\S/)[0], /runs-on: ubuntu/, name);
   }
   const flow = fs.readFileSync(new URL('../../../.github/workflows/release-mac-rerun.yml', import.meta.url), 'utf8');
-  assert.equal(flow.match(/actions: write/g).length, 1, 'only the rerun job may write');
+  assert.equal(flow.match(/actions: write/g).length, 2, 'only the rerun job and the nightly job may write');
   assert.ok(flow.indexOf('upload-artifact') < flow.indexOf('mac-rerun.mjs rerun'), 'artifacts are saved before the rerun');
 });

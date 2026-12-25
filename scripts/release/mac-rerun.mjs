@@ -6,8 +6,8 @@
 // cut then waited for a person to press "Re-run all jobs". This presses it. S5 is not changed: the rerun has to pass.
 //
 // It asks S5's own question with S5's own functions (settle-candidate.mjs, s5-candidate-ci.mjs), so it looks only at the
-// commit the cut would take. The iOS nightly is not its business: S5 is given a green nightly here, and the nightly's own
-// workflow deals with a night without a Mac.
+// commit the cut would take. The iOS nightly is not its business: S5 is given a green nightly here, and nightly-rerun.mjs
+// deals with a night without a Mac.
 //
 // A run is rerun only when all of this holds; otherwise it stays red for the people and agents who read red runs:
 //   - it is a push run on main of a workflow in WORKFLOWS_WITH_MACS;
