@@ -544,6 +544,12 @@ function userPromptBefore(messages: ChatMessage[], assistantId: string): ChatMes
   return null;
 }
 
+/** With the guidance open a class chat is taller than the window, and its composer covers the end of the conversation: go to the panel's end. */
+function uncoverConversation(messages: HTMLElement) {
+  const panel = messages.closest(".hps-shell[data-class-chat]");
+  if (panel) panel.scrollTop = panel.scrollHeight;
+}
+
 export function ChatPanel(props: Props) {
   const accuracyOffer = useAccuracyEducation(props.config, props.instructor === true);
   const { config, messages, streaming, streamingId, error, incomingImage } = props;
@@ -1268,6 +1274,7 @@ export function ChatPanel(props: Props) {
   // Keep this separate from history loads and failed/stopped attempts.
   const replyTransition = useRef({ streaming, scope: `${activityId ?? ""}/${taskId ?? ""}` });
   const completedReply = useRef<string | null>(null);
+  const sentHere = useRef(false); // a chat just opened keeps its header in sight; from the first message on, the newest one leads
   const headingSlot = useContext(HeadingSlotContext);
   // CGP-KNOW-R-002: inside a task workspace whose rail has the 자료 view, the list lives there, not here.
   const { materialsHome } = useContext(ActivityHomeContext);
@@ -1400,7 +1407,10 @@ export function ChatPanel(props: Props) {
       // Keep a new question's beginning visible instead of jumping to its last button.
       const top = questionRef.current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       scroller.scrollTo({ top, behavior: "instant" });
-    } else if (!personalWorkspace && !completedReply.current) scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
+    } else if (!personalWorkspace && !completedReply.current) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
+      if (sentHere.current) uncoverConversation(scroller);
+    }
   }, [messages.length, streaming, personalWorkspace, props.questionId, !!props.questionPanel]);
 
   // NOTE: the early return into the naming card sits **below this component's last
@@ -1429,6 +1439,9 @@ export function ChatPanel(props: Props) {
     if ((!value && pendingImages.length === 0 && stagedPhotos.length === 0) || streaming || unavailable || props.sendLocked || props.sendPending) return false;
     if (stagedPhotos.some((p) => !p.ready)) { setImgNote("사진을 준비하는 중이에요. 잠시 뒤에 다시 보내 주세요."); return false; }
     if (!reserveRecovery(value, pendingImages, mode)) return false;
+    // The place kept at the beginning of the last answer ends with the next message; without this the effect above skips it.
+    completedReply.current = null;
+    sentHere.current = true;
     if (personalWorkspace) viewport.toLatest();
     // `text` given = the PARKED message going out when the turn ended (#416). It is its own message: it never contained the
     // prompt the learner imported into the draft meanwhile, so it carries no import reference — and the draft typed while
@@ -1705,6 +1718,7 @@ export function ChatPanel(props: Props) {
     // pull a long reply back to its last line. No wrapper or positioned ancestor changes the gutter.
     viewport.pauseFollowing();
     scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    uncoverConversation(scroller);
   }, [streaming, messages, props.lastOutcome, activityId, taskId]);
 
   // A host card can anchor to the final tool row. Find the last answer within that request,
