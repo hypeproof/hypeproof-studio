@@ -118,14 +118,14 @@ public final class QuestionActivity extends Activity {
         team.observed=experience::record;team.startingAvailable=experience::availableFor;
         if(saved!=null&&saved.getBundle("unsavedDrafts")!=null){Bundle drafts=saved.getBundle("unsavedDrafts");for(String account:drafts.keySet())model.unsavedDrafts.put(account,drafts.getString(account,""));}
         model.restore();
-        if(saved!=null&&Objects.equals(model.account(),saved.getString("draftAccount"))){model.edit(saved.getString("draft",model.draft));if(saved.getBoolean("deletionWaits"))model.deletionInterrupted();}
+        if(saved!=null&&Objects.equals(model.account(),saved.getString("draftAccount"))){model.edit(saved.getString("draft",model.draft));if(saved.getBoolean("deletionOpen"))model.deletionInterrupted();}
         update();
     }
     @Override protected void onStart(){super.onStart();visible=true;handler.removeCallbacks(poll);pollDueAt=SystemClock.uptimeMillis();handler.post(poll);}
     @Override protected void onResume(){super.onResume();foreground=true;if(model!=null)model.resumeLogin();if(voice!=null)voice.resumePermission();StudioMessagingService.attach(pushListener);resumePush();consumePush(getIntent());}
     @Override protected void onPause(){foreground=false;if(model!=null)model.suspendQueuedSend();if(voice!=null&&voice.session.phase()!=VoiceSession.Phase.PERMISSION)stopVoice();super.onPause();}
     @Override protected void onStop(){visible=false;StudioMessagingService.detach(pushListener);handler.removeCallbacks(poll);pollDueAt=0;stopVoice();if(teamDialog!=null)teamDialog.dismiss();if(experienceDialog!=null)experienceDialog.dismiss();if(tendenciesDialog!=null)tendenciesDialog.dismiss();if(memoryDialog!=null)memoryDialog.dismiss();super.onStop();}
-    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(model!=null){out.putString("draftAccount",model.account());out.putString("draft",model.draft);out.putBoolean("deletionWaits",model.deletionWaits());Bundle drafts=new Bundle();for(var entry:model.unsavedDrafts.entrySet())drafts.putString(entry.getKey(),entry.getValue());out.putBundle("unsavedDrafts",drafts);}}
+    @Override protected void onSaveInstanceState(Bundle out){super.onSaveInstanceState(out);if(model!=null){out.putString("draftAccount",model.account());out.putString("draft",model.draft);out.putBoolean("deletionOpen",model.deletionOpen());Bundle drafts=new Bundle();for(var entry:model.unsavedDrafts.entrySet())drafts.putString(entry.getKey(),entry.getValue());out.putBundle("unsavedDrafts",drafts);}}
     @Override protected void onDestroy(){if(push!=null)push.invalidate();pushWorker.shutdown();reportWorker.shutdown();if(experience!=null)experience.invalidate();if(tendencies!=null)tendencies.invalidate();if(memory!=null)memory.invalidate();experienceWorker.shutdown();if(team!=null)team.invalidate();if(model!=null)model.close();if(voice!=null)voice.close();handler.removeCallbacks(poll);worker.shutdown();deadlines.shutdown();super.onDestroy();}
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==NativeVoice.PERMISSION_REQUEST)voice.permission(grants);if(request==PUSH_PERMISSION){if(push.accepts(pushPermission)){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)resumePush();else disablePush();}pushPermission=null;}}
     private LinearLayout column(){LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);return c;}
@@ -468,7 +468,7 @@ public final class QuestionActivity extends Activity {
     private void confirmAccountDeletion(){
         if(model.account()==null){model.notice="로그인한 계정이 없어요.";update();return;}
         stopVoice();
-        new AlertDialog.Builder(this).setTitle("계정을 삭제할까요?").setMessage("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요. 기기 기록 메뉴의 로컬 기록은 남아요.")
+        new AlertDialog.Builder(this).setTitle("계정을 삭제할까요?").setMessage("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요. 기기 기록 메뉴의 로컬 기록은 남아요."+(model.readOnly?" 이 기기에서 읽지 못한 대화 파일의 원본도 지워지니, 남기려면 먼저 ‘기록 내보내기’로 보관해 주세요.":""))
             .setNegativeButton("취소",null).setPositiveButton("계정 영구 삭제",(d,w)->model.deleteAccount(this::disablePush)).show();
     }
     private void signIn(){stopVoice();composer.clearFocus();new AlertDialog.Builder(this).setTitle("로그인하고 대화하기").setMessage("대화는 HP Studio 서버에 저장되고 같은 계정의 iPhone·Android·기존 데스크톱에서 읽을 수 있어요. 전송 시 AI가 최근 대화를 처리하며 계정의 AI 이용 권한과 비용 한도가 적용돼요. 전송 구간은 암호화되지만 종단 간 암호화는 아니에요. 기기 기록은 이 기기에 남으며 계정 대화에 자동으로 복사하거나 보내지 않아요.").setNegativeButton("나중에",null).setPositiveButton("동의하고 로그인",(d,w)->model.login(url->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(ActivityNotFoundException e){model.cancelLogin();model.error="로그인할 브라우저를 열지 못했어요.";update();}})).show();}

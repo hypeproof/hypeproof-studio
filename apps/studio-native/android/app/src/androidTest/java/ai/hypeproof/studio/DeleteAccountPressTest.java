@@ -18,6 +18,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.junit.Assert.*;
 import static androidx.test.espresso.Espresso.onData;
@@ -67,12 +68,26 @@ public class DeleteAccountPressTest {
         try(FileOutputStream out=new FileOutputStream(new File(dir,name+".png"))){assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,out));}finally{image.recycle();}
     }
 
-    @Test public void thePressWaitsForTheReadSaysSoAndThenDeletes()throws Exception {
-        app=ActivityScenario.launch(QuestionActivity.class);UiSync.awaitIdle(onView(withContentDescription("메뉴")));
-        hold.set(true);assertTrue("the app did not start its next read",held.await(15,TimeUnit.SECONDS));
+    private void openTheQuestion(){
         AtomicInteger shown=new AtomicInteger();QuestionActivity.testMenuObservation=value->{if("shown".equals(value.optString("phase")))shown.incrementAndGet();};
         try{UiSync.tapWhileBusy(onView(withContentDescription("메뉴")),"menu",a->shown.get()>0);}finally{QuestionActivity.testMenuObservation=null;}
         onData(is("계정 삭제")).inRoot(isDialog()).perform(click());
+    }
+
+    @Test public void anUnreadableConversationFileIsNamedInTheQuestionAndErasedWithTheAccount()throws Exception {
+        File file=new File(new File(context.getNoBackupFilesDir(),"reflection"),"conversation-leaving-account.json");
+        Files.write(file.toPath(),"not a conversation".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        app=ActivityScenario.launch(QuestionActivity.class);see("대화 파일을 읽지 못했어요. 원본을 보존하고 전송을 멈췄어요. 내보내기로 보관할 수 있어요.");
+        openTheQuestion();
+        onView(withText(containsString("이 기기에서 읽지 못한 대화 파일의 원본도 지워지니, 남기려면 먼저 ‘기록 내보내기’로 보관해 주세요."))).inRoot(isDialog()).check(matches(isDisplayed()));
+        screenshot("android-delete-account-unreadable");assertTrue(file.exists());
+        onView(withText("계정 영구 삭제")).inRoot(isDialog()).perform(click());
+        see("계정을 삭제했어요.");assertEquals(1,deletions.get());assertFalse(file.exists());
+    }
+    @Test public void thePressWaitsForTheReadSaysSoAndThenDeletes()throws Exception {
+        app=ActivityScenario.launch(QuestionActivity.class);UiSync.awaitIdle(onView(withContentDescription("메뉴")));
+        hold.set(true);assertTrue("the app did not start its next read",held.await(15,TimeUnit.SECONDS));
+        openTheQuestion();onView(withText(containsString("읽지 못한 대화 파일"))).inRoot(isDialog()).check(doesNotExist());
         onView(withText("계정 영구 삭제")).inRoot(isDialog()).perform(click());
         see("진행 중인 확인을 마친 뒤 계정을 삭제할게요.");assertEquals(0,deletions.get());screenshot("android-delete-account-waits");
         release.countDown();
