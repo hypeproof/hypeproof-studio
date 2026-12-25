@@ -480,51 +480,8 @@ public class ConversationHistoryTest {
         }catch(Exception e){throw new AssertionError(e);}});
         InstrumentationRegistry.getInstrumentation().waitForIdleSync();assertReading(moved.get());onView(withText("최신 메시지")).check(matches(isCompletelyDisplayed()));assertEquals(0,posts.get());screenshot("android-history-keyboard-scroll");
     }
-    // TEMPORARY MEASUREMENT, removed before review: a press on the button with the app's read started inside it.
-    private boolean atEnd(AtomicReference<JSONObject> state){
-        AtomicBoolean ok=new AtomicBoolean();
-        app.onActivity(a->{try{JSONObject s=timelineState(a);state.set(s);ok.set(s.getInt("scroll_y")>=s.getInt("content_height")-s.getInt("height")-2);}catch(JSONException e){throw new AssertionError(e);}});
-        return ok.get();
-    }
-    @Test public void measurePressAroundARead()throws Exception{
-        launch();onView(withContentDescription("질문 대화 입력")).perform(click());awaitIme();
-        AtomicReference<QuestionActivity> shown=new AtomicReference<>();app.onActivity(shown::set);int[] tries=new int[8],lost=new int[8];AtomicReference<JSONObject> state=new AtomicReference<>();
-        long end=SystemClock.uptimeMillis()+170000;
-        for(int n=0;SystemClock.uptimeMillis()<end;n++){
-            int at=n%8;long before=at*40L;tries[at]++;
-            onView(withContentDescription("대화 기록")).perform(swipeDown(),swipeDown());awaitScrollSettled();
-            synchronized(this){timelineEvents.clear();}
-            onView(withText("최신 메시지")).perform(new androidx.test.espresso.ViewAction(){
-                @Override public org.hamcrest.Matcher<View> getConstraints(){return isDisplayed();}
-                @Override public String getDescription(){return "press with a read inside";}
-                @Override public void perform(androidx.test.espresso.UiController ui,View view){
-                    float[] xy=androidx.test.espresso.action.GeneralLocation.VISIBLE_CENTER.calculateCoordinates(view);
-                    android.view.MotionEvent down=androidx.test.espresso.action.MotionEvents.sendDown(ui,xy,new float[]{16,16}).down;
-                    if(before>0)ui.loopMainThreadForAtLeast(before);
-                    ((ReflectionModel)UiSync.field(shown.get(),"model")).refresh();
-                    if(before<280)ui.loopMainThreadForAtLeast(280-before);
-                    androidx.test.espresso.action.MotionEvents.sendUp(ui,down,xy);
-                }
-            });
-            onView(withContentDescription("질문 대화 입력")).check(matches(isDisplayed()));
-            if(!atEnd(state)){lost[at]++;Log.w("G7MEASURE","press lost, read after "+before+" ms "+state.get()+" "+timelineEvidence());onView(withText("최신 메시지")).perform(click());}
-        }
-        throw new AssertionError("G7MEASURE read: tries "+java.util.Arrays.toString(tries)+" lost "+java.util.Arrays.toString(lost));
-    }
-    @Test public void measureGlidePresses()throws Exception{
-        launch();int lost=0,n=0;AtomicReference<JSONObject> state=new AtomicReference<>();
-        for(;n<25;n++){pressDuringAGlide();awaitScrollSettled();if(!atEnd(state)){lost++;onView(withText("최신 메시지")).perform(click());}}
-        throw new AssertionError("G7MEASURE glide: tries "+n+" lost "+lost);
-    }
     @Test public void latestPressDuringAGlideStaysAtTheLatestMessage()throws Exception{
         launch();onView(withText(words(79))).check(matches(isDisplayed()));
-        try{
-            pressDuringAGlide();
-            awaitScrollSettled();onView(withText(words(79))).check(matches(isDisplayed()));onView(withText("최신 메시지")).check(matches(withEffectiveVisibility(Visibility.GONE)));
-        }catch(Throwable failure){captureFailure(failure);ConversationHistoryTest.<Exception>rethrowOriginal(failure);}
-        assertEquals(0,posts.get());
-    }
-    private void pressDuringAGlide()throws Exception{
         CountDownLatch pressed=new CountDownLatch(1);AtomicReference<String> glide=new AtomicReference<>("");
         app.onActivity(a->{
             android.widget.ScrollView timeline=(android.widget.ScrollView)UiSync.field(a,"timeline");View latest=(View)UiSync.field(a,"latest");
@@ -540,7 +497,11 @@ public class ConversationHistoryTest {
                 }
             });
         });
-        assertTrue("the glide was watched to its press",pressed.await(20,TimeUnit.SECONDS));assertEquals("pressed while the conversation still glides","moving",glide.get());
+        try{
+            assertTrue("the glide was watched to its press",pressed.await(20,TimeUnit.SECONDS));assertEquals("pressed while the conversation still glides","moving",glide.get());
+            awaitScrollSettled();onView(withText(words(79))).check(matches(isDisplayed()));onView(withText("최신 메시지")).check(matches(withEffectiveVisibility(Visibility.GONE)));
+        }catch(Throwable failure){captureFailure(failure);ConversationHistoryTest.<Exception>rethrowOriginal(failure);}
+        assertEquals(0,posts.get());
     }
     @Test public void latestActionAndDraftStayUsableAboveKeyboard()throws Exception{
         if(InstrumentationRegistry.getArguments().getString("largeDark", "false").equals("true")){assertTrue(context.getResources().getConfiguration().fontScale>=1.9f);assertEquals(android.content.res.Configuration.UI_MODE_NIGHT_YES,context.getResources().getConfiguration().uiMode&android.content.res.Configuration.UI_MODE_NIGHT_MASK);}
