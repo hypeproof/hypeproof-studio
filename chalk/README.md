@@ -96,6 +96,7 @@ Lab holds the same value. Tests seal synthetic issuers into the same session
 For the workshop identified by Lab's public routing metadata, console issuance must publish the
 same student credentials on Lab's `/live/boa` participant board (BOA-DIST-01).
 After issuing, the console shows the class code and the class link (`/live/boa#code=…`) for the pupils.
+The list of the Lab's sign-in codes shows both again, so they are there after a reload.
 Chalk discovers eligible cohort/profile pairs with `GET /workshop/boa-tokens`,
 without forwarding issuer credentials on that public metadata read. It forwards
 `POST /workshop/boa-tokens` server-side to the fixed Lab
