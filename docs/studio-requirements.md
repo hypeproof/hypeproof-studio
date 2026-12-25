@@ -7443,6 +7443,13 @@ learner A off, learner B on the same window still on, A again off; empty seat me
 reset on a switch; junk is on; bounded; never synced; the seat is taken after the staleness
 check; a seat-blind control fails it).
 
+## Own words after a starter (REQ-STUDIO-OWN-WORDS-AFTER)
+
+`REQ-STUDIO-OWN-WORDS-AFTER` (2026-12-25; a test walk on a class seat sent "...지금 만들어줘게임을 만들고 싶어요"): when a press puts
+Studio's words into the message box (a starter, a follow-up sentence, a tip, a reply choice, an instructor's prompt), the box
+has the focus and the caret stands after them, so what the learner types next follows. Words already in the box stay in front.
+Code: `ChatPanel.tsx` `continueInComposer`. Test: `test/own-words-after-starter.smoke.mjs`.
+
 ## Find in chat (CGP-CHAT-R-027)
 
 REQ-STUDIO-CHAT-FIND (CGP-CHAT-R80 / CGP-CHAT-080, design CGP-CHAT-D-027, PI#1; also
