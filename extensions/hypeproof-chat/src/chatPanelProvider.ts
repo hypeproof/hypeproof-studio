@@ -13369,6 +13369,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       secrets: this.context.secrets,
       seat: {
         whoami: async (issuer) => {
+          // #5104 — this check's own answer: an overlapping refresh may reset the shared manager meanwhile.
+          const answer = await this._instructorMode.checkWhoami?.(issuer, proxyUrl);
+          if (answer && typeof answer === "object" && "ok" in answer) return answer;
           const ok = await this._instructorMode.checkInstructorMode(issuer, proxyUrl);
           return { ok, status: this._instructorMode.lastWhoamiStatus };
         },
