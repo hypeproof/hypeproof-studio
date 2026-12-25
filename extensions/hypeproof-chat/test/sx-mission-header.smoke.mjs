@@ -222,4 +222,4 @@ const text = visibleText(html);
   console.log(`ok 대리물: e2e/test-results/sx-screens/mission-header.html (synthetic, 실기 증거 아님)`);
 }
 
-console.log("PASS sx-mission-header: 미션이 가장 큰 활자 · Primary 1개 · 변화 기록은 아래 작은 링크 · 홈 수치 0건");
+console.log("PASS sx-mission-header: 미션이 가장 큰 활자 · Primary 1개 · 여는 화면이 없는 변화 기록 링크 0건 · 홈 수치 0건");
