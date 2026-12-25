@@ -349,7 +349,7 @@ export function PublishPanel(props: {
               <div>
                 <strong role="status">{readyTitle}</strong>
                 <button type="button" className="hp-cta-quiet" data-testid="publish-ready-copy" onClick={() => props.onCopy?.(shown.versionId, shown.link.id)}>링크 복사</button>
-                <code data-testid="publish-share-url">{shown.link.share_url}</code>
+                <div data-testid="publish-share-url"><code>{shown.link.share_url}</code></div>
               </div>
               <small role="status">{props.copied === shown.link.id ? "복사했어요. 메신저나 메일에 붙여 넣으면 돼요." : `${day(shown.link.expires_at)}까지 열려요. 끄기는 아래 ‘공유 설정’에 있어요.`}</small>
               {shown.old && <p data-testid="publish-ready-old">이 링크는 고치기 전 화면을 그대로 보여 줘요. 고친 화면을 보여 주려면 아래에서 새 링크를 만들어 주세요.</p>}

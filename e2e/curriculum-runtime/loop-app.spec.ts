@@ -401,7 +401,7 @@ const STEPS: Step[] = [
       await expect(shareLine).toBeVisible({ timeout: 30_000 });
       L.seen.publishMs = Date.now() - t0;
       L.seen.publishedAt = Date.now();
-      await expect(chat.locator('[data-testid="publish-qr"]').first(), "the link has its QR code").toBeVisible();
+      await expect(chat.locator('[data-testid="publish-ready-qr"]'), "the link has its QR code").toBeVisible();
       // What the Service stored, read with the student's token.
       const s = await L.project();
       const v = s.versions.find((x: { id: string }) => x.id === version);
