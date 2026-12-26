@@ -1,0 +1,103 @@
+Test Suite 'Selected tests' started at 2026-12-16 05:31:20.077.
+Test Suite 'HPStudioUITests.xctest' started at 2026-12-16 05:31:20.083.
+Test Suite 'PersonMemoryUITests' started at 2026-12-16 05:31:20.083.
+Test Case '-[HPStudioUITests.PersonMemoryUITests testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt]' started.
+Test Case '-[HPStudioUITests.PersonMemoryUITests testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt]' passed (56.727 seconds).
+Test Suite 'PersonMemoryUITests' passed at 2026-12-16 05:32:16.826.
+	 Executed 1 test, with 0 failures (0 unexpected) in 56.727 (56.743) seconds
+Test Suite 'ShardWarmUpUITests' started at 2026-12-16 05:32:16.827.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' started.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' passed (82.179 seconds).
+Test Suite 'ShardWarmUpUITests' passed at 2026-12-16 05:33:39.007.
+	 Executed 1 test, with 0 failures (0 unexpected) in 82.179 (82.180) seconds
+Test Suite 'StudioJourneyTests' started at 2026-12-16 05:33:39.008.
+Test Case '-[HPStudioUITests.StudioJourneyTests testPersonalQuestionReadyAndSendWhileDesktopListIsHeld]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testPersonalQuestionReadyAndSendWhileDesktopListIsHeld]' passed (37.988 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch]' passed (35.740 seconds).
+Test Suite 'StudioJourneyTests' passed at 2026-12-16 05:34:52.737.
+	 Executed 2 tests, with 0 failures (0 unexpected) in 73.728 (73.729) seconds
+Test Suite 'StudioTendenciesTests' started at 2026-12-16 05:34:52.737.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation]' started.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation]' passed (39.395 seconds).
+Test Suite 'StudioTendenciesTests' passed at 2026-12-16 05:35:32.133.
+	 Executed 1 test, with 0 failures (0 unexpected) in 39.395 (39.396) seconds
+Test Suite 'TeamEntryUITests' started at 2026-12-16 05:35:32.133.
+Test Case '-[HPStudioUITests.TeamEntryUITests testFeedbackDraftIsolationCancelAndReceiptSurviveReopen]' started.
+    t =     0.00s Start Test at 2026-12-16 05:35:32.134
+    t =     0.05s Set Up
+    t =     0.05s Open ai.hypeproof.studio.mobile
+    t =     0.05s     Launch ai.hypeproof.studio.mobile
+    t =     0.05s         Terminate ai.hypeproof.studio.mobile:17007
+2026-12-16 05:35:34.685 xcodebuild[10808:37048] [MT] IDELaunchParametersSnapshot: debugger version lookup failed for path '<nil>': noURL
+2026-12-16 05:35:34.685 xcodebuild[10808:37048] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =    11.55s         Setting up automation session
+    t =    21.19s         Wait for ai.hypeproof.studio.mobile to idle
+    t =    24.11s Waiting 10.0s for "conversationSettings" Button to exist
+<unknown>:0: warning: -[HPStudioUITests.TeamEntryUITests testFeedbackDraftIsolationCancelAndReceiptSurviveReopen] : HPStudio main stall (ongoing): 3029 ms since uptime 1015991 ms; pid 18221; outstanding ping 0 ms; 1 slow pings answered; render changes: none; why: none (print window 0 of 0 lines, other 0); log: off (print active)
+    t =    25.20s     Checking `Expect predicate `existsNoRetry == 1` for object "conversationSettings" Button`
+    t =    25.20s         Checking existence of `"conversationSettings" Button`
+    t =    26.46s Tap "conversationSettings" Button
+    t =    26.46s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    26.96s     Find the "conversationSettings" Button
+    t =    28.23s     Check for interrupting elements affecting "conversationSettings" Button
+    t =    30.79s     Synthesize event
+    t =    32.52s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    32.97s Find the Target Application 'ai.hypeproof.studio.mobile'
+    t =    33.82s Checking existence of `"productFeedbackEntry" Button`
+    t =    34.24s Find the "productFeedbackEntry" Button
+    t =    35.00s Find the "productFeedbackEntry" Button
+    t =    35.89s Tap "productFeedbackEntry" Button
+    t =    35.89s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    35.89s     Find the "productFeedbackEntry" Button
+    t =    36.72s     Check for interrupting elements affecting "productFeedbackEntry" Button
+    t =    37.34s     Synthesize event
+    t =    38.04s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    38.65s Waiting 5.0s for "feedbackText" TextView to exist
+    t =    39.71s     Checking `Expect predicate `existsNoRetry == 1` for object "feedbackText" TextView`
+    t =    39.75s         Checking existence of `"feedbackText" TextView`
+    t =    40.43s Tap "feedbackText" TextView
+    t =    40.43s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    40.47s     Find the "feedbackText" TextView
+    t =    40.72s     Check for interrupting elements affecting "feedbackText" TextView
+    t =    41.98s     Synthesize event
+    t =    42.60s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    44.67s Type 'Guest draft 4337' into "feedbackText" TextView
+    t =    44.67s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    45.84s     Find the "feedbackText" TextView
+    t =    47.97s     Check for interrupting elements affecting "feedbackText" TextView
+    t =    49.34s     Synthesize event
+    t =    50.00s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    50.01s Tap "feedbackClose" Button
+    t =    50.01s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    50.01s     Find the "feedbackClose" Button
+    t =    50.98s     Check for interrupting elements affecting "feedbackClose" Button
+    t =    51.76s     Synthesize event
+    t =    53.10s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    53.72s Terminate ai.hypeproof.studio.mobile:18221
+<unknown>:0: error: -[HPStudioUITests.TeamEntryUITests testFeedbackDraftIsolationCancelAndReceiptSurviveReopen] : Failed to terminate ai.hypeproof.studio.mobile:18221: Failed to terminate ai.hypeproof.studio.mobile:0
+    t =   122.47s Tear Down
+Test Case '-[HPStudioUITests.TeamEntryUITests testFeedbackDraftIsolationCancelAndReceiptSurviveReopen]' failed (130.676 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalCommentSaveFailureKeepsExportAndGuardsLeaving]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalCommentSaveFailureKeepsExportAndGuardsLeaving]' passed (64.301 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalDeliveryShowsExactBuildAndUnobservedPersonalStatus]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalDeliveryShowsExactBuildAndUnobservedPersonalStatus]' passed (28.208 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeReadOnlyAndStorageFailurePreserveExport]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeReadOnlyAndStorageFailurePreserveExport]' passed (52.975 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeUnknownReopenDoesNotResendAndExplicitRecoveryDeduplicates]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeUnknownReopenDoesNotResendAndExplicitRecoveryDeduplicates]' passed (57.035 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedCancelUnknownRecoveryOriginalAndUnlink]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedCancelUnknownRecoveryOriginalAndUnlink]' passed (72.250 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedStorageFailureBlocksOriginalNavigationAndPreservesExport]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedStorageFailureBlocksOriginalNavigationAndPreservesExport]' passed (44.161 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryReadonlyAndFailedSavePreservesExport]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryReadonlyAndFailedSavePreservesExport]' passed (67.425 seconds).
+Test Suite 'TeamEntryUITests' failed at 2026-12-16 05:44:09.186.
+	 Executed 8 tests, with 1 failure (0 unexpected) in 517.031 (517.053) seconds
+Test Suite 'HPStudioUITests.xctest' failed at 2026-12-16 05:44:09.187.
+	 Executed 13 tests, with 1 failure (0 unexpected) in 769.059 (769.104) seconds
+Test Suite 'Selected tests' failed at 2026-12-16 05:44:09.188.
+	 Executed 13 tests, with 1 failure (0 unexpected) in 769.059 (769.110) seconds
+Failing tests:
+	TeamEntryUITests.testFeedbackDraftIsolationCancelAndReceiptSurviveReopen()
+** TEST EXECUTE FAILED **

@@ -1,0 +1,62 @@
+native verification: simulator boot
+native verification: simulator warm-up
+native verification: iPhone simulator journeys, shard 2
+Test Suite 'Selected tests' started at 2026-12-17 00:32:30.053.
+Test Suite 'HPStudioUITests.xctest' started at 2026-12-17 00:32:30.061.
+Test Suite 'ShardWarmUpUITests' started at 2026-12-17 00:32:30.062.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' started.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' passed (60.813 seconds).
+Test Suite 'ShardWarmUpUITests' passed at 2026-12-17 00:33:30.895.
+	 Executed 1 test, with 0 failures (0 unexpected) in 60.813 (60.833) seconds
+Test Suite 'StudioJourneyTests' started at 2026-12-17 00:33:30.904.
+Test Case '-[HPStudioUITests.StudioJourneyTests testDictationEditsDraftThenSendGetsReplyWithoutDesktop]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testDictationEditsDraftThenSendGetsReplyWithoutDesktop]' passed (32.368 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testLongHistoryRestoresLatestAcrossRelaunchConversationAndAccountSwitch]' passed (79.267 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop]' passed (105.410 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testSingleExplicitRetryQueuesBehindHeldPeriodicHistoryWithoutAutomaticReplay]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testSingleExplicitRetryQueuesBehindHeldPeriodicHistoryWithoutAutomaticReplay]' passed (74.819 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testSlowVoiceListEndsPlaybackKeepsReplyAndLateListCannotSpeak]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testSlowVoiceListEndsPlaybackKeepsReplyAndLateListCannotSpeak]' passed (40.258 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testVoiceFinishingDuringHistorySyncSendsOnceAndResumesListening]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testVoiceFinishingDuringHistorySyncSendsOnceAndResumesListening]' passed (34.201 seconds).
+Test Suite 'StudioJourneyTests' passed at 2026-12-17 00:39:37.243.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 366.323 (366.339) seconds
+Test Suite 'StudioTendenciesTests' started at 2026-12-17 00:39:37.248.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt]' started.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testCorrectingLearnedLengthAndToneSendsChosenCodeAndShowsIt]' passed (64.701 seconds).
+Test Case '-[HPStudioUITests.StudioTendenciesTests testFailedDeleteKeepsItemsAndShowsErrorNotDeleted]' started.
+    t =     0.00s Start Test at 2026-12-17 00:40:41.952
+    t =     0.53s Set Up
+    t =     0.53s Open ai.hypeproof.studio.mobile
+    t =     0.53s     Launch ai.hypeproof.studio.mobile
+    t =     0.53s         Terminate ai.hypeproof.studio.mobile:25914
+<unknown>:0: error: -[HPStudioUITests.StudioTendenciesTests testFailedDeleteKeepsItemsAndShowsErrorNotDeleted] : Failed to terminate ai.hypeproof.studio.mobile:25914: Failed to terminate ai.hypeproof.studio.mobile:0
+    t =    71.41s Tear Down
+Test Case '-[HPStudioUITests.StudioTendenciesTests testFailedDeleteKeepsItemsAndShowsErrorNotDeleted]' failed (93.552 seconds).
+Test Suite 'StudioTendenciesTests' failed at 2026-12-17 00:42:15.505.
+	 Executed 2 tests, with 1 failure (0 unexpected) in 158.253 (158.257) seconds
+Test Suite 'TeamEntryUITests' started at 2026-12-17 00:42:15.510.
+Test Case '-[HPStudioUITests.TeamEntryUITests testHiddenRequestEvidenceAndExplicitReporterReopen]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testHiddenRequestEvidenceAndExplicitReporterReopen]' passed (77.943 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue]' passed (132.412 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testNotificationReceivedDuringRegistrationOpensOnceWhenRegistrationFinishes]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testNotificationReceivedDuringRegistrationOpensOnceWhenRegistrationFinishes]' passed (23.464 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testSettingsLoginShowsActualAccountAndLogoutClearsIdentity]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testSettingsLoginShowsActualAccountAndLogoutClearsIdentity]' passed (33.064 seconds).
+Test Suite 'TeamEntryUITests' passed at 2026-12-17 00:46:42.398.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 266.882 (266.888) seconds
+Test Suite 'HPStudioUITests.xctest' failed at 2026-12-17 00:46:42.399.
+	 Executed 13 tests, with 1 failure (0 unexpected) in 852.271 (852.338) seconds
+Test Suite 'Selected tests' failed at 2026-12-17 00:46:42.400.
+	 Executed 13 tests, with 1 failure (0 unexpected) in 852.271 (852.347) seconds
+Failing tests:
+	StudioTendenciesTests.testFailedDeleteKeepsItemsAndShowsErrorNotDeleted()
+** TEST EXECUTE FAILED **
+simulator cleanup: shutdown F01499C7-AAF2-447B-8222-37AC8675CC88 started (limit 30s)
+simulator cleanup: shutdown completed exit=0
+simulator cleanup: delete F01499C7-AAF2-447B-8222-37AC8675CC88 started (limit 30s)
+simulator cleanup: delete completed exit=0
+simulator cleanup: helper exit=0; preserving original exit=65
