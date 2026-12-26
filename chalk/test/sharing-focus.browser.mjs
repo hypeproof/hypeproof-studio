@@ -132,7 +132,8 @@ try {
     console.log('  run  chalk/test/sharing-focus.browser.mjs#test_tc_0328_refresh_pressed_during_withdrawal_refresh_still_confirms_withdrawal');
     await open('ok');
     await withdrawFirstCard();
-    plan = ['hold']; await click('#refresh');
+    // The confirmation dialog is modal while the automatic refresh runs, so the press is dispatched on the button itself.
+    plan = ['hold']; await browser.evaluate(`document.getElementById('refresh').click()`);
     await until(() => held.length === 2, 'second refresh held');
     send(held[0], 'ok');
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -148,7 +149,8 @@ try {
     console.log('  run  chalk/test/sharing-focus.browser.mjs#test_tc_0329_superseded_refresh_succeeds_but_newer_fails_shows_failure');
     await open('ok');
     await withdrawFirstCard();
-    plan = ['hold']; await click('#refresh');
+    // The confirmation dialog is modal while the automatic refresh runs, so the press is dispatched on the button itself.
+    plan = ['hold']; await browser.evaluate(`document.getElementById('refresh').click()`);
     await until(() => held.length === 2, 'second refresh held');
     send(held[0], 'ok');
     await new Promise(resolve => setTimeout(resolve, 100));
