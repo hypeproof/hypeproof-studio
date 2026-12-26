@@ -19,7 +19,8 @@ const base = J(startSettingsView({ textSize: 'large', reduceMotion: 'on', notice
 assert.deepEqual([...base.rows], ['textSize', 'theme', 'reduceMotion', 'notices', 'tips', 'export'], 'the six rows REQ-SHELL-14 names, in its order (theme from CGP-SHELL-R-016, export from #4088, tips from CGP-SHELL-R-019)');
 assert.ok(base.rows.length <= 6, 'at most six rows');
 assert.ok(base.rows.length <= 6);
-assert.deepEqual({ ...base, rows: 0 }, { rows: 0, textSize: 'large', theme: 'dark', reduceMotion: 'on', notices: true, tips: true, tipsWindowOnly: true, advanced: true }, 'no chat state: tips on, window only');
+assert.deepEqual({ ...base, rows: 0 }, { rows: 0, textSize: 'large', theme: 'dark', reduceMotion: 'on', notices: true, tips: true, tipsWindowOnly: true, advanced: true, clearComputer: false }, 'no chat state: tips on, window only');
+assert.equal(startSettingsView({ textSize: 'base', reduceMotion: 'auto', notices: false, profileMinor: true, age: undefined, clearComputer: true }).clearComputer, true, 'REQ-STUDIO-CLEAR-CLASS-COMPUTER: the host decides, and it is not one of the six rows');
 assert.deepEqual([startSettingsView({ textSize: 'base', reduceMotion: 'auto', notices: false, tips: { on: false, seat: 'A' }, profileMinor: false, age: undefined })].map((v) => [v.tips, v.tipsWindowOnly])[0], [false, false], 'a seat that turned tips off');
 assert.equal(startSettingsView({ textSize: 'base', reduceMotion: 'auto', notices: false, tips: { on: 'no', seat: 'A' }, profileMinor: false, age: undefined }).tips, true, 'only a real false turns tips off');
 const odd = startSettingsView({ textSize: 'huge', reduceMotion: true, notices: 'yes', profileMinor: null, age: undefined });

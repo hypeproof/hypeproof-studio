@@ -110,7 +110,7 @@ try {
       const f = await createTaskHarness(fs.mkdtempSync(path.join(top, 'seat-')), () => {}, { profile });
       if (kind) f.activity.kind = kind;
       f.h.cachedProfile = profile;
-      f.h._instructorMode = { isInstructor: instructor };
+      f.h._instructorMode = { isInstructor: instructor }; f.h.decidedSeat = instructor === false ? 'learner' : instructor ? 'instructor' : 'undecided';
       assert.equal(f.h.temporaryTaskAllowed(), expected, label);
       f.h.setConnectionChanging = async () => {}; f.h.retryInterruptedHistory = async () => {}; f.h.postHistory = async () => {};
       await f.handle(f.scoped({ type: 'taskCreateTemporary' }));
@@ -188,7 +188,7 @@ try {
       context: { globalStorageUri: { fsPath: storage }, workspaceState: { get: (k, d) => state.get(k) ?? d, update: async (k, v) => state.set(k, copy(v)) }, globalState: { get: k => global.get(k), update: async (k, v) => global.set(k, copy(v)) }, secrets: { get: async () => 'synthetic-token' }, subscriptions: [] },
       taskWorkspace: { activityId: 'a1', store }, draftWrites: Promise.resolve(), denialWrites: Promise.resolve(), taskChanging: false, connectionChanging: false,
       pendingSends: 0, activeStreams: new Map(), delegationControls: new Map(), turnTimelines: new Map(), turnRequests: new Map(),
-      _instructorMode: { isInstructor: false, onTurnSuccess() {}, async revertModelOnTurnError() {} }, cachedProfile: servedProfile, accessState: null, servedWorkspaceRoot: null,
+      decidedSeat: 'learner', _instructorMode: { isInstructor: false, onTurnSuccess() {}, async revertModelOnTurnError() {} }, cachedProfile: servedProfile, accessState: null, servedWorkspaceRoot: null,
       post: async m => { posts.push(copy(m)); }, postConfig: async () => {}, getCoach: () => ({ name: '코치', personality: '', configured: true }),
       ensureProfile: async () => servedProfile, loadAccess: async () => {}, observationWrites: Promise.resolve(),
       pullQuestResultFromPreview: async () => {}, elementQueue: { take: () => undefined }, verifySession: { running: false, takeCoachContext: () => null, endTurn() {} },

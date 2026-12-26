@@ -100,6 +100,7 @@ import { RefusalBanner } from "./RefusalBanner";
 import { errorBannerPresentation } from "./errorBannerPresentation";
 import {NativeObservationPanel} from './NativeObservationPanel';
 import { MissionHeader } from './MissionHeader';
+import { useStickyEdges } from "./stickyEdges";
 import { recordShownBy, recordViewKey, stepViewOnPick, stepViewOnState, taskFlowSeat, type StepViewSettled } from './missionHeaderLogic';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { CompletionGate } from './CompletionGate';
@@ -107,7 +108,7 @@ import { LessonStepPanel, rehearsalVerdictSentence } from './LessonStepPanel';
 import { GoalStatusBar } from './GoalStatusBar';
 import { StudentGoal } from './StudentGoal';
 import type { StepWork } from '../../src/lessonFocus';
-import { collapseSeat } from '../../src/lessonFocus';
+import { collapseSeat, stepMaterial } from '../../src/lessonFocus';
 import { acceptGoalView, goalNoteFor, goalOfLesson, type GoalNote, type GoalSaveRequest, type StudentGoalView } from '../../src/studentGoal';
 import { InstructorInbox } from './InstructorInbox';
 import { MaterialsChips, MaterialsPanel, MaterialsScope, MaterialsTags } from './MaterialsPanel';
@@ -148,11 +149,16 @@ import { ReadAloudVoiceSetting } from "./ReadAloudVoiceSetting";
 import { VoiceEarcons, VoiceSoundsSetting } from "./VoiceEarcons";
 import { WhatsNewPanel, WhatsNewSheet, useWhatsNew } from "./WhatsNew";
 import { LESSON_TIP_STATE_KEY, lessonTipFor, prefillWithTip, readDismissed, withDismissed } from "./lessonTipModel";
-import { CHECKLIST_EMPTY, CHECKLIST_TITLE, INSERT_BUTTON, NOTE_HINT, REHEARSAL_CHECKLIST_NOTE_MAX, ROUTE_TITLE, VERDICT_FITS, VERDICT_FIX, checklistVersion, getChecklistEntry, routeLines, setChecklistNote, setChecklistVerdict, subscribeChecklist } from "./rehearsalChecklist";
+import { CHECKLIST_EMPTY, CHECKLIST_TITLE, INSERT_BUTTON, NOTE_HINT, REHEARSAL_CHECKLIST_NOTE_MAX, MODEL_DIFFERS_SHORT, ROUTE_TITLE, VERDICT_FITS, VERDICT_FIX, checklistVersion, getChecklistEntry, routeLines, setChecklistNote, setChecklistVerdict, subscribeChecklist } from "./rehearsalChecklist";
 export type RehearsalPanel = NonNullable<import("../../src/protocol").ChatConfig["rehearsalPanel"]>;
 import { PLAN_WAITING_LABEL, PlanCard, PlanFirstChip, PlanSwitchedOffNotice, SelectedPlanFirst, usePlanFirst } from "./PlanFirst";
 import { QuestCard, QuestOfferCard, useQuestIntake } from "./QuestIntake";
 import { questChoicesAllowed } from "../../src/questIntake";
+import { extractRunnableHtml } from "../../src/renderableHtml";
+import type { PageAsk } from "../../src/pageAsk";
+import type { PageFileView } from "../../src/pageFileView";
+import { PageFileNotice } from "./PageFileNotice";
+import { PageAskNotice } from "./PageAskNotice";
 import { ProjectIdeas } from "./ProjectIdeas";
 import { PROJECT_IDEAS, PROJECT_IDEAS_MAX, PROJECT_IDEAS_STATE_KEY, ideaOfferFor, ideaOfferKey, readIdeaDismissals, withIdeaDismissal } from "./projectIdeasModel";
 import { hasActivityThisTurn } from "../../src/chatTimeline";
@@ -162,7 +168,7 @@ import { DelegationGroup } from "./DelegationGroup";
 import { guardHostPayload, PanelBoundary } from "./PanelBoundary";
 import { CONTEXT_COMPACT_NOTE, CONTEXT_TRIM_NOTE, isCompactionLine, trimMarkerIndex } from "../../src/contextTrim";
 import { currentDividerId, stepDividerLabel, stepDividers, type LessonStepMarks } from "../../src/lessonStepMarks";
-import { composerLabel, copulaParticle, resolveCoachIdentity } from "../../src/coachIdentity";
+import { composerLabel, copulaParticle, isDegradedLine, resolveCoachIdentity } from "../../src/coachIdentity";
 import { errorIdTitle, profileAudience, reportButtonTitle, seatAudience, type SeatAudience } from "../../src/seatVocabulary";
 import { classroomPanelsShown } from "../../src/classroomPanels";
 import { servedApprovalPreset } from "../../src/approvalPreset";
@@ -227,6 +233,8 @@ interface Props {
    */
   messages: ChatMessage[];
   pageNoticeAction?: import("../../src/protocol").PageNoticeAction; // CGP-ART-R-023 — e.g. the deck PDF's 폴더에서 보기
+  /** The sentence that can be read above the chat right now (REQ-STUDIO-DOCTOR). A missing-tool line with the same words waits until it is gone. */
+  noticeAbove?: string;
   pageNotice: string | null;           // #308 — inline notice for "페이지를 코치에게"
   /** CR-09 — the picked element queued for the next turn (Curriculum Runtime only). */
   annotationsEnabled?: boolean;
@@ -347,19 +355,6 @@ interface Props {
   instructor?: boolean;
 }
 
-function extractRenderableHtml(text: string): string | null {
-  const htmlFence = /```(?:html|HTML)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (htmlFence) return htmlFence[1].trim();
-  const doctype = /<!doctype\s+html[\s\S]*?<\/html\s*>/i.exec(text);
-  if (doctype) return doctype[0];
-  const jsFence = /```(?:javascript|js)\s*\n([\s\S]*?)\n```/.exec(text);
-  if (jsFence) {
-    const js = jsFence[1].trim();
-    return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:sans-serif;padding:12px}</style></head><body><script>try{${js}}catch(e){document.body.innerHTML='<pre style="color:#c00">'+e+'</pre>';}</script></body></html>`;
-  }
-  return null;
-}
-
 function ConversationActions({ compact, children }: { compact: boolean; children: ReactNode }) {
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -385,8 +380,22 @@ function ConversationActions({ compact, children }: { compact: boolean; children
 }
 
 // Optional classroom controls must not compete with a working automation conversation.
-function ConversationSupport({ compact, children }: { compact: boolean; children: ReactNode }) {
-  return compact ? <details className="hps-conversation-support"><summary>수업 안내 · 도움</summary>{children}</details> : <>{children}</>;
+const TIP_ROW = ".hps-lesson-tip, .hps-lesson-tips-off";
+const SMALL_PANEL = "(max-width: 899px), (max-height: 640px)"; // the same sizes as the class-seat rules in chatDetails.css
+function useSmallPanel(beforeChange: () => void): boolean {
+  const [small, setSmall] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(SMALL_PANEL).matches);
+  useEffect(() => {
+    const query = window.matchMedia?.(SMALL_PANEL);
+    if (!query?.addEventListener) return;
+    const update = () => { beforeChange(); setSmall(query.matches); };
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  return small;
+}
+function ConversationSupport({ compact, rehearsal, children }: { compact: boolean; rehearsal: boolean; children: ReactNode }) {
+  return compact ? <details className="hps-conversation-support"><summary>{rehearsal ? "수업 안내 · 도움 · 리허설 결과 보내기" : "수업 안내 · 도움"}</summary>{children}</details> : <>{children}</>;
 }
 
 function ConversationSettings({ compact, required, questionId, usage = true, children }: { compact: boolean; required: boolean; questionId?: string; /** False when the usage panel is not inside (compact layout): the summary must not promise it. */ usage?: boolean; children: ReactNode }) {
@@ -990,6 +999,14 @@ export function ChatPanel(props: Props) {
   // The line after a press that did not run (refused or failed). Only a press's answer (`result`) re-enables the button,
   // so a state pushed by a tab event while the host works does not invite a second press.
   const [previewNote, setPreviewNote] = useState<string | null>(null);
+  // One line with a ready sentence (pageAsk.ts). `answeredAsk` is the one whose button was pressed.
+  const [pageAsk, setPageAsk] = useState<PageAsk | null>(null);
+  const [answeredAsk, setAnsweredAsk] = useState<string | null>(null);
+  useEffect(() => onHostMessage((msg) => { if (msg.type === "pageAsk") setPageAsk(msg.ask); }), []);
+  useEffect(() => setPageAsk(null), [activityId, taskId]);
+  const [pageFile, setPageFile] = useState<{ view: PageFileView | null; saving: boolean }>({ view: null, saving: false });
+  useEffect(() => onHostMessage((msg) => { if (msg.type === "pageFileState") setPageFile({ view: msg.view, saving: msg.saving }); }), []);
+  useEffect(() => setPageFile((now) => ({ ...now, view: null })), [activityId, taskId]);
   useEffect(() => {
     const off = onHostMessage((msg) => {
       if (msg.type !== "previewRecovery") return;
@@ -1076,18 +1093,20 @@ export function ChatPanel(props: Props) {
   // CGP-CHAT-R-007 — a selection inside one answer offers 인용하기; the quote joins the draft, never sends.
   // CGP-CHAT-D-007 — it joins as the quote chip (the draft's first part); what the learner typed stays as it is.
   const [answerQuote, dropAnswerQuote] = useAnswerQuote(!unavailable);
+  /** Studio just put words into the message box: the learner's own words go after them. A bare focus leaves the caret at the start. */
+  const continueInComposer = () => requestAnimationFrame(() => {
+    const editor = textareaRef.current;
+    if (!editor?.isConnected) return;
+    editor.focus({ preventScroll: true });
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+  });
   const quoteAnswer = (quote: AnswerQuote) => {
     if (unavailable || composing) return;
     lastReplyChoice.current = null;
     setDraftParts(previous => withQuote(previous, quote.block, ++pasteId.current));
     dropAnswerQuote();
     document.getSelection?.()?.removeAllRanges?.();
-    requestAnimationFrame(() => {
-      const editor = textareaRef.current;
-      if (!editor?.isConnected) return;
-      editor.focus({ preventScroll: true });
-      editor.setSelectionRange(editor.value.length, editor.value.length);
-    });
+    continueInComposer();
   };
   // Escape: the button goes away, so focus returns to the composer (draft and caret untouched), not <body>.
   const dismissQuote = () => { dropAnswerQuote(); document.getSelection?.()?.removeAllRanges?.(); recoverToComposer(undefined); };
@@ -1139,6 +1158,38 @@ export function ChatPanel(props: Props) {
   const inTemporaryTask = !!config?.taskWorkspace?.temporaryTaskId && config.taskWorkspace.temporaryTaskId === config.taskWorkspace.activeTaskId;
   // Optional classroom controls must not compete with a working automation conversation.
   const automationCompact = config?.profile?.automations?.enabled === true;
+  // REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson: the lesson rail and the conversation settings
+  // fold to one row each, so the conversation keeps the screen. A rehearsal seat folds too: the instructor tries what the learner will see. A
+  // lesson with a work block (a step's `ui`) keeps the open rail: that block is the learner's work, not guidance. Once this
+  // panel has shown such a block it stays open for that course, whatever version follows: folding would re-mount the rail and
+  // lose which cards are open.
+  const railLesson = config?.profile?.lesson;
+  const railLessonId = railLesson?.course_id ?? null;
+  const workBlocks = useRef<{ lesson: string | null; seen: boolean }>({ lesson: null, seen: false });
+  if (railLessonId && workBlocks.current.lesson !== railLessonId) workBlocks.current = { lesson: railLessonId, seen: false };
+  if (railLesson?.content.steps.some(s => stepMaterial(railLesson, s.id))) workBlocks.current.seen = true;
+  const classChat = !props.instructor && !personalWorkspace && !automationCompact && !!railLesson && !workBlocks.current.seen;
+  // Beside an open page, or in a low window, the tip would take the conversation's room: it moves into the folded guidance with all its buttons.
+  // Moving it re-mounts it, so a button of the tip that holds the focus gets it back (in the fold, which then opens).
+  const tipFocus = useRef<number>(-1);
+  const smallPanel = useSmallPanel(() => {
+    const row = document.activeElement?.closest(TIP_ROW);
+    tipFocus.current = row ? [...row.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
+  });
+  const tipFolded = smallPanel && classChat;
+  const stickyEdges = useStickyEdges();
+  useLayoutEffect(() => {
+    const index = tipFocus.current;
+    tipFocus.current = -1;
+    const row = index < 0 ? null : document.querySelector(TIP_ROW);
+    if (!row) return;
+    const fold = row.closest("details");
+    if (fold) fold.open = true;
+    const button = row.querySelectorAll("button")[index];
+    button?.focus({ preventScroll: true });
+    // Opened, the guidance scrolls in its own box: the focused button must be in sight there.
+    button?.scrollIntoView({ block: "nearest" });
+  }, [tipFolded]);
   // Sending is held (the draft stays) while the task's folder is missing.
   const folderMissing = personalWorkspace && !props.instructor && !!missingFolder;
   // CGP-CHAT-R-021 — the step the rail shows (the first before any is picked); no tip for the instructor console.
@@ -1217,6 +1268,39 @@ export function ChatPanel(props: Props) {
   // Keep this separate from history loads and failed/stopped attempts.
   const replyTransition = useRef({ streaming, scope: `${activityId ?? ""}/${taskId ?? ""}` });
   const completedReply = useRef<string | null>(null);
+  // With the guidance open a class chat is taller than the window, and its composer covers the end of the conversation. An own
+  // message goes to the panel's end; later updates only follow while the panel still stands where this put it (a learner may
+  // have gone back up to the guidance). Not for less than the title row: that would cut the row in half.
+  const ownMessage = useRef(false);
+  const panelEnd = useRef(0);
+  const uncoverConversation = (own: boolean) => {
+    const panel = scrollRef.current?.closest(".hps-shell[data-class-chat]");
+    if (!panel) return;
+    const end = panel.scrollHeight - panel.clientHeight, title = panel.querySelector<HTMLElement>(".hps-header")?.offsetHeight ?? 0;
+    if (!own && (!panelEnd.current || panel.scrollTop < Math.min(panelEnd.current, end) - 1)) return;
+    panelEnd.current = end >= title ? end : 0;
+    panel.scrollTop = panelEnd.current;
+  };
+  // Outside the personal workspace: a reader who scrolled up stays there until the next own message or "최신 메시지".
+  // Up is a step back by the reader's own hand (wheel, touch, scroll bar, key), also while an answer grows, or any step back in a
+  // conversation of the same height; when only its height changes the browser moves the place itself.
+  const reader = useRef({ top: 0, height: 0, up: false });
+  const readerHand = useRef(-Infinity);
+  const onReaderHand = () => { readerHand.current = performance.now(); };
+  const [readerUp, setReaderUp] = useState(false);
+  const readerPlace = (up: boolean) => { reader.current = { top: scrollRef.current?.scrollTop ?? 0, height: scrollRef.current?.scrollHeight ?? 0, up }; };
+  const readerAt = (up: boolean) => { readerPlace(up); setReaderUp(up); };
+  const onTranscriptScroll = () => {
+    viewport.onScroll();
+    const node = scrollRef.current;
+    if (personalWorkspace || !node) return;
+    const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight <= 48;
+    readerAt(!atEnd && (reader.current.up || ((node.scrollHeight === reader.current.height || performance.now() - readerHand.current < 1000) && node.scrollTop < reader.current.top - 1)));
+  };
+  const toNewest = () => {
+    readerAt(false);
+    if (scrollRef.current) { scrollRef.current.scrollTop = scrollRef.current.scrollHeight; uncoverConversation(true); }
+  };
   const headingSlot = useContext(HeadingSlotContext);
   // CGP-KNOW-R-002: inside a task workspace whose rail has the 자료 view, the list lives there, not here.
   const { materialsHome } = useContext(ActivityHomeContext);
@@ -1342,14 +1426,20 @@ export function ChatPanel(props: Props) {
     const disconnect = () => observer.disconnect();
     return disconnect;
   }, [props.questionId, !!props.questionPanel]);
+  useEffect(() => { readerAt(false); }, [activityId, taskId]);
   useEffect(() => {
-    const scroller = scrollRef.current;
+    const scroller = scrollRef.current, own = ownMessage.current;
     if (!scroller) return;
+    ownMessage.current = false;
     if (props.questionPanel && questionRef.current) {
       // Keep a new question's beginning visible instead of jumping to its last button.
       const top = questionRef.current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       scroller.scrollTo({ top, behavior: "instant" });
-    } else if (!personalWorkspace && !completedReply.current) scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
+      readerAt(false);
+    } else if (!personalWorkspace && !completedReply.current && !reader.current.up) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: scrollBehavior() });
+      uncoverConversation(own);
+    }
   }, [messages.length, streaming, personalWorkspace, props.questionId, !!props.questionPanel]);
 
   // NOTE: the early return into the naming card sits **below this component's last
@@ -1378,6 +1468,10 @@ export function ChatPanel(props: Props) {
     if ((!value && pendingImages.length === 0 && stagedPhotos.length === 0) || streaming || unavailable || props.sendLocked || props.sendPending) return false;
     if (stagedPhotos.some((p) => !p.ready)) { setImgNote("사진을 준비하는 중이에요. 잠시 뒤에 다시 보내 주세요."); return false; }
     if (!reserveRecovery(value, pendingImages, mode)) return false;
+    // The place kept at the beginning of the last answer ends with the next message; without this the effect above skips it.
+    completedReply.current = null;
+    ownMessage.current = true;
+    readerAt(false);
     if (personalWorkspace) viewport.toLatest();
     // `text` given = the PARKED message going out when the turn ended (#416). It is its own message: it never contained the
     // prompt the learner imported into the draft meanwhile, so it carries no import reference — and the draft typed while
@@ -1486,7 +1580,7 @@ export function ChatPanel(props: Props) {
     setLastImport({ before, after: merged.draft, object_id: card.object_id, revision: card.revision });
     setImports((refs) => addImportRef(refs, { object_id: card.object_id, revision: card.revision, hash16: (card.content_hash ?? "").slice(0, 16).padEnd(16, "0") }));
     setImportNote(null);
-    setTimeout(() => textareaRef.current?.focus(), 0);
+    continueInComposer();
   };
   /** Only while the draft is byte-identical to the just-imported state; after one keystroke it is the learner's text. */
   const undoImport = () => {
@@ -1648,12 +1742,14 @@ export function ChatPanel(props: Props) {
     const scroller = scrollRef.current;
     const row = answer && [...(scroller?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])]
       .find(element => element.getAttribute('data-message-id') === answer.id)?.querySelector<HTMLElement>('.hps-msg-body');
-    if (!scroller || !row || props.questionPanel) return;
+    if (!scroller || !row || props.questionPanel || reader.current.up) return;
     completedReply.current = answer!.id;
     // Pause the existing observer before positioning, so late result/thumbnail updates cannot
     // pull a long reply back to its last line. No wrapper or positioned ancestor changes the gutter.
     viewport.pauseFollowing();
     scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    uncoverConversation(false);
+    readerPlace(false); // this step back to the answer's first line is not the reader's own
   }, [streaming, messages, props.lastOutcome, activityId, taskId]);
 
   // A host card can anchor to the final tool row. Find the last answer within that request,
@@ -1719,7 +1815,7 @@ export function ChatPanel(props: Props) {
   // #4052 — the rehearsal band rides in the same slot as the update banner. Without the signal that slot is exactly the
   // one main renders, so no sibling's tree position (and no React useId) moves. A new sibling would shift them.
   const updateBanner = config?.rehearsalSeat ? (
-    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} /></>
+    <>{updateBannerCore}<RehearsalSeatBand visible onEnd={props.onEndRehearsalSeat ?? (() => undefined)} panel={config.rehearsalPanel} onInsertExpected={insertExpected} folded={classChat} /></>
   ) : updateBannerCore;
   // #1298 — config null means postConfig not yet received; show loading regardless of instructor role.
   // Once config arrives, an instructor may render without a profile or activity.
@@ -1850,16 +1946,19 @@ export function ChatPanel(props: Props) {
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
-  const handleReplyChoice = (answer: string, focusComposer = true) => {
-    if (streaming || frozen || unavailable || props.sendLocked || props.sendPending) return;
-    // A choice prepares an editable reply, never sends or replaces an existing draft.
+  /** Studio's sentence goes into the message box: never sent, on a line of its own after the learner's words, and only a sentence nobody touched since is replaced by the next one. */
+  const prepareReply = (answer: string, focusComposer = true) => {
     const messageId = messages.filter(message => message.role !== 'tool').at(-1)?.id ?? '';
     const previous = lastReplyChoice.current;
     setDraft(current => previous?.messageId === messageId && current.endsWith(previous.answer)
       ? current.slice(0, -previous.answer.length) + answer
       : current.trim() ? `${current}\n${answer}` : answer);
     lastReplyChoice.current = { messageId, answer };
-    if (focusComposer) requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+    if (focusComposer) continueInComposer();
+  };
+  const handleReplyChoice = (answer: string, focusComposer = true) => {
+    if (streaming || frozen || unavailable || props.sendLocked || props.sendPending) return;
+    prepareReply(answer, focusComposer);
   };
 
   /** One click on a question option sends its text as the learner's message; the draft is left alone. */
@@ -1874,11 +1973,9 @@ export function ChatPanel(props: Props) {
 
   const handleChip = (chip: SuggestionChip) => {
     if (chip.style === "weak") return;       // contrast-only chips are not clickable
-    // Personal starters share the editable-choice ownership rule: keep manual text.
-    if (personalWorkspace) { handleReplyChoice(chip.text); return; }
-    // Drop the chip text into draft and focus textarea so kid can append/edit.
-    setDraft(chip.text);
-    setTimeout(() => textareaRef.current?.focus(), 0);
+    // On every seat the learner's own words stay. A chip only fills the box, so it also works while an answer or a test runs.
+    if (unavailable || props.sendPending) return;
+    prepareReply(chip.text);
   };
 
   /**
@@ -2057,12 +2154,45 @@ export function ChatPanel(props: Props) {
   const runnerCohort = isRunnerCohort({ worldCount: worlds.length, tone: appTone });
   const runnerRunning = shouldShowRunner({ streaming: busy, worldCount: worlds.length, tone: appTone });
   const runnerWho = runnerFace(worlds, props.openWorldId);
+  // An instructor's message is never behind the fold: on such a seat it is drawn above it.
+  const instructorInbox = <PanelBoundary panel="instructor-inbox"><InstructorInbox inbox={inbox} post={postToHost} promptImport={{ onImport: importPrompt, onUndo: undoImport, disabled: frozen, draft, last: lastImport, note: importNote }} /></PanelBoundary>;
+
+  const lessonTipRow = <>
+        {(tipsOffNote || (lessonTip && config?.lessonTips === false && !dismissedTips.includes(lessonTip.key))) && !streaming && !props.sendPending && <div ref={tipsResumeRef}><LessonTipsOffNote announce={tipsOffNote} onResume={() => {
+          setTipsOffNote(false);
+          postToHost({ type: "setLessonTips", on: true });
+          requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+        }} /></div>}
+        {lessonTip && config?.lessonTips !== false && !tipsOffNote && !streaming && !props.sendPending && !dismissedTips.includes(lessonTip.key) && <PanelBoundary panel="lesson-tip">{() => <LessonTip
+          tip={lessonTip}
+          disabled={frozen || unavailable || !!props.sendLocked || folderMissing}
+          onUse={() => {
+            if (streaming || frozen || unavailable || props.sendLocked || props.sendPending || folderMissing) return;
+            setDraft(current => prefillWithTip(current, lessonTip.text));
+            continueInComposer();
+          }}
+          onStopTips={() => {
+            setTipsOffNote(true);
+            postToHost({ type: "setLessonTips", on: false });
+            // Focus moves to the note's 다시 켜기, so the way back is one key press away.
+            requestAnimationFrame(() => tipsResumeRef.current?.querySelector("button")?.focus({ preventScroll: true }));
+          }}
+          onDismiss={() => {
+            const next = withDismissed(dismissedTips, lessonTip.key);
+            setDismissedTips(next);
+            patchWebviewState({ [LESSON_TIP_STATE_KEY]: next });
+            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
+          }}
+        />}</PanelBoundary>}
+  </>;
 
   return (
     <CopyFeedbackRegion><div
+      ref={stickyEdges}
       className={`hps-shell${automationCompact ? " hps-shell-automation" : ""}${dragActive ? " hps-shell-drag" : ""}${props.questionPanel ? " hps-shell-question" : ""}${config?.rehearsalSeat ? " hps-shell-rehearsal" : ""}`}
       data-chat-detail={personalWorkspace ? 'personal' : undefined}
       data-coach-layout={compactLayout ? 'compact' : undefined}
+      data-class-chat={classChat ? '' : undefined}
       data-text-size={normalizeTextSize(config?.textSize) === 'base' ? undefined : normalizeTextSize(config?.textSize)}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -2202,6 +2332,8 @@ export function ChatPanel(props: Props) {
         onSelectStep={pickStep}
         onJumpToStep={jumpToStep}
         onOpenPage={newestPage ? () => postToHost({ type: "pageCardOpen", ...newestPage }) : null}
+        onSavePage={newestPage ? () => postToHost({ type: "pageFileSave", ...newestPage }) : null}
+        savingPage={pageFile.saving}
         onStartStep={(step) => {
           pickStep(step.id);
           const lesson = config?.profile?.lesson;
@@ -2213,7 +2345,6 @@ export function ChatPanel(props: Props) {
             text: `수업: ${lesson.content.title} (${lesson.version})\n과제: ${step.instructions}\n확인 기준: ${step.acceptance}\n현재 작업을 보존하면서 이 과제를 도와주세요.`,
           });
         }}
-        onOpenGrowth={() => postToHost({ type: "openLocalReview" })}
         // SX-04 — busy while the coach answers, and (SX-01/SX-02) until a learning state has shown
         // this screen the task's record: before it the Primary stands on the first step, not the
         // step the record holds.
@@ -2229,7 +2360,9 @@ export function ChatPanel(props: Props) {
       {draftError && <p role="alert">{draftError}</p>}
       {updateBanner}
 
-      <ConversationSupport compact={automationCompact}>
+      {classChat && instructorInbox}
+      <ConversationSupport compact={automationCompact || classChat} rehearsal={config?.rehearsalSeat === true}>
+        {tipFolded && lessonTipRow}
       {/* AE-01 (#554) — "내 목표": the learner's own goal and completion criteria, in the rail right under region A.
           Region A keeps drawing the lesson's own criteria from the design file; this block never touches them.
           Student-only, like region A (#1298). */}
@@ -2278,7 +2411,7 @@ export function ChatPanel(props: Props) {
           (SX-05), closed by default, no Primary (SX-04). Drawn with or without a lesson. */}
       {/* CGP-AGENT-R-003 — what the AI can do on this seat. Same rail, closed by default, no Primary. */}
       {!props.instructor && !entryOpen && !compactLayout && config?.aiCapabilities && <PanelBoundary panel="ai-can-do"><AiCanDo items={config.aiCapabilities} solo={audience === 'solo'} /></PanelBoundary>}
-      <PanelBoundary panel="instructor-inbox"><InstructorInbox inbox={inbox} post={postToHost} promptImport={{ onImport: importPrompt, onUndo: undoImport, disabled: frozen, draft, last: lastImport, note: importNote }} /></PanelBoundary>
+      {!classChat && instructorInbox}
       {/* CGP-KNOW-R-003 — the activity's 자료 list. Same rail, closed by default, no Primary; only with the file-attach gate.
           CGP-KNOW-R-002: a task workspace draws it as the activity home's 자료 view instead (classroom seats keep it here). */}
       {!props.instructor && config?.materials && !materialsHome && !compactLayout && <PanelBoundary panel="materials"><MaterialsPanel /></PanelBoundary>}
@@ -2336,12 +2469,18 @@ export function ChatPanel(props: Props) {
         let sent = false;
         try { postToHost({ type: "previewRecoveryAction", action }); sent = true; } finally { if (!sent) setPreviewBusy(false); }
       }} /></PanelBoundary>}
+      {/* One line at a time: a preview that does not come first, then the answer to the learner's own press, then the page's own line. */}
+      {pageFile.view && !previewView && <PanelBoundary panel="page-file"><PageFileNotice view={pageFile.view}
+        onPress={(id, action) => postToHost({ type: "pageFilePress", id, action })} /></PanelBoundary>}
+      {pageAsk && pageAsk.id !== answeredAsk && !previewView && !pageFile.view && !streaming && <PanelBoundary panel="page-ask"><PageAskNotice ask={pageAsk} onWrite={() => {
+        insertExpected(pageAsk.sentence); setAnsweredAsk(pageAsk.id);
+      }} /></PanelBoundary>}
       {/* CGP-CHAT-D-001: stable, invisible response announcements live outside the scrolling message list. */}
       <div className="hps-sr-only" role="status" aria-live="polite" data-testid="response-announcer">{liveAnnouncement}</div>
 
       {/* CGP-CHAT-R-027: Cmd/Ctrl+F find bar, right above the conversation. */}
       <PanelBoundary panel="chat-find">{() => <ChatFindBar scrollRef={scrollRef} scope={`${activityId ?? ""}/${taskId ?? ""}`} onReading={viewport.pauseFollowing} />}</PanelBoundary>
-      <div className="hps-messages" ref={scrollRef} onScroll={viewport.onScroll}>
+      <div className="hps-messages" ref={scrollRef} onScroll={onTranscriptScroll} onWheel={onReaderHand} onTouchMove={onReaderHand} onPointerDown={onReaderHand} onKeyDown={onReaderHand}>
         {props.aiNotice && (
           // #320 — AI disclosure (Anthropic Usage Policy / ToS §D.3). Compact
           // and unobtrusive; sits at the top of the conversation so it reads
@@ -2375,7 +2514,7 @@ export function ChatPanel(props: Props) {
           // Keep the memory ID type guard last: its false branch narrows a string ID to never.
           const plan = planToolGroups(shown.items, m => folded.hidden.has(m.id) || delegations.grouped.has(m.id) || delegations.rows.has(m.id)
             || (m.tool?.state === "error" && !!storedDenialNotice(m.tool.label)) || m.id.startsWith('download-')
-            || m.id.startsWith('pending-') || !!m.tool?.thinking || /^think-\d+(?:@.+)?$/.test(m.id) || isCompactionLine(m)
+            || m.id.startsWith('pending-') || !!m.tool?.thinking || /^think-\d+(?:@.+)?$/.test(m.id) || isCompactionLine(m) || isDegradedLine(m)
             || isMemoryWriteId(m.id), streaming,
             streaming && liveToolTurn.current.boundary && liveToolTurn.current.boundary.streamId === props.runningStreamId
               ? liveToolTurn.current.boundary.before : undefined);
@@ -2388,6 +2527,8 @@ export function ChatPanel(props: Props) {
             <ToolLine message={m} onReport={props.onReportProblem} />
           ) : delegations.grouped.has(m.id) ? null : isCompactionLine(m) ? (
             <ContextNote text={CONTEXT_COMPACT_NOTE} />
+          ) : isDegradedLine(m) ? (
+            m.tool?.label === props.noticeAbove ? null : <ContextNote text={m.tool?.label ?? ""} />
           ) : m.role === "tool" && delegations.rows.has(m.id) ? (
             helperGroups.has(m.id) ? <PanelBoundary panel="delegation"><DelegationGroup
               views={helperGroups.get(m.id)!}
@@ -2447,7 +2588,7 @@ export function ChatPanel(props: Props) {
           {steerMarkAfter(m.id)}
           {!props.instructor && turnResults.has(m.id) && !(streaming && m.id === streamingId) && <PanelBoundary panel="page-card">
             <TurnResult key={turnResults.get(m.id)!.turnId} {...turnResults.get(m.id)!} compact={compactLayout}
-              previewPath={!(m.role === 'assistant' && extractRenderableHtml(m.content))
+              previewPath={!(m.role === 'assistant' && extractRunnableHtml(m.content))
                 ? turnResults.get(m.id)!.card?.pages.find(page => /\.html?$/i.test(page.path))?.path : undefined}
               focus={reviewFocus?.turnId === turnResults.get(m.id)!.turnId ? reviewFocus : null} />
           </PanelBoundary>}
@@ -2635,8 +2776,8 @@ export function ChatPanel(props: Props) {
         )}
       </div>
 
-      {personalWorkspace && viewport.away && <div className="hps-catchup">
-        <button type="button" onClick={viewport.toLatest}><ChatIcon kind="down" />최신 메시지</button>
+      {(personalWorkspace ? viewport.away : readerUp) && <div className="hps-catchup">
+        <button type="button" onClick={personalWorkspace ? viewport.toLatest : toNewest}><ChatIcon kind="down" />최신 메시지</button>
       </div>}
 
       {rollExpand !== null && (
@@ -2690,11 +2831,11 @@ export function ChatPanel(props: Props) {
         <AttachmentFailures items={attachmentFailures.items} retry={attachmentFailures.retry} remove={attachmentFailures.remove} />
         {/* Personal chat (#1763, REQ-STUDIO-CHAT-DETAIL): model, thinking depth and usage live in the
             settings dialog; only an access problem shows a recovery entry here. Classroom keeps its rows. */}
-        {!personalWorkspace && <ConversationSettings compact={automationCompact} required={requiresFundingSelection(config)} questionId={props.questionId} usage={footerUsagePanel}>
+        {!personalWorkspace && <ConversationSettings compact={automationCompact || classChat} required={requiresFundingSelection(config)} questionId={props.questionId} usage={footerUsagePanel}>
           {/* Compact classroom layout: the model control (select and its note) is not drawn at all. */}
           {!compactLayout && <ModelControl config={config} streaming={streaming} />}
           <EffortControl config={config} post={postToHost} />
-          {footerUsagePanel && <AccessControl config={config} streaming={streaming} post={postToHost} collapseKey={props.questionId} embedded={automationCompact} />}</ConversationSettings>}
+          {footerUsagePanel && <AccessControl config={config} streaming={streaming} post={postToHost} collapseKey={props.questionId} embedded={automationCompact || classChat} />}</ConversationSettings>}
         {personalWorkspace && accessNeedsAttention && <div className="hps-notice-caution hps-access-attention" role="status">
           <span>이용권 상태를 확인해 주세요.</span><button type="button" onClick={() => openPreferences(true)}>이용권 확인</button>
         </div>}
@@ -2781,32 +2922,7 @@ export function ChatPanel(props: Props) {
         }} />}
         {/* CGP-CHAT-R-021 — at most one tip, from the served step's Chalk-authored hint only. Hidden while a turn runs. */}
         {/* CGP-SHELL-R-019 — 팁 그만 보기 hides only this row (never the lesson's steps, instructions or mission header). */}
-        {(tipsOffNote || (lessonTip && config?.lessonTips === false && !dismissedTips.includes(lessonTip.key))) && !streaming && !props.sendPending && <div ref={tipsResumeRef}><LessonTipsOffNote announce={tipsOffNote} onResume={() => {
-          setTipsOffNote(false);
-          postToHost({ type: "setLessonTips", on: true });
-          requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-        }} /></div>}
-        {lessonTip && config?.lessonTips !== false && !tipsOffNote && !streaming && !props.sendPending && !dismissedTips.includes(lessonTip.key) && <PanelBoundary panel="lesson-tip">{() => <LessonTip
-          tip={lessonTip}
-          disabled={frozen || unavailable || !!props.sendLocked || folderMissing}
-          onUse={() => {
-            if (streaming || frozen || unavailable || props.sendLocked || props.sendPending || folderMissing) return;
-            setDraft(current => prefillWithTip(current, lessonTip.text));
-            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-          }}
-          onStopTips={() => {
-            setTipsOffNote(true);
-            postToHost({ type: "setLessonTips", on: false });
-            // Focus moves to the note's 다시 켜기, so the way back is one key press away.
-            requestAnimationFrame(() => tipsResumeRef.current?.querySelector("button")?.focus({ preventScroll: true }));
-          }}
-          onDismiss={() => {
-            const next = withDismissed(dismissedTips, lessonTip.key);
-            setDismissedTips(next);
-            patchWebviewState({ [LESSON_TIP_STATE_KEY]: next });
-            requestAnimationFrame(() => textareaRef.current?.focus({ preventScroll: true }));
-          }}
-        />}</PanelBoundary>}
+        {!tipFolded && lessonTipRow}
         {preparingImages > 0 && (
           <div className="hps-image-preparing" role="status">이미지 {preparingImages}장을 준비하고 있어요. 준비가 끝나면 보낼 수 있어요.</div>
         )}
@@ -3593,18 +3709,31 @@ export function RehearsalResultLine({ seat, result }: { seat: boolean; result: {
 }
 
 /** #4048 — the band in a rehearsal seat. Drawn only when the host sent the rehearsal signal; otherwise nothing. */
-export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void }) {
+export function RehearsalSeatBand({ visible, onEnd, panel, onInsertExpected, folded = false }: { visible: boolean; onEnd: () => void; panel?: RehearsalPanel; onInsertExpected?: (text: string) => void; /** The route lines and the checklist are one closed row of the band, so the conversation keeps the screen. */ folded?: boolean }) {
   // Hooks run before the early return so the render stays the same without the signal.
   useSyncExternalStore(subscribeChecklist, checklistVersion, checklistVersion);
   if (!visible) return null;
+  const route = panel?.route ? <RehearsalRoute route={panel.route} /> : null, checklist = panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null;
+  // Folded: one row. Only the label is the live region, so a mark in the opened checklist is not announced as a status. The closed
+  // row still says that the class will use another model; what the instructor works with, the checklist, comes first in it.
+  if (folded && panel) {
+    const title = [panel.stucks.length ? `${CHECKLIST_TITLE} ${panel.stucks.length}개` : "", panel.route ? (routeLines(panel.route).difference ? MODEL_DIFFERS_SHORT : ROUTE_TITLE) : ""].filter(Boolean).join(" · ") || CHECKLIST_TITLE;
+    return (
+      <div className="hps-rehearsal-seat">
+        <span className="hps-rehearsal-seat-label" role="status">리허설 중</span>
+        <details className="hps-rehearsal-notes"><summary>{title}</summary>{checklist}{route}</details>
+        <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
+      </div>
+    );
+  }
   return (
     <>
       <div className="hps-rehearsal-seat" role="status">
         <span className="hps-rehearsal-seat-label">리허설 중</span>
         <button type="button" className="hp-cta-quiet" onClick={onEnd}>끝내고 돌아가기</button>
       </div>
-      {panel?.route ? <RehearsalRoute route={panel.route} /> : null}
-      {panel ? <RehearsalChecklist stucks={panel.stucks} onInsert={onInsertExpected} /> : null}
+      {route}
+      {checklist}
     </>
   );
 }
@@ -3877,7 +4006,7 @@ function MessageItem({
 }) {
   const question = useMemo(() => onPickReply && message.role === "assistant" ? replyChoices(message.content) : null, [message.content, message.role, onPickReply]);
   const renderable = useMemo(
-    () => (message.role === "assistant" ? extractRenderableHtml(message.content) : null),
+    () => (message.role === "assistant" ? extractRunnableHtml(message.content) : null),
     [message.role, message.content],
   );
   const canRetry =

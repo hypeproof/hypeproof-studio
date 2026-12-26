@@ -26,6 +26,8 @@ export function parseWhoamiCohorts(body: unknown): string[] | undefined {
 }
 
 export class InstructorModeManager {
+  // #5104 — counts reset() calls, so a check that waited across one knows the shared state is not its own any more.
+  private _epoch = 0;
   private _isInstructor: boolean | null = null;
   private _isInstructorToken: string | undefined = undefined;
   // The verdict is keyed by token and admin base; the proxy URL it was judged against is kept for the contract.
@@ -51,6 +53,7 @@ export class InstructorModeManager {
 
   // Clears cached state on token change.
   reset(): void {
+    this._epoch++;
     this._isInstructor = null;
     this._isInstructorToken = undefined;
     this._judgedBase = undefined;
@@ -104,44 +107,65 @@ export class InstructorModeManager {
   // Unreachable results are NOT cached: the next refresh retries so a transient failure does not
   // permanently lock out instructor mode until the app restarts.
   async checkInstructorMode(token: string | undefined, proxyUrl: string): Promise<boolean> {
+    return (await this.checkWhoami(token, proxyUrl)).ok;
+  }
+
+  // #5104 — the same check, with the whoami status of THIS check. Two refreshes can overlap and share this manager:
+  // a reset() by the other one empties the shared fields while this check waits for its body, so the caller takes
+  // the answer from the return value, not from the fields read afterwards. #5198 — the cohort list too: it is
+  // returned only with an ok verdict, and a cached verdict returns the list stored with it.
+  async checkWhoami(token: string | undefined, proxyUrl: string): Promise<{ ok: boolean; status: WhoamiStatus; cohorts?: string[] }> {
     if (!token) {
       this._isInstructor = false;
       this._isInstructorToken = undefined;
       this._lastWhoamiStatus = null;
-      return false;
+      return { ok: false, status: null };
     }
     const base = adminBaseFrom(proxyUrl);
     // A different credential or server address cannot inherit the previous verdict or brief.
     // An unreachable whoami must fail closed for the new token or address.
     if (this._isInstructorToken !== token || this._judgedBase !== base) this.reset();
-    if (this._isInstructor !== null && this._isInstructorToken === token) return this._isInstructor;
+    if (this._isInstructor !== null && this._isInstructorToken === token) {
+      return { ok: this._isInstructor, status: this._lastWhoamiStatus, ...(this._isInstructor ? { cohorts: this._cohorts } : {}) };
+    }
+    // A reset() while this check waits means the shared state now belongs to someone else: do not write it back.
+    const epoch = this._epoch;
+    let verdict: boolean;
+    let status: WhoamiStatus;
+    let cohorts: string[] | undefined;
     try {
       const res = await fetch(`${base}/admin/chalk/whoami`, {
         headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(5000),
       });
       if (res.ok) {
+        verdict = true;
+        status = "ok";
         this._isInstructor = true;
         this._lastWhoamiStatus = "ok";
         // The verdict is set first; the body is read once, after it, by a helper that never throws.
-        this._cohorts = await readWhoamiCohorts(res);
+        cohorts = await readWhoamiCohorts(res);
       } else if (res.status === 401 || res.status === 403) {
+        verdict = false;
+        status = "rejected";
         this._isInstructor = false;
         this._lastWhoamiStatus = "rejected";
       } else {
         // 500, 429, 404, etc. — treat as unreachable; keep token, do not cache
         this._lastWhoamiStatus = "unreachable";
-        return this._isInstructor === true;
+        return { ok: this._isInstructor === true, status: "unreachable", ...(this._isInstructor === true ? { cohorts: this._cohorts } : {}) };
       }
     } catch {
       // network/timeout failure — keep token, do not cache
       this._lastWhoamiStatus = "unreachable";
-      return this._isInstructor === true;
+      return { ok: this._isInstructor === true, status: "unreachable", ...(this._isInstructor === true ? { cohorts: this._cohorts } : {}) };
     }
+    if (epoch !== this._epoch) return { ok: verdict, status, ...(verdict ? { cohorts } : {}) };
+    this._cohorts = cohorts;
     this._isInstructorToken = token;
     this._judgedBase = base;
     this._judgedServerUrl = proxyUrl;
-    return this._isInstructor;
+    return { ok: verdict, status, ...(verdict ? { cohorts } : {}) };
   }
 
   // Fetches GET /admin/chalk/instructor-brief once per session.

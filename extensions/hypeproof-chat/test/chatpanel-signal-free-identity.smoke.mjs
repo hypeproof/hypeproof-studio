@@ -17,7 +17,9 @@ process.env.TZ = "UTC";
 // element and no other change (no useId shift, no moved band), so the rehearsal-band guard still holds.
 // Re-recorded for CGP-SHELL-R-026: ChatPanel lost the blocked-link banner's two state hooks, so React's useId values
 // (:R…:) shift; with ids normalized the render is byte-identical to origin/main (the same check as orchestrator-panel's).
-const EXPECTED = "1fc07c592fe456d7e542849f483a47295ff4006b0beffcacfe21217fee35b375";
+// Re-recorded for REQ-STUDIO-CLASS-CHAT-VISIBLE: useId values shift again; with ids normalized the render is byte-identical.
+// Re-recorded for SX-03 (#5216): the lesson header lost the button 나의 변화 기록, the only change against main 4d46a2092.
+const EXPECTED = "be1f6b75616886d956ae22c8bf7294cdcee9ea2d575f735225b802951ed1f57b";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const webviewDir = new URL("../webview-ui/", import.meta.url);

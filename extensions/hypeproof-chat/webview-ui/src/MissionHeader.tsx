@@ -6,8 +6,8 @@
 // This screen does one thing: **keep you from losing track of what to do right now.**
 // So top to bottom it is week → one mission sentence → the 1–3 actions to do now →
 // completion conditions → "지난번 이어서" when an earlier session left the task mid-way
-// (SX-02) → the learner's own goal when they wrote one (AE-01) → steps remaining, and the
-// growth-record entry sits **below that, at link size** (SX-03).
+// (SX-02) → the learner's own goal when they wrote one (AE-01) → steps remaining. No entry to
+// the growth record: the chat has no way to open it, the start page has (SX-03).
 // The largest type is the mission sentence — the 5-second recall test (SX-T01) looks at it.
 //
 // What is not here, and why:
@@ -28,6 +28,7 @@ import { ChatIcon } from "./ChatDetails";
 import type { ResolvedProfile } from "../../src/protocol";
 import { STEP_JUMP_LABEL } from "../../src/lessonStepMarks";
 import { PAGE_CARD_COPY } from "../../src/pageCard";
+import { PAGE_FILE_COPY } from "../../src/pageFileView";
 import { actionsFrom, completionMet, resumeStepOf, stepsRemaining, type LessonStep as Step } from "./missionHeaderLogic";
 
 type Lesson = NonNullable<ResolvedProfile["lesson"]>;
@@ -47,8 +48,6 @@ export interface MissionHeaderProps {
   onSelectStep: (stepId: string) => void;
   /** Feeds the current step's task to the coach. The screen's only Primary CTA (SX-04). */
   onStartStep: (step: Step) => void;
-  /** To the growth record. A single small link (SX-03). */
-  onOpenGrowth: () => void;
   /**
    * While streaming the Primary goes busy and no second Primary appears (SX-04). ChatPanel also
    * holds it busy on a task-flow seat until the host's learning state has shown the task's record
@@ -79,6 +78,9 @@ export interface MissionHeaderProps {
   onJumpToStep?: (() => void) | null;
   /** REQ-STUDIO-PAGE-WAY-BACK — opens the newest page this learner made. Absent or null: none yet, no button. */
   onOpenPage?: (() => void) | null;
+  /** REQ-STUDIO-PAGE-FILE — saves that page as one file; null while there is no page. `savingPage`: the save window is open. */
+  onSavePage?: (() => void) | null;
+  savingPage?: boolean;
 }
 
 export function MissionHeader(props: MissionHeaderProps) {
@@ -103,6 +105,24 @@ export function MissionHeader(props: MissionHeaderProps) {
     focusAfterMove.current = false;
     primary.current?.focus();
   });
+  // In a low window a long mission scrolls inside the header. The keyboard must reach that scroll itself: from the first
+  // button only the words beside it come into sight. A header that shows everything is no stop.
+  // Written on the element, not kept as state, so a measurement never causes a render.
+  const header = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = header.current;
+    if (!el) return;
+    const fit = () => {
+      if (el.scrollHeight > el.clientHeight + 1 && getComputedStyle(el).overflowY !== "visible") el.tabIndex = 0;
+      else if (document.activeElement !== el) el.removeAttribute("tabindex");
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    for (const child of el.children) watch.observe(child);
+    return () => watch.disconnect();
+  }, [lesson, currentStepId, activity, props.resume]);
   const resumeAt = (step: Step) => {
     if (current?.id === step.id) {
       primary.current?.focus();
@@ -113,7 +133,7 @@ export function MissionHeader(props: MissionHeaderProps) {
   };
 
   return (
-    <header className="hp-mission" aria-label="현재 과제">
+    <header ref={header} className="hp-mission" aria-label="현재 과제">
       {learning ? (
         <p className="hp-mission-week">{learning.week}주차</p>
       ) : null}
@@ -123,7 +143,7 @@ export function MissionHeader(props: MissionHeaderProps) {
           this line collapsed them into one sentence:
 
             SX-01 부정  design file present, mission empty
-                        -> "미션이 정해지지 않았습니다" (not an empty header)
+                        -> the lesson's title; "미션이 정해지지 않았습니다" without a title (not an empty header)
             SX-02 부정  no design file at all
                         -> "'지난번 이어서'만 보이고 진행률 카드로 대체하지 않는다"
 
@@ -141,8 +161,9 @@ export function MissionHeader(props: MissionHeaderProps) {
           the project folder) is still an open question, so this seat shows the activity
           line below and nothing invented above it. */}
       {content ? (
-        <h1 className="hp-mission-sentence">
-          {learning?.mission ?? "미션이 정해지지 않았습니다."}
+        <h1 className="hp-mission-sentence" data-placeholder={learning?.mission ? undefined : ""}>
+          {/* A child read "미션이 정해지지 않았습니다" as an own mistake, so the lesson's title comes first. */}
+          {learning?.mission ?? (content.title?.trim() || "미션이 정해지지 않았습니다.")}
         </h1>
       ) : null}
 
@@ -214,7 +235,7 @@ export function MissionHeader(props: MissionHeaderProps) {
       ) : null}
 
       {/* SX-02 — "지난번 이어서": below the actions and the completion conditions, above the
-          growth-record link (PROJECT_RULES order). A quiet button, never a Primary (SX-04): the
+          steps remaining (PROJECT_RULES order). A quiet button, never a Primary (SX-04): the
           one emphasized action stays the step to do now. No date, count or progress figure
           (SX-51) — the step's own title is the whole entry. */}
       {resumeStep ? (
@@ -235,18 +256,24 @@ export function MissionHeader(props: MissionHeaderProps) {
         </p>
       ) : null}
 
-      <p className="hp-mission-foot">
+      {steps.length || props.onOpenPage || props.onJumpToStep ? <p className="hp-mission-foot">
         {steps.length ? <span className="hp-mission-remaining">남은 단계 {remaining}</span> : null}
-        {props.onOpenPage ? (
-          <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}>{PAGE_CARD_COPY.openLatest}</button>
+        {/* REQ-STUDIO-PAGE-FILE — the same page as one file. Together the two buttons ask for the width the first one had
+            alone (data-size, styles.css), so the header breaks its lines as before. While the computer's save window is open
+            a press does nothing; the button stays, so the keyboard comes back to it. */}
+        {props.onOpenPage && props.onSavePage ? (
+          <span className="hp-mission-pages" data-size={PAGE_CARD_COPY.openLatest.join("")}><span>
+            <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}><span>{PAGE_CARD_COPY.openLatest[0]}</span>{PAGE_CARD_COPY.openLatest[1]}</button>
+            <button type="button" className="hp-cta-quiet hp-mission-page hp-mission-save" aria-disabled={props.savingPage || undefined}
+              onClick={props.savingPage ? undefined : props.onSavePage}><span>{PAGE_FILE_COPY.button[0]}</span><span>{PAGE_FILE_COPY.button[1]}</span>{PAGE_FILE_COPY.button[2]}</button>
+          </span></span>
+        ) : props.onOpenPage ? (
+          <button type="button" className="hp-cta-quiet hp-mission-page" onClick={props.onOpenPage}>{PAGE_CARD_COPY.openLatest.join("")}</button>
         ) : null}
         {props.onJumpToStep ? (
           <button type="button" className="hp-cta-quiet hp-mission-jump" onClick={props.onJumpToStep}>{STEP_JUMP_LABEL}</button>
         ) : null}
-        <button type="button" className="hp-mission-growth" onClick={props.onOpenGrowth}>
-          나의 변화 기록 ›
-        </button>
-      </p>
+      </p> : null}
     </header>
   );
 }

@@ -1,0 +1,253 @@
+// REQ-STUDIO-CLASS-CHAT-VISIBLE — a learner's class seat with a lesson keeps the conversation on the screen. Measured in
+// the released app (v2026.1223.0, "창업 레인", 1280x800 window): the lesson rail stood 1,250px tall between the header and
+// the transcript, so the transcript was 24px high and 650px under the window's edge, and no answer could be read.
+// Mounted ChatPanel, shipped stylesheet, headless Chromium, with every rail block the class seat draws.
+// Fails without a browser: a layout nobody measured has not passed.
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { fileURLToPath } from 'node:url';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { chatConfig, chatPanelProps } from './sx-screen-fixtures.mjs';
+import { THEMES } from './lib/vscode-default-themes.mjs';
+import { findChromium, launch } from './lib/headless-chromium.mjs';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const messages = [
+  { id: 'u1', role: 'user', content: '치과 예약을 받는 간단한 페이지를 만들어줘', createdAt: 1 },
+  { id: 'a1', role: 'assistant', content: '첫 화면을 만들었어요. 날짜와 시간을 고르고 신청해 보세요. '.repeat(6), createdAt: 2 },
+];
+const props = chatPanelProps({ messages });
+const callbacks = Object.entries(props).filter(([, v]) => typeof v === 'function').map(([k]) => `${k}:()=>{}`).join(',');
+const data = Object.fromEntries(Object.entries(props).filter(([, v]) => typeof v !== 'function'));
+const asset = await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bundle: true, write: false, outdir: 'out', loader: { '.svg': 'dataurl' }, logLevel: 'silent' });
+const css = asset.outputFiles.find((f) => f.path.endsWith('.css')).text;
+const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';import{DoctorNoticeLine}from'./src/ProblemReportDialog';
+const root=createRoot(document.getElementById('root'));const data=${JSON.stringify(data)};
+window.mount=(config,notice)=>root.render(<>{notice&&<DoctorNoticeLine notice={{id:'n',code:'sdk_missing',text:'알림',fix:{label:'다시 받기'}}} onAnswer={()=>{}}/>}<ChatPanel {...data} {...{${callbacks}}} config={config}/></>);`, loader: 'tsx', resolveDir: `${root}/webview-ui` }, bundle: true, write: false, loader: { '.svg': 'dataurl', '.css': 'empty' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent' })).outputFiles[0].text;
+
+const bin = findChromium();
+if (!bin) throw Error('Chromium required: the class chat layout was not checked');
+const browser = await launch(bin), evidence = process.env.CLASS_CHAT_EVIDENCE;
+if (evidence) mkdirSync(evidence, { recursive: true });
+const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms));
+const lesson = chatConfig(3, { aiCapabilities: [{ id: 'file.write', label: '파일 만들기', allowed: true }, { id: 'shell', label: '명령 실행', allowed: false }], effort: undefined });
+// A step's work block (its `ui`) is the learner's work and keeps the open rail; the fold is for lessons without one.
+const withBlock = structuredClone(lesson);
+for (const step of lesson.profile.lesson.content.steps) delete step.ui;
+assert.ok(withBlock.profile.lesson.content.steps[0].ui, 'the fixture\'s first step has a work block');
+// The class templates have steps but no mission of their own (`learning`); a course with completion conditions has a taller header.
+const withMission = structuredClone(lesson);
+delete lesson.profile.lesson.content.learning;
+assert.ok(withMission.profile.lesson.content.learning, 'the fixture has a mission');
+const { course_id, version, sha256 } = lesson.profile.lesson;
+lesson.studentGoal = { lesson: { course_id, version, sha256 }, activity: lesson.activity?.id ?? null, goal: '환자가 혼자 예약을 마친다', criteria: ['한 명이 해 본다'], revision: 1, status: 'active' };
+// Every class seat draws "AI 안내" in the header once the list was read; it took a row of its own at half width.
+lesson.lessonCapabilityEntry = { id: 'entry', seen: true };
+const friends = ['초코', '나비', '붕붕', '뽀로', '찍찍', '햄찌', '앵무', '도토', '라쿤'].map((guest, i) => ({ id: `w${i}`, guest, emoji: '🐕', chip: guest, aliases: [] }));
+const card = { object_id: 'o1', revision: 1, kind: 'notice', title: '오늘 공지', body: '3시에 다시 모여요', links: [], received_at: 1, is_new: true, withdrawn: false };
+const inbox = { run: 'r', student: 's', generation: 1, ended: false, offline: false, cards: [card], unread: 1 };
+const measure = `(()=>{const q=s=>document.querySelector(s),r=e=>{if(!e)return null;const b=e.getBoundingClientRect();return {top:b.top,bottom:b.bottom,h:b.height}};
+  const a=[...document.querySelectorAll('.hps-msg-assistant')].at(-1);
+  return {vh:innerHeight,messages:r(q('.hps-messages')),input:r(q('.hps-shell textarea')),footer:r(q('.hps-input-area')),answer:r(a),
+    fold:q('.hps-conversation-support')?{open:q('.hps-conversation-support').open,h:r(q('.hps-conversation-support')).h,goal:!!q('.hps-conversation-support .hp-rail-goal'),lesson:!!q('.hps-conversation-support .hp-rail-lesson'),done:!!q('.hps-conversation-support .hps-lesson-done')}:null,
+    settings:!!q('.hps-conversation-settings'),goalText:q('.hps-goal-strip-text')?.getBoundingClientRect().width,undoRoom:(()=>{const u=q('.hps-undo-toast'),f=q('.hps-input-area');if(!u)return 0;const a=f.offsetHeight,d=u.style.display;u.style.display='none';const b=f.offsetHeight;u.style.display=d;return a-b})(),inboxInFold:!!q('.hps-conversation-support .hp-inbox[data-inbox-generation]'),inbox:!!q('.hp-inbox[data-inbox-generation]'),
+    small:[...document.querySelectorAll('.hps-conversation-support > summary,.hps-conversation-settings > summary')].filter(e=>e.getBoundingClientRect().height<43.9).length,
+    wide:document.documentElement.scrollWidth>innerWidth}})()`;
+const open = (width, height, dark) => {
+  const vars = Object.entries(THEMES[dark ? 'Dark+' : 'Light+']).filter(([k, v]) => typeof v === 'string' && !['kind', 'file'].includes(k)).map(([k, v]) => `--vscode-${k.replaceAll('.', '-')}:${v}`).join(';');
+  return browser.load(`<html style="${vars}"><style>${css}</style><body class="${dark ? 'vscode-dark' : 'vscode-light'}" style="margin:0"><div id="root"></div><script>window.posted=[];window.acquireVsCodeApi=()=>({postMessage:m=>posted.push(m),getState:()=>({}),setState:()=>{}});</script><script>${js}</script></body></html>`, { width, height, dark });
+};
+let cases = 0;
+try {
+  for (const dark of [false, true]) for (const [width, height, floor] of [[1200, 733, 240], [1470, 805, 300], [800, 733, 390], [720, 790, 440], [600, 733, 260], [690, 733, 240]]) for (const notice of [false, true]) {
+    const tag = `${dark ? 'dark' : 'light'} ${width}x${height}${notice ? ' with a notice above' : ''}`;
+    await open(width, height, dark);
+    // 600px: a page is open beside the conversation (half of a 1200px window), here with the nine friends of the children's class.
+    const seat = width === 600 ? { ...lesson, profile: { ...lesson.profile, worlds: friends } } : lesson;
+    await browser.evaluate(`mount(${JSON.stringify(seat)},${notice})`); await delay();
+    const m = await browser.evaluate(measure);
+    if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/${tag.replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+    // What counts is the part the composer does not cover (it sticks to the lower edge over the conversation).
+    const seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
+    console.log(`${tag}: ${Math.round(seen)}px, floor ${notice ? floor - 90 : floor}`);
+    assert.ok(seen >= (notice ? floor - 90 : floor), `${tag}: ${seen}px of the conversation can be seen`);
+    assert.ok(m.messages.top >= 0 && m.messages.bottom <= m.vh + 1, `${tag}: the conversation is inside the window: ${JSON.stringify(m.messages)}`);
+    assert.ok(m.answer.top < m.messages.bottom - 40 && m.answer.bottom > m.messages.top + 40, `${tag}: the last answer is on screen: ${JSON.stringify(m.answer)}`);
+    assert.ok(m.input.bottom <= m.vh + 1 && m.footer.bottom <= m.vh + 1, `${tag}: the composer is wholly on screen: ${JSON.stringify([m.input, m.footer])}`);
+    assert.deepEqual([m.fold?.open, m.fold?.goal, m.fold?.lesson, m.fold?.done, m.settings, m.small, m.wide], [false, true, true, true, true, 0, false], `${tag}: guidance and settings are folded, whole and reachable`);
+    assert.ok(m.goalText >= 100 && m.undoRoom === 0, `${tag}: the own goal can be read, and the empty undo line takes no room: ${m.goalText}px, ${m.undoRoom}px high`);
+    // Open the guidance: it scrolls in itself and the conversation keeps a floor.
+    await browser.evaluate(`document.querySelector('.hps-conversation-support').open=true`); await delay();
+    const o = await browser.evaluate(measure);
+    assert.ok(o.messages.h >= 200, `${tag}: with the guidance open the conversation keeps ${o.messages.h}px`);
+    cases++;
+    if (notice) continue;
+    // Open the learner's own goal above the composer: it scrolls in its own box, the conversation stays.
+    await browser.evaluate(`document.querySelector('.hps-conversation-support').open=false;document.querySelector('.hps-goal-strip').click()`); await delay();
+    const g = await browser.evaluate(measure);
+    if (width >= 1000) assert.ok(g.messages.h >= 200 && g.footer.top - g.messages.top >= 20, `${tag}: with the own goal open the conversation is still seen: ${JSON.stringify([g.messages, g.footer])}`);
+    await browser.evaluate(`document.querySelector('.hps-goal-strip').click()`); await delay();
+    // An instructor's message is drawn above the fold, never inside it.
+    await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:{type:'inboxState',inbox:${JSON.stringify(inbox)}}}))`); await delay();
+    const i = await browser.evaluate(measure);
+    assert.deepEqual([i.inbox, i.inboxInFold], [true, false], `${tag}: the instructor's message is outside the fold`);
+  }
+  for (const [width, floor] of [[1200, 180], [600, 60]]) {
+    await open(width, 733, false); await browser.evaluate(`mount(${JSON.stringify(withMission)},false)`); await delay();
+    const h = await browser.evaluate(measure), seen = h.footer.top - h.messages.top;
+    assert.ok(seen >= floor, `${width}px, a course with completion conditions: ${seen}px of the conversation can be seen`);
+  }
+  // Small class laptops (1024x600 and 1366x768, whole and beside a page), larger text and a lesson with long texts.
+  const long = structuredClone(lesson);
+  for (const step of long.profile.lesson.content.steps) { step.hint = '무엇이 불편한지 한 문장으로 적어 보고, 누가 그 일을 겪는지도 함께 적어 보세요. '.repeat(6); step.title = `${step.title ?? '단계'} 아주 긴 이름을 가진 단계예요 끝까지 읽어 주세요`; }
+  const inFold = `(()=>{const t=document.querySelector('.hps-lesson-tip');return t&&{fold:!!t.closest('.hps-conversation-support'),buttons:[...t.querySelectorAll('button')].map(b=>b.getAttribute('aria-label')??b.textContent)}})()`;
+  const TIP = ['입력창에 넣기', '팁 그만 보기', '이 단계 도움말 닫기'];
+  for (const [name, config, less] of [['', lesson, 0], ['large text', { ...lesson, textSize: 'large' }, 55], ['largest text', { ...lesson, textSize: 'xlarge' }, 60], ['long lesson', long, 110]])
+    for (const [w, h, most] of [[944, 533, 235], [472, 533, 220], [1286, 701, 220], [643, 701, 320]]) {
+      // The largest text in half a small window: in the letters of Windows the hint in the empty box takes a third line (153px there).
+      const floor = w === 472 && name === 'largest text' ? most - 15 : most;
+      const tag = `${w}x${h} ${name}`;
+      await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},false)`); await delay();
+      const m = await browser.evaluate(measure), seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
+      if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/s-${tag.trim().replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+      console.log(`${tag}: ${Math.round(seen)}px, floor ${floor - less}`);
+      assert.ok(seen >= floor - less, `${tag}: ${seen}px of the conversation can be seen`);
+      assert.ok(m.input.bottom <= m.vh && m.footer.bottom <= m.vh + 1 && !m.wide && m.small === 0, `${tag}: composer whole, nothing cut: ${JSON.stringify([m.input, m.footer, m.wide, m.small])}`);
+      assert.deepEqual(await browser.evaluate(inFold), { fold: w < 900 || h <= 640, buttons: TIP }, `${tag}: the tip keeps its buttons, in the fold where room is short`);
+      cases++;
+    }
+  // A line above the chat, on seats without the fold too: a step with a work block, and a class without a lesson. The page is no
+  // taller than the window (1024x600 and a page beside it, half of a 14 inch MacBook), so the composer stays whole.
+  const noLesson = structuredClone(lesson); delete noLesson.profile.lesson; delete noLesson.studentGoal;
+  for (const [name, config] of [['a work block', withBlock], ['no lesson', noLesson], ['the lesson', lesson]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) {
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},true)`); await delay();
+    const [page, top, foot, line, talk] = await browser.evaluate(`(()=>{const r=s=>document.querySelector(s).getBoundingClientRect();return [document.scrollingElement.scrollHeight,r('.hps-input-area').top,r('.hps-input-area').bottom,r('.hps-problem-offer').height,r('.hps-messages').height]})()`);
+    assert.ok(talk >= 219, `${w}x${h}, ${name}, a line above the chat: the conversation keeps ${talk}px`);
+    assert.ok(page <= h && top > line && foot <= h + 1 && line > 20, `${w}x${h}, ${name}, a line above the chat: the page is ${page}px tall, the composer stands from ${top}px to ${foot}px, the line is ${line}px`);
+    cases++;
+  }
+  // The keyboard, there: whatever Tab reaches outside the composer comes to rest between the sticky header and the sticky
+  // composer, whole (what lies on top at five of its points). Not for a work block: in a window this low its header and the
+  // composer leave no room for a button.
+  const focused = `(()=>{const e=document.activeElement,foot=document.querySelector('.hps-input-area');if(!e||e===document.body||foot.contains(e))return null;const r=e.getBoundingClientRect();
+    const hit=[[.5,.5],[.1,.15],[.9,.15],[.1,.85],[.9,.85]].filter(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(e.contains(h)||h.contains(e)&&!h.matches('.hps-input-area,.hp-mission,#root'))}).length;
+    return {what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit}})()`;
+  for (const [name, config] of [['no lesson', noLesson], ['the lesson', lesson], ['a lesson with a mission', withMission]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) {
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},true)`); await delay();
+    let stops = 0;
+    for (const modifiers of [0, 8]) for (let i = 0; i < 30; i++) {
+      for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers });
+      const f = await browser.evaluate(focused); if (!f) continue;
+      stops++; assert.equal(f.hit, 5, `${w}x${h}, ${name}, a line above the chat: ${modifiers ? 'Shift+Tab' : 'Tab'} brings "${f.what}" wholly into sight: ${JSON.stringify(f)}`);
+    }
+    assert.ok(stops >= 20, `${w}x${h}, ${name}: the keyboard reached ${stops} controls`); cases++;
+  }
+  // Half of a 1024px window is under 480px wide: the coach's state stands beside the name, not on it. And in a low window the
+  // empty message box is one line, grows with the text and stops at three (the rest scrolls), so no typed line is lost.
+  await open(472, 533, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
+  const [name, state] = await browser.evaluate(`['.hps-coach-name','.hps-run-state'].map(s=>{const b=document.querySelector(s).getBoundingClientRect();return [b.left,b.right,b.top,b.bottom]})`);
+  assert.ok(name[1] <= state[0] + 1 && name[1] - name[0] >= 28, `472x533: the state is beside the name: ${JSON.stringify([name, state])}`);
+  await open(944, 533, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
+  const box = (lines) => browser.evaluate(`(()=>{const t=document.querySelector('.hps-shell textarea');t.value=${JSON.stringify('가\n'.repeat(lines - 1) + '가')};return [t.offsetHeight,t.scrollHeight>t.clientHeight]})()`);
+  const [one, three, nine] = [await box(1), await box(3), await box(9)];
+  assert.ok(one[0] === 44 && three[0] >= 60 && !three[1] && nine[0] <= three[0] + 4 && nine[1], `944x533: the message box: ${JSON.stringify([one, three, nine])}`);
+  cases += 2;
+  // A mission without completion conditions, and a connection that is not confirmed: both stay readable at every size.
+  const authored = structuredClone(withMission); delete authored.profile.lesson.content.learning.completion;
+  authored.activity = { ...(authored.activity ?? { id: 'a', kind: 'classroom', workspace: '/tmp/w' }), name: '수업', verified: false };
+  const words = `(()=>{const r=e=>{if(!e)return null;const b=e.getBoundingClientRect(),c=getComputedStyle(e);return b.height>=12&&b.width>=60&&c.clipPath==='none'};return [r(document.querySelector('.hp-mission-sentence')),r(document.querySelector('.hp-mission-activity')),document.querySelector('.hp-mission-activity [role=status]')?.textContent??null]})()`;
+  for (const [size, less] of [[undefined, 0], ['xlarge', 1]]) for (const [w, h] of [[1200, 733], [600, 733], [944, 533], [472, 533]]) {
+    const tag = `${w}x${h} mission and connection line${size ? ' largest text' : ''}`;
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify({ ...authored, ...(size ? { textSize: size } : {}) })},false)`); await delay();
+    const [mission, activity, status] = await browser.evaluate(words);
+    assert.deepEqual([mission, activity], [true, true], tag); assert.match(status, /연결을 확인하지 못했습니다/, tag);
+    const m = await browser.evaluate(measure), seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
+    if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/m-${tag.replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+    console.log(`${tag}: ${Math.round(seen)}px`);
+    assert.ok(seen >= (less ? 60 : 95), `${tag}: ${seen}px of the conversation can be seen`);
+    assert.ok(m.footer.bottom <= m.vh + 1, `${tag}: the composer is whole`);
+    cases++;
+  }
+  // A long mission and the largest text, in the windows of small class laptops: it wraps instead of running out of the
+  // header, and what the composer and the header leave of the last answer can really be seen (hit test, not boxes).
+  const wordy = structuredClone(authored);
+  wordy.profile.lesson.content.learning.mission = '우리 동네에서 혼자 지내는 어르신이 약 먹는 시간을 잊지 않게 도와주는 작은 화면을 만들고 옆 친구가 말없이 써 보게 한 다음 하나를 고쳐요';
+  const sight = `(()=>{const m=document.querySelector('.hp-mission'),box=m.getBoundingClientRect();
+    const rows=['.hp-mission-sentence','.hp-mission-activity'].map(s=>{const b=document.querySelector(s).getBoundingClientRect();return b.left>=box.left-1&&b.right<=box.right+1});
+    const list=document.querySelector('.hps-messages'),l=list.getBoundingClientRect();let seen=0;
+    for(let y=Math.ceil(l.top);y<l.bottom&&y<innerHeight;y+=2){const e=document.elementFromPoint(l.left+l.width/2,y);if(e&&list.contains(e))seen+=2}
+    const last=[...m.querySelectorAll('button')].filter(b=>b.offsetHeight>0).at(-1);last?.focus();const k=last?.getBoundingClientRect();
+    return {box:Math.round(box.height),reach:!k||(k.top>=box.top-1&&k.bottom<=box.bottom+1),rows,over:m.scrollWidth-m.clientWidth,text:document.querySelector('.hp-mission-sentence').textContent,seen}})()`;
+  for (const [size, floor] of [[undefined, 90], ['xlarge', 40]]) for (const [w, h] of [[1200, 653], [600, 653], [944, 533], [472, 533]]) {
+    const tag = `${w}x${h} long mission${size ? ' largest text' : ''}`;
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify({ ...wordy, ...(size ? { textSize: size } : {}) })},false)`); await delay();
+    const s = await browser.evaluate(sight);
+    if (evidence) { const shot = await browser.send('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${evidence}/w-${tag.replaceAll(' ', '-')}.png`, Buffer.from(shot.data, 'base64')); }
+    console.log(`${tag}: ${s.seen}px of the conversation in sight, header ${s.box}px`); assert.equal(s.reach, true, `${tag}: the last header button comes into sight with the keyboard`);
+    assert.match(s.text, /어르신/, tag); assert.deepEqual([s.rows, s.over <= 0], [[true, true], true], `${tag}: nothing runs out of the header: ${JSON.stringify(s)}`);
+    assert.ok(s.seen >= floor, `${tag}: ${s.seen}px of the conversation in sight`);
+    cases++;
+  }
+  // By keyboard alone, beside a page: open the guidance, reach the tip, put it into the message.
+  await open(600, 733, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
+  const key = async (k, code, vk, text) => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && text ? { text } : {}) }); await delay(30); };
+  const at = () => browser.evaluate(`document.activeElement===document.body?'':document.activeElement.className+'|'+document.activeElement.textContent`);
+  const tabTo = async (want) => { for (let i = 0; i < 40; i++) { if ((await at()).includes(want)) return; await key('Tab', 'Tab', 9); } assert.fail(`${want} cannot be reached by keyboard`); };
+  await browser.evaluate(`document.activeElement?.blur()`);
+  await tabTo('수업 안내 · 도움'); await key('Enter', 'Enter', 13, '\r');
+  assert.equal((await browser.evaluate(measure)).fold.open, true, 'Enter opens the guidance');
+  await tabTo('hps-lesson-tip-use'); await key('Enter', 'Enter', 13, '\r'); await delay();
+  assert.equal(await browser.evaluate(`document.querySelector('.hps-shell textarea').value.includes(${JSON.stringify(lesson.profile.lesson.content.steps[0].hint.slice(0, 8))})`), true, 'the tip is in the message');
+  // A long mission in a low window: Tab stops at the header itself, and the arrow keys bring its first and last words and
+  // the connection line into sight. A header that shows everything is no stop.
+  const part = (sel, end) => `(()=>{const box=document.querySelector('.hp-mission').getBoundingClientRect(),r=document.createRange();r.selectNodeContents(document.querySelector('${sel}'));const l=[...r.getClientRects()].at(${end ? -1 : 0});return l.top>=box.top-1&&l.bottom<=box.bottom+1})()`;
+  for (const [size, w, h] of [['xlarge', 944, 533], ['xlarge', 472, 533], [undefined, 472, 400]]) {
+    const tag = `${w}x${h} ${size ?? 'normal'} text, header by keyboard`;
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify({ ...wordy, ...(size ? { textSize: size } : {}) })},false)`); await delay();
+    assert.equal(await browser.evaluate(`(()=>{const m=document.querySelector('.hp-mission');return m.scrollHeight>m.clientHeight+1})()`), true, `${tag}: it scrolls`);
+    await browser.evaluate(`document.activeElement?.blur()`);
+    for (let i = 0; i < 40 && !(await browser.evaluate(`document.activeElement===document.querySelector('.hp-mission')`)); i++) await key('Tab', 'Tab', 9);
+    assert.equal(await browser.evaluate(`document.activeElement===document.querySelector('.hp-mission')`), true, `${tag}: Tab reaches the header`);
+    assert.equal(await browser.evaluate(`document.activeElement.matches(':focus-visible')&&getComputedStyle(document.activeElement).outlineStyle`), 'solid', `${tag}: the ring shows it`);
+    const want = { 'first words': part('.hp-mission-sentence', false), 'last words': part('.hp-mission-sentence', true), 'connection line': part('.hp-mission-activity [role=status]', true) }, seen = new Set();
+    for (let i = 0; i < 40 && seen.size < 3; i++) { for (const [name, ask] of Object.entries(want)) if (await browser.evaluate(ask)) seen.add(name); await key('ArrowDown', 'ArrowDown', 40); await delay(60); }
+    assert.deepEqual([...seen].sort(), Object.keys(want).sort(), `${tag}: every part comes into sight`);
+    cases++;
+  }
+  await open(1200, 733, false); await browser.evaluate(`mount(${JSON.stringify(authored)},false)`); await delay();
+  assert.equal(await browser.evaluate(`document.querySelector('.hp-mission').hasAttribute('tabindex')`), false, 'a header that shows everything is no stop');
+  await open(600, 733, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
+  // Stop and turn on again, both in the fold.
+  await browser.evaluate(`document.querySelector('.hps-lesson-tip-stop').click()`); await delay();
+  assert.equal(await browser.evaluate(`!!document.querySelector('.hps-conversation-support .hps-lesson-tips-off button')`), true, 'the way back to tips is in the fold too');
+  assert.equal(await browser.evaluate(`window.posted.some(m=>m.type==='setLessonTips'&&m.on===false)`), true);
+  // The page is closed: the tip returns above the message without a new mount.
+  await browser.evaluate(`mount(${JSON.stringify({ ...lesson, lessonTips: true })},false)`);
+  await browser.evaluate(`document.querySelector('.hps-lesson-tips-off button').click()`);
+  await browser.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 733, deviceScaleFactor: 1, mobile: false }); await delay(250);
+  assert.deepEqual(await browser.evaluate(inFold), { fold: false, buttons: TIP }, 'with room again the tip is above the message');
+  // The window changes size while a tip button has the focus: the focus goes with it, both ways.
+  const resize = async (width) => { await browser.send('Emulation.setDeviceMetricsOverride', { width, height: 733, deviceScaleFactor: 1, mobile: false }); await delay(250); };
+  const held = `(()=>{const e=document.activeElement;return [e.className,!!e.closest('.hps-conversation-support[open]'),e.contains(document.elementFromPoint(e.getBoundingClientRect().left+e.offsetWidth/2,e.getBoundingClientRect().top+e.offsetHeight/2))]})()`;
+  await browser.evaluate(`document.querySelector('.hps-conversation-support').open=false;document.querySelector('.hps-lesson-tip-stop').focus()`);
+  const [button] = await browser.evaluate(held);
+  await resize(600); assert.deepEqual(await browser.evaluate(held), [button, true, true], 'smaller: the same button, in the opened guidance');
+  await resize(1200); assert.deepEqual(await browser.evaluate(held), [button, false, true], 'larger: the same button, above the message');
+  await browser.evaluate(`document.querySelector('.hps-conversation-support').open=false;document.querySelector('.hps-shell textarea').focus()`);
+  await resize(600); assert.equal(await browser.evaluate(`document.activeElement.tagName+document.querySelector('.hps-conversation-support').open`), 'TEXTAREAfalse', 'focus elsewhere: nothing opens');
+  await resize(1200);
+  // Another lesson in the same panel: a former lesson's work block does not keep its rail open.
+  const next = structuredClone(lesson); next.profile.lesson.course_id += '-next'; next.profile.lesson.sha256 = 'b'.repeat(64);
+  await browser.evaluate(`mount(${JSON.stringify(withBlock)},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold, null, 'the lesson with a work block keeps its rail');
+  await browser.evaluate(`mount(${JSON.stringify(next)},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold?.open, false, 'the next lesson without one is folded');
+  // An instructor's rehearsal of the lesson folds as the learner's seat does; with a work block it keeps the open rail.
+  await browser.evaluate(`mount(${JSON.stringify({ ...lesson, rehearsalSeat: true })},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold?.open, false, 'rehearsal seat: folded');
+  await browser.evaluate(`mount(${JSON.stringify({ ...withBlock, rehearsalSeat: true })},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold, null, 'rehearsal seat, a lesson with a work block: no fold');
+  await browser.evaluate(`mount(${JSON.stringify(withBlock)},false)`); await delay();
+  assert.equal((await browser.evaluate(measure)).fold, null, 'a lesson with a work block: no fold');
+  console.log(`PASS class-chat-visible-layout: ${cases} theme/size cases, conversation and composer on screen, guidance and settings folded, instructor message outside the fold`);
+} finally { await browser.close(); }

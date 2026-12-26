@@ -1581,6 +1581,8 @@ private struct SharedCacheFile: Codable {
             }
         }
     }
+    /// The deletion also removes this device's file of the conversations, which the app otherwise keeps when it cannot read it.
+    var unreadOriginalWouldBeDeleted: Bool { signedIn && !cacheReadable }
     /// Permanently deletes the signed-in account on the Service, then removes its credentials and copies from this device.
     func deleteAccount() {
         guard canLogout, !syncing, let current = account else {
@@ -1593,6 +1595,7 @@ private struct SharedCacheFile: Codable {
         notice = "계정을 삭제하고 있어요."
         let intent = LogoutIntent(epoch: epoch, accountID: current.accountID, sessionID: current.tokens.session_id)
         operation = Task {
+            var requestSent = false
             do {
                 let access = try await token()
                 guard matches(intent) else { return }
@@ -1601,9 +1604,10 @@ private struct SharedCacheFile: Codable {
                     try? await service.accountPush(pref.installation, method: "DELETE", body: nil, token: access)
                 }
                 try questionErasure.prepare() // Write the intent before the irreversible step.
+                requestSent = true
                 try await service.deleteAccount(access)
             } catch {
-                if matches(intent) { try? FileManager.default.removeItem(at: questionDeletionMarker); busy = false; loggingOut = false; notice = ""; self.error = "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요." }
+                if matches(intent) { try? FileManager.default.removeItem(at: questionDeletionMarker); busy = false; loggingOut = false; notice = ""; self.error = AccountDeletionFailure.message(requestSent: requestSent, error: error) }
                 return
             }
             // The Service has erased the account; local cleanup must not undo that, so it ignores local failures.

@@ -366,7 +366,10 @@ await recheck('H18b', 'personal Claude continuation re-check', async (s, become)
   // mentionAllowed() reads cachedProfile, which invalidateProfile drops; the probe puts a profile back to see the seat.
   const s = SEATS.chalk(); await s.config();
   const before = s.h.mentionAllowed();
-  s.h.invalidateProfile(); s.h.cachedProfile = personal;
+  // REQ-STUDIO-PREVIEW-STORAGE: what a page kept goes with the seat.
+  const shown = s.h.preview; let forgot = 0; s.h.preview = { ...shown, forgetPageEntries: () => { forgot++; } };
+  s.h.invalidateProfile(); s.h.preview = shown; s.h.cachedProfile = personal;
+  if (forgot !== 1) failures.push(`INV invalidateProfile: page entries forgotten ${forgot} times, expected once`);
   const after = s.h.mentionAllowed();
   if (before !== false || after !== true) failures.push(`INV invalidateProfile: mentions before ${before}, after ${after}; expected closed, then open until the next postConfig`);
   console.log(`${before === false && after === true ? '✓' : '✗'} INV invalidateProfile clears the seat together with the instructor decision`);

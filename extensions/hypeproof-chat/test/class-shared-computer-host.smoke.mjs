@@ -179,7 +179,44 @@ try {
     assert.equal(await w.enter(seat(`fifth-token-back-${step}`, '6'.repeat(64))), undefined);
     assert.equal(w.folder, work);
   }
-  console.log('PASS class on a shared computer: two learners in one window, restart, renamed folder, hidden files, two windows, a folder that would not close');
+  // A class folder that nothing remembers (the app's data is gone, or an earlier class left it): work in it is never entered.
+  const tree = dir => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => { const f = path.join(e.parentPath, e.name); return `${path.relative(dir, f)} ${fs.readFileSync(f, 'hex')}`; }).sort();
+  let classes = 0;
+  /** A class of its own; `folders` are there before: name suffix -> files. Returns where the first learner lands. */
+  const lands = async (folders, { again = false } = {}) => {
+    const root = path.join(tmp, `Older${++classes}`), id = String(classes).padStart(64, '8'), token = seat(`older-token-${classes}`, id);
+    profiles.set(token, { ...profiles.get(token), workspace_root: root, game: { template_tier: 'website' } });
+    for (const [suffix, files] of Object.entries(folders(root))) { fs.mkdirSync(root + suffix, { recursive: true }); for (const [name, text] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(root + suffix, name)), { recursive: true }); fs.writeFileSync(path.join(root + suffix, name), text); } }
+    const before = Object.keys(folders(root)).map(suffix => tree(root + suffix)), c = await openWindow(undefined).reload();
+    const card = (await c.code(token)).profile.workspace;
+    assert.equal(await c.start(), undefined); assert.equal(c.state().error, undefined, 'no question, no error');
+    const at = c.folder; assert.ok(!card || card.startsWith('~') || card === at || at === root, `the card names the folder: ${card}`);
+    Object.keys(folders(root)).forEach((suffix, i) => assert.deepEqual(tree(root + suffix), before[i], `${suffix || 'the plain folder'}: every byte as before`));
+    if (again) { fs.writeFileSync(path.join(at, 'index.html'), 'mine'); await c.leave(); assert.equal(await c.enter(token), undefined); assert.equal(c.folder, at, 'the remembered activity goes on in its folder'); assert.equal(read(at), 'mine'); }
+    await c.leave();
+    return at.slice(root.length);
+  };
+  const fresh = path.join(tmp, 'Fresh'), freshToken = seat('older-token-start', '9'.repeat(64)); profiles.set(freshToken, { ...profiles.get(freshToken), workspace_root: fresh, game: { template_tier: 'website' } });
+  const f = await openWindow(undefined).reload(); assert.equal(await f.enter(freshToken), undefined); await f.leave();
+  const START = read(fresh); assert.match(START, /내 웹사이트/, "Studio's own start page");
+  assert.equal(await lands(() => ({ '': { 'index.html': 'old page', 'cat.svg': '<svg/>' } }), { again: true }), '-2', 'work without a memory: the next free name');
+  assert.equal(await lands(() => ({ '': { 'index.html': START } }), { again: true }), '', 'only the untouched start page: used again');
+  assert.equal(await lands(() => ({ '': { 'index.html': START, '.DS_Store': 'x' } })), '');
+  assert.equal(await lands(() => ({ '': { 'index.html': START.replace('내 웹사이트', '내 웹사이투') } })), '-2', 'a changed start page is work, also with the same length');
+  assert.equal(await lands(() => ({ '': { 'index.html': START, 'notes.txt': '' } })), '-2');
+  assert.equal(await lands(() => ({ '': { '.git/HEAD': 'x' } })), '-2');
+  assert.equal(await lands(() => ({ '': { 'index.html': 'old' }, '-2': { 'index.html': 'older' } }), { again: true }), '-3', '-2 is there already');
+  assert.equal(await lands(() => ({ '': { 'index.html': 'old' }, '-2': { 'index.html': START } })), '-2');
+  assert.equal(await lands(() => Object.fromEntries(Array.from({ length: 21 }, (_, i) => [i ? `-${i + 1}` : '', { a: 'old' }]))), '-22', 'more than twenty older folders');
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const root = path.join(tmp, `Older${classes + 1}`); fs.mkdirSync(root); fs.writeFileSync(path.join(root, 'index.html'), START); fs.chmodSync(root, 0o000);
+    assert.equal(await lands(() => ({})), '-2', 'a folder that cannot be read counts as work'); fs.chmodSync(root, 0o700); assert.equal(read(root), START);
+  }
+  // The older work is taken away later: the learner stays in the folder with their own work.
+  { const root = path.join(tmp, `Older${++classes}`), token = seat('older-token-moved', 'a'.repeat(64)); profiles.set(token, { ...profiles.get(token), workspace_root: root }); fs.mkdirSync(root); fs.writeFileSync(path.join(root, 'x.txt'), 'old');
+    const c = await openWindow(undefined).reload(); assert.equal(await c.enter(token), undefined); assert.equal(c.folder, root + '-2'); fs.writeFileSync(path.join(root + '-2', 'index.html'), 'mine'); await c.leave(); fs.rmSync(root, { recursive: true });
+    assert.equal(await c.enter(token), undefined); assert.equal(c.folder, root + '-2'); assert.equal(read(c.folder), 'mine'); }
+  console.log('PASS class on a shared computer: two learners in one window, restart, renamed folder, hidden files, two windows, a folder that would not close, older folders nobody remembers');
 } finally {
   server.close(); server.closeAllConnections?.();
   fs.rmSync(tmp, { recursive: true, force: true });

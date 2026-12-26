@@ -22,6 +22,10 @@ await t('the config carries rehearsalSeat only in a rehearsal seat (absent other
   assert.match(provider, /const seatBand = await this\.rehearsalSeatBand\(\);/);
 });
 
+await t('#5160 — the way back to a window without a folder closes the rehearsal folder', () => {
+  assert.match(ext, /openFolder: async \(folder\) => \{\s*if \(folder\) await vscode\.commands\.executeCommand\("vscode\.openFolder"[^\n]*\n\s*else await vscode\.commands\.executeCommand\("workbench\.action\.closeFolder"\);/);
+});
+
 await t('the palette context key follows the same signal', () => {
   assert.match(provider, /setContext", "hypeproofChat\.rehearsalSeat", seatBand\)/);
 });
@@ -57,7 +61,7 @@ await t('the palette item is hidden outside the seat by its when clause and list
 
 await t('the webview band is drawn only from the config flag and calls the host on its button', () => {
   // The band rides in the banner slot, and only a rehearsal signal puts it there (no new sibling without the signal).
-  assert.match(panel, /const updateBanner = config\?\.rehearsalSeat \? \(\n\s*<>\{updateBannerCore\}<RehearsalSeatBand visible onEnd=\{props\.onEndRehearsalSeat \?\? \(\(\) => undefined\)\} panel=\{config\.rehearsalPanel\} onInsertExpected=\{insertExpected\} \/><\/>\n\s*\) : updateBannerCore;/);
+  assert.match(panel, /const updateBanner = config\?\.rehearsalSeat \? \(\n\s*<>\{updateBannerCore\}<RehearsalSeatBand visible onEnd=\{props\.onEndRehearsalSeat \?\? \(\(\) => undefined\)\} panel=\{config\.rehearsalPanel\} onInsertExpected=\{insertExpected\} folded=\{classChat\} \/><\/>\n\s*\) : updateBannerCore;/);
   assert.doesNotMatch(panel, /<RehearsalSeatBand visible=\{!!config/, 'no separate sibling band');
   assert.match(app, /onEndRehearsalSeat=\{\(\) => postToHost\(\{ type: "rehearsalSeatEnd" \}\)\}/);
 });

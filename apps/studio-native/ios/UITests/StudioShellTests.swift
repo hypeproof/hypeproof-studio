@@ -1600,6 +1600,9 @@ final class StudioJourneyTests: XCTestCase {
     }
     // TC-0255
     @MainActor func testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop() throws {
+        // About 95 s on a normal hosted runner; a slow one took it past the 180 s default at its last step
+        // (nightly 51778093720): keep the 240 s hard cap that other long journeys use.
+        executionTimeAllowance = 240
         let app = launch("voice-playback-held"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap(); answer(app)
         waitForVoiceEvent("playbackStarted", in: app)

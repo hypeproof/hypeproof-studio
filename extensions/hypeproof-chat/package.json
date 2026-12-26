@@ -575,7 +575,7 @@
         },
         "hypeproofChat.trustStudioFolders": {
           "type": "boolean", "default": false, "scope": "machine",
-          "description": "스튜디오가 직접 만든 작업 폴더만 '이 폴더의 작성자를 신뢰합니까?' 확인 없이 엽니다. 직접 연 다른 폴더는 그대로 확인을 묻습니다. 기본은 꺼짐입니다."
+          "description": "스튜디오가 직접 만든 작업 폴더만 '이 폴더의 작성자를 신뢰합니까?' 확인 없이 엽니다. 직접 연 다른 폴더는 그대로 확인을 묻습니다. 끄면 모든 폴더에서 확인을 묻습니다."
         },
         "hypeproofChat.osTaskNotices": {
           "type": "boolean", "default": false,
@@ -759,6 +759,7 @@
       }
     ],
     "configurationDefaults": {
+      "window.title": "${appName}",
       "update.showReleaseNotes": false,
       "chat.disableAIFeatures": true,
       "workbench.colorTheme": "HypeProof Studio",
@@ -772,6 +773,7 @@
       "workbench.editor.showIcons": false,
       "workbench.editor.editorActionsLocation": "hidden",
       "workbench.tips.enabled": false,
+      "workbench.browser.dataStorage": "workspace",
       "files.exclude": {
         "**/.git": true,
         "**/.svn": true,
@@ -786,7 +788,7 @@
   },
   "scripts": {
     "build": "npm run build:webview && npm run build:extension",
-    "build:extension": "esbuild src/extension.ts --bundle --platform=node --target=node18 --external:vscode --outfile=dist/extension.js",
+    "build:extension": "esbuild src/extension.ts --bundle --platform=node --target=node18 --external:vscode --outfile=dist/extension.js && esbuild src/clearComputerMain.ts --bundle --platform=node --target=node18 --outfile=dist/clearComputer.js",
     "build:webview": "cd webview-ui && npm install && npm run build",
     "typecheck": "tsc --noEmit",
     "test:companion-workspace": "node --experimental-strip-types --test test/companion-workspace.test.mjs test/companion-workspace-host.test.mjs",

@@ -38,6 +38,13 @@ async function main() {
     assert.match(document.body.textContent!, FOLDER_FIRST); assert.ok(button(FREE));
     await act(async () => button(FREE)!.click());
     assert.deepEqual(posts.at(-1), { type: 'freeStartClaim' }, 'the same message; the host opens the panel');
+    // "Under 14" and no answer about the offer: there is no code field here, so the under-14 card stays, without a sign-in.
+    await update({ ...store, freeStart: undefined, offerUnreadable: true });
+    assert.match(document.body.textContent!, /Google/, 'control: without that answer the sign-in is there');
+    await update({ ...store, freeStart: undefined, offerUnreadable: true, under14: true });
+    assert.match(document.body.textContent!, /보호자와 함께 시작해 주세요/); assert.ok(button(/보호자 안내 보기/)); assert.ok(button(/나이를 잘못 눌렀어요/));
+    assert.doesNotMatch(document.body.textContent!, /Google/); assert.equal(button(CODE), undefined);
+
     await update(store);
     await act(async () => button(CONSENT)!.click());
     assert.deepEqual(posts.at(-1), { type: 'aiConsentReview' });

@@ -1,4 +1,4 @@
-import { responseEvidence, type FailureEvidence } from "./activityAvailability.ts";
+import { classSession, responseEvidence, type ClassSession, type FailureEvidence } from "./activityAvailability.ts";
 import { proxyUserContent } from "./visionInput.ts";
 import type { AssetScoreChunk, ChatMessage, Citation, ResolvedProfile } from "./protocol";
 
@@ -114,7 +114,7 @@ function classifyError(status: number, bodyText: string): ProxyAuthError | null 
     return new ProxyAuthError("missing", TOKEN_MISSING_FRIENDLY);
   }
   if (status === 403) {
-    if (type === "session_inactive") {
+    if (type === "session_inactive" || code === "opening_not_started") {
       return new ProxyAuthError(
         "session_inactive",
         serverMsg ?? "수업이 아직 시작 전이에요. 강사가 곧 열어줄 거예요 — 잠시 후 다시 보내보세요.",
@@ -490,6 +490,17 @@ export async function fetchProfileResult(args: FetchProfileArgs): Promise<Profil
     // problem. Classified as server-side so the copy doesn't blame the paste.
     return { ok: false, failure: classifyProfileFailure(res.status, "") };
   }
+}
+
+/** Whether the class of a saved seat is open now: the same question as verifyActivity, answered without an error. */
+export async function readClassSession(proxyUrl: string, token: string, waitMs = 8_000): Promise<ClassSession> {
+  try {
+    const response = await fetch(proxyUrl.replace(/\/$/, '') + '/activity', { headers: observationHeaders(token), signal: AbortSignal.timeout(waitMs) });
+    const text = await response.text();
+    if (!response.ok) return classSession(responseEvidence(response.status, text));
+    // A login page of a guest network also answers 200.
+    return typeof (JSON.parse(text) as { activity_id?: unknown } | null)?.activity_id === 'string' ? 'open' : 'unknown';
+  } catch { return 'unknown'; }
 }
 
 /** Validates current execution eligibility without issuing a model request. */

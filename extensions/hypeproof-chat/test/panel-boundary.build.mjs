@@ -34,6 +34,8 @@ export const PANEL_COMPONENTS = {
   "NativeObservationPanel.tsx": ["NativeObservationPanel"],
   "PageCard.tsx": ["PageCard"],
   "PreviewRecoveryNotice.tsx": ["PreviewRecoveryNotice"],
+  "PageAskNotice.tsx": ["PageAskNotice"],
+  "PageFileNotice.tsx": ["PageFileNotice"],
   "ProblemReportDialog.tsx": ["ProblemReportDialog"],
   "ProjectIdeas.tsx": ["ProjectIdeas"],
   "PublishPanel.tsx": ["PublishPanel"],

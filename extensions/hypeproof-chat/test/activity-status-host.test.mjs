@@ -114,6 +114,9 @@ test('a CLI/SDK refusal carries the Service evidence to the status',async t=>{
   assert.deepEqual(m.activityUnavailable,{cause,audience:'classroom'},body);
  }
  // A refusal with no complete JSON body carries a status but no invented code.
+ // REQ-B6: a class with a lesson, as the Service answers it: not begun is not over.
+ const door=JSON.parse(await (await import('node:fs/promises')).readFile(new URL('./fixtures/class-door-answers.json',import.meta.url),'utf8'));
+ for(const [name,cause] of [['lesson_early','not_started'],['lesson_over','ended'],['no_session','not_started']])assert.equal((await fail(f,await refusal(403,JSON.stringify(door[name])),{activity_kind:'classroom'})).activityUnavailable.cause,cause,name);
  const bare=await refusal(403,'denied');
  assert.deepEqual({...bare.evidence},{status:403,code:undefined,type:undefined});
 });

@@ -201,7 +201,7 @@ export interface SeatInput {
 
 export interface SeatDeps {
   /** One whoami with this issuer: `ok` is the instructor verdict; `status` is the raw answer. */
-  whoami(issuer: string): Promise<{ ok: boolean; status: WhoamiStatus }>;
+  whoami(issuer: string): Promise<{ ok: boolean; status: WhoamiStatus; cohorts?: string[] }>;
   /** The silent renewal (rejected_sha256). Returns the new issuer when one was stored, otherwise undefined. */
   renew(): Promise<string | undefined>;
   setChoice(choice: SeatChoice): Promise<void>;
@@ -215,6 +215,22 @@ export interface SeatOutcome {
   issuer: string | undefined;
   choice: SeatChoice | undefined;
   whoami: WhoamiStatus;
+  /** #5198 — the cohort list from the whoami that decided the instructor seat. Undefined for any other seat. */
+  cohorts?: string[];
+}
+
+/** What a refresh found out about the person: an instructor, a learner, or not decided. */
+export type DecidedSeat = "instructor" | "learner" | "undecided";
+
+/**
+ * The decided seat of one refresh. "learner" needs a reason: no instructor credential on this computer, one that the
+ * Service refused, or the learner seat picked while the account is known. An unreachable whoami, or an account state
+ * that is not known yet, decides nothing where a credential was given.
+ */
+export function decidedSeat(outcome: Pick<SeatOutcome, "panelMode" | "whoami">, seen: { instructor: boolean; issuerGiven: boolean; accountKnown: boolean }): DecidedSeat {
+  if (seen.instructor) return "instructor";
+  if (!seen.issuerGiven || outcome.whoami === "rejected") return "learner";
+  return seen.accountKnown && outcome.whoami === null && outcome.panelMode === "student" ? "learner" : "undecided";
 }
 
 /**
@@ -239,7 +255,7 @@ export async function resolveInstructorSeat(input: SeatInput, deps: SeatDeps): P
   }
 
   let answer = await deps.whoami(issuer);
-  if (answer.ok) return { panelMode, isInstructor: true, issuer, choice, whoami: answer.status };
+  if (answer.ok) return { panelMode, isInstructor: true, issuer, choice, whoami: answer.status, cohorts: answer.cohorts };
   if (answer.status !== "rejected") {
     // unreachable (or not checked): this refresh uses the learner seat; the choice and the issuer stay
     return { panelMode: panelOf(undefined), isInstructor: false, issuer, choice, whoami: answer.status };
@@ -249,7 +265,7 @@ export async function resolveInstructorSeat(input: SeatInput, deps: SeatDeps): P
   if (renewed) {
     issuer = renewed;
     answer = await deps.whoami(renewed);
-    if (answer.ok) return { panelMode, isInstructor: true, issuer, choice, whoami: answer.status };
+    if (answer.ok) return { panelMode, isInstructor: true, issuer, choice, whoami: answer.status, cohorts: answer.cohorts };
   }
   // The rejection stands: no instructor seat until the instructor picks it again.
   await deps.dropIssuer();

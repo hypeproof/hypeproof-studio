@@ -23,6 +23,28 @@ private final class DeletionProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+/// The words after a deletion that the Service did not confirm.
+final class AccountDeletionFailureTests: XCTestCase {
+    private let kept = "계정을 삭제하지 못했어요. 인터넷을 확인하고 다시 시도해 주세요. 계정은 그대로예요."
+    private let unknown = "계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요."
+    func testOnlyAClearRefusalSaysThatTheAccountIsStillThere() {
+        for status in [400, 403, 404, 409, 429] {
+            XCTAssertEqual(AccountDeletionFailure.message(requestSent: true, error: SyncFailure.http(status, "refused")), kept, "\(status)")
+        }
+        for status in [401, 408, 500, 502, 503, 504, 524] {
+            XCTAssertEqual(AccountDeletionFailure.message(requestSent: true, error: SyncFailure.http(status, "")), unknown, "\(status)")
+        }
+        for error in [URLError(.timedOut), URLError(.networkConnectionLost), SyncFailure.invalidResponse, CancellationError()] as [Error] {
+            XCTAssertEqual(AccountDeletionFailure.message(requestSent: true, error: error), unknown)
+        }
+    }
+    func testARequestThatNeverWentOutDeletedNothing() {
+        for error in [URLError(.notConnectedToInternet), SyncFailure.http(401, "account_required"), SyncFailure.http(503, "")] as [Error] {
+            XCTAssertEqual(AccountDeletionFailure.message(requestSent: false, error: error), kept)
+        }
+    }
+}
+
 /// App Store 5.1.1(v): the app deletes the account itself, through the Service's DELETE /v1/me.
 final class AccountDeletionTests: XCTestCase {
     func testDeleteAccountSendsConfirmedBearerDeleteAndNeedsServerOK() async throws {
