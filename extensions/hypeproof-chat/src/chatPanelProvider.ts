@@ -916,6 +916,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     } catch { void vscode.window.showWarningMessage('중단 여부를 확인하지 못했어요. 답변 상태를 확인하고 있어요.'); }
     return true;
   }
+  private async refuseUnsettled(msg: Extract<WebviewMessage,{type:'sendMessage'}>): Promise<boolean> {
+    const notice='이전 전송 결과를 확인 중이에요. 같은 내용을 다시 보내면 중복 답변 없이 확인할 수 있어요.';
+    // A request for another question is not the person's words: it never goes back into the input.
+    if(msg.text===DIFFERENT_QUESTION_REQUEST){
+      // The failed settle already refreshed the history (the drawn request is gone) and showed the banner.
+      void vscode.window.showWarningMessage(notice);return true;
+    }
+    await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice});return true;
+  }
   private async sendPersonalReflection(msg: Extract<WebviewMessage,{type:'sendMessage'}>): Promise<boolean> {
     const b=this.reflectionBinding();if(!b)return false;
     const accounts=this.reflectionAccounts;
@@ -924,7 +933,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:'이 질문 대화는 글과 음성으로 이어가요. 파일을 만들거나 수정하려면 새 작업에서 시작해 주세요.'});return true;
     }
     if(b.pending&&b.pending.text!==msg.text){
-      await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:'이전 전송 결과를 확인 중이에요. 같은 내용을 다시 보내면 중복 답변 없이 확인할 수 있어요.'});return true;
+      // Settle the held send first (same id, no duplicate), then send the new words. If it cannot be
+      // settled now, the new words go back to the input box and nothing is lost.
+      const held=b.pending;
+      await this.sendPersonalReflection({type:'sendMessage',text:held.text,history:[],userMessageId:held.id});
+      const after=this.reflectionBinding();
+      if(!after||after.session!==b.session||after.task!==b.task||after.pending)return this.refuseUnsettled(msg);
+      return this.sendPersonalReflection(msg);
     }
     const store=this.currentTaskStore();
     const stillHere=()=>{const active=this.reflectionBinding();return this.reflectionAccounts===accounts&&this.currentTaskStore()===store&&active?.session===b.session&&active.activity===b.activity&&active.workspace===b.workspace&&active.task===b.task;};
@@ -960,8 +975,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if(!controller.signal.aborted&&stillHere()&&await accounts.conversationSession()===b.session&&stillHere()){
         const failedTurn=!terminal;
         if(terminal)void vscode.window.showWarningMessage('답변은 계정에 저장됐지만 이 기기에 기록하지 못했어요. 입력은 보관하고 대화를 다시 확인할게요.');
-        if(['reflection_changed','reflection_busy','invalid_reflection_turn'].includes((error as {code?:string})?.code??''))await this.saveReflectionBinding(b,current=>
+        const cleared=['reflection_changed','reflection_busy','invalid_reflection_turn'].includes((error as {code?:string})?.code??'');
+        if(cleared)await this.saveReflectionBinding(b,current=>
           current.session===b.session&&current.pending?.id===id?{...current,pending:undefined}:current);
+        // The unsent words go back to the input box below; the view saves its draft from there.
+        const unsent=pending.text!==DIFFERENT_QUESTION_REQUEST&&!store?.getHistory(b.task).some(m=>m.id===id&&m.role==='user'&&m.content===pending.text);
         if(streamStarted)try { await this.applyReflectionSnapshot(b,readReflection(await accounts.reflectionRequest(b.session))); } catch { /* Preserve pending input and local history. */ }
         if(failedTurn){
           // #5030 — a failed turn ends in the error banner, whose 다시 보내기 sends this same text again
@@ -969,6 +987,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
           // refused and nothing is put back into the input; the banner is posted last so the history does not clear it.
           const history=store?.getHistory(b.task)??[];
           if(stillHere()&&!history.some(m=>m.id===id))await this.post({type:'history',messages:[...history,{id,role:'user',content:msg.text,createdAt:Date.now()}]});
+          // The words go back to the input before the banner: inputRejected would otherwise clear the banner.
+          if(cleared&&unsent&&stillHere())await this.post({type:'inputRejected',text:pending.text,images:msg.images});
           if(stillHere()){await this.post({type:'streamError',streamId,error:reflectionFailure(error)});terminal=true;}
         } else if(stillHere()&&!store?.getHistory(b.task).some(m=>m.id===id))await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:reflectionFailure(error)});
       }
@@ -10184,6 +10204,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // A send still held as pending (an uncertain earlier POST) goes out again as itself: same id, no duplicate, no refusal.
         {const held=this.reflectionBinding();if(held){
           const text=held.pending?.text??(msg.resend&&msg.prompt.trim()?msg.prompt:DIFFERENT_QUESTION_REQUEST);
+          // The screen has drawn the request for another question, but a held human text goes out instead:
+          // redraw the screen with the line that is really sent.
+          if(held.pending&&text!==DIFFERENT_QUESTION_REQUEST&&!msg.resend){
+            const store=this.currentTaskStore(),history=store?.getHistory(held.task)??[];
+            if(store)await this.post({type:'history',messages:history.some(m=>m.id===held.pending!.id)?history:[...history,{id:held.pending.id,role:'user',content:text,createdAt:Date.now()}]});
+          }
           await this.sendPersonalReflection({type:'sendMessage',text,history:[],userMessageId:msg.userMessageId});return;
         }}
         // #358 — carry the failed turn's image(s) through the retry so the

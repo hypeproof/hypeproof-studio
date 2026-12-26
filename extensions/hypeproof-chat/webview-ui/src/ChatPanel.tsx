@@ -819,7 +819,8 @@ export function ChatPanel(props: Props) {
         setSteerDelivery(null);
         const rejectedMode = msg.toolMode ?? 'auto';
         const current = snapshot.current;
-        if (current.queued !== null || current.text.trim() || current.recovered?.length || composerHasAttachments.current || preparingImagesRef.current) {
+        // The same words still in the input (a send not yet cleared from this snapshot) are not another request: no overwrite.
+        if (current.queued !== null || (current.text.trim() && current.text !== msg.text) || current.recovered?.length || composerHasAttachments.current || preparingImagesRef.current) {
           // A refusal belongs to its original request, never to the later parked
           // message or its attachments. Keep both durable and explicitly paused.
           const request = {text: msg.text, toolMode: rejectedMode, images: msg.images ?? []};

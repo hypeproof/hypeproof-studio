@@ -160,6 +160,9 @@ async function main() {
     network = 'busy';
     await type(LAST_TEXT); await press('[aria-label="메시지 보내기"]');
     assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined, 'reflection_busy clears the pending send');
+    // The one inputRejected is what puts the cleared words back; it is not a refusal of anything the person pressed.
+    assert.deepEqual(rejected().slice(rejectedBefore).map((p: any) => p.text), [LAST_TEXT]);
+    const rejectedAfterRestore = rejected().length;
     assert(q('.hps-error-banner-retry'), 'the refreshed history does not take the banner away');
     assert(userLines().at(-1)?.includes(LAST_TEXT), 'the unsent words stay on screen');
     // #5030 follow-up: the cleared words come back to the input box and the saved draft.
@@ -170,7 +173,7 @@ async function main() {
     assert.equal(turns.length, before + 1);
     assert.equal(turns.at(-1).text, LAST_TEXT, '다시 보내기 sends the person\'s text, not a request for another question');
     assert.notEqual(turns.at(-1).text, '다른 질문으로 다시 물어봐 주세요.');
-    assert.equal(rejected().length - rejectedBefore, 0, JSON.stringify(rejected()));
+    assert.equal(rejected().length - rejectedAfterRestore, 0, JSON.stringify(rejected()));
     console.log('PASS test_question_banner_resend_after_busy_refusal_sends_the_persons_text');
   }
   await test_question_banner_resend_after_busy_refusal_sends_the_persons_text();
@@ -237,6 +240,7 @@ async function main() {
   // TC-1336
   async function test_tc_1336_retry_with_pending_text_draws_what_the_host_sends() {
     const A = '확인 중으로 남은 글이에요.', NOTICE = '다른 질문으로 다시 물어봐 주세요.';
+    const noticeLines = () => userLines().filter(text => text.includes(NOTICE)).length, noticeBefore = noticeLines();
     network = 'offline';
     await type(A); await press('[aria-label="메시지 보내기"]');
     assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, A);
@@ -244,14 +248,14 @@ async function main() {
     const offlineBefore = turns.length;
     await press('.hps-msg-retry');
     assert.equal(turns.length, offlineBefore);
-    assert.equal(userLines().filter(text => text.includes(NOTICE)).length, 0, 'an unsent request is not drawn');
+    assert.equal(noticeLines(), noticeBefore, 'an unsent request is not drawn');
     network = 'ok';
     const before = turns.length;
     await press('.hps-msg-retry');
     const sentTexts = turns.slice(before).map((t: any) => t.text);
-    assert.deepEqual(sentTexts, [A, NOTICE], 'the host settles A, then sends the request');
-    const drawn = userLines();
-    for (const text of sentTexts) assert(drawn.some(line => line.includes(text)), `${text} sent and drawn`);
+    assert.deepEqual(sentTexts, [A], 'the host sends the held text');
+    assert.equal(noticeLines(), noticeBefore, 'the screen does not draw the request that was not sent');
+    assert.equal(userLines().filter(text => text.includes(A)).length, 1, 'the sent text is drawn once');
     assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined);
     console.log('PASS test_tc_1336_retry_with_pending_text_draws_what_the_host_sends');
   }
