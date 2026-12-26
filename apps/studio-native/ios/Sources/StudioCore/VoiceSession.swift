@@ -90,6 +90,8 @@ public struct VoiceSession: Sendable {
     }
     public enum Event: Sendable {
         case start(UUID), permission(UUID), connected(UUID), disconnected(UUID)
+        /// A partial recognition is never submitted; only the final `recognized` of the utterance is.
+        case partial(UUID, String)
         case recognized(UUID, String, VoiceInputDecision.Source), confirm(UUID)
         case interpretation(UUID, String), response(UUID, UUID, [String])
         case synthesized(UUID, UUID, Int), playbackStarted(UUID, UUID), played(UUID, UUID, Int)
@@ -182,6 +184,7 @@ public struct VoiceSession: Sendable {
             guard self.token == token, ownsSession else { return [] }
             connected = false; capturing = false
             return [.stopCapture] + interrupt()
+        case .partial: return []
         case .recognized(let token, let text, let source):
             guard active(token), capturing else { return [] }
             switch VoiceInputDecision.decide(text: text, source: source, output: output?.segments.joined(separator: " ") ?? "") {
