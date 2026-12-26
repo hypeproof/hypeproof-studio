@@ -91,16 +91,26 @@ public struct SharedConversationDrafts {
 
 /// Transient context validation survives reads, but belongs to the current
 /// writing action, never to a later question or retry. It is not persisted.
+/// How an account deletion ended is kept in the same way: the reads that go on
+/// every few seconds must not wipe it before the person has read it.
 @MainActor public final class ConversationContextFeedback {
     public private(set) var error: String?
+    private var deletion = false
     public init() {}
 
     public func rejectEmptyShare() {
-        error = "공유하고 싶은 내용 한 가지만 적어도 괜찮아요."
+        error = "공유하고 싶은 내용 한 가지만 적어도 괜찮아요."; deletion = false
     }
-    public func clear() { error = nil }
+    public func deletionFailed(_ message: String) { error = message; deletion = true }
+    public func clear() { error = nil; deletion = false }
+    /// The person asked for a new check, so its result replaces the words about the deletion.
+    public func checkedByHand() { if deletion { clear() } }
     public func afterSynchronization(guestFailure: String?, requestFailure: String?) -> String? {
         error ?? guestFailure ?? requestFailure
+    }
+    /// A read that fails after a deletion must not replace the words about the deletion either.
+    public func afterFailedSynchronization(_ message: String) -> String {
+        deletion ? error ?? message : message
     }
 }
 

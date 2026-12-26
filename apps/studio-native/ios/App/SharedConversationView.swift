@@ -367,7 +367,7 @@ struct SharedConversationView: View {
                         settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
                         settingsButton("Studio가 기억하는 나") { leaveSettings(for: .memory) }.disabled(model.loggingOut).accessibilityIdentifier("personMemoryEntry")
                         settingsButton("Studio가 배운 나의 대화 방식") { leaveSettings(for: .tendencies) }.disabled(model.loggingOut).accessibilityIdentifier("tendenciesSettings")
-                        settingsButton("새로 고침") { showSettings = false; model.refresh() }
+                        settingsButton("새로 고침") { showSettings = false; model.checkAgain() }
                         settingsButton("이 기기의 연동 기록 내보내기") { leaveSettings(for: .exportCache) }
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
                         settingsButton("계정 삭제") { leaveSettings(for: .deleteAccount) }
@@ -1032,7 +1032,7 @@ struct SharedConversationView: View {
         // disables it. Removing it moved every row above it by its height each poll, so a
         // tap meant for "다시 보내기" could land on "답변 중지" (#4432, run 45011755448).
         if model.signedIn && model.error != nil && !model.showsSyncProgress && !model.loggingOut {
-            Button { voice.stop(); model.refresh() } label: {
+            Button { voice.stop(); model.checkAgain() } label: {
                 Label("대화 다시 확인", systemImage: "arrow.clockwise").frame(minHeight: 44)
             }
             .buttonStyle(.bordered).disabled(model.busy || model.syncing)
