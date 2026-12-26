@@ -34,7 +34,8 @@
    `gate` 잡(`scripts/release/daily-gate.mjs`)이 마지막 안정 `v` 태그 이후 앱 경로
    (`extensions/`, `vscodium-base`, 설치 스크립트 템플릿 등 — 파일의 `APP_PATHS`)가 바뀌지 않았거나,
    수업이 열려 있거나(`scripts/check-live-sessions.mjs`, 실패하면 막힘), 일시 정지 상태면 건너뛴다.
-   그 밖에는 `mode=create` 로 컷한다. 손으로 돌리는 실행은 지금처럼 입력값을 쓰고, 입력이 없으면 dry-run 이다.
+   그 밖에는 `mode=create` 로 컷한다. 컷이 smoke FAIL 로 멈췄으면 21:37, 05:37, 11:37 KST 에 같은 검사로 다시
+   시도한다. 멈춘 컷이 없으면 이 시각들은 건너뛴다. 예약된 컷은 17:00 컷도 포함해 마지막 rc 태그 뒤 6시간 안에는 돌지 않는다. 손으로 돌리는 실행은 지금처럼 입력값을 쓰고, 입력이 없으면 dry-run 이다.
 2. **CI 수용.** 기존 관문은 그대로다: smoke FAIL 이면 이슈만 열고 멈춘다. NOT_RUN 이면
    `accept_not_run` 없이는 멈춘다. rc 빌드가 `verify-unified-release` 자동 E2E 를 돈다.
 3. **봇 릴리스 PR.** `hypeproof-org-lab-bot` 이 `release/<version>` PR 을 `release` 라벨로 연다

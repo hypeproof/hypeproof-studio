@@ -225,7 +225,8 @@ The `release-cut` workflow runs every day at 17:00 KST (08:00 UTC). Its `gate` j
 (`scripts/release/daily-gate.mjs`) skips the scheduled run when no app path changed since the last
 stable `v` tag, when the live-class freeze does not answer `proceed`, or when the repository
 variable `RELEASE_CUT_DAILY` is `off`; otherwise it cuts with `create` (`dry-run` when the variable
-is `dry-run`). Pause the schedule with
+is `dry-run`). After a cut that stopped on smoke, three second tries (21:37, 05:37 and 11:37 KST) run the same gate and
+the same checks again; without a stopped cut they skip. No scheduled cut runs within 6 hours of an rc tag. Pause the schedule with
 `gh variable set RELEASE_CUT_DAILY --body off --repo hypeproof/hypeproof-studio`; delete the variable
 to resume. The release PR also carries the black-box cases selected for this candidate; the process
 is in the [release casebook](../operations/release-casebook/README.md).
