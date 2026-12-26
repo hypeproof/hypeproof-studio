@@ -113,11 +113,15 @@ final class TeamGitHubEvidenceTests: XCTestCase {
     }
 
     // TC-0975
+    // TC-0998
     func test_tc_0975_submission_request_carries_only_allowed_fields() async throws {
         var d = TeamGitHubDraft(accountID: "A", requestID: request, revision: 0); d.issue = "123"; d.reason = "관련 구현 확인"
         let plain = try d.payload(); XCTAssertEqual(plain["client_mutation_id"] as? String, d.key)
         d.lineage = true; d.pull = "5"; d.sourceSHA = ""; d.run = "42"; d.attempt = "2"
         XCTAssertThrowsError(try d.payload())   // PR without SHA is refused before any request
+        // The exact example input: lineage on with a PR and a source SHA but no run and no attempt is refused.
+        d.pull = "4349"; d.sourceSHA = sha; d.run = ""; d.attempt = ""; XCTAssertThrowsError(try d.payload())
+        d.pull = "5"; d.run = "42"
         d.sourceSHA = sha; d.attempt = ""; XCTAssertThrowsError(try d.payload()); d.attempt = "2"
         let body = try d.payload()
         XCTAssertEqual(Set(body.keys), ["schema", "client_mutation_id", "expected_revision", "issue", "reason", "pull", "source_sha", "run", "attempt"])
