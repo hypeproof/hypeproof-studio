@@ -923,6 +923,7 @@ final class TeamEntryUITests: XCTestCase {
     }
 
     // TC-0778
+    // TC-0862
     @MainActor func testRelatedCancelUnknownRecoveryOriginalAndUnlink() throws{
         let app=githubApp(["HP_TEAM_RELATED":"1","HP_TEAM_RELATED_UNKNOWN":"1"]),target="trq_"+String(repeating:"b",count:32)
         let entry=app.buttons["teamRelationsEntry"];githubReveal(app,entry);entry.tap()
