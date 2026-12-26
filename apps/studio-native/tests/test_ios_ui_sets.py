@@ -292,6 +292,38 @@ class JourneyNames(unittest.TestCase):
                 self.assertTrue(any(c.endswith('/' + name) for c in declared()))
 
 
+class TraceReaderHelper(unittest.TestCase):
+    """TeamEntryUITests carries the boolean-count helper, existing cases run it and the cancel case does not."""
+    SOURCE = NATIVE / 'ios/UITests/TeamEntryUITests.swift'
+    CALLERS = ('testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent',
+               'testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue',
+               'testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice',
+               'testInternalGitHubUnknownReopenKeepsOneAssociation')
+    CANCEL = 'testInternalGitHubCancelSaveAndHistory'
+
+    @staticmethod
+    def bodies(text):
+        starts = [(m.start(), m.group(1)) for m in re.finditer(r'func\s+(test[A-Za-z0-9]+)\(', text)]
+        return {name: text[start:(starts[i + 1][0] if i + 1 < len(starts) else len(text))]
+                for i, (start, name) in enumerate(starts)}
+
+    # TC-0847
+    def test_team_entry_tests_declare_the_boolean_count_helper_and_existing_cases_call_it(self):
+        text = self.SOURCE.read_text(encoding='utf-8')
+        self.assertEqual(len(re.findall(r'func\s+assertTraceReadersRejectBooleanCounts\(', text)), 1)
+        bodies = self.bodies(text)
+        for name in self.CALLERS:
+            with self.subTest(case=name):
+                self.assertIn(name, bodies)
+                self.assertIn('assertTraceReadersRejectBooleanCounts()', bodies[name])
+        self.assertIn(self.CANCEL, bodies)
+        self.assertNotIn('assertTraceReadersRejectBooleanCounts', bodies[self.CANCEL])
+        # Negative control: the same check refuses a source whose helper is gone.
+        stripped = text.replace('assertTraceReadersRejectBooleanCounts', 'removedHelper')
+        self.assertEqual(re.findall(r'func\s+assertTraceReadersRejectBooleanCounts\(', stripped), [])
+        self.assertNotIn('assertTraceReadersRejectBooleanCounts()', self.bodies(stripped)[self.CALLERS[0]])
+
+
 class ContextStorageGuidanceReport(unittest.TestCase):
     # TC-0727
     def test_context_storage_report_accounts_for_every_recorded_iphone_match(self):
