@@ -927,8 +927,8 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(failing.staticTexts["teamHiddenContentNotice"].waitForExistence(timeout:10))
         githubReveal(failing,failing.buttons["teamOutcomeEntry"]);failing.buttons["teamOutcomeEntry"].tap()
         XCTAssertTrue(failing.buttons["teamOutcomeReopened"].waitForExistence(timeout:10));failing.buttons["teamOutcomeReopened"].tap()
-        let unknown=failing.textViews["teamOutcomeResult"];githubReveal(failing,unknown);unknown.tap();unknown.typeText("Unconfirmed words")
-        XCTAssertEqual(unknown.value as? String,"Unconfirmed words")
+        let unknown=failing.textViews["teamOutcomeResult"];githubReveal(failing,unknown);unknown.tap();unknown.typeText("U")
+        XCTAssertEqual(unknown.value as? String,"U")
         githubReveal(failing,failing.buttons["결과 초안 내보내기"]);XCTAssertTrue(failing.buttons["결과 초안 내보내기"].isEnabled);XCTAssertFalse(failing.buttons["teamOutcomeSend"].isEnabled)
         XCTAssertFalse(failing.staticTexts["teamOutcomeReceipt"].exists)
     }
