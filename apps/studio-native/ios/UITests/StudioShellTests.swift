@@ -2731,6 +2731,7 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-recorded-failure-collision", app: app)
     }
     /// The fixture answers the deletion with a server error, and the conversation is read again every 4 seconds.
+    // TC-0984
     @MainActor func testWordsAfterAnUnconfirmedAccountDeletionStayUntilThePersonChecksAgain() {
         let app = launch("first-answer"); signIn(app)
         app.buttons["conversationSettings"].tap()
