@@ -149,6 +149,32 @@ final class TeamInboxTests: XCTestCase {
         }
     }
 
+    // TC-0957
+    // TC-0958
+    @MainActor func testRejectsMalformedAndCrossRequestPushDestinations() async throws {
+        let a = "trq_" + String(repeating: "a", count: 32), b = "trq_" + String(repeating: "b", count: 32)
+        func envelope(_ id: String) -> [String: Any] {
+            ["schema": "hps-push/1", "delivery_id": UUID().uuidString.lowercased(), "kind": "team_request", "id": id, "revision": 12]
+        }
+        // Malformed id (uppercase hex) is rejected while parsing, so openDestination is never reached.
+        XCTAssertThrowsError(try AccountPushReference(envelope("trq_" + String(repeating: "A", count: 32))))
+
+        var preference = AccountPushPreference()
+        preference.enabled = true; preference.accountID = "A"; preference.sessionID = "S1"
+        var opened = 0
+        let c = AccountPushController(identity: { self.account }, load: { preference }, save: { preference = $0 }, call: { _,_,_,_ in XCTFail("Team open must use typed destination") }, changed: { _ in }, openTeam: { _,_,reference in
+            opened += 1
+            // The server answers with another well-formed request's destination.
+            let other = try AccountPushReference(envelope(reference.id == a ? b : a))
+            return try TeamPushDestination(["recorded": true, "evidence_kind": "client_observed", "destination": ["kind": "team_request", "request_id": other.id, "event_sequence": other.revision]], reference: other)
+        })
+        XCTAssertTrue(c.enabled)
+        let crossed = await c.openDestination(try AccountPushReference(envelope(a)))
+        XCTAssertNil(crossed); XCTAssertEqual(opened, 1)
+        XCTAssertFalse(c.view.busy)
+        XCTAssertEqual(c.view.status, "이 알림을 확인하지 못했어요. 현재 질문과 확인 요청에서 직접 확인해 주세요.")
+    }
+
     // TC-0199
     func testInboxIntegerPrecisionBoundaries() throws {
         // Vary each integer independently on a valid delivery; discussion revisions have a stricter rule.
