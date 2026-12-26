@@ -1064,6 +1064,12 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["연결 초안 내보내기"].isEnabled); XCTAssertFalse(app.buttons["teamGitHubSend"].isEnabled)
         app.buttons["teamGitHubBack"].tap(); XCTAssertTrue(app.alerts["저장되지 않은 연결 초안이 있어요"].waitForExistence(timeout: 5)); app.alerts.buttons["계속 작성"].tap()
         XCTAssertEqual(reason.value as? String,"X")
+        // Closing the share sheet without sharing records no export, so leaving still warns.
+        app.buttons["연결 초안 내보내기"].tap()
+        let close = app.buttons["Close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 10), "The system share sheet did not open."); close.tap()
+        XCTAssertTrue(app.buttons["teamGitHubBack"].waitForExistence(timeout: 10)); app.buttons["teamGitHubBack"].tap()
+        XCTAssertTrue(app.alerts["저장되지 않은 연결 초안이 있어요"].waitForExistence(timeout: 5)); app.alerts.buttons["계속 작성"].tap()
     }
 
     /// After a launch or a logout: signs in when asked, then opens the seeded request's GitHub screen.
