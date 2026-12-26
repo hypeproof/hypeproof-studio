@@ -146,7 +146,7 @@ test('a free day that is used up reads as that, not as a short limit or an outag
   for (const [status, error, cause, text] of [[429, spent, 'exhausted', P.trialEndNotice('exhausted', true, true)], [403, expired, 'expired', P.trialEndNotice('expired', true, true)], [503, drained, 'exhausted', P.FREE_DAILY_CAP_NOTICE]]) {
     const end = await ends(status, error, free);
     assert.equal(end.error, text, error.code ?? error.type); assert.match(end.error, /밤 12시/); assert.doesNotMatch(end.error, OUTSIDE);
-    assert.deepEqual(end.activityUnavailable, { cause, audience: 'solo' }); assert.equal(end.retry, false); assert.equal(end.problems, 0, 'an ended day is not a fault report');
+    assert.deepEqual(end.activityUnavailable, { cause, audience: 'solo', reopens: 'midnight' }); assert.equal(end.retry, false); assert.equal(end.problems, 0, 'an ended day is not a fault report');
   }
   const gone = { ...free, trial: { state: 'active' } };
   assert.equal((await ends(429, spent, gone)).error, P.FREE_EXHAUSTED_FRIENDLY, 'without a refill time no hour is promised');

@@ -12612,7 +12612,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const requestId = (err as { requestId?: string }).requestId;
       if (requestId) this.lastRequestId = requestId;
       await this.post({ type: "streamError", streamId, error: freeOver === "daily_cap" ? FREE_DAILY_CAP_NOTICE : trialEndNotice(freeOver, true, freeRefillPending(statusProfile?.trial?.refills_at)),
-        activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience }, requestId, retry: false });
+        activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience, ...(freeOver === "daily_cap" || freeRefillPending(statusProfile?.trial?.refills_at) ? { reopens: "midnight" as const } : {}) }, requestId, retry: false });
       return;
     }
     const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : activityFailure(evidence, audience);
@@ -12634,7 +12634,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // Free start (SPEC iteration 4 §2.4) — today's free budget is drained: a calm notice with
     // the 00:00 KST time, no retry button and no purchase opened. Files and conversation stay.
     if (isFreeSeat(current?.profile) && freeDailyCapReached(err)) {
-      void this.post({ type: "streamError", streamId, error: FREE_DAILY_CAP_NOTICE, activityUnavailable: {cause:"exhausted",audience}, retry: false });
+      void this.post({ type: "streamError", streamId, error: FREE_DAILY_CAP_NOTICE, activityUnavailable: {cause:"exhausted",audience,reopens:"midnight"}, retry: false });
       return;
     }
     const ending = trialEnding(err, !!current?.profile?.pass);
@@ -12642,7 +12642,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (current?.signal?.aborted) return;
       // An invited seat that used its allowance also gets the keep-and-reopen card (no pass, price or purchase).
       const allowanceCard = allowanceEndCardView({ profile: current?.profile, err });
-      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience}, retry: false, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
+      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience,...(isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at) ? { reopens: "midnight" as const } : {})}, retry: false, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // REQ-L12 — a spent pass is not a crash: say what happened (no pass is sold, so no way to buy is named).

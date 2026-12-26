@@ -7,7 +7,8 @@ export const TAKEAWAY_CAUSES: readonly ActivityCause[] = ['ended'];
  * an outage, a temporary limit or an unknown cause keeps the composer and lets the learner send again.
  */
 export const ACCOUNT_OR_PASS_CAUSES: readonly ActivityCause[] = ['auth', 'expired', 'ended', 'paused', 'exhausted', 'forbidden', 'not_started', 'revoked'];
-export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom' }
+/** `reopens` — set only when the host knows that this seat's free use opens again at midnight (#2442). */
+export interface ActivityUnavailable { cause: ActivityCause; audience: 'solo' | 'classroom'; reopens?: 'midnight' }
 export interface FailureEvidence { status?: number; code?: string; type?: string; kind?: string }
 export function responseEvidence(status: number, body: string): FailureEvidence {
   let error: unknown;

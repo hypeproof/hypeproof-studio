@@ -1118,7 +1118,12 @@ tasks never run concurrently and switching stays blocked during a run, so the pe
 shows a run state only next to the active task. One short label in words plus a decorative symbol,
 never colour alone: `응답 준비 중` (sent, stream not open yet), `작업 중` (a turn or the verify run is
 streaming), `승인 기다리는 중` (the host raised a tool approval modal and it is still open), `멈춤`
-(the learner or the instructor stopped the turn), `오류` (the turn failed, including a stream that
+(the learner or the instructor stopped the turn), `이용권 확인 필요` (a typed exhausted/expired
+availability reason or trial-end card ended the turn, #2442; neutral ticket icon, never inferred
+from error-message text), `오늘 이용 끝남` (the same, when the host knows that this free seat opens again
+at midnight; neutral clock icon, the notice in the conversation says when; a class seat has no pass, so
+neither of these two states is ever shown there: an exhausted or expired class seat keeps `오류` here and
+문제가 생겼어요 in the header, and the notice in the conversation says what to do), `오류` (a genuine failure rather than an allowance ending, including a stream that
 closed normally with a failed result, #751 U4, and still after the error banner is dismissed),
 `끝남` (the turn completed). Precedence is approval > running > preparing, then the last terminal
 outcome; a new send clears the old outcome. The rail button's accessible name is "작업 이름, state"
@@ -8540,7 +8545,7 @@ REQ-STUDIO-COACH-RUN-STATE / REQ-CGP-LEARN-16 (CGP-LEARN-032) / DES-CGP-LEARN-16
 judgment stays visible): the learner can tell at a glance whether the coach is working, looking
 something up, changing their work, or waiting for them, so a pending decision is never missed. The
 chat header shows exactly one coach run state from a fixed set: 준비됨 / 생각 중 / 찾는 중 /
-만드는 중 / 확인이 필요해요 / 멈춤 / 문제가 생겼어요. It is a static 20px stroke icon plus the
+만드는 중 / 확인이 필요해요 / 멈춤 / 문제가 생겼어요 / 이용권 확인 필요 / 오늘 이용 끝남. It is a static 20px stroke icon plus the
 words at the 14px floor (DEC-29) in a polite live region (`role="status"`, `aria-live="polite"`,
 `aria-atomic="true"`). DES-CGP-LEARN-16 (CGP-LEARN-D-016): a change of state is announced, so the region is
 one node that stays mounted while its words change in place; it is never replaced per state. There is no character and no animation, and colour only reinforces the words (approval and error
@@ -8550,7 +8555,8 @@ controls stay on one row and the page never scrolls sideways.
 
 The state is derived in the webview (`src/coachRunState.ts`, pure) from what it already holds, with
 this precedence: any open approval → 확인이 필요해요; a streaming turn or a running product test
-(내 제품 테스트) → its current activity; a send that has not opened its stream yet → 생각 중; an
+(내 제품 테스트) → its current activity; a send that has not opened its stream yet → 생각 중; a
+typed exhausted/expired access ending outside a class → 이용권 확인 필요, or 오늘 이용 끝남 when free use reopens at midnight (neutral ticket or clock, matching the task rail, #2442); an
 error banner, a last turn that failed, or a coach that cannot take a request now (offline, or the
 activity unavailable, frozen or unverified) → 문제가 생겼어요, never 준비됨; a last turn the learner or instructor stopped → 멈춤; otherwise 준비됨 (no turn yet,
 or the last turn finished). "Any open approval" is the host's `approvalWait` (REQ-E1, both
