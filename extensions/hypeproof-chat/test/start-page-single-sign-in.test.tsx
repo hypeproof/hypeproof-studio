@@ -381,6 +381,88 @@ async function main(){
  await test_tc_1341_without_unsent_answer_buttons_send_at_once();
  console.log('PASS buttons send at once without an unsent answer (TC-1341)');
 
+ const ghSignIn='다른 컴퓨터에서 올린 홈페이지 불러오기 (GitHub 로그인)';
+ const candidateState=(extra:any={})=>({...withDraft(),candidate:true,...extra});
+ const signinState=()=>candidateState({github:{status:'signin'}});
+
+ // TC-1354
+ async function test_tc_1354_github_sign_in_with_unsent_answer_waits_then_posts_once(){
+  await leaveAccountView(); await update(signinState()); await typeInto(boxOf(),'안녕');
+  const before=posted.length; await click(buttons(ghSignIn)[0]);
+  assert.deepEqual(types(before).filter(t=>t==='githubSignIn'),[],'githubSignIn is held back');
+  assert.equal(buttons('이동하기').length,1,'the confirmation is shown');
+  assert.equal(boxOf().value,'안녕','the answer stays');
+  const go=buttons('이동하기')[0];
+  await act(async()=>{(go as HTMLButtonElement).click(); (go as HTMLButtonElement).click();});
+  assert.deepEqual(types(before).filter(t=>t==='githubSignIn'),['githubSignIn'],'sent exactly once');
+  assert.equal(buttons('이동하기').length,0,'the confirmation is closed');
+ }
+ await test_tc_1354_github_sign_in_with_unsent_answer_waits_then_posts_once();
+ console.log('PASS GitHub 로그인 waits for confirmation with an unsent answer (TC-1354)');
+
+ // TC-1355
+ async function test_tc_1355_github_sign_in_without_answer_posts_at_once_and_keep_writing_sends_nothing(){
+  await leaveAccountView(); await update(signinState()); await typeInto(boxOf(),'');
+  let before=posted.length; await click(buttons(ghSignIn)[0]);
+  assert.deepEqual(types(before).filter(t=>t==='githubSignIn'),['githubSignIn'],'sent at once');
+  assert.equal(buttons('이동하기').length,0,'nothing is asked');
+  await update(signinState()); await typeInto(boxOf(),'안녕');
+  before=posted.length; await click(buttons(ghSignIn)[0]);
+  assert.equal(buttons('이동하기').length,1);
+  await click(buttons('계속 쓰기')[0]);
+  assert.deepEqual(types(before).filter(t=>t==='githubSignIn'),[],'계속 쓰기 sends nothing');
+  assert.equal(boxOf().value,'안녕');
+ }
+ await test_tc_1355_github_sign_in_without_answer_posts_at_once_and_keep_writing_sends_nothing();
+ console.log('PASS GitHub 로그인 at once without an answer; 계속 쓰기 sends nothing (TC-1355)');
+
+ // TC-1356
+ async function test_tc_1356_other_leave_buttons_wait_for_confirmation_with_unsent_answer(){
+  const attempt=async(state:any,name:string,expected:string[],extraCheck?:()=>void)=>{
+   await leaveAccountView(); await update(state); await typeInto(boxOf(),'안녕');
+   const before=posted.length; await click(buttons(name)[0]);
+   assert.deepEqual(types(before),[],`${name}: nothing is posted before 이동하기`);
+   assert.equal(buttons('이동하기').length,1,`${name}: the confirmation is shown`);
+   assert.equal(boxOf().value,'안녕',`${name}: the answer stays`);
+   extraCheck?.();
+   await click(buttons('계속 쓰기')[0]);
+   assert.deepEqual(types(before),[],`${name}: 계속 쓰기 sends nothing`);
+   await click(buttons(name)[0]);
+   const go=buttons('이동하기')[0];
+   await act(async()=>{(go as HTMLButtonElement).click(); (go as HTMLButtonElement).click();});
+   assert.deepEqual(types(before),expected,`${name}: posted once after 이동하기`);
+  };
+  await attempt(candidateState(),'선택 취소',['cancelCandidate']);
+  await attempt(candidateState(),'다른 작업 폴더 선택',['chooseActivityFolder']);
+  await attempt(withDraft(),'연결 해제',['disconnectCourse']);
+  // 다른 활동 선택 only changes the screen: it does not change before 이동하기.
+  await attempt(withDraft(),'다른 활동 선택',[],()=>{
+   assert.equal(buttons('연결 해제').length,1,'the screen has not changed');
+   assert.equal(document.querySelector('#course-code'),null,'the code form is not open');
+  });
+  await update(withDraft()); await typeInto(boxOf(),'안녕');
+  await click(buttons('다른 활동 선택')[0]); await click(buttons('이동하기')[0]);
+  assert.equal(buttons('연결 해제').length,0,'the screen changes after 이동하기');
+  // Saved activities: only the pressed one is selected.
+  const saved=[{ref:'ref-a',id:'a',name:'Alpha',kind:'trial',workspace:'/tmp/alpha'},{ref:'ref-b',id:'b',name:'Beta',kind:'trial',workspace:'/tmp/beta'}];
+  const savedBtn=(n:string)=>[...document.querySelectorAll('.studio-saved-activity')].find(b=>b.textContent?.includes(n));
+  await leaveAccountView(); await update({...withDraft(),profile:undefined,activities:saved}); await typeInto(boxOf(),'안녕');
+  let before=posted.length; await click(savedBtn('Beta'));
+  assert.deepEqual(types(before),[],'selectActivity is held back');
+  assert.equal(buttons('이동하기').length,1);
+  await click(buttons('계속 쓰기')[0]);
+  assert.deepEqual(types(before),[],'계속 쓰기 sends nothing');
+  await click(savedBtn('Beta')); await click(buttons('이동하기')[0]);
+  assert.deepEqual(posted.slice(before).filter(m=>m.type==='selectActivity'),[{type:'selectActivity',ref:'ref-b'}]);
+  // Without an unsent answer it is sent at once.
+  await update({...withDraft(),profile:undefined,activities:saved}); await typeInto(boxOf(),'');
+  before=posted.length; await click(savedBtn('Alpha'));
+  assert.deepEqual(posted.slice(before).filter(m=>m.type==='selectActivity'),[{type:'selectActivity',ref:'ref-a'}]);
+  assert.equal(buttons('이동하기').length,0);
+ }
+ await test_tc_1356_other_leave_buttons_wait_for_confirmation_with_unsent_answer();
+ console.log('PASS other leave buttons wait for confirmation with an unsent answer (TC-1356)');
+
  // TC-1024
  async function test_tc_1024_help_text_is_at_least_13px_with_start_css(){
   const css=ui('start.css'); const vars=tokenMap();
