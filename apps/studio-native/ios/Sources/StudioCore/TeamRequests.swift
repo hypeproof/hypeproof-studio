@@ -733,6 +733,8 @@ public struct TeamGitHubDraft: Codable, Sendable {
         public var message = ""
         /// Set once the operator exported or discarded the text that could not be saved.
         public var leaveApproved = false
+        /// How many completed shares were recorded for the unsaved text.
+        public var exportsRecorded = 0
         public init() {}
         /// The words a failed save must not lose, in the form the export action shares.
         public var exportText: String {
@@ -744,6 +746,11 @@ public struct TeamGitHubDraft: Codable, Sendable {
     public private(set) var view = View()
     private let requestID: String
     private var generation = UUID(), binding: MemberApprovalIdentity?
+    /// The share sheet's completion: only a finished share counts, once, and only while the save is still failing.
+    public func shareFinished(completed: Bool) {
+        guard completed, !view.storageReady, !view.leaveApproved else { return }
+        view.exportsRecorded += 1; view.leaveApproved = true; changed(view)
+    }
     public func markExported() { guard !view.storageReady else { return }; view.leaveApproved = true; changed(view) }
     public func discardDraft() { guard !view.storageReady else { return }; view.draft = nil; view.leaveApproved = true; changed(view) }
     private let identity: () async throws -> MemberApprovalIdentity?

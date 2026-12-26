@@ -177,6 +177,31 @@ final class TeamGitHubEvidenceTests: XCTestCase {
         d.discardDraft(); XCTAssertTrue(d.view.canLeave); XCTAssertNil(d.view.draft); XCTAssertEqual(d.view.exportText, "")
     }
 
+    func test_share_sheet_cancel_is_not_an_export_and_completion_records_once() async throws {
+        var fail = false
+        let c = controller(fetch: { try self.page() }, send: { try self.receipt($0) }, disks: { [:] }, store: { _ in if fail { throw CocoaError(.fileWriteOutOfSpace) } })
+        await c.open(); fail = true; c.edit { $0.reason = "공유할 글" }
+        XCTAssertFalse(c.view.storageReady); XCTAssertFalse(c.view.canLeave)
+        c.shareFinished(completed: false)
+        XCTAssertFalse(c.view.canLeave); XCTAssertEqual(c.view.exportsRecorded, 0); XCTAssertFalse(c.view.leaveApproved)
+        c.shareFinished(completed: true)
+        XCTAssertTrue(c.view.canLeave); XCTAssertEqual(c.view.exportsRecorded, 1)
+        c.shareFinished(completed: true); c.shareFinished(completed: false)
+        XCTAssertEqual(c.view.exportsRecorded, 1); XCTAssertTrue(c.view.leaveApproved)
+        XCTAssertTrue(c.view.exportText.contains("공유할 글"))
+        // When the save worked, a finished share records nothing new.
+        let e = controller(fetch: { try self.page() }, send: { try self.receipt($0) }, disks: { [:] }, store: { _ in })
+        await e.open(); e.edit { $0.reason = "저장된 글" }
+        XCTAssertTrue(e.view.storageReady); e.shareFinished(completed: true)
+        XCTAssertEqual(e.view.exportsRecorded, 0); XCTAssertFalse(e.view.leaveApproved)
+        // A late completion after the draft was discarded must not bring the text back.
+        var failD = false
+        let d = controller(fetch: { try self.page() }, send: { try self.receipt($0) }, disks: { [:] }, store: { _ in if failD { throw CocoaError(.fileWriteOutOfSpace) } })
+        await d.open(); failD = true; d.edit { $0.reason = "버릴 글" }
+        d.discardDraft(); d.shareFinished(completed: true)
+        XCTAssertNil(d.view.draft); XCTAssertEqual(d.view.exportText, ""); XCTAssertEqual(d.view.exportsRecorded, 0); XCTAssertTrue(d.view.canLeave)
+    }
+
     func test_foreign_receipts_are_rejected_and_keep_the_attempt_uncertain() async throws {
         var disk: TeamGitHubDraft?, mode = "other-request"
         let c = controller(fetch: { try self.page([1], repository: self.repo) }, send: { draft in

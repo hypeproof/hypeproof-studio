@@ -22,6 +22,24 @@ import OSLog
     var loadComment: (String) throws -> TeamCommentDraft = { _ in throw CancellationError() }
     var saveComment: (TeamCommentDraft) throws -> Void = { _ in throw CancellationError() }
 }
+/// The system share sheet for the words a failed save must not lose. `finished` gets the sheet's own completed flag:
+/// false when the person closed it without sharing, so a cancelled share is never recorded as an export.
+struct TeamTextShareSheet: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    let text: String
+    let finished: (Bool) -> Void
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        guard isPresented, host.presentedViewController == nil else { return }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = host.view
+        sheet.completionWithItemsHandler = { _, completed, _, _ in
+            isPresented = false
+            finished(completed)
+        }
+        DispatchQueue.main.async { if host.presentedViewController == nil { host.present(sheet, animated: true) } }
+    }
+}
 private func productLabel(_ id: String) -> String { ["studio": "Studio", "lab": "Lab", "foundry": "Foundry"][id] ?? id }
 
 /// The product picker's setter: the same edit as before (#4432 F24). In DEBUG it also counts "set.product.<value>"
@@ -930,6 +948,7 @@ struct TeamGitHubScreen: View, Equatable {
     private let identity: ObjectIdentifier
     @State private var confirmSend = false
     @State private var confirmLeave = false
+    @State private var showShare = false
     init(model: TeamGitHubPresentation, router: TeamRouter, step: TeamStep) { self.model = model; self.router = router; self.step = step; identity = ObjectIdentifier(model) }
     nonisolated static func == (a: Self, b: Self) -> Bool { teamScreenEqual("github", (a.step, a.identity), (b.step, b.identity)) }
     private var editable: Bool { model.state.page?.can_manage == true && model.state.page?.retention?.hidden != true && model.state.draft?.phase == .draft && !model.state.busy && model.state.storageReady }
@@ -988,8 +1007,13 @@ struct TeamGitHubScreen: View, Equatable {
                     TextEditor(text: Binding(get: { model.state.draft?.reason ?? "" }, set: { value in model.controller?.edit { $0.reason = value } }))
                         .frame(minHeight: 100).disabled(!editable).accessibilityLabel("연결 사유").accessibilityIdentifier("teamGitHubReason")
                     Text("연결 사유 \(draft.reason.utf16.count)/2,000단위").font(.caption)
-                    ShareLink("연결 초안 내보내기", item: model.state.exportText)
-                        .simultaneousGesture(TapGesture().onEnded { model.controller?.markExported() })
+                    Button("연결 초안 내보내기") { showShare = true }
+                        .background(TeamTextShareSheet(isPresented: $showShare, text: model.state.exportText) { completed in
+                            model.controller?.shareFinished(completed: completed)
+                        })
+#if DEBUG
+                    if TeamEntryFixture.enabled { Text("exports \(model.state.exportsRecorded)").font(.caption2).accessibilityIdentifier("teamGitHubExports") }
+#endif
                     }
                     if draft.phase == .received {
                         Text("연결이 저장됐어요.").accessibilityIdentifier("teamGitHubReceipt")

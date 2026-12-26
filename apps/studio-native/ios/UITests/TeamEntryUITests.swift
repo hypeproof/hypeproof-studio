@@ -1055,6 +1055,8 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,history)
         let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "github-association-verified-metadata-not-delivery"; shot.lifetime = .keepAlways; add(shot)
     }
+    // Scenario review:59147:TC-0979:1
+    // TC-0979
     @MainActor func testInternalGitHubReadOnlyAndUnsavedExitGuard() throws {
         let readOnly = githubApp(["HP_TEAM_GITHUB_READONLY":"1"])
         XCTAssertTrue(readOnly.staticTexts["teamGitHubReadOnly"].waitForExistence(timeout: 10)); XCTAssertFalse(readOnly.buttons["teamGitHubSend"].exists); readOnly.terminate()
@@ -1064,6 +1066,32 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["연결 초안 내보내기"].isEnabled); XCTAssertFalse(app.buttons["teamGitHubSend"].isEnabled)
         app.buttons["teamGitHubBack"].tap(); XCTAssertTrue(app.alerts["저장되지 않은 연결 초안이 있어요"].waitForExistence(timeout: 5)); app.alerts.buttons["계속 작성"].tap()
         XCTAssertEqual(reason.value as? String,"X")
+        // Closing the share sheet without sharing records no export, so leaving still warns.
+        app.buttons["연결 초안 내보내기"].tap()
+        let close = app.buttons["Close"].firstMatch, list = app.otherElements["ActivityListView"], copy = app.buttons["Copy"].firstMatch
+        let opened = close.waitForExistence(timeout: 10) || list.exists || copy.exists
+        let shot2 = XCTAttachment(screenshot: app.screenshot()); shot2.name = "github-export-share-sheet"; shot2.lifetime = .keepAlways; add(shot2)
+        XCTAssertTrue(opened, "The system share sheet did not open: " + app.debugDescription.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "  ", with: "").suffix(2500))
+        if close.exists { close.tap() } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        }
+        XCTAssertTrue(app.buttons["teamGitHubBack"].waitForExistence(timeout: 10))
+        let exports = app.staticTexts["teamGitHubExports"]; githubReveal(app, exports); XCTAssertEqual(exports.label, "exports 0")
+        app.buttons["teamGitHubBack"].tap()
+        XCTAssertTrue(app.alerts["저장되지 않은 연결 초안이 있어요"].waitForExistence(timeout: 5)); app.alerts.buttons["계속 작성"].tap()
+        // Finishing a share (Copy) records the export once; leaving then needs no warning.
+        githubReveal(app, app.buttons["연결 초안 내보내기"]); app.buttons["연결 초안 내보내기"].tap()
+        let copyAction = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@ OR label IN %@", ["Copy", "copy"], ["Copy", "복사", "복사하기"])).firstMatch
+        if !copyAction.waitForExistence(timeout: 10) || !copyAction.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)))
+        }
+        XCTAssertTrue(copyAction.waitForExistence(timeout: 5) && copyAction.isHittable, "The share sheet offers no Copy action: " + app.debugDescription.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "  ", with: "").suffix(4000))
+        copyAction.tap()
+        XCTAssertTrue(copyAction.waitForNonExistence(timeout: 10))
+        githubReveal(app, exports); XCTAssertEqual(exports.label, "exports 1")
+        app.buttons["teamGitHubBack"].tap()
+        XCTAssertFalse(app.alerts["저장되지 않은 연결 초안이 있어요"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["teamGitHubBack"].waitForNonExistence(timeout: 10))
     }
 
     /// After a launch or a logout: signs in when asked, then opens the seeded request's GitHub screen.
