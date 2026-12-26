@@ -135,13 +135,32 @@ final class TeamHiddenCaseTests: XCTestCase {
         await c.submit(); XCTAssertEqual(sends, 0)
     }
 
+    // Scenario review:56905:TC-0914:1
     // TC-0914
     @MainActor func test_tc_0914_boundaries_masked_receipt_and_related_expiry() async throws {
-        let (_, receipt, original, key) = try outcome()
+        let (page, receipt, original, key) = try outcome()
         func draft(account: String, key: String) -> TeamOutcomeDraft {
             var d = TeamOutcomeDraft(accountID: account, requestID: receipt.request_id, revision: receipt.revision - 1)
             d.key = key; d.target = receipt.target; d.action = receipt.action; d.result = "acknowledged private explanation"; d.phase = .received; d.receipt = original; return d
         }
+        // Session boundary: same account, session A/S1 -> A/S2 while the hidden outcome page is still loading.
+        // The late hidden page belongs to S1: it must neither scrub the acknowledged draft nor be displayed.
+        let s1 = MemberApprovalIdentity(accountID: receipt.actor_account_id, sessionID: "hidden-session-1")
+        let s2 = MemberApprovalIdentity(accountID: receipt.actor_account_id, sessionID: "hidden-session-2")
+        var signedIn = s1, disk = draft(account: receipt.actor_account_id, key: key), writes: [TeamOutcomeDraft] = [], fetchedAs: [MemberApprovalIdentity] = [], sends = 0
+        let session = TeamOutcomeController(requestID: receipt.request_id, identity: { signedIn },
+                                            fetch: { who, _ in fetchedAs.append(who); if who == s1 { signedIn = s2 }; return page },
+                                            deliveries: { _ in throw URLError(.notConnectedToInternet) }, send: { _, _ in sends += 1; throw URLError(.timedOut) },
+                                            load: { _ in disk }, save: { writes.append($0); disk = $0 }, changed: { _ in })
+        await session.open()
+        XCTAssertEqual(fetchedAs, [s1])
+        XCTAssertNil(session.view.page, "A late S1 page is not shown in S2"); XCTAssertTrue(session.view.events.isEmpty); XCTAssertNil(session.view.draft)
+        XCTAssertTrue(writes.isEmpty, "The late S1 hidden page never rewrites the stored draft")
+        XCTAssertEqual(disk.result, "acknowledged private explanation"); XCTAssertEqual(disk.key, key); XCTAssertEqual(disk.receipt?.id, receipt.id); XCTAssertEqual(disk.phase, .received)
+        // Control: the same hidden page read in the now-current S2 does scrub that matching acknowledged copy, keeping its receipt.
+        await session.open()
+        XCTAssertEqual(fetchedAs, [s1, s2]); XCTAssertEqual(session.view.page?.current?.id, receipt.id)
+        XCTAssertEqual(disk.result, ""); XCTAssertEqual(disk.key, key); XCTAssertEqual(disk.receipt?.id, receipt.id); XCTAssertEqual(disk.phase, .received); XCTAssertEqual(sends, 0)
         var otherAccount = draft(account: "acct_other", key: key), otherKey = draft(account: receipt.actor_account_id, key: UUID().uuidString.lowercased())
         XCTAssertFalse(otherAccount.observeHidden(receipt)); XCTAssertEqual(otherAccount.result, "acknowledged private explanation")
         XCTAssertFalse(otherKey.observeHidden(receipt)); XCTAssertEqual(otherKey.result, "acknowledged private explanation")
