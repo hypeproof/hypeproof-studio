@@ -69,6 +69,7 @@ final class TeamGitHubEvidenceTests: XCTestCase {
         XCTAssertEqual(fetches, 4)
     }
 
+    // Scenario review:58912:TC-0973:1
     // TC-0973
     func test_tc_0973_permission_revocation_and_account_boundary() async throws {
         var sends = 0, disk: TeamGitHubDraft?, account = "A"
@@ -78,9 +79,19 @@ final class TeamGitHubEvidenceTests: XCTestCase {
         let c = controller({ account }, fetch: { try self.page([1], repository: self.repo) }, send: { _ in sends += 1; throw SyncFailure.http(403, "team_workflow_denied") },
                            disks: { disk.map { d in [d.accountID: d] } ?? [:] }, store: { disk = $0 })
         await c.open(); XCTAssertEqual(c.view.page?.can_manage, true); c.edit { $0.issue = "123"; $0.reason = "검증할 사유" }
+        XCTAssertEqual(c.view.draft?.reason, "검증할 사유")   // the draft section and its submit control are on screen before the call
         await c.submit(); XCTAssertEqual(sends, 1)
         XCTAssertNil(c.view.page); XCTAssertTrue(c.view.events.isEmpty); XCTAssertNotEqual(c.view.page?.can_manage, true)
+        // The screen draws the draft section and its '연결 확인·저장' / '같은 번호로 다시 확인·저장' button only from view.draft:
+        // after the 403 there is no draft view, so neither the draft nor a submit control is shown.
+        XCTAssertNil(c.view.draft)
+        XCTAssertEqual(c.view.message, "연결 권한이 없어졌어요. 증거와 연결 기능을 숨겼어요. 다시 확인해 주세요.")
+        XCTAssertFalse(c.view.busy)
+        // Nothing left on screen can send: a further submit or edit does nothing.
+        await c.submit(); XCTAssertEqual(sends, 1)
+        c.edit { $0.reason = "바뀐 사유" }; XCTAssertNil(c.view.draft)
         XCTAssertEqual(disk?.reason, "검증할 사유")   // the words stay on the device
+        XCTAssertEqual(disk?.phase, .uncertain)
         // After an account switch the new account sees nothing of the previous account.
         account = "B"; c.invalidate()
         XCTAssertNil(c.view.page); XCTAssertNil(c.view.draft); XCTAssertTrue(c.view.events.isEmpty)
