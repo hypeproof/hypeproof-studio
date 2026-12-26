@@ -104,6 +104,7 @@ def planned(doc):
 
 
 class KnownAnswer(unittest.TestCase):
+    # TC-0970
     def test_gate_is_the_known_cases_and_nightly_is_every_other_declared_case(self):
         gate, nightly = real_plan('gate'), real_plan('nightly')
         check_durations_match_declared()
