@@ -1296,6 +1296,7 @@ $('ops-dist-form').onsubmit=async e=>{e.preventDefault();if(!opsData)return;cons
   // A run has ONE setting object: a second choice is its next revision. The Service names it; nothing was stored by the refusal.
   if(r.status===409&&d.reason==='setting_object_exists'&&!distObject){r=await send({object_id:d.object_id,revision:d.latest_revision});d=await r.json();if(g!==generation)return;}
   if(!r.ok){text('ops-dist-saved',distError(d,r.status));return;}
+  if($('ops-dist-history').open)distList();
   // What the Service stored is read back: a masked secret or a normalised line ending must be what the author sees and sends.
   const v=await distFetch('/contents/'+encodeURIComponent(d.object_id)+'/revisions/'+d.revision),s=await v.json();if(g!==generation)return;if(!v.ok){text('ops-dist-saved','저장했지만 저장된 내용을 다시 읽지 못했습니다. ‘보낸 자료’에서 열어 확인하세요.');return;}
   distObject=distFrom(s);distShowLesson(s.lesson);$('ops-dist-title').value=s.title;$('ops-dist-body').value=s.body;$('ops-dist-links').value=(s.links||[]).map(l=>l.label+' | '+l.url).join('\n');distSaveKey=crypto.randomUUID();
@@ -1320,6 +1321,7 @@ $('ops-dist-go').onclick=async()=>{const p=distPreview;
  if(!p||!opsData||p.ticket!==distTicket||p.key!==selectionKeyNow()||p.revision!==opsData.run.roster_revision||!sameSeats(chosenSeats().map(s=>s.seat_id).sort(),p.targets)||chosenSeats().some(s=>p.holders[s.seat_id]!==s.student_id)||!distSaved()||distObject.content_hash!==p.content_hash)return invalidateDist('확인한 뒤에 선택·명단·내용이 바뀌었습니다. 아무것도 보내지 않았습니다. 다시 확인하세요.');
  const g=generation,button=$('ops-dist-go'),run=++distRun;button.disabled=true;
  try{const r=await distFetch('/distributions',{method:'POST',body:JSON.stringify({idempotency_key:p.idempotency,object_id:p.object_id,revision:p.content_revision,content_hash:p.content_hash,targets:p.targets,expected_roster_revision:p.revision,dry_run:false})}),d=await r.json();if(g!==generation)return;
+  if(r.ok&&$('ops-dist-history').open)distList();
   if(run!==distRun){if(r.ok){$('ops-dist-older').append(element('p','앞서 확인한 배포(대상 '+p.targets.join(', ')+')도 서버에 접수되었습니다. 결과는 아래 ‘조치 결과’의 그 배포 카드에 따로 남습니다.','muted'));ledgerAdd('distribution',d,{title:'배포 · '+(kindLabel[d.distribution.kind]||'자료')+' '+d.distribution.revision+'번째 판'});}return;}
   if(!r.ok){text('ops-dist-note',distError(d,r.status));if(p.ticket===distTicket)button.disabled=false;return;}
   if(d.distribution.content_hash!==p.content_hash||d.distribution.roster_revision!==p.revision||!sameSeats([...d.distribution.targets].sort(),p.targets)||d.targets.some(x=>p.holders[x.seat_id]!==x.student_id)){invalidateDist('서버가 기록한 대상·내용이 확인한 것과 다릅니다. ‘보낸 자료’에서 확인하세요.');return;}
@@ -1367,10 +1369,13 @@ $('ops-dist-revoke-go').onclick=async()=>{const id=distId,g=generation;if(!id||!
   if(!r.ok){text('ops-dist-note',d.reason==='revision_conflict'?'그사이 다른 강사가 이 배포를 바꿨습니다. 결과를 새로 확인하세요.':distError(d,r.status));return;}text('ops-dist-note','회수를 기록했습니다. 기기에서 내려갔는지는 아래 ‘보관함’ 표시로 확인하세요 — 기기가 확인하기 전에는 ‘회수 요청’입니다.');renderDist(d);watchDist();}
  catch{if(g===generation)text('ops-dist-note','회수하지 못했습니다. 아무것도 바뀌지 않았습니다.');}};
 // ── 보낸 자료: 이전 자료·판·배포·대상별 결과를 다시 찾는다. 읽기만 하며 아무것도 다시 보내지 않는다. ──
-async function distList(){if(!opsData)return;const g=generation;text('ops-dist-list-state','불러오는 중…');try{const r=await distFetch('/contents'),d=await r.json();if(g!==generation)return;if(!r.ok){text('ops-dist-list-state',distError(d,r.status));return;}
+function distListTime(at){const date=new Date(at),today=new Date();return (date.toDateString()===today.toDateString()?'':date.toLocaleDateString(undefined,{month:'numeric',day:'numeric'})+' ')+date.toLocaleTimeString();}
+// Only the newest list read may render: a read from before a save or send that answers late must not bring back the older list.
+let distListSeq=0;
+async function distList(){if(!opsData)return;const g=generation,seq=++distListSeq,retry=' ‘보낸 자료 목록 새로 보기’를 눌러 다시 시도하세요.';text('ops-dist-list-state','불러오는 중…');try{const r=await distFetch('/contents'),d=await r.json();if(g!==generation||seq!==distListSeq)return;if(!r.ok){text('ops-dist-list-state',distError(d,r.status)+retry);return;}
   text('ops-dist-list-state',d.contents.length?'자료 '+d.contents.length+'건'+(d.next_cursor?' (최근 50건)':''):'아직 저장한 자료가 없습니다.');const box=$('ops-dist-list');box.replaceChildren();
-  for(const c of d.contents){const row=element('p',(kindLabel[c.kind]||'자료')+' · '+c.title+' — '+c.latest_revision+'번째 판 · 배포 '+c.distributions+'회'+(c.last_distributed_at?' · 마지막 '+new Date(c.last_distributed_at).toLocaleTimeString():'')+(c.retired?' · 회수된 자료':''),c.retired?'muted':'');const b=element('button','열기');b.type='button';b.onclick=()=>distOpen(c);row.append(document.createTextNode(' '),b);box.append(row);}}
- catch{if(g===generation)text('ops-dist-list-state','불러오지 못했습니다.');}}
+  for(const c of d.contents){const row=element('p',(kindLabel[c.kind]||'자료')+' · '+c.title+' — '+c.latest_revision+'번째 판 · 배포 '+c.distributions+'회'+(c.last_distributed_at?' · 마지막 '+distListTime(c.last_distributed_at):'')+(c.retired?' · 회수된 자료':''),c.retired?'muted':'');const b=element('button','열기');b.type='button';b.setAttribute('aria-label',c.title+' 열기');b.onclick=()=>distOpen(c);row.append(document.createTextNode(' '),b);box.append(row);}}
+ catch{if(g===generation&&seq===distListSeq)text('ops-dist-list-state','보낸 자료 목록을 불러오지 못했습니다.'+retry);}}
 $('ops-dist-list-go').onclick=distList;$('ops-dist-history').addEventListener('toggle',()=>{if($('ops-dist-history').open)distList();});
 async function distOpen(c){const g=generation,box=$('ops-dist-object');box.replaceChildren(element('p','불러오는 중…','muted'));try{const [rv,ds]=await Promise.all([distFetch('/contents/'+encodeURIComponent(c.object_id)+'/revisions/'+c.latest_revision),distFetch('/distributions?object_id='+encodeURIComponent(c.object_id))]);if(g!==generation)return;const s=await rv.json(),d=await ds.json();if(g!==generation)return;box.replaceChildren();if(!rv.ok||!ds.ok){box.append(element('p',distError(rv.ok?d:s,rv.ok?ds.status:rv.status),'muted'));return;}
   const title=element('h3',(kindLabel[s.kind]||'자료')+' · '+s.title+' · '+s.revision+'번째 판');title.tabIndex=-1;box.append(title,element('pre',(s.lesson!==undefined?'[수업 설정] '+(s.lesson==='base'?'기본 수업으로 복귀':'강의 버전 '+s.lesson.version)+'\n\n':'')+s.body+((s.links||[]).length?'\n\n'+s.links.map(l=>l.label+' — '+l.url).join('\n'):'')));
