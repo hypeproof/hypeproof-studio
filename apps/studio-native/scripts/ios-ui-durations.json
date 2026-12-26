@@ -75,7 +75,7 @@
   "HPStudioUITests/TeamEntryUITests/testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent": 52.2,
   "HPStudioUITests/TeamEntryUITests/testFeedbackDraftIsolationCancelAndReceiptSurviveReopen": 114.3,
   "HPStudioUITests/TeamEntryUITests/testGitHubObservationsPreserveDraftAndSeparateStaleFailure": 46.6,
-  "HPStudioUITests/TeamEntryUITests/testHiddenRequestEvidenceAndExplicitReporterReopen": 53.2,
+  "HPStudioUITests/TeamEntryUITests/testHiddenRequestEvidenceAndExplicitReporterReopen": 60.551,
   "HPStudioUITests/TeamEntryUITests/testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue": 120.3,
   "HPStudioUITests/TeamEntryUITests/testIntakeFailedSummarySaveKeepsExportAndBlocksPublication": 63.8,
   "HPStudioUITests/TeamEntryUITests/testInternalCommentSaveFailureKeepsExportAndGuardsLeaving": 47.1,
