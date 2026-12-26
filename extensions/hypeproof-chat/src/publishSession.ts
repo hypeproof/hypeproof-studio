@@ -23,6 +23,7 @@ import { productVerification } from "@hypeproof/measurement-core/verification";
 import type { ObservationEvent } from "@hypeproof/measurement-core/legacy-observation";
 import { buildPublishSet, publishSetRefusalText, type PublishSet } from "./publishSet.ts";
 import { curriculumRequest, publishTestVersion, type CurriculumResult } from "./galleryPublish.ts";
+import { PUBLISH_RIGHTS_UNKNOWN } from "./publishRights.ts";
 import { PUBLISH_NOTICE_NOT_SAVED, PUBLISH_NOTICE_REQUIRED, PUBLISH_NOTICE_VERSION, type PublishNoticePort } from "./publishNotice.ts";
 import { versionStats, type StatSession, type VersionStats } from "./versionStats.ts";
 import { SHARING_UNKNOWN, type PublishExperimentView, type PublishForm, type PublishLinkView, type PublishView } from "./publishView.ts";
@@ -39,6 +40,8 @@ export interface PublishPorts {
   scopeKey?(): string;
   privateDirectories?(): string[];
   switchOn(): boolean;
+  /** REQ-STUDIO-PUBLISH-RIGHTS: why this seat may not make a new link, or null. Required; a missing one at run time refuses. */
+  newLinkRefusal(): string | null;
   /** Seat wording for the switch-off copy (REQ-STUDIO-DENIAL-SOURCE). Default classroom. */
   audience?(): SeatAudience;
   token(): Promise<string | null>;
@@ -116,6 +119,10 @@ export class PublishSession {
   /** Distribution is a host boundary, even if a served profile or caller enables CR. */
   private publishingEnabled(): boolean {
     return !masDistribution() && this.ports.switchOn();
+  }
+
+  private linkRefusal(): string | null {
+    return this.ports.newLinkRefusal ? this.ports.newLinkRefusal() : PUBLISH_RIGHTS_UNKNOWN;
   }
 
   private publishingRefusal(): string {
@@ -311,6 +318,7 @@ export class PublishSession {
     return {
       ...empty,
       available: true,
+      new_link_refusal: this.linkRefusal(),
       stats,
       project: state ? { id: state.project.id, title: state.project.title } : null,
       version,
@@ -388,9 +396,13 @@ export class PublishSession {
     const scope = this.activityKey(), base = this.ports.base(), token = await this.ports.token();
     if (!this.publishingEnabled() || !token) return "공유 상태를 확인할 수 없어요.";
     const view = await this.view();
+    if (view.new_link_refusal) return view.new_link_refusal;
     if (!view.available || this.activityKey() !== scope || this.ports.base() !== base || await this.ports.token() !== token || !this.publishingEnabled()) return "공유 상태를 다시 확인해 주세요.";
     const sharing = publishSharing(versionId, view.experiments, this.now());
     if (!sharing.url) return sharing.reason;
+    // The seat may have changed while the Service was read: asked once more, with nothing to wait for between this and the copy.
+    const now = this.linkRefusal();
+    if (now) return now;
     await write(sharing.url);
     return null;
   }
@@ -424,6 +436,8 @@ export class PublishSession {
   private async submitOnce(form: PublishForm): Promise<{ ok: true; share_url: string } | { ok: false; message: string; lines?: string[] }> {
     form = structuredClone(form);
     if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
+    const noRight = this.linkRefusal();
+    if (noRight) return { ok: false, message: noRight };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
@@ -432,7 +446,7 @@ export class PublishSession {
     const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
     if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && !this.linkRefusal() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });
@@ -539,6 +553,8 @@ export class PublishSession {
   private async linkOnce(experimentId: string, form: { channel?: string; expires_in_days?: number; notice_version?: string }): Promise<{ ok: true; share_url: string } | { ok: false; message: string }> {
     form = structuredClone(form);
     if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
+    const noRight = this.linkRefusal();
+    if (noRight) return { ok: false, message: noRight };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
@@ -547,7 +563,7 @@ export class PublishSession {
     const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
     if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && !this.linkRefusal() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });

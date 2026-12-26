@@ -209,6 +209,7 @@ import { shellAllowedByFolderConsent, TASK_COMMAND_ALLOW_LABEL, TaskCommandAllow
 import { curriculumBase, extractTitle, galleryPublishAllowed, publishWorldConfirmed, resolveSiteBase, type GalleryRecord } from "./galleryPublish";
 import { readSessionSnapshot, sendSessionSnapshot, snapshotItems, snapshotRecipient } from "./spoolUploader";
 import { PublishSession } from "./publishSession";
+import { newLinkRefusal, PUBLISH_RIGHTS_UNREAD } from "./publishRights";
 import { PublishNoticeLedger } from "./publishNotice";
 
 /** globalState key: CGP-ART-R-012 responsibility-notice acknowledgments, per owner digest per notice version. */
@@ -2920,6 +2921,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   );
   /** "사용자 테스트용으로 공개": the session over the preview's files, the record and the Service. */
   private readonly publishSession = new PublishSession({
+    newLinkRefusal: () => newLinkRefusal(this.cachedProfile),
     previewVisitor: showVisitorPreview,
     confirmOutbound,
     // Per learner (owner digest, never the identity) per notice version, kept across workspaces.
@@ -2977,7 +2979,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if (view.available) { this.lastGoodPublish = { scope, at: Date.now(), view }; return view; }
     const last = this.lastGoodPublish;
     if (!view.read_failed || !last || last.scope !== scope) { if (!view.read_failed) this.lastGoodPublish = null; return view; }
-    return { ...last.view, read_failed: true, stale_at: last.at, reason: view.reason, notice: view.notice, publish_notice: view.publish_notice ?? null };
+    // The rows are old; whether this seat may make a link is decided now (REQ-STUDIO-PUBLISH-RIGHTS).
+    return { ...last.view, new_link_refusal: newLinkRefusal(this.cachedProfile), read_failed: true, stale_at: last.at, reason: view.reason, notice: view.notice, publish_notice: view.publish_notice ?? null };
   }
 
   /** CR-17 — the "Publish for user test" command: re-checks the served switch, then opens the panel. */
@@ -2991,6 +2994,17 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     await vscode.commands.executeCommand("hypeproof-chat.panel.focus");
     this.publishReadGate.open();
     await this.postPublishState();
+  }
+
+  /**
+   * Before a publish action asks the served switch: not loaded yet is not "switched off". Waits for the seat's profile.
+   * False when a signed-in seat's profile cannot be read; the panel then says that, and the action ends here.
+   */
+  private async publishProfileRead(type: WebviewMessage["type"]): Promise<boolean> {
+    if (type === "publishClose" || this.isCurriculumRuntimeEnabled() || this.cachedProfile) return true;
+    if (await this.ensureProfile() || !await this.context.secrets.get(TOKEN_KEY)) return true;
+    await this.post({ type: "publishState", view: null, error: PUBLISH_RIGHTS_UNREAD });
+    return false;
   }
 
   /** One publish action from the panel, each behind the served switch (a message can be posted without the panel). */
@@ -6572,6 +6586,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         this.cachedProfile = p;
         this.profileFetchPromise = null;
         this.syncPlanFirstWithProfile();
+        // REQ-STUDIO-PUBLISH-RIGHTS — an open panel drawn under another decision is drawn again.
+        if (this.publishReadGate?.canRefresh && this.lastGoodPublish && this.lastGoodPublish.view.new_link_refusal !== newLinkRefusal(p)) void this.postPublishState();
         // #278 — gate the "페이지를 코치에게" toolbar button to opted-in cohorts.
         void vscode.commands.executeCommand(
           "setContext",
@@ -10504,8 +10520,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "publishLink":
       case "publishCopy":
       case "publishRevoke":
-        // cr-publish — CR-only messages (CR-T02 inventory); the handler re-checks the switch first.
-        await this.handlePublishMessage(msg);
+        // cr-publish — CR-only; the handler re-checks the switch first.
+        if (await this.publishProfileRead(msg.type)) await this.handlePublishMessage(msg);
         break;
       case "evidenceOpen":
       case "evidenceNote":

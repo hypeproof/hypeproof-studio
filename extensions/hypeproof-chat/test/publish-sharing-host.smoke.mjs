@@ -39,13 +39,13 @@ const fetchImpl = async () => {
   if (mode === "html") return new Response("<html>bad gateway</html>", { status: 200 });
   return new Response(JSON.stringify(state), { status: 200 });
 };
-const session = new PublishSession({ switchOn: () => enabled, token: async () => "tok", scopeKey: () => scope, base: () => "https://api.test/v1/curriculum", root: () => null, entry: () => null, events: async () => [], projectId: () => "p", setProjectId: async () => {}, week: () => 1, defaultTitle: () => "page", qr: (u) => u, now: () => now, fetchImpl });
+const session = new PublishSession({ newLinkRefusal: () => null, switchOn: () => enabled, token: async () => "tok", scopeKey: () => scope, base: () => "https://api.test/v1/curriculum", root: () => null, entry: () => null, events: async () => [], projectId: () => "p", setProjectId: async () => {}, week: () => 1, defaultTitle: () => "page", qr: (u) => u, now: () => now, fetchImpl });
 
 let posted = [], denials = 0;
 const h = Object.create(ChatPanelProvider.prototype);
 Object.assign(h, {
   publishSession: session, publishReadGate: new PublishReadGate(), lastGoodPublish: null,
-  isCurriculumRuntimeEnabled: () => enabled, getSeatAudience: () => "personal",
+  isCurriculumRuntimeEnabled: () => enabled, cachedProfile: {}, getSeatAudience: () => "personal",
   postDenialNotice: async () => { denials++; },
   post: async (m) => { posted.push(m); return true; },
 });
@@ -132,7 +132,7 @@ ok("H5 first read failing, or a scope change, shows unknown without borrowed row
 // H6 PublishSession.view never throws on a malformed 200
 for (const body of ["{}", "<html>", "null", JSON.stringify({ project: {} }), JSON.stringify({ project: { id: "p" }, experiments: {}, links: [], hypotheses: [] }), JSON.stringify({ ...goodState(), experiments: [null] })]) {
   reset();
-  const s2 = new PublishSession({ switchOn: () => true, token: async () => "tok", scopeKey: () => "s", base: () => "https://api.test/v1/curriculum", root: () => null, entry: () => null, events: async () => [], projectId: () => "p", setProjectId: async () => {}, week: () => 1, defaultTitle: () => "page", qr: (u) => u, now: () => now, fetchImpl: async () => new Response(body, { status: 200 }) });
+  const s2 = new PublishSession({ newLinkRefusal: () => null, switchOn: () => true, token: async () => "tok", scopeKey: () => "s", base: () => "https://api.test/v1/curriculum", root: () => null, entry: () => null, events: async () => [], projectId: () => "p", setProjectId: async () => {}, week: () => 1, defaultTitle: () => "page", qr: (u) => u, now: () => now, fetchImpl: async () => new Response(body, { status: 200 }) });
   const view = await s2.view();
   assert.equal(view.available, false, body); assert.equal(view.read_failed, true, body);
 }

@@ -44,6 +44,27 @@ const ok = (n) => { passed++; console.log(`✓ ${n}`); };
   assert.match(text, /공개할 버전 aaaaaaaa · 파일 2개/);
   ok("CR-T17 UI positive: a version whose all-pass report the host read shows 검증됨 on the publish action");
 }
+{
+  const experiments = [{ id: "e1", week: 1, question: "q", method: "task_test", success_criteria: ["c"], hypothesis: null, product_version_id: V0, current_version: true, status: "running", sessions: null, links: [{ id: "a", channel: null, share_url: URL0, qr: "data:,", expires_at: Date.now() + 86_400_000, state: "live" }] }];
+  const allowed = await render(view({ experiments, new_link_refusal: null }));
+  assert.match(allowed.html, /data-testid="publish-form"/); assert.match(allowed.text, /링크 하나 더 만들기/); assert.match(allowed.html, /data-testid="publish-qr"/);
+  const { html, text } = await render(view({ experiments, new_link_refusal: "이 수업에서는 올리지 않아요." }));
+  assert.match(html, /data-testid="publish-refused"/); assert.match(text, /이 수업에서는 올리지 않아요/);
+  for (const gone of [/publish-form/, /publish-submit/, /publish-qr/, /publish-link-url/, /링크 하나 더 만들기/, /링크 복사/]) assert.doesNotMatch(html, gone);
+  assert.match(html, /data-testid="publish-revoke"/);
+  const two = structuredClone(experiments); two[0].links.push({ ...two[0].links[0], id: "b", share_url: "https://test.invalid/l/otherwxyz/" });
+  const both = await render(view({ experiments: two, new_link_refusal: "이 수업에서는 올리지 않아요." }));
+  const names = [...both.text.matchAll(/주소 끝 (\S+)/g)].map((m) => m[1]);
+  assert.equal(new Set(names).size, 2, `two links of one day are told apart: ${names}`); assert.ok(names.includes("wxyz"));
+  assert.doesNotMatch(both.html, /otherwxyz/, "the whole address is not shown");
+  two[0].links[1].share_url = two[0].links[0].share_url.replace(/(.)(.{5})(\/*)$/, (_m, c, end, slash) => (c === "Q" ? "R" : "Q") + end + slash);
+  const same = [...(await render(view({ experiments: two, new_link_refusal: "이 수업에서는 올리지 않아요." }))).text.matchAll(/주소 끝 (\S+)/g)].map((m) => m[1]);
+  assert.equal(new Set(same).size, 2, `the same last five characters: ${same}`); assert.ok(same.every((x) => x.length === 6), String(same));
+  // An old reading: the rows stay, making something new waits for a good one.
+  const old = await render(view({ experiments, new_link_refusal: null, read_failed: true, stale_at: Date.now(), reason: "공유 상태를 확인하지 못했어요." }));
+  assert.match(old.html, /<button[^>]*disabled[^>]*>\s*링크 하나 더 만들기/); assert.match(old.html, /data-testid="publish-submit"[^>]*disabled/);
+  ok("REQ-STUDIO-PUBLISH-RIGHTS: a refused seat reads why, gets no way to a new link and can still switch an old one off");
+}
 for (const state of ["not_verified", "needs_recheck", "failed", "incomplete"]) {
   const { html, text } = await render(view({ verification: { state, open: [] } }));
   assert.match(html, new RegExp(`data-state="${state}"`));

@@ -261,7 +261,7 @@ test('MAS refuses curriculum publishing before credentials, even with a served p
       assert.equal(isCurriculumRuntimeEnabled(profile), true, 'non-publishing curriculum tools remain available');
       let credentials = 0;
       const session = new PublishSession({
-        switchOn: () => isCurriculumRuntimeEnabled(profile),
+        newLinkRefusal: () => null, switchOn: () => isCurriculumRuntimeEnabled(profile),
         token: async () => { credentials++; return null; },
         base: () => 'https://service.invalid/v1/curriculum',
         root: () => '/unused', entry: () => '/index.html',

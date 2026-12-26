@@ -520,8 +520,11 @@ export interface ResolvedProfile {
   tool_activity?: import("./toolActivity").ToolActivityMode;
   /** #278 Phase 3 — coach's client-driven browser control loop (default off). */
   browser_control?: { enabled: boolean; max_iterations?: number };
-  /** CR-02 — Curriculum Runtime switch (`curriculum_runtime.enabled`), off when absent. */
-  curriculum_runtime?: { enabled: boolean };
+  /**
+   * CR-02 — Curriculum Runtime switch (`curriculum_runtime.enabled`), off when absent.
+   * `test_links: false` = this class makes no new test link; missing = an older Service that does not say.
+   */
+  curriculum_runtime?: { enabled: boolean; test_links?: boolean };
   /**
    * Learning wiki and deck generator (App-side generic skills), off when absent. `plan` is the
    * cohort's specialization: folder, audience, session label, deck template and per-session focus.

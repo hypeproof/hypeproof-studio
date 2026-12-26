@@ -220,7 +220,10 @@ export type CurriculumResult<T> =
   | { ok: false; status: number; code: string; message: string; detail?: Record<string, unknown> };
 
 /** Korean words for the Service's refusal codes (the code stays on the result for the record). */
+/** The Service switched new test links off for this class. */
+export const TEST_LINKS_OFF = "이 수업에서는 인터넷 링크를 새로 만들지 않아요. 이 컴퓨터의 미리보기로 친구에게 보여 주세요.";
 const CURRICULUM_MESSAGES: Record<string, string> = {
+  test_links_off: TEST_LINKS_OFF,
   // REQ-STUDIO-DENIAL-SOURCE — a 404 cannot tell a missing project from the switch being
   // off: the source is unknown, never a guessed lesson setting.
   not_found: denialCopy({ source: "unknown", feature: "사용자 테스트 공개", reason: "이 프로젝트를 찾지 못했거나 이 수업에서 꺼져 있는지 확인하지 못했어요" }, "neutral"),
