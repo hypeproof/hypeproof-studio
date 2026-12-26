@@ -923,6 +923,8 @@ final class TeamEntryUITests: XCTestCase {
     }
 
     // TC-0778
+    // Scenario review:56409:REQ-0847:1
+    // TC-0862
     @MainActor func testRelatedCancelUnknownRecoveryOriginalAndUnlink() throws{
         let app=githubApp(["HP_TEAM_RELATED":"1","HP_TEAM_RELATED_UNKNOWN":"1"]),target="trq_"+String(repeating:"b",count:32)
         let entry=app.buttons["teamRelationsEntry"];githubReveal(app,entry);entry.tap()
@@ -941,6 +943,9 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,send);XCTAssertEqual(send.label,"같은 내용으로 결과 다시 확인");XCTAssertEqual(reason.value as? String,"Same symptom, separate original")
         send.tap();app.alerts.buttons["저장"].tap();githubReveal(app,app.staticTexts["teamRelatedReceipt"])
         XCTAssertEqual(try relatedTrace(app).relationEvents, 1)
+        // The one saved link appears in the pair's history with its immutable reason.
+        let linked=app.staticTexts["관련 요청으로 연결됨"];githubReveal(app,linked);XCTAssertTrue(linked.exists)
+        let linkedReason=app.staticTexts["Same symptom, separate original"];githubReveal(app,linkedReason);XCTAssertTrue(linkedReason.exists)
         let original=app.buttons["teamRelatedOriginal-"+target];githubReveal(app,original);original.tap()
         XCTAssertTrue(app.staticTexts["Related original request"].waitForExistence(timeout:10));app.navigationBars["요청과 논의"].buttons.element(boundBy:0).tap()
         XCTAssertTrue(app.navigationBars["관련 요청"].waitForExistence(timeout:10))
@@ -961,12 +966,15 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,app.buttons["연결 초안 내보내기"]);XCTAssertTrue(app.buttons["연결 초안 내보내기"].isEnabled)
         XCTAssertEqual(try relatedTrace(app).relationPosts, 0);XCTAssertFalse(app.buttons["teamRelatedOriginal-"+target].isEnabled)
     }
+    // Scenario review:56409:TC-0862:1
+    // TC-0862
     @MainActor func testRelatedReadOnlyHistoryPreservesCommentDraft() throws{
         let app=githubApp(["HP_TEAM_RELATED":"1","HP_TEAM_RELATED_READONLY":"1"])
         let comment=app.textViews["teamCommentBody"];githubReveal(app,comment);comment.tap();comment.typeText("Keep my comment draft")
         let entry=app.buttons["teamRelationsEntry"]
         listReveal(app, entry, toward: .towardStart);entry.tap()
         XCTAssertTrue(app.staticTexts["teamRelatedReadOnly"].waitForExistence(timeout:10));XCTAssertFalse(app.buttons["teamRelatedSend"].exists)
+        XCTAssertFalse(app.buttons["teamRelatedSelect-trq_"+String(repeating:"b",count:32)].exists,"A read-only member gets no target to link.")
         let inspect=app.buttons["연결 이력 보기"];githubReveal(app,inspect);inspect.tap();githubReveal(app,app.staticTexts["Existing related reason"])
         XCTAssertEqual(try relatedTrace(app).relationPosts, 0)
         app.navigationBars["관련 요청"].buttons.element(boundBy:0).tap();XCTAssertTrue(app.navigationBars["요청과 논의"].waitForExistence(timeout:10))

@@ -41,7 +41,8 @@ struct TeamRelationScreen:View, Equatable {
                         TeamPushRow(label(event.other(page.request_id))){router.push(.detail(request:event.other(page.request_id)),above:step)}.disabled(model.state.busy || !model.state.storageReady).accessibilityIdentifier("teamRelatedOriginal-"+event.other(page.request_id))
                         Button("연결 이력 보기"){reasonFocused=false;Task{await model.controller?.inspect(event.other(page.request_id))}}.disabled(model.state.busy)
                     }
-                    if page.next_cursor != nil && model.state.items.count<500{Button("관련 요청 더 보기"){Task{await model.controller?.more("list")}}.disabled(model.state.busy)}
+                    if model.state.unavailableTarget != nil{Text("선택했던 요청은 더 이상 이용할 수 없어요.").accessibilityIdentifier("teamRelatedUnavailable")}
+                    if model.state.hasMoreItems{Button("관련 요청 더 보기"){Task{await model.controller?.more("list")}}.disabled(model.state.busy)}
                     if !page.can_manage{Text("연결은 조회할 수 있어요. 변경은 권한이 있는 운영자만 할 수 있어요.").accessibilityIdentifier("teamRelatedReadOnly")}
                 }
                 if page.can_manage,model.state.draft?.phase == .draft{
