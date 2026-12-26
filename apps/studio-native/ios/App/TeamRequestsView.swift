@@ -940,7 +940,8 @@ struct TeamGitHubScreen: View, Equatable {
     private func evidence(_ event: TeamGitHubEvent, history: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("\(event.repo) · 이슈 #\(event.issue_number)").accessibilityIdentifier(history ? "teamGitHubHistoryEntry\(event.revision)" : "teamGitHubCurrentIssue")
-            Text("연결 관계: 운영자 지정 · 변경 \(event.revision)").font(.caption)
+            Text(event.assertedLabel).font(.caption).accessibilityIdentifier(history ? "teamGitHubAssertedLabel\(event.revision)" : "teamGitHubCurrentAssertedLabel")
+            Text(event.providerLabel).font(.caption).accessibilityIdentifier(history ? "teamGitHubProviderLabel\(event.revision)" : "teamGitHubCurrentProviderLabel")
             if let proof = event.evidence {
                 Link("확인된 이슈 열기", destination: URL(string: proof.issue.url)!)
                 Text("연결 당시 상태: \(proof.issue.state == "closed" ? "닫힘" : "열림")")
@@ -987,7 +988,8 @@ struct TeamGitHubScreen: View, Equatable {
                     TextEditor(text: Binding(get: { model.state.draft?.reason ?? "" }, set: { value in model.controller?.edit { $0.reason = value } }))
                         .frame(minHeight: 100).disabled(!editable).accessibilityLabel("연결 사유").accessibilityIdentifier("teamGitHubReason")
                     Text("연결 사유 \(draft.reason.utf16.count)/2,000단위").font(.caption)
-                    ShareLink("연결 초안 내보내기", item: "이슈: \(draft.issue)\nPR: \(draft.pull)\nSHA: \(draft.sourceSHA)\nCI: \(draft.run), 시도: \(draft.attempt)\n\(draft.reason)")
+                    ShareLink("연결 초안 내보내기", item: model.state.exportText)
+                        .simultaneousGesture(TapGesture().onEnded { model.controller?.markExported() })
                     }
                     if draft.phase == .received {
                         Text("연결이 저장됐어요.").accessibilityIdentifier("teamGitHubReceipt")
@@ -1008,7 +1010,7 @@ struct TeamGitHubScreen: View, Equatable {
             .navigationBarBackButtonHidden(!model.state.storageReady || model.state.busy)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("새로고침") { Task { await model.controller?.open() } }.disabled(model.state.busy || !model.state.storageReady) }
-                ToolbarItem(placement: .topBarLeading) { if !model.state.storageReady || model.state.busy { Button("뒤로") { if !model.state.storageReady { confirmLeave = true } else { router.pop(step) } }.accessibilityIdentifier("teamGitHubBack") } }
+                ToolbarItem(placement: .topBarLeading) { if !model.state.storageReady || model.state.busy { Button("뒤로") { if !model.state.canLeave { confirmLeave = true } else { router.pop(step) } }.accessibilityIdentifier("teamGitHubBack") } }
             }
             .interactiveDismissDisabled(model.state.busy || !model.state.storageReady)
             .task { await model.controller?.open() }
@@ -1018,8 +1020,8 @@ struct TeamGitHubScreen: View, Equatable {
                 Button("취소", role: .cancel) {}; Button("저장") { Task { await model.controller?.submit() } }
             } message: { Text("서버가 GitHub 기록을 확인한 뒤 연결 사유와 함께 내부 이력에 저장해요. 공개 GitHub 글을 작성하지 않아요.") }
             .alert("저장되지 않은 연결 초안이 있어요", isPresented: $confirmLeave) {
-                Button("계속 작성", role: .cancel) {}; Button("나가기", role: .destructive) { router.pop(step) }
-            } message: { Text("나가기 전에 연결 초안을 내보내 주세요.") }
+                Button("계속 작성", role: .cancel) {}; Button("나가기", role: .destructive) { model.controller?.discardDraft(); router.pop(step) }
+            } message: { Text("나가기 전에 연결 초안을 내보내 주세요. 나가면 이 글은 사라져요.") }
     }
 }
 
