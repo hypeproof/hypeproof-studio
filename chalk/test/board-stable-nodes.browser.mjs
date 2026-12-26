@@ -136,10 +136,67 @@ async function test_tc_0324_summary_buttons_kept_for_equal_values_and_rebuilt_fo
   });
 }
 
+function multi(now, seats) {
+  const base = board('x', now);
+  base.seats = seats.map(([id, state]) => ({ ...base.seats[0], user_id: id, state, severity: state === 'ok' ? 'ok' : 'alert' }));
+  return base;
+}
+const t0 = '2026-12-11T01:00:00.000Z', t1 = '2026-12-11T01:00:10.000Z';
+const rowIds = b => b.evaluate(`[...document.querySelectorAll('#tbl .seat b')].map(e=>e.textContent)`);
+const reorderA = () => multi(t0, [['s1', 'slowing'], ['s2', 'ok']]);
+const reorderB = () => multi(t1, [['s2', 'ok'], ['s1', 'slowing']]);
+
+// TC-0337
+async function test_tc_0337_reordered_seats_keep_the_same_filter_button_nodes() {
+  await withBoard([response(200, reorderA()), response(200, reorderB())], async b => {
+    assert.equal(await b.evaluate(`window.__marks=[...document.querySelectorAll('#summary button')];window.__marks.length`), 7);
+    await advance(b);
+    assert.equal(await b.evaluate('window.__requests.length'), 2);
+    assert.equal(await b.evaluate(`(()=>{const n=[...document.querySelectorAll('#summary button')];return n.length===window.__marks.length&&n.every((x,i)=>x===window.__marks[i]&&x.isConnected)})()`), true);
+  });
+}
+
+// TC-0338
+async function test_tc_0338_a_changed_count_redraws_the_buttons_and_updates_the_count() {
+  await withBoard([response(200, reorderA()), response(200, multi(t1, [['s1', 'slowing'], ['s2', 'slowing']]))], async b => {
+    assert.equal(await mark(b, '#summary button[data-state="review"]', '__btn'), true);
+    assert.match(await b.evaluate(`document.querySelector('#summary button[data-state="review"]').textContent`), /1\s*$/);
+    await advance(b);
+    assert.equal(await same(b, '#summary button[data-state="review"]', '__btn'), false);
+    assert.match(await b.evaluate(`document.querySelector('#summary button[data-state="review"]').textContent`), /2\s*$/);
+  });
+}
+
+// TC-0339
+async function test_tc_0339_a_changed_filter_alone_redraws_the_buttons_and_the_pressed_mark() {
+  await withBoard([response(200, reorderA())], async b => {
+    assert.equal(await mark(b, '#summary button[data-state="review"]', '__btn'), true);
+    assert.equal(await b.evaluate(`document.querySelector('#summary button[data-state="review"]').getAttribute('aria-pressed')`), 'false');
+    await b.evaluate(`document.querySelector('#summary button[data-state="review"]').click()`);
+    assert.equal(await same(b, '#summary button[data-state="review"]', '__btn'), false);
+    assert.equal(await b.evaluate(`document.querySelector('#summary button[data-state="review"]').getAttribute('aria-pressed')`), 'true');
+    assert.equal(await b.evaluate(`document.querySelector('#summary button[data-state="all"]').getAttribute('aria-pressed')`), 'false');
+  });
+}
+
+// TC-0340
+async function test_tc_0340_table_rows_follow_the_new_seat_order_after_a_reorder() {
+  await withBoard([response(200, reorderA()), response(200, reorderB())], async b => {
+    assert.deepEqual(await rowIds(b), ['s1', 's2']);
+    await advance(b);
+    assert.equal(await b.evaluate('window.__requests.length'), 2);
+    assert.deepEqual(await rowIds(b), ['s2', 's1']);
+  });
+}
+
 try {
   for (const test of [test_tc_0322_repeated_503_keeps_the_same_alert_node,
     test_tc_0323_changed_text_updates_and_success_removes_the_alert,
-    test_tc_0324_summary_buttons_kept_for_equal_values_and_rebuilt_for_new_ones]) {
+    test_tc_0324_summary_buttons_kept_for_equal_values_and_rebuilt_for_new_ones,
+    test_tc_0337_reordered_seats_keep_the_same_filter_button_nodes,
+    test_tc_0338_a_changed_count_redraws_the_buttons_and_updates_the_count,
+    test_tc_0339_a_changed_filter_alone_redraws_the_buttons_and_the_pressed_mark,
+    test_tc_0340_table_rows_follow_the_new_seat_order_after_a_reorder]) {
     console.log('  run  chalk/test/board-stable-nodes.browser.mjs#' + test.name);
     await test();
     console.log('  ok  ' + test.name);

@@ -240,7 +240,9 @@ function render(b) {
   $("asof").textContent = isNaN(asOf) ? "" : "기준 시각 " + p2(asOf.getHours()) + ":" + p2(asOf.getMinutes()) + ":" + p2(asOf.getSeconds());
 
   const seats = b.seats || [];
-  const keys = seats.map(boardStatus.legacy), nextKey = statusFilter + "|" + keys.join(",");
+  const keys = seats.map(boardStatus.legacy), counts = {};
+  for (const k of keys) counts[k] = (counts[k] || 0) + 1;
+  const nextKey = statusFilter + "|" + Object.keys(counts).sort().map(k => k + ":" + counts[k]).join(",");
   if (nextKey !== summaryKey) {
     summaryKey = nextKey;
     boardStatus.filters($("summary"),keys,statusFilter,key=>{if(!statusBoard)return;statusFilter=key;render(statusBoard);});
