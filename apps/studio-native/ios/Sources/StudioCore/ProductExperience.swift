@@ -188,9 +188,10 @@ public struct TendencyPatch: Sendable {
     private var reloadError = ""
     private func showErrors() { view.error = [actionError, reloadError].filter { !$0.isEmpty }.joined(separator: "\n") }
     public func invalidate() {
-        generation = UUID(); pendingCorrections = []; pendingLearning = nil; actionError = ""; reloadError = ""; applyingHeld = false
+        generation = UUID(); pendingCorrections = []; pendingLearning = nil; actionError = ""; reloadError = ""; applyingHeld = false; errorWhenHeld = ""
         view = View(); changed(view)
     }
+    private func holdStarts() { if pendingLearning == nil && pendingCorrections.isEmpty { errorWhenHeld = actionError } }
     /// After a failure nothing more is sent: held choices are dropped with a word, kept with the action error.
     private func stopHeld() {
         guard pendingLearning != nil || !pendingCorrections.isEmpty else { return }
@@ -201,7 +202,10 @@ public struct TendencyPatch: Sendable {
     /// A member action starts: earlier errors give way to this one's result.
     /// While held choices are applied after a request, an error shown since they were queued (a delete refusal) stays.
     private var applyingHeld = false
-    private func memberActs() { if !applyingHeld { actionError = "" }; reloadError = "" }
+    /// The action error shown when the first held choice was queued. Applying held choices clears it, but an error that
+    /// replaced it since (a delete refusal) stays.
+    private var errorWhenHeld = ""
+    private func memberActs() { if !applyingHeld || actionError == errorWhenHeld { actionError = "" }; reloadError = "" }
     /// Ends a request of generation `g`. If it failed, the held choices are not applied (`stopHeld`). Otherwise what
     /// arrived while it was in flight is applied: the learning choice first, then the corrections. A request that
     /// completes drains the rest itself; one that sends nothing (same code) leaves them to this loop.
@@ -229,7 +233,7 @@ public struct TendencyPatch: Sendable {
         await finish(g, failed: failed)
     }
     public func setLearning(_ on: Bool) async {
-        if view.busy { pendingLearning = on; return }
+        if view.busy { holdStarts(); pendingLearning = on; return }
         memberActs()
         let g = generation; view.busy = true; view.status = ""; showErrors(); changed(view)
         var failed = false
@@ -250,6 +254,7 @@ public struct TendencyPatch: Sendable {
     public func correct(_ id: String, to code: String) async {
         guard let corrected = TendencyProfile.item(id, code: code) else { return }
         if view.busy {
+            holdStarts()
             if let held = pendingCorrections.firstIndex(where: { $0.id == id }) { pendingCorrections[held].code = code }
             else { pendingCorrections.append((id, code)) }
             return
@@ -277,7 +282,7 @@ public struct TendencyPatch: Sendable {
     /// is in flight nothing is sent and the screen says so.
     public func deleteAll() async {
         guard !view.busy else {
-            memberActs(); actionError = "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요."; showErrors(); changed(view); return
+            memberActs(); errorWhenHeld = ""; actionError = "아직 이전 작업 중이라 지우지 않았어요. 잠시 뒤 다시 눌러 주세요."; showErrors(); changed(view); return
         }
         memberActs()
         let g = generation; view.busy = true; view.status = ""; showErrors(); changed(view)
