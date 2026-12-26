@@ -21,7 +21,7 @@ assert.equal(imeComposing(ev({ keyCode: 27 })), false);
 // Handlers on controls with no text entry (menu buttons, voice controls) cannot see composition.
 const NO_TEXT_ENTRY = { "ComposerTools.tsx": "tool menu buttons only", "VoicePanel.tsx": "voice controls only" };
 const files = readdirSync(new URL("../webview-ui/src/", import.meta.url)).filter((f) => f.endsWith(".tsx") && !(f in NO_TEXT_ENTRY));
-assert.ok(files.includes("InstructorChatPanel.tsx") && files.includes("ChatPanel.tsx"), "scan covers the chat panels");
+assert.ok(files.includes("ChatPanel.tsx"), "scan covers the chat panel");
 for (const f of files) {
   const src = readFileSync(new URL(`../webview-ui/src/${f}`, import.meta.url), "utf8");
   const lines = src.split("\n");

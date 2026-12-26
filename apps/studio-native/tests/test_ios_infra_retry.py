@@ -1,5 +1,5 @@
 """Nightly UI shards: one retry on a fresh simulator after a simulator infrastructure failure, never after a
-test failure; and jobs that read the build's artifacts by the attempt that built them.
+failed check of a test; and jobs that read the build's artifacts by the attempt that built them.
 
 The fixtures under fixtures/ios-infra-retry are the real output of failed shards (README there). The tests
 run the real ios-infra-retry.py and ios-infra-retry.sh (with a stand-in ios-verify.sh and xcrun), the real
@@ -37,6 +37,10 @@ PAIR_WARM = 'devicepair-warmup-probe-49635483285'
 TIMEOUT = 'timeout-then-terminate-49715168513-shard-1'
 ASSERTION = 'assertion-49696373911-shard-4'
 UNKNOWN = 'coresimulator-405-48497776328-shard-2'
+TERMINATE = 'terminate-own-51861215049-shard-6'
+TERMINATE_OLD = 'terminate-own-49724908988-shard-4'
+TERMINATE_LAUNCH = 'terminate-in-launch-49939483814-shard-2'
+STOPPED = 'StudioJourneyTests/testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch()'
 SLOW = 'TeamEntryUITests/testIntakeFailedSummarySaveKeepsExportAndBlocksPublication()'
 
 
@@ -100,6 +104,23 @@ class RealShards(unittest.TestCase):
         self.assertFalse(result['retry'])
         self.assertIn('Test exceeded execution time allowance of 3 minutes', result['reason'])
 
+    def test_the_app_that_could_not_be_terminated_at_the_tests_own_step_is_retried(self):
+        for name, case in ((TERMINATE, STOPPED),
+                           (TERMINATE_OLD, 'TeamEntryUITests/testFeedbackDraftIsolationCancelAndReceiptSurviveReopen()')):
+            with self.subTest(name=name):
+                result = judge(*fixture(name))
+                self.assertEqual((result['retry'], result['signature']), (True, 'app-terminate'))
+                self.assertIn(case, result['reason'])
+
+    def test_the_same_message_from_the_terminate_inside_launch_is_not_retried(self):
+        # The result bundle alone looks like the retried case: one failure, the same message.
+        log, summary, tests = fixture(TERMINATE_LAUNCH)
+        self.assertEqual(len(summary['testFailures']), 1)
+        self.assertRegex(summary['testFailures'][0]['failureText'], retry.TERMINATE_FAILED)
+        self.assertIn('s         Terminate ai.hypeproof.studio.mobile:25914\n', log)
+        result = judge(log, summary, tests)
+        self.assertEqual((result['retry'], result['signature']), (False, None))
+
     def test_negative_controls_an_assertion_and_an_unknown_error_are_not_retried(self):
         result = judge(*fixture(ASSERTION))
         self.assertFalse(result['retry'])
@@ -157,6 +178,97 @@ class Controls(unittest.TestCase):
             with self.subTest(exits=exits):
                 result = self.assertNoRetry(log, summary, tests, tool_exits=exits)
                 self.assertIn('xcresulttool did not read the result bundle', result['reason'])
+
+    def test_terminate_controls_in_the_log(self):
+        log, summary, tests = fixture(TERMINATE)
+        error = next(line for line in log.splitlines(keepends=True) if 'error: ' in line)
+        step = '    t =    28.57s Terminate ai.hypeproof.studio.mobile:24200\n'
+        started = next(line for line in log.splitlines(keepends=True) if 'testStopPending' in line and 'started' in line)
+        for text in (error, step, started):
+            self.assertEqual(log.count(text), 1)
+        assertion = error.replace('<unknown>:0', '/x/StudioShellTests.swift:9').split(' : ')[0] + ' : XCTAssertTrue failed\n'
+        for name, changed in {
+            'an assertion failed before it': log.replace(step, assertion + step),
+            'an assertion failed after it': log.replace(error, error + assertion),
+            'the message came twice': log.replace(error, error * 2),
+            'the terminate step is inside another step': log.replace(step, step.replace('s Terminate', 's     Terminate')),
+            'another step came after the terminate': log.replace(step, step + '    t =    29.00s Tap "send" Button\n'),
+            'no terminate step': log.replace(step, ''),
+            'the step stopped another process': log.replace(step, step.replace('24200', '24201')),
+            'the step stopped another app': log.replace(step, step.replace('ai.hypeproof.studio.mobile', 'com.apple.Preferences')),
+            'the message names a live process': log.replace('mobile:0', 'mobile:24200'),
+            'the message goes on': log.replace(error, error.rstrip('\n') + ' (timed out)\n'),
+            'another app': log.replace(error, error.replace('ai.hypeproof.studio.mobile', 'com.apple.Preferences')),
+            'no process ID instead': log.replace(error, error.split(' : ')[0] + " : Application 'ai.hypeproof.studio.mobile' does not have a process ID\n"),
+            'over the time allowance': log.replace(error, started.replace("' started.", "' exceeded execution time allowance of 3 minutes.") + error),
+            'another test over its time allowance': started.replace('testStopPending', 'testOther').replace("' started.", "' exceeded execution time allowance of 3 minutes.") + log,
+            'the test run was restarted': log + retry.RESTARTED + '; summary will include totals from previous launches.\n',
+            'another case failed': log.replace(started, "Test Case '-[HPStudioUITests.StudioJourneyTests testOther]' failed (3.0 seconds).\n" + started),
+            'the case did not end': ''.join(line for line in log.splitlines(keepends=True) if "Relaunch]' failed (" not in line),
+            'the error is outside a case': log.replace(error, '') + error,
+            'an error outside the tests': log + 'xcodebuild: error: Failed to build\n',
+            'an empty log': ''}.items():
+            with self.subTest(name):
+                self.assertNotEqual(changed, log)
+                self.assertNoRetry(changed, summary, tests)
+
+    def test_terminate_controls_in_the_result_bundle(self):
+        log, summary, tests = fixture(TERMINATE)
+        row = summary['testFailures'][0]
+        message = row['failureText']
+        assertion = {'testName': 'testX()', 'testIdentifierString': 'StudioJourneyTests/testX()', 'failureText': 'XCTAssertTrue failed'}
+        for name, changed in {
+            'a failure the list does not describe': dict(summary, failedTests=2),
+            'an assertion besides': dict(summary, failedTests=2, testFailures=[row, assertion]),
+            'the same case failed twice': dict(summary, failedTests=2, testFailures=[row, row]),
+            'another message': dict(summary, testFailures=[dict(row, failureText='XCTAssertTrue failed')]),
+            'another process': dict(summary, testFailures=[dict(row, failureText=message.replace('24200', '24201'))]),
+            'another case': dict(summary, testFailures=[dict(row, testIdentifierString='StudioJourneyTests/testX()')]),
+            'no case named': dict(summary, testFailures=[{key: row[key] for key in ('testName', 'failureText')}]),
+            'no failure': dict(summary, failedTests=0, testFailures=[])}.items():
+            with self.subTest(name):
+                self.assertNoRetry(log, changed, tests)
+
+        def failed_case(tree):
+            return next(node for node in nodes(tree) if node.get('nodeIdentifier') == STOPPED)
+
+        def passed_case(tree):
+            return next(node for node in nodes(tree) if node.get('nodeType') == 'Test Case' and node.get('result') == 'Passed')
+        note = {'name': 'XCTAssertTrue failed', 'nodeType': 'Failure Message'}
+        for name, change in {
+            'a second message': lambda tree: failed_case(tree)['children'].append(note),
+            'the case passed': lambda tree: failed_case(tree).update(result='Passed'),
+            'another case failed': lambda tree: passed_case(tree).update(result='Failed'),
+            'another case has a failure message': lambda tree: passed_case(tree).setdefault('children', []).append(note),
+            'an unknown result': lambda tree: passed_case(tree).update(result='unknown'),
+            'the system failed': lambda tree: tree['testNodes'][0]['children'][0]['children'].append(
+                {'name': 'System Failures', 'nodeType': 'Test Suite', 'result': 'Failed'}),
+            'the device failed': lambda tree: tree['testNodes'][0]['children'].append({'name': 'iPhone', 'nodeType': 'Device', 'result': 'Failed'})}.items():
+            with self.subTest(name):
+                changed = copy.deepcopy(tests)
+                change(changed)
+                self.assertNoRetry(log, summary, changed)
+        for exits in ((1, 0), (0, 1)):
+            self.assertNoRetry(log, summary, tests, tool_exits=exits)
+        # Without a result bundle the log alone is not enough.
+        self.assertNoRetry(log)
+
+    def test_two_cases_that_both_could_not_terminate_are_retried_and_one_with_another_cause_is_not(self):
+        log, summary, tests = fixture(TERMINATE)
+        block = log[log.index("Test Case '-[HPStudioUITests.StudioJourneyTests testStopPending"):]
+        block = block[:block.index("Relaunch]' failed (")] + "Relaunch]' failed (154.579 seconds).\n"
+        second = block.replace('testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch', 'testSecond').replace('24200', '24300')
+        row = summary['testFailures'][0]
+        other = dict(row, testName='testSecond()', testIdentifierString='StudioJourneyTests/testSecond()',
+                     failureText=row['failureText'].replace('24200', '24300'))
+        tree = copy.deepcopy(tests)
+        suite = next(node for node in nodes(tree) if node.get('name') == 'StudioJourneyTests')
+        suite['children'].append({'name': 'testSecond()', 'nodeIdentifier': 'StudioJourneyTests/testSecond()', 'nodeType': 'Test Case',
+                                  'result': 'Failed', 'children': [{'name': other['failureText'], 'nodeType': 'Failure Message'}]})
+        both = dict(summary, failedTests=2, testFailures=[row, other])
+        result = judge(log + second, both, tree)
+        self.assertEqual((result['retry'], result['signature']), (True, 'app-terminate'), result['reason'])
+        self.assertNoRetry(log + second.replace('s Terminate', 's     Terminate'), both, tree)
 
     def test_devicepair_controls(self):
         log, _, _ = fixture(PAIR_BOOT)
@@ -293,6 +405,18 @@ class Shell(unittest.TestCase):
         kept = sorted(p.name for p in (evidence / 'infra-retry-1').iterdir())
         self.assertEqual(kept, ['Studio.xcresult', 'shard-exit.txt', 'shard-output.log', 'xcresult-summary.json', 'xcresult-tests.json'])
         self.assertFalse((evidence / 'Studio.xcresult').exists(), 'the retry needs a free -resultBundlePath')
+
+    def test_an_app_that_hangs_again_when_it_quits_keeps_the_shard_red(self):
+        evidence = self.native / 'evidence'
+        self.verify(TERMINATE, 65, bundle=True)
+        self.assertEqual(self.run_step('run', '6').returncode, 65)
+        self.assertEqual(self.run_step('classify', '6').returncode, 0)
+        self.assertIn('retry=yes\nsignature=app-terminate\n', self.out.read_text())
+        # The same case fails the same way on the fresh simulator. The workflow does not judge the retry.
+        self.assertEqual(self.run_step('run', '6').returncode, 65)
+        shard = self.root / 'artifacts/shard-6'
+        shutil.copytree(evidence, shard)
+        self.assertEqual(retry.collect(shard.parent), [{'shard': 6, 'signature': 'app-terminate', 'result': 'the retry failed (exit 65)'}])
 
     def test_a_test_failure_is_left_exactly_as_it_was(self):
         evidence = self.native / 'evidence'

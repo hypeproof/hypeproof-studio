@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 const { JSDOM } = createRequire(process.cwd() + '/package.json')('jsdom');
 const dom = new JSDOM('<div id="root"></div>', {url:'https://studio.invalid'});
 const posted: any[]=[];
+(dom.window.HTMLDialogElement.prototype as any).showModal=function(){this.open=true};
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
 (window as any).acquireVsCodeApi=()=>({postMessage:(m:any)=>posted.push(m),getState:()=>undefined,setState:()=>{}});
 
@@ -295,6 +296,90 @@ async function main(){
  }
  await test_tc_1239_typed_answer_is_kept_or_confirmed_before_leaving();
  console.log('PASS typed answer is not dropped silently (TC-1239)');
+
+ // Start-page leave buttons other than 하던 대화 이어가기: an unsent answer is confirmed first.
+ const withDraft=()=>({...questionState(answerBox,[{id:'go',label:'답하기',primary:true,needs_answer:true}]),profile:linked,memberApprovals:{entryVisible:true,status:'ready',cards:[],pending:[],busy:false}});
+ const types=(from:number)=>posted.slice(from).map(m=>m.type);
+ const boxOf=()=>document.querySelector('[data-testid="account-question-card"] textarea') as HTMLTextAreaElement;
+ const click=async(el:Element|undefined)=>{assert(el,'the button is on screen'); await act(async()=>(el as HTMLButtonElement).click());};
+ const startWithDraft=async()=>{ await leaveAccountView(); await update(withDraft()); await typeInto(boxOf(),'발표가 걱정돼요'); };
+
+ // TC-1338
+ async function test_tc_1338_continue_course_with_unsent_answer_waits_for_confirmation(){
+  await startWithDraft();
+  let before=posted.length; await click(buttons('이어서 하기')[0]);
+  assert(!types(before).includes('beginCourse'),'beginCourse is held back');
+  assert.equal(buttons('이동하기').length,1,'the confirmation is shown');
+  assert.equal(buttons('활동 여는 중…').length,0,'the button does not turn into 활동 여는 중…');
+  await click(buttons('계속 쓰기')[0]);
+  assert.equal(buttons('이동하기').length,0); assert.equal(boxOf().value,'발표가 걱정돼요','the answer stays');
+  assert(!types(before).includes('beginCourse'),'계속 쓰기 sends nothing');
+  assert.equal(buttons('이어서 하기').length,1,'the screen is as it was');
+  // a new card binding closes the confirmation and drops the held action
+  await click(buttons('이어서 하기')[0]);
+  assert.equal(buttons('이동하기').length,1);
+  await update({...withDraft(),questionCard:{...withDraft().questionCard,binding:'b-q-next'}});
+  assert.equal(buttons('이동하기').length,0,'a new card closes the confirmation');
+  assert(!types(before).includes('beginCourse'),'nothing was sent behind the person');
+  // confirm: once, and not openPersonalReflection
+  await typeInto(boxOf(),'발표가 걱정돼요');
+  before=posted.length; await click(buttons('이어서 하기')[0]);
+  const go=buttons('이동하기')[0];
+  await act(async()=>{(go as HTMLButtonElement).click(); (go as HTMLButtonElement).click();});
+  assert.deepEqual(types(before).filter(t=>t==='beginCourse'||t==='openPersonalReflection'),['beginCourse'],'beginCourse is sent exactly once');
+  await update({...withDraft(),checking:false});
+ }
+ await test_tc_1338_continue_course_with_unsent_answer_waits_for_confirmation();
+ console.log('PASS 이어서 하기 waits for confirmation with an unsent answer (TC-1338)');
+
+ // TC-1339
+ async function test_tc_1339_instructor_mode_with_unsent_answer_waits_for_confirmation(){
+  await startWithDraft();
+  const before=posted.length; await click(buttons('강사 모드 열기')[0]);
+  assert(!types(before).includes('openInstructorMode'),'openInstructorMode is held back');
+  assert.equal(buttons('이동하기').length,1,'the confirmation is shown');
+  await click(buttons('이동하기')[0]);
+  assert.deepEqual(types(before).filter(t=>t==='openInstructorMode'||t==='openPersonalReflection'),['openInstructorMode']);
+ }
+ await test_tc_1339_instructor_mode_with_unsent_answer_waits_for_confirmation();
+ console.log('PASS 강사 모드 열기 waits for confirmation with an unsent answer (TC-1339)');
+
+ // TC-1340
+ async function test_tc_1340_top_menu_with_unsent_answer_waits_for_confirmation(){
+  await startWithDraft();
+  let before=posted.length; await click(buttons('나의 변화 기록')[0]);
+  assert(!types(before).includes('openLocalReview'),'the menu message is held back');
+  assert.equal(buttons('이동하기').length,1);
+  await click(buttons('이동하기')[0]);
+  assert.deepEqual(types(before).filter(t=>t==='openLocalReview'),['openLocalReview']);
+  // 확인 요청 also opens the inbox: not before the person confirms
+  await startWithDraft();
+  before=posted.length; await click(buttons('확인 요청')[0]);
+  assert(!types(before).includes('memberApprovalRefresh'),'nothing is sent');
+  assert.equal(document.querySelector('dialog.member-approval'),null,'the inbox stays closed');
+  assert.equal(buttons('이동하기').length,1);
+  await click(buttons('계속 쓰기')[0]);
+  assert(!types(before).includes('memberApprovalRefresh'));
+  await click(buttons('확인 요청')[0]); await click(buttons('이동하기')[0]);
+  assert(types(before).includes('memberApprovalRefresh'),'sent after confirming');
+  assert(document.querySelector('.member-approval'),'the inbox opens after confirming');
+ }
+ await test_tc_1340_top_menu_with_unsent_answer_waits_for_confirmation();
+ console.log('PASS top menu waits for confirmation with an unsent answer (TC-1340)');
+
+ // TC-1341
+ async function test_tc_1341_without_unsent_answer_buttons_send_at_once(){
+  await leaveAccountView();
+  await update(withDraft()); await typeInto(boxOf(),'');
+  for (const [name,type] of [['강사 모드 열기','openInstructorMode'],['이어서 하기','beginCourse'],['나의 변화 기록','openLocalReview']] as const) {
+   const before=posted.length; await click(buttons(name)[0]);
+   assert(types(before).includes(type),`${name} sends ${type} at once`);
+   assert.equal(buttons('이동하기').length,0,`${name} asks nothing`);
+   await update({...withDraft(),checking:false});
+  }
+ }
+ await test_tc_1341_without_unsent_answer_buttons_send_at_once();
+ console.log('PASS buttons send at once without an unsent answer (TC-1341)');
 
  // TC-1024
  async function test_tc_1024_help_text_is_at_least_13px_with_start_css(){

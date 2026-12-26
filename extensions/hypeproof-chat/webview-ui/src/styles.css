@@ -2351,7 +2351,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hps-verify-held { margin-top: var(--ds-c-studio-styles-space-15); padding-top: var(--ds-c-studio-styles-space-13); border-top: var(--ds-c-studio-styles-size-3) dashed var(--vscode-panel-border, var(--ds-c-studio-styles-boundary-42)); }
 .hps-verify-reason { color: var(--hp-text-muted-default); }
 
-/* #1298 — instructor band shown in InstructorChatPanel when isInstructor === true */
+/* #4936 — the instructor seat band above the 강사 모드 notice */
 .hps-instructor-band {
   display: flex;
   align-items: center;
@@ -2362,29 +2362,9 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   border-bottom: var(--ds-c-studio-styles-size-3) solid var(--vscode-panel-border, var(--ds-c-studio-styles-boundary-10));
   font-size: var(--ds-c-studio-styles-type-1);
 }
-.hps-instructor-badge {
-  font-weight: var(--ds-c-studio-styles-typography-7);
-  color: var(--vscode-editorInfo-foreground, var(--ds-c-studio-styles-ink-34));
-  padding: var(--ds-c-studio-styles-space-21) var(--ds-c-studio-styles-space-15);
-  border-radius: var(--ds-c-studio-styles-radius-13);
-  background: var(--vscode-editorInfo-background, var(--ds-c-studio-styles-surface-61));
-}
-/* CGP-DS-D-002 — the band's tint sits on the host body, so its labels take the primary text role:
+/* CGP-DS-D-002 — the band's tint sits on the host body, so its label takes the primary text role:
  * muted text there is 4.0:1 under Light+ (test/host-theme-mapping.smoke.mjs). */
-.hps-instructor-connection { color: var(--hp-text-primary-default); }
-.hps-instructor-model-label { color: var(--hp-text-primary-default); }
-.hps-instructor-model { font-weight: var(--ds-c-studio-styles-typography-8); }
-.hps-instructor-model-input {
-  font: inherit; font-size: var(--ds-c-studio-styles-type-1);
-  background: var(--hp-bg-app-default, var(--vscode-input-background));
-  color: var(--hp-text-primary-default, var(--vscode-input-foreground));
-  border: var(--ds-c-studio-styles-size-3) solid var(--hp-border-control-default, var(--vscode-input-border, var(--ds-c-studio-styles-boundary-45)));
-  border-radius: var(--ds-c-studio-styles-radius-13);
-  padding: var(--ds-c-studio-styles-space-14) var(--ds-c-studio-styles-space-15);
-  min-width: 0; flex: 1;
-}
-.hps-instructor-model-input:focus-visible { outline: var(--ds-c-studio-styles-size-7) solid var(--hp-ring-focus-default); outline-offset: var(--ds-c-studio-styles-size-7); }
-.hps-instructor-model-error { color: var(--vscode-errorForeground, var(--ds-c-studio-styles-ink-30)); font-size: var(--ds-c-studio-styles-type-3); flex-basis: 100%; }
+.hps-instructor-seat { color: var(--hp-text-primary-default); }
 
 /* cr-publish (#1393) — "사용자 테스트용으로 공개" panel. Same frame as the verify panel. */
 .hps-publish { border: var(--ds-c-studio-styles-size-3) solid var(--vscode-panel-border, var(--ds-c-studio-styles-boundary-42)); border-radius: var(--ds-c-studio-styles-radius-3); padding: var(--ds-c-studio-styles-space-2); margin: var(--ds-c-studio-styles-space-2) 0; display: flex; flex-direction: column; gap: var(--ds-c-studio-styles-space-15); font-size: var(--ds-c-studio-styles-type-1); }
@@ -2703,7 +2683,6 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
   .hps-voice-meter:not(.hps-voice-meter-live) .hps-voice-bar { background: GrayText; }
   /* Chips whose shape was a tinted background; their words remain the state. (The product test's
      state is a status chip now: its forced rule is the chip's own, by intent.) */
-  .hps-instructor-badge { border: var(--ds-c-studio-styles-size-3) solid CanvasText; }
   /* Small controls drawn over an image keep an opaque plate under their glyph. */
   .hps-attachment-remove, .hps-edit-image button { background: ButtonFace; color: ButtonText; }
   .hps-attachment-remove::before { display: none; }

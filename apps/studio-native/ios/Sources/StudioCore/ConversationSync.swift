@@ -52,10 +52,21 @@ public struct SharedRequest: Codable, Identifiable, Equatable, Sendable {
         let now = Date().timeIntervalSince1970 * 1000
         return SharedRequest(id: UUID().uuidString.lowercased(), text: checked, status: "local", created_at: now, updated_at: now)
     }
-    public static func checkedText(_ text: String) throws -> String {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
+    private static func normalized(_ text: String) -> String {
         var value = text.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
         while value.contains("  ") { value = value.replacingOccurrences(of: "  ", with: " ") }
+        return value
+    }
+    /// Why Send is blocked for a draft that is too long, or nil. Counts as checkedText does.
+    public static func lengthNotice(for text: String) -> String? {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let count = normalized(text).utf16.count
+        guard count > 4000 else { return nil }
+        return "4,000자 이내로 적어 주세요. 지금 \(count / 1000),\(String(format: "%03d", count % 1000))자예요."
+    }
+    public static func checkedText(_ text: String) throws -> String {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
+        let value = normalized(text)
         guard !value.isEmpty, value.utf16.count <= 4000, !value.contains("\0") else { throw StudioError.message("4,000자 이내로 적어 주세요. 이모지는 길이에 따라 여러 글자로 셀 수 있어요.") }
         return value
     }

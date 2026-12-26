@@ -293,15 +293,18 @@ const OLD_SCREENS = {
 // Re-recorded for SX-03 (#5216, TZ=UTC): the lesson header lost button.hp-mission-growth, which opened nothing. Diffed against main
 // 4d46a2092 with HPS_A5_DUMP_DIR: that one button is the only change on each of the six ChatPanel screens; the five EffortControl
 // digests are unchanged.
+// Re-recorded for the removed instructor view (#5155, TZ=UTC): ChatPanel lost its instructor hooks, so React's useId counters (:R…:)
+// shift. With the ids normalized each of the six ChatPanel screens is byte-identical to the one before; the EffortControl digests are
+// unchanged.
 const BASE = {
   // Re-recorded for CGP-CHAT-R-004 (TZ=UTC): a non-personal ChatPanel draws the 계획 먼저 chip in the composer's button row;
   // that button is the only markup change, so the composer height is unchanged (the personal seat uses the tools menu).
-  "ChatPanel/adult-plain": "a10ad4e1ad6d6a99a89bb978cac8915d19a094f155b367dd26c61dd6058e3fef",
-  "ChatPanel/adult-effort-observed": "0c579e24a8b4c1140214346e8e01e721d3526df4ab9970151c324b162f4c8988",
+  "ChatPanel/adult-plain": "ade1a47a6413d07c8b6446e597ce9cbd0128d516d5c0071859b53c9bb5f27fd7",
+  "ChatPanel/adult-effort-observed": "600322f61fb75955af81fb8f4a0e75c97143a5869fb4f6dfd24557d374db6313",
   // UX W12 groups steps belonging to a user turn. TOOL_LINES has no question, so these legacy
   // records retain their standalone presentation and the original main digest.
-  "ChatPanel/adult-timeline": "b234d78a9ea97073fefb9c4972950f3db6a717c0d5b4b7fc72572592ea9ae10f",
-  "ChatPanel/kids": "be1f6b75616886d956ae22c8bf7294cdcee9ea2d575f735225b802951ed1f57b",
+  "ChatPanel/adult-timeline": "2bed33b4b52fa70bb0babe9942b96c705e0e5a64625003b0ec5d3d0ab36e02d5",
+  "ChatPanel/kids": "572c21f7b7d24dfba0cbb5225e770e8f7526fec3e946570f1f8df03211942a44",
   "EffortControl/policy-observed": "0a4702c02aad246ce9e4111da47883d0ce562ad70b752c373defb87000f03895",
   "EffortControl/policy-loading": "b25cf34b92c35339417db49ebb142b5ef6dbce91b05afd563aa4c8ed6a6074d6",
   "EffortControl/unknown": "609bf49f1ec2494fba2b6e00acb2a52c15fee9d01269a0e0f68af80525d20dce",
@@ -324,8 +327,8 @@ const BASE = {
   // Re-recorded for CGP-SHELL-R-019 (#4086, TZ=UTC): the six ChatPanel screens' lesson tip row now also draws the
   // 팁 그만 보기 button. Diffed against origin/main 7e8e1fafb with HPS_A5_DUMP_DIR: that one added element is the
   // only change on each screen; the five EffortControl digests are unchanged.
-  "ChatPanel/classroom-class-funded": "7337aa2ae8966e72f88aec7c8437bd2f3b41d5c72aa75a26b788493b8f82ff0c",
-  "ChatPanel/classroom-access-unknown": "b154a864c8ef4fac2f2f788c6376a0c24fd854010a101ae1fcdbd55e4bc92d38",
+  "ChatPanel/classroom-class-funded": "faa5f9a952f8529d0bee4ac0c58f10fa36164db58c645b5f7c30fd5719680557",
+  "ChatPanel/classroom-access-unknown": "7f863a4a2f94e44f3ffd8a4191d8963371e487ecc8bf55f114751925e8ce0a90",
 };
 
 async function test_tc_1174_unowned_legacy_steps_stay_standalone_before_a_question() {

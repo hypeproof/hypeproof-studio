@@ -22,6 +22,24 @@ import OSLog
     var loadComment: (String) throws -> TeamCommentDraft = { _ in throw CancellationError() }
     var saveComment: (TeamCommentDraft) throws -> Void = { _ in throw CancellationError() }
 }
+/// The system share sheet for the words a failed save must not lose. `finished` gets the sheet's own completed flag:
+/// false when the person closed it without sharing, so a cancelled share is never recorded as an export.
+struct TeamTextShareSheet: UIViewControllerRepresentable {
+    @Binding var isPresented: Bool
+    let text: String
+    let finished: (Bool) -> Void
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+    func updateUIViewController(_ host: UIViewController, context: Context) {
+        guard isPresented, host.presentedViewController == nil else { return }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = host.view
+        sheet.completionWithItemsHandler = { _, completed, _, _ in
+            isPresented = false
+            finished(completed)
+        }
+        DispatchQueue.main.async { if host.presentedViewController == nil { host.present(sheet, animated: true) } }
+    }
+}
 private func productLabel(_ id: String) -> String { ["studio": "Studio", "lab": "Lab", "foundry": "Foundry"][id] ?? id }
 
 /// The product picker's setter: the same edit as before (#4432 F24). In DEBUG it also counts "set.product.<value>"
@@ -930,6 +948,7 @@ struct TeamGitHubScreen: View, Equatable {
     private let identity: ObjectIdentifier
     @State private var confirmSend = false
     @State private var confirmLeave = false
+    @State private var showShare = false
     init(model: TeamGitHubPresentation, router: TeamRouter, step: TeamStep) { self.model = model; self.router = router; self.step = step; identity = ObjectIdentifier(model) }
     nonisolated static func == (a: Self, b: Self) -> Bool { teamScreenEqual("github", (a.step, a.identity), (b.step, b.identity)) }
     private var editable: Bool { model.state.page?.can_manage == true && model.state.page?.retention?.hidden != true && model.state.draft?.phase == .draft && !model.state.busy && model.state.storageReady }
@@ -940,7 +959,8 @@ struct TeamGitHubScreen: View, Equatable {
     private func evidence(_ event: TeamGitHubEvent, history: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("\(event.repo) · 이슈 #\(event.issue_number)").accessibilityIdentifier(history ? "teamGitHubHistoryEntry\(event.revision)" : "teamGitHubCurrentIssue")
-            Text("연결 관계: 운영자 지정 · 변경 \(event.revision)").font(.caption)
+            Text(event.assertedLabel).font(.caption).accessibilityIdentifier(history ? "teamGitHubAssertedLabel\(event.revision)" : "teamGitHubCurrentAssertedLabel")
+            Text(event.providerLabel).font(.caption).accessibilityIdentifier(history ? "teamGitHubProviderLabel\(event.revision)" : "teamGitHubCurrentProviderLabel")
             if let proof = event.evidence {
                 Link("확인된 이슈 열기", destination: URL(string: proof.issue.url)!)
                 Text("연결 당시 상태: \(proof.issue.state == "closed" ? "닫힘" : "열림")")
@@ -987,7 +1007,13 @@ struct TeamGitHubScreen: View, Equatable {
                     TextEditor(text: Binding(get: { model.state.draft?.reason ?? "" }, set: { value in model.controller?.edit { $0.reason = value } }))
                         .frame(minHeight: 100).disabled(!editable).accessibilityLabel("연결 사유").accessibilityIdentifier("teamGitHubReason")
                     Text("연결 사유 \(draft.reason.utf16.count)/2,000단위").font(.caption)
-                    ShareLink("연결 초안 내보내기", item: "이슈: \(draft.issue)\nPR: \(draft.pull)\nSHA: \(draft.sourceSHA)\nCI: \(draft.run), 시도: \(draft.attempt)\n\(draft.reason)")
+                    Button("연결 초안 내보내기") { showShare = true }
+                        .background(TeamTextShareSheet(isPresented: $showShare, text: model.state.exportText) { completed in
+                            model.controller?.shareFinished(completed: completed)
+                        })
+#if DEBUG
+                    if TeamEntryFixture.enabled { Text("exports \(model.state.exportsRecorded)").font(.caption2).accessibilityIdentifier("teamGitHubExports") }
+#endif
                     }
                     if draft.phase == .received {
                         Text("연결이 저장됐어요.").accessibilityIdentifier("teamGitHubReceipt")
@@ -1008,7 +1034,7 @@ struct TeamGitHubScreen: View, Equatable {
             .navigationBarBackButtonHidden(!model.state.storageReady || model.state.busy)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { Button("새로고침") { Task { await model.controller?.open() } }.disabled(model.state.busy || !model.state.storageReady) }
-                ToolbarItem(placement: .topBarLeading) { if !model.state.storageReady || model.state.busy { Button("뒤로") { if !model.state.storageReady { confirmLeave = true } else { router.pop(step) } }.accessibilityIdentifier("teamGitHubBack") } }
+                ToolbarItem(placement: .topBarLeading) { if !model.state.storageReady || model.state.busy { Button("뒤로") { if !model.state.canLeave { confirmLeave = true } else { router.pop(step) } }.accessibilityIdentifier("teamGitHubBack") } }
             }
             .interactiveDismissDisabled(model.state.busy || !model.state.storageReady)
             .task { await model.controller?.open() }
@@ -1018,8 +1044,8 @@ struct TeamGitHubScreen: View, Equatable {
                 Button("취소", role: .cancel) {}; Button("저장") { Task { await model.controller?.submit() } }
             } message: { Text("서버가 GitHub 기록을 확인한 뒤 연결 사유와 함께 내부 이력에 저장해요. 공개 GitHub 글을 작성하지 않아요.") }
             .alert("저장되지 않은 연결 초안이 있어요", isPresented: $confirmLeave) {
-                Button("계속 작성", role: .cancel) {}; Button("나가기", role: .destructive) { router.pop(step) }
-            } message: { Text("나가기 전에 연결 초안을 내보내 주세요.") }
+                Button("계속 작성", role: .cancel) {}; Button("나가기", role: .destructive) { model.controller?.discardDraft(); router.pop(step) }
+            } message: { Text("나가기 전에 연결 초안을 내보내 주세요. 나가면 이 글은 사라져요.") }
     }
 }
 

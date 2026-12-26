@@ -1119,6 +1119,8 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-markdown-reply-restored", app: app)
     }
     // TC-0757
+    // TC-0835
+    // TC-0836
     @MainActor func testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest() throws {
         let app = launch("copy-reply"); signIn(app)
         let input = field(app); input.tap(); input.typeText("I want to make time for learning")
@@ -1131,6 +1133,12 @@ final class StudioJourneyTests: XCTestCase {
         let snapshot = try trace(app)
         let pathsBefore = try XCTUnwrap(snapshot["paths"] as? [String])
         let capturesBefore = try XCTUnwrap(snapshot["speech_captures"] as? Int)
+        // The text VoiceController is reading is exposed under the journey launch arguments; empty before any reading.
+        let reading = app.descendants(matching: .any).matching(identifier: "sharedReadingText").firstMatch
+        XCTAssertTrue(reading.waitForExistence(timeout: 5), "The journey run must expose the text being read.")
+        XCTAssertEqual((reading.value as? String) ?? "", "", "Nothing is read before 소리 내어 읽기.")
+        let shownText = reply.label.replacingOccurrences(of: "HP Studio의 답변. ", with: "")
+        XCTAssertEqual(shownText, "첫 줄\n둘째 줄")
         XCTAssertFalse(app.buttons["readAloudReply"].exists, "소리 내어 읽기 must not show before the long press.")
         reply.press(forDuration: 1.2)
         let read = app.buttons["readAloudReply"].firstMatch
@@ -1148,6 +1156,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(stop.exists, "멈춤 must be offered while the reply is read.")
         let during = try trace(app)
         XCTAssertEqual(during["speech_captures"] as? Int, capturesBefore, "Reading must not start microphone capture.")
+        XCTAssertEqual(reading.value as? String, shownText, "VoiceController must be reading exactly the pressed reply's text.")
         // The periodic reads (GET) continue by themselves; reading must add no request that writes.
         let writesBefore = pathsBefore.filter { !$0.hasPrefix("GET ") }
         XCTAssertEqual((during["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "Reading must send no request.")
@@ -1155,6 +1164,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["답변을 읽고 있어요. 마이크는 꺼져 있어요."].exists, "The notice must go after 멈춤.")
         XCTAssertFalse(status.exists && status.label.contains("읽고 있어요"))
+        XCTAssertEqual((reading.value as? String) ?? "", "", "No text is read after 멈춤.")
         let after = try trace(app)
         XCTAssertEqual(after["speech_captures"] as? Int, capturesBefore, "멈춤 must not restart capture.")
         XCTAssertEqual((after["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "No request was sent.")
@@ -1422,6 +1432,114 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-ai-provider-consent", app: app)
     }
     // External environment/results are injected; the button, VoiceController and composer are real.
+    /// The Voice V1 state the screen reports to the journey: what the device-facing parts really hold.
+    @MainActor private func voiceV1State(_ app: XCUIApplication) -> [String: Any] {
+        guard let value = diagnosticValue("nativeVoiceV1State", in: app), let data = value.data(using: .utf8),
+              let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            print("error: nativeVoiceV1State is not readable"); return [:]
+        }
+        return state
+    }
+    /// Waits for the one phase label the screen shows; on failure prints the rows as `error:` lines.
+    @MainActor private func expectVoicePhase(_ app: XCUIApplication, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let phase = app.staticTexts["sharedVoicePhase"]
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: phase)
+        if XCTWaiter.wait(for: [expected], timeout: 10) != .completed {
+            print("error: phase label is \(phase.exists ? phase.label : "absent"), wanted \(label); state \(voiceV1State(app))")
+            for row in app.staticTexts.allElementsBoundByIndex.prefix(40) { print("error: row \(row.identifier) \(row.label)") }
+            XCTFail("The voice phase must read \(label)", file: file, line: line)
+        }
+    }
+    // TC-0834
+    @MainActor func testVoiceV1SessionLifecycleAndCorrection() throws {
+        let app = launch("voice-v1"); signIn(app)
+        func event(_ id: String) { deliverVoiceFixture(app, id) }
+        // Before an explicit start nothing is open or sent.
+        XCTAssertFalse(app.staticTexts["sharedVoicePhase"].exists)
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 0)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+
+        let start = app.buttons["sharedVoice"]; enabled(start); start.tap()
+        expectVoicePhase(app, "연결 중")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0, "No capture before the connection is made")
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 1)
+        XCTAssertFalse(app.buttons["sharedVoice"].exists, "A second start tap has nothing to press: one session")
+        event("nativeVoiceV1Connect")
+        expectVoicePhase(app, "듣는 중")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 1)
+        XCTAssertEqual(voiceV1State(app)["maxCapture"] as? Int, 1)
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 1)
+
+        // Silence, noise, background talk and echo are not commands. The question of an unknown speaker is held.
+        event("nativeVoiceV1Question")
+        let confirmation = app.staticTexts["sharedVoiceConfirmationText"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), "The held question must stay on the confirmation row")
+        XCTAssertTrue(confirmation.label.contains("노션을 설명해 줘"), confirmation.label)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [], "Nothing is sent before the person confirms")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        let confirm = app.buttons["sharedVoiceConfirm"]; enabled(confirm); confirm.tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        let afterConfirm = try XCTUnwrap(try trace(app)["submitted_texts"] as? [String])
+        XCTAssertEqual(afterConfirm.count, 1)
+        XCTAssertTrue(afterConfirm[0].contains("노션을 설명해 줘"))
+        // The answer arrives and is prepared, then played sentence by sentence by the device port.
+        XCTAssertTrue(app.staticTexts["sharedReply"].firstMatch.waitForExistence(timeout: 15))
+        expectVoicePhase(app, "응답 준비")
+        event("nativeVoiceV1Chunk"); event("nativeVoiceV1Chunk")
+        expectVoicePhase(app, "말하는 중")
+
+        // Speaking during sentence 2: the remainder stops and only sentence 1 is heard.
+        event("nativeVoiceV1Correction")
+        let sent = try XCTUnwrap(try trace(app)["submitted_texts"] as? [String])
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertTrue(sent[1].contains("대상 표기를 Notion(으)로 정정했어요."), sent[1])
+        XCTAssertFalse(sent[1].contains("Norton"))
+        XCTAssertTrue(sent[1].contains("첫 번째 문장이에요."))
+        XCTAssertFalse(sent[1].contains("두 번째 문장이에요."), "The cancelled remainder was never heard")
+        XCTAssertEqual(voiceV1State(app)["cutQueued"] as? Int, 0, "The cancelled parts are not queued")
+        XCTAssertEqual(voiceV1State(app)["heard"] as? String, "첫 번째 문장이에요.")
+        expectVoicePhase(app, "응답 준비")
+
+        // Mute releases capture and the queue and says so; the conversation can start again.
+        let mute = app.buttons["sharedVoiceMute"]; enabled(mute); mute.tap()
+        expectVoicePhase(app, "음소거")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["queued"] as? Int, 0)
+        // Wait for the reply to the correction so the next start is allowed.
+        enabled(app.buttons["sharedVoice"], timeout: 20); app.buttons["sharedVoice"].tap()
+        expectVoicePhase(app, "연결 중")
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 1)
+        event("nativeVoiceV1Connect"); expectVoicePhase(app, "듣는 중")
+
+        // A refused send leaves the conversation recoverable: the words return, and a new send works.
+        event("nativeVoiceV1RejectNext")
+        event("nativeVoiceV1Question")
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        let before = try XCTUnwrap(try trace(app)["submitted_texts"] as? [String]).count
+        enabled(app.buttons["sharedVoiceConfirm"]); app.buttons["sharedVoiceConfirm"].tap()
+        expectVoicePhase(app, "오류")
+        XCTAssertEqual(try XCTUnwrap(try trace(app)["submitted_texts"] as? [String]).count, before + 1, "The refused send reached the server once")
+        valueContains(field(app), "노션을 설명해 줘")
+        let send = app.buttons["sharedSend"]; enabled(send)
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 0, "The failed session released its resources")
+        send.tap()
+        let retried = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            ((try? self.trace(app))?["submitted_texts"] as? [String])?.count == before + 2
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [retried], timeout: 10), .completed, "A new send after the refusal must succeed")
+
+        // Stop ends the session and leaves nothing open.
+        enabled(app.buttons["sharedVoice"], timeout: 20); app.buttons["sharedVoice"].tap()
+        event("nativeVoiceV1Connect"); expectVoicePhase(app, "듣는 중")
+        let stop = app.buttons["sharedVoiceStop"]; enabled(stop); stop.tap()
+        expectVoicePhase(app, "종료")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["queued"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 0)
+        XCTAssertEqual(try XCTUnwrap(try trace(app)["submitted_texts"] as? [String]).count, before + 2, "Stopping sends nothing")
+    }
     // TC-0678
     @MainActor func testDictationFailureGuidanceAndRecovery() throws {
         let app = launch("dictation-failure"); signIn(app)
@@ -2060,6 +2178,41 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(after["accepted_turns"] as? Int, 1)
         try evidence("journey-retry-outbox", app: app)
     }
+    // TC-0777
+    @MainActor func testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened() throws {
+        let app = launch("retry-once", arguments: ["--seed-long-draft"]); signIn(app)
+        let notice = app.staticTexts["draftLengthNotice"]
+        let send = app.buttons["sharedSend"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), "A 4,001 unit draft must say why Send is unavailable.")
+        XCTAssertTrue(notice.label.contains("4,000자"), notice.label)
+        XCTAssertTrue(notice.label.contains("4,001"), notice.label)
+        XCTAssertTrue(send.exists); XCTAssertFalse(send.isEnabled)
+        var result = try trace(app)
+        XCTAssertEqual(result["submitted_ids"] as? [String], [])
+        XCTAssertEqual(result["accepted_turns"] as? Int, 0)
+        // A relaunch restores the saved draft with the notice and no request.
+        app.terminate(); app.launch(); _ = field(app)
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        XCTAssertFalse(send.isEnabled)
+        result = try trace(app)
+        XCTAssertEqual(result["submitted_ids"] as? [String], [])
+        // One unit shorter: the notice goes and Send is on again.
+        // Tap near the end of the text, so the caret is not at the start where Delete does nothing.
+        let input = field(app); input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
+        input.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 10))
+        enabled(send)
+        // Over the limit again: the notice returns and Send is off.
+        input.typeText("a")
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
+        input.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 10))
+        enabled(send); send.tap()
+        let sent = try XCTUnwrap(try trace(app)["submitted_ids"] as? [String])
+        XCTAssertEqual(sent.count, 1)
+    }
     @MainActor func testSingleExplicitRetryQueuesBehindHeldPeriodicHistoryWithoutAutomaticReplay() throws {
         // The history fixture buttons sit in the first settings Section, so they stay on screen.
         let app = launch("retry-once", arguments: ["--hold-retry-history"]); signIn(app)
@@ -2576,6 +2729,26 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual((result["submitted_ids"] as? [String])?.count, 1)
         XCTAssertEqual(result["failed_turns"] as? Int, 1); XCTAssertEqual(result["accepted_turns"] as? Int, 0)
         try evidence("journey-recorded-failure-collision", app: app)
+    }
+    /// The fixture answers the deletion with a server error, and the conversation is read again every 4 seconds.
+    // TC-0984
+    @MainActor func testWordsAfterAnUnconfirmedAccountDeletionStayUntilThePersonChecksAgain() {
+        let app = launch("first-answer"); signIn(app)
+        app.buttons["conversationSettings"].tap()
+        let settings = app.collectionViews["conversationSettingsList"], entry = settings.buttons["deleteAccountEntry"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        for _ in 0..<6 where !(entry.exists && entry.isHittable) { settings.swipeUp() }
+        entry.tap()
+        let confirm = app.buttons["confirmAccountDeletion"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10)); confirm.tap()
+        let error = app.staticTexts["sharedError"]
+        XCTAssertTrue(error.waitForExistence(timeout: 20))
+        // Longer than two reads.
+        XCTAssertFalse(error.waitForNonExistence(timeout: 10), "A read must not wipe how the deletion ended.")
+        XCTAssertEqual(error.label, "계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요.")
+        let again = app.buttons["retryConversationSync"]
+        enabled(again); again.tap()
+        XCTAssertTrue(error.waitForNonExistence(timeout: 15))
     }
     // TC-0109
     // TC-0528

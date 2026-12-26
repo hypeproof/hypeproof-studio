@@ -62,8 +62,7 @@ for (const config of [personal,classroom()]) {
   const html=render({messages});ok(html.includes('첫번째 내용')&&!html.includes('두번째 내용'),'selection not shown');
   ok(html.includes('aria-pressed="true"'),'choice not shown');
  });
- t('instructor hides selection; running disables choice',()=>{
-  ok(!render({instructor:true}).includes('이걸 쓸래요'),'instructor choice');
+ t('running disables choice',()=>{
   ok(render({sendPending:true}).includes('disabled="" aria-pressed="false"'),'pending choice');
  });
 }

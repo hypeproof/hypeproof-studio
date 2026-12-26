@@ -38,6 +38,13 @@ final class AccountDeletionFailureTests: XCTestCase {
             XCTAssertEqual(AccountDeletionFailure.message(requestSent: true, error: error), unknown)
         }
     }
+    func test_tc_0983_sent_or_unsent_decides_between_unknown_and_kept_words() {
+        XCTAssertEqual(AccountDeletionFailure.message(requestSent: false, error: URLError(.notConnectedToInternet)), kept)
+        XCTAssertTrue(kept.hasSuffix("계정은 그대로예요."))
+        XCTAssertEqual(AccountDeletionFailure.message(requestSent: true, error: URLError(.notConnectedToInternet)), unknown)
+        XCTAssertEqual(AccountDeletionFailure.message(requestSent: true, error: SyncFailure.http(500, "")), unknown)
+        XCTAssertTrue(unknown.hasPrefix("계정이 삭제됐는지 확인하지 못했어요"))
+    }
     func testARequestThatNeverWentOutDeletedNothing() {
         for error in [URLError(.notConnectedToInternet), SyncFailure.http(401, "account_required"), SyncFailure.http(503, "")] as [Error] {
             XCTAssertEqual(AccountDeletionFailure.message(requestSent: false, error: error), kept)

@@ -262,17 +262,17 @@ t("#2641: a drop while another 자료 request is pending sends nothing", async (
 });
 
 
-t("ChatPanel draws the list only with the host's materials flag, never for an instructor", async () => {
+t("ChatPanel draws the list only with the host's materials flag", async () => {
   const UX = { coach: { naming_mode: "fixed" as const, fallback_name: "HypeProof", naming_prompt_md: "", personality_prompt_md: "" }, suggestions: { initial: [], follow_up: [] }, hints: { short_input: { enabled: false, min_chars: 0, message_md: "" }, roll_input_button: { enabled: false, label: "", probe_md: "" } }, retry_button: { enabled: false, show_counter: false } };
   const base = { model: "m", hasToken: true, proxyUrl: "http://localhost:8787", fileAttach: true, coach: { name: "HypeProof", personality: "", configured: true },
     profile: { profile_id: "p", activity_kind: "classroom", observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: "안녕하세요" }, model_selection: null, ux: UX } };
   const noop = () => {};
   const props = { messages: [], streaming: false, streamingId: null, error: null, errorRequestId: null, errorRunbookUrl: null, canRetryLast: false, pageNotice: null, aiNotice: null, stopNotice: null, openWorldId: null, publish: null, incomingImage: null,
     onSend: noop, onRetry: noop, onRetryLast: noop, onDismissError: noop, onCancel: noop, onClear: noop, onSetToken: noop, onSettings: noop, onRunCode: noop, onNamingRitual: noop, onSaveCoach: noop, onReportProblem: noop, onInstallUpdate: noop, onDismissUpdate: noop, onPublish: noop };
-  for (const [label, config, instructor, want] of [["granted learner", { ...base, materials: true }, false, 1], ["no flag", base, false, 0], ["instructor", { ...base, materials: true }, true, 0]] as const) {
+  for (const [label, config, want] of [["granted learner", { ...base, materials: true }, 1], ["no flag", base, 0]] as const) {
     posted.length = 0;
     const root = createRoot(mountPoint() as never);
-    await act(async () => { root.render(<ChatPanel {...(props as never)} config={config as unknown as ChatConfig} instructor={instructor} />); });
+    await act(async () => { root.render(<ChatPanel {...(props as never)} config={config as unknown as ChatConfig} />); });
     await hostSays({ type: "materialsState", view: VIEW });
     eq(all((e) => e.getAttribute("data-testid") === "materials").length, want, label);
     eq(posted.some((m) => m.type === "materialsRequest"), want === 1, `${label}: asks only when drawn`);

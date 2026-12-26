@@ -36,7 +36,15 @@ export function StartPage() {
   // An answer typed in the question card and not sent: leaving the card asks first (the host swaps this window for the chat).
   const [draft, setDraft] = useState(false);
   const [leaveAsk, setLeaveAsk] = useState(false);
-  useEffect(() => { if (!draft) setLeaveAsk(false); }, [draft]);
+  // The action held back while the confirmation is open; it is kept in a ref so one press of 이동하기 runs it once.
+  const held = useRef<(() => void) | null>(null);
+  const dropHeld = () => { held.current = null; setLeaveAsk(false); };
+  useEffect(() => { if (!draft) dropHeld(); }, [draft]);
+  // A new card (its binding changed) drops the confirmation and what it held.
+  useEffect(() => { dropHeld(); }, [state.questionCard?.binding]);
+  /** Runs `go` at once, or after 이동하기 when the question card holds an unsent answer. */
+  const guard = (go: () => void) => { if (draft) { held.current = go; setLeaveAsk(true); } else go(); };
+  const confirmLeave = () => { const go = held.current; dropHeld(); go?.(); };
   // CGP-SHELL-R-014 — "설정" opens the learner sheet here; the VS Code editor only via its "고급 설정".
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -161,7 +169,7 @@ export function StartPage() {
     if (!myQuestionPrimary) return;
     page.current?.querySelectorAll(".studio-question .studio-primary").forEach(b => b.classList.replace("studio-primary", "studio-choice"));
   });
-  const moreButtons =<>{state.automationsEnabled && <button onClick={() => postToHost({ type: "openEmailAutomation" })}>메일 자동화 열기</button>}<button onClick={() => postToHost({ type: "openLocalReview" })}>나의 변화 기록</button>{state.skillStore && state.profile?.kind !== "classroom" && <button onClick={() => postToHost({ type: "openSkillStore" })}>스킬 스토어</button>}<button onClick={() => postToHost({ type: "openStudioFiles" })}>파일</button></>;
+  const moreButtons =<>{state.automationsEnabled && <button onClick={() => guard(() => postToHost({ type: "openEmailAutomation" }))}>메일 자동화 열기</button>}<button onClick={() => guard(() => postToHost({ type: "openLocalReview" }))}>나의 변화 기록</button>{state.skillStore && state.profile?.kind !== "classroom" && <button onClick={() => guard(() => postToHost({ type: "openSkillStore" }))}>스킬 스토어</button>}<button onClick={() => guard(() => postToHost({ type: "openStudioFiles" }))}>파일</button></>;
   return <main ref={page} className="studio-start" data-text-size={textSize} onClick={event => {
     // The card's sign-in also opens the account view, so the wait for approval and the way back are in one place.
     // This runs in the bubble phase, after the button's own click has posted accountSignIn. In the capture phase,
@@ -172,7 +180,10 @@ export function StartPage() {
     if (state.personalReflectionPending && choice && !choice.closest('[data-personal-question-flow]') && !choice.hasAttribute('data-personal-question-entry')) postToHost({ type: 'cancelPersonalReflection' });
   }}>
     {approvalsOpen && state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <MemberApprovalInbox view={state.memberApprovals} post={postToHost} close={() => setApprovalsOpen(false)} />}
-    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); }}>확인 요청</button>}{signedIn && moreButtons}{!cardSignIn && !noSignIn && <button disabled={state.checking} onClick={() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); }}>{signedIn ? "내 계정 · 이용권" : "Google 로그인"}</button>}<button onClick={() => postToHost({ type: "reportProblem" })}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
+    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => guard(() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); })}>확인 요청</button>}{signedIn && moreButtons}{!cardSignIn && !noSignIn && <button disabled={state.checking} onClick={() => guard(() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); })}>{signedIn ? "내 계정 · 이용권" : "Google 로그인"}</button>}<button onClick={() => guard(() => postToHost({ type: "reportProblem" }))}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
+    {leaveAsk && draft && <div role="group" aria-label="쓰던 답 확인" data-personal-question-entry="true"><p className="studio-help" role="alert">쓰던 답은 보내지 않았어요. 이동하면 사라져요.</p>
+      <button type="button" className="studio-choice" data-personal-question-entry="true" onClick={confirmLeave}>이동하기</button>
+      <button type="button" className="studio-text-button" onClick={dropHeld}>계속 쓰기</button></div>}
     <StartUpdateNotice update={state.update} primary={primary} />
     <StartSettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} opener={() => settingsOpener.current} view={state.settings} />
     <div className="studio-main">
@@ -189,13 +200,10 @@ export function StartPage() {
         {!state.leaving && !noSignIn && (allowActivation || (greeting && state.memberApprovals?.entryVisible)) && <div className="studio-entry-options" aria-label="나를 알아가는 대화">
           {/* REQ-STUDIO-MAS-DISTRIBUTION: it needs an account seat, which a Mac App Store build never has. */}
           {allowActivation && cardShown && <>
-            <button type="button" data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-text-button" disabled={state.checking || state.personalReflectionPending} onClick={() => { if (draft) { setLeaveAsk(true); return; } setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>하던 대화 이어가기</button>
-            {leaveAsk && draft && <div role="group" aria-label="쓰던 답 확인" data-personal-question-entry="true"><p className="studio-help" role="alert">쓰던 답은 보내지 않았어요. 이동하면 사라져요.</p>
-              <button type="button" className="studio-choice" data-personal-question-entry="true" disabled={state.checking || state.personalReflectionPending} onClick={() => { setLeaveAsk(false); setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>이동하기</button>
-              <button type="button" className="studio-text-button" onClick={() => setLeaveAsk(false)}>계속 쓰기</button></div>}
+            <button type="button" data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-text-button" disabled={state.checking || state.personalReflectionPending} onClick={() => guard(() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); })}>하던 대화 이어가기</button>
           </>}
           {allowActivation && !cardShown && <button data-testid="personal-reflection-entry" data-personal-question-entry="true" className={greeting ? "studio-primary" : "studio-choice"} disabled={state.checking || state.personalReflectionPending} onClick={() => { setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>나의 질문 <span aria-hidden="true">→</span></button>}
-          {greeting && state.memberApprovals?.entryVisible && <button data-testid="member-approval-entry" className="studio-choice" disabled={state.checking} onClick={() => { setApprovalsOpen(true); postToHost({ type: "memberApprovalRefresh" }); }}>내 검토가 필요한 요청 <span aria-hidden="true">→</span></button>}
+          {greeting && state.memberApprovals?.entryVisible && <button data-testid="member-approval-entry" className="studio-choice" disabled={state.checking} onClick={() => guard(() => { setApprovalsOpen(true); postToHost({ type: "memberApprovalRefresh" }); })}>내 검토가 필요한 요청 <span aria-hidden="true">→</span></button>}
           {allowActivation && <p className="studio-help">요즘의 나와 바꾸고 싶은 것을, 한 가지 질문부터 이야기해요.</p>}
         </div>}
         <div className="studio-process" aria-label="목표 정하기, 함께 만들기, 직접 검토하기">
@@ -203,7 +211,7 @@ export function StartPage() {
           <div><span>02</span><strong>{state.automationsEnabled ? "AI와 스킬 만들기" : "함께 만들기"}</strong><p>{state.automationsEnabled ? "필요한 것만 하나씩 물어봐요." : copy.stepTwo}</p></div>
           <div><span>03</span><strong>{state.automationsEnabled ? "확인하고 실행하기" : "직접 검토하기"}</strong><p>{state.automationsEnabled ? "내용을 확인한 뒤 직접 승인해요." : "결과를 확인하고 내 것으로."}</p></div>
         </div>
-        {state.account?.status === "signedIn" && <button type="button" className="studio-text-button" data-testid="open-instructor-mode" disabled={state.checking} onClick={() => postToHost({ type: "openInstructorMode" })}>강사 모드 열기</button>}
+        {state.account?.status === "signedIn" && <button type="button" className="studio-text-button" data-testid="open-instructor-mode" disabled={state.checking} onClick={() => guard(() => postToHost({ type: "openInstructorMode" }))}>강사 모드 열기</button>}
       </section>
       {/* REQ-STUDIO-CLASS-SHARED-COMPUTER — left, but the work folder is still open: only the same button again. */}
       {state.leaving ? <section className="studio-connect" aria-labelledby="connect-title" aria-busy={state.checking}>
@@ -219,8 +227,8 @@ export function StartPage() {
           <div className="studio-course"><span className="studio-verified">{activity}</span><h3>{state.profile.name}</h3><dl><div><dt>{copy.coachRowLabel}</dt><dd>{state.profile.coach}</dd></div>{state.profile.kind !== "trial" && state.profile.kind !== "personal" && <div><dt>회차</dt><dd>{state.profile.series}</dd></div>}{passLeft && <div><dt>남은 이용</dt><dd>{passLeft}</dd></div>}{ended ? <div><dt>{freeSeat ? "무료 사용" : "체험"}</dt><dd>{ended.row}</dd></div> : trialLeft && <div><dt>{state.candidate ? (freeSeat ? "무료 사용량" : "체험 한도") : (freeSeat ? "남은 무료 사용" : "남은 체험")}</dt><dd>{trialLeft}</dd></div>}<div><dt>작업 폴더</dt><dd>{state.profile.workspace}</dd></div></dl></div>
           {/* TUX-SP-13 — an ended trial has no "이어서 하기": peer choices only (SX-04). No pass is offered (2026-11-13). */}
           {ended ? (ended.reason === "exhausted" && !state.candidate) && <div className="studio-entry-options" role="group" aria-label={freeSeat ? "무료 사용 이후 고르기" : "체험 이후 고르기"}>
-            {ended.reason === "exhausted" && !state.candidate && <button className="studio-choice" disabled={state.checking} onClick={() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: "beginCourse" }); }}>{state.checking ? "활동 여는 중…" : "지난 대화 보기"} <span aria-hidden="true">→</span></button>}
-          </div> : ghChoice ? <GithubChoice github={gh!} checking={state.checking} primary={primary} /> : <button className={primary} disabled={state.checking || ghBusy} onClick={() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: state.automationsEnabled ? "openEmailAutomation" : "beginCourse" }); }}>{state.checking ? (gh?.working === "signin" ? "GitHub 로그인 기다리는 중…" : "활동 여는 중…") : state.automationsEnabled ? "메일 자동화 열기" : state.started ? copy.continueButton : state.candidate ? "이 활동 시작하기" : "이어서 하기"} <ChatIcon kind="external" size={16} /></button>}
+            {ended.reason === "exhausted" && !state.candidate && <button className="studio-choice" disabled={state.checking} onClick={() => guard(() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: "beginCourse" }); })}>{state.checking ? "활동 여는 중…" : "지난 대화 보기"} <span aria-hidden="true">→</span></button>}
+          </div> : ghChoice ? <GithubChoice github={gh!} checking={state.checking} primary={primary} /> : <button className={primary} disabled={state.checking || ghBusy} onClick={() => guard(() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: state.automationsEnabled ? "openEmailAutomation" : "beginCourse" }); })}>{state.checking ? (gh?.working === "signin" ? "GitHub 로그인 기다리는 중…" : "활동 여는 중…") : state.automationsEnabled ? "메일 자동화 열기" : state.started ? copy.continueButton : state.candidate ? "이 활동 시작하기" : "이어서 하기"} <ChatIcon kind="external" size={16} /></button>}
           {!ended && gh?.status === "signin" && !gh.working && <button className="studio-text-button" disabled={state.checking} onClick={() => postToHost({ type: "githubSignIn" })}>다른 컴퓨터에서 올린 홈페이지 불러오기 (GitHub 로그인)</button>}
           {!ended && gh?.status === "unavailable" && <p className="studio-help">GitHub에 올린 홈페이지를 확인하지 못했어요. 새로 시작해도 돼요.</p>}
           {/* #751 U2 — a quiet line under the one Primary (SX-02/04): the same list, from the same host read, as the work screen. */}

@@ -89,11 +89,11 @@ const mounted: Root[] = [];
 const fromHost = (data: object) => act(async () => {
   (globalThis.window as unknown as { dispatchEvent(e: object): boolean }).dispatchEvent({ type: "message", data, bubbles: false, cancelable: false, defaultPrevented: false, preventDefault() {}, stopPropagation() {} });
 });
-async function mount(config: ChatConfig, instructor = false, messages: ChatMessage[] = CONVO) {
+async function mount(config: ChatConfig, messages: ChatMessage[] = CONVO) {
   const host = mountPoint() as unknown as El;
   const root = createRoot(host as unknown as HTMLElement);
   mounted.push(root);
-  await act(async () => { root.render(<ChatPanel {...PROPS} config={config} instructor={instructor} messages={messages} />); });
+  await act(async () => { root.render(<ChatPanel {...PROPS} config={config} messages={messages} />); });
   const cards = () => host.findAll((e) => e.getAttribute("data-testid") === "page-card");
   const button = (label: string) => host.findAll((e) => e.localName === "button" && e.getAttribute("aria-label") === label)[0];
   return { host, cards, button, unmount: () => act(async () => root.unmount()) };
@@ -158,7 +158,7 @@ const WRITTEN: PageCardView = { turnId: "turn-w", anchorId: "tool-w", pages: [{ 
 for (const [name, config] of [["compact classroom", compactClassroom], ["classroom", classroom], ["personal", personal]] as const) {
   t(`${name}: a write-only turn shows 미리보기 and one press asks the host for that page's preview once`, async () => {
     posted().length = 0;
-    const v = await mount(config, false, WRITE_TURN);
+    const v = await mount(config, WRITE_TURN);
     eq(v.button("reports/page.html 미리보기"), undefined, "no button before the host sends the card");
     await fromHost({ type: "pageCardsState", cards: [WRITTEN] });
     const press = v.button("reports/page.html 미리보기");
@@ -176,15 +176,9 @@ for (const [name, config] of [["compact classroom", compactClassroom], ["classro
 }
 t("negative control: an answer that carries its own HTML has Run, not a second 미리보기 button", async () => {
   const html = "```html\n<!doctype html>\n<html><head><title>합성</title></head><body><p>합성 페이지</p></body></html>\n```";
-  const v = await mount(compactClassroom, false, [u("u1", "페이지 만들어줘"), a("m-html", `만들었어요.\n\n${html}`)]);
+  const v = await mount(compactClassroom, [u("u1", "페이지 만들어줘"), a("m-html", `만들었어요.\n\n${html}`)]);
   await fromHost({ type: "pageCardsState", cards: [{ turnId: "turn-h", anchorId: "m-html", pages: [{ path: "index.html", kind: "added" }] }] });
   eq(v.button("index.html 미리보기"), undefined, "no page-card 미리보기 on an HTML answer");
-  await v.unmount();
-});
-t("negative control: the instructor surface draws no card", async () => {
-  const v = await mount(classroom, true);
-  await fromHost({ type: "pageCardsState", cards: [CARD] });
-  eq(v.cards().length, 0, "instructor card");
   await v.unmount();
 });
 

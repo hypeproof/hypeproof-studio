@@ -263,15 +263,6 @@ export interface ChatConfig {
    * the webview, so the button and the host gate cannot drift apart.
    */
   sitePublish?: boolean;
-  // #1298 — true when the active token verified as an issuer via GET /admin/chalk/whoami.
-  // Drives rendering of InstructorChatPanel (header band + unrestricted model select).
-  isInstructor?: boolean;
-  // #1298 — versioned instructor system prompt text from GET /admin/chalk/instructor-brief.
-  // Injected as system prompt for instructor-mode chat turns. Absent = use no extra system prompt.
-  instructorBrief?: string;
-  // #1298 — human-readable connection label shown in the instructor band.
-  // "내 Claude 구독" | "내 Codex 구독" (local runtime) or "서버" (proxy/worker path).
-  instructorConnection?: string;
   // #4934 — the seat this band is in. Shown only in the instructor seat. Copy is proposed for chalk-po review.
   instructorSeatLabel?: string;
   // #4936 — the 학생 모드로 돌아가기 control on the instructor seat's band (the band is drawn only with this flag).
@@ -280,9 +271,6 @@ export interface ChatConfig {
   accountSignedIn?: boolean;
   // #4936 — the learner-mode header label; set only for a learner seat the instructor flow used here.
   learnerSeatLabel?: string;
-  // #1298 — model choices for the instructor band dropdown. Set from localModelSelection
-  // when instructor mode is active; profile is null so cannot use profile.model_selection.
-  instructorModelChoices?: Array<{ id: string; alias: string; label: string }>;
 }
 
 /**
@@ -843,7 +831,6 @@ export type WebviewMessage = (
   | { type: "reviewDecision"; projectId: string; week: number; revision: number; form: import("./reviewView").DirectorDecisionForm }
   | { type: "selectModel"; alias: string }
   // #1298 — instructor-only: free-form model id that bypasses the profile's choices list.
-  | { type: "selectModelDirect"; modelId: string }
   | { type: "selectEffort"; value: CourseEffort }
   | { type: "refreshEffort" }
   | { type: "sendMessage"; activityId?:string; text: string; history: ChatMessage[]; images?: string[]; /** #751 U3 — instructor prompts imported into the draft this message was sent from (bodiless). */ imports?: Array<{ object_id: string; revision: number; hash16: string }>;

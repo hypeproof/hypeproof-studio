@@ -88,7 +88,12 @@ test('an ended trial names expired and exhausted apart without a pass card; a fr
  const spent=await fail(f,new Error('API Error: Request rejected (429) · 개인 체험의 총 요청 한도에 도달했습니다.'),open,{proxyUrl});
  assert.equal(spent.trialEndCard,undefined); assert.deepEqual(spent.activityUnavailable,{cause:'exhausted',audience:'solo'});
  const cap=await fail(f,new Error('오늘 준비한 무료 사용량이 모두 소진되었습니다.'),open,{proxyUrl});
- assert.deepEqual(cap.activityUnavailable,{cause:'exhausted',audience:'solo'}); assert.equal(cap.retry,false); assert.equal(cap.trialEndCard,undefined);
+ assert.deepEqual(cap.activityUnavailable,{cause:'exhausted',audience:'solo',reopens:'midnight'}); assert.equal(cap.retry,false); assert.equal(cap.trialEndCard,undefined);
+ // #2442: "오늘" only while the seat's own reopening time is still ahead.
+ for(const [ahead,want] of [[3600e3,{reopens:'midnight'}],[-1000,{}]]){
+  const day=await fail(f,new Error('API Error: Request rejected (429) · 개인 체험의 총 요청 한도에 도달했습니다.'),{...open,trial:{refills_at:Date.now()+ahead}},{proxyUrl});
+  assert.deepEqual(day.activityUnavailable,{cause:'exhausted',audience:'solo',...want});
+ }
  // Negative control: the same sentence on a seat that is not the free allowance is not called a free cap.
  const notFree=await fail(f,new Error('오늘 준비한 무료 사용량이 모두 소진되었습니다.'),{activity_kind:'personal',profile_id:'other'},{proxyUrl});
  assert.equal(notFree.activityUnavailable.cause,'unknown');

@@ -11,16 +11,15 @@ import './questIntake.css';
 const NONE: QuestIntakeView = { phase: null };
 
 /** The host's view for the open task; asked again whenever the task changes. */
-export function useQuestIntake(scope: string, instructor: boolean): QuestIntakeView {
+export function useQuestIntake(scope: string): QuestIntakeView {
   const [view, setView] = useState<QuestIntakeView>(NONE);
   useEffect(() => {
-    if (instructor) return;
     setView(NONE);
     const off = onHostMessage(message => { if (message.type === 'questIntakeState') setView(message.view ?? NONE); });
     postToHost({ type: 'questIntakeRequest' });
     return off;
-  }, [scope, instructor]);
-  return instructor ? NONE : view;
+  }, [scope]);
+  return view;
 }
 
 export function QuestOfferCard({ view }: { view: QuestIntakeView }) {

@@ -61,6 +61,16 @@ public struct SharedConversationDrafts {
         }, save: save)
     }
 
+    /// A request the server never accepted cannot be cancelled there. Stopping returns
+    /// its words to the draft so that nothing local blocks retry or a new send.
+    public mutating func releaseLocal(save: (ConversationCache) throws -> Void) throws {
+        guard let request = cache.request, request.status == "local" else { return }
+        try commit({ next in
+            next.draft = next.draft.isEmpty ? request.text : next.draft + "\n" + request.text
+            next.request = nil; next.requestFailure = nil
+        }, save: save)
+    }
+
     public mutating func succeeded(_ request: SharedRequest, save: (ConversationCache) throws -> Void) throws {
         guard cache.request?.id == request.id, cache.request?.status != "failed", cache.requestFailure != nil else { return }
         try commit({ $0.requestFailure = nil }, save: save)
@@ -81,16 +91,26 @@ public struct SharedConversationDrafts {
 
 /// Transient context validation survives reads, but belongs to the current
 /// writing action, never to a later question or retry. It is not persisted.
+/// How an account deletion ended is kept in the same way: the reads that go on
+/// every few seconds must not wipe it before the person has read it.
 @MainActor public final class ConversationContextFeedback {
     public private(set) var error: String?
+    private var deletion = false
     public init() {}
 
     public func rejectEmptyShare() {
-        error = "공유하고 싶은 내용 한 가지만 적어도 괜찮아요."
+        error = "공유하고 싶은 내용 한 가지만 적어도 괜찮아요."; deletion = false
     }
-    public func clear() { error = nil }
+    public func deletionFailed(_ message: String) { error = message; deletion = true }
+    public func clear() { error = nil; deletion = false }
+    /// The person asked for a new check, so its result replaces the words about the deletion.
+    public func checkedByHand() { if deletion { clear() } }
     public func afterSynchronization(guestFailure: String?, requestFailure: String?) -> String? {
         error ?? guestFailure ?? requestFailure
+    }
+    /// A read that fails after a deletion must not replace the words about the deletion either.
+    public func afterFailedSynchronization(_ message: String) -> String {
+        deletion ? error ?? message : message
     }
 }
 
@@ -140,6 +160,10 @@ public struct SharedConversationDrafts {
     @discardableResult public func send(reflection: Bool = true) -> SharedRequest? {
         contextFeedback?.clear()
         return transition { try $0.send(reflection: reflection, save: save) } ? cache.request : nil
+    }
+
+    public func releaseLocalRequest() {
+        _ = transition { try $0.releaseLocal(save: save) }
     }
 
     /// Never manufactures a request. Reload after suspension so typing while a

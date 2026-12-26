@@ -10129,21 +10129,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         await this.postConfig();
         return;
       }
-      // #1298 — instructor-only: free-form model id. Saved immediately; the first
-      // turn that runs with this model validates it (server rejects unknown models,
-      // CLI errors on first turn). revertModelOnTurnError() restores prevChoice.
-      case "selectModelDirect": {
-        if (!this._instructorMode.isInstructor) return;
-        const modelId = msg.modelId.trim();
-        if (!modelId) { await this.postConfig(); return; }
-        await this._instructorMode.selectModel(
-          modelId,
-          () => this.context.workspaceState.get('hps.modelChoice'),
-          c => Promise.resolve(this.context.workspaceState.update('hps.modelChoice', c)),
-        );
-        await this.postConfig();
-        return;
-      }
       case "sendMessage":
         if (this.reflectionBinding()) { await this.sendPersonalReflection(msg); return; }
         // REQ-STUDIO-PROBLEM-REPORT level 3 — a frustrated message offers the report form; it sends nothing.
@@ -12627,7 +12612,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const requestId = (err as { requestId?: string }).requestId;
       if (requestId) this.lastRequestId = requestId;
       await this.post({ type: "streamError", streamId, error: freeOver === "daily_cap" ? FREE_DAILY_CAP_NOTICE : trialEndNotice(freeOver, true, freeRefillPending(statusProfile?.trial?.refills_at)),
-        activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience }, requestId, retry: false });
+        activityUnavailable: { cause: freeOver === "daily_cap" ? "exhausted" : freeOver, audience, ...(freeOver === "daily_cap" || freeRefillPending(statusProfile?.trial?.refills_at) ? { reopens: "midnight" as const } : {}) }, requestId, retry: false });
       return;
     }
     const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : activityFailure(evidence, audience);
@@ -12649,7 +12634,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // Free start (SPEC iteration 4 §2.4) — today's free budget is drained: a calm notice with
     // the 00:00 KST time, no retry button and no purchase opened. Files and conversation stay.
     if (isFreeSeat(current?.profile) && freeDailyCapReached(err)) {
-      void this.post({ type: "streamError", streamId, error: FREE_DAILY_CAP_NOTICE, activityUnavailable: {cause:"exhausted",audience}, retry: false });
+      void this.post({ type: "streamError", streamId, error: FREE_DAILY_CAP_NOTICE, activityUnavailable: {cause:"exhausted",audience,reopens:"midnight"}, retry: false });
       return;
     }
     const ending = trialEnding(err, !!current?.profile?.pass);
@@ -12657,7 +12642,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if (current?.signal?.aborted) return;
       // An invited seat that used its allowance also gets the keep-and-reopen card (no pass, price or purchase).
       const allowanceCard = allowanceEndCardView({ profile: current?.profile, err });
-      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience}, retry: false, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
+      void this.post({ type: "streamError", streamId, error: trialEndNotice(ending, isFreeSeat(current?.profile), isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at)), activityUnavailable: {cause: ending,audience,...(isFreeSeat(current?.profile) && freeRefillPending(current?.profile?.trial?.refills_at) ? { reopens: "midnight" as const } : {})}, retry: false, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // REQ-L12 — a spent pass is not a crash: say what happened (no pass is sold, so no way to buy is named).
@@ -13509,14 +13494,6 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         else this.onIssuerAutoRejected?.();
       }
     }
-    const instructorBrief = (isInstructor && issuerToken)
-      ? await this._instructorMode.fetchInstructorBrief(issuerToken, proxyUrl)
-      : undefined;
-    const instructorConnection = isInstructor
-      ? (local?.provider === "claude" ? "내 Claude 구독"
-        : local?.provider === "codex" ? "내 Codex 구독"
-        : "서버")
-      : undefined;
     // #4936 — the learner-mode header: local state only (the stored choice), never a Lab call.
     const learnerSeatLabel = learnerSeatLabelFor({ studentSeat: panelMode === "student", storedChoice: readSeatChoice(this.context.globalState, this.accountIdSource?.()) });
     await this.prepareTaskWorkspace?.(isInstructor);
@@ -13632,14 +13609,10 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // CGP-SHELL-R-027 — the deletion request row, only where the Service advertises it (default off).
         ...(!local && !isInstructor && dataDeletionOffered(profile) ? { dataDeletion: true as const } : {}),
         ...(this.sitePublisher().available() ? { sitePublish: true } : {}),
-        ...(isInstructor ? { isInstructor: true } : {}),
-        ...(instructorBrief ? { instructorBrief } : {}),
-        ...(instructorConnection ? { instructorConnection } : {}),
         // #4936 — the band comes from the seat decision: `isInstructor` is cleared before this config (C-5).
         ...(instructorSeat ? { instructorSeatLabel: SEAT_HEADER_INSTRUCTOR, instructorReturn: true as const } : {}),
         ...(learnerSeatLabel ? { learnerSeatLabel } : {}),
         accountSignedIn: openInstructorEntryVisible({ signedIn: this.accountSignedInSource?.() === true }),
-        ...(isInstructor && local ? { instructorModelChoices: localModelSelection(local).choices } : {}),
       },
     });
     // CGP-ART-R-007 — a config for another activity or task resets the webview's state; queued page
@@ -14113,7 +14086,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const binding = this.reflectionBinding();
       const view = msg.config.taskWorkspace;
       const here = !!binding && !!view && binding.workspace === view.scope && binding.task === view.activeTaskId;
-      msg = { ...msg, config: { ...msg.config, personalMaking: binding && this.reflectionAccounts && !msg.config.isInstructor
+      msg = { ...msg, config: { ...msg.config, personalMaking: binding && this.reflectionAccounts
         && view && binding.workspace === view.scope && binding.task === view.activeTaskId
         ? { scope: binding.workspace, taskId: binding.task } : undefined,
         // The host's own verdict, independent of the account: the view hides edit and attach whenever the host would refuse them.

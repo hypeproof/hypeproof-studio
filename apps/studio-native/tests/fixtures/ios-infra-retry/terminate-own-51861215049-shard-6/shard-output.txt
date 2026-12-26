@@ -1,0 +1,168 @@
+native verification: simulator boot
+native verification: simulator warm-up
+native verification: iPhone simulator journeys, shard 6
+Test Suite 'Selected tests' started at 2026-12-25 23:36:43.491.
+Test Suite 'HPStudioUITests.xctest' started at 2026-12-25 23:36:43.499.
+Test Suite 'PersonMemoryUITests' started at 2026-12-25 23:36:43.499.
+Test Case '-[HPStudioUITests.PersonMemoryUITests testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt]' started.
+Test Case '-[HPStudioUITests.PersonMemoryUITests testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt]' passed (56.605 seconds).
+Test Suite 'PersonMemoryUITests' passed at 2026-12-25 23:37:40.154.
+	 Executed 1 test, with 0 failures (0 unexpected) in 56.605 (56.655) seconds
+Test Suite 'ShardWarmUpUITests' started at 2026-12-25 23:37:40.155.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' started.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' passed (99.647 seconds).
+Test Suite 'ShardWarmUpUITests' passed at 2026-12-25 23:39:19.804.
+	 Executed 1 test, with 0 failures (0 unexpected) in 99.647 (99.648) seconds
+Test Suite 'StudioJourneyTests' started at 2026-12-25 23:39:19.806.
+Test Case '-[HPStudioUITests.StudioJourneyTests testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking]' passed (48.827 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testInlineQuestionCardInConversation]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testInlineQuestionCardInConversation]' passed (33.699 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice]' passed (72.617 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest]' passed (41.987 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testSendShowsAnimatedProgressUntilReplyWithoutRetry]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testSendShowsAnimatedProgressUntilReplyWithoutRetry]' passed (51.557 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch]' started.
+    t =     0.00s Start Test at 2026-12-25 23:43:28.501
+    t =     0.08s Set Up
+    t =     0.09s Open ai.hypeproof.studio.mobile
+    t =     0.09s     Launch ai.hypeproof.studio.mobile
+    t =     0.09s         Terminate ai.hypeproof.studio.mobile:22626
+2026-12-25 23:43:29.705 xcodebuild[11361:38046] [MT] IDELaunchParametersSnapshot: debugger version lookup failed for path '<nil>': noURL
+2026-12-25 23:43:29.705 xcodebuild[11361:38046] [MT] IDELaunchParametersSnapshot: no debugger version
+    t =     1.72s         Setting up automation session
+    t =     7.52s         Wait for ai.hypeproof.studio.mobile to idle
+    t =    10.42s Waiting 10.0s for "linkDesktop" Button to exist
+    t =    11.46s     Checking `Expect predicate `existsNoRetry == 1` for object "linkDesktop" Button`
+    t =    11.46s         Checking existence of `"linkDesktop" Button`
+    t =    12.94s Checking `Expect predicate `enabled == 1` for object "linkDesktop" Button`
+    t =    12.94s     Find the "linkDesktop" Button
+    t =    13.00s Find the "linkDesktop" Button
+    t =    13.04s Find the "linkDesktop" Button
+    t =    13.10s Find the Target Application 'ai.hypeproof.studio.mobile'
+    t =    13.15s Find the "linkDesktop" Button
+    t =    13.19s Find the "linkDesktop" Button
+    t =    13.24s Added attachment named 'linkDesktop-single-edge-tap'
+    t =    13.24s Tap "linkDesktop" Button[0.15, 0.15]
+    t =    13.24s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    13.25s     Find the "linkDesktop" Button
+    t =    13.29s     Check for interrupting elements affecting "linkDesktop" Button
+    t =    13.33s     Synthesize event
+    t =    13.33s         Find the "linkDesktop" Button
+    t =    13.38s         Find the "linkDesktop" Button
+    t =    13.44s         Find the "linkDesktop" Button
+    t =    13.86s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    13.91s Find the Target Application 'ai.hypeproof.studio.mobile'
+<unknown>:0: warning: -[HPStudioUITests.StudioJourneyTests testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch] : HPStudio sign-in timing: tap at uptime 1138801 ms; voice.stop 19 ms; audio.deactivate skipped; busy +20 ms, started +235 ms, callback +391 ms, signedIn +446 ms
+    t =    14.55s Find the Target Application 'ai.hypeproof.studio.mobile'
+    t =    14.66s Waiting 10.0s for "sharedVoice" Button to exist
+    t =    15.69s     Checking `Expect predicate `existsNoRetry == 1` for object "sharedVoice" Button`
+    t =    15.69s         Checking existence of `"sharedVoice" Button`
+    t =    16.78s Checking `Expect predicate `enabled == 1` for object "sharedVoice" Button`
+    t =    16.78s     Find the "sharedVoice" Button
+    t =    16.84s Tap "sharedVoice" Button
+    t =    16.85s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    16.85s     Find the "sharedVoice" Button
+    t =    16.91s     Check for interrupting elements affecting "sharedVoice" Button
+    t =    17.01s     Synthesize event
+    t =    17.33s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    17.34s Waiting 10.0s for "sharedResponseStop" Button to exist
+    t =    18.34s     Checking `Expect predicate `existsNoRetry == 1` for object "sharedResponseStop" Button`
+    t =    18.34s         Checking existence of `"sharedResponseStop" Button`
+    t =    19.46s Checking `Expect predicate `enabled == 1` for object "sharedResponseStop" Button`
+    t =    19.47s     Find the "sharedResponseStop" Button
+    t =    19.54s Find the "sharedResponseStop" Button
+    t =    19.63s Find the "sharedResponseStop" Button
+    t =    19.69s Checking existence of `"nativeJourneyTrace" Any`
+    t =    19.70s Find the "nativeJourneyTrace" Any
+    t =    19.73s Find the "nativeJourneyTrace" Other
+    t =    20.80s Checking `Expect predicate `BLOCKPREDICATE(0x107f5e670)` for object "nativeJourneyTrace" Other`
+    t =    20.80s     Find the "nativeJourneyTrace" Other
+    t =    20.83s Tap "sharedResponseStop" Button
+    t =    20.83s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    20.83s     Find the "sharedResponseStop" Button
+    t =    20.91s     Check for interrupting elements affecting "sharedResponseStop" Button
+    t =    20.98s     Synthesize event
+    t =    21.30s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    21.30s Waiting 10.0s for "답변 받기를 중지했어요. 보낸 이야기는 남아 있어요." StaticText to exist
+    t =    22.37s     Checking `Expect predicate `existsNoRetry == 1` for object "답변 받기를 중지했어요. 보낸 이야기는 남아 있어요." StaticText`
+    t =    22.38s         Checking existence of `"답변 받기를 중지했어요. 보낸 이야기는 남아 있어요." StaticText`
+    t =    22.58s Checking existence of `"sharedVoiceStop" Button`
+    t =    22.63s Checking existence of `"sharedReply" StaticText`
+    t =    22.74s Checking existence of `"sharedResponseStop" Button`
+    t =    22.81s Find the "nativeJourneyTrace" Any
+    t =    23.07s Find the "nativeJourneyTrace" Any
+    t =    23.19s Checking existence of `"내 메시지. I want to understand my next step" StaticText`
+    t =    23.24s Checking existence of `"sharedInput" TextField`
+    t =    23.30s Tap "sharedInput" TextField
+    t =    23.30s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    23.30s     Find the "sharedInput" TextField
+    t =    23.36s     Check for interrupting elements affecting "sharedInput" TextField
+    t =    23.41s     Synthesize event
+    t =    23.72s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    24.67s Checking existence of `"sharedInput" TextField`
+    t =    24.87s Type 'Keep my separate d...' into "sharedInput" TextField
+    t =    24.87s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    25.06s     Find the "sharedInput" TextField
+    t =    25.27s     Check for interrupting elements affecting "sharedInput" TextField
+    t =    25.53s     Synthesize event
+    t =    26.16s     Wait for ai.hypeproof.studio.mobile to idle
+    t =    26.17s Checking existence of `"sharedInput" TextField`
+    t =    27.31s Checking `Expect predicate `value == "Keep my separate draft"` for object "sharedInput" TextField`
+    t =    27.31s     Find the "sharedInput" TextField
+    t =    27.44s Find the "sharedInput" TextField
+    t =    27.54s Requesting snapshot of accessibility hierarchy for app with pid 24200
+    t =    27.73s Find: Descendants matching type TextField
+    t =    27.74s Find: Elements matching predicate '"sharedInput" IN identifiers'
+    t =    27.93s Requesting snapshot of accessibility hierarchy for app with pid 24200
+    t =    28.10s Find: Descendants matching type TextField
+    t =    28.10s Find: Elements matching predicate '"sharedInput" IN identifiers'
+    t =    28.11s Requesting snapshot of accessibility hierarchy for app with pid 24200
+    t =    28.25s Find: Descendants matching type TextField
+    t =    28.25s Requesting snapshot of accessibility hierarchy for app with pid 24200
+    t =    28.57s Added attachment named 'stop-voice-draft-before-termination'
+    t =    28.57s Terminate ai.hypeproof.studio.mobile:24200
+<unknown>:0: error: -[HPStudioUITests.StudioJourneyTests testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch] : Failed to terminate ai.hypeproof.studio.mobile:24200: Failed to terminate ai.hypeproof.studio.mobile:0
+    t =   113.63s Tear Down
+Test Case '-[HPStudioUITests.StudioJourneyTests testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch]' failed (154.579 seconds).
+Test Suite 'StudioJourneyTests' failed at 2026-12-25 23:46:03.087.
+	 Executed 6 tests, with 1 failure (0 unexpected) in 403.266 (403.281) seconds
+Test Suite 'StudioReviewAccountSignInTests' started at 2026-12-25 23:46:03.092.
+Test Suite 'StudioReviewAccountSignInTests' passed at 2026-12-25 23:46:03.094.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.002) seconds
+Test Suite 'StudioShellTests' started at 2026-12-25 23:46:03.094.
+Test Case '-[HPStudioUITests.StudioShellTests testNativeCaptureConfirmAndRelaunch]' started.
+Test Case '-[HPStudioUITests.StudioShellTests testNativeCaptureConfirmAndRelaunch]' passed (211.683 seconds).
+Test Suite 'StudioShellTests' passed at 2026-12-25 23:49:34.786.
+	 Executed 1 test, with 0 failures (0 unexpected) in 211.683 (211.692) seconds
+Test Suite 'StudioSignInBoundaryTests' started at 2026-12-25 23:49:34.793.
+Test Suite 'StudioSignInBoundaryTests' passed at 2026-12-25 23:49:34.793.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'StudioTendenciesTests' started at 2026-12-25 23:49:34.794.
+Test Suite 'StudioTendenciesTests' passed at 2026-12-25 23:49:34.794.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+Test Suite 'TeamEntryUITests' started at 2026-12-25 23:49:34.795.
+Test Case '-[HPStudioUITests.TeamEntryUITests testExperienceConsentUsesExplicitSettingsAndDecliningKeepsQuestionEntry]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testExperienceConsentUsesExplicitSettingsAndDecliningKeepsQuestionEntry]' passed (45.664 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalGitHubReadOnlyAndUnsavedExitGuard]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalGitHubReadOnlyAndUnsavedExitGuard]' passed (70.616 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeCancelResolveRefreshAndReopen]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeCancelResolveRefreshAndReopen]' passed (50.716 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedReadOnlyHistoryPreservesCommentDraft]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedReadOnlyHistoryPreservesCommentDraft]' passed (34.574 seconds).
+Test Suite 'TeamEntryUITests' passed at 2026-12-25 23:52:56.370.
+	 Executed 4 tests, with 0 failures (0 unexpected) in 201.571 (201.576) seconds
+Test Suite 'HPStudioUITests.xctest' failed at 2026-12-25 23:52:56.371.
+	 Executed 13 tests, with 1 failure (0 unexpected) in 972.772 (972.872) seconds
+Test Suite 'Selected tests' failed at 2026-12-25 23:52:56.371.
+	 Executed 13 tests, with 1 failure (0 unexpected) in 972.772 (972.880) seconds
+Failing tests:
+	StudioJourneyTests.testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch()
+** TEST EXECUTE FAILED **
+simulator cleanup: shutdown 52635531-0E4E-46DE-89EB-E31402D8E290 started (limit 30s)
+simulator cleanup: shutdown completed exit=0
+simulator cleanup: delete 52635531-0E4E-46DE-89EB-E31402D8E290 started (limit 30s)
+simulator cleanup: delete completed exit=0
+simulator cleanup: helper exit=0; preserving original exit=65

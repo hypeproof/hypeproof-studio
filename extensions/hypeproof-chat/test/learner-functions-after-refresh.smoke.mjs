@@ -20,7 +20,7 @@ const until = async (what, done) => { for (let i = 0; i < 200; i++) { if (done()
 async function seat(kind, { profile = {}, token = 'made-up-token', issuer, account = { kind: 'signedOut' }, choice } = {}) {
   const f = await createTaskHarness(fs.mkdtempSync(path.join(top, 'seat-')), undefined, { configureVscode: v => {
     // Every function of this list is switched on, so a closed one is closed by the seat and by nothing else.
-    v.workspace.getConfiguration = () => ({ get: (key, fallback) => ({ artifactHistoryEnabled: true, activityTrashEnabled: true, proxyUrl: URL_ })[key] ?? fallback });
+    v.workspace.getConfiguration = () => ({ get: (key, fallback) => ({ artifactHistoryEnabled: true, activityTrashEnabled: true, workTakeawayEnabled: true, proxyUrl: URL_ })[key] ?? fallback });
   } });
   const secrets = new Map([[TOKEN, token], [ISSUER, issuer]].filter(([, v]) => v));
   const h = f.h; f.activity.kind = kind;
@@ -45,7 +45,8 @@ async function seat(kind, { profile = {}, token = 'made-up-token', issuer, accou
     await h.voiceTranscribe({ type: 'voiceTranscribe', requestId: 'r1', mime: 'audio/webm', seconds: 1, audio: '' }, { postMessage: async m => { answers.push(m); } });
     if (kept) secrets.set(TOKEN, kept);
     if (answers[0].kind === 'auth') on.push('dictation'); else assert.equal(answers[0].kind, 'class_off');
-    // Memory between conversations is a change of its own and stays as it is.
+    // Taking the own work along and memory between conversations are changes of their own and stay closed for every seat.
+    assert.equal(await h.takeMyWork(), false, 'taking the own work along'); assert.equal(h.isInstructor, null, 'the refresh leaves no answer they could take for a no');
     assert.equal(h.activityMemoryBinding, undefined); assert.equal(h.memoryStateView, undefined); assert.equal(h.taskMemoryView(), undefined); assert.equal(h.activityMemoryOverviewTasks, null);
     return on;
   };
@@ -69,10 +70,10 @@ await t('an adult class: no private question and no checkpoint, whichever side n
 await t('a child in a personal activity: no private question, no checkpoint', async () => {
   const s = await seat('personal', { profile: { minor_cohort: true } }); await s.refresh(); assert.deepEqual(await s.open(), ['changed files', 'trash', 'dictation']);
 });
-await t("an instructor's seat: closed, and today's instructor view", async () => {
+await t("an instructor's seat: closed, and its view is the notice of the Chalk tab", async () => {
   whoami = async () => new Response('{}', { status: 200 });
   const s = await seat('personal', { issuer: 'made-up-issuer', account: known, choice: 'instructor' }), d = await s.refresh();
-  assert.deepEqual([d.panelMode, d.isInstructor, d.instructorSeat], ['instructor', false, true]); assert.equal(s.h.isInstructor, null); assert.equal(s.h.learnerSurfaceClosed(), true);
+  assert.deepEqual([d.panelMode, d.instructorSeat, d.chalkInstructorTab.chalkInstructorTab], ['instructor', true, true]); assert.equal(d.isInstructor, false); assert.equal(s.h.isInstructor, null); assert.equal(s.h.learnerSurfaceClosed(), true);
   assert.deepEqual(await s.open(), []);
 });
 await t('a slow answer: closed while it waits, also for a seat that was a learner before', async () => {

@@ -55,6 +55,7 @@ struct SharedConversationView: View {
 #if DEBUG
         case finishPlayback, advanceHistory, holdHistory, releaseHistory, releaseResponse, finishSecondSpeech
         case synthesisEOF, staleFinal, emptyCandidate, backchannelCandidate, priorRequestCallbacks, recognitionError, dictationResult
+        case voiceV1Connect, voiceV1Question, voiceV1Chunk, voiceV1Correction, voiceV1RejectNext
 #endif
     }
     @StateObject private var model: SharedConversationScreenModel
@@ -366,7 +367,7 @@ struct SharedConversationView: View {
                         settingsButton("팀 요청·논의") { leaveSettings(for: .teamRequests) }.disabled(model.loggingOut).accessibilityIdentifier("teamRequestEntry")
                         settingsButton("Studio가 기억하는 나") { leaveSettings(for: .memory) }.disabled(model.loggingOut).accessibilityIdentifier("personMemoryEntry")
                         settingsButton("Studio가 배운 나의 대화 방식") { leaveSettings(for: .tendencies) }.disabled(model.loggingOut).accessibilityIdentifier("tendenciesSettings")
-                        settingsButton("새로 고침") { showSettings = false; model.refresh() }
+                        settingsButton("새로 고침") { showSettings = false; model.checkAgain() }
                         settingsButton("이 기기의 연동 기록 내보내기") { leaveSettings(for: .exportCache) }
                         settingsButton("이 기기의 사본 삭제") { leaveSettings(for: .clearCache) }
                         settingsButton("계정 삭제") { leaveSettings(for: .deleteAccount) }
@@ -393,6 +394,13 @@ struct SharedConversationView: View {
                     settingsButton("Deliver empty candidate") { leaveSettings(for: .emptyCandidate) }.accessibilityIdentifier("nativeEmptyCandidate")
                     settingsButton("Deliver backchannel candidate") { leaveSettings(for: .backchannelCandidate) }.accessibilityIdentifier("nativeBackchannelCandidate")
                     settingsButton("Deliver recognition error") { leaveSettings(for: .recognitionError) }.accessibilityIdentifier("nativeRecognitionError")
+                }
+                if NativeJourneyFixture.voiceV1 {
+                    settingsButton("Connect microphone") { leaveSettings(for: .voiceV1Connect) }.accessibilityIdentifier("nativeVoiceV1Connect")
+                    settingsButton("Deliver question") { leaveSettings(for: .voiceV1Question) }.accessibilityIdentifier("nativeVoiceV1Question")
+                    settingsButton("Play next sentence") { leaveSettings(for: .voiceV1Chunk) }.accessibilityIdentifier("nativeVoiceV1Chunk")
+                    settingsButton("Deliver correction") { leaveSettings(for: .voiceV1Correction) }.accessibilityIdentifier("nativeVoiceV1Correction")
+                    settingsButton("Refuse next send") { leaveSettings(for: .voiceV1RejectNext) }.accessibilityIdentifier("nativeVoiceV1RejectNext")
                 }
                 if NativeJourneyFixture.staleFinalEvents {
                     settingsButton("Deliver stale final") { leaveSettings(for: .staleFinal) }.accessibilityIdentifier("nativeStaleFinal")
@@ -446,7 +454,8 @@ struct SharedConversationView: View {
         case .push, .experience, .tendencies, .approvals, .context, .exportCache, .clearCache, .deleteAccount, .notebook, .privacy, .feedback, .teamRequests, .login, .memory: voice.stop(); focused = false
 #if DEBUG
         case .finishPlayback, .advanceHistory, .holdHistory, .releaseHistory, .releaseResponse, .finishSecondSpeech,
-             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError, .dictationResult: break
+             .synthesisEOF, .staleFinal, .emptyCandidate, .backchannelCandidate, .priorRequestCallbacks, .recognitionError, .dictationResult,
+             .voiceV1Connect, .voiceV1Question, .voiceV1Chunk, .voiceV1Correction, .voiceV1RejectNext: break
 #endif
         }
         settingsDestination = destination; showSettings = false
@@ -518,6 +527,11 @@ struct SharedConversationView: View {
         case .priorRequestCallbacks: voice.deliverFixturePriorRequestCallbacks()
         case .recognitionError: voice.deliverFixtureRecognitionError()
         case .dictationResult: voice.deliverFixtureDictationResult()
+        case .voiceV1Connect: voice.deliverVoiceV1("connect")
+        case .voiceV1Question: voice.deliverVoiceV1("question")
+        case .voiceV1Chunk: voice.deliverVoiceV1("chunk")
+        case .voiceV1Correction: voice.deliverVoiceV1("correction")
+        case .voiceV1RejectNext: NativeJourneyFixture.rejectNextVoiceSubmit()
         case .advanceHistory: NativeJourneyFixture.advanceHistory()
         case .holdHistory:
             NativeJourneyFixture.holdNextHistory()
@@ -880,10 +894,17 @@ struct SharedConversationView: View {
 #if DEBUG
                     .onChange(of: focused) { _, now in NativeJourneyFixture.focusChanged(now) }
 #endif
+                if let notice = SharedRequest.lengthNotice(for: model.draftText) {
+                    Text(notice).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4).accessibilityIdentifier("draftLengthNotice")
+                }
                 HStack(spacing: 4) {
                     if voice.isActive {
                         Label(voice.activityLabel, systemImage: voice.isCapturing ? "waveform" : "speaker.wave.2").font(.callout)
                         Spacer()
+                        if voice.turn.mode == .conversation {
+                            Button("음소거") { voice.mute() }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("음성 음소거").accessibilityIdentifier("sharedVoiceMute")
+                        }
                         Button("멈춤") { voice.stop() }.frame(minWidth: 44, minHeight: 44).accessibilityLabel("음성 멈춤").accessibilityIdentifier("sharedVoiceStop")
                     } else {
                         Button { beginVoice(.dictation) } label: {
@@ -934,7 +955,28 @@ struct SharedConversationView: View {
                     }.buttonStyle(.plain).accessibilityIdentifier("conversationPrivacy")
                 }
             }
+            if let phase = voice.sessionLabel {
+                Text(phase).font(.caption.weight(.semibold)).accessibilityIdentifier("sharedVoicePhase")
+            }
+            if !voice.pendingConfirmation.isEmpty {
+                // The speaker of this question is unknown: nothing is sent until the person confirms it.
+                HStack {
+                    Text(voice.pendingConfirmation).font(.callout).accessibilityIdentifier("sharedVoiceConfirmationText")
+                    Spacer()
+                    Button("확인") { voice.confirmPendingSpeech() }.buttonStyle(.bordered).frame(minHeight: 44)
+                        .accessibilityLabel("내가 한 말 확인하고 보내기").accessibilityIdentifier("sharedVoiceConfirm")
+                }
+            }
             if !voice.status.isEmpty { Text(voice.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("sharedVoiceStatus") }
+#if DEBUG
+            if NativeJourneyFixture.enabled {
+                // The text VoiceController is reading now; empty when nothing is read.
+                journeyDiagnostic("sharedReadingText", label: "Reading text", value: voice.readingText)
+            }
+            if NativeJourneyFixture.voiceV1 {
+                journeyDiagnostic("nativeVoiceV1State", label: "Voice V1 state", value: voice.fixtureV1Diagnostics)
+            }
+#endif
             if reviewRecording { Text("원음은 최대 30초만 메모리에 담아요. 파일이나 서버에 저장하지 않으며 화면을 나가거나 다음 녹음을 시작하면 지워요.").font(.caption2).foregroundStyle(.secondary) }
             if voice.canReplayOwnVoice {
                 HStack {
@@ -990,7 +1032,7 @@ struct SharedConversationView: View {
         // disables it. Removing it moved every row above it by its height each poll, so a
         // tap meant for "다시 보내기" could land on "답변 중지" (#4432, run 45011755448).
         if model.signedIn && model.error != nil && !model.showsSyncProgress && !model.loggingOut {
-            Button { voice.stop(); model.refresh() } label: {
+            Button { voice.stop(); model.checkAgain() } label: {
                 Label("대화 다시 확인", systemImage: "arrow.clockwise").frame(minHeight: 44)
             }
             .buttonStyle(.bordered).disabled(model.busy || model.syncing)
@@ -1096,10 +1138,12 @@ struct SharedConversationView: View {
         }, transcript: { text in
             guard model.selected == selection, model.signedIn == signedIn else { return }
             model.editDraft(text)
-        }, final: { _, mode in
+        }, final: { text, mode in
             guard model.selected == selection, model.signedIn == signedIn else { return false }
             if mode == .dictation { return true }
             model.experience.controller?.record(.voiceFinal)
+            // The session's request carries the confirmed name correction and what was actually heard.
+            if model.draftText != text { model.editDraft(text) }
             guard model.canSend else { return false }
             guard aiConsentGranted else { showAIConsent = true; return false }
             model.send(); voiceRequestID = model.cache.request?.id; return model.cache.request?.outstanding == true

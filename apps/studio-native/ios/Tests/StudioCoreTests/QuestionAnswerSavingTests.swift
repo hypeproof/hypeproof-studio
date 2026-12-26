@@ -14,7 +14,9 @@ private final class Device: @unchecked Sendable {
     func remove() throws { if removeFails { throw CocoaError(.fileWriteNoPermission) }; data = nil; removed += 1 }
 }
 
-private final class Server: @unchecked Sendable {
+/// On the main actor, like the tests that read it. Off it, `send` stored `waiting` on another thread while
+/// test_tc_0575 polled it, and that data race crashed the test process about once in 200 runs.
+@MainActor private final class Server {
     enum Mode { case ok, refuse, offline, conflict }
     var mode = Mode.ok
     var sent: [[String: String]] = [], actions: [String] = []
@@ -22,7 +24,12 @@ private final class Server: @unchecked Sendable {
     var hold = false
     func send(_ key: String, _ action: String, _ body: [String: String]) async throws {
         sent.append(body); actions.append(action)
-        if hold { await withCheckedContinuation { waiting = $0 } }
+        if hold {
+            await withCheckedContinuation {
+                XCTAssertTrue(Thread.isMainThread, "the stand-in must run on the main thread")
+                waiting = $0
+            }
+        }
         switch mode { case .ok: return; case .refuse: throw SyncFailure.invalidResponse; case .offline: throw URLError(.notConnectedToInternet); case .conflict: throw SyncFailure.http(409, "already_answered") }
     }
     func release() { waiting?.resume(); waiting = nil }

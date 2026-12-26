@@ -75,7 +75,7 @@
   "HPStudioUITests/TeamEntryUITests/testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent": 52.2,
   "HPStudioUITests/TeamEntryUITests/testFeedbackDraftIsolationCancelAndReceiptSurviveReopen": 114.3,
   "HPStudioUITests/TeamEntryUITests/testGitHubObservationsPreserveDraftAndSeparateStaleFailure": 46.6,
-  "HPStudioUITests/TeamEntryUITests/testHiddenRequestEvidenceAndExplicitReporterReopen": 53.2,
+  "HPStudioUITests/TeamEntryUITests/testHiddenRequestEvidenceAndExplicitReporterReopen": 60.551,
   "HPStudioUITests/TeamEntryUITests/testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue": 120.3,
   "HPStudioUITests/TeamEntryUITests/testIntakeFailedSummarySaveKeepsExportAndBlocksPublication": 63.8,
   "HPStudioUITests/TeamEntryUITests/testInternalCommentSaveFailureKeepsExportAndGuardsLeaving": 47.1,
@@ -113,7 +113,10 @@
   "HPStudioUITests/StudioJourneyTests/testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne": 25.894,
   "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery": 90.0,
   "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending": 150.0,
+  "HPStudioUITests/StudioJourneyTests/testWordsAfterAnUnconfirmedAccountDeletionStayUntilThePersonChecksAgain": 45.8,
+  "HPStudioUITests/StudioJourneyTests/testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened": 35.65,
   "HPStudioUITests/StudioJourneyTests/testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync": 34.272,
-  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest": 37.897
+  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest": 37.897,
+  "HPStudioUITests/StudioJourneyTests/testVoiceV1SessionLifecycleAndCorrection": 115.88
  }
 }

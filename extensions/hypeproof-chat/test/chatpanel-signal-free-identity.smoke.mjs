@@ -19,7 +19,8 @@ process.env.TZ = "UTC";
 // (:R…:) shift; with ids normalized the render is byte-identical to origin/main (the same check as orchestrator-panel's).
 // Re-recorded for REQ-STUDIO-CLASS-CHAT-VISIBLE: useId values shift again; with ids normalized the render is byte-identical.
 // Re-recorded for SX-03 (#5216): the lesson header lost the button 나의 변화 기록, the only change against main 4d46a2092.
-const EXPECTED = "be1f6b75616886d956ae22c8bf7294cdcee9ea2d575f735225b802951ed1f57b";
+// Re-recorded for the removed instructor view (#5155): useId values shift; with ids normalized the render is byte-identical.
+const EXPECTED = "572c21f7b7d24dfba0cbb5225e770e8f7526fec3e946570f1f8df03211942a44";
 
 const sha = (s) => createHash("sha256").update(String(s)).digest("hex");
 const webviewDir = new URL("../webview-ui/", import.meta.url);

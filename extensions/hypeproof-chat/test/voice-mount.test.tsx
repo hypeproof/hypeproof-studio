@@ -138,11 +138,6 @@ for (const [seat, cfgOf] of SEATS) {
   });
 }
 
-t("an instructor panel never draws voice, even with the addon passed", () => {
-  const html = renderToStaticMarkup(createElement(Wired, { voice: VOICE, inner: (addon) => panel(config(VOICE), { composerAddon: addon, instructor: true }) }));
-  ok(!html.includes("hps-voice-mic") && !html.includes("data-addon"), "no composer addon for an instructor");
-});
-
 // #3686 adds an automatic-turn adapter. The behavioral insert-only control below
 // remains the standalone dictation contract; device isolation lives in pre-voice-text-flow.
 t("the composer takes a transcript at the caret, replaces a selection, never sends (real ChatPanel)", async () => {
