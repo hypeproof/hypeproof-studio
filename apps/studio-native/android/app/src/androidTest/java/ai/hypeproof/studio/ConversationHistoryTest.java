@@ -447,7 +447,10 @@ public class ConversationHistoryTest {
     // TC-0110
     @Test public void copyPutsShortReplyOnClipboard()throws Exception{
         launchWithLastReply("hello");
+        AtomicBoolean copy=watchCopyInPopup("hello");
         onView(withText("hello")).perform(longPressVisibleTop());
+        // Smart selection is asynchronous; let its popup finish before teardown closes the Activity.
+        awaitCopyInPopup(copy);
         copySelection("hello",-1,-1);
         assertEquals("hello",lastClipboardText());
     }
@@ -455,14 +458,20 @@ public class ConversationHistoryTest {
     // TC-0111
     @Test public void copyPutsWholeLongReplyOnClipboard()throws Exception{
         String text=tallReply();launchWithLastReply(text);scrollReplyTopToViewport(text);
+        AtomicBoolean copy=watchCopyInPopup(text);
         onView(withText(text)).perform(longPressVisibleTop());
+        // Smart selection is asynchronous; let its popup finish before teardown closes the Activity.
+        awaitCopyInPopup(copy);
         copySelection(text,-1,-1);
         String copied=lastClipboardText();assertEquals(text,copied);assertTrue(copied.endsWith("line 60"));
     }
     // TC-0125
     @Test public void journeyLongPressSelectsReplyAndCopiesIt()throws Exception{
         launchWithLastReply("안녕하세요 학생");
+        AtomicBoolean copy=watchCopyInPopup("안녕하세요 학생");
         onView(withText("안녕하세요 학생")).perform(longPressVisibleTop());
+        // Smart selection is asynchronous; let its popup finish before teardown closes the Activity.
+        awaitCopyInPopup(copy);
         int[] range=selectionOf("안녕하세요 학생");assertTrue(range[0]>=0&&range[0]<range[1]);
         copySelection("안녕하세요 학생",range[0],range[1]);
         String copied=lastClipboardText();assertEquals("안녕하세요 학생".substring(range[0],range[1]),copied);
