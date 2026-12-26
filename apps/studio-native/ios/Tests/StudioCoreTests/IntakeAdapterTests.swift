@@ -2,10 +2,16 @@ import XCTest
 import Security
 @testable import StudioCore
 
+private final class IntakeProtocolStubLock:@unchecked Sendable {
+    private let l=NSLock()
+    func lock(){l.lock()}
+    func unlock(){l.unlock()}
+}
 private final class IntakeProtocol:URLProtocol,@unchecked Sendable {
-    static let lock=NSLock()
-    static var handler:((IntakeProtocol)->Void)?
-    static var started=0,stopped=0
+    /// IntakeProtocolStubLock guards handler, started and stopped; the URLSession thread writes them, the test thread reads them.
+    static let lock=IntakeProtocolStubLock()
+    private static var handler:((IntakeProtocol)->Void)?
+    private static var started=0,stopped=0
     override class func canInit(with request:URLRequest)->Bool{true}
     override class func canonicalRequest(for request:URLRequest)->URLRequest{request}
     override func startLoading(){Self.lock.lock();Self.started+=1;let handler=Self.handler;Self.lock.unlock();handler?(self)}
@@ -37,11 +43,13 @@ final class IntakeAdapterTests:XCTestCase {
         }
         do{_ = try await t.send(url,headers:headers,body:Data());XCTFail()}catch{XCTAssertEqual(error as? IntakeFailure,.invalidResponse)}
         XCTAssertEqual(IntakeProtocol.counts().started,1)
+        // The refused request's stopLoading may arrive late; let it land before the counters are reset.
+        for _ in 0..<1000 where IntakeProtocol.counts().stopped==0{try await Task.sleep(nanoseconds:1_000_000)}
         IntakeProtocol.setup{_ in /* Deliberately waits until cancellation. */}
         let task=Task{try await t.send(url,headers:headers,body:Data())}
         while IntakeProtocol.counts().started==0{await Task.yield()};XCTAssertEqual(IntakeProtocol.counts().started,1);task.cancel()
         do{_ = try await task.value;XCTFail()}catch{XCTAssertTrue(error is CancellationError)}
-        for _ in 0..<1000 where IntakeProtocol.counts().stopped==0{await Task.yield()}
+        for _ in 0..<1000 where IntakeProtocol.counts().stopped==0{try await Task.sleep(nanoseconds:1_000_000)}
         XCTAssertEqual(IntakeProtocol.counts().stopped,1)
         let cancelled=Task{try await t.send(url,headers:headers,body:Data())};cancelled.cancel()
         do{_ = try await cancelled.value;XCTFail()}catch{XCTAssertTrue(error is CancellationError)}
