@@ -93,13 +93,13 @@ t("an orphan editOf (its v1 failed and was never saved) reads as a single versio
   assert.ok(validEditTarget(orphan, "u8"));
 });
 
-const idle = { streaming: false, sendPending: false, parked: false, instructor: false, locked: false };
+const idle = { streaming: false, sendPending: false, parked: false, locked: false };
 t("수정 is offered on the latest user line only, when idle (positive control)", () => {
   assert.equal(editableUserId(legacy, idle), "u2");
   assert.equal(editableUserId(edited, idle), "u2b");
 });
-t("수정 is withheld while streaming, pending, queued/parked, instructor, locked, or with no prompt (negative controls)", () => {
-  for (const key of ["streaming", "sendPending", "parked", "instructor", "locked"]) assert.equal(editableUserId(legacy, { ...idle, [key]: true }), null, key);
+t("수정 is withheld while streaming, pending, queued/parked, locked, or with no prompt (negative controls)", () => {
+  for (const key of ["streaming", "sendPending", "parked", "locked"]) assert.equal(editableUserId(legacy, { ...idle, [key]: true }), null, key);
   assert.equal(editableUserId([a("a0", "안녕")], idle), null, "no user line");
   assert.equal(editableUserId([u("u0", "   ")], idle), null, "blank prompt");
 });

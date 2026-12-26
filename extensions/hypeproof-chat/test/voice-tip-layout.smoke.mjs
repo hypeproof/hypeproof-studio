@@ -1,6 +1,6 @@
 // CGP-VOICE-R-029 (REQ-CGPV-42 / DES-CGPV-42) — the voice tip on the real App in headless Chromium, the host's
-// answers played by the test: asked only at the start of a task where voice can start (never mid-task, never for an
-// instructor, never where voice is not served); drawn in the flow right under the 음성 대화 button with its pointer
+// answers played by the test: asked only at the start of a task where voice can start (never mid-task, never
+// where voice is not served); drawn in the flow right under the 음성 대화 button with its pointer
 // on the button; at most two lines at 320px in base and xlarge text; a 44px close; no focus taken; no animation;
 // forced colours; any hide after it was drawn tells the host it is closed for good.
 //   FOCUS_REQUIRE_BROWSER=1 node --experimental-strip-types test/voice-tip-layout.smoke.mjs
@@ -17,7 +17,7 @@ const page=(theme)=>{const vars=Object.entries(theme).filter(([k,v])=>!['kind','
  Object.defineProperty(window,'speechSynthesis',{configurable:true,value:{getVoices:()=>[],speak(){},cancel(){},addEventListener(){},removeEventListener(){}}});
  window.acquireVsCodeApi=()=>({postMessage:m=>messages.push(m),getState(){return undefined},setState(){}});${js.replaceAll('</script','<\\/script')}</script></body></html>`;};
 const VOICE={dictation:true,read_aloud:true,policy_version:'hps-voice-policy/1'};
-const configFor=({voice=VOICE,textSize='base',instructor=false}={})=>({hasToken:true,isInstructor:instructor,coach:{name:'코치',configured:true},activity:{id:'a1',name:'작업',kind:'personal',workspace:'/synthetic',verified:true},taskWorkspace:{scope:'s',revision:1,tasks:[],sourceSelection:null},profile:{profile_id:'synthetic',activity_kind:'personal',lesson:null,voice,welcome:{greeting_md:''},ux:{coach:{naming_mode:'fixed',fallback_name:'코치'},suggestions:{initial:[],follow_up:[]},hints:{short_input:{enabled:false},roll_input_button:{enabled:false}},retry_button:{enabled:false}}},textSize});
+const configFor=({voice=VOICE,textSize='base'}={})=>({hasToken:true,coach:{name:'코치',configured:true},activity:{id:'a1',name:'작업',kind:'personal',workspace:'/synthetic',verified:true},taskWorkspace:{scope:'s',revision:1,tasks:[],sourceSelection:null},profile:{profile_id:'synthetic',activity_kind:'personal',lesson:null,voice,welcome:{greeting_md:''},ux:{coach:{naming_mode:'fixed',fallback_name:'코치'},suggestions:{initial:[],follow_up:[]},hints:{short_input:{enabled:false},roll_input_button:{enabled:false}},retry_button:{enabled:false}}},textSize});
 const browser=await launch(bin);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const send=async(msg)=>{await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(msg)}}))`);await wait(120);};
@@ -65,8 +65,6 @@ try{
  // Voice not served: the button is not there, the tip is never asked for.
  await open({voice:null});assert.equal(await browser.evaluate(`!!document.querySelector('.hps-voice-note .hps-voice-primary')`),false,'control negative: no voice button without voice');
  assert.equal((await posted()).filter(m=>m.type==='voiceTipRequest').length,0,'no voice: not asked');cases++;
- // Instructor console: never asked.
- await open({instructor:true});assert.equal((await posted()).filter(m=>m.type==='voiceTipRequest').length,0,'instructor: not asked');cases++;
  // Close: gone, the host told; it is not asked for again in this view.
  await open();await answer(true);assert.equal(await tipCount(),1);
  await browser.evaluate(`document.querySelector('.hps-voice-tip-close').click()`);await wait(120);

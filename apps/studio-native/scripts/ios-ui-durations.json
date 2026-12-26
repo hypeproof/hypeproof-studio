@@ -115,6 +115,7 @@
   "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending": 150.0,
   "HPStudioUITests/StudioJourneyTests/testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened": 35.65,
   "HPStudioUITests/StudioJourneyTests/testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync": 34.272,
-  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest": 37.897
+  "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest": 37.897,
+  "HPStudioUITests/StudioJourneyTests/testVoiceV1SessionLifecycleAndCorrection": 115.88
  }
 }

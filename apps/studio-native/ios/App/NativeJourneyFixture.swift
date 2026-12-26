@@ -107,6 +107,12 @@ import UserNotifications
     static var queuedVoice: Bool { enabled && JourneyConfiguration.scenario == "queued-voice" }
     static var realPlayback: Bool { enabled && JourneyConfiguration.scenario == "voice-playback-real" }
     static var heldPlayback: Bool { enabled && JourneyConfiguration.scenario == "voice-playback-held" }
+    /// The Voice V1 lifecycle journey: permission, connection, recognition and playback are
+    /// delivered as ports; the session, controller, screen model and sender are the real ones.
+    static var voiceV1: Bool { enabled && JourneyConfiguration.scenario == "voice-v1" }
+    /// The next reflection POST is refused with 409 reflection_changed (read on the transport's queue).
+    nonisolated(unsafe) static var voiceRejectNext = false
+    static func rejectNextVoiceSubmit() { if voiceV1 { voiceRejectNext = true } }
     /// Journeys that may deliver a late final from the earlier recognition request.
     static var staleFinalEvents: Bool { heldPlayback || (enabled && JourneyConfiguration.scenario == "voice-answer") }
     /// Real-synthesis path whose voice list returns only after the playback deadline (#4432).
@@ -223,6 +229,10 @@ import UserNotifications
                        stopAfterEmpty: @escaping @MainActor () -> Void = {}) -> Task<Void, Never>? {
         guard enabled else { return nil }
         let capture = JourneyTransport.store.nextSpeech()
+        if voiceV1 {
+            // Recognition arrives only from the journey's explicit events; the endpoint clock is held.
+            prepareEndpoint(true); return nil
+        }
         let heldPlaybackContinuation = realPlayback && capture == 2
         // The periodic-poll second capture ends only by its synthetic final after
         // the test's finish tap. Hold its endpoint clock as well: a host stall
@@ -315,7 +325,7 @@ private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question"].contains(scenario)
+        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-v1", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
@@ -1044,6 +1054,10 @@ private final class JourneyStore: @unchecked Sendable {
             guard let id = body["id"] as? String, let text = body["text"] as? String,
                   let revision = body["revision"] as? Int else { return (400, ["error": "invalid_request"]) }
             value.submittedIDs.append(id); value.submittedTexts.append(text)
+            if JourneyConfiguration.scenario == "voice-v1", NativeJourneyFixture.voiceRejectNext {
+                NativeJourneyFixture.voiceRejectNext = false
+                return (409, ["error": "reflection_changed"])
+            }
             if JourneyConfiguration.scenario == "edit-message" {
                 guard revision == 4, value.heldTurn == nil else { return (409, ["error": "reflection_changed"]) }
                 value.heldTurn = JourneyAcceptedTurn(id: id, text: text)

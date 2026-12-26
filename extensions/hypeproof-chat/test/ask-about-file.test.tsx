@@ -85,7 +85,6 @@ t("negative control: without the grant the list has no action", async () => {
 
 t("gate: offered only where the host granted file attach, never on the instructor surface", () => {
   eq(askAboutFileAllowed({ fileAttach: true } as ChatConfig), true, "granted learner seat");
-  eq(askAboutFileAllowed({ fileAttach: true, isInstructor: true } as ChatConfig), false, "instructor");
   eq(askAboutFileAllowed({} as ChatConfig), false, "no grant (no sdk_tools.read)");
   eq(askAboutFileAllowed(null), false, "no config yet");
   const app = readFileSync("webview-ui/src/App.tsx", "utf8");

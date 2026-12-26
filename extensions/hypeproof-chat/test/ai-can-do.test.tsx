@@ -97,7 +97,6 @@ t("approval-aware rows keep grants authoritative and expose a complete accessibl
   if (!deniedHtml.includes('aria-label="파일 고치기: 안 해요"') || deniedHtml.includes("물어봐요")) throw new Error("denied capability must never promise an approval path");
   const askHtml = renderToStaticMarkup(<ChatPanel {...PROPS} config={config([{ ...denied[0], on: true }])} instructor={false} />);
   if (!askHtml.includes('aria-label="파일 고치기: 물어봐요"')) throw new Error("approval accessible name");
-  if (renderToStaticMarkup(<ChatPanel {...PROPS} config={config(rows)} instructor={true} />).includes('hp-ai-can-do')) throw new Error("instructor card");
 });
 
 const PANEL_NOTE = "이미 허락했거나 정책이 허용한 명령은 바로, 묻지 않고 실행돼요. 작업 폴더 안에서만 일하는 명령은 되돌리기 어렵더라도 묻지 않고 실행될 수 있고, 작업 폴더 밖의 파일을 지우거나 새 곳으로 보내는 명령은 먼저 묻기로 하며, 언제든 다시 물을 수 있어요.";
@@ -224,7 +223,6 @@ t("change card: only the lines that have entries", () => {
 });
 t("negative controls: no change card without a change, or for an instructor", () => {
   if (renderToStaticMarkup(<ChatPanel {...PROPS} config={withChange(null)} instructor={false} />).includes("hps-capability-change")) throw new Error("card without a change");
-  if (renderToStaticMarkup(<ChatPanel {...PROPS} config={withChange(change)} instructor={true} />).includes("hps-capability-change")) throw new Error("card for an instructor");
 });
 
 void Promise.all(pending).then(() => {

@@ -12,6 +12,24 @@ dev_app_pids() {
     | STATE_PATH="$1/" awk -v self="$$" 'index($0, ENVIRON["STATE_PATH"]) > 0 { if ($1 != self) print $1 }'
 }
 
+# Asks the Dev copy at this exact .app path to quit, like Cmd-Q. Copies of other worktrees
+# may have the same bundle identifier, so the identifier is never used to find it.
+# A copy that is not running is not started. Always returns 0; the caller waits and checks.
+request_dev_app_quit() {
+  [[ -n "$1" ]] && command -v osascript >/dev/null 2>&1 || return 0
+  osascript -l JavaScript - "$1" >/dev/null 2>&1 <<'JXA' || true
+ObjC.import('AppKit');
+function run(argv) {
+  const wanted = ObjC.unwrap($(argv[0]).stringByResolvingSymlinksInPath);
+  for (const app of ObjC.unwrap($.NSWorkspace.sharedWorkspace.runningApplications)) {
+    if (app.bundleURL.isNil()) continue;
+    if (ObjC.unwrap(app.bundleURL.path.stringByResolvingSymlinksInPath) === wanted) app.terminate;
+  }
+}
+JXA
+  return 0
+}
+
 # Resolves STATE_DIR_REAL again from STATE_DIR. review-pr.sh step 1.5 resolves it before
 # studio-dev.py creates the folder, when realpath still returns nothing.
 # Only an existing folder counts: GNU realpath also resolves a missing last component

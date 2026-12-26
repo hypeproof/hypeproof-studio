@@ -150,23 +150,32 @@ final class VoiceTurnTests: XCTestCase {
     }
     func test_tc_0759_reading_without_a_korean_voice_stays_idle_and_says_why() {
         var reading = ReadAloud()
-        let draft = "내일 숙제"
         XCTAssertFalse(reading.start(answers: ["A"], selected: 0, voiceLanguages: ["en-US"]))
         XCTAssertEqual(reading.state, .idle)
         XCTAssertEqual(reading.notice, "한국어 읽기 음성을 사용할 수 없어요. 답변을 화면에서 확인해 주세요.")
         XCTAssertNil(reading.utterance)
-        XCTAssertFalse(reading.listens)
-        XCTAssertEqual(draft, "내일 숙제")
+        // A later start with a Korean voice reads, so the refusal left nothing behind.
+        XCTAssertTrue(reading.start(answers: ["A"], selected: 0, voiceLanguages: ["ko-KR"]))
+        XCTAssertEqual(reading.utterance, "A")
     }
     func test_tc_0760_reading_one_answer_speaks_only_its_text() {
         var reading = ReadAloud()
-        let draft = "내일 숙제"
         XCTAssertTrue(reading.start(answers: ["A 답변", "B 답변"], selected: 1, voiceLanguages: ["ko-KR"]))
         XCTAssertEqual(reading.utterance, "B 답변")
         XCTAssertFalse(reading.start(answers: ["A 답변"], selected: 3, voiceLanguages: ["ko-KR"]), "A missing answer reads nothing.")
         XCTAssertNil(reading.utterance)
         XCTAssertEqual(reading.state, .idle)
-        XCTAssertEqual(draft, "내일 숙제")
+        XCTAssertNil(reading.notice, "A missing answer is not a missing voice.")
+    }
+    func test_tc_0837_read_aloud_start_rule_refuses_a_missing_voice_or_answer_and_selects_the_chosen_one() {
+        var reading = ReadAloud()
+        XCTAssertFalse(reading.start(answers: ["A"], selected: 0, voiceLanguages: ["en-US"]))
+        XCTAssertEqual(reading.state, .idle)
+        XCTAssertEqual(reading.notice, "한국어 읽기 음성을 사용할 수 없어요. 답변을 화면에서 확인해 주세요.")
+        XCTAssertTrue(reading.start(answers: ["A 답변", "B 답변"], selected: 1, voiceLanguages: ["ko-KR"]))
+        XCTAssertEqual(reading.utterance, "B 답변")
+        XCTAssertFalse(reading.start(answers: ["A 답변"], selected: 3, voiceLanguages: ["ko-KR"]))
+        XCTAssertNil(reading.utterance)
     }
     func testVoiceTimelineKeepsOnlyBoundedEnumEventsAndRelativeMonotonicTimes() {
         var timeline = VoiceTimeline()

@@ -116,6 +116,13 @@ t("#2442: typed allowance endings are neutral pass checks; real errors remain er
     const button = taskButton(render(outcome(today)), "t1");
     ok(button.includes('aria-label="고양이 페이지, 오늘 이용 끝남"') && button.includes('data-intent="neutral"') && !button.includes("이용권"), "waiting for midnight names no pass");
   }
+  // A class seat has no pass: the rail keeps its state from before, even if a reopening time came along.
+  for (const cause of ["exhausted", "expired"] as const) for (const extra of [{}, { reopens: "midnight" as const }]) {
+    const seat = run([start, { type: "streamError", error: "강사에게 알려 주세요.", activityUnavailable: { cause, audience: "classroom", ...extra } }]);
+    ok(outcome(seat) === "error", `class ${cause}: rail outcome`);
+    const button = taskButton(render(outcome(seat)), "t1");
+    ok(button.includes('aria-label="고양이 페이지, 오류"') && !/이용권|오늘 이용/.test(button), `class ${cause}: no pass and no "today" at the rail`);
+  }
   const card = { ending: "exhausted" as const, title: "이용권 확인", facts: [], primary: "이용권 확인", escape: "닫기", text: "이용권 확인" };
   const ended = run([start, { type: "streamError", error: card.text, trialEndCard: card }]);
   ok(outcome(ended) === "access", "typed end card without availability also classified");

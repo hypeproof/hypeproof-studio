@@ -413,7 +413,7 @@ body.vscode-light, body.vscode-high-contrast-light {
   --hp-elevation-overlay: 0 4px 8px -2px rgb(0 0 0 / 30%);
 }
 /* 자기 바탕을 칠한 입력란은 보조 글자색 */
-.hp-surface, .hp-evidence-form, .hps-instructor-model-input { --hp-text-placeholder-default: var(--hp-text-muted-default); }
+.hp-surface, .hp-evidence-form { --hp-text-placeholder-default: var(--hp-text-muted-default); }
 /* 밝은 테마(Paper): 회고·변화 기록·보고서 면. :root의 모든 역할을 여기서 다시 묶는다 */
 [data-surface="growth"], .hp-reflection {
   --hp-text-primary-default: #151D19;

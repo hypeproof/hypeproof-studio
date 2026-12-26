@@ -103,13 +103,7 @@ async function main() {
   ok(seenPosts().length === 1, `shown: reported once, got ${seenPosts().length}`);
   await act(async () => root.unmount());
 
-  // 4. The instructor console never draws it.
-  host = mountPoint() as unknown as El; root = createRoot(host as unknown as HTMLElement);
-  await act(async () => root.render(<ChatPanel {...PROPS} config={config([line(false)])} instructor={true} messages={messages} />));
-  ok(lines(host).length === 0, "instructor: no line");
-  await act(async () => root.unmount());
-
-  // 5. DES-SHELL-23 style: Panel background token, caption step, tokens only, logical properties.
+  // 4. DES-SHELL-23 style: Panel background token, caption step, tokens only, logical properties.
   const css = readFileSync("webview-ui/src/lessonSettingsChange.css", "utf8");
   ok(/\.hps-lesson-change \{[^}]*background: var\(--hp-bg-panel-default\)/.test(css), "Panel background");
   ok(/\.hps-lesson-change \{[^}]*font-size: var\(--hp-font-caption\)/.test(css), "14px caption step");

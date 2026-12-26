@@ -127,7 +127,7 @@ async function chatPanel() {
   const running = await menuArchive(seat('personal'), { streaming: true });
   assert.equal(running.found?.hasAttribute('disabled'), true, 'a running task must be stopped first');
   await act(() => running.root.unmount());
-  for (const [name, config, extra] of [['classroom', seat('classroom'), {}], ['lesson', seat('personal', { version: 1, content: { steps: [] } }), {}], ['instructor', seat('personal'), { instructor: true }]] as const) {
+  for (const [name, config, extra] of [['classroom', seat('classroom'), {}], ['lesson', seat('personal', { version: 1, content: { steps: [] } }), {}]] as const) {
     const other = await menuArchive(config, extra);
     assert.equal(other.count, 0, `${name}: no 보관하기`);
     await act(() => other.root.unmount());
