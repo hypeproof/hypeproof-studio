@@ -2612,6 +2612,25 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(result["failed_turns"] as? Int, 1); XCTAssertEqual(result["accepted_turns"] as? Int, 0)
         try evidence("journey-recorded-failure-collision", app: app)
     }
+    /// The fixture answers the deletion with a server error, and the conversation is read again every 4 seconds.
+    @MainActor func testWordsAfterAnUnconfirmedAccountDeletionStayUntilThePersonChecksAgain() {
+        let app = launch("first-answer"); signIn(app)
+        app.buttons["conversationSettings"].tap()
+        let settings = app.collectionViews["conversationSettingsList"], entry = settings.buttons["deleteAccountEntry"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        for _ in 0..<6 where !(entry.exists && entry.isHittable) { settings.swipeUp() }
+        entry.tap()
+        let confirm = app.buttons["confirmAccountDeletion"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10)); confirm.tap()
+        let error = app.staticTexts["sharedError"]
+        XCTAssertTrue(error.waitForExistence(timeout: 20))
+        // Longer than two reads.
+        XCTAssertFalse(error.waitForNonExistence(timeout: 10), "A read must not wipe how the deletion ended.")
+        XCTAssertEqual(error.label, "계정이 삭제됐는지 확인하지 못했어요. 인터넷을 확인하고, 아직 로그인되어 있으면 다시 눌러 주세요.")
+        let again = app.buttons["retryConversationSync"]
+        enabled(again); again.tap()
+        XCTAssertTrue(error.waitForNonExistence(timeout: 15))
+    }
     // TC-0109
     // TC-0528
     @MainActor func testAIAdmissionDenialRemainsVisibleAfterHistoryRefreshAndRelaunch() throws {

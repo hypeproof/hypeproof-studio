@@ -213,6 +213,27 @@ import XCTest
         }
     }
 
+    func testWordsAboutAFailedAccountDeletionSurviveReadsUntilThePersonActs() throws {
+        let store = Store(), model = store.model(), feedback = store.contextFeedback
+        let words = AccountDeletionFailure.message(requestSent: true, error: URLError(.timedOut))
+        feedback.deletionFailed(words)
+        for _ in 0..<2 {
+            model.restoreAccount()
+            XCTAssertEqual(feedback.afterSynchronization(guestFailure: nil, requestFailure: nil), words)
+            XCTAssertEqual(feedback.afterFailedSynchronization("offline"), words)
+        }
+        // Writing again, or pressing a button that checks again, ends it.
+        model.editDraft("다음 질문")
+        XCTAssertNil(feedback.afterSynchronization(guestFailure: nil, requestFailure: nil))
+        feedback.deletionFailed(words); feedback.checkedByHand()
+        XCTAssertNil(feedback.afterSynchronization(guestFailure: nil, requestFailure: nil))
+        XCTAssertEqual(feedback.afterFailedSynchronization("offline"), "offline")
+        // The other kind of feedback keeps its own rules.
+        feedback.rejectEmptyShare(); feedback.checkedByHand()
+        XCTAssertNotNil(feedback.error)
+        XCTAssertEqual(feedback.afterFailedSynchronization("offline"), "offline")
+    }
+
     func testEmptyContextFeedbackSurvivesReadsUntilWritingResumes() throws {
         let store = Store(), model = store.model()
         let feedback = store.contextFeedback
