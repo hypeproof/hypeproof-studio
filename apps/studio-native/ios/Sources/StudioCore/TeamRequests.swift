@@ -666,6 +666,9 @@ public struct TeamGitHubEvent: Codable, Sendable, Identifiable {
             try evidence.validate(repo: repo, issue: issue_number)
         }
     }
+    /// The relation to this request is the operator's claim; the GitHub records are what the provider verified.
+    public var assertedLabel: String { "운영자 지정 관계 · 변경 \(revision)" }
+    public var providerLabel: String { evidence != nil ? "공급자 확인 기록 · 이슈 #\(issue_number)" : "공급자 확인 기록 없음" }
     public func matches(_ draft: TeamGitHubDraft) -> Bool {
         guard actor_account_id == draft.accountID, request_id == draft.requestID, client_mutation_id == draft.key, revision == draft.expectedRevision + 1, issue_number == Int(draft.issue), redacted_at == nil || retention?.confirmsPurge(at: redacted_at) == true else { return false }
         if retention?.hidden == true || retention?.confirmsPurge(at: redacted_at) == true { return true }
@@ -683,6 +686,7 @@ public struct TeamGitHubPage: Decodable, Sendable {
     public func validate(request: String) throws {
         guard schema == "hps-team-github-links/1", request_id == request, events.count <= 50, configured_repository.map(IntakeProposal.repository) ?? true else { throw SyncFailure.invalidResponse }
         try retention?.validate()
+        if let configured_repository { for event in events + (current.map { [$0] } ?? []) { guard event.repo == configured_repository else { throw SyncFailure.invalidResponse } } }
         if let current { try current.validate(request: request); try retention?.validateScope(current.retention) }
         var previous = 0
         for event in events { try event.validate(request: request); try retention?.validateScope(event.retention); guard event.revision > previous, event.revision <= (current?.revision ?? 0) else { throw SyncFailure.invalidResponse }; previous = event.revision }
@@ -727,11 +731,21 @@ public struct TeamGitHubDraft: Codable, Sendable {
         public var events: [TeamGitHubEvent] = []
         public var busy = false, storageReady = true
         public var message = ""
+        /// Set once the operator exported or discarded the text that could not be saved.
+        public var leaveApproved = false
         public init() {}
+        /// The words a failed save must not lose, in the form the export action shares.
+        public var exportText: String {
+            guard let d = draft else { return "" }
+            return "이슈: \(d.issue)\nPR: \(d.pull)\nSHA: \(d.sourceSHA)\nCI: \(d.run), 시도: \(d.attempt)\n\(d.reason)"
+        }
+        public var canLeave: Bool { storageReady || leaveApproved }
     }
     public private(set) var view = View()
     private let requestID: String
     private var generation = UUID(), binding: MemberApprovalIdentity?
+    public func markExported() { guard !view.storageReady else { return }; view.leaveApproved = true; changed(view) }
+    public func discardDraft() { guard !view.storageReady else { return }; view.draft = nil; view.leaveApproved = true; changed(view) }
     private let identity: () async throws -> MemberApprovalIdentity?
     private let fetch: (MemberApprovalIdentity, String?) async throws -> TeamGitHubPage
     private let send: (MemberApprovalIdentity, TeamGitHubDraft) async throws -> TeamGitHubEvent
@@ -761,7 +775,8 @@ public struct TeamGitHubDraft: Codable, Sendable {
     private func persist(_ draft: TeamGitHubDraft) throws { do { try save(draft) } catch { view.storageReady = false; throw error } }
     public func open() async {
         guard !view.busy, view.storageReady else { return }; generation = UUID(); let g = generation
-        view.busy = true; view.page = nil; view.events = []; view.message = ""; changed(view)
+        // The last verified state stays on screen while refreshing: a rejected response must not replace it.
+        view.busy = true; view.message = ""; changed(view)
         defer { if g == generation { view.busy = false; changed(view) } }
         do {
             guard let account = try await identity() else { if g == generation { invalidate() }; return }
@@ -773,7 +788,13 @@ public struct TeamGitHubDraft: Codable, Sendable {
             view.page = page; view.events = page.events; try reconcileHidden(page)
             if page.can_manage, view.draft == nil { let draft = TeamGitHubDraft(accountID: account.accountID, requestID: requestID, revision: page.current?.revision ?? 0); try persist(draft); view.draft = draft }
             if var draft = view.draft, draft.phase == .draft, draft.expectedRevision != (page.current?.revision ?? 0) { draft.phase = .conflict; try persist(draft); view.draft = draft }
-        } catch { if await admitFailure(g) { view.page = nil; view.events = []; view.message = view.storageReady ? "연결 근거를 불러오지 못했어요. 로그인과 권한을 확인해 주세요." : "기기에 저장하지 못했어요. 초안을 내보내 주세요." } }
+        } catch {
+            if await admitFailure(g) {
+                // A response that failed validation (wrong request, repository or history order) keeps the last verified state.
+                if case SyncFailure.invalidResponse = error, view.page != nil, view.storageReady { view.message = "받은 연결 근거가 맞지 않아 이전에 확인한 내용을 유지했어요." }
+                else { view.page = nil; view.events = []; view.message = view.storageReady ? "연결 근거를 불러오지 못했어요. 로그인과 권한을 확인해 주세요." : "기기에 저장하지 못했어요. 초안을 내보내 주세요." }
+            }
+        }
     }
     public func edit(_ update: (inout TeamGitHubDraft) -> Void) {
         guard !view.busy, view.storageReady, view.page?.can_manage == true, view.page?.retention?.hidden != true, var draft = view.draft, draft.phase == .draft else { return }
@@ -799,14 +820,22 @@ public struct TeamGitHubDraft: Codable, Sendable {
             draft.phase = .uncertain; try persist(draft); view.draft = draft; changed(view)
             let event = try await send(account, draft); try event.validate(request: requestID)
             guard try await current(g, account) else { if g == generation { invalidate() }; return }; guard event.matches(draft) else { throw SyncFailure.invalidResponse }
+            // The repository is the server's choice; a record from another one is foreign evidence.
+            if let owned = view.page?.configured_repository, event.repo != owned { throw SyncFailure.invalidResponse }
             draft.phase = .received; _ = draft.observeHidden(event); view.draft = draft
-            if let previous = view.page { view.page = TeamGitHubPage(schema: previous.schema, request_id: requestID, can_manage: previous.can_manage, current: event, events: previous.events, next_cursor: previous.next_cursor) }
+            if let previous = view.page { var next = TeamGitHubPage(schema: previous.schema, request_id: requestID, can_manage: previous.can_manage, current: event, events: previous.events, next_cursor: previous.next_cursor); next.configured_repository = previous.configured_repository; view.page = next }
             try persist(draft); view.message = "연결이 저장됐어요. 배포·설치·사용자 확인을 뜻하지 않아요."
         } catch SyncFailure.http(503, "team_github_unverified") {
             guard (try? await current(g, account)) == true else { if g == generation { invalidate() }; return }
             // Service returns this only before insertion. Never unlock an earlier uncertain attempt.
             if first { draft.phase = .draft; view.draft = draft; do { try persist(draft) } catch {} }
             view.message = first ? "GitHub 기록을 확인하지 못해 저장하지 않았어요. 번호와 근거를 확인해 주세요." : "이전 저장 여부가 불명확해 전송 번호를 유지했어요."
+        } catch SyncFailure.http(403, _) {
+            guard (try? await current(g, account)) == true else { if g == generation { invalidate() }; return }
+            // Permission was revoked during the call: drop the evidence, the submit control and the pending draft view.
+            // The draft text stays stored on the device.
+            view.page = nil; view.events = []; view.draft = nil
+            view.message = "연결 권한이 없어졌어요. 증거와 연결 기능을 숨겼어요. 다시 확인해 주세요."
         } catch SyncFailure.http(409, "team_github_conflict") {
             guard (try? await current(g, account)) == true else { if g == generation { invalidate() }; return }
             if first { draft.phase = .conflict; view.draft = draft; view.page = nil; do { try persist(draft) } catch {} }

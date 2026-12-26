@@ -81,6 +81,21 @@ private final class TeamEntryState: @unchecked Sendable {
     private var textKeys: [String] = []
     private var githubObservationReads = 0
     private var githubEvents: [[String: Any]] = [], githubPosts = 0
+    /// The synthetic Service keeps its GitHub associations across an app restart of the same journey, as a real
+    /// Service would, so a relaunch proves the app did not resend and an explicit retry is deduplicated.
+    private let githubKey = "team-entry-github-" + (ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? "")
+    init() {
+        if let data = UserDefaults.standard.data(forKey: githubKey), let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            githubEvents = saved["events"] as? [[String: Any]] ?? []; githubPosts = saved["posts"] as? Int ?? 0
+        }
+    }
+    private func saveGitHub() {
+        if let data = try? JSONSerialization.data(withJSONObject: ["events": githubEvents, "posts": githubPosts] as [String: Any]) { UserDefaults.standard.set(data, forKey: githubKey) }
+    }
+    /// `HP_TEAM_ACCOUNT_SWITCH=1` signs the second synthetic account in with its own token (NativeJourneyFixture).
+    private func journeyAccount(_ request: URLRequest) -> String {
+        request.value(forHTTPHeaderField: "Authorization") == "Bearer journey-access-2" ? "journey-account-2" : "journey-account"
+    }
     private var outcomeEvents: [[String: Any]] = [], outcomePosts = 0
     private var workflowEvents: [[String: Any]] = []
     private var subscriptionRows: [[String:Any]] = [], subscriptionReceipts: [String:[String:Any]] = [:]
@@ -98,6 +113,8 @@ private final class TeamEntryState: @unchecked Sendable {
     func response(_ request: URLRequest, _ body: [String: Any]) throws -> (Int, [String: Any]) {
         lock.lock(); defer { lock.unlock() }
         guard request.value(forHTTPHeaderField: "Authorization")?.hasPrefix("Bearer ") == true, request.value(forHTTPHeaderField: "Origin") == nil else { return (401, ["error": "unauthorized"]) }
+        // The seeded request is each signed-in synthetic account's own (its draft is seeded per account).
+        if teamRequest?["client_request_id"] as? String == TeamEntryFixture.seededRequestKey { teamRequest?["account_id"] = journeyAccount(request) }
         // Synthetic person memory (QE1-S05). `HP_MEMORY=fail-once` makes the first single-item delete fail.
         if let mode = ProcessInfo.processInfo.environment["HP_MEMORY"], let path = request.url?.path, path.hasPrefix("/v1/me/memory") {
             if path == "/v1/me/memory", request.httpMethod == "GET" {
@@ -260,7 +277,7 @@ private final class TeamEntryState: @unchecked Sendable {
             if path == "/v1/me/team-requests/" + id + "/github" {
                 let canManage = ProcessInfo.processInfo.environment["HP_TEAM_GITHUB_READONLY"] != "1"
                 if request.httpMethod == "POST" {
-                    githubPosts += 1
+                    githubPosts += 1; defer { saveGitHub() }
                     if ProcessInfo.processInfo.environment["HP_TEAM_INTAKE_ASSOCIATION_FAIL"] == "1" { return (503,["error":"provider_unavailable"]) }
                     guard canManage else { return (403, ["error": "team_workflow_denied"]) }
                     if let old = githubEvents.first(where: { $0["client_mutation_id"] as? String == body["client_mutation_id"] as? String }) { return (200, ["event": old, "already": true]) }
@@ -273,7 +290,7 @@ private final class TeamEntryState: @unchecked Sendable {
                         proof["source_sha"] = sha; proof["ci"] = ["run_id":run,"attempt":attempt,"url":"https://github.com/\(repo)/actions/runs/\(run)","conclusion":"success"]
                         proof["testflight"] = "not_observed"; proof["reporter_confirmation"] = "not_observed"
                     }
-                    let event: [String: Any] = ["id":"tgl_" + String(repeating:"d",count:32),"request_id":id,"actor_account_id":"journey-account","client_mutation_id":body["client_mutation_id"] ?? "", "revision":githubEvents.count+1,"repo":repo,"issue_number":number,"reason":body["reason"] ?? "", "verified_at":3000,"redacted_at":NSNull(),"evidence":proof,"association":"operator_asserted","testflight":"not_observed","reporter_confirmation":"not_observed"]
+                    let event: [String: Any] = ["id":"tgl_" + String(repeating:"d",count:32),"request_id":id,"actor_account_id":journeyAccount(request),"client_mutation_id":body["client_mutation_id"] ?? "", "revision":githubEvents.count+1,"repo":repo,"issue_number":number,"reason":body["reason"] ?? "", "verified_at":3000,"redacted_at":NSNull(),"evidence":proof,"association":"operator_asserted","testflight":"not_observed","reporter_confirmation":"not_observed"]
                     githubEvents.append(event)
                     if ProcessInfo.processInfo.environment["HP_TEAM_GITHUB_UNKNOWN"] == "1" { throw URLError(.timedOut) }
                     return (200,["event":event,"already":false])
@@ -296,7 +313,7 @@ private final class TeamEntryState: @unchecked Sendable {
             }
             switch (request.httpMethod ?? "GET", path) {
             case ("GET", "/v1/me/team-requests/access"):
-                return (200, ["schema": "hps-team-request-access/1", "account_id": "journey-account", "notice_version": "synthetic/1", "products": ["studio", "lab"], "supported_text_revision_schemas":ProcessInfo.processInfo.environment["HP_TEAM_TEXT"] == "1" ? ["hps-team-text-change/1"] : [], "supported_comment_schemas":ProcessInfo.processInfo.environment["HP_TEAM_DISCUSSION"] == "1" ? ["hps-team-comment/1","hps-team-comment/2"] : ["hps-team-comment/1"], "supported_push_capabilities":ProcessInfo.processInfo.environment["HP_TEAM_INBOX"] == "1" ? ["team_request/1","team_discussion/1"] : []])
+                return (200, ["schema": "hps-team-request-access/1", "account_id": journeyAccount(request), "notice_version": "synthetic/1", "products": ["studio", "lab"], "supported_text_revision_schemas":ProcessInfo.processInfo.environment["HP_TEAM_TEXT"] == "1" ? ["hps-team-text-change/1"] : [], "supported_comment_schemas":ProcessInfo.processInfo.environment["HP_TEAM_DISCUSSION"] == "1" ? ["hps-team-comment/1","hps-team-comment/2"] : ["hps-team-comment/1"], "supported_push_capabilities":ProcessInfo.processInfo.environment["HP_TEAM_INBOX"] == "1" ? ["team_request/1","team_discussion/1"] : []])
             case ("POST", "/v1/me/team-requests"):
                 requestPosts += 1
                 guard body["schema"] as? String == "hps-team-request/1", body["notice_version"] as? String == "synthetic/1", let key = body["client_request_id"] as? String, let words = body["body"] as? String else { return (400, ["error": "invalid_team_request"]) }

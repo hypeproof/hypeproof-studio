@@ -76,7 +76,7 @@ final class TeamGitHubEvidenceTests: XCTestCase {
         await readOnly.open(); XCTAssertEqual(readOnly.view.page?.can_manage, false); XCTAssertNil(readOnly.view.draft)
         await readOnly.submit(); XCTAssertEqual(sends, 0)
         let c = controller({ account }, fetch: { try self.page([1], repository: self.repo) }, send: { _ in sends += 1; throw SyncFailure.http(403, "team_workflow_denied") },
-                           disks: { disk.map { [$0.accountID: $0] } ?? [:] }, store: { disk = $0 })
+                           disks: { disk.map { d in [d.accountID: d] } ?? [:] }, store: { disk = $0 })
         await c.open(); XCTAssertEqual(c.view.page?.can_manage, true); c.edit { $0.issue = "123"; $0.reason = "검증할 사유" }
         await c.submit(); XCTAssertEqual(sends, 1)
         XCTAssertNil(c.view.page); XCTAssertTrue(c.view.events.isEmpty); XCTAssertNotEqual(c.view.page?.can_manage, true)
@@ -84,7 +84,7 @@ final class TeamGitHubEvidenceTests: XCTestCase {
         // After an account switch the new account sees nothing of the previous account.
         account = "B"; c.invalidate()
         XCTAssertNil(c.view.page); XCTAssertNil(c.view.draft); XCTAssertTrue(c.view.events.isEmpty)
-        let other = controller({ account }, fetch: { try self.page([1], repository: self.repo) }, send: { _ in sends += 1; return try self.receipt($0) }, disks: { disk.map { [$0.accountID: $0] } ?? [:] }, store: { disk = $0 })
+        let other = controller({ account }, fetch: { try self.page([1], repository: self.repo) }, send: { draft in sends += 1; return try self.receipt(draft) }, disks: { disk.map { d in [d.accountID: d] } ?? [:] }, store: { disk = $0 })
         await other.open(); XCTAssertEqual(other.view.draft?.accountID, "B"); XCTAssertEqual(other.view.draft?.reason, ""); XCTAssertEqual(sends, 1)
     }
 

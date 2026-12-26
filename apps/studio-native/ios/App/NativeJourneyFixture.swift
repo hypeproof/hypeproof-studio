@@ -580,9 +580,12 @@ private final class JourneyStore: @unchecked Sendable {
     private var failedTurns: [JourneyAcceptedTurn] { (value.failed.map { [$0] } ?? []) + (value.additionalFailures ?? []) }
     private var historyAccount: Int { value.historyAccount ?? 1 }
     private var switchesAccounts: Bool { ["long-history", "logout-sync"].contains(JourneyConfiguration.scenario) }
-    private var sessionID: String { switchesAccounts ? "journey-session-\(historyAccount)" : "journey-session" }
-    private var accessToken: String { switchesAccounts ? "journey-access-\(historyAccount)" : "journey-access" }
-    private var accountID: String { switchesAccounts ? "journey-account-\(historyAccount)" : "journey-account" }
+    /// `HP_TEAM_ACCOUNT_SWITCH=1`: each logout toggles between the team journey account and a second synthetic
+    /// account, so a team screen can be reopened by another account after a real logout and sign-in.
+    private var teamSecondAccount: Bool { ProcessInfo.processInfo.environment["HP_TEAM_ACCOUNT_SWITCH"] == "1" && historyAccount == 2 }
+    private var sessionID: String { switchesAccounts ? "journey-session-\(historyAccount)" : teamSecondAccount ? "journey-session-2" : "journey-session" }
+    private var accessToken: String { switchesAccounts ? "journey-access-\(historyAccount)" : teamSecondAccount ? "journey-access-2" : "journey-access" }
+    private var accountID: String { switchesAccounts ? "journey-account-\(historyAccount)" : teamSecondAccount ? "journey-account-2" : "journey-account" }
     private func seedHistory() {
         value.accepted = (1...40).map { number in
             JourneyAcceptedTurn(id: "history-\(historyAccount)-\(number)", text: "Account \(historyAccount) thought \(number). I am saving this question to continue later.")
@@ -967,6 +970,9 @@ private final class JourneyStore: @unchecked Sendable {
             }
             if JourneyConfiguration.scenario == "long-history" {
                 value.historyAccount = historyAccount + 1; seedHistory()
+            }
+            if !switchesAccounts, ProcessInfo.processInfo.environment["HP_TEAM_ACCOUNT_SWITCH"] == "1" {
+                value.historyAccount = historyAccount == 2 ? 1 : 2
             }
             return (200, ["ok": true])
         default: break
