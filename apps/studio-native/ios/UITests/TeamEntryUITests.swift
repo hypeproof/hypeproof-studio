@@ -901,6 +901,7 @@ final class TeamEntryUITests: XCTestCase {
         app.buttons["뒤로"].tap();XCTAssertTrue(app.alerts.buttons["계속 작성"].waitForExistence(timeout:5));app.alerts.buttons["계속 작성"].tap();githubReveal(app,editor);XCTAssertEqual(editor.value as? String,unsaved)
     }
 
+    // TC-0915
     @MainActor func testHiddenRequestEvidenceAndExplicitReporterReopen() throws {
         let app = githubApp(["HP_TEAM_HIDDEN":"1","HP_TEAM_RELATED":"1"])
         XCTAssertTrue(app.staticTexts["teamHiddenContentNotice"].waitForExistence(timeout:10))
@@ -920,6 +921,16 @@ final class TeamEntryUITests: XCTestCase {
         app.alerts.buttons["보내기"].tap()
         XCTAssertTrue(app.staticTexts["teamOutcomeReceipt"].waitForExistence(timeout:10))
         let shot=XCTAttachment(screenshot:app.screenshot());shot.name="hidden-request-explicit-reopen";shot.lifetime = .keepAlways;add(shot)
+        app.terminate()
+        // A failed device save keeps the unconfirmed words on screen and exportable; nothing is sent or inferred.
+        let failing = githubApp(["HP_TEAM_HIDDEN":"1","HP_TEAM_RELATED":"1","HP_TEAM_DRAFT_SAVE_FAILURE":"outcome"])
+        XCTAssertTrue(failing.staticTexts["teamHiddenContentNotice"].waitForExistence(timeout:10))
+        githubReveal(failing,failing.buttons["teamOutcomeEntry"]);failing.buttons["teamOutcomeEntry"].tap()
+        XCTAssertTrue(failing.buttons["teamOutcomeReopened"].waitForExistence(timeout:10));failing.buttons["teamOutcomeReopened"].tap()
+        let unknown=failing.textViews["teamOutcomeResult"];githubReveal(failing,unknown);unknown.tap();unknown.typeText("Unconfirmed words")
+        XCTAssertEqual(unknown.value as? String,"Unconfirmed words")
+        githubReveal(failing,failing.buttons["결과 초안 내보내기"]);XCTAssertTrue(failing.buttons["결과 초안 내보내기"].isEnabled);XCTAssertFalse(failing.buttons["teamOutcomeSend"].isEnabled)
+        XCTAssertFalse(failing.staticTexts["teamOutcomeReceipt"].exists)
     }
 
     // TC-0778
