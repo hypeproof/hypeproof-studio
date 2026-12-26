@@ -177,7 +177,7 @@ final class TeamGitHubEvidenceTests: XCTestCase {
         d.discardDraft(); XCTAssertTrue(d.view.canLeave); XCTAssertNil(d.view.draft); XCTAssertEqual(d.view.exportText, "")
     }
 
-    func test_tc_0979_share_sheet_cancel_is_not_an_export_and_completion_records_once() async throws {
+    func test_share_sheet_cancel_is_not_an_export_and_completion_records_once() async throws {
         var fail = false
         let c = controller(fetch: { try self.page() }, send: { try self.receipt($0) }, disks: { [:] }, store: { _ in if fail { throw CocoaError(.fileWriteOutOfSpace) } })
         await c.open(); fail = true; c.edit { $0.reason = "공유할 글" }

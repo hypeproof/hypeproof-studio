@@ -1011,6 +1011,9 @@ struct TeamGitHubScreen: View, Equatable {
                         .background(TeamTextShareSheet(isPresented: $showShare, text: model.state.exportText) { completed in
                             model.controller?.shareFinished(completed: completed)
                         })
+#if DEBUG
+                    if TeamEntryFixture.enabled { Text("exports \(model.state.exportsRecorded)").font(.caption2).accessibilityIdentifier("teamGitHubExports") }
+#endif
                     }
                     if draft.phase == .received {
                         Text("연결이 저장됐어요.").accessibilityIdentifier("teamGitHubReceipt")
