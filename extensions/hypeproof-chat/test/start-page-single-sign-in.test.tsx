@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 const { JSDOM } = createRequire(process.cwd() + '/package.json')('jsdom');
 const dom = new JSDOM('<div id="root"></div>', {url:'https://studio.invalid'});
 const posted: any[]=[];
+(dom.window.HTMLDialogElement.prototype as any).showModal=function(){this.open=true};
 Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
 (window as any).acquireVsCodeApi=()=>({postMessage:(m:any)=>posted.push(m),getState:()=>undefined,setState:()=>{}});
 
