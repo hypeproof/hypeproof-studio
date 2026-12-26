@@ -33,17 +33,23 @@ public enum TeamGitHubObservationFreshness: Equatable, Sendable {
         fresh && validUntil.map { $0 > milliseconds } == true ? .current : .expired
     }
 }
-/// Labels the recorded run; it is the latest PR check only when its SHA equals the current PR head SHA.
+/// Labels the recorded run. It is the latest PR check only when the observation is current (server fresh and
+/// device time before valid_until) and its run SHA equals that observation's PR head SHA. An expired current
+/// record or a history row only shows the PR head of its observation time and the recorded run SHA separately.
 public struct TeamGitHubObservationRunPresentation: Equatable, Sendable {
+    public static let latestLabel = "최신 PR 체크", differsLabel = "기록된 실행 · PR head와 달라요",
+                      unconfirmedLabel = "기록된 실행 · 지금 PR의 최신 체크인지는 확인되지 않았어요", noPullLabel = "기록된 실행"
     public let label: String
     public let isLatestPRCheck: Bool
+    /// True when `prHeadSHA` is the PR head of a current observation, false when it is only the head at observation time.
+    public let headIsCurrent: Bool
     public let prHeadSHA: String?
     public let runSHA: String
-    public static func make(from observation: TeamGitHubObservation) -> Self? {
+    public static func make(from observation: TeamGitHubObservation, current: Bool) -> Self? {
         guard let ci = observation.ci else { return nil }
-        guard let head = observation.pull?.head_sha else { return Self(label: "기록된 실행", isLatestPRCheck: false, prHeadSHA: nil, runSHA: ci.source_sha) }
-        let same = head == ci.source_sha
-        return Self(label: same ? "최신 PR 체크" : "기록된 실행 · PR head와 달라요", isLatestPRCheck: same, prHeadSHA: head, runSHA: ci.source_sha)
+        guard let head = observation.pull?.head_sha else { return Self(label: noPullLabel, isLatestPRCheck: false, headIsCurrent: false, prHeadSHA: nil, runSHA: ci.source_sha) }
+        let same = head == ci.source_sha, latest = current && same
+        return Self(label: latest ? latestLabel : same ? unconfirmedLabel : differsLabel, isLatestPRCheck: latest, headIsCurrent: current, prHeadSHA: head, runSHA: ci.source_sha)
     }
 }
 public struct TeamGitHubObservationEvent: Decodable, Identifiable, Sendable {

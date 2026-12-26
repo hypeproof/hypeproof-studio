@@ -79,12 +79,36 @@ final class TeamGitHubObservationTests: XCTestCase {
             m["ci"]=["run_id":99,"attempt":2,"source_sha":run,"status":"completed","conclusion":"success","source_matches_historical":run==a,"source_matches_current_pull":run==a] as [String:Any]
             o["current"]=m;o["events"]=[];let p=try page(o);try p.validate(request:request,after:nil);return p.current!
         }
-        let differs=TeamGitHubObservationRunPresentation.make(from:try observation(run:b))!
+        let differs=TeamGitHubObservationRunPresentation.make(from:try observation(run:b),current:true)!
         XCTAssertFalse(differs.isLatestPRCheck);XCTAssertEqual(differs.prHeadSHA,a);XCTAssertEqual(differs.runSHA,b)
         XCTAssertEqual(differs.label,"기록된 실행 · PR head와 달라요")
-        let same=TeamGitHubObservationRunPresentation.make(from:try observation(run:a))!
+        let same=TeamGitHubObservationRunPresentation.make(from:try observation(run:a),current:true)!
         XCTAssertTrue(same.isLatestPRCheck);XCTAssertEqual(same.label,"최신 PR 체크")
-        XCTAssertNil(TeamGitHubObservationRunPresentation.make(from:try page(object()).current!))
+        XCTAssertNil(TeamGitHubObservationRunPresentation.make(from:try page(object()).current!,current:true))
+    }
+    // Scenario review:56639:REQ-0874:1
+    func testRunLabelIsNeverLatestForExpiredCurrentOrHistoryRowEvenWhenShasMatched() throws {
+        let a=String(repeating:"a",count:40),t=1_800_000_000_000.0
+        var o=object(),m=o["current"] as! [String:Any]
+        m["historical"]=["source_sha":a,"run_id":99,"attempt":1]
+        m["pull"]=["number":43,"state":"open","merged":false,"head_sha":a,"merge_sha":NSNull(),"source_matches_historical":true]
+        m["ci"]=["run_id":99,"attempt":2,"source_sha":a,"status":"completed","conclusion":"success","source_matches_historical":true,"source_matches_current_pull":true] as [String:Any]
+        o["current"]=m;o["observed_at"]=t;o["last_checked_at"]=t;o["valid_until"]=t+300_000
+        o["events"]=[["revision":1,"observed_at":t,"metadata":m]]
+        let p=try page(o);try p.validate(request:request,after:nil)
+        // Fresh and before valid_until: the current record is the latest PR check.
+        XCTAssertTrue(TeamGitHubObservationRunPresentation.make(from:p.current!,current:p.isFresh(at:t+299_999))!.isLatestPRCheck)
+        // At valid_until the same record is expired: both SHAs are shown and the head is the head at observation time.
+        let expired=TeamGitHubObservationRunPresentation.make(from:p.current!,current:p.isFresh(at:t+300_000))!
+        XCTAssertFalse(expired.isLatestPRCheck);XCTAssertFalse(expired.headIsCurrent)
+        XCTAssertEqual(expired.label,"기록된 실행 · 지금 PR의 최신 체크인지는 확인되지 않았어요")
+        XCTAssertEqual(expired.prHeadSHA,a);XCTAssertEqual(expired.runSHA,a)
+        // fresh=false: never latest.
+        o["fresh"]=false;o["valid_until"]=NSNull();let stale=try page(o);try stale.validate(request:request,after:nil)
+        XCTAssertFalse(TeamGitHubObservationRunPresentation.make(from:stale.current!,current:stale.isFresh(at:t))!.isLatestPRCheck)
+        // A history row is never presented as current, even with matching SHAs.
+        let row=TeamGitHubObservationRunPresentation.make(from:p.events[0].metadata,current:false)!
+        XCTAssertFalse(row.isLatestPRCheck);XCTAssertNotEqual(row.label,"최신 PR 체크")
     }
     @MainActor func test_tc_0893_cursor_409_clears_accumulated_pages_and_loads_fresh_first_page() async throws {
         let p1=try page(pageWith(1...1)),p2=try page(pageWith(2...2)),fresh=try page(pageWith(7...7,next:nil))
