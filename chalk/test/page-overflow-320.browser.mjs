@@ -102,9 +102,38 @@ if (!bin) {
     assert.ok(m.right <= WIDTH, `.wrap right edge ${m.right}px exceeds ${WIDTH}px`);
   }
 
+  const menuLinks = () => ev(`return [...document.querySelectorAll('nav[aria-label="강사 메뉴"] a')].map(a=>({href:a.getAttribute('href'),text:a.textContent.trim()}))`);
+  async function openStart() {
+    await scrollWidthAt320('/start');
+    return menuLinks();
+  }
+
+  // TC-0297
+  async function test_tc_0297_start_menu_has_board_budgets_sharing_links_in_korean() {
+    const links = await openStart();
+    for (const href of ['/board', '/budgets', '/sharing']) {
+      const found = links.filter((l) => l.href === href);
+      assert.equal(found.length, 1, `${href} appears ${found.length} times in 강사 메뉴`);
+      assert.match(found[0].text, /[가-힣]/, `${href} label "${found[0].text}" is Korean`);
+    }
+  }
+  // TC-0298
+  async function test_tc_0298_start_menu_link_order() {
+    const links = await openStart();
+    assert.deepEqual(links.map((l) => l.href), ['/authoring', '/console', '/manage', '/issuer', '/board', '/budgets', '/sharing']);
+  }
+  // TC-0299
+  async function test_tc_0299_start_scroll_width_within_320_with_seven_links() {
+    const links = await openStart();
+    assert.equal(links.length, 7);
+    const m = await ev(`return {viewport:innerWidth,scrollWidth:document.scrollingElement.scrollWidth}`);
+    assert.equal(m.viewport, WIDTH);
+    assert.ok(m.scrollWidth <= WIDTH, `scrollWidth ${m.scrollWidth}`);
+  }
+
   try {
     let ran = 0;
-    for (const t of [test_measure_rejects_324_and_accepts_320, test_tc_0009_first_page_console_has_no_horizontal_overflow_at_320, test_tc_0010_second_page_start_has_no_horizontal_overflow_at_320, test_tc_0011_third_page_issuer_has_no_horizontal_overflow_at_320, test_tc_0012_fourth_page_board_has_no_horizontal_overflow_at_320, test_remaining_pages_have_no_horizontal_overflow_at_320, test_tc_0199_measure_fails_324_and_passes_320, test_tc_0200_console_scroll_width_within_320, test_tc_0201_start_issuer_board_scroll_width_within_320, test_tc_0202_authoring_manage_budgets_sharing_learn_scroll_width_within_320, test_tc_0203_console_wrap_right_edge_within_320]) {
+    for (const t of [test_measure_rejects_324_and_accepts_320, test_tc_0009_first_page_console_has_no_horizontal_overflow_at_320, test_tc_0010_second_page_start_has_no_horizontal_overflow_at_320, test_tc_0011_third_page_issuer_has_no_horizontal_overflow_at_320, test_tc_0012_fourth_page_board_has_no_horizontal_overflow_at_320, test_remaining_pages_have_no_horizontal_overflow_at_320, test_tc_0199_measure_fails_324_and_passes_320, test_tc_0200_console_scroll_width_within_320, test_tc_0201_start_issuer_board_scroll_width_within_320, test_tc_0202_authoring_manage_budgets_sharing_learn_scroll_width_within_320, test_tc_0203_console_wrap_right_edge_within_320, test_tc_0297_start_menu_has_board_budgets_sharing_links_in_korean, test_tc_0298_start_menu_link_order, test_tc_0299_start_scroll_width_within_320_with_seven_links]) {
       console.log(`  run  chalk/test/page-overflow-320.browser.mjs#${t.name}`);
       await t();
       console.log(`  ok  ${t.name}`);
