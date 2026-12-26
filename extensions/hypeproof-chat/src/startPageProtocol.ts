@@ -59,6 +59,8 @@ export interface StartState {
   offerUnreadable?: true;
   /** #4287 — no answer yet (slow network): the code field without that sentence, and no trial choice. */
   offerPending?: true;
+  /** TUX-SP-15 — "under 14" was answered here and the offer has no answer (yet): still nothing leads to Google. */
+  under14?: true;
   /**
    * TUX-SP-14/15/16 — free start, present only while the Service advertises it (and the local
    * setting is not "off"). Presentation only: the install id and the issued token stay in the host.
@@ -168,6 +170,8 @@ export type StartRequest =
   | { type: "freeStartAge"; answer: "14+" | "under14" }
   | { type: "freeStartClaim" }
   | { type: "freeStartGuardian" }
+  /** A wrong tap on "under 14": the saved answer goes away and the question is asked again. */
+  | { type: "freeStartAgeAgain" }
   | { type: "freeStartUpdate" }
   /** REQ-L12 ⑤ — recovery of an order an older build started. There is no intent that starts an order. */
   | { type: "purchaseReopen" }

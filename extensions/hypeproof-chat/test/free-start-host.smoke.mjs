@@ -233,6 +233,16 @@ try {
   assert.equal(claims().length, 1, 'a saved under-14 answer never claims');
   await h.page.handle({ type: 'freeStartGuardian' });
   assert.deepEqual(h.world.opened, [`${SITE}/studio#guardian`]);
+  // A wrong tap: the question comes back, and nothing is claimed until it is answered again.
+  await h.page.handle({ type: 'freeStartAgeAgain' });
+  assert.equal(young.get('hypeproofChat.freeStart.age.v1'), undefined);
+  assert.equal(h.state().freeStart.age, undefined);
+  await h.page.handle({ type: 'freeStartClaim' });
+  assert.equal(claims().length, 1, 'taking the answer back claims nothing');
+  // Only "under 14" can be taken back.
+  young.set('hypeproofChat.freeStart.age.v1', '14+');
+  await h.page.handle({ type: 'freeStartAgeAgain' });
+  assert.equal(young.get('hypeproofChat.freeStart.age.v1'), '14+');
 
   // ── No purchase from a free seat (2026-11-13, REQ-L12 ①–④ removed) ──────────────────────────
   // The stand-in Service still lists a pass. A free seat, signed in or not, never reads the catalogue,

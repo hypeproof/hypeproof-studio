@@ -93,7 +93,8 @@ export function StartPage() {
   // saved stays with the host and is never drawn here, as a wait, a payment window or a way to abandon it.
   // TUX-SP-14 — free start: drawn only while the Service advertises it. While its claim leads into
   // the ordinary entry path, the free card stays on screen (no preview card, no folder choice).
-  const free = state.freeStart;
+  // The store build has no code field: without an answer about the offer it keeps the under-14 card.
+  const free = state.freeStart ?? (state.under14 && state.codeEntry === false ? { age: "under14" as const } : undefined);
   const freeEntering = !!free?.claiming;
   const showProfile = !!state.profile && !editing && !freeEntering;
   const accountEntry = entry === "account";
@@ -144,7 +145,9 @@ export function StartPage() {
   // The card's Google button is the one sign-in while it is on screen; the header's stands in only when the card has none
   // (no account runtime, a saved activity on show). A signed-out header keeps 의견·문제 보내기 and 설정; the rest moves to the foot.
   const signedIn = state.account?.status === "signedIn";
-  const cardHasAccount = !!state.account && (accountEntry || freeCard || (!(state.profile && !editing) && entry === null));
+  // After "under 14" nothing on the page leads to Google; an account that is already signed in stays reachable.
+  const noSignIn = (freeBlocked || !!state.under14) && !signedIn;
+  const cardHasAccount = !!state.account && !noSignIn && (accountEntry || freeCard || (!(state.profile && !editing) && entry === null));
   const cardSignIn = cardHasAccount && state.account?.status !== "signedIn" && state.account?.status !== "waiting";
   // SX-04 — signed in, 나의 질문 is the one filled Primary on the start page; every other action
   // (the card's 이어서 하기, a code form, GitHub 이어하기, the update offer, the question card) is a peer choice.
@@ -169,7 +172,7 @@ export function StartPage() {
     if (state.personalReflectionPending && choice && !choice.closest('[data-personal-question-flow]') && !choice.hasAttribute('data-personal-question-entry')) postToHost({ type: 'cancelPersonalReflection' });
   }}>
     {approvalsOpen && state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <MemberApprovalInbox view={state.memberApprovals} post={postToHost} close={() => setApprovalsOpen(false)} />}
-    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); }}>확인 요청</button>}{signedIn && moreButtons}{!cardSignIn && <button disabled={state.checking} onClick={() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); }}>{signedIn ? "내 계정 · 이용권" : "Google 로그인"}</button>}<button onClick={() => postToHost({ type: "reportProblem" })}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
+    <header className="studio-top"><Brand/><nav className="studio-nav" aria-label="Studio 탐색">{state.account?.status === "signedIn" && state.memberApprovals?.entryVisible && <button onClick={() => { setApprovalsOpen(true); postToHost({type:"memberApprovalRefresh"}); }}>확인 요청</button>}{signedIn && moreButtons}{!cardSignIn && !noSignIn && <button disabled={state.checking} onClick={() => { if (!state.account) { postToHost({ type: "accountSignIn" }); return; } setEntry("account"); setEditing(true); }}>{signedIn ? "내 계정 · 이용권" : "Google 로그인"}</button>}<button onClick={() => postToHost({ type: "reportProblem" })}>{FEEDBACK_ENTRY_LABEL}</button><button ref={settingsOpener} aria-haspopup="dialog" aria-expanded={settingsOpen} onClick={() => setSettingsOpen(true)}>설정</button></nav></header>
     <StartUpdateNotice update={state.update} primary={primary} />
     <StartSettingsSheet open={settingsOpen} onClose={() => setSettingsOpen(false)} opener={() => settingsOpener.current} view={state.settings} />
     <div className="studio-main">
@@ -183,7 +186,7 @@ export function StartPage() {
         </section>}
         {!(greeting && state.questionCard?.card) && <><h1 id="start-title">{greeting ? <>오늘 어떤 일을<br/><span>먼저 풀어볼까요?</span></> : state.automationsEnabled ? <>어떤 업무를<br/><span>자동화할까요?</span></> : <>생각을 현실로.<br/><span>완성은 내 손으로.</span></>}</h1>
         <p className="studio-lead">{greeting ? <>마음에 남은 생각이나 맡은 일부터 이야기해요.<br className="studio-wide"/> 질문을 나누며 다음 행동을 함께 정해요.</> : state.automationsEnabled ? <>평소 하던 일을 코치에게 설명해 주세요.<br className="studio-wide"/> 함께 스킬을 만들고, 하나씩 연결해 실행해요.</> : <>목표를 정하고, AI와 함께 만들고,<br className="studio-wide"/> 결과를 검토하는 나만의 작업 공간.</>}</p></>}
-        {!state.leaving && (allowActivation || (greeting && state.memberApprovals?.entryVisible)) && <div className="studio-entry-options" aria-label="나를 알아가는 대화">
+        {!state.leaving && !noSignIn && (allowActivation || (greeting && state.memberApprovals?.entryVisible)) && <div className="studio-entry-options" aria-label="나를 알아가는 대화">
           {/* REQ-STUDIO-MAS-DISTRIBUTION: it needs an account seat, which a Mac App Store build never has. */}
           {allowActivation && cardShown && <>
             <button type="button" data-testid="personal-reflection-entry" data-personal-question-entry="true" className="studio-text-button" disabled={state.checking || state.personalReflectionPending} onClick={() => { if (draft) { setLeaveAsk(true); return; } setEntry("account"); setEditing(true); postToHost({ type: "openPersonalReflection" }); }}>하던 대화 이어가기</button>
@@ -209,9 +212,9 @@ export function StartPage() {
         <button className="studio-primary" disabled={state.checking} onClick={() => postToHost({ type: "disconnectCourse" })}>연결 해제</button>
       </section> : <section className="studio-connect" aria-labelledby="connect-title" aria-busy={state.checking}>
         <div className="studio-card-top"><span className="studio-step">시작하기</span><span className="studio-dot"/></div>
-        <h2 id="connect-title">{accountEntry ? "내 계정으로 시작하기" : freeCard ? (state.account ? "내 계정 또는 무료로 시작하기" : freeTitle) : showProfile && ended ? ended.title : showProfile ? (state.started ? copy.startedTitle : state.candidate ? "이 활동으로 시작할까요?" : "이어서 시작할까요?") : codeFirst ? "참여 코드로 시작하기" : entry === "trial" ? "내 삶에 AI 더하기" : entry === "classroom" ? (free ? "참여 코드로 시작하기" : "수업에 참여하기") : "어떻게 시작할까요?"}</h2>
+        <h2 id="connect-title">{accountEntry ? "내 계정으로 시작하기" : freeCard ? (state.account && !noSignIn ? "내 계정 또는 무료로 시작하기" : freeTitle) : showProfile && ended ? ended.title : showProfile ? (state.started ? copy.startedTitle : state.candidate ? "이 활동으로 시작할까요?" : "이어서 시작할까요?") : codeFirst ? "참여 코드로 시작하기" : entry === "trial" ? "내 삶에 AI 더하기" : entry === "classroom" ? (free ? "참여 코드로 시작하기" : "수업에 참여하기") : "어떻게 시작할까요?"}</h2>
         <p className="studio-card-description">{accountEntry ? accountDescription : freeCard ? (freeBlocked ? FREE_START_COPY.under14Body : freeEnded ? freeEndedBody(free?.refillsAt) : freeCalm ? "" : (state.account ? (allowActivation ? "받은 이용권이 있다면 Google로 로그인하세요." : accountDescription) : FREE_START_COPY.readyBody)) : showProfile && ended ? ended.description : showProfile ? (state.started ? copy.startedDescription : state.candidate ? (state.previousConnected ? "작업 폴더를 준비한 뒤 연결합니다. 시작 전에는 기존 활동이 유지됩니다." : "사용할 작업 폴더를 확인한 뒤 시작하세요.") : "연결된 활동을 확인한 뒤 이어서 시작하세요.") : codeFirst ? (state.offerUnreadable ? "지금 연결이 되지 않아요. 인터넷을 확인한 뒤 받은 참여 코드를 입력해 주세요." : "받은 참여 코드를 입력하세요.") : entry === "trial" ? "일상의 고민부터 만들고 싶은 것까지, AI와 함께 시작해보세요. 지금은 발급받은 체험 코드가 필요합니다." : entry === "classroom" ? (free ? "받은 참여 코드를 입력하세요." : "발급받은 참여 코드로 수업을 확인하세요.") : "혼자 AI를 체험하거나, 참여한 수업을 이어갈 수 있습니다."}</p>
-        {accountEntry && state.account ? <><div data-personal-question-flow><AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} /></div><button className="studio-text-button" onClick={() => { setEntry(null); setEditing(false); }}>돌아가기</button></> : freeCard ? <>{state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}<FreeStartCard accountAvailable={!!state.account} free={free!} checking={state.checking} calm={freeCalm} error={freeError} onCode={state.codeEntry === false ? undefined : openCode} onBack={state.profile && !freeEntering ? () => setEditing(false) : undefined} /></>
+        {accountEntry && state.account ? <><div data-personal-question-flow><AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} /></div><button className="studio-text-button" onClick={() => { setEntry(null); setEditing(false); }}>돌아가기</button></> : freeCard ? <>{state.account && !noSignIn && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}<FreeStartCard accountAvailable={!!state.account} free={free!} checking={state.checking} calm={freeCalm} error={freeError} onCode={state.codeEntry === false ? undefined : openCode} onBack={state.profile && !freeEntering ? () => setEditing(false) : undefined} /></>
         : state.profile && !editing ? <>
           <div className="studio-course"><span className="studio-verified">{activity}</span><h3>{state.profile.name}</h3><dl><div><dt>{copy.coachRowLabel}</dt><dd>{state.profile.coach}</dd></div>{state.profile.kind !== "trial" && state.profile.kind !== "personal" && <div><dt>회차</dt><dd>{state.profile.series}</dd></div>}{passLeft && <div><dt>남은 이용</dt><dd>{passLeft}</dd></div>}{ended ? <div><dt>{freeSeat ? "무료 사용" : "체험"}</dt><dd>{ended.row}</dd></div> : trialLeft && <div><dt>{state.candidate ? (freeSeat ? "무료 사용량" : "체험 한도") : (freeSeat ? "남은 무료 사용" : "남은 체험")}</dt><dd>{trialLeft}</dd></div>}<div><dt>작업 폴더</dt><dd>{state.profile.workspace}</dd></div></dl></div>
           {/* TUX-SP-13 — an ended trial has no "이어서 하기": peer choices only (SX-04). No pass is offered (2026-11-13). */}
@@ -241,7 +244,7 @@ export function StartPage() {
         </div> : state.codeEntry === false ? <div className="studio-entry-options">
           <p className="studio-help">{MAS_REFUSAL.code}</p>
           <button className="studio-text-button" type="button" onClick={() => { dropJoin(); setEntry(null); setToken(""); }}>시작 방법 다시 선택</button>
-        </div> : <>{codeFirst && state.account && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}<form onSubmit={connect}>
+        </div> : <>{codeFirst && state.account && !noSignIn && <AccountEntry account={state.account} checking={state.checking} allowActivation={allowActivation} aiConsent={state.aiConsent} post={postToHost} />}<form onSubmit={connect}>
           {joinClass && <div className="studio-join-link" id="join-link-note">
             <p className="studio-join-class"><span>참여 링크로 연 수업</span><strong>{joinClass}</strong></p>
             <p className="studio-join-help">링크에는 참여 코드가 들어 있지 않아요. 선생님께 받은 코드를 직접 입력해 주세요.</p>
@@ -265,7 +268,7 @@ export function StartPage() {
         {state.legacyHistory && <button className="studio-text-button" disabled={state.checking} onClick={()=>postToHost({type:'exportLegacyHistory'})}>이전 기록 내보내기</button>}
         <div aria-live="polite" role="status" className="studio-status">{status}</div>
         {state.error && !fieldError && errorLine("studio-error")}
-        <div className="studio-card-footer">{freeCard ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : free && entry === "classroom" && !showProfile ? FREE_START_COPY.codeFooter : showProfile && freeSeat ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : entry === "trial" && !showProfile ? "체험 코드가 없다면 코드 발급 담당자에게 요청해 주세요. 수업 참여는 기존 코드를 사용합니다." : "참여 코드에 연결된 활동과 이용 조건이 적용됩니다."}</div>
+        <div className="studio-card-footer">{freeCard ? (allowActivation && !noSignIn ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : free && entry === "classroom" && !showProfile ? FREE_START_COPY.codeFooter : showProfile && freeSeat ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : entry === "trial" && !showProfile ? "체험 코드가 없다면 코드 발급 담당자에게 요청해 주세요. 수업 참여는 기존 코드를 사용합니다." : "참여 코드에 연결된 활동과 이용 조건이 적용됩니다."}</div>
       </section>}
     </div>
     <footer className="studio-bottom">{!signedIn && moreButtons}<button disabled={state.leaving} onClick={() => postToHost({ type: "openLocalFolder" })}>작업 폴더 열기 <ChatIcon kind="external" size={16} /></button><span>{state.workspace ? `현재 폴더 · ${state.workspace}` : "내 파일은 내 작업 폴더에 남습니다."}</span><span className="studio-build">만들기 · 검토하기 · 내 것으로</span></footer>
@@ -283,9 +286,18 @@ function FreeStartCard({ accountAvailable, free, checking, calm, error, onCode, 
     {onCode && <button className="studio-text-button" disabled={busy} onClick={onCode}>{FREE_START_COPY.codeLink}</button>}
     {onBack && <button className="studio-text-button" disabled={busy} onClick={onBack}>기존 활동으로 돌아가기</button>}
   </div>;
+  // A child in a class has a code and may go on: that way is the one main button here.
   if (free.age === "under14") return <div className="studio-free" role="group" aria-labelledby="connect-title">
+    {onCode && <div className="studio-entry-options">
+      <p id="under14-class" className="studio-question">{FREE_START_COPY.under14Class}</p>
+      <button className="studio-primary" disabled={busy} onClick={onCode} aria-describedby="under14-class">{FREE_START_COPY.codeLink} <span aria-hidden="true">→</span></button>
+      <p className="studio-help">{FREE_START_COPY.under14NoCode}</p>
+    </div>}
     <button className="studio-text-button studio-free-guardian" onClick={() => postToHost({ type: "freeStartGuardian" })}>{FREE_START_COPY.guardianLink} <ChatIcon kind="external" size={16} /></button>
-    {links}
+    <div className="studio-free-links">
+      <button className="studio-text-button" disabled={busy} onClick={() => postToHost({ type: "freeStartAgeAgain" })}>{FREE_START_COPY.under14Again}</button>
+      {onBack && <button className="studio-text-button" disabled={busy} onClick={onBack}>기존 활동으로 돌아가기</button>}
+    </div>
   </div>;
   // An ended free seat: what can follow (SX-04). No pass is offered (2026-11-13).
   if (free.ended) return <div className="studio-free" role="group" aria-label="무료 사용 이후 고르기">
