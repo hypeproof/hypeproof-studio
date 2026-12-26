@@ -111,8 +111,8 @@
   </fieldset>
 
   <div id="banners"></div>
-  <div id="summary" class="cgp-filters"></div>
-  <div class="sub" id="asof"></div>
+  <div id="summary" class="cgp-filters" aria-live="polite"></div>
+  <div class="sub" id="asof" aria-live="polite"></div>
   <div class="scroll"><table id="tbl"></table></div>
   <div class="foot" id="foot"></div>
 </div>
@@ -174,14 +174,18 @@ function mapServerError(raw) {
   return "오류: " + raw;
 }
 
-async function load() {
+async function load(fromClick) {
   const generation=++readGeneration;
   const cohort = $("cohort").value.trim();
   const prefix = $("prefix").value.trim();
   const current=()=>generation===readGeneration && cohort===$("cohort").value.trim() && prefix===$("prefix").value.trim();
   const conn = globalThis.chalkConnection?.current;
-  if (!conn || !conn.connected) { stop(); $("banners").innerHTML = '<div class="banner err">위의 ‘Lab 로그인으로 연결’을 눌러 강사 권한을 먼저 연결해주세요.</div>'; return; }
-  if (!cohort) { stop(); $("banners").innerHTML = '<div class="banner err">cohort id를 채워주세요.</div>'; return; }
+  if (!conn || !conn.connected) { stop(); $("banners").innerHTML = '<div class="banner err" role="alert">위의 ‘Lab 로그인으로 연결’을 눌러 강사 권한을 먼저 연결해주세요.</div>'; return; }
+  if (!cohort) {
+    stop(); $("banners").innerHTML = '<div class="banner err" role="alert">코호트 칸이 비어 있어요. 코호트 ID를 채운 뒤 ‘보드 열기’를 다시 눌러주세요.</div>';
+    if (fromClick === true) $("cohort").focus();
+    return;
+  }
   sessionStorage.setItem(CKEY, cohort);
   sessionStorage.setItem(PKEY, prefix);
 
@@ -194,20 +198,20 @@ async function load() {
     // A temporary server failure keeps the existing poll, even with a non-JSON body.
     if (res.status >= 500 && res.status <= 599) {
       clearBoard();
-      $("banners").innerHTML = '<div class="banner err">일시적인 서버 장애로 보드를 불러오지 못했어요. 10초마다 자동으로 다시 시도합니다.</div>';
+      $("banners").innerHTML = '<div class="banner err" role="alert">일시적인 서버 장애로 보드를 불러오지 못했어요. 10초마다 자동으로 다시 시도합니다.</div>';
       return;
     }
     body = await res.json();
     if (!current()) return;
     if (!res.ok) {
       stop();
-      $("banners").innerHTML = '<div class="banner err">' + esc(mapServerError(body && (body.error && body.error.message || body.error))) + "</div>";
+      $("banners").innerHTML = '<div class="banner err" role="alert">' + esc(mapServerError(body && (body.error && body.error.message || body.error))) + "</div>";
       return;
     }
   } catch (e) {
     if (!current()) return;
     clearBoard();
-    $("banners").innerHTML = '<div class="banner err">보드를 불러오지 못했어요 (네트워크). 다시 시도 중…</div>';
+    $("banners").innerHTML = '<div class="banner err" role="alert">보드를 불러오지 못했어요 (네트워크). 다시 시도 중…</div>';
     return;
   }
   render(body);
@@ -260,7 +264,7 @@ function render(b) {
     " · 서버시각 " + esc(b.now) + " · <span class='u'>—</span> 는 <b>모름</b>이지 <b>이상 없음</b>이 아닙니다.";
 }
 
-$("go").onclick = () => { stop(); load(); timer = setInterval(load, POLL_MS); };
+$("go").onclick = () => { stop(); load(true); timer = setInterval(load, POLL_MS); };
 globalThis.chalkConnection?.ready.then((c) => { if (c.connected && $("cohort").value) $("go").click(); });
 </script>
 </body>
