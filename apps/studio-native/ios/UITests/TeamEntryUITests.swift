@@ -1066,20 +1066,64 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertEqual(reason.value as? String,"X")
     }
 
-    // TC-0846
+    /// After a launch or a logout: signs in when asked, then opens the seeded request's GitHub screen.
+    @MainActor private func reopenGitHubAfterLaunch(_ app: XCUIApplication) {
+        let link = app.buttons["linkDesktop"], home = app.buttons["teamRequestHomeEntry"]
+        XCTAssertTrue(link.waitForExistence(timeout: 15) || home.exists)
+        if link.exists { link.tap() }
+        XCTAssertTrue(home.waitForExistence(timeout: 15)); home.tap()
+        XCTAssertTrue(app.staticTexts["teamRequestReceipt"].waitForExistence(timeout: 10))
+        githubReveal(app,app.buttons["요청과 논의 보기"]); app.buttons["요청과 논의 보기"].tap()
+        XCTAssertTrue(app.buttons["teamRequestTextHistory"].waitForExistence(timeout: 10))
+        let entry = app.buttons["teamGitHubEntry"]; detailReveal(app, entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["GitHub 연결 근거"].waitForExistence(timeout: 10))
+    }
+    /// Restarts the app, then logs the signed-in account out from the real settings button.
+    @MainActor private func restartAndLogOut(_ app: XCUIApplication) {
+        app.terminate(); app.launch()
+        let link = app.buttons["linkDesktop"], settings = app.buttons["conversationSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 15)); XCTAssertFalse(link.exists, "A restart keeps the signed-in account.")
+        settings.tap()
+        let logout = app.buttons["로그아웃"]; XCTAssertTrue(logout.waitForExistence(timeout: 10)); githubReveal(app, logout); logout.tap()
+        XCTAssertTrue(link.waitForExistence(timeout: 15))
+    }
+
+    // TC-0971
     @MainActor func testInternalGitHubUnknownReopenKeepsOneAssociation() throws {
         assertTraceReadersRejectBooleanCounts()
-        let app = githubApp(["HP_TEAM_GITHUB_UNKNOWN":"1"])
+        let app = githubApp(["HP_TEAM_GITHUB_UNKNOWN":"1","HP_TEAM_ACCOUNT_SWITCH":"1"])
         let issue = app.textFields["teamGitHubIssue"], reason = app.textViews["teamGitHubReason"]
         XCTAssertTrue(issue.waitForExistence(timeout: 10)); issue.tap(); issue.typeText("123")
         githubReveal(app,reason); reason.tap(); reason.typeText("Unknown association")
-        let send = app.buttons["teamGitHubSend"]; githubReveal(app,send); send.tap(); app.alerts.buttons["저장"].tap()
+        let send = app.buttons["teamGitHubSend"]; githubReveal(app,send)
+        // Cancel in the confirmation keeps the words; the one POST counted below (after cancel and one save)
+        // proves the cancel sent nothing.
+        send.tap(); app.alerts.buttons["취소"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5)); XCTAssertEqual(reason.value as? String,"Unknown association")
+        // A fresh simulator may show its one-time keyboard tip over the form; close it as a person would.
+        let keyboardTip = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@","Speed up your typing")).firstMatch
+        if keyboardTip.waitForExistence(timeout: 2) { let proceed = app.buttons["Continue"]; XCTAssertTrue(proceed.isHittable); proceed.tap() }
+        githubReveal(app,send); send.tap(); app.alerts.buttons["저장"].tap()
         let retry = app.buttons["같은 번호로 다시 확인·저장"]; githubReveal(app,retry)
         XCTAssertFalse(app.staticTexts["teamGitHubReceipt"].exists)
         app.navigationBars.buttons.element(boundBy: 0).tap()
         githubReveal(app,app.buttons["teamGitHubEntry"]); app.buttons["teamGitHubEntry"].tap()
         XCTAssertTrue(app.staticTexts["teamGitHubTrace"].waitForExistence(timeout: 10))
         XCTAssertEqual(try wholeTrace(GitHubTraceValue.self, app.staticTexts["teamGitHubTrace"], "GitHub trace").githubPosts, 1)
+        // Restart, then a real logout and sign-in as the second synthetic account: the first account's
+        // uncertain draft is not shown, and nothing is sent for it.
+        restartAndLogOut(app); reopenGitHubAfterLaunch(app)
+        XCTAssertTrue(reason.waitForExistence(timeout: 10)); githubReveal(app,reason)
+        XCTAssertNotEqual(reason.value as? String,"Unknown association"); XCTAssertNotEqual(issue.value as? String,"123")
+        XCTAssertFalse(retry.exists, "Another account must not see the first account's uncertain draft.")
+        XCTAssertEqual(try githubTypedTrace(app).githubPosts, 1)
+        let otherShot = XCTAttachment(screenshot: app.screenshot()); otherShot.name = "github-other-account-no-prior-draft"; otherShot.lifetime = .keepAlways; add(otherShot)
+        // Restart again and return to the first account: the same uncertain draft is back and was not resent.
+        restartAndLogOut(app); reopenGitHubAfterLaunch(app)
+        githubReveal(app,retry); XCTAssertEqual(reason.value as? String,"Unknown association")
+        XCTAssertFalse(app.staticTexts["teamGitHubReceipt"].exists)
+        XCTAssertEqual(try githubTypedTrace(app).githubPosts, 1, "Restart and account switch must not resend.")
+        // Only the explicit retry sends, with the same key: one recorded association.
         githubReveal(app,retry); retry.tap(); app.alerts.buttons["저장"].tap()
         githubReveal(app,app.staticTexts["teamGitHubReceipt"])
         let trace = try githubTypedTrace(app)
