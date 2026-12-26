@@ -1,8 +1,7 @@
 // CGP-CHAT-D-012: the steered request's "보내는 중…" row in the real App, driven by host messages.
-// Every seat (personal, classroom, instructor) and every way a turn can end: a matching start fades the row
+// Every seat (personal, classroom) and every way a turn can end: a matching start fades the row
 // (140 ms exit), anything else removes it once the turn is over, and an unrelated late end keeps it.
-// Ported from the round-3 verifier probe: it covers App's own wiring (sendPending, streamFor for the
-// instructor panel), which the ChatPanel fixture in steer-delivery-computed.smoke.mjs cannot see.
+// Ported from the round-3 verifier probe: it covers App's own wiring (sendPending), which the ChatPanel fixture in steer-delivery-computed.smoke.mjs cannot see.
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,7 +25,6 @@ const base = `http://127.0.0.1:${server.address().port}/`;
 const UX = { coach: { naming_mode: 'fixed', fallback_name: '코치', naming_prompt_md: '', personality_prompt_md: '' }, suggestions: { initial: [], follow_up: [] },
   hints: { short_input: { enabled: false, min_chars: 0, message_md: '' }, roll_input_button: { enabled: false, label: '', probe_md: '' } }, retry_button: { enabled: false, show_counter: false } };
 const config = (surface, activityId) => ({ proxyUrl: 'http://controlled.invalid/v1', model: 'sonnet', hasToken: true, coach: { name: '코치', personality: '', configured: true },
-  ...(surface === 'instructor' ? { isInstructor: true } : {}),
   profile: { profile_id: 'synthetic', display_name: '확인', activity_kind: surface === 'personal' ? 'personal' : 'classroom', observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: '안녕하세요' }, model_selection: null, ux: UX },
   activity: { id: activityId ?? 'a-' + surface, name: '작업', kind: surface === 'personal' ? 'personal' : 'classroom', workspace: '/synthetic', verified: true },
   ...(surface === 'personal' ? { taskWorkspace: { scope: 's', revision: 1, activeTaskId: 't1', tasks: [{ id: 't1', title: '페이지', createdAt: 1, updatedAt: 1, messageCount: 0 }], sourceSelection: null } } : {}) });
@@ -73,7 +71,7 @@ const scenarios = {
   H_history_cleared_then_turn: () => [{ type: 'history', messages: [] }, { type: 'streamStart', streamId: 's2', messageId: 'a2' }, { type: 'streamEnd', streamId: 's2' }],
   D_late_dup_old_end_only: () => [{ type: 'streamEnd', streamId: 's1' }, { type: 'streamStopped', streamId: 's1' }],
 };
-const surfaces = ['personal', 'classroom', 'instructor'];
+const surfaces = ['personal', 'classroom'];
 try {
   for (const surface of surfaces) for (const [name, steps] of Object.entries(scenarios)) {
     let c; try { c = await setup(surface); } catch (e) { failures.push(`${surface} ${name}: setup failed: ${e.message}`); continue; }

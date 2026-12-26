@@ -128,9 +128,6 @@ async function main() {
     assert.notEqual(request.requestId,previousRequestId,'change notification must request fresh persisted state');
     await emit({type:'accuracyEducation',requestId:request.requestId,offer:null});
     assert.equal(card().length,0,'host persisted dismissal removes card');
-    await render({instructor:true});
-    await emit({type:'accuracyEducation',requestId:request.requestId,offer});
-    assert.equal(card().length,0,'instructor excluded');
     await act(async()=>panel.unmount());
   }
   console.log('PASS accuracy education: completion guards, stable binding, durable dismissal, learner check, safe text');

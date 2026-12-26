@@ -101,14 +101,13 @@ export interface EditGate {
   sendPending?: boolean;
   /** A queued (다음에 보낼) or parked (보관한) message, or an unsent recovered request. */
   parked: boolean;
-  instructor?: boolean;
   /** Composer unavailable: frozen activity, unverified seat, verify run, broken store. */
   locked?: boolean;
 }
 
 /** "수정" is offered on exactly one user line, and only while nothing else owns the next turn. */
 export function editableUserId(items: readonly ChatMessage[], gate: EditGate): string | null {
-  if (gate.streaming || gate.sendPending || gate.parked || gate.instructor || gate.locked) return null;
+  if (gate.streaming || gate.sendPending || gate.parked || gate.locked) return null;
   const latest = latestUserTurn(items);
   return latest && latest.message.content.trim() ? latest.message.id : null;
 }

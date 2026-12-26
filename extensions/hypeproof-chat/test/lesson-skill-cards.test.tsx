@@ -160,11 +160,6 @@ t("a card that looks like HTML renders as text, never as an element", () => {
   ok(!/<img|<b>/.test(shelf), "an element was created from card text");
 });
 
-t("the instructor surface draws no shelf", () => {
-  const out = renderToStaticMarkup(<ChatPanel {...(PROPS as never)} config={config({ skill_cards: CARDS })} instructor={true} />);
-  ok(!out.includes("hps-skill-shelf"), "instructor sees the learner shelf");
-});
-
 t("CSS: 44px targets, 14px floor and tokens only", () => {
   const css = readFileSync(resolve(process.cwd(), "webview-ui/src/styles.css"), "utf8");
   const own = css.split("\n").filter((l) => l.startsWith(".hps-skill-")).join("\n");

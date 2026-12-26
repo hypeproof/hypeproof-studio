@@ -94,7 +94,6 @@ t("no verdicts in a classroom seat, a lesson, instructor mode or without the han
   ok(count(render(classroom), RIGHT) === 0, "classroom");
   const lesson = { ...personal, profile: { ...(personal as unknown as { profile: object }).profile, lesson: { version: 1, content: { steps: [] } } } } as unknown as ChatConfig;
   ok(count(render(lesson), RIGHT) === 0, "lesson");
-  ok(count(renderToStaticMarkup(<ChatPanel {...PROPS} config={personal} messages={plain} instructor={true} />), RIGHT) === 0, "instructor");
   ok(count(render(personal, { onVerdict: undefined }), RIGHT) === 0, "no handler");
   ok(count(render(personal), RIGHT) > 0, "control: personal still shows them");
 });

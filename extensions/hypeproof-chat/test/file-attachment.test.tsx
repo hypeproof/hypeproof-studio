@@ -60,10 +60,9 @@ t("a refusal is shown as an alert with its cause", () => {
   ok(/data-testid="file-attach-error">글자로 된 파일/.test(html), "polite inline error");
   ok(!render({}).includes("file-attach-error"), "no alert without an error");
 });
-t("classroom seat gets a tool menu only when the host grants file attach; never an instructor", () => {
+t("classroom seat gets a tool menu only when the host grants file attach", () => {
   ok(render({}).includes('aria-label="도구 열기"'), "granted classroom seat shows the menu trigger");
   ok(!render({}, classroom(false)).includes('aria-label="도구 열기"'), "negative control: no grant, no menu");
-  ok(!renderToStaticMarkup(<ChatPanel {...PROPS} config={classroom(true)} instructor={true} onAttachFile={noop} />).includes('aria-label="도구 열기"'), "instructor never");
 });
 
 const tools = readFileSync("webview-ui/src/ComposerTools.tsx", "utf8");

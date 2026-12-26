@@ -161,8 +161,6 @@ async function run() {
  assert.ok(!nextComplete.hasAttribute('disabled'),'scope switch releases old pending request');
  await act(async()=>click(nextComplete));assert.equal(posted.at(-1).type,'goalSave');
  assert.equal(posted.slice(before).filter((m:any)=>m.type==='goalSave').length,2,'new scope can save');assert.equal(sends,0);
- await act(async()=>pr.render(<ChatPanel {...props} instructor/>));
- assert.equal(panel.findAll((e:any)=>e.getAttribute('aria-label')==='내 목표 상태').length,0);
  await act(async()=>pr.unmount());
  console.log('goal status persistence, budget, learner actions and composer integration PASS');
 }

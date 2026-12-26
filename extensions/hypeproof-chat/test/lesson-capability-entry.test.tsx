@@ -56,7 +56,7 @@ assert.equal(declarations('.hps-header:has(.hp-capability-reopen) .hps-coach-nam
 
 let root = createRoot(mountPoint() as never);
 let cfg = { ...config(aiCapabilities({sdk_tools:{read:true,write:true}}, 'agent-sdk')), lessonCapabilityEntry:{id:'seat-a-v1',seen:false} };
-const render = async (instructor=false) => act(async () => { root.render(<ChatPanel {...PROPS} config={cfg} instructor={instructor} />); });
+const render = async () => act(async () => { root.render(<ChatPanel {...PROPS} config={cfg} />); });
 const openCards = () => all(e => e.localName === 'details' && e.getAttribute('open') !== null && (e.getAttribute('class')??'').includes('hp-ai-can-do'));
 await render();
 assert.equal(openCards().length, 1, 'first entry visibly expanded');
@@ -100,9 +100,6 @@ assert.equal(openCards().length, 1, 'seat switch prompts');
 cfg = { ...cfg, lessonCapabilityEntry:{id:'seat-a-v2',seen:false} };
 await render();
 assert.equal(openCards().length, 1, 'new lesson prompts');
-await render(true);
-assert.equal(buttons('알겠어요').length, 0, 'instructor excluded');
-assert.equal(buttons('AI 안내').length, 0);
 cfg = { ...cfg, lessonCapabilityEntry:undefined } as never;
 await render();
 assert.equal(openCards().length, 0, 'no lesson collapsed');
