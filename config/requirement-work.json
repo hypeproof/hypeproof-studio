@@ -487,7 +487,7 @@
       "inline_prefixes": [
         "TUX-COPY"
       ],
-      "sha256": "2e71d52fa3ac78a9bf046b1863b97ae48c13426f1ed04f5f716fa9ad0f9e8855",
+      "sha256": "0f4ead290269d95ad70af5f5a93bf3921e4eae568f1f58e3992349cf862b0003",
       "owner": "jayleekr",
       "intent": "docs/PRODUCT-INTENT.md",
       "design": "docs/design/trial-conversation-experience.md",
@@ -694,7 +694,7 @@
       "inline_prefixes": [
         "SX"
       ],
-      "sha256": "6f07331f6c575d431e105f208c6012e9d359dfd3b9e13055b0699496008bc3d2",
+      "sha256": "e4a2ea61ebd41f51b147ccb76186b9d0c530da5e40eef3aeeb53fa2531e0f797",
       "owner": "jayleekr",
       "intent": "docs/intents/studio-learning-experience.md",
       "design": "docs/design/studio-learning-experience.md",

@@ -22,7 +22,7 @@ import { readDesignFile as readFileSync } from "./lib/design-token-values.mjs";
 //      busy on a task-flow seat until a state has shown the record (`recordShownBy`). Every static
 //      check also runs on a planted source that must fail it;
 //   5. region A draws it (the real MissionHeader through test/sx-render.mjs): below the actions
-//      and the completion conditions, above the growth link, a quiet button with the step's own
+//      and the completion conditions, above the steps remaining, a quiet button with the step's own
 //      title and no figure, and nothing for a step this lesson does not have; and the step view's
 //      and the busy Primary's pure rules (missionHeaderLogic.ts);
 //   6. styles.css keeps the header on screen while the rest scrolls, bounded so region B keeps
@@ -519,22 +519,22 @@ if (!status.available) {
 } else {
   const noop = () => {};
   const homeProps = {
-    lesson: LESSON, currentStepId: null, onSelectStep: noop, onStartStep: noop, onOpenGrowth: noop, busy: false,
+    lesson: LESSON, currentStepId: null, onSelectStep: noop, onStartStep: noop, busy: false,
     activity: { label: "수업", name: "GlobalBuddy", verified: true },
   };
   const RESUME = "지난번 이어서";
   const buildTitle = week3.steps.find((s) => s.id === "build").title;
-  /** Region A's order: actions → completion conditions → the entry → the growth link. Positions in the markup. */
+  /** Region A's order: actions → completion conditions → the entry → the steps remaining. Positions in the markup. */
   const order = (html) => ({
     actions: html.indexOf("hp-mission-actions"),
     completion: html.indexOf("hp-mission-completion"),
     resume: html.indexOf("hp-mission-resume"),
-    growth: html.indexOf("hp-mission-growth"),
+    foot: html.indexOf("hp-mission-foot"),
   });
   const orderProblem = (html) => {
     const o = order(html);
     if (o.resume < 0) return "no entry";
-    return o.actions >= 0 && o.completion > o.actions && o.resume > o.completion && o.growth > o.resume ? null : `order ${JSON.stringify(o)}`;
+    return o.actions >= 0 && o.completion > o.actions && o.resume > o.completion && o.foot > o.resume ? null : `order ${JSON.stringify(o)}`;
   };
 
   const html = await renderComponent("MissionHeader", { ...homeProps, resume: { step: "build" } });
@@ -549,7 +549,7 @@ if (!status.available) {
     assert.equal(visibleText(inner ?? ""), `${RESUME} · ${buildTitle}`);
   });
 
-  await check("render: the entry sits below the actions and the completion conditions, above the growth link (SX-02, PROJECT_RULES order)", () => {
+  await check("render: the entry sits below the actions and the completion conditions, above the steps remaining (SX-02, PROJECT_RULES order)", () => {
     assert.equal(orderProblem(html), null, orderProblem(html) ?? "");
     // Negative control: the same markup with the entry moved above the actions fails the order.
     const entry = /<p class="hp-mission-resume">[\s\S]*?<\/p>/.exec(html)?.[0];
@@ -644,8 +644,8 @@ function heightBlocks(css) {
  * actions on two rows, is taller than the 351–450 px it gets), the header packs into wrapping lines:
  * the steps remaining leave the foot for the week's line, the completion conditions share their
  * line with "지난번 이어서" only while they keep 280 px, and everything that may scroll inside the
- * header — the activity line, also when it reports a connection problem, the acceptance sentence,
- * the growth link — comes after the completion conditions and the entry (the third review of
+ * header — the activity line, also when it reports a connection problem, and the acceptance
+ * sentence — comes after the completion conditions and the entry (the third review of
  * 2026-10-05: a connection line under the mission pushed conditions 2 and 3 out of the 150 px).
  * The per-condition numbers were measured by rendering the real header (styles.css comment).
  */
@@ -665,12 +665,12 @@ function compactProblem(css) {
   if (!/flex:\s*1 1 0(?:px|%)?\s*[;}]?/.test(completion) || !/min-width:\s*min\(100%,\s*280px\)/.test(completion)) return `the completion conditions do not keep 280 px beside "지난번 이어서" (else the entry wraps off the 160 px): ${completion.trim()}`;
   const orderOf = (sel) => Number(/order:\s*(-?\d+)/.exec(body(sel))?.[1] ?? Number.NaN);
   const o = Object.fromEntries(
-    Object.entries({ week: ".hp-mission-week", remaining: ".hp-mission-remaining", mission: ".hp-mission-sentence", actions: ".hp-mission-actions", completion: ".hp-mission-completion", resume: ".hp-mission-resume", status: '.hp-mission-activity:has(> [role="status"])', acceptance: ".hp-mission-acceptance", activity: ".hp-mission-activity", growth: ".hp-mission-growth" }).map(([k, sel]) => [k, orderOf(`${HEADER} ${sel}`)]),
+    Object.entries({ week: ".hp-mission-week", remaining: ".hp-mission-remaining", mission: ".hp-mission-sentence", actions: ".hp-mission-actions", completion: ".hp-mission-completion", resume: ".hp-mission-resume", status: '.hp-mission-activity:has(> [role="status"])', acceptance: ".hp-mission-acceptance", activity: ".hp-mission-activity" }).map(([k, sel]) => [k, orderOf(`${HEADER} ${sel}`)]),
   );
   if (Object.values(o).some(Number.isNaN)) return `a part has no place in the short window's order: ${JSON.stringify(o)}`;
   if (!(o.week < o.remaining && o.remaining < o.mission && o.mission < o.actions && o.actions < o.completion)) return `on a short window the four parts and the actions do not come first: ${JSON.stringify(o)}`;
-  if (!(Math.min(o.acceptance, o.activity, o.status, o.growth) > o.completion)) return `on a short window a part that may scroll comes before the completion conditions: ${JSON.stringify(o)}`;
-  if (!(o.completion < o.resume && o.resume < o.growth)) return `"지난번 이어서" is not between the completion conditions and the growth link (PROJECT_RULES order): ${JSON.stringify(o)}`;
+  if (!(Math.min(o.acceptance, o.activity, o.status) > o.completion)) return `on a short window a part that may scroll comes before the completion conditions: ${JSON.stringify(o)}`;
+  if (!(o.completion < o.resume && o.resume < Math.min(o.acceptance, o.activity))) return `"지난번 이어서" is not between the completion conditions and the lines that may scroll (PROJECT_RULES order): ${JSON.stringify(o)}`;
   if (!(o.status > o.resume)) return `on a short window the connection line comes before "지난번 이어서": ${JSON.stringify(o)}`;
   return null;
 }

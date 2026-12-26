@@ -27,10 +27,13 @@ document.getElementById('talk').addEventListener('click', () => { ${kind}.setIte
 const drawn = async (html) => { await preview.show(html); receive({ type: 'previewReady' }); return messages.filter((m) => m.type === 'renderPreview').at(-1).html; };
 const bin = findChromium(); if (!bin) throw Error('Chromium required: the page storage was not checked');
 const browser = await launch(bin); await browser.leaveBlank();
-const press = `<script>addEventListener('load',()=>{document.getElementById('talk').click();parent.postMessage({line:document.getElementById('line').value,bubble:document.getElementById('bubble').textContent},'*')})</script></body>`;
+// Each drawing answers with its own number: `window` outlives load(), so the answer of the page before is still there for a moment.
+let drawing = 0;
+const press = (n) => `<script>addEventListener('load',()=>{document.getElementById('talk').click();parent.postMessage({n:${n},line:document.getElementById('line').value,bubble:document.getElementById('bubble').textContent},'*')})</script></body>`;
 const open = async (html, sandbox = `sandbox="${PREVIEW_IFRAME_SANDBOX}"`) => {
-  await browser.load(`<!doctype html><body><iframe id="f" ${sandbox}></iframe><script>addEventListener('message',e=>{if(e.data&&'bubble' in e.data)window.got=e.data});document.getElementById('f').srcdoc=${JSON.stringify(html.replace('</body>', press)).replaceAll('<', '\\u003c')}</script></body>`);
-  for (let i = 0; i < 50; i++) { const got = await browser.evaluate('window.got||null'); if (got) return got; await new Promise((r) => setTimeout(r, 40)); }
+  const n = ++drawing;
+  await browser.load(`<!doctype html><body><iframe id="f" ${sandbox}></iframe><script>addEventListener('message',e=>{if(e.data&&'bubble' in e.data)window.got=e.data});document.getElementById('f').srcdoc=${JSON.stringify(html.replace('</body>', press(n))).replaceAll('<', '\\u003c')}</script></body>`);
+  for (const end = Date.now() + 15000; Date.now() < end;) { const got = await browser.evaluate(`window.got?.n===${n}?{line:window.got.line,bubble:window.got.bubble}:null`); if (got) return got; await new Promise((r) => setTimeout(r, 40)); }
   throw Error('the page never answered');
 };
 const EXPECTED = JSON.stringify(['7', '1', 2, 'line', 'line,count', true, null, 0, 0, 'undefined']);

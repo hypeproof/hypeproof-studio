@@ -55,6 +55,10 @@ export interface StartState {
   purchase?: import("./passPurchase").PurchaseView;
   /** TUX-SP-12 — the trial entry mode and allowance the Service advertises. Absent: not advertised. */
   trialOffer?: import("./trialOffer").TrialOffer;
+  /** #4287 — the offer could not be read (no internet, Service down): the page shows the code field and says so. */
+  offerUnreadable?: true;
+  /** #4287 — no answer yet (slow network): the code field without that sentence, and no trial choice. */
+  offerPending?: true;
   /**
    * TUX-SP-14/15/16 — free start, present only while the Service advertises it (and the local
    * setting is not "off"). Presentation only: the install id and the issued token stay in the host.
@@ -150,6 +154,8 @@ export type StartRequest =
   | { type: "openAdvancedSettings" }
   /** CGP-SHELL-R-014 — the sheet's 내 작업 내보내기 row: runs the shipped export (CGP-SHELL-R-028). */
   | { type: "startExportMyWork" }
+  /** REQ-STUDIO-CLEAR-CLASS-COMPUTER: the host asks twice before anything happens. */
+  | { type: "startClearComputer" }
   | { type: "startSetting"; key: "textSize" | "theme" | "reduceMotion" | "notices" | "tips"; value: string | boolean }
   /** `joinClass`: sent only by the join form that shows a join link's class (REQ-STUDIO-JOIN-LINK). */
   | { type: "connectCourse"; token: string; joinClass?: string }

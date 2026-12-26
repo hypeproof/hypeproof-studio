@@ -1600,6 +1600,9 @@ final class StudioJourneyTests: XCTestCase {
     }
     // TC-0255
     @MainActor func testPlaybackDelegateResumesCaptureOnceAndLateCompletionCannotUndoStop() throws {
+        // About 95 s on a normal hosted runner; a slow one took it past the 180 s default at its last step
+        // (nightly 51778093720): keep the 240 s hard cap that other long journeys use.
+        executionTimeAllowance = 240
         let app = launch("voice-playback-held"); signIn(app)
         enabled(app.buttons["sharedVoice"]); app.buttons["sharedVoice"].tap(); answer(app)
         waitForVoiceEvent("playbackStarted", in: app)
@@ -2056,6 +2059,41 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(after["submitted_texts"] as? [String], ["Keep my unfinished question", "Keep my unfinished question"])
         XCTAssertEqual(after["accepted_turns"] as? Int, 1)
         try evidence("journey-retry-outbox", app: app)
+    }
+    // TC-0777
+    @MainActor func testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened() throws {
+        let app = launch("retry-once", arguments: ["--seed-long-draft"]); signIn(app)
+        let notice = app.staticTexts["draftLengthNotice"]
+        let send = app.buttons["sharedSend"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 10), "A 4,001 unit draft must say why Send is unavailable.")
+        XCTAssertTrue(notice.label.contains("4,000자"), notice.label)
+        XCTAssertTrue(notice.label.contains("4,001"), notice.label)
+        XCTAssertTrue(send.exists); XCTAssertFalse(send.isEnabled)
+        var result = try trace(app)
+        XCTAssertEqual(result["submitted_ids"] as? [String], [])
+        XCTAssertEqual(result["accepted_turns"] as? Int, 0)
+        // A relaunch restores the saved draft with the notice and no request.
+        app.terminate(); app.launch(); _ = field(app)
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        XCTAssertFalse(send.isEnabled)
+        result = try trace(app)
+        XCTAssertEqual(result["submitted_ids"] as? [String], [])
+        // One unit shorter: the notice goes and Send is on again.
+        // Tap near the end of the text, so the caret is not at the start where Delete does nothing.
+        let input = field(app); input.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.9)).tap()
+        input.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 10))
+        enabled(send)
+        // Over the limit again: the notice returns and Send is off.
+        input.typeText("a")
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        XCTAssertFalse(send.isEnabled)
+        XCTAssertEqual(try trace(app)["submitted_ids"] as? [String], [])
+        input.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 10))
+        enabled(send); send.tap()
+        let sent = try XCTUnwrap(try trace(app)["submitted_ids"] as? [String])
+        XCTAssertEqual(sent.count, 1)
     }
     @MainActor func testSingleExplicitRetryQueuesBehindHeldPeriodicHistoryWithoutAutomaticReplay() throws {
         // The history fixture buttons sit in the first settings Section, so they stay on screen.

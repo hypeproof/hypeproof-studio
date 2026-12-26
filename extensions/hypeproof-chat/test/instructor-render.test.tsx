@@ -76,7 +76,7 @@ const STUB_UX = {
   retry_button: { enabled: false, show_counter: false },
 };
 
-// Minimal lesson fixture with one step — enough to render hp-mission-growth.
+// Minimal lesson fixture with one step — enough to render hp-mission-foot.
 const STUB_LESSON = {
   course_id: "test", version: "1", sha256: "abc",
   content: {
@@ -108,7 +108,7 @@ const CONFIG_WITH_PROFILE: ChatConfig = {
   } as unknown as NonNullable<ChatConfig["profile"]>,
 };
 
-// Profile with lesson — drives hp-mission-growth (positive control for MissionHeader guard).
+// Profile with lesson — drives hp-mission-foot (positive control for MissionHeader guard).
 const CONFIG_WITH_LESSON: ChatConfig = {
   ...BASE_CONFIG,
   profile: {
@@ -229,21 +229,21 @@ t("student without profile/activity → studio-disconnected", () => {
 });
 
 // ── (d) student with profile vs instructor — MissionHeader positive control ──
-// Positive control: lesson present → hp-mission-growth (MissionHeader.tsx:146) is rendered
+// Positive control: lesson present → hp-mission-foot is rendered
 // for student but NOT for instructor. Confirms the ChatPanel.tsx:721 guard is load-bearing.
 console.log("=== (d) MissionHeader guard — positive control with lesson ===");
-t("[positive] student with lesson → hp-mission-growth present", () => {
+t("[positive] student with lesson → hp-mission-foot present", () => {
   const html = renderToStaticMarkup(
     <ChatPanel {...BASE_PROPS} config={CONFIG_WITH_LESSON} instructor={false} />
   );
-  assertContains(html, "hp-mission-growth", "student with lesson must see hp-mission-growth button");
+  assertContains(html, "hp-mission-foot", "student with lesson must see the mission header");
 });
 
-t("[positive control] instructor with lesson → hp-mission-growth absent", () => {
+t("[positive control] instructor with lesson → hp-mission-foot absent", () => {
   const html = renderToStaticMarkup(
     <InstructorChatPanel {...BASE_PROPS} config={CONFIG_WITH_LESSON} />
   );
-  assertAbsent(html, "hp-mission-growth", "instructor must NOT see hp-mission-growth even with lesson");
+  assertAbsent(html, "hp-mission-foot", "instructor must NOT see hp-mission-foot even with lesson");
 });
 
 t("student with profile → studio-disconnected absent, textarea present", () => {
@@ -298,7 +298,7 @@ t("[student priority] ChatPanel with instructor=false, lesson → MissionHeader 
   const html = renderToStaticMarkup(
     <ChatPanel {...BASE_PROPS} config={CONFIG_WITH_LESSON} instructor={false} />
   );
-  assertContains(html, "hp-mission-growth", "student with lesson must see MissionHeader");
+  assertContains(html, "hp-mission-foot", "student with lesson must see MissionHeader");
   assertAbsent(html, "hps-instructor-badge", "instructor badge must be absent when student is active");
 });
 
@@ -314,7 +314,7 @@ t("[positive control] instructor=true → instructor badge present (confirms (f)
     <InstructorChatPanel {...BASE_PROPS} config={CONFIG_WITH_PROFILE} />
   );
   assertContains(html, "hps-instructor-badge", "instructor badge must be present in instructor mode");
-  assertAbsent(html, "hp-mission-growth", "MissionHeader must be absent in instructor mode");
+  assertAbsent(html, "hp-mission-foot", "MissionHeader must be absent in instructor mode");
 });
 
 // ── (g) MarkdownText singleTilde:false (#1487) ────────────────────────────────

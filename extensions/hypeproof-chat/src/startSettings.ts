@@ -15,6 +15,7 @@
  * choice: either one changes what the other shows, without a reload.
  */
 import { normalizeTextSize, type TextSize } from "./textSize";
+import { CLEAR_COPY } from "./clearComputerWords";
 
 /** The six rows REQ-SHELL-14 names, in its order. The sheet never lists more than these. */
 export const START_SETTING_ROWS = ["textSize", "theme", "reduceMotion", "notices", "tips", "export"] as const;
@@ -66,6 +67,9 @@ export const START_SETTINGS_COPY = {
   export: "내 작업 내보내기",
   exportHint: "작업 폴더와 대화를 ZIP 파일 하나로 저장해요. 저장할 폴더는 직접 골라요.",
   advanced: "고급 설정",
+  clearSection: CLEAR_COPY.section,
+  clearButton: CLEAR_COPY.button,
+  clearHint: CLEAR_COPY.hint,
 } as const;
 
 export interface StartSettingsView {
@@ -80,6 +84,8 @@ export interface StartSettingsView {
   tipsWindowOnly: boolean;
   /** "고급 설정" is drawn (and honoured by the host) only when this is true. */
   advanced: boolean;
+  /** REQ-STUDIO-CLEAR-CLASS-COMPUTER: "이 컴퓨터 비우기" at the foot of the sheet, for the teacher. Not one of the learner's rows. */
+  clearComputer: boolean;
 }
 
 export function normalizeReduceMotion(value: unknown): ReduceMotionChoice {
@@ -107,6 +113,7 @@ export function startSettingsView(input: {
   tips?: { on: unknown; seat: unknown };
   profileMinor: boolean | null;
   age: unknown;
+  clearComputer?: boolean;
 }): StartSettingsView {
   return {
     rows: START_SETTING_ROWS.filter((row) => START_SETTING_ROWS_AVAILABLE.includes(row)).slice(0, START_SETTINGS_MAX_ROWS),
@@ -117,6 +124,7 @@ export function startSettingsView(input: {
     tips: input.tips?.on !== false,
     tipsWindowOnly: !(typeof input.tips?.seat === "string" && input.tips.seat.length > 0),
     advanced: advancedSettingsAllowed({ profileMinor: input.profileMinor, age: input.age }),
+    clearComputer: input.clearComputer === true,
   };
 }
 

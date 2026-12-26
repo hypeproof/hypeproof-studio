@@ -2,6 +2,7 @@ import { StoreClient } from "./skillStore";
 import * as vscode from "vscode";
 import { AccountError, accountProductionEnabled, ACCOUNT_DELETE_COPY, ACCOUNTS_ENABLED_DEFAULT, type AccountSession, type AccountPassBinding } from "./accountSession";
 import { ChatPanelProvider } from "./chatPanelProvider";
+import { CLEAR_COMPUTER_COMMAND, clearComputerOffered } from "./clearComputerHost";
 import { ActivityConnectionError, FOLDER_TAKEN_MESSAGE, activityConnections, folderLostMessage, folderMovedOnMessage, freeFolderCandidates, passTakesOver } from "./activityConnections";
 import { carryoverAdvertised, carryoverOfferKey, carryoverSourceOf, newOffer, validOffer } from "./trialCarryoverHelpers";
 import { fetchProfileResult, verifyActivity, ProxyTransportError } from "./proxyClient";
@@ -14,7 +15,7 @@ import type { StartRequest, StartState } from "./startPageProtocol";
 import { PENDING_PURCHASE_KEY, PURCHASE_COPY, POLL_INTERVAL_MS, claimWithRecovery, pollOrder, restorePendingOrder, waitDecision, type PendingOrder, type PurchaseView } from "./passPurchase";
 import { isPurchaseReturnOrderId } from "./purchaseReturnHelpers";
 import type { ClassReposOutcome } from "./publish/publishHost";
-import { fetchTrialOffer, freeStartAdvertised, type TrialOffer } from "./trialOffer";
+import { freeStartAdvertised, readTrialOffer, type TrialOffer } from "./trialOffer";
 import { AGE_KEY, FREE_CLAIM_REFUSALS, FREE_START_COPY, freeSeatEnding, freeSeatRefill, INSTALL_ID_KEY, masClaimRefusal, belowFloor, claimFreeStart, guardianUrl, isAgeAnswer, isInstallId, type AgeAnswer, type FreeClaimRefusal, type FreeClaimResult } from "./freeStart";
 import type { FreeStartView } from "./startPageProtocol";
 import { emptyFolderIdentity } from "./folderConsent";
@@ -109,6 +110,8 @@ export class StartPage {
   // TUX-SP-12 — what the Service advertises about the trial before entry. `null`: not advertised (or unreadable).
   private trialOffer?: TrialOffer | null;
   private trialOfferRead?: Promise<void>;
+  /** #4287 — the last read got no usable answer: the page then says so, and the next chance reads again. */
+  private offerUnreadable = false;
   private order?: PendingOrder;
   private purchaseStage?: PurchaseView["stage"];
   private purchaseMessage?: string;
@@ -598,7 +601,11 @@ export class StartPage {
     // #747 — the naming step happens in the chat panel; this tab is retained
     // (retainContextWhenHidden), so re-read the identity whenever it comes back
     // to the front instead of showing the name from before the rename.
-    panel.onDidChangeViewState(e => { if (e.webviewPanel.active) void this.refresh(); });
+    panel.onDidChangeViewState(e => {
+      if (!e.webviewPanel.active) return;
+      void this.refresh();
+      if (this.offerUnreadable) void this.loadTrialOffer(true).then(() => this.refresh());
+    });
     panel.onDidDispose(() => { if (this.panel === panel) { this.panel = undefined; this.memberApprovals?.dismiss(); if (!this.reflectionEntry?.opening) this.reflectionEntry = undefined; this.useGrantAfterSignIn = false; this.candidate = undefined; this.stopPurchaseWait();
       this.accounts?.cancel(false); } });
     this.context.subscriptions.push(panel);
@@ -631,10 +638,14 @@ export class StartPage {
     };
   }
   /** TUX-SP-12 — one credential-free read per window; never `/v1/profile`, which would start a trial clock. */
-  private loadTrialOffer(): Promise<void> {
-    if (this.trialOffer !== undefined) return Promise.resolve();
+  private loadTrialOffer(again = false): Promise<void> {
+    if (this.trialOffer !== undefined && !(again && this.offerUnreadable)) return Promise.resolve();
     // A Service slower than the first-paint wait is still read once: later callers join this read.
-    return this.trialOfferRead ??= (async () => { this.trialOffer = await fetchTrialOffer(this.settings().proxyUrl); })()
+    return this.trialOfferRead ??= (async () => {
+      const read = await readTrialOffer(this.settings().proxyUrl);
+      this.offerUnreadable = read === "unreadable";
+      this.trialOffer = read === "unreadable" ? null : read;
+    })()
       .finally(() => { this.trialOfferRead = undefined; });
   }
 
@@ -1030,6 +1041,7 @@ export class StartPage {
       ...(this.accounts ? {account:this.accounts.view()} : {}),
       ...(this.memberApprovals ? {memberApprovals:this.memberApprovals.view()} : {}),
       ...(this.trialOffer ? { trialOffer: this.trialOffer } : {}),
+      ...(this.offerUnreadable ? { offerUnreadable: true as const } : this.trialOffer === undefined ? { offerPending: true as const } : {}),
       ...(freeStart ? { freeStart } : {}),
       ...(this.look() && !mas ? { github: this.look()!.state } : {}),
       ...(this.joinLink ? { joinLink: { ...this.joinLink } } : {}),
@@ -1072,7 +1084,12 @@ export class StartPage {
       tips: this.chat.lessonTipsState?.(),
       profileMinor: p ? isMinorProfile(p) : null,
       age: this.context.globalState?.get<unknown>(AGE_KEY),
+      clearComputer: await this.clearComputerOffered(),
     });
+  }
+  private async clearComputerOffered(): Promise<boolean> {
+    const connections = activityConnections(this.context);
+    try { return !!connections && await clearComputerOffered(this.context, connections.heldSecrets()); } catch { return false; }
   }
 
   private async openUnboundFolder(folder: vscode.Uri): Promise<void> {
@@ -1165,6 +1182,7 @@ export class StartPage {
     if (msg.type === "openLocalReview") { await vscode.commands.executeCommand("hypeproof-chat.localReview"); return; }
     if (msg.type === "startReady") {
       void this.accounts?.refreshView();
+      const again = !!this.offerWaited; // a later ready (the network is back) reads an unreadable offer once more
       // Free start — a newcomer should land on the free card, not see the code choices flash first.
       // The first paint waits for the offer at most 1.5 s; a slow or absent Service paints as today.
       if (!this.offerWaited) {
@@ -1173,7 +1191,7 @@ export class StartPage {
         const bound = typeof setTimeout === "function" ? new Promise(r => setTimeout(r, 1500)) : Promise.resolve();
         await Promise.race([this.loadTrialOffer(), bound]);
       }
-      await this.refresh(); void Promise.all([this.loadTrialOffer(), this.loadStore()]).then(() => this.refresh()); return; }
+      await this.refresh(); void Promise.all([this.loadTrialOffer(again), this.loadStore()]).then(() => this.refresh()); return; }
     if (msg.type === "startUpdateInstall") { await vscode.commands.executeCommand("hypeproof-chat.installUpdate"); return; }
     if (msg.type === "startUpdateDismiss") { if (typeof msg.version === "string" && msg.version) await vscode.commands.executeCommand("hypeproof-chat.dismissUpdate", msg.version); return; }
     if (msg.type === "freeStartAge") { if (isAgeAnswer(msg.answer)) await this.freeStartAge(msg.answer); return; }
@@ -1196,6 +1214,7 @@ export class StartPage {
     // CGP-SHELL-R-014 — the sheet's 내 작업 내보내기 row runs the shipped export (CGP-SHELL-R-028) through the same host
     // function as the chat settings entry, so the same guards apply (work folder, no running turn, one at a time).
     if (msg.type === "startExportMyWork") { await this.chat.exportMyWork?.(); return; }
+    if (msg.type === "startClearComputer") { await vscode.commands.executeCommand(CLEAR_COMPUTER_COMMAND); return; }
     if (msg.type === "startSetting") {
       const write = parseStartSettingWrite(msg);
       if (!write) return;

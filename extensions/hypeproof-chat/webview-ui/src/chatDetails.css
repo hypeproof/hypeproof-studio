@@ -1107,7 +1107,15 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
  * and the conversation keeps a floor. Hit targets keep --hp-control-min. */
 .hps-shell[data-class-chat] > .hps-messages { flex: 1 0 var(--ds-c-studio-chatdetails-size-27); min-height: var(--ds-c-studio-chatdetails-size-27); }
 .hps-shell[data-class-chat] > .hps-messages > * { flex-shrink: 0; }
-.hps-shell[data-class-chat] > :is(.hps-header, .hps-conversation-support) { flex-shrink: 0; }
+.hps-shell[data-class-chat] > :is(.hps-header, .hps-conversation-support, .hps-rehearsal-seat) { flex-shrink: 0; }
+/* An instructor's rehearsal of the same lesson: its band is one flat row with the closed notes in it. Opened, the notes grow
+ * downwards in their own column and scroll inside themselves: no control moves, so a second press closes them. */
+.hps-shell[data-class-chat] > .hps-rehearsal-seat { margin: 0; padding-block: 0; border-inline: 0; border-block-start: 0; border-radius: 0; align-items: flex-start; }
+.hps-shell[data-class-chat] .hps-rehearsal-seat-label:has(+ .hps-rehearsal-notes) { flex: 0 0 auto; padding-block: calc((var(--hp-control-min) - 1lh) / 2); }
+.hps-rehearsal-notes { flex: 1 1 0; min-width: 0; max-height: 40vh; overflow-y: auto; font-size: var(--hp-font-caption); }
+.hps-rehearsal-notes > summary { box-sizing: border-box; min-height: var(--hp-control-min); padding-block: calc((var(--hp-control-min) - 1lh) / 2); cursor: pointer; color: var(--hp-text-muted-default); }
+/* "최신 메시지" floats over the end of the conversation, above the composer: it takes no height from a low window. */
+.hps-shell[data-class-chat] > .hps-catchup { position: sticky; inset-block-end: var(--hps-edge-bottom, 0); z-index: 1; block-size: 0; padding-block: 0; align-items: flex-end; }
 /* Idle live regions stay announced but take no flex gap, as in the automation footer (styles.css). */
 .hps-shell[data-class-chat] > .hps-input-area > :is(.hps-undo-toast[data-shown="false"], .hps-attachment-error-summary:empty) { position: absolute; }
 .hps-shell[data-class-chat] > .hps-conversation-support > summary,

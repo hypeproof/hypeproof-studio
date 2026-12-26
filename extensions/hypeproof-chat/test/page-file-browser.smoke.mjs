@@ -43,16 +43,24 @@ const saver = new mod.exports.PageFileSaver({
   page: () => ({ root: work, rel: 'index.html', html: fs.readFileSync(path.join(work, 'index.html'), 'utf8') }),
   busy: () => false, scope: () => 's', inClass: () => true, held: async () => ({ secrets: [], person: [] }), post: (view) => posts.push(view),
 });
-const b = await launch(bin);
-try {
-  await saver.save('t1', 'index.html');
-  assert.equal(posts.at(-1)?.kind, 'saved', JSON.stringify(posts));
-  assert.match(posts.at(-1).note, /점수는 따라가지 않아요/, 'the score of Studio stays behind, and the line says so');
-  assert.deepEqual(fs.readdirSync(home), ['용암 뛰기.html'], 'one file and nothing beside it');
-  fs.rmSync(work, { recursive: true });
-
-  const asked = [];
+// Chrome now and then gives a freshly loaded page a store without a connection: it reads nothing, or what it writes is gone
+// (measured on a busy Linux computer in 4 to 13 of 100 rounds, also with a plain page that Studio did not make; closing the
+// whole browser or opening a new tab does not help). So the test writes a value of its own beside the score, and every call
+// that changes a store is recorded from before the page's first script. Only when both values are gone and the calls are
+// exactly the page's three scores and the test's own value is it the browser's fault: a new round in a new browser, five at
+// most. Everything else fails at once.
+const CONTROL = 'written-by-the-test', ROUNDS = 5;
+const CALLS = [...Array(3).fill('setItem lava-jump-best-score'), `setItem ${CONTROL}`];
+const RECORD = `for (const name of ['setItem', 'removeItem', 'clear']) { const real = Storage.prototype[name]; Storage.prototype[name] = function (...a) { storeCalled([name, ...a.slice(0, 1)].join(' ')); return real.apply(this, a); }; }`;
+const LEAVING = `Object.defineProperties(document, { hidden: { value: true, configurable: true }, visibilityState: { value: 'hidden', configurable: true } });
+dispatchEvent(new Event('beforeunload')); document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+dispatchEvent(new PageTransitionEvent('pagehide')); dispatchEvent(new Event('unload')); 0`;
+async function round(b) {
+  const asked = [], calls = [];
   b.onEvent((m) => { if (m.method === 'Network.requestWillBeSent') asked.push(m.params.request.url); });
+  b.onEvent((m) => { if (m.method === 'Runtime.bindingCalled' && m.params.name === 'storeCalled') calls.push(m.params.payload); });
+  await b.send('Runtime.addBinding', { name: 'storeCalled' });
+  await b.send('Page.addScriptToEvaluateOnNewDocument', { source: RECORD });
   await b.send('Network.enable');
   await b.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
   const open = async (url) => { const done = b.waitForEvent((m) => m.method === 'Page.loadEventFired', url); await b.send('Page.navigate', { url }); await done; };
@@ -67,9 +75,30 @@ try {
   assert.equal(await b.evaluate("document.getElementById('best').textContent + localStorage.length"), '00', 'it starts empty: what the page kept in Studio is not in the file');
   for (let i = 0; i < 3; i++) await b.evaluate("document.getElementById('go').click()");
   assert.equal(await b.evaluate("document.getElementById('best').textContent"), '3');
+  await b.evaluate(`localStorage.setItem('${CONTROL}', 'here')`);
+  // What a page calls while it is taken away is no longer reported. So it hears before that it is being left, and answers now.
+  await b.evaluate(LEAVING);
   await open('about:blank');
   await open(file);
-  assert.equal(await b.evaluate("document.getElementById('best').textContent"), '3', 'the score is there after closing');
+  const score = await b.evaluate("document.getElementById('best').textContent"), control = await b.evaluate(`localStorage.getItem('${CONTROL}')`);
   assert.deepEqual(asked.filter((u) => !/^(?:data:|about:|blob:)/.test(u) && u !== file), [], 'the file asks for nothing else');
-} finally { await b.close(); fs.rmSync(root, { recursive: true, force: true }); }
-console.log('page file in the browser: ok');
+  if (score === '0' && control === null && calls.join() === CALLS.join()) return false;
+  assert.equal(score, '3', `the score is there after closing (${calls.join(', ')})`);
+  assert.deepEqual(calls, CALLS, 'the record of the calls works');
+  return true;
+}
+let n = 0;
+try {
+  await saver.save('t1', 'index.html');
+  assert.equal(posts.at(-1)?.kind, 'saved', JSON.stringify(posts));
+  assert.match(posts.at(-1).note, /점수는 따라가지 않아요/, 'the score of Studio stays behind, and the line says so');
+  assert.deepEqual(fs.readdirSync(home), ['용암 뛰기.html'], 'one file and nothing beside it');
+  fs.rmSync(work, { recursive: true });
+  for (let kept = false; !kept;) {
+    assert.ok(++n <= ROUNDS, `the score is there after closing: the whole store was empty in ${ROUNDS} rounds`);
+    const b = await launch(bin);
+    try { kept = await round(b); } finally { await b.close(); }
+    if (!kept) console.log(`browser gave an empty store, round ${n}`);
+  }
+} finally { fs.rmSync(root, { recursive: true, force: true }); }
+console.log(`page file in the browser: ok (round ${n})`);

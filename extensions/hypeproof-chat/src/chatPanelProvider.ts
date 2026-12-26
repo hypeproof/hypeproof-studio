@@ -28,7 +28,7 @@ import { runShowWhatIMade } from "./showWhatIMadeHost";
 import { captureShowPage } from "./showWhatIMade";
 import { runWorkExport } from "./workExportHost";
 import { PageFileSaver } from "./pageFileHost";
-import { heldSecretValues } from "./workExport";
+import { heldSecretValues, type LeftOutFile } from "./workExport";
 import { runTendencies } from "./tendenciesClient";
 import { MemoryClient } from "./memoryClient";
 import { DATA_DELETION_COPY,dataDeletionOffered, readDeletionRequest, sendDeletionRequest } from "./dataDeletionRequest";
@@ -162,7 +162,7 @@ import { ISSUER_TOKEN_KEY } from "./mintStudentTokenHelpers";
 import { REHEARSAL_RETURN_KEY, REHEARSAL_SEAT_KEY, REHEARSAL_REPORT_SENT_KEY } from "./rehearsalSeat";
 // #4934 — the picked seat and the open verdict (pure; no secret).
 import { type SeatAccountStatus } from "./instructorAccountIssuer";
-import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, type InstructorOpenVerdict } from "./instructorSeatChoice";
+import { readSeatChoice, writeSeatChoice, instructorOpenVerdict, learnerSeatLabelFor, openInstructorEntryVisible, decideSeatForRefresh, WhoamiDecisionRecord, SEAT_HEADER_INSTRUCTOR, decidedSeat, type DecidedSeat, type InstructorOpenVerdict } from "./instructorSeatChoice";
 import { returnHeld } from "./rehearsalSeat";
 import type { WhoamiStatus } from "./instructorMode";
 import { proxyChat, fetchProfileResult, ProxyAuthError, ProxyTransportError } from "./proxyClient";
@@ -1992,7 +1992,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   get servedClassRoot(): string | null { return this.servedWorkspaceRoot; }
   /** Local trash is explicit machine opt-in; a resolved learner profile is still required. */
   get activityTrashBinding(): { root: string; scope: string } | undefined {
-    if (!this.cachedProfile || this.isInstructor !== false || this.taskChanging || this.connectionChanging) return undefined;
+    return this.decidedSeat === "learner" ? this.settledFolder() : undefined;
+  }
+  /** The work folder of a seat with a profile, not in the middle of a switch. Who may use it is the caller's question. */
+  private settledFolder(): { root: string; scope: string } | undefined {
+    if (!this.cachedProfile || this.taskChanging || this.connectionChanging) return undefined;
     const root = this.resolveCoachCwd();
     return root ? { root, scope: this.turnRequestScope() } : undefined;
   }
@@ -4006,7 +4010,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * outside the adult workshop tiers, or no profile at all is not adult).
    */
   private temporaryTaskAllowed(profile: ResolvedProfile | null | undefined = this.cachedProfile): boolean {
-    if (!this.currentTaskStore?.() || this._instructorMode?.isInstructor !== false || !profile) return false;
+    if (!this.currentTaskStore?.() || this.decidedSeat !== "learner" || !profile) return false;
     const record = activityConnections(this.context)?.current;
     // A personal activity only (the lead's ruling, 2026-11-02): a trial seat's adult status cannot be told apart.
     if (record?.kind !== 'personal' || !(profile.activity_kind == null || profile.activity_kind === 'personal')) return false;
@@ -4332,6 +4336,15 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   /** Trial diagnosis D3 — solo (trial/pass/personal) or classroom wording for host-side copy. */
   getSeatAudience(): SeatAudience {
     return profileAudience(this.cachedProfile);
+  }
+
+  /**
+   * May this seat save a checkpoint: a decided learner, an adult on the website track, and not in a class activity.
+   * The class condition holds until after 24 January 2027 (#5208): a class would meet an offer its material does not mention.
+   */
+  private checkpointSeat(): boolean {
+    if (this.cachedProfile?.activity_kind === "classroom" || activityConnections(this.context)?.current?.kind === "classroom") return false;
+    return checkpointApplies(this.cachedProfile, this.decidedSeat !== "learner");
   }
 
   /** A learner on a seat the Service named a class. An instructor, or a seat whose kind is not known (yet), is not one. */
@@ -4685,7 +4698,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       : { type: "voiceTranscribeResult", requestId, ok: false, kind: result.kind, message: result.message, retry: result.retry });
     if (this.voiceInFlight) { await reply({ ok: false, kind: "busy", message: "지금 다른 받아쓰기가 끝나길 기다리고 있어요. 잠시 뒤에 다시 해 주세요.", retry: false }); return; }
     // Only a seat the Service serves dictation to may send audio, even if a webview asks.
-    const served = this.isInstructor === false ? readServedVoice(this.cachedProfile) : null;
+    const served = this.decidedSeat === "learner" ? readServedVoice(this.cachedProfile) : null;
     if (!served?.dictation) { await reply({ ok: false, kind: "class_off", message: "이 수업에서는 쓸 수 없어요", retry: false }); return; }
     const token = await this.context.secrets.get(TOKEN_KEY);
     if (!token) { await reply({ ok: false, kind: "auth", message: "연결이 끊어졌어요. 다시 로그인한 뒤 해 보세요. 글로는 계속 이야기할 수 있어요.", retry: false }); return; }
@@ -6274,6 +6287,11 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * invalidateProfile clears it until the next postConfig decides again.
    */
   private instructorSeat = false;
+  /**
+   * The same decision with its third answer (instructorSeatChoice.ts decidedSeat). `_instructorMode` is emptied after
+   * every refresh, so its `isInstructor` cannot say "a learner, for sure". Functions that need a clear no read this.
+   */
+  private decidedSeat: DecidedSeat = "undecided";
   /** postConfig runs overlap (whoami waits up to 5 s); only the latest run, or a later clear, decides the seat. */
   private instructorSeatGen = 0;
 
@@ -6437,6 +6455,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // before this point cannot write its older decision (instructorSeatGen).
     this.instructorSeatGen = (this.instructorSeatGen ?? 0) + 1;
     this.instructorSeat = false;
+    this.decidedSeat = "undecided";
     // #1298 — re-check instructor status + brief after token change.
     this._instructorMode.reset();
     // REQ-N11 — sign-out or another seat drops the saved link safety.
@@ -8257,7 +8276,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
   private readonly turnWriteTrackers = new Map<string, TurnWriteTracker>();
   private turnRestoreBusy = false;
   private artifactHistoryEnabled(): boolean {
-    return !!this.cachedProfile && this._instructorMode?.isInstructor === false
+    return !!this.cachedProfile && this.decidedSeat === "learner"
       && !this.connectionChanging && !this.taskChanging
       && vscode.workspace.getConfiguration("hypeproofChat").get<boolean>("artifactHistoryEnabled", false);
   }
@@ -8495,7 +8514,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // GRD-19 / Q10 — no on-device memory on a child seat (no view, no recall into a turn).
     if (isChildSeat(this.cachedProfile)) return undefined;
     if (!this.currentTaskStore() || !personalMemoryActivity(activityConnections(this.context)?.current, this.cachedProfile)) return undefined;
-    return this.activityTrashBinding;
+    // Its own gate: memory does not open together with the trash.
+    return this._instructorMode?.isInstructor === false ? this.settledFolder() : undefined;
   }
   /**
    * REQ-STUDIO-MEMORY-OVERVIEW (CGP-KNOW-R-025) — the task names the memory overview may group by, or null where there is
@@ -8929,7 +8949,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // CGP-AGENT-R-027 — the checkpoint offer and its history go only to a seat that qualifies now: a seat
     // that became a minor, moved to another track, became the instructor or lost its profile never sees
     // them again (a remount re-posts this view through turnReviewRequest).
-    if (view?.checkpoint && !checkpointApplies(this.cachedProfile, this._instructorMode?.isInstructor)) {
+    if (view?.checkpoint && !this.checkpointSeat()) {
       const { checkpoint: _withheld, ...rest } = view;
       view = rest;
     }
@@ -9193,7 +9213,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       // for this turn prefills the message the learner reviews. Never a new model request.
       const base = this.context?.globalStorageUri?.fsPath;
       // A checkpoint is a whole-folder save point; a folder too large for one gets none (#3427).
-      if (base && !tracker && checkpointApplies(this.cachedProfile, this._instructorMode?.isInstructor)) {
+      if (base && !tracker && this.checkpointSeat()) {
         const suggestion = suggestCheckpointMessage(assistantText, changes);
         const history = await listCheckpoints(checkpointStoreDir(base, handle.root, handle.taskKey)).catch(() => []);
         this.turnReview.view = { ...this.turnReview.view, checkpoint: { suggestion: suggestion.message, source: suggestion.source, history } };
@@ -9232,7 +9252,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       review.view = { ...review.view, checkpoint: { ...review.view.checkpoint, ...patch } };
       this.postTurnReview();
     };
-    if (!checkpointApplies(this.cachedProfile, this._instructorMode?.isInstructor)) {
+    if (!this.checkpointSeat()) {
       review.view = { ...review.view, checkpoint: undefined };
       this.postTurnReview();
       return;
@@ -9245,7 +9265,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const generation = this.profileGeneration;
     const current = () => {
       if (this.turnReview !== review || generation !== this.profileGeneration || review.taskKey !== this.turnRestoreTaskKey() || busy()) return false;
-      if (!checkpointApplies(this.cachedProfile, this._instructorMode?.isInstructor)) return false;
+      if (!this.checkpointSeat()) return false;
       try { return fs.realpathSync(this.resolveCoachCwd() ?? "") === review.root; } catch { return false; }
     };
     if (!current()) return;
@@ -13369,11 +13389,12 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       secrets: this.context.secrets,
       seat: {
         whoami: async (issuer) => {
+          if (seatGen === this.instructorSeatGen) this.decidedSeat = "undecided"; // no answer yet: an older "learner" must not stand while it waits
           // #5104 — this check's own answer: an overlapping refresh may reset the shared manager meanwhile.
           const answer = await this._instructorMode.checkWhoami?.(issuer, proxyUrl);
           if (answer && typeof answer === "object" && "ok" in answer) return answer;
           const ok = await this._instructorMode.checkInstructorMode(issuer, proxyUrl);
-          return { ok, status: this._instructorMode.lastWhoamiStatus };
+          return { ok, status: this._instructorMode.lastWhoamiStatus, cohorts: this._instructorMode.cohorts };
         },
         renew: async () => ((await this.issuerRenewal?.()) ? await resolveInstructorTokenFromSecrets(this.context.secrets) : undefined),
         setChoice: (choice) => writeSeatChoice(this.context.globalState, choice, this.accountIdSource?.()),
@@ -13394,6 +13415,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // Set from the decision before any further await and before the chalk branch clears isInstructor:
     // learner-only surfaces below and in the handlers stay closed for this seat. A newer run or a clear wins.
     const instructorSeat = isInstructor;
+    if (seatGen === this.instructorSeatGen) this.decidedSeat = decidedSeat(outcome, { instructor: isInstructor, issuerGiven: !!issuerToken, accountKnown: status.kind !== "unknown" });
     if (seatGen === this.instructorSeatGen && this.instructorSeat !== instructorSeat) {
       this.instructorSeat = instructorSeat;
       this.onCoachSurfaceChanged?.();
@@ -13404,8 +13426,9 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     // #3563 — decide the Chalk tab flag before the chalk branch clears isInstructor below.
     const chalkInstructorTab = chalkInstructorTabField(isInstructor);
     // C-5: the Chalk contract is the one instructor runtime. Studio keeps no legacy instructor turn.
-    // #4936 — the whoami cohorts are read before the reset below clears them; the contract takes them for the Chalk tab's course list.
-    this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl, cohorts: this._instructorMode.cohorts });
+    // #4936 — the contract takes the whoami cohorts for the Chalk tab's course list. #5198 — from this refresh's own
+    // outcome: an overlapping refresh may have reset the shared manager, which would leave its field empty.
+    this.syncChalkContract({ isInstructor, panelMode, issuerToken: outcome.issuer, proxyUrl: this._instructorMode.verifiedServerUrl ?? proxyUrl, cohorts: isInstructor ? outcome.cohorts : undefined });
     (this.whoamiRecord ??= new WhoamiDecisionRecord()).settle(this.decisionGeneration, outcome.whoami);
     this._instructorMode.reset();
     isInstructor = false;
@@ -13977,7 +14000,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
    * Every seat with a work folder; no Service or token check, so it works offline and after a pass ends.
    * Refused while a turn runs; the turn scope and folder are bound before the picker opens.
    */
-  async exportMyWork(): Promise<string | undefined> {
+  async exportMyWork(written?: (leftOut: LeftOutFile[]) => void): Promise<string | undefined> {
     if (this.exportBusy) return undefined;
     const root = this.resolveCoachCwd();
     if (!root) { void vscode.window.showInformationMessage('내보낼 작업 폴더가 아직 없어요. 작업 폴더를 연 뒤 다시 눌러 주세요.'); return undefined; }
@@ -13992,9 +14015,25 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       const tasks = store && view && !view.error ? [...view.tasks, ...view.archived ?? []].map(task => ({ title: task.title, messages: store.getHistory(task.id) }))
         : [{ title: '이 활동의 대화', messages: this.getHistory() }];
       if (!current()) return undefined;
-      return await runWorkExport({ root, secrets, tasks, current });
+      return await runWorkExport({ root, secrets, tasks, current, written });
     } catch { void vscode.window.showWarningMessage('내 작업을 내보내지 못했어요. 원본은 그대로 있어요. 저장할 폴더와 권한을 확인해 주세요.'); return undefined; }
     finally { this.exportBusy = false; }
+  }
+
+  /**
+   * REQ-STUDIO-CLEAR-CLASS-COMPUTER: 파일로 저장하기 for a class folder of this computer. The open folder takes the whole
+   * export with its conversation; the conversations of the others live in stores that only their own window opens.
+   * Says what the zip holds, because the originals are deleted next; undefined when no zip was written.
+   */
+  async exportClassFolder(folder: string): Promise<{ leftOut: LeftOutFile[]; chat: boolean } | undefined> {
+    let saved: { leftOut: LeftOutFile[]; chat: boolean } | undefined;
+    if (this.resolveCoachCwd() === folder) { await this.exportMyWork(leftOut => { saved = { leftOut, chat: true }; }); return saved; }
+    if (this.exportBusy) return undefined;
+    this.exportBusy = true;
+    try { await runWorkExport({ root: folder, secrets: await this.heldCredentials(), tasks: [], current: () => true, written: leftOut => { saved = { leftOut, chat: false }; } }); }
+    catch { void vscode.window.showWarningMessage('작업 폴더를 저장하지 못했어요. 원본은 그대로 있어요. 저장할 폴더와 권한을 확인해 주세요.'); }
+    finally { this.exportBusy = false; }
+    return saved;
   }
 
   private getHistory(): ChatMessage[] {

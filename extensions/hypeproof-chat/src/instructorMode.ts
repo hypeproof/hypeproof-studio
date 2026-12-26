@@ -112,8 +112,9 @@ export class InstructorModeManager {
 
   // #5104 — the same check, with the whoami status of THIS check. Two refreshes can overlap and share this manager:
   // a reset() by the other one empties the shared fields while this check waits for its body, so the caller takes
-  // the answer from the return value, not from the fields read afterwards.
-  async checkWhoami(token: string | undefined, proxyUrl: string): Promise<{ ok: boolean; status: WhoamiStatus }> {
+  // the answer from the return value, not from the fields read afterwards. #5198 — the cohort list too: it is
+  // returned only with an ok verdict, and a cached verdict returns the list stored with it.
+  async checkWhoami(token: string | undefined, proxyUrl: string): Promise<{ ok: boolean; status: WhoamiStatus; cohorts?: string[] }> {
     if (!token) {
       this._isInstructor = false;
       this._isInstructorToken = undefined;
@@ -124,7 +125,9 @@ export class InstructorModeManager {
     // A different credential or server address cannot inherit the previous verdict or brief.
     // An unreachable whoami must fail closed for the new token or address.
     if (this._isInstructorToken !== token || this._judgedBase !== base) this.reset();
-    if (this._isInstructor !== null && this._isInstructorToken === token) return { ok: this._isInstructor, status: this._lastWhoamiStatus };
+    if (this._isInstructor !== null && this._isInstructorToken === token) {
+      return { ok: this._isInstructor, status: this._lastWhoamiStatus, ...(this._isInstructor ? { cohorts: this._cohorts } : {}) };
+    }
     // A reset() while this check waits means the shared state now belongs to someone else: do not write it back.
     const epoch = this._epoch;
     let verdict: boolean;
@@ -150,19 +153,19 @@ export class InstructorModeManager {
       } else {
         // 500, 429, 404, etc. — treat as unreachable; keep token, do not cache
         this._lastWhoamiStatus = "unreachable";
-        return { ok: this._isInstructor === true, status: "unreachable" };
+        return { ok: this._isInstructor === true, status: "unreachable", ...(this._isInstructor === true ? { cohorts: this._cohorts } : {}) };
       }
     } catch {
       // network/timeout failure — keep token, do not cache
       this._lastWhoamiStatus = "unreachable";
-      return { ok: this._isInstructor === true, status: "unreachable" };
+      return { ok: this._isInstructor === true, status: "unreachable", ...(this._isInstructor === true ? { cohorts: this._cohorts } : {}) };
     }
-    if (epoch !== this._epoch) return { ok: verdict, status };
+    if (epoch !== this._epoch) return { ok: verdict, status, ...(verdict ? { cohorts } : {}) };
     this._cohorts = cohorts;
     this._isInstructorToken = token;
     this._judgedBase = base;
     this._judgedServerUrl = proxyUrl;
-    return { ok: verdict, status };
+    return { ok: verdict, status, ...(verdict ? { cohorts } : {}) };
   }
 
   // Fetches GET /admin/chalk/instructor-brief once per session.

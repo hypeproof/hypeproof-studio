@@ -3,6 +3,7 @@
 // never appears in a result. hasRehearsalReturn and endRehearsalSeat are not on the bus (Chalk is closed then).
 import assert from "node:assert/strict";
 import { ChalkContractHost, CONTRACT_VERSION } from "../src/chalkContract.ts";
+import { ENTER_ALREADY, ENTER_NO_ISSUER, ENTER_OPEN_FAILED, RehearsalSeatError } from "../src/rehearsalSeat.ts";
 
 let failed = 0;
 async function t(name, fn) {
@@ -134,7 +135,7 @@ await t("a host without the seat entry answers unavailable, not a crash", async 
 });
 
 // The approved sentence is shown once on every failure path the command has (nonce, inactive, entry failure).
-const ENTER_FAILED_TEXT = "리허설 창을 열지 못했습니다. 강사 자격은 그대로입니다.";
+const ENTER_FAILED_TEXT = ENTER_OPEN_FAILED;
 async function withNotify({ enter, noEnter } = {}) {
   const shown = [];
   const bus = makeBus();
@@ -189,15 +190,19 @@ const failureCases = [
   ["contractVersion", async () => withNotify(), (bus) => bus.call("hypeproof.runtime.enterRehearsalSeat", { contractVersion: 999, sessionNonce: "nonce-1", ...REHEARSAL }), "contractVersion"],
   ["unavailable (no seat entry)", async () => withNotify({ noEnter: true }), (bus) => enterCall(bus, REHEARSAL), "unavailable"],
   ["failed (entry throws)", async () => withNotify({ enter: async () => { throw new Error("internal"); } }), (bus) => enterCall(bus, REHEARSAL), "failed"],
+  // #5160 — the seat's own refusals keep their sentence: each names the next step.
+  ["failed (no instructor credential)", async () => withNotify({ enter: async () => { throw new RehearsalSeatError(ENTER_NO_ISSUER); } }), (bus) => enterCall(bus, REHEARSAL), "failed", ENTER_NO_ISSUER],
+  ["failed (a rehearsal is running)", async () => withNotify({ enter: async () => { throw new RehearsalSeatError(ENTER_ALREADY); } }), (bus) => enterCall(bus, REHEARSAL), "failed", ENTER_ALREADY],
 ];
-for (const [label, make, call, reason] of failureCases) {
-  await t(`a non-ok result (${label}) returns ${reason} and shows the approved sentence exactly once`, async () => {
+for (const [label, make, call, reason, sentence = ENTER_FAILED_TEXT] of failureCases) {
+  await t(`a non-ok result (${label}) returns ${reason} and shows one sentence with the next step exactly once`, async () => {
     const { bus, shown, activate } = await make();
     // Every case except inactive runs with an active contract, so the refusal comes from the reason under test.
     if (reason !== "inactive") await activate();
     const r = await call(bus);
     assert.deepEqual(r, { ok: false, reason });
-    assert.deepEqual(shown, [ENTER_FAILED_TEXT], "one sentence");
+    assert.deepEqual(shown, [sentence], "one sentence");
+    assert.match(sentence, /(눌러|켜) 주세요\.$/, "it ends with what to do");
     assert.ok(!JSON.stringify(r).includes(TOKEN), "no token in the result");
   });
 }
