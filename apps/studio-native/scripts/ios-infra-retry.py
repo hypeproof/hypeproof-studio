@@ -2,8 +2,8 @@
 """Tell a simulator infrastructure failure of a nightly UI shard from a test failure.
 
 The nightly shard job runs a shard once. When it fails, `classify` decides whether the shard runs once
-more on a fresh simulator. The exit code decides nothing. Only two signatures qualify, each measured on
-a real run, and no test may have failed:
+more on a fresh simulator. The exit code decides nothing. Only three signatures qualify, each measured on
+a real run. In the first two no test ran:
 
   test-runner-launch  The result bundle exists and xcresulttool read both its summary and its tests
                       tree (exit 0). Every failure is "Failed to install or launch the test runner",
@@ -14,6 +14,13 @@ a real run, and no test may have failed:
                       simulator-steps.jsonl), it exited non-zero, and its own output (`output_tail`)
                       holds the "Invalid parameter not satisfying: devicePair" crash (run 49715168513
                       attempt 1, shard 5).
+  app-terminate       Tests ran, and every failure of the shard is "Failed to terminate <app>:<pid>: Failed
+                      to terminate <app>:0" for the app under test, at a terminate step the test itself
+                      asked for (runs 51861215049 shard 6 and 49724908988 shard 4, #4863). The log and the
+                      result bundle must name the same failed cases, each with this one failure. The
+                      terminate that `app.launch()` does by itself does not count, and neither does a log
+                      with a test over its time allowance or a restarted test run. An app that really hangs
+                      when it quits fails the retry as well, and the retry's result stands.
 
 Anything else is not retried: a failed assertion, a test over its time allowance, a crash outside the
 boot step, a run that hung (no failed step is recorded), an unknown error, xcresulttool failing, or a
@@ -38,7 +45,15 @@ DEVICE_PAIR = "reason: 'Invalid parameter not satisfying: devicePair'"
 UNCAUGHT = "Terminating app due to uncaught exception 'NSInternalInconsistencyException'"
 BOOT_COMMANDS = ('xcrun simctl boot', 'xcrun simctl bootstatus')
 CASE_ANY = re.compile(r"^Test Case '-\[", re.M)
-SIGNATURES = ('test-runner-launch', 'simctl-devicepair')
+SIGNATURES = ('test-runner-launch', 'simctl-devicepair', 'app-terminate')
+APP = 'ai.hypeproof.studio.mobile'
+TERMINATE_FAILED = re.compile(rf'Failed to terminate {re.escape(APP)}:([1-9][0-9]*): Failed to terminate {re.escape(APP)}:0')
+# A step of the test's own code has one space after its time; a step inside another one, such as the terminate
+# that `app.launch()` starts with, is indented further.
+STEP = re.compile(r'^    t = +[0-9]+\.[0-9]+s( +)(.*?)\s*$')
+CASE_LINE = re.compile(r"^Test Case '-\[[\w.]*?(\w+) (\w+)\]' (started|passed|failed|skipped|exceeded)\b")
+CASE_ERROR = re.compile(r'^<unknown>:0: error: -\[[\w.]*?(\w+) (\w+)\] : (.*?)\s*$')
+RESTARTED = 'Restarting after unexpected exit, crash, or test timeout'
 RECORD = 'infra-retry.json'
 
 
@@ -93,6 +108,66 @@ def allowed_failed(suite, node):
             or runner_error(suite, node))
 
 
+def terminate_failures_in_log(log):
+    """{'Class/test()': pid} of the cases that failed only because the app could not be terminated at the test's
+    own terminate step; None if the log holds any other failure."""
+    if RESTARTED in log:
+        return None
+    case, step, errors, failed = None, None, {}, []
+    for line in log.splitlines():
+        event = CASE_LINE.match(line)
+        if event:
+            name = f'{event[1]}/{event[2]}()'
+            if event[3] == 'exceeded':
+                return None
+            if event[3] == 'failed':
+                failed.append(name)
+            case, step = (name if event[3] == 'started' else None), None
+            continue
+        if STEP.match(line):
+            step = STEP.match(line)
+            continue
+        if 'error: ' not in line:
+            continue
+        error = CASE_ERROR.match(line)
+        message = error and TERMINATE_FAILED.fullmatch(error[3])
+        if not (message and f'{error[1]}/{error[2]}()' == case and case not in errors
+                and step and step[1] == ' ' and step[2] == f'Terminate {APP}:{message[1]}'):
+            return None
+        errors[case] = message[1]
+    return errors if errors and sorted(failed) == sorted(errors) else None
+
+
+def terminate_failures(log, values, failures, tree):
+    """The same cases if the result bundle agrees with the log: those cases failed, each with that one message,
+    and nothing else did."""
+    found = terminate_failures_in_log(log)
+    if not found or values['failedTests'] != len(failures) or len(failures) != len(found):
+        return None
+
+    def expected(case, text):
+        message = TERMINATE_FAILED.fullmatch(text) if isinstance(text, str) else None
+        return bool(message) and found.get(case) == message[1]
+
+    if ({row.get('testIdentifierString') for row in failures} != set(found)
+            or not all(expected(row['testIdentifierString'], row['failureText']) for row in failures)):
+        return None
+    suites, cases = {case.split('/')[0] for case in found}, []
+    messages = sum(node.get('nodeType') == 'Failure Message' for _, node in tree)
+    for _, node in tree:
+        if node.get('result') in ('Passed', 'Skipped', None):
+            continue
+        kind, name = node.get('nodeType'), node.get('name')
+        if node['result'] == 'Failed' and (kind in CONTAINERS or (kind == 'Test Suite' and name in suites)):
+            continue
+        texts = [child.get('name') for child in node.get('children', []) if child.get('nodeType') == 'Failure Message']
+        if not (node['result'] == 'Failed' and kind == 'Test Case' and len(texts) == 1
+                and expected(node.get('nodeIdentifier'), texts[0])):
+            return None
+        cases.append(node['nodeIdentifier'])
+    return found if sorted(cases) == sorted(found) and messages == len(found) else None
+
+
 def with_bundle(log, summary, tests):
     try:
         values, failures = counts(summary)
@@ -109,6 +184,10 @@ def with_bundle(log, summary, tests):
         cause = re.search(r'\((Mach error [^()]*(?:\([^()]*\)[^()]*)*)\)', failures[0]['failureText'])
         detail = f' ({cause[1].strip()})' if cause else ''
         return verdict(True, 'test-runner-launch', f'the test runner did not launch{detail}; no test ran')
+    terminated = terminate_failures(log, values, failures, tree)
+    if terminated:
+        return verdict(True, 'app-terminate', f'the simulator could not terminate the app when the test asked for it '
+                                              f'({", ".join(sorted(terminated))}); no other failure')
     if failures:
         first = failures[0]
         more = f' and {len(failures) - 1} more' if len(failures) > 1 else ''

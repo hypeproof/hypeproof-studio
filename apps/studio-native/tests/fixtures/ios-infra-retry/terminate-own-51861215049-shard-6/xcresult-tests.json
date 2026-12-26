@@ -1,0 +1,269 @@
+{
+  "devices" : [
+    {
+      "architecture" : "arm64",
+      "deviceId" : "52635531-0E4E-46DE-89EB-E31402D8E290",
+      "deviceName" : "HP-Studio-51861215049",
+      "modelName" : "iPhone 18 Pro",
+      "osBuildNumber" : "24B8117",
+      "osVersion" : "27.2",
+      "platform" : "iOS Simulator"
+    }
+  ],
+  "testNodes" : [
+    {
+      "children" : [
+        {
+          "children" : [
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "56초",
+                  "durationInSeconds" : 56.60467803478241,
+                  "name" : "testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt()",
+                  "nodeIdentifier" : "PersonMemoryUITests/testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/PersonMemoryUITests/testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "PersonMemoryUITests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/PersonMemoryUITests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            },
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "1분 39초",
+                  "durationInSeconds" : 99.64742302894592,
+                  "name" : "testWarmUpSystemKeyboardAndAccessibility()",
+                  "nodeIdentifier" : "ShardWarmUpUITests/testWarmUpSystemKeyboardAndAccessibility()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/ShardWarmUpUITests/testWarmUpSystemKeyboardAndAccessibility",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "ShardWarmUpUITests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/ShardWarmUpUITests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            },
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "48초",
+                  "durationInSeconds" : 48.82667303085327,
+                  "name" : "testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking()",
+                  "nodeIdentifier" : "StudioJourneyTests/testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioJourneyTests/testExpiredSignInLeavesActionableFailureInsteadOfInfiniteChecking",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "HPStudio sign-in timing: tap at uptime 937835 ms; voice.stop 16 ms; audio.deactivate skipped; busy +16 ms, started +108 ms, callback +269 ms, signedIn +316 ms",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "33초",
+                  "durationInSeconds" : 33.69930100440979,
+                  "name" : "testInlineQuestionCardInConversation()",
+                  "nodeIdentifier" : "StudioJourneyTests/testInlineQuestionCardInConversation()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioJourneyTests/testInlineQuestionCardInConversation",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "1분 12초",
+                  "durationInSeconds" : 72.61671197414398,
+                  "name" : "testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice()",
+                  "nodeIdentifier" : "StudioJourneyTests/testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioJourneyTests/testLoginPreservesBothDraftsAndRestoresOnlyOnExplicitChoice",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "41초",
+                  "durationInSeconds" : 41.98708391189575,
+                  "name" : "testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest()",
+                  "nodeIdentifier" : "StudioJourneyTests/testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "51초",
+                  "durationInSeconds" : 51.55712902545929,
+                  "name" : "testSendShowsAnimatedProgressUntilReplyWithoutRetry()",
+                  "nodeIdentifier" : "StudioJourneyTests/testSendShowsAnimatedProgressUntilReplyWithoutRetry()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioJourneyTests/testSendShowsAnimatedProgressUntilReplyWithoutRetry",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "Failed to terminate ai.hypeproof.studio.mobile:24200: Failed to terminate ai.hypeproof.studio.mobile:0",
+                      "nodeType" : "Failure Message"
+                    },
+                    {
+                      "name" : "HPStudio sign-in timing: tap at uptime 1138801 ms; voice.stop 19 ms; audio.deactivate skipped; busy +20 ms, started +235 ms, callback +391 ms, signedIn +446 ms",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "2분 34초",
+                  "durationInSeconds" : 154.57893192768097,
+                  "name" : "testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch()",
+                  "nodeIdentifier" : "StudioJourneyTests/testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioJourneyTests/testStopPendingVoiceResponseKeepsWordsAndDoesNotRestartAfterRelaunch",
+                  "nodeType" : "Test Case",
+                  "result" : "Failed"
+                }
+              ],
+              "name" : "StudioJourneyTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioJourneyTests",
+              "nodeType" : "Test Suite",
+              "result" : "Failed"
+            },
+            {
+              "children" : [
+                {
+                  "duration" : "3분 31초",
+                  "durationInSeconds" : 211.68305003643036,
+                  "name" : "testNativeCaptureConfirmAndRelaunch()",
+                  "nodeIdentifier" : "StudioShellTests/testNativeCaptureConfirmAndRelaunch()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioShellTests/testNativeCaptureConfirmAndRelaunch",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "StudioShellTests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/StudioShellTests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            },
+            {
+              "children" : [
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "45초",
+                  "durationInSeconds" : 45.664173007011414,
+                  "name" : "testExperienceConsentUsesExplicitSettingsAndDecliningKeepsQuestionEntry()",
+                  "nodeIdentifier" : "TeamEntryUITests/testExperienceConsentUsesExplicitSettingsAndDecliningKeepsQuestionEntry()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/TeamEntryUITests/testExperienceConsentUsesExplicitSettingsAndDecliningKeepsQuestionEntry",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "HPStudio sign-in timing: tap at uptime 1556567 ms; voice.stop 10 ms; audio.deactivate skipped; busy +12 ms, started +134 ms, callback +288 ms, signedIn +364 ms",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "1분 10초",
+                  "durationInSeconds" : 70.61559009552002,
+                  "name" : "testInternalGitHubReadOnlyAndUnsavedExitGuard()",
+                  "nodeIdentifier" : "TeamEntryUITests/testInternalGitHubReadOnlyAndUnsavedExitGuard()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/TeamEntryUITests/testInternalGitHubReadOnlyAndUnsavedExitGuard",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "50초",
+                  "durationInSeconds" : 50.716477036476135,
+                  "name" : "testInternalOutcomeCancelResolveRefreshAndReopen()",
+                  "nodeIdentifier" : "TeamEntryUITests/testInternalOutcomeCancelResolveRefreshAndReopen()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/TeamEntryUITests/testInternalOutcomeCancelResolveRefreshAndReopen",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                },
+                {
+                  "children" : [
+                    {
+                      "name" : "Multiple Runtime Warnings",
+                      "nodeType" : "Runtime Warning"
+                    }
+                  ],
+                  "duration" : "34초",
+                  "durationInSeconds" : 34.57449793815613,
+                  "name" : "testRelatedReadOnlyHistoryPreservesCommentDraft()",
+                  "nodeIdentifier" : "TeamEntryUITests/testRelatedReadOnlyHistoryPreservesCommentDraft()",
+                  "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/TeamEntryUITests/testRelatedReadOnlyHistoryPreservesCommentDraft",
+                  "nodeType" : "Test Case",
+                  "result" : "Passed"
+                }
+              ],
+              "name" : "TeamEntryUITests",
+              "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests/TeamEntryUITests",
+              "nodeType" : "Test Suite",
+              "result" : "Passed"
+            }
+          ],
+          "name" : "HPStudioUITests",
+          "nodeIdentifierURL" : "test://com.apple.xcode/HPStudio/HPStudioUITests",
+          "nodeType" : "UI test bundle",
+          "result" : "Failed"
+        }
+      ],
+      "name" : "HPStudio",
+      "nodeType" : "Test Plan",
+      "result" : "Failed"
+    }
+  ],
+  "testPlanConfigurations" : [
+    {
+      "configurationId" : "1",
+      "configurationName" : "Test Scheme Action"
+    }
+  ]
+}
