@@ -1,0 +1,50 @@
+name: Studio TestFlight daily
+# Once a day, sends the newest green iPhone source on main to TestFlight for internal testers, when the app changed since
+# the last upload (apps/studio-native/scripts/testflight-daily.py says exactly when). It holds no signing key: it only
+# starts studio-apple-testflight.yml, which keeps all its own checks. Never external testers, never the App Store.
+# Stop it: gh variable set STUDIO_TESTFLIGHT_DAILY --body off --repo hypeproof/hypeproof-studio
+on:
+  schedule:
+    # 12:23 and 18:23 KST, when a Mac is free more often; GitHub may start it hours later. One upload in 20 hours: the
+    # other start mostly only looks how the last upload ended.
+    - cron: '23 3,9 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: studio-testflight-daily
+  cancel-in-progress: false
+jobs:
+  start:
+    if: github.ref == 'refs/heads/main' && vars.STUDIO_TESTFLIGHT_DAILY != 'off'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write   # starts the upload workflow
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Upload the newest green iPhone source when the app changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 apps/studio-native/scripts/testflight-daily.py start
+  # Not on `workflow_run`: GitHub sent no such event for our runs that the workflow token had started, and `start` uses it.
+  # Runs also when the start is switched off, so that an open issue still closes.
+  report:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write   # the one issue
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Write or close the one issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 apps/studio-native/scripts/testflight-daily.py report
