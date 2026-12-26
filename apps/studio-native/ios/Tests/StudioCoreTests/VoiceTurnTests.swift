@@ -167,6 +167,16 @@ final class VoiceTurnTests: XCTestCase {
         XCTAssertEqual(reading.state, .idle)
         XCTAssertNil(reading.notice, "A missing answer is not a missing voice.")
     }
+    func test_tc_0837_read_aloud_start_rule_refuses_a_missing_voice_or_answer_and_selects_the_chosen_one() {
+        var reading = ReadAloud()
+        XCTAssertFalse(reading.start(answers: ["A"], selected: 0, voiceLanguages: ["en-US"]))
+        XCTAssertEqual(reading.state, .idle)
+        XCTAssertEqual(reading.notice, "한국어 읽기 음성을 사용할 수 없어요. 답변을 화면에서 확인해 주세요.")
+        XCTAssertTrue(reading.start(answers: ["A 답변", "B 답변"], selected: 1, voiceLanguages: ["ko-KR"]))
+        XCTAssertEqual(reading.utterance, "B 답변")
+        XCTAssertFalse(reading.start(answers: ["A 답변"], selected: 3, voiceLanguages: ["ko-KR"]))
+        XCTAssertNil(reading.utterance)
+    }
     func testVoiceTimelineKeepsOnlyBoundedEnumEventsAndRelativeMonotonicTimes() {
         var timeline = VoiceTimeline()
         timeline.record(.playbackFinished, phase: .speaking, now: 10_000)
