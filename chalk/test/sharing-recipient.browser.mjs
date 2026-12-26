@@ -81,7 +81,7 @@ async function test_tc_0286_corrected_id_clears_invalid_and_sends_once() {
   assert.equal((await state()).invalid, null); assert.equal(posts.length, 0);
   await click('#outbound-send');
   await until(() => posts.length === 1, 'POST');
-  await until(async () => (await state()).status.includes('공유했습니다'), 'success');
+  await until(async () => (await state()).status.includes('공유 기록'), 'refresh after success');
   assert.equal(posts.length, 1); assert.equal(posts[0].recipient_id, 'teacher-a');
 }
 

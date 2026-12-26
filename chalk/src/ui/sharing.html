@@ -46,7 +46,7 @@ body.vscode-light .hp-modal-backdrop, body.vscode-high-contrast-light .hp-modal-
 #withdrawal{color:var(--ds-c-chalk-sharing-ink-98);background:var(--ds-c-chalk-sharing-surface-119);border:var(--ds-c-chalk-sharing-size-3) solid var(--ds-c-chalk-sharing-boundary-82)}
 </style></head><body><h1>강사에게 질문·결과물 공유</h1><p class="notice">선택한 내용만 지정한 강사에게 전달합니다. 전체 대화와 개인 파일은 자동으로 수집하지 않습니다. 공유는 언제든 철회할 수 있으며, 만료 뒤에는 열 수 없습니다.</p>
 <form id="login"><label>학생 토큰<input id="token" type="password" autocomplete="off" required></label><button>연결</button><button id="logout" type="button">연결 해제</button></form><p id="status" role="status" aria-live="polite">학생 토큰으로 연결하세요.</p>
-<form id="share"><div class="row"><label>강사 ID<input id="recipient" required pattern="[a-zA-Z0-9_-]{1,128}" placeholder="강사에게 안내받은 ID"></label><label>공유 목적<select id="kind"><option value="help">도움 요청</option><option value="submission">결과물 제출</option></select></label></div>
+<form id="share"><div class="row"><label>강사 ID<input id="recipient" aria-required="true" placeholder="강사에게 안내받은 ID"></label><label>공유 목적<select id="kind"><option value="help">도움 요청</option><option value="submission">결과물 제출</option></select></label></div>
 <label>공유할 프롬프트<textarea id="prompt" maxlength="8000" placeholder="공유할 질문만 붙여넣으세요"></textarea></label><label>공유할 AI 응답<textarea id="response" maxlength="8000"></textarea></label><label>공유할 실행 기록<textarea id="tool_summary" maxlength="8000" placeholder="오류나 변경한 파일 등 필요한 부분만"></textarea></label><label>결과물 URL<input id="artifact_url" type="url" maxlength="8000"></label><label>변경 이유·검수 내용<textarea id="verification" maxlength="8000"></textarea></label>
 <div id="share-records" hidden><fieldset class="record"><legend>독립 과제 기록 (선택)</legend><p class="note">시연과 다른 과제를 해 본 결과물이면 적어 주세요. 이 공유와 함께 위 강사에게만 보이고, 내가 적은 기록(자기 보고)으로 표시됩니다. 점수나 등급을 매기지 않습니다.</p><label>과제 — 시연과 무엇이 달랐나요<textarea id="task-text" maxlength="2000"></textarea></label><fieldset class="record"><legend>받은 도움 (해당하는 것을 모두 고르세요)</legend><div id="task-help"></div></fieldset><label>도움 내용 (선택)<textarea id="task-help-note" maxlength="2000"></textarea></label></fieldset>
 <fieldset class="record"><legend>자립 범위 정리 (선택)</legend><p class="note">이번 작업 가운데 앞으로 직접 할 일, 도움을 받아 할 일, 전문가에게 맡길 일을 스스로 나눠 보세요. 내 판단으로 표시되며 평가가 아닙니다.</p><ol id="reliance-rows"></ol><button id="reliance-add" type="button">항목 추가</button></fieldset></div><label>열람 가능 시간<select id="duration"><option value="60">1시간</option><option value="240">4시간</option><option value="1440">24시간</option></select></label><p>학생 토큰이 먼저 만료되면 공유도 함께 만료됩니다. 만료 기록은 정리 작업에서 삭제됩니다. 다운로드·이미 열람한 내용까지 회수할 수는 없습니다.</p><label><input id="consent" type="checkbox" required>위 강사에게 입력한 내용을 공유하는 데 동의합니다. 비밀과 다른 사람의 정보가 없는지 확인했습니다.</label><button id="submit">선택한 내용 공유</button></form>
@@ -143,6 +143,10 @@ function shareDraftSnapshot(){return JSON.stringify([...$('share').querySelector
 $('share').addEventListener('input',()=>{pendingId=null;});
 $('share').onsubmit=async e=>{
  e.preventDefault();if(!token){text('status','학생 토큰으로 먼저 연결하세요.');return;}
+ // Checked here (not by a pattern attribute) so the learner reads the field name and the allowed format in Korean.
+ const rcpt=$('recipient'),mark=on=>{if(on)rcpt.setAttribute?.('aria-invalid','true');else rcpt.removeAttribute?.('aria-invalid');};
+ if(!/^[a-zA-Z0-9_-]{1,128}$/.test(rcpt.value.trim())){mark(true);text('status','강사 ID 형식이 올바르지 않습니다. 영문, 숫자, _, - 만 최대 128자까지 쓸 수 있습니다. 입력 내용은 유지됩니다.');rcpt.focus();return;}
+ mark(false);
  let records;try{records=recordsValue();}catch(err){text('status',err.message+' 입력 내용은 유지됩니다.');return;}
  if($('submit').dataset.pending)return;$('submit').dataset.pending='true';const g=generation;
  pendingId??=crypto.randomUUID();const content={};
