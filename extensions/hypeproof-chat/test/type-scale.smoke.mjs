@@ -612,7 +612,6 @@ const SHARED_OUT = {
   ".hp-mission-completion": "classroom mission header (MissionHeader, !personalWorkspace)",
   ".hp-mission-resume": "classroom mission header (MissionHeader, !personalWorkspace)",
   ".hp-mission-foot": "classroom mission header (MissionHeader, !personalWorkspace)",
-  ".hp-mission-growth": "classroom mission header (MissionHeader, !personalWorkspace)",
   ".hp-mission-goal": "classroom mission header (MissionHeader, !personalWorkspace)",
   ".hp-inbox-quiet .hp-inbox-meta, .hp-inbox-quiet .hp-rail-lesson-note": "quiet inbox on the entry page (StartPage), not the personal chat",
   ".hp-inbox-quiet .hp-inbox-link-url": "quiet inbox on the entry page (StartPage), not the personal chat",

@@ -2345,7 +2345,6 @@ export function ChatPanel(props: Props) {
             text: `수업: ${lesson.content.title} (${lesson.version})\n과제: ${step.instructions}\n확인 기준: ${step.acceptance}\n현재 작업을 보존하면서 이 과제를 도와주세요.`,
           });
         }}
-        onOpenGrowth={() => postToHost({ type: "openLocalReview" })}
         // SX-04 — busy while the coach answers, and (SX-01/SX-02) until a learning state has shown
         // this screen the task's record: before it the Primary stands on the first step, not the
         // step the record holds.

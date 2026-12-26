@@ -1705,8 +1705,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 }
 /* ── Region A · Mission header (SX-01~05, SX-49~54) ───────────────────────────
  * tokens.css owns the tokens. No new hex is written here (SX-49).
- * Visual priority is the requirement: the mission sentence is the largest and the growth
- * record link is the smallest (SX-03).
+ * Visual priority is the requirement: the mission sentence is the largest.
  * No number cards — "남은 단계 3" exists only as a sentence (SX-51). */
 .hp-mission {
   position: sticky; top: 0; z-index: 2;
@@ -1741,7 +1740,7 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
    wrapping lines, with "지난번 이어서" beside them while they keep 280 px, and under them on a narrower
    window. A narrow webview packs from 700 px: there the stacked header is up to 425 px (the actions
    wrap), more than the 351–450 px it gets between 601 and 700. The activity line (also when it
-   reports a connection problem), the step's acceptance sentence and the growth link come after
+   reports a connection problem) and the step's acceptance sentence come after
    "지난번 이어서", inside the header's own scroll when it is full. Order only: the markup, and so the
    keyboard and screen-reader order, is unchanged.
    Measured on the real header (server render in Chromium, the shell padded to the App's composer) with
@@ -1769,7 +1768,6 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-activity:has(> [role="status"]) { order:8; margin-bottom:var(--ds-c-studio-styles-space-13); }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-acceptance { order:9; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-activity { order:10; }
-  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission .hp-mission-growth { order:11; flex:0 0 auto; }
   .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission > .hp-mission-foot > :is(.hp-mission-jump, .hp-mission-page, .hp-mission-pages) { order:11; flex:0 0 auto; }
 }
 /* At the 320 CSS px reflow width and below, wrapped mission text and the sticky composer
@@ -1857,15 +1855,10 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
 .hp-mission-completion-note { color: var(--hp-text-muted-default); }
 /* SX-50 — state is icon + wording. It reads in a render with the color removed. */
 .hp-mark { flex: 0 0 auto; font-variant-emoji: text; }
-/* SX-02 — "지난번 이어서": below the actions, above the growth link; a quiet button (SX-04). */
+/* SX-02 — "지난번 이어서": below the actions, above the steps remaining; a quiet button (SX-04). */
 .hp-mission-resume { margin: 0 0 var(--ds-c-studio-styles-space-2); font-size: var(--ds-c-studio-styles-type-9); }
 .hp-mission-resume .hp-cta-quiet { overflow-wrap: anywhere; text-align: left; }
 .hp-mission-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ds-c-studio-styles-space-1); margin: 0; font-size: var(--ds-c-studio-styles-type-1); color: var(--hp-text-muted-default); }
-/* SX-03 — one link. It does not use the Primary style and sits below the mission, smaller. */
-.hp-mission-growth {
-  font: inherit; font-size: var(--ds-c-studio-styles-type-1); padding: var(--ds-c-studio-styles-space-15) 0; cursor: pointer; min-height: var(--hp-control-min); /* CGP-DS-R-010 */
-  color: var(--hp-text-muted-default); background: none; border: 0; text-decoration: underline;
-}
 /* CGP-CHAT-R-023 — "지금 단계로": a quiet 44px button (hp-cta-quiet) at the 14px caption floor, not the foot's 12px. */
 :is(.hp-mission-jump, .hp-mission-page) { font-size: var(--hp-font-caption); }
 /* REQ-STUDIO-PAGE-FILE — "내가 만든 화면 열기" and "내가 만든 화면 파일로 저장" take the room the first one had alone, in any
@@ -1874,6 +1867,8 @@ body.vscode-light .hps-error { color: var(--vscode-errorForeground, var(--ds-c-s
    fit is hidden from the eye only; the name a screen reader says stays whole.
    Widths in em: 화면 열기 4.1, the whole name 8.5; 저장 1.9, 파일로 저장 5, the whole name 11.5 (12 in a font with full-width letters); the edges at most 3.2. */
 .hp-mission-pages { display: grid; flex: 1 1 auto; font-size: var(--hp-font-caption); max-width: calc(26 * var(--hp-font-caption)); }
+/* From 1200px the first button keeps its whole name (the container query below): printed class papers name it. */
+@media (min-width:1200px) { .hp-mission-pages { min-width: calc(17.5 * var(--hp-font-caption)); } }
 .hp-mission-pages::before { content: attr(data-size); grid-area: 1 / 1; height: 0; visibility: hidden; white-space: nowrap; padding: 0 calc(var(--ds-c-studio-styles-space-19) + var(--ds-c-studio-styles-size-3)); }
 .hp-mission-pages > span { grid-area: 1 / 1; container: page-buttons / inline-size; display: flex; gap: var(--ds-c-studio-styles-space-2); }
 .hp-mission-pages .hp-mission-page { flex: 1 1 auto; box-sizing: border-box; min-width: var(--ds-c-studio-styles-size-8); padding-inline: var(--ds-c-studio-styles-space-2); white-space: nowrap; }
@@ -3308,7 +3303,6 @@ body.vscode-high-contrast-light .hps-perf-trace-pill { border-color: var(--hp-te
 .hps-shell:not([data-chat-detail="personal"]) .hp-mission-completion,
 .hps-shell:not([data-chat-detail="personal"]) .hp-mission-resume,
 .hps-shell:not([data-chat-detail="personal"]) .hp-mission-foot,
-.hps-shell:not([data-chat-detail="personal"]) .hp-mission-growth,
 .hps-shell:not([data-chat-detail="personal"]) .hp-rail-lesson-meta,
 .hps-shell:not([data-chat-detail="personal"]) .hp-rail-lesson-note,
 .hps-shell:not([data-chat-detail="personal"]) .hp-mission-goal,
