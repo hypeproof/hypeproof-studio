@@ -21,15 +21,8 @@ export async function forwardServiceRead(
   if (options.operator) {
     const operatorSecret = c.req.header("x-hps-operator-secret");
     if (operatorSecret) headers.set("x-hps-operator-secret", operatorSecret);
-    const access = c.req.header("cf-access-authenticated-user-email")?.trim();
-    const transportSecret = c.env.HPS_CHALK_SERVICE_SECRET?.trim();
-    if (access && transportSecret && transportSecret.length >= 32) {
-      headers.set("x-hps-chalk-operator-identity", access);
-      headers.set("x-hps-chalk-service-secret", transportSecret);
-    }
   }
-  if (!options.retrieval && !headers.has("authorization") &&
-      !headers.has("x-hps-operator-secret") && !headers.has("x-hps-chalk-operator-identity")) {
+  if (!options.retrieval && !headers.has("authorization") && !headers.has("x-hps-operator-secret")) {
     return c.json({ error: instructor.ok ? "instructor connection required" : instructor.message, reason: instructor.ok ? "not_connected" : instructor.reason }, 401);
   }
   const search = new URL(c.req.url).search;

@@ -37,20 +37,10 @@ The Service retains the dedicated `HPS_LOGS_OPERATOR_SECRET` gate and rechecks
 `analytics.upload_session_logs` on every raw read. Chalk forwards only the existing
 `x-hps-operator-secret` for the log routes, never for instructor writes.
 
-For a Cloudflare Access operator, Chalk attests the edge-provided identity using
-server-only `HPS_CHALK_SERVICE_SECRET` (at least 32 characters) and
-`x-hps-chalk-operator-identity`. Service trusts that identity only after verifying
-the matching transport credential. Incoming client attestation headers are never
-forwarded, and the trusted `cf-access-authenticated-user-email` header itself is
-never forwarded. This credential does not sign participant tokens and must never
-be placed in Studio App, browser code, a package or a tracked file.
+That secret is the only operator credential. Where it is not configured, raw retrieval
+is refused.
 
-Both servers need that transport credential configured during the later operational
-rollout. Without it, Access-only raw retrieval fails closed. No secrets or production
-bindings are changed by this source transition; operational setup remains separately
-tracked. Deploy the Service read endpoints before activating the corresponding
-Chalk artifact. The `c*` train still deploys only Chalk and observes the Service
-version before and after.
+The `c*` train deploys only Chalk and observes the Service version before and after.
 
 ## Lab login connection
 

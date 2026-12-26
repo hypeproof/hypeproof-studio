@@ -18,10 +18,6 @@ fallthrough = true
 ENVIRONMENT = "production"
 HPS_SERVICE_ORIGIN = "https://api.hypeproof-ai.xyz"
 # HPS_CHALK_VERSION is injected per deploy; unset means "unknown".
-# Optional HPS_CHALK_SERVICE_SECRET (>=32 chars) attests an Access operator to
-# the Service. Configure the same value on both servers during an approved
-# rollout. It is not a token signing key and never belongs in App/browser code.
-# Without it Access-only retrieval fails closed; the operator-secret path stays.
 # Secret HPS_CHALK_CONNECT_SECRET (>=32 chars, `wrangler secret put`, never here)
 # is shared with the Lab: it proves the connect-code exchange and Chalk's two Lab
 # workshop calls, and keys the sealed session cookie. Unset = Lab login connection

@@ -219,9 +219,7 @@ function fixtureObjects(seats, { day = DAY, complete = true } = {}) {
   assert.equal(operatorVerdict({}, "short").status, 503, "a weak operator secret is treated as unconfigured");
   assert.equal(operatorVerdict({ secret: OPERATOR_SECRET }, OPERATOR_SECRET).ok, true);
   assert.equal(operatorVerdict({ secret: "wrong-" + "z".repeat(25) }, OPERATOR_SECRET).status, 401);
-  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, undefined).ok, true, "Cloudflare Access is the production path and needs no secret");
-  assert.equal(operatorVerdict({ access: "ops@hypeproof.ai" }, undefined).who, "ops@hypeproof.ai");
-  console.log("✓ logs-read-path: operator gate — Access, then dedicated secret, else 503");
+  console.log("✓ logs-read-path: operator gate — dedicated secret, else 503");
 }
 
 // ---------------------------------------------------------------------------
@@ -260,7 +258,6 @@ const bucket = {
 };
 
 const env = {
-  HPS_CHALK_SERVICE_SECRET: "chalk-transport-" + "z".repeat(32),
   HPS_SIGNING_SECRET: SECRET,
   ENVIRONMENT: "production",
   HPS_KV: kv,
@@ -384,7 +381,7 @@ const asOperator = { "x-hps-operator-secret": OPERATOR_SECRET };
 const RETRIEVE = `/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/${DAY}/sess-kw34-demo01-02/events.jsonl`;
 
 {
-  // Unconfigured deployment (no Cloudflare Access, no operator secret): fail
+  // Unconfigured deployment (no operator secret): fail
   // CLOSED for everyone, and say so distinctly from "denied". The gate runs
   // before any path or R2 work, so an instructor token gets the same 503.
   for (const headers of [asOperator, asInstructor, {}]) {
@@ -420,9 +417,8 @@ const callOp = (path, headers = {}) =>
   assert.equal((await callOp(RETRIEVE)).status, 401);
   assert.equal((await callOp(RETRIEVE, { "x-hps-operator-secret": "nope-" + "q".repeat(30) })).status, 401);
   console.log("✓ logs-read-path: instructor token lists but CANNOT retrieve");
-  // And a Cloudflare Access identity works with no secret presented.
-  const viaAccess = await callOp(RETRIEVE, { "cf-access-authenticated-user-email": "ops@hypeproof.ai" });
-  assert.equal(viaAccess.status, 200);
+  // Only the dedicated secret opens it.
+  assert.equal((await callOp(RETRIEVE, { "cf-access-authenticated-user-email": "ops@example.test" })).status, 401);
 }
 
 {
