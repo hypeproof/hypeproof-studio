@@ -702,10 +702,14 @@ async function test_tc_0314_lost_answers_show_the_how_to_check_guidance() {
     await b.evaluate(`window.__statusMode = 'drop'; window.__releaseStatus(); window.__releaseStatus = null; 0`);
     await assertPauseReadFailed(b);
     assert.match(await controlText(b), /‘현황 새로 확인’을 눌러 현재 상태를 확인한 뒤, 필요할 때만 직접 다시 누르세요/);
-    await sendBulk(b, 'drop');
-    assertUnknownDelivery(await bulkText(b));
-    assert.equal(await b.evaluate('window.__cmdPosts.length'), 1, 'never resent');
   } finally { await b.close(); }
+  const c = await launch(bin);
+  try {
+    await openSeatBoard(c);
+    await sendBulk(c, 'drop');
+    assertUnknownDelivery(await bulkText(c));
+    assert.equal(await c.evaluate('window.__cmdPosts.length'), 1, 'never resent');
+  } finally { await c.close(); }
 }
 
 // REQ-0232
