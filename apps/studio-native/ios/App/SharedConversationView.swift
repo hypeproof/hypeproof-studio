@@ -880,6 +880,10 @@ struct SharedConversationView: View {
 #if DEBUG
                     .onChange(of: focused) { _, now in NativeJourneyFixture.focusChanged(now) }
 #endif
+                if let notice = SharedRequest.lengthNotice(for: model.draftText) {
+                    Text(notice).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4).accessibilityIdentifier("draftLengthNotice")
+                }
                 HStack(spacing: 4) {
                     if voice.isActive {
                         Label(voice.activityLabel, systemImage: voice.isCapturing ? "waveform" : "speaker.wave.2").font(.callout)

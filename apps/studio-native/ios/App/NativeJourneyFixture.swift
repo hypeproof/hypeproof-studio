@@ -209,6 +209,7 @@ import UserNotifications
         switch JourneyConfiguration.scenario {
         case "draft-collision": draft = "Existing account draft"
         case "retry-once" where ProcessInfo.processInfo.arguments.contains("--seed-retry-draft"): draft = "Keep my unfinished question"
+        case "retry-once" where ProcessInfo.processInfo.arguments.contains("--seed-long-draft"): draft = String(repeating: "a", count: 4001)
         default: return
         }
         var cache = ConversationCache(); cache.draft = draft

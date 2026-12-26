@@ -113,6 +113,7 @@
   "HPStudioUITests/StudioJourneyTests/testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne": 25.894,
   "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery": 90.0,
   "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending": 150.0,
+  "HPStudioUITests/StudioJourneyTests/testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened": 35.65,
   "HPStudioUITests/StudioJourneyTests/testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync": 34.272,
   "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest": 37.897
  }
