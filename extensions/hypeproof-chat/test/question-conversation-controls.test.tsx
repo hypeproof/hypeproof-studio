@@ -23,6 +23,8 @@ const NEW_QUESTION = '요즘 가장 마음에 남은 일은 무엇인가요?';
 const turns: any[] = [];
 /** 'offline': every reflection request fails at the network. 'busy': the next turn is refused with reflection_busy. */
 let network: 'ok' | 'offline' | 'busy' = 'ok';
+/** The code the service answers with when `network` is 'busy' (the next turn is refused once). */
+let refusal = 'reflection_busy';
 
 async function main() {
   const { createRoot } = await import('react-dom/client');
@@ -38,7 +40,7 @@ async function main() {
       server ??= structuredClone(snapshot.state);
       if (route.endsWith('/me/reflection')) return json({ ...snapshot, state: server });
       const body = JSON.parse(String(options.body)); turns.push(body);
-      if (network === 'busy') { network = 'ok'; return json({ error: 'reflection_busy' }, 409); }
+      if (network === 'busy') { network = 'ok'; return json({ error: refusal }, 409); }
       // Idempotent like the service: the same id is answered once.
       if (!server.messages.some((m: any) => m.id === body.id)) server = { ...server, revision: server.revision + 1, messages: [...server.messages,
         { id: body.id, role: 'user', content: body.text, created_at: server.messages.length + 1 }, { id: body.id + '-answer', role: 'assistant', content: NEW_QUESTION, created_at: server.messages.length + 2 }] };
@@ -160,7 +162,9 @@ async function main() {
     assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined, 'reflection_busy clears the pending send');
     assert(q('.hps-error-banner-retry'), 'the refreshed history does not take the banner away');
     assert(userLines().at(-1)?.includes(LAST_TEXT), 'the unsent words stay on screen');
-    assert.equal(textarea().value, '');
+    // #5030 follow-up: the cleared words come back to the input box and the saved draft.
+    assert.equal(textarea().value, LAST_TEXT);
+    assert.equal(store.getDraft(reflection).text, LAST_TEXT);
     const before = turns.length;
     await press('.hps-error-banner-retry');
     assert.equal(turns.length, before + 1);
@@ -170,6 +174,8 @@ async function main() {
     console.log('PASS test_question_banner_resend_after_busy_refusal_sends_the_persons_text');
   }
   await test_question_banner_resend_after_busy_refusal_sends_the_persons_text();
+  // The resent words are still in the input box (they were put back there); the person clears them.
+  await type('');
 
   async function test_question_failed_retry_request_never_fills_the_input() {
     const rejectedBefore = rejected().length;
@@ -189,6 +195,67 @@ async function main() {
     console.log('PASS test_question_failed_retry_request_never_fills_the_input');
   }
   await test_question_failed_retry_request_never_fills_the_input();
+
+  // TC-1334
+  async function test_tc_1334_new_text_after_an_unsettled_send_is_never_lost() {
+    const A = '연결이 끊겨 확인 중인 첫 글이에요.', B = '그 뒤에 새로 쓴 두 번째 글이에요.';
+    network = 'offline';
+    await type(A); await press('[aria-label="메시지 보내기"]');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, A, 'A is held as unsettled');
+    const turnsBefore = turns.length;
+    await type(B); await press('[aria-label="메시지 보내기"]');
+    // Still offline: nothing is sent, and B is not dropped.
+    assert.equal(turns.length, turnsBefore);
+    assert.equal(textarea().value, B, 'B stays in the input box');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, A);
+    network = 'ok';
+    await press('[aria-label="메시지 보내기"]');
+    const texts = turns.slice(turnsBefore).map((t: any) => t.text);
+    assert.deepEqual(texts, [A, B], 'A is settled first, then B is sent');
+    assert.equal(textarea().value, '');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined);
+    console.log('PASS test_tc_1334_new_text_after_an_unsettled_send_is_never_lost');
+  }
+  await test_tc_1334_new_text_after_an_unsettled_send_is_never_lost();
+
+  // TC-1335
+  async function test_tc_1335_cleared_pending_text_returns_to_input_and_draft() {
+    for (const code of ['reflection_busy', 'reflection_changed', 'invalid_reflection_turn']) {
+      const A = `${code} 때문에 보내지 못한 글이에요.`;
+      refusal = code; network = 'busy';
+      await type(A); await press('[aria-label="메시지 보내기"]');
+      assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined, `${code} clears the pending send`);
+      assert.equal(textarea().value, A, `${code}: the input box has the text back`);
+      assert.equal(store.getDraft(reflection).text, A, `${code}: the saved draft has the text back`);
+      await type('');
+    }
+    refusal = 'reflection_busy';
+    console.log('PASS test_tc_1335_cleared_pending_text_returns_to_input_and_draft');
+  }
+  await test_tc_1335_cleared_pending_text_returns_to_input_and_draft();
+
+  // TC-1336
+  async function test_tc_1336_retry_with_pending_text_draws_what_the_host_sends() {
+    const A = '확인 중으로 남은 글이에요.', NOTICE = '다른 질문으로 다시 물어봐 주세요.';
+    network = 'offline';
+    await type(A); await press('[aria-label="메시지 보내기"]');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, A);
+    // Offline: nothing is sent, so the screen does not claim the request for another question was sent.
+    const offlineBefore = turns.length;
+    await press('.hps-msg-retry');
+    assert.equal(turns.length, offlineBefore);
+    assert.equal(userLines().filter(text => text.includes(NOTICE)).length, 0, 'an unsent request is not drawn');
+    network = 'ok';
+    const before = turns.length;
+    await press('.hps-msg-retry');
+    const sentTexts = turns.slice(before).map((t: any) => t.text);
+    assert.deepEqual(sentTexts, [A, NOTICE], 'the host settles A, then sends the request');
+    const drawn = userLines();
+    for (const text of sentTexts) assert(drawn.some(line => line.includes(text)), `${text} sent and drawn`);
+    assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined);
+    console.log('PASS test_tc_1336_retry_with_pending_text_draws_what_the_host_sends');
+  }
+  await test_tc_1336_retry_with_pending_text_draws_what_the_host_sends();
 
   // TC-1234
   async function test_tc_1234_work_conversation_keeps_retry_edit_and_attach() {
