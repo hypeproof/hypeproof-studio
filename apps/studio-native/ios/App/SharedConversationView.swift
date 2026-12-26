@@ -279,7 +279,7 @@ struct SharedConversationView: View {
         .confirmationDialog("계정을 삭제할까요?", isPresented: $deleteAccount, titleVisibility: .visible) {
             Button("계정 영구 삭제", role: .destructive) { voice.stop(); voiceRequestID = nil; model.deleteAccount() }
                 .accessibilityIdentifier("confirmAccountDeletion")
-        } message: { Text("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요.") }
+        } message: { Text("계정과 서버에 저장된 대화, 동의 기록, 연결된 기기가 모두 지워지고 되돌릴 수 없어요. 이 기기의 사본도 지워요." + (model.unreadOriginalWouldBeDeleted ? " 이 기기에서 읽지 못한 대화 파일의 원본도 지워지니, 남기려면 먼저 ‘이 기기의 연동 기록 내보내기’로 보관해 주세요." : "")) }
     }
     /// App Store 5.1.2(i): name the AI providers and ask before the first message leaves the device.
     private var aiConsentGranted: Bool {
