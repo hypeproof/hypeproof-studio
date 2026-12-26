@@ -61,6 +61,16 @@ public struct SharedConversationDrafts {
         }, save: save)
     }
 
+    /// A request the server never accepted cannot be cancelled there. Stopping returns
+    /// its words to the draft so that nothing local blocks retry or a new send.
+    public mutating func releaseLocal(save: (ConversationCache) throws -> Void) throws {
+        guard let request = cache.request, request.status == "local" else { return }
+        try commit({ next in
+            next.draft = next.draft.isEmpty ? request.text : next.draft + "\n" + request.text
+            next.request = nil; next.requestFailure = nil
+        }, save: save)
+    }
+
     public mutating func succeeded(_ request: SharedRequest, save: (ConversationCache) throws -> Void) throws {
         guard cache.request?.id == request.id, cache.request?.status != "failed", cache.requestFailure != nil else { return }
         try commit({ $0.requestFailure = nil }, save: save)
@@ -140,6 +150,10 @@ public struct SharedConversationDrafts {
     @discardableResult public func send(reflection: Bool = true) -> SharedRequest? {
         contextFeedback?.clear()
         return transition { try $0.send(reflection: reflection, save: save) } ? cache.request : nil
+    }
+
+    public func releaseLocalRequest() {
+        _ = transition { try $0.releaseLocal(save: save) }
     }
 
     /// Never manufactures a request. Reload after suspension so typing while a

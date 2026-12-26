@@ -1440,6 +1440,11 @@ private struct SharedCacheFile: Codable {
         }
     }
     func stopReflection() {
+        // A request the server never accepted (refused or failed before Q1) has nothing to cancel there:
+        // its words return to the draft, so stopping leaves no local request to block retry or a new send.
+        if canStopReflection, !busy, cache.request?.status == "local", let id = selected {
+            conversationModel(id).releaseLocalRequest(); return
+        }
         guard canStopReflection, let request = cache.request, let accountID = account?.accountID, let sessionID = account?.tokens.session_id else { return }
         let attempt = epoch, credentialTask = reflectionCredential
         let originalOperation = operation

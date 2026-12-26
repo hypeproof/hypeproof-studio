@@ -39,6 +39,7 @@ PUSH = 'HPStudioUITests/StudioJourneyTests/testSystemApprovalPushOpensMatchingRe
 BROWSER = 'HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp'
 # The D2 gate set (core-set.md), minus the system browser sign-in case (chalk-po, 11-24).
 KNOWN_GATE = {
+    'HPStudioUITests/StudioJourneyTests/testVoiceV1SessionLifecycleAndCorrection',
     'HPStudioUITests/StudioShellTests/testContextStorageGuidanceUsesDeviceNeutralCopy',
     'HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending',
     'HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery',
@@ -252,8 +253,9 @@ class KnownAnswer(unittest.TestCase):
 
 class JourneyNames(unittest.TestCase):
     """Studio names UI journeys in camelCase and binds a case with a `// TC-NNNN` line directly above the func."""
-    MARKED = {'TC-0777': 'testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened',
-              'TC-0750':'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync',
+    MARKED = {'TC-0834': 'testVoiceV1SessionLifecycleAndCorrection',
+              'TC-0777': 'testOverlongDraftShowsLengthNoticeBlocksSendAndClearsWhenShortened',
+              'TC-0750': 'testCoachReplyCopyKeepsWholeTextAndSendsNoRequestExceptCardSync',
               'TC-0726': 'testContextStorageGuidanceUsesDeviceNeutralCopy',
               'TC-0704': 'testEmptyStartClassChipsFillDraftWithoutSending',
               'TC-0678': 'testDictationFailureGuidanceAndRecovery',

@@ -23,6 +23,7 @@
   "HPStudioUITests/StudioJourneyTests/testLongPressedCoachReplyShowsCopyInItsMenu",
   "HPStudioUITests/StudioJourneyTests/testEditLastMessageReplacesTurnBeforeNewReplyArrives",
   "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery",
-  "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending"
+  "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending",
+  "HPStudioUITests/StudioJourneyTests/testVoiceV1SessionLifecycleAndCorrection"
  ]
 }

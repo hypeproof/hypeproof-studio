@@ -1422,6 +1422,114 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-ai-provider-consent", app: app)
     }
     // External environment/results are injected; the button, VoiceController and composer are real.
+    /// The Voice V1 state the screen reports to the journey: what the device-facing parts really hold.
+    @MainActor private func voiceV1State(_ app: XCUIApplication) -> [String: Any] {
+        guard let value = diagnosticValue("nativeVoiceV1State", in: app), let data = value.data(using: .utf8),
+              let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            print("error: nativeVoiceV1State is not readable"); return [:]
+        }
+        return state
+    }
+    /// Waits for the one phase label the screen shows; on failure prints the rows as `error:` lines.
+    @MainActor private func expectVoicePhase(_ app: XCUIApplication, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let phase = app.staticTexts["sharedVoicePhase"]
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: phase)
+        if XCTWaiter.wait(for: [expected], timeout: 10) != .completed {
+            print("error: phase label is \(phase.exists ? phase.label : "absent"), wanted \(label); state \(voiceV1State(app))")
+            for row in app.staticTexts.allElementsBoundByIndex.prefix(40) { print("error: row \(row.identifier) \(row.label)") }
+            XCTFail("The voice phase must read \(label)", file: file, line: line)
+        }
+    }
+    // TC-0834
+    @MainActor func testVoiceV1SessionLifecycleAndCorrection() throws {
+        let app = launch("voice-v1"); signIn(app)
+        func event(_ id: String) { deliverVoiceFixture(app, id) }
+        // Before an explicit start nothing is open or sent.
+        XCTAssertFalse(app.staticTexts["sharedVoicePhase"].exists)
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 0)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [])
+
+        let start = app.buttons["sharedVoice"]; enabled(start); start.tap()
+        expectVoicePhase(app, "연결 중")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0, "No capture before the connection is made")
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 1)
+        XCTAssertFalse(app.buttons["sharedVoice"].exists, "A second start tap has nothing to press: one session")
+        event("nativeVoiceV1Connect")
+        expectVoicePhase(app, "듣는 중")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 1)
+        XCTAssertEqual(voiceV1State(app)["maxCapture"] as? Int, 1)
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 1)
+
+        // Silence, noise, background talk and echo are not commands. The question of an unknown speaker is held.
+        event("nativeVoiceV1Question")
+        let confirmation = app.staticTexts["sharedVoiceConfirmationText"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), "The held question must stay on the confirmation row")
+        XCTAssertTrue(confirmation.label.contains("노션을 설명해 줘"), confirmation.label)
+        XCTAssertEqual(try trace(app)["submitted_texts"] as? [String], [], "Nothing is sent before the person confirms")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        let confirm = app.buttons["sharedVoiceConfirm"]; enabled(confirm); confirm.tap()
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 5))
+        let afterConfirm = try XCTUnwrap(try trace(app)["submitted_texts"] as? [String])
+        XCTAssertEqual(afterConfirm.count, 1)
+        XCTAssertTrue(afterConfirm[0].contains("노션을 설명해 줘"))
+        // The answer arrives and is prepared, then played sentence by sentence by the device port.
+        XCTAssertTrue(app.staticTexts["sharedReply"].firstMatch.waitForExistence(timeout: 15))
+        expectVoicePhase(app, "응답 준비")
+        event("nativeVoiceV1Chunk"); event("nativeVoiceV1Chunk")
+        expectVoicePhase(app, "말하는 중")
+
+        // Speaking during sentence 2: the remainder stops and only sentence 1 is heard.
+        event("nativeVoiceV1Correction")
+        let sent = try XCTUnwrap(try trace(app)["submitted_texts"] as? [String])
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertTrue(sent[1].contains("대상 표기를 Notion(으)로 정정했어요."), sent[1])
+        XCTAssertFalse(sent[1].contains("Norton"))
+        XCTAssertTrue(sent[1].contains("첫 번째 문장이에요."))
+        XCTAssertFalse(sent[1].contains("두 번째 문장이에요."), "The cancelled remainder was never heard")
+        XCTAssertEqual(voiceV1State(app)["cutQueued"] as? Int, 0, "The cancelled parts are not queued")
+        XCTAssertEqual(voiceV1State(app)["heard"] as? String, "첫 번째 문장이에요.")
+        expectVoicePhase(app, "응답 준비")
+
+        // Mute releases capture and the queue and says so; the conversation can start again.
+        let mute = app.buttons["sharedVoiceMute"]; enabled(mute); mute.tap()
+        expectVoicePhase(app, "음소거")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["queued"] as? Int, 0)
+        // Wait for the reply to the correction so the next start is allowed.
+        enabled(app.buttons["sharedVoice"], timeout: 20); app.buttons["sharedVoice"].tap()
+        expectVoicePhase(app, "연결 중")
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 1)
+        event("nativeVoiceV1Connect"); expectVoicePhase(app, "듣는 중")
+
+        // A refused send leaves the conversation recoverable: the words return, and a new send works.
+        event("nativeVoiceV1RejectNext")
+        event("nativeVoiceV1Question")
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        let before = try XCTUnwrap(try trace(app)["submitted_texts"] as? [String]).count
+        enabled(app.buttons["sharedVoiceConfirm"]); app.buttons["sharedVoiceConfirm"].tap()
+        expectVoicePhase(app, "오류")
+        XCTAssertEqual(try XCTUnwrap(try trace(app)["submitted_texts"] as? [String]).count, before + 1, "The refused send reached the server once")
+        valueContains(field(app), "노션을 설명해 줘")
+        let send = app.buttons["sharedSend"]; enabled(send)
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 0, "The failed session released its resources")
+        send.tap()
+        let retried = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            ((try? self.trace(app))?["submitted_texts"] as? [String])?.count == before + 2
+        }, object: app)
+        XCTAssertEqual(XCTWaiter.wait(for: [retried], timeout: 10), .completed, "A new send after the refusal must succeed")
+
+        // Stop ends the session and leaves nothing open.
+        enabled(app.buttons["sharedVoice"], timeout: 20); app.buttons["sharedVoice"].tap()
+        event("nativeVoiceV1Connect"); expectVoicePhase(app, "듣는 중")
+        let stop = app.buttons["sharedVoiceStop"]; enabled(stop); stop.tap()
+        expectVoicePhase(app, "종료")
+        XCTAssertEqual(voiceV1State(app)["capture"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["queued"] as? Int, 0)
+        XCTAssertEqual(voiceV1State(app)["sessions"] as? Int, 0)
+        XCTAssertEqual(try XCTUnwrap(try trace(app)["submitted_texts"] as? [String]).count, before + 2, "Stopping sends nothing")
+    }
     // TC-0678
     @MainActor func testDictationFailureGuidanceAndRecovery() throws {
         let app = launch("dictation-failure"); signIn(app)
