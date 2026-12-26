@@ -62,9 +62,10 @@ async function open(first) {
   await browser.send('Page.navigate', { url }); await loaded;
   await until(() => browser.evaluate(`typeof document.getElementById('login')?.onsubmit==='function'`), 'page ready');
   await browser.evaluate(`window.testErrors=[];window.addEventListener('error',e=>window.testErrors.push(e.message));window.addEventListener('unhandledrejection',e=>window.testErrors.push(String(e.reason)))`);
-  await fill('#prompt', '도움 요청 초안');
   await fill('#token', 'synthetic-sharing-token'); await click('#login button');
   await until(async () => (await state()).records.includes('기록을 불러오지 못했습니다.') || (await state()).cards > 0, 'first list result');
+  // Connecting resets the form, so the draft is typed after the connection, as an instructor would.
+  await fill('#prompt', '도움 요청 초안');
 }
 try {
   browser = await launch(bin);
