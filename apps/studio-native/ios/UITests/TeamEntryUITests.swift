@@ -308,6 +308,7 @@ final class TeamEntryUITests: XCTestCase {
         if result != .completed && !seen.decoded { XCTFail("The team trace was malformed, not just unmet: \(seen.last.prefix(300))") }
     }
     // TC-0839
+    // TC-0843
     @MainActor func testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent() throws {
         continueAfterFailure = false
         assertTraceReadersRejectBooleanCounts()
@@ -773,6 +774,7 @@ final class TeamEntryUITests: XCTestCase {
         return try wholeTrace(IntakeTraceValue.self, item, "intake trace")
     }
     // TC-0840
+    // TC-0844
     @MainActor func testIntakeExplicitPreviewUnknownRecoveryPreservesPublishedIssue() throws {
         assertTraceReadersRejectBooleanCounts()
         let app = githubApp(["HP_TEAM_INTAKE":"unknown","HP_TEAM_TEXT":"1","HP_TEAM_RELATED":"1","HP_TEAM_INTAKE_ASSOCIATION_FAIL":"1"])
@@ -835,6 +837,7 @@ final class TeamEntryUITests: XCTestCase {
     }
 
     // TC-0841
+    // TC-0845
     @MainActor func testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice() throws {
         assertTraceReadersRejectBooleanCounts()
         let app=githubApp(["HP_TEAM_TEXT":"1","HP_TEAM_TEXT_RECOVERY":"1","HP_TEAM_RELATED":"1"])
@@ -1008,6 +1011,7 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertEqual(reason.value as? String,"X")
     }
 
+    // TC-0846
     @MainActor func testInternalGitHubUnknownReopenKeepsOneAssociation() throws {
         assertTraceReadersRejectBooleanCounts()
         let app = githubApp(["HP_TEAM_GITHUB_UNKNOWN":"1"])
