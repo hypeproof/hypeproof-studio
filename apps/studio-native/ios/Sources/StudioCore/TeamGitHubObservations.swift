@@ -26,6 +26,26 @@ public struct TeamGitHubObservation: Codable, Equatable, Sendable {
     }
     public func sameAssociation(as other: Self) -> Bool { repo == other.repo && issue.number == other.issue.number && historical == other.historical && pull?.number == other.pull?.number }
 }
+/// Server `fresh` plus device time decide: current only strictly before `valid_until`.
+public enum TeamGitHubObservationFreshness: Equatable, Sendable {
+    case current, expired
+    public static func evaluate(fresh: Bool, validUntil: Double?, at milliseconds: Double) -> Self {
+        fresh && validUntil.map { $0 > milliseconds } == true ? .current : .expired
+    }
+}
+/// Labels the recorded run; it is the latest PR check only when its SHA equals the current PR head SHA.
+public struct TeamGitHubObservationRunPresentation: Equatable, Sendable {
+    public let label: String
+    public let isLatestPRCheck: Bool
+    public let prHeadSHA: String?
+    public let runSHA: String
+    public static func make(from observation: TeamGitHubObservation) -> Self? {
+        guard let ci = observation.ci else { return nil }
+        guard let head = observation.pull?.head_sha else { return Self(label: "기록된 실행", isLatestPRCheck: false, prHeadSHA: nil, runSHA: ci.source_sha) }
+        let same = head == ci.source_sha
+        return Self(label: same ? "최신 PR 체크" : "기록된 실행 · PR head와 달라요", isLatestPRCheck: same, prHeadSHA: head, runSHA: ci.source_sha)
+    }
+}
 public struct TeamGitHubObservationEvent: Decodable, Identifiable, Sendable {
     public let revision: Int
     public let observed_at: Double
@@ -50,11 +70,13 @@ public struct TeamGitHubObservationPage: Decodable, Sendable {
               let revision = Int(parts[1]), revision > 0, revision < 1_000_000_000, String(revision) == parts[1] else { return nil }
         return (String(parts[0]),revision)
     }
-    public func isFresh(at milliseconds: Double) -> Bool { fresh && last_error == nil && current != nil && observed_at.map { $0 <= milliseconds } == true && valid_until.map { $0 > milliseconds } == true }
+    public func freshness(at milliseconds: Double) -> TeamGitHubObservationFreshness { TeamGitHubObservationFreshness.evaluate(fresh: fresh, validUntil: valid_until, at: milliseconds) }
+    public func isFresh(at milliseconds: Double) -> Bool { freshness(at: milliseconds) == .current && last_error == nil && current != nil && observed_at.map { $0 <= milliseconds } == true }
+    public static let maxEvents = 100, maxCursorLength = 512
     public func validate(request: String, after: String?) throws {
         try retention?.validate()
         if retention?.hidden == true { guard current == nil, observed_at == nil, valid_until == nil, !fresh, events.isEmpty, next_cursor == nil else { throw SyncFailure.invalidResponse } }
-        guard schema == "hps-team-github-observations/1", request_id == request, TeamRequestRecord.validID(request), events.count <= 50,
+        guard schema == "hps-team-github-observations/1", request_id == request, TeamRequestRecord.validID(request), events.count <= Self.maxEvents, next_cursor.map({ !$0.isEmpty && $0.count <= Self.maxCursorLength }) ?? true,
               [observed_at,valid_until,last_checked_at].allSatisfy({ $0.map { $0.isFinite && $0 > 0 } ?? true }),
               last_error.map({ ["provider_timeout","provider_unavailable"].contains($0) }) ?? true else { throw SyncFailure.invalidResponse }
         guard let association_id else {

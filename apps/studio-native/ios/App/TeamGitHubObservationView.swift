@@ -25,7 +25,13 @@ struct TeamGitHubObservationScreen: View, Equatable {
             }
             if let ci = value.ci {
                 Link("연결된 검사 실행 · 시도 \(ci.attempt) · \(status(ci))", destination: URL(string: "https://github.com/\(value.repo)/actions/runs/\(ci.run_id)/attempts/\(ci.attempt)")!)
-                Text("연결된 실행의 최근 시도예요. PR 전체의 최신 검사라는 뜻은 아니에요.").font(.caption).foregroundStyle(.secondary)
+                if let run = TeamGitHubObservationRunPresentation.make(from: value) {
+                    Text(run.label).font(.caption).accessibilityIdentifier("teamObservationRunLabel")
+                    if !run.isLatestPRCheck {
+                        if let head = run.prHeadSHA { Text("PR head: \(head.prefix(7))").font(.caption).foregroundStyle(.secondary) }
+                        Text("기록된 실행 SHA: \(run.runSHA.prefix(7))").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if !ci.source_matches_current_pull { Text("이 검사 결과는 현재 PR 소스의 결과가 아니에요.").font(.caption).accessibilityIdentifier("teamObservationSourceMismatch") }
                 if !ci.source_matches_historical { Text("이 검사 소스는 연결 당시 기록과 달라요.").font(.caption) }
             }
