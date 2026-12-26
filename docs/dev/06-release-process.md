@@ -555,5 +555,12 @@ state. Only the first attempt of the scheduled run on `main` posts, so #alerts h
 a day; a dispatched run or a rerun prints what it would post. The post counts only with a Discord
 message id. A failed or uncertain post fails the run and is not retried, because the next day's
 run asks again. A run list it cannot read fails the run before the alert step.
+The `nightly` job of `release-mac-rerun.yml` heals a night without Macs by itself. Every four hours
+`scripts/release/nightly-rerun.mjs` looks at the newest nightly on `main`. When a macOS job of its
+latest attempt never got a runner and no job that ran is red in any attempt, it uses GitHub's
+"Re-run failed jobs": finished shards are kept, the missing ones ask again. It waits 3 h after an
+attempt, makes at most 4 attempts, and does nothing while a nightly runs or within 24 h of a green
+one. A test that ran and failed is never repeated, and S5's rule for the nightly is unchanged. The repository
+variable `RELEASE_MAC_RERUN=off` stops it.
 After a fix, a `workflow_dispatch` run of the nightly on `main` counts as the latest run, so
 the cut does not wait for the next night; a dispatched run never posts to #alerts.

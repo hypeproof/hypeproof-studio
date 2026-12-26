@@ -13,6 +13,7 @@ import s3 from '../smoke/checks/s3-cohort-token.mjs';
 import s4 from '../smoke/checks/s4-chat-api.mjs';
 import s5, {candidateNoRunner, combine, judge, RELEASE_MACHINERY, judgeNightly, latestNightly, latestNightlyWithRunner, NIGHTLY_JOB_READS, NIGHTLY_LIST, NIGHTLY_MAC_LABEL, NIGHTLY_MAX_AGE_H, NIGHTLY_MERGE_JOB, NIGHTLY_WORKFLOWS,
   jobsReadable, nightlyStale, noRunner, readNightly, readNightlyJobs} from '../smoke/checks/s5-candidate-ci.mjs';
+import {main as nightlyRerun, otherFault, plan as planNightly, SUMMARY_JOBS as NIGHTLY_SUMMARY_JOBS} from '../nightly-rerun.mjs';
 import {run as staleRun, staleVerdicts} from '../nightly-stale.mjs';
 import {runSmokeChecks} from '../smoke/smoke.mjs';
 import {commitChangesWorkflows, commitsAfter, settleCandidate, settledCandidate, settleFloor} from '../settle-candidate.mjs';
@@ -1243,3 +1244,121 @@ test('nightly staleness: a job list that cannot be read is unreadable, never fre
   e => e.status === 1 && e.stdout === '' && /^::error::.*the jobs of https:\/\/x\/runs\/3 could not be read/.test(e.stderr));
 });
 
+// The real runs and jobs of December 2026, as GitHub listed them: a night with a failed test, the last green one, and
+// the four runs that lacked Macs (three got none, 51682819257 got two of six shards).
+const NIGHTS = JSON.parse(fs.readFileSync(new URL('./fixtures/nightly-runs-2026-12.json', import.meta.url), 'utf8'));
+const night = id => structuredClone(NIGHTS.find(r => r.id === id));
+const upTo = id => NIGHTS.slice(0, NIGHTS.findIndex(r => r.id === id) + 1).map(r => structuredClone(r));
+const nightJobs = run => run.jobs;
+const after = (run, hours) => Date.parse(run.endedAt) + hours * 3600 * 1000;
+const s5Says = (runs, now) => judgeNightly('nightly', latestNightlyWithRunner(runs.map(r => ({...r, updatedAt: r.endedAt})), nightJobs), now);
+const NO_MAC_NIGHTS = [51195185719, 51460349086, 51682819257, 51729331422];
+
+test('nightly rerun: each of the four real runs without Macs starts again after 3 h, and only then', () => {
+  for (const id of NO_MAC_NIGHTS) {
+    const runs = upTo(id);
+    const run = runs.at(-1);
+    assert.match(planNightly(runs, nightJobs, after(run, 2.9)).why, id === 51195185719 ? /green within 24 h|waits 3 h/ : /waits 3 h/);
+    assert.equal(planNightly(runs, nightJobs, after(run, 3.1)).run?.id, id);
+  }
+});
+
+test('nightly rerun: S5 stops the cut on every one of the four, and passes once the missing jobs are green', () => {
+  // the cut GitHub starts at about 14:00 UTC after each night (the fourth run was started by hand on 25 December)
+  for (const [id, cut, said] of [
+    [51195185719, '2026-12-23T14:00:00Z', /no run on main completed within 36 h.*1 later run got no runner/],
+    [51460349086, '2026-12-24T14:00:00Z', /no run on main completed within 36 h.*2 later runs got no runner/],
+    [51682819257, '2026-12-25T04:00:00Z', /is red on main \(failure\).*51682819257/],
+    [51729331422, '2026-12-25T14:00:00Z', /is red on main \(failure\).*51682819257.*1 later run got no runner/],
+  ]) {
+    const runs = upTo(id);
+    const now = Date.parse(cut);
+    const verdict = s5Says(runs, now);
+    assert.equal(verdict.result, 'FAIL', String(id));
+    assert.match(verdict.detail, said);
+    // what a second attempt that got its Macs makes of the same run
+    Object.assign(runs.at(-1), {attempt: 2, conclusion: 'success', endedAt: new Date(now - 3600 * 1000).toISOString()});
+    assert.equal(s5Says(runs, now).result, 'PASS');
+    assert.match(planNightly(runs, nightJobs, now).why, /^green within 24 h/);
+  }
+});
+
+test('nightly rerun: a test that ran and failed is never repeated, whatever else was missing', () => {
+  const red = night(50683886598);
+  assert.match(planNightly([red], nightJobs, after(red, 5)).why, /got every Mac it asked for/);
+  // the partial night, with one of the shards that ran now red
+  const mixed = night(51682819257);
+  mixed.jobs.find(j => j.name === 'iOS UI nightly shard 5').conclusion = 'failure';
+  assert.match(planNightly([mixed], nightJobs, after(mixed, 5)).why, /a job that ran is not green: iOS UI nightly shard 5/);
+  // the same red in an earlier attempt still counts when the latest one only lacked Macs
+  const later = night(51195185719).jobs.map(j => ({...j, run_attempt: 2}));
+  assert.match(otherFault([...red.jobs, ...later], 2), /attempt 1/);
+  // a merge that fails although every shard ran is a finding of its own
+  const merge = night(50937980175).jobs.map(j => (j.name === NIGHTLY_MERGE_JOB ? {...j, conclusion: 'failure'} : j));
+  assert.match(otherFault([...merge, ...later], 2), /iOS nightly set \(attempt 1/);
+  // a shard cancelled while it ran had a runner, so it is no missing Mac
+  const stopped = night(51682819257);
+  Object.assign(stopped.jobs.find(j => j.name === 'iOS UI nightly shard 6'), {conclusion: 'cancelled'});
+  assert.match(planNightly([stopped], nightJobs, after(stopped, 5)).why, /iOS UI nightly shard 6/);
+});
+
+test('nightly rerun: nothing starts while one runs, near a green one, past the caps, or on data it cannot read', () => {
+  const run = night(51460349086);
+  const now = after(run, 5);
+  const why = (runs, jobsOf = nightJobs, at = now) => { const r = planNightly(runs, jobsOf, at); assert.equal(r.run, null); return r.why; };
+  assert.equal(planNightly([run], nightJobs, now).run.id, run.id);
+  assert.match(why([run, {...run, id: 1, status: 'queued', conclusion: null}]), /is queued/);
+  assert.match(why([run, {...run, id: 1, status: 'in_progress', conclusion: null}]), /is in_progress/);
+  assert.match(why([run, {...run, id: 1, conclusion: 'success', createdAt: '2026-12-20T00:00:00Z'}]), /green within 24 h/);
+  assert.match(why([{...run, attempt: 4}]), /at most 4/);
+  assert.equal(planNightly([{...run, attempt: 3, }], r => r.jobs.map(j => ({...j, run_attempt: 3})), now).run.attempt, 3);
+  assert.match(why([run], nightJobs, after(run, 41)), /older than 40 h/);
+  assert.match(why([]), /no nightly run/);
+  assert.match(why([{...run, endedAt: null}]), /no readable time/);
+  for (const jobsOf of [() => null, () => [], () => { throw new Error('HTTP 502'); }, r => r.jobs.map(({labels, ...j}) => j)]) {
+    assert.match(why([run], jobsOf), /could not be read/);
+  }
+  // a missing field is no proof that nothing ran
+  assert.notEqual(otherFault(run.jobs.map(j => ({...j, runner_name: j.runner_name === '' ? null : j.runner_name})), 1), null);
+  assert.notEqual(otherFault(run.jobs.map(j => ({...j, steps: j.steps === 0 ? null : j.steps})), 1), null);
+});
+
+test('nightly rerun: it asks for the failed jobs only, once, and not when the run moved meanwhile', () => {
+  const run = night(51682819257);
+  const now = after(run, 5);
+  const call = (mode, state) => {
+    const posts = [];
+    const api = (...args) => {
+      if (args.includes('POST')) { posts.push(args.at(-1)); return ''; }
+      return args[1].includes('/workflows/') ? JSON.stringify([run]) : JSON.stringify(state);
+    };
+    return {line: nightlyRerun(mode, {repo: 'o/r', now, api, jobsOf: () => run.jobs}), posts};
+  };
+  assert.deepEqual(call('rerun', {status: 'completed', attempt: 1}).posts, [`repos/o/r/actions/runs/${run.id}/rerun-failed-jobs`]);
+  assert.deepEqual(call('plan', {status: 'completed', attempt: 1}).posts, []);
+  for (const moved of [{status: 'queued', attempt: 2}, {status: 'completed', attempt: 2}]) {
+    const {line, posts} = call('rerun', moved);
+    assert.deepEqual(posts, []);
+    assert.match(line, /left alone/);
+  }
+  assert.throws(() => nightlyRerun('rerun', {repo: 'a b/c'}), /owner\/repo/);
+  assert.throws(() => nightlyRerun('now', {repo: 'o/r'}), /usage/);
+});
+
+test('nightly rerun: the workflows carry the names, rights and times the script relies on', () => {
+  const read = name => fs.readFileSync(new URL(`../../../.github/workflows/${name}`, import.meta.url), 'utf8');
+  const nightly = read('studio-native-mobile-nightly.yml');
+  for (const name of NIGHTLY_SUMMARY_JOBS) assert.ok(nightly.includes(`    name: ${name}\n`), name);
+  assert.match(nightly, /name: studio-ios-test-products-[^\n]+\n(?: {10}[^\n]+\n)+? {10}retention-days: 2\n/);
+  const job = read('release-mac-rerun.yml').match(/\n  nightly:\n[\s\S]*?(?=\n  plan:\n)/)[0];
+  assert.match(job, /if: github\.ref == 'refs\/heads\/main' && vars\.RELEASE_MAC_RERUN != 'off'\n/);
+  assert.match(job, /\n    permissions:\n      actions: write\n      contents: read\n    steps:/);
+  assert.doesNotMatch(job, /secrets\.|needs:/);
+  assert.match(job, /run: node scripts\/release\/nightly-rerun\.mjs rerun\n?/);
+  // its own failure on main's head is no fault of a candidate; the nightly's still is
+  const check = (file, conclusion) => ({id: 1, workflowId: 1, runNumber: 1, runAttempt: 1, name: 'x', status: 'completed', conclusion,
+    event: 'schedule', workflowPath: `.github/workflows/${file}`, url: 'https://github.com/o/r/actions/runs/1/job/1'});
+  const ci = {...check('studio-pr-ci.yml', 'success'), id: 2, workflowId: 2, url: 'https://github.com/o/r/actions/runs/2/job/1'};
+  assert.equal(judge([ci, check('release-mac-rerun.yml', 'failure')]).result, 'PASS');
+  assert.equal(judge([ci, check('studio-native-mobile-nightly.yml', 'failure')]).result, 'FAIL');
+});

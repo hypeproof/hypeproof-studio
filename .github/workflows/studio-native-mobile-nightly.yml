@@ -10,6 +10,7 @@ name: Studio native mobile nightly
 # merge takes only the shards of the build it merges.
 # A run whose macOS jobs never got a runner tested nothing: the report job writes nothing for it (a log
 # warning only), and S5 counts it neither red nor green (#4844). Every attempt must prove that on its own.
+# release-mac-rerun.yml starts jobs that got no runner again every 4 h, up to 4 attempts in all.
 on:
   schedule:
     # 03:17 KST, outside working hours.
@@ -53,7 +54,8 @@ jobs:
           name: studio-ios-test-products-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ios-transfer/
           if-no-files-found: error
-          retention-days: 1
+          # A shard that got no Mac may run up to 40 h later (release-mac-rerun.yml).
+          retention-days: 2
       - uses: actions/upload-artifact@v4
         if: always()
         with:
