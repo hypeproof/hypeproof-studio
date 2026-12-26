@@ -238,8 +238,10 @@ final class TeamEntryUITests: XCTestCase {
     }
     /// Every count field refuses true and false and takes an integer; the second team decode
     /// (reads 3, granted true) changes only those two values. Runs inside the existing journeys, with no UI of its own.
+    /// `bridgedReader` feeds each rejected fixture as the 1 or 0 a JSONSerialization reader bridges true and false to,
+    /// so a caller can prove that this helper fails when a reader lets a boolean count through.
     @discardableResult
-    private func assertTraceReadersRejectBooleanCounts(file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    private func assertTraceReadersRejectBooleanCounts(bridgedReader: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let team = #"{"answers":0,"events":[],"granted":false,"reads":2,"shown":1,"triggers":1}"#
         let intake = #"{"keys":["k1","k1"],"polls":1,"posts":0,"render":{"arg.intake.lab":2},"starts":1}"#
         let text = #"{"textKeys":["t1","t1"],"textPosts":0}"#
@@ -253,8 +255,9 @@ final class TeamEntryUITests: XCTestCase {
             for path in paths {
                 for flag in [true, false] {
                     var copy = root
-                    if path.count == 1 { copy[path[0]] = flag }
-                    else { var inner = copy[path[0]] as? [String: Any] ?? [:]; inner[path[1]] = flag; copy[path[0]] = inner }
+                    let written: Any = bridgedReader ? (flag ? 1 : 0) : flag
+                    if path.count == 1 { copy[path[0]] = written }
+                    else { var inner = copy[path[0]] as? [String: Any] ?? [:]; inner[path[1]] = written; copy[path[0]] = inner }
                     guard let data = try? JSONSerialization.data(withJSONObject: copy), let text = String(data: data, encoding: .utf8) else {
                         XCTFail("\(name) \(path) fixture not encodable", file: file, line: line); continue
                     }
@@ -309,7 +312,20 @@ final class TeamEntryUITests: XCTestCase {
     }
     // TC-0839
     // TC-0843
+    // TC-0847
+    // Scenario review:56156:TC-0847:1
     @MainActor func testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent() throws {
+        // The team reader refuses a boolean count and keeps integer counts and the granted flag.
+        XCTAssertNil(Self.decodeTrace(TeamTraceValue.self, #"{"reads":true}"#), "{\"reads\":true} must not become reads=1")
+        XCTAssertNil(Self.decodeTrace(TeamTraceValue.self, #"{"reads":false}"#), "{\"reads\":false} must not become reads=0")
+        XCTAssertEqual(Self.decodeTrace(TeamTraceValue.self, #"{"reads":3}"#)?.reads, 3)
+        let granted = try XCTUnwrap(Self.decodeTrace(TeamTraceValue.self, #"{"reads":3,"granted":true}"#))
+        XCTAssertEqual(granted.reads, 3); XCTAssertEqual(granted.granted, true)
+        // The helper itself must catch a reader that bridges true/false to 1/0: with such a reader it has to fail.
+        // XCTExpectFailure is strict, so an emptied or lenient helper fails this test here.
+        XCTExpectFailure("A reader that bridges boolean counts to integers must fail assertTraceReadersRejectBooleanCounts") {
+            _ = assertTraceReadersRejectBooleanCounts(bridgedReader: true)
+        }
         continueAfterFailure = false
         assertTraceReadersRejectBooleanCounts()
         let app = studioApp(); app.launchArguments = ["--native-journey"]

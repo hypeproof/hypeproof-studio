@@ -307,7 +307,6 @@ class TraceReaderHelper(unittest.TestCase):
         return {name: text[start:(starts[i + 1][0] if i + 1 < len(starts) else len(text))]
                 for i, (start, name) in enumerate(starts)}
 
-    # TC-0847
     def test_team_entry_tests_declare_the_boolean_count_helper_and_existing_cases_call_it(self):
         text = self.SOURCE.read_text(encoding='utf-8')
         self.assertEqual(len(re.findall(r'func\s+assertTraceReadersRejectBooleanCounts\(', text)), 1)
