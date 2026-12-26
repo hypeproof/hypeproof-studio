@@ -984,6 +984,8 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,comment);XCTAssertEqual(comment.value as? String,"Keep my comment draft")
         let restored=XCTAttachment(screenshot:app.screenshot());restored.name="Readonly history preserves comment draft";restored.lifetime = .keepAlways;add(restored)
     }
+    // Scenario review:56639:REQ-0874:1
+    // TC-0897
     @MainActor func testGitHubObservationsPreserveDraftAndSeparateStaleFailure() throws {
         let app = githubApp(["HP_TEAM_GITHUB_OBSERVATIONS":"1"])
         let issue = app.textFields["teamGitHubIssue"]
@@ -996,9 +998,26 @@ final class TeamEntryUITests: XCTestCase {
         XCTAssertTrue(freshness.waitForExistence(timeout:10)); XCTAssertEqual(freshness.label,"확인한 시점에는 아래 상태였어요.")
         let hierarchy = XCTAttachment(string:app.debugDescription); hierarchy.name="GitHub current observation hierarchy"; hierarchy.lifetime = .keepAlways; add(hierarchy)
         XCTAssertTrue(app.staticTexts["teamObservationSourceMismatch"].exists)
+        let runLabel = app.staticTexts["teamObservationRunLabel"]
+        XCTAssertTrue(runLabel.exists); XCTAssertEqual(runLabel.label,"기록된 실행 · PR head와 달라요")
+        XCTAssertEqual(app.staticTexts["teamObservationPRHead"].label,"PR head: bbbbbbb")
+        XCTAssertEqual(app.staticTexts["teamObservationRunSHA"].label,"기록된 실행 SHA: aaaaaaa")
+        XCTAssertFalse(app.staticTexts["최신 PR 체크"].exists)
+        // A history row whose head equalled its run SHA at observation time is not the current PR head: no latest label.
+        let historyLabel = app.staticTexts["teamObservationHistoryRunLabel"]
+        githubReveal(app,historyLabel)
+        XCTAssertEqual(historyLabel.label,"기록된 실행 · 지금 PR의 최신 체크인지는 확인되지 않았어요")
+        XCTAssertEqual(app.staticTexts["teamObservationHistoryPRHead"].label,"확인 당시 PR head: aaaaaaa")
+        XCTAssertEqual(app.staticTexts["teamObservationHistoryRunSHA"].label,"기록된 실행 SHA: aaaaaaa")
+        XCTAssertFalse(app.staticTexts["최신 PR 체크"].exists)
         app.buttons["teamObservationRefresh"].tap()
         XCTAssertTrue(app.staticTexts["teamObservationProviderError"].waitForExistence(timeout:10))
         XCTAssertEqual(freshness.label,"현재 상태는 다시 확인이 필요해요.")
+        // The expired current record has head == run SHA, yet it never shows as the latest PR check.
+        XCTAssertEqual(runLabel.label,"기록된 실행 · 지금 PR의 최신 체크인지는 확인되지 않았어요")
+        XCTAssertEqual(app.staticTexts["teamObservationPRHead"].label,"확인 당시 PR head: aaaaaaa")
+        XCTAssertEqual(app.staticTexts["teamObservationRunSHA"].label,"기록된 실행 SHA: aaaaaaa")
+        XCTAssertFalse(app.staticTexts["최신 PR 체크"].exists)
         let stale = XCTAttachment(screenshot:app.screenshot()); stale.name="GitHub old record and failed provider check"; stale.lifetime = .keepAlways; add(stale)
         app.buttons["teamObservationRefresh"].tap()
         XCTAssertTrue(app.staticTexts["teamObservationUnavailable"].waitForExistence(timeout:10))
@@ -1006,6 +1025,7 @@ final class TeamEntryUITests: XCTestCase {
         app.navigationBars["GitHub 상태 기록"].buttons.element(boundBy:0).tap()
         XCTAssertTrue(app.navigationBars["GitHub 연결 근거"].waitForExistence(timeout:10))
         githubReveal(app,issue); XCTAssertEqual(issue.value as? String,"77")
+        issue.tap(); issue.typeText("1"); XCTAssertEqual(issue.value as? String,"771")
         XCTAssertTrue(githubTrace(app).contains("\"githubPosts\":0"))
     }
     @MainActor func testInternalGitHubCancelSaveAndHistory() throws {

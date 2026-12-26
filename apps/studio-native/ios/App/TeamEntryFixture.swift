@@ -244,11 +244,18 @@ private final class TeamEntryState: @unchecked Sendable {
                 if githubObservationReads >= 3 { return (503,["error":"synthetic_observation_unavailable"]) }
                 let now = Date().timeIntervalSince1970 * 1000, stale = githubObservationReads == 2
                 let observed = now - (stale ? 2_000_000 : 1000), a=String(repeating:"a",count:40), b=String(repeating:"b",count:40)
-                let metadata:[String:Any] = ["schema":"hps-team-github-observation/1","repo":"hypeproof/hypeproof-studio","issue":["number":42,"state":"open"],
-                    "historical":["source_sha":a,"run_id":99,"attempt":1],"pull":["number":43,"state":"open","merged":false,"head_sha":b,"merge_sha":NSNull(),"source_matches_historical":false],
-                    "ci":["run_id":99,"attempt":2,"source_sha":a,"status":"completed","conclusion":"success","source_matches_historical":true,"source_matches_current_pull":false],"testflight":"not_observed","reporter_confirmation":"not_observed"]
+                // head b / run a: the run differs from the PR head. head a / run a: the run SHA equals the head of
+                // that observation, which is only the latest PR check while that observation is current.
+                func metadata(head: String) -> [String:Any] {
+                    ["schema":"hps-team-github-observation/1","repo":"hypeproof/hypeproof-studio","issue":["number":42,"state":"open"],
+                     "historical":["source_sha":a,"run_id":99,"attempt":1],"pull":["number":43,"state":"open","merged":false,"head_sha":head,"merge_sha":NSNull(),"source_matches_historical":head == a],
+                     "ci":["run_id":99,"attempt":2,"source_sha":a,"status":"completed","conclusion":"success","source_matches_historical":true,"source_matches_current_pull":head == a],"testflight":"not_observed","reporter_confirmation":"not_observed"]
+                }
+                // The fresh read carries one history row whose head matched its run at that time; the stale read's
+                // expired current record also has head == run.
+                let events:[[String:Any]] = stale ? [] : [["revision":1,"observed_at":observed - 60_000,"metadata":metadata(head: a)]]
                 return (200,["schema":"hps-team-github-observations/1","request_id":id,"association_id":"tgl_"+String(repeating:"b",count:32),"association_revision":1,
-                    "current":metadata,"observed_at":observed,"valid_until":observed+1_800_000,"fresh":!stale,"last_checked_at":now,"last_error":stale ? "provider_timeout":NSNull(),"events":[],"next_cursor":NSNull()])
+                    "current":metadata(head: stale ? a : b),"observed_at":observed,"valid_until":observed+1_800_000,"fresh":!stale,"last_checked_at":now,"last_error":stale ? "provider_timeout":NSNull(),"events":events,"next_cursor":NSNull()])
             }
             if path == "/v1/me/team-requests/" + id + "/github" {
                 let canManage = ProcessInfo.processInfo.environment["HP_TEAM_GITHUB_READONLY"] != "1"
