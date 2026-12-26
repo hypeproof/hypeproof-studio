@@ -39,6 +39,18 @@ async function main() {
   assert.ok(running.includes('>끄기</button>') && running.includes('>멈추기</button>'), 'one button per running card');
   assert.equal(count(running, '<button'), 2);
 
+  // REQ-STUDIO-SHARE-FROM-PREVIEW: with test links on, the running preview (never a shell task) offers the link by the name
+  // the coach uses, and says why its own address is not one. Without the switch the card is unchanged (checked above).
+  let shared = 0;
+  const share = (id: string) => { assert.equal(id, 'live:1'); shared++; };
+  const sharing = render(<RunningProcessesPanel entries={registry.list()} onStop={() => {}} onShare={share} />);
+  assert.equal(count(sharing, '>보여 줄 링크 만들기</button>'), 1, 'one share button, on the preview card');
+  assert.ok(sharing.indexOf('보여 줄 링크 만들기') < sharing.indexOf('data-kind="shell"'));
+  assert.ok(sharing.includes('이 화면은 이 컴퓨터에서만 열려요.'));
+  assert.ok(!running.includes('링크 만들기') && !running.includes('이 컴퓨터에서만'), 'control: no share button without the switch');
+  const compactShare = render(<RunningProcessesPanel entries={registry.list()} onStop={() => {}} onShare={share} compact />);
+  assert.equal(count(compactShare, '>보여 줄 링크 만들기</button>'), 1, 'the compact row keeps the button');
+
   // A host that still sends "." (older registry or a direct add) never shows it.
   const dot = render(<RunningProcessesPanel entries={[{ id: 'x', purpose: '미리보기 서버', kind: 'preview', folder: '.', state: 'running' }]} onStop={() => {}} />);
   assert.ok(dot.includes('보여 주는 곳: 작업 폴더 전체') && !dot.includes(': .<'), dot);
@@ -51,6 +63,7 @@ async function main() {
   const stopped = render(<RunningProcessesPanel entries={registry.list().filter(e => e.id === 'live:1')} onStop={() => {}} />);
   assert.ok(stopped.includes('미리보기 서버를 껐어요'));
   assert.ok(!stopped.includes('<button'), 'no button once it is not running');
+  assert.ok(!render(<RunningProcessesPanel entries={registry.list().filter(e => e.id === 'live:1')} onStop={() => {}} onShare={share} />).includes('<button'), 'nor a share button for a stopped preview');
   assert.ok(!stopped.includes('켜 두어요'));
 
   // Negative control: nothing running draws nothing.

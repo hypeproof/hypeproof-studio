@@ -184,6 +184,8 @@ export interface ChatConfig {
   textSize?: import('./textSize').TextSize;
   /** CGP-SHELL-R-019: lesson tips are shown on this device (false only after 팁 그만 보기). */
   lessonTips?: boolean;
+  /** REQ-STUDIO-PUBLISH-RIGHTS: the host's decision that this seat may make a test link; true only, absent means no. The class header and the running preview's card show their button for it. */
+  testLinks?: true;
   /** CGP-VOICE-R-018 — this seat's 시작·끝 소리 switch (start and end sounds of dictation and the voice conversation). Off when absent. */
   voiceSounds?: boolean;
   /**
@@ -532,8 +534,11 @@ export interface ResolvedProfile {
   tool_activity?: import("./toolActivity").ToolActivityMode;
   /** #278 Phase 3 — coach's client-driven browser control loop (default off). */
   browser_control?: { enabled: boolean; max_iterations?: number };
-  /** CR-02 — Curriculum Runtime switch (`curriculum_runtime.enabled`), off when absent. */
-  curriculum_runtime?: { enabled: boolean };
+  /**
+   * CR-02 — Curriculum Runtime switch (`curriculum_runtime.enabled`), off when absent.
+   * `test_links: false` = this class makes no new test link; missing = an older Service that does not say.
+   */
+  curriculum_runtime?: { enabled: boolean; test_links?: boolean };
   /**
    * Learning wiki and deck generator (App-side generic skills), off when absent. `plan` is the
    * cohort's specialization: folder, audience, session label, deck template and per-session focus.
@@ -815,10 +820,11 @@ export type WebviewMessage = (
   /** The learner pressed the same button again: hand the parked turn back once, unrecorded. */
   | { type: "verifyResume"; requestId: string }
   // cr-publish — "Publish for user test" (CR-17–CR-22, CR-39, CR-73; CR switch only, re-checked by the host).
-  | { type: "publishOpen"; manifest?: string[] }
+  /** `page`: the page of the newest page card, pressed in the class header. `preview`: the running preview whose card was pressed (`RunningProcess.id`). */
+  | { type: "publishOpen"; manifest?: string[]; page?: { turnId: string; path: string }; preview?: string }
   | { type: "publishRefresh" }
   | { type: "publishClose" }
-  | { type: "publishCopy"; versionId: string }
+  | { type: "publishCopy"; versionId: string; linkId?: string }
   | { type: "publishSubmit"; form: import("./publishView").PublishForm }
   | { type: "publishLink"; experimentId: string; channel?: string; expiresInDays?: number; noticeVersion?: string }
   | { type: "publishRevoke"; linkId: string }
@@ -1285,7 +1291,7 @@ export type HostMessage = (
   | { type: "verifyState"; view: import("./verifyView").VerifyView | null; sendText?: string; requestId?: string; error?: string }
   // cr-publish — the "사용자 테스트용으로 공개" panel (null = hidden). `error`/`errorLines`: why the
   // last action was refused (the file and line of a refused set); `shareUrl`: the link just made.
-  | { type: "publishState"; view: import("./publishView").PublishView | null; error?: string; errorLines?: string[]; shareUrl?: string }
+  | { type: "publishState"; view: import("./publishView").PublishView | null; error?: string; errorLines?: string[]; shareUrl?: string; /** The person asked for the form just now: bring it into view. */ opened?: true; /** The link that was just copied. */ copied?: string }
   // cr-evidence — the "실험 증거" panel (null = hidden). `error`: why the last action was refused; `done`: what it did.
   | { type: "evidenceState"; view: import("./evidenceView").EvidenceView | null; error?: string; done?: string }
   | { type: "memoryState"; view: import("./memoryView").MemoryView | null; error?: string; done?: string }

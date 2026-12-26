@@ -52,6 +52,31 @@ async function main() {
   assert.equal(ofType('publishRefresh').length, 1, 'poll');
   await act(async () => (globalThis.window as any).dispatchEvent({ type: 'focus' }));
   assert.equal(ofType('publishRefresh').length, 2, 'focus');
+  // REQ-STUDIO-SHARE-FROM-PREVIEW: from the running preview's own button to the host and back, in the mounted App.
+  await act(async () => click(panel().querySelector('header button')));
+  assert.equal(panel(), null, 'closed');
+  const shareButton = () => host.querySelector('.hps-process-share');
+  const running = { id: 'live:7', purpose: '미리보기 서버', kind: 'preview', folder: '작업 폴더 전체', address: '127.0.0.1:43299', state: 'running' };
+  await hostMessage({ type: 'runningProcesses', entries: [running] });
+  assert.ok(host.querySelector('.hps-process-card')); assert.equal(shareButton(), null, 'no word from the host about test links: no button');
+  await hostMessage({ type: 'config', config: { ...config, testLinks: true } });
+  assert.equal(shareButton().textContent, '보여 줄 링크 만들기'); assert.equal(shareButton().getAttribute('aria-expanded'), 'false');
+  shareButton().focus();
+  await act(async () => click(shareButton()));
+  assert.deepEqual(ofType('publishOpen').at(-1), { type: 'publishOpen', preview: 'live:7', activityId: 'p1' }, 'the button names its own preview');
+  await hostMessage({ type: 'publishState', view: { ...base, target: { key: 'k1', page: 'demo.html' } } });
+  assert.equal(panel().querySelector('[data-testid="publish-page"]').textContent, 'demo.html', 'the panel says which page it stands for');
+  assert.equal(shareButton().getAttribute('aria-expanded'), 'true', 'the button stays while the panel is open');
+  await hostMessage({ type: 'publishState', view: { ...base, target: { key: 'k1', page: 'demo.html' } }, shareUrl: link.share_url });
+  assert.ok(panel().querySelector('[data-testid="publish-share-url"]'));
+  await hostMessage({ type: 'publishState', view: { ...base, version: { ...base.version, id: 'v2' }, target: { key: 'k1', page: 'demo.html' } } });
+  assert.match(panel().querySelector('[data-testid="publish-ready"]').textContent, /고치기 전 화면의 링크/, 'after a change of the page its former link no longer reads as published');
+  await act(async () => click(panel().querySelector('header button')));
+  await act(async () => new Promise(r => setTimeout(r, 30)));
+  assert.equal(panel(), null); assert.equal((globalThis.document as any).activeElement, shareButton(), 'closing gives the focus back to the button');
+  await hostMessage({ type: 'config', config });
+  assert.equal(shareButton(), null, 'the host takes the offer back');
+  await hostMessage({ type: 'publishState', view: base });
   // a read that failed: last known state stays, marked stale; copy is off; no failed-publish text
   await hostMessage({ type: 'publishState', view: { ...base, read_failed: true, stale_at: Date.now(), reason: '공유 상태를 확인하지 못했어요 (503).' } });
   const text = panel().textContent;
@@ -69,7 +94,7 @@ async function main() {
   assert.equal(host.querySelector('[data-testid="publish-unavailable"]'), null, 'not the generic unavailable text');
   // close tells the host (the gate), then unmounts
   await act(async () => click(panel().querySelector('button[aria-label="닫기"]')));
-  assert.equal(ofType('publishClose').length, 1, 'close reaches the host');
+  assert.equal(ofType('publishClose').length, 3, 'close reaches the host');
   assert.equal(panel(), null);
   await act(async () => root.unmount());
   globalThis.setInterval = realSet; globalThis.clearInterval = realClear;

@@ -2,6 +2,7 @@ import { masDistribution, masRefusal } from "./distribution.ts";
 import type { VisitorPreview } from "./visitorPreview.ts";
 import { activePublishLink, publishSharing } from "./publishSharing.ts";
 import { memoryOutboundPath, privateOutboundPath, contentBytes, type OutboundConfirmation } from "./outboundConsent.ts";
+export const PUBLISH_TARGET_CHANGED = "보고 있는 페이지가 바뀌어서 보내지 않았어요. ‘공개할 페이지’를 확인하고 다시 눌러 주세요.";
 /** REQ-KNOW-51 / DEC-KNOW-51: a stored version with a memory file gets no new link; the learner publishes again and confirms. */
 export const MEMORY_VERSION_LINK = "AI 기억 파일이 들어 있는 버전이라 새 링크를 만들지 않아요. 다시 공개하면 보낼 파일을 확인한 뒤 링크를 받을 수 있어요.";
 // "사용자 테스트용으로 공개" — the App side of Publish for User Test (cr-publish #1393;
@@ -23,6 +24,9 @@ import { productVerification } from "@hypeproof/measurement-core/verification";
 import type { ObservationEvent } from "@hypeproof/measurement-core/legacy-observation";
 import { buildPublishSet, publishSetRefusalText, type PublishSet } from "./publishSet.ts";
 import { curriculumRequest, publishTestVersion, type CurriculumResult } from "./galleryPublish.ts";
+import { PUBLISH_RIGHTS_UNKNOWN } from "./publishRights.ts";
+import { publishStart } from "./publishStart.ts";
+import { tokenIdentityUnverified } from "./classroomOps.ts";
 import { PUBLISH_NOTICE_NOT_SAVED, PUBLISH_NOTICE_REQUIRED, PUBLISH_NOTICE_VERSION, type PublishNoticePort } from "./publishNotice.ts";
 import { versionStats, type StatSession, type VersionStats } from "./versionStats.ts";
 import { SHARING_UNKNOWN, type PublishExperimentView, type PublishForm, type PublishLinkView, type PublishView } from "./publishView.ts";
@@ -39,6 +43,8 @@ export interface PublishPorts {
   scopeKey?(): string;
   privateDirectories?(): string[];
   switchOn(): boolean;
+  /** REQ-STUDIO-PUBLISH-RIGHTS: why this seat may not make a new link, or null. Required; a missing one at run time refuses. */
+  newLinkRefusal(): string | null;
   /** Seat wording for the switch-off copy (REQ-STUDIO-DENIAL-SOURCE). Default classroom. */
   audience?(): SeatAudience;
   token(): Promise<string | null>;
@@ -48,6 +54,10 @@ export interface PublishPorts {
   /** The live server's root and the entry page's URL path; null when no preview runs. */
   root(): string | null;
   entry(): string | null;
+  /** Why `entry` is null although a preview runs (several pages are open). */
+  entryProblem?(): string | null;
+  /** What the panel stands for now: preview, page, task, activity and folder in one key. With this port a submit without the same key is refused. */
+  target?(): { key: string; page: string } | null;
   /** The seat's observation events, for CR-81. */
   events(): Promise<readonly ObservationEvent[]>;
   projectId(): string | undefined;
@@ -60,6 +70,8 @@ export interface PublishPorts {
   /** The lesson's curriculum week, when the profile names one. */
   week(): number | null;
   defaultTitle(): string;
+  /** REQ-STUDIO-LINK-BUTTON: the text of brief.md in the page's folder, for the form's first values (publishStart.ts). */
+  brief?(root: string): string | null;
   now?(): number;
   /** The QR image of a share URL (testQr.ts `qrDataUrl` in the App), drawn on this machine. */
   qr(url: string): string;
@@ -99,6 +111,8 @@ const DAY = 24 * 3600_000;
 const hitLine = (h: { file: string; line: number; rule: string }) => (h.line > 0 ? `${h.file} ${h.line}번째 줄 (${h.rule})` : `${h.file} (${h.rule})`);
 /** The sign-in code, in the App's own words for it (startPage.ts "수업 참여 코드"). */
 const SIGN_IN = "참여 코드를 먼저 입력해 주세요.";
+/** An ended code gets the Service's "no such address", like a missing project. The code itself says when it ended. */
+export const CODE_ENDED = "수업 참여 시간이 끝나서 새 링크를 만들 수 없어요. 강사에게 알려 주세요.";
 
 export class PublishSession {
   private outboundBusy = false;
@@ -118,6 +132,14 @@ export class PublishSession {
     return !masDistribution() && this.ports.switchOn();
   }
 
+  private noPage(): string {
+    return this.ports.entryProblem?.() ?? "미리보기를 먼저 켜 주세요. 미리보기에 보이는 페이지를 공개해요.";
+  }
+
+  private linkRefusal(): string | null {
+    return this.ports.newLinkRefusal ? this.ports.newLinkRefusal() : PUBLISH_RIGHTS_UNKNOWN;
+  }
+
   private publishingRefusal(): string {
     return masRefusal("publish") ?? lessonFeatureOff("사용자 테스트 공개", this.ports.audience?.());
   }
@@ -130,6 +152,12 @@ export class PublishSession {
   publishedOrigins(): string[] {
     const origin = this.origin ?? this.ports.rememberedOrigin?.() ?? null;
     return this.publishingEnabled() && this.ports.projectId() && origin ? [origin] : [];
+  }
+
+  /** The Service's refusal in the person's words: a 404 with a code that has ended is the end of the session. */
+  private said(r: { status: number; message: string }, token: string): string {
+    const exp = r.status === 404 ? tokenIdentityUnverified(token).exp : undefined;
+    return exp !== undefined && exp * 1000 <= this.now() ? CODE_ENDED : r.message;
   }
 
   private async client(): Promise<Client | null> {
@@ -200,7 +228,7 @@ export class PublishSession {
       if (r.status !== 404) return { ok: false, message: r.message };
     }
     const list = await curriculumRequest<{ projects: Array<{ id: string; created_at?: number; members?: string[] }> }>(client, "GET", "/projects");
-    if (!list.ok) return { ok: false, message: list.message };
+    if (!list.ok) return { ok: false, message: this.said(list, client.token) };
     const projects = Array.isArray(list.body.projects) ? list.body.projects : [];
     const pick = projects.find((p) => p.id === remembered) ?? projects[projects.length - 1];
     if (!pick) {
@@ -282,14 +310,16 @@ export class PublishSession {
     else if (resolved.notice) notice ??= resolved.notice;
     if (!resolved.ok) return { ...empty, reason: resolved.message.replace(/^공개하지 못했어요/, SHARING_UNKNOWN), read_failed: true };
     const selection = this.selection();
+    const target = this.ports.target?.() ?? null;
     const built = await this.currentSet(state?.project.id, selection);
     const version: PublishView["version"] = !built
-      ? { id: null, files: [], manifest_added: [], refusal: "미리보기를 먼저 켜 주세요. 미리보기에 보이는 페이지를 공개해요.", refusal_lines: [] }
+      ? { id: null, files: [], manifest_added: [], refusal: this.noPage(), refusal_lines: [] }
       : built.ok
         ? { id: built.set.id, files: built.set.files.map((f) => ({ path: f.path, bytes: f.bytes })), manifest_added: [...built.set.manifest_added, ...built.set.memory.filter((m) => !built.set.manifest_added.includes(m))], refusal: null, refusal_lines: [] }
         : { id: null, files: [], manifest_added: selection, refusal: built.message, refusal_lines: built.lines };
     const verification = productVerification(await this.ports.events(), version.id);
     const experiments: PublishExperimentView[] = [];
+    const root = this.ports.root();
     // The per-channel counts come with the Project read (one grouped query), not one call per experiment.
     const counts = state?.sessions_opened;
     for (const e of state?.experiments ?? []) {
@@ -311,11 +341,14 @@ export class PublishSession {
     return {
       ...empty,
       available: true,
+      new_link_refusal: this.linkRefusal(),
+      ...(this.ports.target ? { target } : {}),
       stats,
       project: state ? { id: state.project.id, title: state.project.title } : null,
       version,
       verification,
       hypotheses: state?.hypotheses.map((h) => ({ id: h.id, statement: h.statement })) ?? [],
+      start: publishStart({ week: this.ports.week() ?? 1, experiments: state?.experiments ?? [], hypotheses: state?.hypotheses ?? [], brief: root ? this.ports.brief?.(root) ?? null : null }),
       experiments: experiments.reverse(),
       notice,
     };
@@ -384,14 +417,20 @@ export class PublishSession {
   }
 
   /** Re-read before copying: another window may have revoked the link. No URL from the webview is trusted. */
-  async copyLink(versionId: string, write: (url: string) => PromiseLike<void>): Promise<string | null> {
+  async copyLink(versionId: string, write: (url: string) => PromiseLike<void>, linkId?: string): Promise<string | null> {
     const scope = this.activityKey(), base = this.ports.base(), token = await this.ports.token();
     if (!this.publishingEnabled() || !token) return "공유 상태를 확인할 수 없어요.";
     const view = await this.view();
+    if (view.new_link_refusal) return view.new_link_refusal;
     if (!view.available || this.activityKey() !== scope || this.ports.base() !== base || await this.ports.token() !== token || !this.publishingEnabled()) return "공유 상태를 다시 확인해 주세요.";
     const sharing = publishSharing(versionId, view.experiments, this.now());
-    if (!sharing.url) return sharing.reason;
-    await write(sharing.url);
+    // `linkId`: the link the person sees beside the button. One that ended meanwhile is not replaced by another.
+    const shown = linkId === undefined ? sharing.url : view.experiments.flatMap((e) => e.product_version_id === versionId ? e.links : []).find((l) => l.id === linkId && activePublishLink(l, this.now()))?.share_url ?? null;
+    if (!shown) return sharing.reason ?? "이 링크는 꺼졌거나 기간이 끝나서 복사할 수 없어요.";
+    // The seat may have changed while the Service was read: asked once more, with nothing to wait for between this and the copy.
+    const now = this.linkRefusal();
+    if (now) return now;
+    await write(shown);
     return null;
   }
 
@@ -424,6 +463,11 @@ export class PublishSession {
   private async submitOnce(form: PublishForm): Promise<{ ok: true; share_url: string } | { ok: false; message: string; lines?: string[] }> {
     form = structuredClone(form);
     if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
+    const noRight = this.linkRefusal();
+    if (noRight) return { ok: false, message: noRight };
+    // The form belongs to the page its panel showed. Another page, task, activity or folder by now: nothing is sent.
+    const sameTarget = () => !this.ports.target || (!!form.target && this.ports.target()?.key === form.target);
+    if (!sameTarget()) return { ok: false, message: PUBLISH_TARGET_CHANGED };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
@@ -432,7 +476,7 @@ export class PublishSession {
     const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
     if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && !this.linkRefusal() && sameTarget() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });
@@ -455,7 +499,7 @@ export class PublishSession {
     // The set is built and scanned before any request, so a refused set sends nothing and
     // leaves nothing behind on the Service.
     const pre = await phase("scan", () => this.currentSet(this.ports.projectId(), selection));
-    if (!pre) return { ok: false, message: "미리보기를 먼저 켜 주세요. 미리보기에 보이는 페이지를 공개해요." };
+    if (!pre) return { ok: false, message: this.noPage() };
     if (!pre.ok) return { ok: false, message: pre.message, lines: pre.lines };
     const resolved = await phase("resolve", () => this.resolveProject(client));
     if (!resolved.ok) return { ok: false, message: resolved.message };
@@ -472,8 +516,10 @@ export class PublishSession {
     const verification = productVerification(await this.ports.events(), pre.set.id);
     if (!await current()) return { ok: false, message: "활동이 바뀌어서 보내지 않았어요." };
     const recipient = `사용자 테스트 · ${new URL(client.base).host} · 프로젝트 구성원 ${(resolved.state?.project.members ?? []).join(", ") || "나"} · 링크를 받은 사람 (다시 공유 가능)`;
+    const asked = this.now();
     if (!await this.ports.previewVisitor?.({ entry: pre.set.entry, audience: recipient, files: pre.set.files }) || !await current()) return { ok: false, message: "미리보기를 확인하지 않아 보내지 않았어요." };
     if (!await this.ports.confirmOutbound?.({ recipient, public: true, items: [...pre.set.files.map(f => ({ name: f.path, bytes: f.bytes, ...(pre.set.memory.includes(f.path) ? { memory: true as const } : {}) })), { name: "프로젝트 제목", bytes: contentBytes(form.title!) }, { name: "테스트 설명", bytes: contentBytes(JSON.stringify(experimentMetadata)) }, { name: "링크 설정", bytes: contentBytes(JSON.stringify(linkSettings)) }, ...(verification.state === "verified" ? [{ name: "검증 기록 참조", bytes: contentBytes(verification.run_id!) }] : [])] }) || !await current()) return { ok: false, message: "보내지 않았어요." };
+    const reading = this.now() - asked; // the person's time in the two windows is not the time publishing took (CR-64)
     let projectId = resolved.state?.project.id;
     if (!projectId) {
       const made = await phase("project", () => curriculumRequest<{ project: { id: string } }>(client, "POST", "/projects", { title: form.title?.trim() || this.ports.defaultTitle() }));
@@ -497,7 +543,7 @@ export class PublishSession {
     );
     if (!exp.ok) return this.refusal(exp);
     const link = await phase("link", () => this.issue(client, exp.body.experiment.id, form.channel, days, expiresAt));
-    this.timing = publishTiming(started, this.now(), phases);
+    this.timing = publishTiming(started, this.now() - reading, phases);
     if (!link.ok) return this.refusal(link);
     return { ok: true, share_url: link.body.share_url };
   }
@@ -539,6 +585,8 @@ export class PublishSession {
   private async linkOnce(experimentId: string, form: { channel?: string; expires_in_days?: number; notice_version?: string }): Promise<{ ok: true; share_url: string } | { ok: false; message: string }> {
     form = structuredClone(form);
     if (!this.publishingEnabled()) return { ok: false, message: this.publishingRefusal() };
+    const noRight = this.linkRefusal();
+    if (noRight) return { ok: false, message: noRight };
     const days = form.expires_in_days;
     if (typeof days !== "number" || !Number.isFinite(days) || days <= 0 || days > 90) return { ok: false, message: "링크를 언제까지 열어 둘지 골라 주세요." };
     const scope = this.ports.scopeKey?.(), root = this.ports.root(), entry = this.ports.entry();
@@ -547,7 +595,7 @@ export class PublishSession {
     const noticeRefusal = await this.noticeGate(client.token, form.notice_version);
     if (noticeRefusal) return noticeRefusal;
     const expiresAt = this.now() + days * DAY;
-    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
+    const current = async () => { const token = await this.ports.token(); return token === client.token && this.publishingEnabled() && !this.linkRefusal() && this.ports.scopeKey?.() === scope && this.ports.root() === root && this.ports.entry() === entry && this.ports.base() === client.base; };
     const originalFetch = client.fetchImpl ?? fetch;
     client.fetchImpl = async (url, init) => {
       if (init?.method && init.method !== "GET" && !await current()) return new Response(JSON.stringify({ error: { message: "연결이 변경되어 보내지 않았어요." } }), { status: 403 });

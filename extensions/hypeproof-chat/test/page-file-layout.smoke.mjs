@@ -67,8 +67,13 @@ try {
   // conversation keeps every pixel: at each size, and with narrow and wide Korean letters, since the fonts of a class computer are
   // not the fonts of this host (CI lost 16 px at 800 where another host lost none, 2026-12-25).
   const lost = [];
+  // REQ-STUDIO-LINK-BUTTON — a class that may make test links has a third button in the same room.
+  const three = `(()=>{const box=e=>e.getBoundingClientRect(),all=[...document.querySelectorAll('.hp-mission-pages button')].filter(e=>box(e).width),group=box(document.querySelector('.hp-mission-pages')),top=box(document.querySelector('.hps-messages')).top;
+    return {group:group.width,em:parseFloat(getComputedStyle(all[0]).fontSize),letter:(()=>{const s=document.createElement('span');s.textContent='가'.repeat(10);s.style.position='absolute';document.querySelector('.hp-mission-pages > span').append(s);const r=box(s).width/10/parseFloat(getComputedStyle(s).fontSize);s.remove();return r})(),names:all.map(e=>[...e.childNodes].filter(n=>n.nodeType===3||box(n).width>1).map(n=>n.textContent).join('').trim()),room:Math.round(Math.min(box(document.querySelector('.hps-messages')).bottom,box(document.querySelector('.hps-input-area')).top)-top),
+      small:Math.min(...all.flatMap(e=>[box(e).width,box(e).height])),cut:all.some(e=>e.scrollWidth>e.clientWidth)||box(all.at(-1)).right>group.right+1||document.documentElement.scrollWidth>innerWidth}})()`;
+  const NAMES = ['화면 열기 | 파일로 저장 | 보여 줄 링크 만들기', '화면 열기 | 파일로 저장 | 링크 만들기', '화면 열기 | 저장 | 링크 만들기', '열기 | 저장 | 링크'], seenNames = new Set();
   const SIZES = [[320, 733], [350, 733], [390, 733], [390, 600], [420, 733], [448, 733], [472, 533], [512, 600], [560, 733], [600, 733], [606, 733], [643, 701], [650, 733], [690, 733], [735, 733], [800, 733], [900, 733], [944, 533], [1024, 600], [1200, 733], [1286, 701], [1470, 805]];
-  for (const [name, config] of Object.entries({ plain, mission, before })) for (const [w, h] of SIZES) for (const [size, hangul] of [['base', 0], ['base', 0.8], ['base', 1], ['large', 0], ['xlarge', 0]]) {
+  for (const [name, config] of Object.entries({ plain, mission, before })) for (const [w, h] of SIZES) for (const [size, hangul] of [['base', 0], ['base', 0.6], ['base', 0.8], ['base', 0.865], ['base', 1], ['large', 0], ['xlarge', 0]]) {
     const at = `${name} ${w}x${h} ${size}${hangul ? ` letters of ${hangul} em` : ''}`;
     await open(config, w, h, size, hangul);
     const m = await b.evaluate(measure);
@@ -78,15 +83,34 @@ try {
     if (w === 1470 && size === 'base' && !hangul && name === 'plain') assert.deepEqual([m.page, m.save], ['내가 만든 화면 열기', '내가 만든 화면 파일로 저장'], `${at}: the whole names where there is room`);
     assert.ok(m.height >= 43.9 && m.width >= 43.9 && !m.cut && m.together, `${at}: ${JSON.stringify(m)}`);
     if (size === 'base' && !hangul && name !== 'before' && [390, 606, 800, 1024].includes(w)) await shot(`${name}-${w}x${h}`);
+    await b.evaluate(`mount(${JSON.stringify({ ...config, textSize: size, testLinks: true })})`);
+    await until('the link button is drawn', "!!document.querySelector('.hp-mission-link')");
+    await wait();
+    const t = await b.evaluate(three);
+    if (t.room < m.with) lost.push(`${at}, link button: ${m.with} to ${t.room} px`);
+    // Where three buttons have no room the third steps back, but never with letters as wide as those of macOS (0.865 em).
+    const stepped = t.names.length === 2 && t.letter < 0.86;
+    if (!(t.small >= 43.9 && !t.cut && (stepped || NAMES.includes(t.names.join(' | '))))) lost.push(`${at}, link button: ${JSON.stringify(t)}`);
+    if (!stepped) seenNames.add(t.names.join(' | '));
+    if (size === 'base' && !hangul && name !== 'before' && [390, 606, 800, 1024, 1200].includes(w)) await shot(`link-${name}-${w}x${h}`);
     sizes++;
   }
-  assert.deepEqual(lost, [], 'the conversation loses height to the button');
+  assert.deepEqual(lost, [], 'the conversation loses height to a button, or a name is cut');
+  assert.equal(seenNames.size, NAMES.length, `every form of the names was seen: ${[...seenNames]}`);
 
   // The whole name is there for a screen reader, also where only the last word is drawn.
-  await open(mission, 390, 733, 'base');
+  await open(mission, 390, 733, 'base', 0.92); // letters as wide as in a Korean font, so all three buttons are drawn
   const { nodes } = await b.send('Accessibility.getFullAXTree');
   const names = nodes.filter((n) => n.role?.value === 'button').map((n) => n.name?.value);
   for (const name of ['내가 만든 화면 열기', '내가 만든 화면 파일로 저장']) assert.ok(names.includes(name), `${name} in ${JSON.stringify(names)}`);
+
+  assert.equal(await b.evaluate("document.querySelector('.hp-mission-link')"), null, 'no link button where the host does not allow new links');
+  await b.evaluate(`mount(${JSON.stringify({ ...mission, textSize: 'base', testLinks: true })})`);
+  await until('the link button', "!!document.querySelector('.hp-mission-link')");
+  const withLink = (await b.send('Accessibility.getFullAXTree')).nodes.filter((n) => n.role?.value === 'button').map((n) => n.name?.value);
+  assert.ok(withLink.includes('보여 줄 링크 만들기'), JSON.stringify(withLink));
+  await b.evaluate("posted.length=0;document.querySelector('.hp-mission-link').click()");
+  assert.deepEqual(await b.evaluate("posted.filter(m=>m.type.startsWith('publish')).map(({type,page})=>({type,page}))"), [{ type: 'publishOpen', page: { turnId: 't1', path: 'index.html' } }]);
 
   // A press names the newest page; while the save window is open a press does nothing, and the button keeps its place.
   await b.evaluate("posted.length=0;document.querySelector('.hp-mission-save').click()");

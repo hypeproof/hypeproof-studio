@@ -30,7 +30,7 @@ const { ChatPanelProvider, PublishSession, PublishReadGate } = module.exports;
 const now = 1800000000000;
 const link = (id, extra = {}) => ({ id, experiment_id: "e1", channel: null, state: "live", expires_at: now + 3600000, share_url: `https://test.invalid/l/${id}/`, ...extra });
 const goodState = () => ({ project: { id: "p", title: "page", members: ["a"] }, test_origin: "https://test.invalid", versions: [], hypotheses: [], links: [link("a")], experiments: [{ id: "e1", week: 1, question: "q", method: "task_test", success_criteria: [], hypothesis_id: null, product_version_id: "v1", status: "running" }] });
-let mode = "ok", gate = null, fetches = 0, enabled = true, scope = "s1", state = goodState();
+let mode = "ok", gate = null, fetches = 0, enabled = true, scope = "s1", work = "task-1", state = goodState();
 const fetchImpl = async () => {
   fetches++;
   if (gate) await gate;
@@ -39,18 +39,19 @@ const fetchImpl = async () => {
   if (mode === "html") return new Response("<html>bad gateway</html>", { status: 200 });
   return new Response(JSON.stringify(state), { status: 200 });
 };
-const session = new PublishSession({ switchOn: () => enabled, token: async () => "tok", scopeKey: () => scope, base: () => "https://api.test/v1/curriculum", root: () => null, entry: () => null, events: async () => [], projectId: () => "p", setProjectId: async () => {}, week: () => 1, defaultTitle: () => "page", qr: (u) => u, now: () => now, fetchImpl });
+const session = new PublishSession({ newLinkRefusal: () => null, switchOn: () => enabled, token: async () => "tok", scopeKey: () => scope, base: () => "https://api.test/v1/curriculum", root: () => null, entry: () => null, events: async () => [], projectId: () => "p", setProjectId: async () => {}, week: () => 1, defaultTitle: () => "page", qr: (u) => u, now: () => now, fetchImpl });
 
 let posted = [], denials = 0;
 const h = Object.create(ChatPanelProvider.prototype);
 Object.assign(h, {
   publishSession: session, publishReadGate: new PublishReadGate(), lastGoodPublish: null,
-  isCurriculumRuntimeEnabled: () => enabled, getSeatAudience: () => "personal",
+  workScope: () => work, publishPanelScope: null,
+  isCurriculumRuntimeEnabled: () => enabled, cachedProfile: {}, getSeatAudience: () => "personal",
   postDenialNotice: async () => { denials++; },
   post: async (m) => { posted.push(m); return true; },
 });
 const states = () => posted.filter((m) => m.type === "publishState");
-const reset = () => { posted = []; clipboard.length = 0; fetches = 0; denials = 0; mode = "ok"; gate = null; enabled = true; scope = "s1"; state = goodState(); h.publishReadGate = new PublishReadGate(); h.lastGoodPublish = null; };
+const reset = () => { posted = []; clipboard.length = 0; fetches = 0; denials = 0; mode = "ok"; gate = null; enabled = true; scope = "s1"; work = "task-1"; h.publishPanelScope = null; state = goodState(); h.publishReadGate = new PublishReadGate(); h.lastGoodPublish = null; };
 let n = 0; const ok = (l) => { n++; console.log("  ok   " + l); };
 
 // H1 the served switch is the first step for every message type; nothing reaches the Service
@@ -132,9 +133,23 @@ ok("H5 first read failing, or a scope change, shows unknown without borrowed row
 // H6 PublishSession.view never throws on a malformed 200
 for (const body of ["{}", "<html>", "null", JSON.stringify({ project: {} }), JSON.stringify({ project: { id: "p" }, experiments: {}, links: [], hypotheses: [] }), JSON.stringify({ ...goodState(), experiments: [null] })]) {
   reset();
-  const s2 = new PublishSession({ switchOn: () => true, token: async () => "tok", scopeKey: () => "s", base: () => "https://api.test/v1/curriculum", root: () => null, entry: () => null, events: async () => [], projectId: () => "p", setProjectId: async () => {}, week: () => 1, defaultTitle: () => "page", qr: (u) => u, now: () => now, fetchImpl: async () => new Response(body, { status: 200 }) });
+  const s2 = new PublishSession({ newLinkRefusal: () => null, switchOn: () => true, token: async () => "tok", scopeKey: () => "s", base: () => "https://api.test/v1/curriculum", root: () => null, entry: () => null, events: async () => [], projectId: () => "p", setProjectId: async () => {}, week: () => 1, defaultTitle: () => "page", qr: (u) => u, now: () => now, fetchImpl: async () => new Response(body, { status: 200 }) });
   const view = await s2.view();
   assert.equal(view.available, false, body); assert.equal(view.read_failed, true, body);
 }
 ok("H6 view() treats a malformed 200 as an unreadable state, never a throw");
+// H7 another task (activity, folder or seat): a late answer is dropped, the panel is closed, and an action from the old panel sends nothing
+reset();
+await h.handlePublishMessage({ type: "publishOpen" });
+let answer; gate = new Promise((r) => { answer = r; }); posted = [];
+const lateRead = h.handlePublishMessage({ type: "publishRefresh" });
+work = "task-2"; answer(); await lateRead; gate = null;
+assert.ok(states().every((m) => m.view === null), "the former task's rows never reach the new one");
+fetches = 0; posted = [];
+work = "task-1"; await h.handlePublishMessage({ type: "publishRefresh" });
+assert.equal(states().length, 0, "the closed panel stays closed after coming back");
+await h.handlePublishMessage({ type: "publishOpen" }); work = "task-2"; fetches = 0; posted = [];
+for (const msg of [{ type: "publishRevoke", linkId: "a" }, { type: "publishCopy", versionId: "v1" }]) { h.publishPanelScope = "task-1"; await h.handlePublishMessage(msg); }
+assert.equal(fetches, 0); assert.deepEqual(clipboard, []);
+ok("H7 a change of task closes the panel and drops what belongs to the former one");
 console.log(`PASS publish sharing host: ${n} groups`);

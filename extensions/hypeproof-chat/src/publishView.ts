@@ -39,12 +39,18 @@ export interface PublishView {
   /** CR-81: read from the record's events for exactly `version.id`; never set here. */
   verification: ProductVerification;
   hypotheses: Array<{ id: string; statement: string }>;
+  /** REQ-STUDIO-LINK-BUTTON: what the form starts with (publishStart.ts). */
+  start?: PublishStart;
   experiments: PublishExperimentView[];
   /** The last publish's timing (CR-64): under 10 s, or a recorded miss with its cause. */
   timing: { ms: number; ok: boolean; cause: string | null } | null;
   notice: string | null;
+  /** REQ-STUDIO-PUBLISH-RIGHTS: this seat makes no new link; the panel shows this line and the existing links with their off switch. */
+  new_link_refusal?: string | null;
   /** The Service read failed: the sharing state is unknown (never a failed publish). Set with a read-specific `reason`. */
   read_failed?: boolean;
+  /** The page the panel stands for: what the host read from the preview, and the key a submit has to carry back. */
+  target?: { key: string; page: string } | null;
   /** With `read_failed`: the rows above are the last good read, taken at this time. Absent when there was none. */
   stale_at?: number | null;
   /** CGP-ART-R-012: the responsibility notice for the signed-in learner; absent when no one is signed in. */
@@ -53,11 +59,25 @@ export interface PublishView {
   stats?: Record<string, VersionStats>;
 }
 
+/** The form's first values. `source`: whose words the hypothesis is; "studio" is a ready sentence nobody of the class wrote. */
+export interface PublishStart {
+  source: "test" | "hypothesis" | "brief" | "studio";
+  /** One of the project's hypotheses, or "" with the text in `hypothesis`. */
+  hypothesis_id: string;
+  hypothesis: string;
+  question: string;
+  method: string;
+  /** One criterion on each line. */
+  criteria: string;
+}
+
 /** CGP-ART-R-011: what the panel says when the sharing state could not be read. */
 export const SHARING_UNKNOWN = "공유 상태를 확인하지 못했어요";
 
 /** What the student fills in to start a test (CR-39 fields the student owns). */
 export interface PublishForm {
+  /** `PublishView.target.key` of the panel this form was filled in; another page, task or folder by now refuses it. */
+  target?: string;
   title?: string;
   /** Curriculum week (1–6 for the v5 course); the lesson's week when the panel knows it. */
   week?: number;

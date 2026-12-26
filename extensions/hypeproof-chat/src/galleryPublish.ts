@@ -220,7 +220,10 @@ export type CurriculumResult<T> =
   | { ok: false; status: number; code: string; message: string; detail?: Record<string, unknown> };
 
 /** Korean words for the Service's refusal codes (the code stays on the result for the record). */
+/** The Service switched new test links off for this class. */
+export const TEST_LINKS_OFF = "이 수업에서는 인터넷 링크를 새로 만들지 않아요. 이 컴퓨터의 미리보기로 친구에게 보여 주세요.";
 const CURRICULUM_MESSAGES: Record<string, string> = {
+  test_links_off: TEST_LINKS_OFF,
   // REQ-STUDIO-DENIAL-SOURCE — a 404 cannot tell a missing project from the switch being
   // off: the source is unknown, never a guessed lesson setting.
   not_found: denialCopy({ source: "unknown", feature: "사용자 테스트 공개", reason: "이 프로젝트를 찾지 못했거나 이 수업에서 꺼져 있는지 확인하지 못했어요" }, "neutral"),
@@ -237,6 +240,13 @@ const CURRICULUM_MESSAGES: Record<string, string> = {
   invalid_experiment: "질문, 방법, 성공 기준을 모두 적어 주세요.",
   test_origin_unavailable: "공개 주소가 아직 준비되지 않았어요. 강사에게 알려 주세요.",
   experiment_not_running: "끝난 실험에는 새 링크를 만들 수 없어요.",
+  // REQ-STUDIO-LINK-BUTTON — the Service's limits. Each line says what the person can still do.
+  link_limit: "이 테스트에는 링크를 더 만들 수 없어요. 이미 만든 링크를 쓰거나 새 테스트를 시작해 주세요.",
+  version_limit: "이 프로젝트에는 고친 화면을 더 올릴 수 없어요. 이미 만든 링크는 그대로예요. 강사에게 알려 주세요.",
+  experiment_limit: "이 프로젝트에는 테스트를 더 만들 수 없어요. 이미 만든 링크는 그대로예요. 강사에게 알려 주세요.",
+  project_limit: "프로젝트를 더 만들 수 없어요. 강사에게 알려 주세요.",
+  hypothesis_limit: "이 프로젝트에는 가설을 더 적을 수 없어요. 전에 적은 가설에서 골라 주세요.",
+  experiment_data_deleted: "기록을 지운 테스트에는 새 링크를 만들 수 없어요. 새 테스트를 시작해 주세요.",
   revoked: "이 참여 코드는 더 이상 쓸 수 없어요. 강사에게 새 코드를 받아 주세요.",
   not_in_roster: "등록된 참가자가 아니에요. 강사에게 알려 주세요.",
   cohort_profile_mismatch: "이 참여 코드로는 이 수업에 공개할 수 없어요. 강사에게 알려 주세요.",

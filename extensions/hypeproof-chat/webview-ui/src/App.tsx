@@ -114,7 +114,8 @@ interface State {
   /** The student's own sentence the panel sends next (a run start or a fix request). */
   verifySend: string | null;
   /** cr-publish — the "사용자 테스트용으로 공개" panel (null = hidden) and its last answer. */
-  testPublish: { view: PublishView; error: string | null; errorLines: string[]; shareUrl: string | null } | null;
+  /** `opened` counts the times the person asked for the form, so that each one brings it into view. */
+  testPublish: { view: PublishView; error: string | null; errorLines: string[]; shareUrl: string | null; opened: number; copied: string | null } | null;
   /** cr-evidence — the "실험 증거" panel (null = hidden). */
   evidence: { view: EvidenceView; error: string | null; done: string | null } | null;
   /** cr-memory — the "프로젝트 기억" panel (null = hidden). */
@@ -157,7 +158,7 @@ type Action =
   | { type: "fileAttachment"; attachment: import('../../src/protocol').FileAttachmentPreview | null; error?: string; notice?: string }
   | { type: "verifyState"; view: VerifyView | null; sendText?: string; error?: string }
   | { type: "verifyClose" }
-  | { type: "testPublishState"; view: PublishView | null; error?: string; errorLines?: string[]; shareUrl?: string }
+  | { type: "testPublishState"; view: PublishView | null; error?: string; errorLines?: string[]; shareUrl?: string; opened?: true; copied?: string }
   | { type: "testPublishClose" }
   | { type: "evidenceState"; view: EvidenceView | null; error?: string; done?: string }
   | { type: "evidenceClose" }
@@ -271,7 +272,7 @@ function reducer(state: State, action: Action): State {
     case "verifyClose":
       return { ...state, verify: null, verifyError: null };
     case "testPublishState":
-      return { ...state, testPublish: action.view ? { view: action.view, error: action.error ?? null, errorLines: action.errorLines ?? [], shareUrl: action.shareUrl ?? null } : null };
+      return { ...state, testPublish: action.view ? { view: action.view, error: action.error ?? null, errorLines: action.errorLines ?? [], shareUrl: action.shareUrl ?? null, opened: (state.testPublish?.opened ?? 0) + (action.opened ? 1 : 0), copied: action.copied ?? null } : null };
     case "testPublishClose":
       return { ...state, testPublish: null };
     case "evidenceState":
@@ -597,7 +598,7 @@ export function App() {
         case "fileAttachment": dispatch({ type: "fileAttachment", attachment: msg.attachment, error: msg.error, notice: msg.notice }); break;
         // Every chat view gets the post; only the one whose panel asked sends the sentence.
         case "verifyState": dispatch({ type: "verifyState", view: msg.view, sendText: msg.sendText && msg.requestId && verifyRequests.current.delete(msg.requestId) ? msg.sendText : undefined, error: msg.error }); break;
-        case "publishState": dispatch({ type: "testPublishState", view: msg.view, error: msg.error, errorLines: msg.errorLines, shareUrl: msg.shareUrl }); break;
+        case "publishState": dispatch({ type: "testPublishState", view: msg.view, error: msg.error, errorLines: msg.errorLines, shareUrl: msg.shareUrl, opened: msg.opened, copied: msg.copied }); break;
         case "evidenceState": dispatch({ type: "evidenceState", view: msg.view, error: msg.error, done: msg.done }); break;
         case "memoryState": dispatch({ type: "memoryState", view: msg.view, error: msg.error, done: msg.done }); break;
         case "skillsState": dispatch({ type: "skillsState", view: msg.view, running: msg.running, error: msg.error, done: msg.done }); break;
@@ -684,8 +685,10 @@ export function App() {
       error={state.testPublish.error}
       errorLines={state.testPublish.errorLines}
       shareUrl={state.testPublish.shareUrl}
+      opened={state.testPublish.opened}
+      copied={state.testPublish.copied}
       busy={!!state.streamId}
-      onCopy={(versionId) => postToHost({ type: "publishCopy", versionId })}
+      onCopy={(versionId, linkId) => postToHost({ type: "publishCopy", versionId, ...(linkId ? { linkId } : {}) })}
       onRefresh={() => postToHost({ type: "publishRefresh" })}
       onManifest={(manifest) => postToHost({ type: "publishOpen", manifest })}
       onSubmit={(form) => postToHost({ type: "publishSubmit", form })}
@@ -953,7 +956,7 @@ export function App() {
           dispatch({ type: "fileAttachment", attachment: null });
           postToHost({ type: "removeFileContext", ...(undoId ? { undoId } : {}) });
         }}
-        verifyPanel={runningProcesses.length || carryoverPanel || verifyPanel || publishPanel || evidencePanel || memoryPanel || skillsPanel || reviewPanel ? <><RunningProcessesPanel entries={runningProcesses} onStop={id => postToHost({ type: "stopRunningProcess", id })} compact={state.config?.profile?.ux?.coach_layout === "compact"} />{carryoverPanel}{verifyPanel}{publishPanel}{evidencePanel}{memoryPanel}{skillsPanel}{reviewPanel}</> : null}
+        verifyPanel={runningProcesses.length || carryoverPanel || verifyPanel || publishPanel || evidencePanel || memoryPanel || skillsPanel || reviewPanel ? <><RunningProcessesPanel entries={runningProcesses} onStop={id => postToHost({ type: "stopRunningProcess", id })} onShare={state.config?.testLinks === true ? id => postToHost({ type: "publishOpen", preview: id }) : undefined} shareOpen={!!state.testPublish} compact={state.config?.profile?.ux?.coach_layout === "compact"} />{carryoverPanel}{verifyPanel}{publishPanel}{evidencePanel}{memoryPanel}{skillsPanel}{reviewPanel}</> : null}
         questionId={automationQuestion?.id}
         questionPanel={state.config?.profile?.automations?.enabled && automationQuestion ? <UserQuestionCard key={`${state.config.activity?.id ?? 'activity'}:${automationQuestion.id}`} question={automationQuestion} onAnswer={answer => postToHost({ ...answer, activityId: state.config?.activity?.id })} /> : null}
         sendLocked={!!state.verify?.running || !!workspace?.error || !!automationQuestion}
