@@ -1113,10 +1113,14 @@ final class TeamEntryUITests: XCTestCase {
         // Diagnostic counters are read, not touch targets.
         readReveal(app, trace); return trace.value as? String ?? ""
     }
+    // TC-0950
     @MainActor func testInternalOutcomeCancelResolveRefreshAndReopen() throws {
         let app = githubApp(outcome: true), resolve = app.buttons["teamOutcomeResolved"]
         XCTAssertTrue(resolve.waitForExistence(timeout: 10)); githubReveal(app,resolve); resolve.tap()
         XCTAssertTrue(app.staticTexts["teamOutcomeBuild"].label.contains("18.1"))
+        let boundary = app.staticTexts["teamOutcomeReportBoundary"]; githubReveal(app,boundary)
+        XCTAssertTrue(boundary.label.contains("설치"));XCTAssertTrue(boundary.label.contains("테스터 자격"))
+        let retention = app.staticTexts["자동 삭제는 아직 적용되지 않았어요."]; githubReveal(app,retention); XCTAssertTrue(retention.exists)
         let send = app.buttons["teamOutcomeSend"]; githubReveal(app,send); send.tap(); app.alerts.buttons["취소"].tap()
         XCTAssertTrue(outcomeTrace(app).contains("\"outcomePosts\":0"))
         githubReveal(app,send); send.tap(); app.alerts.buttons["보내기"].tap()
