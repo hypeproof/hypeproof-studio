@@ -150,12 +150,21 @@ const PKEY = "hps_board_prefix";
 })();
 globalThis.chalkConnection?.onChange((c) => {
   if (c.connected) return;
-  stop(); $("banners").innerHTML = $("summary").innerHTML = $("tbl").innerHTML = $("foot").innerHTML = $("asof").innerHTML = "";
+  stop(); summaryKey = null; $("banners").innerHTML = $("summary").innerHTML = $("tbl").innerHTML = $("foot").innerHTML = $("asof").innerHTML = "";
 });
 
-let timer = null, readGeneration = 0;
+let timer = null, readGeneration = 0, summaryKey = null;
+// One role=alert banner: the same text keeps the existing node so a screen reader
+// is not told the same thing every poll; different text updates it in place.
+function setBanner(text) {
+  const box = $("banners"), cur = box.querySelector('.banner.err[role="alert"]');
+  if (cur && box.children.length === 1) { if (cur.textContent !== text) cur.textContent = text; return; }
+  const el = document.createElement("div");
+  el.className = "banner err"; el.setAttribute("role", "alert"); el.textContent = text;
+  box.replaceChildren(el);
+}
 function clearBoard() {
-  statusBoard=null;statusFilter="all";
+  statusBoard=null;statusFilter="all";summaryKey=null;
   $("asof").replaceChildren();$("summary").replaceChildren();$("tbl").replaceChildren();$("foot").replaceChildren();
 }
 function stop() {
@@ -180,9 +189,9 @@ async function load(fromClick) {
   const prefix = $("prefix").value.trim();
   const current=()=>generation===readGeneration && cohort===$("cohort").value.trim() && prefix===$("prefix").value.trim();
   const conn = globalThis.chalkConnection?.current;
-  if (!conn || !conn.connected) { stop(); $("banners").innerHTML = '<div class="banner err" role="alert">위의 ‘Lab 로그인으로 연결’을 눌러 강사 권한을 먼저 연결해주세요.</div>'; return; }
+  if (!conn || !conn.connected) { stop(); setBanner("위의 ‘Lab 로그인으로 연결’을 눌러 강사 권한을 먼저 연결해주세요."); return; }
   if (!cohort) {
-    stop(); $("banners").innerHTML = '<div class="banner err" role="alert">코호트 칸이 비어 있어요. 코호트 ID를 채운 뒤 ‘보드 열기’를 다시 눌러주세요.</div>';
+    stop(); setBanner("코호트 칸이 비어 있어요. 코호트 ID를 채운 뒤 ‘보드 열기’를 다시 눌러주세요.");
     if (fromClick === true) $("cohort").focus();
     return;
   }
@@ -198,20 +207,20 @@ async function load(fromClick) {
     // A temporary server failure keeps the existing poll, even with a non-JSON body.
     if (res.status >= 500 && res.status <= 599) {
       clearBoard();
-      $("banners").innerHTML = '<div class="banner err" role="alert">일시적인 서버 장애로 보드를 불러오지 못했어요. 10초마다 자동으로 다시 시도합니다.</div>';
+      setBanner("일시적인 서버 장애로 보드를 불러오지 못했어요. 10초마다 자동으로 다시 시도합니다.");
       return;
     }
     body = await res.json();
     if (!current()) return;
     if (!res.ok) {
       stop();
-      $("banners").innerHTML = '<div class="banner err" role="alert">' + esc(mapServerError(body && (body.error && body.error.message || body.error))) + "</div>";
+      setBanner(mapServerError(body && (body.error && body.error.message || body.error)));
       return;
     }
   } catch (e) {
     if (!current()) return;
     clearBoard();
-    $("banners").innerHTML = '<div class="banner err" role="alert">보드를 불러오지 못했어요 (네트워크). 다시 시도 중…</div>';
+    setBanner("보드를 불러오지 못했어요 (네트워크). 다시 시도 중…");
     return;
   }
   render(body);
@@ -231,7 +240,11 @@ function render(b) {
   $("asof").textContent = isNaN(asOf) ? "" : "기준 시각 " + p2(asOf.getHours()) + ":" + p2(asOf.getMinutes()) + ":" + p2(asOf.getSeconds());
 
   const seats = b.seats || [];
-  boardStatus.filters($("summary"),seats.map(boardStatus.legacy),statusFilter,key=>{if(!statusBoard)return;statusFilter=key;render(statusBoard);});
+  const keys = seats.map(boardStatus.legacy), nextKey = statusFilter + "|" + keys.join(",");
+  if (nextKey !== summaryKey) {
+    summaryKey = nextKey;
+    boardStatus.filters($("summary"),keys,statusFilter,key=>{if(!statusBoard)return;statusFilter=key;render(statusBoard);});
+  }
   const errUnknown = b.error_signal !== "observed";
   const head =
     "<tr><th class='seat'>좌석</th><th>마지막 턴</th><th>상태</th>" +
