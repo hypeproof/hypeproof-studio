@@ -969,6 +969,10 @@ struct SharedConversationView: View {
             }
             if !voice.status.isEmpty { Text(voice.status).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("sharedVoiceStatus") }
 #if DEBUG
+            if NativeJourneyFixture.enabled {
+                // The text VoiceController is reading now; empty when nothing is read.
+                journeyDiagnostic("sharedReadingText", label: "Reading text", value: voice.readingText)
+            }
             if NativeJourneyFixture.voiceV1 {
                 journeyDiagnostic("nativeVoiceV1State", label: "Voice V1 state", value: voice.fixtureV1Diagnostics)
             }

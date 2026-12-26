@@ -38,6 +38,8 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
 @MainActor final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @Published private(set) var turn = VoiceTurn()
     @Published private(set) var status = ""
+    /// The reply text a reading is speaking now; empty when no reading is active. Shown only to UI tests.
+    @Published private(set) var readingText = ""
     @Published private(set) var canReplayOwnVoice = false
     @Published private(set) var timeline = VoiceTimeline()
     /// The one session that owns capture, connection and queued playback of a voice conversation.
@@ -661,7 +663,11 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
             status = ReadAloud.readingNotice
             // A reading of one chosen reply has no listening turn to hand over to: the synthetic
             // reading stays until 멈춤, so a journey can read the notice and tap it.
-            if turn.mode == .readAloud { return }
+            if turn.mode == .readAloud {
+                // The synthetic voice inventory is Korean; the text is the one ReadAloud selected.
+                if reading.start(answers: [text], selected: 0, voiceLanguages: ["ko-KR"]) { readingText = reading.utterance ?? "" }
+                return
+            }
             timeout = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 guard !Task.isCancelled, let self, self.turn.token == token else { return }
@@ -710,6 +716,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
            !reading.start(answers: [text], selected: 0, voiceLanguages: inventory.voices.map(\.language)) {
             fail(reading.notice ?? ReadAloud.missingVoiceNotice); return
         }
+        if turn.mode == .readAloud { readingText = reading.utterance ?? "" }
         guard let index = inventory.preferred else {
             fail(ReadAloud.missingVoiceNotice); return
         }
@@ -970,6 +977,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         }
         pendingConfirmation = ""
         reading.handle(reason == .background ? .background : reason == .scopeChanged ? .conversationChanged : .stopPressed)
+        readingText = ""
         turn.stop(); timeout?.cancel(); timeout = nil; endpointTask?.cancel(); endpointTask = nil
         endpoint = nil; recognitionDraft = VoiceRecognitionDraft(existingText: ""); emptyCaptureRetries = 0; nextTurn = nil; authorizedToken = nil
 #if DEBUG
@@ -1020,7 +1028,7 @@ private struct SynthesisBuffer: @unchecked Sendable { let buffer: AVAudioBuffer 
         // The interruption microphone of this answer ends with it; the next turn opens its own capture.
         stopInput(); request?.endAudio(); recognition?.cancel(); request = nil; recognition = nil; inputToken = nil
         deactivateAudio()
-        if turn.mode == .readAloud { reading.handle(.finished) }
+        if turn.mode == .readAloud { reading.handle(.finished); readingText = "" }
         guard turn.continuesAfterReply, UIApplication.shared.applicationState == .active, nextTurn != nil else {
             status = turn.mode == .readAloud ? "답변 읽기를 마쳤어요." : "답변을 받았어요. 준비되면 다시 말해 주세요."; return
         }

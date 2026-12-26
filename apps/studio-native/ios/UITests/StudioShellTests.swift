@@ -1119,6 +1119,8 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-markdown-reply-restored", app: app)
     }
     // TC-0757
+    // TC-0835
+    // TC-0836
     @MainActor func testLongPressedCoachReplyReadsAloudWithoutMicrophoneDraftChangeOrRequest() throws {
         let app = launch("copy-reply"); signIn(app)
         let input = field(app); input.tap(); input.typeText("I want to make time for learning")
@@ -1131,6 +1133,12 @@ final class StudioJourneyTests: XCTestCase {
         let snapshot = try trace(app)
         let pathsBefore = try XCTUnwrap(snapshot["paths"] as? [String])
         let capturesBefore = try XCTUnwrap(snapshot["speech_captures"] as? Int)
+        // The text VoiceController is reading is exposed under the journey launch arguments; empty before any reading.
+        let reading = app.descendants(matching: .any).matching(identifier: "sharedReadingText").firstMatch
+        XCTAssertTrue(reading.waitForExistence(timeout: 5), "The journey run must expose the text being read.")
+        XCTAssertEqual((reading.value as? String) ?? "", "", "Nothing is read before 소리 내어 읽기.")
+        let shownText = reply.label.replacingOccurrences(of: "HP Studio의 답변. ", with: "")
+        XCTAssertEqual(shownText, "첫 줄\n둘째 줄")
         XCTAssertFalse(app.buttons["readAloudReply"].exists, "소리 내어 읽기 must not show before the long press.")
         reply.press(forDuration: 1.2)
         let read = app.buttons["readAloudReply"].firstMatch
@@ -1148,6 +1156,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(stop.exists, "멈춤 must be offered while the reply is read.")
         let during = try trace(app)
         XCTAssertEqual(during["speech_captures"] as? Int, capturesBefore, "Reading must not start microphone capture.")
+        XCTAssertEqual(reading.value as? String, shownText, "VoiceController must be reading exactly the pressed reply's text.")
         // The periodic reads (GET) continue by themselves; reading must add no request that writes.
         let writesBefore = pathsBefore.filter { !$0.hasPrefix("GET ") }
         XCTAssertEqual((during["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "Reading must send no request.")
@@ -1155,6 +1164,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["답변을 읽고 있어요. 마이크는 꺼져 있어요."].exists, "The notice must go after 멈춤.")
         XCTAssertFalse(status.exists && status.label.contains("읽고 있어요"))
+        XCTAssertEqual((reading.value as? String) ?? "", "", "No text is read after 멈춤.")
         let after = try trace(app)
         XCTAssertEqual(after["speech_captures"] as? Int, capturesBefore, "멈춤 must not restart capture.")
         XCTAssertEqual((after["paths"] as? [String] ?? []).filter { !$0.hasPrefix("GET ") }, writesBefore, "No request was sent.")
