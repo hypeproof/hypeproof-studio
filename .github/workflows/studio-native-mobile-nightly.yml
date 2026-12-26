@@ -73,6 +73,12 @@ jobs:
     strategy:
       # Every shard finishes and keeps its evidence even when another shard fails.
       fail-fast: false
+      # At most 3 Macs at once. GitHub cancels a job that it asked a Mac for and got none within about 15 min; a shard
+      # held back here is not asked for yet, so it does not run into that (Windows jobs held by max-parallel in
+      # verify-unified-release.yml waited 15-17 min and ran). The plan allows 5 Macs at once for the whole
+      # organization, so 6 shards already needed a second round. fail-fast stays off: a shard without a Mac is still
+      # red, and the held ones still run.
+      max-parallel: 3
       matrix:
         # The nightly set is 70 cases, 63.0 min by ios-ui-durations.json: about 10.5 min per shard.
         # With 10.6-15.6 min before the first test (#4432 F21) and 6 min kept free, a shard may plan
