@@ -83,7 +83,7 @@
   "HPStudioUITests/TeamEntryUITests/testInternalDeliveryStaleAndUnavailableNeverClaimCurrentAvailability": 48.8,
   "HPStudioUITests/TeamEntryUITests/testInternalGitHubCancelSaveAndHistory": 79.8,
   "HPStudioUITests/TeamEntryUITests/testInternalGitHubReadOnlyAndUnsavedExitGuard": 52.9,
-  "HPStudioUITests/TeamEntryUITests/testInternalGitHubUnknownReopenKeepsOneAssociation": 94.429,
+  "HPStudioUITests/TeamEntryUITests/testInternalGitHubUnknownReopenKeepsOneAssociation": 57.6,
   "HPStudioUITests/TeamEntryUITests/testInternalOutcomeCancelResolveRefreshAndReopen": 49.8,
   "HPStudioUITests/TeamEntryUITests/testInternalOutcomeReadOnlyAndStorageFailurePreserveExport": 68.5,
   "HPStudioUITests/TeamEntryUITests/testInternalOutcomeUnknownReopenDoesNotResendAndExplicitRecoveryDeduplicates": 53.2,
