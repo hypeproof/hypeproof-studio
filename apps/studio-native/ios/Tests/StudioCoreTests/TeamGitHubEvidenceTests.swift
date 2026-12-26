@@ -56,7 +56,7 @@ final class TeamGitHubEvidenceTests: XCTestCase {
             fetches += 1
             switch mode {
             case "reversed": return try self.decode(TeamGitHubPage.self, self.pageJSON([2, 1], current: 2, repository: self.repo))
-            case "other-request": return try self.decode(TeamGitHubPage.self, self.pageJSON([1, 2], requestID: "trq_" + String(repeating: "f", count: 32), repository: self.repo))
+            case "other-request": return try self.decode(TeamGitHubPage.self, self.pageJSON([1, 2], repository: self.repo, requestID: "trq_" + String(repeating: "f", count: 32)))
             case "other-url": return try self.decode(TeamGitHubPage.self, self.pageJSON([1, 2], repository: self.repo, urlRepo: "hypeproof/other"))
             default: return try self.page([1, 2], repository: self.repo)
             }

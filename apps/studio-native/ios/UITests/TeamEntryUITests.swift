@@ -1106,10 +1106,7 @@ final class TeamEntryUITests: XCTestCase {
         githubReveal(app,send); send.tap(); app.alerts.buttons["저장"].tap()
         let retry = app.buttons["같은 번호로 다시 확인·저장"]; githubReveal(app,retry)
         XCTAssertFalse(app.staticTexts["teamGitHubReceipt"].exists)
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        githubReveal(app,app.buttons["teamGitHubEntry"]); app.buttons["teamGitHubEntry"].tap()
-        XCTAssertTrue(app.staticTexts["teamGitHubTrace"].waitForExistence(timeout: 10))
-        XCTAssertEqual(try wholeTrace(GitHubTraceValue.self, app.staticTexts["teamGitHubTrace"], "GitHub trace").githubPosts, 1)
+        XCTAssertEqual(try githubTypedTrace(app).githubPosts, 1)
         // Restart, then a real logout and sign-in as the second synthetic account: the first account's
         // uncertain draft is not shown, and nothing is sent for it.
         restartAndLogOut(app); reopenGitHubAfterLaunch(app)
