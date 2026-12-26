@@ -147,6 +147,41 @@ final class VoiceSessionTests: XCTestCase {
         XCTAssertEqual(quiet.lastRequest?.id, asked.id)
     }
 
+    // TC-0964
+    func test_tc_0964_partial_then_final_recognition_of_one_utterance_submits_once_with_the_final_text() {
+        var (session, token) = listening()
+        var submitted: [VoiceSession.Request] = []
+        let partial = session.handle(.partial(token, "오늘 날씨가"))
+        XCTAssertEqual(partial, [], "A partial recognition is not a question yet")
+        XCTAssertNil(session.lastRequest)
+        for command in session.handle(.recognized(token, "오늘 날씨가 어때?", .user)) {
+            if case .submit(let request) = command { submitted.append(request) }
+        }
+        XCTAssertEqual(submitted.count, 1)
+        XCTAssertTrue(submitted[0].text.contains("오늘 날씨가 어때?"))
+        XCTAssertFalse(submitted[0].text.contains("오늘 날씨가\n"))
+        XCTAssertEqual(session.lastRequest, submitted[0])
+        XCTAssertEqual(session.state, .preparing)
+        // A response of an older request that arrives after a second submit is ignored.
+        guard case .submit(let second)? = session.handle(.recognized(token, "내일은?", .user)).last else { return XCTFail() }
+        XCTAssertEqual(session.handle(.response(token, submitted[0].id, ["늦은 답이에요."])), [])
+        XCTAssertNil(session.responseID)
+        session.handle(.response(token, second.id, ["내일도 맑아요."]))
+        XCTAssertEqual(session.queuedSegments, ["내일도 맑아요."])
+    }
+
+    // TC-0965
+    func test_tc_0965_endpoint_keeps_listening_at_a_short_pause_and_finishes_after_the_full_silence() {
+        var endpoint = VoiceEndpoint(now: 0)
+        endpoint.audio(rms: 0.2, now: 1.0); endpoint.recognized("오늘 날씨가 어때?", now: 1.0)
+        XCTAssertEqual(endpoint.decision(now: 1.4), .listen)
+        XCTAssertEqual(endpoint.decision(now: 3.2), .finish)
+        XCTAssertEqual(endpoint.transcript, "오늘 날씨가 어때?")
+        // An empty final recognition does not erase what was already heard.
+        endpoint.recognized("", now: 3.3)
+        XCTAssertEqual(endpoint.transcript, "오늘 날씨가 어때?")
+    }
+
     // TC-0830
     func test_tc_0830_english_name_correction_reaches_follow_up_and_uncertain_or_unconfirmed_is_not_sent() {
         var (session, token) = listening()
