@@ -6,7 +6,10 @@ import UserNotifications
 /// Simulator journeys replace external transports, never the app's account,
 /// outbox, persistence or voice state machines. This file has no Release code.
 @MainActor enum NativeJourneyFixture {
-    nonisolated static var inlineQuestions: Bool { enabled && JourneyConfiguration.scenario == "inline-question" }
+    nonisolated static var inlineQuestions: Bool { enabled && ["inline-question", "quiz-change"].contains(JourneyConfiguration.scenario) }
+    /// The quiz-change journey: the phone's quiz task screen talks to a fake host, never a real one.
+    nonisolated static var quizChange: Bool { enabled && JourneyConfiguration.scenario == "quiz-change" }
+    static func makeQuizChangeHost() -> QuizChangeHost { QuizChangeFixtureHost() }
     static var questionTrace: [String: Any] { JourneyTransport.store.questionTrace() }
     static func questionEvent(_ event: String) { JourneyTransport.store.questionEvent(event) }
     static var feedbackRequests = 0
@@ -321,11 +324,19 @@ import UserNotifications
     }
 }
 
+/// Synthetic host for the quiz-change journey: answers task Q1 with version v2.
+private final class QuizChangeFixtureHost: QuizChangeHost {
+    func requestChange(taskID: String) async throws -> QuizChangeResponse {
+        try await Task.sleep(nanoseconds: 200_000_000)
+        return QuizChangeResponse(taskID: taskID, version: "v2")
+    }
+}
+
 private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-v1", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question"].contains(scenario)
+        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-v1", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question", "quiz-change"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
