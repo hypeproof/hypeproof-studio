@@ -134,7 +134,7 @@ struct SharedConversationView: View {
                             }.accessibilityIdentifier("accountQuestionsEntry")
 #if DEBUG
                             if NativeJourneyFixture.quizChange {
-                                Button { voice.stop(); focused = false; quizTask = QuizTaskPresentation(taskID: "Q1", shownVersion: "v1", host: NativeJourneyFixture.makeQuizChangeHost()) } label: {
+                                Button { voice.stop(); focused = false; quizTask = QuizTaskPresentation(taskID: "Q1", shownVersion: "v1", host: NativeJourneyFixture.makeQuizChangeHost(), observations: NativeJourneyFixture.quizObservations) } label: {
                                     Label("퀴즈 과제", systemImage: "checklist").frame(minHeight: 44)
                                 }.accessibilityIdentifier("quizTaskEntry")
                             }

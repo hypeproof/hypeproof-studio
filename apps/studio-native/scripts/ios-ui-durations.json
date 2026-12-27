@@ -114,6 +114,7 @@
   "HPStudioUITests/StudioJourneyTests/testSendShowsAnimatedProgressUntilReplyWithoutRetry": 90.0,
   "HPStudioUITests/StudioJourneyTests/testInlineQuestionCardInConversation": 29.5,
   "HPStudioUITests/StudioJourneyTests/testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask": 23.771,
+  "HPStudioUITests/StudioJourneyTests/testQuizTaskChangeRequestShowsStatusWordsUnreachableReasonAndThreeObservationLines": 22.758,
   "HPStudioUITests/StudioJourneyTests/testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne": 25.894,
   "HPStudioUITests/StudioJourneyTests/testDictationFailureGuidanceAndRecovery": 90.0,
   "HPStudioUITests/StudioJourneyTests/testEmptyStartClassChipsFillDraftWithoutSending": 150.0,
