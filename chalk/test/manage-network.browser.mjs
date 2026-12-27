@@ -3,6 +3,7 @@
 // page's own form, and the 10-second refresh is the page's own interval callback.
 // Without a browser this prints NOT RUN; with FOCUS_REQUIRE_BROWSER=1 (CI) a missing browser fails.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import '@hypeproof/service-testkit/test/harness/loader.mjs';
 import { findChromium, launch } from '../../extensions/hypeproof-chat/test/lib/headless-chromium.mjs';
 
@@ -265,6 +266,8 @@ const CONTROL_FAKE = `(() => {
   window.__statusReads = 0; window.__ctlPuts = []; window.__ctlHold = null;
   // A held status read answers with the state it was issued against, however late it is released (a slow or reordered answer).
   window.__holdStatus = false; window.__held = []; window.__opsCommands = true;
+  // Device counts the Service reports for the current control revision.
+  window.__devices = { applied: 0, pending: 0, unknown: 0 };
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   window.fetch = async (url, opts = {}) => {
     const u = String(url), method = opts.method || 'GET';
@@ -284,7 +287,7 @@ const CONTROL_FAKE = `(() => {
         now: Date.now(), viewer: 'coach-demo',
         run: { class_run_id: 'run-demo', roster_revision: 1, lesson: null, flags: { ops_observe: true, ops_distribute: false, ops_questions: false, ops_commands: window.__opsCommands, ops_collect: false, ops_reports: false, ops_delivery: false } },
         counts: { total: 0, runtime_ready: 0 }, seats: [], incidents: [], actions: [],
-        control: { ...snap, devices: { applied: 0, pending: 0, unknown: 0 } },
+        control: { ...snap, devices: { ...window.__devices } },
         instructors: { viewer_role: 'owner', list: [{ instructor_id: 'coach-demo', role: 'owner' }] },
       });
     }
@@ -652,7 +655,70 @@ async function test_tc_0334_applied_pause_stays_visible_over_a_slow_status_empty
   }
 }
 
-for (const t of [test_tc_0330_lost_pause_answer_shows_unknown_with_guidance_then_real_state_after_the_reread, test_tc_0331_reconnecting_to_another_class_drops_the_unknown_notice_and_the_old_reread, test_tc_0332_lost_retry_put_keeps_unknown_against_a_stale_read_until_a_newer_read, test_tc_0333_manual_check_limit_cancels_the_lookups_it_started, test_tc_0334_applied_pause_stays_visible_over_a_slow_status_empty_actions_or_commands_off, test_req_0230_command_post_that_loses_its_answer_is_reported_unknown_and_not_resent, test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_rereads_status, test_req_0232_rejected_command_keeps_its_reason_text, test_req_0232_pause_put_conflict_keeps_its_reason_text, test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison]) {
+// The classroom ops flow: after 실행, the teacher expands '기기 적용 현황' (only if it is closed) and waits up to 40 s for the line.
+const OPS_STATE_SHOWN = (re) => `(() => { const e = document.getElementById('ops-control-state'), r = e.getBoundingClientRect();
+  return !document.getElementById('ops-control').hidden && e.closest('details').open && r.width > 0 && r.height > 0 && ${re}.test(e.textContent); })()`;
+async function expandControl(b) {
+  await b.evaluate(`(() => { const d = document.querySelector('#ops-control details'); if (!d.open) d.querySelector('summary').click(); })(); 0`);
+}
+async function waitShown(b, re, what) {
+  for (const end = Date.now() + 40000; Date.now() < end; await sleep(100)) if (await b.evaluate(OPS_STATE_SHOWN(re))) return;
+  throw new Error(`hidden after 40 s: ${what}; hidden=${await b.evaluate(`document.getElementById('ops-control').hidden`)} open=${await b.evaluate(`document.querySelector('#ops-control details').open`)} text=${await controlText(b)}`);
+}
+
+// TC-0335
+async function test_tc_0335_expanded_control_details_show_the_applied_pause_within_40_s() {
+  for (const variant of ['seat_board', 'slow_status', 'empty_actions_refresh']) {
+    const b = await launch(bin);
+    try {
+      if (variant === 'empty_actions_refresh') {
+        await openPauseBoard(b, false);
+        await b.evaluate(`window.__ctlPuts.length = 0; 0`);
+        await b.evaluate(`window.__devices = { applied: 1, pending: 0, unknown: 0 }; 0`);
+        await confirmPause(b);
+        await until(b, `window.__ctlPuts.length === 1`, `${variant}: the PUT`);
+      } else {
+        await openSeatBoard(b);
+        await b.evaluate(`window.__devices = { applied: 1, pending: 0, unknown: 0 }; window.__holdStatus = ${variant === 'slow_status'}; 0`);
+        await pressPauseGo(b);
+      }
+      // A refresh lands between the PUT and the reread (the slow one stays unanswered for a while).
+      await tick(b);
+      await expandControl(b);
+      if (variant === 'slow_status') { await sleep(1500); await b.evaluate(`window.__holdStatus = false; 0`); await releaseHeld(b, 10); }
+      await waitShown(b, /일시정지 중 · 기기 적용 1 \/ 적용 대기 \d \/ 확인 불가 \d/, `${variant}: the applied pause`);
+      // The teacher resumes the same way and sees the allowed state in the expanded details.
+      await b.evaluate(`window.__devices = { applied: 0, pending: 1, unknown: 0 }; 0`);
+      await pressPauseGo(b);
+      await tick(b);
+      await expandControl(b);
+      await waitShown(b, /허용 중/, `${variant}: the resumed state`);
+      assert.equal(await b.evaluate('window.__ctlPuts.length'), 2, `${variant}: one PUT per press`);
+    } finally { await b.close(); }
+  }
+}
+
+// Every test declared in this file, in run order; TC-0336 checks that none is left out and all of them passed.
+const ALL_TESTS = [test_tc_0330_lost_pause_answer_shows_unknown_with_guidance_then_real_state_after_the_reread, test_tc_0331_reconnecting_to_another_class_drops_the_unknown_notice_and_the_old_reread, test_tc_0332_lost_retry_put_keeps_unknown_against_a_stale_read_until_a_newer_read, test_tc_0333_manual_check_limit_cancels_the_lookups_it_started, test_tc_0334_applied_pause_stays_visible_over_a_slow_status_empty_actions_or_commands_off, test_req_0230_command_post_that_loses_its_answer_is_reported_unknown_and_not_resent, test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_rereads_status, test_req_0232_rejected_command_keeps_its_reason_text, test_req_0232_pause_put_conflict_keeps_its_reason_text, test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison, test_tc_0335_expanded_control_details_show_the_applied_pause_within_40_s];
+const passed = [];
+
+// TC-0336
+async function test_tc_0336_every_test_in_the_changed_file_ran_and_passed() {
+  const source = readFileSync(new URL(import.meta.url), 'utf8');
+  const declared = [...source.matchAll(/^async function (test_\w+)\(/gm)].map((m) => m[1]).filter((n) => n !== 'test_tc_0336_every_test_in_the_changed_file_ran_and_passed');
+  assert.ok(declared.length >= 20, `found the declared tests: ${declared.length}`);
+  assert.equal(new Set(ALL_TESTS.map((t) => t.name)).size, ALL_TESTS.length, 'no test is listed twice');
+  assert.deepEqual([...declared].sort(), ALL_TESTS.map((t) => t.name).sort(), 'every declared test is run, and only those');
+  assert.deepEqual(passed, ALL_TESTS.map((t) => t.name), 'every test finished all its assertions, in order');
+  for (const id of ['tc_0330', 'tc_0331', 'tc_0332', 'tc_0333', 'tc_0334', 'tc_0335']) assert.ok(passed.some((n) => n.startsWith('test_' + id + '_')), `${id} passed`);
+}
+
+for (const t of ALL_TESTS) {
+  console.log(`  run  chalk/test/manage-network.browser.mjs#${t.name}`);
   await t();
+  passed.push(t.name);
   console.log('  ok  ' + t.name);
 }
+console.log(`  run  chalk/test/manage-network.browser.mjs#${test_tc_0336_every_test_in_the_changed_file_ran_and_passed.name}`);
+await test_tc_0336_every_test_in_the_changed_file_ran_and_passed();
+console.log('  ok  ' + test_tc_0336_every_test_in_the_changed_file_ran_and_passed.name);
