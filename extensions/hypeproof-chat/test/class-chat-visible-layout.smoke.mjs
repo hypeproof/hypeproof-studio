@@ -131,7 +131,8 @@ try {
   // lower or no sticking, so no button lies under it.
   const focused = `(()=>{const e=document.activeElement,foot=document.querySelector('.hps-input-area');if(!e||e===document.body||foot.contains(e))return null;const r=e.getBoundingClientRect();
     const hit=[[.5,.5],[.1,.15],[.9,.15],[.1,.85],[.9,.85]].filter(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(e.contains(h)||h.contains(e)&&!h.matches('.hps-input-area,.hp-mission,#root'))}).length;
-    return {what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit}})()`;
+    const shell=document.querySelector('.hps-shell'),cs=getComputedStyle(shell),rail=e.closest('.hp-rail-lesson'),rr=rail&&rail.getBoundingClientRect();
+    return {what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit,pad:[cs.scrollPaddingTop,cs.scrollPaddingBottom],scroll:[shell.scrollTop,shell.scrollHeight,shell.clientHeight],rail:rr&&[Math.round(rr.top),Math.round(rr.bottom),rail.scrollTop]}})()`;
   // Tab and Shift+Tab through the panel; every stop outside the composer must be wholly in sight.
   const walk = async (name, config, w, h, notice) => {
     await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},${notice})`); await delay();
