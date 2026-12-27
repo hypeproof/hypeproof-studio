@@ -121,6 +121,67 @@ public struct Notebook: Codable, Equatable, Sendable {
         return value
     }
 }
+/// Device records with their visible-but-unsaved edits. Opening never writes the v1 file; an edit whose
+/// save failed is kept in a small side file so it is still listed after a restart. Switching the open
+/// record only changes which record is shown: nothing is sent and no other record is shown.
+public final class ReflectionStore {
+    public private(set) var notebook = Notebook()
+    public private(set) var editing: [String: String] = [:]
+    public private(set) var readOnly = false
+    public var active: String?
+    private let file: URL
+    private var pending: URL { file.deletingLastPathComponent().appendingPathComponent("studio-notebook-pending-v1.json") }
+    public init(file: URL) {
+        self.file = file
+        do {
+            if FileManager.default.fileExists(atPath: file.path) { notebook = try Notebook.decode(Data(contentsOf: file)) }
+            active = notebook.projects.first?.id
+        } catch { readOnly = true; return }
+        if let data = try? Data(contentsOf: pending), let saved = try? JSONDecoder().decode([String: String].self, from: data) {
+            let ids = Set(notebook.projects.map(\.id))
+            editing = saved.filter { key, _ in ids.contains(String(key.prefix { $0 != ":" })) }
+        }
+    }
+    public var hasUnsavedEdits: Bool { !editing.isEmpty }
+    public var visibleNotebook: Notebook { notebook.includingEdits(editing) }
+    public var project: Project? { visibleNotebook.projects.first { $0.id == active } }
+    public func select(_ id: String) { if notebook.projects.contains(where: { $0.id == id }) { active = id } }
+    public func setEdit(_ key: String, _ text: String) { editing[key] = text; writePending() }
+    public func clearEdit(_ key: String) { editing[key] = nil; writePending() }
+    private func writePending() {
+        if editing.isEmpty { try? FileManager.default.removeItem(at: pending); return }
+        if let data = try? JSONEncoder().encode(editing) { try? data.write(to: pending, options: .atomic) }
+    }
+    public func persist(_ value: Notebook) throws {
+        guard !readOnly else { throw StudioError.message("기록을 읽지 못한 상태에서는 덮어쓰지 않아요.") }
+#if canImport(Darwin)
+        try value.encode().write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var url = file
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
+#else
+        try value.encode().write(to: file, options: .atomic)
+#endif
+        notebook = value
+        editing.removeAll(); writePending()
+    }
+    /// Starts an empty notebook after the unreadable original was copied away.
+    public func recoverEmpty() throws {
+        readOnly = false; editing = [:]
+        do { try persist(Notebook()) } catch { readOnly = true; throw error }
+    }
+    public func update(_ edit: (inout Project) throws -> Void) throws {
+        guard let active else { throw StudioError.message("기록을 찾지 못했어요.") }
+        try persist(notebook.updating(active, visibleEdits: editing, edit: edit))
+    }
+    /// Texts of the open record only that contain the query.
+    public func searchOpenRecord(_ query: String) -> [String] {
+        guard let project else { return [] }
+        let texts = [project.title] + project.messages.map(\.content) + project.revisions.map(\.text)
+            + [project.draft, project.intentDraft] + Array((project.reflection ?? [:]).values)
+        return texts.filter { !$0.isEmpty && (query.isEmpty || $0.localizedCaseInsensitiveContains(query)) }
+    }
+}
 public enum StudioError: Error, LocalizedError {
     case message(String)
     public var errorDescription: String? { if case .message(let text) = self { return text }; return nil }

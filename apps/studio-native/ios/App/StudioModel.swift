@@ -6,17 +6,21 @@ import SwiftUI
     @Published var error: String?
     @Published private(set) var readOnly = false
     @Published private var editing: [String: String] = [:]
+    // Record state, edits (also kept across restart) and the open record live in the StudioCore store.
+    private var store: ReflectionStore
+    private func sync() { notebook = store.notebook; editing = store.editing; active = store.active; readOnly = store.readOnly }
+    private static let unsavedMessage = "아직 저장하지 못했어요. 작성한 글을 지키기 위해 기록 화면에 머물러요. 다시 저장하거나 내보내 주세요."
     var hasUnsavedEdits: Bool { !editing.isEmpty }
     var draftText: String { editing[(active ?? "") + ":draft"] ?? project?.draft ?? "" }
     var intentText: String { editing[(active ?? "") + ":intent"] ?? project?.intentDraft ?? "" }
     func editDraft(_ text: String, intent: Bool = false) {
         guard let active else { return }
-        editing[active + (intent ? ":intent" : ":draft")] = text
+        store.setEdit(active + (intent ? ":intent" : ":draft"), text); sync()
         update { if intent { $0.intentDraft = text } else { $0.draft = text } }
     }
     func confirmIntent() -> Bool {
         let text = intentText
-        if update({ try $0.confirm(text) }) { editing[(active ?? "") + ":intent"] = nil; return true }
+        if update({ try $0.confirm(text) }) { store.clearEdit((active ?? "") + ":intent"); sync(); return true }
         return false
     }
     func reflectionText(_ field: ReflectionField) -> String {
@@ -24,7 +28,7 @@ import SwiftUI
     }
     func editReflection(_ text: String, field: ReflectionField) {
         guard let active else { return }
-        editing[active + ":reflection:" + field.rawValue] = text
+        store.setEdit(active + ":reflection:" + field.rawValue, text); sync()
         update {
             if $0.reflection == nil { $0.reflection = [:] }
             $0.reflection?[field.rawValue] = text
@@ -42,6 +46,7 @@ import SwiftUI
         }
 #endif
         file = directory.appendingPathComponent("studio-notebook-v1.json")
+        store = ReflectionStore(file: file)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 #if DEBUG
@@ -53,40 +58,37 @@ import SwiftUI
                 try seed.encode().write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
 #endif
-            if FileManager.default.fileExists(atPath: file.path) { notebook = try Notebook.decode(Data(contentsOf: file)) }
-            active = notebook.projects.first?.id
-        } catch { readOnly = true; self.error = "기록을 읽지 못했어요. 원본을 보존하기 위해 저장을 멈췄어요." }
+        } catch { self.error = "기록을 읽지 못했어요. 원본을 보존하기 위해 저장을 멈췄어요." }
+        // Opened after the disposable fixture is seeded; opening never writes the v1 file.
+        store = ReflectionStore(file: file)
+        sync()
+        if store.readOnly { self.error = "기록을 읽지 못했어요. 원본을 보존하기 위해 저장을 멈췄어요." }
+        else if store.hasUnsavedEdits { self.error = Self.unsavedMessage }
     }
     private func persist(_ value: Notebook) throws {
-        guard !readOnly else { throw StudioError.message("기록을 읽지 못한 상태에서는 덮어쓰지 않아요.") }
-        let data = try value.encode()
-        try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        var url = file
-        var values = URLResourceValues(); values.isExcludedFromBackup = true
-        try url.setResourceValues(values)
-        notebook = value
-        editing.removeAll()
+        defer { sync() }
+        try store.persist(value)
         error = nil
     }
     @discardableResult func savePendingEdits() -> Bool {
         guard hasUnsavedEdits else { return true }
         do { try persist(visibleNotebook); return true }
-        catch { self.error = "아직 저장하지 못했어요. 작성한 글을 지키기 위해 기록 화면에 머물러요. 다시 저장하거나 내보내 주세요."; return false }
+        catch { self.error = Self.unsavedMessage; return false }
     }
     @discardableResult func update(_ edit: (inout Project) throws -> Void) -> Bool {
         guard let active else { return false }
-        do { try persist(notebook.updating(active, visibleEdits: editing, edit: edit)); return true }
+        do { try persist(store.notebook.updating(active, visibleEdits: store.editing, edit: edit)); return true }
         catch { self.error = error.localizedDescription; return false }
     }
     func newProject() {
         guard notebook.projects.count < 100 else { error = "기록이 100개예요. 내보낸 뒤 필요 없는 기록을 정리해 주세요."; return }
         var value = notebook.includingEdits(editing); let project = Project(); value.projects.insert(project, at: 0)
-        do { try persist(value); active = project.id } catch { self.error = error.localizedDescription }
+        do { try persist(value); store.active = project.id; sync() } catch { self.error = error.localizedDescription }
     }
-    func select(_ id: String) { active = id }
+    func select(_ id: String) { store.select(id); sync() }
     func deleteProject() {
         var value = notebook.includingEdits(editing); value.projects.removeAll { $0.id == active }
-        do { try persist(value); active = value.projects.first?.id } catch { self.error = error.localizedDescription }
+        do { try persist(value); store.active = value.projects.first?.id; sync() } catch { self.error = error.localizedDescription }
     }
     // Device records never dispatch AI; account questions use SharedConversationModel.
     @discardableResult func saveThought() -> Bool {
@@ -94,7 +96,7 @@ import SwiftUI
         do {
             let text = draftText
             try persist(notebook.updating(project.id, visibleEdits: editing) { try $0.append(text) })
-            editing[project.id + ":draft"] = nil
+            store.clearEdit(project.id + ":draft"); sync()
             return true
         } catch { self.error = error.localizedDescription; return false }
     }
@@ -103,8 +105,7 @@ import SwiftUI
         do {
             let backup = file.deletingLastPathComponent().appendingPathComponent("recovery-\(UUID().uuidString).json")
             try FileManager.default.copyItem(at: file, to: backup)
-            readOnly = false
-            do { try persist(Notebook()); active = nil; error = nil } catch { readOnly = true; throw error }
+            try store.recoverEmpty(); store.active = nil; sync(); error = nil
         } catch { self.error = "원본을 보존하지 못해 초기화하지 않았어요. 먼저 원본을 내보내 주세요." }
     }
     func export() -> URL? {
