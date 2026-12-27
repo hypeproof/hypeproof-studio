@@ -2,7 +2,8 @@ import { expect, type FrameLocator, type Locator } from '@playwright/test';
 
 // Personal chat (#1760/#1763, REQ-STUDIO-CHAT-POLISH) keeps its secondary actions in the
 // `대화 메뉴` and the model under 대화 설정 > 응답 고급 설정. A chat without that menu
-// (classroom layout) keeps them inline. Call these after the chat has rendered.
+// (classroom layout) keeps them inline; a class seat folds model, thinking depth and usage into
+// one closed row above the input (#5292). Call these after the chat has rendered.
 type Chat = FrameLocator | Locator;
 
 const menuToggle = (chat: Chat) => chat.getByRole('button', { name: '대화 메뉴', exact: true });
@@ -29,9 +30,21 @@ async function selectModel(select: Locator, alias: string) {
   await select.selectOption(alias);
 }
 
+// Do what a learner does: press the closed settings row, change something, press it again. A seat
+// without that row, or with the row already open (the App opens it when it needs an answer), is left as it is.
+async function withInlineSettings(chat: Chat, change: () => Promise<void>) {
+  const row = chat.locator('details.hps-conversation-settings');
+  if (!(await row.count()) || (await row.getAttribute('open')) !== null) return change();
+  await row.locator(':scope > summary').click();
+  await expect(row).toHaveAttribute('open');
+  await change();
+  await row.locator(':scope > summary').click();
+  await expect(row).not.toHaveAttribute('open');
+}
+
 export async function chooseChatModel(chat: Chat, alias: string) {
   if (!(await menuToggle(chat).count())) {
-    await selectModel(chat.getByRole('combobox', { name: '대화 모델' }), alias);
+    await withInlineSettings(chat, () => selectModel(chat.getByRole('combobox', { name: '대화 모델' }), alias));
     return;
   }
   await chatMenuAction(chat, '설정');
