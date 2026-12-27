@@ -8,7 +8,10 @@ final class QuizChangeRequestTests: XCTestCase {
         var requestedTaskIDs: [String] = []
         var gate: CheckedContinuation<Void, Never>?
         var hold = false
+        var statusReply: LocalHostStatus = .applied
+        var statusQueries: [String] = []
         init(_ results: [Result<QuizChangeResponse, Error>]) { self.results = results }
+        func changeStatus(requestID: String) async -> LocalHostStatus { statusQueries.append(requestID); return statusReply }
         func requestChange(taskID: String) async throws -> QuizChangeResponse {
             requestedTaskIDs.append(taskID)
             if hold { await withCheckedContinuation { gate = $0 } }
