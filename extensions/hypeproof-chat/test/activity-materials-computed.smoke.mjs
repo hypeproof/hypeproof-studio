@@ -124,6 +124,11 @@ async function runMatrix(b, extraCss) {
       // CGP-KNOW-R-002: on a task workspace seat the list is the activity home's 자료 view in the task rail.
       if (surface === 'personal') {
         for (let i = 0; i < 50 && !(await b.evaluate(`!!document.querySelector('#tw-home-tab-materials')`)); i++) await new Promise((r) => setTimeout(r, 100));
+        // Below 900px the task rail starts collapsed; the learner opens it with the rail toggle first.
+        if (width < 900) {
+          await b.evaluate(`document.querySelector('.tw-rail-toggle').click()`);
+          for (let i = 0; i < 20 && (await b.evaluate(`document.querySelector('.tw-rail-toggle').getAttribute('aria-expanded')`)) !== 'true'; i++) await new Promise((r) => setTimeout(r, 50));
+        }
         await b.evaluate(`document.querySelector('#tw-home-tab-materials').click()`);
       }
       for (let i = 0; i < 50 && !(await b.evaluate(`window.sent.some((m) => m.type === 'materialsRequest')`)); i++) await new Promise((r) => setTimeout(r, 100));

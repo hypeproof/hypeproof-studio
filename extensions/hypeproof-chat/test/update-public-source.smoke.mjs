@@ -246,9 +246,7 @@ try {
   // ── positive: rate limit → check later ─────────────────────────────────
   setCreds(null);
   const RATE_LIMITED = [
-    ['403 rate-limit body', () => Response.json({ message: 'API rate limit exceeded for 1.2.3.4.' }, { status: 403 })],
     ['403 x-ratelimit-remaining 0', () => Response.json({ message: 'Forbidden' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } })],
-    ['403 retry-after (secondary limit)', () => Response.json({ message: 'Forbidden' }, { status: 403, headers: { 'retry-after': '60' } })],
     ['429', () => new Response('', { status: 429 })],
   ];
   for (const [status, respond] of RATE_LIMITED) {
@@ -276,8 +274,14 @@ try {
   // ── negative control: a 403 that is not a rate limit is not deferred ──
   // An abuse block or a repository access change must not leave a non-member
   // silently un-updated forever: it gets the homepage answer, like no access.
-  for (const headers of [{}, { 'x-ratelimit-remaining': '42' }]) {
-    serve({ [PUBLIC_API]: () => Response.json({ message: 'Repository access blocked' }, { status: 403, headers }) });
+  // Only a 429 or x-ratelimit-remaining 0 waits: a retry-after header or rate-limit wording alone does not.
+  for (const [headers, message] of [
+    [{}, 'Repository access blocked'],
+    [{ 'x-ratelimit-remaining': '42' }, 'Repository access blocked'],
+    [{ 'retry-after': '60' }, 'Repository access blocked'],
+    [{}, 'API rate limit exceeded for 1.2.3.4.'],
+  ]) {
+    serve({ [PUBLIC_API]: () => Response.json({ message }, { status: 403, headers }) });
     error = await checkError();
     assert.equal(error.code, 'update_access_unavailable', JSON.stringify(headers));
     calls.length = 0;

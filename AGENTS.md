@@ -60,6 +60,54 @@
 | ID | 제안·선택지 | 인간의 최종 결정 | 확정 근거 |
 |---|---|---|---|
 | DEC-DMC-20261027 | 모바일 수업·업무의 원본 위치와 실행 방식 | 컴퓨터에서 로컬 작업 공간을 먼저 준비하고 모바일을 연결한다. 로컬 자원을 실행하고 서비스는 중계한다. 아이들 웹 작품 제작을 우선하며 성인 실무 자동화에도 재사용한다. 모바일 범위를 넘는 작업은 컴퓨터에서 이어가도록 하네스가 안내한다. | 사용자가 “컴퓨터를 먼저 시작하고 그다음에 모바일로 연동”, “워크스페이스가 클라우드에 있는게 아니라 로컬”, “성인 실무 자동화에서도 유리”라고 명시하고 “좋아 이런걸 계획에 담자… REA하고나서” 구현 우선화를 요청했다. 구현·운영 완료나 네이티브 프레임워크·보존기간 확정을 뜻하지 않는다. |
+### Confirmed Google automation decision — 2026-10-14
+
+| ID | Proposal | Human decision | Evidence |
+|---|---|---|---|
+| DEC-026 | Managed shared Google executor versus learner-owned Apps Script | Default to the shared executor; defer personal Apps Script export. First verify two distinct Google users without company Cloud IAM and isolate their data. Real mail requires separate explicit approval. | TJ: “공통 실행기를 기본으로 가자. 개인 Apps Script 내보내기는 나중에 추가하고 ... 회사 관리 권한 없이 서로 다른 구글 계정으로 실행되고 데이터가 분리되는지부터 직접 검증해.” |
+
+Recorded as DEC-023 on the automation branch; renumbered DEC-026 when merged because main's DEC-023 already records the Service visibility decision.
+This changes the intended commercial execution contract. It does not claim the
+shared runner is integrated, accepted, or released. Existing owner-script MVP
+evidence remains historical evidence of that implementation only.
+
+### Confirmed learner-experience design direction — 2026-10-15
+
+| ID | Proposal | Human decision | Evidence |
+|---|---|---|---|
+| DEC-024 | Extend the email-only journey into reusable workplace automation | Update the design to cover conversational problem definition; proactive structure negotiation with two choices per decision; one final-outcome image inside the template; a visual quest roadmap; and iterative improvement. Prefer automatic Google integration and learner-owned Apps Script web-app deployment as the destination. Incorporate the supplied curriculum's ten needs, six assets and personal-account background processing. | TJ's explicit five-part design-update request and the curriculum response supplied in the same message on 2026-10-15. |
+
+DEC-024 supersedes DEC-026's personal-script/scheduling deferral **for the expanded
+design destination**. DEC-026 still describes the existing shared email runner.
+This does not authorize unattended customer mail, claim new scope consent, or
+mark the expanded runtime implemented. The four-template taxonomy and detailed
+UX are design proposals under this direction, not separately confirmed human
+choices. Canonical design: [workplace automation journey](docs/requirements/workplace-automation-journey.md).
+
+### Confirmed cross-platform store verification — 2026-10-15
+
+| ID | Proposal | Human decision | Evidence |
+|---|---|---|---|
+| DEC-025 | Verify store reuse after feature implementation and investigate secure distribution | Extend the goal and acceptance criteria to three existing test accounts, including a Mac-authored automation published through the Studio-connected store and downloaded/configured/executed by another person in Windows Studio. Research storage format, security, distribution and efficient open-source/community practices using existing Supabase, Cloudflare, Google and GitHub options; use a low-reasoning subagent for research and update the documents. | TJ explicitly requested these outcomes and low-reasoning research on 2026-10-15. |
+
+Canonical contract: [cross-platform skill store](docs/plan/skill-store-cross-platform.md).
+This approves research and acceptance planning, not a chosen storage vendor,
+public audience, new paid subscription, executable-package trust grant or new
+mail send. Three Google logins alone do not establish three Studio principals.
+
+### 확정 기록 — 2026-11-03 Chalk 분리
+
+| ID | 제안·선택지 | 인간의 최종 결정 | 확정 근거 |
+|---|---|---|---|
+| DEC-027 | Chalk 분리 중 Studio 옛 강사 코드의 변경 범위. A: 버그·보안 수정만 허용. B: 완전 동결 | A. `extensions/hypeproof-chat/src/chalk/` 와 웹 `chalk/` 는 버그·보안 수정만 받는다. 새 기능과 리팩터링은 `hypeproof/hypeproof-chalk` 에서만 한다. 이 경로를 바꾸는 PR 은 What & why 에 `Chalk follow-up: needed (hypeproof/hypeproof-chalk#N)` 또는 `Chalk follow-up: not needed — <이유>` 한 줄을 적는다. 동결은 Studio 에서 옛 강사 코드를 지울 때(S-4, studio#2558) 끝난다. | 제품 리드(JY)가 2026-11-03 Chalk 분리 계획 4판의 결정 D2 를 권장안 A 로 확정했다. 기록자는 Chalk PO 의 전언으로 받았다. 기록자가 직접 받은 발언이 아니다. |
+
+### 확정 기록 — 2026-11-12 재직자 수업 (E5 #751)
+
+| ID | 제안·선택지 | 인간의 최종 결정 | 확정 근거 |
+|---|---|---|---|
+| DEC-028 | 재직자 수업에서 수강생 답변·사용 데이터의 귀속과 고용주 접근 | 수업 중 답변과 사용 데이터는 HypeProof에 귀속된다. Studio 무료 사용의 조건이 데이터 수집 동의다. 고용주는 접근하지 않는다. 구현 범위는 [ADR 0012](docs/adr/0012-employee-class-data-ownership.md)다. 최종 법무 문구 검토는 사람 할 일로 남는다. | 스폰서 TJ가 2026-11-12 Delivery Captain에게 전달한 발언: “재직자 답변은 당연히 하입프루프에 귀속되는거지. 무료로 쓰게 하는 대신에 사용하는 데이터 수집에 동의하는거야. 고용주는 볼일이 없어.” 기록자는 위임 세션의 전언으로 받았다. |
+| DEC-029 | 수업 운영을 누가 여는가 | Jay의 승인 없이 그 수업을 맡은 강사가 열고 운영한다(#3775). | 같은 전언: “제이의 승인 말고, 강사가 열어서 운영할수 있도록 해줘.” |
+| DEC-030 | 수업 중 질문 카드와 그 기반 검증 | 강사가 수업 중 모든 수강생에게 질문 카드를 보낸다(#3776). 내 수강생과 지금 수업을 듣는 수강생을 파악하는 기반도 함께 검증한다(#3777–#3779). | 같은 전언: “재직자 교육에서, 수업 중간에 강사가 모든 수강생들에게 질문 카드를 던지는 기능도 추가해줘. 이를 구현하기 위한 기본 요소들도 검증해야겠지? 내 수강생을 파악할수 있어야하고, 지금 내 수업을 듣는 수강생을 파악할수 있어야하고..” |
 
 ## 이번 레포 정리의 목표와 필수 원칙 — 2026-10-10
 
@@ -153,6 +201,27 @@ authentication path. Declare planned behavior as planned; a documented test is
 not an executed test. Keep changes in a focused branch and PR following the dev
 guide. Do not change production state merely to validate documentation.
 
+## Official macOS distribution
+
+The existing HypeProof Studio desktop app uses `.github/workflows/build-mac.yml`
+for direct Developer ID distribution. This is the same app and release pipeline,
+separate from the native TestFlight lane. The `macos-direct-release` GitHub
+Environment is restricted to `main` and `v*` release tags. Its three secrets are
+`MACOS_DEVELOPER_ID_P12`, `MACOS_DEVELOPER_ID_PASSWORD`, and
+`MACOS_NOTARY_KEY_P8`; its four variables are `MACOS_DEVELOPER_ID_SHA1`,
+`MACOS_TEAM_ID`, `MACOS_NOTARY_KEY_ID`, and `MACOS_NOTARY_ISSUER_ID`.
+Store credential values only in the approved environment or private owner vault;
+never commit them or introduce a personal-account authentication fallback.
+
+Follow [the signing and installation contract](docs/dev/macos-developer-id.md).
+Keep the existing source, build, approval, live-session freeze, acceptance,
+promotion, and mirror gates. Signing or a receipt does not replace release
+approval or installed-app acceptance, and quarantine removal is not a fallback.
+Canonical registration in [Harness policy](https://github.com/hypeproof/hypeproof-harness/blob/main/policy/repos.yaml)
+is tracked by [Harness #592](https://github.com/hypeproof/hypeproof-harness/issues/592).
+Check the landed policy and actual environment configuration before publication;
+this root instruction alone is not proof that either has been applied.
+
 ## Install order
 
 `hypeproof/hypeproof-service` is private (DEC-023). The `@hypeproof/*`
@@ -164,7 +233,7 @@ which Git ignores and which does not exist in a new clone or worktree.
 2. Run `gh auth login` once with an account that can read
    `hypeproof/hypeproof-service`.
 3. Run `npm run bootstrap:service` at the repository root. It prints
-   `Verified 5 pinned private Service packages in ignored local cache.`
+   `Verified 6 pinned private Service packages in ignored local cache.`
 4. Only then run `npm ci`, at the root or in the package you work on.
 
 If step 3 is skipped, `npm ci` ends in `npm error code ENOENT` on a
@@ -186,3 +255,8 @@ Fix stale/missing preparation instead of bypassing it with direct `gh pr create`
 The common contract is `docs/AGENT-GUIDE.ko.md`; commands are in `docs/HYPE-PR.ko.md`.
 This adds no GitHub required check and does not grant human approval or merge authority.
 <!-- hype-pr-skill:end -->
+## Release completion recovery
+
+For the 2026-11-19 recovery, follow [release recovery policy](policy/release-recovery.md).
+Successful CI or RC acceptance may wake the existing promotion gate; it is not
+approval or installed-app acceptance. Preserve exact head and package checks.

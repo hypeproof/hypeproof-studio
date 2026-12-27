@@ -59,7 +59,7 @@ try {
     await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }, { name: 'forced-colors', value: forced ? 'active' : 'none' }] });
     await ev(`mount(${JSON.stringify(personalConfig('t1'))},${JSON.stringify(tasks[0].messages)})`); await delay();
     if (width === 800) { await ev(`document.querySelector('.tw-rail-toggle').click()`); await delay(); }
-    assert.equal(await ev(`document.querySelector('.tw-search input').placeholder`), '작업 이름이나 대화 내용으로 찾기…');
+    assert.equal(await ev(`document.querySelector('.tw-search input').placeholder`), '작업·대화 찾기…');
 
     // A stale answer (an older query) is ignored; only the latest request's answer draws.
     await type('무'); const stale = await lastSearch();

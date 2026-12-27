@@ -9,7 +9,7 @@ import './whatsNew.css';
 export interface WhatsNewView { notes: LearnerNotes | null; show: boolean; loaded: boolean }
 
 /** CGP-SHELL-R-035 — the host decides once per window whether the panel is due; the lines come from the host too. */
-export function useWhatsNew(config: ChatConfig | null, instructor: boolean): [WhatsNewView, () => void] {
+export function useWhatsNew(config: ChatConfig | null): [WhatsNewView, () => void] {
   const id = useId(), serial = useRef(0);
   const [view, setView] = useState<WhatsNewView>({ notes: null, show: false, loaded: false });
   useEffect(() => {
@@ -21,8 +21,8 @@ export function useWhatsNew(config: ChatConfig | null, instructor: boolean): [Wh
     });
     request();
     return off;
-    // A new config can carry a resolved instructor mode; the host answers from its own state.
-  }, [config, instructor]);
+    // A new config can carry a new seat; the host answers from its own state.
+  }, [config]);
   // A late answer to a request sent before the close must not bring the panel back.
   const [closed, setClosed] = useState<string | null>(null);
   const dismiss = () => {
@@ -31,7 +31,7 @@ export function useWhatsNew(config: ChatConfig | null, instructor: boolean): [Wh
     setClosed(notesId);
     postToHost({ type: 'whatsNewDismiss', notesId });
   };
-  return [{ notes: view.notes, loaded: view.loaded, show: view.show && !instructor && !!view.notes && view.notes.id !== closed }, dismiss];
+  return [{ notes: view.notes, loaded: view.loaded, show: view.show && !!view.notes && view.notes.id !== closed }, dismiss];
 }
 
 /** A non-modal row above the composer. It never takes focus; drawing it tells the host it was seen. */

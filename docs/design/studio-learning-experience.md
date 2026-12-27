@@ -31,12 +31,12 @@
 
 | 영역 | 보여 주는 것 | 기본 노출 | 자라 나오는 곳 / 대체 | 상태 소유 |
 |---|---|---|---|---|
-| A Mission header | 주차, 미션 한 문장, 완료 조건 진행(아이콘+문구), 남은 단계, 현재 단계의 다음 행동 1개, "변화 기록" 작은 링크 | 항상. 스크롤에 고정 | `hps-activity-header`와 `<details class="hps-lesson">`를 합쳐 대체한다. 활동 이름은 헤더 안 작은 줄로 내려간다 | 호스트: 세션 설계(프로필 `lesson`) + Task.curriculum. 웹뷰: 렌더만 |
+| A Mission header | 주차, 미션 한 문장, 완료 조건 진행(아이콘+문구), 남은 단계, 현재 단계의 다음 행동 1개 | 항상. 스크롤에 고정 | `hps-activity-header`와 `<details class="hps-lesson">`를 합쳐 대체한다. 활동 이름은 헤더 안 작은 줄로 내려간다 | 호스트: 세션 설계(프로필 `lesson`) + Task.curriculum. 웹뷰: 렌더만 |
 | B Coach rail | 코치 대화, 질문·힌트·체크리스트, 학생 요청, 도움 방식 선택, 강사 메시지(P4) | 작업 중 | `ChatPanel`의 메시지 목록·입력 영역이 그대로 rail이 된다. 칩·세상 스트립·러너 등 코호트별 UI는 유지 | 호스트: 스트림, 관찰 기록. 워커: 프롬프트에 미션·현재 단계·완료 조건·`never` 목록 주입(도움 방식 주입과 같은 자리) |
 | C Work canvas | 에디터, 프리뷰, 테스트 실행, 자료·문서 | 작업 중 | 기존 에디터 그룹 + `previewProvider`/`liveServer`. 새 웹뷰를 만들지 않는다 | 호스트 |
 | D Evidence drawer | 기대 조건, 발견한 차이, 변경 전후(sha256 두 개와 본문 비교), 출처(provenance, source_state 라벨), 선택 이유 | 필요 시. 접힌 하단 서랍, 단계 `ui`가 요구하면 자동으로 열림 | `NativeObservationPanel`을 대체한다. "평가에 보낼 기록 보기"·"관찰 받기"는 F의 접힌 세부 데이터로 이동 | 호스트: `LocalRecord` 관찰 기록. 웹뷰: 입력 폼과 열림 상태 |
 | E Reflection | 바뀐 생각 1개 + 다음 실험 1개 | 제출·세션 종료·주차 종료에서만. 팝업 없음, B 자리에 inline 카드 | `LocalReview`의 `ImprovementReview`(개선 행동 하나, 이전 행동 시도 여부)가 옮겨 온다 | 호스트가 표시 조건 결정(상태 기계). 웹뷰는 조건을 계산하지 않는다 |
-| F 변화 기록 | 최근 발견한 변화, 아직 드물게 본 행동, 다음 실험, 근거 타임라인, 방법/세부 데이터(접힘) | 주차·프로그램 단위. A와 시작 화면의 작은 링크로 진입 | `LocalReview.tsx`가 F로 개편된다(`data-surface="growth"`). 6역량 finding 그리드는 접힌 세부 데이터가 된다 | 호스트: `LocalRecord` 전체 읽기. 코어: 순수 함수 `growthStory()` |
+| F 변화 기록 | 최근 발견한 변화, 아직 드물게 본 행동, 다음 실험, 근거 타임라인, 방법/세부 데이터(접힘) | 주차·프로그램 단위. 시작 화면의 작은 링크로 진입(A에는 없다, SX-03) | `LocalReview.tsx`가 F로 개편된다(`data-surface="growth"`). 6역량 finding 그리드는 접힌 세부 데이터가 된다 | 호스트: `LocalRecord` 전체 읽기. 코어: 순수 함수 `growthStory()` |
 
 내부 개념명은 growth story, UI 이름은 "변화 기록"이다(분류표 §6 결정).
 
@@ -51,7 +51,7 @@
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
 │ A  3주차 · AI가 만든 걸 내가 확인했나?    ☐ 기대 조건 적기 ☐ 직접 시험 ☐ 재확인 │
-│    다음 행동: 기대 조건 적기                    남은 단계 5     변화 기록 › │
+│    다음 행동: 기대 조건 적기                    남은 단계 5                 │
 ├──────────────────────────────────────┬─────────────────────────────────────┤
 │ C  Work canvas                       │ B  Coach rail                       │
 │    index.html  │  미리보기            │    코치: 직접 써보기 전에, 어떤 결과여야│
@@ -262,6 +262,8 @@ AI가 쓴 글은 학생 행동으로 기록되지 않는다(SX-45). 검증기 �
 
 의미 색 역할의 이름은 `--hp-{text|bg|border|ring}-{role}-{state}`다(CGP-DS-D-001). 범주는 그 색을 칠하는 속성(글자·바탕·테두리·포커스 링), 역할은 쓰임, 상태는 `default`·`hover`·`pressed`·`selected` 중 하나다. hover·pressed 바탕은 글자색을 면 위에 8%, 14%(밝은 면은 12%) 섞은 상태층이다(CGP-DS-D-003, DES-CGP-DS-04). 컨트롤을 알아보게 하는 테두리는 이렇게 섞지 않고 3:1 이상인 고정색 `--hp-border-control-default`를 쓴다. 컴포넌트 CSS는 이 이름만 읽는다. 두 테마가 모든 역할을 따로 묶는다: 어두운 forest(`:root`)와 밝은 Paper(회고·변화 기록 면). 글자 크기 단계는 `--hp-font-*`라서 `--hp-text-*`는 언제나 글자색이다. 이전 이름과의 대응은 아래 블록 다음의 표에 있다.
 
+웹뷰는 호스트 테마 종류를 따른다(CGP-DS-R-004). `body.vscode-dark`·`vscode-light`·`vscode-high-contrast`·`vscode-high-contrast-light` 네 가지가 각자의 토큰 묶음으로 풀리고, 자기 HTML을 그리는 패널(미리보기 틀, 덱 장 다듬기 등)은 테마의 편집기 바탕을 칠한다. 보조 글자는 `opacity`로 흐리게 하지 않고 테마의 설명 색을 쓰며, 밝은 종류에서는 글자색 쪽으로 20% 섞는다. 고대비 종류에서는 그림자 대신 1px 테두리를 그린다. 시작 화면은 어느 테마에서나 forest다.
+
 ```css
 :root {
   /* 호스트 대응(CGP-DS-D-002, DES-CGP-DS-02). 역할마다 같은 일을 하는 VS Code 테마 색을 읽고, fallback은 forest 값이다.
@@ -411,7 +413,7 @@ body.vscode-light, body.vscode-high-contrast-light {
   --hp-elevation-overlay: 0 4px 8px -2px rgb(0 0 0 / 30%);
 }
 /* 자기 바탕을 칠한 입력란은 보조 글자색 */
-.hp-surface, .hp-evidence-form, .hps-instructor-model-input { --hp-text-placeholder-default: var(--hp-text-muted-default); }
+.hp-surface, .hp-evidence-form { --hp-text-placeholder-default: var(--hp-text-muted-default); }
 /* 밝은 테마(Paper): 회고·변화 기록·보고서 면. :root의 모든 역할을 여기서 다시 묶는다 */
 [data-surface="growth"], .hp-reflection {
   --hp-text-primary-default: #151D19;
@@ -476,7 +478,7 @@ body.vscode-light, body.vscode-high-contrast-light {
 | `--tw-*` (개인 작업 공간, CP-R1·CC-R1) | 개인 작업 대화 화면 | `taskWorkspace.css` | VS Code 테마를 따른다. 캔버스 `--vscode-editor-background`(fallback `#202226`), 패널 `--vscode-sideBar-background`(fallback `#17191d`), 구분선 `#34383e`, 보조 글 `#a4aab3`, 포커스 `#799ed7`은 어두운 테마 fallback일 뿐이다 |
 | 역할이 다른 값 | `#18231C` | `--hp-text-inverse-default` | 패널이 아니라 lime CTA 위의 글자색이다 |
 
-개인 작업 공간이 학습 화면과 다른 것은 의도다(호스트 테마 추종). 이 슬라이스는 시각 변화를 만들지 않으며 CSS를 바꾸지 않는다. 결정 기록은 `docs/research/chatgpt-desktop-2026-10/decisions.md`의 DEC-27.
+개인 작업 공간이 학습 화면과 다른 것은 의도다(호스트 테마 추종). 이 슬라이스는 시각 변화를 만들지 않으며 CSS를 바꾸지 않는다. 결정 기록은 `docs/research/chatgpt-desktop-2026-10/decisions/DEC-27.md`의 DEC-27.
 
 역할 규칙:
 
@@ -649,3 +651,7 @@ labels and tool descriptions to at least14px. `--hp-bg-panel-default` and
 `--hp-border-control-default` are the shared surface roles. Popover placement remains local.
 Use arrows/Home/End to navigate and Escape to restore the opener; IME owns composition keys.
 See REQ-STUDIO-MENU-TOKENS for scope and computed-test evidence boundaries.
+
+## 변경 내용을 다시 볼 때의 설계 제안 · 2026-12-21
+
+동일 변경에 대해 제품 결과와 판단 근거를 분리해 보여 준다. 사용자가 직접 선택하면 이전 예상과 새 근거를 나란히 볼 수 있다. 자기 보고는 자기 보고로, 검증하지 못한 결과는 미확인으로 표시한다. 회고 원문을 운영 보고서에 자동 복사하지 않는다. 요약과 상세 보기 전환은 실행 승인과 독립이다.

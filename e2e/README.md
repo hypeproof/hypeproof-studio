@@ -68,17 +68,18 @@ so a run can assert invisibility.
 
 **Rule: full suite = run while away; quiet mode keeps even that invisible.**
 Beyond quiet mode, never let a suite launch windows while you're using the Mac.
-`scripts/e2e-quiet.sh` gates on the screen lock (`CGSSessionScreenIsLocked` via
-pyobjc `Quartz`): it waits until the screen is **locked** to start, and
-**aborts + kills the app** the instant it unlocks.
+The native runner reads the macOS console lock state through CoreGraphics.
+It waits for a locked screen, then stops only its own suite process group on
+unlock. The probe checks console access without starting a test.
 
-```bash
-pip3 install pyobjc-framework-Quartz   # once — lock detection dep
-bash scripts/e2e-quiet.sh              # waits for lock, then runs the suite invisibly
-```
+~~~bash
+cargo build --manifest-path scripts/studio-quiet/Cargo.toml --release --locked
+bash scripts/e2e-quiet.sh --probe
+bash scripts/e2e-quiet.sh
+~~~
 
-If Quartz isn't installed the script refuses to run (fails safe — never runs
-while it can't confirm you're away).
+A missing or stale binary or unknown session state prevents launch.
+See [the runner guide](../scripts/studio-quiet/README.md) for cleanup limits.
 
 ### While you keep working — `GATE=idle` + a prepared app copy
 
@@ -96,7 +97,7 @@ composites no frames). To run those without taking over the Mac:
 
 2. Run behind the idle gate. It starts after `IDLE_MIN` (default 5) minutes
    without keyboard/mouse input on an unlocked screen and aborts with exit 75
-   as soon as input resumes. It only ever kills the prepared copy:
+   as soon as input resumes. It stops the test process group created for this run.
 
    ```bash
    GATE=idle HPS_APP_PATH="/tmp/hps-test/HypeProof Studio.app" bash scripts/e2e-quiet.sh

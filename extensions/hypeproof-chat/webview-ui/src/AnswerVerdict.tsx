@@ -11,11 +11,22 @@ import {
 
 export const REASONS_LABEL = "고쳐야 할 점";
 export const NOTE_LABEL = `더 적을 말 (${VERDICT_NOTE_MAX}자까지, 안 적어도 돼요)`;
+export const DIFFERS_LABEL = "내 상황과 달라요";
 export const VERDICT_PRIVACY = "이 선택은 AI에게 보내지 않아요.";
 
 /** The two verdict buttons, placed in the answer's action row. Pressing the pressed one removes it. */
-export function VerdictButtons({ state, onChange }: { state?: VerdictState; onChange: (next: VerdictState | null) => void }) {
+export function VerdictButtons({ state, onChange, question }: { state?: VerdictState; onChange: (next: VerdictState | null) => void; question?: boolean }) {
   const press = (verdict: AnswerVerdict) => onChange(state?.verdict === verdict ? null : { verdict });
+  // Under a question the two verdicts look like answers but answer nothing: one button instead.
+  if (question) return <button
+    type="button"
+    className="hps-answer-action hps-verdict hps-verdict-differs"
+    aria-pressed={!!state}
+    data-hp-tooltip={VERDICT_PRIVACY}
+    onClick={() => onChange(state ? null : { verdict: "fix", reason: "not_wanted" })}
+  >
+    <ChatIcon kind={state ? "check" : "pencil"} size={16} />{DIFFERS_LABEL}
+  </button>;
   return <>
     {(["right", "fix"] as const).map((verdict) => <button
       key={verdict}

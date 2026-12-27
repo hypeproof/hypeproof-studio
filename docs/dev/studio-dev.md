@@ -22,6 +22,9 @@ The default state directory is outside the repo under
 Its `user-data`, `extensions`, `workspace`, logs and app backups are separate.
 Use the launcher; opening the `.app` directly in Finder uses a different default
 profile and does not receive the launcher's settings or isolated token path.
+The Dev app's version is the extension `package.json` value, so the signed-out start
+page's free start is refused as an unsupported version; review free start in a release
+or rc build. Every `run` prints a `NOTE:` line about this (#4957).
 
 ### Windows
 
@@ -104,9 +107,29 @@ read/copied and no provider API key is needed for this model path.
 The existing chat shows the development provider/model. File tools (Read, Write,
 Edit) use one Studio host implementation with the resolved lesson profile's
 capability gates and the existing approval UI. Both providers can create and
-modify actual workspace files. Shell, search, browser tools, attachments, model
-switching during a turn, and production funding parity are outside this first
-local adapter. No claim of full release-runtime equivalence is made.
+modify actual workspace files. An adult email-automation profile also exposes the
+same managed conversation, Google connection, private Sheets, preview/send and
+cohort skill tools as the SDK path. The host keeps capability checks and human
+approvals; the active model deadline pauses while a host question awaits its
+answer. Local Claude calls these through its authenticated Studio MCP server.
+Attachments, model switching during a turn, and production funding parity remain
+outside this adapter. No claim of full release-runtime equivalence is made.
+
+For Google Desktop OAuth in the isolated Dev app, first set the public client ID
+through the authorized profile or `hypeproofChat.automationGoogleClientId`, and turn
+on `hypeproofChat.googleOperatorSetup` (default off; the command exists only in the
+Dev app). Open Command Palette → **운영자: Google Desktop OAuth 설정** and enter that client's
+secret in the native masked input. The host stores it in SecretStorage under a
+client-ID-specific key and injects it only into Google token exchange. Never put
+it in settings, profile JSON, chat, command arguments or shared skills. Cancelling
+the input preserves the prior value; saving invalidates the current automation
+operation, so start a fresh coach request afterward. Google browser consent has a
+ten-minute limit and remains outside the active model execution budget.
+
+This operator command is registered and visible only in **HypeProof Studio Dev**.
+For a student installation with no key entry, use the explicit application
+packaging step below. Neither developer setup nor synthetic packaging proves
+release readiness.
 
 The override requires BOTH the Dev app identity and launcher environment, and
 refuses a remote Service URL. Official app behavior and production model pins
@@ -156,6 +179,10 @@ only for that process, and macOS never asks for the login keychain password (the
 signed copy would otherwise ask before it reads the shared "Safe Storage" item). The
 participant code is imported again from `local-participant-token.txt` at every launch.
 `scripts/cr-dev-kit.sh` (the Curriculum Runtime dev kit) launches with it.
+The in-memory store lives in the window process, so a window reload empties it. If the
+first sign-in opens a folder (an account with an admin grant opens its activity folder), the
+window reloads and the account session is lost: sign in once more. The folder is then already
+open, so the second sign-in stays. The launcher prints a `NOTE:` line about this (#4954).
 
 `--provider service --service live` explicitly points to production API. Enter your own valid
 participation code in the development app. This preserves the installed app and
@@ -184,6 +211,8 @@ reports a shadowed source, move the generated companion out before rebuilding.
 Actual native evidence is recorded separately in the PR.
 Neither a unit-test pass nor a three-second running process proves AI/tool use.
 
+`--no-workspace-trust` (used by `review-pr.sh`) sets `security.workspace.trust.enabled` to false in the Dev copy's settings only; without it the key is removed. With it, the copy does not ask the trust question for any folder it opens. The launcher owns this key: a value set by hand in the Dev copy's settings is removed on the next run without the option. The official app and user settings are not changed.
+
 Windows checks also cover native CLI paths, isolated app identity, byte-range build
 locks, production refusal during local setup, and descendant termination on cancel.
 Actual Windows model/file-tool evidence belongs in a separate execution record.
@@ -193,7 +222,7 @@ Mac regression tests do not constitute a new Mac native-app acceptance run.
 
 1. 이 PR의 브랜치를 별도 폴더에 체크아웃한다. 공식 앱은 설치된 상태로 둔다.
 2. 위 First run의 두 `npm ci`를 실행한다. 사용할 Claude Code 또는 Codex CLI에 본인 계정으로 로그인한다.
-3. 로컬 수업 Service와 유효한 참여 코드를 준비한다. 이미 서버가 있다면 그대로 사용한다. `scripts/dev-stack.sh`는 기존 로컬 수업·참여 코드 준비 스크립트지만 실행 중인 Wrangler를 종료하므로 다른 작업이 있을 때 무작정 실행하지 않는다. 이 실행기는 수업 서버를 자동 구성하지 않는다.
+3. 로컬 수업 Service와 유효한 참여 코드를 준비한다. 이미 서버가 있다면 그대로 사용한다. `scripts/dev-stack.sh`는 기존 로컬 수업·참여 코드 준비 스크립트지만 포트가 사용 중이면 기존 서버를 유지하고 새 실행을 중단한다. 새로 시작하려면 먼저 `cargo build --locked --release --manifest-path scripts/studio-quiet/Cargo.toml`로 실행기를 빌드한다. 작업을 마치면 해당 실행이 출력한 종료 명령을 사용한다. 이 실행기는 수업 서버를 자동 구성하지 않는다.
 4. `python3 scripts/studio-dev.py --state-dir "$HOME/Studio-Dev-Local" --provider claude run`으로 시작한다. Codex는 `--provider codex`로 바꾼다. 해당 경로는 이 실행기 전용으로 새로 선택한다.
 5. 개발 앱에서 **로컬 서버가 발급한** 참여 코드를 입력한다. 자동 연결이 필요하면 그 코드를 지정한 state 폴더의 `local-participant-token.txt`에 본인이 저장하고 파일 권한을 600으로 설정한다. 코드는 공유하거나 커밋하지 않는다.
 6. 파일 생성이 허용된 수업에서 작은 텍스트 파일 생성·읽기·수정을 확인한다. 앱 시작 성공과 모델/파일 동작 성공은 별개다.
@@ -214,3 +243,56 @@ extension/webview source development here, not a release installer distribution.
 - 검증: 앱/Service/강의 버전과 모델 연결 경로를 기록한다. 결정적인 상태·권한·저장은 자동 테스트로, 모델 응답과 사용자 흐름은 실제 실행으로 확인한다. 로컬 구독에서 성공한 것을 공식 모델 연결의 성공으로 간주하지 않는다.
 - 리뷰: 저장소 hype-pr 절차로 별도 PR을 올린다. 실험용 프롬프트와 UI는 개발 실행기 PR에 편승시키지 않는다. 리뷰를 거쳐 머지한 뒤 기존 공식 릴리스 절차로 배포한다. 개발 실행 자체가 자동 머지나 배포를 유발하지 않는다.
 - 제외: 참여 코드, 로그인 자격, .dev.vars, 사용자 데이터, 빌드 앱, 생성 작업물, 개인 실행 로그는 커밋하지 않는다.
+
+
+## Optional Desktop OAuth application packaging
+
+Default builds contain no Google client identity. A release operator may explicitly
+include a **Desktop app** client in an external staged application before signing
+and archiving it. Students then consent to Google in their browser; they never
+enter a key. The Service must still grant email automation and resolve the matching
+public client ID. This step does not grant runtime capabilities or publish an app.
+
+Google describes installed clients as unable to keep secrets: an embedded Desktop
+client secret is extractable application identity, **not a confidential server
+credential**. Do not use a Web application client, service-account key or any user
+access/refresh token. See Google's [installed-app overview](https://developers.google.com/identity/protocols/oauth2#installed)
+and [native OAuth flow](https://developers.google.com/identity/protocols/oauth2/native-app).
+The existing PKCE, system-browser consent, loopback state validation and per-user
+SecretStorage remain the authorization boundary.
+
+Run on a POSIX operator host, using absolute paths outside the source repository:
+
+```sh
+node scripts/package-google-desktop-client.mjs \
+  --credential-file /protected/operator/google-desktop.json \
+  --extension-dir /external/staging/Studio/resources/app/extensions/hypeproof-chat
+```
+
+The input is the Google-downloaded `installed` JSON in a private directory (0700),
+with a private file (0600), owned by the current operator or root. The destination
+must already be the staged `hypeproof` extension, named `hypeproof-chat`, owned by
+the operator or root and not writable by group/others. The tool refuses repository
+paths, symlinks, existing output, Web clients, unexpected fields and personal tokens;
+errors and success output contain no input values or paths. It creates only
+`oauth/google-desktop-client.json` with schema, client ID and Desktop client secret.
+The resource is intentionally portable/readable as application identity; its
+contents must not be copied into settings, logs, models, recipes or Git.
+
+For a local Dev copy, select its exact extension directory under
+`HypeProof Studio Dev.app/Contents/Resources/app/extensions/hypeproof-chat` instead.
+Use an owned, stopped copy; package after Dev preparation (which can replace the
+extension), then re-sign the modified app using the existing Dev/release procedure
+before launch. Do not alter the running or official app. For Windows, package the
+staged extension on the POSIX operator host before placing it in the portable or
+installer payload; Windows uses the installed application's filesystem protection,
+not POSIX mode checks. The packaging tool itself does not run on Windows.
+
+At runtime, only this installed extension resource is read and its client ID must
+match the authorized resolved client. A Dev SecretStorage override takes precedence.
+A mismatched or malformed resource fails closed; there is no workspace/env fallback.
+Real credential inclusion, signing, distribution, clean Windows installation and
+student OAuth acceptance are separate release steps, **not run by the synthetic
+packaging tests**. Google consent-screen verification and Workspace restrictions
+still apply. Replacing the Desktop client requires a new explicit staged package
+and corresponding Service client-ID configuration.

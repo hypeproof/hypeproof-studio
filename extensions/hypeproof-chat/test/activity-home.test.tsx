@@ -200,7 +200,7 @@ t("the chosen view survives reopening the same seat; another seat starts on 작�
 
 t("a seat without the 자료 list has no tabs and shows its tasks, even with 자료 remembered", async () => {
   g.__vsState = { activityHomeView: { "seat-a": "materials" } };
-  for (const [label, over] of [["no materials flag", { materials: false }], ["instructor", { isInstructor: true }]] as const) {
+  for (const [label, over] of [["no materials flag", { materials: false }]] as const) {
     posted.length = 0;
     const app = await mountApp(config(over as Record<string, unknown>));
     eq(app.tabs().length, 0, `${label}: no tabs`);
@@ -262,7 +262,7 @@ t("D-002: the tabs sit right under the activity title, an h2 with the activity's
   await act(async () => { click(app.tab("자료")); });
   eq(app.all((e) => cls(e, "tw-activity-title")).length, 1, "the title stays when 자료 is chosen");
   await app.unmount();
-  for (const [label, over] of [["no materials flag", { materials: false }], ["instructor", { isInstructor: true }]] as const) {
+  for (const [label, over] of [["no materials flag", { materials: false }]] as const) {
     const other = await mountApp(config(over as Record<string, unknown>));
     eq(other.all((e) => cls(e, "tw-activity-title")).length, 0, `${label}: no title without the tabs (today's rail)`);
     await other.unmount();

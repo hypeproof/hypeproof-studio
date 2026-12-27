@@ -5,6 +5,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChatPanel } from "../webview-ui/src/ChatPanel";
 import { VerdictReasons, NOTE_LABEL, REASONS_LABEL, VERDICT_PRIVACY } from "../webview-ui/src/AnswerVerdict";
+import { endsWithQuestion } from "../src/answerVerdict";
 import type { ChatConfig, ChatMessage } from "../src/protocol";
 
 (globalThis as unknown as Record<string, unknown>).window = { acquireVsCodeApi: undefined };
@@ -94,7 +95,6 @@ t("no verdicts in a classroom seat, a lesson, instructor mode or without the han
   ok(count(render(classroom), RIGHT) === 0, "classroom");
   const lesson = { ...personal, profile: { ...(personal as unknown as { profile: object }).profile, lesson: { version: 1, content: { steps: [] } } } } as unknown as ChatConfig;
   ok(count(render(lesson), RIGHT) === 0, "lesson");
-  ok(count(renderToStaticMarkup(<ChatPanel {...PROPS} config={personal} messages={plain} instructor={true} />), RIGHT) === 0, "instructor");
   ok(count(render(personal, { onVerdict: undefined }), RIGHT) === 0, "no handler");
   ok(count(render(personal), RIGHT) > 0, "control: personal still shows them");
 });
@@ -103,5 +103,87 @@ t("no score-like copy anywhere in the verdict UI", () => {
   for (const word of ["점수", "등급", "평가 결과", "%"]) ok(!html.slice(html.indexOf("고양이 답")).includes(word), word);
 });
 
-if (fail) { console.error(`answer-verdict: ${fail} failed`); process.exit(1); }
+const DIFF = ">내 상황과 달라요</button>";
+const QUESTIONS = [
+  "요즘 어떤 일에 시간을 많이 쓰세요?", "요즘 어떤 일에 시간을 많이 쓰세요?  ", "하루 중 가장 바쁜 때는 언제인가요？", "어떤 도구를 쓰세요？ ",
+  "지금 가장 고민되는 일이 뭐예요?", "주로 누구와 일하세요?\n", "한 주에 몇 번 회의하세요?\t", "가장 반복되는 일은 무엇인가요？\n ",
+  "이 일이 왜 중요한가요?", "더 말해 줄 수 있어요?   ",
+];
+const STATEMENTS = [
+  "이렇게 하세요.", "정리했어요", "왜냐고요? 이렇게 하세요.", "파일을 만들었어요!", "다음 단계로 넘어가요. ",
+  "좋아요. 그럼 시작할게요.", "표를 만들어 두었어요.\n", "확인해 보세요…", "끝났습니다", "무엇이 궁금한가요? 아래에 적었어요.",
+];
+const only = (content: string, id = "q1") => render(personal, { messages: [u("u1", "시작"), a(id, content)] });
+// TC-1241
+t("test_tc_1241_question_ending_messages_have_no_verdict_buttons", () => {
+  ok(QUESTIONS.length === 10, "ten questions");
+  for (const q of QUESTIONS) { const html = only(q); ok(!html.includes(RIGHT) && !html.includes(FIX), `verdict under ${JSON.stringify(q)}`); }
+});
+// TC-1242
+t("test_tc_1242_a_question_carries_exactly_one_different_situation_button", () => {
+  for (const q of QUESTIONS) ok(count(only(q), DIFF) === 1, `button count ${count(only(q), DIFF)} for ${JSON.stringify(q)}`);
+  ok(count(only("요즘 어떤 일에 시간을 많이 쓰세요?"), DIFF) === 1, "exact question");
+});
+// TC-1243
+t("test_tc_1243_statement_ending_messages_carry_both_buttons_and_no_different_situation", () => {
+  ok(STATEMENTS.length === 10, "ten statements");
+  for (const s of STATEMENTS) { const html = only(s); ok(count(html, RIGHT) === 1 && count(html, FIX) === 1 && !html.includes(DIFF), `buttons for ${JSON.stringify(s)}`); }
+  const mid = only("왜냐고요? 이렇게 하세요.");
+  ok(mid.includes(RIGHT) && mid.includes(FIX) && !mid.includes("내 상황과 달라요"), "mid-question");
+});
+// TC-1245
+t("test_tc_1245_answers_keep_the_verdict_and_reasons; a stored fix under a question shows no reasons", () => {
+  const fix = only("정리했어요", "s1");
+  ok(fix.includes(RIGHT) && fix.includes(FIX), "buttons");
+  const stored = render(personal, { messages: [u("u1", "시작"), a("s1", "정리했어요")], verdicts: { s1: { verdict: "fix" } } });
+  ok(count(stored, `aria-label="${REASONS_LABEL}"`) === 1 && stored.includes(">틀렸어요</button>"), "reasons for an answer");
+  const old = render(personal, { messages: [u("u1", "시작"), a("q1", "뭐 하세요?")], verdicts: { q1: { verdict: "fix" } } });
+  ok(!old.includes(`aria-label="${REASONS_LABEL}"`) && !old.includes(FIX) && count(old, DIFF) === 1, "old fix on a question");
+});
+t("the last bubble of a split turn decides the button kind", () => {
+  const split = [u("u1", "시작"), a("b1", "무엇이 궁금하세요?"), tool("t1"), a("b1#2", "이렇게 했어요.")];
+  const html = render(personal, { messages: split });
+  ok(count(html, RIGHT) === 1 && !html.includes(DIFF), "statement last");
+  const split2 = [u("u1", "시작"), a("b1", "만들게요."), tool("t1"), a("b1#2", "어느 쪽이 좋으세요?")];
+  const html2 = render(personal, { messages: split2 });
+  ok(count(html2, RIGHT) === 0 && count(html2, DIFF) === 1, "question last");
+});
+
+// TC-1350
+t("test_tc_1350_ends_with_question_skips_emoji_markdown_quotes_and_brackets", () => {
+  for (const q of ["어떤 걸 원하세요? 🙂", "**어때요?**", "\"어때요?\"", "(어때요?)", "어때요? 🙂 ", "_어때요？_", "「어때요?」", "어때요? 👍🏽", "어때요? ❤️", "`어때요?`", "어때요?)”"])
+    ok(endsWithQuestion(q), `should be a question: ${JSON.stringify(q)}`);
+  for (const s of ["정리했어요 🙂", "왜냐고요? 이렇게 하세요.", "**정리했어요**", "(끝났어요)", "🙂", "", "  ", "**", "? 이렇게 해요 🙂"])
+    ok(!endsWithQuestion(s), `should not be a question: ${JSON.stringify(s)}`);
+});
+// TC-1351
+t("test_tc_1351_decorated_question_shows_only_the_different_situation_button", () => {
+  for (const q of ["어떤 걸 원하세요? 🙂", "**어때요?**"]) {
+    const html = only(q);
+    ok(count(html, DIFF) === 1 && !html.includes(RIGHT) && !html.includes(FIX), `buttons for ${JSON.stringify(q)}`);
+  }
+  const old = render(personal, { messages: [u("u1", "시작"), a("q1", "어떤 걸 원하세요? 🙂")], verdicts: { q1: { verdict: "fix" } } });
+  ok(!old.includes(`aria-label="${REASONS_LABEL}"`) && !old.includes(FIX) && count(old, DIFF) === 1, "old fix on a decorated question");
+  const split = render(personal, { messages: [u("u1", "시작"), a("b1", "만들게요."), tool("t1"), a("b1#2", "**어느 쪽이 좋으세요?** 🙂")] });
+  ok(count(split, RIGHT) === 0 && count(split, DIFF) === 1, "decorated question last bubble");
+});
+// TC-1352
+t("test_tc_1352_statement_ending_in_emoji_keeps_both_verdict_buttons", () => {
+  for (const s of ["정리했어요 🙂", "왜냐고요? 이렇게 하세요. 🙂"]) {
+    const html = only(s);
+    ok(count(html, RIGHT) === 1 && count(html, FIX) === 1 && !html.includes(DIFF), `buttons for ${JSON.stringify(s)}`);
+  }
+});
+// TC-1353
+t("test_tc_1353_stored_verdicts_draw_all_reasons_or_pressed_right", () => {
+  const msgs = [u("u1", "시작"), a("s1", "정리했어요")];
+  const fix = render(personal, { messages: msgs, verdicts: { s1: { verdict: "fix" } } });
+  ok(count(fix, `aria-label="${REASONS_LABEL}"`) === 1, "one reasons group");
+  for (const label of ["틀렸어요", "내가 원한 게 아니에요", "너무 어려워요", "기타"]) ok(count(fix, `>${label}</button>`) === 1, label);
+  const pressed = (h: string, name: string) => new RegExp(`aria-pressed="true"[^>]*><svg[^>]*data-icon="check"[^>]*aria-hidden="true">(?:(?!<\\/svg>)[\\s\\S])*<\\/svg>${name}<\\/button>`).test(h);
+  const right = render(personal, { messages: msgs, verdicts: { s1: { verdict: "right" } } });
+  ok(pressed(right, "맞아요") && !right.includes(`aria-label="${REASONS_LABEL}"`), "right pressed, no reasons");
+});
+
+if (fail) { console.error(`answer-verdict:${fail} failed`); process.exit(1); }
 console.log("answer-verdict render OK");

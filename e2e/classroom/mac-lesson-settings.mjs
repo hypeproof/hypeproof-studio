@@ -37,6 +37,7 @@ import * as ops from '../../extensions/hypeproof-chat/src/classroomOps.ts';
 import { INBOX_CAPABILITY, INBOX_PROMPT_CAPABILITY, LESSON_BINDING_CAPABILITY } from '../../extensions/hypeproof-chat/src/classroomInbox.ts';
 import { InboxSession, InboxStore, inboxDir } from '../../extensions/hypeproof-chat/src/classroomInboxStore.ts';
 import { proxyChat } from '../../extensions/hypeproof-chat/src/proxyClient.ts';
+import { signInChalk, withHeaderConnection } from '../../chalk/test/harness/connect.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), home = path.resolve(process.env.HPS_DEVHOST_DIR || path.join(repo, 'e2e/test-results/classroom-devhost-u3'));
 const MODE = process.env.HPS_U3_MODE === 'proxy' ? 'proxy' : 'full';
@@ -118,7 +119,7 @@ const server = createServer(async (req, res) => { try { const parts = []; for aw
   if (/^\/v1\/(messages|chat|profile|lesson-turns|classroom\/ops\/lesson-binding)/.test(url) && !(url === '/v1/classroom/ops/lesson-binding' && faults.switchLate)) note({ status: r.status, ...(switched !== undefined ? { switched } : {}) });
   res.writeHead(r.status, Object.fromEntries(r.headers)); if (r.body) for await (const chunk of r.body) res.write(chunk); res.end(); } catch { if (!res.headersSent) res.writeHead(500); res.end(); } });
 server.listen(servicePort, '127.0.0.1'); await once(server, 'listening'); const origin = 'http://127.0.0.1:' + server.address().port;
-const { default: chalk } = await import('../../chalk/src/index.ts');
+const chalk = withHeaderConnection((await import('../../chalk/src/index.ts')).default);
 const board = createServer(async (req, res) => { try { const parts = []; for await (const b of req) parts.push(b); const body = Buffer.concat(parts);
   const rr = await chalk.fetch(new Request('http://localhost' + req.url, { method: req.method, headers: req.headers, ...(body.length ? { body } : {}) }), { ...local.env, HPS_SERVICE_ORIGIN: 'https://service.test' }, {}); res.writeHead(rr.status, Object.fromEntries(rr.headers)); res.end(Buffer.from(await rr.arrayBuffer())); } catch (e) { res.writeHead(500); res.end(String(e)); } });
 board.listen(boardPort, '127.0.0.1'); await once(board, 'listening');
@@ -183,7 +184,7 @@ const bindings = () => db('SELECT binding_seq,source,version,first_dispatched_at
 const turns = () => db('SELECT substr(turn_id,1,8) AS turn,binding_seq,version,(SELECT COUNT(*) FROM classroom_lesson_requests q WHERE q.class_run_id=classroom_lesson_turns.class_run_id AND q.student_id=classroom_lesson_turns.student_id AND q.turn_id=classroom_lesson_turns.turn_id) AS requests,closed_at IS NOT NULL AS closed,close_outcome,first_dispatched_at IS NOT NULL AS dispatched,first_completed_at IS NOT NULL AS completed,last_failure_kind FROM classroom_lesson_turns WHERE student_id=? ORDER BY admitted_at', seats[0].student_id);
 const ask = async (chat, text, mark, ms = 120000) => { const n = providerCalls.length; await setDraft(chat, text); await pressEnter(chat); await wait(() => providerCalls.slice(n).some((c) => c.last_marks.includes(mark)), 'the provider was called for ' + mark, ms); };
 const answers = (chat) => chat.evaluate(`(document.body.textContent.match(/로컬 시험 응답/g)||[]).length`), answered = (chat, count) => wait(async () => (await answers(chat)) >= count, count + ' answers on screen', 120000);
-const idle = (chat) => wait(() => chat.evaluate("![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Stop')"), 'the turn ended on screen', 120000);
+const idle = (chat) => wait(() => chat.evaluate("![...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='멈추기')"), 'the turn ended on screen', 120000);
 const spool = () => walk(path.join(fakeHome, 'Library/Application Support/HypeProof-Studio/logs/sessions')).filter((f) => f.endsWith('events.jsonl')).flatMap((f) => readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean));
 
 const session = { mode: MODE, pid: process.pid, service: origin, instructor_url: 'http://127.0.0.1:' + boardPort + '/manage', cohort: local.cohort, profile: local.profile, student_prefix: prefix, instructor_token_file: teacherPath, learner_token_file: tokenPath, app: copy, real_seat: 'A1', synthetic_seat: 'A2', student: seats[0].student_id, user_data_dir: userDir, workspaces: [ws, ws2], ports: { service: servicePort, instructor: boardPort, app_debug: debugPort }, valid_until: endsAt, source_sha: head, extension_source_sha: manifest.extension.source_sha, extension_bundles: manifest.extension.bundles, shell: manifest.shell.version, agent_sdk: manifest.agent_sdk.version };
@@ -192,7 +193,7 @@ const cleanup = () => { clearInterval(timer); try { app?.kill(); } catch {} serv
 
 let browser = null;
 async function instructor() { browser = await chromium.launch({ headless: process.env.HPS_BOARD_HEADLESS === '1' }); const page = await browser.newPage({ viewport: { width: 1440, height: 1200 } });
-  await page.goto('http://127.0.0.1:' + boardPort + '/manage'); await page.locator('#token').fill(teacherToken); await page.locator('#cohort').fill(local.cohort); await page.locator('#prefix').fill(prefix); await page.locator('#connect button').first().click(); await page.locator('#status').filter({ hasText: '연결됨' }).waitFor(); await page.locator('#ops-check').click();
+  await page.goto('http://127.0.0.1:' + boardPort + '/manage'); await signInChalk(page, teacherToken); await page.locator('#cohort').fill(local.cohort); await page.locator('#prefix').fill(prefix); await page.locator('#connect button').first().click(); await page.locator('#status').filter({ hasText: '연결됨' }).waitFor(); await page.locator('#ops-check').click();
   const row = (id) => page.locator(`#ops-seats .ops-seat[data-seat="${id}"]`), T = (id) => page.locator('#' + id).innerText(); await row('A2').waitFor();
   const compose = async () => { if (!(await page.locator('#ops-dist').evaluate((d) => d.open))) await page.locator('#ops-dist-summary').click(); await page.locator('#ops-dist-title').waitFor(); };
   const kinds = () => page.locator('#ops-dist-kind option').evaluateAll((os) => os.filter((o) => !o.hidden && !o.disabled).map((o) => o.value));

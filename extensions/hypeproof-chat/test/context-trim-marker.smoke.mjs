@@ -130,7 +130,7 @@ const noteTexts = () => [CT.CONTEXT_TRIM_NOTE, CT.CONTEXT_COMPACT_NOTE];
   assert.ok(!/trimBoundaryId\(messages/.test(panel), "the panel never counts its own list");
   const app = fs.readFileSync(new URL("../webview-ui/src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /case "contextTrim": setTrimBoundaryId\(msg\.boundaryId\); break;/);
-  assert.equal((app.match(/trimBoundaryId=\{trimBoundaryId\}/g) ?? []).length, 2, "student and instructor panels both get it");
+  assert.equal((app.match(/trimBoundaryId=\{trimBoundaryId\}/g) ?? []).length, 1, "the chat panel gets it");
   ok("host and panel wiring");
 }
 

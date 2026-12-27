@@ -270,7 +270,12 @@ const PANELS: Row[] = [
     const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
     await act(async () => { (globalThis as unknown as { document: { dispatchEvent(e: unknown): boolean } }).document.dispatchEvent(ev("keydown", { key: "f", code: "KeyF", metaKey: mac, ctrlKey: !mac, altKey: false, shiftKey: false, isComposing: false })); });
   } },
-  { panel: "page-card", key: "PageCard.tsx:PageCard", mode: "personal", msgs: () => [{ type: "pageCardsState", cards: [{ turnId: "s1", anchorId: "a1", pages: [] }] }] },
+  // A nonempty artifact reaches the actual panel; empty results intentionally draw no block.
+  { panel: "page-card", key: "PageCard.tsx:PageCard", mode: "personal", msgs: () => [{ type: "pageCardsState", cards: [{ turnId: "s1", anchorId: "a1", pages: [{ path: "index.html", kind: "added" }] }] }] },
+  // REQ-0766: Studio's server question draws below the last message of the open conversation.
+  { panel: "server-card", key: "ConversationServerCard.tsx:ConversationServerCard", mode: "personal", msgs: () => [{ type: "serverCardState", view: { binding: "b1", busy: false, card: {
+    schema: "hps-card/1", key: "qe:question:one", kind: "qe:question", attempt: 1, urgency: "normal", expires_at: null, deliver_via: ["in_app"],
+    title: null, preface: null, prompt: "요즘 어떤 걸 만들고 싶어요?", segments: [], choices: [{ id: "c1", label: "게임" }], select: "tap", text: null, actions: [], skip: "나중에", note: null } } }] },
   { panel: "project-ideas", key: "ProjectIdeas.tsx:ProjectIdeas", mode: "personal", history: [
     { id: "a0", role: "assistant", content: "어떤 걸 만들어 보고 싶어요?", createdAt: 1 },
     { id: "u1", role: "user", content: "잘 모르겠어요", createdAt: 2 },
@@ -282,13 +287,16 @@ const PANELS: Row[] = [
   { panel: "turn-review", key: "TurnReviewBar.tsx:TurnReviewBar", mode: "personal", msgs: () => [{ type: "turnReviewState", view: { turnId: "s1" } }] },
   { panel: "missing-folder", key: "MissingFolderNotice.tsx:MissingFolderNotice", mode: "personal", blocking: true, readOnlyDraft: true, msgs: () => [{ type: "missingTaskFolder", notice: missingTaskFolderNotice("/gone") }] },
   { panel: "preview-recovery", key: "PreviewRecoveryNotice.tsx:PreviewRecoveryNotice", mode: "personal", msgs: () => [{ type: "previewRecovery", signals: { server: "stopped", status: null, path: "/", needsNetwork: false } }] },
+  { panel: "page-ask", key: "PageAskNotice.tsx:PageAskNotice", mode: "personal", msgs: () => [{ type: "pageAsk", ask: { id: "a1", line: "한 줄", action: "쓰기", sentence: "고쳐 주세요." } }] },
+  { panel: "page-file", key: "PageFileNotice.tsx:PageFileNotice", mode: "personal", msgs: () => [{ type: "pageFileState", saving: false, view: { id: "f1", kind: "failed", text: "한 줄", actions: [] } }] },
   { panel: "long-step", key: "ChatPanel.tsx:LongStepHintLine", mode: "personal", msgs: () => [
     { type: "userSent", text: "빌드해 줘", id: "u9" }, { type: "streamStart", streamId: "s1", messageId: "a9" },
     { type: "toolLog", streamId: "s1", id: "toolu_B", icon: "🔧", label: "Bash(npm run build)", state: "running", step: "명령을 실행하는 중…", since: Date.now() - 25_000 }] },
-  { panel: "trial-end", key: "TrialEndCard.tsx:TrialEndCard", mode: "personal", blocking: true, msgs: () => [
-    { type: "userSent", text: "더 해 줘", id: "u9" }, { type: "streamStart", streamId: "s1", messageId: "a9" },
-    { type: "streamError", streamId: "s1", error: "체험이 끝났어요", trialEndCard: { kind: "ended" } }] },
   { panel: "settings", key: "AccessControl.tsx:AccessControl", mode: "personal" },
+  // REQ-STUDIO-REPORT-LOGS: the report form sits beside ChatErrorBoundary (reachable from the crash card) in its own boundary.
+  { panel: "report", key: "ProblemReportDialog.tsx:ProblemReportDialog", mode: "personal", msgs: () => [{ type: "problemReportForm", form: {
+    id: "f1", reason: "crash", details: [{ label: "앱 버전", value: "0.1.70" }], contactPrompt: "연락처", contactPlaceholder: "", recentTurns: 0,
+    autoReport: false, logs: { available: true, checked: true, errorCount: 1 } } }] },
   { panel: "ai-can-do", key: "ChatPanel.tsx:AiCanDo", mode: "personal", config: { aiCapabilities: [] } },
   { panel: "lesson-capability-entry", key: "ChatPanel.tsx:AiCanDo", mode: "personal", config: { aiCapabilities: [], lessonCapabilityEntry: { id: "e1", seen: false } } },
   { panel: "capability-change", key: "ChatPanel.tsx:CapabilityChangeCard", mode: "personal", config: { capabilityChange: { id: "c1" } } },

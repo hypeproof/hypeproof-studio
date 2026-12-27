@@ -16,6 +16,7 @@ export const PANEL_COMPONENTS = {
   "ChatFindBar.tsx": ["ChatFindBar"],
   "CitationPreview.tsx": ["CitationPreview", "CitationRack"],
   "CompletionGate.tsx": ["CompletionGate"],
+  "ConversationServerCard.tsx": ["ConversationServerCard"],
   "DelegationRow.tsx": ["DelegationRow"],
   "DelegationGroup.tsx": ["DelegationGroup"],
   // Not a panel of its own: stubbed so the evidence row renders (mini-dom has no <select>).
@@ -33,6 +34,9 @@ export const PANEL_COMPONENTS = {
   "NativeObservationPanel.tsx": ["NativeObservationPanel"],
   "PageCard.tsx": ["PageCard"],
   "PreviewRecoveryNotice.tsx": ["PreviewRecoveryNotice"],
+  "PageAskNotice.tsx": ["PageAskNotice"],
+  "PageFileNotice.tsx": ["PageFileNotice"],
+  "ProblemReportDialog.tsx": ["ProblemReportDialog"],
   "ProjectIdeas.tsx": ["ProjectIdeas"],
   "PublishPanel.tsx": ["PublishPanel"],
   "ReviewPanel.tsx": ["ReviewPanel"],
@@ -40,7 +44,6 @@ export const PANEL_COMPONENTS = {
   "StudentGoal.tsx": ["StudentGoal"],
   "TaskActivity.tsx": ["TaskActivity"],
   "TrialCarryover.tsx": ["TrialCarryover"],
-  "TrialEndCard.tsx": ["TrialEndCard"],
   "TurnReviewBar.tsx": ["TurnReviewBar"],
   "VerifyPanel.tsx": ["VerifyPanel"],
 };

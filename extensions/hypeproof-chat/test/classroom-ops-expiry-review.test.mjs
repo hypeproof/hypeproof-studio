@@ -11,12 +11,16 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { freezeSnapshot, uploadSnapshot } from '../src/evidenceSnapshot.ts';
 
+// The host may still be writing its outbox/journal .tmp files when teardown starts (no disconnect, or a network that never
+// answers), so a plain rm can see ENOTEMPTY. Retry the removal instead of failing the after hook.
+const removeDir = (dir) => rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+
 // `opts.pendingGrant`: the grant the frozen copy was made under (default: this connection's).
 // `opts.endedMsAgo`: how long ago the class run ended.
 async function hostFixture(t, opts = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'hps-ops-expiry-review-'));
   const subscriptions = [], originalFetch = globalThis.fetch;
-  t.after(async () => { for (const s of subscriptions) s.dispose(); globalThis.fetch = originalFetch; await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { for (const s of subscriptions) s.dispose(); globalThis.fetch = originalFetch; await removeDir(dir); });
   const bundled = join(dir, 'host.cjs');
   await build({
     entryPoints: [fileURLToPath(new URL('../src/classroomOpsHost.ts', import.meta.url))],
@@ -113,6 +117,16 @@ test('F5 negative control: explicit disconnect does not resume a pending upload'
   await f.host.resume();
   assert.deepEqual(f.requests, []);
   assert.equal(JSON.parse(await readFile(f.stateFile, 'utf8')).receipt_id, undefined);
+});
+
+test('test_tc_0669_teardown_removes_the_folder_while_a_late_write_lands', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'hps-ops-expiry-review-'));
+  await mkdir(join(dir, 'outbox'), { recursive: true });
+  let stop = false, n = 0;
+  const writer = (async () => { while (!stop && n < 200) { await writeFile(join(dir, 'outbox', `late-${n++}.tmp`), 'x').catch(() => {}); await new Promise((r) => setTimeout(r, 1)); } })();
+  try { await removeDir(dir); } finally { stop = true; await writer; }
+  await rm(dir, { recursive: true, force: true });
+  await assert.rejects(readFile(join(dir, 'host.cjs')), { code: 'ENOENT' });
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));

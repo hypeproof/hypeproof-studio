@@ -136,5 +136,7 @@ export function completionProblems(content: unknown): Array<[number, string]> {
   return out;
 }
 
+// The bundler's keep-names pass inserts `__name(fn, "fn")` calls into the factory body; the wrapper binds that helper to
+// an identity function so the serialized source runs in the page without the bundle's runtime (same as instruction-diff.ts).
 export const COMPLETION_CHECKLIST_SCRIPT =
-  "const completionChecklistKit=(" + completionChecklistKit.toString() + ")();";
+  "const completionChecklistKit=((__name)=>(" + completionChecklistKit.toString() + ")())((f)=>f);";

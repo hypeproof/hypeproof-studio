@@ -1,0 +1,6 @@
+[package]
+name = "studio-browser-guard"
+edition = "2021"
+version = "0.1.0"
+rust-version = "1.89"
+publish = false

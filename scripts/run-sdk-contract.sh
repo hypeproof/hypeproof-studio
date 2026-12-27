@@ -65,18 +65,20 @@ cleanup() {
   note "closing canary session"
   local body="{}"
   [[ -n "$JTI" ]] && body="{\"jti\":\"$JTI\"}"
-  CLOSE_HTTP="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
+  if CLOSE_HTTP="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 \
     -X POST "$PROD/admin/cohorts/$COHORT/session/close" \
     -H "Authorization: $AUTH" -H 'content-type: application/json' \
-    -d "$body" 2>/dev/null)"
-  if [[ "$CLOSE_HTTP" == "200" ]]; then
+    -d "$body" 2>/dev/null)" &&
+    [[ "$CLOSE_HTTP" == "200" ]]; then
     ok "canary session closed + token revoked"
   else
     printf '\033[31m✗ canary session close failed (HTTP %s) — the live-session freeze will count it until the 1 h window expires\033[0m\n' "$CLOSE_HTTP" >&2
     exit 1
   fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 note "opening a 1h canary session ($COHORT / $PROFILE)"
 # force:true — a previous run that was hard-killed before its trap could leave a
@@ -89,7 +91,7 @@ OPEN="$(curl -sS --max-time 30 -X POST "$PROD/admin/cohorts/$COHORT/session/open
 
 TOKEN="$(printf '%s' "$OPEN" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("token",""))' 2>/dev/null)"
 JTI="$(printf '%s' "$OPEN" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("jti",""))' 2>/dev/null)"
-[[ -n "$TOKEN" && -n "$JTI" ]] || die "session/open did not return a token (response: ${OPEN:0:300})"
+[[ -n "$TOKEN" && -n "$JTI" ]] || die "session/open did not return a token and session identifier"
 ok "canary session open"
 
 # 세션 개시가 200 을 줘도 **게이트가 바로 그것을 읽지는 못한다.** KV 는 최종 일관성이고
@@ -101,15 +103,29 @@ ok "canary session open"
 # 느려진다. 대신 **게이트가 통과하는 것을 직접 확인**한다 — 토큰으로 `/v1/profile` 을
 # 폴링한다(verification.md 가 토큰을 의심할 때 쓰라고 적어둔 그 경로다).
 note "waiting for the session to become readable (KV is eventually consistent)"
-READY=""
-for attempt in $(seq 1 20); do
-  CODE="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "$PROD/v1/profile" \
-    -H "Authorization: Bearer $TOKEN" 2>/dev/null || echo 000)"
-  if [[ "$CODE" == "200" ]]; then READY="$attempt"; break; fi
-  sleep 1
-done
-[[ -n "$READY" ]] && ok "session readable after ${READY}s" || die \
-  "session did not become readable within 20s (last /v1/profile status: $CODE). The session was opened, so this is a convergence or gating problem, not the SDK request shape."
+# Charge requests and pauses to one monotonic deadline. Select once so a
+# failed native check can never open a second readiness window.
+wait_for_profile() {
+  local crate="$REPO_ROOT/scripts/studio-build-health" helper source
+  helper="$crate/target/release/studio-build-health"
+  unset HPS_CANARY_ISSUER HPS_ADMIN_PASSWORD TOKEN AUTH OPEN
+  if [[ -f "$helper" && -x "$helper" && ! -L "$helper" ]]; then
+    for source in "$crate"/{Cargo.toml,Cargo.lock,src/main.rs,src/readiness.rs}; do
+      if [[ ! -f "$source" || ! "$helper" -nt "$source" ]]; then
+        helper=""
+        break
+      fi
+    done
+    if [[ -n "$helper" ]]; then
+      "$helper" wait-profile "$PROD/v1/profile"
+      return $?
+    fi
+  fi
+  python3 -I -S "$crate/readiness.py" "$PROD/v1/profile"
+}
+READY="$(printf '%s' "$TOKEN" | wait_for_profile)" || die "canary readiness check failed"
+[[ "$READY" =~ ^[0-9]+[.][0-9]{3}$ ]] || die "invalid readiness result"
+ok "session readable after ${READY}s"
 
 note "R7 — SDK request shape vs the live gateway"
 cd "$REPO_ROOT/tests/rehearsal" || die "rehearsal tests not found"

@@ -16,9 +16,11 @@ import {
   sdkCliErrorLine,
   SDK_ERROR_GENERIC_FRIENDLY,
   SDK_REQUEST_TOO_LARGE_FRIENDLY,
+  SDK_CONNECTION_LOST_FRIENDLY,
 } from "../src/sdkCoachHelpers.ts";
 import { passSpentNotice, PASS_SPENT_FRIENDLY } from "../src/passPurchase.ts";
 import { bindingRefusalCode } from "../src/lessonBinding.ts";
+import { errorBannerPresentation } from "../webview-ui/src/errorBannerPresentation.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(fs.readFileSync(path.join(here, "fixtures/sdk-gateway-errors.json"), "utf8"));
@@ -155,6 +157,29 @@ const failedResult = { type: "result", subtype: "success", is_error: true, resul
   assert.equal(sdkErrorDisplayText(new Error("요청이 너무 큽니다 (Request too large) 라는 뜻이에요.")), "요청이 너무 큽니다 (Request too large) 라는 뜻이에요.");
 }
 
+{
+  // Recorded 2026-12-25: the CLI of SDK 0.3.299 after its last retry, with a closed port, a dropped connection and an unknown host.
+  // The turn had no HTTP status, and the learner read "contact the operator" although only the network was gone.
+  for (const line of ["API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)", "API Error: Connection dropped (ECONNRESET)", "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"]) {
+    for (const throwAfter of [`Claude Code returned an error result: ${line}`, null]) {
+      const r = await turn([{ type: "system", subtype: "init" }, { type: "system", subtype: "api_retry", error_status: null, error: "unknown" }, synthetic(line, "server_error"), failedResult], { throwAfter });
+      assert.equal(r.bubble, "", line); assert.equal(r.banner, SDK_CONNECTION_LOST_FRIENDLY, line);
+    }
+    assert.equal(sdkErrorDisplayText(new Error(`Claude Code returned an error result: ${line}`), "solo"), SDK_CONNECTION_LOST_FRIENDLY, "nobody to ask is named, so a solo seat reads the same");
+  }
+  assert.deepEqual([errorBannerPresentation(SDK_CONNECTION_LOST_FRIENDLY).title, errorBannerPresentation(SDK_CONNECTION_LOST_FRIENDLY).icon], ["연결이 끊겼어요", "🔌"], "the title says it too");
+  // A refusal of the Service keeps its own sentence, also when the network was gone just before it answered.
+  for (const [status, kind, sentence] of [[429, "rate_limit", "오늘 코치와 이야기할 수 있는 만큼을 다 썼어요."], [403, "authentication_failed", "수업 시간이 끝났습니다."], [400, "invalid_request", "이 요청은 받을 수 없어요. Connection refused"]]) {
+    const line = status === 429 ? `API Error: Request rejected (429) · ${sentence}` : `API Error: ${status} ${JSON.stringify({ error: { code: "refused", message: sentence } })}`;
+    const r = await turn([{ type: "system", subtype: "init" }, { type: "system", subtype: "api_retry", error_status: null, error: "unknown" }, synthetic(line, kind), failedResult], { throwAfter: `Claude Code returned an error result: ${line}` });
+    assert.equal(r.banner, sentence, `${status}: the Service's own sentence`); assert.equal(r.error.status, status);
+  }
+  // Only the coach tool's own line counts: another failure with the same words is not the learner's network.
+  assert.notEqual(sdkErrorDisplayText(new Error("Claude Code returned an error result: a local helper says Connection refused")), SDK_CONNECTION_LOST_FRIENDLY);
+  // A server that answered is not a lost connection, whatever words its answer carries.
+  assert.match(sdkErrorDisplayText(new Error("Claude Code returned an error result: API Error: 502 Unable to connect to API")), /AI 서비스 오류.*\(502\)/);
+}
+
 // ── Positive controls: normal turns render exactly as before. ──
 {
   const r = await turn([
@@ -192,7 +217,7 @@ const failedResult = { type: "result", subtype: "success", is_error: true, resul
 }
 {
   // The App's own Korean errors pass through untouched.
-  for (const m of ["요청 한도에 도달해 응답을 받지 못했습니다. 잠시 후 다시 시도하거나 강사에게 체험 한도를 확인해 주세요. (429)", "선택한 모델의 실행 환경을 사용할 수 없습니다."]) {
+  for (const m of ["요청 한도에 도달해 응답을 받지 못했습니다. 잠시 후 다시 시도하거나 강사에게 사용 한도를 확인해 주세요. (429)", "선택한 모델의 실행 환경을 사용할 수 없습니다."]) {
     assert.equal(sdkErrorDisplayText(new Error(m)), m);
   }
   assert.equal(sdkErrorDisplayText("not an error"), SDK_ERROR_GENERIC_FRIENDLY);

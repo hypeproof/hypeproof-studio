@@ -4,7 +4,7 @@ import { attachmentReadFailure } from "./attachmentFailure.ts";
 //
 // A cohort with `input.image_files` takes photos dropped or pasted into the chat as files,
 // not as images for the model to look at:
-//   1. drop / paste  → the original bytes are kept in a temporary staging folder
+//   1. drop / paste  → stage originals, then accept a smaller web copy from the webview
 //   2. send          → they move into `<workspace>/images/` under their own names, and the
 //                      message gets an `[첨부한 사진]` list of those paths
 //   3. removed or never sent → the staged file is deleted (on remove, on panel dispose,
@@ -68,11 +68,10 @@ export function freeAttachedImageName(name: string, taken: (candidate: string) =
   const dot = name.lastIndexOf(".");
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : "";
-  for (let n = 2; n < 1000; n++) {
+  for (let n = 2; ; n++) {
     const candidate = `${stem}-${n}${ext}`;
     if (!taken(candidate)) return candidate;
   }
-  return `${stem}-${Date.now()}${ext}`;
 }
 
 /** The lines appended to the message. The Service contract reads exactly this shape. */
@@ -100,6 +99,15 @@ export function attachedImageRefusal(args: { name: string; mime: string; bytes: 
   if (args.bytes > ATTACHED_IMAGE_MAX_BYTES) return "사진이 너무 커요(25MB까지). 휴대폰에서 보통 크기로 다시 보내 주세요.";
   if (args.bytes === 0) return "빈 파일이에요. 사진을 다시 끌어다 놓아 주세요.";
   return null;
+}
+
+/** The host adopts a web copy only when it saves bytes; fallback preserves the original name. */
+export function selectWebPhoto(name: string, original: Buffer, converted?: Buffer): { name: string; bytes: Buffer } {
+  const webp = converted && converted.length >= 20 && converted.toString("ascii", 0, 4) === "RIFF"
+    && converted.toString("ascii", 8, 12) === "WEBP";
+  return webp && converted.length < original.length
+    ? { name: safeAttachedImageName(name, "webp"), bytes: converted }
+    : { name, bytes: original };
 }
 
 function processAlive(pid: number): boolean {
@@ -177,6 +185,28 @@ export class ImageStaging {
     const file = path.join(this.root, id);
     fs.writeFileSync(file, bytes);
     this.staged.set(id, { file, name });
+  }
+
+  /** Conversion never touches a committed file, or resurrects a removed/replaced stage. */
+  async prepareWebPhoto(id: string, convert: (name: string, bytes: Buffer) => Promise<Buffer | undefined>): Promise<boolean> {
+    const staged = this.staged.get(id);
+    if (!staged || staged.saved) return false;
+    const original = fs.readFileSync(staged.file);
+    let converted: Buffer | undefined;
+    try { converted = await convert(staged.name, original); } catch { /* unavailable encoder: keep original */ }
+    if (this.staged.get(id) !== staged || staged.saved) return false;
+    const selected = selectWebPhoto(staged.name, original, converted);
+    if (selected.bytes !== original) {
+      const candidate = `${staged.file}.webp`;
+      try {
+        // A failed web-copy write must leave the staged original intact.
+        fs.writeFileSync(candidate, selected.bytes);
+        fs.renameSync(candidate, staged.file);
+        staged.name = selected.name;
+      } catch { /* keep the original bytes and name */ }
+      finally { try { fs.rmSync(candidate, { force: true }); } catch { /* disposed with staging */ } }
+    }
+    return true;
   }
 
   discard(id: string): void {

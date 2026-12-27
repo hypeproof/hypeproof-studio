@@ -9,9 +9,12 @@
 // and so does another feature's short-lived session; a tab closed mid-download says so.
 // Fails under FOCUS_REQUIRE_BROWSER=1 without a browser, prints NOT RUN otherwise.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { removeProfile } from './lib/headless-session.mjs';
+import { stopHeadless } from './lib/stop-headless.mjs';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findChromium } from './lib/headless-chromium.mjs';
@@ -49,6 +52,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'hp-dl-browser-')));
+const original = lstatSync(base, { bigint: true });
 const profile = join(base, 'profile'); mkdirSync(profile);
 const headless = /chrome-headless-shell$/.test(bin) ? [] : ['--headless=new'];
 const child = spawn(bin, [...headless, '--remote-debugging-port=0', '--no-sandbox', '--disable-gpu', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
@@ -73,6 +77,7 @@ const tab = () => ({ startCDPSession: () => rawSession() });
 const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
 
 try {
+  await once(child, 'spawn');
   let port = 0;
   for (let i = 0; i < 300 && !port; i++) { await new Promise((r) => setTimeout(r, 100)); try { port = Number(readFileSync(join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0]); } catch { /* not yet */ } }
   if (!port) throw new Error('headless Chromium did not start');
@@ -171,10 +176,11 @@ try {
 
   await nav.close();
   await watcher.dispose();
-  console.log('browser-downloads-browser.smoke: ok');
 } finally {
-  child.kill();
   server.close();
-  await new Promise((r) => setTimeout(r, 300));
-  rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await stopHeadless(child);
+  // Browser helpers can still write for a moment after the main process exited; rmSync's
+  // maxRetries only repeats the last rmdir, removeProfile walks the folder again.
+  await removeProfile(base, original);
 }
+console.log('browser-downloads-browser.smoke: ok');

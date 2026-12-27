@@ -44,7 +44,7 @@ test('recovery admission bounds count and UTF-8 bytes without deleting legacy di
   assert.deepEqual(new TaskWorkspaceStore(root,'capacity').getDraft().recovered,legacy.slice(1),'explicit removal changes only the selected item');
 });
 
-const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider'; export {runSdkCoach,SdkUnavailableError} from './src/sdkCoach'; export {BrowserControl} from './src/browserControl';", resolveDir: extension, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent', plugins: [{ name: 'scripted-provider-runtime', setup(b) {
+const bundle = await build({ stdin: { contents: "export {ChatPanelProvider} from './src/chatPanelProvider'; export {runSdkCoach,SdkUnavailableError} from './src/sdkCoach'; export {BrowserControl} from './src/browserControl'; export {extractRenderableHtml,extractRunnableHtml} from './src/renderableHtml'; export {PIECE_ASK} from './src/pageAsk';", resolveDir: extension, loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', external: ['vscode'], write: false, logLevel: 'silent', plugins: [{ name: 'scripted-provider-runtime', setup(b) {
   b.onResolve({ filter: /^\.\/sdkCoach$/ }, args => args.importer.endsWith('/chatPanelProvider.ts') ? { path: 'sdk', namespace: 'runtime' } : undefined);
   b.onResolve({ filter: /^\.\/proxyClient$/ }, args => args.importer.endsWith('/chatPanelProvider.ts') ? { path: 'proxy', namespace: 'runtime' } : undefined);
   b.onLoad({ filter: /.*/, namespace: 'runtime' }, args => ({ loader: 'ts', resolveDir: extension, contents: args.path === 'sdk'
@@ -65,7 +65,7 @@ function fixture(t, { runtimeMode = 'agent-sdk', resolvedProfile = copy(profile)
   });
   const { ChatPanelProvider, runSdkCoach, SdkUnavailableError, BrowserControl } = module.exports;
   const h = Object.create(ChatPanelProvider.prototype), state = new Map();
-  const context = { workspaceState: { get: (key, fallback) => state.get(key) ?? fallback, update: async (key, value) => state.set(key, value) }, secrets: { get: async () => 'synthetic-test-token' } };
+  const context = { workspaceState: { get: (key, fallback) => state.get(key) ?? fallback, update: async (key, value) => state.set(key, value) }, secrets: { get: async () => 'synthetic-test-token' }, globalState: { get: (key, fallback) => fallback, update: async () => {} } };
   Object.assign(h, { context, nativeHistoryScope: 'task-a', pendingSends: 0, activeStreams: new Map(), delegationControls: new Map(), turnTimelines: new Map(), turnRequests: new Map(),
     _instructorMode: { isInstructor: instructor, onTurnSuccess() {}, async revertModelOnTurnError() {} }, cachedProfile: resolvedProfile,
     getHistory: () => history, appendHistory: async items => { for (const item of items) { const i = history.findIndex(previous => previous.id === item.id); if (i < 0) history.push(copy(item)); else history[i] = copy(item); } },
@@ -78,9 +78,10 @@ function fixture(t, { runtimeMode = 'agent-sdk', resolvedProfile = copy(profile)
     buildBrowserMcpHost: () => ({}), saveAgentMdIfPresent: async () => {}, observationWrites: Promise.resolve(), sitePublisher: () => ({ available: () => false }),
     // Object.create skips class fields; the funnel reporter (studio-funnel-events) is one of them.
     funnel: { emit() {}, setTarget() {}, active: false },
+    turnWriteTrackers: new Map(),
     publishReadGate: new PublishReadGate(),
   });
-  return { h, posts, history, runtime, calls, runSdkCoach, SdkUnavailableError, BrowserControl, root, vscode };
+  return { h, posts, history, runtime, calls, runSdkCoach, SdkUnavailableError, BrowserControl, page: module.exports, root, vscode };
 }
 
 // Completion is the UI's permission to submit its queued follow-up. Hold each
@@ -151,7 +152,7 @@ function workspacePreview(f) {
   f.vscode.workspace.workspaceFolders = [{ uri: { fsPath: f.root } }];
   f.h.emitArtifactChanged = () => {};
   f.h.isLiveServerPreview = () => false;
-  f.h.preview = { show: async html => { shown.push(html); } };
+  f.h.preview = { show: async (html, base) => { shown.push({ html, base }); } };
   const reveal = f.h.revealBuilt.bind(f.h);
   f.h.revealBuilt = (...args) => { const running = reveal(...args); reveals.push(running); return running; };
   return { reveals, shown, written, index };
@@ -174,7 +175,7 @@ test('browser-only streamed HTML cannot overwrite a page or save instructions; e
     assert.equal(f.calls.sdk.length, 1);
     assert.equal(f.posts.some(event => event.type === 'streamError'), false);
     assert.equal(page.reveals.length, browserOnly ? 0 : 1, text);
-    assert.equal(page.shown.length, browserOnly ? 0 : 1, text);
+    assert.equal(page.shown.length, 0, `${text}: the page is saved but no preview opens until the learner asks`);
     assert.equal(page.written.length, browserOnly ? 0 : 1, text);
     assert.equal(fs.readFileSync(page.index, 'utf8'), browserOnly ? 'PRESERVE EXISTING WORK' : generatedHtml, text);
     assert.equal(agentSaves.length, browserOnly ? 0 : 1, 'browser-only turns cannot persist model-authored instructions');
@@ -182,17 +183,18 @@ test('browser-only streamed HTML cannot overwrite a page or save instructions; e
   }
 });
 
-test('browser-only successful HTML Write events cannot trigger delayed preview; explicit authoring still does', async t => {
+test('a successful HTML Write previews its own page without overwriting the home page, except on browser-only turns', async t => {
   for (const [text, browserOnly] of [[browserOnlyText, true], [authoredPageText, false]]) {
-    const f = fixture(t), page = workspacePreview(f), authored = path.join(f.root, 'page.html');
+    const f = fixture(t), page = workspacePreview(f), authored = path.join(f.root, 'reports', 'page.html');
     const delayedReveals = [], revealWritten = f.h.revealWrittenHtml.bind(f.h);
     f.h.revealWrittenHtml = (...args) => { const running = revealWritten(...args); delayedReveals.push(running); return running; };
-    fs.writeFileSync(authored, generatedHtml);
+    fs.mkdirSync(path.dirname(authored));
     t.after(() => clearTimeout(f.h.revealTimer));
     f.runtime.sdk = async args => {
       f.calls.sdk.push(args);
       // An observed success event must not itself authorize another preview/write.
       args.onActivity({ kind: 'tool_use', id: 'html-write', name: 'Write', input: { file_path: authored, content: generatedHtml } });
+      fs.writeFileSync(authored, generatedHtml);
       args.onActivity({ kind: 'tool_result', id: 'html-write', isError: false });
       return { kind: 'success' };
     };
@@ -202,11 +204,12 @@ test('browser-only successful HTML Write events cannot trigger delayed preview; 
     await Promise.all(page.reveals);
     assert.equal(f.calls.sdk.length, 1);
     assert.equal(f.posts.some(event => event.type === 'streamError'), false);
-    assert.equal(delayedReveals.length, browserOnly ? 0 : 1, text);
-    assert.equal(page.reveals.length, browserOnly ? 0 : 1, text);
-    assert.equal(page.shown.length, browserOnly ? 0 : 1, text);
-    assert.equal(page.written.length, browserOnly ? 0 : 1, text);
-    assert.equal(fs.readFileSync(page.index, 'utf8'), browserOnly ? 'PRESERVE EXISTING WORK' : generatedHtml, text);
+    assert.equal(delayedReveals.length, 0, `${text}: no delayed preview is scheduled after the write`);
+    assert.equal(page.reveals.length, 0, text);
+    assert.equal(page.shown.length, 0, `${text}: no preview opens without the learner pressing 미리보기`);
+    assert.deepEqual(page.written, [], 'the preview does not write a second file');
+    assert.equal(fs.readFileSync(authored, 'utf8'), generatedHtml, 'the written page is kept as it is');
+    assert.equal(fs.readFileSync(page.index, 'utf8'), 'PRESERVE EXISTING WORK');
     assert.equal(f.calls.network, 0);
   }
 });
@@ -218,6 +221,9 @@ test('browser-only proxy loop cannot reveal HTML, invent a destination, or retar
     // Exercise the real loop and its policy, with the native CDP action boundary scripted.
     f.BrowserControl.prototype.execute = async call => { executed.push(copy(call)); return { isError: false, content: [{ type: 'text', text: 'Fixture browser result' }] }; };
     f.h.liveServer.currentUrl = () => 'http://127.0.0.1:50123/';
+    // #3425 — the loopback probe is a scripted boundary too: nothing listens on the invented port.
+    const probed = [];
+    f.h.loopbackAnswers = async url => { probed.push(url); return false; };
     const retarget = f.h.retargetLoopbackNavigation.bind(f.h);
     f.h.retargetLoopbackNavigation = call => { retargeted.push(copy(call)); return retarget(call); };
     f.runtime.proxy = async args => {
@@ -238,6 +244,7 @@ test('browser-only proxy loop cannot reveal HTML, invent a destination, or retar
     if (browserOnly) assert.equal(executed[0].input.url, 'about:blank');
     else assert.equal(executed.find(call => call.id === 'invented').input.url, 'http://127.0.0.1:50123/');
     assert.equal(retargeted.length, browserOnly ? 0 : 3);
+    assert.deepEqual(probed, browserOnly ? [] : ['http://localhost:3000/'], 'only the invented loopback port is probed');
     assert.equal(page.reveals.length, browserOnly ? 0 : 1);
     assert.equal(page.shown.length, browserOnly ? 0 : 1);
     assert.equal(fs.readFileSync(page.index, 'utf8'), browserOnly ? 'PRESERVE EXISTING WORK' : generatedHtml);
@@ -782,5 +789,276 @@ test('shell rows: summary seat collapses the row and every seat settles it from 
     assert.equal(row.at(-1).state, isError ? 'error' : 'done', `${mode}: the row settles (never left at 처리 중)`);
     if (!isError) assert.ok(row.at(-1).shell, `${mode}: a finished shell row keeps its purpose and command`);
     assert.equal(f.calls.network, 0);
+  }
+});
+
+// UX W8 — an example code block inside an explanation is not the learner's page. The turn goes
+// through the real handleMessage → streaming tryReveal → extractRenderableHtml → revealBuilt → save.
+const fiveLineFragment = '```html\n<div>\n  <h1>제목</h1>\n  <p>예시 문장</p>\n  <button>누르기</button>\n</div>\n```';
+const jsExample = '```javascript\nconsole.log("예시");\n```';
+async function replyTurn(t, chunks, text = authoredPageText, prepare = () => {}) {
+  const f = fixture(t), page = workspacePreview(f);
+  fs.rmSync(page.index); // a fresh folder: "no file" means index.html does not exist afterwards
+  prepare(f);
+  f.runtime.sdk = async args => { f.calls.sdk.push(args); for (const chunk of chunks) args.onDelta(chunk); return { kind: 'success' }; };
+  await f.h.handleMessage({ type: 'sendMessage', text, history: [], toolMode: 'auto', userMessageId: 'reply-turn' });
+  await Promise.all(page.reveals);
+  assert.equal(f.calls.sdk.length, 1);
+  assert.equal(f.posts.some(event => event.type === 'streamError'), false);
+  assert.equal(f.calls.network, 0);
+  return { f, page };
+}
+const noPage = ({ f, page }, why) => {
+  assert.equal(page.reveals.length, 0, `${why}: nothing revealed`);
+  assert.equal(page.shown.length, 0, `${why}: no preview tab`);
+  assert.deepEqual(page.written, [], `${why}: no file written`);
+  assert.equal(fs.existsSync(page.index), false, `${why}: no index.html`);
+  assert.equal(f.posts.some(event => event.type === 'pageCardsState' && event.cards.length > 0), false, `${why}: no page card`);
+};
+
+// TC-0545
+test('test_tc_0545_fragment_reply_without_tool_call_saves_no_page', async t => {
+  // The card path runs (storage folder set), so "no page card" is the turn's own result.
+  const r = await replyTurn(t, ['이렇게 쓰면 돼요.\n\n' + fiveLineFragment + '\n\n태그 하나씩 보면 됩니다.'], authoredPageText, f => {
+    f.h.context.globalStorageUri = { fsPath: temporary(t) };
+  });
+  noPage(r, 'fragment');
+});
+
+// TC-0546
+test('test_tc_0546_full_document_in_page_building_activity_is_saved_and_previewed', async t => {
+  // A storage folder outside the work folder lets the real turn restore point run, so the turn-end
+  // folder diff builds the page card. Only the card's thumbnail capture (a live server) is recorded instead.
+  const enriched = [];
+  const r = await replyTurn(t, ['만들었어요.\n\n' + htmlFence], authoredPageText, f => {
+    f.h.context.globalStorageUri = { fsPath: temporary(t) };
+    f.h.enrichPageCard = async (...args) => { enriched.push(args); };
+  });
+  assert.equal(r.page.reveals.length, 1);
+  assert.equal(r.page.shown.length, 0, 'the page is saved; the preview waits for the learner');
+  assert.equal(fs.readFileSync(r.page.index, 'utf8'), generatedHtml);
+  const cards = r.f.posts.filter(event => event.type === 'pageCardsState').at(-1)?.cards;
+  assert.ok(cards, 'a page card is posted');
+  assert.equal(cards.length, 1, 'one page card for the turn');
+  assert.deepEqual(cards[0].pages.map(p => ({ path: p.path, kind: p.kind })), [{ path: 'index.html', kind: 'added' }], 'the card names the saved index.html');
+  assert.equal(enriched.length, 1, 'the card is enriched once');
+  assert.equal(enriched[0][2], cards[0].turnId);
+});
+
+// TC-0547
+test('test_tc_0547_write_tool_html_is_saved_and_previewed', async t => {
+  const f = fixture(t), page = workspacePreview(f), authored = path.join(f.root, 'reports', 'page.html');
+  const delayed = [], revealWritten = f.h.revealWrittenHtml.bind(f.h);
+  f.h.revealWrittenHtml = (...args) => { const running = revealWritten(...args); delayed.push(running); return running; };
+  fs.mkdirSync(path.dirname(authored));
+  t.after(() => clearTimeout(f.h.revealTimer));
+  f.runtime.sdk = async args => {
+    f.calls.sdk.push(args);
+    args.onActivity({ kind: 'tool_use', id: 'w', name: 'Write', input: { file_path: authored, content: generatedHtml } });
+    fs.writeFileSync(authored, generatedHtml);
+    args.onActivity({ kind: 'tool_result', id: 'w', isError: false });
+    return { kind: 'success' };
+  };
+  await f.h.handleMessage({ type: 'sendMessage', text: authoredPageText, history: [], toolMode: 'auto', userMessageId: 'write-tc' });
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  await Promise.all(delayed); await Promise.all(page.reveals);
+  assert.equal(page.shown.length, 0, 'the written page opens no preview on its own');
+  assert.equal(fs.readFileSync(authored, 'utf8'), generatedHtml);
+});
+
+// TC-0548
+test('test_tc_0548_javascript_block_then_html_fragment_saves_no_page', async t => {
+  // The js block completes in the stream before the fragment arrives.
+  const r = await replyTurn(t, ['먼저 코드예요.\n\n' + jsExample + '\n\n', '그리고 화면 조각이에요.\n\n' + fiveLineFragment + '\n']);
+  noPage(r, 'js then fragment');
+});
+
+test('a lone javascript block, once the reply is finished, is still saved as the page (no html fragment beside it)', async t => {
+  const r = await replyTurn(t, ['게임 코드예요.\n\n', '```js\nconst title = "합성-예시";\ndocument.body.textContent = title;\n```']);
+  assert.equal(r.page.reveals.length, 1);
+  assert.equal(r.page.shown.length, 0);
+  assert.match(fs.readFileSync(r.page.index, 'utf8'), /합성-예시/);
+});
+
+// REQ-STUDIO-PIECE-KEEPS-PAGE — "add a sound" was answered with a js block, and Studio saved that block, wrapped into an
+// otherwise empty page, over the finished index.html.
+const finishedPage = '<!doctype html><html><head><meta charset="utf-8"><title>고양이 게임</title></head><body><h1>고양이 게임</h1><button>시작</button></body></html>';
+const soundPiece = '소리를 넣으려면 이 코드를 더해요.\n\n```js\nconst sound = new Audio("meow.mp3");\nsound.play();\n```\n';
+const buttonPiece = '```html\n<button>Play</button>\n```';
+const asks = f => f.posts.filter(event => event.type === 'pageAsk').map(event => event.ask && event.ask.sentence);
+async function pieceTurn(t, chunks, prepare = () => {}, act = () => {}) {
+  const f = fixture(t), page = workspacePreview(f);
+  fs.writeFileSync(page.index, finishedPage);
+  prepare(f, page);
+  f.runtime.sdk = async args => { f.calls.sdk.push(args); await act(args, f); for (const chunk of chunks) args.onDelta(chunk); return { kind: 'success' }; };
+  await f.h.handleMessage({ type: 'sendMessage', text: '소리도 넣어줘', history: [], toolMode: 'auto', userMessageId: 'piece' });
+  await Promise.all(page.reveals);
+  assert.equal(f.calls.sdk.length, 1, 'one message, one model run');
+  return { f, page };
+}
+async function run(f, page, html) { await f.h.handleMessage({ type: 'runCode', html }); await Promise.all(page.reveals); }
+const kept = ({ f, page }, why) => {
+  assert.deepEqual([fs.readFileSync(page.index, 'utf8'), page.written, page.shown.length], [finishedPage, [], 0], `${why}: page and preview stay`);
+  assert.deepEqual(asks(f), [f.page.PIECE_ASK.sentence], `${why}: one line with the ready sentence`);
+};
+
+test('a lone js piece keeps the finished page and offers one ready sentence', async t => {
+  const r = await pieceTurn(t, [soundPiece]);
+  kept(r, 'answer');
+  assert.equal(r.f.posts.filter(event => event.type === 'streamEnd').length, 1);
+  await r.f.h.handleMessage({ type: 'sendMessage', text: '방금 코드를 지금 페이지에 넣어서 페이지 전체를 고쳐 줘', history: [], toolMode: 'auto', userMessageId: 'next' });
+  assert.equal(asks(r.f)[1], null, 'the next message takes the line away');
+});
+
+test('the run button refuses a js piece and an html fragment when a page exists; without a page both still run', async t => {
+  for (const text of [soundPiece, buttonPiece]) {
+    const f = fixture(t), page = workspacePreview(f), html = f.page.extractRunnableHtml(text);
+    fs.writeFileSync(page.index, finishedPage);
+    await run(f, page, html);
+    kept({ f, page }, text);
+    fs.rmSync(page.index);
+    await run(f, page, html);
+    assert.equal(fs.readFileSync(page.index, 'utf8'), html, 'no page yet: saved as the page');
+    await run(f, page, html);
+    assert.equal(page.shown.length, 2, 'the same code again is that page');
+  }
+});
+
+test('a page inside a script block is not a page, finished or still being written', async t => {
+  const start = 'const template = `<!doctype html><html><body>Example</body></html>`;\n', block = '```js\n' + start + 'show(template);\n```';
+  kept(await pieceTurn(t, ['이 코드예요.\n\n```js\n', start, 'show(template);\n', '```\n']), 'streamed');
+  const { extractRenderableHtml: read, extractRunnableHtml: runnable } = fixture(t).page;
+  for (const lang of ['js', 'javascript', 'ts', 'jsx']) {
+    assert.equal(read('```' + lang + '\n' + start, { wrapJs: false }), null, `${lang}: open`);
+    assert.equal(read('```' + lang + '\n' + start + '```', { wrapJs: false }), null, `${lang}: closed`);
+  }
+  assert.match(read(block), /^<!doctype html>\n<html><head><meta charset="utf-8"><style>[\s\S]*show\(template\)/, 'the whole script, not the text in it');
+  assert.equal(read(block + '\n\n' + htmlFence), generatedHtml, 'a real page after it counts');
+  assert.equal(read(block + '\n\n' + generatedHtml), generatedHtml, 'also without a fence');
+  assert.equal(read('```html\n<script>const t = "<html><body></body></html>";</script>\n```'), null, 'markup inside a script does not make a fragment a page');
+  assert.equal(runnable(buttonPiece), '<button>Play</button>');
+});
+
+test('only a missing or empty index.html means there is no page; an unreadable one is kept', async t => {
+  const unreadable = await pieceTurn(t, [soundPiece], (_, page) => { fs.rmSync(page.index); fs.mkdirSync(page.index); });
+  assert.deepEqual([unreadable.page.written, asks(unreadable.f)], [[], [unreadable.f.page.PIECE_ASK.sentence]]);
+  const empty = await pieceTurn(t, [soundPiece], (_, page) => fs.writeFileSync(page.index, ' \n'));
+  assert.match(fs.readFileSync(empty.page.index, 'utf8'), /new Audio/);
+  assert.deepEqual(asks(empty.f), []);
+});
+
+test('a piece makes no index.html beside another page; a whole page still does', async t => {
+  for (const other of ['game.html', 'site/start.htm']) {
+    const place = (f, page) => { fs.rmSync(page.index); fs.mkdirSync(path.join(f.root, 'site')); fs.writeFileSync(path.join(f.root, other), finishedPage); };
+    const r = await pieceTurn(t, [soundPiece], place);
+    assert.deepEqual([fs.existsSync(r.page.index), asks(r.f)], [false, [r.f.page.PIECE_ASK.sentence]], other);
+    const whole = await pieceTurn(t, [htmlFence], place);
+    assert.equal(fs.readFileSync(whole.page.index, 'utf8'), generatedHtml);
+  }
+});
+
+test('code beside a file the coach changed itself is an explanation: the page stays and nothing is offered', async t => {
+  const changed = finishedPage.replace('시작', '소리와 시작');
+  const r = await pieceTurn(t, [soundPiece], () => {}, (args, f) => {
+    args.onActivity({ kind: 'tool_use', id: 'w', name: 'Edit', input: { file_path: path.join(f.root, 'index.html') }, detail: 'index.html' });
+    fs.writeFileSync(path.join(f.root, 'index.html'), changed);
+    args.onActivity({ kind: 'tool_result', id: 'w', isError: false });
+  });
+  assert.deepEqual([fs.readFileSync(r.page.index, 'utf8'), asks(r.f)], [changed, []]);
+});
+
+test('"보여줘" after a piece shows the page on disk, not the piece and not an older page of the conversation', async t => {
+  const f = fixture(t), page = workspacePreview(f);
+  fs.writeFileSync(page.index, finishedPage);
+  f.h.getHistory = () => [{ id: 'a0', role: 'assistant', content: htmlFence, createdAt: 0 }, { id: 'u', role: 'user', content: '소리 넣어줘', createdAt: 1 }, { id: 'a', role: 'assistant', content: soundPiece, createdAt: 2 }];
+  await f.h.handleMessage({ type: 'sendMessage', text: '보여줘', history: [], toolMode: 'auto', userMessageId: 'show' });
+  await Promise.all(page.reveals);
+  assert.equal(fs.readFileSync(page.index, 'utf8'), finishedPage);
+  assert.deepEqual(page.shown.map(item => item.html), [finishedPage]);
+});
+
+// TC-0549
+test('test_tc_0549_html_fragment_then_javascript_block_saves_no_page_and_full_document_wins', async t => {
+  noPage(await replyTurn(t, [fiveLineFragment + '\n\n', '그리고 코드예요.\n\n' + jsExample + '\n']), 'fragment then js');
+  const mixed = await replyTurn(t, [fiveLineFragment + '\n\n' + jsExample + '\n\n', '완성본이에요.\n\n' + htmlFence + '\n']);
+  assert.equal(mixed.page.reveals.length, 1);
+  assert.equal(mixed.page.shown.length, 0, 'the full document is saved without opening a preview');
+  assert.equal(fs.readFileSync(mixed.page.index, 'utf8'), generatedHtml, 'only the full document is saved');
+});
+
+// TC-0550
+test('test_tc_0550_fragment_reply_leaves_preview_closed_and_sends_no_layout_message', async t => {
+  const r = await replyTurn(t, [fiveLineFragment]);
+  assert.equal(r.page.shown.length, 0, 'preview stays closed');
+  assert.deepEqual(r.f.posts.filter(event => /preview|layout|split|column/i.test(event.type)).map(event => event.type), []);
+});
+
+// A write-tool turn that saves reports/page.html through the real send path; the card needs the storage folder.
+async function writeTurn(t, prepare = () => {}) {
+  const f = fixture(t), page = workspacePreview(f), authored = path.join(f.root, 'reports', 'page.html');
+  f.h.context.globalStorageUri = { fsPath: temporary(t) };
+  f.h.enrichPageCard = async () => {};
+  const delayed = [], revealWritten = f.h.revealWrittenHtml.bind(f.h);
+  f.h.revealWrittenHtml = (...args) => { const running = revealWritten(...args); delayed.push(running); return running; };
+  fs.mkdirSync(path.dirname(authored));
+  t.after(() => clearTimeout(f.h.revealTimer));
+  prepare(f);
+  f.runtime.sdk = async args => {
+    f.calls.sdk.push(args);
+    args.onActivity({ kind: 'tool_use', id: 'w', name: 'Write', input: { file_path: authored, content: generatedHtml } });
+    fs.writeFileSync(authored, generatedHtml);
+    args.onActivity({ kind: 'tool_result', id: 'w', isError: false });
+    return { kind: 'success' };
+  };
+  await f.h.handleMessage({ type: 'sendMessage', text: authoredPageText, history: [], toolMode: 'auto', userMessageId: 'write-on-request' });
+  return { f, page, authored, delayed };
+}
+
+// TC-0686
+test('test_tc_0686_write_turn_html_opens_no_preview_until_asked_previewOpensOnlyOnRequest', async t => {
+  // Every recorder is in place before the turn runs, so a reveal during the turn is caught too.
+  const reveals = [], opened = [];
+  const { f, page, authored, delayed } = await writeTurn(t, f => {
+    f.h.preview.reveal = async (...args) => { reveals.push(args); };
+    f.h.openInLiveServer = async (...args) => { opened.push(args); return false; };
+  });
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  await Promise.all(delayed); await Promise.all(page.reveals);
+  assert.equal(page.shown.length, 0, 'preview display count stays 0');
+  assert.deepEqual(reveals, [], 'no reveal either, during or after the turn');
+  assert.equal(page.reveals.length, 0, 'the page is never sent to the preview');
+  assert.equal(delayed.length, 0, 'no delayed preview fires');
+  assert.deepEqual(opened, [], 'no live-server tab either');
+  assert.equal(fs.readFileSync(authored, 'utf8'), generatedHtml, 'the file is untouched');
+  assert.equal(f.posts.some(event => event.type === 'streamError'), false);
+});
+
+// TC-0687
+test('test_tc_0687_complete_html_answer_is_saved_but_preview_count_stays_zero', async t => {
+  const r = await replyTurn(t, ['만들었어요.\n\n' + htmlFence + '\n']);
+  assert.equal(fs.readFileSync(r.page.index, 'utf8'), generatedHtml, 'index.html is saved');
+  assert.equal(r.page.shown.length, 0, 'no preview before the learner asks');
+});
+
+// TC-0688
+test('test_tc_0688_write_only_turn_card_opens_preview_once_with_written_html_on_request', async t => {
+  const { f, page } = await writeTurn(t, f => { f.h.preview.watchForReload = () => {}; });
+  const cards = f.posts.filter(event => event.type === 'pageCardsState').at(-1)?.cards;
+  assert.equal(cards?.length, 1, 'one page card is published for the write-only turn');
+  assert.deepEqual(cards[0].pages.map(p => p.path), ['reports/page.html']);
+  assert.equal(page.shown.length, 0, 'nothing opened before the press');
+  await f.h.handleMessage({ type: 'pageCardOpen', turnId: cards[0].turnId, path: 'reports/page.html' });
+  assert.equal(page.shown.length, 1, 'the press opens the preview exactly once');
+  assert.equal(page.shown[0].html, generatedHtml);
+  assert.equal(fs.realpathSync(page.shown[0].base.fsPath), fs.realpathSync(path.join(f.root, 'reports')));
+});
+
+// TC-0689
+test('test_tc_0689_fragment_reply_and_write_turn_post_no_preview_layout_split_or_column_message', async t => {
+  const fragment = await replyTurn(t, [fiveLineFragment]);
+  const { f } = await writeTurn(t);
+  await new Promise(resolve => setTimeout(resolve, 1050));
+  for (const posts of [fragment.f.posts, f.posts]) {
+    assert.deepEqual(posts.filter(event => /preview|layout|split|column/i.test(event.type)).map(event => event.type), []);
   }
 });

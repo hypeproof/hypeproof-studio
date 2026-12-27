@@ -1,7 +1,7 @@
 // CGP-SHELL-R-020 / DES-SHELL-19 — example project ideas on the real App in headless Chromium:
 // never on the first screen; after a no-idea answer to a goal question up to six ideas with
 // "이걸로 시작" and "내가 정할래요"; a pick fills the composer for editing and never sends; hidden
-// during a turn, in a lesson, in the instructor console and once the learner moves on; dismissal
+// during a turn, in a lesson and once the learner moves on; dismissal
 // survives a reload. Computed geometry: 44px targets, >=14px text, one column at 320px and two at
 // >=640px, cards at most two lines, "내가 정할래요" visible without scrolling, focus ring, forced colours.
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const configFor=(seat,greeting='',followUp=[])=>({hasToken:true,coach:{name:'코
 const msg=(id,role,content)=>({id,role,content,createdAt:1});
 const Q=msg('a0','assistant','안녕하세요! 오늘은 무엇을 만들어 보고 싶어요?'),A=msg('u1','user','잘 모르겠어요'),R=msg('a1','assistant','괜찮아요. 같이 찾아봐요.');
 const send=async(m)=>{await browser.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(m)}}))`);await new Promise(r=>setTimeout(r,120));};
-const open=async(theme,width,{seat='personal',history=[Q,A,R],state=null,greeting='',config,forcedColors=false,height=900}={})=>{await browser.send('Page.navigate',{url:'about:blank'});await browser.load(page(theme,state),{width,height,dark:theme.kind==='dark',forcedColors});await send({type:'config',config:config??configFor(seat,greeting)});if(history.length)await send({type:'history',messages:history});};
+const open=async(theme,width,{seat='personal',history=[Q,A,R],state=null,greeting='',config,forcedColors=false,height=900}={})=>{await browser.send('Page.navigate',{url:'about:blank'});await browser.load(page(theme,state),{width,height,dark:theme.kind==='dark',forcedColors,appReady:true});await send({type:'config',config:config??configFor(seat,greeting)});if(history.length)await send({type:'history',messages:history});};
 const ideas=()=>browser.evaluate(`[...document.querySelectorAll('[data-project-ideas] .hps-project-idea')].map(b=>({id:b.dataset.idea,text:b.textContent,pressed:b.getAttribute('aria-pressed')}))`);
 const has=()=>browser.evaluate(`!!document.querySelector('[data-project-ideas]')`);
 const value=()=>browser.evaluate(`document.querySelector('.hps-input textarea').value`);
@@ -99,14 +99,11 @@ try{
  // A later no-idea answer is a new offer.
  await open(theme0,800,{state,history:[Q,A,R,msg('a2','assistant','그럼 무엇을 만들고 싶어요?'),msg('u3','user','몰라요'),msg('a3','assistant','좋아요')]});
  assert.equal((await ideas()).length,6,'a new answer gets its own offer');
- // Not offered: the learner moved on, a named goal, a non-goal question, a lesson, the instructor console.
+ // Not offered: the learner moved on, a named goal, a non-goal question, a lesson.
  await open(theme0,800,{history:[Q,A,R,msg('u2','user','퀴즈로 할게요')]});assert.equal(await has(),false,'moved on');
  await open(theme0,800,{history:[Q,msg('u1','user','퀴즈 만들래요'),R]});assert.equal(await has(),false,'named goal');
  await open(theme0,800,{history:[msg('a0','assistant','파일을 저장했어요. 다른 질문 있어요?'),A,R]});assert.equal(await has(),false,'not a goal question');
  await open(theme0,800,{seat:'classroom'});assert.equal(await has(),false,'lesson seat: none');
- await open(theme0,800,{config:{...configFor('personal'),isInstructor:true}});
- assert.ok(await browser.evaluate(`!!document.querySelector('.hps-instructor-band')`),'instructor console rendered');
- assert.equal(await has(),false,'instructor console: none');
  // A seat that cannot type keeps the list but its picks are inert.
  const unverified=configFor('personal');unverified.activity={...unverified.activity,verified:false};
  await open(theme0,800,{config:unverified});

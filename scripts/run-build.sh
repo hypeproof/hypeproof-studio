@@ -20,6 +20,10 @@ fi
 
 cd "$REPO_ROOT"
 
+# Reserve before any staging, including when launched directly by CI.
+source "$REPO_ROOT/scripts/reserve-build.sh" || exit 2
+reserve_studio_checkout direct || exit $?
+
 # Source nvm and pin to Node 22. In CI, actions/setup-node may have already
 # provided the exact runtime without nvm.
 export NVM_DIR="$HOME/.nvm"

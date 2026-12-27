@@ -12,7 +12,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { MaterialsChips, MaterialsPanel } from "../webview-ui/src/MaterialsPanel";
 import { ChatPanel } from "../webview-ui/src/ChatPanel";
-import { MATERIALS_COPY, type MaterialsView } from "../src/activityMaterialsView";
+import { CONTEXT_EXCLUSION_COPY, MATERIALS_COPY, type MaterialsView } from "../src/activityMaterialsView";
 import type { ChatConfig } from "../src/protocol";
 
 const posted = (globalThis as unknown as { __posted: Record<string, unknown>[] }).__posted;
@@ -219,6 +219,27 @@ t("#2641: a file over the cap is never read; the host gets only its name and siz
   await act(async () => { root.unmount(); });
 });
 
+t("AE-02 (#555): a sent text file offers 이후 대화에서 빼기 with its note; once out it reads 대화에서 뺌, offers 다시 넣기 and cannot be selected", async () => {
+  const root = await mountPanel();
+  const sent = item({ id: "ai:자료/내 메모.md", title: "내 메모.md", detail: "자료/내 메모.md", origin: "ai", originLabel: "AI", excludable: true });
+  const out = item({ id: "me:cccccccccccc", title: "계획.md", detail: "자료/계획.md", excludable: true, excluded: true });
+  await hostSays({ type: "materialsState", view: { ...VIEW, items: [VIEW.items[0], VIEW.items[2], sent, out] } });
+  const excludeBtns = all((e) => e.localName === "button" && e.getAttribute("data-material-exclude") === "exclude");
+  eq(excludeBtns.map((b) => b.textContent), [CONTEXT_EXCLUSION_COPY.exclude], "only the sent text file offers it; the note and the address do not");
+  const hintId = excludeBtns[0].getAttribute("aria-describedby") ?? "";
+  ok(hintId && !/\s/.test(hintId), "the description id has no whitespace, although the material id holds a space");
+  const hint = all((e) => e.getAttribute("id") === hintId);
+  eq(hint.map((e) => e.textContent), [CONTEXT_EXCLUSION_COPY.excludeHint], "it points at the note said before the press");
+  await act(async () => { excludeBtns[0].dispatchEvent(ev("click")); });
+  const asked = last("materialExclude") as Record<string, unknown> | undefined;
+  eq([asked?.id, asked?.excluded, asked?.scope], ["ai:자료/내 메모.md", true, VIEW.scope], "the host is asked; it decides");
+  await hostSays({ type: "materialsState", view: { ...VIEW, items: [VIEW.items[0], VIEW.items[2], sent, out] }, requestId: asked?.requestId });
+  const row = all((e) => e.localName === "li").find((li) => li.textContent.includes("계획.md"))!;
+  ok(row.textContent.includes(`${CONTEXT_EXCLUSION_COPY.excludedBadge} · ${CONTEXT_EXCLUSION_COPY.excludedNote}`), "the excluded row says it is out and that nothing was deleted");
+  eq(row.findAll((e) => e.localName === "button").map((b) => b.textContent), [CONTEXT_EXCLUSION_COPY.include, "목록에서 빼기"], "다시 넣기 instead of 이번 질문에 넣기");
+  await act(async () => { root.unmount(); });
+});
+
 t("#2641: a file whose read fails still gets an answer: the host gets its name and size, no bytes", async () => {
   const root = await mountPanel();
   await hostSays({ type: "materialsState", view: VIEW });
@@ -241,17 +262,17 @@ t("#2641: a drop while another 자료 request is pending sends nothing", async (
 });
 
 
-t("ChatPanel draws the list only with the host's materials flag, never for an instructor", async () => {
+t("ChatPanel draws the list only with the host's materials flag", async () => {
   const UX = { coach: { naming_mode: "fixed" as const, fallback_name: "HypeProof", naming_prompt_md: "", personality_prompt_md: "" }, suggestions: { initial: [], follow_up: [] }, hints: { short_input: { enabled: false, min_chars: 0, message_md: "" }, roll_input_button: { enabled: false, label: "", probe_md: "" } }, retry_button: { enabled: false, show_counter: false } };
   const base = { model: "m", hasToken: true, proxyUrl: "http://localhost:8787", fileAttach: true, coach: { name: "HypeProof", personality: "", configured: true },
     profile: { profile_id: "p", activity_kind: "classroom", observation: null, lesson: null, rehearsal: null, welcome: { greeting_md: "안녕하세요" }, model_selection: null, ux: UX } };
   const noop = () => {};
   const props = { messages: [], streaming: false, streamingId: null, error: null, errorRequestId: null, errorRunbookUrl: null, canRetryLast: false, pageNotice: null, aiNotice: null, stopNotice: null, openWorldId: null, publish: null, incomingImage: null,
     onSend: noop, onRetry: noop, onRetryLast: noop, onDismissError: noop, onCancel: noop, onClear: noop, onSetToken: noop, onSettings: noop, onRunCode: noop, onNamingRitual: noop, onSaveCoach: noop, onReportProblem: noop, onInstallUpdate: noop, onDismissUpdate: noop, onPublish: noop };
-  for (const [label, config, instructor, want] of [["granted learner", { ...base, materials: true }, false, 1], ["no flag", base, false, 0], ["instructor", { ...base, materials: true }, true, 0]] as const) {
+  for (const [label, config, want] of [["granted learner", { ...base, materials: true }, 1], ["no flag", base, 0]] as const) {
     posted.length = 0;
     const root = createRoot(mountPoint() as never);
-    await act(async () => { root.render(<ChatPanel {...(props as never)} config={config as unknown as ChatConfig} instructor={instructor} />); });
+    await act(async () => { root.render(<ChatPanel {...(props as never)} config={config as unknown as ChatConfig} />); });
     await hostSays({ type: "materialsState", view: VIEW });
     eq(all((e) => e.getAttribute("data-testid") === "materials").length, want, label);
     eq(posted.some((m) => m.type === "materialsRequest"), want === 1, `${label}: asks only when drawn`);

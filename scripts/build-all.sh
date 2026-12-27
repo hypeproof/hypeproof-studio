@@ -17,6 +17,8 @@ cd "$REPO_ROOT"
 if [[ ! -f hypeproof-studio.env ]]; then
   echo "ERROR: hypeproof-studio.env missing." >&2; exit 1
 fi
+source "$REPO_ROOT/scripts/reserve-build.sh" || exit 2
+reserve_studio_checkout outer || exit $?
 # shellcheck source=/dev/null
 source ./hypeproof-studio.env
 
@@ -45,7 +47,7 @@ run_full() {
   bash scripts/inject-builtin-extensions.sh
 
   echo "==> Phase 3: full build (1–2 h)"
-  bash scripts/run-build.sh
+  HPS_BUILD_PARENT="$$" bash scripts/run-build.sh
 
   echo "==> Verify"
   bash scripts/verify-branding.sh
@@ -59,7 +61,7 @@ run_rebrand() {
   (cd vscodium-base && bash ../scripts/apply-product-overrides.sh)
   bash scripts/inject-builtin-extensions.sh
   echo "==> Build"
-  bash scripts/run-build.sh
+  HPS_BUILD_PARENT="$$" bash scripts/run-build.sh
   bash scripts/verify-branding.sh
 }
 

@@ -117,7 +117,6 @@ t("no action where team brain is off or absent, in a lesson, a classroom seat, i
   eq((await harness(brainAbsent)).actions().length, 0, "learning_wiki absent");
   eq((await harness(lesson)).actions().length, 0, "lesson");
   eq((await harness(classroom)).actions().length, 0, "classroom");
-  eq((await harness(brainOn, { instructor: true })).actions().length, 0, "instructor");
   eq((await harness(brainOn, { onAnswerToWiki: undefined })).actions().length, 0, "no handler");
   eq((await harness(brainOn)).actions().length, 2, "control: on");
 });

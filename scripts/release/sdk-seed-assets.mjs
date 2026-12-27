@@ -20,6 +20,7 @@
 // prints: the seed covers the platforms that release ships an App for (a Mac-only
 // release carries only the darwin-arm64 seed). Omitted, it is every platform, the
 // stricter answer.
+import {nativeBuildCheck} from '../studio-build-health/adapter.mjs';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -72,8 +73,39 @@ export function parseSha256File(text) {
   return m ? {sha256: m[1], name: m[2]} : null;
 }
 
-function digest(file, algorithm, encoding) {
-  return crypto.createHash(algorithm).update(fs.readFileSync(file)).digest(encoding);
+function measureSeed(file, manifest) {
+  const native = nativeBuildCheck(manifest ? 'seed-manifest' : 'seed-check', path.resolve(file));
+  if (native !== null) {
+    const {size, sha256, sha512} = JSON.parse(native);
+    if (!Number.isSafeInteger(size) || size < 0 || typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) ||
+        (manifest ? typeof sha512 !== 'string' || !/^[a-f0-9]{128}$/.test(sha512) : sha512 !== null)) {
+      throw Error('Invalid SDK seed measurement');
+    }
+    return {size, sha256, npmIntegrity: manifest ? 'sha512-' + Buffer.from(sha512, 'hex').toString('base64') : undefined};
+  }
+  // Release jobs can start with a fresh checkout and no Rust toolchain.
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || !Number.isSafeInteger(stat.size)) throw Error('SDK seed must be a regular file');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fs.fstatSync(fd);
+    if (!opened.isFile() || opened.size !== stat.size) throw Error('SDK seed changed before reading');
+    const first = crypto.createHash('sha256');
+    const second = manifest ? crypto.createHash('sha512') : null;
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let size = 0;
+    while (size <= stat.size) {
+      const n = fs.readSync(fd, buffer, 0, Math.min(buffer.length, stat.size - size + 1), null);
+      if (!n) break;
+      size += n;
+      first.update(buffer.subarray(0, n));
+      second?.update(buffer.subarray(0, n));
+    }
+    if (size !== stat.size || fs.fstatSync(fd).size !== size) throw Error('SDK seed size changed');
+    return {size, sha256:first.digest('hex'), npmIntegrity:second ? 'sha512-' + second.digest('base64') : undefined};
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /** The manifest an in-app or Lab fetcher reads; computed from the staged bytes. */
@@ -86,9 +118,7 @@ export function buildSeedManifest(dir, version, platforms = SEED_PLATFORMS) {
       return {
         platform,
         name,
-        size: fs.statSync(file).size,
-        sha256: digest(file, 'sha256', 'hex'),
-        npmIntegrity: `sha512-${digest(file, 'sha512', 'base64')}`,
+        ...measureSeed(file, true),
       };
     }),
   };
@@ -105,13 +135,13 @@ export function checkSeedDirectory(dir, version, platforms = SEED_PLATFORMS) {
   if (manifest?.sdkVersion !== version) problems.push(`${SEED_MANIFEST_NAME} is for SDK ${manifest?.sdkVersion}, the App ships ${version}`);
   for (const platform of platforms) {
     const name = seedAssetName(platform, version), file = path.join(dir, name);
-    const actual = digest(file, 'sha256', 'hex');
+    const {sha256:actual, size} = measureSeed(file, false);
     const recorded = parseSha256File(fs.readFileSync(`${file}.sha256`, 'utf8'));
     if (!recorded || recorded.name !== name) problems.push(`${name}.sha256 is not a sha256sum line for ${name}`);
     else if (recorded.sha256 !== actual) problems.push(`${name}.sha256 does not match the tarball bytes`);
     const entry = Array.isArray(manifest?.seeds) ? manifest.seeds.find(s => s?.platform === platform) : undefined;
     if (!entry) problems.push(`${SEED_MANIFEST_NAME} has no ${platform} seed`);
-    else if (entry.name !== name || entry.sha256 !== actual || entry.size !== fs.statSync(file).size) problems.push(`${SEED_MANIFEST_NAME} ${platform} entry does not match the tarball`);
+    else if (entry.name !== name || entry.sha256 !== actual || entry.size !== size) problems.push(`${SEED_MANIFEST_NAME} ${platform} entry does not match the tarball`);
   }
   return problems;
 }
@@ -129,7 +159,15 @@ function fail(problems) {
   process.exitCode = 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Node resolves the module path but argv can still contain a versioned install link.
+function isEntryPoint() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main;
+  if (!process.argv[1]) return false;
+  try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url)); }
+  catch { return false; }
+}
+
+if (isEntryPoint()) {
   const [command, ...args] = process.argv.slice(2);
   try {
     if (command === 'manifest' && (args.length === 2 || args.length === 3)) {

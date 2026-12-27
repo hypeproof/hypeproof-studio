@@ -23,7 +23,7 @@
  * the local Worker). The bare `trial_exhausted` / `trial_cost_exhausted` codes count only off a
  * bought pass, because the Service uses the same code for both. (Studio #1765 matches the same sentences for its notice.)
  */
-import type { ResolvedProfile, TrialEndCardView, TrialEndNotifyView } from "./protocol.ts";
+import type { AllowanceEndCardView, ResolvedProfile, TrialEndCardView, TrialEndNotifyView } from "./protocol.ts";
 import { FREE_EXHAUSTED_SERVICE, FREE_EXPIRED_SERVICE, FREE_REFILL_WAITING, freeRefillPending, defaultProduct, fetchProducts, formatWon, readCatalogue, type CatalogueRead, type PassProduct } from "./passPurchase.ts";
 
 export type TrialEnding = TrialEndCardView["ending"];
@@ -188,6 +188,47 @@ export function trialEndCardView(input: { profile: ProfileFacts | null | undefin
   const title = TRIAL_END_CARD_COPY.title;
   const facts = [TRIAL_END_CARD_COPY.continuity, passOfferLine(product), TRIAL_END_CARD_COPY.noRenewal, ended];
   return { ending, title, facts, primary: TRIAL_END_CARD_COPY.primary, escape: TRIAL_END_CARD_COPY.escape, productId: product.id, text: [title, ...facts].join(" "), ...(notify ? { notify } : {}) };
+}
+
+/** The Service profile id of an invited (code-issued) seat. */
+export const INVITED_PROFILE_ID = "studio-native-trial";
+
+export const ALLOWANCE_CARD_COPY = {
+  title: "작업이 그대로 보존되어 있어요",
+  kept: "만든 파일은 작업 폴더에, 대화는 이 채팅에 그대로 있어요.",
+  // A monthly allowance resumes next month, not at midnight (the daily refill belongs to the open free seat).
+  nextMonth: "이번 달 사용량을 모두 써서, 다음 달에 다시 쓸 수 있어요.",
+  escape: "확인",
+} as const;
+
+/** `refills_at` as epoch ms or an ISO string; null when absent or unusable. */
+function refillTime(value: unknown): number | null {
+  const ms = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** The Service's structured refusals for a spent allowance (429 `trial_exhausted` and its cost-ceiling sibling). */
+function structuredExhaustion(err: unknown): boolean {
+  const evidence = (err as { evidence?: { code?: unknown; type?: unknown } } | null | undefined)?.evidence;
+  return [evidence?.code, evidence?.type].some(code => code === "trial_exhausted" || code === "trial_cost_exhausted");
+}
+
+/**
+ * The card an invited seat sees when its allowance ran out: the work is kept and when access reopens
+ * (the seat's `refills_at` in Korean time when the Service sent one, else next month). No pass, price
+ * or purchase; the one button only closes the card. `null` for any other seat or ending.
+ */
+export function allowanceEndCardView(input: { profile: ProfileFacts | null | undefined; err: unknown }): AllowanceEndCardView | null {
+  const { profile } = input;
+  if (!profile || profile.pass || profile.activity_kind !== "trial" || profile.profile_id !== INVITED_PROFILE_ID) return null;
+  if (trialEndReason(input.err, false) !== "exhausted" && !structuredExhaustion(input.err)) return null;
+  const at = refillTime(profile.trial?.refills_at);
+  const reopens = at !== null
+    ? `${new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at)}에 다시 쓸 수 있어요.`
+    : ALLOWANCE_CARD_COPY.nextMonth;
+  const title = ALLOWANCE_CARD_COPY.title;
+  const facts = [ALLOWANCE_CARD_COPY.kept, reopens];
+  return { kind: "allowance", ending: "exhausted", title, facts, escape: ALLOWANCE_CARD_COPY.escape, text: [title, ...facts].join(" ") };
 }
 
 /** One unauthenticated catalogue read, bounded so a slow Service never holds back the turn ending. */

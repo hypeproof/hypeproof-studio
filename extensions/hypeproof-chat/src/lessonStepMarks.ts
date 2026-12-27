@@ -137,4 +137,4 @@ export function currentDividerId(dividers: Map<string, LessonStepMark>, lesson: 
 }
 
 export const stepDividerLabel = (mark: LessonStepMark) => `${mark.n}단계: ${mark.title}`;
-export const STEP_JUMP_LABEL = "지금 단계로";
+export const STEP_JUMP_LABEL = "지금 단계 대화 보기";

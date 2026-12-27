@@ -1,7 +1,6 @@
 // CGP-SHELL-R-035 / CGP-SHELL-D-034 — "새로운 기능" on the real App in headless Chromium: drawn only
 // when the host says it is due, never while a turn runs (and not recorded as seen until drawn),
-// closed by its × (focus back to the composer, a late answer cannot reopen it), absent from the
-// instructor console, reachable later from the settings dialog, lines rendered as text; computed
+// closed by its × (focus back to the composer, a late answer cannot reopen it), reachable later from the settings dialog, lines rendered as text; computed
 // geometry (above the composer, inside the column, 44px close, >=14px text, focus ring, ChatIcon,
 // forced colours) for personal and classroom, dark and light, 320/800/1420 px.
 // CGP-SHELL-D-034 (DES-SHELL-34) — the shipped lines render as at most 3 bullets of at most 40
@@ -38,7 +37,7 @@ const rgb=c=>{const m=c.match(/[\d.]+/g).map(Number);return {r:m[0],g:m[1],b:m[2
 const lum=({r,g,b})=>{const f=v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4;};return .2126*f(r)+.7152*f(g)+.0722*f(b);};
 const over=(top,under)=>({r:top.r*top.a+under.r*(1-top.a),g:top.g*top.a+under.g*(1-top.a),b:top.b*top.a+under.b*(1-top.a)});
 const contrast=(fg,bg)=>{const [x,y]=[lum(fg),lum(bg)].sort((a,b)=>b-a);return (x+.05)/(y+.05);};
-const open=async(seat,{dark=true,width=800,forcedColors=false,extra={}}={})=>{await b.send('Page.navigate',{url:'about:blank'});await b.load(page(vars(dark?'Dark+':'Light+'),dark),{width,height:900,dark,forcedColors});await send({type:'config',config:configFor(seat,extra)});await send({type:'history',messages:[]});};
+const open=async(seat,{dark=true,width=800,forcedColors=false,extra={}}={})=>{await b.send('Page.navigate',{url:'about:blank'});await b.load(page(vars(dark?'Dark+':'Light+'),dark),{width,height:900,dark,forcedColors,appReady:true});await send({type:'config',config:configFor(seat,extra)});await send({type:'history',messages:[]});};
 let cases=0;
 try{
  for(const seat of ['personal','classroom']){
@@ -101,10 +100,6 @@ try{
   assert.equal(await b.evaluate(`document.querySelector('dialog.hps-whats-new-sheet[open] p')?.textContent`),'이번 버전에서 새로 알려 드릴 기능이 없어요.');
   cases++;
  }
- // Instructor console: no panel even if a host answer says due.
- await open('classroom',{extra:{isInstructor:true}});
- assert.ok(await b.evaluate(`!!document.querySelector('.hps-instructor-band')`),'instructor console rendered');
- await answer(true);assert.equal(await panel(),null,'instructor console: no panel');assert.equal((await shown()).length,0);
  // Geometry.
  for(const seat of ['personal','classroom'])for(const dark of [true,false])for(const width of [320,800,1420]){
   await open(seat,{dark,width});await answer(true);
@@ -146,5 +141,5 @@ try{
   if(shots){const png=await b.send('Page.captureScreenshot',{format:'png'});writeFileSync(`${shots}/${seat}-forced-800.png`,Buffer.from(png.data,'base64'));}
   cases++;
  }
- console.log(`PASS whats-new actual App: ${cases} cases (due-only, hidden during a turn, seen only when drawn, close + late answer, instructor none, Help sheet, text-only lines, geometry both seats/themes/widths, DES-SHELL-34 shape/non-modal/contrast, forced colours)`);
+ console.log(`PASS whats-new actual App: ${cases} cases (due-only, hidden during a turn, seen only when drawn, close + late answer, Help sheet, text-only lines, geometry both seats/themes/widths, DES-SHELL-34 shape/non-modal/contrast, forced colours)`);
 }finally{await b.close();}

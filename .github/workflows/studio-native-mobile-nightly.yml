@@ -1,0 +1,184 @@
+name: Studio native mobile nightly
+# The iOS UI cases outside the PR and main gate (ios-ui-sets.json, #4432 stage 3). This is not a
+# required check. native / acceptance and the TestFlight gate read only studio-native-mobile.yml
+# runs, so this workflow can neither pass nor block them. A failed run is recorded on one open issue,
+# and a failed scheduled run also posts once to #alerts (#4838). The release cut's S5 reads the latest
+# completed run on main, scheduled or dispatched: red, or none within 36 h, stops the cut (#4838).
+# A shard that failed on the simulator host, not on a test, runs once more on a fresh simulator
+# (ios-infra-retry.py). Jobs read the build's artifacts by the attempt that built them, so "Re-run
+# failed jobs" can rerun only the failed shards; each shard artifact names that build attempt, and the
+# merge takes only the shards of the build it merges.
+# A run whose macOS jobs never got a runner tested nothing: the report job writes nothing for it (a log
+# warning only), and S5 counts it neither red nor green (#4844). Every attempt must prove that on its own.
+on:
+  schedule:
+    # 03:17 KST, outside working hours.
+    - cron: '17 18 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: studio-native-nightly
+  cancel-in-progress: false
+jobs:
+  ios-build:
+    name: iOS build (nightly set)
+    runs-on: xcode-27
+    outputs:
+      # The attempt that uploaded the build's artifacts. "Re-run failed jobs" does not rerun a
+      # passed build, so the rerun jobs must read the earlier attempt's artifacts.
+      attempt: ${{ github.run_attempt }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Core tests, device build and one simulator build-for-testing
+        env:
+          # Must equal the ios-ui matrix below; the ios job fails when a planned shard is missing.
+          # The nightly set has no real-voice row: the gate's real-voice job runs that case.
+          IOS_UI_SHARDS: '6'
+          IOS_UI_SET: 'nightly'
+        run: bash apps/studio-native/scripts/ios-verify.sh build
+      - name: Pack the simulator test products
+        run: |
+          # tar keeps the signed bundles' symlinks and modes; an artifact zip does not.
+          mkdir -p "$RUNNER_TEMP/ios-transfer"
+          tar -C apps/studio-native/ios/DerivedData/Build -cf "$RUNNER_TEMP/ios-transfer/ios-test-products.tar" Products
+          cp apps/studio-native/evidence/ios-ui-shard-plan.json "$RUNNER_TEMP/ios-transfer/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-ios-test-products-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ios-transfer/
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-ios-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            apps/studio-native/evidence/
+            apps/studio-native/ios/DerivedData-device/Build/Products/Release-iphoneos/*.app
+          retention-days: 14
+  ios-ui:
+    name: iOS UI nightly shard ${{ matrix.shard }}
+    needs: ios-build
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    # The first run and the one infra retry each have 35 minutes (the step limits below).
+    timeout-minutes: 75
+    strategy:
+      # Every shard finishes and keeps its evidence even when another shard fails.
+      fail-fast: false
+      matrix:
+        # The nightly set is 70 cases, 63.0 min by ios-ui-durations.json: about 10.5 min per shard.
+        # With 10.6-15.6 min before the first test (#4432 F21) and 6 min kept free, a shard may plan
+        # 29 min. 5 shards plan up to 28.3 min, so a few more cases would break the plan; 6 plan up
+        # to 26.3 min, room for new cases (test_ios_ui_sets.py, NIGHTLY_ROOM_MIN).
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-ios-test-products-${{ github.run_id }}-${{ needs.ios-build.outputs.attempt || github.run_attempt }}
+          path: ${{ runner.temp }}/ios-transfer
+      - name: Unpack the build job's test products
+        run: |
+          mkdir -p apps/studio-native/ios/DerivedData/Build apps/studio-native/evidence
+          tar -C apps/studio-native/ios/DerivedData/Build -xf "$RUNNER_TEMP/ios-transfer/ios-test-products.tar"
+          cp "$RUNNER_TEMP/ios-transfer/ios-ui-shard-plan.json" apps/studio-native/evidence/
+      - name: Native simulator journeys for one shard
+        id: first
+        # A failure is judged by the next step; only a simulator infrastructure failure runs again.
+        continue-on-error: true
+        timeout-minutes: 35
+        run: bash apps/studio-native/scripts/ios-infra-retry.sh run ${{ matrix.shard }}
+      - name: Judge the failure from the output and the result bundle
+        id: classify
+        if: ${{ !cancelled() && steps.first.outcome == 'failure' }}
+        run: bash apps/studio-native/scripts/ios-infra-retry.sh classify ${{ matrix.shard }}
+      - name: Infra retry, once, on a fresh simulator
+        if: ${{ !cancelled() && steps.classify.outputs.retry == 'yes' }}
+        timeout-minutes: 35
+        run: bash apps/studio-native/scripts/ios-infra-retry.sh run ${{ matrix.shard }}
+      - name: A failed shard that was not retried fails the job
+        if: ${{ !cancelled() && steps.first.outcome == 'failure' && steps.classify.outputs.retry != 'yes' }}
+        run: |
+          echo "::error::Shard ${{ matrix.shard }} failed and was not retried; the judging step says why."
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-ios-ui-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ needs.ios-build.outputs.attempt || github.run_attempt }}-${{ github.run_attempt }}
+          path: apps/studio-native/evidence/
+          retention-days: 14
+  # The same merge as the gate's ios job: every nightly case must start in its own shard and pass.
+  ios:
+    name: iOS nightly set
+    needs: [ios-build, ios-ui]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      infra_retries: ${{ steps.retries.outputs.infra_retries }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: studio-ios-build-${{ github.run_id }}-${{ needs.ios-build.outputs.attempt || github.run_attempt }}
+          path: apps/studio-native
+      # Every attempt's shards of this build; the merge reads each shard's newest attempt.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: studio-ios-ui-shard-*-${{ github.run_id }}-${{ needs.ios-build.outputs.attempt || github.run_attempt }}-*
+          path: ${{ runner.temp }}/ios-shard-artifacts
+      - name: Merge every nightly UI shard and record the native journeys
+        env:
+          NATIVE_SOURCE_HEAD: ${{ github.sha }}
+          IOS_BUILD_RESULT: ${{ needs.ios-build.result }}
+          IOS_UI_RESULT: ${{ needs.ios-ui.result }}
+          IOS_SHARD_ARTIFACTS: ${{ runner.temp }}/ios-shard-artifacts
+          IOS_SHARD_BUILD: ${{ needs.ios-build.outputs.attempt || github.run_attempt }}
+        run: bash apps/studio-native/scripts/ios-collect.sh
+      - name: List the shards that had an infra retry
+        id: retries
+        if: ${{ !cancelled() }}
+        run: python3 apps/studio-native/scripts/ios-infra-retry.py collect --artifacts apps/studio-native/evidence/shards
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-ios-nightly-${{ github.run_id }}-${{ github.run_attempt }}
+          path: apps/studio-native/evidence/
+          retention-days: 14
+  report:
+    name: Record a nightly failure
+    needs: [ios-build, ios-ui, ios]
+    if: ${{ !cancelled() && needs.ios.result != 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # Reads this run's jobs, to tell a run that never got a macOS runner from a test failure (#4844).
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Comment on the open nightly failure issue, or open it; a scheduled run also tells #alerts
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Only a scheduled run on main gets the webhook (review g148); a dispatched run writes the issue only.
+          ALERTS_WEBHOOK: ${{ github.event_name == 'schedule' && github.ref == 'refs/heads/main' && secrets.DISCORD_WEBHOOK_ALERTS || '' }}
+          NIGHTLY_RESULTS: '{"ios-build":"${{ needs.ios-build.result }}","ios-ui":"${{ needs.ios-ui.result }}","ios":"${{ needs.ios.result }}"}'
+          NIGHTLY_INFRA_RETRIES: ${{ needs.ios.outputs.infra_retries }}
+        run: python3 apps/studio-native/scripts/nightly-failure-issue.py --results "$NIGHTLY_RESULTS"

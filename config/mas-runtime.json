@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "electron": "39.8.7",
+  "repository": "electron/electron",
+  "tag": "v39.8.7",
+  "asset": "electron-v39.8.7-mas-arm64.zip",
+  "sha256": "bd27cbfa54c1f816bd865b134d9b10cfbc7631adb7c21ade60d98d100e83a745"
+}

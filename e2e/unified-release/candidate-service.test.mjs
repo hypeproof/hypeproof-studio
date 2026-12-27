@@ -47,14 +47,15 @@ test('failure logs remove known provider keys, participant tokens and bearer hea
   for(const secret of ['synthetic-key','token-value','unlisted-token','sk-ant-example-value'])assert.ok(!safe.includes(secret));
 });
 
-test('compatibility and deployment consume one immutable Service pin and do not skip either OS',()=>{
+// deploy-worker.yml and verify-service-activities.yml were removed on 2026-12-03 (unused since
+// the Service moved out, 2026-10-19); release acceptance is the remaining consumer of the pin.
+test('release acceptance consumes the one immutable Service pin',()=>{
   const root=new URL('../../',import.meta.url);
   const workflow=name=>fs.readFileSync(new URL('.github/workflows/'+name,root),'utf8');
-  for(const name of ['deploy-worker.yml','verify-service-activities.yml','verify-unified-release.yml']){
+  for(const name of ['verify-unified-release.yml']){
     assert.match(workflow(name),/config\/service-deployment\.json/);
     assert.match(workflow(name),/ref: \$\{\{ steps.service.outputs.sha \}\}/);
   }
-  assert.match(workflow('verify-service-activities.yml'),/os: \[macos-15, windows-latest\]/);
   const pin=JSON.parse(fs.readFileSync(new URL('config/service-deployment.json',root),'utf8'));
   assert.equal(pin.repository,'hypeproof/hypeproof-service');assert.match(pin.sha,/^[a-f0-9]{40}$/);
 });

@@ -7,15 +7,10 @@ Do not claim the API is deployed because the PRD page is reachable.
 
 1. Use the reviewed merge SHA. Run `npm --prefix worker test`, both package typechecks,
    `npm --prefix chalk test` and `npm --prefix worker run test:classroom:d1`.
-2. Dispatch the existing Service workflow. Keep the live-session override false:
-
-   ```sh
-   gh workflow run deploy-worker.yml --repo hypeproof/hypeproof-studio --ref main -f ref=REVIEWED_MERGE_SHA -F dry_run=false -F verify_prod=true -F override_live_session=false
-   ```
-
-   The workflow applies only additive migration 0003 after the live-session freeze.
-   It does not change profile logging, Cloudflare Access, operator identities or old retention.
-   Wait for the exact run's tests, schema, deployment and production verification to succeed.
+2. Deploy the Service from `hypeproof/hypeproof-service` with its own release command
+   (`npm run release:deploy`, its `worker/DEPLOY.md`). Studio has not deployed the Service
+   since 2026-10-19, and its `deploy-worker.yml` was removed on 2026-12-03.
+   Wait for the exact deploy and production verification to succeed.
 3. Dispatch Chalk at the same reviewed SHA, then check its exact run and `/health`:
 
    ```sh

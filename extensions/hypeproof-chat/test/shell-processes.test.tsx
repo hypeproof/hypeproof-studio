@@ -87,6 +87,15 @@ async function main() {
   await act(() => click(target.querySelector('button')!)); assert.deepEqual(clicks, ['owned']);
   assert(!target.textContent!.includes('폴더'), 'a background shell claims no folder');
   await act(() => root.unmount());
+  const originalCommand = 'echo a ⏎ b\nnpm test\n';
+  const copyShell = shellPresentation('Bash', { description: '명령 확인', command: originalCommand }, false)!;
+  const copyTarget = mountPoint(), copyRoot = createRoot(copyTarget), copied: string[] = [];
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { copied.push(text); } } });
+  await act(() => copyRoot.render(<ToolLine message={{ id: 'copy', role: 'tool', content: '', createdAt: 1, tool: { icon: '', label: '', state: 'done', shell: copyShell } }} onReport={() => {}} />));
+  assert.equal(copyTarget.querySelector('pre')!.textContent, '$ echo a ⏎ b ⏎ npm test');
+  await act(() => click(copyTarget.querySelector('button.hps-shell-copy')!));
+  assert.deepEqual(copied, [originalCommand], 'copy keeps the literal mark and real and trailing newlines');
+  await act(() => copyRoot.unmount());
   const persisted = shellLabel(shell);
   assert.equal(persisted, '서버 확인\n$ npm run dev');
   assert.equal(storedShell('ordinary tool label'), undefined);
@@ -107,7 +116,7 @@ async function main() {
   await registry.stop('live'); await registry.stop('live');
   assert.equal(calls, 1); assert.equal(registry.list()[0].state, 'stopping');
   let ui = render(<RunningProcessesPanel entries={registry.list()} onStop={() => {}} />);
-  assert(ui.includes('실행 중인 것')); assert(ui.includes('라이브 서버')); assert(ui.includes('폴더: .')); assert(ui.includes('멈추는 중')); assert(ui.includes('disabled')); assert(!ui.includes('멈췄어요'));
+  assert(ui.includes('실행 중인 것')); assert(ui.includes('라이브 서버')); assert(ui.includes('폴더: .') === false, 'never 폴더: .'); assert(ui.includes('작업 폴더 전체')); assert(ui.includes('멈추는 중') && !ui.includes('끄는 중'), 'a shell task reads 멈추는 중 until it exits (CGP-AGENT-D-025)'); assert(ui.includes('disabled')); assert(!ui.includes('멈췄어요'));
   assert.equal(timers.length, 0, 'nothing expires while running or stopping');
   registry.finish('live', 'stopped'); ui = render(<RunningProcessesPanel entries={registry.list()} onStop={() => {}} />);
   assert(ui.includes('멈췄어요')); assert(!ui.includes('<button'));

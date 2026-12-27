@@ -29,3 +29,6 @@ jobs:
             echo "pull_request_target is not allowed in HypeProof public repos" >&2
             exit 1
           fi
+      - name: Vendored files are changed in hypeproof-harness
+        # A fix in a vendored copy is lost at the next sync; the message names the harness file to change.
+        run: python3 scripts/repo-governance/check_vendored.py

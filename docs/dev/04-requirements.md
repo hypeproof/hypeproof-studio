@@ -25,6 +25,18 @@ The canonical detailed table remains `docs/studio-requirements.md`. This page is
 the developer-facing summary that maps requirement families to code ownership
 and test gates.
 
+Expanded workplace learning design (2026-10-15):
+[WAJ-01–13](../requirements/workplace-automation-journey.md) connects conversational
+problem definition, two-choice structure negotiation, a single outcome image,
+template quests and improvement to learner-owned Google automation. Its acceptance
+matrix and P0–P5 delivery plan are in the same document. Design only; expanded
+runtime acceptance is NOT_RUN, separately from EA-01–11 email evidence.
+
+DEC-025 adds the [three-account Mac-to-Windows store gate](../plan/skill-store-cross-platform.md)
+and [secure distribution research](../plan/skill-store-distribution-research.md).
+EA-06/07/09 track actual Studio publication, download, private setup and execution;
+expanded WAJ packages repeat the gate after implementation. New acceptance is NOT_RUN.
+
 | ID | Area | Acceptance criteria | Primary paths |
 |---|---|---|---|
 | REQ-STUDIO-AUTOONBOARD | first launch | workspace opens, trust suppressed, chat panel focused, token prompt shown when needed | `extension.ts`, `chatPanelProvider.ts` |
@@ -35,7 +47,7 @@ and test gates.
 | REQ-STUDIO-ISSUER | workshop token mint | issuer token is stored, invalidated on auth failure, and never leaked | `mintStudentToken.ts`, `worker/src/routes/admin.ts` |
 | REQ-STUDIO-REPORT | support report | member report includes safe metadata and request id without raw JTI | `reportProblem.ts`, `worker/src/routes/report.ts` |
 | REQ-STUDIO-PROBLEM-REPORT | problem reporting | automatic content-free signal (default off), in-panel report form with explicit conversation opt-in, offer after a repeated failure or frustration; REQ-H10–H12 | `problemReport.ts`, `problemReportHost.ts`, `ProblemReportDialog.tsx`, Service `worker/src/routes/problem-signals.ts` |
-| REQ-STUDIO-RELEASE | installable app | display name, bundle id, data folder, and branding pass verification | `scripts/verify-branding.sh` |
+| REQ-STUDIO-RELEASE | installable app | display name, bundle id, data folder, and branding pass verification; official macOS full/repack ZIP requires Developer ID Application for the expected team, hardened runtime, timestamp, Apple Accepted, stapled ticket, Gatekeeper and immutable source/run/archive receipt; actual signed install/update acceptance remains required ([#620 contract](macos-developer-id.md)) | `scripts/verify-branding.sh`, `scripts/release/macos-sign.py`, `scripts/release/test/test_macos_sign.py` |
 | REQ-STUDIO-DEV-SUBSCRIPTION | isolated developer runtime | macOS arm64/Windows app copies use explicitly selected CLI subscriptions with local Service authorization, existing approvals, credential isolation and cancellation | `scripts/studio-dev.py`, `src/localRuntime/`, `scripts/test-studio-dev.py`, `test/local-runtime.smoke.mjs` |
 
 ## Acceptance Policy

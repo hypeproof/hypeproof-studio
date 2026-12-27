@@ -55,7 +55,7 @@ t("200 response → isInstructor true", async () => {
   assert.strictEqual(mgr.isInstructor, true);
 });
 
-t("caches result per token — no second fetch", async () => {
+t("caches result per token and address — no second fetch", async () => {
   const mgr = new InstructorModeManager();
   let calls = 0;
   const orig = globalThis.fetch;
@@ -76,15 +76,6 @@ t("reset() clears state, re-fetches on next call", async () => {
 });
 
 console.log("\n=== selectModel / revert — model choice lifecycle ===");
-
-t("non-instructor (null) ignores selectModelDirect — model unchanged", async () => {
-  // Guard in chatPanelProvider.ts: if (!this._instructorMode.isInstructor) return;
-  // This test exercises the manager directly: selectModel must not be guarded here,
-  // but the caller (chatPanelProvider) skips it when isInstructor is false/null.
-  // We verify isInstructor is null by default so the guard fires.
-  const mgr = new InstructorModeManager();
-  assert.strictEqual(mgr.isInstructor, null, "default must be null so provider guard fires");
-});
 
 t("first-turn error → revertModelOnTurnError restores prevChoice", async () => {
   const mgr = new InstructorModeManager();
@@ -109,7 +100,7 @@ t("first-turn error → revertModelOnTurnError restores prevChoice", async () =>
 console.log("\n=== chalkCtx gate — whoami 401 must block tools even when token looks like issuer ===");
 
 t("whoami 401 → isInstructor false, so chalkCtx would be undefined", async () => {
-  // chatPanelProvider: chalkCtx = (chalkToolsEnabled && isInstructor === true) ? ... : undefined
+  // (C-5: the legacy chalkCtx path is removed.)
   // This test verifies InstructorModeManager.checkInstructorMode returns false on 401,
   // which ensures the && isInstructor === true gate in chatPanelProvider blocks chalkCtx.
   const mgr = new InstructorModeManager();
@@ -232,78 +223,16 @@ t("resolveInstructorTokenFromSecrets: only TOKEN_KEY present → undefined (stud
   assert.strictEqual(result, undefined, "student slot must not reach instructor auth path");
 });
 
-// --- runInstructorTurn policy ---
-console.log("=== runInstructorTurn — INSTRUCTOR_TOOL_PROFILE policy ===");
-
-t("runInstructorTurn: missing brief → throws '강사 지시문'", async () => {
-  const { runInstructorTurn } = await import("../src/chalk/instructorTurn.ts");
-  const local = { provider: "anthropic", model: "claude-opus-4-5", label: "Claude Opus" };
-  let threw = false;
-  try {
-    await runInstructorTurn({
-      local, cwd: "/tmp", history: [], userText: "안녕",
-      brief: undefined, chalkCtx: undefined,
-      signal: AbortSignal.abort(),
-      onDelta: () => {}, onActivity: undefined,
-      requestApproval: async () => false,
-    });
-  } catch (e) {
-    threw = e.message.includes("강사 지시문");
-  }
-  assert.ok(threw, "must throw with '강사 지시문' when brief is absent");
-});
+// --- INSTRUCTOR_TOOL_PROFILE policy (the Chalk contract turn uses it; C-5 moved it to localRuntime) ---
+console.log("=== INSTRUCTOR_TOOL_PROFILE policy ===");
 
 t("INSTRUCTOR_TOOL_PROFILE: sdk_tools.read and write are true, browser true, shell false", async () => {
-  const { INSTRUCTOR_TOOL_PROFILE } = await import("../src/chalk/instructorTurn.ts");
+  const { INSTRUCTOR_TOOL_PROFILE } = await import("../src/localRuntime/instructorProfile.ts");
   assert.ok(INSTRUCTOR_TOOL_PROFILE, "INSTRUCTOR_TOOL_PROFILE must be exported");
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.read, true, "read must be true");
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.write, true, "write must be true");
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.shell, undefined, "shell must be off (undefined)");
   assert.strictEqual(INSTRUCTOR_TOOL_PROFILE.sdk_tools?.browser, true, "browser must be on (true) — instructor uses live_preview_start + browser_open (#1295)");
-});
-
-// --- webview render guard (ChatPanel.tsx:553-554) ---
-// Verifies the boolean condition without DOM/React.
-// #1298: config null (postConfig not yet received) → DisconnectedChat regardless of instructor role.
-// Once config arrives, instructor may render without profile or activity.
-console.log("=== ChatPanel.tsx:553 — DisconnectedChat render guard ===");
-
-// Mirrors the two-step guard at ChatPanel.tsx:553-554.
-function shouldShowDisconnected(config, instructor) {
-  if (!config) return true;
-  return !config.profile && !config.activity && !instructor;
-}
-
-t("config null + instructor:true → DisconnectedChat (postConfig not yet received)", () => {
-  assert.strictEqual(
-    shouldShowDisconnected(null, true),
-    true,
-    "null config must show DisconnectedChat even for instructor"
-  );
-});
-
-t("instructor prop:true (config present, no profile, no activity) → NOT DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: null }, true),
-    false,
-    "instructor must not show DisconnectedChat when config is present"
-  );
-});
-
-t("student (no profile, no activity, instructor:false) → DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: null }, false),
-    true,
-    "student without profile must show DisconnectedChat"
-  );
-});
-
-t("student config with activity → NOT DisconnectedChat", () => {
-  assert.strictEqual(
-    shouldShowDisconnected({ profile: null, activity: { kind: "classroom", name: "test" } }, false),
-    false,
-    "activity presence must suppress DisconnectedChat"
-  );
 });
 
 // --- handleAutoReadResult — startPage skip / delete-and-show logic ---
@@ -333,29 +262,6 @@ t("handleAutoReadResult: ok → ok_noop", async () => {
   assert.strictEqual(mgr.handleAutoReadResult(), "ok_noop");
 });
 
-// --- chalk_* tools included when chalkCtx present ---
-console.log("=== mergeChalkTools — chalk_* in instructor turn ===");
-
-t("mergeChalkTools: chalkCtx present → chalk_* tool names in definitions", async () => {
-  const { mergeExtraTools } = await import("../src/localRuntime/index.ts");
-  const { chalkExtraTools } = await import("../src/chalk/tools.ts");
-  const emptyWorkTools = { definitions: [], call: async () => "" };
-  const fakeCtx = { serverUrl: "https://x", secrets: {} };
-  const merged = mergeExtraTools(emptyWorkTools, chalkExtraTools(fakeCtx));
-  const names = merged.definitions.map((d) => d.name);
-  assert.ok(names.some((n) => n.startsWith("chalk_")),
-    `chalk_* tool must appear when chalkCtx present; got: [${names.join(", ")}]`);
-});
-
-t("mergeChalkTools: no chalkCtx → no chalk_* in definitions", async () => {
-  const { mergeExtraTools } = await import("../src/localRuntime/index.ts");
-  const { chalkExtraTools } = await import("../src/chalk/tools.ts");
-  const emptyWorkTools = { definitions: [], call: async () => "" };
-  const merged = mergeExtraTools(emptyWorkTools, chalkExtraTools(undefined));
-  const names = merged.definitions.map((d) => d.name);
-  assert.ok(!names.some((n) => n.startsWith("chalk_")),
-    "no chalk_* must appear without chalkCtx");
-});
 
 // --- adminBaseFrom: URL stripping ---
 // Verifies the canonical base URL function that routes all three callers
@@ -381,30 +287,6 @@ t("assembled knowledge URL has no /v1/admin segment", () => {
   const url = adminBaseFrom("http://127.0.0.1:8787/v1") + "/admin/chalk/knowledge/1/docs";
   assert.ok(!url.includes("/v1/admin"), `URL must not contain /v1/admin — got: ${url}`);
   assert.strictEqual(url, "http://127.0.0.1:8787/admin/chalk/knowledge/1/docs");
-});
-
-// Verify that execGetKnowledge with serverUrl ending in /v1 produces the
-// correct URL in a real fetch call (no /v1/admin prefix in the request).
-t("execGetKnowledge with serverUrl=/v1 fetches /admin/chalk/knowledge/versions", async () => {
-  const { execGetKnowledge } = await import("../src/chalk/tools.ts");
-  let capturedUrl = null;
-  const origFetch = globalThis.fetch;
-  globalThis.fetch = async (url) => {
-    capturedUrl = url;
-    return { ok: true, text: async () => "[]" };
-  };
-  const fakeSecrets = { get: async () => "test-token" };
-  try {
-    await execGetKnowledge(
-      { serverUrl: "http://127.0.0.1:8787/v1", secrets: fakeSecrets },
-      {},
-    );
-  } finally {
-    globalThis.fetch = origFetch;
-  }
-  assert.ok(capturedUrl !== null, "fetch must have been called");
-  assert.ok(!capturedUrl.includes("/v1/admin"), `URL must not contain /v1/admin — got: ${capturedUrl}`);
-  assert.ok(capturedUrl.startsWith("http://127.0.0.1:8787/admin/"), `URL must start with /admin/ — got: ${capturedUrl}`);
 });
 
 // ── decideMode ──────────────────────────────────────────────────────────────

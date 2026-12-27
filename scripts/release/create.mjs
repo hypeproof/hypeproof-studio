@@ -5,16 +5,21 @@
 //
 // smoke FAIL    → the smoke-failure issue of this version: a new one, or a comment on the open one. No tag, no PR.
 // smoke NOT_RUN → stop, unless --accept-not-run (the release PR then says NOT_RUN in its smoke section).
+// open issue labeled release-blocker (Studio, Service, Lab) → nothing created (release-blockers.mjs).
 // smoke PASS    → rc tag on the candidate (its annotation makes the builds embed the final version, #3172), the rc builds, branch release/<version> adding
 //                 releases/<version>.md, and the release PR (or, for a later rc of the same version,
-//                 the existing PR updated with a comment). Then the open smoke-failure issues of this
-//                 version or lower are closed with a link to the release PR. A failed close is a warning.
+//                 the existing PR updated with a comment). Older open release PRs it supersedes are closed, so
+//                 exactly one stays open (release-auto promotes only a single open release PR). Then the open
+//                 smoke-failure issues of this version or lower are closed with a link to the release PR. A failed
+//                 close is a warning.
 // A trial plan (--since) is never created: its baseline is not a release.
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {parseArgs} from 'node:util';
 import {assertManagedCandidateSupport, buildDispatches, buildTagMessage} from './build-contract.mjs';
+import {checkBlockers} from './release-blockers.mjs';
+import {WORKFLOWS} from './settle-candidate.mjs';
 
 // The title release-cut.mjs gives the smoke-failure issue. Matched exactly: other issues are not ours to close.
 const SMOKE_ISSUE_TITLE = /^Smoke failed — release (v\d{4}\.\d+\.\d+) stopped$/;
@@ -77,6 +82,47 @@ function openSmokeIssues(run, repo) {
     '--search', 'Smoke failed in:title', '--limit', '200', '--json', 'number,title,url'));
 }
 
+// The release PR branch names release-cut creates: release/vYYYY.MMDD.N.
+const RELEASE_BRANCH = /^release\/(v\d{4}\.\d+\.\d+)$/;
+
+// Open release PRs that the release PR of `version` supersedes: every other open release/<version> PR of a lower
+// version. release-auto promotes only when exactly one release PR is open; before this, each daily cut left the
+// previous PR open and four piled up (2026-12-02). A PR whose final v tag already exists is being promoted (the
+// pipeline pushes the v tag before it merges the PR), so it is left alone. A higher version is never closed by a lower one.
+//   open: [{number, url, headRefName}]; promoting(version) -> true when that version's v tag exists
+export function supersededReleasePrs(open, {version, branch, promoting = () => false}) {
+  return open
+    .filter(p => p.headRefName !== branch)
+    .map(p => ({...p, version: RELEASE_BRANCH.exec(p.headRefName ?? '')?.[1] ?? null}))
+    .filter(p => p.version && compareReleaseVersions(p.version, version) < 0 && !promoting(p.version));
+}
+
+// The comment left on a superseded release PR as it is closed.
+export function supersededPrComment({rcTag, candidate, version, prUrl}) {
+  return `Superseded by ${version}: release candidate ${rcTag} on ${candidate.slice(0, 8)} is the release now. ` +
+    `Release PR: ${prUrl}. Closing this one so that a single release PR stays open; its rc tag and branch are kept.`;
+}
+
+// GitHub refuses an rc tag (and the release branch) whose commit's .github/workflows differ from main's when the pusher
+// lacks the workflows permission, which the workflow token can never have (release-cut run 49751462249, 2026-12-16:
+// "refusing to allow a GitHub App to create or update workflow … without `workflows` permission"). The rule is observed,
+// not documented. Of the 57 rc tags the workflow token pushed (2026-10-19 to 12-15), 56 carried main's workflows exactly.
+// The one exception, v2026.1113.0-rc.1, only lacked a workflow main had added minutes earlier. The refused tag carried
+// an older copy of a workflow main had changed. The cut compares the two before any write and stops on any difference,
+// the cautious reading, instead of failing at the push.
+//   steps: the planned steps; changed: workflow paths that differ between the candidate and main.
+export function workflowGuard({steps, changed}) {
+  if (!steps.includes('tag') && !steps.includes('branch')) return null;
+  if (!changed.length) return null;
+  return {stop: 'candidate workflows differ from main; GitHub refuses the tag', changed};
+}
+
+// The workflow paths that differ between `candidate` and `main` (a commit or ref present locally).
+export function candidateWorkflowDrift(run, candidate, main) {
+  const out = run('git', 'diff', '--name-only', candidate, main, '--', WORKFLOWS);
+  return out ? out.split('\n').filter(Boolean) : [];
+}
+
 // The workflow token cannot open pull requests while "Allow GitHub Actions to create and
 // approve pull requests" is off, and that switch would also let workflows approve them.
 // The PR step therefore uses a separate token (the org bot App in release-cut.yml). A PR
@@ -135,6 +181,33 @@ function main() {
   if (releasePrToken) {
     pr = (...a) => execFileSync('gh', a, {encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: {...process.env, GH_TOKEN: releasePrToken}}).trim();
   }
+  // An open release-blocker issue in Studio, Service or Lab stops the cut before the rc tag (fail closed),
+  // after the local identity checks and before any GitHub write.
+  // A smoke FAIL still files its issue.
+  if (decision.steps.includes('tag')) {
+    const blockers = checkBlockers();
+    if (!blockers.allow) {
+      say(`Nothing created: the release is blocked.`);
+      blockers.reasons.forEach(say);
+      say('Fix and close each release-blocker issue, then run release-cut again.');
+      finish(summary);
+      process.exit(1);
+    }
+    say('No open release-blocker issue in Studio, Service or Lab.');
+  }
+  // Main as GitHub sees it now, not as the checkout saw it: a merge during the cut moves it.
+  if (decision.steps.includes('tag') || decision.steps.includes('branch')) {
+    run('git', 'fetch', '-q', 'origin', 'refs/heads/main');
+    const guard = workflowGuard({steps: decision.steps, changed: candidateWorkflowDrift(run, plan.candidate, 'FETCH_HEAD')});
+    if (guard) {
+      say(`Nothing created: ${guard.stop}.`);
+      say(`Differing from main at ${run('git', 'rev-parse', '--short=8', 'FETCH_HEAD')}: ${guard.changed.join(', ')}.`);
+      say('Run release-cut again once CI on the newer main commits has finished, so the candidate is main\'s head.');
+      finish(summary);
+      process.exit(1);
+    }
+  }
+
   let prBodyFile = plan.prBody ? path.join(dir, plan.prBody) : null;
   if (dispatches.length && values['managed-draft']) {
     const original = fs.readFileSync(prBodyFile, 'utf8');
@@ -187,8 +260,9 @@ function main() {
         say(`Pushed ${plan.branch} with ${record}.`);
       } catch (error) {
         if (!releasePrToken) throw error;
-        // e.g. an App without the workflows permission cannot push workflow changes. The workflow
-        // token still moves the branch; the PR's checks then wait for approval (action_required).
+        // The App push failed for another reason (a workflow mismatch with main is stopped by workflowGuard before
+        // any write; the workflow token could not push that either, it never has the workflows permission). The
+        // workflow token still moves the branch; the PR's checks then wait for approval (action_required).
         push(process.env);
         say(`Pushed ${plan.branch} with ${record} using the workflow token: the release PR token push failed, so the PR's checks need approval to run.`);
       }
@@ -209,6 +283,23 @@ function main() {
           '--title', plan.title, '--body-file', body, '--label', 'release');
         releasePrUrl = url;
         say(`Opened ${url}.`);
+      }
+      // After the new PR exists, so a failure here cannot leave no release PR open. Each close is independent.
+      try {
+        const openPrs = JSON.parse(pr('pr', 'list', '--repo', repo, '--state', 'open', '--label', 'release', '--limit', '100',
+          '--json', 'number,url,headRefName'));
+        const promoting = version => Boolean(run('git', 'ls-remote', '--tags', 'origin', `refs/tags/${version}`));
+        for (const old of supersededReleasePrs(openPrs, {version: plan.version, branch: plan.branch, promoting})) {
+          try {
+            pr('pr', 'close', String(old.number), '--repo', repo, '--comment',
+              supersededPrComment({rcTag: plan.rcTag, candidate: plan.candidate, version: plan.version, prUrl: releasePrUrl}));
+            say(`Closed ${old.url}: superseded by ${plan.version}.`);
+          } catch (error) {
+            say(`WARNING: could not close superseded ${old.url}: ${String(error.message).split('\n')[0]}. Close it by hand.`);
+          }
+        }
+      } catch (error) {
+        say(`WARNING: could not list open release PRs: ${String(error.message).split('\n')[0]}. Close superseded ones by hand.`);
       }
     }
     // Runs after the tag and the PR exist, so a failure here cannot stop the release. Each close is independent.

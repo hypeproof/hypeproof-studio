@@ -57,7 +57,7 @@ G1은 화면 재배치이며 이 문서의 ADM 계약·권한·확인 단계를 
 | ADM-08 | 학생·수업별 요청·토큰·비용·오류를 표시하고 예산을 설정한다. 가격/사용량 미확인은 0으로 표시하지 않으며 동시 요청에도 정한 예산 정책을 지킨다. | P1 |
 | ADM-09 | 반복 오류·긴 대기·미진행 신호와 판정 근거를 표시한다. 임계값은 검증 가능한 근거를 가지며 프롬프트 수로 능력 점수를 만들지 않는다. | P1 |
 | ADM-10 | 권한 있는 강사가 참여 열기·닫기·새 실행 일시정지·재개를 수행한다. 적용 범위·실행 중 작업 영향·복구 방법을 확인하고 학생 파일을 보존한다. | P0 |
-| ADM-11 | 강의·모델·도구·설정의 적용 버전과 변경 영향을 표시한다. 진행 수업을 조용히 바꾸지 않으며 서버의 정책 권한을 강의 문구로 확대하지 않는다. | P0 |
+| ADM-11 | 강의·모델·도구·설정의 적용 버전과 변경 영향을 표시한다. 진행 수업을 조용히 바꾸지 않으며 서버의 정책 권한을 강의 문구로 확대하지 않는다. 학생은 강사가 바꾼 설정을 다음 질문 전에 채팅의 한 줄로 안다([수업 설정 변경 알림](#adm-11-settings-change)). | P0 |
 | ADM-12 | 기능 요청·장애를 수업과 연결해 접수하고 담당자·상태·분류·다음 조치·일정 또는 미정 사유를 관리한다. 요청자의 실제 해결 확인을 기록한다. | P1 |
 | ADM-13 | 수업 종료 리포트에 완료·미완료·도움 사용·주요 오류와 근거·미측정 범위를 표시한다. 메타데이터 보고서에 대화 원문을 자동 포함하지 않는다. | P1 |
 | ADM-14 | 공유 기록의 보관·열람 기한을 표시하고 학생의 철회·만료·삭제를 적용한다. 원문과 연결된 감사 기록의 삭제를 검사하며 기존 로그 정책을 변경하지 않는다. | P0 |
@@ -211,8 +211,8 @@ P0는 Studio 앱의 상태와 제한된 조치를 다룬다. 전체 PC 화면 �
 
 | 근거 집합 | 재집계 결과 | 원격 운영에 필요한 개선 |
 |---|---|---|
-| 실제 오전 D1 고정본 `chalk/test/fixtures/session-2026-08-22.json` | 2,928 호출행 / 명단 15좌석 / 관측 13좌석. 2좌석은 0행. 정상9·quiet2·stuck1·미접속 라벨2·중도이탈1 | 호출한 학생만 보여주지 않음. 등록/검증/진입 단계와 생존 신호를 따로 수집. 0행의 원인을 토큰 오류로 단정하지 않음 |
-| 같은 D1 고정본 | status 전부 200, latency 중앙값 4.996초·최대283.525초 | 과거 #684가 실패행 누락/200 상수였으므로 서버 오류율 산출 불가. 최신 소스는 실패 상태 기록을 보완했으며 이번 Worker 회귀 통과. 운영 배포/신호 적용 시점은 미확인 |
+| 오전 수업의 D1 호출 기록(당시 집계). 저장소에는 원본을 두지 않고, 보드 시험은 같은 규모로 지어낸 수업 `chalk/test/fixtures/invented-class.json`을 쓴다 | 2,928 호출행 / 명단 15좌석 / 관측 13좌석. 2좌석은 0행. 정상9·quiet2·stuck1·미접속 라벨2·중도이탈1 | 호출한 학생만 보여주지 않음. 등록/검증/진입 단계와 생존 신호를 따로 수집. 0행의 원인을 토큰 오류로 단정하지 않음 |
+| 같은 D1 호출 기록 | status 전부 200, latency 중앙값 4.996초·최대283.525초 | 과거 #684가 실패행 누락/200 상수였으므로 서버 오류율 산출 불가. 최신 소스는 실패 상태 기록을 보완했으며 이번 Worker 회귀 통과. 운영 배포/신호 적용 시점은 미확인 |
 | 기존 `chalk/README.md`의 2026-09-03 R2 도착 조사 + fixture 라벨 교차 | 오전 9/15 도착, 6누락 중 정상1·quiet1·stuck1·미접속2·중도이탈1 | 수동 전송만으로는 장애/이탈 집단의 증거가 빠짐. 현재 R2를 새로 조회한 수치가 아니라 저장소의 당시 조사 기록. 회수 불가도 배치 명단에 남김 |
 | 로컬 비공개 Supabase mirror 회수본(8/22 하루, 오전·오후 포함) | 22개 가명 사용자·34개 앱 세션·11,791 이벤트. prompt991/response971/turn_end985. 종료 ok932/aborted51/error2(stall) | 취소와 오류, 미완 턴을 구분. 응답/end 두 이벤트의 오류를 두 번 집계하지 않음. 수집된 사용자만의 집합이며 오전15명/공식21명과 모수가 다름 |
 | 같은 회수본의 연속성 | prompt만 있는 턴6. 10/22 사용자가 2~3세션, 추가 세션12 | app_instance/previous_session/종료 사유/seq/receipt 필요. 다중 세션을 crash12회 또는 네트워크 재접속12회라고 부르지 않음 |
@@ -308,6 +308,97 @@ D1 fixture SHA-256: `4e20b7bc59d5d7356f5c5288b90e49cadd64f53266096b4a532b40fd838
 
 검증: [주의 항목 문구](../testing/classroom-admin.md#adm-09-attention-copy-run).
 
+<a id="adm-11-settings-change"></a>
+
+### 수업 설정 변경 알림 · 2026-11-11 (ADM-11 · CGP-SHELL-R-024 · CGP-SHELL-D-023)
+
+출처: CGP-SHELL-R-024(REQ-SHELL-24) “강사가 학생의 수업 설정을 바꾸면 학생은 다음 질문 전에 무엇이 바뀌었는지 본다”, 디자인 CGP-SHELL-D-023(DES-SHELL-23) “채팅 안의 시스템 줄, 모달 아님”. 새 Service 계약은 없다. Studio가 이미 받는 `/v1/profile` 값만 비교한다. 개인 좌석은 강사가 없으므로 기존 REQ-STUDIO-CAPABILITY-CHANGE 카드가 맡는다. 에이전트 선택은 `docs/research/chatgpt-desktop-2026-10/decisions/CGP-SHELL-R-024.md`의 CGP-SHELL-R-024 항목(Jay 확인 전)이다.
+
+| 항목 | 계약 |
+|---|---|
+| 좌석 | 수업 좌석(`activity_kind=classroom`), 수업(`lesson`)이 서빙된 좌석, lesson binding이 강제된 좌석. 강사 화면·로컬 모드·알 수 없는 좌석에는 없다 |
+| 비교하는 설정 | 승인 방식(`approval_preset`), 계획 먼저(`plan_first.available`), AI가 할 수 있는 일 6가지(REQ-M47 카드와 같은 평가), 받아쓰기·읽어 주기(`voice`), 시작 문장(`starters`). 모델·처리 수준, 수업 단계 내용, AI 역할·말투는 넣지 않는다(역할·말투는 아직 화면에도 코치 프롬프트에도 쓰이지 않는다, DEC-30 4단계 전) |
+| 문구 | `선생님이 도움 방식을 바꿨어요: <항목> <전> → <후>` 한 줄. 여러 개가 함께 바뀌면 ` · `로 이어 한 줄로 쓴다. 정해진 값은 학생이 이미 보는 이름을 쓴다: 승인 방식은 Service가 준 이름(없으면 `기본`), 켜고 끄는 설정은 `켜짐`/`꺼짐`, AI가 할 수 있는 일은 카드의 `해요`/`물어봐요`/`안 해요`(능력이 켜지거나 꺼질 때만 줄에 들어간다. 묻는지만 바뀐 것은 승인 방식 항목이 알린다). 자유 글(시작 문장)은 `시작 문장 바뀜`으로 바뀐 사실만 쓰고 내용은 인용하지 않는다 |
+| 기준선 | 좌석마다 학생이 마지막으로 안내받은 설정을 이 기기에 저장한다(globalState). 좌석 키는 Service 주소와 activity id(없으면 토큰)의 해시이고, 토큰과 시작 문장 글은 저장하지 않는다(시작 문장은 지문만). 좌석의 첫 프로필은 조용한 기준선이다. 학생 쪽 입력(이용권 선택, 런타임 설정)만 바뀐 것은 강사의 변경이 아니므로 알리지 않는다. agent-sdk→proxy 전환은 한 세션 동안만의 일이라 비교에 넣지 않는다: 전환이 있던 세션도 줄을 만들지 않고, 그 뒤 강사가 바꾼 능력도 다음 세션에서 알린다. 런타임 설정과 이용권 선택은 바뀌는 즉시 설정을 다시 보내므로 따로 관찰되고, 그 뒤 강사의 능력 변경은 같은 입력에서 비교해 알린다. 단, 질문이 실행 중일 때 고른 이용권(또는 바꾼 런타임 설정)은 그 질문 동안 기다리던 강사의 능력 변경과 같은 관찰에 들어가므로 알리지 않는다. **알려진 한계:** 기준선은 학생 입력에서 이미 평가한 능력만 가진다. 지금 입력에서는 드러나지 않던 강사의 능력 변경(예: proxy로 도는 동안 파일 고치기를 끔)이 학생의 다음 입력 변경으로 드러나면 알리지 않는다. 후속: 서버가 준 능력 필드(`sdk_tools`·`tools`·`browser_control`·`coach_runtime`·`minor_cohort`·모델 선택의 source/runtime)를 저장하고 양쪽을 지금 입력으로 평가한다 |
+| 한 번만 | 패널이 보이는 동안 줄이 그려졌을 때만 기준선을 옮긴다. 그 뒤 다시 열어도 반복하지 않는다. 보기 전에 다시 열면 다시 보인다(Studio가 꺼져 있던 동안의 변경도 다음에 패널을 열 때 보인다). 보기 전에 원래대로 돌아가면 줄은 사라지고, 보기 전에 또 바뀌면 처음 기준선에서 다시 쓴 한 줄이 된다 |
+| 실행 중인 질문 | 질문이 실행 중일 때 들어온 변경은 그 질문에 적용하지 않는다: 질문은 시작할 때의 프로필·binding·모델·승인 방식을 쓴다. 줄은 그 질문(또는 이미지 편집)이 끝날 때 다시 보내는 설정으로 뜨고, 다음 질문부터 새 설정을 쓴다. 지금 규칙 두 가지는 그대로 둔다: 더 엄격한 승인 방식은 곧바로 적용된다(묻는 것만 늘어난다, CGP-AGENT-R-002), 수업이 계획 먼저를 끄면 기다리던 계획은 버린다(DEC-10) |
+| U3 수업 설정 | U3 설정은 계약대로 학생의 다음 질문이 시작될 때 바뀐다(보관함 카드가 “다음 질문부터”라고 이미 알린다). 그 줄은 시작하는 질문의 사전 확인 중에 바로 뜨고, 마지막으로 저장된 메시지 뒤 = 시작하는 질문 바로 앞에 놓인다. 학생의 질문을 되돌려 보내지 않는다 |
+| 화면 (D-023) | 채팅 흐름 안 시스템 줄: 마지막으로 저장된 메시지 바로 뒤(다음 질문 앞), Panel 배경, 아바타·이름 없음, 정보 아이콘 + 글, 14px, 버튼 없음. 모달·토스트가 아니고 입력창을 막지 않는다. 줄 자체는 live region이 아니다. 아직 보지 않은 줄의 글을 패널에 늘 있는 `role=status` 알림 영역으로 줄마다 한 번 알린다. 본 줄은 다시 그려도 읽지 않는다. 화면이 숨은 동안 그려진 줄은 좌석이 바뀌면 버린다(다음 좌석이 그 줄을 본 것으로 세지 않는다) |
+
+검증: [수업 설정 변경 알림](../testing/classroom-admin.md#adm-11-settings-change-run).
+
+<a id="adm-05-help-notice"></a>
+
+### 새 도움 요청 알림과 주의 목록 행 · 2026-11-11 (ADM-05 · CGP-AGENT-R-024 · CGP-AGENT-D-011)
+
+출처: CGP-AGENT-R-024(REQ-CGP-AGENT-47b) “학생이 도움 요청을 보내면 강사에게 알린다”, 디자인 CGP-AGENT-D-011(DES-CGP-AGENT-23) “굵은 제목·흐린 요약·상대 시간·행동 하나”. 새 Service 계약은 없다. `/manage`가 이미 10초마다 읽는 이번 수업의 도움 요청(`kind=help`, `status=open`)만 쓴다.
+
+| 항목 | 계약 |
+|---|---|
+| 새 요청의 뜻 | 한 수업의 첫 조회는 기준선이다(이미 쌓인 요청은 목록과 사이드바 숫자에 있고 ‘새’가 아니다). 그 뒤 조회에서 처음 보이고 기준선의 가장 새 요청보다 오래되지 않은 이번 수업 요청만 새 요청이다. 다른 수업의 요청은 화면에 목록으로도 오지 않으므로 알림도 없다. 수업이 바뀌거나 연결을 끊으면 기준선을 다시 잡는다 |
+| 화면 안 알림 | 도움 요청 영역 머리 아래 `새 도움 요청 N건 · <좌석 · 학생>` 한 줄(최대 3명, 그 이상은 ‘외 N명’). 한 건이면 보드가 이미 보여 주는 단계도 붙인다. 알림은 접수 후 이 화면의 다음 10초 갱신에서(탭이 보일 때) 뜬다. 정중한 상태 영역(`role=status`)이고 소리가 없다. `열기`는 가장 먼저 온 새 요청을 열고, `닫기`는 알림만 숨긴다(새 항목 표시는 남고, 더 새 요청이 오면 다시 뜬다) |
+| 내용 | 학생 이름(학생 ID)과 단계만. 요청 본문·질문·피드백·다음 조치를 알림에 넣지 않는다 (ADM-03). 알림 때문에 오늘보다 많은 신원이 보이지 않는다 |
+| 화면 밖 알림 | 없다. 브라우저·OS 알림을 보내지 않는다: 이 화면은 탭이 가려져 있으면 10초 갱신을 건너뛰어 가려진 동안 알릴 수 없고, 미성년 학생의 좌석·학생 ID가 잠금 화면·프로젝터에 나가서도 안 된다. 알림은 탭이 보일 때 화면 안에서만 동작한다 |
+| 기록 | 아무것도 기록·전송하지 않는다. 알림은 이 화면의 상태일 뿐이며 새 endpoint·저장이 없다 |
+| 목록 행 (D-011) | 도움 요청 목록의 행: 굵은 제목 `도움 요청 <상태> · <좌석 · 학생>`, 흐린 요약(다음 행동, 40자 이하), 상대 시간(`방금`·`N분 전`, 마우스를 올리면 요청·열람 만료 시각), 행동 하나 `요청 열기`. 새 요청은 점과 ‘새 항목’ 글자(색만으로 구분하지 않음). 행 56px 이상, 버튼 44px, 글 14px, 토큰만. 제목·요약은 한 줄로 줄이고 전체는 툴팁. 375px에서도 넘침 없음. 이전의 `좌석 상세` 두 번째 버튼은 빼고 좌석 상세는 명단 행에서 연다 |
+
+검증: [새 도움 요청 알림과 주의 목록 행](../testing/classroom-admin.md#adm-05-help-notice-run).
+
+<a id="adm-02-seat-version"></a>
+
+### 좌석별 Studio 버전 · 2026-11-12 (ADM-02 · CGP-SHELL-R-034 · CGP-SHELL-D-033)
+
+출처: CGP-SHELL-R-034(REQ-SHELL-34) “Chalk는 좌석마다 Studio 버전을 보여 주고 수업의 최소 버전보다 낮은 좌석을 표시한다”, 디자인 CGP-SHELL-D-033(DES-SHELL-33) “관리 목록의 버전 열: 96px 이하, 낮으면 amber 아이콘 + ‘업데이트 필요’, 정렬 가능, 밀집 비교 보기에 포함”. 새 Service 계약은 없다. Studio는 45초 heartbeat마다 `x-hps-client-version` 헤더로 자기 버전을 이미 보내고, Service는 좌석의 heartbeat 기록에 저장해 `/board` 읽기의 좌석 행에 `client_version`으로 이미 돌려준다. `/manage`가 그 값을 보이게 할 뿐이다. 기준 버전은 DEC-24(Jay 2026-11-12 확인)이고, 나머지 에이전트 선택은 `docs/research/chatgpt-desktop-2026-10/decisions/DEC-24.md`의 CGP-SHELL-R-034 항목(Jay 확인 전)이다.
+
+| 항목 | 계약 |
+|---|---|
+| 자리 | G1 학생 표(밀집 비교 보기)의 `지금 상태`와 `근거·조치` 사이 `버전` 열, 폭 96px 이하. 기존 학생 활동 목록(명단 밖 좌석, 원격 운영이 꺼진 수업)은 사용 줄 끝에 `· 버전 <버전>`을 붙인다 |
+| 값 | 좌석의 학생 ID로 `/board` 좌석 행(`user_id`)을 찾아 `client_version`을 그대로 쓴다(상세의 ‘활동 (기존 보드)’ 줄과 같은 연결). Service가 거른 `[A-Za-z0-9._+-]` 64자 이하만 글자로 그린다 |
+| 확인 불가 | 보드에 그 좌석이 없음, 값이 없음(heartbeat가 15분 넘게 없거나 버전을 보내지 않는 옛 앱), 형식이 틀린 값은 모두 `확인 불가`(물음표 아이콘 + 글)다. 짐작한 버전을 쓰지 않는다. 학생 접두어 없이 연결하면 보드는 이번 수업에 질문한 좌석만 읽으므로 질문하지 않은 좌석도 `확인 불가`다 |
+| 업데이트 필요 | 기준은 **가장 최근에 공개된 정식(rc 아님) Studio 출시**다(DEC-24, Jay 2026-11-12 확인). 그보다 낮은 좌석은 amber 경고 아이콘 + `업데이트 필요`(두 줄까지)이고 버전은 화면 읽기 글에 남는다. 비교는 Studio 출시 버전 순서(`x.y.z`, 미리보기 `-rc.N`은 같은 출시보다 낮음)다. 그래서 그 출시의 rc는 낮고, 그 출시 자체·더 새 출시나 rc·출시 형식이 아닌 값(예: `dev-build`)은 표시하지 않는다. Studio 개발 빌드(F5·Studio Dev)는 달력 태그 대신 확장의 package 버전(`0.1.5`)을 보내므로 어느 달력 출시보다 낮아 `업데이트 필요`로 표시된다: 개발자 좌석이라 해가 없고, 버전 글자로는 옛 `0.1.x` 출시(예: 10월의 `v0.1.56`)와 구별할 수 없어 그 옛 출시 좌석도 표시하려면 이렇게 둔다. 새 Service 최소 버전 필드는 없다. Chalk가 Studio 업데이트 확인이 익명으로 읽는 공개 출시(`hypeproof/hypeproof-studio`의 GitHub latest release, 초안·사전 출시 제외)를 읽어 `GET /studio/latest-release`로 주고(공개 정보만 주는 읽기 전용 경로라 강사 연결이 필요 없음, 자격 증명 없음, 5초 제한, 성공은 10분·실패는 403·429 사용 한도까지 1분 재사용), `/manage`는 갱신 때 5분에 한 번까지 읽는다. 시험·로컬 실행(운영 아님)은 `HPS_STUDIO_LATEST_RELEASE`가 GitHub 대신 답하고, e2e 묶음은 이를 `off`로 두어 CI가 GitHub에 기대지 않는다. **최신 정식 출시를 모르면(아직 못 읽음, GitHub 장애·사용 한도, 이상한 답) 아무도 `업데이트 필요`가 아니고 이전 표시도 지운다.** 수업별 버전 고정(CGP-SHELL-R-003)은 따로 한다. 바로 시작하기의 최소 버전(`HPS_FREE_START_MIN_APP_VERSION`)은 개인 무료 시작 기능의 문턱이라 쓰지 않는다 |
+| 정렬 | `순서` 선택(`기본 순서`·`버전 낮은 순`·`버전 높은 순`). 출시 버전 순서, 그 다음 다른 형식, `확인 불가`는 양쪽 모두 맨 뒤, 같으면 Service 순서. `기본 순서`는 Service가 준 순서다. 정렬 중에는 `버전` 머리에 `aria-sort`와 화살표가 붙는다. 화살표 키 이동은 보이는 순서를 따른다. 정렬은 갱신 뒤에도 남고 연결을 끊으면 `기본 순서`로 돌아간다. 선택·조치 대상은 바뀌지 않는다 |
+| 정렬 자리 | `선택 도구` 줄이 보이면(이 수업에 원격 조치가 있을 때) 그 줄 오른쪽 끝, 아니면 표 바로 위 자기 줄. `선택 도구` 줄은 이미 44px 컨트롤 높이라 더해지는 높이가 없어 1280×720에서 8행을 지킨다. 표 머리(36px)에 44px 버튼을 넣으면 머리가 8px 이상 커지는데 1280×720의 여유는 5px라 8번째 행을 잃으므로 쓰지 않았다 |
+| 화면 (D-033) | 버전은 글 그대로(14px, 고정폭 숫자). `확인 불가`는 한 줄이다. 버전은 한 줄이고, 글꼴이 넓어 96px에 들어가지 않으면 첫 점 뒤에서만 두 줄로 나뉜다(`2026.` / `1111.0`, 숫자 가운데서 끊지 않음). `-rc.N`과 `업데이트 필요`는 두 줄까지. 칸 안쪽 여백은 0이고 옆 칸의 여백이 간격을 맡는다. 표시는 칩 테두리·안쪽 여백 없는 상태 표시(아이콘 + 글)다: 칩 상자를 쓰면 96px 안에서 `확인 불가`가 두 줄이 되고 행이 44px를 넘는다. 행은 44px 그대로, 잘림 없음. 760px 이하 카드 행(1280에서 상세를 옆에 연 목록 포함)에서는 `버전` 이름표를 붙여 좌석 줄 끝에 두어 카드 높이가 그대로다 |
+
+검증: [좌석별 Studio 버전](../testing/classroom-admin.md#adm-02-seat-version-run).
+
+<a id="adm-14-deletion-request"></a>
+
+### 계정과 데이터 삭제 요청 · 2026-11-13 (ADM-14 · CGP-SHELL-R-027 · CGP-SHELL-D-026)
+
+출처: CGP-SHELL-R-027(REQ-SHELL-27) “학습자나 보호자가 계정과 데이터 삭제를 요청할 수 있고, 요청 상태가 보인다. 설정 창이나 Lab 페이지에서 한 요청이 Service 기록을 만든다. 상태는 접수 / 처리 중 / 완료 / 보류(사유). 공유 기록은 ADM-14를 따른다. 이 컴퓨터의 파일은 따로 확인하지 않고 지우지 않는다”, 디자인 CGP-SHELL-D-026(DES-SHELL-26) “상태 칩이 있는 한 줄. 상태마다 아이콘 + 글, 날짜, ‘보류’는 사유를 줄 안에 보인다”. DEC-23(보호자·삭제 결정)이 정해지지 않았으므로 **기본 꺼짐**이다(decisions/DEC-23.md DEC-23 interim for CGP-SHELL-R-027, Confirmed by Jay: no).
+
+| 항목 | 계약 |
+|---|---|
+| 켜기 | Service `HPS_DATA_DELETION_REQUESTS`가 정확히 `enabled`일 때만. 꺼져 있으면 경로가 모두 404이고 `/v1/profile`은 바이트 그대로라 Studio에 줄이 없다. 켜지면 `/v1/profile`이 학습자 좌석(수업·체험·무료·이용권·계정; 강사 토큰 아님)에 `data_deletion: {available: true}`를 준다 |
+| 요청 | Studio 대화 설정 창(개인 작업 공간과 수업 창 둘 다)의 `계정과 데이터 삭제 요청`. `삭제 요청하기` → 같은 자리의 확인 단계(`정말 삭제를 요청할까요?`, `취소`에 먼저 초점, `요청 보내기`) → 호스트가 좌석 자신의 자격으로 `POST /v1/data-deletion/requests` `{"scope":"account_and_data"}`. 열린 요청(접수·처리 중·보류)이 있으면 다시 눌러도 같은 요청이 돌아오고 버튼이 없다. `완료` 뒤에는 `다시 요청하기` |
+| 기록 | Service 표 `data_deletion_requests`(migration 0087, 두 번 적용해도 안전): 좌석(수업 id + 수업 안 사용자 id, 계정 좌석은 계정 id), 좌석 종류, 요청자 `learner`, 상태, 보류 사유, 시각, 마지막으로 바꾼 운영자. 이름·이메일·학습자가 쓴 글은 없다. 로그는 사건과 상태만 남긴다 |
+| 처리 | **자동 삭제는 없다.** 운영자가 `/admin/data-deletion/requests`(운영자 인증만, 강사 토큰 불가)에서 요청을 보고 `처리 중`으로 바꾼 뒤 기존 도구로 직접 지운다: 계정은 계정 삭제(`DELETE /v1/me`), 공유 기록은 ADM-14의 철회 경로(목록이 좌석의 유효한 `classroom_shares` 수를 함께 보인다), 수업·체험 좌석은 기존 보관·회수 도구. 막히면 `보류`와 학습자가 읽을 한 줄 사유, 끝나면 `완료`. 절차: hypeproof-service `docs/requirements/data-deletion-requests.md` |
+| 상태 줄 (D-026) | 칩 하나에 아이콘 + 글: `접수`(깃발) · `처리 중`(시계) · `완료`(체크) · `보류`(경고). 글자색은 테마 전경색, 1px 테두리, 색만으로 뜻을 나르지 않는다. 옆에 `요청한 날 YYYY년 M월 D일`(한국 날짜), 접수가 아니면 `바뀐 날 …`, 보류면 사유를 같은 줄 아래(글로만, 마크업 아님). 14px 이상, 버튼 44px, 320px에서 줄바꿈 |
+| 이 컴퓨터의 파일 | 요청 화면과 확인 단계가 `이 컴퓨터의 작업 폴더와 파일은 지우지 않아요.`를 말한다. 요청은 기기 안 파일을 하나도 건드리지 않는다. 기기 안에만 있는 사본도 마찬가지다. 기억에 남기지 않는 작업에서 되돌린 기억의 보관본(`memory-quarantine/`, 확장의 전역 저장소)은 활동마다 사본 200개, 옮긴 파일 200개, 학습자의 원래 내용 1,000개, 7일까지만 남고, 작업을 보관하거나 옮기면 함께 지워진다. 업로드하거나 로그에 남기지 않는다(CGP-KNOW-R-028) |
+| 하지 않는 것 | 보호자 요청(Lab 페이지): 보호자임을 확인하는 방법이 DEC-23의 결정이다. 권고는 보호자 계정(`guardian-child-profile.md` GRD-12)을 기다리는 것이고, 그 전에는 보호자가 연락하면 운영자·지원 담당이 제품 밖에서 관계를 확인하고 기존 운영 도구로 직접 처리한다. 운영자·강사가 학습자 대신 요청을 만드는 경로는 없으므로 그런 처리는 요청 기록을 남기지 않는다. 만료된 자격으로는 상태를 읽지 못한다. 알림 메일·처리 기한 타이머는 없다 |
+
+검증: [계정과 데이터 삭제 요청](../testing/classroom-admin.md#adm-14-deletion-request-run).
+
+<a id="adm-11-update-freeze"></a>
+
+### 수업별 Studio 업데이트 고정 · 2026-11-12 (ADM-11 · CGP-SHELL-R-003 · CGP-SHELL-D-002)
+
+출처: CGP-SHELL-R-003(REQ-SHELL-03) “강사가 수업의 Studio 버전을 기간을 정해 고정한다. 설정은 수업별로 저장되고, 그 수업의 Studio는 기간 동안 업데이트 배너를 숨기고 정보·업데이트 화면에 ‘선생님이 업데이트 시점을 정했어요’를 보인다. 보안이 중요한 출시는 고정을 넘고 Chalk가 그렇게 표시한다”, 디자인 CGP-SHELL-D-002(DES-SHELL-02) “날짜 범위 고르기 + 수업 줄의 상태 배지 ‘업데이트 고정 ~10/31’(amber, 자물쇠 아이콘), 키보드로 쓰는 날짜 입력, 화면 읽기가 범위를 읽음”. DEC-24의 남은 질문(누가 고정을 넘을 수 있나, 보안 수정은 어떻게 하나)은 에이전트 선택으로 정했다(`docs/research/chatgpt-desktop-2026-10/decisions/DEC-24.md`의 CGP-SHELL-R-003 항목, Jay 확인 전).
+
+| 항목 | 계약 |
+|---|---|
+| 저장 | Service가 수업(cohort)마다 범위 하나를 저장한다: `PUT /admin/cohorts/:id/update-freeze` `{from, until}`, 풀기는 `DELETE`. 날짜는 **한국 달력 날짜**(`YYYY-MM-DD`, Asia/Seoul)이고 `from` 0시부터 `until` 다음 날 0시 전까지다. `until`이 오늘보다 앞이면, `from`이 `until`보다 뒤면, 60일을 넘으면 거절한다(400, 이유 `freeze_range_past`·`freeze_range_reversed`·`freeze_range_too_long`·`freeze_invalid_date`). KV 키는 범위가 끝나고 하루 뒤 사라진다 |
+| 권한 | 그 수업에 **세션 시작 권한(`can_start_session`)** 이 있는 강사 연결만 정하고 푼다. 수업이 언제 열리는지 정하는 사람이 그 수업 좌석이 언제 업데이트하는지도 정한다. 조회만 되는 연결은 배지와 기간을 읽기만 한다 |
+| 읽기 | Chalk는 이미 읽는 `GET /admin/cohorts/:id/state`의 `update_freeze`(`{from, until, starts_at, ends_at, set_by, set_at}`, 없거나 끝났으면 `null`)로 그린다. 새 읽기 경로는 없다. Chalk의 forwarder는 고정된 service-contracts 0.1.5 tarball이 아직 이 쓰기 경로를 모르므로 `PUT`/`DELETE …/update-freeze` 둘만 이름으로 넘긴다. 강사 연결의 issuer를 쓰는 것은 다른 쓰기와 같고, Service가 다시 확인한다 |
+| Studio에 전달 | `/v1/profile`이 그 수업의 **수업 좌석**에만, 범위가 끝나기 전까지 `update_freeze {from, until, starts_at, ends_at}`을 준다. 체험·이용권·계정(개인) 좌석은 받지 않는다. 강사 이름은 학생에게 가지 않는다. 다른 좌석의 응답은 바이트 그대로다 |
+| Studio 동작 | 수업 좌석에서 이 컴퓨터 시계로 `starts_at` ≤ 지금 < `ends_at`이면 고정 중이다. 고정 중에는 채팅 배너(수업 중 한 줄 포함)와 시작 화면 알림을 그리지 않고, 백그라운드 내려받기도 하지 않는다. `업데이트 확인`과 `업데이트 설치` 명령은 “선생님이 업데이트 시점을 정했어요. M월 D일까지 지금 버전을 써요.”라고 답한다. 수업 좌석의 대화 설정 창에 같은 문장을 자물쇠 아이콘과 함께 한 줄(`role="note"`, 누를 것 없음)로 보인다. 개인 좌석, 범위가 없음·지났음·아직 시작 전·형식이 틀림은 모두 고정이 아니다. 업데이트는 여전히 학습자가 재시작을 승인해야 하고(REQ-I4), 조용한 설치는 없다 |
+| 보안 업데이트 | 출시 노트에 한 줄 `<!-- hps-update: security-critical -->`가 있는 출시는 보안이 중요한 출시다. Studio는 이 출시를 고정으로 숨기지 않는다(배너 문구가 `보안 업데이트 v…`로 바뀐다). 수업 중 설치 보류(REQ-I16)는 그대로다. 이 줄은 HTML 주석이라 GitHub가 보이지 않고, Studio가 학습자에게 보이는 노트에서 뺀다. 회원 미러는 노트를 새로 쓰므로 `mirror-release.yml`이 이 줄을 옮긴다. 이 줄은 회원 미러를 만들 때만 옮겨진다. 이미 미러된 출시에 나중에 이 줄을 넣었으면 `mirror-release.yml`을 그 태그로 직접 다시 실행해야 회원 미러 노트에도 들어간다(실행 안 하면 회원 미러로 받는 Studio는 그 출시를 보안 출시로 모른다). Chalk는 같은 줄을 `GET /studio/latest-release`의 `security_critical`로 읽어 고정 칸에 “최신 Studio v…는 보안 업데이트예요. 업데이트 고정 중에도 학생에게 안내돼요.”를 방패 아이콘과 함께 보인다 |
+| 화면 (D-002) | `/console`의 수업 칸(`② 세션 — <수업>`) 제목 줄에 배지 `업데이트 고정 ~M/D`(시작 전이면 `업데이트 고정 예정 M/D~M/D`): amber 글(`--hp-warn`), 16px 자물쇠, 같은 색 1px 테두리, 14px, 4.5:1 이상. 같은 칸 아래 `Studio 업데이트 고정` 묶음(`role="group"`): 이름표가 붙은 `시작일`·`마지막 날` 날짜 입력(브라우저 기본 날짜 입력이라 Tab과 화살표 키로 쓴다), 두 입력이 `aria-describedby`로 가리키는 범위 글 “고정 기간: M월 D일부터 M월 D일까지 (N일)”(`aria-live="polite"`라 바꾸면 읽힌다), `업데이트 고정하기`/`고정 기간 바꾸기`와 `고정 풀기`. 입력·버튼 44px, 글 14px 이상, 논리 속성, 토큰 색만. 60일 초과와 거꾸로 된 범위는 Service에 보내기 전에 막는다. 저장하면 “학생 화면에는 1분쯤 뒤에 반영돼요”(KV 전파) |
+| 하지 않는 것 | 최소 버전 강제, 특정 버전으로 되돌리기, 수업 시간 창에 맞춘 자동 범위는 없다. Service는 출시를 읽지 않으므로 보안 출시를 막거나 넘기는 판단은 Studio와 Chalk가 같은 줄로 한다 |
+
+검증: [수업별 Studio 업데이트 고정](../testing/classroom-admin.md#adm-11-update-freeze-run).
+
 <a id="adm-01-roster-csv"></a>
 
 ### 명단 CSV 가져오기 · 2026-10-20 (ADM-01 · CGP-SHELL-R-032)
@@ -336,6 +427,125 @@ Service 계약(새로 만들지 않음): 기존 `POST /admin/cohorts/:id/roster/
 한계: 한 번의 import는 요청 하나다. 그 요청이 거절되면 그 요청의 모든 줄이 실패하고, 강사가 고친 뒤 실패한 줄만 다시 보낸다(같은 KV 키에 짧은 간격으로 여러 번 쓰지 않으려고 줄마다 요청하지 않는다).
 
 검증: [명단 CSV 가져오기](../testing/classroom-admin.md#adm-01-roster-csv-run).
+
+### 재직자 수업 데이터 · 2026-11-12 (E5 #3781 · ADR 0012 · DEC-028)
+
+결정은 [ADR 0012](../adr/0012-employee-class-data-ownership.md)에 있다. 이 절은 화면과 API 계약만 적는다.
+
+수업 코드 하나로 좌석을 연결하는 계약(E5 #3778)은 [수업 코드 한 번으로 좌석 연결](classroom-join-code.md)에 있다.
+
+| 항목 | 계약 |
+|---|---|
+| 안내문 | Service `GET /v1/classroom/ops/participation/notice`가 `{notice:{version,title,body,accept,decline},policy}`를 준다. 자격 증명 없이 읽는다. 앱은 이 글을 그대로 보여 준다 |
+| 연결 전 | 앱은 ‘수업 연결’에서 코드를 묻기 전에 안내문을 모달로 띄운다. 버튼은 “동의하고 수업에 연결”·“동의하지 않음”이다. 닫거나 거절하면 코드를 묻지 않고 연결하지 않으며 “동의하지 않아 이번 수업에는 연결하지 않았습니다. Studio 개인 사용은 그대로 할 수 있습니다.”라고 말한다 |
+| 기록 | 연결이 끝나면 앱이 `POST …/participation/consent {consent:true, notice_version}`을 좌석 자격 증명으로 보낸다. Service는 `classroom_consents`에 `purpose='class_participation'`, `basis='adult_self'`, 버전, 시각을 남긴다. 같은 동의를 다시 보내면 `replay`다 |
+| 거절 응답 | 이전 버전 409 `notice_outdated`(현재 버전 포함), 미성년 프로필 403 `guardian_consent_required`, 닫힌 연결 401 |
+| 기록 실패 | 앱이 방금 만든 연결을 바로 끊고 “수업 참여 데이터 동의를 기록하지 못해 연결을 끊었습니다. 잠시 뒤 다시 연결하세요.”라고 말한다. 기록된 동의 없이 사용 기록을 보내지 않는다 |
+| 철회 | 명령 팔레트 “HypeProof: 수업 참여 데이터 동의·철회”. Service가 그 좌석의 수업 연결을 닫고(`consent_withdrawn`) 앱도 연결을 놓는다. 이 수업에서 더 수집하지 않는다 |
+| 강사 화면 | `/status`의 좌석마다 `participation_consent: {state: given|missing, notice_version, at?}`. 동의 여부로 좌석을 숨기지 않는다 |
+| 고용주·협력 기관 | 개인 답변·사용 기록·집계에 접근하는 API가 없다. 만들려면 새 결정이 필요하다 |
+| 옛 Service | 안내문 경로가 없으면(404, `ops_disabled` 아님) 예전처럼 연결하고 동의를 주장하지 않는다. 답변 기능은 쓸 수 없다 |
+
+검증: Service `worker/test/classroom-participation.test.mjs`, 앱 `extensions/hypeproof-chat/test/classroom-participation-consent.test.mjs`.
+
+<a id="e5-instructor-ops"></a>
+
+### 재직자 수업의 강사 운영 · 2026-11-12 (E5 · #3775–#3778)
+
+출처: 후원사 요청(2026-11-12). 성인 20–30명의 하루 재직자 수업을 Jay가 아닌 강사가 Chalk에서 열고 운영한다. Service 계약은 hypeproof-service E5 스택(`class-run-instructors`·`classroom-questions`·`class-run-join-codes`·`classroom-participation`)이다. 이 절은 Chalk `/manage`가 그 계약을 어떻게 보여 주는지만 정한다.
+
+#### 수업 운영 기능과 운영 강사 (#3775)
+
+| 항목 | 계약 |
+|---|---|
+| 강사 운영 기능 | ‘이번 수업 명단·관측 설정’ 안에 네 가지를 한 묶음으로 보인다: **관측**(`ops_observe`) · **학생에게 보내기**(`ops_distribute`) · **질문 카드**(`ops_questions`) · **기록 회수**(`ops_collect`). 저장은 기존 `PUT …/runs/:run`의 `flags`이고 Service가 저장된 값과 합친다. 원격 조치·보고서·발송 스위치는 그대로 둔다 |
+| 질문 카드와 보내기 | 질문 카드는 ‘학생에게 보내기’ 통로로 전달된다. 질문 카드를 켜면 학생에게 보내기도 켜지고, 학생에게 보내기를 끄면 질문 카드도 꺼진다. 화면은 그때마다 그 사실을 한 줄로 말한다(저장 전) |
+| 운영 강사 | `/status`의 `instructors`(`viewer_role`, `list`)로 담당 강사(owner)와 공동 강사, 내 역할을 보인다. 내 강사 ID(`viewer`)는 복사 버튼과 함께 보여 동료가 추가될 수 있게 한다 |
+| 추가·빼기·나가기 | 담당 강사는 강사 ID로 공동 강사를 추가(`POST /instructors`)하고 뺀다(`DELETE /instructors/:id`). 공동 강사는 자기만 나갈 수 있다. 담당 강사는 빠지지 않는다 |
+| 배정되지 않은 강사 | 403 `not_run_instructor`이면 학생을 한 명도 보이지 않고 “이 수업은 배정된 강사만 운영합니다. 담당 강사(owner)에게 공동 강사 추가를 요청하세요.”와 담당 강사 ID를 보인다. 이때 `/status`가 없으므로 내 강사 ID는 Chalk `/connect/status`의 `instructor_id`(Lab 연결 issuer의 `u`, 토큰 아님)에서 읽는다. `owner_only`는 “담당 강사(owner)만 공동 강사를 추가하거나 다른 강사를 뺄 수 있습니다.” |
+| 관리자 열람 | `viewer_role`이 `override`이면 수업 정보와 운영 강사 칸에 “관리자 열람 — 기록이 남습니다”를 쓴다. Service가 요청마다 `instructor_override`를 감사 기록에 남긴다 |
+| 참여 동의 | 좌석 행마다 `participation_consent`를 “동의함 / 동의 전”으로 보인다. 동의 전 좌석도 숨기거나 거르지 않는다. 동의 전 좌석은 질문 카드에 답을 보낼 수 없다(Service가 409 `consent_required`) |
+
+#### 질문 카드 보내기 (#3776)
+
+| 항목 | 계약 |
+|---|---|
+| 보이는 조건 | 이 수업의 질문 카드(`ops_questions`)와 학생에게 보내기가 켜져 있고 강사 연결이 `distribute` 권한을 가질 때만 선택 줄에 ‘질문 카드 보내기’가 보인다 |
+| 작성 | 질문(평문 2,000자), 카드 제목(80자, 비우면 ‘강사 질문’), 답 형식 객관식(보기 2–6개, 한 줄에 하나, 각 80자, 중복 불가) 또는 짧은 답(500자). 화면이 먼저 형식을 확인하고 최종 판단은 Service(`content_invalid`)가 한다 |
+| 미리 보기 | 학생 보관함에 보일 제목·질문·보기(또는 짧은 답 칸)와 “학생은 답하거나 건너뛸 수 있습니다.”를 글자 그대로 보인다 |
+| 받을 학생 | ‘모든 좌석’ = 이번 수업 명단의 모든 좌석(지금 연결 안 된 학생은 연결되면 받는다). ‘선택한 좌석’ = 학생 목록에서 고른 좌석(기존 선택을 그대로 쓴다). 확인 단계에서 대상 수와 지금 연결·미연결 수를 말하고, 확인 전에는 아무것도 저장·전송하지 않는다 |
+| 보내기 | `POST /contents {kind:'question', title, body, question}` → `POST /distributions {targets, expected_roster_revision}`. 두 요청의 idempotency key는 확인 단계에서 정하므로 다시 눌러도 카드가 두 번 가지 않는다 |
+| 보낸 질문 카드 | 이 수업의 질문 카드 목록(`GET /contents`의 `kind:'question'`). 카드마다 `GET /questions/:object/answers`로 좌석별 연결·상태·답을 보인다. 목록이 열려 있는 동안 학생 현황과 같은 간격(10초, ‘지금 갱신’)으로 다시 읽는다 |
+| 상태 | 전달 전 · 전달됨 · 답함 세 가지뿐이다. 전달됨은 학생 기기가 그 판을 받아 두었다는 Service의 확인이다. 열람·읽음은 기록되지 않으므로 어떤 문구로도 쓰지 않는다 |
+| 전달 전 사유 | `delivery.state`와 좌석 연결로 말한다: 미연결(`accepted`·연결 없음) → “미연결 — 연결되면 전달”, `unsupported` → “앱 업데이트 필요 — 이 앱은 질문 카드를 받지 못합니다”, `offered`·`received` → “기기 확인 대기”, `not_sent` → “이 좌석에는 보내지 않음”, 회수·만료·실패·좌석 변경은 각각의 말 |
+| 답 | 객관식은 보기별 답한 수와 좌석별 “N번 · 보기”, 짧은 답은 학생이 쓴 글을 글자 그대로(`textContent`), 건너뛰면 “건너뜀” |
+| 회수 | ‘이 질문 카드 회수’ → 확인 → 그 카드의 살아 있는 배포마다 `POST /distributions/:id/revoke {expected_row_revision}`. 이미 받은 답은 남는다 |
+
+#### 수강생 이름은 강사 기기에만 (#3777)
+
+| 항목 | 계약 |
+|---|---|
+| 저장 위치 | handle→이름 대응은 강사 브라우저의 `localStorage`(`chalk.learner-names.v1.<cohort>`)에만 둔다. Service에는 이름을 보내지 않는다. 다른 기기·다른 브라우저에서는 보이지 않는다 |
+| 가져오기 | `/manage`의 ‘수강생 이름 (이 기기에만 저장)’에 `handle,name` CSV를 붙여넣거나 파일로 넣는다. 파싱·검사는 명단 CSV kit(`roster-csv.ts`)를 그대로 쓰므로 수식 칸·잘못된 handle·40자 넘는 이름은 ‘확인 필요’로 저장하지 않는다. `/console`의 명단 가져오기는 지금처럼 handle만 보내고 이름을 저장하지 않는다 |
+| 보이는 곳 | 학생 목록의 좌석 칸(좌석 · 이름 · handle), 학생 찾기(이름으로도 찾는다), 질문 카드 답 화면(“이름 (handle)”). 이름이 없으면 handle만 보인다. 이름은 글자 그대로(`textContent`, `<bdi>`) 그린다 |
+| 지우기 | ‘이 기기의 이름 지우기’가 그 코호트의 저장값을 지운다. 저장값이 깨졌거나 읽을 수 없으면 비어 있는 것으로 읽는다 |
+| 보내지 않음 | 요청 본문을 만드는 코드는 이름을 읽지 않는다. 브라우저 시험이 페이지의 모든 요청 URL·본문에 이름이 없음을 확인한다 |
+
+#### 수업 코드 하나로 연결 (#3778)
+
+계약 원문: [수업 코드 한 번으로 좌석 연결](classroom-join-code.md). Chalk 화면은 다음과 같다.
+
+| 항목 | 계약 |
+|---|---|
+| 자리 | 상단 연결 영역의 ‘참여 링크 복사’ 옆 ‘수업 코드’ 버튼이 머리글 아래 ‘수업 코드로 연결’ 칸을 연다. 연결 전에는 버튼이 없다 |
+| 만들기 | 유효 시간(30분·60분(기본)·2시간·4시간·8시간)을 고르고 ‘수업 코드 만들기’ → `POST /join-codes {ttl_minutes}`. 살아 있는 코드가 있으면 “새 코드를 만들면 지금 코드는 바로 폐기”를 확인받는다 |
+| 보이기 | 코드를 40px(32px 이상)로, 만료 시각·남은 분과 “이 수업 명단에 있는 수강생만 연결됩니다”, 이 코드로 연결한 횟수(`uses`)를 함께 쓴다. 칸이 열려 있는 동안 학생 현황과 같은 간격으로 `GET /join-codes`를 다시 읽는다 |
+| 평문 보관 | 평문 코드는 만든 응답에서만 오므로 그 탭의 `sessionStorage`에만 둔다(같은 탭을 다시 불러오면 다시 보인다). 다른 탭·기기에서는 “살아 있는 수업 코드가 있습니다. 코드는 만든 탭에서만 다시 볼 수 있습니다.”라고만 쓴다. 서버에서 그 코드가 만료·폐기·대체되면 탭의 보관값도 지운다 |
+| 폐기 | ‘코드 폐기’ → 확인 → `DELETE /join-codes/:id`. 폐기한 코드로는 새로 연결되지 않고 이미 연결된 좌석은 그대로다 |
+| 오류 | `ops_observe_disabled` → 관측을 켜라는 안내, `run_ended`, `not_run_instructor`(#3775 문구), `manage` 권한 없음을 각각 말한다 |
+| 좌석별 코드 | 학생 상세의 좌석별 12자리 연결 코드 발급은 그대로 둔다 |
+
+검증: [재직자 수업의 강사 운영](../testing/classroom-admin.md#e5-instructor-ops-run).
+
+### 질문 카드 · 수강생 앱 · 2026-11-12 (E5 #3776 · DEC-030)
+
+강사가 보낸 질문 카드는 공지·자료와 같은 보관함에 들어온다. 이 절은 앱 쪽 계약만 적는다.
+
+| 항목 | 계약 |
+|---|---|
+| 받기 | 앱은 연결과 sync에서 능력 `inbox_question`을 밝힌다. 카드는 `kind:'question'`과 `question:{type:'choice',options}` 또는 `{type:'text'}`를 싣는다. 선택지는 2~6개, 줄바꿈 없는 80자 이하, 서로 달라야 한다. 이 모양이 아니면 받지 않는다 |
+| 해시 | `sha256(JSON [schema, kind, title, body, links, ['choice', options] | ['text']])`. 여섯째 요소는 질문에만 붙고 공지·자료·프롬프트·설정의 해시는 그대로다. 디스크에서 선택지가 바뀐 카드는 읽을 수 없는 카드로 보인다 |
+| 화면 | 질문 글은 글자 그대로 보인다. 선택형은 라디오 목록과 ‘제출’, 서술형은 500자 입력칸과 ‘제출’이다. ‘건너뛰기’는 늘 있다. 고르거나 적는 것만으로는 아무것도 보내지 않는다 |
+| 보내기 | 학생이 누를 때만 `POST /v1/classroom/ops/participation/answers`를 좌석 자격 증명으로 보낸다. 같은 답을 다시 보내면 같은 `idempotency_key`를 쓰고, 바꾼 답은 새 키를 쓴다 |
+| 보냈다는 말 | Service가 2xx로 답한 뒤에만 “답변을 보냈습니다”와 ‘답 바꾸기’를 보인다. 그 답은 (카드, 판) 단위로 이 기기에만 남아 재시작 뒤에도 보인다. 새 판이 오거나 회수되면 지운다 |
+| 동의 없음 | 409 `consent_required`면 연결 때와 같은 안내문 모달을 띄우고, 동의가 기록되면 같은 답을 한 번 다시 보낸다. 거절하거나 닫으면 보내지 않고 카드를 남긴 채 “동의하지 않아 답을 보내지 않았습니다.”라고 말한다 |
+| 거절 응답 | `withdrawn`·`not_offered`·`content_mismatch`·`run_ended`·`ops_questions_disabled`·`answer_invalid`·연결 종료(401)·네트워크 오류마다 “…답을 보내지 않았습니다” 꼴의 짧은 문장을 카드 아래에 보인다 |
+
+검증: 앱 `test/classroom-question-card.test.mjs`(규칙·해시), `test/classroom-question-answer.test.mjs`(호스트), `test/inbox-question-card.test.tsx`(화면), `e2e/classroom/ops-question.mjs`(실제 호스트 + 로컬 Service). Service `worker/test/classroom-question-card.test.mjs`.
+
+<a id="artifact-comments-cgp-art-r-005"></a>
+### Artifact comments · CGP-ART-R-005 · 2026-11-13 (REQ-ART-05 · DES-ART-05)
+
+An instructor leaves a comment on one place of ONE learner's approved page version (#751 U1b). The learner sees it on
+that version in Studio and can reply or mark it handled. The coach is never assigned. Product Intent 2 (visible
+responsibility) and 5 (instructor feedback that the learner acts on). The behaviour may expose ADAPT (does the learner
+change the page after the comment) and OWNERSHIP (does the learner answer for their own result). It makes no
+learning-outcome claim, and no capability label appears. The research rows and the parked questions are in
+`docs/research/chatgpt-desktop-2026-10/decisions/DEC-ART-R-005.md` (DEC-ART-R-005).
+
+| ID | Requirement | Evidence |
+|---|---|---|
+| ADM-CMT-01 | Service contract (hypeproof/hypeproof-service): content kind `comment`, device capability `inbox_comment`. The anchor is `{artifact_sha256, rect:{x,y,w,h}}` in whole permille of the page or `{artifact_sha256, element}` (plain, one line, ≤ 120). It is never a line number. The body is plain text, ≤ 500 characters, without links. The anchor is the sixth element of the content hash for comments only. A comment is distributed to exactly one seat (`comment_single_target`) and never to a seat other than the first (`comment_other_seat`). It rides the question switch `ops_questions`. | Service `worker/test/classroom-artifact-comment.test.mjs` |
+| ADM-CMT-02 | The learner's answer is `{handled: boolean, reply?: text ≤ 500}`, sent through `POST /v1/classroom/ops/participation/answers` under the class-data consent (ADR 0012). Each answer replaces the last. Secrets are masked. The audit line `comment_answered` carries `actor_kind='student'` and the kind (`reply`/`handled`/`open`), never the text. The instructor is the actor on the comment's revision (`created_by`), so the actors stay apart (SX-45). A consent withdrawal erases the reply. | Service `classroom-artifact-comment.test.mjs` |
+| ADM-CMT-03 | Chalk `/manage`: a verified collection item lists each approved version whose page arrived (`extent.approved_versions`) as `지문 {8} 판에 의견 남기기`, only while comments are possible (question switch on and distribution held). The composer names the learner and version and offers nine 44 px regions (`페이지 위쪽 왼쪽` … `페이지 아래쪽 오른쪽`, stored as a permille third) plus a 500-character field. It says `이 의견은 이 학생 한 명의 Studio에만, 학생이 승인한 이 판 위에 보입니다. 다른 학생에게는 보이지 않고 AI 코치에게도 가지 않습니다. 글자는 그대로 보이며 주소를 써도 눌리는 링크가 되지 않습니다.` `이 학생에게만 보내기` saves one comment and distributes it to that seat. The idempotency keys are fixed until the text or region changes. | `chalk/test/artifact-comment.browser.mjs` |
+| ADM-CMT-04 | Chalk `보낸 질문 카드` lists comments as `의견 · {title}`. A comment shows `승인한 판 지문 {8} · {place}`, `강사(나)의 의견`, the text, and for its one seat `확인함`/`열림` plus `학생 답글: …` as text. The state line names one learner (`{seat} 학생 한 명 · {status}`), never the roster. | `chalk/test/artifact-comment.browser.mjs` |
+| ADM-CMT-05 | Studio accepts a `comment` only in that exact form and hashes it as the Service does. A comment is shown only on a version THIS learner approved on this device: the host reads the learner's own spool sessions (matched by identity, last word wins) and the current `index.html`. It is `current` while the page is that version and `previous` once the page changed, which shows `이전 판에 남긴 의견`. A comment on any other version, or one in a host that cannot read approvals, is not drawn, not counted as new, and cannot be answered. | `test/artifact-comment.test.mjs`, `test/classroom-artifact-comment-host.test.mjs` |
+| ADM-CMT-06 | The inbox draws comments apart from notices, as `결과물에 남긴 강사 의견 {n}개`, grouped `열린 의견` / `확인한 의견`. Each comment has a 16 px pin on a page outline at the anchor (instructor colour: a filled Paper disc with a control-boundary ring, distinct from the learner's outlined, numbered annotations) and the place in words. It shows the fingerprint, `강사` for the instructor's text, and `나 (내가 보낸 답글)` for the learner's own reply. The instructor's text is drawn as the characters typed: no markup and no live link. The unread state is a dot and the words `새 의견 {n}개` in a polite live region. Only `답글 보내기`, `확인했어요` and `다시 열기` send. `답글을 강사에게 보냈습니다.` / `확인했다고 강사에게 보냈습니다.` appear only after the Service's 2xx. No message other than `inboxAnswer`/`inboxOpen` leaves the component, so nothing reaches the coach. Controls are 44 px, text ≥ 14 px, logical CSS, tokens only, with a forced-colours edge. | `test/inbox-artifact-comment.test.tsx` |
+
+Not built (DEC-ART-R-005): a pin inside the live preview tab (no trusted in-tab surface, as for CGP-ART-D-006), and a
+click-to-place anchor in Chalk (it needs a viewer of the approved page, REQ-ART-22). A child profile cannot reply,
+because the class-data consent is adult-only. Whether minors may send a handled state or a reply is a question for Jay
+(DEC-ART-R-005). Verification: [Artifact comments](../testing/classroom-admin.md#artifact-comments-cgp-art-r-005).
 
 ### 신원과 수업 실행 계약
 
@@ -497,6 +707,7 @@ command envelope: `schema_version, command_id, idempotency_key, payload_hash, co
 | 메일 공급자 | 아래 ‘발송 공급자 선택 근거’. | AT-31 |
 | 평가 큐 (후속 검토) | job의 evaluator/rubric 고정은 덮어쓰지 않는다. 평가기가 (재)설정되면 **한 번도 평가되지 않은** 기본 모델 대기 작업만 `superseded`로 닫고 같은 검증 입력에 현재 버전의 새 job을 만든다(job_key가 버전을 포함 → 반복해도 중복 0, 감사 기록). 초안이 있는 job은 어떤 버전이 만들었든 재평가·덮어쓰기하지 않는다. claim은 호출자가 **지금 실행할 수 있는** 작업만 고르므로(Service: 현재 evaluator·rubric / runner: 선언한 service·legacy·local) 실행 불가 작업이 뒤 학생을 막지 않는다. 일시 장애는 그 작업만 30초→2분→10분 쉬고(`classroom_report_job_attempts`, migration 0019) 3회째에 가시적 실패. | AT-29/30 |
 | 강사 reviewed | 기존 근거 확인 경로(`ops_event_reviews`)를 **학생이 submitted로 표시한 단계 사건**에도 허용한다. 기기가 보고한 status는 그대로 두고 `step.review`를 옆에 붙인다. `coach` capability, `expected_revision` CAS(두 강사 동시 확인은 한쪽만 성공), 다음 단계는 다시 ‘확인 전’. 확인은 점수·수업 완료·발송 승인이 아니다. | AT-17/35/36 |
+| Material report (CGP-LEARN-R-011, 2026-11-15) | A learner's "자료가 틀린 것 같아요" travels as the ops event `material_report`: course, lesson version, step, block type and pinned version, and one reason from `wrong`/`broken`/`unclear`. There is **no text field, for any seat**. The course, version and step must be the lesson the seat runs (the same basis as a step event), and the block type and version must be in the step UI catalog, so no id-shaped field can carry a learner's words. There is no params digest (a client-chosen hex would be a free-text channel; the frozen lesson version pins the params), and the event id must be a canonical UUID. **Limits, in the Service, decided inside the INSERT:** one report per block version per learner on a seat, and at most 5 accepted per learner per 24 h. Refused reports are kept as `duplicate_report` / `report_cap` and never listed. A device that declares the `material_report` capability is told `event_kinds`, and each report's outcome (`material_reports`: accepted, duplicate, capped or rejected) is read back from storage. Studio says "sent" only on accepted. A report moves no board slot. **What the instructor sees** (`material_reports.latest[]`, five per seat): `ref`, `lesson_course`, `lesson_version`, `step_id`, `block_type`, `block_version`, `reason`, `observed_at`, `review_state`, `review_revision`, plus `reported` and `unreviewed` counts. The seat is named as the board already names it; there is no learner name, text, file, transcript or device detail. **Who:** the run's instructors (the class run's board), not the course author. Chalk `/manage` shows them as "자료 신고" in the seat drawer, and "확인함" uses the existing review route (`coach`, `expected_revision` CAS). Reviewing one changes nothing on the learner's side. No migration: event kinds are validated in code. | REQ-CGP-LEARN-11 (a)(b) |
 | 링크 열람자 확인 | 링크는 ‘메일을 가진 사람’만 증명한다. 실제 주소로 나가는 보고서는 운영자가 수신자와 미리 정해 명단과 함께 가져온 확인 값(`phone_last4`·`birth_mmdd`·`passphrase`)을 추가로 요구한다. salt + Service secret 키의 HMAC만 저장(migration 0020), 값의 revision은 발송 승인 범위에 포함, 값 없는 수신자는 live 발송 제외(dry-run은 가능). GET은 질문만 하고 POST로 답하며 5회 실패 시 링크를 영구 잠근다. 낮은 엔트로피 값이므로 **본인 인증이 아니라 전달된 링크를 막는 2차 요소**다. | AT-31 |
 | 보존 자동 실행 | 기존 일일 cron(`0 17 * * *`)에 연결. `HPS_CLASSROOM_RETENTION_DAYS` 미설정(기본)=무동작, 잘못된 값=끔(보정하지 않음), 기간만 설정=dry-run 보고, `HPS_CLASSROOM_RETENTION=enforce`까지 있어야 삭제. `classroom_erasure_log`(migration 0021)에 진행을 남긴다. 보존 실행은 **새 삭제만** 시작하고, 중단된 삭제를 이어서 끝내는 일은 아래 ‘요청된 삭제의 복구’가 맡는다. tick당 상한. | AT-28 |
 | 철회·보존 | tombstone → 링크 폐기 → job `withdrawn` → 대기 outbox 취소 → R2 snapshot·초안 삭제 순. 내용 없는 기록(항목 상태·job 행·전달 원장·감사)은 남긴다. 이미 수신함에 도착한 사본은 회수했다고 말하지 않는다. 보존 기간은 기본값이 없고 운영자가 `POST /admin/classroom/erasures`에 명시한다(dry_run, 기한 전 거부). | AT-28 |

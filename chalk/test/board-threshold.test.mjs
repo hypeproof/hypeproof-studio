@@ -1,17 +1,20 @@
-// Calibration replay for the instructor live board (plan task G, spec §4).
+// Threshold replay for the instructor live board (plan task G, spec §4).
 //
-// "Derive, don't guess." Labelled ground truth exists: on 2026-08-22 seat -12
-// was stuck, -01 and -06 went quiet, the rest were fine. That session is frozen
-// in test/fixtures/session-2026-08-22.json (2,928 real usage_log rows, pulled
-// read-only from production D1), and this file replays it against the shipping
-// verdict logic. Milliseconds, no app, no network.
+// The class replayed here is INVENTED: fixtures/make-invented-class.mjs makes
+// fixtures/invented-class.json with a fixed seed. It holds one seat of every kind
+// the board has to tell apart: -12 is stuck, -01 and -06 went quiet, -14 left
+// early, -13 and -15 never connected, the other nine are fine. The thresholds
+// themselves were derived from a real class (the derivation is written beside
+// them, in board-verdict.ts). This file does not derive them again: it checks that
+// the shipping verdict logic tells these situations apart. Milliseconds, no app,
+// no network.
 //
 // Three things make this an instrument rather than a decoration
 // (.claude/rules/verification.md):
 //
 //  1. It executes the PRODUCTION SQL. BOARD_SESSION_SQL / BOARD_WINDOW_SQL are
 //     imported from src/routes/board.ts and run against a real SQLite
-//     (node:sqlite) loaded with the real rows — not a JS reimplementation of
+//     (node:sqlite) loaded with the rows — not a JS reimplementation of
 //     what the query is believed to do. Rule 1: open the thing before judging
 //     it.
 //  2. It runs BOTH controls. The positive control (nine fine seats come back
@@ -49,13 +52,20 @@ const {
   resolveSeatSet,
 } = await import("@hypeproof/service-testkit/src/routes/chalk-board.ts");
 
+const { makeInventedClass, STUCK_AT_SEC, QUIET_AT_SEC } = await import("./fixtures/make-invented-class.mjs");
 const FX = JSON.parse(
-  readFileSync(new URL("./fixtures/session-2026-08-22.json", import.meta.url), "utf8"),
+  readFileSync(new URL("./fixtures/invented-class.json", import.meta.url), "utf8"),
+);
+assert.deepEqual(FX, makeInventedClass(), "invented-class.json is what its script makes; never edit it by hand");
+assert.deepEqual(
+  [FX.rows.length, FX.roster.length, FX.seats.length],
+  [2928, 15, 13],
+  "2,928 calls, 15 seats on the list, 13 that ever called",
 );
 const BASE_MS = Date.parse(FX.base_utc.replace(" ", "T") + "Z");
 
 // ---------------------------------------------------------------------------
-// 0. Load the real rows into a real SQLite, in the real usage_log shape.
+// 0. Load the rows into a real SQLite, in the real usage_log shape.
 // ---------------------------------------------------------------------------
 const db = new DatabaseSync(":memory:");
 db.exec(`CREATE TABLE usage_log (
@@ -85,7 +95,7 @@ db.exec(`CREATE TABLE usage_log (
 }
 assert.equal(db.prepare("SELECT COUNT(*) n FROM usage_log").get().n, FX.rows.length);
 
-// The fixture predates task B, so nothing in it can carry a failure status.
+// The fixture is like data from before task B: nothing in it carries a failure status.
 // This is asserted rather than assumed — it is the premise of section 4.
 assert.equal(
   db.prepare("SELECT COUNT(*) n FROM usage_log WHERE status >= 400").get().n,
@@ -110,7 +120,7 @@ function boardAt(nowMs, thresholds = BOARD_THRESHOLDS, seatSet = FX.roster) {
   const byWin = new Map(win.map((r) => [r.user_id, r]));
   const errorSignal = resolveErrorSignal({
     sawNon2xx: sess.some((r) => Number(r.failures ?? 0) > 0),
-    signalFromMs: null, // HPS_ERROR_SIGNAL_FROM unset — 2026-08-22 predates B.
+    signalFromMs: null, // HPS_ERROR_SIGNAL_FROM unset, as before task B.
     windowStartMs: BASE_MS,
   });
   const seats = seatSet
@@ -120,7 +130,7 @@ function boardAt(nowMs, thresholds = BOARD_THRESHOLDS, seatSet = FX.roster) {
           user_id: u,
           session: toSessionAgg(u, bySess.get(u)),
           window: toWindowAgg(u, byWin.get(u)),
-          liveness: NO_LIVENESS, // 2026-08-22 predates task E: no heartbeats exist.
+          liveness: NO_LIVENESS, // as before task E: no heartbeats exist.
         },
         nowMs,
         errorSignal,
@@ -131,17 +141,13 @@ function boardAt(nowMs, thresholds = BOARD_THRESHOLDS, seatSet = FX.roster) {
   return { seats, errorSignal, byState: Object.fromEntries(seats.map((s) => [s.user_id, s.state])) };
 }
 
-// The instant the two "quiet" labels reproduce simultaneously — DERIVED, not
-// assumed. -01's last call is 02:14:39 and -06's is 02:14:41, so 02:25:45 is
-// the only narrow band in the whole class where both read exactly 11 minutes
-// idle. (-01 comes back at 02:25:50, five seconds later.)
-const T_QUIET = Date.parse("2026-08-22T02:25:45Z");
-// The instant the "-12: 3 turns in 15 min, 250 s mean wait" label reproduces:
-// -12's calls at 02:08:29 / 02:13:13 / 02:16:57 give exactly 3 in the window and
-// a mean wait of 254 s. The spec's three numbers come from three different D1
-// queries that day, so they do not share one instant — the board must flag -12
+// The moment both quiet seats have been silent for eleven minutes. Each of them
+// calls again shortly afterwards.
+const T_QUIET = BASE_MS + QUIET_AT_SEC * 1000;
+// The moment -12 shows "3 turns in 15 min, 250 s mean wait". Six minutes later, at
+// T_QUIET, it is still stuck but its mean wait is shorter: the board must flag it
 // at both.
-const T_STUCK = Date.parse("2026-08-22T02:20:00Z");
+const T_STUCK = BASE_MS + STUCK_AT_SEC * 1000;
 
 const quietBoard = boardAt(T_QUIET);
 const stuckBoard = boardAt(T_STUCK);
@@ -156,16 +162,16 @@ for (const u of FX.labels.fine) {
   assert.equal(
     s.state,
     "ok",
-    `positive control: ${u} was fine on 2026-08-22 and must render ok, got "${s.state}" ` +
+    `positive control: ${u} is a fine seat and must render ok, got "${s.state}" ` +
       `(idle ${s.idle_ms} ms, mean wait ${s.mean_wait_ms} ms)`,
   );
   assert.equal(s.severity, "ok");
 }
-console.log(`✓ positive control: all ${FX.labels.fine.length} fine seats render ok at 02:25:45Z`);
+console.log(`✓ positive control: all ${FX.labels.fine.length} fine seats render ok at T_QUIET`);
 
 // ---------------------------------------------------------------------------
-// 3. NEGATIVE CONTROL — the three labelled bad seats, and the two the summary
-//    table does not mention because today's panel cannot see them at all.
+// 3. NEGATIVE CONTROL — the three labelled bad seats, and the two that a panel of
+//    recent rows cannot show at all.
 // ---------------------------------------------------------------------------
 for (const u of FX.labels.quiet) {
   const s = quietBoard.seats.find((x) => x.user_id === u);
@@ -180,18 +186,17 @@ console.log("✓ negative control: -01 and -06 render quiet (11 min idle), liven
 for (const u of FX.labels.stuck) {
   const a = quietBoard.seats.find((x) => x.user_id === u);
   const b = stuckBoard.seats.find((x) => x.user_id === u);
-  assert.equal(a.state, "stuck", `${u} at 02:25:45Z`);
-  assert.equal(b.state, "stuck", `${u} at 02:20:00Z`);
+  assert.equal(a.state, "stuck", `${u} at T_QUIET`);
+  assert.equal(b.state, "stuck", `${u} at T_STUCK`);
   assert.equal(a.severity, "alert");
   assert.equal(b.calls_in_window, 3, "the labelled '3 turns in 15 min'");
   assert.ok(
-    Math.round(b.mean_wait_ms / 1000) === 254,
-    `the labelled '250 s mean wait' measures 254 s, got ${b.mean_wait_ms} ms`,
+    Math.round(b.mean_wait_ms / 1000) === 250,
+    `the labelled '250 s mean wait', got ${b.mean_wait_ms} ms`,
   );
   // The ClassAid sanity check, made concrete: their 240 s inactivity cut,
-  // applied to mean wait, MISSES this seat at 02:25:45Z (233 s). Measuring the
-  // real distribution is not optional.
-  assert.ok(a.mean_wait_ms < 240_000, `-12 measures ${a.mean_wait_ms} ms at 02:25:45Z, under 240 s`);
+  // applied to mean wait, MISSES this seat at T_QUIET (225 s).
+  assert.ok(a.mean_wait_ms < 240_000, `-12 measures ${a.mean_wait_ms} ms at T_QUIET, under 240 s`);
   assert.ok(a.mean_wait_ms >= BOARD_THRESHOLDS.stuckMeanWaitMs, "…and the derived 180 s cut catches it");
 }
 console.log("✓ negative control: -12 renders stuck at both labelled instants; a 240 s cut would miss it");
@@ -212,10 +217,9 @@ assert.equal(
 );
 console.log("✓ rule 1: all 15 roster seats render; -13 and -15 (zero calls all day) show as absent");
 
-// -14 left at 01:36 and never came back. Not in the spec's summary table, but
-// the rows are unambiguous: 49 minutes of nothing is not "fine".
+// -14 left early and never came back: more than 45 minutes of nothing is not "fine".
 {
-  const s = quietBoard.seats.find((x) => x.user_id === "KW34-CM6YPX-14");
+  const s = quietBoard.seats.find((x) => x.user_id === "KW34-DEMO01-14");
   assert.equal(s.state, "quiet");
   assert.ok(s.idle_ms > 45 * 60_000, `-14 idle ${s.idle_ms} ms`);
 }
@@ -274,7 +278,7 @@ assert.equal(
   for (const [seatIdx, offsetSec, status, latency] of FX.rows) {
     const u = FX.seats[seatIdx];
     const at = BASE_MS + offsetSec * 1000;
-    const broken = u === "KW34-CM6YPX-08" && at > T_QUIET - 5 * 60_000 && at <= T_QUIET;
+    const broken = u === "KW34-DEMO01-08" && at > T_QUIET - 5 * 60_000 && at <= T_QUIET;
     ins.run(u, FX.cohort_id, latency, broken ? 502 : status, d1Timestamp(at));
   }
   const win = bDb
@@ -297,16 +301,16 @@ assert.equal(
       T_QUIET,
       signal,
     );
-  assert.equal(v("KW34-CM6YPX-08").state, "failing", "an erroring seat outranks a merely healthy one");
-  assert.ok(v("KW34-CM6YPX-08").failures_in_window > 0);
-  assert.equal(v("KW34-CM6YPX-09").state, "ok", "…and does not spill onto its neighbours");
-  assert.equal(v("KW34-CM6YPX-09").failures_in_window, 0, "post-B, a real zero IS a zero");
+  assert.equal(v("KW34-DEMO01-08").state, "failing", "an erroring seat outranks a merely healthy one");
+  assert.ok(v("KW34-DEMO01-08").failures_in_window > 0);
+  assert.equal(v("KW34-DEMO01-09").state, "ok", "…and does not spill onto its neighbours");
+  assert.equal(v("KW34-DEMO01-09").failures_in_window, 0, "post-B, a real zero IS a zero");
 }
 console.log("✓ post-B replay: a seeded 502 flips exactly one seat to failing; zeros become real");
 
 // Heartbeat is a presence question. Needs no history, so it is testable now.
 {
-  const u = "KW34-CM6YPX-01";
+  const u = "KW34-DEMO01-01";
   const base = { user_id: u, session: toSessionAgg(u, undefined), window: toWindowAgg(u, undefined) };
   const alive = deriveSeat(
     { ...base, liveness: { ...NO_LIVENESS, heartbeat_at_ms: T_QUIET - 20_000, client_version: "0.1.51" } },
@@ -337,8 +341,8 @@ function controlsPass(th) {
   return (
     FX.labels.fine.every((u) => st(b, u) === "ok") &&
     FX.labels.quiet.every((u) => st(b, u) === "quiet") &&
-    st(b, "KW34-CM6YPX-12") === "stuck" &&
-    st(s, "KW34-CM6YPX-12") === "stuck"
+    st(b, "KW34-DEMO01-12") === "stuck" &&
+    st(s, "KW34-DEMO01-12") === "stuck"
   );
 }
 assert.ok(controlsPass(BOARD_THRESHOLDS), "sanity: the shipped thresholds pass");
@@ -346,13 +350,13 @@ const perturbations = [
   ["quietIdleMs", 240_000, "ClassAid's 240 s as an idle cut — flags healthy seats (over-strict)"],
   ["quietIdleMs", 900_000, "15 min quiet cut — misses -01/-06 (permissive)"],
   ["slowingIdleMs", 60_000, "task E's original guessed 60 s cut — amber on healthy seats"],
-  ["stuckMeanWaitMs", 240_000, "ClassAid's 240 s as a wait cut — misses -12 at 02:25:45Z"],
-  // p75 of the healthy mean-wait distribution (30.7 s). Note the headroom this
-  // exposes: at 02:25:45Z the worst fine seat measures 44.8 s, so the stuck cut
-  // could fall from 180 s to ~45 s before the positive control breaks. The
-  // 180 s the board ships is the healthy p99.9, not the edge of the controls.
-  ["stuckMeanWaitMs", 30_000, "p75 of the healthy distribution — flags fine seats as stuck"],
-  ["stuckMinCalls", 12, "requiring 12 calls before judging wait — -12 has 3, so it hides"],
+  ["stuckMeanWaitMs", 240_000, "ClassAid's 240 s as a wait cut — misses -12 at T_QUIET"],
+  // The worst fine seat waits 35 s on average at T_QUIET, so the stuck cut could fall
+  // from 180 s to about 35 s before the positive control breaks. The 180 s the board
+  // ships comes from the derivation in board-verdict.ts, not from the edge of these
+  // controls.
+  ["stuckMeanWaitMs", 30_000, "30 s, the wait of a busy healthy seat — flags fine seats as stuck"],
+  ["stuckMinCalls", 12, "requiring 12 calls before judging wait — -12 has 3 or 4, so it hides"],
 ];
 for (const [key, value, why] of perturbations) {
   assert.equal(
@@ -370,19 +374,19 @@ assert.equal(meanWaitMs(null, 10, 5, 3), null);
 assert.equal(meanWaitMs(0, 100, 1, 3), null, "one call is not a rate");
 assert.equal(meanWaitMs(0, 100, 2, 3), null, "below stuckMinCalls there is no verdict");
 assert.equal(meanWaitMs(0, 400, 3, 3), 200, "mean of gaps telescopes to (last-first)/(n-1)");
-assert.equal(d1ToMs("2026-08-22 02:25:45"), Date.parse("2026-08-22T02:25:45Z"));
-assert.equal(d1Timestamp(Date.parse("2026-08-22T02:25:45Z")), "2026-08-22 02:25:45");
+assert.equal(d1ToMs("2001-02-03 02:25:45"), Date.parse("2001-02-03T02:25:45Z"));
+assert.equal(d1Timestamp(Date.parse("2001-02-03T02:25:45Z")), "2001-02-03 02:25:45");
 assert.equal(d1ToMs(null), null);
 assert.equal(d1ToMs("nonsense"), null);
 
 // The seat set — the spec did not settle this, so the behaviour is pinned here.
 {
-  const cumulative = [...FX.roster, "KW34-E87K3K-01", "pilot-01", "load-01"];
-  const withPrefix = resolveSeatSet({ roster: cumulative, seatPrefix: "KW34-CM6YPX-", observed: ["KW34-CM6YPX-02"] });
+  const cumulative = [...FX.roster, "KW34-DEMO04-01", "pilot-01", "load-01"];
+  const withPrefix = resolveSeatSet({ roster: cumulative, seatPrefix: "KW34-DEMO01-", observed: ["KW34-DEMO01-02"] });
   assert.deepEqual(withPrefix.seats, FX.roster, "prefix mode renders the batch, not the 340-row cohort roster");
   assert.equal(withPrefix.complete, true);
-  const observed = resolveSeatSet({ roster: cumulative, seatPrefix: null, observed: ["KW34-CM6YPX-02", "KW34-CM6YPX-02", "KW34-CM6YPX-01"] });
-  assert.deepEqual(observed.seats, ["KW34-CM6YPX-01", "KW34-CM6YPX-02"]);
+  const observed = resolveSeatSet({ roster: cumulative, seatPrefix: null, observed: ["KW34-DEMO01-02", "KW34-DEMO01-02", "KW34-DEMO01-01"] });
+  assert.deepEqual(observed.seats, ["KW34-DEMO01-01", "KW34-DEMO01-02"]);
   assert.equal(observed.complete, false, "observed mode can never contain a seat that never connected");
 }
 
@@ -401,4 +405,4 @@ assert.equal(d1ToMs("nonsense"), null);
   }
 }
 
-console.log("All board-threshold (2026-08-22 calibration replay) tests passed.");
+console.log("All board-threshold (replay of an invented class) tests passed.");

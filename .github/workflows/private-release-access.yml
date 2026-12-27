@@ -1,0 +1,70 @@
+name: Private release access
+
+# The builds download pinned releases from private hypeproof repos. This check
+# proves, before a build needs it, that the token the build uses can read the
+# pinned release and that the asset matches its recorded size and sha256.
+# It runs on every change to a pin or to the build workflows, and weekly, so a
+# lost grant shows up here instead of in a failed release build.
+
+on:
+  pull_request:
+    paths:
+      - config/chalk-release.json
+      - scripts/fetch-chalk-release.mjs
+      - scripts/install-chalk-extension.sh
+      - .github/workflows/build-mac.yml
+      - .github/workflows/private-release-access.yml
+  push:
+    branches: [main]
+    paths:
+      - config/chalk-release.json
+      - .github/workflows/build-mac.yml
+      - .github/workflows/private-release-access.yml
+  schedule:
+    - cron: "17 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-release-access-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chalk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      # The same token build-mac.yml mints for the Chalk step.
+      - name: Chalk release read token (hypeproof-org-lab-bot)
+        id: chalk_token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.HYPEPROOF_BOT_APP_ID }}
+          private-key: ${{ secrets.HYPEPROOF_BOT_PRIVATE_KEY }}
+          owner: hypeproof
+          repositories: hypeproof-chalk
+          permission-contents: read
+
+      - name: Read the pinned Chalk release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.chalk_token.outputs.token }}
+        run: |
+          set -euo pipefail
+          repo=$(jq -r .repository config/chalk-release.json)
+          tag=$(jq -r .release.tag config/chalk-release.json)
+          asset=$(jq -r .release.asset config/chalk-release.json)
+          want_sha=$(jq -r .release.sha256 config/chalk-release.json)
+          want_size=$(jq -r .release.size config/chalk-release.json)
+          gh release list --repo "$repo" --limit 3
+          dir=$(mktemp -d)
+          gh release download "$tag" --repo "$repo" --pattern "$asset" --dir "$dir"
+          got_size=$(stat -c %s "$dir/$asset")
+          got_sha=$(sha256sum "$dir/$asset" | cut -d' ' -f1)
+          [[ "$got_size" == "$want_size" ]] || { echo "::error::$asset size $got_size, pinned $want_size"; exit 1; }
+          [[ "$got_sha" == "$want_sha" ]] || { echo "::error::$asset sha256 $got_sha, pinned $want_sha"; exit 1; }
+          echo "Read $repo $tag $asset ($got_size bytes, sha256 matches the pin)."

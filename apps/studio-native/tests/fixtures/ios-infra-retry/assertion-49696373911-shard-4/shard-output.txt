@@ -1,0 +1,55 @@
+Xcode 27.2
+Build version 27B52
+native verification: simulator boot
+native verification: simulator warm-up
+native verification: iPhone simulator journeys, shard 4
+Test Suite 'Selected tests' started at 2026-12-16 02:47:05.428.
+Test Suite 'HPStudioUITests.xctest' started at 2026-12-16 02:47:05.434.
+Test Suite 'PersonMemoryUITests' started at 2026-12-16 02:47:05.434.
+Test Case '-[HPStudioUITests.PersonMemoryUITests testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt]' started.
+Test Case '-[HPStudioUITests.PersonMemoryUITests testFailedMemoryDeleteKeepsTheItemShowsTheErrorAndRetryRemovesIt]' passed (46.212 seconds).
+Test Suite 'PersonMemoryUITests' passed at 2026-12-16 02:47:51.694.
+Test Suite 'ShardWarmUpUITests' started at 2026-12-16 02:47:51.695.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' started.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' passed (59.411 seconds).
+Test Suite 'ShardWarmUpUITests' passed at 2026-12-16 02:48:51.107.
+Test Suite 'StudioJourneyTests' started at 2026-12-16 02:48:51.109.
+Test Case '-[HPStudioUITests.StudioJourneyTests testPersonalQuestionReadyAndSendWhileDesktopListIsHeld]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testPersonalQuestionReadyAndSendWhileDesktopListIsHeld]' passed (41.986 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testStopRacingAdmissionFailurePreservesTypedReasonAfterRelaunch]' passed (36.841 seconds).
+Test Suite 'StudioJourneyTests' passed at 2026-12-16 02:50:09.939.
+Test Suite 'StudioTendenciesTests' started at 2026-12-16 02:50:09.939.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation]' started.
+/Users/runner/work/hypeproof-studio/hypeproof-studio/apps/studio-native/ios/UITests/StudioShellTests.swift:2512: error: -[HPStudioUITests.StudioTendenciesTests testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation] : XCTAssertTrue failed
+Test Case '-[HPStudioUITests.StudioTendenciesTests testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation]' failed (38.789 seconds).
+Test Suite 'StudioTendenciesTests' failed at 2026-12-16 02:50:48.729.
+Test Suite 'TeamEntryUITests' started at 2026-12-16 02:50:48.730.
+Test Case '-[HPStudioUITests.TeamEntryUITests testFeedbackDraftIsolationCancelAndReceiptSurviveReopen]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testFeedbackDraftIsolationCancelAndReceiptSurviveReopen]' passed (120.614 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalCommentSaveFailureKeepsExportAndGuardsLeaving]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalCommentSaveFailureKeepsExportAndGuardsLeaving]' passed (39.756 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalDeliveryShowsExactBuildAndUnobservedPersonalStatus]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalDeliveryShowsExactBuildAndUnobservedPersonalStatus]' passed (26.666 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeReadOnlyAndStorageFailurePreserveExport]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeReadOnlyAndStorageFailurePreserveExport]' passed (47.556 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeUnknownReopenDoesNotResendAndExplicitRecoveryDeduplicates]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testInternalOutcomeUnknownReopenDoesNotResendAndExplicitRecoveryDeduplicates]' passed (46.722 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedCancelUnknownRecoveryOriginalAndUnlink]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedCancelUnknownRecoveryOriginalAndUnlink]' passed (68.689 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedStorageFailureBlocksOriginalNavigationAndPreservesExport]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testRelatedStorageFailureBlocksOriginalNavigationAndPreservesExport]' passed (38.065 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryReadonlyAndFailedSavePreservesExport]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryReadonlyAndFailedSavePreservesExport]' passed (56.461 seconds).
+Test Suite 'TeamEntryUITests' passed at 2026-12-16 02:58:13.266.
+Test Suite 'HPStudioUITests.xctest' failed at 2026-12-16 02:58:13.273.
+Test Suite 'Selected tests' failed at 2026-12-16 02:58:13.274.
+Failing tests:
+	StudioTendenciesTests.testTendenciesShowThreeItemsStopLearningAndDeleteAfterConfirmation()
+
+** TEST EXECUTE FAILED **
+simulator cleanup: shutdown E2EF7FA5-4238-4F16-ADD0-E5A6A36BE9BA started (limit 30s)
+simulator cleanup: shutdown completed exit=0
+simulator cleanup: delete E2EF7FA5-4238-4F16-ADD0-E5A6A36BE9BA started (limit 30s)
+simulator cleanup: delete completed exit=0
+simulator cleanup: helper exit=0; preserving original exit=65

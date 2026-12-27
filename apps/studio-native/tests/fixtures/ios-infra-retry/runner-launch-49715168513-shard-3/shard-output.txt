@@ -1,0 +1,196 @@
+Xcode 27.2
+Build version 27B52
+native verification: simulator boot
+Monitoring boot status for HP-Studio-49715168513 (7250A285-07B6-40A4-961F-81CC88FCE5EC).
+Device already booted, nothing to do.
+
+native verification: simulator warm-up
+poster probe (start): wallpaper poster; 41 poster providers, 0 still files, 17 running and 1 defined poster/wallpaper jobs; 4 schedule state names
+##[warning]poster burst not seen before tests (limit, 220.0s)
+poster wait: limit after 220.0s (36 poster cache files, SimRenderServer None MB)
+native verification: iPhone simulator journeys, shard 3
+Command line invocation:
+    /Applications/Xcode_27.2.app/Contents/Developer/usr/bin/xcodebuild -xctestrun DerivedData/Build/Products/HPStudio_iphonesimulator27.2-arm64.xctestrun -destination "platform=iOS Simulator,id=7250A285-07B6-40A4-961F-81CC88FCE5EC" -resultBundlePath ../evidence/Studio.xcresult -parallel-testing-enabled NO -destination-timeout 60 -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 240 "-only-testing:HPStudioUITests/ShardWarmUpUITests/testWarmUpSystemKeyboardAndAccessibility" "-only-testing:HPStudioUITests/TeamEntryUITests/testNonStudioRequestPassesItsProductToIntakeAndRelatedScreens" "-only-testing:HPStudioUITests/TeamEntryUITests/testInternalRequestCancelReceiptAndDiscussion" "-only-testing:HPStudioUITests/StudioJourneyTests/testLogoutDuringHistorySyncWaitsOnceAndNeverSendsQueuedWords" "-only-testing:HPStudioUITests/TeamEntryUITests/testInternalWorkflowCancelSaveAndHistory" "-only-testing:HPStudioUITests/StudioSignInBoundaryTests/testSystemBrowserOpensLiveSignInPageAndCancelReturnsToApp" "-only-testing:HPStudioUITests/StudioJourneyTests/testFirstSendAsksAIProviderConsentBeforeAnythingLeaves" "-only-testing:HPStudioUITests/StudioJourneyTests/testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable" "-only-testing:HPStudioUITests/StudioJourneyTests/testRecordedFailureCannotReplaceExistingDraft" "-only-testing:HPStudioUITests/TeamEntryUITests/testUncertainFeedbackRestartsWithoutResending" "-only-testing:HPStudioUITests/TeamEntryUITests/testInternalRequestUnknownResultRecoversWithoutReplay" "-only-testing:HPStudioUITests/StudioJourneyTests/testCancelledHistoryStillAllowsTheNextOrdinaryPoll" test-without-building
+
+Writing result bundle at path:
+	/Users/runner/work/hypeproof-studio/hypeproof-studio/apps/studio-native/evidence/Studio.xcresult
+
+2026-12-16 04:24:12.430 xcodebuild[9652:35593] [MT] IDELaunchReport: 59171a4005c1f80:59171a4005c2600:Launching HPStudioUITests Finished with error: The operation couldn’t be completed. (Mach error -308 - (ipc/mig) server died)
+Domain: NSMachErrorDomain
+Code: -308
+User Info: {
+    DVTErrorCreationDateKey = "2026-12-16 04:24:12 +0000";
+    IDERunOperationFailingWorker = IDELaunchiPhoneSimulatorLauncher;
+}
+--
+
+2026-12-16 04:24:12.433 xcodebuild[9652:35593] [MT] IDELaunchReport: 59171a4005c1f80:59171a4005c2600:Launching HPStudioUITests com.apple.dt.IDERunOperationWorkerFinished {
+    "device_identifier" = "7250A285-07B6-40A4-961F-81CC88FCE5EC";
+    "device_model" = "iPhone19,2";
+    "device_osBuild" = "27.2 (24B8117)";
+    "device_osBuild_monotonic" = 24001117008000000;
+    "device_os_variant" = 1;
+    "device_platform" = "com.apple.platform.iphonesimulator";
+    "device_platform_family" = 2;
+    "device_reality" = 2;
+    "device_thinningType" = "iPhone19,2";
+    "device_transport" = 4;
+    "launchSession_initiator" = 1;
+    "launchSession_schemeCommand" = "Test Without Building";
+    "launchSession_schemeCommand_enum" = 102;
+    "launchSession_targetArch" = arm64;
+    "launchSession_targetArch_enum" = 6;
+    "operation_duration_ms" = 9679;
+    "operation_errorCode" = "-308";
+    "operation_errorDomain" = NSMachErrorDomain;
+    "operation_errorWorker" = IDELaunchiPhoneSimulatorLauncher;
+    "operation_error_reportable" = 1;
+    "operation_name" = IDELaunchiPhoneSimulatorLauncher;
+    "param_consoleMode" = 0;
+    "param_debugger_attachToExtensions" = 0;
+    "param_debugger_attachToXPC" = 0;
+    "param_debugger_type" = 1;
+    "param_destination_isProxy" = 0;
+    "param_destination_platform" = "com.apple.platform.iphonesimulator";
+    "param_diag_MTE_enable" = 0;
+    "param_diag_MainThreadChecker_stopOnIssue" = 0;
+    "param_diag_MallocStackLogging_enableDuringAttach" = 0;
+    "param_diag_MallocStackLogging_enableForXPC" = 0;
+    "param_diag_allowLocationSimulation" = 1;
+    "param_diag_checker_mtc_enable" = 0;
+    "param_diag_checker_tpc_enable" = 0;
+    "param_diag_gpu_frameCapture_enable" = 3;
+    "param_diag_gpu_shaderValidation_enable" = 0;
+    "param_diag_gpu_validation_enable" = 1;
+    "param_diag_guardMalloc_enable" = 0;
+    "param_diag_memoryGraphOnResourceException" = 0;
+    "param_diag_queueDebugging_enable" = 0;
+    "param_diag_runtimeProfile_generate" = 0;
+    "param_diag_sanitizer_asan_enable" = 0;
+    "param_diag_sanitizer_mtasan_enable" = 0;
+    "param_diag_sanitizer_tsan_enable" = 0;
+    "param_diag_sanitizer_tsan_stopOnIssue" = 0;
+    "param_diag_sanitizer_ubsan_enable" = 0;
+    "param_diag_sanitizer_ubsan_stopOnIssue" = 0;
+    "param_diag_showNonLocalizedStrings" = 0;
+    "param_diag_viewDebugging_enabled" = 0;
+    "param_diag_viewDebugging_insertDylibOnLaunch" = 0;
+    "param_install_style" = 2;
+    "param_launcher_UID" = 2;
+    "param_launcher_allowDeviceSensorReplayData" = 0;
+    "param_launcher_kind" = 0;
+    "param_launcher_style" = 0;
+    "param_launcher_substyle" = 64;
+    "param_runnable_appExtensionHostRunMode" = 0;
+    "param_runnable_productType" = "com.apple.product-type.application";
+    "param_testing_launchedForTesting" = 1;
+    "param_testing_suppressSimulatorApp" = 1;
+    "param_testing_usingCLI" = 0;
+    "sdk_canonicalName" = "iphonesimulator27.2";
+    "sdk_osVersion" = "27.2";
+    "sdk_platformID" = 7;
+    "sdk_variant" = iphonesimulator;
+    "sdk_version_monotonic" = 24001118008000000;
+}
+2026-12-16 04:24:12.442 xcodebuild[9652:35593] [MT] IDELaunchReport: 59171a4005c1f80:59171a4005c1f80: Finished with error: The operation couldn’t be completed. (Mach error -308 - (ipc/mig) server died)
+Domain: NSMachErrorDomain
+Code: -308
+User Info: {
+    DVTErrorCreationDateKey = "2026-12-16 04:24:12 +0000";
+    IDERunOperationFailingWorker = IDELaunchiPhoneSimulatorLauncher;
+}
+--
+
+2026-12-16 04:24:12.443 xcodebuild[9652:35593] [MT] IDELaunchReport: 59171a4005c1f80:59171a4005c1f80: com.apple.dt.IDERunOperationWorkerFinished {
+    "device_identifier" = "7250A285-07B6-40A4-961F-81CC88FCE5EC";
+    "device_model" = "iPhone19,2";
+    "device_osBuild" = "27.2 (24B8117)";
+    "device_osBuild_monotonic" = 24001117008000000;
+    "device_os_variant" = 1;
+    "device_platform" = "com.apple.platform.iphonesimulator";
+    "device_platform_family" = 2;
+    "device_reality" = 2;
+    "device_thinningType" = "iPhone19,2";
+    "device_transport" = 4;
+    "launchSession_initiator" = 1;
+    "launchSession_schemeCommand" = "Test Without Building";
+    "launchSession_schemeCommand_enum" = 102;
+    "launchSession_targetArch" = arm64;
+    "launchSession_targetArch_enum" = 6;
+    "operation_duration_ms" = 9880;
+    "operation_errorCode" = "-308";
+    "operation_errorDomain" = NSMachErrorDomain;
+    "operation_errorWorker" = IDELaunchiPhoneSimulatorLauncher;
+    "operation_error_reportable" = 1;
+    "operation_name" = IDERunOperationWorkerGroup;
+    "param_consoleMode" = 0;
+    "param_debugger_attachToExtensions" = 0;
+    "param_debugger_attachToXPC" = 0;
+    "param_debugger_type" = 1;
+    "param_destination_isProxy" = 0;
+    "param_destination_platform" = "com.apple.platform.iphonesimulator";
+    "param_diag_MTE_enable" = 0;
+    "param_diag_MainThreadChecker_stopOnIssue" = 0;
+    "param_diag_MallocStackLogging_enableDuringAttach" = 0;
+    "param_diag_MallocStackLogging_enableForXPC" = 0;
+    "param_diag_allowLocationSimulation" = 1;
+    "param_diag_checker_mtc_enable" = 0;
+    "param_diag_checker_tpc_enable" = 0;
+    "param_diag_gpu_frameCapture_enable" = 3;
+    "param_diag_gpu_shaderValidation_enable" = 0;
+    "param_diag_gpu_validation_enable" = 1;
+    "param_diag_guardMalloc_enable" = 0;
+    "param_diag_memoryGraphOnResourceException" = 0;
+    "param_diag_queueDebugging_enable" = 0;
+    "param_diag_runtimeProfile_generate" = 0;
+    "param_diag_sanitizer_asan_enable" = 0;
+    "param_diag_sanitizer_mtasan_enable" = 0;
+    "param_diag_sanitizer_tsan_enable" = 0;
+    "param_diag_sanitizer_tsan_stopOnIssue" = 0;
+    "param_diag_sanitizer_ubsan_enable" = 0;
+    "param_diag_sanitizer_ubsan_stopOnIssue" = 0;
+    "param_diag_showNonLocalizedStrings" = 0;
+    "param_diag_viewDebugging_enabled" = 0;
+    "param_diag_viewDebugging_insertDylibOnLaunch" = 0;
+    "param_install_style" = 2;
+    "param_launcher_UID" = 2;
+    "param_launcher_allowDeviceSensorReplayData" = 0;
+    "param_launcher_kind" = 0;
+    "param_launcher_style" = 0;
+    "param_launcher_substyle" = 64;
+    "param_runnable_appExtensionHostRunMode" = 0;
+    "param_runnable_productType" = "com.apple.product-type.application";
+    "param_testing_launchedForTesting" = 1;
+    "param_testing_suppressSimulatorApp" = 1;
+    "param_testing_usingCLI" = 0;
+    "sdk_canonicalName" = "iphonesimulator27.2";
+    "sdk_osVersion" = "27.2";
+    "sdk_platformID" = 7;
+    "sdk_variant" = iphonesimulator;
+    "sdk_version_monotonic" = 24001118008000000;
+}
+
+
+*** If you believe this error represents a bug, please attach the result bundle at /Users/runner/work/hypeproof-studio/hypeproof-studio/apps/studio-native/evidence/Studio.xcresult
+
+2026-12-16 04:24:32.756 xcodebuild[9652:35593] [MT] IDETestOperationsObserverDebug: 32.700 elapsed -- Testing started completed.
+2026-12-16 04:24:32.756 xcodebuild[9652:35593] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2026-12-16 04:24:32.756 xcodebuild[9652:35593] [MT] IDETestOperationsObserverDebug: 32.700 sec, +32.700 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/hypeproof-studio/hypeproof-studio/apps/studio-native/evidence/Studio.xcresult
+
+Testing failed:
+	The operation couldn’t be completed. (Mach error -308 - (ipc/mig) server died)
+	HPStudioUITests-Runner encountered an error (Failed to install or launch the test runner. (Underlying Error: The operation couldn’t be completed. (Mach error -308 - (ipc/mig) server died)))
+
+** TEST EXECUTE FAILED **
+
+Testing started
+poster probe (end): wallpaper poster; 41 poster providers, 0 still files, 0 running and 0 defined poster/wallpaper jobs; 3 schedule state names; file mtimes in 6 minutes
+request-boundary verdict: no polls attachment
+simulator cleanup: shutdown 7250A285-07B6-40A4-961F-81CC88FCE5EC started (limit 30s)
+simulator cleanup: shutdown completed exit=149
+simulator cleanup: delete 7250A285-07B6-40A4-961F-81CC88FCE5EC started (limit 30s)
+simulator cleanup: delete completed exit=0
+simulator cleanup: helper exit=0; preserving original exit=65

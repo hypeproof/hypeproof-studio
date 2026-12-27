@@ -56,3 +56,7 @@ Owner: jayleekr. 원문: [UI/UX 설계 철학](../design/ui-philosophy-2026-09-1
 ## 파생 계약
 
 [요구사항 SX-01~60](../requirements/studio-learning-experience.md) → [설계](../design/studio-learning-experience.md) → [검증 SX-T](../testing/studio-learning-experience.md) → [계획과 DAG](../plan/studio-learning-experience.md).
+
+## 기존 의도를 해석하는 기준 · 2026-12-21
+
+같은 결과물을 만든 두 사람이 각자 다른 도움을 선택하고 다음 판단을 내릴 수 있어야 한다. 본인이 원하면 과거의 선택을 돌아보고 달라진 근거를 남긴다. 채택한 제안 수나 작업 속도로 개인의 성장을 판정하지 않는다. [철학 반영안](../design/philosophy-alignment-2026-09-08.md)을 참고한다.

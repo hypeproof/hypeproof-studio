@@ -1,6 +1,6 @@
 // CGP-CHAT-R-023 / CGP-CHAT-D56 — computed layout and real behaviour of the lesson step divider, on the mounted
 // ChatPanel with the shipped stylesheet in headless Chromium: the hairline spans the chat column, the label stays at
-// the 14px floor, the divider takes no focus, "지금 단계로" is a 44px header button that scrolls the transcript to the
+// the 14px floor, the divider takes no focus, "지금 단계 대화 보기" is a 44px header button that scrolls the transcript to the
 // current step's divider (instantly under reduced motion) without moving the rail, and forced colours keep the line.
 // Classroom lesson seat, dark and light, 360, 800 and 1420 px wide (a 60-character title wraps at 360 and keeps its line) (1600 tall: the lesson header and rail cards take
 // the top 640 px, and the transcript needs room to show the jump); the personal seat (no lesson) draws none.
@@ -55,7 +55,7 @@ try {
       return {count:ds.length,labels:ds.map(d=>d.getAttribute('aria-label')),
         lines:ds.map(d=>{const before=getComputedStyle(d,'::before'),after=getComputedStyle(d,'::after'),r=d.getBoundingClientRect(),l=d.querySelector('.hps-step-divider-label').getBoundingClientRect();
           return {lineL:parseFloat(before.width),lineR:parseFloat(after.width),w:r.width,inner,lineTop:parseFloat(before.borderTopWidth),lineStyle:before.borderTopStyle,afterTop:parseFloat(after.borderTopWidth),centred:Math.abs((l.left+l.right)/2-(r.left+r.right)/2),font:parseFloat(getComputedStyle(d.querySelector('.hps-step-divider-label')).fontSize),tab:d.tabIndex,focusables:d.querySelectorAll('button,a,input,[tabindex]').length,inBox:r.left>=br.left-1&&r.right<=br.right+1}}),
-        jump:(()=>{const b=document.querySelector('.hp-mission-jump');if(!b)return null;const r=b.getBoundingClientRect();return {w:r.width,h:r.height,font:parseFloat(getComputedStyle(b).fontSize),inHeader:!!b.closest('header.hp-mission')}})(),
+        jump:(()=>{const b=document.querySelector('.hp-mission-jump');if(!b)return null;const r=b.getBoundingClientRect();return {w:r.width,h:r.height,text:b.textContent,name:b.getAttribute('aria-label')||b.textContent,clipped:b.scrollWidth>b.clientWidth+1||b.scrollHeight>b.clientHeight+1,font:parseFloat(getComputedStyle(b).fontSize),inHeader:!!b.closest('header.hp-mission')}})(),
         overflow:document.documentElement.scrollWidth>innerWidth,scrolls:box.scrollHeight>box.clientHeight}})()`);
     const tag = `${dark ? 'dark' : 'light'} ${width}`;
     assert.equal(m.count, 3, `${tag}: one divider per served step`);
@@ -69,7 +69,10 @@ try {
       assert.ok(l.font >= 14, `${tag}: label >= 14px (${l.font})`);
       assert.equal(l.tab, -1, `${tag}: the divider is not focusable`); assert.equal(l.focusables, 0);
     }
-    assert.ok(m.jump, `${tag}: the header offers 지금 단계로`);
+    assert.ok(m.jump, `${tag}: the header offers 지금 단계 대화 보기`);
+    assert.equal(m.jump.text, '지금 단계 대화 보기', `${tag}: the button text`);
+    assert.equal(m.jump.name, '지금 단계 대화 보기', `${tag}: the accessible name`);
+    assert.equal(m.jump.clipped, false, `${tag}: the button text is not clipped`);
     assert.ok(m.jump.h >= 44 && m.jump.w >= 44 && m.jump.font >= 14 && m.jump.inHeader, `${tag}: a 44px header button at the 14px floor ${JSON.stringify(m.jump)}`);
     assert.equal(m.overflow, false, `${tag}: no horizontal page scroll`);
     assert.equal(m.scrolls, true, `${tag}: the transcript scrolls (the jump has work to do)`);

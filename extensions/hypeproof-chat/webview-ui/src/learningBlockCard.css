@@ -13,7 +13,10 @@
   background: var(--hp-bg-panel-default); color: var(--hp-text-primary-default);
   border: var(--ds-c-focus-width) solid var(--hp-border-divider-default); border-radius: var(--hp-radius-12);
 }
-.hp-material.hp-block-card[data-block-open] { grid-template-areas: "thumb name toggle" "body body body" "state state state"; row-gap: var(--hp-space-2); }
+.hp-material.hp-block-card[data-block-open] { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "thumb name toggle more" "body body body body" "state state state state"; row-gap: var(--hp-space-2); }
+/* CGP-LEARN-D-011: the open card's 자료 메뉴 button sits after 닫기, and its menu opens in flow as a row under the head (nothing
+   is positioned, so it never covers the rail). */
+.hp-material.hp-block-card[data-block-open][data-block-menu] { grid-template-areas: "thumb name toggle more" "menu menu menu menu" "body body body body" "state state state state"; }
 .hp-block-card-head { display: contents; }
 /* The 자료 label sits inside the 48px tile under the icon, so the title and the live state line get the row's width. */
 .hp-block-card-thumb {
@@ -31,11 +34,152 @@
 /* One line: two classes beat koreanProse.css's `:lang(ko) h3 { text-wrap: balance }`, which would turn wrapping back on. */
 .hp-block-card .hp-block-card-name { grid-area: name; align-self: end; margin: 0; min-width: 0; line-height: var(--hp-leading-label); font-weight: var(--hp-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hp-block-card[data-block-open] .hp-block-card-name { align-self: center; }
-.hp-block-card-head > button { grid-area: toggle; min-width: var(--hp-control-min); min-height: var(--hp-control-min); font-size: var(--hp-font-caption); white-space: nowrap; }
+.hp-block-card-head > button.hp-block-menu-toggle { grid-area: more; min-width: var(--hp-control-min); min-height: var(--hp-control-min); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.hp-block-card-head > button:not(.hp-block-menu-toggle) { grid-area: toggle; min-width: var(--hp-control-min); min-height: var(--hp-control-min); font-size: var(--hp-font-caption); white-space: nowrap; }
 .hp-block-card-body { grid-area: body; min-width: 0; }
 /* Learner floor (14px) over the rail's 12px note style: the saved-work line and the undrawable notice inside a block. */
 .hp-block-card .hp-rail-lesson-note { font-size: var(--hp-font-caption); }
 .hp-block-card-body[hidden] { display: none; }
 @media (forced-colors: active) {
   .hp-block-card, .hp-block-card-thumb { border-color: CanvasText; }
+}
+
+/* CGP-LEARN-D-010 (DES-CGP-LEARN-10): "처음으로" and "되돌리기" are quiet buttons (not Primary, SX-04), side by side under the
+   save button, 44px targets at the learner's 14px floor. Disabled reads differently from enabled in words and colour, not only
+   by opacity: the muted text token and a dashed boundary. */
+.hp-block-history { display: flex; flex-wrap: wrap; gap: var(--hp-space-2); }
+.hp-block-history > button { min-height: var(--hp-control-min); min-width: var(--hp-control-min); font-size: var(--hp-font-caption); }
+.hp-block-history > button:disabled { color: var(--hp-text-muted-default); border-style: dashed; cursor: default; }
+
+/* CGP-LEARN-D-011 (DES-CGP-LEARN-11, collapse half): the 자료 메뉴 is the card's overflow menu, in flow under the head; its item is
+   a 44px row at the learner's 14px floor. Collapsed, the card is one row: "접은 자료: <title>" and 다시 보기 (a 44px quiet button). */
+.hp-block-menu { grid-area: menu; display: flex; flex-direction: column; min-width: 0; padding: var(--hp-space-1) 0; border-top: var(--ds-c-focus-width) solid var(--hp-border-divider-default); }
+.hp-block-menu > [role="menuitem"] {
+  min-height: var(--hp-control-min); padding: 0 var(--hp-space-2); text-align: start; font: inherit; font-size: var(--hp-font-caption);
+  background: transparent; color: var(--hp-text-primary-default); border: 0; border-radius: var(--hp-radius-8); cursor: pointer;
+}
+/* Hover and pressed fills are the shared control state layers, as in the rail's task menu (taskWorkspace.css); the focus ring is
+   the tokens.css :focus-visible baseline. */
+.hp-block-menu > [role="menuitem"]:hover { background-color: var(--hp-bg-control-hover); }
+.hp-block-menu > [role="menuitem"]:active { background-color: var(--hp-bg-control-pressed); }
+.hp-material.hp-block-card.hp-block-collapsed { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name restore"; }
+.hp-block-collapsed .hp-block-collapsed-name { grid-area: name; margin: 0; min-width: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--hp-text-muted-default); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hp-block-collapsed > button { grid-area: restore; min-width: var(--hp-control-min); min-height: var(--hp-control-min); font-size: var(--hp-font-caption); white-space: nowrap; }
+@media (forced-colors: active) {
+  .hp-block-menu { border-color: CanvasText; }
+  .hp-block-menu > [role="menuitem"] { color: ButtonText; }
+}
+
+/* CGP-LEARN-D-011 (DES-CGP-LEARN-11, report half): "자료가 틀린 것 같아요" opens inline as a row under the head, in flow like the
+   menu (never a modal, never positioned). Three reason chips are native radios in 44px labels at the learner's 14px floor; the
+   actions are quiet buttons (SX-04: the screen's one Primary stays region A's). There is no text field. */
+.hp-material.hp-block-card[data-block-open][data-block-report] { grid-template-areas: "thumb name toggle more" "report report report report" "body body body body" "state state state state"; }
+.hp-block-report {
+  grid-area: report; display: flex; flex-direction: column; gap: var(--hp-space-2); min-width: 0;
+  padding-block: var(--hp-space-2); border-block-start: var(--ds-c-focus-width) solid var(--hp-border-divider-default);
+}
+.hp-block-report-title { margin: 0; font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); line-height: var(--hp-leading-label); }
+.hp-block-report-reasons { display: flex; flex-wrap: wrap; gap: var(--hp-space-2); }
+.hp-block-report-reason {
+  display: inline-flex; align-items: center; gap: var(--hp-space-1); box-sizing: border-box;
+  min-height: var(--hp-control-min); padding-inline: var(--hp-space-2); font-size: var(--hp-font-caption); cursor: pointer;
+  border: var(--ds-c-focus-width) solid var(--hp-border-divider-default); border-radius: var(--hp-radius-8); background: var(--hp-bg-app-default);
+}
+.hp-block-report-reason:hover { background-color: var(--hp-bg-control-hover); }
+.hp-block-report-reason:active { background-color: var(--hp-bg-control-pressed); }
+.hp-block-report-reason:has(input:checked) { border-color: var(--hp-text-accent-default); }
+.hp-block-report-note, .hp-block-report-failed { margin: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--hp-text-muted-default); }
+.hp-block-report-actions { display: flex; flex-wrap: wrap; gap: var(--hp-space-2); }
+.hp-block-report-actions > button { min-height: var(--hp-control-min); min-width: var(--hp-control-min); font-size: var(--hp-font-caption); }
+.hp-block-report-actions > button:disabled { color: var(--hp-text-muted-default); border-style: dashed; cursor: default; }
+@media (forced-colors: active) {
+  .hp-block-report { border-color: CanvasText; }
+  .hp-block-report-reason { border-color: ButtonText; color: ButtonText; }
+  .hp-block-report-reason:has(input:checked) { border-color: Highlight; }
+}
+
+/* CGP-LEARN-D-006 (DES-CGP-LEARN-06) — box_spacing's controls and preview. Every control is a 44px target at the 14px floor;
+   the value is text beside its range; hover and pressed fills are the shared state layers; the focus ring is tokens.css's.
+   The preview's box takes its padding, border width, margin and display from a style object of clamped numbers
+   (blockParams.boxStyle); here only its colours and the dashed margin outline are set. */
+.hp-box-spacing { display: flex; flex-direction: column; gap: var(--hp-space-2); min-width: 0; }
+.hp-box-preview { overflow: auto; max-width: 100%; padding: var(--hp-space-1); border-radius: var(--hp-radius-8); background: var(--hp-bg-app-default); }
+/* The margin area is drawn by a dashed border on the wrapper (not an outline: outlines are the focus ring's). */
+.hp-box-margin { display: inline-block; max-width: 100%; border: var(--ds-c-focus-width) dashed var(--hp-border-divider-default); }
+/* The three sizes come from the block's custom properties (clamped numbers); the layout from four fixed rules. */
+.hp-box-outer { box-sizing: content-box; display: block; padding: var(--param-padding); margin: var(--param-margin); border: var(--param-border) solid var(--hp-text-accent-default); background: var(--hp-bg-panel-default); color: var(--hp-text-primary-default); }
+.hp-box-outer[data-box-layout="inline-block"] { display: inline-block; }
+.hp-box-outer[data-box-layout="flex"] { display: flex; }
+.hp-box-outer[data-box-layout="grid"] { display: grid; }
+.hp-box-content { display: inline-block; padding: 0 var(--hp-space-1); background: var(--hp-bg-control-hover); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); }
+.hp-box-controls { display: flex; flex-direction: column; gap: var(--hp-space-1); min-width: 0; }
+.hp-param { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--hp-space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.hp-param > .hp-param-label { grid-column: 1 / -1; padding: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); }
+.hp-param > input[type="range"] { min-height: var(--hp-control-min); width: 100%; margin: 0; accent-color: var(--hp-text-accent-default); }
+.hp-param-value { min-width: var(--hp-control-min); text-align: end; font-size: var(--hp-font-caption); font-variant-numeric: tabular-nums; }
+.hp-param-segments, .hp-param-list { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--hp-space-1); min-width: 0; }
+.hp-param-list { flex-direction: column; }
+.hp-param-option { display: inline-flex; align-items: center; gap: var(--hp-space-1); min-height: var(--hp-control-min); padding: 0 var(--hp-space-2); border: var(--ds-c-focus-width) solid var(--hp-border-divider-default); border-radius: var(--hp-radius-8); font-size: var(--hp-font-caption); cursor: pointer; }
+.hp-param-option:hover { background-color: var(--hp-bg-control-hover); }
+.hp-param-option:active { background-color: var(--hp-bg-control-pressed); }
+.hp-param-option:has(input:checked) { border-color: var(--hp-text-accent-default); font-weight: var(--hp-weight-strong); }
+.hp-param-overflow { grid-column: 1 / -1; justify-self: start; min-height: var(--hp-control-min); font-size: var(--hp-font-caption); }
+
+/* CGP-LEARN-D-005 (DES-CGP-LEARN-05) — stage_stepper: "2 / 4 단계" as text, the stage title at 16px semibold and one sentence,
+   이전 / 다음 as 44px quiet buttons. The stepper itself takes focus for ←/→ and shows the tokens.css ring. */
+.hp-stage-stepper { display: flex; flex-direction: column; gap: var(--hp-space-1); min-width: 0; border-radius: var(--hp-radius-8); }
+.hp-stage-count { margin: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--hp-text-primary-default); }
+.hp-stage-title { margin: 0; font-size: var(--hp-font-body); font-weight: var(--hp-weight-strong); line-height: var(--hp-leading-label); overflow-wrap: anywhere; }
+.hp-stage-sentence { margin: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; }
+.hp-stage-nav { display: flex; gap: var(--hp-space-2); }
+.hp-stage-nav > button { min-height: var(--hp-control-min); min-width: var(--hp-control-min); font-size: var(--hp-font-caption); }
+.hp-stage-nav > button:disabled { color: var(--hp-text-muted-default); border-style: dashed; cursor: default; }
+/* CGP-LEARN-D-007 (DES-CGP-LEARN-07) — playback for an animated block (BlockPlayback.tsx): "2 / 4 장면" as text and 재생 /
+   멈춤 / 한 단계 as 44px quiet buttons, the same shape as the stepper's. No transition here: a frame swaps in place. */
+.hp-playback { display: flex; flex-direction: column; gap: var(--hp-space-1); min-width: 0; }
+.hp-playback-scene { margin: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--hp-text-primary-default); }
+.hp-playback-nav { display: flex; flex-wrap: wrap; gap: var(--hp-space-2); }
+.hp-playback-nav > button { min-height: var(--hp-control-min); min-width: var(--hp-control-min); font-size: var(--hp-font-caption); }
+.hp-playback-nav > button[aria-disabled="true"] { color: var(--hp-text-muted-default); border-style: dashed; cursor: default; }
+@media (forced-colors: active) {
+  .hp-box-outer { border-color: CanvasText; }
+  .hp-box-margin { border-color: CanvasText; }
+  .hp-param-option { border-color: ButtonText; }
+  .hp-param-option:has(input:checked) { border-color: Highlight; }
+}
+
+/* CGP-LEARN-D-009 (DES-CGP-LEARN-09) — narrated_diagram. Only the shapes scale: the SVG keeps its 640x400 viewBox and fills
+   the rail's width. Every word is HTML at the 14px caption floor or the 16px body step (decisions/CGP-LEARN-R-009.md): the
+   letter legend, "2 / 3 장면 · 변화", the beat title and its sentence. The box letters inside the art are
+   drawn at 40 user units (SVG attributes), so they stay at least 14px down to a 280px rail. Colours are role tokens, never served values. */
+.hp-diagram { display: flex; flex-direction: column; gap: var(--hp-space-2); min-width: 0; border-radius: var(--hp-radius-8); }
+.hp-diagram-art { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 640 / 400; }
+.hp-diagram-node { fill: var(--hp-bg-app-default); stroke: var(--hp-text-muted-default); }
+.hp-diagram [data-role="accent"] .hp-diagram-node { stroke: var(--hp-text-accent-default); }
+.hp-diagram-letter { fill: var(--hp-text-primary-default); font-weight: var(--hp-weight-strong); }
+.hp-diagram-arrow { stroke: var(--hp-border-control-default); }
+.hp-diagram-arrow[data-role="accent"] { stroke: var(--hp-text-accent-default); }
+.hp-diagram-head { fill: var(--hp-border-control-default); }
+.hp-diagram-marker circle { fill: var(--hp-text-accent-default); }
+.hp-diagram-marker-core { fill: var(--hp-bg-app-default); }
+.hp-diagram-legend { display: flex; flex-wrap: wrap; gap: var(--hp-space-1) var(--hp-space-3); margin: 0; padding: 0; list-style: none; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); }
+.hp-diagram-legend-letter { font-weight: var(--hp-weight-strong); }
+.hp-diagram-beat { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--hp-space-2); min-width: 0; }
+.hp-diagram-caption { flex: 1 1 calc(var(--hp-space) * 48); min-width: 0; }
+.hp-diagram-count { margin: 0; font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); color: var(--hp-text-primary-default); }
+/* The title and sentence are the validator's text layers: 168 px and 488 px at 14 px (service-contracts textLayerWidthPx). */
+.hp-diagram-title { margin: 0; max-inline-size: calc(var(--hp-space) * 42); font-size: var(--hp-font-caption); font-weight: var(--hp-weight-strong); line-height: var(--hp-leading-label); overflow-wrap: anywhere; }
+.hp-diagram-sentence { margin: 0; max-inline-size: calc(var(--hp-space) * 122); font-size: var(--hp-font-caption); line-height: var(--hp-leading-label); overflow-wrap: anywhere; }
+/* The reserved 120x120 control area: 이전 / 다음 as 44px quiet buttons beside the caption, never inside the scaled art. */
+.hp-diagram-controls { display: flex; flex-wrap: wrap; align-content: flex-start; gap: var(--hp-space-2); flex: 0 0 auto; max-inline-size: calc(var(--hp-space) * 30); }
+.hp-diagram-controls > button { min-height: var(--hp-control-min); min-width: var(--hp-control-min); font-size: var(--hp-font-caption); }
+.hp-diagram-controls > button:disabled { color: var(--hp-text-muted-default); border-style: dashed; cursor: default; }
+@media (forced-colors: active) {
+  .hp-diagram-node { fill: Canvas; stroke: CanvasText; }
+  .hp-diagram [data-role="accent"] .hp-diagram-node, .hp-diagram-arrow[data-role="accent"] { stroke: Highlight; }
+  .hp-diagram-letter { fill: CanvasText; }
+  .hp-diagram-arrow { stroke: CanvasText; }
+  .hp-diagram-head { fill: CanvasText; }
+  .hp-diagram-marker circle { fill: Highlight; }
+  .hp-diagram-marker-core { fill: Canvas; }
 }

@@ -1,0 +1,37 @@
+name: Desktop MAS signing input probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: studio-mas-input-verification
+  cancel-in-progress: false
+jobs:
+  inputs:
+    if: github.repository == 'hypeproof/hypeproof-studio' && github.ref == 'refs/heads/main'
+    environment: apple-native-preview
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify existing private key identities and fetch exact Desktop profile
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ vars.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
+          APPLE_DEVELOPER_TEAM_ID: ${{ vars.APPLE_DEVELOPER_TEAM_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          APPLE_DISTRIBUTION_P12: ${{ secrets.APPLE_DISTRIBUTION_P12 }}
+          APPLE_DISTRIBUTION_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_PASSWORD }}
+          APPLE_MAC_INSTALLER_P12: ${{ secrets.APPLE_MAC_INSTALLER_P12 }}
+          APPLE_MAC_INSTALLER_PASSWORD: ${{ secrets.APPLE_MAC_INSTALLER_PASSWORD }}
+        run: python3 scripts/release/mas-input-probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mas-input-probe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mas-input-probe.json
+          if-no-files-found: error
+          retention-days: 7

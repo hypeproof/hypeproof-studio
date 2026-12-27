@@ -70,13 +70,13 @@ const release = {
 };
 
 /** Drive the real scheduler once per call; returns the banner pushes. */
-function makeScheduler(currentVersion, state) {
+function makeScheduler(currentVersion, state, classHeld) {
   const callbacks = [];
   globalThis.setTimeout = (fn, ms) => { callbacks.push({ fn, ms }); return 0; };
   globalThis.setInterval = (fn, ms) => { callbacks.push({ fn, ms }); return 0; };
   const banners = [];
   const context = { globalState: { get: (k, d) => (k in state ? state[k] : d), update: async (k, v) => { state[k] = v; } } };
-  const scheduler = scheduleUpdateChecks({ currentVersion, context, pushUpdateBanner: b => banners.push(b) });
+  const scheduler = scheduleUpdateChecks({ currentVersion, context, pushUpdateBanner: b => banners.push(b), classHeld });
   globalThis.setTimeout = saved.setTimeout; globalThis.setInterval = saved.setInterval;
   return {
     banners,
@@ -142,6 +142,18 @@ try {
   assert.equal(calls.filter(c => c.kind === 'info').length, 2, 'a new app version gets the line once more');
   s.dispose();
   console.log('PASS automatic check without credential → one passive line per version');
+
+  // ── in a class: no popup; the line comes once the seat is no longer a class ───
+  calls.length = 0;
+  let inClass = true;
+  s = makeScheduler('0.1.52', state, () => inClass);
+  await s.first();
+  assert.equal(calls.length, 0, 'nothing over the chat during a class');
+  inClass = false;
+  await s.tick();
+  assert.equal(calls.filter(c => c.kind === 'info').length, 1, 'the line is not lost');
+  s.dispose();
+  console.log('PASS automatic check in a class → no popup until the class seat is gone');
 
   // ── positive B: logged-in non-member (token present, private mirror 404) ──
   setCreds('non-member-token');

@@ -1,0 +1,61 @@
+Xcode 27.2
+Build version 27B52
+native verification: simulator boot
+native verification: simulator warm-up
+native verification: iPhone simulator journeys, shard 1
+Test Suite 'Selected tests' started at 2026-12-16 04:25:36.145.
+Test Suite 'HPStudioUITests.xctest' started at 2026-12-16 04:25:36.159.
+Test Suite 'ShardWarmUpUITests' started at 2026-12-16 04:25:36.159.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' started.
+Test Case '-[HPStudioUITests.ShardWarmUpUITests testWarmUpSystemKeyboardAndAccessibility]' passed (118.126 seconds).
+Test Suite 'ShardWarmUpUITests' passed at 2026-12-16 04:27:34.321.
+Test Suite 'StudioJourneyTests' started at 2026-12-16 04:27:34.325.
+Test Case '-[HPStudioUITests.StudioJourneyTests testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testDiagnosticOverlayDoesNotChangeConversationFrameAndHelperReadsTrace]' passed (39.460 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testEmptyRecognitionPreservesWordsRecoversWithinBudgetAndStopCancelsRetry]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testEmptyRecognitionPreservesWordsRecoversWithinBudgetAndStopCancelsRetry]' passed (27.439 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testHandsFreeReplyStartsNextTurnAndStopPreventsSecondSend]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testHandsFreeReplyStartsNextTurnAndStopPreventsSecondSend]' passed (39.551 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testHistoryTimeoutWaitsForExplicitRetryAndPreservesDraft]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testHistoryTimeoutWaitsForExplicitRetryAndPreservesDraft]' passed (53.298 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testSignInNetworkTimeoutIsNotPresentedAsExpiredLogin]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testSignInNetworkTimeoutIsNotPresentedAsExpiredLogin]' passed (31.620 seconds).
+Test Case '-[HPStudioUITests.StudioJourneyTests testUnacknowledgedWordsStayVisibleWhenHistoryReusesIDWithDifferentText]' started.
+Test Case '-[HPStudioUITests.StudioJourneyTests testUnacknowledgedWordsStayVisibleWhenHistoryReusesIDWithDifferentText]' passed (42.200 seconds).
+Test Suite 'StudioJourneyTests' passed at 2026-12-16 04:31:27.899.
+Test Suite 'StudioReviewAccountSignInTests' started at 2026-12-16 04:31:27.901.
+Test Case '-[HPStudioUITests.StudioReviewAccountSignInTests testReviewAccountSignsInThroughLabAndLoadsAccount]' started.
+Test Case '-[HPStudioUITests.StudioReviewAccountSignInTests testReviewAccountSignsInThroughLabAndLoadsAccount]' skipped (0.401 seconds).
+Test Suite 'StudioReviewAccountSignInTests' passed at 2026-12-16 04:31:28.304.
+Test Suite 'StudioTendenciesTests' started at 2026-12-16 04:31:28.305.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testTendenciesNotReadyShowsNothingLearnedYet]' started.
+Test Case '-[HPStudioUITests.StudioTendenciesTests testTendenciesNotReadyShowsNothingLearnedYet]' passed (20.771 seconds).
+Test Suite 'StudioTendenciesTests' passed at 2026-12-16 04:31:49.077.
+Test Suite 'TeamEntryUITests' started at 2026-12-16 04:31:49.078.
+Test Case '-[HPStudioUITests.TeamEntryUITests testExplicitQuestionRecoveryAndSelectedCommentReply]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testExplicitQuestionRecoveryAndSelectedCommentReply]' passed (129.927 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testExplicitStartingChoiceRendersRealCardAndAnswerWithoutSharingConsent]' passed (51.737 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testIntakeFailedSummarySaveKeepsExportAndBlocksPublication]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testIntakeFailedSummarySaveKeepsExportAndBlocksPublication]' exceeded execution time allowance of 3 minutes. The test may have hung; check Xcode's test report for additional diagnostics. If the test requires additional time, use -[XCTestCase executionTimeAllowance] or one of xcodebuild's command-line overrides.
+Test Case '-[HPStudioUITests.TeamEntryUITests testIntakeFailedSummarySaveKeepsExportAndBlocksPublication]' passed (188.247 seconds).
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice]' started.
+<unknown>:0: error: -[HPStudioUITests.TeamEntryUITests testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice] : Failed to terminate ai.hypeproof.studio.mobile:26728: Failed to terminate ai.hypeproof.studio.mobile:0
+Restarting after unexpected exit, crash, or test timeout; summary will include totals from previous launches.
+Test Suite 'Selected tests' started at 2026-12-16 04:39:51.906.
+Test Suite 'HPStudioUITests.xctest' started at 2026-12-16 04:39:51.912.
+Test Suite 'TeamEntryUITests' started at 2026-12-16 04:39:51.912.
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice]' started.
+Test Case '-[HPStudioUITests.TeamEntryUITests testTextHistoryLatestQuestionUnknownRecoveryAndConflictChoice]' passed (81.454 seconds).
+Test Suite 'TeamEntryUITests' passed at 2026-12-16 04:41:13.391.
+Test Suite 'HPStudioUITests.xctest' passed at 2026-12-16 04:41:13.401.
+Test Suite 'Selected tests' passed at 2026-12-16 04:41:13.402.
+Failing tests:
+	TeamEntryUITests.testIntakeFailedSummarySaveKeepsExportAndBlocksPublication()
+
+** TEST EXECUTE FAILED **
+simulator cleanup: shutdown 5007A2C6-EFB8-4D6F-89B8-CE799DE396D9 started (limit 30s)
+simulator cleanup: shutdown completed exit=0
+simulator cleanup: delete 5007A2C6-EFB8-4D6F-89B8-CE799DE396D9 started (limit 30s)
+simulator cleanup: delete completed exit=0
+simulator cleanup: helper exit=0; preserving original exit=65

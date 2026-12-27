@@ -206,7 +206,7 @@ const ANCESTORS = [
   ["hps-update-banner-title", "hps-update-banner"], ["hps-update-banner-sub", "hps-update-banner"], ["hps-update-banner-toggle", "hps-update-banner"], ["hps-update-banner-install", "hps-update-banner"], ["hps-update-banner-dismiss", "hps-update-banner"],
   ["hps-long-step-stop", "hps-long-step"], ["hps-turn-review-note", "hps-turn-review"],
   ["hps-page-card-kind", "hps-page-card"], ["hps-page-card-more", "hps-page-card"], ["hps-delegation-stop", "hps-delegation"],
-  ["hp-mission-week", "hp-mission"], ["hp-mission-activity", "hp-mission"], ["hp-mission-acceptance", "hp-mission"], ["hp-mission-completion-note", "hp-mission"], ["hp-mission-foot", "hp-mission"], ["hp-mission-growth", "hp-mission"], ["hp-mission-goal", "hp-mission"],
+  ["hp-mission-week", "hp-mission"], ["hp-mission-activity", "hp-mission"], ["hp-mission-acceptance", "hp-mission"], ["hp-mission-completion-note", "hp-mission"], ["hp-mission-foot", "hp-mission"], ["hp-mission-goal", "hp-mission"],
   ["hps-trial-end-card-primary", "hps-trial-end-card"], ["hps-trial-end-card-escape", "hps-trial-end-card"],
   ["hps-carryover-who", "hps-carryover"], ["hps-preview-recovery-action", "hps-preview-recovery"], ["hps-preview-recovery-detail", "hps-preview-recovery"],
   ["tw-rail-heading", "tw-rail"], ["tw-sources-toggle", "tw-sources"],

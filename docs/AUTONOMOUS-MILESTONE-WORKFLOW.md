@@ -27,9 +27,9 @@ loop. It is deliberately built around the existing repo sources of truth:
 
 3. **Execute**
    - For small code/docs/test work, use the issue -> branch -> tests -> PR flow.
-   - CI **cannot** route issues to the Claude Solver. A human applies
-     `solver:ready` or mentions `@claude`; see "Removed: autonomous-task-runner"
-     below for why, and do not rebuild the CI path without reading it.
+   - There is no Claude Solver workflow any more (`claude-solver.yml` was
+     removed on 2026-12-03; agent work goes through Foundry). See "Removed:
+     autonomous-task-runner" below before rebuilding any CI hand-off.
    - Interactive execution should use the `/goal` prompt below.
    - Runtime changes that affect the Worker, API, release artifacts, or shipped
      extension must include the relevant dispatch-only dry-run first and, when
@@ -39,8 +39,8 @@ loop. It is deliberately built around the existing repo sources of truth:
 4. **Verify and close the loop**
    - Every task ends with targeted tests, a PR or explicit blocked comment, and
      an issue update.
-   - Worker deploys run `deploy-worker.yml` with `dry_run=false` and
-     `verify_prod=true`, then run `scripts/verify-prod.sh` after deploy.
+   - The Service deploys from `hypeproof/hypeproof-service`
+     (`npm run release:deploy`); Studio has no Worker deploy workflow.
    - Release/mirror work verifies installer resolution against the mirror repo.
    - If production deploy is intentionally skipped, the issue/PR must say why:
      docs-only, workflow-only, human-gated, missing secret, or unsafe state.
@@ -84,10 +84,12 @@ behavior, installer artifacts, or release distribution, the goal run must also:
 
 ## CI Entry Points
 
-- `milestone-audit.yml`: scheduled/dispatch audit and optional task creation.
 - `mirror-release.yml`: dispatch-only release mirror sync to
   `hypeproof/hypeproof-studio-releases`.
-- `deploy-worker.yml`: dispatch-only Worker deploy with test and prod smoke.
+
+Removed on 2026-12-03: `milestone-audit.yml` (the audit runs by hand with
+`node scripts/milestone-audit.mjs`), `deploy-worker.yml` (the Service deploys
+from its own repository) and `claude-solver.yml` (no successful run).
 
 Keep deploy and mirror workflows dispatch-only until at least one successful
 operator dry-run is recorded in the relevant issue.
@@ -157,9 +159,9 @@ design question first — *what does "authorized" mean when the caller is a
 workflow and not a person?* — and only then plumbing. Do not skip to the
 plumbing.
 
-The alternative that does work today, and is the real path: a human with
-write permission applies `solver:ready` or mentions `@claude`. That path is
-untouched by this removal.
+The alternative that worked then: a human with write permission applied
+`solver:ready` or mentioned `@claude`. `claude-solver.yml` itself was removed
+on 2026-12-03 (2,949 runs, none successful); agent work goes through Foundry.
 
 ### The part that generalizes — read this before writing any workflow
 

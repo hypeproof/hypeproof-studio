@@ -37,9 +37,28 @@ try{
   results.push({seat,dark,width,before,after,restored});
  }
  await b.send('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});
- await b.evaluate(`paintScroll({...__scrollProps,messages:Array.from({length:30},(_,i)=>({id:'forced-'+i,role:'assistant',createdAt:i+1,content:'고대비 답변 '+i}))})`);await settle();
- await b.evaluate(`document.querySelector('.hps-messages').scrollTop=0`);await b.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:0,y:0});await settle();
- const forced=await geometry();assert.equal(forced.gutter,'stable');const ink=await pixel(Math.floor(forced.right-5),Math.ceil(forced.top+8));const want=await b.evaluate(`(()=>{const p=document.createElement('i');p.style.color='CanvasText';document.body.append(p);const c=getComputedStyle(p).color.match(/\\d+/g).slice(0,3).map(Number);p.remove();return c})()`);assert.deepEqual(ink.slice(0,3),want,`forced-colors thumb paints CanvasText exactly: ${ink} vs ${want}`);
+ const forcedMessages=`paintScroll({...__scrollProps,messages:Array.from({length:30},(_,i)=>({id:'forced-'+i,role:'assistant',createdAt:i+1,content:'고대비 답변 '+i}))})`;
+ // Wait (up to 5s) for the thumb to paint CanvasText; the mouse stays off the bar and scrollTop at 0 so no hover/pressed colour is read.
+ const forcedInk=async(budget=5000)=>{
+  const end=Date.now()+budget;let ink,want,geo;
+  for(;;){
+   await b.evaluate(`document.querySelector('.hps-messages').scrollTop=0`);await b.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:0,y:0});await settle();
+   geo=await geometry();ink=await pixel(Math.floor(geo.right-5),Math.ceil(geo.top+8));
+   want=await b.evaluate(`(()=>{const p=document.createElement('i');p.style.color='CanvasText';document.body.append(p);const c=getComputedStyle(p).color.match(/\\d+/g).slice(0,3).map(Number);p.remove();return c})()`);
+   if(ink.slice(0,3).join()===want.join()||Date.now()>=end)return {ink,want,geo};
+  }
+ };
+ await b.evaluate(forcedMessages);await settle();
+ const {ink,want,geo:forced}=await forcedInk();assert.equal(forced.gutter,'stable');assert.deepEqual(ink.slice(0,3),want,`forced-colors thumb paints CanvasText exactly: ${ink} vs ${want}`);
+ // Mutation: without the CanvasText thumb rule the bar never paints CanvasText, so the wait ends at 5s and fails.
+ {
+  const mutated=css.replace(/background:\s*CanvasText/g,'background: transparent');assert.ok(mutated!==css,'mutation must remove the CanvasText rule');
+  const cfg=chatConfig(3,{activity:{...chatConfig().activity,kind:'classroom'},profile:{...chatConfig().profile,lesson:null}});
+  await b.load(`<html style="overflow:hidden"><style>${mutated}</style><body class="vscode-dark"><div style="display:block;height:800px"><div id="root"></div></div><script>window.__scrollProps=${JSON.stringify(chatPanelProps({config:cfg,messages:[{id:'first',role:'assistant',createdAt:1,content:'첫 답변'}]}))};</script><script>${script.outputFiles[0].text}</script></body></html>`,{width:800,height:900,dark:true});
+  await b.send('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]});
+  await b.evaluate(forcedMessages);await settle();
+  const bad=await forcedInk();assert.notDeepEqual(bad.ink.slice(0,3),bad.want,`mutation: a screen without the CanvasText thumb rule must still fail the forced-colors check (${bad.ink} vs ${bad.want})`);
+ }
  if(evidence){const shot=await b.send('Page.captureScreenshot',{format:'png'});writeFileSync(`${evidence}/forced-colors.png`,Buffer.from(shot.data,'base64'));}
  // #2735: the host webview does not clip the page (html, body and #root are only height:100%), so the transcript
  // must contain its sr-only rows itself. Otherwise they grow the document, and hosts with classic scrollbars

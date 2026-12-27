@@ -4,12 +4,12 @@ import type { ChatConfig } from '../../src/protocol';
 import { onHostMessage, postToHost } from './vscode';
 import './accuracyEducation.css';
 
-export function useAccuracyEducation(config: ChatConfig | null, instructor: boolean): AccuracyOffer | null {
+export function useAccuracyEducation(config: ChatConfig | null): AccuracyOffer | null {
   const id = useId(), serial = useRef(0);
   const [offer, setOffer] = useState<AccuracyOffer | null>(null);
   useEffect(() => {
     setOffer(null);
-    if (instructor || !config) return;
+    if (!config) return;
     let requestId = '';
     const request = () => { requestId = `${id}-${++serial.current}`; postToHost({ type: 'accuracyEducationRequest', requestId }); };
     const off = onHostMessage(message => {
@@ -18,8 +18,8 @@ export function useAccuracyEducation(config: ChatConfig | null, instructor: bool
     });
     request();
     return off;
-  }, [config, instructor]);
-  return instructor ? null : offer;
+  }, [config]);
+  return offer;
 }
 
 /** A check is the learner's comparison, never an AI correctness claim or a score. */

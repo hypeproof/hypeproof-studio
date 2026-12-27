@@ -1,7 +1,11 @@
 import * as path from 'node:path';
 
 /** `folder` is present only when the host knows it; the SDK Bash input carries no working directory. */
-export interface ShellPresentation { purpose: string; command: string; folder?: string; collapsed: boolean }
+export interface ShellPresentation {
+  purpose: string; command: string; folder?: string; collapsed: boolean;
+  /** The command exactly as the tool input carried it (real line breaks, a trailing one, a literal ` ⏎ `): what 명령 복사 writes. Never drawn. */
+  raw?: string;
+}
 export const SHELL_PURPOSE_MAX = 500;
 export const SHELL_COMMAND_MAX = 2000;
 /**
@@ -57,5 +61,9 @@ export function shellFolder(root: string | undefined, dir: string | undefined): 
 export function shellPresentation(name: string, raw: unknown, collapsed: boolean): ShellPresentation | undefined {
   if (name !== 'Bash' && name !== 'PowerShell') return;
   const input = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-  return { purpose: shellText(input.description, '실행 목적이 제공되지 않았어요', SHELL_PURPOSE_MAX), command: shellText(input.command, '명령 확인 불가'), collapsed };
+  // Over the display cap the row shows a shortened command, so a copy of "the original" would not be what was read: it copies the display text.
+  const command = shellText(input.command, '명령 확인 불가');
+  // `raw` is carried only where it differs from what is drawn (a line break, a hidden mark), so a plain command is sent once.
+  const original = typeof input.command === 'string' && input.command.trim() && input.command.length <= SHELL_COMMAND_MAX && input.command !== command ? { raw: input.command } : {};
+  return { purpose: shellText(input.description, '실행 목적이 제공되지 않았어요', SHELL_PURPOSE_MAX), command, collapsed, ...original };
 }

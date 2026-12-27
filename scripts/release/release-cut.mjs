@@ -7,8 +7,9 @@
 //   node scripts/release/release-cut.mjs --service-url https://example.invalid   # smoke failure case
 //   node scripts/release/release-cut.mjs --since "7 days ago"    # trial: pretend the last release was a week ago
 //   node scripts/release/release-cut.mjs --mode create           # body without the DRY-RUN banner
+//   node scripts/release/release-cut.mjs --no-settle             # main's head even while its CI still runs
 //
-// Steps: baseline (last stable v tag) → candidate → range → smoke → failure issue body | rc tag + release PR body.
+// Steps: baseline (latest published stable release) → candidate → range → smoke → failure issue body | rc tag + release PR body.
 // Exit: 0 PASS or skipped, 1 smoke FAIL, 2 smoke NOT_RUN (a real cut would stop there).
 import fs from 'node:fs';
 import os from 'node:os';
@@ -18,8 +19,12 @@ import {fileURLToPath} from 'node:url';
 import {classify, fetchPrs, render} from './checklist.mjs';
 import {exitCode, printSmoke, runSmoke} from './smoke/smoke.mjs';
 import {nextRcTag, versionFor} from './version.mjs';
-import {oneLiner} from './install-kit.mjs';
+import {oneLiner, windowsOneLiner} from './install-kit.mjs';
+import {checkoutPlatforms} from './platforms.mjs';
+import {publishedBaseline} from './published-baseline.mjs';
 import {run as selectCases} from './select-cases.mjs';
+import s5 from './smoke/checks/s5-candidate-ci.mjs';
+import {settledCandidate} from './settle-candidate.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
@@ -34,17 +39,24 @@ const out = path.resolve(arg('--out', path.join(os.tmpdir(), 'hps-release-cut'))
 fs.rmSync(out, {recursive: true, force: true});
 fs.mkdirSync(out, {recursive: true});
 
-// 1. Baseline: the last stable v tag. Tags with a suffix (-rc.N) are candidates, not releases.
+// 1. Draft releases and tag-only promotions have not shipped and cannot narrow the range.
 if (!args.includes('--no-fetch')) git('fetch', '-q', 'origin', 'main', '--tags');
-let baseline = git('tag', '-l', 'v*', '--sort=-v:refname').split('\n').find(t => t && !t.includes('-'));
+const candidateRef = arg('--candidate', 'origin/main');
+let candidate = git('rev-parse', `${candidateRef}^{commit}`);
+let baseline = arg('--since') ? null : publishedBaseline(git, candidate);
 if (arg('--since')) {
   const base = git('rev-list', '-1', `--before=${arg('--since')}`, 'origin/main');
   console.log(`(trial) baseline replaced by the last main commit before "${arg('--since')}": ${git('log', '-1', '--format=%h %ci %s', base)}`);
   baseline = base.slice(0, 8);
 }
 
-// 2. Candidate: fixed at cut time. Later merges go to the next cycle.
-const candidate = git('rev-parse', `${arg('--candidate', 'origin/main')}^{commit}`);
+// 2. Candidate: fixed at cut time. Later merges go to the next cycle. Main's head is often still in its post-merge CI,
+// which S5 reports as NOT_RUN and create.mjs refuses; the default candidate is therefore the newest main commit whose
+// CI finished (settle-candidate.mjs). An explicit --candidate is taken as given; --no-settle keeps main's head.
+if (candidateRef === 'origin/main' && !arg('--since') && !args.includes('--no-settle')) {
+  console.log(`[2] main head ${candidate.slice(0, 8)}; settling on the newest commit whose CI finished`);
+  candidate = await settledCandidate({git, baseline, head: candidate, judge: sha => s5.run({repo: REPO, sha, env: process.env})});
+}
 const short = candidate.slice(0, 8);
 
 // 3. Range. PR numbers come from squash-merge subjects "... (#N)". Never search PRs by date:
@@ -131,6 +143,9 @@ fs.writeFileSync(path.join(out, 'release-pr.md'), fill('release-pr.md', {
   ...common,
   RC_TAG: rcTag, FINAL_TAG: version,
   INSTALL_ONELINER: oneLiner(rcTag),
+  INSTALL_WINDOWS: checkoutPlatforms(root).includes('win32-x64')
+    ? `\n**rc install (Windows, PowerShell — replaces the installed HypeProof Studio; or double-click \`update-windows.cmd\` on the rc page):**\n\n\`\`\`powershell\n${windowsOneLiner(rcTag)}\n\`\`\`\n`
+    : '',
   BLACKBOX_CASES: cases.markdown, CHANGED_REQUIREMENTS: changedRequirements,
   RC_BUILD_LINK: `https://github.com/${REPO}/releases/tag/${rcTag}`,
   SERVICE_VERSION: smoke.service_version ?? 'unknown',

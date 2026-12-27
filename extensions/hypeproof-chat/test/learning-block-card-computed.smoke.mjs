@@ -72,16 +72,18 @@ const measure = `(() => {
   const vw = document.documentElement.clientWidth;
   const card = document.querySelector('[data-block-card]');
   if (!card) return { missing: true };
+  // The colours first: the added span can call up a scrollbar, and a scrollbar that takes room moves everything (Linux, 280 px).
+  const probe = (v, prop) => { const p = document.createElement('span'); p.style[prop] = 'var(' + v + ')'; card.parentElement.append(p); const c = getComputedStyle(p)[prop]; p.remove(); return c; };
+  const panel = probe('--hp-bg-panel-default', 'backgroundColor'), ink = probe('--hp-text-primary-default', 'color');
   card.scrollIntoView({ block: 'center' });
   const shows = (e) => { for (let n = e; n && n !== document.documentElement; n = n.parentElement) { const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') return false; } return e.getClientRects().length > 0; };
   const r = card.getBoundingClientRect(), cs = getComputedStyle(card);
   const thumb = card.querySelector('.hp-block-card-thumb').getBoundingClientRect();
   const btn = card.querySelector('[data-block-toggle]'), bb = btn.getBoundingClientRect();
   const body = card.querySelector('.hp-block-card-body');
-  const probe = (v, prop) => { const p = document.createElement('span'); p.style[prop] = 'var(' + v + ')'; card.parentElement.append(p); const c = getComputedStyle(p)[prop]; p.remove(); return c; };
   const out = { vw, docScroll: document.documentElement.scrollWidth, h: r.height, w: r.width, left: r.left, right: r.right, thumb: [thumb.width, thumb.height],
     btn: { text: btn.textContent, w: bb.width, h: bb.height }, title: card.querySelector('.hp-block-card-name')?.textContent ?? '', titleShown: shows(card.querySelector('.hp-block-card-name')),
-    bg: cs.backgroundColor, color: cs.color, panel: probe('--hp-bg-panel-default', 'backgroundColor'), ink: probe('--hp-text-primary-default', 'color'),
+    bg: cs.backgroundColor, color: cs.color, panel, ink,
     bodyShown: shows(body), texts: [], outOfFlow: [], wide: [], below: null, covered: [] };
   for (const e of card.querySelectorAll('*')) {
     if (!shows(e)) continue;

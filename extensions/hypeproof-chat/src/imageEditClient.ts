@@ -1,3 +1,4 @@
+import { assertAiConsent } from './aiConsent.ts';
 export interface ImageEditRequest {schema:'hps-image-edit/1';original:{data_url:string;sha256:string};operation:'remove_background'|'edit';instruction:string;preserve:string;transparent:boolean}
 export interface ImageEditResult {
  schema:'hps-image-edit-result/1';id:string;state:'queued'|'dispatched'|'succeeded'|'failed'|'unknown'|'cancelled'|'completed_after_cancel';
@@ -16,7 +17,7 @@ export class ImageEditClient {
   if(!r.ok){let code='image_edit_unavailable';try{code=(await r.json() as {error?:{code?:string}}).error?.code??code;}catch{/* no raw provider prose */}throw new Error(imageEditFailureMessage(code,this.free));}return r;
  }
  private async result(r:Response):Promise<ImageEditResult>{const body=await r.json() as ImageEditResult;if(body.schema!=='hps-image-edit-result/1'||!UUID.test(body.id)||!['queued','dispatched','succeeded','failed','unknown','cancelled','completed_after_cancel'].includes(body.state))throw new Error('이미지 편집 상태를 확인하지 못했어요. 작업을 다시 실행하기 전에 기록을 확인해 주세요.');return body;}
- async start(id:string,input:ImageEditRequest,signal?:AbortSignal):Promise<ImageEditResult>{return this.result(await this.request(id,{method:'POST',body:input,signal}));}
+ async start(id:string,input:ImageEditRequest,signal?:AbortSignal):Promise<ImageEditResult>{assertAiConsent();return this.result(await this.request(id,{method:'POST',body:input,signal}));}
  async status(id:string):Promise<ImageEditResult>{return this.result(await this.request(id));}
  async cancel(id:string):Promise<ImageEditResult>{return this.result(await this.request(id,{method:'POST',suffix:'/cancel'}));}
  async output(id:string):Promise<Uint8Array>{const r=await this.request(id,{suffix:'/output'});if(r.headers.get('content-type')?.split(';')[0]!=='image/png')throw new Error('편집 결과가 PNG 이미지가 아니에요.');const max=8*1024*1024;if(Number(r.headers.get('content-length')??0)>max)throw new Error('편집 결과가 너무 커요.');const reader=r.body?.getReader();if(!reader)throw new Error('편집 결과가 없어요.');const chunks:Uint8Array[]=[];let size=0;try{for(;;){const n=await reader.read();if(n.done)break;size+=n.value.length;if(size>max)throw new Error('편집 결과가 너무 커요.');chunks.push(n.value);}}finally{await reader.cancel().catch(()=>{});}const bytes=new Uint8Array(size);let at=0;for(const b of chunks){bytes.set(b,at);at+=b.length;}return bytes;}
