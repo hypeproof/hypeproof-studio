@@ -137,12 +137,22 @@ try {
   const walk = async (name, config, w, h, notice) => {
     await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},${notice})`); await delay();
     let stops = 0;
-    for (const modifiers of [0, 8]) for (let i = 0; i < 30; i++) {
-      for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers });
-      const f = await browser.evaluate(focused); if (!f) continue;
-      stops++; assert.equal(f.hit, 5, `${w}x${h}, ${name}, ${notice ? 'a line above the chat' : 'no line above'}: ${modifiers ? 'Shift+Tab' : 'Tab'} brings "${f.what}" wholly into sight: ${JSON.stringify(f)}`);
+    // No fixed number of presses: every stop is visited until the message box is reached (Tab) or focus comes back to an
+    // element already visited or leaves the page (Shift+Tab). The cap below only keeps a broken loop from hanging.
+    for (const modifiers of [0, 8]) {
+      await browser.evaluate(`window.visited=new Set()`);
+      let ended = false;
+      for (let i = 0; i < 400 && !ended; i++) {
+        for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers });
+        const state = await browser.evaluate(`(()=>{const e=document.activeElement,dup=window.visited.has(e);window.visited.add(e);return {dup,body:e===document.body,composer:!!e.closest('.hps-input-area')}})()`);
+        if (state.dup || state.body || (state.composer && !modifiers)) { ended = true; break; }
+        const f = await browser.evaluate(focused); if (!f) continue;
+        stops++; assert.equal(f.hit, 5, `${w}x${h}, ${name}, ${notice ? 'a line above the chat' : 'no line above'}: ${modifiers ? 'Shift+Tab' : 'Tab'} brings "${f.what}" wholly into sight: ${JSON.stringify(f)}`);
+      }
+      assert.ok(ended, `${w}x${h}, ${name}: ${modifiers ? 'Shift+Tab' : 'Tab'} did not come to an end`);
     }
-    assert.ok(stops >= 20, `${w}x${h}, ${name}: the keyboard reached ${stops} controls`); cases++;
+    assert.ok(stops >= 5,`${w}x${h}, ${name}: the keyboard reached ${stops} controls`); cases++;
+    return stops;
   };
   for (const [name, config] of [['no lesson', noLesson], ['the lesson', lesson], ['a lesson with a mission', withMission]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) await walk(name, config, w, h, true);
   // TC-1363
@@ -200,6 +210,43 @@ try {
     assert.ok(s.seen >= floor, `${tag}: ${s.seen}px of the conversation in sight`);
     cases++;
   }
+  // A step with a work block and a long mission: the header does not scroll in a box of its own, so the mission is whole in it.
+  const wordyBlock = structuredClone(withBlock);
+  wordyBlock.profile.lesson.content.learning.mission = wordy.profile.lesson.content.learning.mission;
+  delete wordyBlock.profile.lesson.content.learning.completion;
+  wordyBlock.activity = authored.activity;
+  // TC-1409
+  await (async function test_tc_1409_every_tab_stop_of_a_work_block_is_wholly_in_sight() {
+    for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) {
+      const stops = await walk('a work block with a long mission', wordyBlock, w, h, true);
+      assert.ok(stops >= 10, `${w}x${h}: the walk visited only ${stops} stops`);
+    }
+    console.log('ok test_tc_1409_every_tab_stop_of_a_work_block_is_wholly_in_sight');
+  })();
+  // TC-1410
+  await (async function test_tc_1410_work_block_header_does_not_scroll_on_its_own() {
+    await open(472, 533, false); await browser.evaluate(`mount(${JSON.stringify(wordyBlock)},false)`); await delay();
+    const s = await browser.evaluate(`(()=>{const m=document.querySelector('.hp-mission');const own=m.scrollHeight>m.clientHeight+1;const last=[...m.querySelectorAll('button')].filter(b=>b.offsetHeight>0).at(-1),k=last?.getBoundingClientRect(),b=m.getBoundingClientRect();
+      const r=document.createRange();r.selectNodeContents(document.querySelector('.hp-mission-sentence'));const l=[...r.getClientRects()].at(-1);
+      return {scroll:m.scrollHeight,client:m.clientHeight,own,button:!k||(k.top>=b.top-1&&k.bottom<=b.bottom+1),words:l.bottom<=b.bottom+1,text:document.querySelector('.hp-mission-sentence').textContent}})()`);
+    assert.deepEqual([s.own, s.button, s.words], [false, true, true], `472x533: a work block's long mission is whole in its header: ${JSON.stringify(s)}`);
+    assert.match(s.text, /어르신/);
+    console.log('ok test_tc_1410_work_block_header_does_not_scroll_on_its_own');
+  })();
+  // TC-1411
+  await (async function test_tc_1411_work_block_keeps_the_conversation_and_every_focus_in_sight() {
+    const long2 = structuredClone(wordyBlock);
+    for (const step of long2.profile.lesson.content.steps) { step.hint = '무엇이 불편한지 한 문장으로 적어 보고, 누가 그 일을 겪는지도 함께 적어 보세요. '.repeat(6); step.title = `${step.title ?? '단계'} 아주 긴 이름을 가진 단계예요 끝까지 읽어 주세요`; }
+    for (const [w, h, floor] of [[944, 533, 125], [472, 533, 110], [643, 701, 210]]) for (const size of [undefined, 'xlarge']) {
+      const config = { ...long2, ...(size ? { textSize: size } : {}) };
+      await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},false)`); await delay();
+      const m = await browser.evaluate(measure), seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
+      assert.ok(seen >= floor - (size ? 30 : 0), `${w}x${h} ${size ?? 'normal'}: ${seen}px of the conversation can be seen`);
+      assert.ok(m.footer.bottom <= m.vh + 1 && !m.wide, `${w}x${h} ${size ?? 'normal'}: the composer is whole`);
+      await walk(`a long lesson with a work block ${size ?? ''}`, config, w, h, false);
+    }
+    console.log('ok test_tc_1411_work_block_keeps_the_conversation_and_every_focus_in_sight');
+  })();
   // By keyboard alone, beside a page: open the guidance, reach the tip, put it into the message.
   await open(600, 733, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
   const key = async (k, code, vk, text) => { for (const type of ['keyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' && text ? { text } : {}) }); await delay(30); };
