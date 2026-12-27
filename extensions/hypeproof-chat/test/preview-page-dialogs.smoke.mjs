@@ -28,9 +28,9 @@ const browser = await launch(bin); await browser.leaveBlank();
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 const NOTICE = '답할 수 없어요';
 /** Draw `html` as the preview does, in its sandbox; the page's `report()` result and its visible text come back. */
-async function run(html) {
+async function run(html, height = 300) {
   const srcdoc = await drawn(html);
-  await browser.load(`<!doctype html><body style="margin:0"><iframe id="f" style="border:0;width:600px;height:300px" sandbox="${PREVIEW_IFRAME_SANDBOX}"></iframe><script>window.said=[];addEventListener('message',e=>{if(e.data&&'say' in e.data)said.push(e.data.say)});document.getElementById('f').srcdoc=${JSON.stringify(srcdoc).replaceAll('<', '\\u003c')}</script></body>`);
+  await browser.load(`<!doctype html><body style="margin:0"><iframe id="f" style="border:0;width:600px;height:${height}px" sandbox="${PREVIEW_IFRAME_SANDBOX}"></iframe><script>window.said=[];addEventListener('message',e=>{if(e.data&&'say' in e.data)said.push(e.data.say)});document.getElementById('f').srcdoc=${JSON.stringify(srcdoc).replaceAll('<', '\\u003c')}</script></body>`);
   await wait(500);
   return browser.evaluate('said');
 }
@@ -60,6 +60,35 @@ try {
     assert.equal(s.err, null); assert.equal(s.r, null);
     assert.ok(s.text.includes('이름은?') && s.text.includes(NOTICE), s.text);
     console.log('PASS test_tc_1371_prompt_returns_null_and_shows_question_and_notice');
+  }
+  // TC-1406
+  {
+    const probe = `var bt=document.getElementById('bottom');bt.scrollIntoView({block:'end'});var r=bt.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);var bx=document.getElementById('hp-dialog-box');var pos=bx?getComputedStyle(bx).position:'none';window.r={hit:hit===bt,pos:pos};`;
+    const html = `<!doctype html><html><head></head><body><script>alert("하나");alert("둘");alert("셋");alert("넷");</script><div style="height:900px">늘어난 칸</div><button id="bottom" style="width:100px;height:30px">아래 버튼</button><script>setTimeout(function(){try{${probe}}catch(e){window.err=String(e)}${report}},100)</script></body></html>`;
+    for (const h of [300, 900]) {
+      const [s] = await run(html, h);
+      assert.equal(s.err, null); assert.equal(s.r.hit, true, `the bottom button is covered at height ${h}`);
+      assert.ok(s.r.pos !== 'fixed' && s.r.pos !== 'sticky' && s.r.pos !== 'none', `the box position is ${s.r.pos}`);
+    }
+    console.log('PASS test_tc_1406_bottom_button_is_its_own_centre_element_and_box_is_in_flow_in_a_small_window');
+  }
+  // TC-1407
+  {
+    const [s] = await run(page('window.r=confirm("지울까요?");'));
+    assert.equal(s.err, null); assert.equal(s.r, false);
+    assert.ok(s.text.includes('답할 수 없어요'), s.text);
+    assert.ok(!s.text.includes('페이지 안에서 답할 수 없어요'), s.text);
+    assert.ok(s.text.includes('버튼'), s.text);
+    console.log('PASS test_tc_1407_notice_has_no_contradiction_and_points_to_a_button');
+  }
+  // TC-1408
+  {
+    for (const h of [900, 300]) {
+      const [c] = await run(page('window.r=confirm("크기 확인?");alert("한 줄");'), h);
+      assert.equal(c.err, null); assert.equal(c.r, false);
+      assert.ok(c.text.includes('크기 확인?') && c.text.includes('한 줄') && c.text.includes(NOTICE), c.text);
+    }
+    console.log('PASS test_tc_1408_dialog_smoke_passes_in_a_large_and_a_small_window');
   }
   // TC-1372
   {
