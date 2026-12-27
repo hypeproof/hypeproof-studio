@@ -1126,7 +1126,8 @@ final class StudioJourneyTests: XCTestCase {
             let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
             return object?["sent_actions"] as? [String] ?? []
         }
-        XCTAssertEqual(try sentActions(), [], "Disabled buttons send nothing.")
+        // The first card's tap was the only request so far (a tap card has no action id).
+        XCTAssertEqual(try sentActions(), ["answer"], "Disabled buttons send nothing.")
         // Picking a choice only checks it: both buttons turn on and nothing is sent.
         enabled(app.buttons["questionChoice-small"]); app.buttons["questionChoice-small"].tap()
         for id in ["questionAction-revise", "questionAction-example"] {
@@ -1134,14 +1135,14 @@ final class StudioJourneyTests: XCTestCase {
             XCTAssertTrue(app.buttons[id].isEnabled, id + " turns on once a choice is picked")
         }
         XCTAssertTrue(card.exists, "A pick card stays after the choice is picked.")
-        XCTAssertEqual(try sentActions(), [])
+        XCTAssertEqual(try sentActions(), ["answer"])
         // 수정하기 sends its own action id and the card becomes the person's bubble.
         app.buttons["questionAction-revise"].tap()
         let revised = timeline.staticTexts["questionAnswer-q2"]
         if !revised.waitForExistence(timeout: 10) { timeline.swipeUp() }
         XCTAssertTrue(revised.waitForExistence(timeout: 5), "수정하기 must leave a user bubble.")
         XCTAssertFalse(card.exists)
-        XCTAssertEqual(try sentActions(), ["revise"])
+        XCTAssertEqual(try sentActions(), ["answer", "revise"])
         // An answered card cannot be answered again, so 예시 보기 is tapped on a new card.
         enabled(app.buttons["questionFixtureArrive"]); app.buttons["questionFixtureArrive"].tap()
         XCTAssertTrue(card.waitForExistence(timeout: 10))
@@ -1154,7 +1155,7 @@ final class StudioJourneyTests: XCTestCase {
         if !example.waitForExistence(timeout: 10) { timeline.swipeUp() }
         XCTAssertTrue(example.waitForExistence(timeout: 5), "예시 보기 must leave a user bubble.")
         XCTAssertFalse(card.exists)
-        XCTAssertEqual(try sentActions(), ["revise", "example"])
+        XCTAssertEqual(try sentActions(), ["answer", "revise", "example"])
         enabled(app.buttons["questionFixtureArrive"]); app.buttons["questionFixtureArrive"].tap()
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         enabled(app.buttons["questionSkip"]); app.buttons["questionSkip"].tap()

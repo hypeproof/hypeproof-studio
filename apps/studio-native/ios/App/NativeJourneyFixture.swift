@@ -539,7 +539,8 @@ private final class JourneyStore: @unchecked Sendable {
             guard pieces.count == 5, body["surface"] as? String == "mobile" else { return (400, ["error": "invalid_request"]) }
             if action == "shown" { return (200, ["ok": true]) }
             guard ["answer", "skip"].contains(action), let card = questionCard(), card["key"] as? String == String(pieces[3]) else { return (409, ["error": "already_answered"]) }
-            value.questionSentActions = (value.questionSentActions ?? []) + [action]
+            // An answer records the button's own id from the request body; a skip has none.
+            value.questionSentActions = (value.questionSentActions ?? []) + [action == "answer" ? (body["action"] as? String ?? "answer") : action]
             value.questionAnswered = (value.questionAnswered ?? []) + [String(pieces[3])]
             return (200, ["ok": true, "thanks": "서버가 저장했어요", "message": "서버가 넘겼어요"])
         }
