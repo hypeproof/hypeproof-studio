@@ -74,4 +74,23 @@ try {
     assert.ok(served.includes('window.r=confirm("x");'), 'the live page still has its own script');
     console.log('PASS test_tc_1372_headless_and_load_time_pages_get_the_stand_in_live_server_unchanged');
   }
+  // TC-1388
+  {
+    const probe = `var b=document.getElementById('go'),r=b.getBoundingClientRect(),h=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2),x=document.getElementById('hp-dialog-box');window.r={hit:h===b,pos:x?getComputedStyle(x).position:null,closes:!!(x&&x.querySelector('button'))};`;
+    const html = `<!doctype html><html><head></head><body style="margin:0"><div style="height:250px">위</div><button id="go" style="display:block;height:40px;width:100%">맨 아래 버튼</button><script>try{confirm("하나?");alert("둘");confirm("셋?");alert("넷");${probe}}catch(e){window.err=String(e)}setTimeout(function(){${report}},100)</script></body></html>`;
+    const [s] = await run(html);
+    assert.equal(s.err, null);
+    assert.ok(s.r.pos && s.r.pos !== 'fixed' && s.r.pos !== 'sticky', `box position: ${s.r.pos}`);
+    assert.equal(s.r.hit, true, 'the bottom button is not covered');
+    for (const w of ['하나?', '둘', '셋?', '넷']) assert.ok(s.text.includes(w), s.text);
+    console.log('PASS test_tc_1388_dialog_box_is_in_page_flow_and_leaves_the_bottom_button_uncovered');
+  }
+  // TC-1389
+  {
+    const [s] = await run(page('window.r=prompt("이름");'));
+    assert.equal(s.err, null); assert.equal(s.r, null);
+    assert.ok(s.text.includes('이름'), s.text);
+    assert.ok(!(s.text.includes('답할 수 없어요') && s.text.includes('버튼으로 해 주세요')), s.text);
+    console.log('PASS test_tc_1389_prompt_notice_says_one_thing');
+  }
 } finally { await browser.close(); if (live) await live.stop(); fs.rmSync(root, { recursive: true, force: true }); }
