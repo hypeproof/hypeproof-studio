@@ -1219,8 +1219,7 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
         XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v2")
         // The host accepts the next send but its re-check rejects with "stale": the re-check answer is what is shown.
-        let rechecked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: button)
-        XCTAssertEqual(XCTWaiter.wait(for: [rechecked], timeout: 10), .completed)
+        XCTAssertTrue(button.isEnabled)
         button.tap()
         let stale = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '실패: stale'"), object: status)
         XCTAssertEqual(XCTWaiter.wait(for: [stale], timeout: 10), .completed, "The host re-check rejection must be shown.")
