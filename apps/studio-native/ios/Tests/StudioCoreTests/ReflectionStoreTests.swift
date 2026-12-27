@@ -70,6 +70,54 @@ final class ReflectionStoreTests: XCTestCase {
         XCTAssertEqual(store.notebook.projects[0].reflection?["learning"], "A")
     }
 
+    // TC-1039
+    func test_tc_1039_pending_edit_restores_after_restart_and_is_excluded_from_backup() throws {
+        let dir = try directory(); let file = dir.appendingPathComponent("studio-notebook-v1.json")
+        try Data(v1.utf8).write(to: file)
+        var store = ReflectionStore(file: file)
+        store.setEdit("p1:reflection:learning", "메모")
+        XCTAssertFalse(store.pendingWriteFailed)
+        let pending = dir.appendingPathComponent("studio-notebook-pending-v1.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pending.path))
+#if canImport(Darwin)
+        let values = try pending.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+#endif
+        store = ReflectionStore(file: file)
+        XCTAssertEqual(store.visibleNotebook.projects[0].reflection?["learning"], "메모")
+    }
+
+    // TC-1040
+    func test_tc_1040_pending_write_failure_is_reported_and_clears_after_a_later_write() throws {
+        let dir = try directory(); let file = dir.appendingPathComponent("studio-notebook-v1.json")
+        try Data(v1.utf8).write(to: file)
+        let store = ReflectionStore(file: file)
+        let pending = dir.appendingPathComponent("studio-notebook-pending-v1.json")
+        try FileManager.default.createDirectory(at: pending.appendingPathComponent("x"), withIntermediateDirectories: true)
+        store.setEdit("p1:note", "메모")
+        XCTAssertTrue(store.pendingWriteFailed)
+        try FileManager.default.removeItem(at: pending)
+        store.setEdit("p1:other", "다른 메모")
+        XCTAssertFalse(store.pendingWriteFailed)
+        // A successful save removes the pending file; a missing file is not a failure.
+        try store.persist(store.notebook)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pending.path))
+        XCTAssertFalse(store.pendingWriteFailed)
+        store.clearEdit("p1:none")
+        XCTAssertFalse(store.pendingWriteFailed)
+    }
+
+    // TC-1041
+    func test_tc_1041_unusable_storage_folder_makes_store_read_only() throws {
+        let dir = try directory()
+        let blocker = dir.appendingPathComponent("blocker"); try Data("x".utf8).write(to: blocker)
+        let store = ReflectionStore(file: blocker.appendingPathComponent("sub").appendingPathComponent("studio-notebook-v1.json"))
+        XCTAssertTrue(store.readOnly)
+        XCTAssertThrowsError(try store.persist(Notebook()))
+        let good = ReflectionStore(file: dir.appendingPathComponent("new").appendingPathComponent("studio-notebook-v1.json"))
+        XCTAssertFalse(good.readOnly)
+    }
+
     // Drives the real store with a note written for a record that is not the first one.
     func test_note_on_non_first_record_survives_restart_and_stays_out_of_context_and_intent() throws {
         let dir = try directory(); let file = dir.appendingPathComponent("studio-notebook-v1.json")
