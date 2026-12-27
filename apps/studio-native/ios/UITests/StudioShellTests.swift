@@ -1177,6 +1177,7 @@ final class StudioJourneyTests: XCTestCase {
     // TC-1066
     // TC-1069
     // TC-1072
+    // TC-1079
     // Scenario review:63962:TC-1066:1
     // Scenario review:63962:TC-1066:2
     @MainActor func testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask() throws {
@@ -1215,6 +1216,16 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 실패: offline")
         XCTAssertEqual(app.staticTexts["quizUnreachableReason"].label, "도달 불가 이유: offline")
         XCTAssertEqual(app.staticTexts["quizObservationInstalledHost"].label, "설치 호스트/모바일: 관찰 없음")
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v2")
+        // The host accepts the next send but its re-check rejects with "stale": the re-check answer is what is shown.
+        let rechecked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [rechecked], timeout: 10), .completed)
+        button.tap()
+        let stale = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '실패: stale'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [stale], timeout: 10), .completed, "The host re-check rejection must be shown.")
+        XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 실패: stale")
+        XCTAssertEqual(app.staticTexts["quizUnreachableReason"].label, "도달 불가 이유: stale")
         XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
         XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v2")
         // Closing returns to the conversation; the existing question screen and composer still work.
