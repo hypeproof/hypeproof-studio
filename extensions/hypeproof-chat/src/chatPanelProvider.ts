@@ -9958,6 +9958,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       case "helpDiscard": await this.helpSource?.discard(msg.key, msg.requestId); return;
       case "helpConfirm": await this.helpSource?.confirm(msg.key, msg.id, msg.revision); return;
       case "helpWithdraw": await this.helpSource?.withdraw(msg.key, msg.id); return;
+      case "helpDecide": await this.helpSource?.decide(msg.key, msg.id, { revision: msg.revision, decision: msg.decision, reason: msg.reason }); return;
+      case "helpAudit": await this.helpSource?.readAudit(msg.key, msg.id); return;
       case "browserApprovalAnswer": this.browserApprovalRequest.respond(msg.id,msg.choice); return;
       case "linkConfirmAnswer": this.linkConfirmRequest.respond(msg.id, msg.choice); return;
       case "commandApprovalAnswer": this.commandApprovalRequest.respond(msg.id,msg.choice); return;
