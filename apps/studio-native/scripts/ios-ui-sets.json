@@ -7,6 +7,7 @@
   "HPStudioUITests/StudioShellTests/testContextStorageGuidanceUsesDeviceNeutralCopy",
   "HPStudioUITests/StudioShellTests/testSavedNotebookDateIsKoreanAfterRelaunch",
   "HPStudioUITests/StudioShellTests/testMyRecordsSearchFindsSavedThoughtsAndEarlierIntent",
+  "HPStudioUITests/StudioShellTests/testLibrarySearchNoteReturnAndRelaunchRestoresNote",
   "HPStudioUITests/StudioShellTests/testFirstInstallExplainsAccountStorageWithoutASeparateForm",
   "HPStudioUITests/StudioJourneyTests/testFirstInstallSignInToFirstAnswerWithoutDesktop",
   "HPStudioUITests/StudioJourneyTests/testFirstUseLargeTextDarkAndKeyboardKeepComposerReachable",

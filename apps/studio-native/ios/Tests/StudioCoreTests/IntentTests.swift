@@ -88,6 +88,7 @@ final class IntentTests: XCTestCase {
         XCTAssertTrue(restarted.projects[0].revisions.isEmpty)
         XCTAssertFalse(restarted.projects[0].conversation().description.contains("unsaved observation"))
     }
+    // TC-1031
     func testReflectionSurvivesRestartWithoutBecomingAIContextOrConfirmedIntent() throws {
         var notebook = Notebook(); var first = Project()
         first.reflection = ["observation": "동네 가게의 실제 관찰", "learning": "내 추측과 달랐다"]

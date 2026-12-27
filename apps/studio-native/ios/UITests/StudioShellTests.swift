@@ -403,6 +403,61 @@ final class StudioShellTests: XCTestCase {
             previous = query
         }
     }
+    // TC-1033
+    @MainActor func testLibrarySearchNoteReturnAndRelaunchRestoresNote() throws {
+        continueAfterFailure = false
+        let app = studioApp()
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_ID"] = UUID().uuidString
+        let earlier = "버스 정류장 안내판 글씨가 너무 작다"
+        // Two older v1 records; the newer one opens first, so the earlier thought must be found.
+        func record(_ id: String, _ text: String) -> [String: Any] {
+            ["id": id, "title": text, "messages": [["id": id + "-message", "role": "user", "content": text]],
+             "revisions": [], "draft": "", "intentDraft": "", "updatedAt": 1_800_000_000_000]
+        }
+        let seed: [String: Any] = ["version": 1, "projects": [record("music-record", "음악 수업"), record("bus-record", earlier)]]
+        app.launchEnvironment["HP_NOTEBOOK_FIXTURE_JSON"] = String(
+            decoding: try JSONSerialization.data(withJSONObject: seed), as: UTF8.self)
+        app.launch()
+        XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        let note = "Note kept across restart"
+        func findEarlierThoughtAndOpenReflection(searching: Bool) {
+            let history = app.navigationBars["기기 기록"].buttons["localNotebookHistory"]
+            let ready = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == true AND hittable == true"), object: history)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+            history.tap()
+            XCTAssertTrue(app.navigationBars["나의 기록"].waitForExistence(timeout: 10))
+            let list = app.collectionViews.firstMatch
+            XCTAssertTrue(list.waitForExistence(timeout: 5))
+            if searching {
+                let search = app.searchFields.firstMatch
+                for _ in 0..<3 where !search.isHittable { list.swipeDown() }
+                XCTAssertTrue(search.waitForExistence(timeout: 5))
+                search.tap(); search.typeText("안내판")
+            }
+            let row = list.cells.containing(.staticText, identifier: earlier).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            if searching { XCTAssertFalse(list.cells.containing(.staticText, identifier: "음악 수업").firstMatch.exists, "Search must not list the other record.") }
+            row.tap()
+            XCTAssertTrue(app.staticTexts["projectTitle"].waitForExistence(timeout: 5))
+            XCTAssertEqual(app.staticTexts["projectTitle"].label, earlier)
+            openReflection(in: app)
+        }
+        findEarlierThoughtAndOpenReflection(searching: true)
+        let field = editable("reflection-observation", in: app)
+        field.tap(); field.typeText(note)
+        app.buttons["닫기"].tap()
+        app.buttons["대화로 돌아가기"].tap()
+        XCTAssertTrue(app.staticTexts["firstQuestion"].waitForExistence(timeout: 5))
+        let accountDraft = editable("sharedInput", in: app).value as? String ?? ""
+        XCTAssertFalse(accountDraft.contains(note), "The note must not enter the account conversation.")
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["linkDesktop"].waitForExistence(timeout: 10))
+        openNotebook(app)
+        findEarlierThoughtAndOpenReflection(searching: false)
+        XCTAssertEqual(editable("reflection-observation", in: app).value as? String, note)
+    }
     // TC-0361
     // TC-0362
     // TC-0363
