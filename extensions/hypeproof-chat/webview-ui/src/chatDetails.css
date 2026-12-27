@@ -1186,7 +1186,11 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   .hps-shell:has(> .hp-mission .hp-mission-sentence):has(.hp-step-work) > .hps-messages > * { flex-shrink: 0; }
 }
 @media (min-width: 440px) and (max-height: 640px) {
-  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission:has(~ .hp-step-work, ~ * .hp-step-work) { position: static; max-height: 30%; overflow-y: auto; }
+  /* The header no longer scrolls on its own, so a long step name in a button wraps inside the window instead of running out of it. */
+  .hps-shell.hps-shell[data-class-chat="work"] > .hp-mission > .hp-mission-actions { max-width: 100%; min-width: 0; }
+  .hps-shell.hps-shell[data-class-chat="work"] > .hp-mission .hp-mission-action { min-width: 0; max-width: 100%; }
+  .hps-shell.hps-shell[data-class-chat="work"] > .hp-mission .hp-mission-action > :is(button, a) { min-width: 0; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
+  .hps-shell.hps-shell[data-class-chat="work"]:has(> .hp-mission .hp-mission-sentence) > .hp-mission:has(~ .hp-step-work, ~ * .hp-step-work) { position: static; max-height: none; overflow-y: visible; }
 }
 /* A class without a lesson ("rows"): nothing folds, so asking for help stays one press away. Each closed panel of the rail
  * (help request, result approval, AI abilities, materials) is one row instead of a box, and an opened one scrolls in itself. */

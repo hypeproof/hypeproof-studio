@@ -132,7 +132,7 @@ try {
   const focused = `(()=>{const e=document.activeElement,foot=document.querySelector('.hps-input-area');if(!e||e===document.body||foot.contains(e))return null;const r=e.getBoundingClientRect();
     const hit=[[.5,.5],[.1,.15],[.9,.15],[.1,.85],[.9,.85]].filter(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(e.contains(h)||h.contains(e)&&!h.matches('.hps-input-area,.hp-mission,#root'))}).length;
     const shell=document.querySelector('.hps-shell'),cs=getComputedStyle(shell),rail=e.closest('.hp-rail-lesson'),rr=rail&&rail.getBoundingClientRect();
-    return {what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit,pad:[cs.scrollPaddingTop,cs.scrollPaddingBottom],scroll:[shell.scrollTop,shell.scrollHeight,shell.clientHeight],rail:rr&&[Math.round(rr.top),Math.round(rr.bottom),rail.scrollTop],list:(l=>l&&[Math.round(l.getBoundingClientRect().top),Math.round(l.getBoundingClientRect().bottom),l.scrollTop,l.scrollHeight,l.clientHeight,getComputedStyle(l).overflowY])(e.closest('.hps-messages')),parent:e.parentElement.className}})()`;
+    return {box:[Math.round(r.left),Math.round(r.right),innerWidth],over:[[.1,.15],[.9,.15],[.1,.85],[.9,.85]].map(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(h.className||h.tagName)}),what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit,pad:[cs.scrollPaddingTop,cs.scrollPaddingBottom],scroll:[shell.scrollTop,shell.scrollHeight,shell.clientHeight],rail:rr&&[Math.round(rr.top),Math.round(rr.bottom),rail.scrollTop],list:(l=>l&&[Math.round(l.getBoundingClientRect().top),Math.round(l.getBoundingClientRect().bottom),l.scrollTop,l.scrollHeight,l.clientHeight,getComputedStyle(l).overflowY])(e.closest('.hps-messages')),parent:e.parentElement.className}})()`;
   // Tab and Shift+Tab through the panel; every stop outside the composer must be wholly in sight.
   const walk = async (name, config, w, h, notice) => {
     await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},${notice})`); await delay();
@@ -240,8 +240,9 @@ try {
     for (const [w, h, floor] of [[944, 533, 125], [472, 533, 110], [643, 701, 210]]) for (const size of [undefined, 'xlarge']) {
       const config = { ...long2, ...(size ? { textSize: size } : {}) };
       await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},false)`); await delay();
-      const m = await browser.evaluate(measure), seen = Math.min(m.messages.bottom, m.footer.top) - m.messages.top;
-      assert.ok(seen >= floor - (size ? 30 : 0), `${w}x${h} ${size ?? 'normal'}: ${seen}px of the conversation can be seen`);
+      // The panel of a work block scrolls as a whole in a low window: the conversation keeps its floor of height.
+      const m = await browser.evaluate(measure);
+      assert.ok(m.messages.h >= floor, `${w}x${h} ${size ?? 'normal'}: the conversation is ${m.messages.h}px high`);
       assert.ok(m.footer.bottom <= m.vh + 1 && !m.wide, `${w}x${h} ${size ?? 'normal'}: the composer is whole`);
       await walk(`a long lesson with a work block ${size ?? ''}`, config, w, h, false);
     }
