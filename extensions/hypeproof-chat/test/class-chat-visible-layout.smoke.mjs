@@ -23,7 +23,7 @@ const asset = await build({ entryPoints: [`${root}/webview-ui/src/main.tsx`], bu
 const css = asset.outputFiles.find((f) => f.path.endsWith('.css')).text;
 const js = (await build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import{ChatPanel}from'./src/ChatPanel';import{DoctorNoticeLine}from'./src/ProblemReportDialog';
 const root=createRoot(document.getElementById('root'));const data=${JSON.stringify(data)};
-window.mount=(config,notice)=>root.render(<>{notice&&<DoctorNoticeLine notice={{id:'n',code:'sdk_missing',text:'알림',fix:{label:'다시 받기'}}} onAnswer={()=>{}}/>}<ChatPanel {...data} {...{${callbacks}}} config={config}/></>);`, loader: 'tsx', resolveDir: `${root}/webview-ui` }, bundle: true, write: false, loader: { '.svg': 'dataurl', '.css': 'empty' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent' })).outputFiles[0].text;
+window.mount=(config,notice,messages)=>root.render(<>{notice&&<DoctorNoticeLine notice={{id:'n',code:'sdk_missing',text:'알림',fix:{label:'다시 받기'}}} onAnswer={()=>{}}/>}<ChatPanel {...data} {...(messages?{messages}:{})} {...{${callbacks}}} config={config}/></>);`, loader: 'tsx', resolveDir: `${root}/webview-ui` }, bundle: true, write: false, loader: { '.svg': 'dataurl', '.css': 'empty' }, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent' })).outputFiles[0].text;
 
 const bin = findChromium();
 if (!bin) throw Error('Chromium required: the class chat layout was not checked');
@@ -134,25 +134,34 @@ try {
     const shell=document.querySelector('.hps-shell'),cs=getComputedStyle(shell),rail=e.closest('.hp-rail-lesson'),rr=rail&&rail.getBoundingClientRect();
     return {box:[Math.round(r.left),Math.round(r.right),innerWidth],over:[[.1,.15],[.9,.15],[.1,.85],[.9,.85]].map(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(h.className||h.tagName)}),what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit,pad:[cs.scrollPaddingTop,cs.scrollPaddingBottom],scroll:[shell.scrollTop,shell.scrollHeight,shell.clientHeight],rail:rr&&[Math.round(rr.top),Math.round(rr.bottom),rail.scrollTop],list:(l=>l&&[Math.round(l.getBoundingClientRect().top),Math.round(l.getBoundingClientRect().bottom),l.scrollTop,l.scrollHeight,l.clientHeight,getComputedStyle(l).overflowY])(e.closest('.hps-messages')),parent:e.parentElement.className}})()`;
   // Tab and Shift+Tab through the panel; every stop outside the composer must be wholly in sight.
-  const walk = async (name, config, w, h, notice) => {
-    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},${notice})`); await delay();
+  const walk = async (name, config, w, h, notice, conversation) => {
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},${notice}${conversation ? ',' + JSON.stringify(conversation) : ''})`); await delay();
     let stops = 0;
+    // Per direction: how many stops were checked, and whether one of them was a control of the last answer (the far end).
+    const way = { forward: 0, back: 0, lastAnswer: [false, false] };
     // No fixed number of presses: every stop is visited until the message box is reached (Tab) or focus comes back to an
     // element already visited or leaves the page (Shift+Tab). The cap below only keeps a broken loop from hanging.
     for (const modifiers of [0, 8]) {
+      // The message box has the focus once the panel opens, so Tab starts from the top of the page (a point that is no stop
+      // itself); Shift+Tab starts where Tab ended, at the message box.
       await browser.evaluate(`window.visited=new Set()`);
+      if (!modifiers) await browser.evaluate(`(()=>{let s=document.getElementById('walk-start');if(!s){s=document.createElement('div');s.id='walk-start';s.tabIndex=-1;s.style.cssText='position:fixed;top:0;left:0;width:0;height:0';document.body.prepend(s)}s.focus()})()`);
       let ended = false;
       for (let i = 0; i < 400 && !ended; i++) {
         for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers });
-        const state = await browser.evaluate(`(()=>{const e=document.activeElement,dup=window.visited.has(e);window.visited.add(e);return {dup,body:e===document.body,composer:!!e.closest('.hps-input-area')}})()`);
+        const state = await browser.evaluate(`(()=>{const e=document.activeElement,dup=window.visited.has(e);window.visited.add(e);return {dup,body:e===document.body,composer:!!e.closest('.hps-input-area'),lastAnswer:!!e.closest('.hps-msg')&&e.closest('.hps-msg')===[...document.querySelectorAll('.hps-msg-assistant')].at(-1)}})()`);
         if (state.dup || state.body || (state.composer && !modifiers)) { ended = true; break; }
         const f = await browser.evaluate(focused); if (!f) continue;
+        way[modifiers ? 'back' : 'forward']++; if (state.lastAnswer) way.lastAnswer[modifiers ? 1 : 0] = true;
         stops++; assert.equal(f.hit, 5, `${w}x${h}, ${name}, ${notice ? 'a line above the chat' : 'no line above'}: ${modifiers ? 'Shift+Tab' : 'Tab'} brings "${f.what}" wholly into sight: ${JSON.stringify(f)}`);
       }
       assert.ok(ended, `${w}x${h}, ${name}: ${modifiers ? 'Shift+Tab' : 'Tab'} did not come to an end`);
     }
-    assert.ok(stops >= 5,`${w}x${h}, ${name}: the keyboard reached ${stops} controls`); cases++;
-    return stops;
+    console.log(`  keyboard ${w}x${h} ${name}: ${way.forward} stops by Tab, ${way.back} by Shift+Tab`);
+    // The fewest controls before the message box are a seat without a lesson's: eight, each way.
+    assert.ok(stops >= 16,`${w}x${h}, ${name}: the keyboard reached ${stops} controls`);
+    assert.ok(way.forward >= 8 && way.back >= 8,`${w}x${h}, ${name}: both Tab and Shift+Tab check the controls before the message box: ${JSON.stringify(way)}`); cases++;
+    return { stops, ...way };
   };
   for (const [name, config] of [['no lesson', noLesson], ['the lesson', lesson], ['a lesson with a mission', withMission]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) await walk(name, config, w, h, true);
   // TC-1363
@@ -215,11 +224,21 @@ try {
   wordyBlock.profile.lesson.content.learning.mission = wordy.profile.lesson.content.learning.mission;
   delete wordyBlock.profile.lesson.content.learning.completion;
   wordyBlock.activity = authored.activity;
+  // A class that has talked a while: thirty questions and answers, each answer with its own button, so far more than
+  // thirty controls stand before the message box (the issue measured 86 stops).
+  const talked = Array.from({ length: 30 },(_, i) => [
+    { id: `tu${i}`, role: 'user', content: `${i + 1}번째 질문: 예약 화면의 이 부분을 고쳐 줄래?`, createdAt: 10 + i * 2 },
+    { id: `ta${i}`, role: 'assistant', content: `${i + 1}번째 답: 날짜를 고르는 칸을 크게 바꿨어요. 직접 눌러 보고 알려 주세요.`, createdAt: 11 + i * 2 },
+  ]).flat();
   // TC-1409
+  // Scenario review:64012:REQ-1364:1
+  // Scenario review:64012:TC-1409:1
   await (async function test_tc_1409_every_tab_stop_of_a_work_block_is_wholly_in_sight() {
-    for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) {
-      const stops = await walk('a work block with a long mission', wordyBlock, w, h, true);
-      assert.ok(stops >= 10, `${w}x${h}: the walk visited only ${stops} stops`);
+    for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) for (const notice of [false, true]) {
+      // walk() fails on the first stop that is not wholly in sight, and when either direction does not come to an end.
+      const r = await walk('a work block with a long mission and a long conversation', wordyBlock, w, h, notice, talked);
+      assert.ok(r.forward > 30 && r.back > 30, `${w}x${h}: more than 30 stops each way are checked: ${JSON.stringify(r)}`);
+      assert.deepEqual(r.lastAnswer, [true, true], `${w}x${h}: both walks pass the last answer's controls (Tab after its 30th press, Shift+Tab before going on to the header):${JSON.stringify(r)}`);
     }
     console.log('ok test_tc_1409_every_tab_stop_of_a_work_block_is_wholly_in_sight');
   })();
