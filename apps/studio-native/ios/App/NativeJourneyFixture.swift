@@ -327,13 +327,21 @@ import UserNotifications
     }
 }
 
-/// Synthetic host for the quiz-change journey: answers task Q1 with version v2.
+/// Synthetic host for the quiz-change journey: answers task Q1 with version v2 the first time,
+/// rejects the second send as offline, and accepts the third send but rejects its re-check as stale.
 private final class QuizChangeFixtureHost: QuizChangeHost {
     private var requests = 0
     func requestChange(taskID: String) async throws -> QuizChangeResponse {
         requests += 1
-        if requests > 1 { throw QuizChangeRejected(reason: "offline") }
+        if requests == 2 { throw QuizChangeRejected(reason: "offline") }
         return QuizChangeResponse(taskID: taskID, version: "v2")
+    }
+    func changeStatus(requestID: String) async -> LocalHostStatus {
+        switch requests {
+        case 2: return .rejected(reason: "offline")
+        case 3: return .rejected(reason: "stale")
+        default: return .applied
+        }
     }
 }
 

@@ -1,34 +1,6 @@
 import SwiftUI
 
-/// Saves each change request as a file before it is sent; a failed write means no receipt and no send.
-final class QuizRequestFileStore: LocalRequestStore {
-    private let directory: URL
-    init(directory: URL = FileManager.default.temporaryDirectory.appendingPathComponent("quiz-change-requests", isDirectory: true)) {
-        self.directory = directory
-    }
-    func write(_ request: LocalRequest) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data(request.body.utf8).write(to: directory.appendingPathComponent(request.id + ".request"), options: .atomic)
-    }
-    func setState(_ state: LocalRequestState, for id: String) {
-        try? Data(LocalRequestText.status(state).utf8).write(to: directory.appendingPathComponent(id + ".state"), options: .atomic)
-    }
-}
-
-/// Sends the request through the real QuizChangeSession and reports what that session decided.
-@MainActor final class QuizSessionRequestHost: LocalRequestHost {
-    private let session: QuizChangeSession
-    private let seen: LocalHostObservations
-    init(session: QuizChangeSession, observations: LocalHostObservations) { self.session = session; seen = observations }
-    func send(_ request: LocalRequest) async -> LocalHostSendResult {
-        await session.requestChange()
-        return session.failed ? .rejected(reason: session.failureReason ?? "request failed") : .accepted
-    }
-    func status(requestID: String) async -> LocalHostStatus {
-        session.failed ? .rejected(reason: session.failureReason ?? "request failed") : .applied
-    }
-    func observations() async -> LocalHostObservations { seen }
-}
+// QuizRequestFileStore and QuizSessionRequestHost live in StudioCore (QuizRequestHosting.swift).
 
 /// Presentation of the open quiz task: the real QuizChangeSession decides what is shown,
 /// and LocalRequestFlow saves, sends and checks each request.

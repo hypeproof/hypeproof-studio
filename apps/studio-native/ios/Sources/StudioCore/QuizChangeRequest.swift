@@ -13,6 +13,8 @@ public struct QuizChangeResponse: Equatable, Sendable {
 /// The host the phone sends quiz change requests to.
 public protocol QuizChangeHost: AnyObject {
     func requestChange(taskID: String) async throws -> QuizChangeResponse
+    /// Asks the host again what became of the request with this id.
+    func changeStatus(requestID: String) async -> LocalHostStatus
 }
 
 /// Phone-side entry point for changing the open quiz task. The task id never
@@ -34,6 +36,11 @@ public final class QuizChangeSession {
         self.currentTaskID = taskID
         self.shownVersion = shownVersion
         self.host = host
+    }
+
+    /// Asks the host again about a request by id; the answer is the host's, not this session's state.
+    public func recheck(requestID: String) async -> LocalHostStatus {
+        await host.changeStatus(requestID: requestID)
     }
 
     public func requestChange() async {
@@ -101,7 +108,8 @@ public struct LocalHostObservations: Equatable, Sendable {
 
 public protocol LocalRequestStore: AnyObject {
     func write(_ request: LocalRequest) throws
-    func setState(_ state: LocalRequestState, for id: String)
+    /// A failed state write is reported, never swallowed.
+    func setState(_ state: LocalRequestState, for id: String) throws
 }
 
 public protocol LocalRequestHost: AnyObject {
@@ -160,14 +168,20 @@ public final class LocalRequestFlow {
             return LocalRequestOutcome(state: .notStored, receipts: [], report: EvidenceReport.make(source: nil, integration: nil, installedHost: nil))
         }
         let receipts = [LocalRequestReceipt(requestID: request.id)]
-        func move(_ state: LocalRequestState) { store.setState(state, for: request.id); onState(state) }
-        move(.stored)
+        func move(_ state: LocalRequestState) throws { try store.setState(state, for: request.id); onState(state) }
+        func stateWriteFailed(_ error: Error) async -> LocalRequestOutcome {
+            let text = (error as NSError).localizedDescription
+            let failed = LocalRequestState.failed(reason: "상태를 기록하지 못했어요: " + (text.isEmpty ? "unknown" : text))
+            onState(failed)
+            return LocalRequestOutcome(state: failed, receipts: receipts, report: EvidenceReport.make(source: nil, integration: nil, installedHost: nil))
+        }
+        do { try move(.stored) } catch { return await stateWriteFailed(error) }
         let sent = await host.send(request)
         var state: LocalRequestState
         if case .unreachable(let reason) = sent {
             state = .failed(reason: reason)
         } else {
-            move(.checking)
+            do { try move(.checking) } catch { return await stateWriteFailed(error) }
             // The outcome may be unknown: ask once with the same id, never send again.
             switch await host.status(requestID: request.id) {
             case .applied: state = .done
@@ -176,7 +190,7 @@ public final class LocalRequestFlow {
                 if case .rejected(let reason) = sent { state = .failed(reason: reason) } else { state = .checking }
             }
         }
-        if state != .checking { move(state) }
+        if state != .checking { do { try move(state) } catch { return await stateWriteFailed(error) } }
         return LocalRequestOutcome(state: state, receipts: receipts, report: await Self.report(host))
     }
 
@@ -188,7 +202,9 @@ public final class LocalRequestFlow {
         case .rejected(let reason): state = .failed(reason: reason)
         case .unknown: state = .checking
         }
-        store.setState(state, for: request.id)
+        do { try store.setState(state, for: request.id) } catch {
+            return .failed(reason: "상태를 기록하지 못했어요: " + (error as NSError).localizedDescription)
+        }
         return state
     }
 
