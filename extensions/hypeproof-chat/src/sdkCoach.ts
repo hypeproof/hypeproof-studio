@@ -1,4 +1,5 @@
 import { withoutTools } from './planFirst';
+import type { TurnDelayState } from "./turnDelay.ts";
 import {DelegationStop, type DelegationStopState} from "./delegationStop";
 import { approvalModeFor, approvalPresetBlockServed, servedApprovalPreset } from "./approvalPreset";
 import { SdkProcesses } from "./runningProcesses";
@@ -248,6 +249,8 @@ export interface SdkCoachArgs {
    * turn keeps its own timeline notice and does not read this.
    */
   onNotice?: (text: string) => void;
+  /** #5316 — the Service refuses this turn's requests (502, 503, 504, 529) or answers again. The 90 s end holds without it. */
+  onDelay?: (state: TurnDelayState) => void;
   /**
    * #282 W4a — the hypeproofChat.sdkBinaryPath setting (highest-priority
    * binary override). Undefined/empty = unset; resolution then walks
@@ -1025,6 +1028,7 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
   // the notice as its timeline line. A native-trial seat (REQ-STUDIO-TRIAL-BUSY) gets the
   // same bound: its `429 trial_busy` lease refusal is otherwise retried by the CLI until
   // it prints its raw "API Error" line. sdkBusyPolicyFor answers undefined elsewhere.
+  // Only a 429 is "busy" here; 502, 503, 504 and 529 are the `delay` below, in every seat.
   const busy = orchestratorTurn
     ? sdkBusyPolicyFor(opts, (text) => orchestratorTurn.notice(text))
     : sdkBusyPolicyFor({ activityKind: args.profile.activity_kind }, (text) => args.onNotice?.(text));
@@ -1093,7 +1097,8 @@ export async function runSdkCoach(args: SdkCoachArgs): Promise<SdkTurnEnd> {
     // A4 — a running consult or site check is host work, not a stall.
     isTurnBlocked: () => awaitingUser > 0 || args.emailAutomationHost?.isAwaitingUser?.() === true || (orchestratorTurn?.isWorking() ?? false) || Date.now() - lastToolCallAt < stallMs,
     ...(busy ? { busy } : {}),
-    ...(args.emailAutomationHost ? { failFast: true } : {}),
+    // Nobody watches an unattended automation run, so it keeps the CLI's own retries.
+    ...(args.emailAutomationHost ? { failFast: true } : { delay: { onState: (state) => args.onDelay?.(state) } }),
   }).then(
     // A4 — the session keeps how the turn ended (F5 on the next turn); null when it threw.
     // The value and the error pass through as they are.

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createTaskHarness} from './task-workspace-harness.mjs';
+import {TURN_DELAY_END_TEXT} from '../src/turnDelay.ts';
 
 async function harness(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-error-retry-')); t.after(() => fs.rmSync(root, {recursive: true, force: true}));
@@ -42,6 +43,21 @@ test('test_tc_0494_host_sends_529_timeout_and_stalled_as_retry_true_and_account_
   assert.equal(stalledAfter429.retry, true, 'a stalled stream that saw a 429 is retryable');
   const stalledAfter529 = await fail(f, new f.internals.CoachStallError('HypeProof 응답이 너무 오래 걸려요.', 529));
   assert.equal(stalledAfter529.retry, true, 'a stalled stream that saw a 529 is retryable');
+  // #5316 — every "not now" answer may be sent again, on both paths, with the Service's own wait when it named one.
+  for (const status of [502, 503, 504, 529]) {
+    assert.equal((await fail(f, transport(f, status))).retry, true, `${status} through the gateway is retryable`);
+    const raw = Object.assign(new Error(`Claude Code returned an error result: API Error: ${status}`), {status});
+    assert.equal((await fail(f, raw)).retry, true, `${status} through the SDK is retryable`);
+    const ended = await fail(f, new f.internals.TurnDelayError(status), {activity_kind: 'classroom'});
+    assert.equal(ended.retry, true, `the 90 s end after ${status} is retryable`);
+    assert.equal(ended.error, TURN_DELAY_END_TEXT, `…and ${status} keeps its words`);
+    assert.equal('retryAfterSeconds' in ended, false, 'no wait is invented');
+    const named = transport(f, status); named.retryAfterSeconds = 30;
+    assert.equal((await fail(f, named)).retryAfterSeconds, 30, "the Service's own wait reaches the screen");
+  }
+  assert.equal((await fail(f, transport(f, 500))).retry, false, 'a 500 is a fault, not a "not now"');
+  const blocked = transport(f, 403, 'cohort_paused'); blocked.retryAfterSeconds = 30;
+  assert.equal('retryAfterSeconds' in (await fail(f, blocked)), false, 'no countdown without the button');
   // Account and pass errors are not retryable.
   const auth = await fail(f, new f.internals.ProxyAuthError('missing', '참여 코드를 확인해 주세요.'));
   assert.equal(auth.retry, false, 'an auth error is not retryable');

@@ -11966,6 +11966,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
             }),
             // REQ-STUDIO-TRIAL-BUSY — a native-trial seat's busy notice joins this turn's timeline
             // as the same ⏳ line an orchestrator notice draws (orchestratorToolEntry).
+            // #5316 — the line above the message box while the Service refuses; nothing after a stop.
+            onDelay: (state) => { if (!ctrl.signal.aborted) void this.post({ type: "turnDelay", streamId, state }); },
             onNotice: (text) => this.postToolLog(streamId, { id: `notice:${randomId()}`, icon: "⏳", label: text, state: "done", at: Date.now() }),
           });
           // #751 U4 — the SDK closed the stream normally but its result said the turn failed (the learner already read the
@@ -12625,12 +12627,13 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     const unavailable = err instanceof SdkGatewayAuthError && current?.profile?.pass ? null : activityFailure(evidence, audience);
     // UX W4 — an overloaded (529), timed-out or stalled turn may be sent again; account and pass errors may not.
     const retryable = !(err instanceof ProxyAuthError) && isRetryableStreamError(err, evidence, unavailable);
+    const named = retryable && err instanceof ProxyTransportError && err.retryAfterSeconds !== undefined ? { retryAfterSeconds: err.retryAfterSeconds } : {};
     if (unavailable && (err instanceof ProxyAuthError || err instanceof ProxyTransportError || evidence.code || evidence.type || (evidence.status !== 403 && evidence.status !== 429))) {
       const requestId = err instanceof ProxyAuthError || err instanceof ProxyTransportError ? err.requestId : undefined;
       if (requestId) this.lastRequestId = requestId;
       // An invited seat's spent allowance (the Service's structured 429) also ends in the keep-and-reopen card.
       const allowanceCard = unavailable.cause === 'exhausted' ? allowanceEndCardView({ profile: statusProfile, err }) : null;
-      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
+      await this.post({ type: 'streamError', streamId, error: err instanceof ProxyAuthError ? err.friendly : sdkErrorDisplayText(err, audience), activityUnavailable: unavailable, requestId, retry: retryable, ...named, ...(allowanceCard ? { trialEndCard: allowanceCard } : {}) });
       return;
     }
     // TUX-COND-07 — the end-of-trial card was a pass offer. No pass is sold and the app has no purchase

@@ -15,7 +15,9 @@ import {
   TOKEN_MISSING_FRIENDLY,
   type ProfileFailure,
   type ProxyStreamUsage,
+  namedRetrySeconds,
 } from "./proxyClientHelpers.ts";
+import { TURN_DELAY_STATUSES } from "./turnDelay.ts";
 import { ORCHESTRATOR_FORMAT } from "./sdkCoachHelpers.ts";
 import { applyChildPosture } from "./childProfile.ts";
 import { applyDistributionPosture } from "./distribution.ts";
@@ -80,6 +82,8 @@ export class ProxyAuthError extends Error {
 export class ProxyTransportError extends Error {
   evidence?: FailureEvidence;
   requestId?: string;
+  /** The Service's own Retry-After on a 502, 503, 504 or 529, in seconds. */
+  retryAfterSeconds?: number;
   constructor(message: string, requestId?: string, evidence?: FailureEvidence) {
     // Keep cause evidence separate from friendly copy.
     super(message);
@@ -293,11 +297,13 @@ export async function proxyChat(args: ProxyChatArgs): Promise<ProxyChatResult> {
     // the generic card (413: oversized image, 429: request limit). Fall back to the
     // generic copy otherwise. Never dump raw JSON at a 9-10 year old; the
     // request_id is appended so the operator can DM a single string.
-    throw new ProxyTransportError(
+    const transport = new ProxyTransportError(
       friendlyTransportMessage(res.status, res.headers.get("retry-after"), Date.now(), !!images?.length || !!toolTurns?.length) ?? transportFailureText(args.audience ?? "classroom"),
       rid,
       evidence,
     );
+    if (TURN_DELAY_STATUSES.has(res.status)) transport.retryAfterSeconds = namedRetrySeconds(res.headers.get("retry-after"), Date.now());
+    throw transport;
   }
 
   const reader = res.body.getReader();

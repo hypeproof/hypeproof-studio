@@ -62,6 +62,7 @@ import { destructiveStaysInFolder } from "./shellFolderScope.ts";
 import { readOutward } from "./shellOutward.ts";
 import { denialFor, denialToolText, toolFeatureName, type DenialCause, type DenialSource } from "./denialSource.ts";
 import { masDistribution } from "./distribution.ts";
+import { TURN_DELAY_STATUSES, TurnDelayClock, type TurnDelayPolicy } from "./turnDelay.ts";
 
 /**
  * The only permission mode a coach session runs in. It must be passed
@@ -1641,18 +1642,19 @@ export const SDK_STREAM_STALL_MS = 240_000;
 export const SDK_CLI_STREAM_IDLE_MS = 300_000;
 
 // ── Busy notice and bounded abort (A2; spec §11.6 item 4) ───────────────────
-// A shared-upstream rush (429 rate limit, 503, 529 overloaded) used to look
-// like nothing at all: the CLI retries those silently, and the screen stayed
+// A rate-limit rush (429) used to look
+// like nothing at all: the CLI retries it silently, and the screen stayed
 // on "생각하는 중…" until the 240 s watchdog. With a busy policy attached (the
 // orchestrator host attaches one: sdkBusyPolicyFor), the first busy retry of a
 // turn posts one non-blocking notice, and the turn ends with its own Korean
 // line after SDK_BUSY_MAX_RETRIES busy retries or SDK_BUSY_MAX_WAIT_MS of busy
-// waiting, whichever comes first. A first-byte-timeout retry (0.3.299
-// `no_response`, `error_status: null`) and other 5xx are not "busy": they
-// neither notify nor count, and the stall watchdog still covers them.
+// waiting, whichever comes first. 502, 503, 504 and 529 belong to turnDelay.ts,
+// in every seat. A first-byte-timeout retry (0.3.299 `no_response`,
+// `error_status: null`) and a 500 are neither: they do not notify or count,
+// and the stall watchdog still covers them.
 
-/** api_retry statuses that mean the shared upstream is busy. */
-export const SDK_BUSY_STATUSES: ReadonlySet<number> = new Set([429, 503, 529]);
+/** api_retry statuses that mean another request holds the lease, or a rate limit. */
+export const SDK_BUSY_STATUSES: ReadonlySet<number> = new Set([429]);
 
 /** Shown once per turn, on the first busy retry (spec §11.6, verbatim). */
 export const SDK_BUSY_NOTICE = "지금 요청이 많아 잠시 기다리는 중이에요. 자동으로 다시 시도합니다.";
@@ -2216,6 +2218,8 @@ export interface SdkStreamHandlers {
    * before. Attach it with sdkBusyPolicyFor (orchestrator seats only).
    */
   busy?: SdkBusyPolicy;
+  /** #5316 — 502, 503, 504 and 529 in any seat: tells the screen and ends the turn after 90 s. Absent: silent retries, as for a 500. */
+  delay?: TurnDelayPolicy;
   /**
    * Email-automation turns: an unmanaged 429 or CLI API failure ends the turn at once instead of
    * waiting out CLI retries, because a budget refusal needs the learner's action (#1604).
@@ -2403,6 +2407,8 @@ export async function consumeSdkStream(
   let busyStatus: number | undefined;
   /** The notice is once per turn, across episodes. */
   let busyNoticed = false;
+  /** #5316 — 502, 503, 504 and 529: the line above the message box and the 90 s end (turnDelay.ts). */
+  const delay = h.delay ? new TurnDelayClock(h.delay) : undefined;
   const busyAbort = (): Error => {
     // Nobody awaits an in-flight next() after this throw, and abortQuery() rejects it.
     pending?.catch(() => {});
@@ -2412,7 +2418,7 @@ export async function consumeSdkStream(
 
   const nextEvent = async (): Promise<IteratorResult<unknown>> => {
     if (!pending) pending = it.next();
-    if (budget <= 0 && busySince === undefined) {
+    if (budget <= 0 && busySince === undefined && !delay) {
       const settled = await pending;
       pending = null;
       return settled;
@@ -2420,6 +2426,12 @@ export async function consumeSdkStream(
     for (;;) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const now = Date.now();
+      const delayLeft = delay ? delay.next(now) : Number.POSITIVE_INFINITY;
+      if (typeof delayLeft !== "number") {
+        pending.catch(() => {});
+        h.abortQuery();
+        throw delayLeft;
+      }
       const stallLeft = budget > 0 ? Math.max(1, budget - (now - progressAt)) : Number.POSITIVE_INFINITY;
       const busyLeft =
         busySince !== undefined ? Math.max(1, busySince + busyMaxWait - now) : Number.POSITIVE_INFINITY;
@@ -2429,7 +2441,8 @@ export async function consumeSdkStream(
       // turn, so it has to be able to keep the loop alive while one is live.
       // It is always cleared below (both legs of the race).
       const expired = new Promise<typeof STALLED>((resolve) => {
-        timer = setTimeout(() => resolve(STALLED), Math.min(stallLeft, busyLeft));
+        const wait = Math.min(stallLeft, busyLeft, delayLeft);
+        if (Number.isFinite(wait)) timer = setTimeout(() => resolve(STALLED), wait);
       });
       const won = await Promise.race([pending.then((value) => ({ value })), expired]);
       clearTimeout(timer);
@@ -2437,6 +2450,8 @@ export async function consumeSdkStream(
         pending = null;
         return won.value;
       }
+      // Only the delay clock has something to do.
+      if (delayLeft < Math.min(stallLeft, busyLeft)) continue;
       // The busy wait ran out before the stall budget: the bounded abort, in its own words.
       if (busyDeadlineFirst) throw busyAbort();
       if (h.isTurnBlocked?.()) {
@@ -2472,6 +2487,7 @@ export async function consumeSdkStream(
       const msg = (step.value ?? {}) as Record<string, unknown>;
       if (isSdkRetryEvent(msg)) {
         lastRetryStatus = typeof msg.error_status === "number" ? msg.error_status : undefined;
+        if (delay && lastRetryStatus !== undefined && TURN_DELAY_STATUSES.has(lastRetryStatus)) delay.refused(lastRetryStatus, msg.retry_delay_ms, Date.now());
         // A2 — a busy retry: one notice per turn, and the episode's count and clock.
         if (busy && lastRetryStatus !== undefined && SDK_BUSY_STATUSES.has(lastRetryStatus)) {
           busyRetries += 1;
@@ -2493,12 +2509,15 @@ export async function consumeSdkStream(
       // the CLI's `<synthetic>` model).
       else if (msg["type"] === "assistant" && (msg["error"] === undefined || msg["error"] === "max_output_tokens") && (msg["message"] as { model?: unknown } | undefined)?.model !== "<synthetic>") {
         lastRetryStatus = undefined;
+        delay?.answered();
         // …and ends a busy episode: the next rush counts from zero again.
         busyRetries = 0;
         busySince = undefined;
         // …and answers an earlier CLI error line too.
         cliError = undefined;
       }
+      // Partial text and thinking come before the finished message: the Service answers from here on.
+      else if (msg["type"] === "stream_event" || (msg["type"] === "system" && msg["subtype"] === "thinking_tokens")) delay?.answered();
       const fatal = sdkFatalAuthStatus(msg);
       if (fatal !== null) {
         // Kill the subprocess's retry loop first, then surface the token error.

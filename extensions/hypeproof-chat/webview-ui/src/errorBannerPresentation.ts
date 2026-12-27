@@ -6,8 +6,6 @@ export interface ErrorBannerPresentation {
    * alert), without the problem-report action, retry or request id. Absent means a fault.
    */
   tone?: "notice";
-  /** A busy server: seconds the banner counts down before the learner tries again. */
-  retryAfterSeconds?: number;
 }
 
 /**
@@ -20,6 +18,8 @@ const TRIAL_END = /체험[^.]*?(시간이 끝났|기간이 끝났|한도에 도�
 const FAULT_ICON = "⚠️";
 const LINK_ICON = "🔌";
 const BUSY =/\b529\b|overloaded|서버가 (?:많이 )?바빠|과부하/i;
+/** turnDelay.ts TURN_DELAY_END_TEXT. */
+const REFUSED = /지금 답하지 못하고 있어요/;
 const TIMEOUT = /timed? ?out|타임아웃|(?:요청|응답) 시간이 초과/i;
 // The host's stall watchdog copy (coachIdentity stallNotice): "<name> 응답이 너무 오래 걸려요".
 const STALLED = /stalled|응답이 (?:중간에 )?멈|응답이 너무 오래 걸려요/i;
@@ -53,7 +53,8 @@ export function errorBannerPresentation(message: string): ErrorBannerPresentatio
   // UX W5 — a passing failure is named by its cause, never as a lost service or a call for support.
   // Account, pass, install and rate-limit sentences above keep their own frames.
   if (!isPass && !isInstall && !isRateLimited && !isAuth) {
-    if (BUSY.test(message)) return { icon: FAULT_ICON, title: "서버가 많이 바빠요", retryAfterSeconds: 10 };
+    if (BUSY.test(message)) return { icon: FAULT_ICON, title: "서버가 많이 바빠요" };
+    if (REFUSED.test(message)) return { icon: FAULT_ICON, title: "답을 받지 못했어요" };
     if (STALLED.test(message)) return { icon: LINK_ICON, title: "응답이 중간에 멈췄어요. 잠시 뒤 다시 보내 주세요" };
     if (STEP_LIMIT.test(message)) return { icon: FAULT_ICON, title: "한 번에 할 수 있는 단계를 다 썼어요. \"계속해줘\"라고 보내 주세요" };
     if (TIMEOUT.test(message)) return { icon: FAULT_ICON, title: "응답이 너무 오래 걸렸어요. 다시 보내 주세요" };

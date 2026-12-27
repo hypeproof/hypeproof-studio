@@ -13,7 +13,8 @@ async function fault(mode: string) {
 }
 for (const mode of ["401", "429", "503", "timeout", "old-service", "old-client"].filter(m=>!process.env.HPS_NATIVE_CASE||m===process.env.HPS_NATIVE_CASE))
   test("actual Studio handles synthetic gateway " + mode, async () => {
-    test.setTimeout(90000);
+    // A 503 is retried for 90 s before the turn ends (turnDelay.ts).
+    test.setTimeout(mode === "503" ? 180000 : 90000);
     await fault(mode);
     const ctx = await launchApp({
       preseedToken: true,
@@ -39,14 +40,18 @@ for (const mode of ["401", "429", "503", "timeout", "old-service", "old-client"]
           await chat.locator(".hps-btn-stop").click();
         }
         await expect(chat.locator(".hps-btn-stop")).toHaveCount(0, {
-          timeout: 35000,
+          timeout: mode === "503" ? 120000 : 35000,
         });
         if (mode !== "timeout")
           await expect(chat.locator(".hps-error-banner")).toBeVisible({
             timeout: 10000,
           });
-        if (mode === "429" || mode === "503")
+        if (mode === "429")
           await expect(chat.locator(".hps-error-banner")).toContainText(mode);
+        if (mode === "503") {
+          await expect(chat.locator(".hps-error-banner")).toContainText("답을 받지 못했어요");
+          await expect(chat.locator(".hps-error-banner").getByRole("button", { name: "다시 보내기", exact: true })).toBeEnabled();
+        }
         await expect(
           chat.locator(".hps-native-observation article"),
         ).toHaveCount(0);
