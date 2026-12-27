@@ -174,13 +174,6 @@ public final class ReflectionStore {
         guard let active else { throw StudioError.message("기록을 찾지 못했어요.") }
         try persist(notebook.updating(active, visibleEdits: editing, edit: edit))
     }
-    /// Texts of the open record only that contain the query.
-    public func searchOpenRecord(_ query: String) -> [String] {
-        guard let project else { return [] }
-        let texts = [project.title] + project.messages.map(\.content) + project.revisions.map(\.text)
-            + [project.draft, project.intentDraft] + Array((project.reflection ?? [:]).values)
-        return texts.filter { !$0.isEmpty && (query.isEmpty || $0.localizedCaseInsensitiveContains(query)) }
-    }
 }
 public enum StudioError: Error, LocalizedError {
     case message(String)

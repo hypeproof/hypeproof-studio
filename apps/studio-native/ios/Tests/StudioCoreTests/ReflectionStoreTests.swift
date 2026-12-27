@@ -102,16 +102,16 @@ final class ReflectionStoreTests: XCTestCase {
         do { _ = try await service.reply(project: try XCTUnwrap(store.project), grant: grant); XCTFail("The connection was cut") } catch {}
         XCTAssertEqual(StoreStub.bodies.count, 1)
         // Open-record search stays inside the open record.
-        XCTAssertEqual(store.searchOpenRecord("관찰").count > 0, true)
-        XCTAssertTrue(store.searchOpenRecord("버스").isEmpty)
+        XCTAssertTrue(try XCTUnwrap(store.project).matches("관찰"))
+        XCTAssertFalse(try XCTUnwrap(store.project).matches("버스"))
         store.select("p2")
         XCTAssertEqual(store.active, "p2")
         let shown = try XCTUnwrap(store.project)
         XCTAssertFalse(String(describing: shown).contains("A만의"))
         XCTAssertFalse(shown.messages.contains { $0.content.contains("안내판") })
-        XCTAssertEqual(store.searchOpenRecord("버스").count, 1)
-        XCTAssertTrue(store.searchOpenRecord("안내판").isEmpty)
-        XCTAssertTrue(store.searchOpenRecord("A만의").isEmpty)
+        XCTAssertTrue(shown.matches("버스"))
+        XCTAssertFalse(shown.matches("안내판"))
+        XCTAssertFalse(shown.matches("A만의"))
         XCTAssertEqual(StoreStub.bodies.count, 1, "Switching must not resend the interrupted request.")
         // The My records search still searches every record.
         XCTAssertEqual(store.visibleNotebook.projects.filter { $0.matches("안내판") }.map(\.id), ["p1"])
