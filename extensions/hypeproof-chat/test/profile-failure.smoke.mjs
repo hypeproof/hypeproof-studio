@@ -20,6 +20,7 @@ const {
   PROFILE_REJECTED_FRIENDLY,
   PROFILE_UNKNOWN_COHORT_FRIENDLY,
   PROFILE_SERVER_FRIENDLY,
+  PROFILE_LESSON_UNAVAILABLE_FRIENDLY,
   PROFILE_NETWORK_FRIENDLY,
   TOKEN_EXPIRED_FRIENDLY,
 } = await import("../src/proxyClientHelpers.ts");
@@ -58,6 +59,16 @@ const errBody = (code, type = "auth") =>
   const server = classifyProfileFailure(503, errBody("config", "config"));
   assert.equal(server.reason, "server");
   assert.equal(server.friendly, PROFILE_SERVER_FRIENDLY);
+
+  // #5295 — a code bound to a lesson version the Service cannot open (409 lesson_unavailable, the Service's real answer body).
+  // It names that cause in the web learner page's words, not "the server does not answer"; the reason stays `server`.
+  const lesson = classifyProfileFailure(409, JSON.stringify({ error: { type: "config", code: "lesson_unavailable", message: "지정한 강의 버전을 열 수 없습니다. 강사에게 알려주세요." } }));
+  assert.equal(lesson.reason, "server", "the code is kept and asked again, as for any server-side answer");
+  assert.equal(lesson.friendly, "지정한 강의 버전을 열 수 없습니다. 강사에게 확인하세요.");
+  assert.equal(PROFILE_LESSON_UNAVAILABLE_FRIENDLY, lesson.friendly);
+  // Controls: another 409 and a 503 that only mentions the code keep the server sentence.
+  assert.equal(classifyProfileFailure(409, errBody("request_id_conflict", "config")).friendly, PROFILE_SERVER_FRIENDLY);
+  assert.equal(classifyProfileFailure(503, errBody("lesson_unavailable", "config")).friendly, PROFILE_SERVER_FRIENDLY);
 
   const net = profileNetworkFailure();
   assert.equal(net.reason, "network");
