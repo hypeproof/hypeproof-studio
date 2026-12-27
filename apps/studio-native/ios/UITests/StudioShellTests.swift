@@ -1173,6 +1173,34 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(input.value as? String, "계속 쓸게요")
         XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
     }
+    // TC-1056
+    @MainActor func testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask() throws {
+        let app = launch("quiz-change")
+        tapComposerTargetOnce("linkDesktop", app: app)
+        XCTAssertTrue(app.scrollViews["conversationTimeline"].waitForExistence(timeout: 10))
+        // One entry point opens the quiz task screen with the open task and its shown version.
+        let entry = app.buttons["quizTaskEntry"]
+        enabled(entry); entry.tap()
+        XCTAssertTrue(app.navigationBars["퀴즈 과제"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v1")
+        XCTAssertFalse(app.staticTexts["quizChangeError"].exists)
+        // The change-request button sends one request; the same screen then shows v2 with Q1 still open.
+        let button = app.buttons["quizChangeRequestButton"]
+        enabled(button); button.tap()
+        let version = app.staticTexts["quizShownVersion"]
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'v2'"), object: version)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 10), .completed, "The host's v2 must be shown.")
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertTrue(app.navigationBars["퀴즈 과제"].exists)
+        XCTAssertFalse(app.staticTexts["quizChangeError"].exists)
+        // Closing returns to the conversation; the existing question screen and composer still work.
+        app.buttons["quizTaskClose"].tap()
+        XCTAssertTrue(app.scrollViews["conversationTimeline"].waitForExistence(timeout: 10))
+        let questions = app.buttons["accountQuestionsEntry"]
+        enabled(questions); questions.tap()
+        XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10))
+    }
     // TC-0790
     @MainActor func testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne() throws {
         let app = launch("inline-question")
