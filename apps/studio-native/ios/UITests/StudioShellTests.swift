@@ -1226,7 +1226,7 @@ final class StudioJourneyTests: XCTestCase {
         button.tap()
         var back = 0
         while !app.staticTexts["quizTaskID"].exists && back < 4 { app.swipeDown(); back += 1 }
-        let stale =XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '실패: stale'"), object: status)
+        let stale = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '실패: stale'"), object: status)
         XCTAssertEqual(XCTWaiter.wait(for: [stale], timeout: 10), .completed, "The host re-check rejection must be shown.")
         XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 실패: stale")
         XCTAssertEqual(app.staticTexts["quizUnreachableReason"].label, "도달 불가 이유: stale")
