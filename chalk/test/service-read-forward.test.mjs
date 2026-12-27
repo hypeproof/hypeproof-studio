@@ -52,7 +52,9 @@ test('board preserves query, upstream auth rejection and request correlation', a
 });
 
 // TC-0347
-test('raw retrieval streams exact bytes and only attests Access using server credential', async () => {
+// TC-0353
+// TC-0354
+test('test_tc_0353_tc_0354_raw_log_streams_exact_bytes_and_forwards_only_operator_secret', async () => {
   const bytes = new TextEncoder().encode('{"prompt":"학생 질문"}\n');
   await withFetch(async () => {
     const r = await send('/admin/cohorts/cohort-a/logs/A-1/2026-08-22/session-a/events.jsonl', {
