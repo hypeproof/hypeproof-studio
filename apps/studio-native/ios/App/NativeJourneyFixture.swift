@@ -6,13 +6,11 @@ import UserNotifications
 /// Simulator journeys replace external transports, never the app's account,
 /// outbox, persistence or voice state machines. This file has no Release code.
 @MainActor enum NativeJourneyFixture {
-    nonisolated static var inlineQuestions: Bool { enabled && ["inline-question", "quiz-change", "quiz-change-offline"].contains(JourneyConfiguration.scenario) }
-    /// The quiz-change journeys: the phone's quiz task screen talks to a fake host, never a real one.
-    nonisolated static var quizChange: Bool { enabled && ["quiz-change", "quiz-change-offline"].contains(JourneyConfiguration.scenario) }
-    /// "quiz-change-offline": the fake host rejects every change request with the reason offline.
-    static func makeQuizChangeHost() -> QuizChangeHost {
-        QuizChangeFixtureHost(rejectionReason: JourneyConfiguration.scenario == "quiz-change-offline" ? "offline" : nil)
-    }
+    nonisolated static var inlineQuestions: Bool { enabled && ["inline-question", "quiz-change"].contains(JourneyConfiguration.scenario) }
+    /// The quiz-change journey: the phone's quiz task screen talks to a fake host, never a real one.
+    nonisolated static var quizChange: Bool { enabled && JourneyConfiguration.scenario == "quiz-change" }
+    /// The fake host answers the first change request and rejects every later one with the reason offline.
+    static func makeQuizChangeHost() -> QuizChangeHost { QuizChangeFixtureHost() }
     /// Only the source line has an observation in the fake host; the other two have none.
     static var quizObservations: LocalHostObservations { LocalHostObservations(source: "통과") }
     static var questionTrace: [String: Any] { JourneyTransport.store.questionTrace() }
@@ -331,10 +329,10 @@ import UserNotifications
 
 /// Synthetic host for the quiz-change journey: answers task Q1 with version v2.
 private final class QuizChangeFixtureHost: QuizChangeHost {
-    let rejectionReason: String?
-    init(rejectionReason: String?) { self.rejectionReason = rejectionReason }
+    private var requests = 0
     func requestChange(taskID: String) async throws -> QuizChangeResponse {
-        if let rejectionReason { throw QuizChangeRejected(reason: rejectionReason) }
+        requests += 1
+        if requests > 1 { throw QuizChangeRejected(reason: "offline") }
         return QuizChangeResponse(taskID: taskID, version: "v2")
     }
 }
@@ -343,7 +341,7 @@ private enum JourneyConfiguration {
     static let scenario = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY"] ?? ""
     static let namespace = ProcessInfo.processInfo.environment["HP_NATIVE_JOURNEY_ID"] ?? ""
     static let enabled = ProcessInfo.processInfo.arguments.contains("--native-journey")
-        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-v1", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question", "quiz-change", "quiz-change-offline"].contains(scenario)
+        && ["dictation-failure", "first-answer", "pending-answer", "retry-once", "pending-text-mismatch", "response-stop", "response-stop-denied", "voice-answer", "voice-v1", "voice-hold", "voice-playback-real", "voice-playback-held", "voice-inventory-slow", "voice-empty-results", "voice-periodic-poll", "sign-in-expired", "sign-in-network-failure", "desktop-list-held", "history-timeout", "history-cancelled", "sign-in-cancel", "sign-in-live-boundary", "draft-collision", "access-denied", "queued-voice", "recorded-failure", "long-history", "logout-sync", "member-inbox", "push-registration-held", "approval-push-test", "copy-reply", "markdown-reply", "edit-message", "inline-question", "quiz-change"].contains(scenario)
         && !namespace.isEmpty && namespace.utf8.count <= 64
         && namespace.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }
 }
