@@ -463,6 +463,76 @@ async function main(){
  await test_tc_1356_other_leave_buttons_wait_for_confirmation_with_unsent_answer();
  console.log('PASS other leave buttons wait for confirmation with an unsent answer (TC-1356)');
 
+ const foundState=(extra:any={})=>candidateState({github:{status:'found',repos:[{name:'site-a',pushedAt:'2026-01-01T00:00:00Z'},{name:'site-b',pushedAt:'2025-12-01T00:00:00Z'}]},...extra});
+ const twice=async(el:Element)=>{ await act(async()=>{(el as HTMLButtonElement).click(); (el as HTMLButtonElement).click();}); };
+
+ // TC-1357
+ async function test_tc_1357_github_choice_with_unsent_answer_waits_then_posts_once(){
+  await leaveAccountView(); await update(foundState()); await typeInto(boxOf(),'안녕');
+  let before=posted.length; await click(buttons('새로 하기')[0]);
+  assert.deepEqual(types(before),[],'startNew is held back');
+  assert.equal(buttons('이동하기').length,1,'the confirmation is shown');
+  assert.equal(boxOf().value,'안녕','the answer stays');
+  await click(buttons('계속 쓰기')[0]);
+  assert.deepEqual(types(before),[],'계속 쓰기 sends nothing');
+  await click(buttons('새로 하기')[0]);
+  assert.equal(buttons('이동하기').length,1,'the confirmation opens again');
+  await twice(buttons('이동하기')[0]);
+  assert.deepEqual(types(before),['startNew'],'startNew is sent exactly once');
+  assert.equal(buttons('이동하기').length,0,'the confirmation is closed');
+  // 이어하기 keeps the repository picked when the button was pressed
+  await leaveAccountView(); await update(foundState()); await typeInto(boxOf(),'안녕');
+  await click(document.querySelector('input[type=radio][value="site-b"]'));
+  before=posted.length; await click(buttons('GitHub에서 이어하기')[0]);
+  assert.deepEqual(types(before),[],'continueFromGithub is held back');
+  assert.equal(buttons('이동하기').length,1);
+  await twice(buttons('이동하기')[0]);
+  assert.deepEqual(posted.slice(before),[{type:'continueFromGithub',repo:'site-b'}],'the picked repository is sent once');
+  // a cleared answer drops the confirmation and what it held
+  await leaveAccountView(); await update(foundState()); await typeInto(boxOf(),'안녕');
+  before=posted.length; await click(buttons('새로 하기')[0]);
+  assert.equal(buttons('이동하기').length,1);
+  await typeInto(boxOf(),'');
+  assert.equal(buttons('이동하기').length,0,'the confirmation is gone');
+  assert.deepEqual(types(before),[],'the held message is never sent later');
+ }
+ await test_tc_1357_github_choice_with_unsent_answer_waits_then_posts_once();
+ console.log('PASS GitHub choice buttons wait for confirmation with an unsent answer (TC-1357)');
+
+ // TC-1358
+ async function test_tc_1358_export_legacy_history_with_unsent_answer_waits_then_posts_once(){
+  await leaveAccountView(); await update({...withDraft(),legacyHistory:true}); await typeInto(boxOf(),'안녕');
+  const before=posted.length; await click(buttons('이전 기록 내보내기')[0]);
+  assert.deepEqual(types(before),[],'exportLegacyHistory is held back');
+  assert.equal(buttons('이동하기').length,1,'the confirmation is shown');
+  assert.equal(boxOf().value,'안녕','the answer stays');
+  await click(buttons('계속 쓰기')[0]);
+  assert.deepEqual(types(before),[],'계속 쓰기 sends nothing');
+  await click(buttons('이전 기록 내보내기')[0]);
+  await twice(buttons('이동하기')[0]);
+  assert.deepEqual(types(before),['exportLegacyHistory'],'sent exactly once');
+  assert.equal(buttons('이동하기').length,0);
+ }
+ await test_tc_1358_export_legacy_history_with_unsent_answer_waits_then_posts_once();
+ console.log('PASS 이전 기록 내보내기 waits for confirmation with an unsent answer (TC-1358)');
+
+ // TC-1359
+ async function test_tc_1359_without_unsent_answer_github_choice_and_export_post_at_once(){
+  await leaveAccountView(); await update(foundState()); await typeInto(boxOf(),'');
+  let before=posted.length; await click(buttons('새로 하기')[0]);
+  assert.deepEqual(types(before),['startNew'],'startNew at once');
+  assert.equal(buttons('이동하기').length,0,'nothing is asked');
+  await update(foundState()); await typeInto(boxOf(),'');
+  before=posted.length; await click(buttons('GitHub에서 이어하기')[0]);
+  assert.deepEqual(posted.slice(before),[{type:'continueFromGithub',repo:'site-a'}]);
+  await leaveAccountView(); await update({...withDraft(),legacyHistory:true}); await typeInto(boxOf(),'');
+  before=posted.length; await click(buttons('이전 기록 내보내기')[0]);
+  assert.deepEqual(types(before),['exportLegacyHistory'],'export at once');
+  assert.equal(buttons('이동하기').length,0);
+ }
+ await test_tc_1359_without_unsent_answer_github_choice_and_export_post_at_once();
+ console.log('PASS GitHub choice and export post at once without an unsent answer (TC-1359)');
+
  // TC-1024
  async function test_tc_1024_help_text_is_at_least_13px_with_start_css(){
   const css=ui('start.css'); const vars=tokenMap();
