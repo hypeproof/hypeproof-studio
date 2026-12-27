@@ -225,7 +225,7 @@ export function StartPage() {
           {/* TUX-SP-13 — an ended trial has no "이어서 하기": peer choices only (SX-04). No pass is offered (2026-11-13). */}
           {ended ? (ended.reason === "exhausted" && !state.candidate) && <div className="studio-entry-options" role="group" aria-label={freeSeat ? "무료 사용 이후 고르기" : "체험 이후 고르기"}>
             {ended.reason === "exhausted" && !state.candidate && <button className="studio-choice" disabled={state.checking} onClick={() => guard(() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: "beginCourse" }); })}>{state.checking ? "활동 여는 중…" : "지난 대화 보기"} <span aria-hidden="true">→</span></button>}
-          </div> : ghChoice ? <GithubChoice github={gh!} checking={state.checking} primary={primary} /> : <button className={primary} disabled={state.checking || ghBusy} onClick={() => guard(() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: state.automationsEnabled ? "openEmailAutomation" : "beginCourse" }); })}>{state.checking ? (gh?.working === "signin" ? "GitHub 로그인 기다리는 중…" : "활동 여는 중…") : state.automationsEnabled ? "메일 자동화 열기" : state.started ? copy.continueButton : state.candidate ? "이 활동 시작하기" : "이어서 하기"} <ChatIcon kind="external" size={16} /></button>}
+          </div> : ghChoice ? <GithubChoice github={gh!} checking={state.checking} primary={primary} guard={guard} /> : <button className={primary} disabled={state.checking || ghBusy} onClick={() => guard(() => { setState(s => ({ ...s, checking: true, error: undefined })); postToHost({ type: state.automationsEnabled ? "openEmailAutomation" : "beginCourse" }); })}>{state.checking ? (gh?.working === "signin" ? "GitHub 로그인 기다리는 중…" : "활동 여는 중…") : state.automationsEnabled ? "메일 자동화 열기" : state.started ? copy.continueButton : state.candidate ? "이 활동 시작하기" : "이어서 하기"} <ChatIcon kind="external" size={16} /></button>}
           {!ended && gh?.status === "signin" && !gh.working && <button className="studio-text-button" disabled={state.checking} onClick={() => guard(() => postToHost({ type: "githubSignIn" }))}>다른 컴퓨터에서 올린 홈페이지 불러오기 (GitHub 로그인)</button>}
           {!ended && gh?.status === "unavailable" && <p className="studio-help">GitHub에 올린 홈페이지를 확인하지 못했어요. 새로 시작해도 돼요.</p>}
           {/* #751 U2 — a quiet line under the one Primary (SX-02/04): the same list, from the same host read, as the work screen. */}
@@ -270,7 +270,7 @@ export function StartPage() {
         </form></>}
         {!!state.activities?.length && !state.candidate && <nav aria-label="저장된 활동" className="studio-saved-activities"><h3>저장된 활동</h3>{state.activities.map(a => { const label = `${activityLabel(a.kind, a.pass, undefined, !!a.free)} · ${a.name}`; return <button className="studio-text-button studio-saved-activity" key={a.ref} disabled={state.checking} title={a.workspace} aria-label={`${label}, ${a.workspace}`} onClick={() => guard(() => postToHost({type:"selectActivity",ref:a.ref}))}><span className="studio-saved-activity-name">{label}</span><small>{shortWorkspace(a.workspace)}</small></button>; })}</nav>}
         {state.legacyConnection && !state.profile && <p className="studio-help">이전 연결은 이 기기에 보관돼 있습니다. 사용할 서버의 참여 코드를 다시 입력해 주세요.</p>}
-        {state.legacyHistory && <button className="studio-text-button" disabled={state.checking} onClick={()=>postToHost({type:'exportLegacyHistory'})}>이전 기록 내보내기</button>}
+        {state.legacyHistory && <button className="studio-text-button" disabled={state.checking} onClick={() => guard(() => postToHost({ type: 'exportLegacyHistory' }))}>이전 기록 내보내기</button>}
         <div aria-live="polite" role="status" className="studio-status">{status}</div>
         {state.error && !fieldError && errorLine("studio-error")}
         <div className="studio-card-footer">{freeCard ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : free && entry === "classroom" && !showProfile ? FREE_START_COPY.codeFooter : showProfile && freeSeat ? (allowActivation ? "만든 파일과 대화는 이 컴퓨터에 남습니다. 받은 이용권은 Google 로그인 후 사용할 수 있어요." : FREE_START_COPY.footer) : entry === "trial" && !showProfile ? "체험 코드가 없다면 코드 발급 담당자에게 요청해 주세요. 수업 참여는 기존 코드를 사용합니다." : "참여 코드에 연결된 활동과 이용 조건이 적용됩니다."}</div>
@@ -342,7 +342,7 @@ function pushedLabel(iso: string): string {
  * The seat's GitHub already holds a class site: continue it (the one Primary) or start new (a
  * peer option, SX-04). Several sites → pick one; the most recently published is preselected.
  */
-function GithubChoice({ github, checking, primary }: { github: NonNullable<StartState["github"]>; checking: boolean; primary: "studio-primary" | "studio-choice" }) {
+function GithubChoice({ github, checking, primary, guard }: { github: NonNullable<StartState["github"]>; checking: boolean; primary: "studio-primary" | "studio-choice"; /** Runs the action at once, or after 이동하기 when the question card holds an unsent answer. */ guard: (go: () => void) => void }) {
   const repos = github.repos ?? [];
   const names = repos.map((r) => r.name).join("\n");
   const [pick, setPick] = useState(repos[0]?.name ?? "");
@@ -356,8 +356,8 @@ function GithubChoice({ github, checking, primary }: { github: NonNullable<Start
           {repos.map((r) => <label key={r.name}><input type="radio" name="studio-github-repo" value={r.name} checked={pick === r.name} onChange={() => setPick(r.name)} /><span>{r.name}</span><small>{pushedLabel(r.pushedAt)}</small></label>)}
         </fieldset>
       : <p className="studio-repo-one"><span>{repos[0]?.name}</span><small>{pushedLabel(repos[0]?.pushedAt ?? "")}</small></p>}
-    <button className={primary} disabled={busy || !pick} aria-busy={github.working === "download"} onClick={() => postToHost({ type: "continueFromGithub", repo: pick })}>{github.working === "download" ? "내려받는 중…" : "GitHub에서 이어하기"} <ChatIcon kind="external" size={16} /></button>
-    <button className="studio-choice" disabled={busy} onClick={() => postToHost({ type: "startNew" })}>새로 하기 <span aria-hidden="true">→</span></button>
+    <button className={primary} disabled={busy || !pick} aria-busy={github.working === "download"} onClick={() => { const repo = pick; guard(() => postToHost({ type: "continueFromGithub", repo })); }}>{github.working === "download" ? "내려받는 중…" : "GitHub에서 이어하기"} <ChatIcon kind="external" size={16} /></button>
+    <button className="studio-choice" disabled={busy} onClick={() => guard(() => postToHost({ type: "startNew" }))}>새로 하기 <span aria-hidden="true">→</span></button>
     <p className="studio-help">이어하기는 고른 홈페이지를 이 컴퓨터로 내려받아 이어서 만들어요. 새로 하기는 새 폴더{github.newFolder ? `(${github.newFolder})` : ""}에서 시작하고, 올릴 때 새 저장소를 만들어요.</p>
   </div>;
 }
