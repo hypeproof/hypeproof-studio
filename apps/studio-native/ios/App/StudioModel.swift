@@ -8,7 +8,13 @@ import SwiftUI
     @Published private var editing: [String: String] = [:]
     // Record state, edits (also kept across restart) and the open record live in the StudioCore store.
     private var store: ReflectionStore
-    private func sync() { notebook = store.notebook; editing = store.editing; active = store.active; readOnly = store.readOnly }
+    private func sync() {
+        notebook = store.notebook; editing = store.editing; active = store.active; readOnly = store.readOnly
+        // The pending-file warning stays while the write keeps failing and goes away after a write succeeds.
+        if store.pendingWriteFailed { if error == nil { error = Self.pendingMessage } }
+        else if error == Self.pendingMessage { error = nil }
+    }
+    private static let pendingMessage = "작성 중인 글을 임시로 보관하지 못했어요. 앱을 닫기 전에 저장하거나 내보내 주세요."
     private static let unsavedMessage = "아직 저장하지 못했어요. 작성한 글을 지키기 위해 기록 화면에 머물러요. 다시 저장하거나 내보내 주세요."
     var hasUnsavedEdits: Bool { !editing.isEmpty }
     var draftText: String { editing[(active ?? "") + ":draft"] ?? project?.draft ?? "" }

@@ -99,10 +99,10 @@ final class ReflectionStoreTests: XCTestCase {
         try FileManager.default.removeItem(at: pending)
         store.setEdit("p1:other", "다른 메모")
         XCTAssertFalse(store.pendingWriteFailed)
-        // A failed delete after a successful save is reported; a missing file is not a failure.
-        try FileManager.default.createDirectory(at: pending.appendingPathComponent("x"), withIntermediateDirectories: true)
+        // A successful save removes the pending file; a missing file is not a failure.
         try store.persist(store.notebook)
-        XCTAssertFalse(store.pendingWriteFailed, "removing a directory tree succeeds")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pending.path))
+        XCTAssertFalse(store.pendingWriteFailed)
         store.clearEdit("p1:none")
         XCTAssertFalse(store.pendingWriteFailed)
     }

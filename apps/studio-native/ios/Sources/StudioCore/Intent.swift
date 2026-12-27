@@ -128,12 +128,15 @@ public final class ReflectionStore {
     public private(set) var notebook = Notebook()
     public private(set) var editing: [String: String] = [:]
     public private(set) var readOnly = false
+    public private(set) var pendingWriteFailed = false
     public var active: String?
     private let file: URL
     private var pending: URL { file.deletingLastPathComponent().appendingPathComponent("studio-notebook-pending-v1.json") }
     public init(file: URL) {
         self.file = file
         do {
+            do { try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true) }
+            catch { readOnly = true; return }
             if FileManager.default.fileExists(atPath: file.path) { notebook = try Notebook.decode(Data(contentsOf: file)) }
             active = notebook.projects.first?.id
         } catch { readOnly = true; return }
@@ -149,8 +152,22 @@ public final class ReflectionStore {
     public func setEdit(_ key: String, _ text: String) { editing[key] = text; writePending() }
     public func clearEdit(_ key: String) { editing[key] = nil; writePending() }
     private func writePending() {
-        if editing.isEmpty { try? FileManager.default.removeItem(at: pending); return }
-        if let data = try? JSONEncoder().encode(editing) { try? data.write(to: pending, options: .atomic) }
+        do {
+            if editing.isEmpty {
+                if FileManager.default.fileExists(atPath: pending.path) { try FileManager.default.removeItem(at: pending) }
+            } else {
+                let data = try JSONEncoder().encode(editing)
+#if canImport(Darwin)
+                try data.write(to: pending, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                var url = pending
+                var values = URLResourceValues(); values.isExcludedFromBackup = true
+                try url.setResourceValues(values)
+#else
+                try data.write(to: pending, options: .atomic)
+#endif
+            }
+            pendingWriteFailed = false
+        } catch { pendingWriteFailed = true }
     }
     public func persist(_ value: Notebook) throws {
         guard !readOnly else { throw StudioError.message("기록을 읽지 못한 상태에서는 덮어쓰지 않아요.") }
