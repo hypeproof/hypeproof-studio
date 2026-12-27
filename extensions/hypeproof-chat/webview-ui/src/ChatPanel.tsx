@@ -831,6 +831,13 @@ export function ChatPanel(props: Props) {
         setToolMode(rejectedMode);
         if (msg.images?.length) setPendingImages(images => [...new Set([...images,...msg.images!])]);
       }
+      if (msg.type === "draftRestore") {
+        // The unsent words of a failed question turn come back into the input, never over what the person is writing.
+        const current = snapshot.current;
+        if (current.queued !== null || current.recovered?.length || composerHasAttachments.current || preparingImagesRef.current) return;
+        // The updater sees the draft as it is now, even when the send that emptied it has not rendered yet.
+        setDraft(d => d.trim() ? d : msg.text);
+      }
       if (msg.type === "activityFreeze" && activityId) {
         setFrozen(msg.frozen);
         if (!msg.frozen) { deferredDraftFlush.current = null; imagePreparationFailed.current = false; }
