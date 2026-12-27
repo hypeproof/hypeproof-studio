@@ -835,15 +835,11 @@ struct SharedConversationView: View {
         guard !timelineDragging else { return }
         let decision = ConversationPosition.decide(previous: old.map(anchor), next: anchor(next), reading: !timelineFollowing, ownSend: sent)
         if changedConversation || (sent && decision == .showLatest) { latestTimeline(scroll); return }
-        if timelineProgrammatic {
-            if next.atLatest { timelineProgrammatic = false }
-            else if changedContent { latestTimeline(scroll) }
-            return
-        }
-        // Stable-layout movement is reader intent; size changes alone are not.
-        if moved && !changedContent { timelineFollowing = next.atLatest }
-        if changedContent && timelineFollowing { latestTimeline(scroll) }
-        else if next.atLatest { timelineFollowing = true }
+        let after = ConversationPosition.afterLayout(
+            .init(following: timelineFollowing, programmatic: timelineProgrammatic, scrollPending: timelineScrollPending),
+            moved: moved, contentChanged: changedContent, atLatest: next.atLatest)
+        timelineFollowing = after.state.following; timelineProgrammatic = after.state.programmatic
+        if after.showLatest { latestTimeline(scroll) }
     }
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
