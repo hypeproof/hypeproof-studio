@@ -2549,6 +2549,7 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-history-rollover-and-reading", app: app)
     }
     // TC-0107
+    // TC-1004
     @MainActor func testReducedMotionLargeTextAndKeyboardKeepLastMessageAndLatestActionReachable() throws {
         let app = launch("long-history", arguments: [
             "--journey-reduce-motion", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"
@@ -2560,6 +2561,11 @@ final class StudioJourneyTests: XCTestCase {
         let latest = app.buttons["conversationLatest"]; enabled(latest)
         XCTAssertTrue(latest.isHittable, "The latest action must stay tappable with the keyboard and large text.")
         XCTAssertLessThanOrEqual(latest.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        let send = app.buttons["sharedSend"]
+        XCTAssertTrue(input.isHittable, "The input must be tappable above the keyboard.")
+        XCTAssertLessThanOrEqual(input.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        XCTAssertTrue(send.exists && send.isHittable, "Send must be tappable above the keyboard.")
+        XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY)
         latest.tap()
         waitForReply(40, in: app)
         XCTAssertTrue(latest.waitForNonExistence(timeout: 5))
@@ -2974,6 +2980,7 @@ final class StudioJourneyTests: XCTestCase {
         }
         return reachable
     }
+    // TC-1005
     @MainActor func testFirstUseLargeTextDarkAndKeyboardKeepComposerReachable() throws {
         let app = launch("first-answer", arguments: ["--journey-dark", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         XCTAssertTrue(app.staticTexts["firstQuestion"].waitForExistence(timeout: 5))
@@ -2995,6 +3002,24 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(field(app).value as? String, thought)
         XCTAssertTrue((try trace(app)["paths"] as? [String] ?? []).isEmpty)
         try evidence("journey-first-use-dark-large-text-keyboard", app: app)
+        signIn(app)
+        let send = app.buttons["sharedSend"]
+        let signedInInput = field(app)
+        XCTAssertTrue(composerReachable(signedInInput, app: app))
+        if !app.keyboards.firstMatch.exists { signedInInput.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        enabled(send)
+        XCTAssertTrue(send.isHittable, "Send must be tappable above the keyboard in large text and dark mode.")
+        XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        XCTAssertLessThanOrEqual(signedInInput.frame.maxY, app.keyboards.firstMatch.frame.minY)
+        XCTAssertGreaterThanOrEqual(send.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        send.tap()
+        let answered = waitForSnapshot(app, timeout: 10) { root in
+            !self.snapshotNodes(root) { $0.identifier == "conversationTimeline" }.isEmpty
+        }
+        XCTAssertTrue(answered, "The last message must be reachable after sending.")
+        XCTAssertTrue(composerReachable(field(app), app: app))
     }
     @MainActor func testCancelLoginKeepsFirstThoughtWithoutExchangeOrSend() throws {
         let app = launch("sign-in-cancel", classQuestions: ["A thought I am not ready to share"])
