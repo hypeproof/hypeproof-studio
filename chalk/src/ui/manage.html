@@ -876,7 +876,7 @@ function discloseActions(act,preferred){
 }
 // The pause result or unknown state the teacher just produced stays visible until the Service's answer is read: an empty actions list or
 // ops_commands off at that moment does not hide the control, and neither does the refresh that lands between the PUT and the reread.
-function renderControl(){const c=opsData?.control;const can=(opsData?.actions||[]).length&&opsData.run.flags.ops_commands;const keep=!!(pauseUnknown||pauseResult);$('ops-check').toggleAttribute('data-control-unknown',!!pauseUnknown);
+function renderControl(){const c=opsData?.control;const can=(opsData?.actions||[]).length&&opsData.run.flags.ops_commands;const keep=!!(pauseUnknown||pauseResult);if(pauseUnknown)$('ops-check').setAttribute('data-control-unknown','');else $('ops-check').removeAttribute('data-control-unknown');
  $('ops-control').hidden=!keep&&(!c||(!can&&!pauseTouched));
  if(c)$('ops-pause').textContent=c.paused?'새 AI 실행 재개':'새 AI 실행 일시정지';
  if(pauseUnknown){text('ops-control-state',(pauseResult?pauseResult+' ':'')+pauseUnknownText(pauseUnknown==='reading'));return;}
