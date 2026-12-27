@@ -3,6 +3,7 @@
 // page's own form, and the 10-second refresh is the page's own interval callback.
 // Without a browser this prints NOT RUN; with FOCUS_REQUIRE_BROWSER=1 (CI) a missing browser fails.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import '@hypeproof/service-testkit/test/harness/loader.mjs';
 import { findChromium, launch } from '../../extensions/hypeproof-chat/test/lib/headless-chromium.mjs';
 
@@ -263,6 +264,10 @@ const CONTROL_FAKE = `(() => {
   const inner = window.fetch;
   window.__ctl = { paused: false, control_revision: 4 };
   window.__statusReads = 0; window.__ctlPuts = []; window.__ctlHold = null;
+  // A held status read answers with the state it was issued against, however late it is released (a slow or reordered answer).
+  window.__holdStatus = false; window.__held = []; window.__opsCommands = true;
+  // Device counts the Service reports for the current control revision.
+  window.__devices = { applied: 0, pending: 0, unknown: 0 };
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   window.fetch = async (url, opts = {}) => {
     const u = String(url), method = opts.method || 'GET';
@@ -276,11 +281,13 @@ const CONTROL_FAKE = `(() => {
     }
     if (u.endsWith('/status') && u.includes('/classroom/runs/')) {
       window.__statusReads++;
+      const snap = { ...window.__ctl };
+      if (window.__holdStatus) await new Promise((r) => window.__held.push(r));
       return reply({
         now: Date.now(), viewer: 'coach-demo',
-        run: { class_run_id: 'run-demo', roster_revision: 1, lesson: null, flags: { ops_observe: true, ops_distribute: false, ops_questions: false, ops_commands: true, ops_collect: false, ops_reports: false, ops_delivery: false } },
+        run: { class_run_id: 'run-demo', roster_revision: 1, lesson: null, flags: { ops_observe: true, ops_distribute: false, ops_questions: false, ops_commands: window.__opsCommands, ops_collect: false, ops_reports: false, ops_delivery: false } },
         counts: { total: 0, runtime_ready: 0 }, seats: [], incidents: [], actions: [],
-        control: { ...window.__ctl, devices: { applied: 0, pending: 0, unknown: 0 } },
+        control: { ...snap, devices: { ...window.__devices } },
         instructors: { viewer_role: 'owner', list: [{ instructor_id: 'coach-demo', role: 'owner' }] },
       });
     }
@@ -384,6 +391,16 @@ const SEAT_FAKE = `(() => {
       if (m === 'conflict') return reply({ reason: 'revision_conflict' }, 409);
       if (m === 'args_invalid') return reply({ reason: 'args_invalid' }, 400);
     }
+    // A scripted PUT: 'lost-<how>' never reaches the Service, 'apply-<how>' is applied and its answer is lost as <how>.
+    if (u.endsWith('/control') && method === 'PUT' && window.__putScript && window.__putScript.length) {
+      const step = window.__putScript.shift(), body = JSON.parse(opts.body); window.__ctlPuts.push({ url: u, body });
+      if (step.startsWith('apply-')) window.__ctl = { paused: body.paused, control_revision: window.__ctl.control_revision + 1 };
+      const how = step.split('-')[1];
+      if (how === 'drop') throw new TypeError('Failed to fetch');
+      if (how === '502') return new Response('<html>Bad Gateway</html>', { status: 502, headers: { 'content-type': 'text/html' } });
+      if (how === '504') return reply({ error: 'upstream timeout' }, 504);
+      if (how === 'truncated') return new Response('{"control":{"paused":', { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     if (u.endsWith('/control') && method === 'PUT' && window.__putMode2 !== 'ok') {
       const body = JSON.parse(opts.body); window.__ctlPuts.push({ url: u, body });
       if (window.__putMode2 === 'drop') { window.__ctl = { paused: body.paused, control_revision: window.__ctl.control_revision + 1 }; throw new TypeError('Failed to fetch'); }
@@ -421,7 +438,9 @@ async function sendBulk(b, mode) {
 const bulkText = (b) => b.evaluate(`document.getElementById('ops-bulk-result').innerText`);
 function assertUnknownDelivery(said) {
   assert.ok(said.includes('전달 여부를 확인하지 못했습니다'), said);
-  assert.match(said, /확인/);
+  // '확인하지 못했습니다' alone already matches /확인/, so check the how-to-verify guidance itself.
+  assert.ok(said.includes('‘조치 결과’와 좌석 상태를 새로 확인'), `the how-to-verify guidance in: ${said}`);
+  assert.ok(said.includes('기록이 보이지 않을 때만 직접 다시 누르세요'), `the retry guidance in: ${said}`);
   for (const wrong of ['아무것도 전달되지 않았습니다', '전달되지 않았습니다', '자동으로 다시', '다시 눌러도 안전']) assert.ok(!said.includes(wrong), `no false outcome in: ${said}`);
 }
 
@@ -471,9 +490,12 @@ async function test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_re
       const before = await pressPause(b, mode);
       await until(b, `window.__statusReads > ${before}`, 'the status read again');
       await sleep(300);
+      // The reread succeeded: the unknown notice is gone and the Service's real state is shown ('drop' applied it, '502' did not).
       const said = await b.evaluate(`document.getElementById('ops-control-state').textContent`);
-      assert.ok(said.includes('적용 여부를 확인하지 못했습니다'), said);
+      assert.ok(!said.includes('적용 여부를 확인하지 못했습니다'), said);
+      assert.ok(!said.includes('현황을 다시 읽는 중이니'), said);
       assert.ok(!said.includes('현재 상태는 바뀌지 않았습니다'), said);
+      assert.ok(said.includes(mode === 'drop' ? '일시정지 중' : '허용 중'), said);
       assert.equal(await b.evaluate('window.__ctlPuts.length'), 1, 'never resent');
     } finally { await b.close(); }
   }
@@ -495,7 +517,208 @@ async function test_req_0232_pause_put_conflict_keeps_its_reason_text() {
   } finally { await b.close(); }
 }
 
-for (const t of [test_req_0230_command_post_that_loses_its_answer_is_reported_unknown_and_not_resent, test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_rereads_status, test_req_0232_rejected_command_keeps_its_reason_text, test_req_0232_pause_put_conflict_keeps_its_reason_text, test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison]) {
+const controlText = (b) => b.evaluate(`document.getElementById('ops-control-state').textContent`);
+const releaseHeld = (b, n) => b.evaluate(`window.__held.splice(0, ${n}).forEach((r) => r()); 0`);
+const UNKNOWN = '적용 여부를 확인하지 못했습니다';
+// The instructor opens the confirmation and presses 실행; resolves once the PUT has been sent.
+async function pressPauseGo(b) {
+  const puts = await b.evaluate('window.__ctlPuts.length');
+  await b.evaluate(`document.getElementById('ops-pause').click(); 0`);
+  await until(b, `!document.getElementById('ops-pause-confirm').hidden`, 'the open confirmation');
+  await b.evaluate(`document.getElementById('ops-pause-go').click(); 0`);
+  await until(b, `window.__ctlPuts.length === ${puts + 1}`, 'the PUT');
+}
+
+// TC-0330
+async function test_tc_0330_lost_pause_answer_shows_unknown_with_guidance_then_real_state_after_the_reread() {
+  const b = await launch(bin);
+  try {
+    await openSeatBoard(b);
+    await b.evaluate(`window.__putScript = ['apply-drop']; window.__holdStatus = true; 0`);
+    await pressPauseGo(b);
+    await until(b, `window.__held.length === 1`, 'the held reread');
+    const first = await controlText(b);
+    assert.ok(first.includes(UNKNOWN), first);
+    assert.ok(first.includes('확인 방법'), `the how-to-verify guidance is its own text in: ${first}`);
+    assert.ok(!first.includes('허용 중') && !first.includes('일시정지 중'), `no state is claimed before the read: ${first}`);
+    await releaseHeld(b, 1);
+    await until(b, `document.getElementById('ops-control-state').textContent.includes('일시정지 중')`, 'the real state');
+    const after = await controlText(b);
+    assert.ok(!after.includes(UNKNOWN) && !after.includes('확인 방법') && !after.includes('현황을 다시 읽는 중이니'), after);
+    assert.ok(after.includes('기기 적용 0'), after);
+    assert.equal(await b.evaluate('window.__ctlPuts.length'), 1, 'never resent');
+  } finally { await b.close(); }
+}
+
+// TC-0331
+async function test_tc_0331_reconnecting_to_another_class_drops_the_unknown_notice_and_the_old_reread() {
+  const b = await launch(bin);
+  try {
+    await openSeatBoard(b);
+    await b.evaluate(`window.__putScript = ['apply-drop']; window.__holdStatus = true; 0`);
+    await pressPauseGo(b);
+    await until(b, `window.__held.length === 1`, 'the held reread of the old class');
+    assert.ok((await controlText(b)).includes(UNKNOWN));
+    await b.evaluate(`window.__holdStatus = false; document.getElementById('cohort').value = 'c2'; document.getElementById('connect').requestSubmit(); 0`);
+    await until(b, `document.getElementById('status').textContent === ${JSON.stringify(OK_TEXT)}`, 'the second class connection');
+    await until(b, `document.getElementById('ops-control-state').textContent.includes('새 AI 실행')`, 'the new class state');
+    // The answer of the old class arrives late and must change nothing.
+    await releaseHeld(b, 1);
+    await sleep(400);
+    const said = await controlText(b);
+    assert.ok(!said.includes(UNKNOWN) && !said.includes('현황을 다시 읽는 중이니'), said);
+    assert.equal(await b.evaluate(`document.getElementById('ops-check').hasAttribute('data-control-unknown')`), false);
+    const page = await b.evaluate(`document.body.innerText`);
+    assert.ok(!page.includes(UNKNOWN) && !page.includes('현황을 다시 읽는 중이니'), 'no old notice anywhere on the page');
+  } finally { await b.close(); }
+}
+
+// TC-0332
+async function test_tc_0332_lost_retry_put_keeps_unknown_against_a_stale_read_until_a_newer_read() {
+  for (const how of ['drop', '502', '504', 'truncated']) {
+    const b = await launch(bin);
+    try {
+      await openSeatBoard(b);
+      // The first PUT never arrives; the retry is applied (false,4 -> true,5) and its answer is lost.
+      await b.evaluate(`window.__putScript = ['lost-drop', 'apply-${how}']; window.__holdStatus = true; 0`);
+      await pressPauseGo(b);
+      await until(b, `window.__held.length === 1`, `${how}: the reread issued before the retry`);
+      assert.ok((await controlText(b)).includes(UNKNOWN), `${how}: unknown after the first PUT`);
+      await pressPauseGo(b);
+      await until(b, `window.__held.length === 2`, `${how}: the reread issued after the retry`);
+      // The older read (false,4) answers now.
+      await releaseHeld(b, 1);
+      await sleep(400);
+      const stale = await controlText(b);
+      assert.ok(stale.includes(UNKNOWN), `${how}: still unknown after the stale read: ${stale}`);
+      assert.ok(!stale.includes('허용 중'), `${how}: the stale false,4 is not shown as allowed: ${stale}`);
+      // The read issued after the last lost PUT (true,5) answers.
+      await releaseHeld(b, 1);
+      await until(b, `document.getElementById('ops-control-state').textContent.includes('일시정지 중')`, `${how}: the paused state`);
+      assert.ok(!(await controlText(b)).includes(UNKNOWN), `${how}: unknown cleared by the newer read`);
+      assert.equal(await b.evaluate('window.__ctlPuts.length'), 2, `${how}: two PUTs`);
+    } finally { await b.close(); }
+  }
+}
+
+// TC-0333
+async function test_tc_0333_manual_check_limit_cancels_the_lookups_it_started() {
+  const b = await launch(bin);
+  try {
+    await openSeatBoard(b);
+    // Board lookup 10 s, then help-request lookup 10 s: the check would only reach its status read at 20 s.
+    await b.evaluate(`(() => {
+      const prev = window.fetch, lag = (ms) => new Promise((r) => setTimeout(r, ms));
+      window.__lag = false; window.__marks = [];
+      window.fetch = async (u, o) => {
+        const s = String(u);
+        if (window.__lag && s.includes('/board')) await lag(10000);
+        if (window.__lag && s.includes('/classroom/shares') && s.includes('help')) await lag(10000);
+        return prev(u, o);
+      };
+      const log = () => window.__marks.push({ t: performance.now(), status: document.getElementById('status').textContent, state: document.getElementById('ops-state').textContent });
+      new MutationObserver(log).observe(document.body, { childList: true, characterData: true, subtree: true });
+      0;
+    })()`);
+    const reads = await b.evaluate('window.__statusReads');
+    await b.evaluate(`window.__lag = true; window.__t0 = performance.now(); document.getElementById('ops-check').click(); 0`);
+    await sleep(16500);
+    assert.ok((await status(b)).includes('시간이 초과'), `the limit is reported: ${await status(b)}`);
+    const cancelled = await b.evaluate(`performance.now() - window.__t0`);
+    await sleep(5500);
+    assert.equal(await b.evaluate('window.__statusReads'), reads, 'no status GET at 20 s');
+    const late = await b.evaluate(`window.__marks.filter((m) => m.t - window.__t0 > ${cancelled - 1200}).filter((m) => /갱신 중|불러오는 중/.test(m.status + m.state)).length`);
+    assert.equal(late, 0, 'no progress notice after the limit');
+  } finally { await b.close(); }
+}
+
+// TC-0334
+async function test_tc_0334_applied_pause_stays_visible_over_a_slow_status_empty_actions_or_commands_off() {
+  for (const variant of ['empty_actions', 'slow_status', 'commands_off']) {
+    const b = await launch(bin);
+    try {
+      await openPauseBoard(b, false);
+      if (variant === 'commands_off') await b.evaluate(`window.__opsCommands = false; 0`);
+      if (variant === 'slow_status') await b.evaluate(`window.__holdStatus = true; 0`);
+      const reads = await b.evaluate('window.__statusReads');
+      await confirmPause(b);
+      await until(b, `window.__ctlPuts.length === 1`, `${variant}: the PUT`);
+      if (variant === 'slow_status') {
+        await until(b, `window.__held.length === 1`, 'the slow status read');
+        await sleep(200);
+      } else await until(b, `window.__statusReads > ${reads}`, `${variant}: the status read`);
+      await sleep(400);
+      const visible = () => b.evaluate(`!document.getElementById('ops-control').hidden && document.getElementById('ops-control-state').textContent.includes('새 AI 실행: 일시정지 중')`);
+      assert.ok(await visible(), `${variant}: visible with the paused state: ${await controlText(b)}`);
+      if (variant === 'slow_status') { await releaseHeld(b, 1); await sleep(400); assert.ok(await visible(), 'visible after the slow read answered'); }
+    } finally { await b.close(); }
+  }
+}
+
+// The classroom ops flow: after 실행, the teacher expands '기기 적용 현황' (only if it is closed) and waits up to 40 s for the line.
+const OPS_STATE_SHOWN = (re) => `(() => { const e = document.getElementById('ops-control-state'), r = e.getBoundingClientRect();
+  return !document.getElementById('ops-control').hidden && e.closest('details').open && r.width > 0 && r.height > 0 && ${re}.test(e.textContent); })()`;
+async function expandControl(b) {
+  await b.evaluate(`(() => { const d = document.querySelector('#ops-control details'); if (!d.open) d.querySelector('summary').click(); })(); 0`);
+}
+async function waitShown(b, re, what) {
+  for (const end = Date.now() + 40000; Date.now() < end; await sleep(100)) if (await b.evaluate(OPS_STATE_SHOWN(re))) return;
+  throw new Error(`hidden after 40 s: ${what}; hidden=${await b.evaluate(`document.getElementById('ops-control').hidden`)} open=${await b.evaluate(`document.querySelector('#ops-control details').open`)} text=${await controlText(b)}`);
+}
+
+// TC-0335
+async function test_tc_0335_expanded_control_details_show_the_applied_pause_within_40_s() {
+  for (const variant of ['seat_board', 'slow_status', 'empty_actions_refresh']) {
+    const b = await launch(bin);
+    try {
+      if (variant === 'empty_actions_refresh') {
+        await openPauseBoard(b, false);
+        await b.evaluate(`window.__ctlPuts.length = 0; 0`);
+        await b.evaluate(`window.__devices = { applied: 1, pending: 0, unknown: 0 }; 0`);
+        await confirmPause(b);
+        await until(b, `window.__ctlPuts.length === 1`, `${variant}: the PUT`);
+      } else {
+        await openSeatBoard(b);
+        await b.evaluate(`window.__devices = { applied: 1, pending: 0, unknown: 0 }; window.__holdStatus = ${variant === 'slow_status'}; 0`);
+        await pressPauseGo(b);
+      }
+      // A refresh lands between the PUT and the reread (the slow one stays unanswered for a while).
+      await tick(b);
+      await expandControl(b);
+      if (variant === 'slow_status') { await sleep(1500); await b.evaluate(`window.__holdStatus = false; 0`); await releaseHeld(b, 10); }
+      await waitShown(b, /일시정지 중 · 기기 적용 1 \/ 적용 대기 \d \/ 확인 불가 \d/, `${variant}: the applied pause`);
+      // The teacher resumes the same way and sees the allowed state in the expanded details.
+      await b.evaluate(`window.__devices = { applied: 0, pending: 1, unknown: 0 }; 0`);
+      await pressPauseGo(b);
+      await tick(b);
+      await expandControl(b);
+      await waitShown(b, /허용 중/, `${variant}: the resumed state`);
+      assert.equal(await b.evaluate('window.__ctlPuts.length'), 2, `${variant}: one PUT per press`);
+    } finally { await b.close(); }
+  }
+}
+
+// Every test declared in this file, in run order; TC-0336 checks that none is left out and all of them passed.
+const ALL_TESTS = [test_tc_0330_lost_pause_answer_shows_unknown_with_guidance_then_real_state_after_the_reread, test_tc_0331_reconnecting_to_another_class_drops_the_unknown_notice_and_the_old_reread, test_tc_0332_lost_retry_put_keeps_unknown_against_a_stale_read_until_a_newer_read, test_tc_0333_manual_check_limit_cancels_the_lookups_it_started, test_tc_0334_applied_pause_stays_visible_over_a_slow_status_empty_actions_or_commands_off, test_req_0230_command_post_that_loses_its_answer_is_reported_unknown_and_not_resent, test_req_0231_pause_put_that_loses_its_answer_says_unknown_and_rereads_status, test_req_0232_rejected_command_keeps_its_reason_text, test_req_0232_pause_put_conflict_keeps_its_reason_text, test_req_0227_pause_confirmation_does_not_resume_when_another_instructor_paused_first, test_req_0228_resume_confirmation_does_not_pause_when_another_instructor_resumed_first, test_req_0229_unchanged_confirmation_sends_one_put_with_the_opening_revision, test_req_0227_revision_only_change_sends_no_request, test_tc_0025_board_connection_drop_shows_network_notice_and_time, test_tc_0026_board_html_502_shows_the_same_network_notice, test_tc_0027_connection_expired_401_rereads_status_and_offers_reconnect, test_tc_0028_next_refresh_after_a_failure_clears_the_notice, test_feedback_save_drop_does_not_promise_an_automatic_retry, test_tc_0129_feedback_success_with_invalid_json_is_unknown, test_tc_0130_feedback_drop_then_refresh_preserves_both_inputs_without_resending, test_tc_0131_feedback_valid_success_shows_saved, test_tc_0132_feedback_conflict_preserves_inputs_and_offers_comparison, test_tc_0335_expanded_control_details_show_the_applied_pause_within_40_s];
+const passed = [];
+
+// TC-0336
+async function test_tc_0336_every_test_in_the_changed_file_ran_and_passed() {
+  const source = readFileSync(new URL(import.meta.url), 'utf8');
+  const declared = [...source.matchAll(/^async function (test_\w+)\(/gm)].map((m) => m[1]).filter((n) => n !== 'test_tc_0336_every_test_in_the_changed_file_ran_and_passed');
+  assert.ok(declared.length >= 20, `found the declared tests: ${declared.length}`);
+  assert.equal(new Set(ALL_TESTS.map((t) => t.name)).size, ALL_TESTS.length, 'no test is listed twice');
+  assert.deepEqual([...declared].sort(), ALL_TESTS.map((t) => t.name).sort(), 'every declared test is run, and only those');
+  assert.deepEqual(passed, ALL_TESTS.map((t) => t.name), 'every test finished all its assertions, in order');
+  for (const id of ['tc_0330', 'tc_0331', 'tc_0332', 'tc_0333', 'tc_0334', 'tc_0335']) assert.ok(passed.some((n) => n.startsWith('test_' + id + '_')), `${id} passed`);
+}
+
+for (const t of ALL_TESTS) {
+  console.log(`  run  chalk/test/manage-network.browser.mjs#${t.name}`);
   await t();
+  passed.push(t.name);
   console.log('  ok  ' + t.name);
 }
+console.log(`  run  chalk/test/manage-network.browser.mjs#${test_tc_0336_every_test_in_the_changed_file_ran_and_passed.name}`);
+await test_tc_0336_every_test_in_the_changed_file_ran_and_passed();
+console.log('  ok  ' + test_tc_0336_every_test_in_the_changed_file_ran_and_passed.name);
