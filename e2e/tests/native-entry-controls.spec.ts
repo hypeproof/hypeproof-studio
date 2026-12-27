@@ -59,7 +59,7 @@ test('folder selection actually opens the selected practice workspace and preser
     const picker = ctx.win.locator('.quick-input-widget');
     await picker.locator('input.input').fill(second + '/');
     await picker.getByRole('button', { name: '작업 폴더 열기', exact: true }).click();
-    await expect.poll(async () => ctx.win.title()).toContain('second-workspace');
+    await expect.poll(async () => ctx.win.title()).toMatch(/^second-workspace /);
     const reopened = await startFrame(ctx.win);
     await expect(reopened.locator('.studio-bottom')).toContainText('second-workspace');
     expect(readFileSync(join(ctx.wsDir, 'original.txt'), 'utf8')).toBe('synthetic original');
