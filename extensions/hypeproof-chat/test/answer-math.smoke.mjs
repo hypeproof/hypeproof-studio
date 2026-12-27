@@ -93,6 +93,11 @@ const evidence = process.env.ANSWER_MATH_EVIDENCE ?? join(homedir(), '.hypeproof
 if (process.env.ANSWER_MATH_EVIDENCE !== '') mkdirSync(evidence, { recursive: true });
 const pause = (ms = 80) => new Promise(r => setTimeout(r, ms));
 const b = await launch(bin);
+// A busy CI machine can need more than 5 s to draw a page. A page that never draws fails here, by name.
+const drawn = async (expression, what) => {
+  for (const end = Date.now() + 30_000; Date.now() < end; await pause(100)) if (await b.evaluate(expression).catch(() => false)) return;
+  assert.fail(`${what}: not on screen after 30 s`);
+};
 let page = 0;
 const pageFor = (vars, dark, seat, config, messages) => {
   const nonce = `n${++page}`;
@@ -109,7 +114,7 @@ try {
     await b.send('Emulation.setDeviceMetricsOverride', { width: 800, height: 900, deviceScaleFactor: 1, mobile: false });
     requests.length = 0;
     await b.send('Page.navigate', { url: origin + name });
-    for (let i = 0; i < 50 && !(await b.evaluate(`!!document.querySelector('.hps-prose')`).catch(() => false)); i++) await pause(100);
+    await drawn(`!!document.querySelector('.hps-prose')`, 'the answer without math');
     await pause(400);
     assert.ok(requests.includes('/app/app.js'), 'control: the app loaded');
     assert.deepEqual(requests.filter(p => isMathChunk(p) || /KaTeX/.test(p)), [], 'an answer without math loads no KaTeX chunk or font');
@@ -128,10 +133,10 @@ try {
     await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'forced-colors', value: forcedColors ? 'active' : 'none' }, { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
     await b.send('Page.navigate', { url: origin + name });
     // Raw text first; typeset blocks (role=region) once the KaTeX chunk has loaded.
-    for (let i = 0; i < 50 && !(await b.evaluate(`!!document.querySelector('.hps-math-block[role="region"]')`).catch(() => false)); i++) await pause(100);
-    for (let i = 0; i < 50 && (await b.evaluate(`document.fonts.status`)) !== 'loaded'; i++) await pause(100);
-    await pause(150);
     const tag = `${seat} ${width} ${dark ? 'dark' : 'light'}${forcedColors ? ' forced' : ''}`;
+    await drawn(`!!document.querySelector('.hps-math-block[role="region"]')`, `${tag}: the typeset formula`);
+    await drawn(`document.fonts.status === 'loaded'`, `${tag}: the fonts`);
+    await pause(150);
 
     const r = await b.evaluate(`(()=>{
       const prose=document.querySelector('.hps-prose'), p=prose.querySelector('p');
