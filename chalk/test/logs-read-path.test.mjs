@@ -387,11 +387,13 @@ const RETRIEVE = `/admin/cohorts/${COHORT}/logs/KW34-DEMO01-02/${DAY}/sess-kw34-
   // Unconfigured deployment (no Cloudflare Access, no operator secret): fail
   // CLOSED for everyone, and say so distinctly from "denied". The gate runs
   // before any path or R2 work, so an instructor token gets the same 503.
-  for (const headers of [asOperator, asInstructor, {}]) {
+  for (const headers of [asOperator, asInstructor]) {
     const res = await call(RETRIEVE, headers);
     assert.equal(res.status, 503, "no operator credential configured => 503, fail closed");
     assert.equal((await res.json()).error.code, "retrieval_not_configured");
   }
+  // A bare request is refused by Chalk itself, before the Service.
+  assert.equal((await call(RETRIEVE, {})).status, 401);
   console.log("✓ logs-read-path: retrieval fails closed on an unconfigured deployment");
 }
 
@@ -420,9 +422,9 @@ const callOp = (path, headers = {}) =>
   assert.equal((await callOp(RETRIEVE)).status, 401);
   assert.equal((await callOp(RETRIEVE, { "x-hps-operator-secret": "nope-" + "q".repeat(30) })).status, 401);
   console.log("✓ logs-read-path: instructor token lists but CANNOT retrieve");
-  // And a Cloudflare Access identity works with no secret presented.
+  // A Cloudflare Access identity alone is no longer enough.
   const viaAccess = await callOp(RETRIEVE, { "cf-access-authenticated-user-email": "ops@hypeproof.ai" });
-  assert.equal(viaAccess.status, 200);
+  assert.equal(viaAccess.status, 401);
 }
 
 {

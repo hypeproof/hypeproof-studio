@@ -51,13 +51,14 @@ test('board preserves query, upstream auth rejection and request correlation', a
   });
 });
 
+// TC-0347
 test('raw retrieval streams exact bytes and only attests Access using server credential', async () => {
   const bytes = new TextEncoder().encode('{"prompt":"학생 질문"}\n');
   await withFetch(async () => {
     const r = await send('/admin/cohorts/cohort-a/logs/A-1/2026-08-22/session-a/events.jsonl', {
-      'cf-access-authenticated-user-email': 'operator@example.test',
+      'x-hps-operator-secret': 'dedicated-operator-credential',
       'x-hps-chalk-service-secret': 'client-forgery', cookie: 'private',
-    }, { ...env, HPS_CHALK_SERVICE_SECRET: transportSecret });
+    }, env);
     assert.equal(r.status, 200);
     assert.deepEqual(new Uint8Array(await r.arrayBuffer()), bytes);
     assert.equal(r.headers.get('content-type'), 'application/x-ndjson; charset=utf-8');
@@ -67,12 +68,67 @@ test('raw retrieval streams exact bytes and only attests Access using server cre
     assert.equal(url, origin + '/admin/chalk/cohorts/cohort-a/logs/A-1/2026-08-22/session-a/events.jsonl');
     assert.equal(init.headers.get('cf-access-authenticated-user-email'), null);
     assert.equal(init.headers.get('cookie'), null);
-    assert.equal(init.headers.get('x-hps-chalk-operator-identity'), 'operator@example.test');
-    assert.equal(init.headers.get('x-hps-chalk-service-secret'), transportSecret);
+    assert.equal(init.headers.get('x-hps-operator-secret'), 'dedicated-operator-credential');
+    assert.equal(init.headers.get('x-hps-chalk-operator-identity'), null);
+    assert.equal(init.headers.get('x-hps-chalk-service-secret'), null);
     return new Response(bytes, { headers: {
       'content-type': 'application/x-ndjson; charset=utf-8', 'content-length': String(bytes.length),
       'x-hps-log-key': 'studio-logs/cohort-a/A-1/2026-08-22/session-a/events.jsonl',
     } });
+  });
+});
+
+const RAW = '/admin/cohorts/cohort-a/logs/A-1/2026-08-22/session-a/events.jsonl';
+
+// TC-0348
+test('test_tc_0348_access_email_without_operator_secret_is_refused_without_service_call', async () => {
+  let calls = 0;
+  await withFetch(async () => {
+    const r = await send(RAW, { 'cf-access-authenticated-user-email': 'operator@example.test' },
+      { ...env, HPS_CHALK_SERVICE_SECRET: transportSecret });
+    assert.ok(r.status === 401 || r.status === 403);
+    assert.equal(calls, 0);
+  }, async () => { calls++; return Response.json({}); });
+});
+
+// TC-0349
+test('test_tc_0349_instructor_token_without_operator_secret_is_refused', async () => {
+  await withFetch(async () => {
+    const r = await send(RAW, { authorization: 'Bearer instructor',
+      'cf-access-authenticated-user-email': 'operator@example.test' }, env);
+    assert.equal(r.status, 401);
+  }, async (_url, init) => {
+    assert.equal(init.headers.get('x-hps-operator-secret'), null);
+    assert.equal(init.headers.get('x-hps-chalk-operator-identity'), null);
+    return Response.json({ error: { code: 'operator_required' } }, { status: 401 });
+  });
+});
+
+// TC-0350
+test('test_tc_0350_service_secret_setting_is_ignored_when_forwarding', async () => {
+  await withFetch(async () => {
+    const r = await send(RAW, { 'cf-access-authenticated-user-email': 'operator@example.test',
+      'x-hps-operator-secret': 'dedicated-operator-credential' },
+      { ...env, HPS_CHALK_SERVICE_SECRET: transportSecret });
+    assert.equal(r.status, 200);
+  }, async (_url, init) => {
+    assert.equal(init.headers.get('x-hps-chalk-operator-identity'), null);
+    assert.equal(init.headers.get('x-hps-chalk-service-secret'), null);
+    assert.equal(init.headers.get('cf-access-authenticated-user-email'), null);
+    return new Response('ok');
+  });
+});
+
+// TC-0351
+test('test_tc_0351_instructor_cohort_log_listing_still_forwards', async () => {
+  await withFetch(async () => {
+    const r = await send('/admin/cohorts/cohort-a/logs', { authorization: 'Bearer instructor' }, env);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { uploaded: [] });
+  }, async (url, init) => {
+    assert.equal(url, origin + '/admin/chalk/cohorts/cohort-a/logs');
+    assert.equal(init.headers.get('authorization'), 'Bearer instructor');
+    return Response.json({ uploaded: [] });
   });
 });
 
