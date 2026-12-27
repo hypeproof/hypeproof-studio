@@ -923,19 +923,19 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
     if(!accounts||this.hasActiveStream()||msg.images?.length||msg.attachments?.length||msg.imports?.length||msg.editOf){
       await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:'이 질문 대화는 글과 음성으로 이어가요. 파일을 만들거나 수정하려면 새 작업에서 시작해 주세요.'});return true;
     }
-    if(b.pending&&b.pending.text!==msg.text){
-      await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:'이전 전송 결과를 확인 중이에요. 같은 내용을 다시 보내면 중복 답변 없이 확인할 수 있어요.'});return true;
-    }
+    // A different text while an uncertain send is held goes out on its own request; the held send stays
+    // in the outbox so 다시 보내기 still sends it. The same words resume the held send under its own id.
+    const separate=!!b.pending&&b.pending.text!==msg.text;
     const store=this.currentTaskStore();
     const stillHere=()=>{const active=this.reflectionBinding();return this.reflectionAccounts===accounts&&this.currentTaskStore()===store&&active?.session===b.session&&active.activity===b.activity&&active.workspace===b.workspace&&active.task===b.task;};
     const refresh=this.reflectionRefresh;
-    let pending=b.pending??{id:msg.userMessageId??randomId(),text:msg.text,revision:b.revision,...(refresh?{awaitingRefresh:true}:{})};
+    let pending=(separate?undefined:b.pending)??{id:msg.userMessageId??randomId(),text:msg.text,revision:b.revision,...(refresh?{awaitingRefresh:true}:{})};
     const id=pending.id,streamId=randomId(),controller=new AbortController();
     let streamStarted=false,terminal=false;
     // Hold task navigation before the first asynchronous outbox write.
     this.activeStreams.set(streamId,controller);this.reflectionStreams.set(streamId,{binding:b,id});
     try {
-      await this.saveReflectionBinding({...b,pending},held=>{
+      if(!separate)await this.saveReflectionBinding({...b,pending},held=>{
         if(held.session!==b.session)throw Error('계정이나 열린 대화가 바뀌었어요.');
         return {...held,pending};
       });
@@ -948,7 +948,7 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         const current=this.reflectionBinding()!;
         if(!current.pending&&store?.getHistory(b.task).some(m=>m.id===id))return true;
         pending={id:pending.id,text:pending.text,revision:current.revision};
-        await this.saveReflectionBinding({...current,pending});
+        if(!separate)await this.saveReflectionBinding({...current,pending});
       }
       if(controller.signal.aborted||!stillHere()||await accounts.conversationSession()!==b.session||!stillHere())return true;
       await this.post({type:'streamStart',streamId,messageId:id+'-answer',userMessageId:id});streamStarted=true;
@@ -956,20 +956,26 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
       if(!controller.signal.aborted&&stillHere()){await this.post({type:'streamEnd',streamId});terminal=true;}
       await this.applyReflectionSnapshot(b,value);
       if(value.state.turn?.status==='failed')void vscode.window.showWarningMessage('보낸 이야기는 저장됐지만 답변을 받지 못했어요. 자동으로 다시 요청하지 않았어요.');
+      // This request went out beside a held, still unconfirmed send: that send keeps its banner and 다시 보내기.
+      if(separate&&stillHere()&&this.reflectionBinding()?.pending)await this.post({type:'streamError',streamId:'connection',error:'이전에 보낸 글의 전송 결과를 아직 확인하지 못했어요. 다시 보내기로 확인해 주세요.'});
     } catch(error) {
       if(!controller.signal.aborted&&stillHere()&&await accounts.conversationSession()===b.session&&stillHere()){
         const failedTurn=!terminal;
         if(terminal)void vscode.window.showWarningMessage('답변은 계정에 저장됐지만 이 기기에 기록하지 못했어요. 입력은 보관하고 대화를 다시 확인할게요.');
-        if(['reflection_changed','reflection_busy','invalid_reflection_turn'].includes((error as {code?:string})?.code??''))await this.saveReflectionBinding(b,current=>
+        const known=['reflection_changed','reflection_busy','invalid_reflection_turn'].includes((error as {code?:string})?.code??'');
+        if(known)await this.saveReflectionBinding(b,current=>
           current.session===b.session&&current.pending?.id===id?{...current,pending:undefined}:current);
         if(streamStarted)try { await this.applyReflectionSnapshot(b,readReflection(await accounts.reflectionRequest(b.session))); } catch { /* Preserve pending input and local history. */ }
         if(failedTurn){
           // #5030 — a failed turn ends in the error banner, whose 다시 보내기 sends this same text again
           // (retryMessage resend). The unsent line stays on screen after the refreshed history, so nothing is
-          // refused and nothing is put back into the input; the banner is posted last so the history does not clear it.
+          // refused; the banner is posted last so the history does not clear it.
           const history=store?.getHistory(b.task)??[];
           if(stillHere()&&!history.some(m=>m.id===id))await this.post({type:'history',messages:[...history,{id,role:'user',content:msg.text,createdAt:Date.now()}]});
+          // The unsent words go back to the input (and so to the saved draft) once nothing holds them any more;
+          // a request for another question is never the person's words. No history is posted after the banner.
           if(stillHere()){await this.post({type:'streamError',streamId,error:reflectionFailure(error)});terminal=true;}
+          if(stillHere()&&(known||separate)&&msg.text!==DIFFERENT_QUESTION_REQUEST)await this.post({type:'draftRestore',text:msg.text});
         } else if(stillHere()&&!store?.getHistory(b.task).some(m=>m.id===id))await this.post({type:'inputRejected',text:msg.text,images:msg.images,notice:reflectionFailure(error)});
       }
     } finally {this.activeStreams.delete(streamId);this.reflectionStreams.delete(streamId);if(streamStarted&&!terminal&&!controller.signal.aborted)await this.post({type:'streamStopped',streamId});}
@@ -10183,7 +10189,8 @@ export class ChatPanelProvider implements vscode.WebviewViewProvider {
         // 다시 보내기 (resend) sends the failed text again; the person's last text is never put back into the input.
         // A send still held as pending (an uncertain earlier POST) goes out again as itself: same id, no duplicate, no refusal.
         {const held=this.reflectionBinding();if(held){
-          const text=held.pending?.text??(msg.resend&&msg.prompt.trim()?msg.prompt:DIFFERENT_QUESTION_REQUEST);
+          // 다시 받기 never sends the held human text: the screen draws the request for another question.
+          const text=msg.resend?(held.pending?.text??(msg.prompt.trim()?msg.prompt:DIFFERENT_QUESTION_REQUEST)):DIFFERENT_QUESTION_REQUEST;
           await this.sendPersonalReflection({type:'sendMessage',text,history:[],userMessageId:msg.userMessageId});return;
         }}
         // #358 — carry the failed turn's image(s) through the retry so the

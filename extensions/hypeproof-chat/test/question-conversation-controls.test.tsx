@@ -162,7 +162,7 @@ async function main() {
     assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined, 'reflection_busy clears the pending send');
     assert(q('.hps-error-banner-retry'), 'the refreshed history does not take the banner away');
     assert(userLines().at(-1)?.includes(LAST_TEXT), 'the unsent words stay on screen');
-    assert.equal(textarea().value, LAST_TEXT, 'TC-1345: the unsent words come back into the input');
+    assert.equal(textarea().value, LAST_TEXT, 'TC-1345: the unsent words come back into the input ');
     const before = turns.length;
     await press('.hps-error-banner-retry');
     assert.equal(turns.length, before + 1);
@@ -189,7 +189,8 @@ async function main() {
       const posted = fixture.posts.slice(postsBefore);
       assert(posted.some((p: any) => p.type === 'draftRestore' && p.text === HELLO), `${mode}: draftRestore carries the text`);
       assert.equal(posted.filter((p: any) => p.type === 'draftRestore').length, 1, `${mode}: restored once`);
-      assert.equal(posted.at(-1)?.type, 'streamError', `${mode}: the banner is posted last`);
+      const errorAt = posted.findIndex((p: any) => p.type === 'streamError');
+      assert(errorAt >= 0 && !posted.slice(errorAt + 1).some((p: any) => p.type === 'history'), `${mode}: nothing redraws the history after the banner`);
       await type('');
     }
     // The person typed something else meanwhile: it is not overwritten.

@@ -1110,6 +1110,7 @@ export type HostMessage = (
   /** Explicit Focus command targets the existing editor composer, not background restore. */
   | {type:'focusInput'}
   | { type: "attachmentsPrepared"; requestId: string; failures: import("./attachmentFailure").AttachmentFailure[] }
+  | {type:'draftRestore';text:string}
   | {type:'inputRejected';text:string;images?:string[];photos?:Array<{id:string;name:string}>;toolMode?:import('./turnTools').TurnToolMode;notice?:string}
   /** D-028 — the host did not keep a staged photo; the webview drops its chip and says why. */
   | {type:'imageStageRefused';stageId:string;reason:string}
