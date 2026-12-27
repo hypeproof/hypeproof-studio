@@ -22,7 +22,8 @@ const NEW_QUESTION = '요즘 가장 마음에 남은 일은 무엇인가요?';
 /** Every turn body the synthetic server received; a request lost to the network never arrives. */
 const turns: any[] = [];
 /** 'offline': every reflection request fails at the network. 'busy': the next turn is refused with reflection_busy. */
-let network: 'ok' | 'offline' | 'busy' = 'ok';
+let network: 'ok' | 'offline' | 'busy' | 'changed' | 'invalid' = 'ok';
+const REFUSAL_CODE = { busy: 'reflection_busy', changed: 'reflection_changed', invalid: 'invalid_reflection_turn' } as const;
 
 async function main() {
   const { createRoot } = await import('react-dom/client');
@@ -38,7 +39,7 @@ async function main() {
       server ??= structuredClone(snapshot.state);
       if (route.endsWith('/me/reflection')) return json({ ...snapshot, state: server });
       const body = JSON.parse(String(options.body)); turns.push(body);
-      if (network === 'busy') { network = 'ok'; return json({ error: 'reflection_busy' }, 409); }
+      if (network === 'busy' || network === 'changed' || network === 'invalid') { const error = REFUSAL_CODE[network]; network = 'ok'; return json({ error }, 409); }
       // Idempotent like the service: the same id is answered once.
       if (!server.messages.some((m: any) => m.id === body.id)) server = { ...server, revision: server.revision + 1, messages: [...server.messages,
         { id: body.id, role: 'user', content: body.text, created_at: server.messages.length + 1 }, { id: body.id + '-answer', role: 'assistant', content: NEW_QUESTION, created_at: server.messages.length + 2 }] };
@@ -153,6 +154,7 @@ async function main() {
   await test_question_banner_resend_after_network_loss_sends_the_persons_text();
 
   // Scenario review:49519:REQ-1186:2
+  // TC-1383
   async function test_question_banner_resend_after_busy_refusal_sends_the_persons_text() {
     const rejectedBefore = rejected().length;
     network = 'busy';
@@ -160,16 +162,102 @@ async function main() {
     assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined, 'reflection_busy clears the pending send');
     assert(q('.hps-error-banner-retry'), 'the refreshed history does not take the banner away');
     assert(userLines().at(-1)?.includes(LAST_TEXT), 'the unsent words stay on screen');
-    assert.equal(textarea().value, '');
+    assert.equal(textarea().value, LAST_TEXT, 'TC-1345: the unsent words come back into the input');
     const before = turns.length;
     await press('.hps-error-banner-retry');
     assert.equal(turns.length, before + 1);
     assert.equal(turns.at(-1).text, LAST_TEXT, '다시 보내기 sends the person\'s text, not a request for another question');
     assert.notEqual(turns.at(-1).text, '다른 질문으로 다시 물어봐 주세요.');
     assert.equal(rejected().length - rejectedBefore, 0, JSON.stringify(rejected()));
+    await type('');
     console.log('PASS test_question_banner_resend_after_busy_refusal_sends_the_persons_text');
   }
   await test_question_banner_resend_after_busy_refusal_sends_the_persons_text();
+
+  // TC-1380
+  async function test_tc_1380_tc_1336_known_refusal_puts_the_unsent_words_back_in_the_input() {
+    const HELLO = 'hello';
+    for (const mode of ['busy', 'changed', 'invalid'] as const) {
+      const rejectedBefore = rejected().length, postsBefore = fixture.posts.length;
+      network = mode;
+      await type(HELLO); await press('[aria-label="메시지 보내기"]');
+      assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined, `${mode}: the pending send is cleared`);
+      assert.equal(textarea().value, HELLO, `${mode}: the unsent words are in the input`);
+      assert(userLines().at(-1)?.includes(HELLO), `${mode}: and stay on screen`);
+      assert(q('.hps-error-banner-retry'), `${mode}: the error banner and 다시 보내기 stay`);
+      assert.equal(rejected().length - rejectedBefore, 0, `${mode}: no inputRejected`);
+      const posted = fixture.posts.slice(postsBefore);
+      assert(posted.some((p: any) => p.type === 'draftRestore' && p.text === HELLO), `${mode}: draftRestore carries the text`);
+      assert.equal(posted.filter((p: any) => p.type === 'draftRestore').length, 1, `${mode}: restored once`);
+      assert.equal(posted.at(-1)?.type, 'streamError', `${mode}: the banner is posted last`);
+      await type('');
+    }
+    // The person typed something else meanwhile: it is not overwritten.
+    await type('쓰던 다른 글');
+    await settle(() => window.dispatchEvent(new dom.window.MessageEvent('message', { data: { type: 'draftRestore', text: HELLO, activityId: connections.current.id, taskId: reflection } })));
+    assert.equal(textarea().value, '쓰던 다른 글', 'a draft in progress is kept');
+    await type('');
+    console.log('PASS test_tc_1380_tc_1336_known_refusal_puts_the_unsent_words_back_in_the_input');
+  }
+  await test_tc_1380_tc_1336_known_refusal_puts_the_unsent_words_back_in_the_input();
+
+  const HELD = '연결이 끊겨 확인 중인 글이에요.', OTHER = '확인 중인 글 말고 새로 쓴 글이에요.';
+  const DIFFERENT = '다른 질문으로 다시 물어봐 주세요.';
+  // TC-1378
+  async function test_tc_1378_tc_1334_a_new_text_is_handled_while_an_offline_text_is_held() {
+    const rejectedBefore = rejected().length;
+    network = 'offline';
+    await type(HELD); await press('[aria-label="메시지 보내기"]');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, HELD, 'the offline send is held');
+    network = 'ok'; await type(OTHER);
+    const before = turns.length;
+    await press('[aria-label="메시지 보내기"]');
+    assert.equal(rejected().length - rejectedBefore, 0, JSON.stringify(rejected()));
+    assert.equal(turns.length, before + 1, 'the new text was handled');
+    assert.equal(turns.at(-1).text, OTHER);
+    assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, HELD, 'the held text is still there to send again');
+    console.log('PASS test_tc_1378_tc_1334_a_new_text_is_handled_while_an_offline_text_is_held');
+  }
+  await test_tc_1378_tc_1334_a_new_text_is_handled_while_an_offline_text_is_held();
+
+  // TC-1379
+  async function test_tc_1379_tc_1335_the_same_words_as_the_held_text_are_not_queued_twice() {
+    const rejectedBefore = rejected().length, heldId = fixture.current.h.reflectionBinding()?.pending?.id;
+    assert(heldId, 'a text is still held from the earlier send');
+    await type(HELD); await press('[aria-label="메시지 보내기"]');
+    assert.equal(rejected().length - rejectedBefore, 0, JSON.stringify(rejected()));
+    const copies = turns.filter(t => t.text === HELD);
+    assert.equal(copies.length, 1, 'one copy of the held text reached the server');
+    assert.equal(copies[0].id, heldId, 'it went out under the original id');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined);
+    await type('');
+    console.log('PASS test_tc_1379_tc_1335_the_same_words_as_the_held_text_are_not_queued_twice');
+  }
+  await test_tc_1379_tc_1335_the_same_words_as_the_held_text_are_not_queued_twice();
+
+  // TC-1382
+  async function test_tc_1382_tc_1344_regenerate_with_a_held_text_sends_the_other_question_request() {
+    const rejectedBefore = rejected().length;
+    const held = '다시 받기 전에 확인 중이던 글이에요.';
+    network = 'offline';
+    await type(held); await press('[aria-label="메시지 보내기"]');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending?.text, held);
+    network = 'ok';
+    const before = turns.length;
+    await press('.hps-msg-retry');
+    assert(userLines().at(-1)?.includes(DIFFERENT), 'the screen draws the request for another question');
+    const sentNow = turns.slice(before);
+    assert.equal(sentNow.length, 1);
+    assert.equal(sentNow[0].text, DIFFERENT, 'the host request matches the screen');
+    assert(!sentNow.some(t => t.text === held), 'the held text is not sent by 다시 받기');
+    assert.equal(rejected().length - rejectedBefore, 0, JSON.stringify(rejected()));
+    assert(document.body.textContent!.includes(NEW_QUESTION), 'the new question appears');
+    await type(held); await press('[aria-label="메시지 보내기"]');
+    assert.equal(fixture.current.h.reflectionBinding()?.pending, undefined, 'the held text can still be sent');
+    await type('');
+    console.log('PASS test_tc_1382_tc_1344_regenerate_with_a_held_text_sends_the_other_question_request');
+  }
+  await test_tc_1382_tc_1344_regenerate_with_a_held_text_sends_the_other_question_request();
 
   async function test_question_failed_retry_request_never_fills_the_input() {
     const rejectedBefore = rejected().length;
