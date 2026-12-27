@@ -1083,6 +1083,8 @@ final class StudioJourneyTests: XCTestCase {
     }
     // TC-0571
     // TC-1012
+    // TC-1043
+    // TC-1044
     @MainActor func testInlineQuestionCardInConversation() throws {
         let app = launch("inline-question")
         tapComposerTargetOnce("linkDesktop", app: app)
@@ -1119,8 +1121,44 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(app.buttons["questionAction-revise"].label, "수정하기")
         XCTAssertEqual(app.buttons["questionAction-example"].label, "예시 보기")
         let cardShot = XCTAttachment(screenshot: app.screenshot()); cardShot.name = "inline-question-card-iphone"; cardShot.lifetime = .keepAlways; add(cardShot)
+        func sentActions() throws -> [String] {
+            let text = diagnostic("inlineQuestionTrace", in: app).value as? String ?? "{}"
+            let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+            return object?["sent_actions"] as? [String] ?? []
+        }
+        XCTAssertEqual(try sentActions(), [], "Disabled buttons send nothing.")
+        // Picking a choice only checks it: both buttons turn on and nothing is sent.
+        enabled(app.buttons["questionChoice-small"]); app.buttons["questionChoice-small"].tap()
+        for id in ["questionAction-revise", "questionAction-example"] {
+            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 5), id)
+            XCTAssertTrue(app.buttons[id].isEnabled, id + " turns on once a choice is picked")
+        }
+        XCTAssertTrue(card.exists, "A pick card stays after the choice is picked.")
+        XCTAssertEqual(try sentActions(), [])
+        // 수정하기 sends its own action id and the card becomes the person's bubble.
+        app.buttons["questionAction-revise"].tap()
+        let revised = timeline.staticTexts["questionAnswer-q2"]
+        if !revised.waitForExistence(timeout: 10) { timeline.swipeUp() }
+        XCTAssertTrue(revised.waitForExistence(timeout: 5), "수정하기 must leave a user bubble.")
+        XCTAssertFalse(card.exists)
+        XCTAssertEqual(try sentActions(), ["revise"])
+        // An answered card cannot be answered again, so 예시 보기 is tapped on a new card.
+        enabled(app.buttons["questionFixtureArrive"]); app.buttons["questionFixtureArrive"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["questionAction-example"].isEnabled)
+        enabled(app.buttons["questionChoice-small"]); app.buttons["questionChoice-small"].tap()
+        XCTAssertTrue(app.buttons["questionAction-example"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["questionAction-example"].isEnabled)
+        app.buttons["questionAction-example"].tap()
+        let example = timeline.staticTexts["questionAnswer-q3"]
+        if !example.waitForExistence(timeout: 10) { timeline.swipeUp() }
+        XCTAssertTrue(example.waitForExistence(timeout: 5), "예시 보기 must leave a user bubble.")
+        XCTAssertFalse(card.exists)
+        XCTAssertEqual(try sentActions(), ["revise", "example"])
+        enabled(app.buttons["questionFixtureArrive"]); app.buttons["questionFixtureArrive"].tap()
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
         enabled(app.buttons["questionSkip"]); app.buttons["questionSkip"].tap()
-        let skipped = timeline.staticTexts["questionAnswer-q2"]
+        let skipped = timeline.staticTexts["questionAnswer-q4"]
         if !skipped.waitForExistence(timeout: 10) { timeline.swipeUp() }
         let trace = diagnostic("inlineQuestionTrace", in: app).value as? String ?? "no trace"
         XCTAssertTrue(skipped.waitForExistence(timeout: 5), "The skip must leave a user bubble. card=\(card.exists) error=\(app.staticTexts["inlineQuestionError"].exists) trace=\(trace) tree=\(app.debugDescription.prefix(3000))")
