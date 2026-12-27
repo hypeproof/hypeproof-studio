@@ -1178,7 +1178,7 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
  * them, so a control that gets the focus lay under one of them and no scrolling could bring a 44px button into sight. The header
  * stops sticking and scrolls away with the rest (the composer stays; stickyEdges.ts then reports only what the composer covers). */
 @media (max-height: 640px) {
-  .hps-shell[data-class-chat]:has(.hp-step-work) > .hp-mission { position: static; }
+  .hps-shell[data-class-chat]:has(.hp-step-work) > .hp-mission { position: static; max-height: 30%; overflow-y: auto; }
 }
 /* The learner's own goal, opened above the composer, scrolls in its own box instead of covering the conversation. */
 @media (min-width: 700px) { .hps-shell[data-class-chat] .hps-goal-expanded { max-height: 18vh; overflow-y: auto; } }
