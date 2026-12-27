@@ -666,6 +666,32 @@ POSTER_WAIT_SETTLED_MB = 500  # SimRenderServer top MEM below this after the bur
 POSTER_WAIT_FILE = "poster-wait.txt"
 
 
+# Most shards waited in vain: in the nightly runs of 12-19 to 12-27 the burst was over before the tests in 15 of
+# 49 shards, and had not begun in 15 others; 5 of those 15 failed, 3 of them in a case that ran during the burst,
+# and none of the other 34 failed. So the service that draws the posters is switched off right after boot. No case
+# looks at the wallpaper. When this cannot be confirmed, the shard waits for the burst as before.
+POSTER_SERVICE = "user/foreground/com.apple.PosterBoard"
+POSTER_OFF_LIMIT = 30         # seconds for each simctl call
+
+
+def poster_off(evidence, device, run=None):
+    """Disable and stop the device's poster service, then read the service list. True only when that list came
+    back and has no PosterBoard row. Writes one `warm-up poster-off` row."""
+    run = run or push.bounded
+    started, costs = time.monotonic(), []
+    simctl = ["xcrun", "simctl", "spawn", device, "launchctl"]
+    for name, args in (("disable", ["disable", POSTER_SERVICE]), ("bootout", ["bootout", POSTER_SERVICE])):
+        measured(run, simctl + args, POSTER_OFF_LIMIT, costs, name=name)
+    listed = measured(run, simctl + ["list"], POSTER_OFF_LIMIT, costs, name="list")
+    rows = [line.split()[-1] for line in listed.splitlines() if line.strip()]
+    # SpringBoard's row shows that this is the whole list of a booted device, not an error text.
+    outcome = "not confirmed" if "com.apple.SpringBoard" not in rows else "still on" if "com.apple.PosterBoard" in rows else "off"
+    push.record(evidence, step="warm-up", command="poster-off", outcome=outcome, costs=costs,
+                seconds=round(time.monotonic() - started, 1), utc=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    print(f"poster service: {outcome}", flush=True)
+    return outcome == "off"
+
+
 def boot_started(evidence):
     """Wall time (epoch s) when the shard's `xcrun simctl boot` began: that row's utc (its end) minus its
     seconds. None when the row is missing."""
@@ -1286,7 +1312,7 @@ def main(argv=None):
     verdict = commands.add_parser("boundary-verdict")
     verdict.add_argument("--evidence", type=Path, required=True)
     verdict.add_argument("--log", type=Path, required=True)
-    for name in ("sample", "watch", "once", "settle", "terminate-watch", "terminate-scan", "stall-watch", "posters", "poster-wait"):
+    for name in ("sample", "watch", "once", "settle", "terminate-watch", "terminate-scan", "stall-watch", "posters", "poster-off", "poster-wait"):
         sub = commands.add_parser(name)
         sub.add_argument("--evidence", type=Path, required=True)
         sub.add_argument("--device", required=True)
@@ -1323,6 +1349,13 @@ def main(argv=None):
     if args.command == "posters":
         safely(lambda: poster_probe(args.evidence, args.device, when=args.when), "posters")
         return 0
+    if args.command == "poster-off":
+        # Exit 1 is not a failure of the shard: ios-verify.sh then waits for the burst.
+        try:
+            return 0 if poster_off(args.evidence, args.device) else 1
+        except Exception as error:
+            print(f"::warning::poster service not switched off: {error}", flush=True)
+            return 1
     if args.command == "poster-wait":
         safely(lambda: poster_wait(args.evidence, args.device), "poster wait")
         return 0

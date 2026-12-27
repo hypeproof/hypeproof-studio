@@ -649,6 +649,18 @@ class ShardShell(unittest.TestCase):
         commands = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
         return result, commands, plan, evidence
 
+    def spawns_after_poster_off(self, commands):
+        """The simctl spawn calls after the three with which every shard switches the poster service off, as (index, args)."""
+        spawn = [(i, c['args']) for i, c in enumerate(commands) if c['args'][:2] == ['simctl', 'spawn']]
+        service = 'user/foreground/com.apple.PosterBoard'
+        self.assertEqual([a[2:] for _, a in spawn[:3]], [[cleanup_suite.DEVICE, 'launchctl', 'disable', service],
+                                                        [cleanup_suite.DEVICE, 'launchctl', 'bootout', service],
+                                                        [cleanup_suite.DEVICE, 'launchctl', 'list']])
+        names = [c['args'][:2] for c in commands]
+        self.assertLess(names.index(['simctl', 'bootstatus']), spawn[0][0])
+        self.assertLess(spawn[2][0], names.index(['simctl', 'launch']))
+        return spawn[3:]
+
     def test_shard_runs_only_prebuilt_products_with_its_own_cases_and_cleans_its_simulator(self):
         result, commands, plan, evidence = self.run_shard(1)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -686,6 +698,8 @@ class ShardShell(unittest.TestCase):
         before_test = [r for r in rows if r['step'] != 'test']
         self.assertEqual([(r['step'], r['command'], r['outcome']) for r in before_test],
                          [('boot', 'xcrun simctl boot', 'exit 0'), ('boot', 'xcrun simctl bootstatus', 'exit 0'),
+                          # The stubbed device lists no services, so the poster service is not known to be off: the wait below runs.
+                          ('warm-up', 'poster-off', 'not confirmed'),
                           ('boot', 'observe', 'no device'), ('boot', 'observe', 'no device'), ('boot', 'observe', 'no device'),
                           ('warm-up', 'xcrun simctl launch', 'exit 0'), ('warm-up', 'xcrun simctl terminate', 'exit 0'),
                           # The poster burst wait (#4432 F21) adds one row; the stubbed device has no data directory.
@@ -709,7 +723,7 @@ class ShardShell(unittest.TestCase):
         self.assertFalse((evidence / 'stall-samples.txt').exists())
         # No "Failed to terminate" in the log: no capture, no spawn.
         self.assertFalse((evidence / 'terminate-diagnostics.txt').exists())
-        self.assertFalse(any(c['args'][:2] == ['simctl', 'spawn'] for c in commands))
+        self.assertEqual(self.spawns_after_poster_off(commands), [])
         # The same simctl commands as before, and the only new waits are two fixed 5 s sleeps.
         boot = [c['args'] for c in commands if c['command'] == 'xcrun' and c['args'][:2] in (['simctl', 'boot'], ['simctl', 'bootstatus'], ['simctl', 'launch'], ['simctl', 'terminate'])]
         # Shard 1 also launches the app after the suite for its screenshot; that launch is not timed.
@@ -727,14 +741,14 @@ class ShardShell(unittest.TestCase):
                          plan['shards'][0]['xcodebuild_arguments'])
         for flag, value in (('-default-test-execution-time-allowance', '180'), ('-maximum-test-execution-time-allowance', '480')):
             self.assertEqual(args[args.index(flag) + 1], value)
-        spawn = [c['args'] for c in commands if c['args'][:2] == ['simctl', 'spawn']]
+        placed = self.spawns_after_poster_off(commands); spawn = [a for _, a in placed]
         self.assertEqual([a[3:5] for a in spawn], [['launchctl', 'list'], ['log', 'show']], spawn)
         self.assertTrue(all(a[2] == cleanup_suite.DEVICE for a in spawn))
         self.assertIn('--last', spawn[1]); self.assertEqual(spawn[1][spawn[1].index('--last') + 1], '3m')
         # Diagnosed after the test, before the owned cleanup.
         test_at = commands.index(next(c for c in commands if 'test-without-building' in c['args']))
         shutdown_at = commands.index(next(c for c in commands if c['args'][:2] == ['simctl', 'shutdown']))
-        self.assertTrue(all(test_at < commands.index(next(c for c in commands if c['args'] == a)) < shutdown_at for a in spawn))
+        self.assertTrue(all(test_at < i < shutdown_at for i, _ in placed))
         text = (evidence / 'terminate-diagnostics.txt').read_text()
         self.assertEqual(re.findall(r'^== terminate (\d+) (\S+) ', text, re.MULTILINE), [('1', 'ai.hypeproof.studio.mobile:9784')])
         row = next(json.loads(l) for l in (evidence / 'simulator-steps.jsonl').read_text().splitlines() if '"terminate"' in l)
@@ -763,17 +777,16 @@ class ShardShell(unittest.TestCase):
         record = json.loads((evidence / 'voice-settle.json').read_text())
         self.assertEqual((record['settle']['outcome'], record['settle_limit']), ('timeout', 1))
         self.assertIn('outcome', record['speech_probe'])
-        spawn = [c['args'] for c in commands if c['args'][:2] == ['simctl', 'spawn']]
+        spawn = self.spawns_after_poster_off(commands)
         self.assertEqual(len(spawn), 1)
-        self.assertLess(commands.index(next(c for c in commands if c['args'][:2] == ['simctl', 'spawn'])),
-                        commands.index(next(c for c in commands if 'test-without-building' in c['args'])))
+        self.assertLess(spawn[0][0], commands.index(next(c for c in commands if 'test-without-building' in c['args'])))
 
     def test_a_regular_shard_neither_settles_nor_probes(self):
         result, commands, _, evidence = self.run_shard(1, dedicated=['HPStudioUITests/AlphaTests/testD'])
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = [json.loads(line) for line in (evidence / 'simulator-steps.jsonl').read_text().splitlines()]
         self.assertFalse(any(r['step'] == 'voice' for r in rows))
-        self.assertFalse(any(c['args'][:2] == ['simctl', 'spawn'] for c in commands))
+        self.assertEqual(self.spawns_after_poster_off(commands), [])
         self.assertFalse((evidence / 'voice-settle.json').exists())
 
     def test_a_failed_bootstatus_still_fails_the_shard_and_is_recorded(self):
@@ -1573,6 +1586,58 @@ class PosterWait(unittest.TestCase):
         shard_block = script[script.index('if [ "$mode" = shard ]; then\n  # Is the wallpaper a poster'):script.index('test_status=0')]
         self.assertIn(line, shard_block, 'Shard mode only.')
         self.assertEqual(observe.POSTER_WAIT_LIMIT, 540)
+
+
+class PosterOff(unittest.TestCase):
+    """ios-sim-observe.py poster-off: the poster service is switched off before the tests, and only a service list
+    that proves it lets the shard skip poster-wait."""
+    DEVICE = SimObserve.DEVICE
+    ON = "PID\tStatus\tLabel\n79650\t0\tcom.apple.SpringBoard\n79757\t0\tcom.apple.PosterBoard\n"
+    OFF = "PID\tStatus\tLabel\n79650\t0\tcom.apple.SpringBoard\n-\t0\tcom.apple.contacts.postersyncd\n"
+
+    def switch(self, listed):
+        calls = []
+        def run(args, limit):
+            calls.append((args, limit))
+            return listed if args[-1] == 'list' else ''
+        with tempfile.TemporaryDirectory() as directory, mock.patch('builtins.print'):
+            done = observe.poster_off(Path(directory), self.DEVICE, run=run)
+            row = json.loads((Path(directory) / 'simulator-steps.jsonl').read_text())
+        return done, row, calls
+
+    def test_disables_and_stops_the_service_on_this_device_only(self):
+        done, row, calls = self.switch(self.OFF)
+        self.assertTrue(done)
+        prefix = ['xcrun', 'simctl', 'spawn', self.DEVICE, 'launchctl']
+        service = 'user/foreground/com.apple.PosterBoard'
+        self.assertEqual([args for args, _ in calls],
+                         [prefix + ['disable', service], prefix + ['bootout', service], prefix + ['list']])
+        self.assertEqual({limit for _, limit in calls}, {observe.POSTER_OFF_LIMIT})
+        self.assertEqual((row['step'], row['command'], row['outcome']), ('warm-up', 'poster-off', 'off'))
+
+    def test_a_service_still_listed_or_an_unread_list_is_not_off(self):
+        done, row, _ = self.switch(self.ON)
+        self.assertFalse(done); self.assertEqual(row['outcome'], 'still on')
+        for listed in ('<xcrun simctl did not return within 30s>', '', 'An error was encountered: no such device'):
+            with self.subTest(listed=listed):
+                done, row, _ = self.switch(listed)
+                self.assertFalse(done); self.assertEqual(row['outcome'], 'not confirmed')
+
+    def test_the_command_reports_it_and_never_raises(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch('builtins.print'):
+            for result, code in (({'return_value': True}, 0), ({'return_value': False}, 1), ({'side_effect': RuntimeError('boom')}, 1)):
+                with mock.patch.object(observe, 'poster_off', **result):
+                    self.assertEqual(observe.main(['poster-off', '--evidence', directory, '--device', self.DEVICE]), code)
+
+    def test_the_shard_switches_it_off_after_boot_and_waits_only_when_that_is_not_confirmed(self):
+        script = (NATIVE / 'scripts/ios-verify.sh').read_text()
+        switch = 'if python3 ../scripts/ios-sim-observe.py poster-off --evidence ../evidence --device "$device"; then poster_service=off; fi'
+        self.assertEqual(script.count(switch), 1)
+        boot = script.index('timed boot xcrun simctl bootstatus "$device" -b\nposter_service=on\nif [ "$mode" = shard ]; then\n')
+        self.assertLess(boot, script.index(switch))
+        self.assertLess(script.index(switch), script.index('simulator warm-up'))
+        self.assertIn('  if [ "$poster_service" = on ]; then\n    python3 ../scripts/ios-sim-observe.py poster-wait ', script)
+        self.assertEqual(script.count('poster_service='), 2)
 
 
 class ApprovalExitWait(unittest.TestCase):

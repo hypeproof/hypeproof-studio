@@ -160,7 +160,11 @@ timed() {
 printf 'native verification: simulator boot\n'
 timed boot xcrun simctl boot "$device"
 timed boot xcrun simctl bootstatus "$device" -b
+poster_service=on
 if [ "$mode" = shard ]; then
+  # The lock-screen posters are re-drawn once per boot, often in the middle of the tests, and slow every step
+  # for about 2 min. Switch their service off (ios-sim-observe.py poster_off); if not confirmed, wait below.
+  if python3 ../scripts/ios-sim-observe.py poster-off --evidence ../evidence --device "$device"; then poster_service=off; fi
   for sample in 1 2 3; do
     if [ "$sample" -gt 1 ]; then sleep 5; fi
     python3 ../scripts/ios-sim-observe.py sample --evidence ../evidence --device "$device" --index "$sample" || true
@@ -187,7 +191,10 @@ if [ "$mode" = shard ]; then
   # posters once per boot, 3.6-7.4 min after boot on an idle device, with SimRenderServer at 2-2.9 GB
   # (experiment run 45335574969). Let it finish before the first test. It ends when the burst is over or
   # 9 min after boot, records poster-wait.txt and one warm-up row, and never fails the shard.
-  python3 ../scripts/ios-sim-observe.py poster-wait --evidence ../evidence --device "$device" || echo "::warning::poster wait not recorded"
+  # Not needed when the poster service is off.
+  if [ "$poster_service" = on ]; then
+    python3 ../scripts/ios-sim-observe.py poster-wait --evidence ../evidence --device "$device" || echo "::warning::poster wait not recorded"
+  fi
 fi
 test_status=0
 # Simulator Keychain checks require an actual app identity. No distribution key is used.
