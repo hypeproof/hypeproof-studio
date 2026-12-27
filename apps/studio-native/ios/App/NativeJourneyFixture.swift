@@ -327,8 +327,7 @@ import UserNotifications
 /// Synthetic host for the quiz-change journey: answers task Q1 with version v2.
 private final class QuizChangeFixtureHost: QuizChangeHost {
     func requestChange(taskID: String) async throws -> QuizChangeResponse {
-        try await Task.sleep(nanoseconds: 200_000_000)
-        return QuizChangeResponse(taskID: taskID, version: "v2")
+        QuizChangeResponse(taskID: taskID, version: "v2")
     }
 }
 
