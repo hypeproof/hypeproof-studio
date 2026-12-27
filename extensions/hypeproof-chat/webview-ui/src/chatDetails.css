@@ -1208,8 +1208,10 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
 .hps-class-work { flex: 0 0 auto; }
 /* Where the panel scrolls the header has room to spare: the tall Korean letters of the mission stay inside its edge. */
 @media (max-width: 899px), (max-height: 640px) { .hps-shell[data-class-chat="work"] > .hp-mission { padding-block: var(--hp-space-2); } }
+/* The opened settings show the model, the thinking depth and the teacher's reason for each without a scroll of their own. */
+.hps-shell:is([data-class-chat="rows"], [data-class-chat="work"]) .hps-conversation-settings[open] { max-height: 40vh; }
 /* The undo line keeps its 360px, on a row of its own. */
-.hps-shell[data-class-chat="work"] > .hps-input-area > .hps-undo-toast[data-shown="true"] { margin-inline: max(0px, calc(50% - var(--ds-c-studio-chatdetails-size-106) / 2)); }
+.hps-shell[data-class-chat="work"] > .hps-input-area > .hps-undo-toast[data-shown="true"] { margin-inline: max(0%, calc(50% - var(--ds-c-studio-chatdetails-size-106) / 2)); }
 /* The list of files is placed from the edge of the message box, not from a column of its grid. */
 .hps-shell:is([data-class-chat="rows"], [data-class-chat="work"]) .hps-input-area .hps-input:not([data-file-context]) > .hps-file-mentions { grid-column: auto; }
 @media (min-width: 900px) and (min-height: 641px) {

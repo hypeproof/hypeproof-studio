@@ -18,9 +18,11 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // What the app draws under the conversation of such a seat: the model the teacher set, the thinking depth, the usage panel; and above it the list of what the AI can do.
 const model_selection = { revision: 'hps-model-selection/1', runtime: 'agent-sdk', provider: 'anthropic', default: 'claude-haiku-5-5', source: 'profile', choices: [{ alias: 'claude-haiku-5-5', id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', effort: { default: 'medium', allowed: ['low', 'medium'] } }] };
 const effort = { value: 'medium', source: 'course', allowed: ['low', 'medium'], locked: false };
+// The teacher fixed both: each has its reason beside it.
+const cohortSettings = { model: true, effort: true };
 const base = chatConfig(3);
 const aiCapabilities = [{ key: 'read', label: '작업 폴더의 파일 읽기', on: true }, { key: 'write', label: '작업 폴더의 파일 고치기', on: true, asks: true }];
-const work = chatConfig(3, { effort, aiCapabilities, profile: { ...base.profile, activity_kind: 'classroom', model_selection } });
+const work = chatConfig(3, { effort, cohortSettings, aiCapabilities, profile: { ...base.profile, activity_kind: 'classroom', model_selection } });
 const rehearsal = { ...work, rehearsalSeat: true, rehearsalPanel: { stucks: [{ id: 's1', expected_stuck: '예상 막힘 하나' }], route: { rehearsalModel: '모델 가', lessonModel: '모델 나', minor: true } }, profile: { ...work.profile, rehearsal: { version: 'm1', judged: false } } };
 const rows = structuredClone(work); delete rows.profile.lesson;
 assert.ok(work.profile.lesson.content.steps[0].ui, 'the first step has a work block');
@@ -95,6 +97,12 @@ try {
       check(!hidden.length, `${tag}: controls of the block that stay hidden: ${hidden}`);
       if (!low) check((await look()).seen >= floor, `${tag}: working in the block leaves the conversation where it is`);
     }
+    // One press on the settings row shows both of the teacher's reasons whole, and the message box stays.
+    if (low) await run(`document.querySelector('.hps-shell').scrollTop=1e6`);
+    await press('.hps-conversation-settings > summary');
+    const reasons = await run(`[...document.querySelectorAll('.hps-conversation-settings select')].map(s=>{const e=document.getElementById(s.getAttribute('aria-describedby'));if(!e)return 'none';const r=e.getBoundingClientRect(),x=r.left+Math.min(r.width/2,60);return [r.top+2,r.bottom-2].every(y=>e.contains(document.elementFromPoint(x,y)))?'whole':'cut'})`), opened = await look(); await shot('settings-open');
+    console.log(tag, 'settings open', JSON.stringify([reasons, opened.seen, opened.field, opened.foot]));
+    check(reasons.length === 2 && reasons.every(r => r === 'whole') && opened.field[0] >= 0 && opened.field[1] <= h && opened.foot[1] <= h + 1, `${tag}: the opened settings show both reasons whole: ${JSON.stringify([reasons, opened])}`);
     cases++;
   }
 } finally { await browser.close(); }
