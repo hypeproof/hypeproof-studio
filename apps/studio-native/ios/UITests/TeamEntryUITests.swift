@@ -604,8 +604,8 @@ final class TeamEntryUITests: XCTestCase {
     }
     private var viewportSnapshotFailureAttached = false
     private let homeIndicatorInset: CGFloat = 34
-    /// One short drag inside the viewport. A drag has no fling, so it cannot
-    /// carry a lazily loaded row past the viewport the way a swipe can.
+    /// One short drag inside the viewport. It glides on after the
+    /// release: a 60 pt drag moved a List by 268 pt.
     /// The drag runs in the List's left margin (8 pt in), outside the inset
     /// cells. At the centre it started inside the focused teamRequestBody
     /// TextView {36,396,330x130}, which took the drag, so the List never
@@ -616,6 +616,16 @@ final class TeamEntryUITests: XCTestCase {
         let lane = area.minX + 8
         origin.withOffset(CGVector(dx: lane, dy: area.minY + area.height * from))
             .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: lane, dy: area.minY + area.height * to)))
+        listMayGlide = true
+    }
+    private var listMayGlide = false
+    /// `isHittable`, or after a drag the same as a condition: it answers "not yet" where the direct read ends the case.
+    @MainActor private func canBeTapped(_ item: XCUIElement) -> Bool {
+        guard listMayGlide else { return item.isHittable }
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: item)
+        guard XCTWaiter.wait(for: [settled], timeout: 3) == .completed else { return false }
+        listMayGlide = false
+        return true
     }
     @MainActor private func revealFailure(_ app: XCUIApplication, _ item: XCUIElement, _ steps: [String], file: StaticString, line: UInt) {
         let name = "reveal-failure-" + String(item.description.prefix(60))
@@ -627,6 +637,8 @@ final class TeamEntryUITests: XCTestCase {
     /// real hittability. XCTest fails a case outright when asked whether an
     /// offscreen element is hittable ("Activation point invalid"), so
     /// isHittable is read only once the frame is inside the viewport (#4432).
+    /// The same failure came with the frame inside, right after a drag (run 52035688534
+    /// shard 5), probably because the List was still gliding; see canBeTapped.
     @MainActor private func listReveal(_ app: XCUIApplication, _ item: XCUIElement, containerID: String? = nil,
                                        toward preferred: RevealDirection = .towardEnd, file: StaticString = #filePath, line: UInt = #line) {
         var steps: [String] = []
@@ -639,7 +651,7 @@ final class TeamEntryUITests: XCTestCase {
             var direction = preferred
             if let frame, usableFrame(frame) {
                 if area.contains(frame) {
-                    if item.isHittable { return }
+                    if canBeTapped(item) { return }
                     steps.append("\(attempt): inside viewport \(area) but not hittable; frame=\(frame)")
                 } else {
                     steps.append("\(attempt): outside viewport \(area); frame=\(frame)")
