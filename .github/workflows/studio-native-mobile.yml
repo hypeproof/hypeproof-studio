@@ -94,7 +94,9 @@ jobs:
     name: iOS approval push simulator
     # Manual dispatch only. It ran on pull requests until 2026-12-03, when iOS UI tests stopped
     # running on pull requests; it never ran on main, so main's result does not change.
-    needs: scope
+    # It waits for the seed, so a missing cache entry is filled first: without one, both
+    # runs since #4453 failed at the 240 s boot limit. It still runs when the seed failed.
+    needs: [scope, ios-sim-seed]
     if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.scope.result == 'success' && needs.scope.outputs.run_native != 'false' }}
     # The preview xcode-27 image has intermittently lost its iOS runtime during boot.
     runs-on: macos-26
@@ -141,12 +143,12 @@ jobs:
             apps/studio-native/evidence/approval-push/ApprovalPush.xcresult
             apps/studio-native/evidence/approval-push/approval-push-*.png
           retention-days: 14
-  # Seeds the approval push job's once-booted simulator (#4432). Runs on main and on dispatch,
-  # only when the cache has no entry for this runner image and Xcode, so a cache miss never
-  # slows a PR. Its settle wait has its own limit; no approval push limit depends on it.
+  # Seeds the approval push job's once-booted simulator (#4432). Manual dispatch only, like that
+  # job, its only reader. It boots one only when the cache has no entry for this runner image and
+  # Xcode. Its settle wait has its own limit; no approval push limit depends on it.
   ios-sim-seed:
     name: iOS simulator seed
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-26
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
