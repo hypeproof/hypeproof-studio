@@ -933,8 +933,11 @@ final class TeamEntryUITests: XCTestCase {
         app.alerts.buttons["보내기"].tap()
         XCTAssertTrue(app.staticTexts["teamOutcomeReceipt"].waitForExistence(timeout:10))
         let shot=XCTAttachment(screenshot:app.screenshot());shot.name="hidden-request-explicit-reopen";shot.lifetime = .keepAlways;add(shot)
-        app.terminate()
-        // A failed device save keeps the unconfirmed words on screen and exportable; nothing is sent or inferred.
+    }
+
+    // TC-0915
+    // A failed device save keeps the unconfirmed words on screen and exportable; nothing is sent or inferred.
+    @MainActor func testHiddenRequestOutcomeWordsSurviveAFailedDeviceSave() throws {
         let failing = githubApp(["HP_TEAM_HIDDEN":"1","HP_TEAM_RELATED":"1","HP_TEAM_DRAFT_SAVE_FAILURE":"outcome"])
         XCTAssertTrue(failing.staticTexts["teamHiddenContentNotice"].waitForExistence(timeout:10))
         githubReveal(failing,failing.buttons["teamOutcomeEntry"]);failing.buttons["teamOutcomeEntry"].tap()
