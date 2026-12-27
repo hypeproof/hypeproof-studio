@@ -1174,6 +1174,11 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
     }
     // TC-1056
+    // TC-1066
+    // TC-1069
+    // TC-1072
+    // Scenario review:63962:TC-1066:1
+    // Scenario review:63962:TC-1066:2
     @MainActor func testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask() throws {
         let app = launch("quiz-change")
         let signIn = app.buttons["linkDesktop"]
@@ -1194,8 +1199,33 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
         XCTAssertTrue(app.navigationBars["퀴즈 과제"].exists)
         XCTAssertFalse(app.staticTexts["quizChangeError"].exists)
+        // The request went through save, check and done, and the three observation lines are separate.
+        let status = app.staticTexts["quizRequestStatus"]
+        XCTAssertEqual(status.label, "완료")
+        XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 완료")
+        XCTAssertFalse(app.staticTexts["quizUnreachableReason"].exists)
+        XCTAssertEqual(app.staticTexts["quizObservationSource"].label, "소스: 통과")
+        XCTAssertEqual(app.staticTexts["quizObservationIntegration"].label, "로컬 Service-host 통합: 관찰 없음")
+        XCTAssertEqual(app.staticTexts["quizObservationInstalledHost"].label, "설치 호스트/모바일: 관찰 없음")
+        // The fake host now rejects with the reason offline: the screen says so and keeps Q1 and its shown version.
+        XCTAssertTrue(button.isEnabled)
+        button.tap()
+        let failed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == '실패: offline'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [failed], timeout: 10), .completed, "The rejection reason must be shown.")
+        XCTAssertEqual(app.staticTexts["quizRequestTrail"].label, "저장됨 → 확인 중 → 실패: offline")
+        XCTAssertEqual(app.staticTexts["quizUnreachableReason"].label, "도달 불가 이유: offline")
+        XCTAssertEqual(app.staticTexts["quizObservationInstalledHost"].label, "설치 호스트/모바일: 관찰 없음")
+        XCTAssertEqual(app.staticTexts["quizTaskID"].label, "Q1")
+        XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v2")
         // Closing returns to the conversation; the existing question screen and composer still work.
         app.buttons["quizTaskClose"].tap()
+        // The built app on the simulator keeps the conversation outbox apart: the quiz request left
+        // no retry or send error there and the composer is still usable.
+        let composer = field(app)
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertTrue(composer.isEnabled)
+        XCTAssertFalse(app.buttons["sharedRetry"].exists)
+        XCTAssertFalse(app.staticTexts["sharedError"].exists)
         let questions = app.buttons["accountQuestionsEntry"]
         enabled(questions); questions.tap()
         XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10))

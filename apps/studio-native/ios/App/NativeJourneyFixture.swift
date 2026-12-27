@@ -9,7 +9,10 @@ import UserNotifications
     nonisolated static var inlineQuestions: Bool { enabled && ["inline-question", "quiz-change"].contains(JourneyConfiguration.scenario) }
     /// The quiz-change journey: the phone's quiz task screen talks to a fake host, never a real one.
     nonisolated static var quizChange: Bool { enabled && JourneyConfiguration.scenario == "quiz-change" }
+    /// The fake host answers the first change request and rejects every later one with the reason offline.
     static func makeQuizChangeHost() -> QuizChangeHost { QuizChangeFixtureHost() }
+    /// Only the source line has an observation in the fake host; the other two have none.
+    static var quizObservations: LocalHostObservations { LocalHostObservations(source: "통과") }
     static var questionTrace: [String: Any] { JourneyTransport.store.questionTrace() }
     static func questionEvent(_ event: String) { JourneyTransport.store.questionEvent(event) }
     static var feedbackRequests = 0
@@ -326,8 +329,11 @@ import UserNotifications
 
 /// Synthetic host for the quiz-change journey: answers task Q1 with version v2.
 private final class QuizChangeFixtureHost: QuizChangeHost {
+    private var requests = 0
     func requestChange(taskID: String) async throws -> QuizChangeResponse {
-        QuizChangeResponse(taskID: taskID, version: "v2")
+        requests += 1
+        if requests > 1 { throw QuizChangeRejected(reason: "offline") }
+        return QuizChangeResponse(taskID: taskID, version: "v2")
     }
 }
 
