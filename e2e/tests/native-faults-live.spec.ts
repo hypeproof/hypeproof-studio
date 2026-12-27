@@ -18,8 +18,10 @@ for (const mode of ["401", "429", "503", "timeout", "old-service", "old-client"]
     await fault(mode);
     const ctx = await launchApp({
       preseedToken: true,
+      stayOnStart: true, // with a saved seat the app opens the chat itself, as native-personas expects
       preseedCoach: { name: "코치" },
-      sdkStallTimeoutMs: 8000,
+      // The pauses between the retries of a 503 are longer than 8 s: the app's own limit there, or the watchdog ends the turn.
+      ...(mode === "503" ? {} : { sdkStallTimeoutMs: 8000 }),
     });
     try {
       const chat = await chatFrame(ctx.win);
