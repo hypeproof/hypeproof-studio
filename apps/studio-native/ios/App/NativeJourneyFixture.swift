@@ -524,7 +524,8 @@ private final class JourneyStore: @unchecked Sendable {
         return ["schema": "hps-card/1", "key": key, "kind": "qe:question", "attempt": 1, "prompt": "다음에는 무엇을 해 볼까요?",
             "select": tap ? "tap" : "pick", "segments": [["kind": "own_words", "text": "작게 시작하고 싶어요"]],
             "choices": [["id": "small", "label": "작게 해 보기"]],
-            "actions": tap ? [] : [["id": "save", "label": "답변 남기기", "primary": true, "needs_answer": true]],
+            "actions": tap ? [] : [["id": "save", "label": "답변 남기기", "primary": true, "needs_answer": true],
+                ["id": "revise", "label": "수정하기", "primary": false, "needs_answer": true], ["id": "example", "label": "예시 보기", "primary": false, "needs_answer": true]],
             "skip": "이번에는 넘기기"]
     }
     private func questionResponse(path: String, method: String, body: [String: Any]) -> (Int, [String: Any])? {
