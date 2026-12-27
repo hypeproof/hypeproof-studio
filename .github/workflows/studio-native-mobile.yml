@@ -32,9 +32,21 @@ jobs:
         env:
           NATIVE_EVENT: ${{ github.event_name }}
           NATIVE_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+          NATIVE_BASE_REF: ${{ github.event.pull_request.base.ref || '' }}
           NATIVE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           NATIVE_CHECKOUT: ${{ github.sha }}
         run: |
+          # GitHub builds the tested merge on the newest base branch, which can be ahead of the event's
+          # base (#5192). Take the merge's first parent only when it is proven to be that branch, at or
+          # after the event's base. Otherwise the event's base stays and the classifier asks for the full set.
+          if [ "$NATIVE_EVENT" = pull_request ]; then
+            read -r first second rest <<< "$(git show -s --format=%P "$NATIVE_CHECKOUT")"
+            if [ "$second" = "$NATIVE_HEAD" ] && [ -z "$rest" ] \
+              && git merge-base --is-ancestor "$NATIVE_BASE" "$first" \
+              && git merge-base --is-ancestor "$first" "refs/remotes/origin/$NATIVE_BASE_REF"; then
+              NATIVE_BASE="$first"
+            fi
+          fi
           trusted="$RUNNER_TEMP/native-merge-control"
           mkdir -p "$trusted"
           git show "$NATIVE_BASE:apps/studio-native/scripts/verify-native-candidate.py" > "$trusted/verify-native-candidate.py"
@@ -486,11 +498,23 @@ jobs:
         env:
           NATIVE_EVENT: ${{ github.event_name }}
           NATIVE_BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+          NATIVE_BASE_REF: ${{ github.event.pull_request.base.ref || '' }}
           NATIVE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           NATIVE_CHECKOUT: ${{ github.sha }}
           NATIVE_SELECTED: ${{ needs.scope.outputs.run_native }}
           NATIVE_RESULTS: '{"scope":"${{ needs.scope.result }}","contract":"${{ needs.contract.result }}","ios":"${{ needs.ios.result }}","android":"${{ needs.android.result }}"}'
         run: |
+          # GitHub builds the tested merge on the newest base branch, which can be ahead of the event's
+          # base (#5192). Take the merge's first parent only when it is proven to be that branch, at or
+          # after the event's base. Otherwise the event's base stays and the classifier asks for the full set.
+          if [ "$NATIVE_EVENT" = pull_request ]; then
+            read -r first second rest <<< "$(git show -s --format=%P "$NATIVE_CHECKOUT")"
+            if [ "$second" = "$NATIVE_HEAD" ] && [ -z "$rest" ] \
+              && git merge-base --is-ancestor "$NATIVE_BASE" "$first" \
+              && git merge-base --is-ancestor "$first" "refs/remotes/origin/$NATIVE_BASE_REF"; then
+              NATIVE_BASE="$first"
+            fi
+          fi
           trusted="$RUNNER_TEMP/native-merge-control"
           mkdir -p "$trusted"
           git show "$NATIVE_BASE:apps/studio-native/scripts/verify-native-candidate.py" > "$trusted/verify-native-candidate.py"

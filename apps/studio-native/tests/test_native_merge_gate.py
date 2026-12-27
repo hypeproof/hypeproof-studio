@@ -64,7 +64,7 @@ class GitFixture:
     def env(self):
         return dict(os.environ, RUNNER_TEMP=str(self.temp), GITHUB_OUTPUT=str(self.temp / 'output'),
                     GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2', NATIVE_EVENT='pull_request',
-                    NATIVE_BASE=self.base, NATIVE_HEAD=self.head, NATIVE_CHECKOUT=self.checkout)
+                    NATIVE_BASE=self.base, NATIVE_BASE_REF='main', NATIVE_HEAD=self.head, NATIVE_CHECKOUT=self.checkout)
     def states(self, **changes): return dict(scope='success', contract='success', ios='success', android='success', **changes)
     def cli(self, command, *, states=None, candidate=True, attempt=2, event='pull_request', base=None):
         args = ['python3', str(self.trusted / Path(SCRIPT).name), command, '--repo', str(self.repo),
@@ -194,6 +194,61 @@ class NativeMergeGate(unittest.TestCase):
         self.r.merge({DESKTOP: 'change\n'})
         self.assertEqual(self.r.scope(base='0' * 40)['decision'], 'FULL')
         self.assertEqual(self.r.scope(event='push')['decision'], 'FULL')
+
+    def moved_main(self, edits, *, main_edit=DESKTOP + '.main', on_main=True):
+        """The event names the old base; the tested merge is built on a later commit."""
+        f = GitFixture(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        f.write(main_edit, 'later work on main\n'); f.commit('main moved')
+        moved = f.git('rev-parse', 'HEAD').strip()
+        f.git('update-ref', 'refs/remotes/origin/main', moved if on_main else f.base)
+        f.merge(edits)
+        return f, moved
+
+    def classified(self, f):
+        r = f.workflow('Classify native scope from trusted base'); self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(f.receipt.read_text())
+
+    def joined(self, f, **values):
+        shutil.copytree(f.temp, f.temp / 'native-merge-scope', ignore=lambda d, names: [n for n in names if n != f.receipt.name])
+        return f.workflow('Verify exact native scope and existing job results', **values)
+
+    def test_moved_main_is_classified_against_the_commit_the_merge_was_built_on(self):
+        # Also when main itself changed native files: they are not this pull request's change.
+        for main_edit in (DESKTOP + '.main', NATIVE + '.main'):
+            f, moved = self.moved_main({DESKTOP: 'desktop change\n'}, main_edit=main_edit)
+            receipt = self.classified(f)
+            self.assertEqual((receipt['decision'], receipt['base_sha']), ('NOT_APPLICABLE', moved), receipt['reason'])
+            skipped = json.dumps(dict(scope='success', contract='skipped', ios='skipped', android='skipped'))
+            r = self.joined(f, NATIVE_SELECTED='false', NATIVE_RESULTS=skipped)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_moved_main_with_a_native_change_keeps_full_native(self):
+        f, moved = self.moved_main({NATIVE: 'native change\n'})
+        receipt = self.classified(f)
+        self.assertEqual((receipt['decision'], receipt['reason'], receipt['base_sha']), ('FULL', 'native_input_changed', moved))
+
+    def test_moved_main_uses_the_classifier_of_main_not_of_the_pull_request(self):
+        f, _ = self.moved_main({SCRIPT: 'raise SystemExit("candidate code ran")\n'})
+        self.assertEqual(self.classified(f)['decision'], 'FULL')
+
+    def test_a_first_parent_that_is_not_on_the_base_branch_keeps_full_native(self):
+        f, _ = self.moved_main({DESKTOP: 'desktop change\n'}, on_main=False)
+        receipt = self.classified(f)
+        self.assertEqual((receipt['decision'], receipt['base_sha']), ('FULL', f.base))
+        self.assertIn('exact base/head merge', receipt['reason'])
+        for name, value in (('NATIVE_BASE_REF', ''), ('NATIVE_BASE_REF', 'missing')):
+            r = f.workflow('Classify native scope from trusted base', **{name: value})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(f.receipt.read_text())['decision'], 'FULL')
+
+    def test_a_first_parent_beside_the_event_base_or_another_head_keeps_full_native(self):
+        f, _ = self.moved_main({DESKTOP: 'desktop change\n'})
+        f.git('checkout', '-q', '--orphan', 'other'); f.commit('unrelated history')
+        other = f.git('rev-parse', 'HEAD').strip(); f.git('checkout', '-q', '--detach', f.checkout)
+        for changed in (dict(NATIVE_BASE=other), dict(NATIVE_HEAD=f.base)):
+            r = f.workflow('Classify native scope from trusted base', **changed)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(f.receipt.read_text())['decision'], 'FULL')
 
     def test_native_deletion_move_and_special_files_are_not_exclusions(self):
         # A native file deleted or moved out of the app is a native change. Before D3 a desktop
