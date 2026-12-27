@@ -102,41 +102,14 @@ runs its own gate on every one.
 
 ---
 
-## 3. Cloudflare Access on the Chalk host — **before any log retrieval**
+## 3. Log retrieval on the Chalk host
 
-This is the one with a real consequence, so it is worth reading rather than
-pasting.
+Chalk's log-retrieval route returns `events.jsonl`, which contains **participants'
+questions verbatim**. The 2026-08-22 cohorts are children.
 
-Chalk's log-retrieval route (`GET …/logs/:seat/:day/:session/:file`) returns
-`events.jsonl`, which contains **participants' questions verbatim**. The
-2026-08-22 cohorts are children.
-
-The route grants operator rights on **either** a dedicated
-`HPS_LOGS_OPERATOR_SECRET`, **or** the presence of a
-`cf-access-authenticated-user-email` header. That second branch does not verify
-a JWT and has no email allowlist — it trusts the header.
-
-On `api.hypeproof-ai.xyz` that is safe: Cloudflare's edge strips a
-client-supplied `cf-access-*` header, and this was checked by sending one
-(`401 Auth required`, header not honoured). **The Chalk host does not exist yet,
-so the same protection is unverified there.**
-
-Before retrieval is used:
-
-1. Put a **Cloudflare Access application** on `chalk.hypeproof-ai.xyz/admin/*`.
-2. Add an **email allowlist** — today any Access identity in the zone qualifies
-   as an operator.
-3. Then confirm the header is not honoured from outside:
-
-```bash
-curl -s -o /dev/null -w '%{http_code}\n' \
-  -H 'cf-access-authenticated-user-email: attacker@example.com' \
-  https://chalk.hypeproof-ai.xyz/admin/cohorts/kids-workshop-2026-a/logs
-# expect 401 or an Access redirect — NOT 200
-```
-
-If that returns 200, stop and remove the Access branch from
-`chalk/src/routes/logs-admin.ts` before using retrieval.
+The rule: **only the dedicated `HPS_LOGS_OPERATOR_SECRET` opens it.** An instructor
+token does not. The check runs on every read. Where the secret is not configured,
+everyone is refused.
 
 Listing (arrival check, roster diff) is metadata only and is not affected —
 it never opens a file.
