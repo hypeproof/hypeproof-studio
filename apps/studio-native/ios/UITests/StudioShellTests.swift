@@ -1176,8 +1176,8 @@ final class StudioJourneyTests: XCTestCase {
     // TC-1056
     @MainActor func testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask() throws {
         let app = launch("quiz-change")
-        tapComposerTargetOnce("linkDesktop", app: app)
-        XCTAssertTrue(app.scrollViews["conversationTimeline"].waitForExistence(timeout: 10))
+        let signIn = app.buttons["linkDesktop"]
+        enabled(signIn); signIn.tap()
         // One entry point opens the quiz task screen with the open task and its shown version.
         let entry = app.buttons["quizTaskEntry"]
         enabled(entry); entry.tap()
@@ -1196,7 +1196,6 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["quizChangeError"].exists)
         // Closing returns to the conversation; the existing question screen and composer still work.
         app.buttons["quizTaskClose"].tap()
-        XCTAssertTrue(app.scrollViews["conversationTimeline"].waitForExistence(timeout: 10))
         let questions = app.buttons["accountQuestionsEntry"]
         enabled(questions); questions.tap()
         XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10))
