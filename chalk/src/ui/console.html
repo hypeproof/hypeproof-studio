@@ -218,8 +218,10 @@ function focusConnectBox() { document.querySelector('[data-chalk-connect] button
     return res;
   };
 }
+// load() re-reads the panel after it has drawn the disconnected guidance; that read must not erase the guidance.
+let panelRedrawFromLoad = false;
 globalThis.chalkConnection?.onChange((c) => {
-  if (c && c.connected === false && !c.unavailable) dropConnectionView();
+  if (c && c.connected === false && !c.unavailable && !panelRedrawFromLoad) dropConnectionView();
   if (disconnectFocusPending) { disconnectFocusPending = false; focusConnectBox(); }
 });
 
@@ -266,7 +268,7 @@ function recoveryError(run, err) {
   let wrap = [...$("cohorts").children].find(el => el.dataset && el.dataset.cohort === run.target.cohort);
   if (!wrap) { wrap = document.createElement('fieldset'); $("cohorts").appendChild(wrap); }
   renderCohortError(wrap, run.target.cohort, err, true);
-  clearTimeout(run.timer);
+  run.settled = true;
 }
 function disconnectedMessage(conn) {
   return conn.expired ? '강사 연결이 만료됐어요. 위의 ‘다시 연결’을 눌러주세요.'
@@ -277,11 +279,19 @@ function disconnectedMessage(conn) {
 async function load(keepWork = false, focusTarget = null) {
   retireLoad();
   if (focusTarget) recoveryTarget = focusTarget;
-  const run = { target: recoveryTarget, stale: false, timer: null };
+  // settled: the focus target has its final screen. late: the 1000 ms deadline passed, so only a
+  // non-target cohort that was already reading may still draw itself.
+  const run = { target: recoveryTarget, stale: false, late: false, settled: false, timer: null };
   activeLoad = run;
   if (run.target) run.timer = setTimeout(() => {
-    recoveryError(run, stateReadError("상태 조회 시간이 초과됐어요. ‘담당 수업 불러오기’를 다시 눌러주세요."));
-    run.stale = true;
+    if (run.stale) return;
+    if (!run.settled) recoveryError(run, stateReadError("상태 조회 시간이 초과됐어요. ‘담당 수업 불러오기’를 다시 눌러주세요."));
+    run.late = true;
+    for (const wrap of $("cohorts").children) {
+      if (wrap.dataset && wrap.dataset.loading === "1" && wrap.dataset.cohort !== run.target.cohort) {
+        renderCohortError(wrap, wrap.dataset.cohort, stateReadError("상태 조회 시간이 초과됐어요. ‘담당 수업 불러오기’를 다시 눌러주세요."), false);
+      }
+    }
   }, 1000);
   const banner = $("tokenBanner");
   banner.innerHTML = ""; $("cohorts").innerHTML = "";
@@ -291,7 +301,7 @@ async function load(keepWork = false, focusTarget = null) {
   try {
   // The connection status carries the handle, the expiry and the scope list. The Service still checks every call.
   const conn = await api('/connect/status', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
-  if (run.stale) return;
+  if (run.stale || run.late) return;
   if (!conn || typeof conn.connected !== 'boolean' || (conn.connected &&
     (!Array.isArray(conn.scopes) || conn.scopes.some(scope => !scope || typeof scope.cohort !== 'string' || !Array.isArray(scope.profiles))))) throw stateReadError();
   if (!conn.connected) {
@@ -300,6 +310,9 @@ async function load(keepWork = false, focusTarget = null) {
     const message = disconnectedMessage(conn);
     banner.innerHTML = '<div class="banner err">' + esc(message) + '</div>';
     recoveryError(run, stateReadError(message));
+    // The panel must say the same thing: re-read it without letting its listener erase what was just drawn.
+    panelRedrawFromLoad = true;
+    try { await globalThis.chalkConnection?.refresh(); } finally { panelRedrawFromLoad = false; }
     return;
   }
   const payload = { u: conn.member && conn.member.name, exp: Math.floor(Date.parse(conn.expires_at) / 1000), scopes: conn.scopes };
@@ -315,14 +328,14 @@ async function load(keepWork = false, focusTarget = null) {
   distributionTargets = [];
   try {
     const routing = await api('/workshop/boa-tokens', { method: 'GET' });
-    if (run.stale) return;
+    if (run.stale || run.late) return;
     if (!routing || !Array.isArray(routing.targets) || routing.targets.some((target) =>
       !target || typeof target.cohort !== 'string' || !Array.isArray(target.profiles) ||
       target.profiles.some((id) => typeof id !== 'string'))) throw new Error('배부 설정 형식이 올바르지 않습니다.');
     distributionTargets = routing.targets;
   } catch {
-    if (run.stale) return;
-    banner.innerHTML += '<div class="banner warn">공개 배부 보드 설정을 확인하지 못했습니다. 이번 발급 결과는 보드에 자동 게시되지 않으므로 학생에게 직접 전달하세요.</div>';
+    if (run.stale || run.late) return;
+    banner.innerHTML +='<div class="banner warn">공개 배부 보드 설정을 확인하지 못했습니다. 이번 발급 결과는 보드에 자동 게시되지 않으므로 학생에게 직접 전달하세요.</div>';
   }
   if (!(payload.scopes || []).length) {
     $("cohorts").innerHTML = '<div class="banner warn">이 연결에 고른 수업이 없습니다. 위의 ‘다시 연결’에서 수업을 고른 뒤 다시 불러오세요.</div>';
@@ -332,7 +345,7 @@ async function load(keepWork = false, focusTarget = null) {
   for (const scope of payload.scopes) void renderCohort(scope, run);
   if (run.target && !payload.scopes.some(scope => scope.cohort === run.target.cohort)) recoveryError(run, stateReadError(missingTargetMessage));
   } catch (err) {
-    if (run.stale) return;
+    if (run.stale || run.late) return;
     const unreachable = err.unreachable || /^HTTP 5/.test(err.message);
     banner.innerHTML = '<div class="banner err">' + esc(err.guidance || (unreachable ? readFailureMessage({ unreachable: true }, '담당 수업 불러오기') : mapServerError(err.message))) + '</div>';
     recoveryError(run, unreachable && !err.guidance ? Object.assign(err, { unreachable: true }) : err);
@@ -353,20 +366,25 @@ async function renderCohort(scope, run) {
   const wrap = document.createElement("fieldset");
   wrap.dataset.cohort = scope.cohort;
   wrap.innerHTML = '<legend>② 세션 — ' + esc(scope.cohort) + '</legend><div class="help">불러오는 중…</div>';
+  wrap.dataset.loading = "1";
   $("cohorts").appendChild(wrap);
+  // After the deadline the focus target already shows its final error; only other cohorts may still draw.
+  const targetDone = () => run.stale || (run.late && run.target?.cohort === scope.cohort);
 
   let state;
   try {
     state = await api("/admin/cohorts/" + encodeURIComponent(scope.cohort) + "/state", { method: "GET" });
-    if (run.stale) return;
+    if (targetDone()) return;
     if (!state || !Array.isArray(state.profiles) || state.profiles.some(p => !p || typeof p.id !== 'string')) throw stateReadError();
   } catch (err) {
-    if (run.stale) return;
-    if (focusProfile !== null) clearTimeout(run.timer);
+    if (targetDone()) return;
+    delete wrap.dataset.loading;
+    if (focusProfile !== null) run.settled = true;
     renderCohortError(wrap, scope.cohort, err, focusProfile !== null);
     return;
   }
 
+  delete wrap.dataset.loading;
   const canStart = state.scope ? state.scope.can_start_session : false;
   const maxH = state.scope ? state.scope.max_session_hours : 4;
   let html = '<legend>② 세션 — ' + esc(scope.cohort) + '</legend>';
@@ -445,7 +463,7 @@ async function renderCohort(scope, run) {
     const track = [...wrap.querySelectorAll('.track')].find(el => el.id === 'trk-' + focusProfile);
     const sessionButton = track?.querySelector('[data-open], [data-close]');
     if (!sessionButton) { recoveryError(run, stateReadError(missingTargetMessage)); return; }
-    clearTimeout(run.timer);
+    run.settled = true;
     recoveryTarget = null;
     sessionButton.focus();
   }
