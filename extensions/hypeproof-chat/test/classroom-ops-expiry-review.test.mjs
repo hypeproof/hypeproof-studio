@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -119,14 +119,18 @@ test('F5 negative control: explicit disconnect does not resume a pending upload'
   assert.equal(JSON.parse(await readFile(f.stateFile, 'utf8')).receipt_id, undefined);
 });
 
+// TC-1396
 test('test_tc_0669_teardown_removes_the_folder_while_a_late_write_lands', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'hps-ops-expiry-review-'));
   await mkdir(join(dir, 'outbox'), { recursive: true });
   let stop = false, n = 0;
   const writer = (async () => { while (!stop && n < 200) { await writeFile(join(dir, 'outbox', `late-${n++}.tmp`), 'x').catch(() => {}); await new Promise((r) => setTimeout(r, 1)); } })();
-  try { await removeDir(dir); } finally { stop = true; await writer; }
+  try {
+    await removeDir(dir);
+    // Right after removeDir, before any second rm could hide a leftover: the folder itself is gone.
+    await assert.rejects(stat(dir), { code: 'ENOENT' });
+  } finally { stop = true; await writer; }
   await rm(dir, { recursive: true, force: true });
-  await assert.rejects(readFile(join(dir, 'host.cjs')), { code: 'ENOENT' });
 });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
