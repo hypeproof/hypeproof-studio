@@ -245,11 +245,22 @@ const tests = [
   test_disconnect_during_retry_hides_button_and_ignores_late_answer,
   test_late_read_failure_after_save_notice_keeps_notice_and_sends_once,
 ];
-for (const t of tests) {
-  const b = await launch(bin);
-  try {
-    console.log(`  run  chalk/test/budgets-reload.browser.mjs#${t.name}`);
-    await t(b);
-    console.log(`  ok  ${t.name}`);
-  } finally { await b.close(); }
+// Scenario: TC-0360 every budgets-reload browser scenario, old and new, passes on the changed page, each in its own browser
+// TC-0360
+async function test_tc_0360_whole_budgets_reload_suite_passes_after_change() {
+  const passed = [];
+  for (const t of tests) {
+    const b = await launch(bin);
+    try {
+      console.log(`  run  chalk/test/budgets-reload.browser.mjs#${t.name}`);
+      await t(b);
+      console.log(`  ok  ${t.name}`);
+      passed.push(t.name);
+    } finally { await b.close(); }
+  }
+  assert.equal(tests.length, 11);
+  assert.deepEqual(passed, tests.map((t) => t.name));
 }
+console.log('  run  chalk/test/budgets-reload.browser.mjs#test_tc_0360_whole_budgets_reload_suite_passes_after_change');
+await test_tc_0360_whole_budgets_reload_suite_passes_after_change();
+console.log('  ok  test_tc_0360_whole_budgets_reload_suite_passes_after_change');
