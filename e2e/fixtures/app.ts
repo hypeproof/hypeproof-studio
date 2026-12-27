@@ -273,6 +273,9 @@ export async function launchApp(opts: LaunchOptions = { preseedToken: true }): P
         // Playwright cannot see or click) — required to drive approval modals
         // (writeFile/openBrowser) in SDK-runtime specs.
         "window.dialogStyle": "custom",
+        // The app's own title is its name only (#5173). The folder switch specs read the open folder from the
+        // title, so it is put first here; shell-brand.smoke.mjs checks the default that people see.
+        "window.title": "${folderName}${separator}${appName}",
         ...(opts.sdkStallTimeoutMs?{"hypeproofChat.sdkStallTimeoutMs":opts.sdkStallTimeoutMs}:{}),
         ...(opts.requireWriteApproval ? {"hypeproofChat.requireApprovalFor":["writeFile","executeShell","openBrowser","delegateAgent","browserType"]} : {}),
         "workbench.startupEditor": "none",

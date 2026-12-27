@@ -74,7 +74,7 @@ test('actual folder switch A to B to A preserves drafts and rejects a shared roo
   // begin() reloads the workbench into the new folder. A read inside that reload is
   // pending, not a failure (rc.2 acceptance run 39269616136 failed exactly there).
   await expect.poll(()=>readAcrossReload(()=>ctx.win.locator('iframe.webview').evaluateAll((nodes,old)=>nodes.filter(n=>old.includes(n.getAttribute('name'))).length,oldViews),-1)).toBe(0);
-  await expect.poll(()=>readAcrossReload(()=>ctx.win.title(),'')).toContain('activity-b');
+  await expect.poll(()=>readAcrossReload(()=>ctx.win.title(),'')).toMatch(/^activity-b /);
   // The pending activity intent resumes B directly after the real folder
   // reload. Do not wait for the transient start page after chat has opened.
   chat=await chatFrame(ctx.win);
@@ -90,7 +90,7 @@ test('actual folder switch A to B to A preserves drafts and rejects a shared roo
   await saved.and(list.locator(`[title*=${JSON.stringify(ctx.wsDir)}]`)).click();
   const bViews=await ctx.win.locator('iframe.webview').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('name')));await begin();
   await expect.poll(()=>readAcrossReload(()=>ctx.win.locator('iframe.webview').evaluateAll((nodes,old)=>nodes.filter(n=>old.includes(n.getAttribute('name'))).length,bViews),-1)).toBe(0);
-  await expect.poll(()=>readAcrossReload(()=>ctx.win.title(),'activity-b')).not.toContain('activity-b');
+  await expect.poll(()=>readAcrossReload(()=>ctx.win.title(),'')).toMatch(/^ws /);
   // Choosing saved activity A and 이 활동 시작하기 is the pending intent: like B above, A
   // resumes straight into chat after the folder reload, with no 이어서 하기 step.
   chat=await chatFrame(ctx.win);await expect(chat.getByRole('textbox',{name:/보낼 메시지/})).toHaveValue('A에서 작성 중인 합성 초안');
