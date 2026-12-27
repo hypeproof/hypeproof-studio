@@ -32,8 +32,7 @@ private final class ScriptedHost: LocalRequestHost, @unchecked Sendable {
 final class LocalHostRequestTests: XCTestCase {
     private let request = LocalRequest(id: "R1", hostName: "내 컴퓨터", body: "Q1 변경 요청")
 
-    // TC-1066
-    func test_tc_1066_rejected_request_goes_saved_checking_failed_offline() async {
+    func test_rejected_request_goes_saved_checking_failed_offline() async {
         let store = RecordingStore()
         let host = ScriptedHost(sendResult: .rejected(reason: "offline"), statusReply: .rejected(reason: "offline"))
         let flow = LocalRequestFlow(store: store, host: host)
@@ -45,8 +44,7 @@ final class LocalHostRequestTests: XCTestCase {
         XCTAssertEqual(store.states["R1"], .failed(reason: "offline"))
     }
 
-    // TC-1066
-    func test_tc_1066_accepted_request_goes_saved_checking_done() async {
+    func test_accepted_request_goes_saved_checking_done() async {
         let flow = LocalRequestFlow(store: RecordingStore(), host: ScriptedHost())
         var shown: [String] = []
         let outcome = await flow.submit(request) { shown.append(LocalRequestText.status($0)) }

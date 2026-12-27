@@ -1174,8 +1174,11 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
     }
     // TC-1056
+    // TC-1066
     // TC-1069
     // TC-1072
+    // Scenario review:63962:TC-1066:1
+    // Scenario review:63962:TC-1066:2
     @MainActor func testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask() throws {
         let app = launch("quiz-change")
         let signIn = app.buttons["linkDesktop"]
