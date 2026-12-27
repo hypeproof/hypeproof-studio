@@ -117,6 +117,11 @@ try {
         await b.evaluate(`(()=>{const d=document.querySelector('.hps-advanced-response'); if(d) d.open=true;})()`); await wait(200);
         ok(await b.evaluate(`!!document.querySelector('.hps-preferences')`), `${surface}: the real settings dialog opened`);
       }
+      // A class seat keeps the settings in one closed row: the learner opens it with a press on its line.
+      else {
+        await b.evaluate(`document.querySelector('.hps-conversation-settings:not([open]) > summary')?.click()`); await wait(200);
+        ok(await b.evaluate(`document.querySelector('.hps-conversation-settings')?.open === true`), `${surface}: the settings row opened`);
+      }
       for (const forced of [false, true]) for (const width of [1420, 800, 320]) {
         const where = `${surface}/${isManaged ? 'managed' : 'unmanaged'}/${theme}/${width}${forced ? '/forced-colors' : ''}`;
         await b.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
