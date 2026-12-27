@@ -31,7 +31,7 @@ async function waitFor(b, expr, why) {
   for (let i = 0; i < 100; i++) { if (await b.evaluate(expr)) return; await sleep(30); }
   throw new Error(`timeout: ${why}`);
 }
-// reads: list of 'ok' | 'fail' | 'held-ok' (last repeats); save: 'ok' | 'network'.
+// reads: list of 'ok' | 'fail' | 'text' | 'held-ok' | 'held-fail' (last repeats); save: 'ok' | 'network'.
 async function open(b, { reads, save = 'ok', wait = true }) {
   await b.load(await served(), { width: 1000, height: 900 });
   await b.evaluate(`(() => {
@@ -45,7 +45,8 @@ async function open(b, { reads, save = 'ok', wait = true }) {
       if (method === 'GET') {
         const r = reads[Math.min(n++, reads.length - 1)];
         if (r.startsWith('held-')) await new Promise((go) => window.__held.push(go));
-        if (r === 'fail') throw new TypeError('Failed to fetch');
+        if (r === 'fail' || r === 'held-fail') throw new TypeError('Failed to fetch');
+        if (r === 'text') return new Response('<html>not json</html>', { status: 200, headers: { 'content-type': 'text/html' } });
         return json(view());
       }
       if (save === 'network') throw new TypeError('Failed to fetch');
@@ -155,9 +156,10 @@ async function test_disconnect_during_retry_hides_button_and_ignores_late_answer
   assert.match(s.status, /연결을 해제했습니다/);
 }
 
-// Scenario: an earlier read failing late after an unknown save result keeps the notice and input and never resends the save
+// Scenario: TC-0359 an earlier read failing late after an unknown save result keeps the notice and input and never resends the save
+// TC-0359
 async function test_late_read_failure_after_save_notice_keeps_notice_and_sends_once(b) {
-  await open(b, { reads: ['ok', 'held-ok'], save: 'network' });
+  await open(b, { reads: ['ok', 'held-fail'], save: 'network' });
   await click(b, '새로고침');
   await waitFor(b, `window.__held.length === 1`, '새로고침 조회가 시작되지 않음');
   await click(b, '수업 배정 조절');
@@ -170,9 +172,71 @@ async function test_late_read_failure_after_save_notice_keeps_notice_and_sends_o
   assert.match(s.status, /저장 여부를 확인할 수 없/);
   assert.equal(await b.evaluate(`document.querySelector('#limits input').value`), '120');
   assert.equal(s.writes.length, 1);
+  assert.equal(s.reads, 2);
+}
+
+// Scenario: TC-0355 a network error on the status GET tells the instructor to press 다시 불러오기, never 새로고침
+// TC-0355
+async function test_tc_0355_network_failure_guides_to_reload_button_without_refresh_word(b) {
+  await open(b, { reads: ['fail'] });
+  const s = await snap(b);
+  assert.match(s.status, /다시 불러오기/);
+  assert.doesNotMatch(s.status, /새로고침/);
+  assert.equal(s.buttons, 1);
+}
+
+// Scenario: TC-0356 saved, then the status read fails: the text guides to 다시 불러오기; pressing it fills the cards and hides the button
+// TC-0356
+async function test_tc_0356_saved_then_read_fails_guides_to_reload_and_reload_recovers(b) {
+  await open(b, { reads: ['ok', 'fail', 'ok'], save: 'ok' });
+  await click(b, '수업 배정 조절');
+  await b.evaluate(`(() => { document.querySelector('#limits input').value = '120'; document.getElementById('slots').value = '3'; })()`);
+  await click(b, '저장');
+  await waitFor(b, `/저장은 완료/.test(document.getElementById('status').textContent)`, '저장 완료 안내가 없음');
+  let s = await snap(b);
+  assert.match(s.status, /다시 불러오기/);
+  assert.doesNotMatch(s.status, /새로고침/);
+  assert.equal(s.buttons, 1);
+  await pressReload(b);
+  await waitFor(b, `document.querySelectorAll('#overview section').length === 1`, '현황 카드가 그려지지 않음');
+  s = await snap(b);
+  assert.equal(s.buttons, 0);
+  assert.match(s.status, /확인 시각/);
+  assert.equal(s.writes.length, 1);
+}
+
+// Scenario: TC-0357 a status answer that is not JSON tells the instructor to press 다시 불러오기, never 새로고침
+// TC-0357
+async function test_tc_0357_non_json_status_answer_guides_to_reload_without_refresh_word(b) {
+  await open(b, { reads: ['text'] });
+  const s = await snap(b);
+  assert.match(s.status, /응답을 읽지 못했습니다/);
+  assert.match(s.status, /다시 불러오기/);
+  assert.doesNotMatch(s.status, /새로고침/);
+  assert.equal(s.buttons, 1);
+}
+
+// Scenario: TC-0358 a save that fails by network keeps the unknown-result text, with the 다시 불러오기 button still hidden
+// TC-0358
+async function test_tc_0358_save_network_error_keeps_unknown_text_and_hides_reload_button(b) {
+  await open(b, { reads: ['ok'], save: 'network' });
+  await click(b, '수업 배정 조절');
+  await b.evaluate(`(() => { document.querySelector('#limits input').value = '120'; document.getElementById('slots').value = '3'; })()`);
+  await click(b, '저장');
+  await waitFor(b, `/저장 여부를 확인할 수 없/.test(document.getElementById('status').textContent)`, '저장 실패 안내가 없음');
+  await sleep(300);
+  const s = await snap(b);
+  assert.match(s.status, /새로고침해 현황을 확인한 뒤/);
+  assert.equal(s.buttons, 0);
+  assert.equal(await b.evaluate(`document.getElementById('reload').hidden`), true);
+  assert.equal(s.writes.length, 1);
 }
 
 const tests = [
+  test_tc_0355_network_failure_guides_to_reload_button_without_refresh_word,
+  test_tc_0356_saved_then_read_fails_guides_to_reload_and_reload_recovers,
+  test_tc_0357_non_json_status_answer_guides_to_reload_without_refresh_word,
+  test_tc_0358_save_network_error_keeps_unknown_text_and_hides_reload_button,
   test_tc_0305_failed_status_read_shows_reload_button,
   test_tc_0306_reload_success_draws_cards_and_removes_button,
   test_tc_0307_reload_failure_keeps_button_and_focus,
@@ -181,11 +245,22 @@ const tests = [
   test_disconnect_during_retry_hides_button_and_ignores_late_answer,
   test_late_read_failure_after_save_notice_keeps_notice_and_sends_once,
 ];
-for (const t of tests) {
-  const b = await launch(bin);
-  try {
-    console.log(`  run  chalk/test/budgets-reload.browser.mjs#${t.name}`);
-    await t(b);
-    console.log(`  ok  ${t.name}`);
-  } finally { await b.close(); }
+// Scenario: TC-0360 every budgets-reload browser scenario, old and new, passes on the changed page, each in its own browser
+// TC-0360
+async function test_tc_0360_whole_budgets_reload_suite_passes_after_change() {
+  const passed = [];
+  for (const t of tests) {
+    const b = await launch(bin);
+    try {
+      console.log(`  run  chalk/test/budgets-reload.browser.mjs#${t.name}`);
+      await t(b);
+      console.log(`  ok  ${t.name}`);
+      passed.push(t.name);
+    } finally { await b.close(); }
+  }
+  assert.equal(tests.length, 11);
+  assert.deepEqual(passed, tests.map((t) => t.name));
 }
+console.log('  run  chalk/test/budgets-reload.browser.mjs#test_tc_0360_whole_budgets_reload_suite_passes_after_change');
+await test_tc_0360_whole_budgets_reload_suite_passes_after_change();
+console.log('  ok  test_tc_0360_whole_budgets_reload_suite_passes_after_change');
