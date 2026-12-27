@@ -1174,6 +1174,19 @@ body.vscode-high-contrast .hps-shell .hps-input > .hps-file-mentions { border-co
   /* Its own line height: Korean letters come from a second, taller font, and `lh` would count the first one's line. */
   .hps-shell[data-class-chat] .hps-input-area textarea { field-sizing: content; line-height: var(--hp-leading-label); min-height: var(--hp-control-min); max-height: calc(3lh + 2 * var(--ds-c-studio-styles-space-15) + 2 * var(--ds-c-studio-styles-size-3)); }
 }
+/* A step with a work block, in a low window: the header (up to 283px) and the composer stuck to both edges leave no room between
+ * them, so a control that gets the focus lay under one of them and no scrolling could bring a 44px button into sight. The header
+ * stops sticking and scrolls away with the rest (the composer stays; stickyEdges.ts then reports only what the composer covers).
+ * The conversation keeps a floor only where the class seat folds (narrow or low); a wide, tall seat keeps its fixed transcript.
+ * A column under 440px keeps the sticky header: there the panel scrolls clear of it (stickyEdges.ts) as on every other seat.
+ * The header selector starts with the shell's own scroll scope, so a focus ring inside the header is drawn inset. */
+@media (max-width: 899px), (max-height: 640px) {
+  .hps-shell:has(> .hp-mission .hp-mission-sentence):has(.hp-step-work) > .hps-messages { flex: 1 0 var(--ds-c-studio-chatdetails-size-27); min-height: var(--ds-c-studio-chatdetails-size-27); }
+  .hps-shell:has(> .hp-mission .hp-mission-sentence):has(.hp-step-work) > .hps-messages > * { flex-shrink: 0; }
+}
+@media (min-width: 440px) and (max-height: 640px) {
+  .hps-shell:has(> .hp-mission .hp-mission-sentence) > .hp-mission:has(~ .hp-step-work, ~ * .hp-step-work) { position: static; max-height: 30%; overflow-y: auto; }
+}
 /* The learner's own goal, opened above the composer, scrolls in its own box instead of covering the conversation. */
 @media (min-width: 700px) { .hps-shell[data-class-chat] .hps-goal-expanded { max-height: 18vh; overflow-y: auto; } }
 /* A notice line above the shell takes its height from the shell, instead of pushing the composer under the window: on every

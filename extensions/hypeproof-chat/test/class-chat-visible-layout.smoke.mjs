@@ -127,21 +127,33 @@ try {
     cases++;
   }
   // The keyboard, there: whatever Tab reaches outside the composer comes to rest between the sticky header and the sticky
-  // composer, whole (what lies on top at five of its points). Not for a work block: in a window this low its header and the
-  // composer leave no room for a button.
+  // composer, whole (what lies on top at five of its points). A step with a work block too: a low window gives its header
+  // lower or no sticking, so no button lies under it.
   const focused = `(()=>{const e=document.activeElement,foot=document.querySelector('.hps-input-area');if(!e||e===document.body||foot.contains(e))return null;const r=e.getBoundingClientRect();
     const hit=[[.5,.5],[.1,.15],[.9,.15],[.1,.85],[.9,.85]].filter(([x,y])=>{const h=document.elementFromPoint(r.left+r.width*x,r.top+r.height*y);return h&&(e.contains(h)||h.contains(e)&&!h.matches('.hps-input-area,.hp-mission,#root'))}).length;
-    return {what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit}})()`;
-  for (const [name, config] of [['no lesson', noLesson], ['the lesson', lesson], ['a lesson with a mission', withMission]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) {
-    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},true)`); await delay();
+    const shell=document.querySelector('.hps-shell'),cs=getComputedStyle(shell),rail=e.closest('.hp-rail-lesson'),rr=rail&&rail.getBoundingClientRect();
+    return {what:(e.getAttribute('aria-label')||e.textContent||e.className).trim().slice(0,30),at:[Math.round(r.top),Math.round(r.bottom)],composer:Math.round(foot.getBoundingClientRect().top),hit,pad:[cs.scrollPaddingTop,cs.scrollPaddingBottom],scroll:[shell.scrollTop,shell.scrollHeight,shell.clientHeight],rail:rr&&[Math.round(rr.top),Math.round(rr.bottom),rail.scrollTop],list:(l=>l&&[Math.round(l.getBoundingClientRect().top),Math.round(l.getBoundingClientRect().bottom),l.scrollTop,l.scrollHeight,l.clientHeight,getComputedStyle(l).overflowY])(e.closest('.hps-messages')),parent:e.parentElement.className}})()`;
+  // Tab and Shift+Tab through the panel; every stop outside the composer must be wholly in sight.
+  const walk = async (name, config, w, h, notice) => {
+    await open(w, h, false); await browser.evaluate(`mount(${JSON.stringify(config)},${notice})`); await delay();
     let stops = 0;
     for (const modifiers of [0, 8]) for (let i = 0; i < 30; i++) {
       for (const type of ['rawKeyDown', 'keyUp']) await browser.send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, modifiers });
       const f = await browser.evaluate(focused); if (!f) continue;
-      stops++; assert.equal(f.hit, 5, `${w}x${h}, ${name}, a line above the chat: ${modifiers ? 'Shift+Tab' : 'Tab'} brings "${f.what}" wholly into sight: ${JSON.stringify(f)}`);
+      stops++; assert.equal(f.hit, 5, `${w}x${h}, ${name}, ${notice ? 'a line above the chat' : 'no line above'}: ${modifiers ? 'Shift+Tab' : 'Tab'} brings "${f.what}" wholly into sight: ${JSON.stringify(f)}`);
     }
     assert.ok(stops >= 20, `${w}x${h}, ${name}: the keyboard reached ${stops} controls`); cases++;
-  }
+  };
+  for (const [name, config] of [['no lesson', noLesson], ['the lesson', lesson], ['a lesson with a mission', withMission]]) for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) await walk(name, config, w, h, true);
+  // TC-1363
+  await (async function test_tc_1363_keyboard_check_covers_a_work_block_step() { for (const [w, h] of [[944, 533], [472, 533], [720, 790]]) await walk('a work block', withBlock, w, h, true); console.log('ok test_tc_1363_keyboard_check_covers_a_work_block_step'); })();
+  const blockWalk = async (name, w, h) => { for (const notice of [false, true]) await walk(name, withBlock, w, h, notice); console.log(`ok ${name}`); };
+  // TC-1360
+  await blockWalk('test_tc_1360_944x533_work_block_has_no_covered_stops', 944, 533);
+  // TC-1361
+  await blockWalk('test_tc_1361_472x533_work_block_has_no_covered_stops', 472, 533);
+  // TC-1362
+  await blockWalk('test_tc_1362_720x790_work_block_has_no_covered_stops', 720, 790);
   // Half of a 1024px window is under 480px wide: the coach's state stands beside the name, not on it. And in a low window the
   // empty message box is one line, grows with the text and stops at three (the rest scrolls), so no typed line is lost.
   await open(472, 533, false); await browser.evaluate(`mount(${JSON.stringify(lesson)},false)`); await delay();
