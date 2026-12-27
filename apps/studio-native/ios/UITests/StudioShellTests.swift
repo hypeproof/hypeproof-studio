@@ -995,6 +995,7 @@ final class StudioJourneyTests: XCTestCase {
         try evidence("journey-first-answer", app: app)
     }
     // TC-0571
+    // TC-1012
     @MainActor func testInlineQuestionCardInConversation() throws {
         let app = launch("inline-question")
         tapComposerTargetOnce("linkDesktop", app: app)
@@ -1023,6 +1024,14 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertFalse(app.navigationBars["도착한 질문"].exists)
         XCTAssertEqual(app.staticTexts["questionOwnWords-0"].label, "“작게 시작하고 싶어요”")
         XCTAssertTrue(app.buttons["questionAction-save"].exists)
+        // Revise and example are offered, but wait for a choice or words before they can be used.
+        for id in ["questionAction-revise", "questionAction-example"] {
+            XCTAssertTrue(app.buttons[id].exists, id)
+            XCTAssertFalse(app.buttons[id].isEnabled, id + " needs an answer first")
+        }
+        XCTAssertEqual(app.buttons["questionAction-revise"].label, "수정하기")
+        XCTAssertEqual(app.buttons["questionAction-example"].label, "예시 보기")
+        let cardShot = XCTAttachment(screenshot: app.screenshot()); cardShot.name = "inline-question-card-iphone"; cardShot.lifetime = .keepAlways; add(cardShot)
         enabled(app.buttons["questionSkip"]); app.buttons["questionSkip"].tap()
         let skipped = timeline.staticTexts["questionAnswer-q2"]
         if !skipped.waitForExistence(timeout: 10) { timeline.swipeUp() }
@@ -1031,6 +1040,12 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(skipped.label, "내 메시지. 이번에는 넘기기")
         XCTAssertFalse(card.exists)
         XCTAssertTrue(bubble.exists)
+        // Without answering, the composer is still usable.
+        let input = field(app)
+        XCTAssertTrue(input.isEnabled)
+        input.tap(); input.typeText("계속 쓸게요")
+        XCTAssertEqual(input.value as? String, "계속 쓸게요")
+        XCTAssertTrue(app.buttons["sharedSend"].isEnabled)
     }
     // TC-0790
     @MainActor func testQuestionOpenInAnotherConversationOpensTheSheetFromThisOne() throws {
