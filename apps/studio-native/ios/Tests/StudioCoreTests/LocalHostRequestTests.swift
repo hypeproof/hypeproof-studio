@@ -103,6 +103,33 @@ final class LocalHostRequestTests: XCTestCase {
         XCTAssertEqual(outcome.report.lines, ["소스: 통과", "로컬 Service-host 통합: 관찰 없음", "설치 호스트/모바일: 관찰 없음"])
     }
 
+    // TC-1070
+    @MainActor func test_tc_1070_quiz_request_leaves_conversation_send_retry_and_outbox_as_before() async throws {
+        var cache = ConversationCache()
+        let conversation = SharedConversationModel(load: { cache }, save: { cache = $0 })
+        conversation.editDraft("노션을 설명해 줘")
+        let queued = try XCTUnwrap(conversation.send())
+        // A quiz change request runs through LocalRequestFlow while the conversation request waits.
+        let host = ScriptedHost(sendResult: .rejected(reason: "offline"), statusReply: .rejected(reason: "offline"))
+        let outcome = await LocalRequestFlow(store: RecordingStore(), host: host).submit(request)
+        XCTAssertEqual(outcome.state, .failed(reason: "offline"))
+        // The conversation outbox still holds the same local request with its words.
+        XCTAssertEqual(cache.request?.id, queued.id)
+        XCTAssertEqual(cache.request?.status, "local")
+        XCTAssertEqual(cache.request?.text, "노션을 설명해 줘")
+        // A failed retry keeps it; the next retry sends that same request once.
+        var sent: [String] = []
+        do {
+            try await conversation.retryFromUser { sent.append($0.id); throw URLError(.notConnectedToInternet) }
+            XCTFail("The connection fails")
+        } catch { XCTAssertEqual((error as? URLError)?.code, .notConnectedToInternet) }
+        XCTAssertEqual(cache.request?.id, queued.id)
+        XCTAssertEqual(cache.request?.status, "local")
+        try await conversation.retryFromUser { sent.append($0.id) }
+        XCTAssertEqual(sent, [queued.id, queued.id])
+        XCTAssertEqual(host.sends, 1)
+    }
+
     // TC-1068
     func test_tc_1068_only_source_observed_gives_three_separate_lines() {
         let report = EvidenceReport.make(source: "value", integration: nil, installedHost: nil)

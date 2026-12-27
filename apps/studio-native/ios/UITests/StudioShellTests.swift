@@ -1175,6 +1175,7 @@ final class StudioJourneyTests: XCTestCase {
     }
     // TC-1056
     // TC-1069
+    // TC-1072
     @MainActor func testQuizTaskScreenChangeRequestShowsReturnedVersionOnSameTask() throws {
         let app = launch("quiz-change")
         let signIn = app.buttons["linkDesktop"]
@@ -1215,6 +1216,13 @@ final class StudioJourneyTests: XCTestCase {
         XCTAssertEqual(app.staticTexts["quizShownVersion"].label, "v2")
         // Closing returns to the conversation; the existing question screen and composer still work.
         app.buttons["quizTaskClose"].tap()
+        // The built app on the simulator keeps the conversation outbox apart: the quiz request left
+        // no retry or send error there and the composer is still usable.
+        let composer = field(app)
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        XCTAssertTrue(composer.isEnabled)
+        XCTAssertFalse(app.buttons["sharedRetry"].exists)
+        XCTAssertFalse(app.staticTexts["sharedError"].exists)
         let questions = app.buttons["accountQuestionsEntry"]
         enabled(questions); questions.tap()
         XCTAssertTrue(app.navigationBars["도착한 질문"].waitForExistence(timeout: 10))
