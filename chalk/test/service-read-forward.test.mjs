@@ -91,17 +91,60 @@ test('test_tc_0348_access_email_without_operator_secret_is_refused_without_servi
   }, async () => { calls++; return Response.json({}); });
 });
 
+// Scenario review:61964:TC-0349:1
 // TC-0349
 test('test_tc_0349_instructor_token_without_operator_secret_is_refused', async () => {
-  await withFetch(async () => {
-    const r = await send(RAW, { authorization: 'Bearer instructor',
-      'cf-access-authenticated-user-email': 'operator@example.test' }, env);
-    assert.equal(r.status, 401);
-  }, async (_url, init) => {
-    assert.equal(init.headers.get('x-hps-operator-secret'), null);
-    assert.equal(init.headers.get('x-hps-chalk-operator-identity'), null);
-    return Response.json({ error: { code: 'operator_required' } }, { status: 401 });
-  });
+  console.log('  run  chalk/test/service-read-forward.test.mjs#test_tc_0349_instructor_token_without_operator_secret_is_refused');
+  // The refusal must come from the real Service behind Chalk, not from a planted
+  // response: only the HTTP hop is bridged, the Service's operator gate runs.
+  const { TEST_SECRET } = await import('@hypeproof/service-testkit/test/harness/index.mjs');
+  const { issueIssuer } = await import('@hypeproof/service-testkit/src/lib/tokens.ts');
+  const { listProfiles } = await import('@hypeproof/service-testkit/src/profiles/index.ts');
+  const { serviceProfiles } = await import('../../test/fixtures/service-profiles.mjs');
+  const { bridgeStateToService } = await import('./harness/service-state.mjs');
+  const cohort = serviceProfiles(listProfiles).pilotCohort;
+  const operatorSecret = 'operator-secret-' + 'y'.repeat(20);
+  const store = new Map();
+  let r2Reads = 0;
+  const serviceEnv = {
+    ...env,
+    HPS_SIGNING_SECRET: TEST_SECRET,
+    HPS_LOGS_OPERATOR_SECRET: operatorSecret,
+    HPS_KV: {
+      async get(k, t) { const v = store.get(k); return v === undefined ? null : t === 'json' ? JSON.parse(v) : v; },
+      async put(k, v) { store.set(k, v); },
+      async delete(k) { store.delete(k); },
+      async list() { return { keys: [], list_complete: true }; },
+    },
+    HPS_DB: {},
+    HPS_TRACES: {
+      async list() { return { objects: [], truncated: false, cursor: undefined }; },
+      async get() { r2Reads++; return null; },
+      async put() { throw new Error('no R2 write'); },
+      async delete() { throw new Error('no R2 delete'); },
+    },
+  };
+  const { token } = await issueIssuer({ issuer: 'tc-0349', scopes: [{ cohort, max_hours: 6 }] }, 24, TEST_SECRET);
+  const integrated = bridgeStateToService(withBearerAsConnection((await import('../src/index.ts')).default));
+  const call = (path, headers) => integrated.fetch(
+    new Request('https://chalk.test' + path, { headers }), serviceEnv, { waitUntil() {}, passThroughOnException() {} });
+  const raw = `/admin/cohorts/${cohort}/logs/X-01/2026-08-22/sess/events.jsonl`;
+
+  // Control: the same instructor token is valid and lists this cohort's logs.
+  assert.equal((await call(`/admin/cohorts/${cohort}/logs`, { authorization: 'Bearer ' + token })).status, 200);
+
+  // The case: instructor token only, no x-hps-operator-secret -> refused.
+  const refused = await call(raw, { authorization: 'Bearer ' + token });
+  assert.equal(refused.status, 401);
+  assert.equal((await refused.json()).error.code, 'operator_required');
+  assert.equal(r2Reads, 0, 'no log bytes were read for the refused request');
+
+  // Control: adding the operator secret gets past the operator gate (the pilot
+  // cohort then fails its upload opt-in check instead), so the 401 above was the
+  // missing secret and nothing else.
+  const withSecret = await call(raw, { authorization: 'Bearer ' + token, 'x-hps-operator-secret': operatorSecret });
+  assert.notEqual(withSecret.status, 401);
+  console.log('  ok  test_tc_0349_instructor_token_without_operator_secret_is_refused');
 });
 
 // TC-0350
